@@ -10,7 +10,8 @@ signals. Its task class is its briefs' (the owner's sub-session rule: trivial, s
 milestone the graph's, its kind the words of its title (spec, review, fix, build).
 
   brain usage    the window's sessions by project, item, PR, class, kind, theme, milestone, model, phase, tool,
-                 command, skill, session, family (a session and the sub-sessions it started), workflow (each workflow
+                 command, skill, session, family (a session and the sub-sessions it started), tree (the same, each level's
+                 own cost apart from its subtree's), wave and version (brain.usage_tables), workflow (each workflow
                  run: its agents, phases and the session that launched it), agent (the subagents' and workflow agents'
                  labels), day or week: the totals, their share, and the distribution per unit (median, p25-p75, p90),
                  not only the mean; the split of the cost between the main threads, the plain subagents and the
@@ -56,8 +57,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import (auditrecord, config, graph, paths, projects, provenance, queue, resume, seat, sizing, spend, usage,
-               usage_tables, usage_text)
-from .usage_tables import PART_DIMS, SEQ_SESSIONS, SOURCE_DIMS, TIME_DIMS, TOP
+               usage_tables, usage_text, waves)
+from .usage_tables import PART_DIMS, SEQ_SESSIONS, SOURCE_DIMS, TIME_DIMS, TOP, WAVE_DIMS
 
 MIN_SIMILAR = 3
 OFF = 1.5  # an actual above OFF x its estimate, or below estimate / OFF, is off
@@ -71,7 +72,8 @@ CLASSES = ("trivial", "standard", "strategic")
 SESSION_DIMS = ("project", "class", "kind", "model", "pr", *SOURCE_DIMS)
 ITEM_DIMS = ("item", "theme", "milestone")
 AGENT_DIMS = ("workflow", "agent", "role")  # a workflow run, an agent's label, its role (verify, review, Explore...)
-DIMS = ("summary", *SESSION_DIMS, *ITEM_DIMS, *PART_DIMS, "session", "family", *AGENT_DIMS, *TIME_DIMS, "sequences")
+DIMS = ("summary", *SESSION_DIMS, *ITEM_DIMS, *WAVE_DIMS, *PART_DIMS, "session", "family", "tree", *AGENT_DIMS,
+        *TIME_DIMS, "sequences")
 METRICS = ("cost", "output", "peak", "active_s", "sessions")
 # The signals explain() names; {owner}: config.owner_of(), read when it runs.
 EXPLAIN = (("review_rounds", "review rounds"), ("merges", "merge, rebase or pull commands"),
@@ -126,12 +128,12 @@ def item_prs(pr_prop: str) -> list[str]:
     return out
 
 
-def _items_of_project(p: projects.Project) -> dict[str, Item]:
-    """The project's WorkItems by id, each with its theme, milestone (its part_of an ms-) and kind ({} without a
-    graph store)."""
+def _items_of_project(p: projects.Project) -> tuple[dict[str, Item], waves.Plan | None]:
+    """The project's WorkItems by id, each with its theme, milestone (its part_of an ms-) and kind, and its plan of
+    waves ({} and None without a graph store)."""
     store = resume.graph_store(p) if p.root.is_dir() else None
     if not store:
-        return {}
+        return {}, None
     st = resume.Store.load(store)
     part_of = {e["from"]: e["to"] for e in st.edges if e.get("type") == "part_of"
                and str(e.get("to", "")).startswith("ms-")}
@@ -141,7 +143,7 @@ def _items_of_project(p: projects.Project) -> dict[str, Item]:
         items[n["id"]] = Item(n["id"], p.name, " ".join(str(n.get("title") or "").split()),
                               str(n.get("status") or ""), str(props.get("theme") or ""), part_of.get(n["id"], ""),
                               usage.kind_of(str(n.get("title") or "").split(":")[0]), props, store)
-    return items
+    return items, waves.build(st.nodes, st.edges)
 
 
 class Ledger:
@@ -160,8 +162,11 @@ class Ledger:
             self.rows.append(r)
         self.parent = usage.link_families(self.rows)
         self.items: dict[str, Item] = {}
+        self.plans: dict[str, waves.Plan] = {}   # each project's waves (--by wave, --by version)
         for p in projs:
-            self.items.update(_items_of_project(p))
+            items, plan = _items_of_project(p)
+            self.items.update(items)
+            self.plans.update({p.name: plan} if plan else {})
         self._credit_sub_sessions()
         self._serve()
 
@@ -201,6 +206,13 @@ class Ledger:
         if not ids and b.get("side"):
             ids = [i for i in b.get("items") or [] if i in known][:1]
         return ids
+
+    def wave_of(self, item: str) -> tuple[str, str] | None:
+        """(project, wave) of the wave that holds an item now, None when none does."""
+        it = self.items.get(item)
+        plan = self.plans.get(it.project) if it else None
+        wid = plan.wave_of(item) if plan else None
+        return (it.project, wid) if wid else None
 
     def window(self, since: str, until: str) -> list[dict]:
         """The rows of [since, until), each with where it ran (:meth:`where`)."""
@@ -679,6 +691,9 @@ def _table_rows(led: Ledger, rows: list[dict], dim: str, since: str, until: str,
         return _by_session_key(rows, dim, total)
     if dim in ITEM_DIMS:
         return _by_item_key(led, rows, dim, total)
+    if dim in WAVE_DIMS:
+        part = usage_tables.shares(led.rows, led.parent, led.wave_of, led.plans)
+        return usage_tables.by_wave(rows, dim, part, led.wave_of, led.plans, total)
     if dim in PART_DIMS:
         return usage_tables.by_part(rows, PART_DIMS[dim], total)
     if dim == "session":
@@ -694,10 +709,12 @@ def _table_rows(led: Ledger, rows: list[dict], dim: str, since: str, until: str,
 
 def table_of(led: Ledger, rows: list[dict], dim: str, since: str, until: str) -> list[dict]:
     """The rows of one ``--by``: each group's total, share and distribution (per session, or per item); costliest
-    first, a time dimension in time order."""
+    first, a time dimension in time order, --by tree in tree order."""
     total = sum(r.get("cost") or 0 for r in rows) or 1e-9
     if dim in TIME_DIMS:
         return usage_tables.by_time(rows, dim, since, until, total)
+    if dim == "tree":
+        return usage_tables.by_tree(led.parent, led.rows, rows, total)
     return sorted(_table_rows(led, rows, dim, since, until, total), key=lambda x: (-x["total"], x["key"]))
 
 

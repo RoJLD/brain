@@ -34,6 +34,10 @@ prog:                # ...the next has its own store, journal and ADR log, its v
   journal: prog/journal.md
   decisions: prog/decisions.md
 
+kiosk:               # hosted: its items live in my-project's store, those whose props.repo is kiosk or whose
+  root: ../kiosk     # props.module is K1 (brain wave plan --open --project kiosk plans them; no store of its own)
+  backlog: {in: my-project, where: {any: [{repo: kiosk}, {module: K1}]}}
+
 upstream:            # read only: the brain reads it and never writes it (no root, no store, no guard)
   title: a project the brain follows without writing to it
   access: read

@@ -1,0 +1,8 @@
+{
+ "today": [
+  "--all",
+  "--json",
+  "--project",
+  "--scope"
+ ]
+}

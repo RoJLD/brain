@@ -19,12 +19,15 @@ USAGE = """\
                         moved under a file the PR touches; brain merge-check on the head against that merge base;
                         every CI check green on it (one failed blocks at once; one still running, when nothing else
                         blocks, is awaited: read again every config.json merge.ci_poll_seconds, default 20, for
-                        merge.ci_wait_seconds at most, default 600, then it blocks naming the checks still running; a
+                        merge.ci_wait_seconds at most, default 2700, then it blocks naming the checks still running; a
                         head that changes meanwhile blocks; --no-wait: it blocks at once; a repo whose config.json
                         merge.repos.<owner/name>.ci is false and whose head reports none: a local block, which only
-                        brain ship's local checks answer); the review's stamp for the head
+                        brain ship's local checks answer); the review's stamp for the head (or, none here, its
+                        commit status brain/review from a login of merge.review_signers, default the owner)
                         with no finding open (none for a PR whose every file merge.repos.<owner/name>.review_exempt
-                        covers); for a public repo, the public check's stamp; nothing private in the PR's title and
+                        covers); for a public repo, the public check's stamp (none valid here: the check run on the
+                        head in a scratch worktree, its commits beyond the base, and stamped when green); nothing
+                        private in the PR's title and
                         body (a private repo's: no secret); with claims on (config.json coordination.claims), no
                         earlier open PR naming an item its changelog fragments name (same-item; gh pr list, fail
                         closed). Exit 0, a stamp under

@@ -1,0 +1,9 @@
+{
+ "agenda": [
+  "--all",
+  "--json",
+  "--project",
+  "--scope",
+  "--week"
+ ]
+}

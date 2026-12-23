@@ -88,10 +88,11 @@ class TrainReport:
 
 def ci_proved(rollup) -> bool:
     """Whether the head's checks prove it: at least one concluded with success (a check run's SUCCESS, a status's
-    SUCCESS); a rollup all skipped or neutral is green for the gate, not a proof for the train."""
+    SUCCESS); a rollup all skipped or neutral is green for the gate, not a proof for the train. The statuses brain
+    posts itself (the review stamp, brain.mergeready.ci_checks) prove nothing."""
     if not isinstance(rollup, list):
         return False
-    for c in rollup:
+    for c in mergeready.ci_checks(rollup):
         if not isinstance(c, dict):
             continue
         state = c.get("state") if c.get("__typename") == "StatusContext" else c.get("conclusion")

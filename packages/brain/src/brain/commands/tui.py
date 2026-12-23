@@ -27,7 +27,9 @@ USAGE = """\
                  else (--plain) the same text redrawn in place; --once prints it once (--quick: no probe), --json its
                  data (unfiltered). One tab per question, each on its key: 0 overview (its views, v: one card per tab,
                  which Enter or a click opens already filtered, the grid, the digest), 1 {owner}'s queue, 2 sessions,
-                 3 frontier, 4 milestones, G graphs (every graph layer and external graph of the scope, as brain
+                 3 frontier, 4 milestones, T agenda ({owner}'s open tasks by sphere, as brain today lists them: overdue,
+                 due, scheduled, the next actions by area; the project selector says each project's tasks overdue or
+                 due today, global's being every project's), G graphs (every graph layer and external graph of the scope, as brain
                  graphs --json lists them, --all for every project, read at each probe: state, nodes, edges, last
                  commit, readers; a stale one in yellow, an error in red, a state it does not know as it is; Enter its
                  counts, freshness, the commands that write and regenerate it and every reader), 8 health (alerts,
@@ -259,7 +261,9 @@ def register(sub, ctx) -> None:
     tu.add_argument("--filter", action="append", default=[], metavar="PANEL:FIELD=VALUE",
                     help="a panel's filter: sessions:state=open|all|asking|running|stale|idle|ended, "
                          "queue:kind=all|decision|action|permission, frontier:priority=all|P0-P1|P0-P2|none, "
-                         "frontier:milestone=all|none|<id> (repeatable)")
+                         "frontier:milestone=all|none|<id>, "
+                         "agenda:bucket=listed|all|overdue|due|scheduled|next|waiting|held|later, "
+                         "agenda:sphere=all|<node> (repeatable)")
     tu.add_argument("--search", default="", metavar="TEXT",
                     help="the rows holding every word of TEXT (ids, titles, projects; case ignored)")
     tu.add_argument("--tab", metavar="NAME",

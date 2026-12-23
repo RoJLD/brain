@@ -31,9 +31,10 @@ replace the item proposal then.
 (brain.cost's ledger: merge and rebase commands, conflicts, failing-command streaks, waits, questions to the owner and
 the time they took, tokens against the estimate, the context peak against the brief's budget), the guard refusals of
 the guards ledger in those sessions, the failed test runs, the pushes to the item's PRs after they were opened
-(rework); the known lessons of the signals that fired; then the five lines the session answers. ``--record`` writes
-``props.retro`` (the signals in one line, its friction points first) and ``props.retro_notes`` (the lines given with
-``--note``). ``brain retro --wave W``: the deep retro, every item of the wave with its signals, the costliest
+(rework), the close procedure's own left out (every commit of the push touches only the project's store and journal,
+wi-brain-retro-own-pushes); the known lessons of the signals that fired; then the five lines the session answers.
+``--record`` writes ``props.retro`` (the signals in one line, its friction points first) and ``props.retro_notes`` (the
+lines given with ``--note``).``brain retro --wave W``: the deep retro, every item of the wave with its signals, the costliest
 frictions, the retro notes recorded on them and the lessons learned from the wave's items. The wave's items are those
 of a numbered wave (``W`` is ``X.Y.Z`` or ``wave-X.Y.Z``: the items ``part_of`` it and those carried to it by
 ``props.carried_to``, brain.waves) and those whose free-text ``props.wave`` names it (the letter waves, ``F``, and
@@ -48,6 +49,7 @@ before rules); a lesson whose check no script can run and that says no ``why_not
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections import Counter
@@ -470,17 +472,81 @@ def _short(repo: str) -> str:
     return str(repo or "").rsplit("/", 1)[-1].lower()
 
 
-def rework(prs: list[str], actions: list[dict] | None = None) -> dict[str, int]:
+def rework(prs: list[str], actions: list[dict] | None = None, store: Path | None = None,
+           project: str = "") -> dict[str, int]:
     """The pushes to each PR's branch after it was opened and before it merged (the action records): review fixes,
     a merge of main, a red CI; ``brain#31`` -> count. The branch: the last push of the opening session, in that repo,
-    before the PR was created."""
+    before the PR was created. The close procedure's own pushes (the backlog, retro and lesson commits, in a PR of the
+    repo that holds ``store``, the item's, of ``project``) are no rework: :func:`_records_only`."""
     acts = _jsonl("ar") if actions is None else actions
     out = {}
     for pr in prs:
-        n = _pushes_after_opening(acts, *pr.partition("#")[::2])
-        if n is not None:
-            out[pr] = n
+        pushes = _pushes_after_opening(acts, *pr.partition("#")[::2])
+        if pushes is not None:
+            rec = _records_of(store, project) if pushes and store else None
+            own = rec is not None and pr.partition("#")[0] in rec.names
+            out[pr] = sum(1 for before, sha in pushes if not (own and _records_only(rec, before, sha)))
     return out
+
+
+@dataclass(frozen=True)
+class _Records:
+    """The checkout that holds an item's store: its folder, the names its PRs may give it, and what a close writes there
+    (repo-relative; a folder ends with ``/``)."""
+    top: Path
+    names: frozenset[str]
+    paths: tuple[str, ...]
+
+    def holds(self, path: str) -> bool:
+        return any(path.startswith(p) if p.endswith("/") else path == p for p in self.paths)
+
+
+@functools.lru_cache(maxsize=16)   # a wave's retro asks it for each item
+def _records_of(store: Path, project: str) -> _Records | None:
+    """The repo that holds ``store`` and what the close procedure writes in it: the stores and the journals of
+    ``project`` (a journal kept one file an entry: its folder too). None outside git."""
+    from research_graph import fragments
+    try:
+        top = Path(git(store, "rev-parse", "--show-toplevel").strip()).resolve()
+        origin = git(top, "remote", "get-url", "origin", allow=(0, 2, 128)).strip()
+        # as the store's checkout sees it: from a linked worktree, that worktree's journals; else the default layout
+        # around the store, never the one of another project at the repo's top
+        p = projects.seen_from(None, store).get(project) or projects.for_root(Path(store).resolve().parents[1])
+    except (AuditError, OSError, ValueError):
+        return None
+    main = paths.main_checkout(top) or top
+    names = {main.name.lower(), _short(origin.replace("\\", "/")).removesuffix(".git")} - {""}
+    folders = [store, *projects.stores_of(p), *(fragments.folder(j) for j in p.journals)]
+    found = [f"{_inside(top, f)}/" for f in folders if _inside(top, f)]
+    return _Records(top, frozenset(names), (*dict.fromkeys(found), *(_inside(top, j) for j in p.journals
+                                                                     if _inside(top, j))))
+
+
+def _inside(top: Path, path: Path) -> str:
+    """``path`` relative to ``top``, posix; '' when it is not under it."""
+    path = Path(path).resolve()
+    return path.relative_to(top).as_posix() if path != top and path.is_relative_to(top) else ""
+
+
+def _records_only(rec: _Records, before: str, sha: str) -> bool:
+    """Whether the push that moved a branch from ``before`` to ``sha`` only recorded: each commit it added touches the
+    store or the journal and nothing else. A mixed commit, a merge (of main: rework), an empty commit, a forced push that
+    takes commits away, or commits this checkout does not hold: no, the push counts."""
+    if not (_SHA.fullmatch(before or "") and _SHA.fullmatch(sha or "")):
+        return False
+    try:
+        if git(rec.top, "rev-list", "--count", f"{sha}..{before}", "--").strip() != "0":
+            return False
+        log = git(rec.top, "-c", "core.quotePath=off", "log", "--first-parent", "--no-renames", "--name-only",
+                  "--format=%x01%P", f"{before}..{sha}", "--")
+    except (AuditError, OSError):
+        return False
+    commits = [c.splitlines() for c in log.split("\x01")[1:]]   # its parents, then its files
+    return bool(commits) and all(len(c[0].split()) < 2 and any(c[1:]) and all(rec.holds(f) for f in c[1:] if f)
+                                 for c in commits)
+
+
+_SHA = re.compile(r"[0-9a-f]{7,40}")
 
 
 def _pr_events(acts: list[dict], repo: str, num: str) -> dict[str, dict]:
@@ -493,7 +559,9 @@ def _pr_events(acts: list[dict], repo: str, num: str) -> dict[str, dict]:
     return out
 
 
-def _pushes_after_opening(acts: list[dict], repo: str, num: str) -> int | None:
+def _pushes_after_opening(acts: list[dict], repo: str, num: str) -> list[tuple[str, str]] | None:
+    """(the branch's commit before it, the commit it pushed) of each push to a PR's branch between its opening and its
+    merge, in their order ('' for a commit no record has); None when no record says the PR was opened."""
     ev = _pr_events(acts, repo, num)
     if "created" not in ev:
         return None
@@ -504,7 +572,9 @@ def _pushes_after_opening(acts: list[dict], repo: str, num: str) -> int | None:
     if not before:
         return None
     branch = max(before, key=lambda a: a["at"]).get("branch")
-    return sum(1 for a in pushes if a.get("branch") == branch and created < a["at"] < merged)
+    own = sorted((a for a in pushes if a.get("branch") == branch), key=lambda a: a["at"])
+    return [(str(prev.get("sha") or ""), str(a.get("sha") or "")) for prev, a in zip([{}, *own], own)
+            if created < a["at"] < merged]
 
 
 def failed_tests(session_rows: list[dict]) -> int:
@@ -546,7 +616,8 @@ def retro(led, item_id: str, store: Path | None = None, actions: list[dict] | No
     refusals = guard_refusals(ids) if guards is None else [g for g in guards if g.get("session_id") in ids
                                                           and g.get("decision") == "denied"]
     prs = cost.item_prs(it.props.get("pr", ""))
-    sig = _signals(a, rv, refusals, rework(prs, actions), failed_tests([r for r, _ in it.sessions]), cost.OFF)
+    sig = _signals(a, rv, refusals, rework(prs, actions, it.store or store, it.project),
+                   failed_tests([r for r, _ in it.sessions]), cost.OFF)
     points = (sig["conflicts"] + sig["guards"] + sig["tests"] + sig["thrash"] + sum(sig["rework"].values())
               + sig["compactions"] + int(sig["over"]))
     fired = _fired(sig)

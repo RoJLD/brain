@@ -130,11 +130,20 @@ class Gate:
                 "met at its merge here, released or not"]
 
 
+def _rev(value: str) -> str:
+    """``value``, a pin of config.json or a span that starts with one, as git may be given it: CloseError for one that
+    looks like an option. Every value of the config that reaches git's command line here goes through it."""
+    from . import closemerged
+    if value.startswith("-"):
+        raise closemerged.CloseError(f"the pin {value[:60]!r} is not a tag")
+    return value
+
+
 def _numbers(clone: Path, span: str) -> set[int]:
     """The pull requests merged on the first-parent line of ``span``."""
     from . import closemerged
     out = set()
-    for line in closemerged._git(clone, "log", "--first-parent", "--format=%s", span, "--").splitlines():
+    for line in closemerged._git(clone, "log", "--first-parent", "--format=%s", _rev(span), "--").splitlines():
         m = closemerged.MERGE.match(line.strip())
         n = m.group(1) if m else None
         if n is None:
@@ -172,7 +181,7 @@ def _arrived(clone: Path, config_file: Path | None, pin: str) -> dict[int, str]:
         pins = []
     if not pins or pins[0][1] != pin:
         try:
-            pins.insert(0, (closemerged._git(clone, "log", "-1", "--format=%cs", pin, "--").strip(), pin))
+            pins.insert(0, (closemerged._git(clone, "log", "-1", "--format=%cs", _rev(pin), "--").strip(), pin))
         except closemerged.CloseError:
             return {}
     out: dict[int, str] = {}
@@ -208,7 +217,7 @@ def read(root: Path | None = None, cfg=None) -> Gate:
     try:
         held = _numbers(clone, pin)
         gate.pending = frozenset(_numbers(clone, f"{pin}..{closemerged._default_end(clone)}"))
-        gate.cut = closemerged._git(clone, "log", "-1", "--format=%cs", pin, "--").strip()
+        gate.cut = closemerged._git(clone, "log", "-1", "--format=%cs", _rev(pin), "--").strip()
     except closemerged.CloseError as exc:
         gate.state, gate.error = "unreadable", " ".join(str(exc).split())[:200]
         return gate

@@ -15,7 +15,7 @@ import pytest
 from conftest import GIT_ENV, git_init, run_git
 from test_wave_plan import EDGES, NODES, SCHEMA
 
-from brain import cli, closemerged, governor, lots, quota, waves
+from brain import cli, closemerged, config, governor, graph, lots, quota, typologies, waves
 from brain.commands import next as next_cmd
 from brain.commands import wave as wave_cmd
 
@@ -137,7 +137,7 @@ def registry(engine, monkeypatch):
     """The project's repos, as brain.projects names them: the engine built here."""
     repos = [SimpleNamespace(name="engine", path=engine)]
     monkeypatch.setattr(wave_cmd, "_project_repos", lambda args, root: repos)
-    monkeypatch.setattr(next_cmd, "_repos", lambda args, root: repos)
+    monkeypatch.setattr(next_cmd, "_repos", lambda args, root, pl, errors: repos)
     return repos
 
 
@@ -167,6 +167,7 @@ def test_next_counts_the_merged_items_done(root, registry, capsys):
     assert cli.main(["--root", str(root), "next", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["merged"]["items"] == {"wi-views": ["engine #1"]} and data["lots"]["merged"]["counted"] == "done"
+    assert data["errors"] == []
 
 
 def _hold_work(root, debt_wave: str = "wave-1.1.0") -> None:
@@ -229,6 +230,140 @@ def test_a_standing_batch_merged_does_not_count_the_next_waves_one_done(root, en
     out = capsys.readouterr().out
     assert "(brain item close each (brain wave close-merged 1.1.0 --write would close the kept ones too" in out
     assert "  merged, work left, kept open outside the wave (1): wi-debt" in out
+
+
+def _own_life(root, monkeypatch, kinds: str = "") -> None:
+    """wi-views, a prerequisite of wi-views-more, made a life item: by its own typology, or its project's
+    (``kinds``, the registry's lifecycle.typologies)."""
+    store = root / "notes" / "graph"
+    if kinds:
+        (root / "projects.yaml").write_text(f"demo:\n  root: .\n  lifecycle: {{typologies: [{kinds}]}}\n",
+                                            encoding="utf-8")
+        monkeypatch.setenv("BRAIN_PROJECTS", str(root / "projects.yaml"))
+        monkeypatch.delenv("BRAIN_CONFIG", raising=False)
+    else:
+        graph.set_item(store, "wi-views", ["typology=career"])
+
+
+@pytest.mark.parametrize("kinds", ["", "life"])
+def test_a_merged_life_item_is_left_open_to_its_owner(root, engine, registry, monkeypatch, capsys, kinds):
+    """A pull request does not close an item that takes the owner's clause (its own typology, or its project's): the
+    plan and brain next keep it open, its dependents waiting, as close-merged does; the closing advice stays
+    close-merged's, which leaves it open too."""
+    _own_life(root, monkeypatch, kinds)
+    base = ["--root", str(root)]
+    assert cli.main(base + ["wave", "plan", "1.1.0", "--json"]) == 0
+    merged = json.loads(capsys.readouterr().out)["merged"]
+    assert "wi-views" not in merged["items"] and merged["kept"] == {}
+    assert "brain item close wi-views --evidence owner" in merged["owner"]["wi-views"]
+    assert cli.main(base + ["wave", "plan", "1.1.0"]) == 0
+    text = capsys.readouterr().out
+    assert "  merged, left to its owner, open: wi-views: its life clause" in text and "after wi-views" in text
+    assert "kept ones too" not in text
+    assert cli.main(base + ["next"]) == 0
+    out = capsys.readouterr().out
+    assert "  merged, left to their owner, open (" in out and "wi-views [" in out
+    assert cli.main(base + ["wave", "close-merged", "1.1.0", "--repo-dir", str(engine), "--json"]) == 0
+    assert set(json.loads(capsys.readouterr().out)["owner"]) == set(merged["owner"])   # the views and the writer agree
+
+
+def test_an_owners_item_that_still_holds_work_does_not_change_the_closing_advice(root, engine):
+    """close-merged leaves a life item to its owner whatever work it holds: it is said ``owner``, never ``kept``. A
+    brain's own sub-profile of life counts, given its catalog."""
+    graph.set_item(root / "notes" / "graph", "wi-outside", ["typology=health", "left=a call to make"])
+    cfg = config.Config(None, root, {"v": 1, "typologies": {"health": {"en": "Health", "parent": "life"}}})
+    wp = _plan(root, [("engine", engine)], kinds=typologies.Kinds(None, typologies.load(cfg)))
+    assert set(wp.merged["owner"]) == {"wi-outside"} and wp.merged["kept_outside"] == {}
+    assert wp.units["wi-blank"].outside == ["wi-outside"]   # a prerequisite outside the wave, still to meet
+    text = "\n".join(lots.render(wp))
+    assert "wi-views (engine #1); out of the lots, counted done; brain wave close-merged 1.1.0 --write" in text
+    assert "kept ones too" not in text and lots.all_kept(wp.merged) == {}
+    assert next_cmd._merged_line(wp.merged)[0].endswith("wi-views (brain wave close-merged 1.1.0 --write)")
+    wp = _plan(root, [("engine", engine)])   # the engine's catalog alone: an unknown kind, kept for its work left
+    assert wp.merged["owner"] == {} and set(wp.merged["kept_outside"]) == {"wi-outside"}
+    assert "kept ones too" in "\n".join(lots.render(wp))   # close-merged --write would close this one
+
+
+def test_the_commands_read_the_brains_own_catalog(root, engine, registry, monkeypatch, capsys):
+    """A sub-profile of life that the brain's config.json declares is the owner's in brain wave plan and brain next."""
+    graph.set_item(root / "notes" / "graph", "wi-views", ["typology=health"])
+    (root / config.FILE).write_text(json.dumps({"v": 1, "typologies": {"health": {"en": "Health", "parent": "life"}}}),
+                                    encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(root / config.FILE))
+    for command in (["wave", "plan", "1.1.0", "--json"], ["next", "--json"]):
+        assert cli.main(["--root", str(root), *command]) == 0
+        assert set(json.loads(capsys.readouterr().out)["merged"]["owner"]) == {"wi-views"}
+
+
+def test_a_projects_lifecycle_counts_for_its_own_stores_only(root, engine, registry, tmp_path, monkeypatch, capsys):
+    """A life project that plans another project's store (--store) reads the items' own typologies, as close-merged."""
+    life = tmp_path / "life"
+    life.mkdir()
+    (life / "projects.yaml").write_text("diary:\n  root: .\n  lifecycle: {typologies: [life]}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(life / "projects.yaml"))
+    monkeypatch.delenv("BRAIN_CONFIG", raising=False)
+    base = ["--root", str(life), "--store", str(root / "notes" / "graph"), "wave"]
+    assert cli.main(base + ["plan", "1.1.0", "--json"]) == 0
+    merged = json.loads(capsys.readouterr().out)["merged"]
+    assert merged["owner"] == {} and set(merged["items"]) == {"wi-views"}
+    assert cli.main(base + ["close-merged", "1.1.0", "--repo-dir", str(engine), "--json"]) == 0
+    said = json.loads(capsys.readouterr().out)
+    assert said["owner"] == {} and "wi-views" in said["close"]
+
+
+def test_a_broken_catalog_is_said_without_a_traceback(root, registry, monkeypatch, capsys):
+    def broken(cfg=None):
+        raise typologies.CatalogError("typologies.yaml: not readable")
+    monkeypatch.setattr(typologies, "load", broken)
+    assert cli.main(["--root", str(root), "wave", "plan", "1.1.0"]) == 1
+    assert "brain wave plan: typologies.yaml: not readable" in capsys.readouterr().err
+    assert cli.main(["--root", str(root), "next"]) == 0   # a summary goes on: what merged counts open, said
+    out, err = capsys.readouterr()
+    assert "wi-views [" in out and "merged, to close" not in out
+    said = "the merged items could not be read (typologies.yaml: not readable): they count open"
+    assert f"brain next: {said}" in err
+    assert cli.main(["--root", str(root), "next", "--json"]) == 0   # not read, told from nothing merged
+    data = json.loads(capsys.readouterr().out)
+    assert data["merged"] is None and data["errors"] == [said]
+    # no pull request to read, no catalog: --no-merged, or a project with no repo
+    assert cli.main(["--root", str(root), "wave", "plan", "1.1.0", "--no-merged"]) == 0
+    registry.clear()
+    for command in (["wave", "plan", "1.1.0"], ["wave", "propose"], ["next"]):
+        assert cli.main(["--root", str(root), *command]) == 0
+    assert "not readable" not in capsys.readouterr().err
+
+
+def test_next_says_a_bad_repos_entry_in_its_errors(root, monkeypatch, capsys):
+    """A malformed ``repos:`` of the registry: no merge is read, told from nothing merged, as brain next --all says."""
+    (root / "projects.yaml").write_text("desk:\n  root: .\n  repos: [3]\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(root / "projects.yaml"))
+    why = "the merged items could not be read (project desk: repos[0]: a path, or a mapping with a path)"
+    assert cli.main(["--root", str(root), "next", "--json"]) == 0
+    out, err = capsys.readouterr()
+    data = json.loads(out)
+    assert data["merged"] is None and data["errors"] == [f"{why}: they count open"]
+    assert err.count("repos[0]") == 1 and f"brain next: {why}: they count open" in err
+    assert cli.main(["--root", str(root), "next", "--all", "--json"]) == 0
+    assert f"desk: {why}" in json.loads(capsys.readouterr().out)["errors"]
+    work = root / "notes" / "graph" / "nodes" / "work.yaml"   # no wave pending: no merge to read, nothing to say
+    work.write_text(work.read_text(encoding="utf-8").replace("status: pending", "status: reached"), encoding="utf-8")
+    assert cli.main(["--root", str(root), "next", "--json"]) == 0
+    out, err = capsys.readouterr()
+    data = json.loads(out)
+    assert data["current"] is None and data["errors"] == [] and "repos[0]" not in err
+    assert cli.main(["--root", str(root), "next", "--all", "--json"]) == 0
+    assert not [e for e in json.loads(capsys.readouterr().out)["errors"] if "repos[0]" in e]
+
+
+def test_next_reads_the_merges_of_the_registrys_repos(root, engine, tmp_path, monkeypatch, capsys):
+    """The project's own ``repos:``, from a registry file: each one's merges are read, in the registry's order."""
+    shutil.copytree(engine, tmp_path / "addon")
+    (root / "projects.yaml").write_text("desk:\n  root: .\n  repos: [../engine, ../addon]\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(root / "projects.yaml"))
+    assert cli.main(["--root", str(root), "next", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["errors"] == [] and list(data["merged"]["ranges"]) == ["engine", "addon"]
+    assert data["merged"]["items"] == {"wi-views": ["engine #1", "addon #1"]}
 
 
 def test_a_repo_with_no_fragment_folder_maps_nothing_in_the_overlay(root, engine, tmp_path):

@@ -1,0 +1,136 @@
+{
+ "kind": "output",
+ "schema": "",
+ "surface": {
+  "dossier": {
+   "reach": "own"
+  },
+  "fields": {
+   "constraints": [
+    "private",
+    "own"
+   ],
+   "goals": [
+    "private",
+    "own"
+   ],
+   "level": [
+    "private",
+    "everywhere"
+   ],
+   "person": [
+    "private",
+    "everywhere"
+   ],
+   "priority": [
+    "private",
+    "own"
+   ],
+   "pushback": [
+    "private",
+    "own"
+   ],
+   "sources": [
+    "private",
+    "own"
+   ],
+   "updated": [
+    "private",
+    "everywhere"
+   ],
+   "v": [
+    "private",
+    "everywhere"
+   ],
+   "way_of_working": [
+    "private",
+    "everywhere"
+   ]
+  },
+  "keys.document": [
+   "v",
+   "reaches",
+   "fields",
+   "dossier",
+   "sections"
+  ],
+  "keys.dossier": [
+   "reach"
+  ],
+  "keys.field": [
+   "class",
+   "reach"
+  ],
+  "keys.section": [
+   "id",
+   "title",
+   "floor",
+   "anthropos"
+  ],
+  "reaches": [
+   "everywhere",
+   "own",
+   "personal"
+  ],
+  "sections": {
+   "admin": [
+    "confidential",
+    "life/administratif"
+   ],
+   "career": [
+    "private",
+    "career"
+   ],
+   "finances": [
+    "confidential",
+    "life/finances"
+   ],
+   "health": [
+    "confidential",
+    "life/sante"
+   ],
+   "home": [
+    "private",
+    "life/habitat"
+   ],
+   "learning": [
+    "private",
+    "life/apprentissage"
+   ],
+   "legacy": [
+    "confidential",
+    "life/legacy"
+   ],
+   "leisure": [
+    "private",
+    null
+   ],
+   "life-projects": [
+    "private",
+    "life/projets"
+   ],
+   "meaning": [
+    "private",
+    "life/sens"
+   ],
+   "mental": [
+    "confidential",
+    "life/mental"
+   ],
+   "mobility": [
+    "private",
+    "life/mobilite"
+   ],
+   "relations": [
+    "confidential",
+    "life/relations"
+   ],
+   "time": [
+    "private",
+    "life/temps"
+   ]
+  }
+ },
+ "v": 1,
+ "where": "brain owner sections --json: the dossier's frozen section ids with their floor and their Anthropos extension, the card's fields with their class and reach, the dossier's reach (its v)"
+}
