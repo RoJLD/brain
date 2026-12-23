@@ -322,18 +322,24 @@ def _odd(node, above: set[int], seen: set[int]) -> str:
         return "a number too long to be one" if node.tag.endswith(":int") and len(node.value) > 100 else ""
     below = node.value
     if node.id == "mapping":
-        keys = [k.value for k, _ in node.value if k.tag == "tag:yaml.org,2002:str"]
-        if any(k.tag == "tag:yaml.org,2002:merge" for k, _ in node.value):
-            return "a merge key (<<), which this format does not use: write the keys it brings in out in full"
-        if len(keys) < len(node.value):
-            return "a key that is not text (a number, a date, a bare on or yes): write it between quotes"
-        if len(set(keys)) < len(keys):
-            return "a key written twice in one mapping: YAML would keep the last one alone"
+        if said := _odd_keys([k for k, _ in node.value]):
+            return said
         below = [v for _, v in node.value]
     above.add(id(node))
     said = next((s for n in below if (s := _odd(n, above, seen))), "")
     above.discard(id(node))
     return said
+
+
+def _odd_keys(keys: list) -> str:
+    """What the keys of a YAML mapping are that these formats do not take, '' when nothing."""
+    texts = [k.value for k in keys if k.tag == "tag:yaml.org,2002:str"]
+    if any(k.tag == "tag:yaml.org,2002:merge" for k in keys):
+        return "a merge key (<<), which this format does not use: write the keys it brings in out in full"
+    if len(texts) < len(keys):
+        return "a key that is not text (a number, a date, a bare on or yes): write it between quotes"
+    return "a key written twice in one mapping: YAML would keep the last one alone" if len(set(texts)) < len(texts) \
+        else ""
 
 
 def _judge_schema(doc: Doc, kind: str, name: str, quiet: bool) -> None:
@@ -643,16 +649,20 @@ def check_dossier(root: Path) -> list[Entry]:
     return entries
 
 
+def _is_stray(f: Path, base: Path) -> bool:
+    """Whether ``f``, under the dossier's folder ``base``, is a file nothing there reads."""
+    if os.path.isdir(f) and not f.is_symlink():
+        return False
+    return not (f.parent == base and _there(f) and (_section_of(f) or _README.fullmatch(f.name)))
+
+
 def strays(root: Path) -> list[str]:
     """An error for the files of the dossier's folder, at any depth, that are neither a section's, in clear or sealed,
     nor a README: nothing reads nor judges them. A name is given only when it is a section's in another spelling
     (``health.yml``) or one of git's own files: any other may say something of the owner."""
     base = Path(root) / DOSSIER
-    names = []
-    for f in sorted(base.rglob("*")) if os.path.isdir(base) else []:   # os.path: False, never an error
-        folder = os.path.isdir(f) and not f.is_symlink()
-        if not folder and not (f.parent == base and _there(f) and (_section_of(f) or _README.fullmatch(f.name))):
-            names.append(f.name if f.parent == base else "")
+    names = [f.name if f.parent == base else "" for f in sorted(base.rglob("*")) if _is_stray(f, base)] \
+        if os.path.isdir(base) else []   # os.path: False, never an error
     known = [n for n in names if _NEAR.fullmatch(n)]
     gits = [n for n in names if n in _GIT_FILES]
     rest = len(names) - len(known) - len(gits)

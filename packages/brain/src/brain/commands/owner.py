@@ -87,28 +87,39 @@ def _show(args, root: Path) -> int:
                           "dossier": None if entries is None else [_row(e) for e in entries]},
                          indent=2, ensure_ascii=False))
         return bad
+    _print_card(card, got, left, args.reach)
+    _print_dossier(entries, args.reach)
+    return bad
+
+
+def _print_card(card, got: dict, left: list[str], reach: str) -> None:
+    from .. import owner
     if not card.present:
         print(f"no card: {owner.CARD} is not in this brain (docs/owner.md)")
-    elif card.data:
+    elif not card.data:
+        print(f"{owner.CARD}: not read, its error is on stderr")
+    else:
         print(f"{owner.CARD}: {got.get('person', '?')}, updated {got.get('updated', '?')}, as a session at reach "
-              f"{args.reach} receives it")
+              f"{reach} receives it")
         for line in owner.render(got):
             print(f"  {line}")
         if left:
             print(f"left out at this reach: {', '.join(left)}")
-    else:
-        print(f"{owner.CARD}: not read, its error is on stderr")
+
+
+def _print_dossier(entries, reach: str) -> None:
+    """The sections by state; ``entries`` None: a reach that does not receive the dossier."""
+    from .. import owner
     if entries is None:
-        print(f"dossier: not received at reach {args.reach} (its reach: {owner.DOSSIER_REACH})")
-        return bad
+        print(f"dossier: not received at reach {reach} (its reach: {owner.DOSSIER_REACH})")
+        return
     if owner.unread(entries):
         print(f"{owner.DOSSIER}/: not read, its error is on stderr")
-        return bad
+        return
     held = [e for e in entries if e.state != "empty"]
     print(f"dossier: {len(held)} of {len(entries)} section(s) hold something in {owner.DOSSIER}")
     for e in held:
         print(f"  {e.id}: {e.cls}, {e.state}" + (f", {len(e.lines)} line(s)" if e.lines else ""))
-    return bad
 
 
 def _said(reach: str, *docs) -> int:
@@ -158,9 +169,10 @@ def _check(args, root: Path) -> int:
     files = sum(d.present for d in docs)
     if args.json:
         print(json.dumps({"files": files, "errors": errors, "warnings": warnings}, indent=2, ensure_ascii=False))
-        return 1 if errors else 0
+        return int(bool(errors))
     for line in [f"error: {e}" for e in errors] + [f"warning: {w}" for w in warnings]:
         print(line)
+    nothing = not (files or errors or "sealed" in {e.state for e in entries})
     print(f"brain owner check: {files} file(s), {len(errors)} error(s), {len(warnings)} warning(s)"
-          + ("" if files or errors or any(e.state == "sealed" for e in entries) else f"; no {owner.CARD} nor {owner.DOSSIER}/ here (docs/owner.md)"))
-    return 1 if errors else 0
+          + (f"; no {owner.CARD} nor {owner.DOSSIER}/ here (docs/owner.md)" if nothing else ""))
+    return int(bool(errors))

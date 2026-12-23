@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
-from brain import config, guards, public, publictext
+from brain import calltext, config, guards, public, publictext
 
 from conftest import run_git
 
@@ -445,8 +445,8 @@ def test_a_worktrees_git_folder_is_the_one_its_file_names(files, tmp_path):
     (tmp_path / "wt" / "sub").mkdir()
     for asked in (["--show-toplevel"], ["--git-dir"], ["--git-path", "MSG"]):
         said = run_git(tmp_path / "wt" / "sub", "rev-parse", *asked).strip()
-        assert Path(publictext._git_path(asked, str(tmp_path / "wt" / "sub"))) == Path(said)
-    assert publictext._git_path(["HEAD"], str(files)) is None
+        assert Path(calltext._git_path(asked, str(tmp_path / "wt" / "sub"))) == Path(said)
+    assert calltext._git_path(["HEAD"], str(files)) is None
 
 
 def test_a_gh_text_names_a_private_id_a_git_message_does_not(files, monkeypatch):

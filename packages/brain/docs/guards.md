@@ -1040,7 +1040,8 @@ Four guards the lessons registry asked for (`brain lessons --follow`), and an ad
   stages (untracked ones too, but not after `git add -u` or `-p`), each by its path in the repo, so `public.allow`
   matches from a subfolder. Override, the
   owner's: `BRAIN_GUARD_ALLOW=public:commit`.
-- **The text a session writes to a public repo** (`public:message`, `brain.publictext`; wi-brain-owner-name-in-public):
+- **The text a session writes to a public repo** (`public:message`, `brain.publictext`, over `brain.calltext`'s
+  model of the call; wi-brain-owner-name-in-public):
   the same line checks on what no file holds, in the call that writes it: the message of a `git commit`, `merge`,
   `tag` or `notes` in such a checkout, and the title, body, comment, notes or description of a `gh pr` (create or new,
   edit, comment, review, merge, close, reopen, revert), `gh issue` (create or new, edit, comment, close, reopen),
