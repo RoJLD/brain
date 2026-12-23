@@ -155,10 +155,14 @@ def _patiently(do):
 def _append(store: Path, group: list[dict], name: str, note: str, types: dict[str, str]) -> None:
     """``group`` at the end of the layer file ``name``, by graph.append_edges on a copy of it, put in its place in one
     move: a write refused or cut anywhere leaves the file as it was. A file another writer changed meanwhile is read
-    again (EAGAIN: :func:`_patiently`)."""
+    again (EAGAIN: :func:`_patiently`); one a reader holds open, which Windows then refuses to replace, is written in
+    place."""
     graph.check_edges(store, group, types)   # against the store's own nodes, which the copy does not hold
     path = graph.layer_file(store, name)
+    path = path.resolve() if path.is_symlink() else path   # the file itself is written, never the link
     before = path.read_bytes() if path.is_file() else None
+    if before is not None and not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, "read-only", str(path))
     with tempfile.TemporaryDirectory(prefix="brain-adr-") as tmp:
         copy = Path(tmp)
         for rel in ("schema.yaml", graph.WORK_EDGES, name):   # the work layer's: the line ends of a new file
@@ -173,12 +177,53 @@ def _append(store: Path, group: list[dict], name: str, note: str, types: dict[st
         fresh.write_bytes(after)
         if before is not None:
             shutil.copymode(path, fresh)
+        if not _moved(fresh, path, before):
+            _in_place(path, before or b"", after, fresh)
+    except _Cut:   # the only whole copy is kept
+        raise
+    except BaseException:
+        _drop(fresh)
+        raise
+    _drop(fresh)
+
+
+class _Cut(OSError):
+    """A layer file left cut short: it could not be put back."""
+
+
+def _drop(fresh: Path) -> None:
+    with contextlib.suppress(OSError):
+        fresh.unlink(missing_ok=True)
+
+
+def _moved(fresh: Path, path: Path, before: bytes | None) -> bool:
+    """``fresh`` put in ``path``'s place, which still holds ``before`` (else EAGAIN: another writer changed it); False
+    when a reader holds it open for about two seconds."""
+    for pause in (*PAUSES, 0):
         if (path.read_bytes() if path.is_file() else None) != before:
             raise BlockingIOError(errno.EAGAIN, "changed by another writer meanwhile", str(path))
-        os.replace(fresh, path)
-    finally:
-        with contextlib.suppress(OSError):
-            fresh.unlink(missing_ok=True)
+        try:
+            os.replace(fresh, path)
+            return True
+        except PermissionError:
+            time.sleep(pause)
+    return False
+
+
+def _in_place(path: Path, before: bytes, after: bytes, fresh: Path) -> None:
+    """``after`` written over ``before``; a write cut short is put back (a file that holds anything else than the start
+    of ``after`` is another writer's: left)."""
+    try:
+        path.write_bytes(after)
+    except OSError:
+        try:
+            now = _patiently(lambda: path.read_bytes() if path.exists() else before)
+            if now != before and after.startswith(now):
+                _patiently(lambda: path.write_bytes(before))
+        except OSError as exc:
+            raise _Cut(errno.EIO, f"cut short, and not put back ({exc.strerror or exc}): its whole content is in "
+                                  f"{fresh.name}, beside it") from exc
+        raise
 
 
 def _slot(edge: dict) -> tuple:
@@ -187,13 +232,13 @@ def _slot(edge: dict) -> tuple:
     return edge.get("from"), edge.get("to"), etype if etype in graph.PREMISE_EDGES else ""
 
 
-def _held_edges(store: Path) -> dict[tuple, tuple[str, str]]:
-    """{slot: (type, file)} of the store's edges; GraphError when a layer does not read."""
+def _held_edges(store: Path) -> dict[tuple, tuple[dict, str]]:
+    """{slot: (edge, file)} of the store's edges; GraphError when a layer does not read."""
     out = {}
     for f in [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]:
         try:
-            out.update({_slot(e): (e.get("type"), f.name) for e in graph.load_yaml_list(f) if isinstance(e, dict)})
-        except graph._yaml().YAMLError as exc:
+            out.update({_slot(e): (e, f.name) for e in graph.load_yaml_list(f) if isinstance(e, dict)})
+        except (ValueError, graph._yaml().YAMLError) as exc:   # ValueError: not UTF-8
             raise graph.GraphError(f"{f}: not readable, nothing written: {' '.join(str(exc).split())}") from exc
     return out
 
@@ -213,13 +258,14 @@ class _Edges:
         """The edges of ``edges`` written to ``file`` (a node with files of its own: to its edges file)."""
         groups: dict[str, list[dict]] = {}
         for e in edges:
-            etype, there = self.held.get(_slot(e), ("", ""))
-            if etype == e["type"]:   # an ADR written again after its log was put back: never a second edge
-                print(f"note: {e['from']} -> {e['to']}: already linked ({etype} in {there}), kept as it is",
-                      file=sys.stderr)
-                continue
-            if etype:
-                self._miss([e], file, f"already linked ({etype} in {there})")
+            have, there = self.held.get(_slot(e), ({}, ""))
+            if have:   # an ADR written again after its log was put back: never a second edge
+                said = f"already linked ({have.get('type')} in {there})"
+                same = e["type"] not in graph.PREMISE_EDGES or (have.get("props") or {}) == (e.get("props") or {})
+                if have.get("type") == e["type"] and same:
+                    print(f"note: {e['from']} -> {e['to']}: {said}, kept as it is", file=sys.stderr)
+                else:
+                    self._miss([e], file, f"{said}, with other values" if have.get("type") == e["type"] else said)
                 continue
             try:
                 own = _patiently(lambda src=e["from"]: graph._own_edges_file(self.store, src)
@@ -251,7 +297,7 @@ def _how(edge: dict, file: str, brain: str) -> str:
         own = file == graph.WORK_EDGES or file == f"edges/{edge['from']}.yaml"
         return (f"{brain} item link {edge['from']} {edge['type']} {edge['to']}"
                 + ("" if own else f" --edges-file {shlex.quote(file)}"))
-    props = "".join(f" --{k} {shlex.quote(str(v))}" for k, v in (edge.get("props") or {}).items())
+    props = "".join(f" --{k}={shlex.quote(str(v))}" for k, v in (edge.get("props") or {}).items())
     return f"{brain} decision premise add {edge['from']} --{edge['type'].replace('_', '-')} {edge['to']}{props}"
 
 
@@ -262,7 +308,11 @@ def _say_missing(args, new: str, missing: list[tuple[dict, str, str]]) -> None:
                               if getattr(args, k, None))
     print(f"brain: {len(missing)} edge(s) of {new} not written ({'; '.join(whys)}); the ADR is in its log: run brain "
           "sync, then add each:", file=sys.stderr)
-    for edge, file, _ in missing:
+    for edge, file, why in missing:
+        if why.startswith("already linked"):   # the edge that holds its place goes first
+            print(f"  {brain} " + (f"decision premise rm {edge['from']} {edge['to']} --type {edge['type']}"
+                                   if edge["type"] in graph.PREMISE_EDGES else
+                                   f"item unlink {edge['from']} {edge['to']}"), file=sys.stderr)
         print(f"  {_how(edge, file, brain)}", file=sys.stderr)
 
 
@@ -329,7 +379,8 @@ def _write_adr(args, root: Path, store: Path, path: Path, fields: dict, decides:
     """The ADR in its log, then its edges, every one checked before the log is written: (what notes.adr_new wrote,
     the edges written and missing, the ids to review)."""
     from .. import premises
-    held = _held_edges(store)   # a layer that does not read is said here, before the log is written
+    edged = planned or decides or args.reverses
+    held = _held_edges(store) if edged else {}   # a layer that does not read is said here, before the log is written
     premise_edges = [premises.check_add(store, premises.PENDING_ADR, etype, target, props,   # its id: not known yet
                                         pending={premises.PENDING_ADR}) for etype, target, props in planned]
     out = notes.adr_new(path, args.title or "", fields, day=args.date, reverses=args.reverses or "")

@@ -5,6 +5,8 @@ adds it."""
 import errno
 import os
 import shlex
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -113,7 +115,7 @@ def test_a_writer_that_always_fails_names_each_edge_and_the_command_that_adds_it
     assert "wi-one" not in out.err and "wi-two" not in out.err
 
 
-@pytest.mark.parametrize("holds", ["open", 'the "fast" path', "$HOME stays", "a `b` c", "100% of it's"])
+@pytest.mark.parametrize("holds", ["open", "-draft", 'the "fast" path', "$HOME stays", "a `b` c", "100% of it's"])
 def test_the_command_that_adds_a_premise_holds_its_values(lab, monkeypatch, capsys, holds):
     """The line printed, run once the disk has room again: the same edges, the values as given."""
     with monkeypatch.context() as full:
@@ -126,6 +128,72 @@ def test_the_command_that_adds_a_premise_holds_its_values(lab, monkeypatch, caps
         assert cli.main(shlex.split(line)[1:]) == 0, line
     got = {e["type"]: e["props"] for e in premises.edges(lab)}
     assert got["rests_on"]["holds"] == holds and got["affects"] == {"effect": "weakens", "via": "wi-one"}
+
+
+def test_a_layer_a_reader_holds_open_is_written(lab):
+    """Windows refuses to replace a file another process holds open: it is written in place."""
+    code = "import sys; f = open(sys.argv[1], 'rb'); print('open', flush=True); sys.stdin.read()"
+    reader = subprocess.Popen([sys.executable, "-c", code, str(lab / "edges" / "work.yaml")], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True)
+    try:
+        assert reader.stdout.readline().strip() == "open"
+        assert _new("--decides", "wi-one") == 0
+    finally:
+        reader.communicate("")
+    assert _edges(lab) == [("wi-one", "decided_by", NEW)] and _no_leftover(lab)
+
+
+@pytest.mark.parametrize("cut", [0, 40, -7])
+def test_a_write_in_place_cut_short_is_put_back(lab, monkeypatch, cut):
+    f = lab / "edges" / "work.yaml"
+    before, real, tries = f.read_bytes(), Path.write_bytes, []
+
+    def write_bytes(path, data):
+        if path == f:
+            tries.append(data)
+            if len(tries) == 1:
+                real(path, data[:cut])
+                raise OSError(errno.EINVAL, "Invalid argument", str(path))
+        return real(path, data)
+
+    def replace(src, dst):
+        raise PermissionError(errno.EACCES, "Permission denied", str(dst))
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    monkeypatch.setattr(os, "replace", replace)
+    assert _new("--decides", "wi-one") == 0
+    assert tries[1] == before and len(tries) == 3   # put back, then written whole
+    assert _edges(lab) == [("wi-one", "decided_by", NEW)] and _no_leftover(lab)
+
+
+def test_a_file_cut_short_and_not_put_back_keeps_its_whole_copy(lab, monkeypatch, capsys):
+    f, real = lab / "edges" / "work.yaml", Path.write_bytes
+    before = f.read_bytes()
+
+    def write_bytes(path, data):
+        if path == f:   # a disk that refuses from now on, after the first bytes
+            real(path, data[:10])
+            raise OSError(errno.EIO, "I/O error", str(path))
+        return real(path, data)
+
+    def replace(src, dst):
+        raise PermissionError(errno.EACCES, "Permission denied", str(dst))
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    monkeypatch.setattr(os, "replace", replace)
+    assert _new("--decides", "wi-one") == 1
+    (copy,) = [x for x in (lab / "edges").iterdir() if x.suffix == ".tmp"]
+    assert f"its whole content is in {copy.name}" in capsys.readouterr().err
+    assert copy.read_bytes().startswith(before.rstrip()) and NEW.encode() in copy.read_bytes()
+
+
+def test_a_read_only_layer_is_refused_and_leaves_nothing(lab, capsys):
+    f = lab / "edges" / "work.yaml"
+    before = f.read_bytes()
+    f.chmod(0o444)
+    try:
+        assert _new("--decides", "wi-one") == 1 and f.read_bytes() == before and _no_leftover(lab)
+        assert "read-only" in capsys.readouterr().err
+    finally:
+        f.chmod(0o644)
 
 
 def test_a_full_disk_is_said_at_once(lab, monkeypatch, capsys):
@@ -212,6 +280,10 @@ def test_a_layer_that_does_not_read_is_said_before_the_log_is_written(lab, capsy
     before = f.read_bytes(), log.read_bytes()
     assert _new("--decides", "wi-one") == 1 and (f.read_bytes(), log.read_bytes()) == before
     assert "work.yaml: not readable, nothing written" in capsys.readouterr().err
+    f.write_bytes(b"- {from: wi-one, to: \xff}\n")   # not UTF-8
+    assert _new("--decides", "wi-one") == 1 and log.read_bytes() == before[1]
+    assert "work.yaml: not readable, nothing written" in capsys.readouterr().err
+    assert _new() == 0 and log.read_bytes() != before[1]   # an ADR with no edge reads none
 
 
 def test_an_adr_written_again_after_its_log_was_put_back_doubles_no_edge(lab, capsys):
@@ -224,6 +296,13 @@ def test_an_adr_written_again_after_its_log_was_put_back_doubles_no_edge(lab, ca
     assert _edges(lab) == [("wi-one", "decided_by", NEW), ("wi-n00", "decided_by", NEW)]
     assert _edges(lab, "decisions.yaml") == [(NEW, "rests_on", "wi-two")]
     assert f"note: wi-one -> {NEW}: already linked (decided_by in work.yaml), kept as it is" in capsys.readouterr().err
+    log.write_bytes(before)
+    assert _new("--rests-on", "wi-two=done") == 1   # another value: never kept in silence
+    err = capsys.readouterr().err
+    assert "already linked (rests_on in decisions.yaml), with other values" in err
+    lines = [x.strip() for x in err.splitlines() if x.startswith("  brain ")]
+    assert "decision premise rm" in lines[0] and "--holds=done" in lines[1] and len(lines) == 2
+    assert [e["props"]["holds"] for e in premises.edges(lab)] == ["open"]
 
 
 def test_an_edge_asked_for_twice_is_written_once(lab, capsys):

@@ -43,6 +43,7 @@ COMMIT_MAX_AGE_S = 900
 HOOK_S = 20.0  # the live hook's lookups, all together: under the 30 s its harness gives it
 REPLAY_S = 120.0  # one lookup for a transcript read afterwards: a loaded machine took over 5 s, no session waits
 LATE_MAX = 3  # late lookups in a row in one folder: its next ones get their usual time (a disk gone, not slow)
+LATE_TOTAL_S = 900.0  # what the late lookups of a run may cost in all: past it, every one gets its usual time
 _SEP_RE = re.compile(r"&&|\|\||;|\||\n")
 _ASSIGN_RE = re.compile(r"^\s*(?:export\s+|\$env:)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\"[^\"]*\"|'[^']*'|\S+)\s*$")
 _CD_RE = re.compile(r"^\s*(?:cd|pushd|Set-Location|Push-Location|sl)\s+(?:-Path\s+|-LiteralPath\s+)?(\"[^\"]*\"|'[^']*'|\S+)\s*$", re.I)
@@ -174,11 +175,13 @@ class _Waits:
     each: float = 0.0
     end: float | None = None
     late: dict[str, int] = field(default_factory=dict)   # folder -> its late lookups in a row
+    lost: float = 0.0   # what the late ones cost so far
 
     def of(self, d: str, timeout: float) -> float:
         if self.end is not None:
             return self.end - time.monotonic()
-        return max(timeout, self.each) if self.late.get(d, 0) < LATE_MAX else timeout
+        patient = self.late.get(d, 0) < LATE_MAX and self.lost < LATE_TOTAL_S
+        return max(timeout, self.each) if patient else timeout
 
 
 _WAITS: ContextVar[_Waits | None] = ContextVar("brain_git_waits", default=None)
@@ -214,6 +217,7 @@ def git(d: str | Path, *args: str, timeout: float = 5) -> str:
         if waits is None:
             return ""
         waits.late[str(d)] = waits.late.get(str(d), 0) + 1
+        waits.lost += max(wait, 0)
         rest = list(args)
         while rest[:1] == ["-c"]:   # the command is named, not its settings (brain.diffs' argv)
             rest = rest[2:]
@@ -338,10 +342,15 @@ def _commit_ar(repo: str, sha: str, at: str, subject: str, branch: str, items: l
                    branch=branch if branch != "HEAD" else "", sha=sha, subject=subject, items=items)
 
 
-def completed(ar: dict, d: Path) -> list[dict]:
-    """A commit's AR the hook recorded without items, with those it changed and the ARs of the ADRs it added, read in
-    ``d``: git may have been too slow then. As it is when the commit touched neither the graph nor a decision log."""
-    if not git(d, "show", "--format=", "--name-only", ar["sha"], "--", "*nodes/*.yaml", "notes/decisions*",
+def completed(ar: dict, dirs: list[Path], sure: bool = True) -> list[dict]:
+    """A commit's AR the hook recorded without items, with those it changed and the ARs of the ADRs it added: git may
+    have been too slow then. Read in the first of ``dirs``, its repo's checkouts, that holds the commit; as it is when
+    the commit touched neither the graph nor a decision log, or when no checkout holds it. Not ``sure`` (git was too
+    slow to name them all): one of the others may hold it, a :class:`GitTimeout`."""
+    d = next((d for d in dirs if git(d, "rev-parse", "--verify", "-q", f"{ar['sha']}^{{commit}}")), None)
+    if d is None and not sure:
+        raise GitTimeout(f"commit {ar['sha'][:10]}: the checkouts of {ar['repo']} not all named in time")
+    if d is None or not git(d, "show", "--format=", "--name-only", ar["sha"], "--", "*nodes/*.yaml", "notes/decisions*",
                "notes/scientific_decisions*"):
         return [ar]
     meta = {**ar["session"], "session_id": ar["session"]["id"]}
@@ -389,6 +398,12 @@ class History:
 
     def top(self, d: Path) -> Path | None:
         return self._once("top", d, _top)
+
+    def tops(self) -> tuple[list[Path], bool]:
+        """(the work trees the commands read so far ran in, whether git named them all in time)."""
+        got = [x for (what, _), x in self._read.items() if what == "top"]
+        return (list(dict.fromkeys(x for x in got if isinstance(x, Path))),
+                not any(isinstance(x, GitTimeout) for x in got))
 
     def name(self, d: Path) -> str:
         return self._once("name", d, repo_name)

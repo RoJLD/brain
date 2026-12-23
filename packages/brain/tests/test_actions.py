@@ -308,6 +308,15 @@ def test_a_disk_that_never_answers_does_not_hold_a_run_for_hours(git_repo, tmp_p
         assert actions.git(git_repo, "rev-parse", "HEAD")
 
 
+def test_many_folders_on_one_dead_disk_do_not_add_up(tmp_path, monkeypatch):
+    given = slow_git(monkeypatch, {"": 10 ** 6})
+    with actions.waiting(each=actions.REPLAY_S):
+        for i in range(40):
+            with pytest.raises(actions.GitTimeout):
+                actions.git(tmp_path / str(i), "status")
+    assert sum(s for _, s in given) <= actions.LATE_TOTAL_S + actions.REPLAY_S + 40 * 5
+
+
 def test_the_late_lookups_of_a_transcript_are_counted_together(git_repo, tmp_path, monkeypatch, capsys):
     """brain record ar --from-transcript on a git that hangs: three long waits in all, not one per commit."""
     lines = []

@@ -17,8 +17,9 @@ nothing.
 On a loaded machine a git lookup may not end in its time (``actions.GitTimeout``): the action it would have confirmed
 is left out whole and counted (``ar-late``), and its session's SR waits for a later run too (``sr-late``), so that it
 is not closed without what the next run finds; a session quiet for ``LATE_DAYS`` waits no more (a repo that never
-answers would hold it for good). The report says how many, and which lookups. A commit the live hook recorded without
-items is completed on its way to the records (``actions.completed``): git may have been too slow for it then.
+answers would hold it for good), and an action found for it afterwards joins its SR. The report says how many, and
+which lookups. A commit the live hook recorded without items is completed on its way to the records
+(``actions.completed``): git may have been too slow for it then.
 """
 
 from __future__ import annotations
@@ -166,8 +167,11 @@ def run(root: Path, since: str = "", until: str = "", quiet_hours: float = QUIET
         if quiet and (now - quiet).total_seconds() < quiet_hours * 3600:
             b.report[(main.first_ts or "")[:7]]["sr-live"] += 1
             continue
-        if quiet and (now - quiet).days >= LATE_DAYS:
+        long_quiet = bool(quiet) and (now - quiet).days >= LATE_DAYS
+        if long_quiet:
             b.late_sessions.discard(sid)
+            if b.joined(sid, main):
+                continue
         b.session(sid, path, stats_of[sid], ddrs_by.get(sid), reasons.get(sid, ""))
     return Report(b.report, list(dict.fromkeys(b.late)))
 
@@ -229,6 +233,7 @@ class _Backfill:
         self.unnamed = False   # a known repo whose name did not come in time: no AR can be called unpublished
         self.late: list[str] = []
         self.late_sessions: set[str] = set()
+        self.fresh: dict[str, list[dict]] = defaultdict(list)   # session -> the ARs this run writes
 
     def publish(self, found_ars: list[list[dict]], sessions: dict[str, Path], subagents: bool) -> None:
         """Each session's transcript ARs (and its subagents') into ``found_ars``, the commits read against the known
@@ -246,30 +251,38 @@ class _Backfill:
                 found_ars.append(ars)
                 if len(history.late) > known_late:
                     self.late_sessions.add(sid)
-            named: dict[str, Path] = {}
+            named: dict[str, list[Path]] = defaultdict(list)
             for r in repos:
                 try:
-                    named.setdefault(history.name(r), r)
+                    named[history.name(r)].append(r)
                 except actions.GitTimeout as exc:
                     self.unnamed = True
                     self.late.append(str(exc))
             self.published |= set(named)
-            for ars in found_ars:
-                self._complete(ars, named, history)
+            self._complete(found_ars, named, history)
         for late in history.late:
             self.report[late.at[:7]]["ar-late"] += 1
             self.late.append(late.why)
         candidates = [a for ars in [*self.by_session.values(), *found_ars] for a in ars]
         self.published |= {a["repo"] for a in candidates if a["kind"] == "pr" and a.get("repo")}
 
-    def _complete(self, ars: list[dict], named: dict[str, Path], history: actions.History) -> None:
-        """The commits of ``ars`` the hook recorded without items, not in the records yet, completed in place from
-        their repo; one git is still too slow for is left to a later run."""
-        for a in [a for a in ars if a["kind"] == "commit" and a.get("source") == "hook" and a.get("sha")
-                  and not a.get("items") and a["id"] not in self.have_ids and a.get("repo") in named]:
+    def _complete(self, found_ars: list[list[dict]], named: dict[str, list[Path]], history: actions.History) -> None:
+        """The commits the hook recorded without items, not in the records yet, completed in place from their repo: a
+        known one (``named``), else one a command of the transcripts ran in. One git is still too slow for, or whose
+        repo may be the one it did not name in time, is left to a later run."""
+        bare = [(ars, a) for ars in found_ars for a in ars if a["kind"] == "commit" and a.get("source") == "hook"
+                and a.get("sha") and not a.get("items") and a["id"] not in self.have_ids and a.get("repo")]
+        tops, sure = history.tops() if bare else ([], True)
+        sure = sure and not self.unnamed
+        for top in tops:
+            try:
+                named[history.name(top)].append(top)
+            except actions.GitTimeout:
+                sure = False
+        for ars, a in bare:
             i = ars.index(a)
             try:
-                ars[i:i + 1] = actions.completed(a, named[a["repo"]])
+                ars[i:i + 1] = actions.completed(a, named.get(a["repo"], []), sure)
             except actions.GitTimeout as exc:
                 del ars[i]
                 history.late.append(actions.Late(a["at"], "commit", str(exc)))
@@ -294,6 +307,20 @@ class _Backfill:
         for a in written:
             self.report[a["at"][:7]][f"ar-{a['kind']}"] += 1
             self.by_session[a["session"]["id"]].append(a)
+            self.fresh[a["session"]["id"]].append(a)
+
+    def joined(self, sid: str, main: transcript.SessionStats) -> bool:
+        """The actions this run found for a session whose SR stands, and their items, added to it: it was closed while
+        git was too slow for them. False when there is none."""
+        f, sr = self.srs.get(sid) or (None, {})
+        ars = [a for a in self.fresh.get(sid, []) if a["id"] not in (sr.get("actions") or [])]
+        if f is None or not ars or (self.update and (sr.get("end") or "") < main.last_ts):   # rewritten whole
+            return False
+        items = [i for a in ars for i in a.get("items", []) if _ITEM_RE.match(i)]
+        more = {"actions": [a["id"] for a in ars], **({"items": items} if items else {})}
+        self._write_sr({**sr, **more}, (f, sr))   # _merge keeps every id the SR had
+        self.report[(main.first_ts or "")[:7]]["sr-updated"] += 1
+        return True
 
     def _skip(self, a: dict) -> str:
         """Why an AR is not written ('' when it is): an unpublished repo's (left to a later run while a known repo's

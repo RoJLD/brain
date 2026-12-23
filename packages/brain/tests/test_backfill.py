@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import yaml
-from conftest import run_git
+from conftest import git_init, run_git
 from test_actions import slow_git
 
 from brain import actions, backfill, cli, records
@@ -219,15 +219,27 @@ def test_a_known_repo_too_slow_to_resolve_is_still_searched(store, machine, git_
         assert git_repo in backfill.known_repos(_root(store))
 
 
-def test_a_repo_that_never_answers_does_not_hold_a_session_for_good(store, machine, git_repo, monkeypatch):
+@pytest.mark.parametrize("update", [False, True])
+def test_a_repo_that_never_answers_does_not_hold_a_session_for_good(store, machine, git_repo, monkeypatch, update):
     root = _root(store)
-    _late_machine(git_repo, machine, monkeypatch)
-    slow_git(monkeypatch, {"show": 500})
+    sid, _ = _late_machine(git_repo, machine, monkeypatch)
+    needs = {"show": 500}
+    slow_git(monkeypatch, needs)
     assert backfill.run(root, now=NOW)["2026-10"]["sr-late"] == 1
     later = NOW + timedelta(days=backfill.LATE_DAYS)
     report = backfill.run(root, now=later)
     assert report["2026-10"]["sr"] == 1 and "sr-late" not in report["2026-10"]
     assert report["2026-10"]["ar-late"] == 1   # the commit still waits, and is still said
+    needs.clear()
+    report = backfill.run(root, now=later, update=update)   # found at last: it joins the session's SR
+    assert report["2026-10"]["ar-commit"] == 1 and report["2026-10"]["sr-updated"] == 1
+    (sr,) = [s for _, s in records.load(root)["sr"] if s["session_id"] == sid]
+    (commit,) = [a for _, a in records.load(root)["ar"] if a["kind"] == "commit"]
+    assert commit["id"] in sr["actions"] and len(sr["actions"]) == 2 and sr["items"] == ["wi-a"]
+    assert records.check(root) == ([], [])
+    before = {p: p.read_bytes() for p in (root / "records").rglob("*") if p.is_file()}
+    backfill.run(root, now=later)
+    assert {p: p.read_bytes() for p in (root / "records").rglob("*") if p.is_file()} == before
 
 
 def test_a_commit_the_hook_recorded_without_items_is_completed(store, machine, git_repo, monkeypatch, tmp_path,
@@ -271,3 +283,72 @@ def test_a_commit_the_hook_recorded_without_items_is_completed(store, machine, g
     before = {p: p.read_bytes() for p in (root / "records").rglob("*") if p.is_file()}
     backfill.run(root, now=NOW)
     assert {p: p.read_bytes() for p in (root / "records").rglob("*") if p.is_file()} == before
+
+
+def _bare(root, git_repo, brain_home, session=SID):
+    """The AR the hook wrote without items for the repo's last commit, in the ledger; the commit's SHA."""
+    sha = run_git(git_repo, "rev-parse", "HEAD").strip()
+    ar = {"v": 1, "id": f"ar-2026-10-30-commit-demo-{sha[:10]}", "kind": "commit", "at": "2026-10-30T10:00:05Z",
+          "repo": "RoJLD/demo", "sha": sha, "subject": "Raise it", "session": {"id": session, "tool": "claude-code"},
+          "source": "hook", "tool_use_id": "toolu_bare"}
+    with open(brain_home / "ledger" / "ar-2026-10.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(ar) + "\n")
+    return sha
+
+
+def _items(root):
+    return [a.get("items") for _, a in records.load(root)["ar"] if a["kind"] == "commit"]
+
+
+def test_a_bare_commit_is_read_in_the_checkout_that_holds_it(store, machine, git_repo, monkeypatch, tmp_path,
+                                                             brain_home):
+    """Two checkouts of one repo: the first registered lacks the commit, which says nothing of its items."""
+    root = _root(store)
+    old = shutil.copytree(git_repo, tmp_path / "aaa-old")
+    _late_machine(git_repo, machine, monkeypatch)
+    run_git(old, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    _bare(root, git_repo, brain_home)
+    reg = tmp_path / "registry.yaml"
+    reg.write_text(f"old: {{root: {old.as_posix()}}}\ndemo: {{root: {git_repo.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a"]]
+
+
+def test_a_bare_commit_of_a_repo_known_by_its_pull_request_is_completed(store, machine, git_repo, monkeypatch,
+                                                                        brain_home):
+    """The repo is not registered: its folder is the one a command of the transcripts ran in."""
+    root = _root(store)
+    _late_machine(git_repo, machine, monkeypatch)   # its transcript names the pull request, and the folder
+    _bare(root, git_repo, brain_home)
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a"]]
+
+
+def test_a_bare_commit_waits_while_its_repo_has_no_name(store, machine, git_repo, monkeypatch, tmp_path, brain_home):
+    root = _root(store)
+    _late_machine(git_repo, machine, monkeypatch)
+    _bare(root, git_repo, brain_home)
+    reg = tmp_path / "registry.yaml"
+    reg.write_text(f"demo: {{root: {git_repo.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    needs = {"remote": 500}
+    slow_git(monkeypatch, needs)
+    assert backfill.run(root, now=NOW)["2026-10"]["ar-late"] >= 1 and _items(root) == []
+    needs.clear()
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "no-registry.yaml"))   # known by a command's folder alone
+    needs["rev-parse"] = 500                                                   # which git is too slow to resolve
+    assert backfill.run(root, now=NOW)["2026-10"]["ar-late"] >= 1 and _items(root) == []
+    needs.clear()
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a"]]
+
+
+def test_a_bare_commit_waits_for_the_checkout_not_named_yet(git_repo, tmp_path):
+    """Two checkouts of one repo, the one that holds the commit not named in time: the other says nothing of it."""
+    sha = run_git(git_repo, "rev-parse", "HEAD").strip()
+    ar = {"sha": sha, "repo": "RoJLD/demo", "session": {"id": SID}}
+    other = git_init(tmp_path / "other")
+    assert actions.completed(ar, [other]) == [ar]   # every checkout named: none holds it
+    with pytest.raises(actions.GitTimeout, match="not all named in time"):
+        actions.completed(ar, [other], sure=False)
