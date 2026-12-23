@@ -137,7 +137,7 @@ def registry(engine, monkeypatch):
     """The project's repos, as brain.projects names them: the engine built here."""
     repos = [SimpleNamespace(name="engine", path=engine)]
     monkeypatch.setattr(wave_cmd, "_project_repos", lambda args, root: repos)
-    monkeypatch.setattr(next_cmd, "_repos", lambda args, root, errors: repos)
+    monkeypatch.setattr(next_cmd, "_repos", lambda args, root, pl, errors: repos)
     return repos
 
 
@@ -345,6 +345,25 @@ def test_next_says_a_bad_repos_entry_in_its_errors(root, monkeypatch, capsys):
     assert err.count("repos[0]") == 1 and f"brain next: {why}: they count open" in err
     assert cli.main(["--root", str(root), "next", "--all", "--json"]) == 0
     assert f"desk: {why}" in json.loads(capsys.readouterr().out)["errors"]
+    work = root / "notes" / "graph" / "nodes" / "work.yaml"   # no wave pending: no merge to read, nothing to say
+    work.write_text(work.read_text(encoding="utf-8").replace("status: pending", "status: reached"), encoding="utf-8")
+    assert cli.main(["--root", str(root), "next", "--json"]) == 0
+    out, err = capsys.readouterr()
+    data = json.loads(out)
+    assert data["current"] is None and data["errors"] == [] and "repos[0]" not in err
+    assert cli.main(["--root", str(root), "next", "--all", "--json"]) == 0
+    assert not [e for e in json.loads(capsys.readouterr().out)["errors"] if "repos[0]" in e]
+
+
+def test_next_reads_the_merges_of_the_registrys_repos(root, engine, tmp_path, monkeypatch, capsys):
+    """The project's own ``repos:``, from a registry file: each one's merges are read, in the registry's order."""
+    shutil.copytree(engine, tmp_path / "addon")
+    (root / "projects.yaml").write_text("desk:\n  root: .\n  repos: [../engine, ../addon]\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(root / "projects.yaml"))
+    assert cli.main(["--root", str(root), "next", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["errors"] == [] and list(data["merged"]["ranges"]) == ["engine", "addon"]
+    assert data["merged"]["items"] == {"wi-views": ["engine #1", "addon #1"]}
 
 
 def test_a_repo_with_no_fragment_folder_maps_nothing_in_the_overlay(root, engine, tmp_path):

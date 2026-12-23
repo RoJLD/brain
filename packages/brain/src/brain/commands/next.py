@@ -65,8 +65,11 @@ def _unread(exc: Exception) -> str:
     return f"the merged items could not be read ({exc}): they count open"
 
 
-def _repos(args, root: Path, errors: list[str]) -> list[projects.Repo]:
-    """The project's repos; none when its ``repos:`` holds a bad entry, said in ``errors``."""
+def _repos(args, root: Path, pl: waves.Plan, errors: list[str]) -> list[projects.Repo]:
+    """The project's repos, for the current wave's merges and forecast: none, and nothing said, without a pending wave;
+    none when its ``repos:`` holds a bad entry, said in ``errors``."""
+    if not waves.pending_waves(pl):
+        return []
     try:
         return projects.repos_of(_project(args, root))
     except projects.RepoError as exc:
@@ -133,11 +136,11 @@ def cmd_next(args, root: Path) -> int:
     if args.all or args.scope:
         return cmd_all(args, root)
     store = _store(args, root)
-    errors: list[str] = []   # why the merged items were not read, on stderr and in --json (as brain next --all's)
-    repos = [(r.name, r.path) for r in _repos(args, root, errors)]
     view = planclaims.read(root, store, _name(args, root))   # off at one seat: nothing read (wi-brain-claims-planner)
     gate = releasedeps.read(root)
     pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
+    errors: list[str] = []   # why the merged items were not read, on stderr and in --json (as brain next --all's)
+    repos = [(r.name, r.path) for r in _repos(args, root, pl, errors)]
     merged = _merged(args, root, store, pl, repos, errors)
     for line in errors:
         print(f"brain next: {line}", file=sys.stderr)
