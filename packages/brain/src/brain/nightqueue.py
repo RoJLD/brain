@@ -98,7 +98,12 @@ QUOTA_FRESH = timedelta(minutes=60)   # brain.governor.DEFAULTS fresh_minutes
 RUN_LOCK = "night"   # one run at a time: brain night run holds it from its start to its digest
 QUEUE_LOCK, QUEUE_LOCK_TTL, QUEUE_LOCK_WAIT = "night-queue", 30, 30   # seconds; an edit of the queue file
 # what a night's session may not run, whatever its permission mode: the night's own gate merges (brain.nightgate)
-NO_MERGE = ("Bash(gh pr merge *)", "PowerShell(gh pr merge *)")
+# in both shells: gh pr merge (its -R before the verb too), and gh api on a pull's /merge, a repo's /merges, a graphql
+# mutation that merges or turns auto-merge on. A rule reads the command's text and is no wall: a PR a lot merged itself
+# another way is flagged by the gate. A trailing « * » covers the bare command only when it is the rule's one wildcard
+MERGES = ("gh pr merge *", "gh pr -R * merge*", "gh pr --repo * merge*", "gh api */merge*", "gh api *mergePullRequest*",
+          "gh api *AutoMerge*", "gh api *mergeBranch*")
+NO_MERGE = tuple(f"{shell}({command})" for shell in ("Bash", "PowerShell") for command in MERGES)
 
 
 class NightError(RuntimeError):
@@ -617,7 +622,8 @@ def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Pa
     res = _json_result(r.out)
     _count(res, run)
     if r.rc != 0 or not res or res.get("is_error"):
-        detail = _clean(str(res.get("result") or res.get("api_error") or r.err.strip()[-300:] or "")[:300])
+        said = str(res.get("result") or res.get("api_error") or "")
+        detail = _clean(said)[:300] or _clean(r.err.strip())[-300:]   # cleaned whole: half a secret matches no pattern
         stop = no_more_turns(res, r.err)
         if stop:
             run.state, run.stop, run.why = "stopped", stop, f"{NO_TURN_SAID[stop]}: {detail}"
@@ -697,7 +703,7 @@ class _Session:
         res, run = read_result(self.result), self.run
         run.prs += [p for p in prs_of(res) if p not in run.prs]
         run.one_way_door = run.one_way_door or res.get("one_way_door") is True
-        run.note = str(res.get("note") or run.note)[:300]
+        run.note = _clean(str(res.get("note") or run.note))[:300]
         status = res.get("status")
         if status == "continue":
             return True
@@ -714,7 +720,7 @@ class _Session:
         res, run = read_result(self.result), self.run
         run.prs += [p for p in prs_of(res) if p not in run.prs]
         run.one_way_door = run.one_way_door or res.get("one_way_door") is True
-        run.note = str(res.get("note") or run.note)[:300]
+        run.note = _clean(str(res.get("note") or run.note))[:300]
         if run.state == "stopped" and res.get("status") == "done":
             run.state, run.why = "done", ""
 
@@ -794,7 +800,11 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
     """The night: each ready lot of the queue in order, its PRs through the gate, stopped at the first failure or at
     the quota (the reading plus the night's own spend, :func:`effective_quota`); a lot that ran to its end taken out
     of the queue at once; the digest written after each lot and once more at the end, whatever ends the run (an
-    exception or a signal: its stop ``crash``, the lot in flight listed, then raised again)."""
+    exception or a signal: its stop ``crash``, the lot in flight listed, then raised again). :class:`NightError` in a
+    Claude Code session (:func:`refused`), whoever calls."""
+    why = refused()
+    if why:
+        raise NightError(why)
     start = now()
     rid = run_id(start)
     out_dir = night_dir() / "runs" / rid

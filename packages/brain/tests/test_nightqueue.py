@@ -715,9 +715,63 @@ def test_a_nights_session_may_not_merge_a_pr_from_either_shell(lots):
     nq.run(settings(permission_mode="bypassPermissions"), runner=fake, quota=quota(40.0), now=lambda: NOW)
     for argv in headless(fake):   # a first turn and a --resume alike
         i = argv.index("--disallowedTools")
-        assert argv[i + 1].split(",") == ["Bash(gh pr merge *)", "PowerShell(gh pr merge *)"]
+        denied = argv[i + 1].split(",")
+        assert denied == list(nq.NO_MERGE) and {"Bash(gh pr merge *)", "PowerShell(gh pr merge *)"} <= set(denied)
         assert argv[i + 2].startswith("--")   # the option takes several values: never the prompt
     assert "--disallowedTools" in nq.plan(settings(), lots, nq.launcher(settings(), fake), {"pct": 1.0})["lots"][0]["argv"]
+
+
+@pytest.mark.parametrize("shell", ["Bash", "PowerShell"])
+@pytest.mark.parametrize("command, denied", [
+    ("gh pr merge 12 --squash", True), ("gh pr merge", True), ("gh pr -R acme/lab merge 12", True),
+    ("gh pr --repo acme/lab merge 12", True), ("gh pr -R acme/lab merge", True), ("gh api -X PUT repos/acme/lab/pulls/12/merge", True),
+    ("gh api repos/acme/lab/merges -f base=main -f head=x", True),
+    ("gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", True),
+    ("gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'", True),
+    ("gh pr create --title 'Merge the two readers'", False), ("gh pr view 12 --json mergedAt", False),
+    ("gh api repos/acme/lab/pulls/12 --jq .merged_at", False), ("git merge origin/main", False)])
+def test_what_a_night_session_may_not_run_covers_every_way_to_merge(shell, command, denied):
+    """As Claude Code's documentation says it reads a rule: a * is any text, anywhere; a trailing « * » after a space
+    also covers the bare command when it is the rule's only one."""
+    def matches(rule):
+        body = rule.removeprefix(f"{shell}(").removesuffix(")")
+        if body == rule:
+            return False
+        bare = body.count("*") == 1 and body.endswith(" *") and command == body.removesuffix(" *")
+        return bare or bool(re.fullmatch(".*".join(re.escape(part) for part in body.split("*")), command, re.S))
+    assert any(matches(r) for r in nq.NO_MERGE) is denied
+
+
+def test_a_night_session_answers_no_permission_prompt(lots):
+    argv = nq.base_argv(settings(), lots[0], CLAUDE)
+    assert argv[argv.index("--permission-prompts") + 1] == "none"
+
+
+def test_a_secret_cut_in_two_never_reaches_the_digest(lots):
+    """Cut first and cleaned after, half a token matches no pattern: the text is cleaned whole, then cut."""
+    token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    told = {"result": {"status": "failed", "note": "x" * 280 + " " + token}}
+    for turn in ({"is_error": True, "text": "x" * 280 + " " + token}, lambda argv: nq.Result(1, "", token + " " + "x" * 290),
+                 told):
+        nq.run(settings(), runner=Fake(turns=[turn]), quota=quota(40.0), now=lambda: NOW)
+        text = nq.digest_file(RID).read_text(encoding="utf-8")
+        assert token[:12] not in text and token[-8:] not in text
+
+
+def test_a_lot_gets_no_more_turns_than_the_bound(lots):
+    fake = Fake(turns=[cont(), cont(), done(12)])
+    d = nq.run(settings(max_turns=2), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert (d["lots"][0]["state"], d["lots"][0]["turns"]) == ("checkpoint", 2)
+    assert "night.max_turns" in d["lots"][0]["why"] and d["lots"][1]["state"] == "done"
+
+
+def test_the_run_itself_refuses_a_claude_code_session(lots, monkeypatch):
+    """Not the command alone: any caller of the module (the marker is what each Claude Code session sets)."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    fake = Fake(turns=[done(11)])
+    with pytest.raises(nq.NightError, match="never a Claude Code session's"):
+        nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert fake.calls == [] and queued() == ["wi-a", "wi-b"]
 
 
 def test_a_run_killed_outright_leaves_a_digest_that_says_it_never_ended(lots):
