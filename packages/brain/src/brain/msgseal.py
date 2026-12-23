@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets as _secrets
@@ -14,7 +15,9 @@ import tempfile
 from pathlib import Path
 
 PLAIN_HEAD = "brain.msg/v1 body "
+KEY_FILE = "key.json"                # this machine's message keys, public facts only
 KEYSTORE_KEY = "stream-msg"          # this machine's age identity: opens the bodies sealed to it
+PREVIOUS_KEY = KEYSTORE_KEY + "-previous"   # the one a rotation replaced: it opens what was sealed to it
 
 
 class MsgError(Exception):
@@ -115,13 +118,39 @@ def _blobs(rec: dict, s: dict) -> list[bytes]:
     return out
 
 
-def _identity() -> list[str]:
+def key_file() -> Path:
+    from . import paths
+    return paths.brain_home() / "stream" / KEY_FILE
+
+
+def key_status() -> dict:
+    """This machine's message key, public facts only ({} without one)."""
+    try:
+        data = json.loads(key_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_keys(*names: str):
+    """The keystore of this machine's message keys (the one key.json says they were made in, else the one the brain
+    chooses, None without any) and the value of each of ``names`` (None: no such key). A key that is there but does not
+    open is a MsgError (2), never « no key »."""
     from . import keystore
-    ks = keystore.backend()
-    if ks is None:
-        return []
-    out = [v for v in (ks.get(KEYSTORE_KEY), ks.get(KEYSTORE_KEY + "-previous")) if v]
-    return out
+    try:
+        ks = keystore.backend(key_status().get("keystore"))
+        return ks, [ks.get(n) if ks is not None else None for n in names]
+    except keystore.KeystoreError as exc:
+        raise MsgError(f"this machine's message keys: {exc}", 2) from None
+
+
+def _identity() -> list[str]:
+    current = read_keys(KEYSTORE_KEY)[1]
+    try:
+        previous = read_keys(PREVIOUS_KEY)[1]
+    except MsgError:     # it opens no more (a chip cleared since a rotation): the current key still opens its messages
+        previous = []
+    return [v for v in (*current, *previous) if v]
 
 
 def open_body(rec: dict, adapter=None) -> str:
