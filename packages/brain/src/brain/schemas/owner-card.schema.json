@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "brain/schemas/owner-card.schema.json",
   "title": "notes/owner/card.yaml, the owner's card",
-  "description": "What a session knows of the brain's owner (brain.owner, docs/owner.md): their level, their way of working, the priority of the moment, the push-back's state, their goals and the constraints derived from their life. The file sits in the personal brain, class private; each top-level field has a reach (brain.owner.FIELDS) that says which sessions receive it. Every field but v, person and updated is optional. An unknown key is a newer brain's: a note in read mode, kept, and shown only at the reach personal; an error in strict mode (CI). A higher v is refused in both modes. It holds pointers and derived rules, never a figure, a secret or a copy of a source.",
+  "description": "What a session knows of the brain's owner (brain.owner, docs/owner.md): their level, their way of working, the priority of the moment, the push-back's state, their goals and the constraints derived from their life. The file sits in the personal brain, class private; each top-level field has a reach (brain.owner.FIELDS) that says which sessions receive it. Every field but v, person and updated is optional. An unknown key is a newer brain's: a note in read mode, kept, and shown only at the reach personal, as a value this schema refuses; an error in strict mode (CI). A v that is not the integer 1, a key that is not text, a merge key and a line that looks like a secret are refused in both modes, nothing of the file being read. It holds pointers and derived rules, never a figure, a secret or a copy of a source.",
   "type": "object",
   "required": [
     "v",
@@ -176,7 +176,7 @@
         "type": "string",
         "minLength": 1
       },
-      "description": "Reach own: rules derived from a section of the dossier (no task on a weekday morning), never a figure: brain owner check refuses an amount of money."
+      "description": "Reach own: rules derived from a section of the dossier (no task on a weekday morning), never a figure: brain owner check refuses an amount of money, digits beside a currency."
     },
     "sources": {
       "type": "array",

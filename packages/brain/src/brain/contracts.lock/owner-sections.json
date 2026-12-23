@@ -2,6 +2,9 @@
  "kind": "output",
  "schema": "",
  "surface": {
+  "dossier": {
+   "reach": "own"
+  },
   "fields": {
    "constraints": [
     "private",
@@ -48,7 +51,11 @@
    "v",
    "reaches",
    "fields",
+   "dossier",
    "sections"
+  ],
+  "keys.dossier": [
+   "reach"
   ],
   "keys.field": [
    "class",
@@ -125,5 +132,5 @@
   }
  },
  "v": 1,
- "where": "brain owner sections --json: the dossier's frozen section ids with their floor and their Anthropos extension, the card's fields with their class and reach (its v)"
+ "where": "brain owner sections --json: the dossier's frozen section ids with their floor and their Anthropos extension, the card's fields with their class and reach, the dossier's reach (its v)"
 }

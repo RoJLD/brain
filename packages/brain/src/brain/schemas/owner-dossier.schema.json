@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "brain/schemas/owner-dossier.schema.json",
   "title": "notes/owner/dossier/<section>.yaml, a section of the owner's dossier",
-  "description": "One file per section of the owner's dossier (brain.owner, docs/owner.md), named after its section, so that each file takes its own data class and a confidential one is sealed alone. A section without a file is empty. The section ids are frozen (brain.owner.SECTIONS: one may be added, none renamed), so this schema gives their form only: an id this engine does not know is a newer brain's, read with the floor confidential. A line is a short fact or a pointer, never a copy of a source. An unknown key is a note in read mode, kept, and an error in strict mode (CI); a higher v is refused in both modes.",
+  "description": "One file per section of the owner's dossier (brain.owner, docs/owner.md), named after its section, so that each file takes its own data class and a confidential one is sealed alone. A section without a file is empty. The dossier's reach is own: no session elsewhere receives any of it. The section ids are frozen (brain.owner.SECTIONS: one may be added, none renamed), so this schema gives their form only: an id this engine does not know is a newer brain's, read with the floor confidential. A line is a short fact or a pointer, never a copy of a source. An unknown key is a note in read mode, kept, and an error in strict mode (CI). A v that is not the integer 1, a key that is not text, a merge key and a line that looks like a secret are refused in both modes, nothing of the file being read.",
   "type": "object",
   "required": [
     "v",
@@ -17,7 +17,7 @@
     "section": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$",
-      "description": "The section's id, the file's name without .yaml."
+      "description": "The section's id, the file's name without .yaml. Another one is an error, and the file is held to the stricter of the two floors, confidential for an id this engine does not know."
     },
     "class": {
       "enum": [
@@ -26,7 +26,7 @@
         "sealed",
         "resident"
       ],
-      "description": "The file's data class when it is stricter than its section's floor; below the floor is an error."
+      "description": "The file's data class when it is stricter than its section's floor; below the floor is an error. An empty one, or the key class or section in another spelling, holds the section as confidential."
     },
     "home": {
       "enum": [
@@ -49,7 +49,7 @@
     },
     "lines": {
       "type": "array",
-      "description": "The section's lines, each a text, a ref or both.",
+      "description": "The section's lines, each a text, a ref or both; those of a confidential section are never printed.",
       "items": {
         "type": "object",
         "additionalProperties": false,
