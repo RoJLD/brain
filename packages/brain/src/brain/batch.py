@@ -25,8 +25,9 @@ and what else waits on the owner (``brain queue``). Zero token: the records and 
 ``{"answers": {...}}``, or a list of ``{"id": ..., "choices"|"choice": ..., "other": ..., "notes": ...}``), a UTF-8 BOM
 ignored. A key is a DDR id (or a part only one DDR has) or the question's text as the tool keys its answers (the
 ``[BLOQUANT]`` flag ignored). A value is the tool's answer, strictly (wi-brain-answers-lane): an option's exact label
-(``(Recommandé)`` ignored, any case), several exact labels joined by ", " for a multi_select DDR; a number is an
-option's (1-based); a list holds labels or numbers; an object gives ``choices``, ``other`` and ``notes`` explicitly.
+(``(Recommandé)`` ignored in the answer and in the DDR's own labels, any case), several exact labels joined by ", " for
+a multi_select DDR; a number is an option's (1-based), the only way to name one of two options the marker alone tells
+apart; a list holds labels or numbers; an object gives ``choices``, ``other`` and ``notes`` explicitly.
 Anything else, a shortened label among them, is refused: the owner's own text is marked as such, ``{"other": "..."}``.
 An empty value leaves the DDR pending. Every key is resolved before any DDR is written: one bad key writes nothing.
 The question tool's own answers need none of this: its capture records them (``brain decision answer --captured``,
@@ -55,7 +56,7 @@ CHOOSE_S = 10
 
 _SERIES_RE = re.compile(r"^\s*([A-Za-z]+-?(\d+))\s*(?:[—–:]|-\s)\s*(.*)$")
 _HEAD_SEP_RE = re.compile(r"\s*(?::\s|\s[—–-]\s)")
-_MARK_RE = re.compile(r"\s*\((?:recommandée?|recommended)\)\s*$", re.I)
+_MARK_RE = re.compile(r"(?:\s*\((?:recommandée?|recommended)\))+\s*$", re.I)   # twice, when a label carries its own
 _FLAG_RE = re.compile(r"^\s*\[(?:bloquant|blocking)\]\s*", re.I)
 _STOP = {
     "a", "an", "the", "of", "to", "for", "in", "on", "at", "by", "and", "or", "is", "are", "be", "it", "its", "do",
@@ -156,7 +157,7 @@ def question(ddr: dict) -> dict:
         if o.get("risks"):
             desc = f"{desc} Risques : {' '.join(str(o['risks']).split())}".strip()
         if i == 0 and rec.get("option") == label:
-            label = f"{label} {RECOMMENDED}"
+            label = label if _MARK_RE.search(label) else f"{label} {RECOMMENDED}"
             if rec.get("why"):
                 desc = f"{desc} {WHY}{' '.join(str(rec['why']).split())}".strip()
         opts.append({"label": label, "description": desc or "-"})
@@ -431,13 +432,27 @@ def _ddr_for(entries: list[dict], key: str) -> dict:
     raise BatchError(f"{_cut(key, 80)!r}: several DDRs match ({', '.join(d['id'] for d in hits)})")
 
 
+def _unmarked(text) -> str:
+    """A label without its ``(Recommandé)`` marker: the tool's text and the DDR's own labels are compared so."""
+    return _MARK_RE.sub("", str(text)).strip()
+
+
+def _named(ddr: dict, text) -> list[str]:
+    """The labels a text names, the marker ignored on both sides: those of its case when they are told apart by it,
+    else in any case. Several when the marker alone tells them apart."""
+    t = _unmarked(text)
+    hits = [lab for lab in (o["label"] for o in ddr.get("options") or []) if _unmarked(lab).casefold() == t.casefold()]
+    return [lab for lab in hits if _unmarked(lab) == t] or hits
+
+
 def _label(ddr: dict, text) -> str | None:
-    """An option's label from the tool's text (marker ignored, any case) or its number; None when it is neither."""
+    """An option's label from the tool's text (marker ignored, any case) or its number; None when it is neither, or
+    when the text names several options."""
     labels = [o["label"] for o in ddr.get("options") or []]
     if isinstance(text, int) and not isinstance(text, bool):
         return labels[text - 1] if 1 <= text <= len(labels) else None
-    t = _MARK_RE.sub("", str(text)).strip().casefold()
-    return next((lab for lab in labels if lab.casefold() == t), None)
+    hits = _named(ddr, text)
+    return hits[0] if len(hits) == 1 else None
 
 
 def _split(ddr: dict, text: str) -> tuple[list[str], str]:
@@ -458,10 +473,16 @@ def _split(ddr: dict, text: str) -> tuple[list[str], str]:
 
 
 def _inexact(ddr: dict, text) -> BatchError:
-    """The refusal of a text that is no option's exact label, naming the label it shortens when it does."""
+    """The refusal of a text that is no option's exact label, naming the label it shortens when it does, or of one that
+    names several options."""
     labels = [o["label"] for o in ddr.get("options") or []]
-    t = _MARK_RE.sub("", str(text)).strip().casefold()
-    near = [lab for lab in labels if t and (lab.casefold().startswith(t) or t.startswith(lab.casefold()))]
+    twins = _named(ddr, text)
+    if len(twins) > 1:
+        return BatchError(f"{ddr['id']}: {_cut(str(text), 60)!r} names {len(twins)} options ({'; '.join(twins)}): "
+                          "answer by its number")
+    t = _unmarked(text).casefold()
+    near = [lab for lab in labels if t and (_unmarked(lab).casefold().startswith(t)
+                                            or t.startswith(_unmarked(lab).casefold()))]
     hint = f" (it shortens or extends {near[0]!r})" if len(near) == 1 else ""
     return BatchError(f"{ddr['id']}: {_cut(str(text), 60)!r} is not an option's exact label{hint}: "
                       f"{'; '.join(labels)}; the owner's own text goes in {{\"other\": \"...\"}}")
@@ -481,6 +502,8 @@ def _value(ddr: dict, value) -> tuple[list[str], str, str] | None:
         picked = []
         for r in raw:
             lab = _label(ddr, r)
+            if lab is None and len(_named(ddr, r)) > 1:
+                raise _inexact(ddr, r)
             if lab is None:
                 labels = "; ".join(o["label"] for o in ddr["options"])
                 raise BatchError(f"{ddr['id']}: {r!r} is not one of the options ({labels}); free text goes in other")
