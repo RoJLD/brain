@@ -27,8 +27,8 @@ the DDRs answered committed alone (wi-brain-captured-no-merge-scope: whatever el
 plugin file or a carried stub included, is put back, the views excepted), pushed, one PR opened, then merged with its
 retries (main moved: the views put back at HEAD, main merged in, refresh again, push, retry; a DDR that conflicts stops
 it); once merged, the one writer writes the default branch's views (``brain views --pr``, brain.views.land;
-wi-brain-views-single-writer). Refused before anything is written, saying which: the running engine is not the one the
-tree the answers go to pins (its own config.json's ``engine.pin``), or the asking branch is behind the default one. One
+wi-brain-views-single-writer). Refused before anything is written: a running engine other than the ``engine.pin`` its
+refresh checks; and, that answer alone, a DDR of the asking branch the default one changed since. One
 writer per batch: the session that asked the owner records. A
 capture older than the answer the DDR already holds is stale: never written, even with ``--again``, and retired; an
 answer captured before a low-stakes deadline replaces the default taken meanwhile (the owner answered in time).
@@ -413,8 +413,7 @@ def _commit_answers(where: Path, written: list[dict], message: str) -> None:
     """The DDRs of ``written`` committed, and nothing else: whatever else the refresh rewrote (a view, a rendered
     plugin file, the graph's stubs, another DDR) is no part of the owner's answers. Then the checkout keeps its
     refreshed views alone (:func:`_put_back`)."""
-    from . import records
-    files = [records.record_path(where, "ddr", {"id": c["ddr"]}).relative_to(where).as_posix() for c in written]
+    files = [_ddr_file(c) for c in written]
     _git(where, "add", "--", *files)
     _git(where, "commit", "-q", "-m", message, "--only", "--", *files)
     _put_back(where)
@@ -603,10 +602,9 @@ def record_captured(project, caps: list[dict], *, owner: str, session: str = "",
     others = [c for c, w in where if w in ("main", "missing")]
     if mine:
         _refuse_dirty(*found)
-        _refuse_behind(*found, base)
-        _refuse_engine(found[0], "HEAD", found[1])
-    if others:
-        _refuse_engine(root, f"origin/{base}", f"origin/{base}")
+        mine = _leave_moved(*found, mine, base, out)
+    if mine:
+        _refuse_engine(found[0])
     try:
         for c, w in where:
             if w == "refused":
@@ -625,7 +623,7 @@ def record_captured(project, caps: list[dict], *, owner: str, session: str = "",
         _append(RECORDED, out.retired)
     if not out.recorded():
         raise AnswersError("nothing to record: " + "; ".join(
-            out.refusals + out.skipped + [f"{m} (not on {base} yet)" for m in out.missing]))
+            out.errors + out.refusals + out.skipped + [f"{m} (not on {base} yet)" for m in out.missing]))
     return out.result()
 
 
@@ -640,6 +638,7 @@ def _record_from_main(root: Path, caps: list[dict], out: _Batch, *, owner: str, 
     _git(root, "worktree", "add", "-q", "-b", branch, str(worktree), f"origin/{base}")
     written: list[dict] = []
     try:
+        _refuse_engine(worktree)
         written = _write_answers(worktree, caps, owner, again, out)
         title = _commit_and_push(worktree, branch, written, owner) if written else ""
     finally:
@@ -741,32 +740,34 @@ def _refuse_dirty(top: Path, branch: str) -> None:
                            "commit holds the answers alone (its DDRs are on this branch only)")
 
 
-def _refuse_behind(top: Path, branch: str, base: str) -> None:
-    """Refused when the asking branch lacks commits of the default one (fetched just before): the refresh would run
-    on a stale base, its settings, records and rendered files other than those the branch meets once merged."""
-    n = _git(top, "rev-list", "--count", f"HEAD..origin/{base}", check=False).stdout.strip()
-    if n not in ("", "0"):
-        raise AnswersError(f"{top} ({branch}) is {n} commit(s) behind origin/{base}: nothing recorded; merge it first "
-                           f"(brain views --reset, git merge origin/{base}), then --captured again")
+def _ddr_file(c: dict) -> str:
+    """The file a capture's answer is written in, relative to its checkout."""
+    from . import records
+    return records.record_path(Path(), "ddr", {"id": c["ddr"]}).as_posix()
 
 
-def _refuse_engine(repo: Path, ref: str, name: str) -> None:
-    """Refused when the running engine is not the one ``ref`` (``name`` in the message) pins: its refresh would check
-    and rewrite the files of another release. The pin is read from ``ref``'s own config.json, else (a project that
-    pins none) from the brain's: this machine's main checkout may not have pulled the pin the answers land on."""
-    from . import config, skew, update
-    p = _git(repo, "show", f"{ref}:{config.FILE}", check=False)
-    try:
-        data = json.loads(p.stdout.lstrip("\ufeff")) if p.returncode == 0 else {}
-    except ValueError:
-        data = {}
-    engine = data.get("engine") if isinstance(data, dict) else None
-    pin = engine.get("pin") if isinstance(engine, dict) else None
-    pin = pin if isinstance(pin, str) and pin else update.engine(repo)[1]
-    diff = skew.problems(pin, skew.running()) if pin else []
+def _leave_moved(top: Path, branch: str, caps: list[dict], base: str, out: _Batch) -> list[dict]:
+    """Those of ``caps`` the asking branch may record: one whose DDR the default branch changed since the branch left
+    it (removed or renamed there, for it holds it no more: :func:`_where`) is left captured and said, its file named.
+    Being behind on any other file is no reason: the commit holds the DDRs alone."""
+    files = {_ddr_file(c) for c in caps}
+    moved = set(_git(top, "diff", "--name-only", "--no-renames", "-z", f"HEAD...origin/{base}", "--", *sorted(files),
+                     check=False).stdout.split("\0")) & files
+    out.errors += [f"origin/{base} changed {f} since {branch} left it: its answer is left captured; merge it first "
+                   f"(brain views --reset, git merge origin/{base}), then --captured again" for f in sorted(moved)]
+    return [c for c in caps if _ddr_file(c) not in moved]
+
+
+def _refuse_engine(where: Path) -> None:
+    """Refused before anything is written when the running engine is not the pinned one, as the refresh of ``where``
+    would refuse once the answers are written; the same pin, read the same way (brain.skew.of): in the checkout
+    ``$BRAIN_PERSONAL`` names when it is set, which may not have pulled a new pin yet."""
+    from . import config, skew
+    pin, diff, _ = skew.of(where)
     if diff:
-        raise AnswersError(f"{name} pins the engine {pin}: {'; '.join(diff)}: nothing recorded; run the pinned engine "
-                           "(brain update, or its venv), then --captured again")
+        raise AnswersError(f"the running engine is not engine.pin {pin} of {config.load(where).file}: "
+                           f"{'; '.join(diff)}: nothing recorded; pull the checkout that holds it when its pin is an "
+                           "old one, else run the pinned engine (brain update, or its venv), then --captured again")
 
 
 def _restore(top: Path) -> None:

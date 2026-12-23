@@ -493,13 +493,19 @@ def test_a_second_checkout_renders_with_its_own_config(ada, tmp_path, monkeypatc
     cfg = json.loads((ada / "config.json").read_text(encoding="utf-8"))
     write(ada, {"config.json": json.dumps({**cfg, "guards": {"refuse_token_read": True, "egress": {"on": True}}})})
     write(ada / "source", {"packs.yaml": PACKS.replace("    core: true\n", "    core: true\n    hooks: true\n")})
-    second = tmp_path / "second"
-    shutil.copytree(ada, second)
+    same, other = tmp_path / "same", tmp_path / "other"
+    shutil.copytree(ada, same)
+    shutil.copytree(ada, other)   # a branch that turns the egress guard off and changes the rules' list
+    write(other, {"config.json": json.dumps({**cfg, "guards": {"refuse_token_read": True},
+                                             "rules": ["plugins/ada-core/rules/other.md"]})})
     monkeypatch.delenv("BRAIN_CONFIG", raising=False)
     monkeypatch.setenv("BRAIN_PERSONAL", str(ada))
-    main, there = ({o.rel: o.text for o in render.render(r, "claude").outputs} for r in (ada, second))
-    assert "egress.sh" in main["plugins/ada-core/hooks/hooks.json"]
-    assert there == main
+    main, there, own = ({o.rel: o.text for o in render.render(r, "claude").outputs} for r in (ada, same, other))
+    hooks, contract = "plugins/ada-core/hooks/hooks.json", "plugins/ada-core/hooks/contract.txt"
+    on_main, on_own = (" ".join(_commands(json.loads(r[hooks]))) for r in (main, own))
+    assert "egress.sh" in on_main and "tokenguard.sh" in on_main and there == main
+    assert "egress.sh" not in on_own and "tokenguard.sh" in on_own   # its own config, not the main checkout's
+    assert "rule plugins/ada-core/rules/other.md\n" in own[contract] and "global.md" not in own[contract]
 
 
 def test_turning_the_read_hint_on_makes_the_render_stale(ada, capsys):

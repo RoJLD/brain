@@ -1403,10 +1403,12 @@ The session that asks the owner records the answers, in one PR per batch (wi-bra
    one commit, one PR (`gh`), then merged; when the merge is refused because main moved, it merges main, refreshes
    again, pushes and retries (`--retries`, default 3; `--no-merge` stops at the PR). The commit holds the DDRs it
    answered and nothing else: whatever else the refresh rewrote (a view, a rendered plugin file, `contract.txt`, a
-   generated graph file, another DDR) is left out of it, and put back but for the views. It refuses, saying which,
-   before anything is written: when the running engine is not the `engine.pin` of the tree the answers go to (that
-   tree's own `config.json`, else the brain's), and when the asking branch it would commit on is behind the default
-   one (`brain views --reset`, `git merge origin/<default>`, then again). A record that conflicts stops it. A
+   generated graph file, another DDR) is left out of it, and put back but for the views. It refuses before anything
+   is written when the running engine is not the `engine.pin` its refresh checks, naming the `config.json` it read
+   (`$BRAIN_PERSONAL`'s checkout, which may have a pin to pull). An asking branch behind the default one is recorded
+   on all the same, but for a DDR the default branch changed since (removed, renamed): that answer alone is left
+   captured, its file named (`brain views --reset`, `git merge origin/<default>`, then again), and the command exits
+   non-zero. A record that conflicts stops it. A
    decision answered meanwhile is left (`--again` replaces it). A
    capture names its DDR by its full id: one neither the default branch nor the asking checkout holds yet (asked on
    a branch not merged, recorded from elsewhere) is left captured and said, the others recorded; a DDR whose id
