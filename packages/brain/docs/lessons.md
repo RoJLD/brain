@@ -101,7 +101,14 @@ it (the sessions that closed it, named its PRs, its id in their title or brief).
 | waits | time waiting for a message, compactions |
 | tokens | the cost against the recorded estimate (else the backtest's), the context peak against the brief's budget |
 | the owner | questions to the owner and the time until the answers |
-| PRs | the item's PRs and the pushes to their branch after they were opened and before they merged (rework) |
+| PRs | the item's PRs and the pushes to their branch after they were opened and before they merged (rework), the close procedure's own left out |
+
+**The close procedure's own pushes are no rework** (`wi-brain-retro-own-pushes`). In a PR of the repo that holds the
+item's store, a push whose every commit touches only the project's stores and journals (a journal's fragments
+included) records the close: the item ticked, the retro, a lesson. It is left out, so an item with no rework shows 0.
+Every other push counts: a mixed commit, a merge of main, an empty commit made to run the CI again, a decision log, a
+forced push that takes commits away, and any push whose commits this checkout does not hold. A PR that is itself about the records (a backlog edit) is judged by
+the same paths: its review fixes are left out too.
 
 Its friction points are the conflicts, guard refusals, failed test runs, failing streaks, rework pushes and
 compactions, plus one when the cost is over its estimate by more than x1.5. The known lessons of the signals that
