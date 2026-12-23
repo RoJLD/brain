@@ -6,7 +6,7 @@ sessions ran, a session's start), then each ``--by`` table under its title, then
 from __future__ import annotations
 
 from . import spend, usage
-from .usage_tables import PART_DIMS, SEQ_SESSIONS, SOURCE_DIMS, TIME_DIMS, TOP
+from .usage_tables import PART_DIMS, SEQ_SESSIONS, SOURCE_DIMS, TIME_DIMS, TOKENS, TOP, WAVE_DIMS
 
 
 def sources_line(src: dict, limit: int = 3) -> str:
@@ -94,6 +94,59 @@ def _table_workflow(dim: str, rows: list[dict], shown: list[dict], more: str) ->
     return _or_none(lines, rows)
 
 
+def _split(parts: dict[str, float]) -> str:
+    """A session's cost in its parts, those of nothing left out: « own $3.00, sub-agents $1.00, children $9.00 »."""
+    words = {"own": "own", "agents": "sub-agents", "children": "children"}
+    return ", ".join(f"{words[k]} {usage.usd(v)}" for k, v in parts.items() if v >= 0.005) or f"own {usage.usd(0)}"
+
+
+def _tree_line(r: dict) -> str:
+    """A session's line of --by tree: what its subtree spent, its split, tokens, time, failed commands, its title."""
+    tokens = sum(part.get(k) or 0 for part in r["tokens"].values() for k in TOKENS)
+    many = f"  {r['sessions']} sess" if r["sessions"] > 1 else ""
+    return (f"  {usage.usd(r['total']):>9} {pct(r['share']):>4}  {usage.ktok(tokens):>6} tok {usage.hours(r['active_s']):>6}"
+            f"  {r['fails']:>3} failed  {'  ' * r['depth']}{r['key']}{many}  {r['title'][:50]}  ({_split(r['cost'])})")
+
+
+def _table_tree(dim: str, rows: list[dict], shown: list[dict], more: str) -> list[str]:
+    """--by tree: under each session its costliest children, as many as the table's rows (``shown``), the others summed
+    on one line."""
+    top = len(shown)
+    kids: dict[str, list[dict]] = {}
+    for r in rows:
+        kids.setdefault(r["parent"], []).append(r)
+    lines = [f"By tree{f' (the {top} costliest under each)' if more else ''}: a session with all it started: its cost, "
+             "tokens, active time and failed commands are its own, its sub-agents' and its children's"]
+
+    def walk(up: str) -> None:
+        level = kids.get(up, [])
+        for r in level[:top]:
+            lines.append(_tree_line(r))
+            walk(r["session"])
+        if left := level[top:]:
+            pad = "  " * left[0]["depth"]
+            lines.append(f"  {usage.usd(sum(r['total'] for r in left)):>9} {pct(sum(r['share'] for r in left)):>4}"
+                         f"{'':33}{pad}{len(left)} more")
+    walk("")
+    return _or_none(lines, rows)
+
+
+def _table_wave(dim: str, rows: list[dict], shown: list[dict], more: str) -> list[str]:
+    """--by wave or version: each one's cost, its items' apart from the sessions that served no item."""
+    lines = [f"By {dim}{more}: its items' sessions, then those with no item (coordination, reviews); an item counts in "
+             "the wave that holds it now"]
+    projs = {r["project"] for r in rows if r["project"]}
+    for r in shown:
+        name = f"{r['project']}/{r['key']}" if len(projs) > 1 and r["project"] else r["key"]
+        said = [r["release"]] if r.get("release") else r["waves"] if dim == "version" else \
+            ["dropped"] if r.get("status") == "dropped" else []
+        what = f"  {', '.join(said)}" if said else ""
+        lines.append(f"  {name[:34]:<34} {usage.usd(r['total']):>9} {pct(r['share']):>4}  {r['items']:>3} item(s) "
+                     f"{usage.usd(r['on_items']):>9}  no item {usage.usd(r['itemless']):>9}  {r['sessions']:>3} sess "
+                     f"{usage.hours(r['active_s']):>6}{what}  {r.get('title', '')[:40]}".rstrip())
+    return _or_none(lines, rows)
+
+
 def _agent_line(r: dict) -> str:
     """An agent label's or role's row: its cost, count, kind, runs, models and, with a map, the agents off it."""
     models = ", ".join(f"{m.removeprefix('claude-')} {n}" for m, n in sorted((r.get("models") or {}).items()))
@@ -148,4 +201,5 @@ def _table_groups(dim: str, rows: list[dict], shown: list[dict], more: str) -> l
 
 # _render_table's renderer of each dimension, _table_groups for any other
 _TABLES = {"sequences": _table_sequences, **dict.fromkeys(TIME_DIMS, _table_time), "workflow": _table_workflow,
-           "agent": _table_agents, "role": _table_agents, "session": _table_session}
+           "agent": _table_agents, "role": _table_agents, "session": _table_session, "tree": _table_tree,
+           **dict.fromkeys(WAVE_DIMS, _table_wave)}

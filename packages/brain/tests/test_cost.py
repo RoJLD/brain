@@ -488,3 +488,201 @@ def test_usage_by_time_and_family_keep_to_the_window_and_the_root(project):
     assert usage_tables.root(led.parent, "c") == "g" and usage_tables.root({"x": "y", "y": "x"}, "x") == "x"
     assert usage_tables.week("2026-11-01") == "2026-W44" and usage_tables.week("2026-11-02") == "2026-W45"
     assert usage_tables.by_time(led.rows, "day", "", "", 31.0) == cost.table_of(led, led.rows, "day", "", "")
+
+
+# --- --by tree, --by wave, --by version ---
+
+def _spent(sid, own, agents=0.0, fails=0, **kw):
+    """A row whose main thread and sub-agents cost ``own`` and ``agents``."""
+    return row(sid, usd=own + agents, main_cost=own, sub_tokens={"output": int(agents * 10_000)},
+               **{"tokens": {"output": int(own * 10_000)},
+                  "tools": {"Bash": {"calls": 9, "fails": fails}, "Read": {"calls": 1}}, **kw})
+
+
+def test_usage_by_tree_rolls_up_at_every_level_and_adds_up_to_the_ledger(project):
+    """wi-brain-tui-family-view: each session's own cost, its sub-agents' and its children's, where --by family lumps
+    them in the root; a parent outside the window keeps its place with nothing of its own; a cycle is cut."""
+    led = ledger(project, [
+        _spent("master", 10.0, 5.0, fails=2, spawned=["relay", "solo-kid"], title="Coordinator"),
+        _spent("relay", 1.0, 2.0, fails=1, spawned=["leaf"]), _spent("leaf", 4.0, day="2026-11-03", fails=3),
+        _spent("solo-kid", 20.0), _spent("x", 1.0, spawned=["y"]), _spent("y", 2.0, spawned=["x"]),
+        _spent("alone", 0.5)])
+    rows = cost.table_of(led, led.rows, "tree", "", "")
+    assert [(r["key"], r["depth"], r["total"]) for r in rows] == [
+        ("master", 0, 42.0), ("solo-kid", 1, 20.0), ("relay", 1, 7.0), ("leaf", 2, 4.0),
+        ("x", 0, 3.0), ("y", 1, 2.0), ("alone", 0, 0.5)]
+    by = {r["key"]: r for r in rows}
+    assert by["master"]["cost"] == {"own": 10.0, "agents": 5.0, "children": 27.0}
+    assert by["relay"]["cost"] == {"own": 1.0, "agents": 2.0, "children": 4.0}
+    assert by["master"]["tokens"]["children"]["output"] == 270_000
+    assert by["master"]["tokens"]["agents"]["output"] == 50_000 and by["master"]["tokens"]["own"]["output"] == 100_000
+    assert (by["master"]["fails"], by["relay"]["fails"], by["leaf"]["fails"]) == (6, 4, 3)
+    assert by["master"]["active_s"] == 4 * 3600 and by["master"]["sessions"] == 4
+    total = sum(r["cost"] for r in led.rows)
+    assert sum(r["total"] for r in rows if r["depth"] == 0) == pytest.approx(total)
+    assert sum(r["cost"]["own"] + r["cost"]["agents"] for r in rows) == pytest.approx(total)
+    for r in rows:   # at every level
+        kids = [k["total"] for k in rows if k["parent"] == r["session"]]
+        assert r["cost"]["children"] == pytest.approx(sum(kids)) and r["total"] == pytest.approx(sum(r["cost"].values()))
+    late = cost.table_of(led, led.window("2026-11-03", ""), "tree", "2026-11-03", "")
+    assert [(r["key"], r["in_window"], r["total"], r["sessions"]) for r in late] == [
+        ("master", False, 4.0, 1), ("relay", False, 4.0, 1), ("leaf", True, 4.0, 1)]
+
+
+def test_usage_by_tree_shows_the_costliest_at_each_level(project):
+    led = ledger(project, [_spent("master", 1.0, 1.0, spawned=[f"k{i}" for i in range(5)], title="Coordinator"),
+                           *(_spent(f"k{i}", float(i + 1)) for i in range(5)), _spent("small", 0.5)])
+    rep = cost.report(led, "", "", "tree")
+    text = "\n".join(cost.render_report(rep, top=2))
+    assert "By tree (the 2 costliest under each)" in text and "small" in text
+    lines = [x.split() for x in text.splitlines()]
+    assert any(x[:1] == ["$6.00"] and x[-2:] == ["3", "more"] for x in lines)   # k0 to k2, summed
+    assert "(own $1.00, sub-agents $1.00, children $15.00)" in text and "  k4" in text and "  k2" not in text
+    whole = "\n".join(cost.render_report(rep, top=0))
+    assert "By tree: a session with all it started" in whole and "  k0" in whole and "more" not in whole
+    json.dumps(rep)   # a report is JSON as it is
+
+
+WAVES = """
+- {id: wave-s1, type: Milestone, status: reached, title: "Wave one", props: {kind: wave, seq: 1, release: 0.4.0,
+   shipped_as: 0.5.0}}
+- {id: wave-s2, type: Milestone, status: pending, title: "Wave two", props: {kind: wave, seq: 2}}
+- {id: wi-f, type: WorkItem, status: done, title: "Ledger F", props: {carried_to: wave-s2}}
+"""
+
+
+@pytest.fixture
+def planned(project):
+    """The project with two waves: wi-a and wi-b in the first (planned 0.4.0, shipped 0.5.0), wi-c in the second, wi-f
+    planned in the first and carried to the second, wi-e in none."""
+    store = project.stores[0]
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write(WAVES)
+    with (store / "edges" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write("".join(f"- {{from: wi-{i}, to: wave-s{w}, type: part_of}}\n" for i, w in ("a1", "b1", "c2", "f1")))
+    return project
+
+
+def _none(sid, usd, **kw):
+    """A session that names no item: a coordinator, a review."""
+    return row(sid, usd=usd, brief={"side": True, "key": sid, "items": []}, **kw)
+
+
+def test_usage_by_wave_adds_the_items_and_the_sessions_without_one(planned):
+    """wi-brain-cost-rollup-wave-version: the items' sessions, then the coordination and the reviews; a session on two
+    waves is shared, never counted twice, and what nothing says is a row of its own: the total is the ledger's."""
+    led = ledger(planned, [
+        row("one", usd=8.0, closed=["wi-a"]), row("two", usd=6.0, closed=["wi-a", "wi-c"]),   # two waves: shared
+        row("carried", usd=3.0, closed=["wi-f"]), row("loose", usd=5.0, closed=["wi-e"]),
+        _none("boss", 10.0, spawned=["one", "carried", "review"]),        # its children's waves, by their cost: 8 and 3
+        _none("review", 2.2),                                             # no item: as the session that started it
+        _none("titled", 4.0, title="Coordinator (wave 2)"), _none("lost", 1.0),
+        _none("bucket", 0.5, title="An s1 bucket, wave 9")])              # no such wave
+    rows = {r["key"]: r for r in cost.table_of(led, led.rows, "wave", "", "")}
+    first, second = 8.0 + 3.0 + 12.2 * 8 / 11, 3.0 + 3.0 + 4.0 + 12.2 * 3 / 11
+    assert rows["wave-s1"]["total"] == pytest.approx(first) and rows["wave-s2"]["total"] == pytest.approx(second)
+    assert rows["(no wave)"]["total"] == 5.0 and rows["(not attributed)"]["total"] == 1.5
+    assert rows["wave-s1"]["on_items"] == 11.0 and rows["wave-s1"]["itemless"] == pytest.approx(12.2 * 8 / 11)
+    assert (rows["wave-s1"]["items"], rows["wave-s2"]["items"]) == (1, 2) and rows["wave-s1"]["sessions"] == 4
+    assert rows["wave-s1"]["release"] == "0.5.0" and rows["wave-s2"]["title"] == "Wave two"
+    whole = sum(r["cost"] for r in led.rows)
+    for dim in ("wave", "version"):
+        table = cost.table_of(led, led.rows, dim, "", "")
+        assert sum(r["total"] for r in table) == pytest.approx(whole)
+        assert sum(r["share"] for r in table) == pytest.approx(1.0)
+        assert all(r["total"] == pytest.approx(r["on_items"] + r["itemless"]) for r in table)
+        assert sum(r["active_s"] for r in table) == pytest.approx(3600 * len(led.rows), abs=len(table))
+    late = [r for r in led.rows if r["session_id"] == "review"]   # a window never changes a session's waves
+    assert {r["key"]: round(r["total"], 6) for r in cost.table_of(led, late, "wave", "", "")} == {
+        "wave-s1": 1.6, "wave-s2": 0.6}
+
+
+def test_a_coordinators_waves_are_not_its_successors(planned):
+    """Each coordinator starts the next one: the first one's cost goes to the wave of its own lots, not to those of
+    every coordinator after it; one that started no lot takes the waves of the next that did."""
+    led = ledger(planned, [
+        _none("first", 10.0, spawned=["lot", "second"]), row("lot", usd=1.0, closed=["wi-a"]),
+        _none("second", 50.0, spawned=["third"]), _none("third", 20.0, spawned=["late"]),
+        row("late", usd=4.0, closed=["wi-c"])])
+    rows = {r["key"]: r["total"] for r in cost.table_of(led, led.rows, "wave", "", "")}
+    assert rows == {"wave-s1": 11.0, "wave-s2": 74.0}
+    led = ledger(planned, [_none("first", 10.0, spawned=["lot", "second"]), row("lot", usd=1.0, closed=["wi-a"]),
+                           _none("second", 50.0, title="Coordinator (wave 2)")])   # nor when its title says its wave
+    rows = {r["key"]: r["total"] for r in cost.table_of(led, led.rows, "wave", "", "")}
+    assert rows == {"wave-s1": 11.0, "wave-s2": 50.0}
+
+
+def test_a_dropped_wave_is_no_release(planned):
+    """Its computed number is the next live wave's: its cost is not that version's."""
+    store = planned.stores[0]
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write('- {id: wave-s3, type: Milestone, status: dropped, title: "Gone", props: {kind: wave, seq: 3}}\n'
+                '- {id: wave-s4, type: Milestone, status: pending, title: "Next", props: {kind: wave, seq: 4}}\n'
+                '- {id: wi-g, type: WorkItem, status: dropped, title: "G", props: {}}\n'
+                '- {id: wi-h, type: WorkItem, status: done, title: "H", props: {}}\n')
+    with (store / "edges" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write("- {from: wi-g, to: wave-s3, type: part_of}\n- {from: wi-h, to: wave-s4, type: part_of}\n")
+    led = ledger(planned, [row("g", usd=7.0, closed=["wi-g"]), row("h", usd=2.0, closed=["wi-h"])])
+    assert {r["key"]: r["total"] for r in cost.table_of(led, led.rows, "version", "", "")} == {
+        "0.5.2": 2.0, "(dropped waves)": 7.0}
+    text = "\n".join(cost.render_report(cost.report(led, "", "", "wave")))
+    assert next(x for x in text.splitlines() if "wave-s3" in x).split()[-2:] == ["dropped", "Gone"]
+
+
+def test_two_rows_of_a_session_weigh_what_they_cost(planned):
+    led = ledger(planned, [row("moved", usd=100.0, closed=["wi-a"]), row("moved", usd=1.0, closed=["wi-c"]),
+                           row("half", usd=3.0, closed=["wi-a"]), _none("half", 4.0)])
+    rows = {r["key"]: r for r in cost.table_of(led, led.rows, "wave", "", "")}
+    assert (rows["wave-s1"]["total"], rows["wave-s2"]["total"]) == (pytest.approx(107.0), pytest.approx(1.0))
+    assert rows["wave-s1"]["itemless"] == 0.0   # a session that served an item, though one of its rows names none
+
+
+def test_usage_by_version_adds_the_waves_that_ship_as_it(planned, capsys):
+    led = ledger(planned, [row("one", usd=8.0, closed=["wi-a"]), row("three", usd=2.0, closed=["wi-c"]),
+                           _none("lost", 1.0)])
+    rows = {r["key"]: r for r in cost.table_of(led, led.rows, "version", "", "")}
+    assert rows["0.5.0"]["total"] == 8.0 and rows["0.5.0"]["waves"] == ["wave-s1"]   # what it shipped as, not 0.4.0
+    assert rows["0.5.1"]["total"] == 2.0 and rows["(not attributed)"]["total"] == 1.0   # the next patch: computed
+    text = "\n".join(cost.render_report(cost.report(led, "", "", "wave")))
+    assert "By wave: its items' sessions, then those with no item (coordination, reviews)" in text
+    assert "wave-s1" in text and "0.5.0" in text and "Wave one" in text
+    json.dumps(cost.report(led, "", "", "version"))
+
+
+def test_cli_usage_by_tree_wave_and_version(planned, capsys):
+    rows = [row("one", usd=8.0, closed=["wi-a"], folder=str(planned.root)),
+            _none("boss", 2.0, spawned=["one"], folder=str(planned.root))]
+    usage.save({r["session_id"]: r for r in rows})
+    for dim, said in (("tree", "boss"), ("wave", "wave-s1"), ("version", "0.5.0")):
+        assert cli.main(["--root", str(planned.root), "usage", "--by", dim, "--since", "2026-10-01", "--no-scan"]) == 0
+        out = capsys.readouterr().out
+        assert f"By {dim}" in out and said in out and "$10.00" in out
+
+
+def test_a_brain_without_waves_puts_its_items_in_the_row_of_no_wave(project):
+    led = ledger(project, [row("one", usd=8.0, closed=["wi-a"]), _none("boss", 2.0, spawned=["one"])])
+    assert {r["key"]: r["total"] for r in cost.table_of(led, led.rows, "wave", "", "")} == {
+        "(no wave)": 10.0}
+
+
+def test_a_session_with_two_rows_is_counted_whole(planned):
+    """The ledger's key is a transcript: a session whose folder changed has two rows. --by tree lost the first one's
+    cost ($64.86 of $2,475.76 on a real ledger)."""
+    led = ledger(planned, [_spent("moved", 5.0, 1.0, fails=1, spawned=["kid"]), _spent("moved", 7.0, fails=2),
+                           row("kid", usd=2.0, closed=["wi-a"])])
+    rows = cost.table_of(led, led.rows, "tree", "", "")
+    assert [(r["key"], r["total"], r["cost"]["own"], r["fails"], r["sessions"]) for r in rows] == [
+        ("moved", 15.0, 12.0, 3, 2), ("kid", 2.0, 2.0, 0, 1)]
+    (wave,) = cost.table_of(led, led.rows, "wave", "", "")
+    assert (wave["key"], wave["total"], wave["sessions"]) == ("wave-s1", 15.0, 2)
+
+
+def test_a_title_names_a_wave_by_its_id_or_its_number(planned):
+    plans = ledger(planned, []).plans
+    for title, wid in (("Coordinator (wave 2)", "wave-s2"), ("Vague s1: the train", "wave-s1"),
+                       ("wave-s2, lot A", "wave-s2"), ("Closes wave 1.", "wave-s1"), ("Wave #2", "wave-s2"),
+                       ("wave 1.2 notes", None), ("two waves", None), ("wave 7", None)):
+        assert usage_tables.named_wave(title, plans) == (("demo", wid) if wid else None), title
+    both = {**plans, "other": plans["demo"]}   # two projects hold it: its own, else nobody says which
+    assert usage_tables.named_wave("wave 2", both) is None
+    assert usage_tables.named_wave("wave 2", both, "other") == ("other", "wave-s2")
