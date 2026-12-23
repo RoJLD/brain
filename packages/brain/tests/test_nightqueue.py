@@ -745,7 +745,8 @@ def test_a_nights_session_may_not_merge_a_pr_from_either_shell(lots):
 @pytest.mark.parametrize("shell", ["Bash", "PowerShell"])
 @pytest.mark.parametrize("command, denied", [
     ("gh pr merge 12 --squash", True), ("gh pr merge", True), ("gh pr -R acme/lab merge 12", True),
-    ("gh pr --repo acme/lab merge 12", True), ("gh pr -R acme/lab merge", True), ("gh api -X PUT repos/acme/lab/pulls/12/merge", True),
+    ("gh pr --repo acme/lab merge 12", True), ("gh pr -R acme/lab merge", True), ("gh pr -Racme/lab merge 12", True), ("gh pr --repo=acme/lab merge 12", True),
+    ("gh api graphql --input merge.json", True), ("gh api graphql -F query=@merge.graphql", True), ("gh api -X PUT repos/acme/lab/pulls/12/merge", True),
     ("gh api repos/acme/lab/merges -f base=main -f head=x", True),
     ("gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", True),
     ("gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'", True),

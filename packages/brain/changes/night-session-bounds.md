@@ -1,7 +1,7 @@
 section: Fixes
 
-- A night session is denied every way to merge from a shell, not `gh pr merge` alone: `gh pr -R ... merge`, `gh api` on a
-  pull request's `/merge` or a repo's `/merges`, and the GraphQL mutations that merge or turn auto-merge on.
+- A night session is denied the other ways `gh` merges, not `gh pr merge` alone: `gh pr -R ... merge`, `gh api` on a pull
+  request's `/merge` or a repo's `/merges`, and `gh api graphql`, which can read a merge from a file.
 - What a night lot's turn leaves running is stopped once the turn has ended, not only when it passes its bound: a tool left
   in the background ran on beside the next lot. It has 630 seconds to end by itself first, so that the jobs the engine
   starts at a session's end (the memory's sync) are not cut; the digest says when something was stopped. On Linux and

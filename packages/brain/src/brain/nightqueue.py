@@ -98,11 +98,10 @@ QUOTA_FRESH = timedelta(minutes=60)   # brain.governor.DEFAULTS fresh_minutes
 RUN_LOCK = "night"   # one run at a time: brain night run holds it from its start to its digest
 QUEUE_LOCK, QUEUE_LOCK_TTL, QUEUE_LOCK_WAIT = "night-queue", 30, 30   # seconds; an edit of the queue file
 # what a night's session may not run, whatever its permission mode: the night's own gate merges (brain.nightgate)
-# in both shells: gh pr merge (its -R before the verb too), and gh api on a pull's /merge, a repo's /merges, a graphql
-# mutation that merges or turns auto-merge on. A rule reads the command's text and is no wall: a PR a lot merged itself
+# in both shells: gh pr merge (its -R before the verb too), gh api on a pull's /merge or a repo's /merges, and any graphql
+# call, since one can read its mutation from a file. A rule reads the command's text and is no wall: a PR a lot merged itself
 # another way is flagged by the gate. A trailing « * » covers the bare command only when it is the rule's one wildcard
-MERGES = ("gh pr merge *", "gh pr -R * merge*", "gh pr --repo * merge*", "gh api */merge*", "gh api *mergePullRequest*",
-          "gh api *AutoMerge*", "gh api *mergeBranch*")
+MERGES = ("gh pr merge *", "gh pr -R* merge*", "gh pr --repo* merge*", "gh api */merge*", "gh api *graphql*")
 NO_MERGE = tuple(f"{shell}({command})" for shell in ("Bash", "PowerShell") for command in MERGES)
 
 
