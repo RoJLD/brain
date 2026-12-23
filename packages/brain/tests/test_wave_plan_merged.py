@@ -137,7 +137,7 @@ def registry(engine, monkeypatch):
     """The project's repos, as brain.projects names them: the engine built here."""
     repos = [SimpleNamespace(name="engine", path=engine)]
     monkeypatch.setattr(wave_cmd, "_project_repos", lambda args, root: repos)
-    monkeypatch.setattr(next_cmd, "_repos", lambda args, root: repos)
+    monkeypatch.setattr(next_cmd, "_repos", lambda args, root, errors: repos)
     return repos
 
 
@@ -331,6 +331,20 @@ def test_a_broken_catalog_is_said_without_a_traceback(root, registry, monkeypatc
     for command in (["wave", "plan", "1.1.0"], ["wave", "propose"], ["next"]):
         assert cli.main(["--root", str(root), *command]) == 0
     assert "not readable" not in capsys.readouterr().err
+
+
+def test_next_says_a_bad_repos_entry_in_its_errors(root, monkeypatch, capsys):
+    """A malformed ``repos:`` of the registry: no merge is read, told from nothing merged, as brain next --all says."""
+    (root / "projects.yaml").write_text("desk:\n  root: .\n  repos: [3]\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(root / "projects.yaml"))
+    why = "the merged items could not be read (project desk: repos[0]: a path, or a mapping with a path)"
+    assert cli.main(["--root", str(root), "next", "--json"]) == 0
+    out, err = capsys.readouterr()
+    data = json.loads(out)
+    assert data["merged"] is None and data["errors"] == [f"{why}: they count open"]
+    assert err.count("repos[0]") == 1 and f"brain next: {why}: they count open" in err
+    assert cli.main(["--root", str(root), "next", "--all", "--json"]) == 0
+    assert f"desk: {why}" in json.loads(capsys.readouterr().out)["errors"]
 
 
 def test_a_repo_with_no_fragment_folder_maps_nothing_in_the_overlay(root, engine, tmp_path):

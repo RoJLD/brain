@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import (ageing, faults, lots, nextrelease, planclaims, priorities, projects, queue, ready, releasedeps,
                 reviewowed, waves)
-from ._common import _kinds, _project, _repos, _store, _whole
+from ._common import _kinds, _project, _store, _whole
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 56   # its usage lines' place in brain --help's epilog
@@ -35,8 +35,9 @@ USAGE = """\
                  first PR that tipped it and why (release_check --preview of the engine checkout's origin/main,
                  brain.nextrelease; advisory); the items merged but not closed (brain wave close-merged's mapping,
                  git only) count done, said in one line, those still holding work kept open, as are the life
-                 items, left to their owner (an unreadable typology catalog: every merged item counts open, said on
-                 stderr; --json: errors); the lots without the hot files by history (brain wave plan reads them);
+                 items, left to their owner (an unreadable typology catalog or a bad repos: entry: every merged item
+                 counts open, said on stderr; --json: errors); the lots without the hot files by history (brain wave
+                 plan reads them);
                  last, the lane of the priorities proposed and not validated (by level, the first ones: brain
                  item priority validates them; --json: proposals);
                  with claims on (config.json coordination.claims, brain claims), an item another worker holds is
@@ -60,6 +61,19 @@ USAGE = """\
 """
 
 
+def _unread(exc: Exception) -> str:
+    return f"the merged items could not be read ({exc}): they count open"
+
+
+def _repos(args, root: Path, errors: list[str]) -> list[projects.Repo]:
+    """The project's repos; none when its ``repos:`` holds a bad entry, said in ``errors``."""
+    try:
+        return projects.repos_of(_project(args, root))
+    except projects.RepoError as exc:
+        errors.append(_unread(exc))
+        return []
+
+
 def _merged(args, root: Path, store: Path, pl: waves.Plan, repos: list, errors: list[str]) -> tuple[dict, dict]:
     """The current wave's items merged but not closed (brain.lots.merged_of): counted done in brain next too. A typology
     catalog that cannot be read (a broken install) reads none, said in ``errors``: no telling which are their owner's
@@ -70,7 +84,7 @@ def _merged(args, root: Path, store: Path, pl: waves.Plan, repos: list, errors: 
     try:
         kinds = _kinds(args, root, store)
     except ValueError as exc:
-        errors.append(f"the merged items could not be read ({exc}): they count open")
+        errors.append(_unread(exc))
         return {}, {}
     return lots.merged_of(pl, pend[0], repos, kinds)   # a repo git cannot read is skipped there, its items open
 
@@ -119,11 +133,11 @@ def cmd_next(args, root: Path) -> int:
     if args.all or args.scope:
         return cmd_all(args, root)
     store = _store(args, root)
-    repos = [(r.name, r.path) for r in _repos(args, root)]
+    errors: list[str] = []   # why the merged items were not read, on stderr and in --json (as brain next --all's)
+    repos = [(r.name, r.path) for r in _repos(args, root, errors)]
     view = planclaims.read(root, store, _name(args, root))   # off at one seat: nothing read (wi-brain-claims-planner)
     gate = releasedeps.read(root)
     pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
-    errors: list[str] = []   # what could not be read, said on stderr and in --json (as brain next --all's)
     merged = _merged(args, root, store, pl, repos, errors)
     for line in errors:
         print(f"brain next: {line}", file=sys.stderr)

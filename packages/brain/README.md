@@ -878,8 +878,9 @@ wave's first round, and that line; it counts the merged items done too (its wave
 groups), said in one line, and the ones kept open, or left to their owner, in others. When the typology catalog
 cannot be read (a broken install), no life item can be told: `brain next` goes on with every merged item counted open
 and says so on stderr (`--json`: `errors`), as `brain next --all` does in its own `errors`, while `brain wave plan` and
-`propose` stop with the reason, unless they read no merge. Its lots leave the hot files by history aside (one
-`git log --numstat` a repo on every call: `brain wave plan` reads them).
+`propose` stop with the reason, unless they read no merge. `brain next` says a bad entry in the project's `repos:` the
+same way. Its lots leave the hot files by history aside (one `git log --numstat` a repo on every call: `brain wave plan`
+reads them).
 
 `brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]`
 measures a wave at its close, at zero token (`brain.waveretro`, [docs/wave-retro.md](docs/wave-retro.md)): over the
