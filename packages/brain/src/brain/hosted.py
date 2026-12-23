@@ -25,10 +25,14 @@ A host may itself be hosted: the scope is resolved up the chain at any depth, ea
 hold), so a sub-project of a hosted project is the slice of its slice. A chain that comes back on itself is refused.
 
 :func:`scope_of` answers every project: its own first store when it declares no backlog (``scope.where`` None: every
-item), the host's store and the chained filter when it does, a clean refusal (:class:`HostedError`, the commands exit
-2) when it has neither a store that holds a schema nor a backlog. The planning commands read through it today (brain
-wave plan, propose, placements and next: a filtered brain.waves.Plan, the cutter, the ranking and the placements
-unchanged); the other readers keep the project's own stores until they do (wi-brain-scope-resolver-everywhere).
+item; as before, whether that store exists or not), the host's store and the chained filter when it does, a clean
+refusal (:class:`HostedError`, the commands exit 2) when the backlog cannot be resolved (a bad entry, a host that is not
+loaded, a cycle, a chain that ends at no store). The planning commands read through it today (brain wave plan,
+propose, placements and next: a filtered brain.waves.Plan, the cutter, the ranking and the placements unchanged; the
+host's items stay their context, so a slice item placed after a host item keeps that constraint); the other readers
+keep the project's own stores until they do (wi-brain-scope-resolver-everywhere), and a project with neither a store
+nor a backlog is refused there. A hosted project has a root of its own: at a root another project holds it is not
+loaded (it would need a store of its own there, which it may not declare).
 """
 
 from __future__ import annotations
@@ -108,6 +112,14 @@ class Scope:
             return f"scope: {self.project}'s store{where}"
         via = f" through {', '.join(self.chain[1:-1])}" if len(self.chain) > 2 else ""
         return f"scope: {self.project}, in {self.host}'s store{via}{where}"
+
+
+def own_nodes(plan: waves.Plan) -> dict[str, dict]:
+    """The plan's nodes without the work items outside its scope (all of them for a whole store): what lists a
+    slice's own items alone (brain next's priority lane and review debts)."""
+    if plan.scope is None:
+        return plan.nodes
+    return {k: n for k, n in plan.nodes.items() if n.get("type") != "WorkItem" or plan.is_item(k)}
 
 
 def as_dict(scope: Scope | None) -> dict:
@@ -221,6 +233,49 @@ def declared(p: projects.Project) -> dict | None:
     return getattr(p, "backlog", None)
 
 
+def for_command(p: projects.Project | None, root: Path, given: Path | None = None,
+                where: list[str] | None = None) -> Scope:
+    """The slice a planning command reads (brain.commands._common._plan_scope): ``p``'s scope (:func:`scope_of`), or
+    with ``given`` (``--store``'s path) that store in place of the scope's, ``p``'s filter kept (``p`` None: a store no
+    registered project names, read whole), then narrowed by ``where`` (``--where K=V``). :class:`HostedError` when it
+    cannot be resolved."""
+    clause = where_of(where)
+    if given is None:
+        return scope_of(p, p.registry_dir or root).narrowed(clause)
+    sc = scope_of(p, p.registry_dir or root) if p is not None and declared(p) is not None else None
+    name = p.name if p is not None else ""
+    return Scope(name, given, sc.where if sc else None, "", [name] if name else [], _repos(p) if p else [],
+                 root).narrowed(clause)
+
+
+def refusal(p: projects.Project, root: Path, what: str) -> str:
+    """Why ``what`` (a wave command that acts on whole waves) is refused for a hosted project ``p``: its waves are its
+    host's, the final one of its chain (named even when the chain cannot be resolved: its backlog.in then)."""
+    try:
+        host = scope_of(p, p.registry_dir or root).owner
+    except HostedError:
+        host = str((declared(p) or {}).get("in") or "?").partition(":")[0]
+    return (f"brain: {what}: project {p.name} is hosted in {host}'s store (backlog: in the registry): its waves are "
+            f"{host}'s; run it there (--project {host}), or plan the slice (brain wave plan --open, propose, "
+            "placements, next)")
+
+
+def chain_errors(loaded: dict[str, projects.Project], root: Path | None = None) -> list[str]:
+    """The registry check's half that reads more than an entry (brain check --all): each hosted project's chain
+    resolved, its host loaded and no cycle; a host store missing on this machine is left to the planner's refusal (a
+    registry is checked where its stores may not be checked out)."""
+    out = []
+    for p in loaded.values():
+        if declared(p) is None or errors(f"project {p.name}", declared(p)):   # an entry's own errors: said apart
+            continue
+        try:
+            scope_of(p, root)
+        except HostedError as exc:
+            if "has no graph store" not in str(exc):
+                out.append(str(exc))
+    return out
+
+
 def scope_of(p: projects.Project, root: Path | None = None) -> Scope:
     """Where ``p``'s backlog lives (see the module's docstring); :class:`HostedError` when it cannot be resolved."""
     reg = projects.load(root) if declared(p) is not None else {}
@@ -233,13 +288,9 @@ def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str])
                           f"({' -> '.join([*seen, p.name])}): a host chain ends at a project with a store")
     seen = [*seen, p.name]
     entry = declared(p)
-    if entry is None:
+    if entry is None:   # its own store, as before (a missing one too: the resolver everywhere refuses it later)
         store = projects.stores_of(p)[0]
-        if len(seen) == 1 and not (store / "schema.yaml").is_file():
-            raise HostedError(f"project {p.name}: no graph store at {store.as_posix()} and no backlog key: declare "
-                              f"its store (stores:) or where its items live (backlog: {{in, where}}, brain projects "
-                              "--keys)")
-        if not (store / "schema.yaml").is_file():
+        if len(seen) > 1 and not (store / "schema.yaml").is_file():
             raise HostedError(f"project {seen[0]}: its host {p.name} has no graph store at {store.as_posix()}")
         return Scope(p.name, store, None, "", seen, _repos(p), p.root)
     found = errors(f"project {p.name}", entry)

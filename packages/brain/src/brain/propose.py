@@ -182,8 +182,10 @@ def _waves_text(ns) -> str:
 class _Fill:
     """The fill of the windows: where each item goes, what is left out and why, the questions."""
 
-    def __init__(self, plan: waves.Plan, pls: dict[str, placement.Placement], windows: list[int], cap: dict):
+    def __init__(self, plan: waves.Plan, pls: dict[str, placement.Placement], windows: list[int], cap: dict,
+                 fixed: dict[str, int] | None = None):
         self.plan, self.pls, self.windows, self.cap = plan, pls, windows, cap
+        self.fixed = dict(fixed or {})   # a hosted slice: its host's items composed in a wave, at its place (never drafted)
         self.at: dict[str, int] = {p.item: p.pin for p in pls.values()   # a standing item: the batch, never a place
                                    if p.status == "composed" and p.pin and not _standing(plan, p.item)}
         self.out: dict[str, str] = {}
@@ -271,7 +273,7 @@ class _Fill:
     def unmet(self, i: str, k: int) -> str:
         """Why ``i`` may not go in wave ``k`` for its prerequisites ('': it may)."""
         for d, strict in _prereqs(self.plan, self.pls, i):
-            w = self.at.get(d)
+            w = self.where(d)
             if w is None or w > k or (strict and w == k):
                 return (f"after: {d} not placed in a wave before s{k}" if strict
                         else f"dependency: {d} not placed before s{k}")
@@ -281,8 +283,12 @@ class _Fill:
 
     def _chain(self, i: str, k: int, seen: frozenset = frozenset()) -> int:
         """The longest chain of items in wave ``k`` that ends at ``i`` (a cycle, of composed items, followed once)."""
-        here = [d for d in self.plan.blockers(i) if self.at.get(d) == k and d not in seen and d != i]
+        here = [d for d in self.plan.blockers(i) if self.where(d) == k and d not in seen and d != i]
         return 1 + max((self._chain(d, k, seen | {i}) for d in here), default=0)
+
+    def where(self, i: str) -> int | None:
+        """The wave place of ``i``: drafted or composed, else its host's composed place (a hosted slice), else None."""
+        return self.at.get(i, self.fixed.get(i))
 
     def fits(self, k: int, i: str, force: bool = False) -> bool:
         used = self.placed[k]
@@ -742,7 +748,7 @@ def propose(store: Path, root: Path | None = None, n: int = 3, start: str = "", 
     base = placement._Ctx.of(plan).pos.get(wid, len(plan.waves))
     windows = list(range(base + 1, base + 1 + max(1, n)))
     cap = capacity(plan, items, pts, seen=not (scope is not None and scope.hosted))
-    fill = _Fill(plan, pls, windows, cap)
+    fill = _Fill(plan, pls, windows, cap, _fixed(plan))
     standing, every = _open(plan)
     fill.run(fill.exclude([i for i in every if pls[i].status != "composed"], every))
     caps = lots.caps_in_force(root, project, at_once)
@@ -751,8 +757,19 @@ def propose(store: Path, root: Path | None = None, n: int = 3, start: str = "", 
     drafted = _waves(plan, st, pls, fill, wid, standing, caps["at_once"], cap, ceiling)
     out = _out(plan, fill)
     questions = _questions(pls, fill)
-    return Proposal(plan.label(wid) or wid, cap, drafted, out, questions, _checks(plan, fill, pls), merged,
-                    _eras(plan, pls, fill), _risks(drafted, cap))
+    return Proposal(plan.label(wid) or wid, cap, drafted, out, questions, _checks(plan, fill, pls),
+                    [i for i in merged if plan.is_item(i)], _eras(plan, pls, fill), _risks(drafted, cap))
+
+
+def _fixed(plan: waves.Plan) -> dict[str, int]:
+    """A hosted slice's context (brain.hosted): its host's open items composed in a wave, at that wave's place; a
+    slice item that waits on one is drafted after it. {} for a whole store."""
+    if plan.scope is None:
+        return {}
+    host = [k for k, n in plan.nodes.items() if n.get("type") == "WorkItem" and not plan.is_item(k)
+            and plan.status(k) in waves.OPEN]
+    pls = placement.placements(plan, host) if host else {}
+    return {k: p.pin for k, p in pls.items() if p.status == "composed" and p.pin}
 
 
 def _open(plan: waves.Plan) -> tuple[list[str], list[str]]:
@@ -820,9 +837,9 @@ def _order_checks(plan: waves.Plan, fill: _Fill, pls) -> list[str]:
     while one is in no drafted wave (a pin's; a composed item is the plan's fact: a question says it)."""
     drafted = {i: k for i, k in fill.at.items() if pls[i].status != "composed"}
     return [f"{i} (s{k}) {'not after' if strict else 'before'} its prerequisite {d} "
-            + (f"(s{fill.at[d]})" if d in fill.at else "(in no drafted wave)")
+            + (f"(s{fill.where(d)})" if fill.where(d) is not None else "(in no drafted wave)")
             for i, k in drafted.items() for d, strict in _prereqs(plan, pls, i)
-            if d not in fill.at or fill.at[d] > k or (strict and fill.at[d] == k)]
+            if fill.where(d) is None or fill.where(d) > k or (strict and fill.where(d) == k)]
 
 
 def _twice(fill: _Fill) -> list[str]:
@@ -887,7 +904,8 @@ def _ids_of(w, path: Path) -> set[str]:
 
 def render(prop: Proposal, every: bool = False) -> list[str]:
     cap = prop.capacity
-    lines = [f"brain wave propose: {len(prop.waves)} wave(s) after {prop.start}, at zero token, writes nothing; "
+    after = f"after {prop.start}" if prop.start else "from the first place (the store has no wave)"
+    lines = [f"brain wave propose: {len(prop.waves)} wave(s) {after}, at zero token, writes nothing; "
              f"capacity {cap['items']} items and {cap['points']} points a wave ({cap['basis']}), "
              f"{cap['quick_wins']} place(s) kept for quick wins"]
     if prop.merged:
@@ -912,7 +930,7 @@ def render(prop: Proposal, every: bool = False) -> list[str]:
 
 def _wave_lines(w: Wave) -> list[str]:
     s = w.size
-    out = [f"{w.id} ({w.release or '?'}, {w.kind}): {s['items']}/{s['of_items']} items, "
+    out = [f"{w.id} ({w.release or 'no release yet'}, {w.kind}): {s['items']}/{s['of_items']} items, "
            f"{s['points']}/{s['of_points']} points" + (f"; doors: {', '.join(w.doors)} (an ADR with Scope and Target "
                                                        "compatibility each)" if w.doors else "")]
     if w.standing:

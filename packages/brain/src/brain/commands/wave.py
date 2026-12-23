@@ -132,8 +132,9 @@ USAGE = """\
                  checks and the risks; --against an earlier --json says what moved; writes nothing; a store with no
                  wave drafted from the first place
   A hosted project (its backlog: in the registry, brain.hosted): plan, propose and placements read its slice of its
-                 host's store (propose at the default capacity); the other wave commands refuse it (exit 2) and name
-                 the host, whose waves they are
+                 host's store, the host's items its context (propose at the default capacity); --store PATH reads that
+                 store instead, the slice's filter kept; the other wave commands, which act on whole waves, refuse it
+                 (exit 2) and name the last host of its chain, whose waves they are
 """
 
 

@@ -522,12 +522,9 @@ def stores_of(p: Project) -> list[Path]:
 
 def _files(p: Project) -> dict[str, list[Path]]:
     """The files a project writes at its root, by kind (:func:`stores_of`); its decision logs are those research_graph
-    covers for its first store (its defaults when it gets no option: brain.projects.layout). A hosted project
-    (``backlog:``, brain.hosted) writes no store at its root: its items are its host's."""
-    logs = list(p.decision_logs)
-    if p.backlog is not None:
-        return {"store": [], "journal": list(p.journals), "decision log": logs}
+    covers for its first store (its defaults when it gets no option: brain.projects.layout)."""
     stores = stores_of(p)
+    logs = list(p.decision_logs)
     if uses_defaults(p, stores[0]):
         logs += [p.root / d for d in GRAPH_DECISIONS]
     return {"store": stores, "journal": list(p.journals), "decision log": logs}
@@ -537,12 +534,12 @@ def _claims(p: Project, entry: dict, held: dict[str, tuple[str, str]]) -> list[s
     """Why ``p``, at a root a project registered before it owns, cannot be loaded: a store, journal or decision log
     it does not declare (the defaults are the owner's), or a file a project registered there before it holds, of any
     kind (a journal that is the owner's decision log), or a decision log outside the root (a decision's anchor is a
-    path inside it). A hosted project declares no store: its items are its host's (:func:`_files`)."""
+    path inside it). A hosted project (brain.hosted) is never loaded there: it may declare no store of its own."""
     owner = p.shares_root_with
+    if p.backlog is not None:
+        return [_shared_hosted(p.name, owner)]
     errors = []
     for key, kind in (("stores", "store"), ("journal", "journal"), ("decisions", "decision log")):
-        if key == "stores" and p.backlog is not None:
-            continue
         if not _paths(entry.get(key)):
             errors.append(f"project {p.name}: shares its root with {owner}: it declares no {kind} of its own (the "
                           f"default is {owner}'s: give it {key}:)")
@@ -990,7 +987,7 @@ def view_clashes(projs: list[Project]) -> dict[tuple[str, str], str]:
     taken: dict[str, dict[str, tuple[str, Path]]] = {}
     for p in projs:
         views = taken.setdefault(_norm(p.root), {})
-        for store in _files(p)["store"]:   # a hosted project's are its host's: none of its own
+        for store in stores_of(p):
             folder = views_dir(p, store)
             other, theirs = views.setdefault(_norm(folder), (p.name, store))
             if (other, _norm(theirs)) != (p.name, _norm(store)):
@@ -1084,6 +1081,9 @@ def check(root: Path | None = None) -> list[str]:
     loaded, refused = _load(root)
     for _, why in refused.values():
         errors += why
+    from . import hosted
+    errors += hosted.chain_errors(loaded, root)
+    errors += [_shared_hosted(p.name, o) for p in loaded.values() for o in _sharers(p, loaded) if p.backlog is not None]
     for p in loaded.values():
         try:
             repos = repos_of(p)
@@ -1094,6 +1094,16 @@ def check(root: Path | None = None) -> list[str]:
             errors += formats.check_project(f"project {p.name}", {"formats": p.formats, "migrations": p.migrations},
                                             {r.name: r.path for r in repos}, repos[0].name if repos else "")
     return errors + list(view_clashes(holders(root)).values())
+
+
+def _shared_hosted(name: str, other: str) -> str:
+    return (f"project {name}: hosted (backlog:), it shares its root with {other}: a hosted project has a root of its "
+            "own (its store would be the other's: brain.hosted)")
+
+
+def _sharers(p: Project, loaded: dict[str, Project]) -> list[str]:
+    """The other loaded projects registered at ``p``'s root."""
+    return [n for n, q in loaded.items() if n != p.name and _norm(q.root) == _norm(p.root)]
 
 
 def _backlog_errors(where: str, entry: dict) -> list[str]:

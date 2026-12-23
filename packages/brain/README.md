@@ -2758,15 +2758,24 @@ kiosk:
   strict mode, as in CI) and refuses the project wherever it is resolved, since skipping a clause would widen or narrow
   the slice in silence. A later engine's clause lands in a registry once every machine runs that engine; an engine
   before this key notes the key and plans nothing for the project, as before.
-- A hosted project declares no `stores:` (`brain check --all` refuses both), and at a root it shares it declares its
-  own journal and decision log, no store.
+- A hosted project declares no `stores:` (`brain check --all` refuses both) and has a root of its own: at a root
+  another project holds, it is not loaded (`brain check --all` says so), since its store there would be the other's.
+- `brain check --all` also resolves each host chain: a host that is not a loaded project, or a chain that comes back
+  on itself, is an error there (a host store missing on the machine that checks is left to the planner's refusal).
 
 `brain wave plan`, `brain wave propose`, `brain wave placements` and `brain next` read a project through this scope:
 its own store, or its host's store with its filter (a filtered `brain.waves.Plan`: the cutter, the ranking and the
 placements unchanged; a prerequisite outside the slice is still read, never planned), its host's records, claims and
-`config.json`, its own repos then its hosts'. A project with neither a store that holds a schema nor a backlog is
-refused, exit 2, with what to declare. The host's waves stay the host's: `brain wave add`, `close`, `check`,
-`close-merged`, `rename`, `import` and `retro` refuse a hosted project (exit 2) and name the host; its own waves come
+`config.json`, its own repos then its hosts'. The host's items stay the context: a slice item placed after or with a
+host item keeps that placement, and `propose` drafts a slice item that depends on a host item the host placed in a
+wave after that wave. A backlog that cannot be resolved (a bad entry, a host not loaded, a cycle, a chain that ends
+at no store) is refused, exit 2, with why; a project without a backlog reads its own store as before. `--store PATH`
+reads that store in place of the scope's, the project's filter kept. `brain next` on a hosted slice says the scope in
+its first line (`--json`: `scope`, and `host`), points at the host for its waves (`brain --project <host> next`), and
+shows the lots of the slice's open items in no wave (as `brain wave plan --open` cuts them, its merges read the same
+way) when the host's current wave holds none of them; its priority lane and its review debts are the slice's alone.
+The host's waves stay the host's: `brain wave add`, `close`, `check`, `close-merged`, `rename`, `import` and `retro`,
+which act on whole waves, refuse a hosted project (exit 2) and name the last host of its chain; its own waves come
 later. Every other command still reads a project's own stores.
 
 ### Project ids: aliases, labels, tombstones

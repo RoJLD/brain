@@ -798,6 +798,9 @@ def render_next(rep: dict, explain: bool = False, slot: bool = True) -> list[str
     """brain next's text; ``explain``: each carried and startable item's score parts under it (brain.ranking)."""
     owner = rep["owner"]
     cur = rep["current"]
+    host = rep.get("host")   # a hosted slice's (brain.hosted): the waves are its host's, never closed from the slice
+    if host and cur is None:
+        return [f"No open wave in {host}'s store: its waves are {host}'s (brain --project {host} next)"]
     if cur is None and rep.get("waves"):
         return [f"No open wave: all {rep['waves']} wave(s) are closed (reached or dropped); plan the next one: brain "
                 f"wave add --parent MS (its release computed)"]
@@ -806,7 +809,8 @@ def render_next(rep: dict, explain: bool = False, slot: bool = True) -> list[str
                 "them from the items' props.wave)"]
     out = _current_lines(cur, owner, explain, slot)
     if not cur["open"]:
-        out.append(f"  nothing open: close it with its version PR (brain wave close {cur['release']})")
+        out.append(f"  nothing of this slice open: the wave is {host}'s (brain --project {host} next)" if host else
+                   f"  nothing open: close it with its version PR (brain wave close {cur['release']})")
     nxt = rep["next"]
     if nxt:
         out.append("Next: " + _wave_head(nxt))

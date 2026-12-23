@@ -164,17 +164,150 @@ def test_a_store_with_no_wave_is_drafted_from_the_first_place(reg, capsys):
     assert "--open plans the open items in no wave" in capsys.readouterr().err
 
 
-def test_a_project_with_no_store_and_no_backlog_is_refused_cleanly(reg, capsys):
-    for argv in (["--project", "orphan", "wave", "plan"], ["--project", "orphan", "next"]):
-        with pytest.raises(SystemExit) as exc:
-            cli.main(argv)
-        assert exc.value.code == 2
-        assert "project orphan: no graph store at" in capsys.readouterr().err
-    assert cli.main(["--project", "shop", "wave", "add"]) == 2   # its waves are its host's
-    assert "project shop is hosted in acme's store" in capsys.readouterr().err
+def test_a_project_without_a_backlog_plans_its_own_store_as_before(reg, capsys, tmp_path, monkeypatch):
+    """No refusal for a project that declares no backlog: a missing store reads as an empty one, as before (the clean
+    refusal of a project with neither comes with the resolver everywhere)."""
+    assert cli.main(["--project", "orphan", "wave", "plan"]) == 1
+    assert "no open wave in" in capsys.readouterr().err
+    assert cli.main(["--project", "orphan", "next"]) == 0
+    assert capsys.readouterr().out.startswith("No open wave")
+    bare = tmp_path / "bare"   # an unregistered folder: the default project
+    bare.mkdir()
+    monkeypatch.chdir(bare)
+    assert cli.main(["--root", str(bare), "next"]) == 0
 
 
-def test_the_registry_checks_the_key_and_refuses_what_it_does_not_know(reg, monkeypatch):
+def test_the_wave_commands_that_act_on_whole_waves_refuse_a_hosted_project_and_name_its_last_host(reg, capsys):
+    for argv in (["wave", "add"], ["wave", "check", "1.0.0"], ["wave", "close", "1.0.0"], ["wave", "rename", "x"],
+                 ["wave", "import"], ["wave", "retro", "wave-s1"], ["wave", "close-merged", "1.0.0"]):
+        assert cli.main(["--project", "kiosk", *argv]) == 2, argv
+        err = capsys.readouterr().err   # kiosk's backlog names shop; the waves are acme's, the chain's last host
+        assert "project kiosk is hosted in acme's store" in err and "(--project acme)" in err, argv
+    store = reg / "acme" / "notes" / "graph"   # --store lifts the refusal: the store named is read as it is
+    assert cli.main(["--project", "shop", "--store", str(store), "wave", "check", "1.0.0"]) != 2
+
+
+def test_store_keeps_a_hosted_projects_filter_and_where_stays_within_the_slice(reg, capsys):
+    store = reg / "acme" / "notes" / "graph"
+    data = _json(capsys, ["--project", "shop", "--store", str(store), "wave", "plan", "--open", "--no-merged",
+                          "--json"])
+    assert {i for r in data["rounds"] for lot in r for i in lot["items"]} == {"wi-shop-a", "wi-shop-b", "wi-shop-c",
+                                                                             "wi-shop-dep"}
+    data = _json(capsys, ["--project", "shop", "wave", "plan", "--open", "--no-merged", "--where", "repo=acme",
+                          "--json"])   # acme's own items are not shop's: the slice's filter holds with --where
+    assert {i for r in data["rounds"] for lot in r for i in lot["items"]} == {"wi-shop-c"}
+    assert hosted.where_of(["repo=a,b", "module=M7"]) == {"all": [{"repo": ["a", "b"]}, {"module": "M7"}]}
+    assert hosted.where_of(None) is None and hosted.where_of(["repo=a"]) == {"repo": "a"}
+    for bad in ("repo", "repo=", "theme=x", "=a"):
+        with pytest.raises(hosted.HostedError):
+            hosted.where_of([bad])
+
+
+def test_open_reads_the_merges_since_the_current_release_and_counts_them_done(reg, monkeypatch):
+    from types import SimpleNamespace
+
+    from brain import closemerged, lots
+    read = []
+
+    def overlay(pl, repos, version):
+        read.append(version)
+        return closemerged.Plan(version, "", to_close={"wi-shop-a": [SimpleNamespace(ref="shop #1")]})
+    monkeypatch.setattr(closemerged, "overlay", overlay)
+    shop = hosted.scope_of(projects.get("shop"))
+    wp = lots.plan(shop.store, shop.root, "", "shop", repos=[("shop", reg / "shop")], scope=shop, open_=True)
+    assert read == ["1.0.0"]   # the current wave's release: what merged since its last tag
+    assert "wi-shop-a" not in wp.units and wp.merged["items"] == {"wi-shop-a": ["shop #1"]}
+    assert set(wp.units) == {"wi-shop-b", "wi-shop-c", "wi-shop-dep"}   # read again once the merged one is done
+    assert wp.carried == {} and wp.starvation == {} and wp.slot == {}   # no places to fill
+
+
+def test_open_and_a_wave_together_or_a_store_that_holds_its_id_are_refused(reg, capsys):
+    assert cli.main(["--project", "shop", "wave", "plan", "1.0.0", "--open"]) == 2
+    assert "a wave or --open, not both" in capsys.readouterr().err
+    work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8") + "- {id: wave-open, type: Milestone, status: pending, title: X, "
+                    "props: {kind: wave, release: 2.0.0}}\n", encoding="utf-8")
+    assert cli.main(["--project", "shop", "wave", "plan", "--open", "--no-merged"]) == 1
+    assert "the store holds a node wave-open" in capsys.readouterr().err
+
+
+def test_a_slice_reads_its_hosts_config_and_its_review_debts_alone(reg, capsys, monkeypatch):
+    monkeypatch.delenv("BRAIN_CONFIG", raising=False)   # the config.json found from the root read, not the suite's
+    (reg / "acme" / "config.json").write_text(json.dumps({"wave_plan": {"max_items": 1}}), encoding="utf-8")
+    data = _json(capsys, ["--project", "shop", "wave", "plan", "--open", "--no-merged", "--json"])
+    assert data["ceiling"]["items"] == 1   # the host's config.json, not the slice's root (it has none)
+    work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8")
+                    + "- {id: wi-acme-owed, type: WorkItem, status: done, title: owed, props: {repo: acme, "
+                    "review_owed: 'acme #9'}}\n- {id: wi-shop-owed, type: WorkItem, status: done, title: owed, "
+                    "props: {repo: shop, review_owed: 'shop #8'}}\n", encoding="utf-8")
+    assert [r["item"] for r in _json(capsys, ["--project", "shop", "next", "--json"])["review_owed"]] == ["wi-shop-owed"]
+    assert {r["item"] for r in _json(capsys, ["--project", "acme", "next", "--json"])["review_owed"]} == {
+        "wi-acme-owed", "wi-shop-owed"}
+
+
+def test_next_on_a_slice_with_nothing_in_the_hosts_wave_points_at_the_host_and_reads_the_open_merges(reg, capsys,
+                                                                                                    monkeypatch):
+    from brain import closemerged
+    read = []
+    monkeypatch.setattr(closemerged, "overlay", lambda pl, repos, version: read.append(
+        (version, waves.OPEN_WAVE in pl.members)) or closemerged.Plan(version, ""))
+    assert cli.main(["--project", "kiosk", "next"]) == 0
+    text = capsys.readouterr().out
+    assert "nothing of this slice open: the wave is acme's (brain --project acme next)" in text
+    assert "brain wave close" not in text
+    assert (("1.0.0", True)) in read   # its open lots read their merges as brain wave plan --open does
+
+
+def test_a_slice_item_keeps_its_placement_and_its_prerequisites_among_its_hosts_items(reg, capsys):
+    """A slice item after a host item, or depending on one the host placed in a wave, keeps that constraint."""
+    store = reg / "acme" / "notes" / "graph"
+    work = store / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8")
+                    + "- {id: wave-s2, type: Milestone, status: pending, title: Wave 1.0.1, props: {kind: wave}}\n"
+                    "- {id: wi-shop-later, type: WorkItem, status: todo, title: later.py, props: {repo: shop, "
+                    "place: 'after wi-acme-waved'}}\n", encoding="utf-8")
+    pls = _json(capsys, ["--project", "shop", "wave", "placements", "wi-shop-later", "--json"])
+    assert not any("names no item" in n for r in pls["items"] for n in r.get("notes", []))
+    assert pls["items"][0]["status"] != "unparsed"
+    prop = _json(capsys, ["--project", "shop", "wave", "propose", "--from", "wave-s1", "--waves", "2", "--no-merged",
+                          "--json"])
+    at = {r["id"]: w["id"] for w in prop["waves"] for r in w["items"]}
+    out = {r["id"]: r["why"] for r in prop["out"]}
+    # wi-acme-core is in no wave: its dependant waits; wi-acme-waved is in wave-s1, before the drafted waves
+    assert "wi-shop-dep" in out and "wi-acme-core" in out["wi-shop-dep"]
+    assert at.get("wi-shop-later") in ("wave-s2", "wave-s3"), out.get("wi-shop-later")
+    edges = store / "edges" / "work.yaml"
+    edges.write_text(edges.read_text(encoding="utf-8") + "- {from: wi-acme-core, to: wave-s2, type: part_of}\n",
+                     encoding="utf-8")
+    prop = _json(capsys, ["--project", "shop", "wave", "propose", "--from", "wave-s1", "--waves", "2", "--no-merged",
+                          "--json"])
+    at = {r["id"]: w["id"] for w in prop["waves"] for r in w["items"]}
+    assert at.get("wi-shop-dep") in ("wave-s2", "wave-s3")   # after the host's item placed in wave-s2, never out
+    assert "wi-acme-core" not in at   # the host's item is the host's: never drafted for the slice
+    assert not prop["checks"]
+
+
+def test_the_registry_check_resolves_the_host_chains_and_refuses_a_hosted_project_at_a_shared_root(reg):
+    f = reg / "brain" / "projects.yaml"
+    for name in "abe":
+        (reg / name).mkdir()
+    f.write_text("acme: {root: ../acme}\n"
+                 "a: {root: ../a, backlog: {in: b, where: {repo: x}}}\n"
+                 "b: {root: ../b, backlog: {in: a, where: {repo: x}}}\n"
+                 "e: {root: ../e, backlog: {in: acmee, where: {repo: shop}}}\n", encoding="utf-8")
+    errors = projects.check()
+    assert any("come back on a" in e for e in errors) and any("'acmee' is not a loaded project" in e for e in errors)
+    for text in ("acme: {root: ../acme}\nshop: {root: ../acme, journal: s/j.md, decisions: s/d.md, backlog: "
+                 f"{SHOP}}}\n", f"shop: {{root: ../acme, backlog: {SHOP}}}\nacme: {{root: ../acme}}\n"):
+        f.write_text(text, encoding="utf-8")   # a hosted project shares no root, whichever is registered first
+        assert any("a hosted project has a root of its own" in e or "is shop's" in e for e in projects.check()), text
+    f.write_text("acme: {root: ../acme}\nshop: {root: ../acme, journal: s/j.md, decisions: s/d.md, backlog: "
+                 f"{SHOP}}}\n", encoding="utf-8")
+    assert list(projects.load()) == ["acme"]   # never loaded beside its host: no second pass over acme's store
+
+
+def test_the_registry_check_refuses_a_bad_entry_and_reads_a_later_clause_as_a_note(reg, monkeypatch):
     f = reg / "brain" / "projects.yaml"
     assert projects.check() == []
     assert "backlog" in projects.KEYS and projects.get("shop").backlog["in"] == "acme"
@@ -182,12 +315,14 @@ def test_the_registry_checks_the_key_and_refuses_what_it_does_not_know(reg, monk
                  "shop: {root: ../shop, backlog: {in: acme, where: {realizes: M7}}}\n"
                  "kiosk: {root: ../kiosk, stores: [notes/graph], backlog: {in: acme, where: {repo: k}}}\n"
                  "bare: {root: ../orphan, backlog: {in: acme}}\n"
-                 "pair: {root: ../orphan, backlog: {in: acme, where: {repo: a, module: b}}}\n", encoding="utf-8")
+                 "odd: {root: ../a, backlog: {in: acme, where: {repo: a}, filter: x}}\n"
+                 "pair: {root: ../b, backlog: {in: acme, where: {repo: a, module: b}}}\n", encoding="utf-8")
     errors = projects.check()
     assert any("project shop: backlog.where: unknown clause 'realizes'" in e for e in errors)   # strict, as in CI
     assert "project kiosk: stores and backlog: a hosted project's items live in its host's store: give it one of them" \
         in errors
     assert any(e.startswith("project bare: backlog.where is required") for e in errors)
+    assert any(e.startswith("project odd: backlog: unknown key(s) filter") for e in errors)
     assert any(e.startswith("project pair: backlog.where: a clause is a mapping of one key") for e in errors)
     monkeypatch.setenv("BRAIN_STRICT", "0")   # read mode: a later engine's clause is a note, the project still refused
     assert not any("realizes" in e for e in projects.check())
@@ -195,38 +330,28 @@ def test_the_registry_checks_the_key_and_refuses_what_it_does_not_know(reg, monk
         hosted.scope_of(projects.get("shop"))
 
 
-def test_a_host_chain_that_comes_back_or_names_no_store_is_refused(reg):
+def test_the_resolver_reads_aliases_stores_and_repos_and_refuses_a_chain_it_cannot_end(reg):
     f = reg / "brain" / "projects.yaml"
     for name in "abcdef":
         (reg / name).mkdir()
-    f.write_text("acme: {root: ../acme}\n"
+    f.write_text("acme: {root: ../acme, aliases: [acme-old]}\n"
+                 "shop: {root: ../shop, backlog: {in: acme-old, where: {repo: shop}}}\n"
                  "a: {root: ../a, backlog: {in: b, where: {repo: x}}}\n"
                  "b: {root: ../b, backlog: {in: a, where: {repo: x}}}\n"
                  "c: {root: ../c, backlog: {in: acme:notes/graph, where: {repo: shop}}}\n"
                  "d: {root: ../d, backlog: {in: acme:notes/other, where: {repo: shop}}}\n"
-                 "e: {root: ../e, backlog: {in: nobody, where: {repo: shop}}}\n"
+                 "e: {root: ../e, backlog: {in: shop:notes/graph, where: {repo: shop}}}\n"
                  "f: {root: ../f, backlog: {in: orphan, where: {repo: shop}}}\n"
                  "orphan: {root: ../orphan}\n", encoding="utf-8")
+    shop = hosted.scope_of(projects.get("shop"))   # an alias names the host
+    assert shop.host == "acme" and [r.path for r in shop.repos] == [(reg / "shop").resolve(), (reg / "acme").resolve()]
     with pytest.raises(hosted.HostedError, match="come back on a"):
         hosted.scope_of(projects.get("a"))
     c = hosted.scope_of(projects.get("c"))   # <project>:<store>: one of its stores
     assert c.host == "acme" and c.store.name == "graph"
     with pytest.raises(hosted.HostedError, match="not one of acme's stores"):
         hosted.scope_of(projects.get("d"))
-    with pytest.raises(hosted.HostedError, match="'nobody' is not a loaded project"):
+    with pytest.raises(hosted.HostedError, match="shop is hosted itself"):
         hosted.scope_of(projects.get("e"))
     with pytest.raises(hosted.HostedError, match="its host orphan has no graph store"):
         hosted.scope_of(projects.get("f"))
-
-
-def test_a_hosted_project_at_its_host_root_declares_no_store_of_its_own(reg, capsys):
-    """A sub-project kept in its host's checkout: its journal and its decision log its own, no store (its items are
-    its host's), so it is loaded beside the owner and plans its slice."""
-    f = reg / "brain" / "projects.yaml"
-    f.write_text("acme: {root: ../acme}\n"
-                 "shop: {root: ../acme, journal: shop/journal.md, decisions: shop/decisions.md, backlog: "
-                 f"{SHOP}}}\n", encoding="utf-8")
-    assert list(projects.load()) == ["acme", "shop"] and projects.check() == []
-    data = _json(capsys, ["--project", "shop", "wave", "plan", "--open", "--no-merged", "--json"])
-    assert {i for r in data["rounds"] for lot in r for i in lot["items"]} == {"wi-shop-a", "wi-shop-b", "wi-shop-c",
-                                                                             "wi-shop-dep"}

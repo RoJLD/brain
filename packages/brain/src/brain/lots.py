@@ -723,15 +723,31 @@ def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]]) -> tuple[
     or an item id in the title), the wave's and the others (a prerequisite outside the wave), with the ranges read and
     the repos not read (their items stay open); the items merged that still hold work (a standing item, a step left,
     a gesture awaited: closemerged.kept_open) stay open, said ``kept`` (the wave's) and ``kept_outside`` (another
-    wave's: close-merged --write would close them too, so the close advice weighs both, :func:`all_kept`)."""
-    ov = closemerged.overlay(pl, repos, pl.label(wid) if wid != waves.OPEN_WAVE else _cycle(pl))
+    wave's: close-merged --write would close them too, so the close advice weighs both, :func:`all_kept`). A hosted
+    slice (``pl.scope``) lists its own items alone; its host's merged items still count done (the second part)."""
+    ov = closemerged.overlay(pl, repos, _cycle(pl) if wid == waves.OPEN_WAVE else pl.label(wid))
     found = {i: [p.ref for p in prs] for i, prs in ov.to_close.items()}
     members = set(pl.items_of(wid))
+    away = {i for i in [*found, *ov.kept] if i not in members and _listed(pl, i)}   # a slice lists its own alone
     return {"release": ov.version, "items": {i: v for i, v in found.items() if i in members},
-            "outside": {i: v for i, v in found.items() if i not in members}, "ranges": ov.ranges,
+            "outside": {i: v for i, v in found.items() if i in away}, "ranges": ov.ranges,
             "skipped": ov.skipped, "kept": {i: why for i, why in ov.kept.items() if i in members},
-            "kept_outside": {i: why for i, why in ov.kept.items() if i not in members},
-            "counted": "done"}, found
+            "kept_outside": {i: why for i, why in ov.kept.items() if i in away}, "counted": "done"}, found
+
+
+def _listed(pl: waves.Plan, nid: str) -> bool:
+    """Whether a merged item outside the planned set is listed: every one for a whole store, a slice's own alone."""
+    return pl.scope is None or pl.is_item(nid)
+
+
+def open_merged(pl: waves.Plan, repos: list[tuple[str, Path]]) -> tuple[dict, dict[str, list[str]]]:
+    """:func:`merged_of` for the open items in no wave, read on a copy of ``pl`` (left as it is): what brain wave plan
+    --open reads, for brain next's lots of a hosted slice. ({}, {}) without a repo."""
+    if not repos:
+        return {}, {}
+    cp = waves.build(dict(pl.nodes), pl.edges, pl.ddrs)
+    cp.claims, cp.foreign, cp.gate, cp.scope = pl.claims, pl.foreign, pl.gate, pl.scope
+    return merged_of(hosted.with_open(cp), waves.OPEN_WAVE, repos)
 
 
 def _cycle(pl: waves.Plan) -> str:
