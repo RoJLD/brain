@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from brain import cli, paths, yamlcache
+from brain import cli, config, jsonld, paths, yamlcache
 
 SCHEMA = ("node_types: [WorkItem]\nedge_types: [depends_on]\nstatuses: [todo, doing, done]\n")
 
@@ -149,3 +149,16 @@ def test_a_disk_block_with_the_gate_writes_no_confidential_word(world, tmp_path)
     assert len(list(cache.glob("*.pkl"))) == 1 and b"plainword" in data
     for word in (b"confidential-main-word", b"confidential-worktree-word", b"sealed-vault-word"):
         assert word not in data
+
+
+def test_a_section_of_the_owners_dossier_has_its_own_class_in_the_cache_and_in_a_view(world):
+    """Its floor (health), or the stricter class its file declares (time): the repo's catch-all store is private."""
+    folder = world["brain"] / "notes" / "owner" / "dossier"
+    folder.mkdir(parents=True)
+    for sid, more in (("home", ""), ("health", ""), ("time", "class: confidential\n")):
+        (folder / f"{sid}.yaml").write_text(
+            f"v: 1\nsection: {sid}\n{more}lines:\n  - {{text: an invented fact}}\n", encoding="utf-8")
+    allow, declared = yamlcache.gate(None), jsonld.Declared(config.load(world["brain"]))
+    for sid, cls in (("home", "private"), ("health", "confidential"), ("time", "confidential")):
+        assert allow(str(folder / f"{sid}.yaml")) is (cls == "private")
+        assert declared.store_of(folder / f"{sid}.yaml")[1].cls == cls

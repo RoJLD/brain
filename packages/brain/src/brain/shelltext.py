@@ -32,6 +32,7 @@ _PLAIN = re.compile(r"""[^\s"'$`\\#(){}<>;&|@]+""")
 _SPECIAL = re.compile(r'["$`\\]')   # what a double-quoted text does not hold as it is
 _ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'?", re.S)
 _CODED = re.compile(r"\\(?:(\\)|x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|([0-7]{1,3}))")   # $'\x5a', $'\u005a', $'\132'
+_BRACE = re.compile(r"\\.|\$\{|\}", re.S)
 _ARRAY = re.compile(r"(?:^|[\s;&|(])[A-Za-z_]\w*\+?=$")
 _PS_LITERAL = re.compile(r"'((?:[^']|'')*)'?")
 _PS_ESCAPES = {"n": "\n", "r": "\r", "t": "\t"}
@@ -232,12 +233,13 @@ class Lexer:
 
     def _parameter(self) -> str:
         """The ``${...}`` at the cursor, up to its brace: a text for calltext.Call to expand."""
-        start = self.i
+        start, opened = self.i, 0
         j = self.s.find("}", start)
-        for _ in range(DEPTH):   # ${A:-${B}}: its own brace is the one past those it holds
-            if j < 0 or self.s.count("{", start, j) <= self.s.count("}", start, j + 1):
+        for m in _BRACE.finditer(self.s, start) if j >= 0 else ():
+            opened += {"${": 1, "}": -1}.get(m[0], 0)   # ${A:-${B}}: past those it holds; a brace alone opens none
+            if not 0 < opened <= DEPTH:
+                j = m.start() if opened == 0 else j   # too deep, or never closed: the first one
                 break
-            j = self.s.find("}", j + 1)
         self.i = len(self.s) if j < 0 else j + 1
         return UNKNOWN if j < 0 or self.ps else SUB + self.s[start:j].translate(_HIDE) + END
 

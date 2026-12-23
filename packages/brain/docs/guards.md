@@ -1050,29 +1050,29 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
   new, edit, comment, close, reopen), `gh release` (create or new, edit), `gh label` (create, edit: its new name too)
   or `gh repo edit` on a repo of `public.repos`: the pull request's or issue's URL when one is given, else `-R`, else
   `GH_REPO`, else the checkout's. Of `gh api`, it reads the fields `title`, `body`, `description`, `homepage`, `name`,
-  `message`, `commit_title` and `commit_message` and `--input`'s file, for the repo its path names, and a GraphQL
-  mutation. When the repo cannot be known (`-R "$(...)"`, a mutation's), the text is held to the rules of each public
-  repo it may be. `brain check
+  `message`, `commit_title` and `commit_message`, a nested one too (`comments[][body]`), and `--input`'s file whole, its
+  names included, for the repo its path names, and a GraphQL mutation. When the repo cannot be known (`-R "$(...)"`, a
+  mutation's), the text is held to the rules of each public repo it may be. `brain check
   --public --history` reads a message only before the push, when changing it takes making the commit again, and `brain
   merge-ready` a pull request's text only once it is published (the lesson les-brain-owner-name-in-public regressed
   that way).
   - Read: the option's value and the file it names (`-F`, `--body-file`), wherever the call takes them from: a variable
     it set (an assignment, `read`, `printf -v`, PowerShell's `$body = ...`) or the environment holds, what `$(...)`,
     backticks, `<(...)` or PowerShell's `(...)` prints, stdin (a pipe, a heredoc, a here-string, `<`, also through
-    `xargs`), bash's `${N:-x}`, `${N/A/B}`, arrays and a `for` loop's words, and a file as the call's earlier commands leave it, whatever its spelling (`>`, `tee`, `cp`, `mv`, `ln`,
-    `Set-Content`, `Add-Content`, `Out-File`, `Copy-Item`), and what PowerShell's `ForEach-Object { ... }` makes of a
-    pipe's text (what `Where-Object { ... }` keeps of it is not known). A path may come from `pwd`, `dirname`, `basename`,
-    `mktemp`, `Join-Path`, `git rev-parse --show-toplevel`, `--git-dir` or `--git-path`. A literal text replaced by the
-    call is replaced here too (`s/A/B/` of `sed` and `perl -p`, `-replace`, `.Replace`), so a call that takes the name
-    out, then writes the text, passes. A literal `\n`, `\t` or `\r` (PowerShell's `` `n ``) counts as white space. A
-    heredoc that feeds something else is not read, nor the command itself, whose paths may name a private repo.
+    `xargs`), bash's `${N:-x}`, `${N/A/B}`, an array's words and a `for` loop's, and a file as the call's
+    earlier commands leave it, whatever its spelling (`>`, `tee`, `cp`, `mv`, `ln`, `Set-Content`, `Add-Content`,
+    `Out-File`, `Copy-Item`), and what PowerShell's `ForEach-Object { ... }` makes of a pipe's text (what `Where-Object
+    { ... }` keeps of it is not known). A path may come from `pwd`, `dirname`, `basename`, `mktemp`, `Join-Path`, `git
+    rev-parse --show-toplevel`, `--git-dir` or `--git-path`. A literal text replaced by the call is replaced here too
+    (`s/A/B/` of `sed` and `perl -p`, `-replace`, `.Replace`), so a call that takes the name out, then writes the text,
+    passes. A literal `\n`, `\t` or `\r` (PowerShell's `` `n ``) counts as white space. A heredoc that feeds something
+    else is not read, nor the command itself, whose paths may name a private repo.
   - When the source cannot be known, what it may be is read, and the refusal says « it may be »: for a program that
     makes or changes the text (`tr`, `python3 - <<EOF`, a `sed` script of another kind), the texts the call gave it and
-    the file as it was; for one that prints a part of its files (`grep`, `awk`, `sed -n`, `cut`, `jq`, `dd`), those
-    files, and of a `grep` of a literal text the lines that hold it; for a part or another case of a variable
-    (`${N:0:7}`, `${N^^}`), the variable; for a file whose name is not known, the files the call wrote and its heredocs; for a variable
-    neither the call nor the environment sets, its heredocs. When that program takes the private term out, run it first,
-    in a call of its own. A count or a hash (`wc`, `grep -c`, `sha256sum`) holds no text.
+    the file as it was; for a part or another case of a variable (`${N:0:7}`, `${N^^}`), the variable; for a file whose
+    name is not known, the files the call wrote and its heredocs; for a variable neither the call nor the environment
+    sets, its heredocs. When that program takes the private term out, run it first, in a call of its own. A count or a
+    hash (`wc`, `grep -c`, `sha256sum`) holds no text.
   - The texts of one call are read up to 4 million characters in all; past it (a variable that doubles) they cannot be
     known either.
   - A `gh` text may name the personal graph's ids, as `brain merge-ready` lets it: a `Contract:` line has to name its
@@ -1080,10 +1080,11 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
     `people` out.
   - Not read, and left to those two checks: a message typed in an editor, one taken from another commit (`-C`,
     `--fixup`, `--fill`), `--template` and `--recover`; what a program prints or writes from a source outside the call
-    (a script, `python3 -c`, .NET's `[IO.File]`); a command run by a script, over ssh or by an alias of git's or gh's;
-    a variable an earlier branch of an `if` set, what a loop, an `if` or a function prints, a function's arguments,
-    `exec`'s redirections, PowerShell's loops, splatting and `Set-Variable`; a file that is no regular one (a FIFO, a
-    device) or holds more than a million characters; a repo
+    (`grep`, `awk`, `jq`, `cut`, `dd` or another `sed` script on a file the call did not write, a script, `python3 -c`,
+    .NET's `[IO.File]`); options held in an array (`gh pr create "${ARGS[@]}"`); a command run by a script,
+    over ssh or by an alias of git's or gh's; a variable an earlier branch of an `if` set, what a loop, an `if` or a
+    function prints, a function's arguments, `exec`'s redirections, PowerShell's loops, splatting and `Set-Variable`; a
+    file that is no regular one (a FIFO, a device) or holds more than a million characters; a repo
     `GIT_DIR` names, a commit in a folder or a worktree the same call makes
     (`git worktree add ../wt && cd ../wt && git commit`); names (an author, a branch, a tag, a new label, a
     milestone, a release's asset); and `gh gist`, `gh project`, `gh repo create`, `gh workflow run` and `gh variable`.
@@ -1107,14 +1108,15 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
   2026-11-04 REVERSAL of the internal-error policy, for these checks only). They refuse every `git commit` and
   `git push`, whatever the repo, while the configuration they read is unexpected, the reason naming the fix:
   `config.json` unreadable or not an object (fix it: `brain config --check`), `public` or one of its keys (`repos`, `deny`, `allow`,
-  `patterns`, `refuse`, `deny_from_tree`, `derive`, `public_names`) of another type (`brain config --keys`), with `public.deny_from_tree` on a
-  `scopes.yaml` or a `projects.yaml` that cannot be read (the generated deny list would miss terms), a registry
-  `public.derive` reads that raises (brain.denylist: the derived terms would be missing), a `v` that is not a whole number, or above the one the engine reads (`brain update`), `$BRAIN_CONFIG` naming no file, or no
-  `config.json` found although `$BRAIN_PERSONAL` or `<BRAIN_HOME>/personal.json` names a personal brain (a renamed or
-  moved folder: point the pointer at the main checkout, `install.ps1 -Apply`). An unknown key never refuses (a newer
-  brain's, kept). `guard.sh` refuses them as well when it finds no Python, or the one it finds cannot import brain (a
-  missing or broken venv): « the guards cannot run ... brain update ». The SessionStart health says both: « The
-  public and secrets guards refuse every git commit and git push: ... » and « The brain guards cannot run ».
+  `patterns`, `refuse`, `deny_from_tree`, `message_guard`, `derive`, `public_names`) of another type (`brain config
+  --keys`), with `public.deny_from_tree` on a `scopes.yaml` or a `projects.yaml` that cannot be read (the generated deny
+  list would miss terms), a registry `public.derive` reads that raises (brain.denylist: the derived terms would be
+  missing), a `v` that is not a whole number, or above the one the engine reads (`brain update`), `$BRAIN_CONFIG` naming
+  no file, or no `config.json` found although `$BRAIN_PERSONAL` or `<BRAIN_HOME>/personal.json` names a personal brain
+  (a renamed or moved folder: point the pointer at the main checkout, `install.ps1 -Apply`). An unknown key never
+  refuses (a newer brain's, kept). `guard.sh` refuses them as well when it finds no Python, or the one it finds cannot
+  import brain (a missing or broken venv): « the guards cannot run ... brain update ». The SessionStart health says
+  both: « The public and secrets guards refuse every git commit and git push: ... » and « The brain guards cannot run ».
   Override, the owner's: `BRAIN_GUARD_ALLOW=public:config` (not for guard.sh's refusal, which runs without Python).
 - **An internal error fails closed on what is protected** (threat T29, wi-brain-guard-error-fail-closed). A check
   that raises, or the guard itself, goes to `ledger/errors.log` and refuses what the floor and the owner-only registry

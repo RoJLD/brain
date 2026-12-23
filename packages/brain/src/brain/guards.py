@@ -4294,8 +4294,10 @@ def _added_markers(repo: str, cached: bool, specs: list[str]) -> list[str]:
 
 def _file_markers(name: str, repo: str) -> list[str]:
     """The markers of the untracked file ``name`` (from ``repo``), read as it goes whatever its size; a binary file
-    (a NUL in its first 8000 bytes) has none, as in a diff."""
+    (a NUL in its first 8000 bytes) has none, as in a diff, nor has a link to no regular file (a FIFO would block)."""
     p = _path(name, repo)
+    if not os.path.isfile(p):
+        return []
     try:
         with open(p, "rb") as fh:
             if b"\0" in fh.read(8000):

@@ -30,12 +30,13 @@ private repo.
 Not read here, and left to the checks above: a message typed in an editor, one ``-C`` or ``--fixup`` takes from another
 commit, ``--fill``'s (the commits' own), ``--template`` and ``--recover``; what a program prints or writes from a source
 outside the call (another ``sed`` script on a file, a script, inline code, .NET's File class), a command run from a
-script, by ssh or by an alias of git's or gh's; a variable an earlier branch of an ``if`` set, what a loop, an ``if``
-or a function prints, a function's arguments, the redirections of ``exec``, PowerShell's loops, splatting and
-Set-Variable; a repo ``GIT_DIR`` names, a commit in a folder or a worktree the same call makes; names (an author, a
-branch, a tag, a new label, a milestone, a release's asset); and gh's other ways to publish: ``gist``, ``project``,
-``repo create``, ``workflow run``, ``variable``. The guard is for what is written without a thought, not for a text
-disguised on purpose: a program's name built from variables, look-alike letters or invisible characters pass.
+script, by ssh or by an alias of git's or gh's; options held in an array; a variable an earlier branch of an ``if``
+set, what a loop, an ``if`` or a function prints, a function's arguments, the redirections of ``exec``, PowerShell's
+loops, splatting and Set-Variable; a repo ``GIT_DIR`` names, a commit in a folder or a worktree the same call makes;
+names (an author, a branch, a tag, a new label, a milestone, a release's asset); and gh's other ways to publish:
+``gist``, ``project``, ``repo create``, ``workflow run``, ``variable``. The guard is for what is written without a
+thought, not for a text disguised on purpose: a program's name built from variables, look-alike letters or invisible
+characters pass.
 
 Override, the owner's only: ``BRAIN_GUARD_ALLOW=public:message``.
 """
@@ -102,6 +103,7 @@ GH = {
                                other="--add-topic --remove-topic --default-branch --visibility"),
 }
 GH |= {(noun, "new"): GH[noun, "create"] for noun in ("pr", "issue", "release")}   # gh's own aliases
+_EXEC = ("exec", "exe", "ex")   # git rebase's, shortened too
 # gh api: its options with a value, the fields that hold a text, the repo its path names.
 _API = "XfFHqtp", ("method", "raw-field", "field", "header", "input", "jq", "template", "cache", "preview", "hostname")
 _API_TEXTS = {"title", "body", "description", "homepage", "message", "commit_title", "commit_message", "name", "query"}
@@ -176,8 +178,9 @@ class _Written(Call):
         if prog == "git" and (parts := guards.git_parts([unresolved(w) for w in run], folder)):
             folder, verb, rest = parts
             how, what, args = GIT.get(verb), f"git {verb}", run[len(run) - len(rest):]
-            for _, run_by in guards._getopt(args, "x", ("exec",))[1] if verb == "rebase" else ():
-                self.run(run_by or "", False, "", folder)
+            for option, run_by in guards._getopt(args, "x", _EXEC)[1] if verb == "rebase" else ():
+                if option == "-x" or option[2:] in _EXEC:
+                    self.run(run_by, False, "", folder)
         elif prog == "gh":
             verbs = guards._first(args, ("-R", "--repo", "--hostname"))[:2]
             how, what = GH.get(tuple(verbs)), f"gh {' '.join(verbs)}"
@@ -205,7 +208,7 @@ class _Written(Call):
             named = _API_REPO.match(path)
             slug = named[1] if named else UNKNOWN if UNKNOWN in path else None
         if slug is not None:
-            slug = self._gh_repo(before) if "{" in slug else slug   # gh's own {owner}/{repo}
+            slug = self._gh_repo(before) if "{" in slug or ":" in slug else slug   # gh's {owner}/{repo}, :owner/:repo
             self.found.append(Text("gh api", folder, slug, given))
 
     def _field(self, option: str, value: str, every: bool, folder: str, stdin: str) -> list[str]:
@@ -213,6 +216,7 @@ class _Written(Call):
         if option == "--input":
             return [self._read(value, folder, stdin)]
         key, _, text = value.partition("=")
+        key = (re.findall(r"\w+", key) or [""])[-1]   # comments[][body]
         if option not in ("-f", "--raw-field", "-F", "--field") or not (every or key in _API_TEXTS):
             return []
         if option in ("-F", "--field") and text.startswith("@"):   # -F body=@file, @- for stdin

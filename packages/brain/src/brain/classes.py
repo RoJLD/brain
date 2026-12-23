@@ -643,10 +643,12 @@ def check(root: Path | None = None, cfg: config.Config | None = None) -> Report:
                     " (untrack them, seal them, or waive it with its reason)")
         for f in clear if rep.remote else ():
             held = of_dossier(s, f, cfg.root)
-            if held is not s and how(held.cls, rep.remote) != "clear" and how(s.cls, rep.remote) == "clear":
-                rep.errors.append(f"{f} ({held.cls}) goes to {rep.remote} in clear, which its class allows "
-                                  f"{how(held.cls, rep.remote)} only: seal it (docs/owner.md), or declare a store of its "
-                                  "own class for it, which may waive it with its reason")
+            allowed = how(held.cls, rep.remote)
+            if held is not s and allowed != "clear":   # whatever s says or waives: it does not speak for the section
+                rep.errors.append(f"{f} ({held.cls}) goes to {rep.remote} in clear, which its class "
+                                  + ("forbids" if allowed == "never" else f"allows {allowed} only")
+                                  + ": seal it (docs/owner.md), or declare a store of its own class for it, which may "
+                                  "waive it with its reason")
     for s in declared:   # an engine secret store stays secret, whatever holds or re-declares it
         held = sorted(r.name for r in secret_roots() for x in map(expand, s.machine)
                       if (x == r or x in r.parents) and s.cls != "secret")
@@ -990,11 +992,11 @@ def _show_paths(cfg, which: list[str]) -> int:
         print(f"error: {e}")
     every = effective(declared)
     for p in which:
-        s = store_of(every, p)
+        s = store_of(every, p, cfg.root)
         if s is None:
             print(f"{p}: no store: no class")
         else:
-            own = any(s is d for d in declared)
+            own = bool(s.regexes) or any(s is d for d in declared)   # only a declared store has globs
             print(f"{p}: {s.name} ({s.cls}" + (")" if own else ", by default: undeclared)"))
     return 1 if errs else 0
 

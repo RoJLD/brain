@@ -47,10 +47,6 @@ FOLDERS = {"mkdir", "md"}
 # What they print holds no text of what they read: a count, a hash, a state, a URL.
 COUNTS = {"wc", "cksum", "md5sum", "sha1sum", "sha256sum", "stat", "test", "[", "[[", "cmp", "gh", "measure-object",
           "get-filehash", "test-path"}
-# Programs that print a part of the files they are given: what the model does not follow of them is in those files.
-FILTERS = {"grep", "egrep", "fgrep", "rg", "select-string", "sls", "findstr", "sed", "awk", "gawk", "mawk", "perl", "cut",
-           "jq", "yq", "dd", "tr", "strings", "column", "paste", "iconv", "rev"}
-_GREP_PLAIN = re.compile(r"-[iEFhHnoswam0-9]+")   # grep's options that print no line but those its pattern is in
 _COUNTS_ONLY = re.compile(r"-[A-Za-z]*[cq][A-Za-z]*|--count|--quiet|--silent")   # grep's
 # Programs that name a file and leave it as it is: one of them between a file's writing and its use changes nothing.
 QUIET = (guards.TEXT_TOOLS - {"sed", "awk"}) | COUNTS | {"ls", "diff", "file", "chmod", "touch", "get-item", "out-null"}
@@ -499,7 +495,7 @@ class Call:
             return path + "\n"
         if prog in ("sed", "perl") and (text := self._edits(prog, args, folder, stdin)) is not None:
             return text
-        given = self._given(name, args, folder, stdin)
+        given = stdin + self._named(args, folder)
         if name not in QUIET:
             self._saves(name, run, folder, stdin, given)
         if name in TEES:
@@ -507,19 +503,6 @@ class Call:
         if prog in SHOWS:
             return "".join(self._read(a, folder, stdin) for a in args if a == "-" or not a.startswith("-")) or stdin
         return self._unfollowed(name, run, given)
-
-    def _given(self, name: str, args: list[str], folder: str, stdin: str) -> str:
-        """What the call gives a program: its stdin and the files the call wrote that it names; for one of FILTERS those
-        of the disk too, and of all that, for a grep of a literal text, the lines that hold it."""
-        if name not in FILTERS:
-            return stdin + self._named(args, folder)
-        named = [a.removeprefix("if=") for a in args if not a.startswith("-") and len(a) < 1024]
-        given = stdin + "\n".join(self._stored(self._at(a, folder)) for a in named)
-        options = [a for a in args if a.startswith("-")]
-        plain = _literal(named[0].strip("^$")) if named and name in ("grep", "egrep", "fgrep") else None
-        if not plain or not all(map(_GREP_PLAIN.fullmatch, options)):
-            return given
-        return "\n".join(line for line in given.splitlines() if plain.lower() in line.lower())
 
     def _named(self, args: list[str], folder: str) -> str:
         """The texts of the files the call wrote that ``args`` name."""

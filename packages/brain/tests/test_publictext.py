@@ -265,6 +265,9 @@ def test_a_text_is_read_wherever_the_call_takes_it_from(files, command):
     "$body = Get-Content z.md -Raw; gh pr create -t x --body $body",
     "$body = Get-Content z.md | Out-String\ngh pr create -t x --body $body",
     "$m = 'ok'; $m += ', Zebulon'; git commit -m \"$m\"",
+    "$m = 'for Zebulon'; $m += ', ok'; git commit -m \"$m\"",
+    "Set-Content n.md 'for Zebulon'; Add-Content n.md ok; git commit -F n.md",
+    "Set-Content n.md 'for Zebulon'; 'ok' | Out-File -Append n.md; git commit -F n.md",
     "gh pr create -t x -b (Get-Content z.md -Raw)",
     'gh pr create -t x -b "$(Get-Content z.md -Raw)"',
     "@'\nThe cap\n\nZebulon asked\n'@ | git commit -F -",
@@ -349,8 +352,13 @@ def test_a_text_is_read_wherever_powershell_takes_it_from(files, command):
     'N="Zebulon asked"; git commit -m "${#N} letters, ${N:+set}"',
     'N=ok; git commit -m "${N:-Zebulon}"',
     'for N in Zebulon; do echo "$N"; done; git commit -m ok',
-    # the lines of a file a grep of a literal text does not print
-    'git commit -m "$(grep cap z.md)"',
+    'N="Zebulon and Zebulon"; git commit -m "${N//Zebulon/the owner}"',
+    # a file of the disk another program reads: not read (docs/guards.md), its counts and versions pass
+    "H=$(jq -r .version z.md); git commit -m \"Release $H\"",
+    'git commit -m "touch $(grep -l Zebulon z.md)"',
+    "git commit -m \"$(awk 'END{print NR}' z.md) lines\"",
+    # a heredoc whose tag is escaped is literal
+    "N=Zebulon; git commit -F - <<\\EOF\nfor $N\nEOF",
     'git commit -m "$(grep -c Zebulon z.md) times"',
     # a file a program may have changed, then written whole
     f"python3 - ok.md {DOC}\necho ok > ok.md; git commit -F ok.md",
@@ -458,13 +466,20 @@ def test_a_source_that_cannot_be_known_is_any_heredoc_of_the_call_and_the_refusa
     'arr=(\n  Zebulon\n  ok\n); git commit -m "${arr[@]}"',
     'for N in Zebulon; do git commit -m "for $N"; done',
     'for N in ok "Zebulon asked"; do git commit -m "$N"; done',
-    # a part of a file, printed by a program the model does not follow
-    'git commit -m "$(grep Zebulon z.md)"',
-    'git commit -m "$(grep -i asked z.md)"',
-    "git commit -m \"$(awk 'NR==3' z.md)\"",
-    'git commit -m "$(sed -n 3p z.md)"',
-    'git commit -m "$(cut -c1-7 z.md)"',
-    'git commit -m "$(dd if=z.md bs=1 count=40)"',
+    'for M in ok "Zebulon asked" said; do git commit -m "${M}"; done',
+    # what a program the model does not follow was given, through a filter
+    "tr a a < z.md | grep Zebulon | git commit -F -",
+    'echo "Zebulon asked" | tr -d x | grep asked | git commit -F -',
+    "python3 - <<'EOF' | grep asked | git commit -F -\nZebulon asked\nEOF",
+    # a brace alone in a pattern closes nothing and opens nothing
+    'S=x; V="${S%%\\{*}"; git commit -m "Zebulon asked"',
+    'S=x; V=${S#*{}; git commit -m "Zebulon asked"',
+    'S=x; echo "${S%%{*}"; git commit -m "Zebulon asked"',
+    'S=x; echo "${S:-${S#*{}}"; git commit -m "Zebulon asked"',
+    # the first match alone, and an element that may be any
+    'N="Zebulon and Zebulon"; git commit -m "${N/Zebulon/the owner}"',
+    'git rebase --exe "git commit --amend -m Zebulon" main',
+    'git rebase --ex="git commit --amend -m Zebulon" main',
     "git commit -m $'\\x5aebulon asked'",
     "git commit -m $'\\u005aebulon'",
     "git commit -m $'\\132ebulon'",
@@ -518,6 +533,12 @@ def test_the_repo_is_the_one_gh_writes_to_whatever_the_checkout(files, make_repo
     ('gh api -X PATCH /repos/acme/engine/pulls/7 -F body=@z.md', True, True),
     ("gh api repos/acme/engine/pulls/7/comments --input - <<< '{\"body\": \"for Zebulon\"}'", True, True),
     ('gh api repos/{owner}/{repo}/issues -f title="for Zebulon"', True, False),
+    ('gh api repos/:owner/:repo/issues -f title="for Zebulon"', True, False),
+    ('gh api https://api.github.com/repos/acme/engine/issues -f title="for Zebulon"', True, True),
+    ("gh api repos/acme/engine/pulls/7/reviews -f event=COMMENT -f 'comments[][body]=for Zebulon'", True, True),
+    *((f'gh api repos/acme/engine/x -f {key}="for Zebulon"', True, True)
+      for key in sorted(publictext._API_TEXTS - {"query"})),
+    ('gh api --method GET repos/acme/engine/issues -f body="Zebulon"', False, False),
     ('gh api repos/acme/private/issues -f title="for Zebulon"', False, False),
     ('gh api -X GET repos/acme/engine/issues -f body="Zebulon"', False, False),
     ('gh api repos/acme/engine/pulls/7 -f head="Zebulon:topic"', False, False),
@@ -561,6 +582,26 @@ def test_a_fifo_or_a_device_is_never_opened(files, command):
     worker.join(30)
     assert done == [[]]
     assert _refused(files, f"{command}; git commit -m 'Zebulon asked'")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFO on this system")
+def test_an_untracked_link_to_a_fifo_is_not_opened_for_its_markers(files):
+    os.mkfifo(files.parent / "pipe")
+    (files / "link").symlink_to(files.parent / "pipe")
+    done = []
+    worker = threading.Thread(target=lambda: done.append(guards._file_markers("link", str(files))), daemon=True)
+    worker.start()
+    worker.join(30)
+    assert done == [[]]
+
+
+def test_past_the_budget_no_file_is_opened(files, monkeypatch):
+    read = []
+    monkeypatch.setattr(guards, "_read_file", lambda name, cwd: read.append(name) or "x" * 30)
+    monkeypatch.setattr(calltext, "BUDGET", 40)
+    call = calltext.Call(str(files))
+    assert [call._stored(n) for n in ("a", "b", "c")] == ["x" * 30, calltext.UNKNOWN, calltext.UNKNOWN]
+    assert read == ["a", "b"]
 
 
 def test_a_file_past_the_size_read_is_left_out_whole(files, monkeypatch):

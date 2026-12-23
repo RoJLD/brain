@@ -189,5 +189,6 @@ once the owner turns `public.message_guard` on, in the texts a session writes th
 A section is held to its own class wherever the engine asks one (`brain classes --check`, the outbound guard, the
 generated views), even when config.json's `classes.stores` holds its folder in a looser store: `private` for the whole
 repo does not let a confidential section reach the remote in clear, nor a third party. To let one go further, declare a
-store of its class for it, before the looser one, with its own `to` or `waive` and the reason. Any file of the folder
+store of its class for it, before the looser one, with its own `to` or `waive` and the reason. `brain owner check`
+reads no waiver: it keeps saying that a confidential section is tracked in clear. Any file of the folder
 that no section names counts as confidential.
