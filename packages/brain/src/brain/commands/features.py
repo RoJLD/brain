@@ -96,6 +96,14 @@ def _features_sync(args, root: Path, store: Path) -> int:
     return _features_view(args, root, store, write=True)
 
 
+def _checkouts(args, root: Path) -> list[tuple[str, Path]]:
+    """(name, folder) of the project's repos that are here; none when they cannot be resolved (one on another drive)."""
+    try:
+        return [(c.name, c.path) for c in _repos(args, root) if c.path.is_dir()]
+    except ValueError:
+        return []
+
+
 def _organ(root: Path, store: Path, fid: str) -> tuple[dict | None, str]:
     """(the feature's placement as JSON, its organ line) (brain.organ_placement); (None, '') for a store that reads no
     registry of modules or whose graph does not load."""
@@ -144,11 +152,11 @@ def cmd_features(args, root: Path) -> int:
             links = {"code": args.code or [], "tests": args.test or [], "docs": args.doc or [],
                      "specs": args.spec or [], "adrs": args.adr or [], "parent": args.parent or "",
                      "items": args.item or []}
-            links["code"], said = features.place_code(
-                store, args.id, links["code"], [(c.name, c.path) for c in _repos(args, root) if c.path.is_dir()],
-                getattr(args, "repo", None) or _root_repo(args, root))
-            for line in said:
-                print(f"brain: warning: {line}", file=sys.stderr)
+            if any(not ref.startswith("code:") for ref in links["code"]):   # else no checkout is looked at
+                links["code"], said = features.place_code(store, args.id, links["code"], _checkouts(args, root),
+                                                          getattr(args, "repo", None) or _root_repo(args, root))
+                for line in said:
+                    print(f"brain: warning: {line}", file=sys.stderr)
             if sub == "link":
                 new = features.link(store, args.id, **links)
                 print(f"link: {args.id}: {len(new)} edge(s) added; then brain sync")
@@ -190,7 +198,8 @@ def register(sub, ctx) -> None:
                                   "repo of config.json public.repos gets the public render)")
     fr.add_argument("--force", action="store_true", help="--write even when the running engine is not config.json "
                                                          "engine.pin (refused under views.strict)")
-    fy = fe.add_parser("sync", help=f"the statuses named by merged PRs (feat-brain-x: have), then {features.VIEW}")
+    fy = fe.add_parser("sync", help="the statuses named by merged PRs (feat-brain-x: have), on the default "
+                                      f"branch only, then {features.VIEW}")
     fy.add_argument("--offline", action="store_true", help="no gh call: only the render")
     for name in ("add", "link"):
         fp = fe.add_parser(name, help="a new feature and its edges" if name == "add" else

@@ -173,7 +173,10 @@ def test_search_takes_any_word_and_ranks(fstore, fts):
         assert found("Fast path")[0] == "feat-lab-core-fast"             # its title
         assert found("Feat Lab Core")[0] == "feat-lab-core"
         assert len(found("engine")) >= 13 and len(found("engine", limit=3)) == 3
-        assert found("x matrix") == ["feat-lab-search"]                  # one letter ranks, it finds nothing
+        assert found("where is engine part 7, please?")[0] == "feat-lab-part-7"   # a digit ranks
+        assert found("x matrix") == ["feat-lab-search"]                  # but finds nothing beside a longer word
+        assert found("what is the status of feat-lab-core-fast today")[:2] == ["feat-lab-core-fast", "feat-lab-core"]
+        assert found("cle\u0301s") == found("№ clés") == ["feat-lab-keys"]   # an accent typed apart, a sign
         assert found("zzz") == found("?!") == found("") == [] and found("* OR NEAR(") == []
         row = features.query_search(db, "matrix")[0]
         assert set(row) == {"id", "title", "status", "domain", "repo", "value", "module"}
@@ -386,10 +389,45 @@ def test_a_code_path_of_a_feature_with_no_code_yet(fstore, tmp_path, monkeypatch
     assert cli.main(base + ["link", "feat-lab-a", "--code", "../x.py"]) == 1 and "bad path" in capsys.readouterr().err
 
 
+def test_a_code_path_of_a_feature_with_code_in_two_repos(fstore, tmp_path):
+    """A file not written yet goes to the one of the two that has its folders, not to the one with the most code."""
+    _seed_two_repos(fstore)
+    features.link(fstore, "feat-eng-docs", code=["code:plan:tools/a.py", "code:plan:tools/b.py"])
+    plan, eng = fstore.parent.parent, tmp_path / "eng"
+    (plan / "tools").mkdir()
+    (eng / "src" / "eng").mkdir(parents=True)
+    places = [("plan", plan), ("eng", eng), ("Third", tmp_path)]
+    for path, repo in (("src/eng/new.py", "eng"), ("tools/new.py", "plan"), ("nowhere/new.py", "plan")):
+        assert features.place_code(fstore, "feat-eng-docs", [path], places, "plan")[0] == [f"code:{repo}:{path}"]
+
+
+def test_a_link_with_no_path_to_place_looks_at_no_checkout(fstore, tmp_path, monkeypatch, capsys):
+    """A project whose repos cannot be resolved here (one on another drive: relpath's ValueError) links as before."""
+    from brain.commands import features as cmd
+    base = _two_checkouts(tmp_path, monkeypatch, fstore)
+    _seed_two_repos(fstore)
+    real = cmd._repos
+
+    def _repos(args, root):
+        if not looked:
+            raise ValueError("path is on mount 'Q:', start on mount 'C:'")
+        return real(args, root)
+    looked = [1]
+    monkeypatch.setattr(cmd, "_repos", _repos)
+    monkeypatch.setattr(cmd, "_root_repo", lambda args, root: "plan")
+    looked.clear()
+    assert cli.main(base + ["link", "feat-eng-docs", "--parent", "feat-plan-board", "--code", "code:eng:src/a.py"]) == 0
+    assert capsys.readouterr().err == ""
+    assert cli.main(base + ["link", "feat-eng-docs", "--code", "src/b.py"]) == 0
+    assert "code:eng:src/b.py" in _code_of(fstore, "feat-eng-docs")
+    assert "eng has no checkout here to look in" in capsys.readouterr().err
+
+
 def test_a_code_path_whose_repo_is_not_cloned_here_is_not_given_to_another(fstore, tmp_path):
     _seed_two_repos(fstore)
     plan = fstore.parent.parent
     (plan / "README.md").write_text("x\n", encoding="utf-8")
+    assert features.place_code(fstore, "feat-eng-acks", ["README.md"], [("plan", plan)]) == (["code:plan:README.md"], [])
     ids, said = features.place_code(fstore, "feat-eng-docs", ["README.md"], [("plan", plan)], "plan")
     assert ids == ["code:eng:README.md"] and "eng has no checkout here to look in" in said[0]
     assert features.place_code(fstore, "feat-eng-docs", ["code:x:y.py"], []) == (["code:x:y.py"], [])

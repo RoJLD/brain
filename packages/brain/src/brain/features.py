@@ -486,8 +486,8 @@ def place_code(store: Path, fid: str, refs: list[str], checkouts: list[tuple[str
     ``code:<repo>:...`` is kept. A path goes to the repo that has the file: the one the feature's code is in (its
     ``repo`` prop, ``repo`` by default, only names the FEATURES.md that lists it: the planning repo's for many an
     engine feature), then that prop's, then another checkout of the project. A file no checkout has (its PR still
-    open) is never refused: it goes to the repo the feature's code is in, else to the checkout that has the most of
-    its folders, and is said."""
+    open) is never refused: it goes to the repo the feature's code is in, the one that has the most of its folders
+    when there are several, or, for a feature with no code, to the checkout that has the most of them; it is said."""
     if all(ref.startswith("code:") for ref in refs):
         return list(refs), []
     m = load_store(store, repo, coverage=False)
@@ -503,13 +503,14 @@ def place_code(store: Path, fid: str, refs: list[str], checkouts: list[tuple[str
             continue
         path = parse_code_ref(code_id(ref, order[0]))[1]
         held = {r: _held(known[r], path) for r in order if r in known}
+        found = [r for r in held if held[r] == len(path.split("/"))]
         to, why = order[0], ""
-        if to not in known:
+        if to not in known and (code or not held):
             why = f"{to} has no checkout here to look in"
-        elif found := [r for r in held if held[r] == len(path.split("/"))]:
+        elif found:
             to = found[0]
-        else:
-            to = to if code else max(held, key=lambda r: held[r])   # the first of the best
+        else:   # the first of those that have the most of its folders
+            to = max([r for r in held if r in code] or held, key=lambda r: held[r])
             why = f"in no checkout of the project ({', '.join(known)})"
         ids.append(code_id(ref, to))
         if why:
@@ -842,9 +843,10 @@ def _text(v) -> str:
 
 def _fold(text: str) -> str:
     """A text as the search compares it, its words and the query's alike, with or without FTS5: no accent, no case,
-    one space between words ("Clés_USB" as "cles usb")."""
-    bare = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
-    return " ".join(re.sub(r"[\W_]+", " ", bare.casefold()).split())
+    one space between words ("Clés_USB" as "cles usb"). A sign is a space before it is decomposed: "№5" is "5"."""
+    words = "".join(c if c.isalnum() or unicodedata.combining(c) else " " for c in text)
+    bare = "".join(c for c in unicodedata.normalize("NFKD", words) if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[\W_]+", " ", bare.casefold().replace("œ", "oe").replace("æ", "ae")).split())
 
 
 def _fill(db: sqlite3.Connection, m: Model) -> bool:
@@ -932,13 +934,17 @@ def query_list(db: sqlite3.Connection, status: str = "", domain: str = "", repo:
 
 
 def _fts_scores(db: sqlite3.Connection, terms: list[str], asked: list[str]) -> dict[str, tuple[bool, float]]:
-    """{feature: (it has every word asked, its score)} of the features with one of ``terms``, by BM25."""
+    """{feature: (it has every word asked, its score)} of the features with one of ``terms``, by the BM25 of all the
+    words asked."""
     def match(words: list[str], op: str) -> str:
         return f" {op} ".join(f'"{w}"*' for w in words)   # quoted: folded words only, no operator of FTS5's
-    every = {r[0] for r in db.execute("SELECT id FROM fts WHERE fts MATCH ?", (match(asked, "AND"),))}
+
+    def ids(words: list[str], op: str) -> set[str]:
+        return {r[0] for r in db.execute("SELECT id FROM fts WHERE fts MATCH ?", (match(words, op),))}
+    found, every = ids(terms, "OR"), ids(asked, "AND")
     return {fid: (fid in every, -score) for fid, score in db.execute(
         "SELECT id, bm25(fts, 0, ?, ?, 1, 1) FROM fts WHERE fts MATCH ?",
-        (HEAD_WEIGHT, HEAD_WEIGHT, match(terms, "OR")))}
+        (HEAD_WEIGHT, HEAD_WEIGHT, match(asked, "OR"))) if fid in found}
 
 
 def _scan_scores(db: sqlite3.Connection, terms: list[str], asked: list[str]) -> dict[str, tuple[bool, float]]:
@@ -946,26 +952,32 @@ def _scan_scores(db: sqlite3.Connection, terms: list[str], asked: list[str]) -> 
     have it, more in the id or the title."""
     rows = [(r[0], f" {r[1]} {r[2]}", f" {r[1]} {r[2]} {r[3]} {r[4]}")
             for r in db.execute("SELECT id, name, title, domain, body FROM fts")]
-    out = {fid: (all(f" {w}" in text for w in asked), 0.0) for fid, _, text in rows}
-    for w in terms:
+    out = {fid: (all(f" {w}" in text for w in asked), 0.0) for fid, _, text in rows
+           if any(f" {w}" in text for w in terms)}
+    for w in asked:
         hits = [(fid, f" {w}" in head) for fid, head, text in rows if f" {w}" in text]
         rare = math.log(1 + (len(rows) - len(hits) + 0.5) / (len(hits) + 0.5))
         for fid, in_head in hits:
-            out[fid] = (out[fid][0], out[fid][1] + rare * (HEAD_WEIGHT if in_head else 1))
-    return {fid: got for fid, got in out.items() if got[1] > 0}
+            if fid in out:
+                out[fid] = (out[fid][0], out[fid][1] + rare * (HEAD_WEIGHT if in_head else 1))
+    return out
 
 
 def query_search(db: sqlite3.Connection, text: str, limit: int = 20) -> list[dict]:
     """Features with any word of ``text`` (a prefix each, accents and case folded), best first: the one whose id or
-    title it is, those with every word, then by score (BM25), so that a common word neither hides nor drowns the rest. A
+    title it is, the one whose id it holds, those with every word, then by score (BM25), so that a common word neither hides nor drowns the rest. A
     one-letter word finds nothing by itself beside a longer one: it only ranks."""
-    asked = list(dict.fromkeys(filter(None, map(_fold, re.findall(r"\w+", text or "")))))
+    whole = _fold(text or "")
+    asked = list(dict.fromkeys(whole.split()))
     if not asked:
         return []
     fts = (db.execute("SELECT value FROM meta WHERE key = 'fts'").fetchone() or ("0",))[0] == "1"
     found = (_fts_scores if fts else _scan_scores)(db, [w for w in asked if len(w) > 1] or asked, asked)
-    named = {r[0] for r in db.execute("SELECT id FROM fts WHERE name = ?1 OR title = ?1", (_fold(text),))}
-    best = sorted(found, key=lambda fid: (fid not in named, not found[fid][0], -found[fid][1], fid))[:limit]
+    named = dict.fromkeys(found, 0)   # its id's length when the text holds it, more when the text is its id or title
+    for fid, name, title in db.execute("SELECT id, name, title FROM fts"):
+        if fid in named:
+            named[fid] = (sys.maxsize if whole in (name, title) else len(name) if f" {name} " in f" {whole} " else 0)
+    best = sorted(found, key=lambda fid: (-named[fid], not found[fid][0], -found[fid][1], fid))[:limit]
     rows = {r["id"]: r for r in _rows(db, "SELECT id, title, status, domain, repo, value, module FROM features")}
     return [rows[fid] for fid in best]
 
