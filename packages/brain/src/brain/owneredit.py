@@ -175,6 +175,9 @@ def _put(text: str, keys: list[str], value, fresh: list | None) -> str:
         if fresh:
             return _after(text, end, "".join(f"{lead}- {_scalar(v)}" for v in fresh))
         return text[:start] + lead.join(f"- {_scalar(v)}" for v in value) + text[end:]
+    if fresh and node.value:   # after the last value, before the comment that may follow it
+        at = _end(text, node.value[-1])
+        return text[:at] + "".join(f", {_scalar(v)}" for v in fresh) + text[at:]
     return text[:start] + (" " if start == end else "") + _render(value) + text[end:]
 
 
@@ -235,16 +238,41 @@ def propose(root: Path, field: str, given: list[str], today: date, add: bool = F
     if field.split(".")[0] == "pushback":
         raise EditError("the push-back's switch is the owner's alone: a session proposes no change of it")
     if not owner.is_home(root):
-        raise EditError("run it in the brain that holds the card (brain --root <its worktree> owner propose ...): the "
-                        "decision quotes the card and is recorded beside it")
+        raise EditError("run it in the brain that holds the card, or a git worktree of it (brain --root <the worktree> "
+                        "owner propose ...): the decision quotes the card and is recorded beside it")
     done = edit(root, field, given, today, add)
     now = "it is not set" if done.old is None else f"it reads « {said(done.old)} »"
     asked = f"add « {said([v for v in done.new if v not in done.old])} »" if add and done.old else \
         f"set it to « {said(done.new)} »"
-    command = shlex.join(["brain", "owner", "set", field, *(["--add"] if add else []), *given])
     return Proposal(f"The owner's card: {field}", f"{field} of the owner's card: {asked}? Today {now}.",
-                    [f"Accept::the owner runs it in their own terminal: {command}", *_OTHERS],
+                    [f"Accept::the owner runs it in their own terminal: {_command(field, given, add)}", *_OTHERS],
                     f"owner-card-{field}")
+
+
+# What a shell reads as a quote: PowerShell takes the typographic ones too (l’atelier)
+_SINGLE, _DOUBLE = "'\u2018\u2019\u201a\u201b", '"\u201c\u201d\u201e'
+
+
+def _command(field: str, given: list[str], add: bool) -> str:
+    """The ``brain owner set`` line that makes the change, to paste in a terminal: one line that bash and PowerShell
+    read alike, else one for each."""
+    head = " ".join(["brain owner set", *(["--add"] if add else []), field,
+                     *(["--"] if any(v.startswith("-") for v in given) else [])])
+    both = [_quoted(v) for v in given]
+    if all(both):
+        return " ".join([head, *both])
+    doubled = [re.sub(f"[{_SINGLE}]", lambda m: m[0] * 2, v) for v in given]
+    return (f"in bash, {head} {shlex.join(given)} ; in PowerShell 7, {head} "
+            + " ".join(f"'{v}'" for v in doubled))
+
+
+def _quoted(value: str) -> str:
+    """``value`` as one word for bash and for PowerShell alike, '' when no form is."""
+    if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./:+-]*", value):
+        return value
+    if not any(c in value for c in _SINGLE + '"'):   # Windows PowerShell 5.1 drops a " it passes to a program
+        return f"'{value}'"
+    return "" if any(c in value for c in _DOUBLE + "$`\\!") else f'"{value}"'
 
 
 _OTHERS = ["Edit::the answer's free text gives the value to write instead", "Reject::nothing changes"]
@@ -280,4 +308,6 @@ def _line(root: Path, section: str, given: list[str]) -> Proposal:
 
 
 def said(value) -> str:
-    return " ; ".join(value) if isinstance(value, list) else " ".join(str(value).split())
+    """A value on one line, as a question or a confirmation quotes it; an entry of a list may be no text (an unquoted
+    colon makes it a mapping)."""
+    return " ; ".join(map(said, value)) if isinstance(value, list) else " ".join(str(value).split())

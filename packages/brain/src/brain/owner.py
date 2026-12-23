@@ -46,7 +46,7 @@ from pathlib import Path
 
 from research_graph import yamlio
 
-from . import __version__, config, faults, graph, identity, schema, secretscan
+from . import __version__, config, faults, graph, identity, paths, schema, secretscan
 from .classes import RANK
 
 V = 1   # the vocabulary's version (brain owner sections --json)
@@ -247,9 +247,17 @@ def printable(cls: str) -> bool:
 # --- reading ------------------------------------------------------------------------------------------------------
 
 def card_file(root: Path) -> Path:
-    """The card, beside the brain's config.json, else at ``root``."""
+    """The card: beside the brain's config.json, else at ``root``. When ``root`` is another checkout of that brain (a git
+    worktree), its own card, even where an environment variable names the main checkout's config.json."""
     cfg = config.load(root)
-    return (cfg.file.parent if cfg.file else Path(root)) / CARD
+    home = cfg.file.parent if cfg.file else Path(root)
+    return (Path(root) if _same_brain(Path(root), home) else home) / CARD
+
+
+def _same_brain(root: Path, home: Path) -> bool:
+    """Whether ``root`` is a checkout of the brain at ``home``: it holds a config.json, in the same git repo."""
+    main = paths.main_checkout(root) if (root / config.FILE).is_file() else None
+    return main is not None and main == paths.main_checkout(home)
 
 
 def is_home(root: Path) -> bool:

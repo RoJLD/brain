@@ -168,6 +168,24 @@ The first three only read.
 `set` and `pushback` are run by the owner, in their own terminal. An agent's session is refused twice: by the guard, and
 by the command itself, exit 2, before it reads a file ([guards.md](guards.md), `brain.gestures`).
 
+### What the check says
+
+| `brain owner check` | |
+|---|---|
+| Error | a file that is no document of its format, a secret included; a schema not kept; a person that `members.yaml` does not hold (when there is one); an amount of money in a constraint; a class under its section's floor, or a `class` or `section` key in another spelling; a section file named otherwise than its `section`; a line with neither text nor ref; a confidential section that is not empty (a comment counts) and that git tracks in clear, its clear file still in git once it is sealed included; another file in the dossier's folder; a folder that cannot be read |
+| Warning | a priority set more than 14 days ago; a source read after the card's `updated`, or changed on this machine since it was read; an `updated` in the future; a card over 40 lines once rendered |
+
+An amount of money is digits beside a common currency, its sign, code or name, before or after them (`EUR 500`, `2M€`,
+`euros 500`, `500 Swiss francs`). The check reads no meaning, so it has limits both ways:
+
+- it lets through a `k` alone (`a 5k run`, and `a budget of 55k` with it), bare `pounds`, a weight (`£20`, `20 GBP` and
+  `20 pounds sterling` are amounts), an amount in words (`five hundred euros`), a slang or a rarer currency (`500
+  bucks`), and in lower case a code that is also a word or a term (`cad`, `sek`, `inr`, `try`);
+- it refuses digits that count something else beside a currency (`3 CAD drawings`, `5 cents of doubt`): write the count
+  in words.
+
+An unknown key is kept and noted; in strict mode (CI) it is an error, as for every format ([formats.md](formats.md)).
+
 ### Change a field
 
 ```bash
@@ -182,8 +200,9 @@ A field is named by its path in the card: a text (`priority.now`, `goals.short`,
 command sets `updated` to today. `v`, `person` and `sources` are written by hand, and so is a field taken out.
 
 Only the value changes in the file: the comments, the order and the layout stay, but for a comment between the values of
-a list that is replaced. A comment that ends the changed line stays too, so read it again. Nothing is written when the
-card is not there or cannot be read, when the change would break the format or bring a secret or an amount of money, or
+a list that is replaced (`--add` keeps them). A comment that ends the changed line stays too, so read it again. Nothing is written when the
+card is not there or cannot be read, when the change would break the format or bring a secret or, in a
+constraint, an amount of money, or
 when the new text does not read back as the same card with that one change (an alias, for instance: edit it by hand).
 Then commit the card: the command does not.
 
@@ -194,12 +213,14 @@ would, and records a pending decision in the brain that holds the card (`brain d
 
 | Option | What follows |
 |---|---|
-| Accept | the owner runs the `brain owner set` line the option gives |
+| Accept | for a field, the owner runs the `brain owner set` line the option gives, one that bash and PowerShell read alike, else one for each; for a section, no command writes it: the owner writes the line in the section's file, or a session does by a pull request |
 | Edit | the answer's free text gives the value to write instead |
 | Reject | nothing changes |
 
 `--why` says why to accept. The decision quotes the value proposed and today's, so it is written beside the card only:
-run it in that brain (`brain --root <its worktree> owner propose ...`). The same question is not asked twice while it
+run it in that brain or in a git worktree of it (`brain --root <the worktree> owner propose ...`). A worktree has its
+own card, which `set`, `propose` and `brain check` read and change there, even where `$BRAIN_CONFIG`,
+`$BRAIN_PERSONAL` or `$CLAUDE_BRAIN_DIR` names the main checkout. The same question is not asked twice while it
 waits.
 
 Named after a section of the dossier (`brain owner propose home "the shed leaks" --why ...`), it proposes a line for
@@ -213,7 +234,8 @@ push-back's switch is not proposed either.
 When a request is one of the priority's `detours`, a session is meant to propose the priority's smallest action first,
 and the owner then chooses. The switch says whether it does, in two layers, the machine's first:
 
-1. **this machine's state**, `$BRAIN_HOME/owner/pushback.json`, written by `brain owner pushback` alone: no commit, and
+1. **this machine's state**, `$BRAIN_HOME/owner/pushback.json`, written by `brain owner pushback` alone (the
+   guards refuse a session's write into the file or its folder): no commit, and
    nothing for the other machines;
 2. **the card's `pushback`**, the tracked default for every machine (`brain owner set pushback.state on`, or `off`). A
    card without it reads `on`.
@@ -231,22 +253,6 @@ A state file that cannot be read changes nothing: the card's default holds, and 
 **A stale priority.** A priority set more than 14 days ago is no ground to push back on: a session asks the owner to
 confirm it first. `brain check`, in the brain that holds the card, and `brain owner check` warn of it, by its age and
 never its words, until `brain owner set priority.set today` or a new `priority.now`.
-
-| `brain owner check` | |
-|---|---|
-| Error | a file that is no document of its format, a secret included; a schema not kept; a person that `members.yaml` does not hold (when there is one); an amount of money in a constraint; a class under its section's floor, or a `class` or `section` key in another spelling; a section file named otherwise than its `section`; a line with neither text nor ref; a confidential section that is not empty (a comment counts) and that git tracks in clear, its clear file still in git once it is sealed included; another file in the dossier's folder; a folder that cannot be read |
-| Warning | a priority set more than 14 days ago; a source read after the card's `updated`, or changed on this machine since it was read; an `updated` in the future; a card over 40 lines once rendered |
-
-An amount of money is digits beside a common currency, its sign, code or name, before or after them (`EUR 500`, `2M€`,
-`euros 500`, `500 Swiss francs`). The check reads no meaning, so it has limits both ways:
-
-- it lets through a `k` alone (`a 5k run`, and `a budget of 55k` with it), bare `pounds`, a weight (`£20`, `20 GBP` and
-  `20 pounds sterling` are amounts), an amount in words (`five hundred euros`), a slang or a rarer currency (`500
-  bucks`), and in lower case a code that is also a word or a term (`cad`, `sek`, `inr`, `try`);
-- it refuses digits that count something else beside a currency (`3 CAD drawings`, `5 cents of doubt`): write the count
-  in words.
-
-An unknown key is kept and noted; in strict mode (CI) it is an error, as for every format ([formats.md](formats.md)).
 
 ## What never reaches a public repo
 

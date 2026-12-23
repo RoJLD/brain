@@ -115,7 +115,7 @@ def test_a_priority_is_confirmed_by_its_day_alone(brain, card):
      "    - 'a, b'\n    - c   # any"),
     ("priority.detours", ["stamps", "glazes"], True, "    - glazes   # any of them\n",
      "    - glazes   # any of them\n    - stamps\n"),
-    ("level.masters", ["baking"], True, '[tea blending, "book: keeping"]', "[tea blending, 'book: keeping', baking]"),
+    ("level.masters", ["baking"], True, '[tea blending, "book: keeping"]', '[tea blending, "book: keeping", baking]'),
     ("level.discovering", ["pottery"], False, 'keeping"]\n', 'keeping"]\n  discovering: [pottery]\n'),
     ("priority.except", ["a leaking kettle"], True, "  set: 2026-01-01\n",
      "  set: 2026-01-01\n  except: [a leaking kettle]\n"),
@@ -136,10 +136,10 @@ def test_a_field_is_changed_where_it_stands(brain, card, field, given, add, was,
 
 def test_a_card_without_a_last_newline_or_in_one_line_is_changed_too(brain, card):
     head = "v: 1\nperson: ada\nupdated: 2026-01-02"
-    card.write_text(head, encoding="utf-8")
+    card.write_text(head, encoding="utf-8", newline="\n")
     assert owneredit.edit(brain, "goals.long", ["a book"], TODAY).text == \
         "v: 1\nperson: ada\nupdated: 2026-01-15\ngoals:\n  long: a book"
-    card.write_text("{v: 1, person: ada, updated: 2026-01-02}\n", encoding="utf-8")
+    card.write_text("{v: 1, person: ada, updated: 2026-01-02}\n", encoding="utf-8", newline="\n")
     assert owneredit.edit(brain, "goals.long", ["a, b"], TODAY).text == \
         "{v: 1, person: ada, updated: 2026-01-15, goals: {long: 'a, b'}}\n"
 
@@ -291,7 +291,8 @@ def test_a_proposal_adds_to_a_list_or_to_a_private_section(brain, card, capsys):
     _run(brain, capsys, "propose", "priority.detours", "stamps", "--add", "--why", "seen twice")
     _run(brain, capsys, "propose", "home", "the shed leaks", "--why", "she said so")
     detour, home = sorted(_ddrs(brain), key=lambda d: d["id"])
-    assert "add « stamps »" in detour["question"] and "--add stamps" in detour["options"][0]["consequences"]
+    assert "add « stamps »" in detour["question"]
+    assert "set --add priority.detours stamps" in detour["options"][0]["consequences"]
     assert "add the line « the shed leaks »" in home["question"]
     assert "the shed leaks" not in (brain / owner.DOSSIER / "home.yaml").read_text(encoding="utf-8")
 

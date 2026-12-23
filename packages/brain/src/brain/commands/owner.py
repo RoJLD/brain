@@ -272,13 +272,17 @@ def _gesture(args, root: Path) -> int:
     except (owneredit.EditError, pushback.PushbackError) as exc:
         print(f"brain owner: {exc}; nothing written", file=sys.stderr)
         return 2
+    except OSError as exc:   # no permission, a full disk: the file is as it was
+        print(f"brain owner: {exc.filename or 'the file'} cannot be written ({exc.strerror or type(exc).__name__}); "
+              "nothing written", file=sys.stderr)
+        return 2
 
 
 def _set(args, root: Path) -> int:
     from .. import owner, owneredit, stateio
     done = owneredit.edit(root, args.field, args.value, owner.today(), args.add)
     if not args.dry_run:
-        stateio.write_atomic(done.file, done.text)
+        stateio.write_atomic(done.file, done.text, keep_mode=True)
     if args.json:
         print(json.dumps({"field": done.field, "old": done.old, "new": done.new, "file": str(done.file),
                           "written": not args.dry_run}, indent=2, ensure_ascii=False))

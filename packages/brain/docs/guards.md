@@ -1365,6 +1365,7 @@ and each call it lets through one more (`"decision": "overridden"`, `"by": "allo
 0.5.0 (no `checks`) lifts every check but `stale` until it ends.
 
 The guards refuse `brain usage allow` to a session, and any write of its file (`<BRAIN_HOME>/usage/allow.json`).
+They refuse `brain owner pushback` and any write of its file or folder (`<BRAIN_HOME>/owner/pushback.json`) in the same way.
 `BRAIN_GUARD_ALLOW=usage` in Claude Code's environment lifts every check, for every session started with it;
 `BRAIN_GUARD_ALLOW=usage:CHECK` that one only.
 

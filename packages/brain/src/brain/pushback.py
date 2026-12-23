@@ -12,8 +12,8 @@ Two layers, the machine's first:
 ``until`` is the last day of a snooze, that day included, in the machine's own time zone. A state this engine cannot
 read is no state: the card's default holds, and :attr:`Switch.note` says why.
 
-The switch is the owner's gesture (brain.gestures): this module is what the command runs once it has refused an agent's
-session.
+The switch is the owner's gesture (brain.gestures): :func:`switch` refuses an agent's session, as the command does, and
+the guards refuse a session's write into the file or its folder (brain.guards).
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from . import faults, owner, paths, stateio, transcript
+from . import faults, gestures, owner, paths, stateio, transcript
 
 V = 1
 ON, SNOOZED, OFF = "on", "snoozed", "off"
@@ -101,7 +101,11 @@ def days_of(words: list[str]) -> int:
 
 def switch(word: str, days: int, card: dict, today: date) -> Switch:
     """Write this machine's state and return the one that holds: ``off``; ``snooze`` for ``days`` days, today the
-    first; ``on``, which only clears the machine's state when the card's default is ``on`` already."""
+    first; ``on``, which only clears the machine's state when the card's default is ``on`` already. Refused in an
+    agent's session, whatever calls it (inline Python, a script)."""
+    marker = gestures.agent_session()
+    if marker:
+        raise PushbackError(f"the push-back's switch is the owner's: refused in an agent's session ({marker} is set)")
     if word == "snooze":
         new = {"state": SNOOZED, "until": (today + timedelta(days=days - 1)).isoformat()}
     elif word == ON and card_default(card, today).state == ON:
