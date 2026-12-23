@@ -1,13 +1,17 @@
 """The owner's tasks as an iCalendar file (wi-brain-tasks-interop's export), brain agenda --ics: docs/formats.md's VTODO
 mapping, RFC 5545's rules on dates, folding and escaping, and what never leaves the brain. Fictitious names only."""
 
+import itertools
 import json
-from datetime import date, datetime, timezone
+import os
+import sys
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from brain import agenda, cli, faults, tasks, vtodo
 
 STAMP = datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)
+KEPT = "left out, their class keeps them in the brain (brain scopes, brain classes)"
 SCHEMA = ("node_types: [WorkItem, Milestone]\nedge_types: [depends_on, part_of]\n"
           "statuses: [todo, doing, blocked, done, dropped, deferred, pending, reached]\n")
 
@@ -81,6 +85,15 @@ def test_every_priority_has_its_number_and_another_word_none():
      ["DUE;VALUE=DATE:20270115", "X-BRAIN-START;VALUE=DATE:20270115"]),
     ({"start": "2027-01-20", "due": "2027-01-15"},
      ["DUE;VALUE=DATE:20270115", "X-BRAIN-START;VALUE=DATE:20270120"]),
+    # the start's own day, not UTC's; a day's midnight in the due's zone
+    ({"start": "2027-01-10T00:00+01:00", "due": "2027-01-15"},
+     ["DTSTART;VALUE=DATE:20270110", "DUE;VALUE=DATE:20270115", "X-BRAIN-START:20270109T230000Z"]),
+    ({"start": "2027-01-10T20:00-05:00", "due": "2027-01-11"},
+     ["DTSTART;VALUE=DATE:20270110", "DUE;VALUE=DATE:20270111", "X-BRAIN-START:20270111T010000Z"]),
+    ({"start": "2027-01-10", "due": "2027-01-11T09:00-05:00"},
+     ["DTSTART:20270110T050000Z", "DUE:20270111T140000Z", "X-BRAIN-START;VALUE=DATE:20270110"]),
+    ({"start": "0001-01-01", "due": "0001-01-02T09:00+10:00"},   # a midnight UTC has not
+     ["DUE:00010101T230000Z", "X-BRAIN-START;VALUE=DATE:00010101"]),
     # outside the grammar: not written
     ({"due": "soon", "scheduled": "2027-01-10T09:00Z", "start": "2027-02-30"}, []),
     ({"due": "9999-12-31T23:59-10:00"}, ["DUE;VALUE=DATE:99991231"])])
@@ -116,23 +129,63 @@ def test_the_dates_follow_rfc_5545(props, want):
     ({"every": "weekly:mon", "start": "2026-12-08"}, ["DTSTART;VALUE=DATE:20261208"]),
     ({"every": "weekly:mon", "due": "2026-12-08"}, ["DUE;VALUE=DATE:20261208"]),   # a due out of step with its rule
     ({"every": "weekly:mon", "due": "2026-12-07T00:30+01:00"}, ["DUE:20261206T233000Z"]),   # a Sunday in UTC
+    ({"every": "weekly:mon", "due": "2027-11-30T00:30+01:00"}, ["DUE:20271129T233000Z"]),   # a Monday in UTC only
+    ({"every": "monthly", "start": "2027-03-01T00:30+01:00"}, ["DTSTART:20270228T233000Z"]),   # the 28th in UTC
+    ({"every": "monthly", "start": "2027-03-01T09:30+01:00"}, ["DTSTART:20270301T083000Z", "RRULE:FREQ=MONTHLY"]),
+    # the brain moves the first of due, scheduled and start: the rule repeats from that one
+    ({"every": "weekly:mon", "start": "2026-12-07", "due": "2026-12-09"},
+     ["DTSTART;VALUE=DATE:20261207", "DUE;VALUE=DATE:20261209"]),
+    ({"every": "monthly:1", "start": "2027-01-01", "scheduled": "2027-01-05"},
+     ["DTSTART;VALUE=DATE:20270101", "X-BRAIN-SCHEDULED;VALUE=DATE:20270105"]),
+    ({"every": "yearly", "start": "2028-02-10", "scheduled": "2028-03-15"},
+     ["DTSTART;VALUE=DATE:20280315", "RRULE:FREQ=YEARLY", "X-BRAIN-SCHEDULED;VALUE=DATE:20280315",
+      "X-BRAIN-START;VALUE=DATE:20280210"]),
+    ({"every": "every 3 days", "scheduled": "2026-12-08", "due": "2026-12-10"},
+     ["DTSTART;VALUE=DATE:20261207", "DUE;VALUE=DATE:20261210", "RRULE:FREQ=DAILY;INTERVAL=3",
+      "X-BRAIN-SCHEDULED;VALUE=DATE:20261208"]),
+    ({"every": "daily", "scheduled": "2026-12-06", "area": "Not An Id"},   # the brain writes no next one either
+     ["X-BRAIN-SCHEDULED;VALUE=DATE:20261206", "CATEGORIES:Not An Id"]),
     ({"every": "daily"}, []), ({"every": "hourly", "scheduled": "2026-12-06"},
                                ["X-BRAIN-SCHEDULED;VALUE=DATE:20261206"]),
     ({"every": "daily", "due": "0001-01-01"}, ["DUE;VALUE=DATE:00010101"])])
 def test_a_recurrence_is_written_when_an_application_repeats_it_rightly(props, want):
     got = _todo(**props)[1:]
-    assert got == [*want, f"X-BRAIN-EVERY:{props['every'].replace(',', chr(92) + ',')}"]
+    every = f"X-BRAIN-EVERY:{props['every'].replace(',', chr(92) + ',')}"
+    assert every in got and [x for x in got if x != every] == want
+
+
+def _utc(value):
+    """A field of the store, or a date property of the file, as a moment (a day: its midnight)."""
+    if tasks.DAY.match(value):
+        return datetime.fromisoformat(value + "T00:00+00:00")
+    form = "%Y%m%dT%H%M%SZ" if value.endswith("Z") and "-" not in value else "%Y%m%d"
+    if value.isdigit() or form.endswith("Z"):
+        return datetime.strptime(value, form).replace(tzinfo=timezone.utc)
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
 def test_each_repeat_an_application_makes_is_the_brains_next_occurrence():
-    """RFC 5545: a repeat keeps the length from DTSTART to DUE; the brain's next due is tasks.next_day's."""
-    for every, due in (("daily", "2026-12-31"), ("every 3 days", "2027-02-27"), ("weekly", "2026-12-07"),
-                       ("weekly:mon", "2026-12-07"), ("every 2 weeks", "2026-12-07")):
-        lines = dict(x.split(":", 1) for x in _todo(every=every, due=due)[1:])
-        start = datetime.strptime(lines["DTSTART;VALUE=DATE"], "%Y%m%d").date()
-        rule, day = tasks.parse_every(every), date.fromisoformat(due)
-        assert tasks.next_day(rule, start) == day   # DTSTART's repeat after it is the due's day, so
-        assert tasks.next_day(rule, day) - day == day - start   # the lengths agree
+    """For every RRULE written, over many rules and dates: an application repeats DTSTART on the rule's days and keeps
+    the length to DUE (RFC 5545, 3.8.5.3), the brain writes brain.tasks ``occurrence``."""
+    days = ["2027-01-28", "2027-01-31", "2027-02-01", "2028-02-29", "2027-03-01"]
+    dues = ["", "2027-02-01", "2027-02-28", "2027-02-03T00:30+01:00", "2027-02-01T20:00-05:00", "2027-02-01T09:00Z"]
+    starts = ["", "2027-01-25", "2027-01-31T23:30-05:00", "2027-01-18T08:00Z"]
+    written = 0
+    for every in ("daily", "every 3 days", "weekly", "weekly:mon", "weekly:mon,thu", "monthly", "monthly:1",
+                  "monthly:31", "every 2 months", "yearly"):
+        for due, planned, start in itertools.product(dues, ["", *days], starts):
+            props = {k: v for k, v in (("every", every), ("due", due), ("scheduled", planned), ("start", start)) if v}
+            got = {n.split(";")[0]: v for n, _, v in (x.partition(":") for x in vtodo._dates(props, True))}
+            if "RRULE" not in got:
+                continue
+            written += 1
+            rule, first = tasks.parse_every(every), _utc(got["DTSTART"])
+            anchor = next(k for k in tasks.DATES if k in props)
+            length = _utc(got["DUE"]) - first if due else timedelta(0)
+            repeat = first + (tasks.next_day(rule, first.date(), first.day) - first.date()) + length
+            nxt = tasks.occurrence({"id": "wi-x", "props": props}, {}, tasks.day_of(props[anchor]))
+            assert repeat == _utc(nxt.props[anchor]), (props, got)
+    assert written > 100
 
 
 def test_a_closed_task_no_longer_recurs():
@@ -225,7 +278,7 @@ def test_the_export_holds_the_tasks_of_the_scope_and_says_what_it_leaves_out(bra
     found = _read(out_file)
     assert set(found) == {"wi-lab", "wi-prune", "wi-seeds", "wi-odd"}   # no code item, nothing put aside
     assert found["wi-seeds"]["STATUS"] == "COMPLETED" and "DUE" not in found["wi-odd"]
-    assert "left out, their class keeps them in the brain: purse" in err and "bill" not in out + err
+    assert f"{KEPT}: purse\n" in err and "bill" not in out + err
     assert "with a field outside its grammar (docs/formats.md, « Task fields »): wi-odd" in err
 
 
@@ -261,7 +314,7 @@ def test_with_no_task_nothing_is_written(brain, capsys):
 def test_a_folder_that_does_not_take_the_file_and_json_are_refused(brain, capsys, monkeypatch):
     assert _run(capsys, "--ics", str(brain / "x.ics"), "--json")[0] == 2
 
-    def full(path, text):
+    def full(path, text, mode=None):
         raise OSError("no room left")
     monkeypatch.setattr("brain.stateio.write_atomic", full)
     code, _, err = _run(capsys, "--ics", str(brain / "x.ics"))
@@ -296,4 +349,97 @@ def test_an_agents_session_exports_no_personal_task_but_its_own_projects(brain, 
     assert _run(capsys, "--ics", str(out_file), "--project", "garden")[0] == 2
     monkeypatch.chdir(brain / "purse")   # its own, and still confidential
     code, _, err = _run(capsys, "--ics", str(brain / "own.ics"), "--project", "purse")
-    assert code == 1 and "their class keeps them in the brain: purse" in err and not (brain / "own.ics").exists()
+    assert code == 1 and f"{KEPT}: purse\n" in err and not (brain / "own.ics").exists()
+
+
+# --- what is confidential stays in the brain ----------------------------------------------------------------------------
+
+LIFE_BILL = f"- {{{_task('wi-bill', 'Pay the invented bill', 'typology: life')}}}\n"
+
+
+def _purse(brain):
+    (brain / "purse" / "notes" / "graph" / "nodes" / "work.yaml").write_text(LIFE_BILL, encoding="utf-8")
+
+
+def _swap(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_a_confidential_store_another_project_lists_is_left_out_and_said(brain, capsys, monkeypatch):
+    _purse(brain)
+    _swap(brain / "lab" / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, "
+          "../purse/notes/graph],")
+    for scope in (["--all"], ["--project", "lab"]):
+        code, out, err = _run(capsys, "--ics", "-", *scope)
+        assert code == 0 and "UID:wi-lab" in out and "bill" not in out + err
+        assert f"{KEPT}: 1 store(s) of lab" in err
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 0 and "bill" not in out + err and "purse" not in out + err
+
+
+def test_a_personal_store_another_project_lists_is_counted_for_a_session(brain, capsys, monkeypatch):
+    _swap(brain / "lab" / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, "
+          "../garden/notes/graph],")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 0 and "1 store(s) of the personal sphere left out" in err and "garden" not in out + err
+
+
+@pytest.mark.parametrize("name, old, new", [
+    ("projects.yaml", "parent: drawer", "parent: drawr"),   # a place nothing declares
+    ("scopes.yaml", "floor: confidential", "floor: confidental"),   # a class that is none
+    ("scopes.yaml", "floor: confidential", "floor: secret")])
+def test_a_floor_that_is_not_understood_keeps_its_project_in_the_brain(brain, capsys, name, old, new):
+    _purse(brain)
+    _swap(brain / "lab" / name, old, new)
+    code, out, err = _run(capsys, "--ics", "-", "--all")
+    assert code == 0 and "UID:wi-prune" in out and "bill" not in out + err and f"{KEPT}: purse\n" in err
+
+
+def test_with_no_scope_tree_a_project_placed_under_a_node_stays_in_the_brain(brain, capsys):
+    _purse(brain)
+    (brain / "lab" / "scopes.yaml").unlink()
+    code, out, err = _run(capsys, "--ics", "-", "--all")
+    assert code == 1 and out == "" and f"{KEPT}: lab, garden, purse\n" in err
+
+
+def test_a_store_declared_confidential_is_left_out_as_graph_export_refuses_it(brain, capsys):
+    stores = {"graph": {"class": "confidential", "paths": ["notes/graph/**"], "to": ["devices"]}}
+    (brain / "lab" / "config.json").write_text(json.dumps({"v": 1, "classes": {"stores": stores}}), encoding="utf-8")
+    code, out, err = _run(capsys, "--ics", "-")
+    assert code == 1 and out == "" and f"{KEPT}: lab\n" in err
+
+
+# --- the file it writes over --------------------------------------------------------------------------------------------
+
+def test_another_applications_calendar_is_never_replaced(brain, capsys):
+    other = brain / "real.ics"
+    other.write_text("BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Other//EN\nEND:VCALENDAR\n", encoding="utf-8")
+    code, _, err = _run(capsys, "--ics", str(other))
+    assert code == 2 and "is no export of this command: not replaced" in err and "Other" in other.read_text()
+    printed = brain / "printed.ics"   # an export printed, its line ends a terminal's
+    printed.write_text(_run(capsys, "--ics", "-")[1], encoding="utf-8")
+    assert _run(capsys, "--ics", str(printed))[0] == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows knows no owner's, group's and others' permissions")
+def test_an_export_is_the_owners_alone_and_keeps_the_mode_it_was_given(brain, capsys):
+    out_file = brain / "tasks.ics"
+    for given, want in ((None, 0o600), (0o640, 0o640)):
+        if given:
+            out_file.chmod(given)
+        assert _run(capsys, "--ics", str(out_file))[0] == 0
+        assert out_file.stat().st_mode & 0o777 == want
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="a file its owner cannot read: neither on Windows nor for root")
+def test_a_file_that_cannot_be_read_is_not_replaced(brain, capsys):
+    out_file = brain / "tasks.ics"
+    out_file.write_text("x", encoding="utf-8")
+    out_file.chmod(0)
+    code, _, err = _run(capsys, "--ics", str(out_file))
+    assert code == 2 and "not replaced" in err

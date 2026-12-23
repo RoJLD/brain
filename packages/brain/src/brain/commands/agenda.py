@@ -18,8 +18,8 @@ USAGE = """\
                  token: the notes inbox, what is overdue, the goals with no next action, what has waited on someone for
                  more than seven days, the icebox in the first week of a month
   brain agenda --ics FILE [--project P | --scope REF | --all]   the tasks as an iCalendar file (VTODO, docs/formats.md,
-                 « Task fields ») for a calendar application to read; - prints it. A project under a class floor of
-                 confidential or stricter is left out
+                 « Task fields ») for a calendar application to read; - prints it. What is confidential or stricter (a
+                 project's floor, a store's class) is left out
 """
 
 
@@ -92,14 +92,14 @@ def _ics(args, root: Path) -> int:
         return 2
     path = None if args.ics == "-" else Path(args.ics)
     if path and not vtodo.replaceable(path):
-        print(f"brain agenda: {args.ics!r} exists and is no calendar file: not replaced", file=sys.stderr)
+        print(f"brain agenda: {args.ics!r} exists and is no export of this command: not replaced", file=sys.stderr)
         return 2
     try:
         doc = vtodo.collect(_scope(args, root), root)
     except (typologies.CatalogError, graph.GraphError, classes.ClassError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
-    if doc["left_out"] and not doc["seen"] and not doc["confidential"]:
+    if doc["left_out"] and not doc["seen"] and not doc["kept"]:
         return _refused("brain agenda")
     for note in vtodo.notes(doc):
         print(f"brain agenda: {note}", file=sys.stderr)
@@ -111,7 +111,7 @@ def _ics(args, root: Path) -> int:
         sys.stdout.write(text.replace("\r\n", "\n"))   # a terminal's line ends; the file has RFC 5545's
         return 0
     try:
-        stateio.write_atomic(path, text)
+        stateio.write_atomic(path, text, vtodo.mode(path))
     except OSError as exc:
         print(f"brain agenda: {path} not written: {exc}", file=sys.stderr)
         return 1

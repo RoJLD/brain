@@ -1021,6 +1021,8 @@ brain today [--project P | --scope REF | --all] [--json]   # the owner's tasks: 
 brain agenda --week [--project P | --scope REF | --all] [--json]   # the same over seven days
 brain agenda --review [--project P | --scope REF | --all] [--json]   # the weekly review: the notes inbox, overdue,
                                                # goals with no next action, waits over seven days, the icebox monthly
+brain agenda --ics FILE [--project P | --scope REF | --all]   # the tasks as an iCalendar file for a calendar
+                                               # application to read (- prints it), nothing confidential in it
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
@@ -1093,8 +1095,9 @@ at zero token, writing nothing: the notes that wait in the notes home's `inbox/`
 next action (an open milestone of the owner's none of whose open items can move: each waits on someone, is blocked or
 is behind an item not done); the tasks that have waited on the same person or event for more than seven days; and, in
 the first seven days of a month, the tasks put aside (status `deferred`), to thaw, keep or drop. It ends with the count
-of the week ahead. How long a task has waited is read from the store's git history, on the branch checked out: a store
-with no history to read gives « waiting since an unknown day ». An item another project's store holds is not seen as a
+of the week ahead, and its first line says how many projects could not be read. How long a task has waited is read from
+the store's git history, on the branch checked out: a store with no history to read there (no repository, a store git
+ignores or that has moved since, a shallow clone) gives « waiting since an unknown day ». An item another project's store holds is not seen as a
 goal's action. In an agent's session the inbox is read from a project of the personal sphere only. On the owner's yes,
 an agent may propose next actions, five at most in one pull request; it never ticks, moves or drops a task:
 
@@ -1106,8 +1109,10 @@ brain agenda --review --all --json       # as data: each project's goals, waitin
 **The tasks in a calendar** (`wi-brain-tasks-interop`, `brain.vtodo`). `brain agenda --ics FILE` writes the tasks of the
 scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
-the titles in clear, so a project under a class floor of confidential or stricter is left out and named; FILE is
-replaced only when it is a calendar already. Exit 1: nothing was written (no task, or class floors that cannot be read):
+the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
+said (a project's class floor, or one that is not understood; its stores wherever another project lists them; a store
+`config.json` classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1:
+nothing was written (no task, or class floors that cannot be read):
 
 ```bash
 brain agenda --ics tasks.ics --scope personal

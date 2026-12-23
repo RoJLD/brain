@@ -115,6 +115,12 @@ def test_a_goals_action_may_be_a_sub_goals_or_of_another_kind(brain):
     assert _goals(brain, [_node("wi-a", "Write the planner", props="typology: software")], [PART]) == []
 
 
+@pytest.mark.parametrize("status, want", [("done", []), ("todo", [("ms-g", 1)])])
+def test_a_goals_item_behind_one_of_another_project(brain, status, want):
+    _write(brain / "lab", [_node("wi-lab", "Order the glassware", status)])
+    assert _goals(brain, [_node("wi-a", "Dig")], [PART, ("wi-a", "wi-lab", "depends_on")]) == want
+
+
 def test_a_goal_reached_put_aside_or_not_the_owners_is_not_listed(brain):
     _write(brain / "garden", [_node("ms-done", "Done", "reached", type_="Milestone"),
                               _node("ms-ice", "Later", "deferred", type_="Milestone"),
@@ -167,20 +173,98 @@ def test_a_wait_whose_age_git_cannot_tell_is_listed_as_unknown(brain, capsys):
     assert lifereview.waits_on(brain / "shallow" / "notes" / "graph", date(2026, 12, 1)) is None
 
 
-def test_a_node_file_that_did_not_parse_then_and_one_without_waits_are_passed_over(brain):
+@pytest.mark.parametrize("then, old", [
+    ("- {id: wi-z, waiting_for: [\n", None),   # it did not parse
+    ("- {id: wi-z, props: {due: 2026-11-31, waiting_for: Ann}}\n", None),   # a day of no calendar
+    ("waiting_for: 1\n", True), ("- waiting_for\n- {title: no id, props: {waiting_for: Bob}}\n", True)])
+def test_a_node_file_that_was_no_list_of_nodes_then_hides_no_task_now(brain, capsys, then, old):
     garden = brain / "garden"
     _git(brain, "init", "-q", str(garden))
-    nodes = garden / "notes" / "graph" / "nodes"
-    (nodes / "broken.yaml").write_text("- {id: wi-z, waiting_for: [\n", encoding="utf-8")
-    (nodes / "map.yaml").write_text("waiting_for: 1\n", encoding="utf-8")
-    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    odd = garden / "notes" / "graph" / "nodes" / "odd.yaml"
+    odd.write_text(then, encoding="utf-8")
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob"),
+                    _node("wi-late", "Prune the roses", props="due: 2026-12-01")])
     _commit(garden, "2026-11-01")
-    (nodes / "broken.yaml").unlink()
-    (nodes / "map.yaml").unlink()
-    assert _waits(brain) == {"wi-quote": True}
-    _write(garden, [_node("wi-shed", "Paint the shed")])
+    odd.unlink()
+    assert _waits(brain) == {"wi-quote": old}
+    out = _run(capsys, "--project", "garden")[1]
+    assert "1 overdue" in out.splitlines()[0] and "wi-late: Prune the roses (8 d late)" in out
+
+
+def test_a_store_that_waited_on_no_one_then_has_young_waits(brain):
+    garden = brain / "garden"
+    _git(brain, "init", "-q", str(garden))
     _commit(garden, "2026-11-02")
     assert lifereview.waits_on(garden / "notes" / "graph", date(2026, 11, 3)) == {}
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    assert _waits(brain) == {"wi-quote": False}
+
+
+@pytest.mark.parametrize("first", ["2026-01-01", "2026-12-08"])
+def test_a_store_git_ignores_has_waits_of_an_unknown_age(brain, first):
+    garden = brain / "garden"
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    (garden / ".gitignore").write_text("notes/\n", encoding="utf-8")
+    _git(brain, "init", "-q", str(garden))
+    _commit(garden, first)
+    assert _waits(brain) == {"wi-quote": None}
+
+
+def test_a_store_moved_since_has_waits_of_an_unknown_age(brain):
+    garden = brain / "garden"
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    (garden / "notes").rename(garden / "old")
+    _git(brain, "init", "-q", str(garden))
+    _commit(garden, "2026-06-01")
+    (garden / "old").rename(garden / "notes")
+    _commit(garden, "2026-12-05")
+    assert _waits(brain) == {"wi-quote": None}
+
+
+@pytest.mark.parametrize("key, value", [("color.ui", "always"), ("grep.fullName", "true"),
+                                        ("log.showSignature", "true")])
+def test_the_users_git_configuration_changes_no_age(brain, key, value):
+    garden = brain / "garden"
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    _git(brain, "init", "-q", str(garden))
+    _commit(garden, "2026-06-01")
+    _git(garden, "config", key, value)
+    assert _waits(brain) == {"wi-quote": True}
+
+
+def test_a_wait_counts_from_the_day_its_branch_was_merged(brain):
+    garden = brain / "garden"
+    _git(brain, "init", "-q", "-b", "main", str(garden))
+    _commit(garden, "2026-10-01")
+    _git(garden, "checkout", "-q", "-b", "side")
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    _commit(garden, "2026-11-01")
+    _git(garden, "checkout", "-q", "main")
+    _git(garden, "merge", "-q", "--no-ff", "-m", "side", "side", day="2026-12-08")
+    assert _waits(brain) == {"wi-quote": False}
+
+
+def test_each_stores_waits_go_by_its_own_history(brain):
+    garden = brain / "garden"
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    _git(brain, "init", "-q", str(garden))
+    _commit(garden, "2026-12-08")
+    _write(brain / "loose", [_node("wi-loose", "The loan", props="waiting_for: Ann")])
+    (brain / "lab" / "projects.yaml").write_text(
+        "garden: {root: ../garden, stores: [notes/graph, ../loose/notes/graph], parent: personal, "
+        "lifecycle: {typologies: [life]}}\n", encoding="utf-8")
+    assert _waits(brain) == {"wi-quote": False, "wi-loose": None}
+
+
+def test_a_goal_with_no_date_that_waits_is_listed(brain, capsys):
+    garden = brain / "garden"
+    _write(garden, [_node("ms-g", "A bigger garden", "pending", "waiting_for: Bob", "Milestone"),
+                    _node("ms-ice", "Later", "deferred", "waiting_for: Bob", "Milestone"), _node("wi-a", "Dig")],
+           [("wi-a", "ms-g", "part_of")])
+    _git(brain, "init", "-q", str(garden))
+    _commit(garden, "2026-06-01")
+    assert _waits(brain) == {"ms-g": True}
+    assert "ms-g: A bigger garden (waits on Bob)" in _run(capsys, "--project", "garden")[1]
 
 
 def test_git_missing_is_an_unknown_age_never_an_error(brain, monkeypatch):
@@ -264,6 +348,7 @@ def test_what_could_not_be_read_is_said(brain, capsys):
     (brain / "garden" / "notes" / "graph" / "nodes" / "work.yaml").write_text("- {id: [\n", encoding="utf-8")
     code, out, _ = _run(capsys, "--all")
     assert code == 0 and "personal / garden: " in out and "Error" in out and "wi-lab" in out
+    assert out.splitlines()[0] == "review 2026-12-09: 1 overdue; 2 project(s) not read"
     assert out.splitlines()[-1] == "not on this machine: away"
 
 
@@ -298,6 +383,22 @@ def test_a_session_of_another_sphere_is_told_nothing_of_the_personal_one(brain, 
     assert "inbox: Ada's, not read in this session" in out
     assert not any(word in out + err for word in ("garden", "shed", "secret-plan"))
     assert _run(capsys, "--project", "garden")[0] == 2
+
+
+@pytest.mark.parametrize("tree", [
+    None, "v: 1\nscopes: [\n",
+    "v: 1\nscopes:\n  pro: {type: sphere, title: Work, classes: {floor: confidential}}\n"
+    "  personal: {type: sphere, title: Personal}\n"])
+def test_a_doubt_on_the_scope_tree_or_a_floor_opens_no_inbox_to_a_session(brain, capsys, monkeypatch, tree):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (brain / "notes-home" / "inbox" / "secret-plan.md").write_text("x", encoding="utf-8")
+    scopes_file = brain / "lab" / "scopes.yaml"
+    scopes_file.unlink() if tree is None else scopes_file.write_text(tree, encoding="utf-8")
+    for argv in ((), ("--json",)):
+        code, out, err = _run(capsys, *argv)
+        assert code == 0 and "wi-lab" in out and "secret-plan" not in out + err
+    monkeypatch.chdir(brain / "garden")   # even its own sphere, when nothing declares it
+    assert ("secret-plan" in _run(capsys, "--project", "garden")[1]) == (tree is not None and "floor" in tree)
 
 
 def test_a_session_of_a_personal_project_reads_its_own_and_the_inbox(brain, capsys, monkeypatch):

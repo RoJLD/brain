@@ -8,32 +8,35 @@ The mapping is docs/formats.md's (« Task fields »), its contract. What RFC 554
 - **DTSTART and DUE have the same type, DUE is the later** (3.8.2.3). A ``start`` takes the type of the ``due``; one
   that is not before it is not written as DTSTART. Whenever DTSTART does not say ``start`` exactly, ``X-BRAIN-START``
   does.
-- **A recurring component has a DTSTART in step with its rule** (3.8.2.4, 3.8.5.3). It is the first of these that is in
-  step: the ``start``; without a due, the ``scheduled`` day; with one, the occurrence before it (a bin due every
-  Monday starts the Monday before). With none, the task is written without its RRULE; so is one that repeats on the
-  29th to the 31st, which RFC 5545 skips in a shorter month where the brain takes the last day.
-- **Each repeat has the first one's length**, from DTSTART to DUE (3.8.5.3). A due whose occurrences are not equally
-  spaced (a rent due on the 1st of each month, a class every Monday and Thursday) would drift from the second repeat
-  on: such a task is written without its RRULE too, its own dates right. ``X-BRAIN-EVERY`` always holds ``every`` as
-  written, and the next occurrence reaches the file once the store holds it.
+- **An RRULE is written only when an application repeats the task as the brain does** (:func:`_repeats_from`): the
+  brain moves the first of ``due``, ``scheduled`` and ``start`` to the rule's next day (brain.tasks ``occurrence``), an
+  application repeats DTSTART and keeps the length to DUE (3.8.5.3). So that date is itself on the rule's days, in UTC
+  too, and never after the 28th of a month (RFC 5545 skips a shorter month, the brain takes its last day). It is
+  DTSTART, unless it is a ``due``: DTSTART is then the ``start``, else the occurrence before (a bin due every Monday
+  starts the Monday before), and the occurrences are equally spaced (a rent due on the 1st of each month would drift
+  from the second repeat on). Otherwise the task is written with its own dates alone.
+- ``X-BRAIN-EVERY`` always holds ``every`` as written, and the next occurrence reaches the file once the store holds it.
 - **COMPLETED is a UTC time** (3.8.2.1): the day a task was closed, at noon.
 - **A file holds one component at least** (3.6): with no task, none is written.
 
 A closed task has no RRULE: its next occurrence is another item of the store, which carries it.
 
-**What is left out**, and said: the projects under a class floor of confidential or stricter (the file leaves the brain
-in clear), those an agent's session does not see (brain.agenda ``unseen``), a second task with an id already written (an
-id is a UID), a field outside its grammar. A task put aside (``deferred``) has no VTODO status: it is not exported.
+**What is left out**, and said (the file leaves the brain in clear): the projects under a class floor of confidential or
+stricter, or whose floor or place in the scope tree is not understood (brain.scopes ``withheld``); their stores, where
+another project lists them; a store config.json classes as confidential or stricter (brain.jsonld ``store_class``, as
+``brain graph export``); those an agent's session does not see (brain.agenda ``unseen``); a second task with an id
+already written (an id is a UID). A task put aside (``deferred``) has no VTODO status: it is not exported.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
-from . import agenda, classes, config, faults, projects, tasks
+from . import agenda, classes, config, faults, jsonld, projects, scopes, tasks
 
 PRODID = "-//brain//brain agenda --ics//EN"
 FOLD = 75   # octets a line holds at most, its line break left out (3.1)
@@ -41,7 +44,7 @@ STATUS = {"todo": "NEEDS-ACTION", "doing": "IN-PROCESS", "blocked": "NEEDS-ACTIO
           "dropped": "CANCELLED", "pending": "NEEDS-ACTION", "reached": "COMPLETED"}
 OPEN = ("todo", "doing", "blocked", "pending")
 PRIORITY = {"P0": 1, "P1": 3, "P2": 5, "P3": 7}
-BEGIN = "BEGIN:VCALENDAR"
+HEAD = ("BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:{PRODID}")   # what an export starts with, and no other calendar
 
 
 # --- content lines ----------------------------------------------------------------------------------------------------
@@ -66,46 +69,73 @@ def fold(line: str) -> str:
     return "\r\n".join([*parts, cur])
 
 
+def _day(value: date) -> str:
+    return f"{value.year:04d}{value.month:02d}{value.day:02d}"   # strftime's %Y pads no year on some platforms
+
+
 def _stamp(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    utc = moment.astimezone(timezone.utc)
+    return f"{_day(utc)}T{utc:%H%M%S}Z"
 
 
 def _dated(name: str, value: date) -> str:
     """A date property: ``DUE:20270115T090000Z``, or ``DUE;VALUE=DATE:20270115`` for a day."""
-    return f"{name}:{_stamp(value)}" if isinstance(value, datetime) else f"{name};VALUE=DATE:{value:%Y%m%d}"
+    return f"{name}:{_stamp(value)}" if isinstance(value, datetime) else f"{name};VALUE=DATE:{_day(value)}"
 
 
 # --- the dates --------------------------------------------------------------------------------------------------------
 
 def _when(props: dict, field: str) -> date | None:
-    """A task field's date: a day, or a time in UTC; None without one or outside the grammar."""
+    """A task field's date: a day, or a time in the zone it was written in; None without one or outside the grammar."""
     value = props.get(field)
     if value in (None, "") or tasks.when_error(field, value):
         return None
     if isinstance(value, str) and tasks.MOMENT.match(value.strip()):
         value = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    try:
-        return value.astimezone(timezone.utc) if isinstance(value, datetime) else tasks.day_of(value)
-    except OverflowError:   # the calendar's first or last day: the day as written
-        return tasks.day_of(value)
-
-
-def _like(value: date, due: date | None) -> date:
-    """``value`` in the type of ``due``: a day at midnight UTC beside a time, a time's day beside a day."""
-    if due is None or isinstance(value, datetime) == isinstance(due, datetime):
+    if isinstance(value, datetime) and _utc_day(value) is not None:
         return value
-    return value.date() if isinstance(value, datetime) else datetime.combine(value, time(), timezone.utc)
+    return tasks.day_of(value)   # a day, or a time with no UTC (the calendar's first and last days): its day
 
 
-def _in_step(rule: tasks.Rule, day: date) -> bool:
-    """Whether ``rule`` repeats from ``day`` the same way for an application and for the brain: ``day`` is one the rule
-    names, and one every month holds (the 29th to the 31st: RFC 5545 skips a shorter month, the brain takes its last
-    day), or every year (29 February)."""
+def _utc_day(value: date) -> date | None:
+    """The day of ``value`` in UTC, None when the calendar has none."""
+    try:
+        return value.astimezone(timezone.utc).date() if isinstance(value, datetime) else value
+    except OverflowError:
+        return None
+
+
+def _start(props: dict) -> date | None:
+    """The ``start`` as DTSTART: in the type of the ``due`` (the day it was written with; a day's midnight, in the
+    due's zone) and before it; None otherwise."""
+    start, due = _when(props, "start"), _when(props, "due")
+    if start is None or due is None:
+        return start
+    if isinstance(start, datetime) and not isinstance(due, datetime):
+        start = start.date()
+    elif isinstance(due, datetime) and not isinstance(start, datetime):
+        start = datetime.combine(start, time(), due.tzinfo)
+        if _utc_day(start) is None:
+            return None
+    return start if start < due else None
+
+
+# --- the recurrence ---------------------------------------------------------------------------------------------------
+
+def _in_step(rule: tasks.Rule, at: date) -> bool:
+    """Whether an application and the brain both repeat ``rule`` from ``at``: any date for a rule of days or weeks that
+    names no day; else a date with the same day in UTC, one the rule names, that every month (the 28th at most) or
+    every year (no 29 February) holds."""
+    if rule.unit in ("day", "week") and not rule.weekdays:
+        return True
+    day = at.date() if isinstance(at, datetime) else at
+    if _utc_day(at) != day:
+        return False
     if rule.weekdays:
         return day.weekday() in rule.weekdays
     if rule.unit == "month":
         return day.day == (rule.monthday or day.day) and day.day <= 28
-    return rule.unit != "year" or (day.month, day.day) != (2, 29)
+    return (day.month, day.day) != (2, 29)
 
 
 def _spacing(rule: tasks.Rule) -> int:
@@ -116,42 +146,35 @@ def _spacing(rule: tasks.Rule) -> int:
     return rule.interval * (7 if rule.unit == "week" else 1)
 
 
-def _rule(props: dict) -> tasks.Rule | None:
-    """The recurrence an application can repeat rightly, None without one: one it cannot (its dues would drift), or
-    outside the grammar."""
-    try:
-        rule = tasks.parse_every(props["every"]) if props.get("every") not in (None, "") else None
-    except tasks.TaskError:
+def _repeats_from(rule: tasks.Rule, props: dict) -> date | None:
+    """The DTSTART from which an application repeats the task as the brain does; None when there is none."""
+    anchor = next((k for k in tasks.DATES if _when(props, k)), "")   # what the brain moves (brain.tasks occurrence)
+    at = _when(props, anchor)
+    if at is None or not _in_step(rule, at):
         return None
-    return rule if rule and (_when(props, "due") is None or _spacing(rule)) else None
-
-
-def _first(props: dict, rule: tasks.Rule | None) -> date | None:
-    """DTSTART: the start, before the due and in its type; for a recurring task, a date in step with its rule."""
-    start, due = _when(props, "start"), _when(props, "due")
-    found = [start]
-    if rule:
-        try:
-            found.append(_when(props, "scheduled") if due is None else due - timedelta(days=_spacing(rule)))
-        except OverflowError:   # a due on the calendar's first days
-            pass
-    for value in (_like(v, due) for v in found if v is not None):
-        if (due is None or value < due) and (rule is None or _in_step(rule, value)):
-            return value
-    return None
+    if anchor != "due":
+        return at
+    start, gap = _start(props), _spacing(rule)
+    if not gap or (start and _in_step(rule, start)):
+        return start if gap else None
+    try:
+        before = at - timedelta(days=gap)
+    except OverflowError:   # a due on the calendar's first days
+        return None
+    return before if _utc_day(before) else None
 
 
 # --- one task ---------------------------------------------------------------------------------------------------------
 
 def _dates(props: dict, is_open: bool) -> list[str]:
     start, due, planned = (_when(props, k) for k in ("start", "due", "scheduled"))
-    rule = _rule(props) if is_open else None
-    first = _first(props, rule)
-    if rule and first is None:   # nothing it repeats from: the occurrence alone
-        rule, first = None, _first(props, None)
+    recurs = is_open and props.get("every") not in (None, "") and not tasks.field_errors(props)[0]
+    rule = tasks.parse_every(props["every"]) if recurs else None   # outside the grammar, the brain repeats nothing
+    repeats = _repeats_from(rule, props) if rule else None
+    first = repeats or _start(props)
     out = [_dated("DTSTART", first)] if first else []
     out += [_dated("DUE", due)] if due else []
-    out += [f"RRULE:{rule.rrule()}"] if rule else []
+    out += [f"RRULE:{rule.rrule()}"] if rule and repeats else []
     out += [_dated("X-BRAIN-SCHEDULED", planned)] if planned else []
     out += [_dated("X-BRAIN-START", start)] if start and start != first else []
     return out + ([f"X-BRAIN-EVERY:{text(agenda._text(props['every']))}"] if props.get("every") else [])
@@ -162,7 +185,7 @@ def _status(node: dict, props: dict) -> list[str]:
     if status in OPEN:
         return ["STATUS:IN-PROCESS" if agenda._text(props.get("waiting_for")) else f"STATUS:{STATUS[status]}"]
     day = tasks.day_of(props.get("done" if status == "done" else status))
-    closed = [f"COMPLETED:{day:%Y%m%d}T120000Z"] if day and STATUS[status] == "COMPLETED" else []
+    closed = [f"COMPLETED:{_day(day)}T120000Z"] if day and STATUS[status] == "COMPLETED" else []
     return [f"STATUS:{STATUS[status]}", *closed]
 
 
@@ -181,6 +204,34 @@ def component(node: dict, stamp: datetime) -> list[str]:
     return [*out, "END:VTODO"]
 
 
+# --- what may leave the brain -----------------------------------------------------------------------------------------
+
+def _open_stores(cfg: config.Config, p: projects.Project, kept: scopes.Sphere) -> list[Path]:
+    """The stores of ``p`` that may leave the brain in clear: none of a withheld project (``kept``), none whose declared
+    class is confidential or stricter."""
+    return [s for s in projects.stores_of(p) if not agenda._left_out(s, kept)
+            and not jsonld.refusal(*jsonld.store_class(cfg, s, ""), ceiling="private")]
+
+
+def _may_leave(projs: list[projects.Project], root: Path | None) -> tuple[list[projects.Project], list[str]]:
+    """(``projs`` with the stores that may leave the brain, what is kept: a project, or « 1 store(s) of » one). A project
+    the caller does not see passes as it is: the agenda counts it, and nothing names it."""
+    cfg = config.load(root)
+    classes.scope_nodes(cfg)   # ClassError when scopes.yaml cannot be read: no floor is guessed
+    tree, reg, unseen = scopes.load(root, cfg), projects.load(root), agenda.unseen(root).names
+    names = frozenset(n for n in {*reg, *(p.name for p in projs)} if scopes.withheld(tree, n))
+    kept = scopes.Sphere(names, frozenset(agenda._stores_of(reg, names)))
+    out, said = [], []
+    for p in projs:
+        every = projects.stores_of(p)
+        mine = every if p.name in unseen else [] if p.name in names else _open_stores(cfg, p, kept)
+        if mine:
+            out.append(p if mine == every else replace(p, stores=mine))
+        if len(mine) < len(every):
+            said.append(f"{len(every) - len(mine)} store(s) of {p.name}" if mine else p.name)
+    return out, said
+
+
 # --- the file ---------------------------------------------------------------------------------------------------------
 
 def _part(read: agenda.Read) -> dict:
@@ -190,15 +241,14 @@ def _part(read: agenda.Read) -> dict:
 
 
 def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict:
-    """What the file holds and what it does not: ``{tasks, left_out, confidential, twice, unread, errors, seen}``.
-    ``left_out``: the projects this caller does not see; ``confidential``: those whose class floor keeps them in the
-    brain; ``errors``: {why: the projects not read whole}; ``seen``: how many were looked at. ClassError when the floors cannot be read: none is guessed."""
-    projs, cfg = list(projs), config.load(root)
-    kept = {p.name for p in projs if classes.RANK.get(classes.floor(cfg, p.name)[0], 0) >= classes.RANK["confidential"]}
-    unseen = agenda.unseen(root).names
-    doc = agenda.collect([p for p in projs if p.name not in kept or p.name in unseen], root, more=_part)
-    out: dict = {"tasks": [], "left_out": doc["left_out"], "confidential": sorted(kept - unseen), "twice": [],
-                 "unread": [], "errors": {}, "seen": len(doc["projects"])}
+    """What the file holds and what it does not: ``{tasks, left_out, stores_left_out, kept, twice, unread, errors,
+    seen}``. ``left_out`` and ``stores_left_out``: how many projects and stores this caller does not see; ``kept``: what
+    its class keeps in the brain; ``errors``: {why: the projects not read whole}; ``seen``: how many were looked at.
+    ClassError when the floors cannot be read."""
+    may, kept = _may_leave(list(projs), root)
+    doc = agenda.collect(may, root, more=_part)
+    out: dict = {"tasks": [], "left_out": doc["left_out"], "kept": kept, "twice": [], "unread": [], "errors": {},
+                 "stores_left_out": sum(p["left_out"] for p in doc["projects"]), "seen": len(doc["projects"])}
     ids: set[str] = set()
     for p in doc["projects"]:
         if p["error"] or p["missing"]:
@@ -218,26 +268,34 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict
 def render(nodes: Iterable[dict], stamp: datetime | None = None) -> str:
     """The iCalendar object of ``nodes``, each line folded and ended by CRLF."""
     stamp = stamp or faults.now()
-    lines = [BEGIN, "VERSION:2.0", f"PRODID:{PRODID}", *(x for n in nodes for x in component(n, stamp)),
-             "END:VCALENDAR"]
+    lines = [*HEAD, *(x for n in nodes for x in component(n, stamp)), "END:VCALENDAR"]
     return "".join(f"{fold(x)}\r\n" for x in lines)
 
 
 def replaceable(path: Path) -> bool:
-    """Whether ``path`` may be written: it does not exist, or is an iCalendar file (an export before)."""
-    if not path.exists():
-        return True
-    if not path.is_file():
+    """Whether ``path`` may be written: it does not exist, or is an export before (:data:`HEAD`). Another application's
+    calendar, and a file that cannot be read, may not."""
+    head = "\n".join(HEAD).encode()
+    try:
+        if not path.exists():
+            return True
+        with path.open("rb") as fh:
+            return fh.read(len(head) + len(HEAD)).replace(b"\r\n", b"\n").startswith(head)
+    except OSError:
         return False
-    with path.open("rb") as fh:
-        return fh.read(len(BEGIN)) == BEGIN.encode()
+
+
+def mode(path: Path) -> int:
+    """The permissions of the file written: those of the export it replaces, else the owner's alone."""
+    return path.stat().st_mode & 0o777 if path.exists() else 0o600
 
 
 def notes(doc: dict) -> list[str]:
     """What the file does not hold, a line each."""
     out = [agenda.left_out(doc["left_out"])] if doc["left_out"] else []
-    out += [f"left out, their class keeps them in the brain: {', '.join(doc['confidential'])}"] \
-        if doc["confidential"] else []
+    out += [agenda.left_out(doc["stores_left_out"], "store(s)")] if doc["stores_left_out"] else []
+    out += [f"left out, their class keeps them in the brain (brain scopes, brain classes): {', '.join(doc['kept'])}"] \
+        if doc["kept"] else []
     out += [f"not read, {why}: {', '.join(names)}" for why, names in doc["errors"].items()]
     out += [f"left out, their id is already another task's: {', '.join(doc['twice'])}"] if doc["twice"] else []
     out += [f"with a field outside its grammar (docs/formats.md, « Task fields »): {', '.join(doc['unread'])}"] \

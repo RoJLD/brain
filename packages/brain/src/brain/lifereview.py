@@ -11,8 +11,9 @@ nothing. ``brain agenda --review`` prints it.
   blocked and, not started, is behind no item that is not done. One planned for later counts. The items read are those
   of the goal's own project;
 - **waiting for more than seven days**: a task whose ``waiting_for`` said the same in the commit its store was at then
-  (git, first parents). The younger ones are counted. Where git cannot tell (no repository, a shallow clone), each is
-  listed with its age said unknown, never taken for a recent one;
+  (git, first parents). The younger ones are counted. Where git cannot tell (:func:`waits_on`: no repository, a store
+  git ignores or that has moved since, a shallow clone, a version that does not parse), each is listed with its age
+  said unknown, never taken for a recent one;
 - **the icebox's turn**, once a month: the tasks put aside (status ``deferred``) are listed by a review made in the
   first seven days of a month, so that a weekly one meets them once; the rest of the time they are counted.
 
@@ -61,51 +62,67 @@ def _git(cwd: Path, *args: str) -> str | None:
     return r.stdout
 
 
+def _tracked(store: Path, commit: str) -> bool:
+    """Whether ``commit`` holds the store's nodes: not when git ignores the store, nor before it was moved there."""
+    return bool(_git(store, "ls-tree", "--name-only", commit, "--", "nodes"))
+
+
 def waits_on(store: Path, day: date) -> dict[str, str] | None:
-    """{id: its ``waiting_for``} as ``store`` was committed at the end of ``day`` (first parents, local time): empty
-    when its history starts later, None when git cannot tell (no repository, a shallow clone, an error)."""
-    commit = _git(store, "log", "--first-parent", "-1", f"--before={day.isoformat()}T23:59:59", "--format=%H",
-                  "HEAD", "--")
-    if commit is None:
+    """{id: its ``waiting_for``} as ``store`` was committed at the end of ``day`` (first parents, local time): empty when
+    the repository's whole history is later, None when git cannot tell: no repository, a shallow clone, a store that
+    commit does not hold (ignored, moved since), a version that does not parse, an error."""
+    commit = _git(store, "log", "--first-parent", "-1", "--no-show-signature",
+                  f"--before={day.isoformat()}T23:59:59", "--format=%H", "HEAD", "--")
+    if commit is None or not _tracked(store, commit.strip() or "HEAD"):
         return None
     sha = commit.strip()
     if not sha:
         return {} if (_git(store, "rev-parse", "--is-shallow-repository") or "").strip() == "false" else None
-    found = _git(store, "grep", "-l", "-z", "-e", "waiting_for", sha, "--", "nodes")
+    # the flags: whatever the user's git configuration says of colours and paths
+    found = _git(store, "grep", "--no-color", "--no-full-name", "-l", "-z", "-e", "waiting_for", sha, "--", "nodes")
     if found is None:
         return None
     out: dict[str, str] = {}
     for name in filter(None, found.split("\0")):   # « <sha>:nodes/x.yaml », relative to the store
         text = _git(store, "show", f"{sha}:./{name.partition(':')[2]}")
-        if text is None:
+        waits = None if text is None else _waits(text)
+        if waits is None:
             return None
-        out.update(_waits(text))
+        out.update(waits)
     return out
 
 
-def _waits(text: str) -> dict[str, str]:
-    """{id: its ``waiting_for``} of one node file; {} for a version that does not parse."""
+def _waits(text: str) -> dict[str, str] | None:
+    """{id: its ``waiting_for``} of one node file, None for a version that does not parse (PyYAML raises a plain
+    ValueError on a day of no calendar)."""
     try:
         nodes = graph.load_yaml(text)
-    except yaml.YAMLError:
-        return {}
+    except (yaml.YAMLError, ValueError):
+        return None
     found = [n for n in nodes if isinstance(n, dict) and n.get("id")] if isinstance(nodes, list) else []
     return {str(n["id"]): agenda._text(agenda._props(n).get("waiting_for")) for n in found}
 
 
 def _waiting(read: agenda.Read) -> list[dict]:
-    """The rows that wait on someone, each with ``old``: True beyond :data:`WAIT_DAYS`, False for a younger wait, None
-    when git cannot tell."""
-    mine = [r for r in read.rows if r["waiting_for"]]
+    """The tasks and goals that wait on someone, each with ``old``: True beyond :data:`WAIT_DAYS`, False for a younger
+    wait, None when git cannot tell. A goal with no date has no row on the agenda: it is here all the same."""
+    rows = {r["id"]: r for r in read.rows}
+    mine = [rows.get(str(n["id"])) or agenda._row(n, "waiting", None, read.first)
+            for n in agenda.open_tasks(read.store.nodes.values(), read.cat, read.project.lifecycle)
+            if agenda._text(agenda._props(n).get("waiting_for")) and n.get("status") != DEFERRED]
     if not mine:
         return []
-    then, blind = {}, False
+    then: dict[str, dict[str, str] | None] = {}   # each id with what its own store said, the last store's as the graph
     for store in read.project.stores:
         if (store / "nodes").is_dir():
-            found = waits_on(store, read.first - timedelta(days=WAIT_DAYS + 1))
-            blind = blind or found is None
-            then.update(found or {})
-    return [{**r, "old": True if then.get(r["id"]) == r["waiting_for"] else None if blind else False} for r in mine]
+            said = waits_on(store, read.first - timedelta(days=WAIT_DAYS + 1))
+            then.update(dict.fromkeys(graph.node_index(store), said))
+    out = [{**r, "old": _old(then.get(r["id"]), r)} for r in mine]
+    return sorted(out, key=lambda r: (r["day"] or "9999", r["priority"] or "P9", r["id"]))
+
+
+def _old(said: dict[str, str] | None, r: dict) -> bool | None:
+    return None if said is None else said.get(r["id"]) == r["waiting_for"]
 
 
 # --- one project ----------------------------------------------------------------------------------------------------
@@ -139,11 +156,13 @@ def part(read: agenda.Read) -> dict:
 # --- the inbox ------------------------------------------------------------------------------------------------------
 
 def _reads_inbox(root: Path | None) -> bool:
+    """The owner's own terminal, or a session whose project is in the personal sphere for certain: a scope tree that is
+    not read grants nothing."""
     if not gestures.agent_session():
         return True
     from . import workspace
     here = workspace.session_project(Path.cwd())
-    return here is not None and here.name in scopes.personal_sphere(root).names
+    return here is not None and scopes.in_personal(scopes.load(root), here.name)
 
 
 def inbox(root: Path | None) -> dict:
@@ -219,21 +238,27 @@ def _inbox_line(box: dict) -> str:
 def lines(doc: dict, width: int = agenda.WIDTH) -> list[str]:
     """The text ``brain agenda --review`` prints: the totals, the inbox, each project with something to say, then the
     week ahead."""
-    ps, turn = doc["projects"], doc["turn"]
-    total: dict[str, int] = {}
-    for p in ps:
-        for words, _, rows in _parts(p, turn):
-            total[words] = total.get(words, 0) + len(rows)
-    found = ", ".join(f"{n} {words}" for words, n in total.items())
-    out = [f"review {doc['from']}: {found or 'nothing late or stuck'}", _inbox_line(doc["inbox"])]
-    away = {why: [p["project"] for p in ps if len(ps) > 1 and p["error"] == why and not p["left_out"]]
-            for why in agenda.AWAY}
-    for p in (p for s in agenda.spheres(doc) for p in s["projects"]):
-        if not any(p["project"] in names for names in away.values()):
-            out += _project_lines(p, turn, width)
+    ps = doc["projects"]
+    away = {} if len(ps) == 1 else {p["project"]: p["error"] for p in ps
+                                    if p["error"] in agenda.AWAY and not p["left_out"]}
+    out = [f"review {doc['from']}: {_total(ps, doc['turn'])}", _inbox_line(doc["inbox"])]
+    for p in (p for s in agenda.spheres(doc) for p in s["projects"] if p["project"] not in away):
+        out += _project_lines(p, doc["turn"], width)
     ahead = agenda.said(agenda.counts(r for p in ps for r in p["rows"]), AHEAD)
     out += ["", f"the week to {doc['to']}: {ahead or 'nothing due or scheduled, no next action'} (brain agenda --week)"]
     if any(p.get("goals") for p in ps):
         out.append(f"an agent proposes next actions for these goals only when you ask it to: {PROPOSALS} at most, in "
                    "one pull request")
-    return out + [f"{why}: {', '.join(names)}" for why, names in away.items() if names]
+    return out + [f"{why}: {', '.join(n for n, e in away.items() if e == why)}" for why in agenda.AWAY
+                  if why in away.values()]
+
+
+def _total(ps: list[dict], turn: bool) -> str:
+    """What the review lists, counted; and how many projects it could not read, so that nothing found is not taken for
+    nothing there."""
+    total: dict[str, int] = {}
+    for words, _, rows in (x for p in ps for x in _parts(p, turn)):
+        total[words] = total.get(words, 0) + len(rows)
+    found = ", ".join(f"{n} {words}" for words, n in total.items()) or "nothing late or stuck"
+    unread = sum(bool(p["error"]) for p in ps)
+    return found + (f"; {unread} project(s) not read" if unread else "")

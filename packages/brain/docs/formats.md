@@ -349,16 +349,20 @@ and closed, as one RFC 5545 calendar. It only reads the stores. A milestone `pen
 `COMPLETED`; a task put aside (`deferred`) is not written; `COMPLETED` is the day of closing at noon UTC. Beyond the
 table, for what RFC 5545 asks of the dates:
 
-- `DTSTART` and `DUE` have one type, and `DUE` is the later: a `start` takes the type of the `due`, and one that is not
-  before it is no `DTSTART`. `X-BRAIN-START` holds the `start` whenever `DTSTART` does not say it exactly.
-- A recurring task has its `RRULE` when an application repeats it as `brain task done` does, from a `DTSTART` on one of
-  the rule's days: its `start`, else its `scheduled` day, else the occurrence before its `due`. Otherwise its own dates
-  are written alone: a `due` every month, every year or on several days of the week (an application gives each repeat
-  the length of the first), a day after the 28th of a month (it skips the shorter months), dates that are not on the
-  rule's days. `X-BRAIN-EVERY` always holds `every` as written. A closed task has no `RRULE`: its next occurrence is
-  another item.
-- An id two projects share is written once, the second said. A field outside its grammar that has a standard form (a
-  date, `every`) is not written, its task is.
+- `DTSTART` and `DUE` have one type, and `DUE` is the later: a `start` takes the type of the `due` (its day as written,
+  or that day's midnight in the due's zone), and one that is not before it is no `DTSTART`. `X-BRAIN-START` holds the
+  `start` whenever `DTSTART` does not say it exactly.
+- A recurring task has its `RRULE` only when an application repeats it as `brain task done` does. The date that
+  command moves, the first of `due`, `scheduled` and `start`, is then on the rule's days, in UTC too, and not after
+  the 28th of a month or on 29 February when the rule goes by months or years. It is `DTSTART`, unless it is the
+  `due`: the occurrences are then equally spaced, and `DTSTART` is the `start` when it is on the rule's days, else the
+  occurrence before the `due`. Otherwise (a `due` every month, every year or on several days of the week, among
+  others) the task's own dates are written alone. `X-BRAIN-EVERY` always holds `every` as written. A closed task has
+  no `RRULE`: its next occurrence is another item.
+- An id two projects share is written once, the second said. A date or an `every` outside its grammar is not written,
+  its task is.
+- Nothing confidential or stricter is written: a project under such a class floor, or whose floor or place in the scope
+  tree is not understood, its stores wherever they are listed, and a store `config.json` classes so.
 
 The import, and the adapters of a service (CalDAV, Todoist, TickTick), are not built.
 
