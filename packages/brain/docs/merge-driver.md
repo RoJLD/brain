@@ -208,18 +208,24 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   someone ran the check on the merger by hand. The gate now runs it itself on the head (the owner's choice of
   2026-12-22, wi-brain-ship-stamps-across-machines): a scratch detached worktree of the head under the merger's
   scratch folder (no checkout hook, no LFS smudge, removed after; `brain ship --run`'s sweep removes one a gate killed
-  hard left, once older than twice the check timeout: 30 min), its tracked files (a symlink scanned as its target's
-  text, never followed), the history of its commits beyond the base (`HEAD --not refs/remotes/<remote>/<base>`: a PR's
-  commits are pushed already, so the manual check's range would read none of them), every patch read as text whatever
-  the PR's `.gitattributes` say, gitleaks with the base's own `.gitleaks.toml` and `.gitleaksignore`, the PR's title
-  and body as gh read them, under this machine's rules. Green, it writes the stamp `brain check --public --history`
-  would (`checked here and stamped`, with the check's notes, such as the private repos not on this machine and so not
-  compared), which answers the next gate and the push guard; a finding blocks with the first ones (`1 finding(s):
-  <commit>:c.txt:1: denied: ...`), and so does a check that cannot run or a history git cannot read. An LFS file
-  refuses before any scan (`1 LFS file(s): x.bin: only a pointer is read here; ...`): a tracked path whose attributes
-  say `filter=lfs`, or a blob of the PR's commits that is an LFS pointer whatever the attributes say; the scratch
-  holds the pointer only, so such a head is stamped by `brain check --public --history` on a machine that has its
-  content. About 25 s on the engine, once per head;
+  hard left: the check renews its folder's time every minute, and the sweep removes one untouched for twice the check
+  timeout, 30 min), its tracked files (a symlink scanned as its target's text, never followed), the history of its
+  commits beyond the base (`HEAD --not refs/remotes/<remote>/<base>`: a PR's commits are pushed already, so the manual
+  check's range would read none of them), every patch read as text whatever the PR's `.gitattributes` say, gitleaks
+  with the base's own `.gitleaks.toml` and `.gitleaksignore`, the PR's title and body as gh read them, under this
+  machine's rules. Green, it writes the stamp `brain check --public --history` would (`checked here and stamped`, with
+  the check's notes, such as the private repos not on this machine and so not compared), which answers the next gate
+  and the push guard; a finding blocks with the first ones (`1 finding(s): <commit>:c.txt:1: denied: ...`), and so
+  does a check that cannot run or a history git cannot read. An LFS file refuses before any scan, since the scratch
+  holds its pointer only. A pointer is what git-lfs's own decoder may read as one: the first 1024 bytes of a blob,
+  trimmed of Unicode spaces, the version line first after any extension's line; a wider test, never a narrower one. A
+  file of the head (a tracked path whose attributes say `filter=lfs`, or a pointer its tree holds): `1 LFS file(s) in
+  the head: x.bin: ...`, which only the owner unblocks, on the merger the message names (a stamp is the merger's own
+  file): the head checked out with its LFS content (`git lfs pull`), then `brain check --public --history` there. A
+  pointer only in the PR's history (a commit adds it, a later one removes it), whatever the attributes say: `1 LFS
+  pointer(s) only in the PR's history: ...`, which no check reads (the history is scanned as patches): the PR needs
+  new commits without it, or the owner's decision. A check whose scratch loses a file or its `.git` link before the
+  stamp refuses too. About 25 s on the engine, once per head;
 - **body**: for a repo of `public.repos`, the PR's title and body hold nothing `brain check --public` refuses (a term
   of `public.deny`, a secret, an e-mail address or a home folder), nor a passage copied from a private repo of this
   machine (docs/guards.md, « Text copied from a private repo »); a private repo that cannot be read, or public rules that do not load (a bad

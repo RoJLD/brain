@@ -99,7 +99,7 @@ WAIVED = ("fresh",)         # the gate's checks the merger answers itself (by ca
 GIT_TIMEOUT = 300
 GH_TIMEOUT = 120
 CHECK_TIMEOUT = 900
-PUBLIC_SCRATCH_AGE = 2 * CHECK_TIMEOUT   # a gate's public scratch older than this was left by a gate killed hard
+PUBLIC_SCRATCH_AGE = 2 * CHECK_TIMEOUT   # a gate's public scratch untouched this long: no live check renews it
 TEST_TIMEOUT = 3600
 SUITE_TIMEOUT = 3600
 VIEWS_TIMEOUT = 3600        # brain views --pr: its writer, its PR merged, up to three rounds
@@ -586,8 +586,9 @@ class Merger:
     def sweep(self) -> None:
         """The scratch worktrees a killed merger left: their folders removed, each queued repo's worktrees pruned
         (one merger per machine: under the lock, none is in use). A ``public-`` one is the public check's of a gate
-        (brain.public.check_head), which a brain merge-ready may hold outside the lock: removed only once older than
-        :data:`PUBLIC_SCRATCH_AGE` (a gate removes its own; one that old was left by a gate killed hard)."""
+        (brain.public.check_head), which a brain merge-ready may hold outside the lock: removed only once its folder's time is
+        older than :data:`PUBLIC_SCRATCH_AGE` (a live check renews it every brain.public.SCRATCH_BEAT s and removes
+        its own; one untouched that long was left by a gate killed hard)."""
         root = scratch_root()
         now = time.time()
         for d in (root.iterdir() if root.is_dir() else ()):

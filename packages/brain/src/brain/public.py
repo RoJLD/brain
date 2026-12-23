@@ -665,9 +665,12 @@ def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
 
 
 GITLEAKS_FILES = (".gitleaks.toml", ".gitleaksignore")   # gitleaks reads them from the tree it scans
-LFS_POINTER = (b"version https://git-lfs.github.com/spec/", b"version https://hawser.github.com/spec/",
-               b"version http://git-media.io/v/")   # the versions git-lfs reads, after its own TrimSpace
-LFS_POINTER_MAX = 1024   # git-lfs never writes a larger pointer
+# git-lfs's own pointer decoder (lfs/pointer.go, DecodeFrom and decodeKVData): the first 1024 bytes of a blob, trimmed
+# of Unicode white space, holding one of these words, its first line not an extension's the version, of these values
+LFS_READ = 1024
+LFS_HEADER = re.compile(r"git-media|hawser|git-lfs")
+LFS_VERSIONS = ("https://git-lfs.github.com/spec/v1", "https://hawser.github.com/spec/v1", "http://git-media.io/v/2")
+SCRATCH_BEAT = 60   # seconds between the touches of a check's scratch folder (brain.ship.Merger.sweep reads its age)
 
 
 def _git_input(repo: Path, args: list[str], data: bytes) -> bytes:
@@ -677,50 +680,120 @@ def _git_input(repo: Path, args: list[str], data: bytes) -> bytes:
     return r.stdout
 
 
-def lfs_files(repo: Path, base: str) -> list[str]:
-    """What the scratch of :func:`check_head` reads only as an LFS pointer, its content on a server never called: the
-    tracked paths of ``repo`` whose attributes (as its tree sets them) say ``filter=lfs``, then the blobs of its
-    commits beyond ``base`` that are LFS pointers, whatever the attributes say (their paths, else their object
-    names). Fail closed: :class:`PublicError` when git cannot answer."""
-    ls = _git(repo, "ls-files", "-z", timeout=300)
-    if ls.returncode != 0:
-        raise PublicError(f"git ls-files: {ls.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    found: list[str] = []
-    if ls.stdout:
-        f = _git_input(repo, ["check-attr", "--stdin", "-z", "filter"], ls.stdout).split(b"\0")
-        found += [f[i].decode("utf-8", "replace") for i in range(0, len(f) - 2, 3) if f[i + 2] == b"lfs"]
-    objs = _git(repo, "rev-list", "--objects", "HEAD", "--not", base, timeout=300)
-    if objs.returncode != 0:
-        raise PublicError(f"git rev-list --objects: {objs.stderr.decode('utf-8', 'replace').strip()[:200]}")
-    names = {}
-    for line in objs.stdout.decode("utf-8", "replace").split("\n"):   # a file name may hold \r or \u2028
-        sha, _, path = line.partition(" ")
+def _git_out(repo: Path, *args: str) -> bytes:
+    r = _git(repo, *args, timeout=300)
+    if r.returncode != 0:
+        raise PublicError(f"git {args[0]}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return r.stdout
+
+
+def lfs_pointer(head: bytes) -> bool:
+    """Whether git-lfs may read ``head``, a blob's first :data:`LFS_READ` bytes, as a pointer: wider than its decoder,
+    never narrower (what it reads as a pointer, a checkout replaces by the LFS object's content). It trims every
+    Unicode space (Python's set holds Go's unicode.IsSpace), needs one of its header words, skips the blank lines and
+    the lines of an extension (``ext-N-name ...``, before the version too), then the first line must be the version,
+    one of git-lfs's three. Its oid, size and the lines after are not judged: one git-lfs would refuse is refused
+    here too (fail closed). The empty blob is git-lfs's empty pointer, whose content is empty: no."""
+    text = head[:LFS_READ].decode("utf-8", "replace").strip()
+    if not text or not LFS_HEADER.search(text):
+        return False
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        key, _, value = line.partition(" ")
+        if not line or key.startswith("ext-"):
+            continue
+        return key == "version" and value.strip() in LFS_VERSIONS
+    return False
+
+
+def _blob_heads(repo: Path, shas: list[str]) -> dict[str, bytes]:
+    """{sha: its first LFS_READ bytes} of each blob, git cat-file --batch streamed: a large blob is read past, never
+    held whole. :class:`PublicError` when an object is missing, the output is cut or git fails (fail closed)."""
+    import threading
+    heads: dict[str, bytes] = {}
+    with tempfile.TemporaryFile() as feed:
+        feed.write("".join(f"{s}\n" for s in shas).encode("ascii"))
+        feed.seek(0)
+        p = subprocess.Popen(["git", "-C", str(repo), "cat-file", "--batch"], stdin=feed, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL)
+        timer = threading.Timer(300, p.kill)
+        timer.start()
+        try:
+            out = p.stdout
+            for _ in shas:
+                row = out.readline().split()
+                if len(row) != 3 or not row[2].isdigit():
+                    raise PublicError(f"git cat-file --batch: {b' '.join(row).decode('ascii', 'replace')[:80]}")
+                left = int(row[2])
+                head = out.read(min(left, LFS_READ))
+                left -= len(head)
+                while left > 0:
+                    chunk = out.read(min(left, 1 << 20))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+                if left or out.read(1) != b"\n":
+                    raise PublicError("git cat-file --batch: its output was cut")
+                heads[row[0].decode("ascii")] = head
+        finally:
+            timer.cancel()
+            p.stdout.close()
+            rc = p.wait()
+        if rc != 0:
+            raise PublicError(f"git cat-file --batch failed ({rc})")
+    return heads
+
+
+def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
+    """What the scratch of :func:`check_head` reads only as an LFS pointer, its content on a server never called:
+    (the files of ``repo``'s HEAD: a tracked path whose attributes, as its tree sets them, say ``filter=lfs``, or a
+    blob of HEAD's tree that is a pointer; the pointers only in the history: a blob of the commits beyond ``base``
+    that git-lfs may read as a pointer (:func:`lfs_pointer`), whatever the attributes say, HEAD's tree no longer
+    holding it). Paths, else object names. Fail closed: :class:`PublicError` when git cannot answer."""
+    tree: list[str] = []
+    ls = _git_out(repo, "ls-files", "-z")
+    if ls:
+        f = _git_input(repo, ["check-attr", "--stdin", "-z", "filter"], ls).split(b"\0")
+        tree += [f[i].decode("utf-8", "replace") for i in range(0, len(f) - 2, 3) if f[i + 2] == b"lfs"]
+    in_head = set()
+    for row in _git_out(repo, "ls-tree", "-r", "-z", "HEAD").split(b"\0"):
+        parts = row.partition(b"\t")[0].split()
+        if len(parts) == 3 and parts[1] == b"blob":
+            in_head.add(parts[2].decode("ascii"))
+    names: dict[str, str] = {}
+    for line in _git_out(repo, "rev-list", "--objects", "HEAD", "--not", base).decode("utf-8", "replace").split("\n"):
+        sha, _, path = line.partition(" ")   # split on newlines only: a file name may hold \r or \u2028
         if sha:
             names.setdefault(sha, path)
-    if not names:
-        return found
-    small = []
-    for row in _git_input(repo, ["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
-                          "".join(f"{s}\n" for s in names).encode()).decode("ascii", "replace").splitlines():
-        sha, kind, size = (row.split() + ["", "", ""])[:3]
-        if kind == "blob" and size.isdigit() and int(size) <= LFS_POINTER_MAX:
-            small.append(sha)
-    if small:
-        out, at = _git_input(repo, ["cat-file", "--batch"], "".join(f"{s}\n" for s in small).encode()), 0
-        while at < len(out):
-            end = out.index(b"\n", at)
-            sha, _, size = out[at:end].decode("ascii", "replace").split(" ")
-            body = out[end + 1:end + 1 + int(size)]
-            at = end + 1 + int(size) + 1
-            if body.lstrip().startswith(LFS_POINTER):
-                found.append(names.get(sha) or sha)
-    return list(dict.fromkeys(found))
+    blobs = []
+    if names:
+        for row in _git_input(repo, ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                              "".join(f"{s}\n" for s in names).encode("ascii")).decode("ascii", "replace").split("\n"):
+            sha, _, kind = row.partition(" ")
+            if kind == "blob":
+                blobs.append(sha)
+    history: list[str] = []
+    for sha, head in (_blob_heads(repo, blobs) if blobs else {}).items():
+        if lfs_pointer(head):
+            (tree if sha in in_head else history).append(names.get(sha) or sha)
+    tree = list(dict.fromkeys(tree))
+    return tree, [p for p in dict.fromkeys(history) if p not in tree]
+
+
+def _beat(scratch: Path, stop) -> None:
+    """The scratch folder's time renewed while its check runs: the sweep removes only one no live check touches."""
+    while not stop.wait(SCRATCH_BEAT):
+        try:
+            os.utime(scratch)
+        except OSError:
+            return
 
 
 def _scratch(repo: Path, head: str) -> Path:
     """A detached worktree of ``head`` under the merger's scratch folder (brain.ship.scratch_root: its sweep removes
-    one a gate killed hard left, once older than brain.ship.PUBLIC_SCRATCH_AGE), no checkout hook run, no LFS smudge
-    (a PR's .lfsconfig names no server to call: :func:`lfs_files` then refuses what only a pointer stands for)."""
+    one a gate killed hard left: no live check renews its time for brain.ship.PUBLIC_SCRATCH_AGE), no checkout hook
+    run, no LFS smudge (a PR's .lfsconfig names no server to call: :func:`lfs_files` then refuses what only a
+    pointer stands for)."""
     from .ship import scratch_root   # ship imports this module
     root = scratch_root()
     root.mkdir(parents=True, exist_ok=True)
@@ -765,28 +838,56 @@ def _base_gitleaks(scratch: Path, base: str) -> None:
             f.write_bytes(r.stdout)   # a directory of that name fails closed: OSError, the check does not run
 
 
+def _merger_name(cfg: config.Config, slug: str) -> str:
+    """The machine whose stamp the gate reads: config.json's merger of ``slug`` (brain.merger), else this machine."""
+    from . import machine, merger
+    return merger.name(cfg.data, slug) or machine.name()
+
+
+def _lfs_refusal(tree: list[str], history: list[str], cfg: config.Config, slug: str, base: str) -> str:
+    """Why an LFS file blocks: no stamp of this check holds content it never read. A file of the head: the owner's
+    stamp on the merger, made with the content there; a pointer only in the history: no check reads it."""
+    def few(names: list[str]) -> str:
+        return ", ".join(names[:3]) + (f" (and {len(names) - 3} more)" if len(names) > 3 else "")
+    host, why = _merger_name(cfg, slug), []
+    if tree:
+        why.append(f"{len(tree)} LFS file(s) in the head: {few(tree)}: the check reads their pointers only; the "
+                   f"owner unblocks it on the merger ({host}): the head checked out with its LFS content (git lfs "
+                   "pull), then brain check --public --history there writes the stamp the gate reads")
+    if history:
+        why.append(f"{len(history)} LFS pointer(s) only in the PR's history: {few(history)}: no check reads the "
+                   f"content of a commit's LFS object; the PR needs new commits without them (a branch from "
+                   f"{base.rpartition('/')[2]} that never adds them), or the owner's decision")
+    return "; ".join(why)
+
+
 def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cfg: config.Config,
                remote: str = "") -> tuple[str, str]:
     """The public check with its history run on this machine on ``head`` of the checkout ``repo`` (a commit already
     fetched, a PR's head; wi-brain-ship-stamps-across-machines), for a merger that holds no valid stamp of it (one
-    made on another machine stays there): a scratch detached worktree of ``head`` (:func:`_scratch`), its history the
-    commits beyond ``base`` (the PR's base, a full ref: refs/remotes/<remote>/<base>), read as text whatever the PR's
-    attributes say, gitleaks with the base's own config, ``body`` the PR's title and body (no gh call), the repo
-    ``slug``. Green, its stamp is written as ``brain check --public --history``'s would be: ('', its notes, such as
-    the private repos not on this machine). Else (why, ''): an LFS file (:func:`lfs_files`: the scratch has only its
-    pointer, so nothing is checked), the first findings, or gitleaks failing. The worktree is removed whatever
-    happens; :class:`PublicError` when it cannot be made, loses a file during the check, or the check cannot run."""
+    made on another machine stays there): a scratch detached worktree of ``head`` (:func:`_scratch`, its folder's time
+    renewed every :data:`SCRATCH_BEAT` s while the check runs), its history the commits beyond ``base`` (the PR's
+    base, a full ref: refs/remotes/<remote>/<base>), read as text whatever the PR's attributes say, gitleaks with the
+    base's own config, ``body`` the PR's title and body (no gh call), the repo ``slug``. Green, its stamp is written
+    as ``brain check --public --history``'s would be: ('', its notes, such as the private repos not on this machine).
+    Else (why, ''): an LFS file (:func:`lfs_files`: the scratch has only its pointer, so nothing is checked; the why
+    names the merger, and tells a file of the head from a pointer only in the history), the first findings, or
+    gitleaks failing. The worktree is removed whatever happens; :class:`PublicError` when it cannot be made, loses a
+    file during the check, or the check cannot run."""
+    import threading
     if not (head and slug and is_public(slug, cfg)):
         return "not a public repo's head", ""
     scratch = _scratch(repo, head)
+    stop = threading.Event()
+    threading.Thread(target=_beat, args=(scratch, stop), daemon=True).start()
     try:
-        lfs = lfs_files(scratch, base)
-        if lfs:
-            more = f" (and {len(lfs) - 3} more)" if len(lfs) > 3 else ""
-            return (f"{len(lfs)} LFS file(s): {', '.join(lfs[:3])}{more}: only a pointer is read here; stamp the head "
-                    "with brain check --public --history on a machine that has the content"), ""
+        tree, history = lfs_files(scratch, base)
+        if tree or history:
+            return _lfs_refusal(tree, history, cfg, slug, base), ""
         _base_gitleaks(scratch, base)
         data = check(scratch, cfg, history=True, remote=remote, pr_body=body, since=base, slug=slug)
+        if not (scratch / ".git").is_file():   # its git link gone: git would answer for a folder above
+            raise PublicError("the scratch worktree lost its .git link during the check")
         gone = _git(scratch, "ls-files", "--deleted", "-z", timeout=300)   # a sweep under the check: a file it
         missing = [f for f in gone.stdout.decode("utf-8", "replace").split("\0") if f and f not in GITLEAKS_FILES]
         if gone.returncode != 0 or missing:   # missed is unread, no finding: the tree was not read whole
@@ -802,6 +903,7 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
     except (OSError, ValueError, subprocess.SubprocessError, inventory.AuditError) as exc:
         raise PublicError(f"the public check of {head[:8]} could not run here: {exc}") from None
     finally:
+        stop.set()
         _drop(repo, scratch)
 
 
