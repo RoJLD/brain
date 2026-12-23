@@ -37,7 +37,6 @@ resume`` (its children that stalled, in the last section).
 
 from __future__ import annotations
 
-import os
 import subprocess
 import time
 from datetime import timezone
@@ -54,20 +53,13 @@ OPEN = "OPEN"
 
 def _git(folder: Path, *args: str) -> str | None:
     """git's stdout in ``folder``, None when git is missing, slow or fails (never a lock: --no-optional-locks)."""
-    out, _why = _git_said(folder, *args)
-    return out
-
-
-def _git_said(folder: Path, *args: str) -> tuple[str | None, str]:
-    """(git's stdout in ``folder``, ''), else (None, its message, in English)."""
     try:
         r = subprocess.run(["git", "--no-optional-locks", "-c", "core.quotePath=false", "-C", str(folder), *args],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT,
-                           stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                           env={**os.environ, "LC_ALL": "C"})
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:   # ValueError: a path holding a NUL
-        return None, type(exc).__name__
-    return (r.stdout, "") if r.returncode == 0 else (None, (r.stderr or "").strip())
+                           stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, ValueError, subprocess.SubprocessError):   # ValueError: a path holding a NUL
+        return None
+    return r.stdout if r.returncode == 0 else None
 
 
 def _count(text: str | None) -> int:
@@ -87,9 +79,8 @@ def git_work(folder: str) -> dict:
         away = p is not None and p.is_absolute() and not Path(p.anchor).exists()
         return {"error": f"{p.anchor} cannot be reached"} if away else {}
     said = _git(p, "rev-parse", "--is-inside-work-tree", "--git-dir", "--git-common-dir")
-    if said is None:   # no repository there is an answer (a worktree git forgot, its folder left); a failure is none
-        no_repo = "not a git repository" in _git_said(p, "rev-parse", "--git-dir")[1]
-        why = _repo_away(p) if no_repo else "git rev-parse failed or timed out"
+    if said is None:
+        why = _why_unread(p)
         return {"error": why} if why else {}
     dirs = said.splitlines()   # one per line: a path may hold a space
     if len(dirs) != 3 or dirs[0] != "true" or (p / dirs[1]).resolve() == (p / dirs[2]).resolve():
@@ -105,15 +96,23 @@ def git_work(folder: str) -> dict:
             **({"error": f"git {failed} failed or timed out"} if failed else {})}
 
 
-def _repo_away(p: Path) -> str:
-    """Why the worktree ``p`` reads as no repository: the drive its ``.git`` file points to cannot be reached ('' when
-    that is not why)."""
-    mark = next((d / ".git" for d in (p, *p.parents) if (d / ".git").is_file()), None)
-    try:
-        main = Path(mark.read_text(encoding="utf-8").partition("gitdir:")[2].strip()) if mark else None
-    except (OSError, ValueError):
+def _why_unread(p: Path) -> str:
+    """Why git said nothing of ``p``: '' when there is no repository there, which is an answer (none above it, or a
+    worktree git forgot, its ``.git`` file pointing to a folder that is gone); else a failure, or the drive that holds
+    the main repository is away. Read from the disk: git words it differently from one version to the next."""
+    mark = next((d / ".git" for d in (p, *p.parents) if (d / ".git").exists()), None)
+    if mark is None:
         return ""
-    return f"{main.anchor} cannot be reached" if main and main.is_absolute() and not Path(main.anchor).exists() else ""
+    failed = "git rev-parse failed or timed out"
+    if mark.is_dir():
+        return failed
+    try:
+        main = mark.parent / mark.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
+        if main.exists():
+            return failed
+        return "" if Path(main.anchor).exists() else f"{main.anchor} cannot be reached"
+    except (OSError, ValueError):
+        return failed
 
 
 def _mtime(f: Path | None) -> float:
