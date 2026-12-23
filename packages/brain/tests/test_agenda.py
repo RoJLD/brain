@@ -642,8 +642,10 @@ def test_a_linked_worktree_shows_a_session_no_personal_store(brain, capsys, monk
     for root in (me, wt):
         out = read(root)
         assert "wi-lab" in out and "roses" not in out and "1 store(s) of the personal sphere left out" in out
-    monkeypatch.chdir(wt)
-    assert agenda.unseen(wt).holds(wt / "garden" / "notes" / "graph")
+        assert cli.main(["--root", str(root), "today", "--all"]) == 0   # the registry's paths: the main checkout's
+        assert "roses" not in capsys.readouterr().out
+    monkeypatch.chdir(wt / "garden")   # the project of the session is the nested one, as in the main checkout
+    assert agenda.unseen(wt).names == frozenset() and stacks._told(wt / "garden")("garden")
 
 
 def test_a_probe_reads_again_what_another_projects_item_holds(brain):
@@ -662,8 +664,8 @@ def test_a_probe_reads_again_what_another_projects_item_holds(brain):
     assert "agenda" not in cp.refresh(probe=True)   # the same tasks: nothing drawn again
     _write(brain, "lab", _task("wi-order", "Order", "typology: life"), _task("wi-first", "First", "typology: life"))
     cp.refresh()
-    _write(brain, "lab", _task("wi-order", "Order", "typology: life"), _task("wi-first", "First", "typology: life"),
-           edges="- {from: wi-order, to: wi-first, type: depends_on}\n")
+    (brain / "lab" / "notes" / "graph" / "edges.yaml").write_text(
+        "- {from: wi-order, to: wi-first, type: depends_on}\n", encoding="utf-8")
     cp.refresh()   # the edges alone changed
     assert {r["id"]: r["bucket"] for r in cp.snapshot()["panels"]["agenda"]["projects"][0]["rows"]} == {
         "wi-order": "held", "wi-first": "next"}
@@ -679,6 +681,9 @@ def test_a_project_that_leaves_the_machine_takes_its_tasks_with_it(brain, scope)
     cp.refresh(probe=True)
     ids = {r["id"] for r in cockpit.entries("agenda", cp.snapshot()["panels"]["agenda"])}
     assert not ids & {"wi-prune", "wi-seeds", "wi-shed"} and "garden" not in cp.due
+    (brain / "moved").rename(brain / "garden")
+    cp.refresh(), cp.refresh()   # back: counted again without waiting for a probe
+    assert cp.due["garden"] == 2
 
 
 def _stack(name, project, **more):
@@ -701,3 +706,37 @@ def test_the_health_hook_looks_for_the_sessions_project_once_and_only_when_neede
     told = stacks._told(brain / "garden")
     assert told("lab") and told("away") and runs == []
     assert told("garden") and not told("purse") and len(runs) == 1
+
+
+# --- the third review: whose store it is ---
+
+MINE, THEIRS = "shown", "left out"
+
+
+@pytest.mark.parametrize("lab, garden, store, want", [
+    ("notes/graph", "../lab/notes/graph", "lab/notes/graph", MINE),                              # listed alone
+    ("notes/graph", "../lab/notes/graph, notes/graph", "lab/notes/graph", MINE),                 # listed first
+    ("notes/graph", "notes/graph, ../lab/notes/graph", "lab/notes/graph", MINE),
+    ("../garden/kept/notes/graph", "notes/graph", "garden/kept/notes/graph", MINE),              # only lab lists it
+    ("../shelf/notes/graph", "notes/graph, ../shelf/notes/graph", "shelf/notes/graph", MINE),    # under no root
+    ("notes/graph", "notes/graph, ../lab/kept/notes/graph", "lab/kept/notes/graph", THEIRS),     # only garden does
+    ("notes/graph, ../garden/notes/graph", "notes/graph", "garden/notes/graph", THEIRS),
+    ("../garden/kept/notes/graph", "notes/graph, kept/notes/graph", "garden/kept/notes/graph", THEIRS),   # a doubt
+    ("notes/graph, kept/notes/graph", "../lab/kept/notes/graph", "lab/kept/notes/graph", THEIRS),         # a doubt
+])
+def test_whose_store_it_is(brain, monkeypatch, lab, garden, store, want):
+    _registry(brain, "lab: {root: .,", f"lab: {{root: ., stores: [{lab}],")
+    _registry(brain, "garden: {root: ../garden,", f"garden: {{root: ../garden, stores: [{garden}],")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert agenda._left_out(brain / store, agenda.unseen(brain / "lab")) == (want == THEIRS)
+
+
+def test_a_new_kind_of_task_reaches_the_counts_at_the_next_probe(brain):
+    _write(brain, "lab", _task("wi-dust", "Dust the shelves", "typology: chores, due: 2026-12-09"))
+    cp = _cockpit(brain, "lab")
+    cp.refresh(), cp.refresh()
+    assert cp.due["lab"] == 0
+    (brain / "lab" / "config.json").write_text(json.dumps(
+        {"v": 1, "identity": {"owner": "Ada"}, "typologies": {"chores": {"parent": "life"}}}), encoding="utf-8")
+    cp.refresh(probe=True)
+    assert cp.due["lab"] == 1 and cockpit.heading("agenda", cp.snapshot()["panels"]["agenda"]) == "Agenda (1 due)"

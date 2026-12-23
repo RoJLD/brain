@@ -100,7 +100,7 @@ brain.graphtab; a stale layer or index in the warning colour (brain.tui_palette)
 
 The Agenda tab (wi-brain-life-agenda, spec-brain-career-life 5.6: its key T, for today) is the ``agenda`` panel: the
 owner's open tasks of the scope, by sphere, as ``brain today`` places them (brain.agenda; its rows, cells and filters in
-brain.agendatab), read again when a graph file or the day changes, each store apart: a broken one leaves the other
+brain.agendatab), read again when a graph file or the day changes and at each probe, each store apart: a broken one leaves the other
 projects' tasks on it. ``Cockpit.due`` counts each project's tasks overdue
 or due today for the scope selector (``scope_choices``), global's being every project's, whatever a filter hides; the
 projects out of the scope are counted at a tick of their own, then at each probe.
@@ -144,7 +144,7 @@ FILE_PANELS = {"graph": ("queue", "milestones", "frontier", "plan"), "forecast":
 # (brain.planviews); a new axis is a new entry (priority, project, person), a saved unknown one falls back to the default
 MODES = {"plan": {"modes": ("tree",), "axes": planviews.AXES, "default": "milestones", "key": "g"}}
 PROBE_PANELS = ("alerts", "audit", "health", "digest")
-AGENDA_READ = ("agenda",)  # the owner's tasks, read with the graph group and when the day changes (brain.agenda)
+AGENDA_READ = ("agenda",)  # the owner's tasks, read with the graph group, when the day changes and at each probe (brain.agenda)
 GRAPHS_READ = ("graphs",)  # read at each probe for the whole scope, apart from the per-project probes (brain.graphtab)
 HOURS = 24.0
 STALE_S = 15 * 60
@@ -596,7 +596,7 @@ class Cockpit:
         self.agenda_of: tuple | None = None  # what the agenda was read from: the day, the graph files, whether they loaded
         self.due: dict[str, int] = {}  # project -> its tasks overdue or due today
         self.uncounted: set[str] = set()  # the projects with no count: a broken store, or not this caller's (LIFE-3)
-        self.due_nodes: dict[str, tuple] = {}  # project -> (its node files' signature, its open tasks)
+        self.due_nodes: dict[str, tuple] = {}  # project -> (its node files' signature and the catalogue, its open tasks)
         self.due_owed = True  # the projects out of the scope: counted at a tick of its own, then at each probe
         self.lock = threading.Lock()
 
@@ -853,6 +853,8 @@ class Cockpit:
         """Each project's count for the scope selector: at each probe, and once at a tick that read nothing else (the
         panels are drawn first). A project's nodes are parsed again only when their files changed; one that cannot be
         read has no count, and the panels show its error when it is in scope."""
+        if any(n not in self.due and n not in self.uncounted and p.root.is_dir() for n, p in self.choices.items()):
+            self.due_owed = True   # never counted, or back on this machine
         if not (probe or self.due_owed) or (busy and not probe):
             return
         self.due_owed = False
@@ -870,13 +872,13 @@ class Cockpit:
 
     def _due_of(self, p: projects.Project, cat: typologies.Catalog, day: date) -> int | None:
         files = [f for s in p.stores for f in _files(s / "nodes")]
-        sig = signature(files)
+        key = (signature(files), cat, p.lifecycle)   # which items are tasks changes with the catalogue
         try:
-            if self.due_nodes.get(p.name, (None,))[0] != sig:
+            if self.due_nodes.get(p.name, (None,))[0] != key:
                 nodes: dict[str, dict] = {}   # by id, as the panels read a project's stores (status._store)
                 for s in p.stores:
                     nodes.update(resume._nodes(s) if (s / "nodes").is_dir() else {})
-                self.due_nodes[p.name] = (sig, agenda.open_tasks(nodes.values(), cat, p.lifecycle))
+                self.due_nodes[p.name] = (key, agenda.open_tasks(nodes.values(), cat, p.lifecycle))
             return agenda.due_count(self.due_nodes[p.name][1], cat, p.lifecycle, day)
         except Exception:  # a broken store: no count
             return None
@@ -1365,7 +1367,7 @@ HELP = {
                        "closes, or one that recurs; a code item's due is a deadline, not here, and what waits on a "
                        "decision is in the queue.",
                "from": "brain.agenda, as brain today: the graph's items and their task fields (docs/formats.md)",
-               "read": "when a graph file or the day changes; the other projects' counts at each probe",
+               "read": "when a graph file or the day changes, and at each probe, as the other projects' counts",
                "detail": "brain today [--project P | --scope REF | --all]; brain agenda --week; brain task done <id>"},
     "graphs": {"what": "Every graph of the scope, one row per graph layer or external graph: each store's layers "
                        "(<store> · <layer>), a store that cannot be read or is not there, each code index repo and "

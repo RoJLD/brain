@@ -1,6 +1,6 @@
 """The cockpit's Agenda tab (wi-brain-life-agenda, spec-brain-career-life 5.6): one row per open task of the scope's
 projects, by sphere, from brain.agenda. The standard library and brain only: brain.cockpit reads the rows when a graph
-file or the day changes, brain.tui draws them, brain.detail shows a row's item.
+file or the day changes and at each probe, brain.tui draws them, brain.detail shows a row's item.
 
 By default the tab lists what ``brain today`` lists (overdue, due, scheduled, the next actions); its filters show the
 rest (``bucket``) or one sphere (``sphere``). A filter hides rows, never counts: the heading, the tab's count and the

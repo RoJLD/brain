@@ -36,7 +36,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
-from . import chain, config, crossstore, decisions, faults, gestures, projects, resume, scopes, tasks, typologies
+from . import chain, config, crossstore, decisions, faults, gestures, paths, projects, resume, scopes, tasks, typologies
 
 V = 1
 WEEK = 7
@@ -197,39 +197,44 @@ def sphere_of(tree: scopes.Tree, name: str) -> str:
 
 def unseen(root: Path | None = None, cwd: Path | None = None) -> scopes.Sphere:
     """The projects and the stores this caller does not see (LIFE-3): none in the owner's own terminal; in an agent's
-    session, those of the personal sphere but the project it works in (the one that holds ``cwd``). The stores are
-    named where they are registered and where a linked worktree at ``root`` holds them."""
+    session, those of the personal sphere but the project it works in (the one that holds ``cwd``), its stores where
+    they are registered (:func:`_left_out`)."""
     if not gestures.agent_session():
         return scopes.NO_SPHERE
     from . import workspace
-    cwd = cwd or Path.cwd()
-    here = workspace.session_project(cwd)
+    here = workspace.session_project(cwd or Path.cwd())
     names = scopes.personal_sphere(root).names - {here.name if here else ""}
-    placed = (projects.load(root), projects.seen_from(root, root or cwd))
-    return scopes.Sphere(names, frozenset(s for reg in placed for s in _stores_of(reg, names)))
+    return scopes.Sphere(names, frozenset(_stores_of(projects.load(root), names)))
 
 
 def _stores_of(reg: dict[str, projects.Project], names: frozenset[str]) -> set[str]:
-    """The registry's stores that belong to a project of ``names``: the project whose root holds the store (the
-    nearest root; those that list it when no root does), or one that lists it first. Listing another project's store
-    beside its own does not make it a project's."""
-    roots, listed, first = {n: p.root.resolve() for n, p in reg.items()}, {}, {}
+    """The registry's stores that belong to a project of ``names``. A store belongs to the project that lists it; when
+    several do, to the one that lists it first (its main store) and whose root holds it (the nearest root), either
+    one weighing the same: on a tie it belongs to each, so that a doubt hides a store and never shows one."""
+    roots, listed = {n: p.root.resolve() for n, p in reg.items()}, {}
     for n, p in reg.items():
-        for i, s in enumerate(Path(s).resolve() for s in projects.stores_of(p)):
-            listed.setdefault(s, set()).add(n)
-            first.setdefault(s, set()).update({n} if i == 0 else ())
+        for i, s in enumerate(projects.stores_of(p)):
+            listed.setdefault(Path(s).resolve(), {}).setdefault(n, i == 0)
     out = set()
     for s, by in listed.items():
-        near = max((len(r.parts) for r in roots.values() if s.is_relative_to(r)), default=0)
-        owners = {n for n, r in roots.items() if len(r.parts) == near and s.is_relative_to(r)} or by
-        if (owners & by or owners) & names or first[s] & names:
+        near = max((len(roots[n].parts) for n in by if s.is_relative_to(roots[n])), default=0)
+        claim = {n: first + (s.is_relative_to(roots[n]) and len(roots[n].parts) == near) for n, first in by.items()}
+        if any(n in names and c == max(claim.values()) for n, c in claim.items()):
             out.add(projects._norm(s))
     return out
 
 
+def _left_out(store: Path, without: scopes.Sphere) -> bool:
+    """Whether the caller does not see ``store``, itself or, in a linked worktree, what it is in the main checkout
+    (where the registry names it)."""
+    if without is scopes.NO_SPHERE:
+        return False
+    return without.holds(store) or without.holds(paths.main_twin(store))
+
+
 def seen(p: projects.Project, without: scopes.Sphere) -> projects.Project:
     """``p`` with the stores the caller sees: one of the personal sphere is left out where another project lists it."""
-    stores = [s for s in p.stores if not without.holds(s)]
+    stores = [s for s in p.stores if not _left_out(s, without)]
     return p if len(stores) == len(p.stores) else replace(p, stores=stores)
 
 
@@ -238,7 +243,7 @@ def _elsewhere(root: Path | None, stores: Iterable[Path], without: scopes.Sphere
     see, whose item then holds the task that waits on it."""
     out: dict[str, str] = {}
     for s in stores:
-        others = [(label, o) for label, o in crossstore._others(root, s) if not without.holds(o)]
+        others = [(label, o) for label, o in crossstore._others(root, s) if not _left_out(o, without)]
         for nid, n in (crossstore._foreign_nodes(root, s, others) or {}).items():
             out.setdefault(nid, str(n.get("status") or ""))
     return out
