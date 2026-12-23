@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import config, features, graph, skew
+from .. import config, features, graph, projects, skew
 from ._common import _kv, _on_main, _project, _repos, _root_repo, _store, _whole
 
 ORDER = 40   # its place in brain --help's list of commands (brain.commands)
@@ -104,6 +104,14 @@ def _checkouts(args, root: Path) -> list[tuple[str, Path]]:
         return []
 
 
+def _listing_repo(args, root: Path) -> str:
+    """The root's repo, by its folder when the project's repos cannot be resolved."""
+    try:
+        return _root_repo(args, root)
+    except ValueError:
+        return projects._repo_folder(root).lower()
+
+
 def _organ(root: Path, store: Path, fid: str) -> tuple[dict | None, str]:
     """(the feature's placement as JSON, its organ line) (brain.organ_placement); (None, '') for a store that reads no
     registry of modules or whose graph does not load."""
@@ -154,14 +162,14 @@ def cmd_features(args, root: Path) -> int:
                      "items": args.item or []}
             if any(not ref.startswith("code:") for ref in links["code"]):   # else no checkout is looked at
                 links["code"], said = features.place_code(store, args.id, links["code"], _checkouts(args, root),
-                                                          getattr(args, "repo", None) or _root_repo(args, root))
+                                                          getattr(args, "repo", None) or _listing_repo(args, root))
                 for line in said:
                     print(f"brain: warning: {line}", file=sys.stderr)
             if sub == "link":
                 new = features.link(store, args.id, **links)
                 print(f"link: {args.id}: {len(new)} edge(s) added; then brain sync")
                 return 0
-            node = features.add(store, args.id, args.title, args.domain, args.repo or _root_repo(args, root),
+            node = features.add(store, args.id, args.title, args.domain, args.repo or _listing_repo(args, root),
                                 status=args.status, value=args.value, module=args.module or "",
                                 props=_kv(args.prop), **links)
     except (features.FeatureError, graph.GraphError, ValueError) as exc:

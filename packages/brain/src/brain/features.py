@@ -487,7 +487,8 @@ def place_code(store: Path, fid: str, refs: list[str], checkouts: list[tuple[str
     ``repo`` prop, ``repo`` by default, only names the FEATURES.md that lists it: the planning repo's for many an
     engine feature), then that prop's, then another checkout of the project. A file no checkout has (its PR still
     open) is never refused: it goes to the repo the feature's code is in, the one that has the most of its folders
-    when there are several, or, for a feature with no code, to the checkout that has the most of them; it is said."""
+    when there are several, or, for a feature with no code, to the checkout that has the most of them (its listed
+    repo when that one is not cloned here); it is said."""
     if all(ref.startswith("code:") for ref in refs):
         return list(refs), []
     m = load_store(store, repo, coverage=False)
@@ -505,7 +506,7 @@ def place_code(store: Path, fid: str, refs: list[str], checkouts: list[tuple[str
         held = {r: _held(known[r], path) for r in order if r in known}
         found = [r for r in held if held[r] == len(path.split("/"))]
         to, why = order[0], ""
-        if to not in known and (code or not held):
+        if to not in known and (code or not found):
             why = f"{to} has no checkout here to look in"
         elif found:
             to = found[0]
