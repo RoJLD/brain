@@ -5,6 +5,7 @@ included, is told nothing of the personal sphere. Fictitious names only."""
 import io
 import json
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from brain import (agenda, agendatab, cli, cockpit, detail, projects, resume, scopes, stacks, tasks, typologies,
@@ -827,12 +828,14 @@ def test_a_project_with_no_graph_here_has_unknown_tasks_never_none(brain, capsys
     assert f"pro / hosted: {agenda.NO_GRAPH}" in out and f"hosted: {agenda.NOTHING}" not in out
     out = _run(capsys, "today", "--all")[1].splitlines()
     assert out[-2:] == ["not on this machine: away", f"{agenda.NO_GRAPH}: hosted"]
+    assert not any(x.startswith("pro / hosted") for x in out)   # on the last line alone
     cp = _cockpit(brain)
     cp.refresh(), cp.refresh()
     snap = cp.snapshot()
     assert "hosted" not in snap["due"] and snap["uncounted"] == 1
     assert cockpit.scope_choices(cp.choices, snap["due"], snap["uncounted"])[0][0] == "global: every project · 3+ due"
-    assert cockpit.heading("agenda", snap["panels"]["agenda"]).endswith(" · no graph here, tasks unknown: hosted")
+    head = cockpit.heading("agenda", snap["panels"]["agenda"])
+    assert head.endswith(" · no graph here, tasks unknown: hosted") and "not read" not in head
     cp = _cockpit(brain, "lab")   # out of the scope: counted apart, the same
     cp.refresh(), cp.refresh()
     assert "hosted" not in cp.due and cp.uncounted == {"hosted"}
@@ -854,10 +857,16 @@ def test_a_store_missing_beside_another_leaves_its_tasks_and_says_so(brain, caps
     assert "roses" in out and "  no graph to read at notes/gone: its tasks are unknown" in out.splitlines()
     cp = _cockpit(brain, "garden")
     cp.refresh()
-    assert cp.due["garden"] == 2 and cp.uncounted == {"garden"}
+    assert cp.due["garden"] == 2 and cp.partial == {"garden"} and cp.uncounted == set()
+    assert cockpit.scope_choices(cp.choices, cp.due, 0, cp.partial)[0][0] == "global: every project"   # others untried
     cp._read_due(probe=True)
-    assert cp.due["garden"] == 2 and cp.uncounted == {"garden"}
-    assert cockpit.scope_choices({"garden": cp.choices["garden"]}, cp.due, 1)[0][0] == "global: every project · 2+ due"
+    snap = cp.snapshot()
+    assert cp.due["garden"] == 2 and snap["partial"] == ["garden"] and snap["uncounted"] == 0
+    options = [x[0] for x in cockpit.scope_choices(cp.choices, snap["due"], snap["uncounted"], snap["partial"])]
+    assert options[0] == "global: every project · 3+ due" and options[1:3] == ["lab · 1 due", "garden · 2+ due"]
+    (brain / "garden" / "notes" / "gone" / "nodes").mkdir(parents=True)
+    cp._read_due(probe=True)
+    assert cp.partial == set()   # whole again
 
 
 def test_the_health_hooks_budget_holds_what_it_reads_first(monkeypatch):
@@ -867,3 +876,90 @@ def test_the_health_hooks_budget_holds_what_it_reads_first(monkeypatch):
     monkeypatch.setattr(stacks, "check", lambda s, *a: "no answer")
     assert stacks.watched_down({"db": _stack("db", "lab")}, budget=1.5) == []
     assert stacks.watched_down({"db": _stack("db", "lab")}, budget=6) == ["- db (lab): no answer"]
+
+
+# --- the delta review ---
+
+def test_the_hook_checks_the_stacks_it_may_name_first(monkeypatch):
+    now, checked = [0.0], []
+    monkeypatch.setattr(stacks, "_clock", lambda: now[0])
+    monkeypatch.setattr(stacks, "profile_off", lambda reg: {})
+
+    def check(s, *a):
+        checked.append(s.name)
+        now[0] += 1
+        return "no answer"
+    monkeypatch.setattr(stacks, "check", check)
+    reg = {"app": _stack("app", "garden"), "db": _stack("db", "lab"), "pump": _stack("pump", "garden"),
+           "web": _stack("web", "lab")}
+
+    def down(budget):
+        now[0], checked[:] = 0.0, []
+        return stacks.watched_down(reg, budget=budget, told=lambda name: name == "lab")
+    assert down(2) == ["- db (lab): no answer", "- web (lab): no answer"] and checked == ["db", "web"]
+    assert down(3)[2].startswith("1 watched stack(s) of the personal sphere down") and checked == ["db", "web", "app"]
+    assert down(9)[2].startswith("2 watched stack(s) of the personal sphere down")
+
+
+def test_among_several_projects_one_with_nothing_to_say_is_not_shown(brain, capsys):
+    _store(brain / "idle")
+    _store(brain / "half")
+    _registry(brain, "away: {root: ../away,", "idle: {root: ../idle, parent: pro}\n"
+              "half: {root: ../half, stores: [notes/graph, notes/gone], parent: pro}\naway: {root: ../away,")
+    out = _run(capsys, "today", "--all")[1]
+    assert "idle" not in out and "pro / lab: 1 due" in out
+    at = out.splitlines().index(f"pro / half: {agenda.NOTHING}")   # no task read, but a store is missing: said
+    assert out.splitlines()[at + 1] == "  no graph to read at notes/gone: its tasks are unknown"
+    assert f"pro / idle: {agenda.NOTHING}" in _run(capsys, "today", "--project", "idle")[1]   # asked alone: said
+
+
+@pytest.mark.parametrize("here, why", [(True, agenda.NO_GRAPH), (False, agenda.NOT_HERE)])
+def test_a_store_left_out_is_said_of_a_project_that_cannot_be_read(brain, capsys, monkeypatch, here, why):
+    if here:
+        (brain / "empty").mkdir()
+    _registry(brain, "away: {root: ../away,", "empty: {root: ../empty, stores: [notes/graph, ../garden/notes/graph], "
+              "parent: pro}\naway: {root: ../away,")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    out = _run(capsys, "today", "--all")[1].splitlines()
+    at = out.index(f"pro / empty: {why}")
+    assert "  1 store(s) of the personal sphere left out" in out[at + 1:at + 3]
+    assert out[-1] == "not on this machine: away"   # not named twice
+
+
+@pytest.mark.parametrize("sort", agendatab.SORTS)
+def test_within_an_equal_lead_field_a_sort_keeps_the_order_of_the_lists(sort):
+    late, soon = _tab_row("z", bucket="due", priority="P1"), _tab_row("a", bucket="due", priority="P2")
+    if sort == "priority":   # its lead field: made equal, the bucket decides
+        late, soon = _tab_row("z", bucket="overdue"), _tab_row("a", bucket="due")
+    assert [r["id"] for r in sorted([soon, late], key=agendatab.SORT_KEYS[sort])] == ["z", "a"]
+
+
+def test_a_task_with_no_priority_sorts_after_the_last_one():
+    none, last = _tab_row("a", priority="", bucket="overdue"), _tab_row("z", priority="P3", bucket="next")
+    assert [r["id"] for r in sorted([none, last], key=agendatab.SORT_KEYS["priority"])] == ["z", "a"]
+
+
+@pytest.mark.parametrize("column, field, low, high", [
+    ("When", "bucket", "overdue", "next"), ("Day", "day", "2026-12-01", "2026-12-02"), ("Sphere", "sphere", "a", "b"),
+    ("Area", "area", "a", "b"), ("P", "priority", "P0", "P1"), ("Project", "project", "a", "b")])
+def test_a_clicked_column_sorts_by_what_it_shows(column, field, low, high):
+    assert set(agendatab.SORT_COLUMNS) == {"When", "Day", "Sphere", "Area", "P", "Project"}
+    first = _tab_row("z", bucket="next", day="") if field == "bucket" else _tab_row("z", priority="P2")
+    second = {**first, "id": "a"}
+    key = agendatab.SORT_KEYS[agendatab.SORT_COLUMNS[column]]
+    assert sorted([{**second, field: high}, {**first, field: low}], key=key)[0]["id"] == "z"
+    assert dict(zip(agendatab.COLUMNS, agendatab.cells({**first, field: low})))[column] == low
+
+
+def test_the_card_lists_what_has_a_day_and_a_search_finds_who_a_task_waits_on():
+    rows = [_tab_row("s", bucket="scheduled"), _tab_row("n", bucket="next"), _tab_row("w", bucket="waiting")]
+    assert agendatab.card({"projects": [{"rows": rows}]}) == ["scheduled: s", "1 next action(s), 1 waiting on someone"]
+    assert "bob" in agendatab.haystack(_tab_row("x", waiting_for="Bob"))
+
+
+def test_the_global_count_waits_for_each_project_whatever_is_partial(tmp_path):
+    here = SimpleNamespace(root=tmp_path)
+    choices = {"lab": here, "garden": here}
+    assert cockpit.scope_choices(choices, {"garden": 2}, 0, ["garden"])[0][0] == "global: every project"
+    assert cockpit.scope_choices(choices, {"garden": 2}, 1, ["garden"])[0][0] == "global: every project · 2+ due"
+    assert cockpit.scope_choices(choices, {"garden": 2, "lab": 1}, 0, [])[0][0] == "global: every project · 3 due"

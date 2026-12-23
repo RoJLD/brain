@@ -1056,6 +1056,15 @@ brain today --scope personal         # the projects under a node of the scope tr
 brain agenda --week --all --json     # every project over seven days, as data (v 1)
 ```
 
+A project with no graph to read here (its work lives in another project's store, or its store's folder is missing) has
+unknown tasks, never none: its line says so. When a store is missing beside others, their tasks are listed and
+« no graph to read at <store>: its tasks are unknown » follows them. Among several projects, one with nothing to say is
+not shown, and the last lines name those not on this machine and those with no graph. The Agenda tab's title says « no
+graph here, tasks unknown: <projects> », and the project selector « 3+ due » where a count is not the whole one. In
+`--json` each project holds `missing` (its stores with no graph here), `error` (why nothing of it was read, '' when it
+was), `unread` (the items with a date outside the grammar) and `left_out` (how many of its stores the caller does not
+see).
+
 The owner's own terminal and cockpit show every sphere. In an agent's session `brain today`, `brain agenda` and the
 Agenda tab show no task of the personal sphere (the sphere `personal`, or a class floor of confidential or stricter)
 but those of the project it works in, even where another project lists a store of that sphere: they say how many

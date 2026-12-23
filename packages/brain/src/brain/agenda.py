@@ -365,8 +365,11 @@ AWAY = (NOT_HERE, NO_GRAPH)
 
 def _shown(p: dict) -> bool:
     """Whether a project among several has something to say: a task, a date not read, a store that is broken, missing or
-    left out. One not here at all, or with no graph, is named on the last lines (:data:`AWAY`)."""
-    return bool(p["rows"] or p["unread"] or p["left_out"] or p["missing"] or p["error"]) and p["error"] not in AWAY
+    left out. One not here at all, or with no graph, is named on the last lines (:data:`AWAY`), unless a store of it
+    is left out: that is said too."""
+    if p["error"] in AWAY:
+        return bool(p["left_out"])
+    return bool(p["rows"] or p["unread"] or p["left_out"] or p["missing"] or p["error"])
 
 
 def lines(doc: dict, width: int = WIDTH) -> list[str]:
@@ -376,7 +379,8 @@ def lines(doc: dict, width: int = WIDTH) -> list[str]:
     total = said(counts(r for p in doc["projects"] for r in p["rows"]))
     out = [f"agenda {window}: {total or NOTHING}"]
     one = len(doc["projects"]) == 1
-    away = {} if one else {why: [p["project"] for p in doc["projects"] if p["error"] == why] for why in AWAY}
+    away = {} if one else {why: [p["project"] for p in doc["projects"] if p["error"] == why and not _shown(p)]
+                           for why in AWAY}
     for p in (p for s in spheres(doc) for p in s["projects"] if one or _shown(p)):
         out += ["", *_project_lines(p, width)]
     last = [f"{why}: {', '.join(names)}" for why, names in away.items() if names]

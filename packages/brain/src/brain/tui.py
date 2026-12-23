@@ -348,7 +348,8 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         snap = self.cockpit.snapshot()
         return [(label if found else Text(label, style="dim"), value)
                 for label, value, found in cockpit.scope_choices(self.cockpit.choices, snap.get("due"),
-                                                                 snap.get("uncounted") or 0)]
+                                                                 snap.get("uncounted") or 0,
+                                                                 snap.get("partial") or ())]
 
     def _scope_counts(self) -> None:
         """The selector's options again when a count changed; its value kept, and no change of scope sent."""
