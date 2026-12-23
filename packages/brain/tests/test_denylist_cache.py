@@ -1,5 +1,6 @@
 """What a cold guard asks of git (wi-brain-guard-push-deadline-under-load): the checkout of a folder and its main one
-are read from the file system when its shape leaves no doubt, and asked of git for any other; the answer is git's own."""
+are read from the file system when its shape leaves no doubt, and asked of git for any other; the answer is git's
+own."""
 import os
 import shutil
 import subprocess
@@ -135,6 +136,18 @@ def _shapes(lab: Path, tmp_path: Path, make_repo) -> dict[str, Path]:
         for folder in has:
             (stub / ".git" / folder).mkdir()
         out[f"a stub .git with {name}"] = stub
+    for name in ("objects", "refs"):
+        stub = lab / "notes" / f"file-{name}"   # an executable file by that name is enough for git, not for us
+        shutil.copytree(lab / ".git", stub / ".git", ignore=shutil.ignore_patterns(name))
+        (stub / ".git" / name).write_text("", encoding="utf-8")
+        (stub / ".git" / name).chmod(0o755)
+        out[f"a .git whose {name} is a file"] = stub
+    if os.name != "nt" and os.geteuid() != 0:   # Windows and root enter every folder
+        for shut in ("objects", "refs"):
+            stub = lab / "notes" / f"shut-{shut}"   # git goes past a .git whose objects or refs it may not enter
+            shutil.copytree(lab / ".git", stub / ".git")
+            (stub / ".git" / shut).chmod(0o600)
+            out[f"a .git whose {shut} cannot be entered"] = stub
     out["a .git file that points nowhere"] = _git_file(lab, tmp_path / "lost", "gitdir: ../nowhere\n")
     out["a .git file that is none"] = _git_file(lab, tmp_path / "text", "a note\n")
     return out
@@ -159,6 +172,15 @@ def test_a_folder_that_tells_cases_apart_is_read_as_it_is_spelled(make_repo, tmp
         pytest.skip("no case-sensitive folder on this file system")
     repo = make_repo("cs/Work/Engine", {"Notes/a": "a\n"})
     assert paths.main_checkout(repo / "Notes") == repo == _asked(repo / "Notes")[1]
+
+
+@pytest.mark.parametrize("shut", ["objects", "refs"])
+def test_a_git_folder_that_cannot_be_entered_is_asked_of_git(lab, monkeypatch, cold, shut):
+    """The same on a system where a test cannot shut a folder: the file system's answer needs both to be entered."""
+    real = os.access
+    monkeypatch.setattr(os, "access", lambda p, mode, **kw: not (mode & os.X_OK and Path(p).name == shut) and real(
+        p, mode, **kw))
+    assert paths.git_place(lab) is None
 
 
 def test_a_configuration_given_to_git_alone_is_git_s_to_read(lab, tmp_path, monkeypatch, runs):
