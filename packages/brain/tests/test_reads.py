@@ -246,8 +246,10 @@ def test_the_path_that_was_checked_is_the_one_opened(store, capsys):
     path = reads.inside(root, "docs/again/x.md")
     assert path == (root / "docs" / "x.md").resolve() and "again" not in path.parts
     assert _run(capsys, root, "spec", "show", "doc:root:docs/again/x.md")[1].startswith("<!-- docs/x.md -->")
-    _link(root.parent / "alias", root)
-    assert reads.spec_show(root.parent / "alias", [], "docs/x.md")["file"] == "docs/x.md"
+    alias = root.parent / "alias"
+    _link(alias, root)
+    for ref in ("docs/x.md", str(alias / "docs" / "x.md")):   # by the root, then a full path typed through its link
+        assert reads.spec_show(alias, [], ref)["file"] == "docs/x.md", ref
 
 
 @pytest.mark.parametrize("rel", ["/x.md", "\\x.md", "C:x.md", "C:/x.md", "//host/share/x.md", "\\\\host\\share\\x.md"])
