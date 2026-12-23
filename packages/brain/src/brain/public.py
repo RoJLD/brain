@@ -665,7 +665,8 @@ def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
 
 
 GITLEAKS_FILES = (".gitleaks.toml", ".gitleaksignore")   # gitleaks reads them from the tree it scans
-LFS_POINTER = (b"version https://git-lfs.github.com/spec/", b"version https://hawser.github.com/spec/")
+LFS_POINTER = (b"version https://git-lfs.github.com/spec/", b"version https://hawser.github.com/spec/",
+               b"version http://git-media.io/v/")   # the versions git-lfs reads, after its own TrimSpace
 LFS_POINTER_MAX = 1024   # git-lfs never writes a larger pointer
 
 
@@ -692,7 +693,7 @@ def lfs_files(repo: Path, base: str) -> list[str]:
     if objs.returncode != 0:
         raise PublicError(f"git rev-list --objects: {objs.stderr.decode('utf-8', 'replace').strip()[:200]}")
     names = {}
-    for line in objs.stdout.decode("utf-8", "replace").splitlines():
+    for line in objs.stdout.decode("utf-8", "replace").split("\n"):   # a file name may hold \r or \u2028
         sha, _, path = line.partition(" ")
         if sha:
             names.setdefault(sha, path)
@@ -711,8 +712,8 @@ def lfs_files(repo: Path, base: str) -> list[str]:
             sha, _, size = out[at:end].decode("ascii", "replace").split(" ")
             body = out[end + 1:end + 1 + int(size)]
             at = end + 1 + int(size) + 1
-            if body.startswith(LFS_POINTER):
-                found.append(names[sha] or sha)
+            if body.lstrip().startswith(LFS_POINTER):
+                found.append(names.get(sha) or sha)
     return list(dict.fromkeys(found))
 
 
@@ -774,7 +775,7 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
     ``slug``. Green, its stamp is written as ``brain check --public --history``'s would be: ('', its notes, such as
     the private repos not on this machine). Else (why, ''): an LFS file (:func:`lfs_files`: the scratch has only its
     pointer, so nothing is checked), the first findings, or gitleaks failing. The worktree is removed whatever
-    happens; :class:`PublicError` when it cannot be made, goes missing before the stamp, or the check cannot run."""
+    happens; :class:`PublicError` when it cannot be made, loses a file during the check, or the check cannot run."""
     if not (head and slug and is_public(slug, cfg)):
         return "not a public repo's head", ""
     scratch = _scratch(repo, head)
@@ -786,8 +787,11 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
                     "with brain check --public --history on a machine that has the content"), ""
         _base_gitleaks(scratch, base)
         data = check(scratch, cfg, history=True, remote=remote, pr_body=body, since=base, slug=slug)
-        if not (scratch / ".git").exists():   # removed under the check (a sweep): a file it missed is no finding
-            raise PublicError("the scratch worktree went missing during the check")
+        gone = _git(scratch, "ls-files", "--deleted", "-z", timeout=300)   # a sweep under the check: a file it
+        missing = [f for f in gone.stdout.decode("utf-8", "replace").split("\0") if f and f not in GITLEAKS_FILES]
+        if gone.returncode != 0 or missing:   # missed is unread, no finding: the tree was not read whole
+            raise PublicError("the scratch worktree lost files during the check"
+                              + (f" ({', '.join(missing[:3])})" if missing else ""))
         if stamp(data, cfg):
             return "", "; ".join(data["notes"])[:300]
         found = [Finding(**f).text() for f in data["findings"]]

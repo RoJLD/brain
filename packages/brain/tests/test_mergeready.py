@@ -308,6 +308,40 @@ def test_lfs_files_names_a_tracked_lfs_path_never_a_quoted_pointer_and_fails_clo
         mergeready.public.lfs_files(pr.repo, "refs/remotes/origin/no-such-base")
 
 
+def test_lfs_files_reads_pointers_as_git_lfs_does_and_attributes_from_any_gitattributes(pr):
+    """git-lfs trims the blob before parsing it and still reads the git-media version; a subfolder's .gitattributes
+    and a macro attribute set the filter as much as the top one. A file name may hold a line separator."""
+    _pushed_commits(pr, {"lead.dat": "\n" + POINTER,
+                         "media.dat": POINTER.replace("https://git-lfs.github.com/spec/v1", "http://git-media.io/v/2"),
+                         "odd\u2028name.dat": POINTER})
+    found = mergeready.public.lfs_files(pr.repo, "refs/remotes/origin/main")
+    assert sorted(found) == ["lead.dat", "media.dat", "odd\u2028name.dat"], found
+    (pr.repo / "sub").mkdir()
+    (pr.repo / ".gitattributes").write_text("[attr]big filter=lfs\n", encoding="utf-8")   # a macro: top file only
+    (pr.repo / "sub" / ".gitattributes").write_text("*.raw big\n", encoding="utf-8")
+    (pr.repo / "sub" / "x.raw").write_text("plain\n", encoding="utf-8")
+    run_git(pr.repo, "add", "-A")
+    run_git(pr.repo, "commit", "-q", "-m", "a macro")
+    assert "sub/x.raw" in mergeready.public.lfs_files(pr.repo, "refs/remotes/origin/main")
+
+
+def test_a_scratch_that_loses_a_file_during_the_check_is_never_stamped(pr, monkeypatch):
+    """A sweep removing a gate's scratch under its check: a file gone is unread, no finding; the check refuses."""
+    head = _pushed_commits(pr, {"c.txt": "plain\n"})
+    real = mergeready.public.check
+
+    def swept(root, *a, **k):
+        (Path(root) / "b.txt").unlink()
+        return real(root, *a, **k)
+    monkeypatch.setattr(mergeready.public, "check", swept)
+    before = _worktrees(pr.repo)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"}, g.checks
+    assert "the scratch worktree lost files during the check (b.txt)" in g.checks[5]["detail"]
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)
+    assert _worktrees(pr.repo) == before
+
+
 @pytest.mark.skipif(os.name == "nt", reason="symbolic links need a privilege on Windows")
 def test_a_tracked_symlink_is_scanned_as_its_target_never_followed(pr, tmp_path):
     secret = tmp_path / "outside.txt"
