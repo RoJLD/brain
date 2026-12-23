@@ -229,9 +229,9 @@ def test_an_edge_types_name_is_no_word_of_the_feature(search, fstore):
 
 def test_a_ligature_is_found_by_its_letters(search):
     search.add("feat-lab-heart", "Le cœur de l'œuvre")
-    search.add("feat-lab-vitae", "Curriculum vitæ")
+    search.add("feat-lab-paper", "Curriculum vitæ")
     assert search("coeur") == search("cœur") == search("OEUVRE") == ["feat-lab-heart"]
-    assert search("vitae") == search("vitæ") == ["feat-lab-vitae"]
+    assert search("vitae") == search("vitæ") == ["feat-lab-paper"]
 
 
 def test_an_index_of_the_older_search_is_built_again(fstore, monkeypatch):

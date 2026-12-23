@@ -490,7 +490,11 @@ graph gives the same file.
 
 A feature's status comes from the merged PRs that declare it in their title or body (`feat-brain-x: have`): `brain
 sync` (and `brain features sync`) reads the last merged PRs of each repo of the project and sets the status, with the
-PR as evidence (`status_pr`, `status_merged`), once per PR. Only a PR of a repo that delivers the feature sets it: the
+PR as evidence (`status_pr`, `status_merged`), once per PR. These stamps belong to the default branch's one writer: on
+another branch, or on a detached HEAD, both commands leave the statuses as they are and say so, and `brain views --pr`
+writes them after the merge (`brain views --write` too, while HEAD is at the default branch's tip). A store with no
+remote takes main, else master, as the default branch; where none is found, or outside git, they are written as
+before. Only a PR of a repo that delivers the feature sets it: the
 repos of its CodeRefs (`implemented_by`), else its `repo` prop, else the repo that holds the store (as `FEATURES.md`
 reads a feature with no `repo`); with none known, no PR sets it. A records PR of the planning repo that quotes an
 engine feature's declaration sets nothing, and never replaces the engine PR's evidence. The sync never moves a status

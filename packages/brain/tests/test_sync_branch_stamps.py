@@ -2,7 +2,7 @@
 stamps): brain sync and brain features sync on another branch leave them as main has them, brain views writes them."""
 
 import pytest
-from conftest import run_git
+from conftest import git_init, run_git
 
 from brain import cli, features, graph
 
@@ -57,6 +57,20 @@ def test_the_views_writer_stamps_from_its_own_branch(lab, capsys):
     run_git(repo, "checkout", "-q", "-b", "chore/views-1")
     assert cli.main(["--root", str(repo), "views", "--write", "--no-audit"]) == 0
     assert _node(repo) == WRITTEN and "left as they are" not in capsys.readouterr().out
+
+
+def test_the_views_writer_at_the_remotes_tip_stamps_though_main_here_is_behind(lab, tmp_path):
+    """brain views --pr starts at origin/main's tip; the main of this clone is often behind it."""
+    repo, _ = lab
+    run_git(repo, "remote", "add", "origin", str(git_init(tmp_path / "origin.git", bare=True)))
+    run_git(repo, "checkout", "-q", "-b", "chore/views-1")
+    run_git(repo, "commit", "-q", "--allow-empty", "-m", "Merged on the remote")
+    run_git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+    run_git(repo, "fetch", "-q", "origin")
+    head, there, here = (run_git(repo, "rev-parse", ref) for ref in ("HEAD", "origin/main", "main"))
+    assert head == there != here
+    assert cli.main(["--root", str(repo), "views", "--write", "--no-audit"]) == 0
+    assert _node(repo) == WRITTEN
 
 
 def test_the_views_writer_on_a_branch_of_its_own_work_stamps_nothing(lab, capsys):
