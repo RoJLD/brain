@@ -67,6 +67,7 @@ class Tools:
     def __init__(self):
         self.calls: list[list[str]] = []
         self.linger, self.gh = "no", (4, "", NO_LOGIN)
+        self.claude = (1, json.dumps({"loggedIn": False, "authMethod": "none", "loginExpiresAt": None}), "")
         self.identity, self.helper, self.topic, self.installed = False, False, False, False
         self.preflight = (0, "ok       bash\n", "")
         self.slow: set[str] = set()
@@ -95,6 +96,8 @@ class Tools:
             return self.manager, "", "" if self.manager == 0 else "Failed to connect to bus: No medium found\n"
         if name == "gh":
             return self.gh
+        if name == "claude" and argv[1:] == ["auth", "status"]:
+            return self.claude
         if name == "git" and "--get-urlmatch" in argv:
             return (0, "!/usr/bin/gh auth git-credential\n" if self.helper is True else f"{self.helper}\n",
                     "") if self.helper else (1, "", "")
@@ -209,10 +212,21 @@ def plugin_installed(box) -> Path:
     return where
 
 
+def claude_ran(box, until: str | None = None, **more) -> None:
+    """Claude Code started once on the machine, and logged in; what `claude auth status` printed on 2026-12-23
+    (2.1.357), its folders taken out, with an account's address in it."""
+    f = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("{}", encoding="utf-8")
+    box["tools"].claude = (0, json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
+                                          "loginExpiresAt": until, "email": SECRET, "orgName": SECRET, **more}), "")
+
+
 def gestures_done(box) -> None:
     """Every gesture of the owner's, as they would have done them."""
     t = box["tools"]
     t.linger, t.gh, t.identity, t.helper, t.topic = "yes", (0, TOKEN, ""), True, True, True
+    claude_ran(box, "2027-06-01T00:00:00.000Z")
     plugin_installed(box)
     rules = [f for f in config.rules_files(config.load()) if f.is_file()]
     text = rules[0].read_text(encoding="utf-8") if rules else "# the rules\n"
@@ -297,7 +311,7 @@ def test_the_plan_names_each_gesture_in_order_with_its_command_and_changes_nothi
     steps = launch.read(c)
     s = by_name(steps)
     mine = [x.name for x in steps if x.who == launch.OWNER and x.state == launch.TODO]
-    assert mine == ["linger", "github", "hooks", "git", "seat:claude-code", "topic"]
+    assert mine == ["linger", "github", "claude", "hooks", "git", "seat:claude-code", "topic"]
     assert s["linger"].commands == ["sudo loginctl enable-linger ada"]
     assert s["github"].commands == [launch.TYPE_TOKEN] and launch.TYPE_TOKEN.startswith("read -rs T && ")
     assert s["seat:claude-code"].commands == ["brain seat set ACCOUNT --default", "brain seat set ACCOUNT --default --apply"]
@@ -308,7 +322,7 @@ def test_the_plan_names_each_gesture_in_order_with_its_command_and_changes_nothi
     assert tree(box["home"], box["repos"]) == before and box["sched"].tasks == {}
     assert not any("--apply" in call or call[0] == "sudo" for call in box["tools"].calls)
     text = "\n".join(launch.render(c, steps))
-    assert "left     6 of yours, 3 of the brain's, 1 check(s); nothing was changed" in text
+    assert "left     7 of yours, 3 of the brain's, 1 check(s); nothing was changed" in text
     assert "record   brain item set wi-box1-launch 'external_blocker=on box1, in their own terminal: (1) linger: sudo" in text
 
 
@@ -384,6 +398,57 @@ def test_the_token_s_repos_are_the_recipe_s(box):
     run_git(box["repos"] / "reg", "remote", "set-url", "origin", origin)
     s = launch._github(ctx(box))
     assert "only ada/reg, ada/lab, ada/engine, Contents" in s.line and "ada/other" not in s.line and "pw" not in s.line
+
+
+# --- the Claude login ---
+
+@pytest.mark.parametrize("until, more, state, says", [
+    ("2027-06-01T00:00:00.000Z", {}, "done", "logged in, until about 2027-06-01"),
+    ("2026-12-25T00:00:00.000Z", {}, "done", "(5 day(s) left: claude auth login renews it)"),
+    ("2026-12-19T00:00:00.000Z", {}, "todo", "ended on 2026-12-19"),
+    (None, {"authMethod": "api_key"}, "done", "Claude Code is logged in"),
+    (SECRET, {}, "done", "Claude Code is logged in"),
+    ("2027-06-01T00:00:00", {}, "done", "Claude Code is logged in"),   # no offset: not a time to compare
+    (None, {"loggedIn": False}, "todo", "not logged in here"),
+    (None, {"loggedIn": "yes"}, "unknown", "did not say"),
+])
+def test_the_claude_login_is_read_and_its_account_never_shown(box, until, more, state, says):
+    c = ctx(box)
+    claude_ran(box, until, **more)
+    s = launch._claude(c)
+    assert s.state == state and says in s.line, s.line
+    assert s.commands == (["claude auth login"] if state == "todo" else [])
+    assert SECRET not in s.line
+
+
+def test_a_claude_that_never_ran_is_not_started_by_the_plan(box):
+    """Its first run writes its state file into the home."""
+    s = launch._claude(ctx(box))
+    assert s.state == "todo" and s.commands == ["claude auth login"]
+    assert not [call for call in box["tools"].calls if "claude" in call[0]]
+
+
+def test_claude_missing_slow_or_answering_something_else(box):
+    assert "install Claude Code" in launch._claude(ctx(box, LACKS="claude")).line
+    claude_ran(box)
+    box["tools"].garbage = {"claude"}
+    s = launch._claude(ctx(box))
+    assert s.state == "unknown" and SECRET not in s.line
+    box["tools"].slow = {"claude"}
+    s = launch._claude(ctx(box))
+    assert s.state == "unknown" and "did not answer" in s.line
+
+
+@pytest.mark.parametrize("lacks", ["claude", ""])
+def test_the_desktop_app_s_copy_needs_no_login(box, lacks):
+    c = ctx(box, LACKS=lacks)
+    box["monkeypatch"].setattr("brain.probe._remote_claude", lambda version=None: ("/x/claude", "2.1.357"))
+    s = launch._claude(c)
+    assert s.state == "skipped" and "bring their own login" in s.line
+
+
+def test_no_claude_login_where_claude_code_does_not_work(box):
+    assert launch._claude(ctx(box, {"harnesses": ["cursor"]})).state == "skipped"
 
 
 # --- the lingering session ---
@@ -752,8 +817,8 @@ def test_the_gestures_left_are_in_the_queue_until_the_next_apply(box, capsys):
 
     assert apply() == 0
     mine = rows("home")
-    assert set(mine) == {"launch-linger", "launch-github", "launch-hooks", "launch-git", "launch-seat:claude-code",
-                         "launch-topic"}
+    assert set(mine) == {"launch-linger", "launch-github", "launch-claude", "launch-hooks", "launch-git",
+                         "launch-seat:claude-code", "launch-topic"}
     assert "sudo loginctl enable-linger ada, then brain launch --apply" in mine["launch-linger"]["how"]
     assert mine["launch-linger"]["title"].startswith("box1: lingering off")
     assert rows("lab") == {}

@@ -5,8 +5,8 @@
 # with git alone, then run this from the clone. It chains what preflight.sh prints and you would paste: the user-home
 # installs, the GitHub login, your brain's clone, the engine's tag checked against your keys, then the preflight again.
 #
-# A plan by default; --apply does it. It never runs sudo, never asks for a secret itself (gh does the login, in your
-# browser) and never runs the installer: those stay yours, printed by the preflight at the end.
+# A plan by default; --apply does it. It never runs sudo, never asks for a secret itself (gh and claude do
+# their own login, in your browser) and never runs the installer: those stay yours, printed by the preflight at the end.
 #
 # Exit: 0 when nothing required is missing, 1 when a step failed or a tool is missing, 2 on a usage error.
 
@@ -17,7 +17,7 @@ usage() {
 usage: sh start.sh --repo OWNER/REPO [--personal DIR] [--machine NAME] [--apply]
 
 The first start on a bare Linux machine: PowerShell and gh in your home, the GitHub login, your brain's clone, the
-engine's tag verified, then the preflight. A plan without --apply.
+engine's tag verified, the Claude login when Claude Code is here, then the preflight. A plan without --apply.
 
   --repo OWNER/REPO  your brain's repo on GitHub
   --personal DIR     where it is cloned (default: ~/REPO)
@@ -72,6 +72,9 @@ preflight() {
 home_section() { sed -n '/^== 2\. In your home/,/^$/p' | sed -e 1d -e '/^$/d'; }
 logged_in() { have gh && gh auth status --hostname github.com >/dev/null 2>&1; }
 
+# the desktop app's copy of the CLI, on a machine it reaches over SSH: its sessions bring their own login
+lent() { for _c in "$HOME"/.claude/remote/ccd-cli/*; do [ -e "$_c" ] && return 0; done; return 1; }
+
 nl='
 '
 # signed TAG: refs/tags/TAG carries an SSH signature by a key of your brain's allowed_signers, checked as install.ps1
@@ -108,6 +111,7 @@ if [ "$apply" = no ]; then
     if [ -e "$personal/.git" ]; then line ok "your brain: $personal"
     else line clone "$slug into $personal"; fi
     line verify "the engine's tag against $personal/allowed_signers"
+    line login "claude auth login, in your browser, when Claude Code is here and not logged in"
     line check "the preflight again, and the gestures left: the installer among them"
     exit 0
 fi
@@ -150,6 +154,15 @@ for tag in $tags; do
         stop "$tag is NOT verified as signed by a key of $personal/allowed_signers (the reason above): do not run its installer"
     fi
 done
+
+# last, and never a stop: nothing above needs it
+if have claude && claude auth status >/dev/null 2>&1; then line ok "Claude Code is logged in"
+elif lent; then line ok "Claude Code comes from the desktop app, with its own login"
+elif have claude; then
+    line login "Claude opens your browser, or shows a link to open"
+    claude auth login || line warn "the Claude login did not end: claude auth login, when you want it"
+else line warn "Claude Code is not here: install it (https://code.claude.com/docs/en/setup), then run this again"
+fi
 
 echo
 preflight
