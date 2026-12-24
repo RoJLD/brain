@@ -897,6 +897,87 @@ def test_head_is_read_in_the_files_as_git_says_it(git_repo, tmp_path, monkeypatc
     assert actions._head(tmp_path) == {"branch": "", "sha": ""}   # no repo
 
 
+@pytest.mark.parametrize("packed", [False, True])
+def test_a_head_that_is_a_symbolic_link_is_on_its_branch(git_repo, monkeypatch, brain_home, packed):
+    """What git writes with core.preferSymlinkRefs: the commit keeps its branch, a push that prints nothing is seen."""
+    command = _commit_tag_push(git_repo)
+    if packed:
+        run_git(git_repo, "pack-refs", "--all")
+    head = git_repo / ".git" / "HEAD"
+    head.unlink()
+    try:
+        head.symlink_to("refs/heads/main")
+    except OSError:
+        pytest.skip("no symbolic link here")
+    if run_git(git_repo, "rev-parse", "--abbrev-ref", "HEAD").strip() != "main":
+        pytest.skip("this git does not read a HEAD that is a link")
+    sha = run_git(git_repo, "rev-parse", "HEAD").strip()
+    asked = slow_git(monkeypatch, {})
+    assert actions._head(git_repo) == {"branch": "main", "sha": sha} and asked == []
+    commit, tag, push = actions.from_tool_call(command, git_repo, {}, META)
+    assert commit["branch"] == push["branch"] == "main" and {a["sha"] for a in (commit, tag, push)} == {sha}
+
+
+def test_a_head_that_is_a_link_to_no_ref_is_read_through_it(git_repo, tmp_path):
+    """git follows such a link as any file: a HEAD kept elsewhere holds the same text."""
+    want = actions._head(git_repo)
+    head, kept = git_repo / ".git" / "HEAD", tmp_path / "kept-head"
+    head.replace(kept)
+    try:
+        head.symlink_to(kept)
+    except OSError:
+        pytest.skip("no symbolic link here")
+    assert actions._head(git_repo) == want and want["branch"] == "main"
+
+
+def test_a_branch_that_names_another_is_said_as_git_says_it(git_repo, monkeypatch, brain_home):
+    """A symbolic ref to a symbolic ref: HEAD is on the branch at the end of the chain."""
+    command = _commit_tag_push(git_repo)
+    run_git(git_repo, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
+    run_git(git_repo, "symbolic-ref", "HEAD", "refs/heads/alias")
+    sha = run_git(git_repo, "rev-parse", "HEAD").strip()
+    said = run_git(git_repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    assert actions._head(git_repo) == {"branch": said, "sha": sha} and said == "main"
+    ars = actions.from_tool_call(command, git_repo, {}, META)
+    assert [(a["kind"], a["sha"]) for a in ars] == [(k, sha) for k in ("commit", "tag", "push")]
+
+
+def test_a_push_from_a_folder_that_is_gone_takes_no_other_repos_commit(git_repo, brain_home):
+    """The session's checkout, removed, sat in a folder of another one, on a branch of the same name."""
+    gone = git_repo / "worktrees" / "gone"
+    assert actions._head(gone) == {"branch": "", "sha": ""}
+    printed = {"stderr": "To https://github.com/RoJLD/other.git\n * [new branch]      main -> main\n"}
+    (push,) = actions.from_tool_call("git push -u origin main", gone, printed, META)
+    assert (push["repo"], push["branch"]) == ("RoJLD/other", "main") and "sha" not in push
+
+
+def test_one_call_over_two_folders_reads_the_head_of_each(git_repo, tmp_path, monkeypatch, brain_home):
+    _commit_tag_push(git_repo)
+    side = tmp_path / "side"
+    run_git(git_repo, "worktree", "add", "-q", "-b", "side", str(side))
+    run_git(side, "commit", "-q", "--allow-empty", "-m", "On the side")
+    run_git(git_repo, "update-ref", "refs/remotes/origin/side", "side")
+    here, there = (run_git(d, "rev-parse", "HEAD").strip() for d in (git_repo, side))
+    command = (f"git commit -qam 'Three in one' && git push -q && cd {side.as_posix()} && git commit -qm 'On the side' "
+               f"&& git push -q origin HEAD && git -C {git_repo.as_posix()} tag v9")
+    ars = actions.from_tool_call(command, git_repo, {}, META)
+    assert [(a["kind"], a.get("branch", ""), a["sha"]) for a in ars] == [
+        ("commit", "main", here), ("push", "main", here), ("commit", "side", there), ("push", "side", there),
+        ("tag", "", here)] and _errors(brain_home) == []
+
+
+def test_a_quiet_push_of_a_branch_head_is_not_on(git_repo, monkeypatch, brain_home):
+    """Its own commit is recorded, not HEAD's; one whose remote-tracking ref is elsewhere was not pushed."""
+    _commit_tag_push(git_repo)
+    run_git(git_repo, "branch", "side", "HEAD~1")
+    run_git(git_repo, "branch", "late", "HEAD~1")
+    run_git(git_repo, "update-ref", "refs/remotes/origin/side", "side")
+    run_git(git_repo, "update-ref", "refs/remotes/origin/late", "HEAD")
+    (push,) = actions.from_tool_call("git push -q origin side && git push -q origin late", git_repo, {}, META)
+    assert (push["branch"], push["sha"]) == ("side", run_git(git_repo, "rev-parse", "side").strip())
+    assert push["sha"] != run_git(git_repo, "rev-parse", "HEAD").strip() and _errors(brain_home) == []
+
+
 SWITCHED = [("git commit -qF m.txt && git push -q origin side", "log"), ("git commit -qm Mine && git push -q", "show"),
             ("git push -q && git tag v1", "rev-parse")]
 

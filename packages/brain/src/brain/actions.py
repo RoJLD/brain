@@ -349,8 +349,8 @@ _VALUE_RE = re.compile(r'\s*(?:"((?:[^"\\]|\\\\)*)"|((?:[^"\\;#]|\\\\)*))\s*(?:[
 def _git_folders(d: Path) -> tuple[Path, Path, Path]:
     """(the top folder of the checkout ``d`` is in, its git folder, the one that holds its configuration), read in the
     files alone: a worktree, a submodule and a git folder kept apart have a ``.git`` file. OSError or ValueError when
-    they do not say it."""
-    d = d.resolve()
+    they do not say it, and for a folder that is gone: the checkout around it is another one."""
+    d = d.resolve(strict=True)
     top = next((p for p in (d, *d.parents) if (p / ".git").exists() or (p / "HEAD").is_file()), d)
     if not (top / ".git").exists():   # a bare repo, maybe inside another one's checkout, or no repo at all
         raise FileNotFoundError(f"no checkout around {d}")
@@ -448,7 +448,8 @@ def _head(d: Path) -> dict[str, str]:
     folder's files, at once; asked of git when they do not say both (refs kept in another format)."""
     try:
         _, own, shared = _git_folders(d)
-        head = (own / "HEAD").read_text(encoding="utf-8").strip()
+        to = os.readlink(own / "HEAD") if (own / "HEAD").is_symlink() else ""   # core.preferSymlinkRefs
+        head = f"ref: {to}" if to.startswith("refs/") else (own / "HEAD").read_text(encoding="utf-8").strip()
         name = head.removeprefix("ref: ")
         sha = head if name == head else _ref(shared, name)
     except (OSError, ValueError):
