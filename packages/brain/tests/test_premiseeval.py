@@ -334,6 +334,154 @@ def test_changed_reads_config_json_along_git(tmp_path, monkeypatch, lab):
     assert t["state"] == "met" and "2026-03-01" in t["evidence"]
 
 
+# --- a node of another store (wi-brain-premise-cross-store-unknown) ----------------------------------------------
+
+BOIL = "cfg:tea:config:kettle.degrees"
+
+
+@pytest.fixture
+def tea(lab, tmp_path):
+    """A second project of the registry, its own store: an open item, a done one, a Setting, a config.json."""
+    root, store = tmp_path / "tea", tmp_path / "tea" / "notes" / "graph"
+    (store / "nodes").mkdir(parents=True)
+    (store / "edges").mkdir()
+    (store / "schema.yaml").write_text((lab[1] / "schema.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (store / "edges.yaml").write_text("", encoding="utf-8")
+    (store / "nodes" / "work.yaml").write_text(
+        "- {id: wi-tea-open, type: WorkItem, status: todo, title: Open, props: {value: 5}}\n"
+        "- {id: wi-tea-done, type: WorkItem, status: done, title: Done}\n", encoding="utf-8")
+    (store / "nodes" / "_generated_settings.yaml").write_text(
+        f"- {{id: '{BOIL}', type: Setting, status: active, title: config.json kettle.degrees, "
+        "props: {key: kettle.degrees, file: config.json, source: config.json, value: 90}}\n", encoding="utf-8")
+    (root / "config.json").write_text(json.dumps({"v": 1, "kettle": {"degrees": 90}}), encoding="utf-8")
+    (tmp_path / "projects.yaml").write_text(f"lab: {{root: {lab[0].as_posix()}}}\ntea: {{root: {root.as_posix()}}}\n",
+                                            encoding="utf-8")
+    return root, store
+
+
+def _states(lab, today="2026-06-01"):
+    root, store = lab
+    return {t["to"]: (t["state"], t["evidence"]) for t in premiseeval.report(store, root, "lab", today)["triggers"]}
+
+
+@pytest.mark.parametrize("to, props, state", [
+    ("wi-tea-done", {"when": "done"}, "met"), ("wi-tea-open", {"when": "done"}, "not met"),
+    ("wi-tea-open", {"when": "above:4"}, "met"), (BOIL, {"when": "below:80"}, "not met")])
+def test_a_revisit_trigger_on_another_stores_node_is_read_there(lab, tea, to, props, state):
+    root, store = lab
+    assert brain("decision", "premise", "add", CUPS, "--revisit-when", to, "--when", props["when"]) == 0   # accepted
+    assert _states(lab)[to][0] == state
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert len(premiseeval.write(store, root, "lab", doc)["filed"]) == (1 if state == "met" else 0)
+
+
+def test_what_rests_on_another_stores_setting_or_assumption_is_listed(lab, tea):
+    root, store = lab
+    premises.assume(tea[1], "tea", "the kettle is open", slug="kettle", cls="checkable",
+                    check="v1:node wi-tea-open in todo", status="unknown")
+    premises.assume(tea[1], "tea", "tea is hot", slug="hot", cls="checkable", status="unknown",
+                    check="v1:config kettle.degrees > 80")   # its own project's config.json, never lab's
+    for to, props in (("asm-tea-kettle", {}), ("asm-tea-hot", {}), (BOIL, {"holds": "100"}), ("wi-tea-open", {})):
+        premises.add(store, CUPS, premises.REST, to, props, foreign={to: "tea"})
+    got = {k: v[0] for k, v in _states(lab).items()}
+    assert got == {"asm-tea-kettle": "not met", "asm-tea-hot": "not met", BOIL: "met"}   # an item: not read, as here
+    graph.set_item(tea[1], "wi-tea-open", ["status=done"])
+    assert _states(lab)["asm-tea-kettle"] == ("met", "asm-tea-kettle is broken")
+    assert graph.node_index(tea[1])["asm-tea-kettle"][1]["status"] == "unknown"   # read, never written there
+
+
+def test_a_check_names_another_stores_node(lab, tea):
+    c = ctx(lab)
+    assert premiseeval.evaluate("v1:node wi-tea-open in todo", c).state == "holds"
+    assert premiseeval.evaluate("v1:node wi-tea-done in todo", c).state == "broken"
+    assert premiseeval.evaluate("v1:measure node:wi-tea-open/value < 3", c).state == "broken"
+
+
+def test_a_setting_of_another_project_changed_along_its_own_history(lab, tea, monkeypatch):
+    root, store = lab
+    git_init(tea[0])
+    for day, degrees in (("2025-12-20", 90), ("2026-03-01", 95)):
+        (tea[0] / "config.json").write_text(json.dumps({"v": 1, "kettle": {"degrees": degrees}}), encoding="utf-8")
+        run_git(tea[0], "add", "-A")
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"{day}T10:00:00+00:00")
+        run_git(tea[0], "commit", "-q", "-m", day)
+    premises.add(store, CUPS, premises.REVISIT, BOIL, {"when": "changed"}, foreign={BOIL: "tea"})
+    state, said = _states(lab)[BOIL]
+    assert state == "met" and "2026-03-01" in said
+
+
+def test_a_node_whose_store_is_not_here_stays_unknown_and_says_why(lab, tea, tmp_path):
+    """The dangerous error: a premise no one can evaluate here, read as fine."""
+    root, store = lab
+    nid = assume(store, "tea-open", "v1:node wi-tea-open in todo", status="holds")
+    for to, etype, props in (("wi-tea-done", premises.REVISIT, {"when": "done"}), ("asm-tea-x", premises.REST, {}),
+                             (BOIL, premises.REST, {"holds": "90"})):
+        premises.add(store, CUPS, etype, to, props, foreign={to: "tea"})
+    tea[0].rename(tmp_path / "elsewhere")
+    got = _states(lab)
+    assert {k: v[0] for k, v in got.items()} == {"wi-tea-done": "unknown", "asm-tea-x": "unknown", BOIL: "unknown"}
+    assert all("on this machine (not read: tea:notes/graph)" in said for _, said in got.values())
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert [(a["id"], a["state"], a["status"], a["changed"]) for a in doc["assumptions"]] == [
+        (nid, "unknown", "holds", False)] and premiseeval.to_file(doc) == []
+    rows = premiseeval.alert_rows([store], root, "lab")
+    assert len(rows) == 4 and all("not on" in r["unknown"] or "not a node" in r["unknown"] for r in rows)
+
+
+def test_a_store_that_does_not_load_or_an_id_two_stores_hold_is_unknown(lab, tea, tmp_path):
+    c = ctx(lab)
+    work = tea[1] / "nodes" / "work.yaml"
+    text = work.read_text(encoding="utf-8")
+    work.write_text("- {id: wi-tea-open, type: [unclosed\n", encoding="utf-8")
+    r = premiseeval.evaluate("v1:node wi-tea-open in todo", c)
+    assert r.state == "unknown" and "not read: tea:notes/graph" in r.evidence
+    work.write_text(text, encoding="utf-8")
+    twin = tmp_path / "cup" / "notes" / "graph"
+    (twin / "nodes").mkdir(parents=True)
+    (twin / "schema.yaml").write_text((tea[1] / "schema.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (twin / "nodes" / "work.yaml").write_text(text.replace("status: todo", "status: done"), encoding="utf-8")
+    with (tmp_path / "projects.yaml").open("a", encoding="utf-8") as f:
+        f.write(f"cup: {{root: {(tmp_path / 'cup').as_posix()}}}\n")
+    r = premiseeval.evaluate("v1:node wi-tea-open in todo", ctx(lab))
+    assert r.state == "unknown" and "held by 2 other stores" in r.evidence
+
+
+def test_a_malformed_node_of_another_store_never_stops_the_pass(lab, tea):
+    root, store = lab
+    work = tea[1] / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("{value: 5}", "[value, 5]"), encoding="utf-8")
+    premises.add(store, CUPS, premises.REVISIT, "wi-tea-open", {"when": "above:4"}, foreign={"wi-tea-open": "tea"})
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
+    assert {k: v[0] for k, v in _states(lab).items()} == {"wi-tea-open": "unknown", "wi-later": "met"}
+
+
+@pytest.mark.parametrize("registered, state", [(True, "met"), (False, "unknown")])
+def test_a_store_two_projects_list_is_judged_on_its_own_projects_history(lab, tea, tmp_path, monkeypatch, registered,
+                                                                         state):
+    root, store = lab
+    hub = tmp_path / "hub"
+    for repo, late in ((hub, 90), (tea[0], 95)):
+        git_init(repo)
+        for day, degrees in (("2025-12-20", 90), ("2026-03-01", late)):
+            (repo / "config.json").write_text(json.dumps({"day": day, "kettle": {"degrees": degrees}}),
+                                              encoding="utf-8")
+            run_git(repo, "add", "-A")
+            monkeypatch.setenv("GIT_COMMITTER_DATE", f"{day}T10:00:00+00:00")
+            run_git(repo, "commit", "-q", "-m", day)
+    (tmp_path / "projects.yaml").write_text(
+        f"lab: {{root: {root.as_posix()}}}\nhub: {{root: {hub.as_posix()}, stores: [../tea/notes/graph]}}\n"
+        + (f"tea: {{root: {tea[0].as_posix()}}}\n" if registered else ""), encoding="utf-8")
+    premises.add(store, CUPS, premises.REVISIT, BOIL, {"when": "changed"}, foreign={BOIL: "tea"})
+    assert _states(lab)[BOIL][0] == state   # hub's config.json did not change: never « not met » from there
+
+
+def test_a_pass_that_names_its_own_nodes_only_reads_no_other_store(lab, tea, monkeypatch):
+    root, store = lab
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
+    monkeypatch.setattr(projects, "seen_from", lambda *a: pytest.fail("the registry was read"))
+    assert _states(lab)["wi-later"][0] == "met"
+
+
 # --- what it lists ---------------------------------------------------------------------------------------------
 
 def test_judgement_assumptions_are_listed_by_review_by(lab):

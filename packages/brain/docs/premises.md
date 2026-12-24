@@ -171,7 +171,7 @@ brain decision premise eval --offline --today D    # no gh call; the checks read
 
 | Check | Reads |
 |---|---|
-| `node ID in S,S` | the node's status; a node the store does not hold: unknown |
+| `node ID in S,S` | the node's status; a node no store of the registry holds on this machine: unknown |
 | `config KEY OP V` | config.json's KEY from its Setting node (`cfg:<project>:config:<key>`), else from config.json itself (a store without the settings layer); a masked key: unknown. V is JSON (`true`, `3`, `"x"`) or a bare word |
 | `measure NAME OP N` | `probe:<name>` (the age in seconds of the dependency probe's last run on this machine), `ledger:cost.<N>d` (the API-price cost of the last N days, the token ledger), `ledger:sessions.<N>d` (its sessions), `node:<id>/<prop>` (a node's number: a limit's measured `value`); another source: unknown |
 | `date OP YYYY-MM-DD` | today |
@@ -180,6 +180,13 @@ brain decision premise eval --offline --today D    # no gh call; the checks read
 `==` and `!=` compare numbers as numbers and anything else as written (`true` is not `1`); `<`, `<=`, `>`, `>=` compare
 numbers only (otherwise unknown). A check with no version, of a later version or malformed reads unknown, never
 broken.
+
+**A node of another store.** A premise, or a check, may name a node that another store of the registry
+(`projects.yaml`) holds: `brain decision premise add` takes its id, and the evaluator reads it in that store, a
+Setting against that project's config.json, a checkable Assumption by its own check there. When no store on this
+machine holds the node, or two of them do, it reads unknown, never fine: the evidence says so and names the stores
+that could not be read (a project that is not on this machine, a store that does not load). The stores are those of
+the projects the Brain writes, whose ids `premise add` takes: one registered `access: read` is not looked into.
 
 **What it writes**, and nothing else:
 
