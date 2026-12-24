@@ -21,8 +21,8 @@ PKG = Path(__file__).resolve().parents[1]
 
 # --- what a command rebuilds ---------------------------------------------------------------------------------------
 
-IGNORES = ("*.sqlite\n.env\n.venv*/\nnode_modules/\nbuild/\ndist/\ntarget/\nout/\n.mypy_cache/\n.turbo/\n"
-           "tools/\ndata/\n*.log\n__pycache__/\n")
+IGNORES = ("*.sqlite\n.env\n.venv*/\nvenv/\nnode_modules/\nbuild/\ndist/\ntarget/\nout/\n.mypy_cache/\n.turbo/\n"
+           "tools/\ndata/\n*.log\n__pycache__/\n.coverage*\n")
 
 
 @pytest.fixture
@@ -48,7 +48,7 @@ def put(wt, *files) -> None:
 
 REBUILT = (".venv/pyvenv.cfg", ".venv/lib/certifi/cacert.pem", ".venv-3.13/pyvenv.cfg", ".venv-3.13/lib/a.py",
            "node_modules/a/index.js", "node_modules/a/.env.example", "build/lib/a.py", "dist/a-1.0.whl",
-           ".mypy_cache/3.13/cache.db", ".turbo/x", "pkg/__pycache__/a.pyc")
+           ".mypy_cache/3.13/cache.db", ".turbo/x", ".coverage", ".coverage.host.1", "pkg/__pycache__/a.pyc")
 
 
 def test_a_finished_worktree_whose_ignored_files_can_all_be_rebuilt_goes(repo, finished, tmp_path):   # noqa: F811
@@ -65,8 +65,11 @@ def test_a_finished_worktree_whose_ignored_files_can_all_be_rebuilt_goes(repo, f
     ("data/a.txt", "data/"), ("out/a.txt", "out/"),
     (".venv/.env", ".venv/.env"), (".venv-3.13/share/app.db", ".venv-3.13/share/app.db"),   # inside one that is
     ("node_modules/a/state.sqlite3", "node_modules/a/state.sqlite3"),
-    (".venv/src/dep/.git/HEAD", ".venv/src/dep/.git"),   # an editable install's own repository
-    ("build/results.csv", "build/results.csv"), ("dist/model.safetensors", "dist/model.safetensors"),
+    (".venv/src/dep/.git/HEAD", ".venv/src/"),   # an editable install's own repository
+    (".venv/my_script.py", ".venv/my_script.py"), ("node_modules/a/prod.env", "node_modules/a/prod.env"),
+    ("venv/notes.py", "venv/"),   # the name alone, with no pyvenv.cfg, says nothing
+    ("build/lib/results.csv", "build/lib/results.csv"), ("dist/video.mp4", "dist/video.mp4"),
+    ("build/report.docx", "build/report.docx"), ("build/signing.key", "build/signing.key"),   # beside the tool's
     ("tools/build/a.o", "tools/"),   # a folder no list names, and no manifest beside the build folder in it
     ("moved/__pycache__/../notes.log", "moved/"),   # a cache's folder that holds something else too
     ("sub/target/a.o", "sub/target/"),   # a build folder's name with no manifest beside it
@@ -264,7 +267,7 @@ def test_the_documented_entry_plans_an_hourly_tidy_that_asks_for_nothing_more(tm
 def test_the_review_stamp_sweeps_the_prs_scratch(make_repo, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(tempsweep, "holds", none_held)
     repo_ = make_repo("eng", {"a.txt": "a\n"})
-    scratch = folder(tmp_path / "xdg-cache" / "brain-tmp" / "review-7")
+    scratch = folder(tmp_path / "xdg-cache" / "brain-tmp" / "review-7" / "eng")
     argv = ["review", "stamp", "HEAD", "--findings", "0", "--fixed", "0", "--repo", str(repo_)]
     assert cli.main(argv) == 0 and scratch.is_dir()   # no --pr: no PR's folder to name
     (repo_ / "fix.py").write_text("x\n", encoding="utf-8")

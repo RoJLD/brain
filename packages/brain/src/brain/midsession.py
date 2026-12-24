@@ -48,7 +48,7 @@ KEEP_DAYS = 14
 # The .mark's last line (wi-brain-hook-contracts): its format, which midsession.sh trusts; bash before 0.3.2 reads it
 # as one more DDR name, a file that does not exist, so never newer.
 MARK_FORMAT = "#brain.announce-mark/v1"
-TEMP_SAID = ".temp"   # <session>.temp: the filling filesystems the session was told of (brain.tempsweep.notice alone)
+TEMP_SAID = ".temp"   # <session>.temp: the filling filesystems the session was told of (brain.tempfull alone)
 _SID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 

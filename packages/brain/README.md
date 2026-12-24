@@ -1181,8 +1181,8 @@ and the worktrees on it, where the PR's merge stands for tidy's 24-hour idle rul
 add` that no session of the desktop app knows goes at once, and the head branch counts as merged when its tip is on
 the head commit the PR merged (`headRefOid`: a squash or rebase merge leaves no ancestry). Never an unmerged branch or
 a tip with commits the PR did not merge, a dirty or locked worktree, one an open session holds, one holding files git
-ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; caches and virtual
-environments aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
+ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; what a command rebuilds
+aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
 same command removes it; `--no-tidy` leaves them. Once a worktree goes, the temp folders of its Claude Code sessions
 (`<temp root>/<slug>/<session id>`) go too, with no idle rule, unless a process holds them (« The temp folders »
 below). Its lot's copy under `~/.cache/brain-tmp` (the head branch's last part, without the app's `-<hex>` and a
@@ -2434,19 +2434,29 @@ working folder, an open file or its TMPDIR lies in it: read from `/proc`; where 
 app does not say its session is open, and nothing in it was written in the last 48 h, unless its session's folder is
 gone (the `cwd` its transcript names: the worktree removed). A plain `claude` with no child process is known by Claude
 Code's own record of it (`~/.claude/sessions/<pid>.json`, read only); one without a record keeps every session folder
-of the folder it was started in (`wi-brain-tidy-live-scratchpad`).
+of the folder it was started in (`wi-brain-tidy-live-scratchpad`). Where there is no `/proc`, those records still keep the worktree a live session was
+started in.
 
 Which folders go: under the Claude Code temp folder, only one named by a session id; under `~/.cache/brain-tmp`, any
 folder, whatever its name (it is the lots' and the reviews' own place: keep nothing else there), `pytest` aside, whose
-runs are judged one by one (below). Either stays, and the plan names it, when it holds a `.env` (an example aside), a
-database (`*.db`, `*.sqlite`...), a folder that cannot be read, or a git worktree its repo knows. Never a symbolic link
-followed. `--apply` looks again just before each removal: a folder written in since the plan stays. `brain tidy
---json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp folders"`, a step per
-folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none). A plain git clone in such a folder is not
-looked into: push what you commit there.
+runs are judged one by one (below). Never a symbolic link followed. Either stays, and the plan names it, when it holds
+(`brain.keeps`):
+
+- what nothing rebuilds: a `.env` (`prod.env`, `.env.local`; a published example aside), a key (`*.pem`, `*.key`,
+  `id_ed25519`, `credentials*.json`...), a database (`*.db`, `*.sqlite`, a folder of that name too), a folder that cannot
+  be read or lies on another filesystem;
+- a git worktree, one whose folder or repo moved included;
+- a git repository with changes, commits or a stash its remotes do not have. One with no remote at all is scratch, as the
+  files beside it (the tests' own repositories): give one worth keeping a remote, or another place;
+- only dates in the future. A session whose start folder is missing with the one above it (a disk not mounted?) is not
+  « gone »: the 48 h hold.
+
+`--apply` looks again just before each removal, at who holds the folder, at what it holds and at what was written since
+the plan. `brain tidy --json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp
+folders"`, a step per folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none).
 
 `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders with no idle rule, its
-lot's copy by the idle rule. `brain review stamp --pr N` sweeps the review's, `~/.cache/brain-tmp/review-<N>`, at once
+lot's copy by the idle rule. `brain review stamp --pr N` sweeps the review's, `~/.cache/brain-tmp/review-<N>/<owner>-<repo>`, at once
 ([docs/review.md](docs/review.md), « Copies and mutants »).
 
 **Each hour, by itself** (`wi-brain-tidy-scheduled`). The brain's entry in its registry (`projects.yaml`):
@@ -2487,13 +2497,19 @@ What git ignores no longer keeps a finished worktree when a command rebuilds all
 
 | Goes with the worktree | Unless it holds |
 |---|---|
-| a tool's cache: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `htmlcov`, `.coverage*`, `.eslintcache`, `.parcel-cache`, `.turbo`, `.gradle`, `.nyc_output`, `.pytype`, `*.pyc`, `*.egg-info` | (not searched) |
-| an environment: `.venv`, `venv`, `node_modules`, `.tox`, `.nox`, and any folder with a `pyvenv.cfg` | a `.env`, a database, a repository's `.git` |
-| a build folder: `build`, `dist`, `target`, `.next`, `.nuxt`, `.svelte-kit`, `.angular`, beside the manifest its tool reads (`pyproject.toml`, `package.json`, `Cargo.toml`, `Makefile`...) | the same, or a data file (`.csv`, `.parquet`, `.npy`, `.pkl`, `.safetensors`, `.ipynb`...) |
+| a tool's cache: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `htmlcov`, `.coverage`, `.ipynb_checkpoints`, `.eslintcache`, `.parcel-cache`, `.turbo`, `.gradle`, `.nyc_output`, `.pytype`, `*.pyc`, `*.egg-info`, `.DS_Store`, `Thumbs.db` | (not searched) |
+| a virtual environment, whatever its name: a folder with a `pyvenv.cfg` | anything at its top that `venv` does not put there; below, a `.env`, a key, a database, a repository's `.git` |
+| a tool's own folder: `node_modules`, `.tox`, `.nox`, `.next`, `.nuxt`, `.svelte-kit`, `.angular`, and any folder with a `CACHEDIR.TAG` (cargo's `target`) | a `.env`, a key, a database, a repository's `.git` |
+| Python's `build` and `dist`, beside a `pyproject.toml` or a `setup.py` | anything but setuptools' folders in the first (nor a data file in those: `.csv`, `.parquet`, `.safetensors`...), wheels and sdists in the second |
 
 Any other ignored path keeps the worktree, and the plan names it (a folder of another name goes only when all it holds
-is on the list, as a moved package's folder where a `__pycache__` is left). The archive guard ([docs/guards.md](docs/guards.md))
-still reads names alone.
+is on the list, as a moved package's folder where a `__pycache__` is left). A `build` or `dist` of another tool is not
+recognised: it keeps the worktree. The archive guard ([docs/guards.md](docs/guards.md)) still reads names alone.
+
+A clean `git status` leaves things out, so a worktree also stays with a file git is told not to look at
+(`skip-worktree`, `assume-unchanged`), a rebase, a merge or a bisect in progress, submodules (git would refuse), or,
+detached, with a commit made in it that no branch holds. A commit amended or rebased away on a branch is not looked for.
+git forgets a worktree whose folder is gone only when the folder above is there and a branch holds its commit.
 
 A review's worktree, detached on a PR's head that no branch holds any more, goes too once that PR is merged or closed
 (`wi-brain-review-scratch-swept`): GitHub keeps the commit. `brain tidy` asks `gh pr list` once per repo, and only when
@@ -2503,10 +2519,11 @@ that a process entered since the plan stays.
 
 `brain doctor` warns when the filesystem of a temp root or of the home folder passes 70 % of its space or inodes, or
 when 95 % of the swap is in use. A session hears the first by itself (`wi-brain-temp-full-alert`): one line at its start
-or resume, for `/tmp` and the home disk, and one after a tool call when it happens meanwhile, once per session, then
-again as 85 % and 95 % are passed. The look is a stat per filesystem, made when the budget watch's hook runs: every ten
+or resume, for `/tmp` and the home disk, and one after a tool call when it happens meanwhile, once per session (calls
+made at the same moment may each say it), then again as 85 % and 95 % are passed. The shares are `df`'s: what root keeps
+for itself counts as used. The look is a stat per filesystem, made when the budget watch's hook runs: every ten
 minutes at the latest while tools are called (it costs one Python start then; `BRAIN_BUDGET_WATCH=0` turns the looks
-after a tool call off, not the one at the start). What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
+after a tool call off, not the one at the start). A subagent is not told: the main thread's next call is. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
 the hooks' own file.
 
 ## Branches: health, delete at merge, archive

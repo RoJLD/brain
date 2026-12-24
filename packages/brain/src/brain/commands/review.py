@@ -29,7 +29,7 @@ USAGE = """\
                  the same note stamped on the PR's next head is a re-stamp of its round, not a new round. With --pr
                  in a GitHub repo, also posted on the head as the commit status brain/review (its counts only),
                  which the merge gate of another machine reads (exit 1 when gh cannot post it). With --pr, the
-                 review's scratch folder ~/.cache/brain-tmp/review-<pr> is swept (what stays is said, and why)
+                 review's scratch folder ~/.cache/brain-tmp/review-<pr>/<owner>-<repo> is swept (what stays is said, and why)
   brain review rounds PR [--rounds N] [--json]   the review rounds of a PR from its stamps (one per head: findings,
                  high, fixed, contested, open) and the stop rule: not converging when the high findings have not halved
                  over the last N rounds (default 3): ask the owner a structural decision instead of another round; it
@@ -132,18 +132,18 @@ def _stamp(args, repo: Path) -> int:
                      item=args.item or "", stream=args.stream or "", wave=wave, wave_id=wave_id, project=project,
                      repo_slug=_slug(repo) if args.pr else "", high=args.high, refuted=c["refuted"])
     _said(args, c, f, wave, note)
-    _swept(args, head)
+    _swept(args, repo, head)
     return _posted(args, repo, head, f)
 
 
-def _swept(args, head: str) -> None:
-    """The PR's scratch folder, ~/.cache/brain-tmp/review-<pr>, swept now that its review is recorded
+def _swept(args, repo: Path, head: str) -> None:
+    """The PR's scratch folder, ~/.cache/brain-tmp/review-<pr>/<repo>, swept now that its review is recorded
     (brain.tempsweep.sweep_review: what it keeps is said); never a reason to fail the stamp."""
     if not args.pr:
         return
     from .. import tempsweep
     try:
-        for line in tempsweep.sweep_review(args.pr, head=head, note=args.note):
+        for line in tempsweep.sweep_review(args.pr, _slug(repo), head=head, note=args.note):
             print(f"review: {line}")
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"brain review: the review's scratch folder was not swept: {exc}", file=sys.stderr)

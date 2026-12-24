@@ -157,8 +157,8 @@ def _readme(p: Packet) -> str:
              "Written by `brain review prep` at zero token. The procedure is the engine's docs/review.md:", "",
              "1. One agent per lens below, in parallel, each given `diff.patch`, `files/` and `scout.txt`, asked "
              "for findings with a file, a line and a concrete failure scenario. Copies and mutants go under "
-             "`~/.cache/brain-tmp/review-<pr>/`, never in the scratchpad: the stamp with `--pr` sweeps that folder.",
-             "2.Deduplicate the findings (same defect, same place).",
+             "`~/.cache/brain-tmp/review-<pr>/<owner>-<repo>/`, never in the scratchpad: the stamp with `--pr` sweeps that folder.",
+             "2. Deduplicate the findings (same defect, same place).",
              "3. Two skeptics per distinct finding, each asked to refute it; keep what neither refutes. The "
              "evidence rule: a negative claim (nothing calls it, untested, no other reader, never reached) stands "
              "only with the query that shows it and that query's coverage (what it searched, what it could not "

@@ -84,7 +84,7 @@ def test_a_registered_worktree_in_a_temp_folder_is_gits_to_remove(tmp_path, make
     run_git(repo, "worktree", "add", "-q", "--detach", str(wt), "HEAD")
     age(s)
     (sw,) = tempsweep.plan(h=none_held())
-    assert not sw.remove and sw.why == "a git worktree is registered in it: wt"
+    assert not sw.remove and sw.why == "a git worktree is in it: wt"
     assert f"  keep   {s.as_posix()}: {sw.why}" in tempsweep.render([sw])
     # a copy of a worktree holds a .git file too, which names another folder: a copy, swept
     copy = folder(root(tmp_path) / "-a" / SID2)
@@ -178,22 +178,22 @@ def test_a_shell_in_the_folder_is_no_session(tmp_path):
 # --- the review's scratch folder -----------------------------------------------------------------------------------
 
 def scratch(tmp_path, pr: int) -> Path:
-    return folder(lots(tmp_path) / f"review-{pr}")   # written just now: the stamp has no idle rule
+    return folder(lots(tmp_path) / f"review-{pr}" / "acme-eng")   # written just now: the stamp has no idle rule
 
 
 def test_the_reviews_scratch_goes_at_the_stamp_and_only_that_prs(tmp_path, monkeypatch):
     monkeypatch.setattr(tempsweep, "holds", none_held)
     mine, other = scratch(tmp_path, 7), scratch(tmp_path, 77)
-    assert tempsweep.sweep_review("7") == [f"removed review temp folder {mine} (0 MB)"]
-    assert not mine.exists() and other.is_dir()
-    assert tempsweep.sweep_review("7") == []   # nothing there: nothing said
+    assert tempsweep.sweep_review("7", "acme/eng") == [f"removed review temp folder {mine} (0 MB)"]
+    assert not mine.parent.exists() and other.is_dir()
+    assert tempsweep.sweep_review("7", "acme/eng") == []   # nothing there: nothing said
 
 
 @pytest.mark.parametrize("pr", ["", "../lot-a", "7/..", "x", "7 ", "-7"])
 def test_a_pr_that_is_no_number_sweeps_nothing(tmp_path, monkeypatch, pr):
     monkeypatch.setattr(tempsweep, "holds", none_held)
     lot, seven = folder(lots(tmp_path) / "lot-a"), scratch(tmp_path, 7)
-    assert tempsweep.sweep_review(pr) == [] and lot.is_dir() and seven.is_dir()
+    assert tempsweep.sweep_review(pr, "acme/eng") == [] and lot.is_dir() and seven.is_dir()
 
 
 def test_the_reviews_scratch_stays_while_held_unknown_or_holding_data_or_the_note(tmp_path, monkeypatch):
@@ -201,13 +201,13 @@ def test_the_reviews_scratch_stays_while_held_unknown_or_holding_data_or_the_not
     for h, why in ((tempsweep.Holds(readable=True, paths=[(str(mine / "scratchpad"), 9)]), "held by process 9"),
                    (tempsweep.Holds(readable=False), "no process table here: who holds it cannot be told")):
         monkeypatch.setattr(tempsweep, "holds", lambda h=h: h)
-        assert tempsweep.sweep_review("7") == [f"kept {mine}: {why}"] and mine.is_dir()
+        assert tempsweep.sweep_review("7", "acme/eng") == [f"kept {mine}: {why}"] and mine.is_dir()
     monkeypatch.setattr(tempsweep, "holds", none_held)
     note = mine / "review.md"
     note.write_text("- high ...\n", encoding="utf-8")
-    assert tempsweep.sweep_review("7", note=note) == [f"kept {mine}: the stamp's note is in it"] and note.is_file()
+    assert tempsweep.sweep_review("7", "acme/eng", note=note) == [f"kept {mine}: the stamp's note is in it"] and note.is_file()
     (mine / "app.sqlite").write_bytes(b"x")
-    assert tempsweep.sweep_review("7") == [f"kept {mine}: it holds data nothing rebuilds: app.sqlite"]
+    assert tempsweep.sweep_review("7", "acme/eng") == [f"kept {mine}: it holds data nothing rebuilds: app.sqlite"]
     assert mine.is_dir()
 
 
@@ -215,15 +215,15 @@ def test_the_reviews_scratch_stays_while_held_unknown_or_holding_data_or_the_not
 def test_a_linked_review_scratch_is_never_followed(tmp_path, monkeypatch):
     monkeypatch.setattr(tempsweep, "holds", none_held)
     target = folder(tmp_path / "elsewhere")
-    lots(tmp_path).mkdir(parents=True)
-    link = lots(tmp_path) / "review-7"
+    (lots(tmp_path) / "review-7").mkdir(parents=True)
+    link = lots(tmp_path) / "review-7" / "acme-eng"
     os.symlink(target, link)
-    assert tempsweep.sweep_review("7") == [f"kept {link}: a symbolic link, never followed"]
+    assert tempsweep.sweep_review("7", "acme/eng") == [f"kept {link}: a symbolic link, never followed"]
     assert (target / "scratchpad" / "out.txt").is_file()
     link.unlink()
     mine = scratch(tmp_path, 7)
     os.symlink(target, mine / "in")   # a link inside goes, what it names stays
-    assert tempsweep.sweep_review("7") and not mine.exists() and (target / "scratchpad" / "out.txt").is_file()
+    assert tempsweep.sweep_review("7", "acme/eng") and not mine.exists() and (target / "scratchpad" / "out.txt").is_file()
 
 
 def test_a_clean_review_worktree_at_the_stamped_head_goes_with_the_scratch(tmp_path, monkeypatch, make_repo):
@@ -236,11 +236,11 @@ def test_a_clean_review_worktree_at_the_stamped_head_goes_with_the_scratch(tmp_p
     run_git(repo, "reset", "-q", "--hard", base)   # no branch holds head
     wt = mine / "head"
     run_git(repo, "worktree", "add", "-q", "--detach", str(wt), head)
-    assert tempsweep.sweep_review("7") == [f"kept {mine}: {wt}: detached on a commit no branch holds"]
+    assert tempsweep.sweep_review("7", "acme/eng") == [f"kept {mine}: {wt}: detached on a commit no branch holds"]
     (wt / "a.txt").write_text("a mutant\n", encoding="utf-8")
-    assert tempsweep.sweep_review("7", head=head) == [f"kept {mine}: {wt}: 1 change(s) not committed"]
+    assert tempsweep.sweep_review("7", "acme/eng", head=head) == [f"kept {mine}: {wt}: 1 change(s) not committed"]
     assert (wt / "a.txt").read_text(encoding="utf-8") == "a mutant\n"
     run_git(wt, "checkout", "-q", "--", "a.txt")
-    assert tempsweep.sweep_review("7", head=head) == [f"removed worktree {wt}",
+    assert tempsweep.sweep_review("7", "acme/eng", head=head) == [f"removed worktree {wt}",
                                                       f"removed review temp folder {mine} (0 MB)"]
     assert not mine.exists() and str(wt) not in run_git(repo, "worktree", "list")

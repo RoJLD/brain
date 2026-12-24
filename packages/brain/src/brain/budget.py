@@ -52,8 +52,8 @@ it to remind a master past 80 % that calls start_session (brain.governor; ST-4: 
 
 Cost: ``budget.sh`` compares the transcript's mtime with ``<BRAIN_HOME>/budget/<session>.mark`` in bash builtins and
 starts no Python while the mark is newer. Python sets the mark's mtime in the future: the next check is due in
-``CHECK_S`` seconds (sooner as the budget nears), and at the latest in brain.tempsweep.LOOK_S, whatever is left to
-watch, since the same hook looks at the disks (brain.tempsweep.notice). Each run reads only the transcript's new bytes
+``CHECK_S`` seconds (sooner as the budget nears), and at the latest in brain.tempfull.LOOK_S, whatever is left to
+watch, since the same hook looks at the disks (brain.tempfull). Each run reads only the transcript's new bytes
 (``<session>.json`` keeps the offsets, the context, the cost and the notices given); marks older than ``KEEP_DAYS``
 are pruned. ``<session>.json`` is written by this Python only (bash reads the mark), through brain.stateio: a backup
 beside it, an atomic write (~10 ms, once per check, not per tool call); one a newer brain wrote is left to it and its
@@ -80,7 +80,7 @@ CHILD_MIN, CHILD_MAX = 4_000, 120_000
 _START_RE = re.compile(r"__start_session$")
 CHECK_S = ((50, 120), (75, 30), (101, 10))  # (below this percent of a budget, the next check in seconds)
 IDLE_S = 1800  # nothing to watch: look again (an estimate recorded since) this often
-DONE_S = 10 * 365 * 86400  # every notice given: never again
+DONE_S = 10 * 365 * 86400  # every notice given: nothing left to watch (the mark: LOOK_S)
 KEEP_DAYS = 14
 # The .mark's last line (wi-brain-hook-contracts): its format, which budget.sh trusts; a line 1 reader (bash before
 # 0.3.2) still reads the transcript there.
@@ -576,7 +576,7 @@ def check(data: dict) -> str:
     out = [] if data.get("agent_id") else notices(state)
     state["master"] = master_summary(state)
     state.pop("_children", None)
-    from .tempsweep import LOOK_S   # the hook also looks at the disks (hook_main): never later than that
+    from .tempfull import LOOK_S   # the hook also looks at the disks (hook_main): never later than that
     _save(st, state, min(next_check(state), LOOK_S))
     return "\n".join(out)
 
@@ -606,6 +606,19 @@ def read_payload(stdin=None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _disks(sid: str, agent: bool) -> str | None:
+    """The line of a filling disk (brain.tempfull.notice), '' when none; None when one is due and a subagent calls."""
+    try:
+        from . import tempfull
+        if agent:
+            return None if tempfull.due(sid) else ""
+        return tempfull.notice(sid)
+    except Exception as exc:   # noqa: BLE001 - the watch's notices and the claim's outcome still go out
+        from .capture import _log_error
+        _log_error("temp-full", exc)
+        return ""
+
+
 def hook_main(argv: list[str], stdin=None) -> int:
     """PostToolUse hook: the hook JSON on stdin, the notices as additionalContext on stdout. Before them, the outcome
     of the claim the session's first prompt started detached (brain.claimstart), while it waits: budget.sh leaves its
@@ -613,8 +626,9 @@ def hook_main(argv: list[str], stdin=None) -> int:
     one message, then removed (brain.midsession.claim_outcome, drop_claim_outcome: a stale one ignored), so a lot
     whose task is its only prompt hears it at its next tool call (wi-brain-claim-outcome-posttooluse). A subagent's
     call (the payload's own ``agent_id``) leaves it to the main thread's next call or prompt; two hooks at once may
-    each say it: said twice, never lost. With them, /tmp or the home disk filling (brain.tempsweep.notice: once per
-    session and level), looked at whenever this runs, at least every LOOK_S while tools are called. Never fails: an
+    each say it: said twice, never lost. With them, /tmp or the home disk filling (brain.tempfull: once per session
+    and level), looked at whenever the watch runs, every LOOK_S at the latest; due at a subagent's call, it waits for the
+    main thread's next one. Never fails: an
     error goes to <BRAIN_HOME>/ledger/errors.log."""
     def _log_error(where: str, exc: BaseException) -> None:   # loaded on an error only, as before
         from .capture import _log_error as log
@@ -626,19 +640,15 @@ def hook_main(argv: list[str], stdin=None) -> int:
         if not data.get("agent_id"):
             from . import midsession
             said = midsession.claim_outcome(sid)
-        out = ""
+        out = full = ""
         if os.environ.get("BRAIN_BUDGET_WATCH", "1") != "0":
+            full = _disks(sid, bool(data.get("agent_id")))
             try:
                 out = check(data)
             except Exception as exc:   # noqa: BLE001 - the watch's error never keeps the outcome unsaid
                 _log_error("budget-watch", exc)
-        full = ""
-        if not data.get("agent_id"):   # /tmp or the home disk filling (wi-brain-temp-full-alert)
-            try:
-                from . import tempsweep
-                full = tempsweep.notice(sid)
-            except Exception as exc:   # noqa: BLE001
-                _log_error("temp-full", exc)
+            if full is None:   # a subagent's call is not told: the mark check() set must not hide it from the main thread
+                expire(sid)
         text = "\n".join(x for x in (said, full, out) if x)
         if text:
             event = argv[0] if argv else str(data.get("hook_event_name") or "PostToolUse")

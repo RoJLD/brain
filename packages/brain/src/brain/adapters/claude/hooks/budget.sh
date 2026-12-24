@@ -5,7 +5,8 @@
 # future, when the next check is due; while the mark is newer than the transcript its line 1 names, it stops.
 # Uses $BRAIN_PYTHON, else the brain command's venv (<BRAIN_HOME>/venv: the installed engine), else python3, else
 # python, skipping the Windows Store stubs; without a Python 3 it does nothing.
-# BRAIN_BUDGET_WATCH=0 turns it off.
+# The same Python looks at /tmp and the home disk (brain.tempfull): the mark is never more than ten minutes ahead.
+# BRAIN_BUDGET_WATCH=0 turns both off.
 # Before it, once per session, the rules injection's trace: at the session's first tool
 # call, a start that left no <BRAIN_HOME>/session-rules/<session>.ok (inject-rules.sh writes it once the rules are
 # out) is said to the session in one line of hook context: inject-rules was killed by its timeout, or failed, and the

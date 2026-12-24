@@ -666,7 +666,7 @@ def hook_contract_notes() -> list[str]:
 
 def hook_main(argv: list[str], stdin=None) -> int:
     """SessionStart hook: the down watched stacks as additionalContext, those the session's folder may be told of
-    (:func:`_told`); nothing when all is well. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
+    (:func:`_told`), and first /tmp or the home disk filling (brain.tempfull); nothing when all is well. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
     try:
         from .capture import _log_error
         from .midsession import read_payload
@@ -677,8 +677,8 @@ def hook_main(argv: list[str], stdin=None) -> int:
         cwd = str(payload.get("cwd") or ".")
         parts, told = [], _told(cwd)
         try:   # first, a stat per filesystem: /tmp or the home disk filling (wi-brain-temp-full-alert)
-            from . import tempsweep
-            full = tempsweep.notice(str(payload.get("session_id") or ""), start=True)
+            from . import tempfull
+            full = tempfull.notice(str(payload.get("session_id") or ""), start=True)
             if full:
                 parts.append(full)
         except Exception as exc:  # noqa: BLE001
