@@ -72,7 +72,7 @@ def cmd_item(args, root: Path) -> int:
                                   foreign=_foreign(root, store, [args.spec, *(args.after or []), args.milestone,
                                                                  args.adr]))
         elif args.item_cmd == "set":
-            node = graph.set_item(store, args.id, args.assign)
+            node = graph.set_item(store, args.id, milestones.given(store, args.id, args.assign))
         elif args.item_cmd == "unlink":
             edge, f = graph.unlink(store, args.id, args.to)
             print(f"unlink: {edge['from']} -{edge['type']}-> {edge['to']} removed from {f.name}; then brain sync and "

@@ -19,11 +19,14 @@ The first signal decides, the next ones break its ties, then the milestone id. A
 by ``add``) is never overwritten: ``suggest`` shows it, with the signals' choice when they disagree. ``brain item add``
 writes the proposal of a new item (``suggest`` on it alone, ``write``), so that it waits for the owner's word from its
 first day; such a proposal, known by its reason (:func:`by_signals`), is a guess from the links the item had that day:
-``suggest`` with ``write`` moves it to what the signals say now, and ``add`` to the milestone asked for.
+``suggest`` with ``write`` moves it to what the signals say now (clears it when they say nothing any more), ``add``
+moves it to the milestone asked for, and ``apply`` clears it, attaching nothing, once it no longer stands
+(:meth:`Index.outdated`): the item placed or closed since, or its milestone no longer pending.
 
 ``add`` is run twice with the same flags: the first run asks the owner (a DDR whose first option creates the
 milestone) and proposes the milestone on the items that have no proposal; once the owner chose that option, the second
-run writes the Milestone node and the items' ``part_of`` edges. The owner is config.json's (brain.config).
+run writes the Milestone node and the items' ``part_of`` edges; once they chose otherwise, it takes the proposals of
+the first run back. The owner is config.json's (brain.config).
 """
 
 from __future__ import annotations
@@ -70,12 +73,27 @@ def themes(node: dict) -> list[str]:
     return [" ".join(t.split()) for t in str(raw).split(",") if t.strip()] if raw not in (None, "") else []
 
 
+def _signalled(node: dict) -> str:
+    """The milestone an item's reason names when it is one of the signals' own (a long one folded by YAML included),
+    '' otherwise."""
+    m = SIGNALLED.fullmatch(" ".join(str(_props(node).get(REASON) or "").split()))
+    return m.group(1) if m else ""
+
+
 def by_signals(node: dict) -> bool:
     """Whether an item's proposal is the signals' own (its reason is one of theirs, for that milestone), not one that
     was given."""
-    p = _props(node)
-    m = SIGNALLED.fullmatch(" ".join(str(p.get(REASON) or "").split()))
-    return bool(m) and m.group(1) == str(p.get(PROPOSED) or "")
+    return bool(_signalled(node)) and _signalled(node) == str(_props(node).get(PROPOSED) or "")
+
+
+def given(store: Path, nid: str, assignments: list[str]) -> list[str]:
+    """The assignments of ``brain item set``, with the signals' reason removed when they give the item a proposal and no
+    reason: typed, were it the same one, it is no guess any more."""
+    keys = {a.partition("=")[0].strip().removeprefix("props.") for a in assignments}
+    if PROPOSED not in keys or REASON in keys:
+        return assignments
+    _, node = graph.node_index(store).get(nid) or (None, {})
+    return [*assignments, f"{REASON}="] if _signalled(node) else assignments
 
 
 @dataclass(frozen=True)
@@ -93,24 +111,32 @@ class Orphan:
     exists: bool  # the proposed milestone is a Milestone of the store
     suggestion: Suggestion | None
     guessed: bool = False  # the proposal is the signals' own (by_signals)
-    was: str = ""  # the signals' own proposal that ``suggest`` has just moved
+    was: str = ""  # the signals' own proposal that ``suggest`` has just moved, or cleared
 
     def moved(self) -> bool:
         """The signals' own proposal, and they say another milestone now."""
         return self.guessed and self.suggestion is not None and self.suggestion.milestone != self.proposed
 
+    def gone(self) -> bool:
+        """The signals' own proposal, and they say nothing any more."""
+        return self.guessed and self.suggestion is None
+
     def line(self, ddr: str = "") -> str:
         s = self.suggestion
         if self.was and s:
             return f"{self.id} [{self.status}]: {self.proposed}? (moved with the signals from {self.was}?: {s.reason})"
+        if self.was:
+            return f"{self.id} [{self.status}]: no signal any more ({self.was}? cleared)"
         if self.proposed:
             what = "proposed"
-            if not self.exists:
+            if self.moved():
+                what += f" by the signals, which now say {s.milestone}? ({s.reason}): suggest --write takes it"
+            elif self.gone():
+                what += " by the signals, which say nothing any more: suggest --write clears it"
+            elif not self.exists:
                 what += f"; not a milestone yet: {ddr}" if ddr else "; not a milestone yet: brain milestone add"
             elif s and s.milestone == self.proposed:
                 what += "; the signals agree"
-            elif self.moved():
-                what += f" by the signals, which now say {s.milestone}? ({s.reason}): suggest --write takes it"
             elif s:
                 what += f"; the signals say {s.milestone}? ({s.reason})"
             return f"{self.id} [{self.status}]: {self.proposed}? ({what})"
@@ -186,6 +212,21 @@ class Index:
             reason = f"theme {', '.join(ths)}: {n} of {of} item(s) in {best}"
         return Suggestion(best, signal, reason)
 
+    def outdated(self, nid: str) -> str:
+        """Why the signals' own proposal of an item no longer stands: the item is closed, or in a milestone (a wave
+        too), or the one proposed is no longer pending. '' when it stands, and for a proposal that was given."""
+        n = self.nodes[nid]
+        if not by_signals(n):
+            return ""
+        if n.get("status") not in WORK_OPEN:
+            return f"the item is {n.get('status')}"
+        if self.member.get(nid):
+            return f"the item is in {', '.join(sorted(self.member[nid]))}"
+        mid = _signalled(n)
+        if mid in self.pending:
+            return ""
+        return f"{mid} is {self.nodes[mid].get('status')}" if mid in self.milestones else f"{mid} is not a milestone"
+
     def orphan(self, nid: str) -> Orphan:
         n = self.nodes[nid]
         proposed = str(_props(n).get(PROPOSED) or "")
@@ -203,7 +244,8 @@ def suggest(store: Path, only: list[str] | None = None, write: bool = False,
             ix: Index | None = None) -> list[Orphan]:
     """The orphans with their proposal or a suggestion; ``write`` stores the new suggestions as
     ``props.milestone_proposed`` and ``props.milestone_reason``, and moves the signals' own proposals that they no
-    longer support (one that was given is never touched). ``ix``: the store's index, when it is read already."""
+    longer support, or clears them when they say nothing any more (one that was given is never touched). ``ix``: the
+    store's index, when it is read already."""
     ix = ix or index(store)
     orphans = ix.orphans()
     if only:
@@ -219,6 +261,9 @@ def suggest(store: Path, only: list[str] | None = None, write: bool = False,
                                              f"{REASON}={r.suggestion.reason}"])
             if r.moved():
                 rows[i] = replace(r, proposed=r.suggestion.milestone, exists=True, was=r.proposed)
+            elif r.gone():
+                graph.set_item(store, r.id, [f"{PROPOSED}=", f"{REASON}="])
+                rows[i] = replace(r, proposed="", was=r.proposed)
     return rows
 
 
@@ -245,10 +290,12 @@ def orphan_lines(store: Path, root: Path | None = None) -> list[str]:
     if not orphans:
         return []
     by_ms: dict[str, list[str]] = defaultdict(list)
-    for o in orphans:
-        if o.proposed:
+    bare = []
+    for o in orphans:   # a guess for a milestone no longer pending waits on suggest --write, not on the owner
+        if o.proposed and not ix.outdated(o.id):
             by_ms[o.proposed].append(o.id)
-    bare = [o.id for o in orphans if not o.proposed]
+        else:
+            bare.append(o.id)
     lines = [f"warning: {len(orphans)} open item(s) attached to no milestone, outside the roadmap "
              "(brain milestone suggest)"]
     if by_ms:
@@ -271,9 +318,12 @@ class Change:
     id: str
     proposed: str
     milestone: str
-    linked: bool  # the part_of edge exists already: only the proposal is cleared
+    linked: bool  # no edge to write (it exists already, or the proposal is outdated): only the proposal is cleared
+    outdated: str = ""  # why the signals' own proposal is cleared, not attached (Index.outdated)
 
     def line(self) -> str:
+        if self.outdated:
+            return f"{self.id}: {self.proposed}? cleared, not attached: a guess of the signals, and {self.outdated}"
         how = (f"{self.proposed}? -> {self.milestone}" if self.proposed == self.milestone
                else f"{self.proposed or '-'}? -> {self.milestone} ({config.name_of()}'s value)")
         return f"{self.id}: {how}" + (" (already linked: proposal cleared)" if self.linked else "")
@@ -300,7 +350,9 @@ def apply(store: Path, *, only: list[str] | None = None, skip: list[str] | None 
     validated as proposed, except those in ``skip`` (and, with ``only``, those not in it); ``overrides`` (id ->
     milestone) validates an item with the owner's milestone instead, and may attach an item that has no proposal. A
     proposal naming no milestone of the store (one still waiting on ``brain milestone add``) is left as it is. The
-    proposal props are removed once the edge is written. Returns the changes; writes only with ``write``."""
+    proposal props are removed once the edge is written; the signals' own proposal that no longer stands
+    (:meth:`Index.outdated`) is removed and attached to nothing, ``overrides`` aside. Returns the changes; writes only
+    with ``write``."""
     ix = index(store)
     overrides = dict(overrides or {})
     only_set = set(only) if only is not None else None
@@ -322,6 +374,11 @@ def apply(store: Path, *, only: list[str] | None = None, skip: list[str] | None 
             continue
         proposed = str(_props(node).get(PROPOSED) or "")
         target = overrides.get(nid, proposed)
+        outdated = ix.outdated(nid) if nid not in overrides else ""
+        if outdated:   # placed where it was guessed: said as linked
+            there = pairs.get((nid, target)) == "part_of"
+            changes.append(Change(nid, proposed, target, True) if there else Change(nid, proposed, "", True, outdated))
+            continue
         if not target or target not in ix.milestones:
             continue
         if ix.nodes[target].get("status") == "dropped":
@@ -340,7 +397,7 @@ def waiting(store: Path) -> list[str]:
     ix = index(store)
     return sorted(f"{k}: {_props(n)[PROPOSED]}?" for k, n in ix.nodes.items() if n.get("type") == "WorkItem"
                   and n.get("status") != "dropped" and _props(n).get(PROPOSED)
-                  and str(_props(n)[PROPOSED]) not in ix.milestones)
+                  and str(_props(n)[PROPOSED]) not in ix.milestones and not ix.outdated(k))
 
 
 # --- add ---
@@ -399,6 +456,19 @@ def ask(root: Path, store: Path, mid: str, *, title: str, trigger: str, items: l
     return ddr, kept
 
 
+def _take_back(store: Path, mid: str, ddr: dict) -> list[str]:
+    """The proposals of ``mid`` that ``ask`` wrote for ``ddr``, once the owner chose otherwise: each item goes back to
+    what the signals say of it, or to none. Returns the items."""
+    ix = index(store)
+    asked = [k for k, n in sorted(ix.nodes.items()) if mid not in ix.milestones and _props(n).get(PROPOSED) == mid
+             and _props(n).get(REASON) == f"new milestone, {ddr['id']}"]
+    for nid in asked:
+        graph.set_item(store, nid, [f"{PROPOSED}=", f"{REASON}="])
+    if asked:
+        suggest(store, only=asked, write=True)
+    return asked
+
+
 def _chose_creation(ddr: dict, mid: str) -> bool:
     first = ((ddr.get("options") or [{}])[0]).get("label", "")
     chosen = (ddr.get("answer") or {}).get("choices") or []
@@ -408,15 +478,18 @@ def _chose_creation(ddr: dict, mid: str) -> bool:
 def create(root: Path, store: Path, mid: str, ddr: dict, *, title: str, trigger: str, items: list[str],
            parent: str = "", today: str | None = None) -> list[Change]:
     """The owner chose the creation in ``ddr``: write the Milestone node (unless it exists already), then the part_of
-    edges of the items (``items`` and the DDR's linked items), clearing their proposals."""
+    edges of the items (``items`` and the DDR's linked items), clearing their proposals. When they chose otherwise,
+    :class:`Pending`, the proposals :func:`ask` wrote taken back."""
     owner = config.owner_of()
     if ddr.get("status") == "pending":
         raise Pending(f"{ddr['id']} waits on {owner}: brain decision answer {ddr['id']} <option>", False)
     ans = ddr.get("answer") or {}
     if not _chose_creation(ddr, mid):
         said = ", ".join(ans.get("choices") or []) or ans.get("other") or "no answer"
+        back = _take_back(store, mid, ddr)
         raise Pending(f"{ddr['id']}: {ans.get('by') or owner} answered «{said}», not the creation of {mid}; apply "
-                      f"that answer instead (brain milestone apply --set ID=MS, brain item set)", True)
+                      f"that answer instead (brain milestone apply --set ID=MS, brain item set)"
+                      + (f"; {mid}? is taken back from {', '.join(back)}" if back else ""), True)
     index_ = graph.node_index(store)
     day = today or date.today().isoformat()
     if mid not in index_:

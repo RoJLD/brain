@@ -15,14 +15,17 @@ ORDER = 50   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 50   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain milestone suggest [--only ID]... [--write]   the open items attached to no milestone, each with its proposal
-                 (props.milestone_proposed, never overwritten) or a new one: the milestone most items of its spec
-                 belong to, then its depends_on neighbours', then its theme's; --write stores the new ones (ms-x?)
+                 (props.milestone_proposed) or a new one: the milestone most items of its spec belong to, then its
+                 depends_on neighbours', then its theme's; --write stores the new ones (ms-x?) and brings those the
+                 signals wrote (brain item add) to what they say now; a proposal that was given is never overwritten
   brain milestone apply [--only ID]... [--skip ID]... [--set ID=MS]... [--write]   once {owner} has validated: the
-                 part_of edges of the proposals (or of the values set), the proposals cleared; without --write, the
-                 plan
+                 part_of edges of the proposals (or of the values set), the proposals cleared; one the signals wrote
+                 is cleared and attached to nothing once its item is placed or closed, or its milestone no longer
+                 pending; without --write, the plan
   brain milestone add ID --title T --trigger TR [--item ID]... [--parent MS] --why W [--option "A: c"]... [--ddr D]
                  a new milestone through the decision queue: the first run asks {owner}, the same command once the
-                 creation is chosen writes the Milestone and its items' part_of edges
+                 creation is chosen writes the Milestone and its items' part_of edges (another answer: takes the
+                 proposals of the first run back)
   brain milestone path [--check] [--json] [--history] [--width N]   the order of the milestones (UX-12): an arc A -> B
                  when an item of B still waits on an item of A (both open; --history: the done pairs too), weighted by
                  its pairs, a declared depends_on between two milestones winning; the ranks left to right, the
@@ -80,10 +83,13 @@ def _milestone_suggest(args, root: Path, store: Path) -> int:
             notes_[r.proposed] = milestones.ddr_note(root, r.proposed)
         print(r.line(notes_.get(r.proposed, "")))
     new = sum(1 for r in rows if not r.proposed and r.suggestion)
+    moved = sum(1 for r in rows if r.moved() or r.was and r.proposed)
+    cleared = sum(1 for r in rows if r.gone() or r.was and not r.proposed)
+    more = (f", {moved} moved with the signals" if moved else "") + (f", {cleared} cleared" if cleared else "")
     tail = (f" written; then brain sync and brain check, and {config.name_of()} validates (brain milestone apply)"
-            if args.write else " (not written: --write)") if new else ""
+            if args.write else " (not written: --write)") if new or more else ""
     print(f"suggest: {len(rows)} open item(s) attached to no milestone, {sum(1 for r in rows if r.proposed)} "
-          f"proposed already, {new} new suggestion(s){tail}")
+          f"proposed already, {new} new suggestion(s){more}{tail}")
     return 0
 
 
@@ -146,10 +152,13 @@ def register(sub, ctx) -> None:
                                           "milestones (ADR 2026-11-01: always propose, never attach alone)").\
         add_subparsers(dest="milestone_cmd", required=True)
     ms = mi.add_parser("suggest", help="list the orphans with their proposal, or one from the signals (spec, then "
-                                       "depends_on neighbours, then theme); --write stores the new ones")
+                                       "depends_on neighbours, then theme); --write stores the new ones and "
+                                       "brings the signals' own up to date")
     ms.add_argument("--only", action="append", help="only these items (repeatable, or comma-separated)")
     ms.add_argument("--write", action="store_true", help="store the new suggestions as props.milestone_proposed "
-                                                         "and props.milestone_reason (existing proposals are kept)")
+                                                         "and props.milestone_reason; move or clear those the "
+                                                         "signals wrote and no longer say (one that was given is "
+                                                         "kept)")
     ms.add_argument("--all", action="store_true", help="every registered project's orphans, printed (not --write)")
     mp = mi.add_parser("apply", help=f"once {who} has validated: write the part_of edges of the proposals, clear "
                                      "them (without --write: the plan)")
