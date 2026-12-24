@@ -50,6 +50,19 @@ def test_the_help_of_every_parser_formats_and_a_second_build_is_the_same(monkeyp
     assert epilog.index("  brain features list") < epilog.index("  brain modules [--write]")   # USAGE_ORDER, not ORDER
 
 
+@pytest.mark.parametrize("line", ["item add", "item set", "item close", "doctor", "lessons"])
+def test_a_command_and_each_of_its_arguments_say_what_they_do(line):
+    """brain --help and brain <command> --help list a parser or an argument without help by its bare name."""
+    parser, listed = cli.build_parser(), {}
+    for word in line.split():
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        parser = sub.choices[word]
+        # an entry's metavar is its name, then its aliases: "profile (doctor)"
+        listed = {name: c.help for c in sub._choices_actions for name in re.findall(r"[\w-]+", c.metavar)}
+    assert listed.get(line.split()[-1]), f"brain {line}: no help line in the list of commands"
+    assert [a.option_strings or a.dest for a in parser._actions if not a.help] == []
+
+
 # Before the registry, cli._dispatch ran these before any root was resolved (a hook, a machine-wide command, a repo
 # that may hold no graph store): their module defines early, and no run; decision, resume and check define both (early
 # for announce, --hook and --public only), and profile (early when no root is found: a first install); every other
