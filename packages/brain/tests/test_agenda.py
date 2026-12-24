@@ -1026,6 +1026,16 @@ def test_the_selector_counts_no_folder_a_session_is_not_shown(brain, monkeypatch
         assert cp.due.get(folder.name) == due and (folder.name in cp.uncounted) == session
 
 
+def test_the_selector_counts_a_repository_the_sessions_project_names_too(brain, monkeypatch):
+    _registry(brain, "garden: {root: ../garden,", "garden: {root: ../garden, repos: [., ../shed],")
+    _registry(brain, "lab: {root: .,", "lab: {root: ., repos: [., ../shed],")
+    _store(brain / "shed", _task("wi-sub", "Sweep the shed", "every: daily, due: 2026-12-09"))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    cp = cockpit.Cockpit([resume.project_for(brain / "shed")], root=brain / "lab")
+    cp._read_due(probe=True)
+    assert cp.due.get("shed") == 1 and "shed" not in cp.uncounted
+
+
 def test_the_selector_counts_no_item_a_session_is_not_shown(brain, monkeypatch):
     """garden keeps an item in lab's store: the selector's count is the tab's, after each kind of read."""
     _write(brain, "lab", _task("wi-lab", "Order the glassware", "typology: life, due: 2026-12-09"),

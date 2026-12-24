@@ -1603,6 +1603,62 @@ def test_a_store_is_placed_by_every_checkout_above_it(brain, capsys, monkeypatch
     assert "Owe" not in "".join(map(str, _at(capsys, tree / "sub", "--week")))
 
 
+@pytest.mark.parametrize("key", ["repos: [., ../purse/tools]", "production: ../purse/tools"])
+@pytest.mark.parametrize("session", [False, True])
+def test_a_personal_project_that_names_a_confidential_folder_opens_nothing(brain, capsys, monkeypatch, key, session):
+    """garden is hidden from a session and has no class floor: the store stays purse's for the file."""
+    _store(brain / "purse" / "tools", _task("wi-owe", "Owe nothing", "every: daily"))
+    _swap(brain / "lab" / "projects.yaml", "garden: {root: ../garden,", f"garden: {{root: ../garden, {key},")
+    _swap(brain / "lab" / "projects.yaml", "lab: {root: .,",
+          "lab: {root: ., stores: [notes/graph, ../purse/tools/notes/graph],")
+    if session:
+        monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 0 and "UID:wi-lab" in out and "Owe" not in out and f"{KEPT}: 1 store(s) of lab\n" in err
+
+
+@pytest.mark.parametrize("held", ["garden", "purse"])
+def test_a_repository_the_sessions_project_works_in_is_its_own_whoever_names_it(brain, capsys, monkeypatch, held):
+    """lab and a hidden project both name tool, and the hidden one names a folder of lab: a session of lab is shown both,
+    another project's is not, and the file holds none that a confidential project names."""
+    lab, tree = brain / "lab", brain / "trees" / "tool"
+    for folder in (brain / "tool", lab / "kit"):
+        _store(folder, _task("wi-tool", "Oil the vice", "every: daily"))
+    (brain / "bench").mkdir()
+    _repo(brain / "tool", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+          ["worktree", "add", "-q", str(tree), "-b", "one"])
+    _swap(lab / "projects.yaml", "lab: {root: .,", "lab: {root: ., repos: [., ../tool],")
+    _swap(lab / "projects.yaml", f"{held}: {{root: ../{held},",
+          f"{held}: {{root: ../{held}, repos: [., ../tool, ../lab/kit],")
+    _add(brain, "bench: {root: ../bench, parent: pro}")
+    for folder in (brain / "tool", tree, lab / "kit"):
+        assert _at(capsys, folder, "--ics", "-")[0] == (1 if held == "purse" else 0), folder
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for cwd in (lab, brain / "tool", tree):
+        monkeypatch.chdir(cwd)
+        for folder in (brain / "tool", tree, lab / "kit"):
+            code, out, _ = _at(capsys, folder, "--week")
+            assert code == 0 and "wi-tool" in out, (cwd, folder)
+            assert _at(capsys, folder, "--ics", "-")[0] == (1 if held == "purse" else 0), (cwd, folder)
+    monkeypatch.chdir(brain / "bench")
+    for folder in (brain / "tool", tree, lab / "kit"):
+        code, out, err = _at(capsys, folder, "--week")
+        assert code == 2 and "wi-tool" not in out + err, folder
+
+
+def test_what_the_sessions_project_names_in_a_hidden_root_stays_hidden(brain, capsys, monkeypatch):
+    """lab names two folders of purse, one that garden names too: they are purse's by its root."""
+    for name in ("tools", "press"):
+        _store(brain / "purse" / name, _task("wi-owe", "Owe nothing", "every: daily"))
+    _swap(brain / "lab" / "projects.yaml", "lab: {root: .,", "lab: {root: ., repos: [., ../purse/tools, ../purse/press],")
+    _swap(brain / "lab" / "projects.yaml", "garden: {root: ../garden,",
+          "garden: {root: ../garden, repos: [., ../purse/tools],")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for name in ("tools", "press"):
+        code, out, err = _at(capsys, brain / "purse" / name, "--week")
+        assert code == 2 and "Owe" not in out + err
+
+
 def test_a_visible_project_that_names_a_folder_of_a_confidential_one_opens_nothing(brain, capsys):
     _store(brain / "purse" / "bank", _task("wi-bank", "Owe nothing", "every: daily"))
     _swap(brain / "lab" / "projects.yaml", "lab: {root: .,",

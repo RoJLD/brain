@@ -1133,7 +1133,7 @@ The owner's own terminal and cockpit show every sphere. In an agent's session `b
 Agenda tab show no task of the personal sphere (the sphere `personal`, or a class floor of confidential or stricter)
 but those of the project it works in: they say how many projects were left out, never which, and `--project` or
 `--scope` on that sphere alone is refused (exit 2). A store that several projects list counts one point for the project
-that lists it first and one for the project whose root holds it most closely: it belongs to the one with the most
+whose first store it is and one for the project whose root holds it most closely: it belongs to the one with the most
 points, to each on a tie, and a session is not shown it when one of these is of that sphere. So a session is shown a
 store that a project of that sphere lists second, in another project's root, and one inside that sphere's roots that
 only another project lists; the calendar file (below) holds neither when that sphere's project is confidential. The cockpit's other panels keep every project of its scope. The
@@ -1174,11 +1174,15 @@ store `config.json` classes so). A task whose status a calendar has no word for 
 All of it, for the file and for a session, is told by the places the registry names. Two projects keep a store of
 their own inside a confidential root: one registered deeper, and one registered at the same root, for the stores it
 lists. A checkout that `repos:` or `production:` names and that an entry is registered at is that entry's, whoever else
-names it. The session's own project is told otherwise: a session that works in a checkout a project names in `repos:` or
-`production:` may be that project's, a confidential one included, and is then shown its tasks
-([docs/typologies.md](docs/typologies.md), « At session start »). A folder of a linked worktree goes by its place in the main checkout too, and a folder the registry does not name
-shows none of a hosted project's items, for it may be a copy of the host. What the registry cannot place is read as what
-it is there: a clone of a confidential project that no entry names, or one registered under another name; a worktree
+names it. With no entry registered at it, a checkout that a confidential project and another both name stays in the
+brain, and so does a folder of another project that a confidential one names: the file leaves it out. A session is shown
+it all the same when the project it works in names it too, or holds it in its root. The session's own project is told
+otherwise: a session that works in a checkout a project names in `repos:` or `production:` may be that project's, a
+confidential one included, and is then shown its tasks ([docs/typologies.md](docs/typologies.md), « At session start »).
+
+A folder of a linked worktree goes by its place in the main checkout too, and a folder the registry does not name shows
+none of a hosted project's items, for it may be a copy of the host. What the registry cannot place is read as what it is
+there: a clone of a confidential project that no entry names, or one registered under another name; a worktree
 whose main checkout git does not give (a submodule's, a bare repository's, one made with `--separate-git-dir`, one
 whose main checkout has moved); a folder renamed on a worktree's branch; a store reached through a symbolic link in a
 confidential root.

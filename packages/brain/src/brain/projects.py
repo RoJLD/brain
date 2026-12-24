@@ -604,11 +604,12 @@ def nearest(folder: Path, among: Iterable[tuple[str, Path]]) -> list[set[str]]:
     return out
 
 
-def roots(root: Path | None = None, withheld: Iterable[str] = ()) -> list[tuple[str, Path]]:
+def roots(root: Path | None = None, withheld: Iterable[str] = (), here: str = "") -> list[tuple[str, Path]]:
     """(an entry of the registry, its root) for :func:`nearest`, resolved; when the registry read is a linked worktree's,
     an entry of that worktree has its root at each of its places (:func:`places`) too. Then the places of the other
-    checkouts each of ``withheld`` names (:func:`_checkouts`), but of one an entry is registered at: a doubt hides a
-    folder, and what a visible project names opens none."""
+    checkouts each of ``withheld`` names (:func:`_checkouts`), but of one an entry is registered at, and of one that
+    ``here``, the project a session works in, names too or that lies in its root: a doubt hides a folder, and what a
+    visible project names opens none that a hidden root holds."""
     f, reg = registry_file(root), declared(root)
     top = paths.worktree_top(f.parent) if f is not None else None
     top = top if paths.linked_main(top) is not None else None
@@ -616,9 +617,10 @@ def roots(root: Path | None = None, withheld: Iterable[str] = ()) -> list[tuple[
     out += [(n, x) for n, r in out if top is not None and r.is_relative_to(top) for x in places(r)[1:]]
     names = set(withheld) & set(reg)
     names -= set(tombstones(root)) if names else set()   # their repos: are names (brain.projectids.TOMBSTONE_KEYS)
-    own = {r for _, r in out}
-    named = [(n, places(r)) for n in sorted(names) for r in _checkouts(reg[n])]
-    return out + [(n, r) for n, at in named if own.isdisjoint(at) for r in at]
+    own = {r for _, r in out} | {x for r in (_checkouts(reg[here]) if names and here in reg else ()) for x in places(r)}
+    named = [(n, r) for n in sorted(names) for r in _checkouts(reg[n])]
+    return out + [(n, x) for n, r in named if own.isdisjoint(places(r)) and here not in set().union(*nearest(r, out))
+                  for x in places(r)]
 
 
 def _checkouts(p: Project) -> list[Path]:

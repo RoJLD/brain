@@ -214,8 +214,9 @@ def unseen(root: Path | None = None, cwd: Path | None = None) -> scopes.Sphere:
         return scopes.NO_SPHERE
     from . import workspace
     here = workspace.session_project(cwd or Path.cwd())
-    names = scopes.personal_sphere(root).names - {here.name if here else ""}
-    return scopes.Sphere(names, frozenset(_stores_of(projects.load(root), names)))
+    mine = here.name if here else ""
+    names = scopes.personal_sphere(root).names - {mine}
+    return scopes.Sphere(names, frozenset(_stores_of(projects.load(root), names)), mine)
 
 
 def _stores_of(reg: dict[str, projects.Project], names: frozenset[str]) -> set[str]:
@@ -416,7 +417,7 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None, days: i
     tree, cat = scopes.load(root), typologies.load(config.load(root))
     without = unseen(root)
     held = _unseen_items(without, root)
-    among = projects.roots(root, without.names) if without.names else []
+    among = projects.roots(root, without.names, without.here) if without.names else []
     found = [_project(p, (stores or {}).get(p.name), sphere_of(tree, p.name), cat, first, days, root, without, more,
                       held)
              for p in projs if not (without.names and projects.holder(p, among, without.names) in without.names)]

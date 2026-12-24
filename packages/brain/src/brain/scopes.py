@@ -852,9 +852,11 @@ def personal_ids(reg: dict, tree: Tree) -> set[str]:
 @dataclass(frozen=True)
 class Sphere:
     """The personal sphere's projects (the read-only ones too) and their stores, for a read that leaves them out:
-    :func:`personal_sphere`'s; empty, it leaves out nothing."""
+    :func:`personal_sphere`'s; empty, it leaves out nothing. ``here``: the project the session that reads works in
+    (brain.agenda ``unseen``), '' for none."""
     names: frozenset[str] = frozenset()
     stores: frozenset[str] = frozenset()
+    here: str = ""
 
     def holds(self, store: Path) -> bool:
         """Whether a project of the sphere lists ``store`` as its own (another project may share or overlay it)."""

@@ -866,7 +866,8 @@ class Cockpit:
         try:
             here = [p for p in self.choices.values() if p.root.is_dir()]
             without = agenda.unseen(self.root)
-            held, among = agenda._unseen_items(without, self.root), projects.roots(self.root, without.names)
+            held = agenda._unseen_items(without, self.root)
+            among = projects.roots(self.root, without.names, without.here)
             cat, day = typologies.load(config.load(self.root)), agenda.today()
         except Exception:  # the last counts kept, tried again at the next quiet tick; the agenda panel says the error
             self.due_owed = True

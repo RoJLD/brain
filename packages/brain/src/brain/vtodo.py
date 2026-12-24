@@ -288,14 +288,17 @@ def _may_leave(projs: list[projects.Project], root: Path | None) \
     another one lists it and whether or not the registry loads that project. A project the caller does not see passes as
     it is: the agenda counts it, and nothing names it."""
     cfg = _trusted(root)
-    tree, reg, unseen = scopes.load(root, cfg), projects.declared(root), agenda.unseen(root).names
+    tree, reg, without = scopes.load(root, cfg), projects.declared(root), agenda.unseen(root)
+    unseen = without.names
     names = frozenset(n for n in {*reg, *tree.nodes, *(p.name for p in projs)} if scopes.withheld(tree, n))
     kept = scopes.Sphere(names, frozenset(projects._norm(Path(s).resolve()) for n in names & set(reg)
                                           for s in projects.stores_of(reg[n])))
-    roots, out, said = projects.roots(root, names | unseen), [], {}
+    # what each look hides has its own list: a personal project's checkout in a confidential root opens nothing
+    roots, out, said = projects.roots(root, names), [], {}
+    among = projects.roots(root, unseen, without.here) if unseen else roots
     for p in projs:
         every = projects.stores_of(p)
-        mine = every if projects.holder(p, roots, unseen) in unseen else [] if projects.holder(p, roots, names) in names \
+        mine = every if projects.holder(p, among, unseen) in unseen else [] if projects.holder(p, roots, names) in names \
             else _open_stores(cfg, p, kept, roots)
         if mine:
             out.append(p if mine == every else replace(p, stores=mine))
