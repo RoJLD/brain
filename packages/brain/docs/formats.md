@@ -364,9 +364,9 @@ table, for what RFC 5545 asks of the dates:
 - An id two projects share is written once, the second said. A date outside its grammar is not written, an `every`
   outside it only as `X-BRAIN-EVERY`; their task is.
 - Nothing confidential or stricter is written: a project under such a class floor, every store it lists, wherever else
-  it is listed, and a store `config.json` classes so. No file is written while the strict checks (an unknown
-  key is an error, in every mode) find one in `config.json`'s classes, the registry or the scope tree, nor while a store
-  of the scope does not parse.
+  it is listed, the items it keeps in another project's store (`backlog:`), and a store `config.json` classes so. No
+  file is written while the strict checks (an unknown key is an error, in every mode) find one in `config.json`, the
+  registry or the scope tree, nor while a store of the scope does not parse.
 
 The import, and the adapters of a service (CalDAV, Todoist, TickTick), are not built.
 

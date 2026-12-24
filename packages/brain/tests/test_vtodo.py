@@ -406,7 +406,7 @@ def test_nothing_is_exported_while_what_is_confidential_cannot_be_told(brain, ca
     else:
         _swap(brain / "lab" / name, old, new)
     code, out, err = _run(capsys, "--ics", str(brain / "t.ics"), "--all")
-    assert code == 1 and out == "" and "what is confidential cannot be told, nothing is exported" in err
+    assert code == 1 and out == "" and "what is confidential cannot be told" in err and "nothing written" in err
     assert not (brain / "t.ics").exists()
     monkeypatch.setenv("CLAUDECODE", "1")   # the error's words may name a project of the personal sphere
     code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
@@ -453,15 +453,90 @@ def test_any_doubt_on_the_registry_or_the_scopes_refuses_in_every_mode(brain, ca
         capsys.readouterr()
         code = cli.main(["--root", str(brain / root), "agenda", "--ics", "-"])
         out, err = capsys.readouterr()
-        assert code == 1 and out == "" and "cannot be told, nothing is exported" in err, (root, err)
+        assert code == 1 and out == "" and "what is confidential cannot be told" in err, (root, err)
 
 
 def test_a_brain_with_no_registry_nor_scope_tree_exports_its_tasks(brain, capsys, monkeypatch):
-    for f in ("projects.yaml", "scopes.yaml"):
-        (brain / "lab" / f).unlink()
+    lab = brain / "lab"
     monkeypatch.delenv("BRAIN_PROJECTS")
+    (lab / "projects.yaml").unlink()   # and none named by the environment: the scope tree says one is missing
+    code, out, err = _run(capsys, "--ics", "-")
+    assert code == 1 and out == "" and "projects.yaml is missing beside scopes.yaml" in err
+    (lab / "scopes.yaml").unlink()
     code, out, err = _run(capsys, "--ics", "-")
     assert code == 0 and "UID:wi-lab" in out and err == ""
+    _swap(lab / "config.json", '"v": 1', '"v": 1, "registry": "mine.yaml"')
+    code, out, err = _run(capsys, "--ics", "-")
+    assert code == 1 and out == "" and "config.json, which names mine.yaml" in err
+    monkeypatch.delenv("BRAIN_CONFIG")   # and with no config.json either: the defaults declare nothing
+    (lab / "config.json").unlink()
+    code, out, err = _run(capsys, "--ics", "-")
+    assert code == 0 and "UID:wi-lab" in out and err == ""
+
+
+@pytest.mark.parametrize("strict", [None, "0", "1"])
+def test_a_key_config_json_does_not_know_refuses_in_every_mode(brain, capsys, monkeypatch, strict):
+    for var in ("CI", "BRAIN_STRICT"):
+        monkeypatch.delenv(var, raising=False)
+    if strict:
+        monkeypatch.setenv("BRAIN_STRICT", strict)
+    stores = '{"stores": {"graph": {"class": "confidential", "paths": ["notes/graph/**"], "to": ["devices"]}}}'
+    _swap(brain / "lab" / "config.json", '"v": 1', f'"v": 1, "clases": {stores}')
+    out_file = brain / "tasks.ics"
+    out_file.write_text(vtodo.render([{"id": "wi-old", "status": "todo", "title": "Old"}], STAMP), encoding="utf-8")
+    code, out, err = _run(capsys, "--ics", str(out_file), "--project", "lab")
+    assert code == 1 and out == "" and "what is confidential cannot be told" in err
+    assert f"{out_file} still holds the export before" in err
+
+
+@pytest.mark.parametrize("extra", ["stage: mvp", "shape: round", "profile: odd"])
+@pytest.mark.parametrize("strict", ["0", "1"])
+def test_a_sessions_export_repeats_no_note_on_a_personal_project(brain, capsys, monkeypatch, extra, strict):
+    monkeypatch.setenv("BRAIN_STRICT", strict)
+    _swap(brain / "lab" / "projects.yaml", "parent: personal, lifecycle: {typologies: [life]}",
+          f"parent: personal, lifecycle: {{typologies: [life], {extra}}}")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert not any(word in out + err for word in ("garden", "purse")) and (code == 1 or "UID:wi-lab" in out)
+
+
+@pytest.mark.parametrize("entry", ["access: read", "status: archived"])
+def test_an_entry_with_no_root_holds_no_place(brain, capsys, monkeypatch, entry):
+    """A valid read-only or ended entry names no root: the registry's folder, the brain's own, is not its place."""
+    _swap(brain / "lab" / "projects.yaml", "purse: {root: ../purse, parent: drawer, lifecycle: {typologies: [life]}}",
+          f"zoo: {{{entry}, parent: drawer}}")
+    for scope in (["--project", "lab"], ["--all"]):
+        code, out, err = _run(capsys, "--ics", "-", *scope)
+        assert code == 0 and "UID:wi-lab" in out and "lab" not in err
+    _store(brain / "lab" / "side", _task("wi-side", "Sweep", "every: daily"))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert cli.main(["--root", str(brain / "lab" / "side"), "agenda", "--week"]) == 0
+
+
+def test_a_withheld_projects_items_in_another_store_are_left_out(brain, capsys, monkeypatch):
+    (brain / "lab" / "notes" / "graph" / "nodes" / "work.yaml").write_text("".join(f"- {{{x}}}\n" for x in (
+        _task("wi-lab", "Order the glassware", "typology: life"),
+        _task("wi-bill", "Pay the invented bill", "typology: life, repo: purse"),
+        _task("wi-rose", "Prune the hosted roses", "typology: life, repo: garden"))), encoding="utf-8")
+    registry = brain / "lab" / "projects.yaml"
+    for name in ("purse", "garden"):
+        _swap(registry, f"{name}: {{root: ../{name},",
+              f"{name}: {{root: ../{name}, backlog: {{in: lab, where: {{repo: {name}}}}},")
+    for scope in (["--project", "lab"], ["--all"]):
+        code, out, err = _run(capsys, "--ics", "-", *scope)
+        assert code == 0 and "UID:wi-lab" in out and "UID:wi-rose" in out and "bill" not in out + err
+        assert "1 task(s) left out: they are a project's that stays in the brain" in err
+    monkeypatch.setenv("CLAUDECODE", "1")   # a session is not shown the personal ones either
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 0 and "UID:wi-lab" in out and "2 task(s) left out" in err
+    assert not any(word in out + err for word in ("roses", "bill", "purse", "garden"))
+
+
+def test_a_project_that_is_not_here_stops_no_export(brain, capsys):
+    with (brain / "lab" / "projects.yaml").open("a", encoding="utf-8") as fh:
+        fh.write("away: {root: ../away, parent: pro}\n")
+    code, out, err = _run(capsys, "--ics", "-", "--all")
+    assert code == 0 and "UID:wi-lab" in out and f"not read, {agenda.NOT_HERE}: away" in err
 
 
 def test_an_export_that_writes_nothing_says_what_the_file_before_still_holds(brain, capsys):
@@ -520,7 +595,8 @@ def test_an_unregistered_folder_goes_by_the_project_that_holds_it(brain, capsys,
 
 def test_a_store_declared_confidential_is_left_out_as_graph_export_refuses_it(brain, capsys):
     stores = {"graph": {"class": "confidential", "paths": ["notes/graph/**"], "to": ["devices"]}}
-    (brain / "lab" / "config.json").write_text(json.dumps({"v": 1, "classes": {"stores": stores}}), encoding="utf-8")
+    (brain / "lab" / "config.json").write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"},
+                                                           "classes": {"stores": stores}}), encoding="utf-8")
     code, out, err = _run(capsys, "--ics", "-")
     assert code == 1 and out == "" and f"{KEPT}: lab\n" in err
 

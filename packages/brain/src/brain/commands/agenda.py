@@ -98,8 +98,7 @@ def _ics(args, root: Path) -> int:
     try:
         doc = vtodo.collect(_scope(args, root), root)
     except (typologies.CatalogError, graph.GraphError, classes.ClassError) as exc:
-        print(f"brain: {exc}", file=sys.stderr)
-        return 1
+        return _nothing(str(exc), path)
     if doc["left_out"] and not doc["seen"] and not doc["kept"]:
         return _refused("brain agenda")
     for note in vtodo.notes(doc):

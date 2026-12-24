@@ -23,8 +23,8 @@ The mapping is docs/formats.md's (« Task fields »), its contract. What RFC 554
 A closed task has no RRULE: its next occurrence is another item of the store, which carries it.
 
 **What is left out**, and said (the file leaves the brain in clear): the projects under a class floor of confidential or
-stricter (brain.scopes ``withheld``), an unregistered one inside such a project's root, and every store they list,
-where another project lists it too; a store config.json classes as confidential or stricter (brain.jsonld
+stricter (brain.scopes ``withheld``), an unregistered one inside such a project's root, every store they list, where
+another project lists it too, and the items they keep in another project's store (brain.hosted), counted; a store config.json classes as confidential or stricter (brain.jsonld
 ``store_class``, as ``brain graph export``); those an agent's session does not see (brain.agenda ``unseen``); a second
 task with an id already written (an id is a UID). A task put aside (``deferred``) has no VTODO status: it is not
 exported. **Nothing at all is written** while the brain's strict checks find an error in config.json's classes, the
@@ -35,6 +35,8 @@ give way to a partial one.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 from collections.abc import Iterable
 from dataclasses import replace
@@ -43,7 +45,7 @@ from pathlib import Path
 
 import yaml
 
-from . import agenda, classes, config, faults, gestures, jsonld, projects, schema, scopes, tasks
+from . import agenda, classes, config, faults, gestures, hosted, jsonld, paths, projects, schema, scopes, tasks
 
 PRODID = "-//brain//brain agenda --ics//EN"
 FOLD = 75   # octets a line holds at most, its line break left out (3.1)
@@ -224,8 +226,12 @@ def _doubts(cfg: config.Config, root: Path | None) -> list[str]:
     """What the brain's own checks refuse, read strictly wherever it runs, in config.json, its classes, its registry and
     its scope tree: a class or a place written so is passed over by every reader, so what it protects cannot be told."""
     out = [cfg.error] if cfg.error else []
-    with schema.strictly():   # an unknown key is a mistyped classes: or parent: as much as a newer brain's
+    # strictly: an unknown key is a mistyped classes: or parent: as much as a newer brain's; in silence: what a check
+    # only notes may name a project of the personal sphere to an agent's session, and brain check says it to the owner
+    with schema.strictly(), contextlib.redirect_stderr(io.StringIO()):
         try:
+            if cfg.file is not None:   # without one the defaults apply: they declare nothing
+                out += schema.validate("config", cfg.data, schema.STRICT)[0]
             return out + classes.stores(cfg)[1] + _registry_doubts(cfg, root) + scopes.check(root, cfg)[0]
         except (OSError, ValueError, yaml.YAMLError) as exc:
             return [*out, f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"]
@@ -236,8 +242,11 @@ def _registry_doubts(cfg: config.Config, root: Path | None) -> list[str]:
     neither declares no class floor: nothing is in doubt."""
     f = projects.registry_file(root)
     if f is None:
-        tree = scopes.scopes_file(cfg)
-        return [f"{projects.REGISTRY} is missing beside {tree.name}"] if tree and tree.is_file() else []
+        tree, named = scopes.scopes_file(cfg), cfg.data.get("registry")
+        beside = tree.name if tree and tree.is_file() else ""
+        if not beside and named not in (None, "", config.DEFAULTS["registry"]):
+            beside = f"{config.FILE}, which names {named}"
+        return [f"{projects.REGISTRY} is missing beside {beside}"] if beside else []
     if not f.is_file() or not projects.raw(root):
         return [f"{f.name} is missing, or holds no project"]
     return projects.check(root)
@@ -250,14 +259,26 @@ def _trusted(root: Path | None) -> config.Config:
     if doubts:
         why = "" if gestures.agent_session() else f" ({doubts[0]})"   # its words may name a project of any sphere
         raise classes.ClassError(f"the classes, the registry and the scope tree hold {len(doubts)} error(s){why}: what is "
-                                 "confidential cannot be told, nothing is exported (BRAIN_STRICT=1 brain check)")
+                                 "confidential cannot be told (BRAIN_STRICT=1 brain check --all)")
     return cfg
 
 
-def _may_leave(projs: list[projects.Project], root: Path | None) -> tuple[list[projects.Project], list[str]]:
-    """(``projs`` with the stores that may leave the brain, what is kept: a project, or « 1 store(s) of » one). Every
-    store a withheld project lists is kept, wherever another one lists it and whether or not the registry loads that
-    project. A project the caller does not see passes as it is: the agenda counts it, and nothing names it."""
+def _slices(reg: dict[str, projects.Project], names: Iterable[str], root: Path | None) -> list[hosted.Scope]:
+    """The items the hosted projects among ``names`` keep in another project's store (brain.hosted): the host's own
+    class says nothing of them. ClassError when one cannot be resolved."""
+    try:
+        return [hosted.scope_of(reg[n], root) for n in sorted(names) if n in reg and reg[n].backlog is not None]
+    except hosted.HostedError:
+        raise classes.ClassError("a hosted project's backlog cannot be resolved: what is confidential cannot be told "
+                                 "(BRAIN_STRICT=1 brain check --all)") from None
+
+
+def _may_leave(projs: list[projects.Project], root: Path | None) \
+        -> tuple[list[projects.Project], list[str], list[hosted.Scope]]:
+    """(``projs`` with the stores that may leave the brain, what is kept: a project, or « 1 store(s) of » one, the slices
+    of the other stores that are kept). Every store a withheld project lists is kept, wherever another one lists it and
+    whether or not the registry loads that project. A project the caller does not see passes as it is: the agenda counts
+    it, and nothing names it."""
     cfg = _trusted(root)
     tree, reg, unseen = scopes.load(root, cfg), projects.declared(root), agenda.unseen(root).names
     names = frozenset(n for n in {*reg, *tree.nodes, *(p.name for p in projs)} if scopes.withheld(tree, n))
@@ -271,15 +292,20 @@ def _may_leave(projs: list[projects.Project], root: Path | None) -> tuple[list[p
             out.append(p if mine == every else replace(p, stores=mine))
         if len(mine) < len(every):
             said.append(f"{len(every) - len(mine)} store(s) of {p.name}" if mine else p.name)
-    return out, said
+    return out, said, _slices(reg, names | unseen, root)
 
 
 # --- the file ---------------------------------------------------------------------------------------------------------
 
-def _part(read: agenda.Read) -> dict:
-    """The tasks of a project the file holds: those whose status VTODO has a word for."""
-    return {"tasks": [n for _, n in sorted(read.store.nodes.items()) if str(n.get("status")) in STATUS
-                      and tasks.is_task(n, read.cat, read.project.lifecycle)]}
+def _part(read: agenda.Read, slices: list[hosted.Scope]) -> dict:
+    """The tasks of a project the file holds: those whose status VTODO has a word for, but the ones a withheld project
+    keeps in one of its stores (``slices``), counted."""
+    at = {projects._norm(x) for s in read.project.stores for x in (s.resolve(), paths.main_twin(s.resolve()))}
+    held = [s for s in slices if projects._norm(s.store.resolve()) in at]
+    found = [n for _, n in sorted(read.store.nodes.items()) if str(n.get("status")) in STATUS
+             and tasks.is_task(n, read.cat, read.project.lifecycle)]
+    mine = [n for n in found if not any(s.keep(n) for s in held)]
+    return {"tasks": mine, "tasks_kept": len(found) - len(mine)}
 
 
 def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict:
@@ -287,9 +313,10 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict
     seen, broken}``. ``broken``: the projects whose store is here and does not parse. ``left_out`` and ``stores_left_out``: how many projects and stores this caller does not see; ``kept``: what
     its class keeps in the brain; ``errors``: {why: the projects not read whole}; ``seen``: how many were looked at.
     ClassError when what is confidential cannot be told (:func:`_trusted`)."""
-    may, kept = _may_leave(list(projs), root)
-    doc = agenda.collect(may, root, more=_part)
-    out: dict = {"tasks": [], "left_out": doc["left_out"], "kept": kept, "twice": [], "unread": [], "errors": {},
+    may, kept, slices = _may_leave(list(projs), root)
+    doc = agenda.collect(may, root, more=lambda read: _part(read, slices))
+    out: dict = {"tasks_kept": sum(p.get("tasks_kept", 0) for p in doc["projects"]),
+                 "tasks": [], "left_out": doc["left_out"], "kept": kept, "twice": [], "unread": [], "errors": {},
                  "stores_left_out": sum(p["left_out"] for p in doc["projects"]), "seen": len(doc["projects"]),
                  "broken": [p["project"] for p in doc["projects"] if p["error"] and p["error"] not in agenda.AWAY]}
     ids: set[str] = set()
@@ -337,6 +364,8 @@ def notes(doc: dict) -> list[str]:
     """What the file does not hold, a line each."""
     out = [agenda.left_out(doc["left_out"])] if doc["left_out"] else []
     out += [agenda.left_out(doc["stores_left_out"], "store(s)")] if doc["stores_left_out"] else []
+    out += [f"{doc['tasks_kept']} task(s) left out: they are a project's that stays in the brain, hosted in this store"] \
+        if doc["tasks_kept"] else []
     out += [f"left out, their class keeps them in the brain (brain scopes, brain classes): {', '.join(doc['kept'])}"] \
         if doc["kept"] else []
     out += [f"not read, {why}: {', '.join(names)}" for why, names in doc["errors"].items()]

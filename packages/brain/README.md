@@ -1131,9 +1131,9 @@ fields », holds the mapping). It is one way: a task is ticked in the brain, and
 the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
 said (a project under such a class floor; every store it lists, wherever else it is listed; a store `config.json`
 classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
-written, for there is no task, a store does not parse (the file would be partial), or `BRAIN_STRICT=1 brain check` finds
-an error in `config.json`'s classes, the registry or the scope tree (a key it does not know is one), and what is
-confidential cannot be told; an export before stays as it was, and the command says so. Keep FILE out of a git checkout,
+written, for there is no task, a store does not parse (the file would be partial), or `BRAIN_STRICT=1 brain check --all`
+finds an error in `config.json`'s keys, its classes, the registry or the scope tree, and what is confidential cannot be
+told (any error refuses, one that touches no class too: the choice is not to guess which matters); an export before stays as it was, and the command says so. Keep FILE out of a git checkout,
 where `git add` would take the titles:
 
 ```bash
