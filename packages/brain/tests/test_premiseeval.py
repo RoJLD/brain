@@ -452,7 +452,100 @@ def test_a_malformed_node_of_another_store_never_stops_the_pass(lab, tea):
     work.write_text(work.read_text(encoding="utf-8").replace("{value: 5}", "[value, 5]"), encoding="utf-8")
     premises.add(store, CUPS, premises.REVISIT, "wi-tea-open", {"when": "above:4"}, foreign={"wi-tea-open": "tea"})
     premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
-    assert {k: v[0] for k, v in _states(lab).items()} == {"wi-tea-open": "unknown", "wi-later": "met"}
+    (tea[1] / "nodes" / "assumptions.yaml").write_text(
+        "- {id: asm-tea-list, type: Assumption, status: holds, title: L, props: [a, b]}\n"
+        "- {id: asm-tea-text, type: Assumption, status: broken, title: T, props: a text}\n", encoding="utf-8")
+    for nid in ("asm-tea-list", "asm-tea-text"):
+        premises.add(store, CUPS, premises.REST, nid, {}, foreign={nid: "tea"})
+    assert {k: v[0] for k, v in _states(lab).items()} == {
+        "wi-tea-open": "unknown", "wi-later": "met", "asm-tea-list": "not met", "asm-tea-text": "met"}
+
+
+@pytest.fixture
+def garden(lab, tea, tmp_path):
+    """tea in the personal sphere: what it says never enters lab's records."""
+    (tmp_path / "projects.yaml").write_text(
+        f"lab: {{root: {lab[0].as_posix()}}}\ntea: {{root: {tea[0].as_posix()}, parent: personal}}\n",
+        encoding="utf-8")
+    work = tea[1] / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("{value: 5}", "{value: 5, note: a private sentence}"),
+                    encoding="utf-8")
+    return tea
+
+
+def test_a_node_of_the_personal_sphere_is_judged_and_never_quoted(lab, garden):
+    root, store = lab
+    premises.assume(garden[1], "tea", "hot", slug="hot", cls="checkable", check="v1:config kettle.degrees > 95")
+    mine = [assume(store, "tea-open", "v1:node wi-tea-open in done"),
+            assume(store, "tea-many", "v1:measure node:wi-tea-open/value > 6"),
+            assume(store, "tea-note", "v1:measure node:wi-tea-open/note > 6")]
+    for to, etype, props in (("wi-tea-done", premises.REVISIT, {"when": "done"}),
+                             ("wi-tea-open", premises.REVISIT, {"when": "above:4"}),
+                             (BOIL, premises.REST, {"holds": "100"}), ("asm-tea-hot", premises.REST, {})):
+        premises.add(store, CUPS, etype, to, props, foreign={to: "tea"})
+    assert _states(lab) == {to: ("met", f"{to}: read in its own store")
+                            for to in ("wi-tea-done", "wi-tea-open", BOIL, "asm-tea-hot")}
+    said = [r.get("message") or r["unknown"] for r in premiseeval.alert_rows([store], root, "lab")]
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert [(a["id"], a["state"]) for a in doc["assumptions"]] == [(mine[1], "broken"), (mine[2], "unknown"),
+                                                                    (mine[0], "broken")]
+    assert premiseeval.measure("node:wi-tea-open/value", ctx(lab)) == (None, "wi-tea-open: read in its own store")
+    assert len(premiseeval.write(store, root, "lab", doc)["filed"]) == 4
+    written = [f.read_text(encoding="utf-8") for f in (*(root / "records" / "ddr").glob("*.yaml"),
+                                                       store / "nodes" / "assumptions.yaml")]
+    for text in (*said, *written, json.dumps(doc)):
+        assert "private sentence" not in text and "= 90" not in text and "= 5" not in text and "is todo" not in text \
+            and "is done" not in text and "is broken" not in text
+
+
+def test_a_project_of_the_personal_sphere_quotes_its_own_and_an_unread_store_is_not_named(lab, garden, tmp_path):
+    root, store = garden
+    other = premiseeval.context(store, root, "tea", "2026-06-01")
+    assert premiseeval.evaluate("v1:node wi-tea-open in todo", other).evidence.startswith("wi-tea-open is todo")
+    assert premiseeval.evaluate("v1:node wi-now in todo", other).evidence.startswith("wi-now is todo")   # lab's
+    garden[0].rename(tmp_path / "elsewhere")
+    said = premiseeval.evaluate("v1:node wi-tea-open in todo", ctx(lab)).evidence
+    assert "a store of the personal sphere" in said and "notes/graph" not in said
+
+
+def test_a_sphere_that_cannot_be_read_veils_every_other_store(lab, tea, monkeypatch):
+    from brain import scopes
+
+    def broken(root, reg=None):
+        raise ValueError("no tree")
+    monkeypatch.setattr(scopes, "personal_sphere", broken)
+    r = premiseeval.evaluate("v1:node wi-tea-open in todo", ctx(lab))
+    assert (r.state, r.evidence) == ("holds", "wi-tea-open: read in its own store")
+
+
+def test_a_prop_that_is_no_number_is_not_quoted_and_a_masked_setting_is_unknown(lab):
+    root, store = lab
+    graph.set_item(store, "wi-now", ["props.value=a long sentence"])
+    assert premiseeval.measure("node:wi-now/value", ctx(lab)) == (None, "wi-now value is not a number")
+    gen = store / "nodes" / "_generated_settings.yaml"
+    gen.write_text(gen.read_text(encoding="utf-8").replace("value: 12", "value: <masked>"), encoding="utf-8")
+    premises.add(store, CUPS, premises.REST, DEPTH, {"holds": "12"})
+    assert _states(lab)[DEPTH] == ("unknown", f"{DEPTH}: masked")
+
+
+def test_another_stores_check_is_read_on_the_days_and_the_network_of_the_pass(lab, tea):
+    """--today and --offline hold for the other store's Assumptions too."""
+    import subprocess
+    root, store = lab
+    calls = []
+
+    def runner(argv, timeout):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "PUBLIC\n", "")
+    for slug, check in (("spring", "v1:date < 2026-06-01"), ("shown", "v1:visibility acme/tea == private")):
+        premises.assume(tea[1], "tea", slug, slug=slug, cls="checkable", check=check)
+        premises.add(store, CUPS, premises.REST, f"asm-tea-{slug}", {}, foreign={f"asm-tea-{slug}": "tea"})
+
+    def states(today, offline):
+        doc = premiseeval.report(store, root, "lab", today, offline=offline, runner=runner)
+        return {t["to"]: t["state"] for t in doc["triggers"]}
+    assert states("2026-05-31", True) == {"asm-tea-spring": "not met", "asm-tea-shown": "unknown"} and calls == []
+    assert states("2026-06-01", False) == {"asm-tea-spring": "met", "asm-tea-shown": "met"} and len(calls) == 1
 
 
 @pytest.mark.parametrize("registered, state", [(True, "met"), (False, "unknown")])
