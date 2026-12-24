@@ -44,19 +44,21 @@ repo. It refuses, one finding per line, exit code 1:
 
 ``public.allow`` (``{glob: reason}``) excepts a file from every check but ``secret`` (a licence keeps its author's
 name). The tracked files are read at HEAD's working tree; ``--history`` adds the lines and the files of every commit
-not on the remote yet (``HEAD --not --remotes=<remote>``: the whole history before a first push), their messages
-(every check of a line) and their author's and committer's e-mail addresses (a no-reply one passes), and the title
-and body of the branch's open PR (gh; a note says when they were not read), the remote being
-``--remote``, else the one whose URL is in ``public.repos``, else ``origin``. ``--engine`` checks, in the personal
-brain's own checkout, the files brain boundary sends to the engine instead (the extraction's dry run: no history, no
-stamp).
+beyond the remote's default branch as last fetched (:func:`history_base`: a branch's commits already pushed are read
+too; the whole history before a first push), their messages (every check of a line) and their author's and
+committer's e-mail addresses (a no-reply one passes), and the title and body of the branch's open PR (gh; a note says
+when they were not read), the remote being ``--remote``, else the one whose URL is in ``public.repos``,
+else ``origin``. ``--engine`` checks, in the personal brain's own checkout, the files brain
+boundary sends to the engine instead (the extraction's dry run: no history, no stamp).
 
 A green check with ``--history`` writes the stamp ``<BRAIN_HOME>/public-check/<owner>/<repo>/<sha>`` (HEAD's sha, the
 repo's GitHub owner and name): the ``public`` guard (brain.guards) refuses a ``git push`` to a repo of
 ``public.repos`` until every commit it pushes has one. A stamp is a derived file keyed by what it was checked under
 (``v`` 2, ``key``: the engine version, the sha256 of config.json's public deny, allow, patterns and refuse, and
 whether gitleaks read the history; wi-brain-public-stamp-binding): the guard refuses one whose key differs from
-now's, and one without a key (0.2.5 and older), naming the fix, « rerun brain check --public --history ».
+now's, and one without a key (0.2.5 and older), naming the fix, « rerun brain check --public --history ». Its
+``base`` says the range it read, which the merge gate holds against the PR's commits (:func:`base_refusal`,
+wi-brain-public-stamp-says-its-range); a check that can state no range stamps nothing.
 
 :func:`gate` is what ``brain check`` runs in a brain or repo with a boundary.yaml (``brain init`` writes one): brain
 boundary's check and the ``--engine`` scan, so that what may be published one day holds nothing private from the
@@ -582,12 +584,29 @@ def _dedupe(found: list[Finding]) -> list[Finding]:
     return out
 
 
+def history_base(repo: Path, remote: str) -> tuple[str | None, str]:
+    """(the sha the check's history stops at, its name): the default branch of ``remote`` as last fetched
+    (brain.privatecopy.published_ref), not every branch it holds: a commit already pushed on a pull request's branch is
+    one the merge gate asks about (wi-brain-public-stamp-says-its-range). ('', '') when ``remote`` has no branch here
+    (a first push: the whole history); (None, '') when it has some and none is known as its default one."""
+    try:
+        ref = privatecopy.published_ref(repo, remote)
+    except privatecopy.CopyError as exc:
+        raise PublicError(f"the branches of {remote} cannot be read: {exc}") from exc
+    if ref:
+        sha = _git_out(repo, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").decode("ascii").strip()
+        return sha, _out(repo, "rev-parse", "--abbrev-ref", ref) or ref
+    tracked = remote and _git_out(repo, "for-each-ref", "--count=1", f"refs/remotes/{remote}").strip()
+    return (None, "") if tracked else ("", "")
+
+
 def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False, remote: str = "",
           engine: bool = False, pr_body: str | None = None, since: str = "", slug: str = "") -> dict:
     """The findings of ``repo``, with what was read: {repo, slug, remote, head, files, unread, commits, gitleaks,
-    findings, counts, notes}. ``since`` (a ref): the history read is ``HEAD --not since`` instead of the commits
-    not on the remote (:func:`check_head`: a PR's commits beyond its base, already pushed); ``slug``: the repo's
-    owner/name when the remote's URL does not say it."""
+    findings, counts, notes, base, base_name}. ``since`` (a commit's sha): the history read is ``HEAD --not since``
+    instead of the commits beyond the remote's default branch (:func:`check_head`: a PR's commits beyond its base);
+    ``slug``: the repo's owner/name when the remote's URL does not say it. ``base``: the sha whose commits the history
+    read left out, '' when it was read whole, None when no range can be stated (then nothing is stamped)."""
     cfg = cfg or config.load()
     top = _out(repo, "rev-parse", "--show-toplevel")
     if not top:
@@ -621,9 +640,14 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     with_drafts(r, cfg, files, history and not engine)   # the fragments, of the tree and of the commits to push
     found, unread = scan_tree(repo, files, r)
     commits, leaks, failed = 0, None, False
+    base, base_name = None, ""
     if history and not engine and head:
-        rev_range = (["HEAD", "--not", since] if since else ["HEAD", "--not", f"--remotes={name}"] if name
+        base, base_name = (since, since[:8]) if since else history_base(repo, name)
+        rev_range = (["HEAD", "--not", f"--remotes={name}"] if base is None else ["HEAD", "--not", base] if base
                      else ["HEAD"])
+        if base is None:
+            notes.append(f"the default branch of {name} is unknown here: only the commits {name} lacks were read, not "
+                         f"those of the branch pushed already; run git remote set-head {name} --auto, then rerun")
         hist, commits = scan_history(repo, rev_range, r, text=bool(since))
         found += hist
         pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) or pr_body is not None else ([], "")
@@ -647,16 +671,17 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     found = _dedupe(found)
     return {"repo": str(repo), "slug": slug, "remote": name, "head": head, "engine": engine, "history": history,
             "files": len(files), "unread": unread, "commits": commits, "gitleaks": leaks is not None,
-            "gitleaks_failed": failed,
+            "gitleaks_failed": failed, "base": base, "base_name": base_name,
             "findings": [asdict(f) for f in found],
             "counts": {c: sum(1 for f in found if f.check == c) for c in CHECKS}, "notes": notes}
 
 
 def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
     """Write the stamp of a green check with its history of a public repo's HEAD, keyed by :func:`stamp_key` (the
-    rules of ``cfg``, the config the check read); None when it does not qualify."""
+    rules of ``cfg``, the config the check read), its ``base`` the range read ('': the whole history); None when it
+    does not qualify."""
     if (data["findings"] or not data["history"] or data["engine"] or not data["head"] or not data["slug"]
-            or data.get("gitleaks_failed")):
+            or data.get("gitleaks_failed") or data["base"] is None):
         return None
     cfg = cfg or config.load()
     f = stamp_path(data["slug"], data["head"])
@@ -665,36 +690,49 @@ def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
     tmp = f.with_name(f.name + ".tmp")
     tmp.write_text(json.dumps({"v": STAMP_V, "key": stamp_key(cfg, data["gitleaks"]), "at": at, "repo": data["repo"],
                                "remote": data["remote"], "files": data["files"], "commits": data["commits"],
-                               "gitleaks": data["gitleaks"], **({"base": data["base"]} if data.get("base") else {})},
+                               "gitleaks": data["gitleaks"], "base": data["base"]},
                               sort_keys=True) + "\n", encoding="utf-8")
     os.replace(tmp, f)
     return f
 
 
-def base_refusal(repo: Path, slug: str, sha: str, base: str) -> str:
-    """Why the stamp of ``sha`` does not answer for a PR whose base is now ``base`` (a ref of ``repo``), '' when it
-    does. A stamp of :func:`check_head` read the commits beyond the base it was checked against (its ``base``): it
-    answers only while that base is an ancestor of ``base``, so a PR stacked on another branch, checked against it,
-    then retargeted to main is checked again. A stamp without a base (``brain check --public --history`` before a
-    push, which read every commit the remote lacked) answers for any. Anything unreadable refuses."""
+def _branch(ref: str, remote: str = "") -> str:
+    """The branch the full ref ``ref`` of ``remote`` tracks (``refs/remotes/<remote>/`` off, its slashes kept)."""
+    return ref.removeprefix(f"refs/remotes/{remote or 'origin'}/")
+
+
+def base_refusal(repo: Path, slug: str, sha: str, base: str, remote: str = "") -> str:
+    """Why the stamp of ``sha`` does not answer for a PR whose base is now ``base`` (a full ref of ``repo``, tracking
+    ``remote``), '' when it does. A stamp says the range it read by its ``base``: every commit of ``sha`` which that
+    base does not hold ('': all of them). It answers only when each commit of the PR (of ``sha``, beyond ``base``) is
+    in that range: a PR stacked on another branch, checked against it, then retargeted to main is checked again. A
+    stamp that says no range (``brain check --public --history`` before it did, which read nothing of a head pushed
+    already) answers for none. Never raises: anything unreadable refuses."""
     try:
         data = json.loads(stamp_path(slug, sha).read_text(encoding="utf-8"))
         old = data.get("base") if isinstance(data, dict) else None
     except FileNotFoundError:
         return ""   # no stamp: stamp_refusal says so
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return f"has an unreadable stamp ({type(exc).__name__})"
-    if not old:
+    if old is None:
+        return "has a stamp that does not say which commits it read"
+    if old == "":
         return ""
     if not (isinstance(old, str) and re.fullmatch(r"[0-9a-f]{40,64}", old)):
         return "has a stamp whose base cannot be read"
-    r = _git(repo, "merge-base", "--is-ancestor", old, base)
-    if r.returncode == 0:
-        return ""
-    name = base.rsplit("/", 1)[-1] if base.startswith("refs/remotes/") else base
-    if r.returncode == 1:
-        return f"was stamped by a check against another base ({old[:8]}, not in {name})"
-    return f"has a stamp whose base {old[:8]} git cannot compare with {name} here"
+    name = _branch(base, remote)
+    lost = f"has a stamp whose base {old[:8]} git cannot compare with {name} here"
+    try:
+        r = _git(repo, "merge-base", "--all", sha, old)
+        if r.returncode not in (0, 1):
+            return lost
+        held = r.stdout.decode("ascii").split()   # the tips of what the head and the stamp's base share: not read
+        unread = int(_git_out(repo, "rev-list", "--count", *held, "--not", base)) if held else 0
+    except (OSError, ValueError, subprocess.SubprocessError, PublicError) as exc:
+        return f"{lost} ({type(exc).__name__})"
+    return (f"was stamped by a check against another base ({old[:8]}): {unread} commit(s) beyond {name} were not read"
+            if unread else "")
 
 
 GITLEAKS_FILES = (".gitleaks.toml", ".gitleaksignore")   # gitleaks reads them from the tree it scans
@@ -1071,9 +1109,9 @@ def _merger_name(cfg: config.Config, slug: str) -> str:
 
 def _lfs_refusal(tree: list[str], history: list[str], cfg: config.Config, slug: str, base: str) -> str:
     """Why an LFS file blocks: no check here reads its content. A file of the head: the owner's decision, by a stamp
-    made on the merger with the content there, which reads the head's text files under 1 MB but none of its pushed
-    commits; an LFS
-    object only in the history: no check reads it, so the PR's branch is rebuilt without it, or the owner decides."""
+    made on the merger with the content there, which reads the head's text files under 1 MB, and the commits as
+    patches, where a pointer stands for its content; an LFS object only in the history: no check reads
+    it, so the PR's branch is rebuilt without it, or the owner decides."""
     def few(names: list[str]) -> str:
         return ", ".join(names[:3]) + (f" (and {len(names) - 3} more)" if len(names) > 3 else "")
     host, why = _merger_name(cfg, slug), []
@@ -1081,7 +1119,7 @@ def _lfs_refusal(tree: list[str], history: list[str], cfg: config.Config, slug: 
         why.append(f"{len(tree)} LFS file(s) in the head: {few(tree)}: the check reads their pointers only, so the "
                    f"owner decides: on the merger ({host}), the head checked out with its LFS content (git lfs pull), "
                    "brain check --public --history writes the stamp the gate reads, which reads the head's text files "
-                   "under 1 MB but none of the PR's commits (they are pushed)")
+                   "under 1 MB with their LFS content, and the PR's commits with the pointers only")
     if history:
         why.append(f"{len(history)} LFS object(s) only in the PR's history: {few(history)}: no check reads the "
                    f"content of a commit's LFS object, and commits added on top never clear it; the PR's branch must "
@@ -1108,8 +1146,7 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
     import threading
     if not (head and slug and is_public(slug, cfg)):
         return "not a public repo's head", ""
-    prefix = f"refs/remotes/{remote or 'origin'}/"
-    branch = base[len(prefix):] if base.startswith(prefix) else base
+    branch = _branch(base, remote)
     scratch, stop, beat = None, threading.Event(), None
     try:
         scratch = _scratch(repo, head)
@@ -1129,7 +1166,6 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
         if gone.returncode != 0 or missing:   # missed is unread, no finding: the tree was not read whole
             raise PublicError("the scratch worktree lost files during the check"
                               + (f" ({', '.join(missing[:3])})" if missing else ""))
-        data["base"] = base
         if stamp(data, cfg):
             return "", "; ".join(data["notes"])[:300]
         found = [Finding(**f).text() for f in data["findings"]]
@@ -1147,11 +1183,24 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
             _drop(repo, scratch)
 
 
-def render(data: dict, stamped_at: Path | None = None) -> list[str]:
+def _range_text(data: dict) -> str:
+    """Which commits the history read holds, said after their count."""
+    if data["base"] is None:
+        return f" not on {data['remote'] or 'a remote'}"
+    return f" beyond {data['base_name']} ({data['base'][:8]})" if data["base"] else ", the whole history"
+
+
+def unranged(data: dict, cfg: config.Config) -> bool:
+    """Whether the check of a public repo's history can state no range (:func:`history_base`): refused, no stamp."""
+    return bool(data["history"] and not data["engine"] and data["head"] and data["base"] is None
+                and is_public(data["slug"], cfg))
+
+
+def render(data: dict, stamped_at: Path | None = None, no_range: bool = False) -> list[str]:
     what = "the engine side of " if data["engine"] else ""
     head = (data["head"] or "no commit")[:8]
     lines = [f"brain check --public: {what}{data['slug'] or Path(data['repo']).name} ({data['repo']}), HEAD {head}, "
-             f"{data['files']} file(s)" + (f", {data['commits']} commit(s) not on {data['remote'] or 'a remote'}"
+             f"{data['files']} file(s)" + (f", {data['commits']} commit(s){_range_text(data)}"
                                           if data["history"] and not data["engine"] else "")]
     c = data["counts"]
     lines.append("  " + ", ".join(f"{k} {c[k]}" for k in (*CHECKS, *(["text"] if "text" in c else []))))
@@ -1169,6 +1218,8 @@ def render(data: dict, stamped_at: Path | None = None) -> list[str]:
             lines.append("  a text finding is a sentence of the rules or notes: rewrite it in the engine's own words")
     elif data.get("gitleaks_failed"):
         lines.append("refused: gitleaks failed, nothing is stamped (see the note)")
+    elif no_range:
+        lines.append("refused: which commits are the branch's own is unknown, nothing is stamped (see the note)")
     elif stamped_at:
         lines.append(f"green: stamped {stamped_at.as_posix()} (the public guard lets git push send {head})")
     elif data["engine"]:
@@ -1298,7 +1349,8 @@ def _refresh_one(repo: Path, slug: str, cfg: config.Config) -> tuple[bool, str]:
     if where:
         return False, f"stamped  {slug} {repo}: HEAD {data['head'][:8]} ({where.as_posix()})"
     n = len(data["findings"])
-    why = f"{n} finding(s)" if n else "gitleaks failed" if data.get("gitleaks_failed") else "not stamped"
+    why = (f"{n} finding(s)" if n else "gitleaks failed" if data.get("gitleaks_failed") else
+           f"the default branch of {data['remote']} is unknown here" if unranged(data, cfg) else "not stamped")
     return True, f"refused  {slug} {repo}: {why}; brain check --public --history there names them"
 
 
@@ -1356,5 +1408,5 @@ def main(repo: Path, *, history: bool = False, remote: str = "", engine: bool = 
         print(json.dumps({**data, "stamp": where.as_posix() if where else None}, ensure_ascii=False, indent=1,
                          sort_keys=True))
     else:
-        print("\n".join(render(data, where)))
-    return 1 if data["findings"] or data.get("gitleaks_failed") else 0
+        print("\n".join(render(data, where, unranged(data, cfg))))
+    return 1 if data["findings"] or data.get("gitleaks_failed") or unranged(data, cfg) else 0

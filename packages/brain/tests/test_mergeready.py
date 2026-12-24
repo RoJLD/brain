@@ -290,7 +290,7 @@ def test_an_lfs_file_is_never_stamped_by_the_check_run_here_and_the_merger_is_na
     detail = g.checks[5]["detail"]
     assert "1 LFS file(s) in the head: x.bin: the check reads their pointers only, so the owner decides" in detail
     assert "on the merger (the-merger)" in detail and "git lfs pull" in detail and "only in the" not in detail
-    assert "reads the head's text files under 1 MB but none of the PR's commits" in detail
+    assert "text files under 1 MB with their LFS content, and the PR's commits with the pointers only" in detail
     assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # nothing stamped
     assert _worktrees(pr.repo) == before
     central = config.Config(None, Path("."), {**PUBLIC.data, "merge": {"merger": "central-box"}})

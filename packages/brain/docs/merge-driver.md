@@ -219,7 +219,7 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   against another base (<sha>): 3 commit(s) beyond main were not read`), every
   patch read as text whatever the PR's `.gitattributes` say (but a merge commit's own combined patch: git leaves
   `--text` out there, so a binary or `-diff` file a merge itself adds is read only as the head's tree holds it, when
-  it is UTF-8 text of 1 MB at most; one that is not UTF-8, or is over 1 MB, is read nowhere, its name aside),
+  it is UTF-8 text of 1 MB at most: one that is not UTF-8, or is over 1 MB, is read nowhere, its name aside),
   gitleaks
   with the base's own `.gitleaks.toml` and `.gitleaksignore`, the PR's title and body as gh read them, under this
   machine's rules. Green, it writes the stamp `brain check --public --history` would (`checked here and stamped`, with
