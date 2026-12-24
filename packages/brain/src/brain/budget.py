@@ -581,9 +581,19 @@ def check(data: dict) -> str:
 
 
 def master_of(session: str) -> dict | None:
-    """The master's summary the watch last kept for ``session`` (brain.governor, brain.alerts)."""
-    state = _load(session) if _SID_RE.match(session or "") else None
-    return (state or {}).get("master")
+    """The master's summary the watch last kept for ``session`` (brain.governor)."""
+    return master_read(session)[0]
+
+
+def master_read(session: str) -> tuple[dict | None, str]:
+    """(:func:`master_of`, why the session's state could not be read, '' when it was or there is none): brain.alerts
+    tells a master that is no more from a file its writer holds."""
+    if not _SID_RE.match(session or ""):
+        return None, ""
+    st = stateio.load(_file(session), known=STATE_V, aside=False)
+    if st.status in ("ok", "newer"):
+        return st.data.get("master"), ""
+    return None, "" if st.status == "missing" else st.why or st.status
 
 
 def expire(session: str) -> None:

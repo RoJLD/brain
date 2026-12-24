@@ -678,13 +678,23 @@ def sync(store: Path, root: Path, project: str, offline: bool = False) -> tuple[
 
 # --- the alerts pass and the digest ------------------------------------------------------------------------------
 
+def _reached(p: Path) -> None:
+    """Raise the OSError of a path no one can tell of (a share that does not answer); nothing for one that is there or
+    surely is not. Since Python 3.14 ``Path.is_file`` answers no for both, and the store would read as an empty one."""
+    try:
+        p.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+
+
 def alert_rows(stores: list[Path], root: Path, project: str) -> list[dict]:
     """What a sync would write and has not (the alerts pass reads it; nothing written, no network): {key, subject,
-    message}."""
+    message}; and what no one can tell now, a check or a trigger that was not evaluated: {key, subject, unknown}."""
     import yaml
     rows = []
     for store in stores:
         try:
+            _reached(store / "schema.yaml")
             doc = report(store, root, project, offline=True)
         except (OSError, ValueError, graph.GraphError, yaml.YAMLError) as exc:   # said as an alert, never a crash
             rows.append({"key": "premise:unreadable", "subject": str(store), "message": f"not evaluated: {exc}"})
@@ -694,6 +704,11 @@ def alert_rows(stores: list[Path], root: Path, project: str) -> list[dict]:
                 rows.append({"key": f"premise:{a['id']}", "subject": a["id"],
                              "message": f"{a['id']}: {a['was']} -> {a['status']}: {a['evidence']} (brain refresh "
                                         "records it)"})
+            elif a["state"] == "unknown":
+                rows.append({"key": f"premise:{a['id']}", "subject": a["id"],
+                             "unknown": a["evidence"] or "not evaluated"})
+        rows += [{"key": f"premise:{t['key']}", "subject": t["from"], "unknown": t["evidence"] or "not evaluated"}
+                 for t in doc["triggers"] if t["state"] == "unknown" and not t["filed"]]
         for t in to_file(doc):
             rows.append({"key": f"premise:{t['key']}", "subject": t["from"],
                          "message": f"{t['from']} {_say(t)}: met: {t['evidence']} (brain refresh files the revisit "

@@ -246,13 +246,17 @@ def load(root: Path | None = None) -> dict[str, Stack]:
     out: dict[str, Stack] = {}
     for p in projects.load(root).values():
         decl = p.stacks
-        if isinstance(decl, str) and not p.root.is_dir():   # a project cloned elsewhere: its stacks are not run here
+        if isinstance(decl, str) and not _here(p.root):   # a project cloned elsewhere: its stacks are not run here
             continue
         if isinstance(decl, str):
             f = p.root / decl
             if not f.is_file():
                 raise StackError(f"project {p.name}: stacks file {f} not found")
-            decl = graph.load_yaml_file(f) or {}
+            try:
+                decl = graph.load_yaml_file(f) or {}
+            except graph.unreadable() as exc:
+                raise StackError(f"project {p.name}: stacks file {f} does not load: "
+                                 f"{' '.join(str(exc).split())}") from None
         if not isinstance(decl or {}, dict):
             raise StackError(f"project {p.name}: stacks is a mapping or a file name")
         for name, d in (decl or {}).items():
@@ -264,7 +268,30 @@ def load(root: Path | None = None) -> dict[str, Stack]:
 
 def uncloned(root: Path | None = None) -> list[str]:
     """The projects whose stacks file sits in a root this machine does not hold: :func:`load` leaves them out."""
-    return [p.name for p in projects.load(root).values() if isinstance(p.stacks, str) and not p.root.is_dir()]
+    return [p.name for p in projects.load(root).values() if isinstance(p.stacks, str) and not _here(p.root)]
+
+
+def _here(root: Path) -> bool:
+    """Whether a project's root is on this machine; no for one on a share that does not answer, on every Python
+    (``is_dir`` raises there before 3.14)."""
+    try:
+        return root.is_dir()
+    except OSError:
+        return False
+
+
+def unreached(root: Path | None = None) -> list[str]:
+    """Those of :func:`uncloned` whose root is not surely gone: it does not answer (``name: why``)."""
+    out = []
+    for p in projects.load(root).values():
+        try:
+            if isinstance(p.stacks, str):
+                p.root.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            out.append(f"{p.name}: its root does not answer ({type(exc).__name__})")
+    return out
 
 
 def plan(reg: dict[str, Stack], names: list[str]) -> list[Stack]:
@@ -422,13 +449,24 @@ def _hashes(text: str) -> dict[str, str]:
     return dict(ln.split(None, 1) for ln in text.splitlines() if len(ln.split()) == 2)
 
 
+UNCOMPARED = "Compose does not say whether its containers follow the compose file"
+
+
 def drift(s: Stack, cmd_timeout: float = CMD_TIMEOUT) -> str:
     """Why the containers of a Compose stack differ from its compose file, else '' (also when it is not a Compose
     stack or Compose cannot tell)."""
+    why = _compare(s, cmd_timeout)
+    return "" if why == UNCOMPARED else why
+
+
+def _compare(s: Stack, cmd_timeout: float = CMD_TIMEOUT) -> str:
+    """:func:`drift`, and :data:`UNCOMPARED` for a Compose stack whose Compose did not answer."""
     base = _compose(s)
-    argv = _resolve(base) if base else None
-    if not argv:
+    if not base:
         return ""
+    argv = _resolve(base)
+    if not argv:
+        return UNCOMPARED
     code, out = _run([*argv, "config", "--hash", "*"], s.cwd, cmd_timeout)
     want = _hashes(out) if code == 0 else {}
     mine = [a for a in s.start[s.start.index("up", 2) + 1:] if not a.startswith("-")]
@@ -437,7 +475,7 @@ def drift(s: Stack, cmd_timeout: float = CMD_TIMEOUT) -> str:
     code, out = _run([*argv, "ps", "-a", "--format", '{{.Service}} {{.Label "com.docker.compose.config-hash"}}'],
                      s.cwd, cmd_timeout)
     if not want or code != 0:
-        return ""
+        return UNCOMPARED
     have = _hashes(out)
     changed = sorted(n for n in want if have.get(n) != want[n])
     return (f"{', '.join(changed)} differ{'s' if len(changed) == 1 else ''} from the compose file; "
@@ -530,6 +568,7 @@ def health(reg: dict[str, Stack], names: list[str], every: bool = False, out=Non
     off = profile_off(reg, root)
     for s in chosen:
         st, why = state(s, off.get(s.name, ""))
+        why = "" if st == "OK" else why   # an OK stack that Compose could not compare answers all the same
         print(f"{s.name} {st}: {why}" if why else f"{s.name} {st}", file=out, flush=True)
         rc = rc or (0 if st in ("OK", "OFF") else 1)
     return rc
@@ -537,12 +576,13 @@ def health(reg: dict[str, Stack], names: list[str], every: bool = False, out=Non
 
 def state(s: Stack, off: str = "") -> tuple[str, str]:
     """OK, DOWN, STALE (a Compose stack whose containers differ from its compose file) or OFF (not up, and outside
-    this machine's profile: ``off`` says why), and why: the line brain health prints, which brain status reads too."""
+    this machine's profile: ``off`` says why), and why: the line brain health prints, which brain status reads too. An
+    OK stack has a why when Compose could not compare it (:data:`UNCOMPARED`)."""
     why = check(s)
     if why:
         return ("OFF", off) if off else ("DOWN", why)
-    stale = drift(s)
-    return ("STALE", stale) if stale else ("OK", "")
+    stale = _compare(s)
+    return ("STALE", stale) if stale and stale != UNCOMPARED else ("OK", stale)
 
 
 def expand(reg: dict[str, Stack], names: list[str]) -> list[str]:
