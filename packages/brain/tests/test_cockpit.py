@@ -1,7 +1,9 @@
 """wi-brain-tui-cockpit: the cockpit's data layer (brain.cockpit), its text view and brain tui."""
 
 import argparse
+import dataclasses
 import io
+import itertools
 import json
 import os
 import sys
@@ -503,6 +505,44 @@ def test_a_failed_read_keeps_the_last_content_and_is_read_again(tmp_path, monkey
     monkeypatch.setattr(status, "_store", real)
     assert cp.refresh() == {"queue", "milestones", "frontier", "plan", "agenda"} and cp.snapshot()["errors"] == {}
     assert cp.refresh() == set()  # back to reading on a change only
+
+
+@pytest.mark.parametrize("readable", ["no project", "one project of two"])
+def test_the_time_of_the_files_read_moves_only_when_a_graph_was_read(tmp_path, monkeypatch, store, readable):
+    """« files read » is the time of a read: with every graph failing it stays, the Agenda drawn again with its
+    project's error; one project of several still read counts, its tasks beside the other's error. The clock moves a
+    second at each look, so a time written again never passes for one that was kept."""
+    looks = itertools.count()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 6, 10, 0, tzinfo=timezone.utc) + timedelta(seconds=next(looks))
+    cp = _cockpit(tmp_path, monkeypatch, store)
+    monkeypatch.setattr(cockpit, "datetime", Clock)
+    demo, real = cp.projs[0], status._store
+    if readable != "no project":
+        cp.projs = [demo, dataclasses.replace(demo, name="other")]
+    cp.refresh()
+    read_at = cp.snapshot()["read_at"]
+
+    def gone(p):
+        if p.name == "other":
+            return real(p)
+        raise OSError("disk gone")
+    monkeypatch.setattr(status, "_store", gone)
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write("\n")  # a change: the graphs are read again
+    assert "agenda" in cp.refresh()  # drawn again, whatever was read
+    snap = cp.snapshot()
+    said = {p["project"]: p["error"] for p in snap["panels"]["agenda"]["projects"]}
+    assert said.pop("demo") == "OSError: disk gone" and "agenda" not in snap["errors"]  # its own line says it
+    if readable == "no project":
+        assert said == {} and snap["read_at"] == read_at
+        assert cp.refresh() == set() and cp.snapshot()["read_at"] == read_at  # nor at the ticks that follow
+        assert cp.snapshot()["panels"]["agenda"] == snap["panels"]["agenda"]  # what it says is kept
+    else:
+        assert said == {"other": ""} and snap["read_at"] > read_at
 
 
 def test_the_probe_says_its_progress_and_a_stack_its_last_ok_measure(tmp_path, monkeypatch, store, brain_home):
