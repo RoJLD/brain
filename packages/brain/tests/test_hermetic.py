@@ -27,6 +27,8 @@ PASSTHROUGH = {
     "PATH": "where git, bash and python are found: the tests need them",
     "PATHEXT": "Windows' executable suffixes, for shutil.which",
     "T": "never read: the line preflight.sh prints for the owner to type the GitHub token into names it",
+    "N": "never read: the line preflight.sh prints for the owner to type git's identity into names it (the name)",
+    "E": "never read: the same line, the e-mail",
     "PWD": "bash's own working folder (common.sh's compiled_pick, when the event names no cwd): bash sets it for "
            "every hook a test starts, from the subprocess's cwd",
     "NODEFAULTCURRENTDIRECTORYINEXEPATH": "set, never read for a decision: the guard sets it so that no program comes "
