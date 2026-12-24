@@ -87,6 +87,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `adapters` | `$BRAIN_HOME/adapters` | sealed | derived | the graph adapters' state, one folder per adapter: a target's id table, rebuilt when lost ([tiers.md](tiers.md#graph-adapters)) |
 | `announce` | `$BRAIN_HOME/announce` | sealed | truth-local | the decisions already announced to a session |
 | `handover` | `$BRAIN_HOME/handover` | sealed | truth-local | the hand-over notes and their mirror, who took which (`successions.json`), the cockpit's launch scripts |
+| `owner` | `$BRAIN_HOME/owner` | sealed | truth-local | this machine's switch of the push-back (`pushback.json`, [owner.md](owner.md#the-push-back)) |
 | `inbox` | `$BRAIN_HOME/inbox` | sealed | log | the owner's messages to sessions |
 | `features` | `$BRAIN_HOME/features` | sealed | derived | the feature stores' indexes |
 | `notes-index` | `$BRAIN_HOME/notes-index` | sealed | derived | the notes home's search index, one per home (`brain notes find`) |

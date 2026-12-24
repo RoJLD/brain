@@ -4,13 +4,15 @@
 
 `brain alerts` gathers each project's open alerts, and `brain alerts --all --notify`, run by a schedule, sends what
 changed since the last pass. This page is the contract around that command: what comes in, what goes out, and what the
-rest of the brain reads from it. A tool that takes the same input and leaves the same files can replace it without a
-change to its writers or its readers.
+rest of the brain reads from it. A tool that takes the same input and leaves the same files can take the place of the
+pass without a change to its writers; section 5 says what its readers lose, section 6 how to do it.
 
 ```text
 writers ── alert events ──> [ the alerting tool ] ── state.json, history ──> brain status, the cockpit, the dead-man
                                       └── brain notify (or its own channel) ──> the owner
 ```
+
+`$BRAIN_HOME` is `~/.brain` when the variable is not set.
 
 ## 1. In: the alert events
 
@@ -24,19 +26,41 @@ line, of kind `alert` of `schemas/event.schema.json` (the contract `event`, `v` 
 
 | field | rule |
 |---|---|
-| `v`, `kind`, `at`, `host`, `task`, `key`, `severity`, `state` | required; `at` in UTC |
-| `key` | the alert's stable id within the project, without a space: every event of one alert carries the same one |
+| `v`, `kind`, `at`, `host`, `task`, `key`, `severity`, `state` | required; `at` in UTC; `task` 200 characters at most |
+| `key` | the alert's stable id within the project, without a space, 200 characters at most: every event of one alert carries the same one |
 | `severity` | `info`, `warn`, `error` or `critical`: the level it is sent at |
 | `state` | `open` or `resolved` |
-| `project` | which project it is about |
-| `message`, `source`, `link`, `code`, `pid` | optional; the message is one line of 500 characters at most |
+| `project` | optional in the schema, needed here: the project's name in the registry. An event without it, or with another name, is shown nowhere |
+| `message`, `source`, `link`, `code`, `pid` | optional; the message is one line of 500 characters at most, `source` has 100, `link` 500 |
 
-Any other key is refused by the schema. They are read from two places: `$BRAIN_HOME/ledger/alert-<yyyy-mm>.jsonl`
-(the month of `at`; this month's file and the one before), and the folders or files a project names under
-`alerts: events:`.
+**To write one**, call `brain alerts raise | resolve` or `brain.alerts.emit`, or append to a file of your own that the
+project names under `alerts: events:`. Never append straight to a file of `$BRAIN_HOME/ledger`: every program of the
+machine shares it, and the brain writes there under an exclusive lock (`exec.lock` in that folder), without which lines
+are lost or mixed on Windows.
 
-**The fold.** The last event of a key decides: `open`, it is open at that severity and with that message; `resolved`,
-it is closed. Its `since` is the first `open` after the last `resolved`. An older line is never rewritten.
+**To read them:**
+
+- the ledger, `$BRAIN_HOME/ledger/alert-<yyyy-mm>.jsonl`, by the month of `at`: this month's file and the one before;
+- the paths under the project's `alerts: events:`, a list or one string, relative to the project's root, with `~` and the
+  environment variables expanded. A folder is read with its subfolders, its `*.jsonl` files only; a file is read whatever
+  its name; both whole, whatever the month. A path that is missing or unreadable is skipped without a word.
+
+A line that is not JSON, that is about another project or that has no readable `at` is skipped. A writer adds no key
+outside the schema's list, one list for the three kinds of event (`alert`, `error`, `exec`); a reader keeps a line with
+a key it does not know, since keys are added while `v` stays 1.
+
+**The fold.** The events of all these files are put in the order of their `at`, and the latest of a key decides: `open`,
+it is open at that severity and with that message; `resolved`, it is closed. At the same `at`, the one read last decides:
+the lower line of a file, and the project's own files after the ledger's. Its `since` is the first `open` after the last
+`resolved`. An older line is never rewritten. An alert that no file read still holds is closed too: a writer of the
+ledger raises again, at least once a month, one that must stay open.
+
+**The error events** open alerts too. A line of kind `error` (`task`, `code` and `severity` required), in
+`$BRAIN_HOME/ledger/error-<yyyy-mm>.jsonl` or under the same paths, opens the alert `error:TASK:CODE` at its severity,
+each run of spaces in it written `-`. Its text is `TASK: error CODE: <details>`, when `details` is a string; `message` is
+not read for this kind. Nothing resolves it by name: it closes 24 hours after its last event, or as soon as a later event
+of kind `exec`, of the same project and task, has `exit` 0 (`$BRAIN_HOME/ledger/exec-<yyyy-mm>.jsonl`, what `brain timed`
+writes, or the same paths).
 
 `brain alerts` has other sources, which it measures itself (the scheduler, the stacks, the code index, the audit, the
 checkouts...). They are its own work, not this contract: a replacement chooses what it watches.
@@ -44,8 +68,13 @@ checkouts...). They are its own work, not this contract: a replacement chooses w
 ## 2. The settings
 
 Under a project's entry of `projects.yaml`, `alerts:` holds `scheduler`, `exits`, `tasks`, `stacks`, `files`, `events`
-and `levels`. The head of `brain/alerts.py` says what each does, with an example. A replacement honours `events:`
-(where a project's events are) and `levels:` (a source's level instead of its default), or says that it does not.
+and `levels`, or it is the name of a YAML file, relative to the project's root, that holds them. The head of
+`brain/alerts.py` says what each does, with an example. A replacement honours two of them, or says that it does not:
+
+- `events:`, where a project's events are (section 1);
+- `levels:`, a source's level instead of its default. The source is the brain's name for it, not the event's own `source`:
+  for everything in section 1 it is `events`, so `levels: {events: warn}` replaces the severity of every event of the
+  project.
 
 ## 3. Out: the open alerts
 
@@ -60,11 +89,14 @@ and `levels`. The head of `brain/alerts.py` says what each does, with an example
  "quick": false}
 ```
 
-- `counts` holds only the levels that have an alert; an alert may also carry a `code`.
-- `{"project": ..., "found": false}`: the project's folder is not on this machine. An `error` in place of the alerts:
-  they could not be read. Neither is « no alert ».
+- `counts` holds only the levels that have an alert. An alert has `since` and `code` only when they are known. `last_pass`
+  is null before a first pass. The project that declares this machine's alerts pass also has `pass`, the dead-man's word.
+- `{"project": ..., "found": false}`: the project's folder is not on this machine. An `error` in place of the alerts: the
+  project's `alerts:` setting is wrong. Neither is « no alert ».
 - `--notify` adds `notify`, the lines the pass printed.
-- `--fail-on LEVEL`: exit 1 when an alert of that level or above is open; 0 otherwise.
+- `--fail-on LEVEL`: exit 1 when an alert of that level or above is open. Exit 0 is not « all is well »: a project not
+  found or in `error` counts as nothing, and a `--notify` pass that finds another one running is skipped: it says so on
+  stderr, prints nothing on stdout, not even the JSON, and exits 0.
 
 This document is the engine's own and carries no version: a program that must survive an upgrade reads the events and
 the state below, which do.
@@ -74,7 +106,20 @@ the state below, which do.
 A pass compares the open alerts with the last pass and sends:
 
 - an alert that is new, whose level rose, or whose last send did not go (`failed`, `unset`), at its level;
-- `resolved: ...` at `info` for one that closed, only when its opening was delivered.
+- `resolved: ...` at `info` for one that closed, only when its last send was delivered.
+
+What became of a send is the alert's `sent`: `delivered`; `failed` or `unset` (a channel's variable is not set), sent
+again by the next pass; `throttled` (the same key went at the same level less than `throttle` minutes ago, 60 by default),
+`held` by a quiet, `no-route`, `off` or `not sent: ...`, which wait for the alert to rise or to reopen.
+
+A pass is also what sends the messages that wait, whoever sent them first:
+
+- **the outbox** (`brain.outbox`): a message of `brain notify` that surely did not leave (the connection refused, an
+  unknown host, HTTP 429 or 503). A pass tries it again once its wait is over (`brain.notify.replay`), and nothing else
+  does; the wait doubles up to 6 hours, and after 12 tries or 7 days the pass gives the message up and says so. After a
+  timeout or another error the message may have gone: it is not kept;
+- **the sum-up of a quiet** (`brain quiet`): what was held is sent once the quiet has ended (`brain.quiet.release`), by a
+  pass or by `brain quiet`, alone or with `--off`.
 
 Then it writes two things.
 
@@ -86,30 +131,56 @@ overwritten, and the pass sends nothing rather than send without a record):
                                        "message": "the last copy is 26 h old [watchdog]", "source": "events",
                                        "subject": "nightly-copy", "sent": "delivered"}},
          "last_pass": "2026-12-20T08:30:00Z"},
- "_pass": {"at": "2026-12-20T08:30:00Z", "host": "workstation", "unset": [], "clock": {"boot": 1766200000, "awake": 5400}}}
+ "_pass": {"at": "2026-12-20T08:30:00Z", "host": "workstation", "unset": [], "clock": {"boot": 1797750000, "awake": 5400}}}
 ```
 
-- one key per project, its open alerts by key and the time of its last pass;
-- `_pass`: the machine's last pass: when, where, the notification variables that were not set, and the machine's clock
-  (`{}` where it cannot be read).
+- one key per project, its open alerts by key and the time of its last pass; a run of spaces in an alert's key is
+  written `-`, and is read so in a state another tool left;
+- `_pass`: the machine's last pass: when, where, the notification variables that were not set, and the machine's clock:
+  `boot`, when the machine started, in seconds since 1970; `awake`, how many seconds it has been awake since, sleep left
+  out. The dead-man counts the awake time only, so a night asleep is not a silence; with `{}`, where the clock cannot be
+  read, it counts all the time that passed.
 
-**`$BRAIN_HOME/alerts/alert-<yyyy-mm>.jsonl`**: the history, one event of the schema above for each change.
+**`$BRAIN_HOME/alerts/alert-<yyyy-mm>.jsonl`**: the history, one event of the schema above for each alert sent or tried
+again, and for each one closed. It is there for a person or a tool of yours: no command of the brain reads it.
 
 ## 5. Who reads what
 
 | reader | reads | without it |
 |---|---|---|
 | `brain schedule list`, `brain status`, the SessionStart health hook (`brain.schedule.last_pass`) | `_pass` | the dead-man says the pass is SILENT after two cadences |
-| `brain status`, the cockpit (`brain.status.alerts_of`) | a project's `last_pass` and `open` | the last pass is unknown; a checkout git cannot read loses its last known alert |
+| `brain alerts`, `brain status`, the cockpit (`brain.status.alerts_of`) | a project's `last_pass` and `open` | the last pass is unknown; a checkout or a child session that cannot be read loses its last known alert (`checkout:<repo>`, `child:<id>`) |
 | `brain migrate` (`brain.migrations`) | the file's `v` | nothing to migrate |
 
 `brain status` and the cockpit compute the open alerts themselves, through `brain.alerts`, on each display: they do not
-read a replacement's findings. For them to show there, the replacement appends them as alert events (section 1).
+read a replacement's findings. For them to show there, the replacement writes them as alert events (section 1).
+
+Two readings are refreshed by the scheduled command and only read elsewhere: the green pull requests
+(`$BRAIN_HOME/cache/green-prs.json`, by `brain alerts --all` without `--quick`) and the folders to tidy that `brain
+check` prints (by `--notify`; `brain tidy` measures them too).
 
 ## 6. To replace the pass
 
 1. Read the events of section 1 and fold them by key.
-2. Send each change once, by `brain notify send` or by a channel of your own.
-3. Write `state.json` whole (a temporary file, then a rename), `_pass` included, one pass at a time per machine.
-4. Declare it in place of `brain alerts --all --notify`. The dead-man recognises a schedule by that command, so a
-   replacement under another command keeps its own watch over its silence.
+2. Send each change once, by a channel of your own or by `brain notify send --project P --level L --key KEY --json`. With
+   `"queued": true` the outbox has the message and step 3 sends it; a `failed` that is not queued is yours to send again.
+3. Send what waits (section 4): `brain quiet` before your sends for the sum-up, and for the outbox, which no command
+   sends, this after them, with the engine's own Python and the channels' variables set:
+
+   ```python
+   from brain import notify, projects
+   for line in notify.replay(projects.load()):   # the whole registry: a message of a project left out goes on waiting
+       print(line)
+   ```
+
+   `brain.notify.replay` is the engine's own and carries no version: check it at each upgrade. Without it the outbox waits
+   for good.
+4. Write `state.json` whole (a temporary file, then a rename), `_pass` included, one pass at a time per machine.
+5. Take `--notify` out of the scheduled `brain alerts --all`, which then sends nothing, writes no state and still
+   refreshes the green pull requests. The machine follows only after `brain schedule install --apply`, from your own
+   terminal: until then the installed task runs as before, and two passes write the same state.
+6. Run the replacement from the system's own scheduler. A `schedules:` command is always a command of `brain`:
+   `my-alerter --all` would be installed as `brain my-alerter --all` and fail at each run. To keep it there, declare
+   `timed --project P --task my-alerter -- my-alerter --all`, which runs it and writes how it ended to the ledger.
+7. Watch its silence yourself: the dead-man knows the pass by its command, `alerts ... --notify`, and says nothing of
+   another one.

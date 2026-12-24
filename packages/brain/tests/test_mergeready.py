@@ -290,7 +290,7 @@ def test_an_lfs_file_is_never_stamped_by_the_check_run_here_and_the_merger_is_na
     detail = g.checks[5]["detail"]
     assert "1 LFS file(s) in the head: x.bin: the check reads their pointers only, so the owner decides" in detail
     assert "on the merger (the-merger)" in detail and "git lfs pull" in detail and "only in the" not in detail
-    assert "reads the head's text files under 1 MB but none of the PR's commits" in detail
+    assert "text files under 1 MB with their LFS content, and the PR's commits with the pointers only" in detail
     assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC)   # nothing stamped
     assert _worktrees(pr.repo) == before
     central = config.Config(None, Path("."), {**PUBLIC.data, "merge": {"merger": "central-box"}})
@@ -567,26 +567,157 @@ def test_a_stacked_pr_checked_against_its_parent_branch_is_checked_again_once_re
     assert "c.txt:1: denied" in detail
 
 
-def test_the_stamps_base_answers_while_it_is_an_ancestor_of_the_current_one(pr):
-    head = _pushed_commits(pr, {"c.txt": "plain\n"})
-    f = mergeready.public.stamp_path("owner/lab", head)
+def _stamped(head, **extra):
+    """A stamp of ``head`` on this machine, valid for the push guard under PUBLIC, with ``extra``."""
+    public = mergeready.public
+    f = public.stamp_path("owner/lab", head)
     f.parent.mkdir(parents=True, exist_ok=True)
-    base = run_git(pr.repo, "rev-parse", BASE).strip()
-    refusal = mergeready.public.base_refusal
+    key = public.stamp_key(PUBLIC, public.gitleaks_exe() is not None)
+    f.write_text(json.dumps({"v": public.STAMP_V, "key": key, **extra}), encoding="utf-8")
+    return f
 
-    def stamped(**extra):
-        f.write_text(json.dumps({"v": mergeready.public.STAMP_V, **extra}), encoding="utf-8")
-        return refusal(pr.repo, "owner/lab", head, BASE)
-    assert stamped() == ""   # brain check --public --history before a push: every commit the remote lacked
-    assert stamped(base=base) == ""
-    assert stamped(base=run_git(pr.repo, "rev-parse", BASE + "~0").strip()) == ""
-    assert "against another base" in stamped(base=run_git(pr.repo, "rev-parse", "origin/feat").strip())
-    assert "cannot be read" in stamped(base="main; rm -rf /")
-    assert "git cannot compare" in stamped(base="0" * 40)
+
+def _sha(pr, rev):
+    return run_git(pr.repo, "rev-parse", rev).strip()
+
+
+def test_the_stamp_answers_when_its_range_holds_every_commit_of_the_pr(pr):
+    """wi-brain-public-stamp-says-its-range: the commits of the head its base holds were not read; none of them may be
+    the PR's (beyond the PR's base)."""
+    parent = _pushed_commits(pr, {"c.txt": "plain\n"})
+    pr.on_main({"m.txt": "main moves on\n"})
+    old = _sha(pr, BASE)
+    run_git(pr.repo, "fetch", "-q", "origin")
+    head = _pushed_commits(pr, {"d.txt": "plain\n"})
+    assert old != _sha(pr, BASE)
+
+    def refusal(ref=BASE, **extra):
+        _stamped(head, **extra)
+        return mergeready.public.base_refusal(pr.repo, "owner/lab", head, ref)
+    assert refusal(base="") == ""   # the whole history
+    assert refusal(base=old) == ""   # a strict ancestor of the base as it is now
+    assert refusal(base=_sha(pr, BASE)) == ""   # the base itself, which the head has not merged
+    assert refusal("refs/remotes/origin/feat", base=old) == ""   # an empty PR: nothing left unread
+    run_git(pr.repo, "update-ref", "refs/remotes/origin/parent", parent)
+    assert refusal("refs/remotes/origin/parent", base=old) == ""   # stacked: main's side read it all, and more
+    why = refusal(base=parent)
+    assert "was stamped by a check against another base" in why and "2 commit(s) beyond main were not read" in why, why
+    assert "does not say which commits it read" in refusal()   # a manual check's stamp before it said its range
+    assert "cannot be read" in refusal(base="main; rm -rf /") and "cannot be read" in refusal(base=0)
+    assert "git cannot compare" in refusal(base="0" * 40)
+    f = _stamped(head)
     f.write_text("{", encoding="utf-8")
-    assert "unreadable" in refusal(pr.repo, "owner/lab", head, BASE)
+    assert "unreadable" in mergeready.public.base_refusal(pr.repo, "owner/lab", head, BASE)
     f.unlink()
-    assert refusal(pr.repo, "owner/lab", head, BASE) == ""   # none: stamp_refusal says so
+    assert mergeready.public.base_refusal(pr.repo, "owner/lab", head, BASE) == ""   # none: stamp_refusal says so
+
+
+def test_the_stamps_refusal_names_the_whole_base_branch(pr):
+    head = _pushed_commits(pr, {"c.txt": "plain\n"})
+    _stamped(head, base=head)
+    for remote in ("origin", "up/stream"):
+        ref = f"refs/remotes/{remote}/release/1.0"
+        run_git(pr.repo, "update-ref", ref, BASE)
+        why = mergeready.public.base_refusal(pr.repo, "owner/lab", head, ref, remote)
+        assert "beyond release/1.0 were not read" in why, why
+
+
+def test_a_git_that_does_not_answer_on_the_stamps_base_is_a_refusal_never_a_traceback(pr, monkeypatch):
+    head = _pushed_commits(pr, {"c.txt": "plain\n"})
+    _stamped(head, base=_sha(pr, BASE))
+
+    def slow(*a, **kw):
+        raise subprocess.TimeoutExpired(["git", "merge-base"], 60)
+    monkeypatch.setattr(mergeready.public, "_git", slow)
+    why = mergeready.public.base_refusal(pr.repo, "owner/lab", head, BASE)
+    assert "git cannot compare" in why and "TimeoutExpired" in why
+
+
+def test_a_base_git_cannot_count_from_or_a_stamp_nested_too_deep_refuses(pr):
+    head = _pushed_commits(pr, {"c.txt": "plain\n"})
+    f = _stamped(head, base=_sha(pr, BASE))
+    why = mergeready.public.base_refusal(pr.repo, "owner/lab", head, "refs/remotes/origin/gone")
+    assert "git cannot compare with gone here (PublicError)" in why   # merge-base answers, rev-list fails
+    f.write_text("[" * 200000 + "]" * 200000, encoding="utf-8")
+    assert "unreadable stamp (RecursionError)" in mergeready.public.base_refusal(pr.repo, "owner/lab", head, BASE)
+
+
+def test_every_merge_base_of_a_criss_cross_counts(pr):
+    """The head and the stamp's base each merged the same two branches: both are commits the check left out, and only
+    one of them is in the PR's base, whichever it is."""
+    root, tree = _sha(pr, BASE), _sha(pr, f"{BASE}^{{tree}}")
+
+    def commit(msg, *parents):
+        return run_git(pr.repo, "commit-tree", tree, "-m", msg, *(a for p in parents for a in ("-p", p))).strip()
+    x, y = commit("x", root), commit("y", root)
+    head, old = commit("the head", x, y), commit("the stamp's base", y, x)
+    assert set(run_git(pr.repo, "merge-base", "--all", head, old).split()) == {x, y}
+    _stamped(head, base=old)
+    for name, sha in (("x", x), ("y", y)):
+        run_git(pr.repo, "update-ref", f"refs/remotes/origin/{name}", sha)
+        why = mergeready.public.base_refusal(pr.repo, "owner/lab", head, f"refs/remotes/origin/{name}")
+        assert f"1 commit(s) beyond {name} were not read" in why, why
+
+
+def test_a_shallow_clone_neither_stamps_nor_takes_a_stamp_that_names_a_base(pr, tmp_path):
+    """Its history is cut, so what the head shares with a base cannot be told there: the gate refuses and says why."""
+    public = mergeready.public
+    _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None}, {"d.txt": "plain\n"})
+    head = _pushed_commits(pr, {"e.txt": "plain\n"})
+    url = Path(run_git(pr.repo, "remote", "get-url", "origin").strip()).as_uri()
+    shallow = tmp_path / "shallow"
+    run_git(tmp_path, "clone", "-q", "--depth", "1", "--no-single-branch", "-b", "feat", url, str(shallow))
+    _stamped(head, base=_sha(pr, "HEAD~1"))
+    assert "a shallow clone" in public.base_refusal(shallow, "owner/lab", head, BASE)
+    _stamped(head, base="")
+    assert public.base_refusal(shallow, "owner/lab", head, BASE) == ""   # the whole history: nothing to compare
+    public.stamp_path("owner/lab", head).unlink()
+    why, _ = public.check_head(shallow, "owner/lab", head, BASE, "", PUBLIC)
+    assert "a shallow clone" in why and "git fetch --unshallow" in why, why
+    assert public.stamp_refusal("owner/lab", head, PUBLIC)
+
+
+def test_a_stamp_that_does_not_say_its_range_never_answers_for_a_pushed_head(pr):
+    """What brain check --public --history wrote on a head already pushed: it had read no commit."""
+    head = _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None})
+    _stamped(head, commits=0)
+    assert mergeready.public.stamp_refusal("owner/lab", head, PUBLIC) == ""
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert _blocks(g) == {"public"} and "c.txt:1: denied" in g.checks[5]["detail"], g.checks
+
+
+def test_a_manual_check_of_a_pushed_head_reads_its_commits_and_its_stamp_answers_the_gate(pr):
+    public = mergeready.public
+    _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None})
+    data = public.check(pr.repo, PUBLIC, history=True, slug="owner/lab", pr_body="")
+    assert data["commits"] == 3 and [f["path"] for f in data["findings"]] == ["c.txt"]
+    assert public.stamp(data, PUBLIC) is None
+    run_git(pr.repo, "reset", "-q", "--hard", "HEAD~2")
+    head = _sha(pr, "HEAD")
+    pr.data["headRefOid"] = head
+    data = public.check(pr.repo, PUBLIC, history=True, slug="owner/lab", pr_body="")
+    assert data["commits"] == 1 and public.stamp(data, PUBLIC)
+    review.stamp(head, 0, 0)
+    g = mergeready.gate(pr.repo, "7", "owner/lab", view=pr.view, cfg=PUBLIC)
+    assert g.ready and g.checks[5]["detail"] == "the head is stamped", g.checks
+
+
+def test_a_caught_up_stacked_head_is_read_whole_not_its_merge_commit_alone(pr):
+    """The check brain ship runs on a head it caught up with its base, before the push: every other commit of it is on
+    the remote. Its stamp must not answer, once the PR is retargeted to main, for a parent's commit nobody read."""
+    public = mergeready.public
+    _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None})
+    run_git(pr.repo, "switch", "-q", "-c", "feat-b", "HEAD")
+    (pr.repo / "d.txt").write_text("plain\n", encoding="utf-8")
+    run_git(pr.repo, "add", "-A")
+    run_git(pr.repo, "commit", "-q", "-m", "stacked")
+    run_git(pr.repo, "push", "-q", "origin", "feat-b")
+    _pushed_commits(pr, {"e.txt": "plain\n"})   # the parent moves on
+    run_git(pr.repo, "switch", "-q", "feat-b")
+    run_git(pr.repo, "merge", "-q", "--no-edit", "origin/feat")   # the catch-up, not pushed yet
+    data = public.check(pr.repo, PUBLIC, history=True, slug="owner/lab", pr_body="")
+    assert data["base"] == _sha(pr, BASE) and [f["path"] for f in data["findings"]] == ["c.txt"]
+    assert public.stamp(data, PUBLIC) is None
 
 
 def test_a_type_check_git_fails_never_lets_a_pointer_through(pr, monkeypatch):

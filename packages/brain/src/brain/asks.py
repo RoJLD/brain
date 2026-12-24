@@ -26,7 +26,9 @@ waits on:
 The format is not a public API (brain.transcript): every field is read with a default, an unknown record skipped.
 
 :func:`pending` reads one transcript's tail, then more of it until the tail holds a record that decides (an owner's
-message, a wrap-up, a question tool, a closing question). :func:`of_host` maps the desktop app's ``local_`` id to its
+message, a wrap-up, a question tool, a closing question). It holds one record at a time, and parses only those that
+may count (:func:`_counts`): a long session's transcript passes 400 MB, four fifths of it copies of the requests sent
+to the model, and the archive guard reads it inside its deadline (wi-brain-archive-gate-transcript-scaling). :func:`of_host` maps the desktop app's ``local_`` id to its
 transcript through the app's own file (brain.sessions). :func:`recent` lists the pending questions of every transcript
 written in the last days, cached by file and stat (``<BRAIN_HOME>/cache/asks.json``); the guards pass ``cached=False``
 since a session may write the cache.
@@ -49,11 +51,17 @@ PEER_ORIGINS = ("peer",)
 CLEARING_ORIGINS = ("human", "peer")   # the turns whose wrap-up without a question clears the pending one
 PROGRAM_ORIGINS = ("sdk",)   # a prompt a program wrote (claude -p, an SDK run): no one reads its questions
 COMPACT = "This session is being continued from a previous conversation"
-TAILS = (256 * 1024, 4 * 1024 * 1024)   # the tails read before the whole file, in bytes
+TAILS = (256 * 1024, 4 * 1024 * 1024, 64 * 1024 * 1024)   # the tails read before the whole file, in bytes
 TEXT_MAX = 600   # a question kept, at most (characters)
 CACHE_V = 1
 _REMINDER_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
 _QUESTION_END = ("?", "？")
+_MARKS = tuple(m.encode() for m in (WRAP_UP, *ASK_TOOLS))   # the tools whose call the reader follows
+# a record's kind, when it is the record's first key; a tool's result, by the first block of the message's content.
+# A quote inside a JSON string is escaped, so no text of a message can spell either
+_KIND_RE = re.compile(rb'\{\s*"type"\s*:\s*"([^"\\]*)"')
+_RESULT_RE = re.compile(rb'"message"\s*:\s*\{\s*(?:"role"\s*:\s*"user"\s*,\s*)?"content"\s*:\s*\[\s*\{\s*'
+                        rb'(?:"tool_use_id"\s*:\s*"[^"\\]*"\s*,\s*)?"type"\s*:\s*"tool_result"')
 
 
 def _content(rec: dict):
@@ -142,6 +150,14 @@ class _Reader:
             self._set({"kind": "closing", "text": cut(q), "at": self.turn_at, "blocked": False})
         self.turn_wrap, self.turn_text, self.turn_at = False, "", ""
 
+    def take(self, rec) -> None:
+        """:meth:`feed`, a record of an unexpected shape skipped."""
+        if isinstance(rec, dict):
+            try:
+                self.feed(rec)
+            except (AttributeError, TypeError, ValueError):
+                pass
+
     def feed(self, rec: dict) -> None:
         kind = rec.get("type")
         if kind == "user":
@@ -222,29 +238,47 @@ class _Reader:
         return {k: v for k, v in p.items() if k != "tool_use_id"} if p else None
 
 
-def _records(path: Path, max_bytes: int | None):
-    """The complete records of a transcript's last ``max_bytes`` (the whole file for None), oldest first."""
+def _counts(raw: bytes, open_tools: set[str]) -> bool:
+    """Whether the record ``raw`` (one line, not parsed) may change what :class:`_Reader` says; True for any doubt. Not
+    one of these: a kind the reader skips; an assistant's record with no text and no call it follows; the result of a
+    tool that is no question still open (``open_tools``)."""
+    m = _KIND_RE.match(raw)
+    if m and m.group(1) not in (b"user", b"assistant", b"attachment"):
+        return False
+    if b"queued_command" in raw:   # a message delivered while the session worked, whatever else its record names
+        return True
+    if b'"user"' not in raw:
+        return b'"assistant"' in raw and (b'"text"' in raw or any(mark in raw for mark in _MARKS))
+    if _RESULT_RE.search(raw) and b'"assistant"' not in raw:
+        return any(tid.encode() in raw for tid in open_tools)
+    return True
+
+
+def _scan(path: Path, max_bytes: int | None) -> tuple[_Reader | None, bool]:
+    """(the reader fed with the complete records of a transcript's last ``max_bytes``, oldest first: the whole file
+    for None; whether the file holds more), (None, False) when it cannot be read. One record in memory at a time."""
+    r = _Reader()
     try:
         size = path.stat().st_size
         with open(path, "rb") as fh:
             cut = max_bytes is not None and size > max_bytes
             if cut:
                 fh.seek(size - max_bytes)
-            chunk = fh.read()
+                fh.readline()   # the record the cut fell in
+            for raw in fh:
+                if _counts(raw, r.open_tools):
+                    r.take(_parsed(raw))
     except OSError:
         return None, False
-    lines = chunk.split(b"\n")[1 if cut else 0:]
-    out = []
-    for raw in lines:
-        if not raw.strip():
-            continue
-        try:
-            rec = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(rec, dict):
-            out.append(rec)
-    return out, cut
+    return r, cut
+
+
+def _parsed(raw: bytes):
+    """The record of one line, None for a line that is not JSON (one still being written, a block of zeros)."""
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
 
 
 def read(records) -> dict | None:
@@ -256,12 +290,7 @@ def _read(records) -> _Reader:
     """The reader fed with ``records``; a record of an unexpected shape is skipped, never the whole transcript."""
     r = _Reader()
     for rec in records:
-        if not isinstance(rec, dict):
-            continue
-        try:
-            r.feed(rec)
-        except (AttributeError, TypeError, ValueError):
-            continue
+        r.take(rec)
     return r
 
 
@@ -269,10 +298,9 @@ def pending(path: Path) -> dict | None:
     """The question ``path`` (a transcript) still waits on: {kind, text, at, blocked, recap?}, None when none. Its
     tail first (:data:`TAILS`), then the whole file when the tail holds no record that decides."""
     for limit in (*TAILS, None):
-        recs, cut = _records(path, limit)
-        if recs is None:
+        r, cut = _scan(path, limit)
+        if r is None:
             return None
-        r = _read(recs)
         out = r.end()
         if not cut or r.decided:
             return out
@@ -318,10 +346,17 @@ def _save_cache(files: dict) -> None:
 
 
 def _cwd(path: Path) -> str:
-    """The folder a transcript's session ran in: the ``cwd`` of its first record that has one."""
-    recs, _ = _records(path, TAILS[0])
-    for rec in reversed(recs or []):
-        if isinstance(rec.get("cwd"), str) and rec["cwd"]:
+    """The folder a transcript's session ran in: the ``cwd`` of the last record of its tail that has one."""
+    try:
+        with open(path, "rb") as fh:
+            start = max(path.stat().st_size - TAILS[0], 0)
+            fh.seek(start)
+            lines = fh.read(TAILS[0]).split(b"\n")[1 if start else 0:]
+    except OSError:
+        return ""
+    for raw in reversed(lines):
+        rec = _parsed(raw) if b'"cwd"' in raw else None
+        if isinstance(rec, dict) and isinstance(rec.get("cwd"), str) and rec["cwd"]:
             return rec["cwd"]
     return ""
 

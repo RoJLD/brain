@@ -14,14 +14,19 @@ USAGE = """\
   brain gate [--base REF] [--repo-dir D] [--skip STEP]... [--strict] [--fail-fast] [--python PY] [-n N]
              [--logs DIR] [--store DIR] [--json]
                         the pre-push checks in one call, on the checkout here (or --repo-dir): clean (nothing left
-                        out of HEAD, untracked files included), merge-check (a fresh base merged in, nothing of it
-                        lost), review (HEAD's review stamp, no finding open; none for a change whose every file
+                        out of HEAD, untracked files included), merge-check (nothing of a fresh base lost; a branch
+                        behind it is sent to merge only for a conflict, a file both changed or a push guard's rule,
+                        else it passes and is told so), review (HEAD's review stamp, no finding open; none for a
+                        change whose every file
                         config.json merge.repos.<owner/name>.review_exempt covers), views (a graph store's
                         views regenerated and checked: brain refresh --offline), audit (brain audit --diff: 0 NEW, 0
                         LEFT; --store: a worktree's code store), public (a public repo's HEAD stamped by brain check
-                        --public --history), tests (brain test --changed; --strict runs the whole suite when the
+                        --public --history), contract (the engine's repo: brain contracts check from the merge base, the
+                        Contract: line read in the commits, else in the open PR's body; told, never failed), tests
+                        (brain test --changed; --strict runs the whole suite when the
                         selection widens). Each step's log in <temp>/brain-gate/<run>/ (or --logs), then three lines:
-                        what passed, what failed and why, the next command. Exit 0 only when every step that applies
+                        what passed, what failed and why (then "to see": what a passed step still has to tell), the
+                        next command. Exit 0 only when every step that applies
                         passes (a --skip says INCOMPLETE, exit 1); 2 when it cannot start (not a git checkout, a
                         --base found neither here nor on its remote). --python: the tests' interpreter (the brain
                         steps run with this engine); a remote --base (origin/main) is fetched again
@@ -53,8 +58,8 @@ def early(args) -> int:
 def register(sub, ctx) -> None:
     from ..gate import STEPS
     g = sub.add_parser("gate", help="the pre-push checks in one call (clean, merge-check, review, views, audit, "
-                                    "public, tests): each step's log in a file, a three-line verdict; exit 0 only "
-                                    "when all pass")
+                                    "public, contract, tests): each step's log in a file, a three-line verdict; exit 0 "
+                                    "only when all pass")
     g.add_argument("--base", metavar="REF", help="the base (default: origin's default branch); a remote one "
                                                  "(origin/main) fetched again first")
     g.add_argument("--repo-dir", metavar="D", help="the checkout (default: the current folder)")

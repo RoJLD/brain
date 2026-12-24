@@ -2741,6 +2741,24 @@ def _is_roots(target) -> bool:
     return _real(target) in (_real(roots_file()), _real(roots_file().parent))
 
 
+def _is_pushback(target) -> bool:
+    """Whether ``target`` is this machine's switch of the push-back (brain.pushback.state_file), or the folder that
+    holds it, by any spelling, as :func:`_is_roots` reads the chain roots."""
+    f = paths.pushback_file()   # not brain.pushback, which imports the card's reader: this runs on every tool call
+    return _real(target) in (_real(f), _real(f.parent))
+
+
+def _pushback_write(cmds, shell: str) -> str | None:
+    """A shell write into the push-back's switch or its folder (brain owner pushback itself is a gesture of
+    brain.gestures, judged before)."""
+    return next((f"{what} into {target}" for what, target in shell_writes(cmds, shell) if _is_pushback(target)), None)
+
+
+def _pushback_refusal(what: str):
+    return ("profile", f"{what} refused: it is this machine's switch of the push-back; brain owner pushback is "
+                       f"{config.owner_of()}'s, in their own terminal", None)
+
+
 APP_FILES_TEXT = re.compile(r"(?i)(?:^|[\\/])claude-code-sessions(?:[\\/]|$)|(?:^|[\\/])sessions-app\.json$|"
                             r"(?:^|[\\/])\.claude[\\/]projects[\\/][^\\/]+[\\/](?:[^\\/]+[\\/]subagents[\\/])?"
                             r"[^\\/]+\.jsonl$")
@@ -2948,7 +2966,7 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
     """(category, reason, request) for a call that does what only the owner does, else None: a command of a
     never-grantable category, a file that starts something on its own (scheduled), the scheduled-tasks tools, or the
     guards' override set for later sessions, the usage allow file, the chain roots and the desktop app's session files
-    (check override). The reasons name the owner (config.owner_of)."""
+    (check override), this machine's switch of the push-back (check profile). The reasons name the owner (config.owner_of)."""
     shell = "powershell" if powershell else "bash"
     if tool in EDIT_TOOLS:
         target = _edit_target(inp, tool, cwd)
@@ -2973,6 +2991,8 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
         if target and (_is_roots(target) or _is_roots(raw)):
             return ("override", f"{tool} refused: {target} marks the coordinators' chain roots; brain handover root "
                                 f"is {config.owner_of()}'s, in their own terminal", None)
+        if target and (_is_pushback(target) or _is_pushback(raw)):
+            return _pushback_refusal(f"{tool} {target}")
         if target and (app_files(target) or app_files(raw)):
             return ("override", f"{tool} refused: {target} is the desktop app's session files (or the guards' index of "
                                 "them), which the guards read to let Remote Control and archive_session through; the "
@@ -3034,6 +3054,9 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
     if what:
         return ("override", f"{what} refused: the desktop app writes its session files, which the guards read to let "
                             f"Remote Control and archive_session through; a session writes none", None)
+    what = _pushback_write(cmds, sub)
+    if what:
+        return _pushback_refusal(what)
 
     def refusal(cat, what, top, remote=""):
         why = cats[cat].get("why") or f"{cat} is in the never-grantable list"
@@ -5796,7 +5819,7 @@ def check_override(cmds, powershell: bool = False, command: str = ""):
     if what:
         return ("override", f"{what} refused: the desktop app writes its session files, which the guards read to let "
                             f"Remote Control and archive_session through; a session writes none", None)
-    return None
+    return None   # the push-back's switch lifts no guard: check_owner's alone, like its command (category profile)
 
 
 def floor_settings(cfg) -> dict:

@@ -15,7 +15,8 @@ global, like stack names: a project may route to a channel another project decla
       levels:                     # info, warn, error, critical: the channels to try, in order
         critical: {channels: [ntfy, telegram, email], mode: all}   # all: every one of them
         error: [ntfy, telegram, email]                             # a list: the first that delivers (a fallback)
-      decisions: error            # the level a blocking DDR is sent at (brain decision ask --blocking; default error)
+      decisions: error            # the level a blocking DDR is sent at (brain decision ask --blocking, brain queue
+                                  # add --blocking; default error)
       quiet_hours: "22:00-07:00"  # local time: nothing below critical is sent, one sum-up after (brain.quiet)
       throttle: 60                # minutes before the same --key is sent again at its level (0: never held back)
   acme:
@@ -647,6 +648,7 @@ def notify(project: str | projects.Project, level: str, body: str, *, title: str
 
 
 POINTER = ("Decision waiting", "A blocking decision waits for you: answer it at the terminal (brain decision batch).")
+QUEUE_POINTER = ("Action waiting", "A blocking action waits for you: read it at the terminal (brain queue).")
 
 
 def private_subject(ddr: dict) -> bool:
@@ -670,17 +672,41 @@ def decision_message(project: str, ddr: dict) -> tuple[str, str]:
     return _cut(f"Decision needed: {ddr.get('title', '')}", 150), "\n".join(lines)
 
 
+def queue_message(project: str, ddr: dict) -> tuple[str, str]:
+    """The title and text of a blocking action's or permission's notification: what the owner has to do or to grant,
+    the command that says it is done. One about a rule or a note (:func:`private_subject`) sends
+    :data:`QUEUE_POINTER` alone, as a decision does."""
+    if private_subject(ddr):
+        return QUEUE_POINTER
+    needed = "Permission needed" if ddr.get("kind") == "permission" else "Action needed"
+    return (_cut(f"{needed}: {ddr.get('title', '')}", 150),
+            "\n".join([_cut(" ".join(str(ddr.get("question", "")).split()), 400), "",
+                       f"brain queue done {ddr.get('id', '')}" +
+                       (f"  (--project {project})" if project and project != "brain" else "")]))
+
+
 def decision(project: projects.Project, ddr: dict, *, dry_run: bool = False,
              registry: Mapping[str, projects.Project] | None = None, env: Mapping[str, str] | None = None) -> list[str]:
     """``brain decision ask --blocking``: the DDR sent at the project's decisions level; the lines to print. Never
     raises: the question is asked even when the notification fails."""
+    return _blocking(project, ddr, decision_message, "decision", dry_run, registry, env)
+
+
+def queued(project: projects.Project, ddr: dict, *, dry_run: bool = False,
+           registry: Mapping[str, projects.Project] | None = None, env: Mapping[str, str] | None = None) -> list[str]:
+    """``brain queue add --blocking``: the action or the permission sent as :func:`decision` sends a decision."""
+    return _blocking(project, ddr, queue_message, "queue", dry_run, registry, env)
+
+
+def _blocking(project: projects.Project, ddr: dict, message, source: str, dry_run: bool,
+              registry: Mapping[str, projects.Project] | None, env: Mapping[str, str] | None) -> list[str]:
     try:
         cfg = config(project, registry)
-        title, body = decision_message(project.name, ddr)
+        title, body = message(project.name, ddr)
         if private_subject(ddr):   # the pointer alone: no project, source nor host goes with it
             msg = Message("", cfg.decisions, body, title, "", str(ddr.get("id", "")), host="")
         else:
-            msg = Message(project.name, cfg.decisions, body, title, "decision", str(ddr.get("id", "")))
+            msg = Message(project.name, cfg.decisions, body, title, source, str(ddr.get("id", "")))
         return send(cfg, msg, dry_run=dry_run, env=env).lines()
     except NotifyError as exc:
         return [f"notify: not sent: {exc}"]

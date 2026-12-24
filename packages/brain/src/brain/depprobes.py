@@ -46,7 +46,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import tempfile
 import threading
@@ -54,14 +53,14 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import alerts, config, paths, stateio, timing
+from . import alerts, config, paths, proctree, stateio, timing
 
 FILE = "probes"                      # config.json's key
 STATES = ("OK", "STALE", "FAIL", "TIMEOUT")
 TIMEOUT = 10.0                       # seconds, a probe that names none
 TIMEOUT_MAX = 120.0
 GRACE = 2.0                          # seconds a probe's thread is waited for beyond its own timeout
-KILL_WAIT = 5.0                      # seconds each step of killing a command probe's process tree is waited for
+KILL_WAIT = 5.0                      # seconds a command probe killed past its timeout is waited for
 OUT_MAX = 2 ** 20                    # bytes of a command probe's output read for expect
 READ_MAX = 4 * 2 ** 20               # bytes of a JSON file read at most
 TAIL = 256 * 2 ** 10                 # bytes read from the end of a JSON Lines file
@@ -385,27 +384,6 @@ def probe_json_age(p: dict, now: datetime) -> tuple[str, str, float | None]:
     return _aged((now - at).total_seconds(), p["max_age"], p["field"])
 
 
-def _kill_tree(proc: subprocess.Popen) -> None:
-    """The program and every process it started, killed: a .cmd or .bat shim's real program, or a program's own
-    child, would otherwise run on after its timeout. Each step has its own timeout; a failure is left behind."""
-    try:
-        if os.name == "nt":
-            exe = shutil.which("taskkill") or os.path.join(os.environ.get("SystemRoot") or "C:/Windows", "System32",
-                                                           "taskkill.exe")
-            subprocess.run([exe, "/PID", str(proc.pid), "/T", "/F"], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=KILL_WAIT,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        else:
-            os.killpg(proc.pid, signal.SIGKILL)   # its own session: its process group is its tree
-    except (OSError, subprocess.SubprocessError):
-        pass
-    try:
-        proc.kill()
-        proc.wait(timeout=KILL_WAIT)
-    except (OSError, subprocess.SubprocessError):
-        pass
-
-
 def probe_command(p: dict, now: datetime) -> tuple[str, str, float | None]:
     exe = shutil.which(p["argv"][0])
     if exe is None:
@@ -414,16 +392,16 @@ def probe_command(p: dict, now: datetime) -> tuple[str, str, float | None]:
     # timeout; the file is read for expect only, then deleted
     with tempfile.TemporaryFile() as out:
         try:
-            proc = subprocess.Popen([exe, *p["argv"][1:]], stdin=subprocess.DEVNULL, stdout=out,
-                                    stderr=subprocess.STDOUT, start_new_session=os.name != "nt",
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            tree = proctree.Tree([exe, *p["argv"][1:]], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError) as exc:
             return "FAIL", f"could not start ({type(exc).__name__})", None
-        try:
-            code = proc.wait(timeout=p["timeout"])
-        except subprocess.TimeoutExpired:
-            _kill_tree(proc)
-            return "TIMEOUT", f"no exit within {alerts.every_text(p['timeout'])}", None
+        with tree:
+            try:
+                code = tree.child.wait(timeout=p["timeout"])
+            except subprocess.TimeoutExpired:
+                tree.kill(KILL_WAIT)   # a .cmd or .bat shim's real program too, or a program's own child
+                return "TIMEOUT", f"no exit within {alerts.every_text(p['timeout'])}", None
         if code not in p["ok_exit"]:
             return "FAIL", f"exit {code}", None
         if "expect" in p:

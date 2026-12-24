@@ -3,10 +3,19 @@ its fragments' folder (notes/decisions/) gets each new ADR as a file of its own 
 
 from __future__ import annotations
 
+import contextlib
+import errno
+import hashlib
+import os
+import shlex
+import shutil
 import sys
+import tempfile
+import time
+from datetime import date
 from pathlib import Path
 
-from .. import graph, notes, pins, reads, revisit, targets
+from .. import filelock, graph, notes, pins, reads, revisit, targets
 from ._common import _print_json, _project, _read_stores, _store, _text
 
 ORDER = 80   # its place in brain --help's list of commands (brain.commands)
@@ -108,6 +117,238 @@ def _check_adr_edges(store: Path, decides: list[str], reverses: str) -> None:
                       + [{"from": new, "to": r, "type": "supersedes"} for r in [reverses] if r], {new: "ADR"})
 
 
+# What Windows answers for a moment while an indexer, an antivirus or another reader holds a file: tried again. The rest
+# (a full disk, a read-only file system) is not, and is said at once.
+TRANSIENT = frozenset({errno.EINVAL, errno.EACCES, errno.EPERM, errno.EBUSY, errno.EAGAIN})
+TRY_S, MOVE_S = 2.0, 1.0   # how long one layer file is tried, the first second to move the new one in its place
+LOCK_TTL, LOCK_WAIT = 60.0, 20.0
+# The files of one ADR together, past which each gets two tries: the next adr new waits on them. A file cut short has
+# its own TRY_S to be put back.
+ALL_S = LOCK_WAIT / 2
+
+
+@contextlib.contextmanager
+def _store_lock(store: Path):
+    """One ``brain adr new`` at a time on a store (a lease of BRAIN_HOME/locks): its log and its edges files are read,
+    then written whole. A lock that cannot be had is said and done without: never a refusal."""
+    key = hashlib.sha256(os.path.normcase(str(store.resolve())).encode("utf-8")).hexdigest()[:12]
+    lock = filelock.Lock(f"graph-{key}", LOCK_TTL, what="brain adr new (a store's log and edges)")
+    try:
+        lock.acquire(wait=LOCK_WAIT)
+    except (filelock.Held, filelock.LockError, OSError) as exc:
+        print(f"brain: warning: {exc}: written without the lock", file=sys.stderr)
+        yield
+        return
+    with lock:
+        yield
+
+
+def _patiently(do, until: float | None = None):
+    """``do()``, tried again until ``until`` (a monotonic time; :data:`TRY_S` seconds by default) while the system
+    refuses it for a moment (:data:`TRANSIENT`); once more at least, for a machine that takes that long to read the
+    store."""
+    until, pause, tried = time.monotonic() + TRY_S if until is None else until, 0.05, False
+    while True:
+        try:
+            return do()
+        except OSError as exc:
+            if exc.errno not in TRANSIENT or tried and time.monotonic() + pause > until:
+                raise
+        time.sleep(pause)
+        pause, tried = min(2 * pause, 0.4), True
+
+
+def _append(store: Path, group: list[dict], name: str, note: str, types: dict[str, str], move_until: float) -> None:
+    """``group`` at the end of the layer file ``name``, by graph.append_edges on a copy of it, put in its place in one
+    move: a write refused or cut anywhere leaves the file as it was. A file another writer changed meanwhile is read
+    again (EAGAIN: :func:`_patiently`); one a reader still holds open at ``move_until``, which Windows then refuses to
+    replace, is written in place."""
+    graph.check_edges(store, group, types)   # against the store's own nodes, which the copy does not hold
+    path = graph.layer_file(store, name)
+    path = path.resolve() if path.is_symlink() else path   # the file itself is written, never the link
+    before = path.read_bytes() if path.is_file() else None
+    if before is not None and not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, "read-only", str(path))
+    with tempfile.TemporaryDirectory(prefix="brain-adr-") as tmp:
+        copy = Path(tmp)
+        for rel in ("schema.yaml", graph.WORK_EDGES, name):   # the work layer's: the line ends of a new file
+            (copy / rel).parent.mkdir(exist_ok=True)
+            if (store / rel).is_file():
+                shutil.copyfile(store / rel, copy / rel)
+        graph.append_edges(copy, group, name, note)
+        after = (copy / name).read_bytes()
+    path.parent.mkdir(exist_ok=True)
+    fresh = path.with_name(f".{path.name}.{os.getpid()}.tmp")   # beside it: a move within one disk
+    try:
+        fresh.write_bytes(after)
+        if before is not None:
+            shutil.copymode(path, fresh)
+        moved = _moved(fresh, path, before, move_until)
+    except BaseException:
+        _drop(fresh)
+        raise
+    if not moved:
+        _in_place(path, before or b"", after, fresh)
+
+
+def _drop(fresh: Path) -> None:
+    with contextlib.suppress(OSError):
+        fresh.unlink(missing_ok=True)
+
+
+def _moved(fresh: Path, path: Path, before: bytes | None, until: float) -> bool:
+    """``fresh`` put in ``path``'s place, which still holds ``before`` (else EAGAIN: another writer changed it); False
+    when a reader still holds it open at ``until``."""
+    pause = 0.05
+    while True:
+        if (path.read_bytes() if path.is_file() else None) != before:
+            raise BlockingIOError(errno.EAGAIN, "changed by another writer meanwhile", str(path))
+        try:
+            os.replace(fresh, path)
+            return True
+        except PermissionError:
+            if time.monotonic() + pause > until:
+                return False
+        time.sleep(pause)
+        pause = min(2 * pause, 0.4)
+
+
+def _in_place(path: Path, before: bytes, after: bytes, fresh: Path) -> None:
+    """``after`` written over ``before``; a write cut short, by the system or by an interrupt, is put back (what holds
+    anything but the start of ``after`` is another writer's: left), and one refused once whole is done. ``fresh``, the
+    whole copy, goes once ``path`` is known to be whole."""
+    try:
+        path.write_bytes(after)
+    except BaseException as exc:
+        until, cut = time.monotonic() + TRY_S, False
+        try:
+            now = _patiently(lambda: path.read_bytes() if path.exists() else before, until)
+            cut = now not in (before, after) and after.startswith(now)
+            if cut:
+                _patiently(lambda: path.write_bytes(before), until)
+        except BaseException as left:   # a second interrupt too
+            why = getattr(left, "strerror", "") or str(left) or type(left).__name__
+            said = (f"cut short, and not put back ({why}): its whole content is in {fresh.name}, beside it" if cut else
+                    f"maybe cut short, it cannot be read ({why}): compare it with {fresh.name}, beside it, the whole "
+                    "content it was to have")
+            if isinstance(exc, OSError) and isinstance(left, OSError):
+                raise OSError(errno.EIO, said) from left
+            print(f"brain: {path}: {said}", file=sys.stderr)
+            raise (exc if isinstance(left, OSError) else left) from None   # the interrupt goes on
+        if now != after or not isinstance(exc, OSError):
+            _drop(fresh)
+            raise
+    _drop(fresh)
+
+
+def _slot(edge: dict) -> tuple:
+    """What an edge takes: a pair of nodes holds one edge, and one premise of each type (graph.link)."""
+    etype = edge.get("type")
+    return edge.get("from"), edge.get("to"), etype if etype in graph.PREMISE_EDGES else ""
+
+
+def _held_edges(store: Path) -> dict[tuple, tuple[dict, str]]:
+    """{slot: (edge, file)} of the store's edges; GraphError when a layer does not read."""
+    out = {}
+    for f in [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]:
+        try:
+            out.update({_slot(e): (e, f.name) for e in graph.load_yaml_list(f) if isinstance(e, dict)})
+        except (ValueError, graph._yaml().YAMLError) as exc:   # ValueError: not UTF-8
+            raise graph.GraphError(f"{f}: not readable, nothing written: {' '.join(str(exc).split())}") from exc
+    return out
+
+
+class _Edges:
+    """The new ADR's edges, written once its log is: one write per layer file, not one per edge. Nothing here raises:
+    ``written``, and ``missing``: (edge, its file, why) of each edge the store does not hold."""
+
+    def __init__(self, store: Path, new: str, today: str = "", pending: tuple = (), held: dict | None = None) -> None:
+        self.store, self.types = store, dict.fromkeys([new, *pending], "ADR")
+        self.note = f"{today or date.today().isoformat()}: {new} (brain adr new)"
+        self.held = held or {}   # the edges the store had before this ADR
+        self.left = ALL_S   # the time left to all its files
+        self.written: list[dict] = []
+        self.missing: list[tuple[dict, str, str]] = []
+
+    def write(self, edges: list[dict], file: str) -> list[dict]:
+        """The edges of ``edges`` written to ``file`` (a node with files of its own: to its edges file)."""
+        groups: dict[str, list[dict]] = {}
+        now = time.monotonic()
+        end = now + self.left
+        until = min(now + TRY_S, end)   # for the reads of all of them
+        for e in edges:
+            have, there = self.held.get(_slot(e), ({}, ""))
+            if have:   # an ADR written again after its log was put back: never a second edge
+                said = f"already linked ({have.get('type')} in {there})"
+                same = e["type"] not in graph.PREMISE_EDGES or (have.get("props") or {}) == (e.get("props") or {})
+                if have.get("type") == e["type"] and same:
+                    print(f"note: {e['from']} -> {e['to']}: {said}, kept as it is", file=sys.stderr)
+                else:
+                    self._miss([e], file, f"{said}, with other values" if have.get("type") == e["type"] else said)
+                continue
+            try:
+                own = _patiently(lambda src=e["from"]: graph._own_edges_file(self.store, src)
+                                 if file == graph.WORK_EDGES else "", until)
+            except OSError as exc:
+                self._miss([e], file, exc)
+                continue
+            groups.setdefault(own or file, []).append(e)
+        done = []
+        for name, group in groups.items():
+            now = time.monotonic()
+            move_until = min(now + MOVE_S, end)
+            try:
+                _patiently(lambda g=group, n=name, t=move_until: _append(self.store, g, n, self.note, self.types, t),
+                           min(now + TRY_S, end))
+            except (graph.GraphError, OSError, ValueError, graph._yaml().YAMLError) as exc:
+                self._miss(group, name, exc)
+            else:
+                done += group
+        self.left = max(0.0, end - time.monotonic())
+        self.written += done
+        return done
+
+    def _miss(self, group: list[dict], file: str, why) -> None:
+        if isinstance(why, OSError):
+            why = f"{why.strerror or why} (OSError {why.errno})"
+        self.missing += [(e, file, " ".join(str(why).split())) for e in group]
+
+
+def _how(edge: dict, file: str, brain: str) -> str:
+    """The command that adds an edge ``brain adr new`` could not write (its values quoted for a POSIX shell)."""
+    if edge["type"] not in graph.PREMISE_EDGES:
+        own = file == graph.WORK_EDGES or file == f"edges/{edge['from']}.yaml"
+        return (f"{brain} item link {edge['from']} {edge['type']} {edge['to']}"
+                + ("" if own else f" --edges-file {shlex.quote(file)}"))
+    props = "".join(f" --{k}={shlex.quote(str(v))}" for k, v in (edge.get("props") or {}).items())
+    return f"{brain} decision premise add {edge['from']} --{edge['type'].replace('_', '-')} {edge['to']}{props}"
+
+
+def _say_missing(args, new: str, missing: list[tuple[dict, str, str]]) -> None:
+    """Each edge of ``new`` that is not written, on stderr, with why and the command that adds it."""
+    whys = dict.fromkeys(f"{file}: {why}" for _, file, why in missing)
+    brain = "brain" + "".join(f" --{k} {shlex.quote(str(getattr(args, k)))}" for k in ("root", "project", "store")
+                              if getattr(args, k, None))
+    print(f"brain: {len(missing)} edge(s) of {new} not written ({'; '.join(whys)}); the ADR is in its log: run brain "
+          "sync, then add each:", file=sys.stderr)
+    for edge, file, why in missing:
+        if why.startswith("already linked"):   # the edge that holds its place goes first
+            print(f"  {brain} " + (f"decision premise rm {edge['from']} {edge['to']} --type {edge['type']}"
+                                   if edge["type"] in graph.PREMISE_EDGES else
+                                   f"item unlink {edge['from']} {edge['to']}"), file=sys.stderr)
+        print(f"  {_how(edge, file, brain)}", file=sys.stderr)
+
+
+def _distinct(planned: list[tuple[str, str, dict]]) -> list[tuple[str, str, dict]]:
+    """The premises asked for, one given twice kept once; PremiseError when it is given with two different values."""
+    from .. import premises
+    out: dict[tuple[str, str], dict] = {}
+    for etype, target, props in planned:
+        if out.setdefault((etype, target), props) != props:
+            raise premises.PremiseError(f"{target}: given twice as {etype}, with different values")
+    return [(etype, target, props) for (etype, target), props in out.items()]
+
+
 def _affect_rows(root: Path, store: Path, supersedes: str, decides: list[str], given: set[str]) -> list[dict]:
     """What brain decision impact finds one level from what the new ADR changes (the ADR it supersedes, as removed;
     the nodes it decides, as changed), read before any edge of the new ADR is written (the store still loads); an id
@@ -128,11 +369,14 @@ def _affect_rows(root: Path, store: Path, supersedes: str, decides: list[str], g
     return [r for r in rows if r["id"] not in given and r["edge"] not in ("affects", "supersedes")]
 
 
-def _computed_affects(store: Path, new: str, rows: list[dict], today: str) -> tuple[list[dict], list[str]]:
-    """The affects edges of ``rows`` (an effect of v1) written from the new ADR, and the ids to review."""
+def _computed_affects(store: Path, new: str, rows: list[dict], today: str,
+                      out: _Edges | None = None) -> tuple[list[dict], list[str]]:
+    """The affects edges of ``rows`` (an effect of v1) written from the new ADR, in one write, and the ids to
+    review."""
     from .. import decisionimpact as di
     from .. import premises
-    written, review = [], []
+    out = out or _Edges(store, new, today)
+    edges, review = [], []
     for r in rows:
         if r["id"] == new:
             continue
@@ -146,11 +390,37 @@ def _computed_affects(store: Path, new: str, rows: list[dict], today: str) -> tu
             review.append(r["id"])
             continue
         try:
-            written.append(premises.add(store, new, premises.AFFECTS, r["id"], {"effect": r["effect"], "via": r["via"]},
-                                        today=today, via="brain adr new", pending={new}))
+            edges.append(premises.check_add(store, new, premises.AFFECTS, r["id"],
+                                            {"effect": r["effect"], "via": r["via"]}, pending={new}))
         except premises.PremiseError:   # already written (a re-run): kept as it is
             continue
-    return written, review
+    return out.write(edges, premises.FILE), review
+
+
+def _write_adr(args, root: Path, store: Path, path: Path, fields: dict, decides: list[str],
+               planned: list[tuple[str, str, dict]]) -> tuple[dict, _Edges, list[str]]:
+    """The ADR in its log, then its edges, every one checked before the log is written: (what notes.adr_new wrote,
+    the edges written and missing, the ids to review)."""
+    from .. import premises
+    edged = planned or decides or args.reverses
+    held = _held_edges(store) if edged else {}   # a layer that does not read is said here, before the log is written
+    premise_edges = [premises.check_add(store, premises.PENDING_ADR, etype, target, props,   # its id: not known yet
+                                        pending={premises.PENDING_ADR}) for etype, target, props in planned]
+    out = notes.adr_new(path, args.title or "", fields, day=args.date, reverses=args.reverses or "")
+    new, old = out["id"], out["supersedes"]
+    rows = [] if args.no_affects else _affect_rows(root, store, old, decides,
+                                                   {t for e, t, _ in planned if e == premises.AFFECTS})
+    edges = _Edges(store, new, args.date or "", (old,) if old else (), held)
+    edges.write([{"from": new, "to": old, "type": "supersedes"}] * bool(old)
+                + [{"from": t, "to": new, "type": "decided_by"} for t in decides], args.edges_file)
+    edges.write([{**e, "from": new} for e in premise_edges], premises.FILE)
+    review = []
+    try:
+        _, review = _patiently(lambda: _computed_affects(store, new, rows, args.date or "", edges))
+    except (graph.GraphError, OSError, ValueError, graph._yaml().YAMLError) as exc:   # a bonus: said, the rest stands
+        print(f"brain: warning: the computed affects are not written: {type(exc).__name__}: {exc} (brain decision "
+              f"impact {new} lists them)", file=sys.stderr)
+    return out, edges, review
 
 
 def cmd_adr(args, root: Path) -> int:
@@ -163,39 +433,23 @@ def cmd_adr(args, root: Path) -> int:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
     store = _store(args, root)
-    review: list[str] = []
     from .. import premises
     try:
         rests, revisits = premises.parse_rests(args.rests_on), premises.parse_revisits(args.revisit_when)
     except premises.PremiseError as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
+    decides = list(dict.fromkeys(args.decides or []))
     try:
         if not (store / "schema.yaml").is_file():   # checked before anything is written, as every edge is
             raise graph.GraphError(f"{store}: no graph store here (no schema.yaml): brain init, or --store")
-        _check_adr_edges(store, args.decides or [], args.reverses or "")   # before writing: every edge possible
-        if args.decides or args.reverses:   # the edges' file, checked before the log is written
+        _check_adr_edges(store, decides, args.reverses or "")   # before writing: every edge possible
+        if decides or args.reverses:   # the edges' file, checked before the log is written
             graph.layer_file(store, args.edges_file)
         planned = [(premises.REST, t, p) for t, p in rests] + [(premises.REVISIT, t, p) for t, p in revisits]
         planned += [(premises.AFFECTS, t, p) for t, p in _explicit_affects(args.affects)]
-        pending = {premises.PENDING_ADR}   # the new ADR's id, not known before the log is written
-        for etype, target, props in planned:   # every premise checked before the log is written
-            premises.check_add(store, premises.PENDING_ADR, etype, target, props, pending=pending)
-        out = notes.adr_new(path, args.title or "", fields, day=args.date, reverses=args.reverses or "")
-        rows = [] if args.no_affects else _affect_rows(root, store, out["supersedes"], args.decides or [],
-                                                       {t for e, t, _ in planned if e == premises.AFFECTS})
-        edges = []
-        if out["supersedes"]:
-            edges.append(graph.link(store, out["id"], "supersedes", out["supersedes"], args.edges_file,
-                                    pending={out["id"], out["supersedes"]}, via="brain adr new"))
-        for target in args.decides or []:
-            edges.append(graph.link(store, target, "decided_by", out["id"], args.edges_file, pending={out["id"]},
-                                    via="brain adr new"))
-        for etype, target, props in planned:
-            edges.append(premises.add(store, out["id"], etype, target, props, today=args.date or "",
-                                      via="brain adr new", pending={out["id"]}))
-        computed, review = _computed_affects(store, out["id"], rows, args.date or "")
-        edges += computed
+        with _store_lock(store):
+            out, edges, review = _write_adr(args, root, store, path, fields, decides, _distinct(planned))
     except (notes.NotesError, graph.GraphError, premises.PremiseError) as exc:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
@@ -203,9 +457,9 @@ def cmd_adr(args, root: Path) -> int:
         print(f"brain: {exc.filename or path}: {exc.strerror or exc}", file=sys.stderr)
         return 1
     where = path.name if out["file"] == path else f"{path.stem}/{out['file'].name} (a fragment of {path.name})"
-    print(f"adr: {out['id']} appended to {where}" + (f"; {len(edges)} edge(s)" if edges else "")
+    print(f"adr: {out['id']} appended to {where}" + (f"; {len(edges.written)} edge(s)" if edges.written else "")
           + "; then brain sync and brain check")
-    affected = [e for e in edges if e.get("type") == "affects"]
+    affected = [e for e in edges.written if e.get("type") == "affects"]
     if affected:
         print(f"affects ({len(affected)}): " + ", ".join(f"{e['to']} {e['props']['effect']}" for e in affected))
     if not args.no_affects and review:
@@ -213,12 +467,14 @@ def cmd_adr(args, root: Path) -> int:
               + (" ..." if len(review) > 8 else ""))
     if out["todo"]:
         print(f"brain: warning: fields left TODO: {', '.join(out['todo'])} (fill them before the commit)")
+    if edges.missing:
+        _say_missing(args, out["id"], edges.missing)
+        return 1
     return 0
 
 
 def cmd_pin(args, root: Path) -> int:
     """``brain adr pin``: a decision pinned to the code it governs (brain.pins)."""
-    from datetime import date
     try:
         pin, verb = pins.add(_project(args, root), args.id, list(args.touches or []), _text(args.holds) or "",
                              args.date or date.today().isoformat(), alias=args.alias or "")

@@ -19,6 +19,32 @@ prepares: a POSIX script that needs nothing but a shell. It says what the machin
 prints the owner's gestures in the order they are done, and **changes nothing**: it never runs `sudo`, never
 downloads, never writes a file. Run it on the machine it checks, as the user who will work there.
 
+## The first start: `start.sh`
+
+A new machine cannot clone your brain, a private repo, before the GitHub login, and `gh` may not be there to do it. The
+engine is public, so git alone starts everything:
+
+```sh
+git clone --branch vX.Y.Z https://github.com/RoJLD/brain.git ~/brain-engine
+sh ~/brain-engine/packages/brain/installer/start.sh --repo OWNER/REPO            # the plan
+sh ~/brain-engine/packages/brain/installer/start.sh --repo OWNER/REPO --apply
+```
+
+`--apply` does, in order, and stops at the first failure:
+
+1. the user-home installs the preflight prints (PowerShell, `gh`), run as printed: the pins stay in `preflight.sh`;
+2. `gh auth login` in your browser, when `gh` is not logged in, then `gh auth setup-git`. On a server, log in first with
+   a limited token (gesture 2 below): the login is then found done;
+3. your brain's clone, into `--personal DIR` (default `~/REPO`); a clone already there is left as it is;
+4. the engine's tag, verified against your brain's `allowed_signers` as the installer does: only an SSH signature by one
+   of those keys passes, on a tag object that names the tag itself. Anything else stops it: another key, no signature, an
+   OpenPGP or X.509 signature your keyring knows, another tag's object under this name. Several release tags on that
+   commit are each checked. A check that cannot run (no `ssh-keygen`, no keys, not at a tag) is a `warn` line;
+5. the preflight again, with what is left to you: the root line, then the installer's plan and its `-Apply`.
+
+It never runs `sudo` nor the installer, and takes no secret: `gh` does the login. Run it again after a stop: what is
+done is skipped. The preflight itself still changes nothing.
+
 ## Get it and run it
 
 With git, from a clone of the engine at its tag (verify the tag first when you hold your brain's `allowed_signers`:
@@ -269,7 +295,11 @@ the vendor's own release (PowerShell's `hashes.sha256`, in UTF-16; `gh`'s `gh_<v
   pinned by digest), then on Ubuntu its root line run as root, its home installs as a plain user, the preflight again
   (`ready`, exit 0, and the list of the home's files the same before and after it, with the real `pwsh` and `gh` in
   place) and the installer's plan under the home `pwsh`.
-- `shellcheck --shell=sh` on both scripts.
+- `tests/test_start.py`: `start.sh` beside a chosen preflight, with stubs of `gh`, `curl` and `sudo` and a real git: the
+  plan writes nothing, each failure stops what follows (either of the real preflight's two installs too), a second run
+  repeats nothing, a tag signed by another key, by a key of the machine's keyring or under another tag's name is
+  refused. The browser login itself is not tested.
+- `shellcheck --shell=sh` on the three scripts.
 
 Measured on 2026-12-09 in a bare Ubuntu 24.04 container: one root line (`git python3 python3-venv libicu-dev curl
 cron`), then PowerShell 7.6.11 and `gh` 2.106.1 in a plain user's home with no sudo, then `ready` with nothing written

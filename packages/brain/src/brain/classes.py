@@ -149,6 +149,8 @@ ENGINE_STORES = {
     "handover": Known("$BRAIN_HOME/handover", "sealed", "truth-local",
                       "the hand-over notes and their mirror, who took which (successions.json: "
                       "brain.handoverclaim), the cockpit's launch scripts"),
+    "owner": Known("$BRAIN_HOME/owner", "sealed", "truth-local",
+                   "this machine's switch of the push-back (pushback.json: brain owner pushback)"),
     "inbox": Known("$BRAIN_HOME/inbox", "sealed", "log", "the owner's messages to sessions"),
     "features": Known("$BRAIN_HOME/features", "sealed", "derived", "the feature stores' indexes (sqlite)"),
     "notes-index": Known("$BRAIN_HOME/notes-index", "sealed", "derived",

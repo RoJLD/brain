@@ -72,16 +72,17 @@ def test_a_name_changed_in_the_middle_hides_nothing_around_it(ada, make_repo):
 def test_a_document_s_sentence_is_refused_in_a_file_a_message_and_a_pr(ada, make_repo, monkeypatch, tmp_path, capsys):
     make_repo.commit(ada.engine, {"docs/a.md": "# A\n\nIntro.\n" + SENTENCE.replace(" since", "\nsince").upper() + "\n"},
                      msg=f"Pour slower\n\n{SENTENCE}")
-    assert sorted(findings(ada)) == [("copied", "<message>", 3), ("copied", "docs/a.md", 4)]
+    commits = [("copied", "<message>", 3), ("copied", "docs/a.md", 4)]
+    assert sorted(findings(ada)) == commits
     body = tmp_path / "body.md"
     body.write_text(f"Fixes the pour.\n\n{SENTENCE}\n", encoding="utf-8")
-    run_git(ada.engine, "update-ref", "refs/remotes/origin/feat/pour", "HEAD")   # the commits pushed: the body is left
-    assert findings(ada, pr_body=body.read_text(encoding="utf-8")) == [("copied", "<PR body>", 3)]
+    run_git(ada.engine, "update-ref", "refs/remotes/origin/feat/pour", "HEAD")   # the commits pushed: still read
+    assert sorted(findings(ada, pr_body=body.read_text(encoding="utf-8"))) == [("copied", "<PR body>", 3), *commits]
     assert cli.main(["check", "--public", "--repo", str(ada.engine), "--history", "--pr-body", str(body)]) == 1
     assert "<PR body>:3: copied: 12 words or more of a document of orchard" in capsys.readouterr().out
     monkeypatch.setattr(public, "gh_prs", lambda repo, slug, branch: [
         {"number": 7, "title": "Pour slower", "body": f"Why.\n{SENTENCE}\nby Ada"}] if branch == "feat/pour" else [])
-    assert sorted(findings(ada)) == [("copied", "<PR 7>", 2), ("denied", "<PR 7>", 3)]
+    assert sorted(findings(ada)) == [("copied", "<PR 7>", 2), *commits, ("denied", "<PR 7>", 3)]
 
 
 def test_a_pr_s_contract_line_may_name_its_decision(ada, make_repo):

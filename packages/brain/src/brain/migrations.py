@@ -89,6 +89,7 @@ FORMATS: tuple[Format, ...] = (
     Format("claims", "claims/held.json", "claims", 1, "brain.claims.held_file"),
     Format("night", "night/queue.json", "night", 1, "brain.nightqueue.queue_file"),
     Format("successions", "handover/successions.json", "handover", 1, "brain.handoverclaim.state_file"),
+    Format("pushback", "owner/pushback.json", "owner", 1, "brain.pushback.state_file"),
 )
 BY_ID = {f.id: f for f in FORMATS}
 # The stateio.load callers whose files are not migrated, and why (tests/test_migrate.py).

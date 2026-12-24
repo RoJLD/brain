@@ -19,7 +19,11 @@ USAGE = """\
                  and cost at API prices by project,
                  item, pr, class, kind, theme, milestone, model, provider, harness, account (where a session ran:
                  the model's provider, the tool that ran it and the account's alias, config.json usage.accounts),
-                 phase, tool, command, skill, session, family (a session and its sub-sessions), workflow (each
+                 phase, tool, command, skill, session, family (a session and its sub-sessions), tree (each session with
+                 its own cost, its sub-agents' and its children's, at every level), wave and version (the items of a
+                 wave and the sessions that serve it without one: coordination, reviews; a version adds the waves that
+                 ship as it; an item counts in the wave that holds it now; what cannot be attributed is a row of its
+                 own; --all for the sessions other projects ran for a wave), workflow (each
                  workflow run: its agents, phases and launching session), agent (the subagents' and workflow agents'
                  labels), day or week, with the distribution per
                  unit (median, p25-p75, p90), whose the cost is (main threads, subagents, workflows: their
@@ -166,7 +170,10 @@ def register(sub, ctx) -> None:
     us.add_argument("--until", help="the same, excluded (default: now)")
     us.add_argument("--by", choices=(*cost.DIMS, *spend.DIMS), default="summary",
                     help="one breakdown (default: a summary of project, item, class, phase, tool, command, the "
-                         "workflow runs when there are any, and the script candidates; workflow: each workflow run; "
+                         "workflow runs when there are any, and the script candidates; tree: each session's own cost, "
+                         "its sub-agents' and its children's, at every level (--top N: the N costliest under each); wave, "
+                         "version: a wave's items and the sessions that serve it without one, a version's waves, what "
+                         "cannot be attributed apart; workflow: each workflow run; "
                          "agent: each subagent's or workflow agent's label; role: the agents by role (a workflow agent's label "
                          "before its colon, else its phase; a subagent's type) with each model's count and those off "
                          "config.json brief.agent_models; provider, harness, account: where the "

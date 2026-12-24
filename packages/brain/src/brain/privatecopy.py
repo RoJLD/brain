@@ -1,5 +1,5 @@
 """The text a push would copy out of a private repo (wi-brain-public-check-host-and-private-text): ``brain check --public
---history`` compares what the commits to push add, their messages and the PR's title and body with the private repos of
+--history`` compares what the commits it reads add, their messages and the PR's title and body with the private repos of
 the registry that are on this machine, and refuses a passage of
 
 - :data:`SUBJECT_WORDS` words or more of one of their commit subjects (every branch; git's own « Merge ... » and

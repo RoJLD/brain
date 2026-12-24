@@ -28,9 +28,10 @@ through the notification channels (brain.notify) per level. Every source is read
              brain.budget; ST-4): warn, error from 90 %; carried as engine is.
   child      a child session stalled mid-lot (brain.childwatch, wi-brain-child-stalled-alert): not archived, silent
              CHILD_HOURS (3) or more, waiting on no one, with work unfinished (files modified, commits pushed nowhere,
-             a PR open): key ``child:<id>``, warn when its process stopped (mid-turn, on an API error or a usage
-             refusal, or no transcript here), info when its turn ended cleanly; carried as engine is; probed, never
-             with ``--quick``.
+             a PR open): key ``child:<id>``. Its process stopped (mid-turn, on an API error or a usage refusal, or no
+             transcript here): error when commits or files are nowhere but in its folder, warn when its work is
+             pushed; info when its turn ended cleanly. A folder git cannot read keeps the alert as last known;
+             carried as engine is; probed, never with ``--quick``.
   probe      this machine's dependency probes (brain.depprobes, config.json ``probes``) that are not OK: key
              ``probe:<name>``, at the probe's level; carried as engine is. The pass (``brain alerts`` without
              ``--quick``) runs them; a view reads their last run.
@@ -61,6 +62,11 @@ through the notification channels (brain.notify) per level. Every source is read
              pinned release holds it (brain.ready, wi-brain-dependency-ready-alert): info, key ``ready:<item>``
              (``levels: {ready: ...}``), in a wave or in none. Read from the stores' files and git, every store of
              the registry once a run; never with ``--quick``.
+  green-pr   the open PRs of the registry's repos that are green, reviewed and without conflict, and that no one merges
+             (brain.greenprs, wi-brain-green-pr-waiting): one alert, key ``green-prs``, warn once one has waited an
+             hour, with each one's wait and whose word it needs; info when none is known to wait and a repo could not
+             be read; carried as engine is. The pass (``brain alerts`` without ``--quick``) asks gh, a repo that was
+             read not again for half an hour, one that was not at each pass; a view reads the last readings.
   loop       a macro loop of the root's loops.yaml whose last run is two periods old or more (brain.loops, LC-9):
              warn, key ``loop:<id>`` (``levels: {loop: ...}``); read offline, the root's owner only.
 
@@ -117,9 +123,10 @@ FILE_DAYS = 7         # a writer's latest block of a Markdown alert file stays o
 ERROR_HOURS = 24      # an error event without a later successful run of its task
 ENGINE_FAILS = 3      # the engine's errors of one task and class in ERROR_HOURS that raise an alert
 MONTHS = 2            # the event files read: this month's and the one before
-SHOWN = 3             # alerts named in brain status's row
+KEY_MAX = 200         # an alert's key at most (event.schema.json)
+SHOWN = 3            # alerts named in brain status's row
 SOURCES = ("scheduler", "ledger", "stack", "code-index", "audit", "events", "file", "engine", "session", "probe",
-           "checkout", "branch", "premise", "loop", "child", "sampler", "ready")
+           "checkout", "branch", "premise", "loop", "child", "sampler", "ready", "green-pr")
 CHECKOUT_TIMEOUT = 10.0   # seconds a main checkout's git status may take
 CHECKOUT_SHOWN = 3        # the files a dirty checkout's alert names
 MASTER_HOURS = 6      # a master the session tree does not know: its watch state written this recently is a live one's
@@ -154,6 +161,13 @@ class AlertsError(Exception):
     """A bad alerts: entry in the registry (exit code 2)."""
 
 
+def clean_key(text: str) -> str:
+    """An alert's key as the event schema takes it, each run of spaces written ``-``: a key is made of a task's or a
+    repo's name, which may hold one. Refused by the schema, it stopped the pass at the history: its alerts were sent,
+    not recorded, and sent again by the next pass."""
+    return "-".join(text.split())[:KEY_MAX]
+
+
 @dataclass
 class Alert:
     project: str
@@ -164,6 +178,9 @@ class Alert:
     message: str
     since: str = ""    # when it started, when known (UTC, ISO)
     code: int | str | None = None
+
+    def __post_init__(self):
+        self.key = clean_key(self.key)
 
     def to_json(self) -> dict:
         return {k: v for k, v in asdict(self).items() if v not in (None, "")}
@@ -652,8 +669,8 @@ def event_alerts(cfg: Config, events: list[dict], now: datetime) -> list[Alert]:
     last: dict[str, dict] = {}
     first: dict[str, str] = {}
     for ev in events:
-        if ev.get("kind") == "alert" and ev.get("key"):
-            k = str(ev["key"])
+        k = clean_key(str(ev.get("key") or "")) if ev.get("kind") == "alert" else ""   # read, never validated: folded as kept
+        if k:
             if ev.get("state") == "resolved":
                 first.pop(k, None)
             else:
@@ -854,12 +871,26 @@ def master_alerts(cfg: Config, now: datetime) -> list[Alert]:
     return out
 
 
-def child_alerts(cfg: Config, rows) -> list[Alert]:
-    """A child stalled mid-lot (brain.childwatch.stalled rows; None when not probed): key ``child:<id>``."""
+def child_alerts(cfg: Config, rows, last_open: dict | None = None) -> list[Alert]:
+    """A child stalled mid-lot (brain.childwatch.stalled rows): key ``child:<id>``. One whose folder or transcript
+    could not be read this pass keeps its last known alert (``last_open``, as a main checkout's) unless its turn is
+    known to have ended, so a slow disk neither resolves it nor rings a second time. ``rows`` None, a probe that
+    failed or was not run: every one keeps it."""
     from . import childwatch
-    return [Alert(cfg.project, f"child:{r['host_id'] or r['session']}", cfg.levels.get("child") or childwatch.level(r),
+    out = []
+    if rows is None:
+        return [Alert(cfg.project, key, was["level"], "child", was.get("subject") or "", was["message"],
+                      was.get("since") or "") for key, was in (last_open or {}).items()
+                if was.get("source") == "child" and was.get("level") in RANK and was.get("message")]
+    for r in rows:
+        a = Alert(cfg.project, f"child:{r['host_id'] or r['session']}", cfg.levels.get("child") or childwatch.level(r),
                   "child", r["name"] or r["host_id"] or r["session"], childwatch.describe(r))
-            for r in rows or []]
+        was = (last_open or {}).get(a.key) or {}
+        if r.get("error") and r["how"] != "idle" and was.get("message") \
+                and RANK.get(was.get("level"), -1) > RANK[a.level]:
+            a = Alert(cfg.project, a.key, was["level"], "child", a.subject, was["message"], was.get("since") or "")
+        out.append(a)
+    return out
 
 
 def probe_alerts(cfg: Config, rows) -> list[Alert]:
@@ -872,6 +903,17 @@ def probe_alerts(cfg: Config, rows) -> list[Alert]:
     return [Alert(cfg.project, f"probe:{r['name']}", cfg.levels.get("probe") or r.get("level") or "warn", "probe",
                   r["name"], depprobes.message(r), str(r.get("since") or ""))
             for r in rows if isinstance(r, dict) and r.get("name") and r.get("state") not in (None, "OK")]
+
+
+def green_pr_alerts(cfg: Config, data: dict, now: datetime) -> list[Alert]:
+    """The green PRs no one merges, in one alert (brain.greenprs's readings): key ``green-prs``."""
+    from . import greenprs
+    found = greenprs.alert(data, now)
+    if not found:
+        return []
+    level, message, since = found
+    return [Alert(cfg.project, greenprs.KEY, cfg.levels.get("green-pr") or level, "green-pr", "green PRs", message,
+                  since)]
 
 
 def carries_engine(p: projects.Project) -> bool:
@@ -1051,7 +1093,7 @@ def checkout_alerts(cfg: Config, rows, starts: dict[str, dict] | None = None,
     out = []
     for row in rows:
         if row.get("error"):
-            out.append(_unread(cfg, row, (last_open or {}).get(f"checkout:{row['repo']}") or {}))
+            out.append(_unread(cfg, row, (last_open or {}).get(clean_key(f"checkout:{row['repo']}")) or {}))
         elif row.get("files"):
             out.append(_dirty(cfg, row, starts or {}))
     return out
@@ -1204,11 +1246,13 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
         out += engine_alerts(cfg, now)
         out += hook_timeout_alerts(cfg, now)
         out += master_alerts(cfg, now)
-        out += child_alerts(cfg, child_rows)
+        out += child_alerts(cfg, child_rows, last_open)
         if probe_rows is None:
             from . import depprobes
             probe_rows = depprobes.last()["probes"]
         out += probe_alerts(cfg, probe_rows)
+        from . import greenprs
+        out += green_pr_alerts(cfg, greenprs.last(), now)
     seen, unique = set(), []
     for a in _sorted(out):
         if a.key not in seen:
@@ -1229,12 +1273,14 @@ def summary(alerts: list[Alert], last_pass: str | None) -> dict:
 def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None = None) -> dict:
     """{projects: [{project, found, open, counts, alerts, last_pass} or {project, found, error}], quick}: brain
     status's probes (stacks, code index, audit, main checkouts: brain.status.probed; none with ``quick``), the
-    scheduler and this machine's dependency probes (brain.depprobes: run and recorded when the brain's own project is
-    in scope; their last run with ``quick``), read once for every project."""
-    from . import depprobes, status  # here: brain.status imports this module
+    scheduler, this machine's dependency probes (brain.depprobes) and the green PRs that wait (brain.greenprs), both
+    run and recorded when the brain's own project is in scope (their last run with ``quick``), read once for every
+    project."""
+    from . import depprobes, greenprs, status  # here: brain.status imports this module
 
     if not quick and any(carries_engine(p) for p in projs):
-        depprobes.run()   # recorded: the brain's own project's alerts below read this run
+        depprobes.run()   # recorded: the brain's own project's alerts below read these two runs
+        greenprs.run(root)
     stack_reg, index = status._probes(root, quick)
     sched = {} if quick else read_scheduler(status._alert_configs(projs))
     last = state_load()
@@ -1329,7 +1375,11 @@ def _state_shape(data: dict) -> str:
 def state(write: bool = False) -> stateio.State:
     """The alerts already sent and the last pass on this machine, under brain.stateio's policy (set aside only to
     write)."""
-    return stateio.load(state_dir() / "state.json", known=STATE_V, check=_state_shape, aside=write)
+    loaded = stateio.load(state_dir() / "state.json", known=STATE_V, check=_state_shape, aside=write)
+    for row in loaded.data.values():   # another tool's keys, or an older engine's: compared and recorded as an alert's are
+        if isinstance(row, dict) and isinstance(row.get("open"), dict):
+            row["open"] = {k: was for k, was in ((clean_key(key), was) for key, was in row["open"].items()) if k}
+    return loaded
 
 
 def state_load() -> dict:

@@ -19,9 +19,10 @@ USAGE = """\
                  (direct and inherited) and its specs, the DDRs that name it; --history: its changes from git (a
                  replay of the store's history: a minute on a store of thousands of nodes and commits)
   brain item add ID --title T [--priority P1 [--reason R]] [--size S|M|L|XL --size-reason R] [--spec S]
-                 [--after ID]... [--milestone M] [--adr A] [--prop k=v]...   without --milestone, prints the
-                 milestone the signals suggest; a WorkItem is stamped props.created (today) and should carry a size,
-                 the writing session's judgement (S under ~0.3 h of active time, M ~0.8 h, L ~2 h, XL beyond: to
+                 [--after ID]... [--milestone M] [--adr A] [--prop k=v]...   without --milestone, the
+                 milestone the signals suggest is written as a proposal, not validated (props.milestone_proposed and
+                 its reason: brain milestone apply); a WorkItem is stamped props.created (today) and should carry a
+                 size, the writing session's judgement (S under ~0.3 h of active time, M ~0.8 h, L ~2 h, XL beyond: to
                  split); brain check warns on an open item written without one (brain.sizing); without --priority
                  (nor a priority_proposed prop), a WorkItem gets its priority proposed at zero token, not validated:
                  props.priority_proposed, its reason and priority_proposed_by score (brain.ranking.propose)
@@ -71,7 +72,7 @@ def cmd_item(args, root: Path) -> int:
                                   foreign=_foreign(root, store, [args.spec, *(args.after or []), args.milestone,
                                                                  args.adr]))
         elif args.item_cmd == "set":
-            node = graph.set_item(store, args.id, args.assign)
+            node = graph.set_item(store, args.id, milestones.given(store, args.id, args.assign))
         elif args.item_cmd == "unlink":
             edge, f = graph.unlink(store, args.id, args.to)
             print(f"unlink: {edge['from']} -{edge['type']}-> {edge['to']} removed from {f.name}; then brain sync and "
@@ -191,14 +192,15 @@ def cmd_clauses(args, root: Path) -> int:
 
 
 def _after_add(args, store: Path, node: dict) -> None:
-    """A new WorkItem's hints: the line that sizes it when it has no size, the milestone the signals suggest; then
-    its priority proposed when it was given none (brain.priorities.propose_new), after its edges are written."""
+    """A new WorkItem's hints: the line that sizes it when it has no size; then the milestone the signals suggest and
+    its priority, each written as a proposal when it was given none (brain.milestones.suggest, brain.priorities
+    .propose_new), after its edges are written."""
     props = node.get("props") or {}
     if not props.get("size"):
         print(f"size: none; give one (brain item set {node['id']} size=S|M|L|XL size_reason=...): S under ~0.3 h of "
               "active time, M ~0.8 h, L ~2 h, XL beyond (to split)")
     if not args.milestone and milestones.PROPOSED not in props:
-        _print_suggestion(store, node["id"])
+        _propose_milestone(store, node["id"])
     pr = priorities.propose_new(store, node["id"])
     if pr is not None:
         print(f"priority: none given; proposed {pr.priority}? ({pr.reason()}); not validated: {config.name_of()} "
@@ -317,17 +319,26 @@ def _foreign(root: Path, store: Path, ends: list) -> dict[str, str]:
     return crossstore.registry_ids(root, store)
 
 
-def _print_suggestion(store: Path, nid: str) -> None:
-    """The milestone the signals suggest for a new item (ADR 2026-11-01: proposed, never attached alone)."""
+def _propose_milestone(store: Path, nid: str) -> None:
+    """The milestone the signals suggest for a new open item, written as its proposal and said (ADR 2026-11-01:
+    proposed, never attached alone); nothing in a store with no milestone. A proposal that cannot be written is said:
+    the item is in the graph already."""
     ix = milestones.index(store)
-    if not ix.milestones:
+    rows = milestones.suggest(store, only=[nid], ix=ix) if ix.milestones else []
+    if not rows:   # closed from the start: no orphan
         return
-    s = ix.suggest(nid)
-    if s:
-        print(f"milestone: none; suggested {s.milestone}? ({s.reason}); keep it as a proposal: brain milestone "
-              f"suggest --write --only {nid}")
-    else:
+    s = rows[0].suggestion
+    if s is None:
         print("milestone: none, and no signal suggests one; brain milestone add when no milestone fits")
+        return
+    try:
+        milestones.suggest(store, only=[nid], write=True, ix=ix)
+    except (graph.GraphError, OSError) as exc:
+        print(f"milestone: none; suggested {s.milestone}? ({s.reason}), not written: {exc} (brain milestone suggest "
+              f"--write --only {nid})")
+        return
+    print(f"milestone: none given; proposed {s.milestone}? ({s.reason}); not validated: {config.name_of()} validates "
+          f"it with brain milestone apply --only {nid} --write (another: --set {nid}=MS)")
 
 
 def register(sub, ctx) -> None:

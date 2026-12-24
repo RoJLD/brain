@@ -3,13 +3,16 @@ skipped (it does not apply, or --skip); the gate exits 0 only when no step faile
 through the door refused alike), writes each step's log and verdict.json, and says three lines. git runs for real on
 a local repository with a local bare origin; the steps' brain commands go through a faked runner."""
 
+import contextlib
+import io
 import json
+import os
 import re
 import shutil
 from pathlib import Path
 
 import pytest
-from brain import cli, gate, review, ship, verdict
+from brain import brief, cli, gate, projects, review, ship, verdict
 from conftest import NO_LOCKS, git_init, run_git
 
 STAMPED = {"findings": 2, "fixed": 2, "contested": 0}
@@ -100,7 +103,7 @@ def test_every_step_green_passes_with_three_lines_and_the_logs(repo):
     lines = r.lines()
     assert len(lines) == 3
     assert lines[0].startswith("gate: PASSED 5/5 (clean, merge-check, review, audit, tests); skipped: views (no "
-                               "graph store), public (not a public repo); logs: ")
+                               "graph store), public (not a public repo), contract (no contract registry); logs: ")
     assert lines[1] == "failed: none" and lines[2].startswith("next: git push")
     logs = sorted(p.name for p in g.folder.iterdir())
     assert logs == ["1-clean.log", "2-merge-check.log", "3-review.log", "4-audit.log", "5-tests.log", "verdict.json"]
@@ -117,9 +120,36 @@ def _untracked(repo, fake):
     (repo / "new_module.py").write_text("B = 1\n", encoding="utf-8")
 
 
+def _merge_checks(fake):
+    """The runner's merge-check answered by the real command, in this process: git judges what is behind and lost."""
+    def real(cmd, cwd):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = cli.main([str(c) for c in cmd[3:]])
+        return ship.Result(rc, out.getvalue())
+    fake.rules["merge-check"] = real
+    return fake
+
+
+def _advance(repo, files, msg="main moves on"):
+    """A commit on origin/main past the branch's merge base; the branch checked out again."""
+    origin = repo.parent / "origin.git"
+    if not origin.exists():   # its own: the template's origin is every test's
+        shutil.copytree(run_git(repo, "remote", "get-url", "origin").strip(), origin, ignore=NO_LOCKS)
+        run_git(repo, "remote", "set-url", "origin", str(origin))
+    run_git(repo, "switch", "-q", "--detach", "origin/main")
+    for name, text in files.items():
+        (repo / name).write_text(text, encoding="utf-8")
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", msg)
+    run_git(repo, "push", "-q", "origin", "HEAD:main")
+    run_git(repo, "switch", "-q", "feat")
+
+
 def _behind(repo, fake):
-    fake.rules["merge-check"] = ship.Result(1, json.dumps({"base": "origin/main", "base_sha": "c" * 40,
-                                                           "behind": True, "lost": [], "lost_ids": []}))
+    """origin/main changed the line the branch changed: a conflict."""
+    _advance(repo, {"a.py": "A = 9\n"})
+    _merge_checks(fake)
 
 
 def _lost(repo, fake):
@@ -153,7 +183,7 @@ def _tests(repo, fake):
 FAILURES = {
     "clean": (_dirty, "file(s) changed or untracked", "git add -A"),
     "clean-untracked": (_untracked, "new_module.py", "git add -A"),
-    "merge-check": (_behind, "behind origin/main", "git merge origin/main"),
+    "merge-check": (_behind, "behind origin/main: 1 file(s) conflict", "git merge origin/main"),
     "merge-check-lost": (_lost, "1 line(s), node change(s) or id(s) of origin/main lost", "brain merge-check"),
     "merge-check-garbage": (_garbage, "not a git repo", "brain merge-check"),
     "review": (_no_stamp, "no review stamp for HEAD", "brain review stamp"),
@@ -179,6 +209,202 @@ def test_any_step_that_fails_fails_the_gate_with_its_reason_and_next_command(rep
     assert lines[0].startswith("gate: FAILED 4/5") and why in lines[1] and lines[1].startswith(f"failed: {name}: ")
     assert lines[2].startswith("next: ") and nxt in lines[2]
     assert Path(failed[0].log).is_file()
+
+
+# --- a branch behind the base (wi-brain-gate-before-push) ---
+
+def test_a_branch_merely_behind_passes_and_is_told_so(repo):
+    """Main moved on other files: no conflict and no rule asks for the merge, so the gate sends no one to make it."""
+    stamp(repo)
+    _advance(repo, {"b.py": "B = 1\n"})
+    fake = _merge_checks(Fake())
+    r = make(repo, fake).run()
+    step = by_name(r)["merge-check"]
+    assert r.ok and step.ok and step.told and not step.next
+    assert step.detail == ("behind origin/main by 1 commit(s), on other files only: no conflict, no rule asks for a "
+                           "merge; nothing lost")
+    lines = r.lines()
+    assert len(lines) == 3 and lines[1] == f"failed: none; to see: merge-check: {step.detail}"
+    assert lines[2].startswith("next: git push")
+    mb = run_git(repo, "merge-base", "HEAD", "origin/main").strip()
+    assert [c for c in fake.calls if "merge-check" in c][1].endswith(f"--base {mb} --no-fetch --json")
+
+
+def test_a_branch_behind_with_a_conflict_or_a_file_both_changed_is_sent_to_merge(repo):
+    stamp(repo)
+    _advance(repo, {"a.py": "A = 9\n"})
+    step = by_name(make(repo, _merge_checks(Fake())).run())["merge-check"]
+    assert step.ok is False and step.detail == "behind origin/main: 1 file(s) conflict with it (a.py)"
+    assert step.next == "git merge origin/main, resolve, commit, then brain gate"
+
+
+def test_a_file_both_changed_without_a_conflict_is_the_rule_of_merge_ready(repo):
+    """brain merge-ready refuses such a head (its fresh check): the gate says it before the push."""
+    body = "".join(f"{n}\n" for n in range(40))
+    _advance(repo, {"long.py": body}, "a long file")
+    run_git(repo, "merge", "-q", "--no-edit", "origin/main")
+    (repo / "long.py").write_text(body.replace("39\n", "39 the branch\n"), encoding="utf-8")
+    run_git(repo, "commit", "-q", "-am", "its end")
+    _TEMPLATE.pop(str(repo))   # a new HEAD
+    stamp(repo)
+    _advance(repo, {"long.py": "0 main\n" + body[2:]}, "its start")
+    step = by_name(make(repo, _merge_checks(Fake())).run())["merge-check"]
+    assert step.ok is False and step.detail == ("behind origin/main: it moved under 1 file(s) the branch changes "
+                                                "(long.py): brain merge-ready asks for the merge")
+
+
+def test_a_branch_behind_that_lost_what_it_had_merged_still_fails(repo):
+    """Merely behind now, but an earlier merge dropped a line of main's CHANGELOG: that check is not skipped."""
+    _advance(repo, {"CHANGELOG.md": "# Changelog\n\n- one\n"}, "one")
+    run_git(repo, "merge", "-q", "-s", "ours", "--no-edit", "origin/main")
+    _TEMPLATE.pop(str(repo))
+    stamp(repo)
+    _advance(repo, {"b.py": "B = 1\n"})
+    step = by_name(make(repo, _merge_checks(Fake())).run())["merge-check"]
+    assert step.ok is False and "of origin/main lost" in step.detail and "brain merge-check --base" in step.next
+
+
+def test_a_push_guard_s_rule_asks_for_the_merge_too(repo, monkeypatch):
+    from brain import mergecheck
+    stamp(repo)
+    _advance(repo, {"b.py": "B = 1\n"})
+    monkeypatch.setattr(mergecheck, "stale", lambda *a, **k: "the merge 1234 resolved x against a stale base")
+    step = by_name(make(repo, _merge_checks(Fake())).run())["merge-check"]
+    assert step.ok is False and step.detail.endswith("the merge 1234 resolved x against a stale base")
+
+
+def test_a_comparison_that_cannot_be_made_asks_for_the_merge_as_before(repo, monkeypatch):
+    from brain import mergeready
+    stamp(repo)
+    _advance(repo, {"b.py": "B = 1\n"})
+
+    def boom(*a):
+        raise mergeready.GateError("git merge-tree: too old")
+    monkeypatch.setattr(mergeready, "stale_files", boom)
+    step = by_name(make(repo, _merge_checks(Fake())).run())["merge-check"]
+    assert step.ok is False and "could not be compared (git merge-tree: too old)" in step.detail
+
+
+# --- the contract check the CI makes (wi-brain-gate-before-push) ---
+
+NEED = {"id": "cli", "change": "changed", "v": [None, None], "resolved": "",
+        "need": "needs a 'Contract: cli adr-<id>' line", "detail": []}
+
+
+def _contracts(repo, changes=(), stale=(), rc=None, body="", pr=True):
+    """The engine's repo as the gate sees it (a lock folder), its contract check and gh answered: the check resolves
+    ``changes`` when the PR's body it is given names a Contract line."""
+    from brain import contracts
+    lock = repo / contracts.LOCK_PATH
+    lock.mkdir(parents=True)
+    (lock / "_lock.json").write_text('{"v": 2}\n', encoding="utf-8")
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", "the lock")
+    _TEMPLATE.pop(str(repo), None)
+    stamp(repo)
+
+    def check(cmd, cwd):
+        given = Path(cmd[cmd.index("--pr-body") + 1]).read_text(encoding="utf-8") if "--pr-body" in cmd else ""
+        rows = [{**c, "resolved": "Contract: cli adr-x" if "Contract: cli adr-x" in given else c["resolved"]}
+                for c in changes]
+        bad = [c for c in rows if not c["resolved"]]
+        return ship.Result(rc if rc is not None else int(bool(bad or stale)),
+                           json.dumps({"against": "x", "base": "x", "lock_at_base": True, "stale": list(stale),
+                                       "changes": rows}) if rc != 2 else "", "brain contracts check: bad lock")
+    return Fake({"contracts check": check,
+                 "pr list": ship.Result(0, json.dumps([{"number": 5, "body": body}] if pr else []))})
+
+
+def test_a_contract_change_with_no_line_is_told_and_never_fails(repo):
+    fake = _contracts(repo, [NEED], pr=False)
+    r = make(repo, fake).run()
+    step = by_name(r)["contract"]
+    assert r.ok and step.ok and step.told   # it reports: a refusal waits for 1.0
+    assert step.detail == ("cli changed, no Contract line yet: put 'Contract: cli adr-<id>' in a commit or in the PR's "
+                           "body (the CI's contract check fails without it)")
+    assert f"to see: contract: {step.detail}" in r.lines()[1] and len(r.lines()) == 3
+    mb = run_git(repo, "merge-base", "HEAD", "origin/main").strip()
+    assert f"contracts check --against {mb} --repo-dir {repo} --json" in " ".join(fake.calls)
+
+
+def test_the_line_in_a_commit_or_in_the_open_pr_s_body_is_enough(repo):
+    fake = _contracts(repo, [{**NEED, "resolved": "Contract: cli adr-x", "need": ""}])
+    r = make(repo, fake).run()   # a commit's: the check itself reads them
+    step = by_name(r)["contract"]
+    assert step.ok and not step.told and step.detail == "1 contract change(s), each with its Contract line"
+    assert "to see" not in r.lines()[1] and not any("pr list" in c for c in fake.calls)   # no need to ask GitHub
+
+
+def test_the_open_pr_s_body_is_read_when_no_commit_has_the_line(repo):
+    fake = _contracts(repo, [NEED], body="What it does.\n\nContract: cli adr-x\n")
+    step = by_name(make(repo, fake).run())["contract"]
+    assert step.ok and not step.told and step.detail == "1 contract change(s), each with its Contract line"
+    assert any(c.startswith("pr list --head feat --state open") for c in fake.calls)
+
+
+def test_a_pr_without_the_line_and_a_body_that_cannot_be_read_are_told(repo):
+    fake = _contracts(repo, [NEED], body="No line here.")
+    step = by_name(make(repo, fake).run())["contract"]
+    assert step.told and "no Contract line yet" in step.detail and "could not be read" not in step.detail
+    fake.rules["pr list"] = ship.Result(4, "", "gh: not logged in")
+    step = by_name(make(repo, fake).run())["contract"]
+    assert step.ok and step.told and step.detail.endswith("; the open PR's body could not be read (gh: not logged in)")
+
+
+def test_a_stale_lock_and_a_version_that_goes_down_are_told(repo):
+    down = {**NEED, "id": "queue", "v": [2, 1], "need": "v2 -> v1: a contract's version never goes down"}
+    step = by_name(make(repo, _contracts(repo, [down], stale=["cli"])).run())["contract"]
+    assert step.ok and step.told
+    assert step.detail.startswith("the lock is stale for cli: python -m brain contracts --write with this checkout's "
+                                  "code (PYTHONPATH=packages/brain/src")   # the installed engine writes its own lock
+    assert step.detail.endswith("; queue v2 -> v1: a contract's version never goes down")
+    assert "no Contract line yet" not in step.detail
+
+
+def test_a_contract_check_that_cannot_run_is_skipped_with_its_reason(repo):
+    r = make(repo, _contracts(repo, rc=2)).run()
+    step = by_name(r)["contract"]
+    assert r.ok and step.ok is None and step.detail == "could not be checked: brain contracts check: bad lock"
+
+
+def test_a_contract_step_that_raises_is_skipped_too_never_failed(repo, monkeypatch):
+    """It fails nothing: git out of time, a folder that cannot be written."""
+    fake = _contracts(repo)
+
+    def boom(self, *more):
+        raise OSError("disk gone")
+    monkeypatch.setattr(gate.Gate, "_contracts_checked", boom)
+    r = make(repo, fake).run()
+    assert r.ok and by_name(r)["contract"].ok is None
+    assert by_name(r)["contract"].detail == "could not be checked: disk gone"
+
+
+def test_no_contract_change_says_so_and_the_step_can_be_skipped(repo):
+    fake = _contracts(repo)
+    step = by_name(make(repo, fake).run())["contract"]
+    assert step.ok and not step.told and step.detail == "no contract changed"
+    r = make(repo, fake, skip=("contract",)).run()
+    assert not r.ok and r.skipped_on_purpose == ["contract"]
+
+
+def test_the_contract_check_runs_the_checkout_s_own_engine(repo):
+    """The CI installs the branch: a lock its code no longer matches is seen by that code alone."""
+    seen = {}
+    fake = _contracts(repo)
+
+    def runner(cmd, cwd=None, timeout=0, env=None):
+        if "contracts" in cmd:
+            seen["path"] = (env or {}).get("PYTHONPATH", "")
+        return fake(cmd, cwd, timeout, env)
+    gate.Gate(repo, runner=runner, is_public=lambda top: (False, ""), stamp_valid=lambda s, h: False).run()
+    first = seen["path"].split(os.pathsep)[:2]
+    assert first == [str(repo / "packages" / "brain" / "src"), str(repo / "src")]
+
+
+def test_the_brief_names_the_gate_as_the_step_before_a_push(repo):
+    lines = brief._start(projects.Project(name="demo", root=repo), {"id": "wi-x"})
+    assert any(x.startswith("- before each push: `brain gate`") and "only when something asks" in x
+               and "in the engine's repo" in x for x in lines)
 
 
 def test_a_change_the_review_scope_exempts_needs_no_stamp_and_a_code_change_still_does(repo):
@@ -367,6 +593,8 @@ def test_public_repo_runs_the_public_check_unless_the_head_is_stamped(repo):
              public=(True, "o/r")).run()
     p = by_name(r)["public"]
     assert not r.ok and p.ok is False and p.detail == "brain check --public: 1 finding(s)"
+    # the check reads every commit of the branch: a new commit clears none of their findings
+    assert "in a new commit" not in p.next and "make the branch again without it" in p.next
 
 
 def test_skip_and_fail_fast(repo):

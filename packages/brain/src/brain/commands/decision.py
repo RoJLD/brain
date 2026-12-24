@@ -37,7 +37,8 @@ USAGE = """\
                  the DDR as it would be written and writes nothing (--batch too)
   brain decision answer --batch @FILE|-|JSON [--via ask-tool --by {owner}]   a morning session's answers in one call:
                  {"<DDR id or question>": "<label>" | ["<label>"...] | {"choices", "other", "notes"}}; exact labels
-                 ("(Recommandé)" ignored, a multi_select's labels joined by ", "), {owner}'s own text only as
+                 ("(Recommandé)" ignored, a multi_select's labels joined by ", ") or an option's number (2, not "2"),
+                 the only way to name one of two that "(Recommandé)" alone tells apart; {owner}'s own text only as
                  {"other": "..."}; a BOM is fine; every key is checked before any DDR is written
   brain decision answer --captured [--session ID] [--no-merge] [--retries 3] [--dry-run]   the answers this
                  session's question tool captured (each tied to the DDR brain decision batch printed), recorded in a
@@ -699,7 +700,8 @@ def register(sub, ctx) -> None:
     dw.add_argument("--batch", metavar="@FILE|-|JSON",
                     help="a session's answers, {id or question: label, labels or {choices, other, notes}}: @FILE, a "
                          "file path, - (stdin) or the JSON itself (brain decision batch prints the questions); "
-                         "exact labels, free text only as {\"other\": ...}; a BOM is fine")
+                         "exact labels or an option's number (2, not \"2\"), free text only as {\"other\": ...}; a "
+                         "BOM is fine")
     dw.add_argument("--at")
     # the answers' lane (wi-brain-answers-lane): the capture of the question tool, recorded in one PR
     dw.add_argument("--captured", action="store_true",
