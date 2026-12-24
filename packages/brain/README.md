@@ -42,7 +42,7 @@ What it does, every command reading files and git, never a model:
   logged, idempotent);
 - **the machine**: its profile (`brain profile`, alias `brain doctor`: Lite, Default, Recommended, Custom), what runs
   for the Brain costs (`brain resources`: CPU, memory, disk, network, the sessions' processes, the containers, the
-  stores, the tokens today and the quota), stacks started on demand (`brain up|down|health`), permissions rendered for
+  stores, the tokens today and the quota), stacks started on demand (`brain up|down|health`; their keys: [`docs/stacks.md`](docs/stacks.md)), permissions rendered for
   Claude Code (`brain permissions`);
 - **Claude Code**: the hooks and guards under `src/brain/adapters/claude/hooks/` (rules injection, capture, the
   PreToolUse guards: production checkouts, the owner's own actions, a session's Remote Control and permission mode,
