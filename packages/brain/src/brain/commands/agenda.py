@@ -87,7 +87,7 @@ def show(what: str, args, root: Path, collect=None, lines=agenda.lines) -> int:
 def _ics(args, root: Path) -> int:
     """The scope's tasks into a file: exit 1 when nothing was written (no task, a store that does not parse,
     a doubt on what is confidential), 2 when refused."""
-    from .. import classes, stateio, vtodo
+    from .. import classes, vtodo
     if args.json:
         print("brain agenda: --ics writes a calendar file: it has no --json", file=sys.stderr)
         return 2
@@ -104,13 +104,23 @@ def _ics(args, root: Path) -> int:
         return _refused("brain agenda")
     for note in vtodo.notes(doc):
         print(f"brain agenda: {note}", file=sys.stderr)
-    if doc["broken"] or not doc["tasks"]:
-        why = "a store does not parse, the file would be partial" if doc["broken"] else "no task to export"
-        old = f"; {path} still holds the export before, its titles in clear: delete it if they must not stay there" \
-            if path and path.exists() else ""
-        print(f"brain agenda: {why}, nothing written{old}", file=sys.stderr)
-        return 1
-    text = vtodo.render(doc["tasks"])
+    if doc["broken"]:
+        return _nothing("a store does not parse, the file would be partial", path)
+    return _written(doc["tasks"], path) if doc["tasks"] else _nothing("no task to export", path)
+
+
+def _nothing(why: str, path: Path | None) -> int:
+    old = path is not None and path.exists()
+    print(f"brain agenda: {why}, nothing written" + (f"; {path} still holds the export before, its titles in clear: "
+                                                     "delete it if they must not stay there" if old else ""),
+          file=sys.stderr)
+    return 1
+
+
+def _written(found: list[dict], path: Path | None) -> int:
+    """The calendar of the tasks ``found`` in ``path``, or on the terminal without one."""
+    from .. import stateio, vtodo
+    text = vtodo.render(found)
     if path is None:
         sys.stdout.write(text.replace("\r\n", "\n"))   # a terminal's line ends; the file has RFC 5545's
         return 0
@@ -119,5 +129,5 @@ def _ics(args, root: Path) -> int:
     except OSError as exc:
         print(f"brain agenda: {path} not written: {exc}", file=sys.stderr)
         return 1
-    print(f"{len(doc['tasks'])} task(s) written to {path} (their titles in clear: keep it out of a public folder)")
+    print(f"{len(found)} task(s) written to {path} (their titles in clear: keep it out of a public folder)")
     return 0
