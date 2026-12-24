@@ -1156,9 +1156,10 @@ brain agenda --review --all --json       # as data: each project's goals, waitin
 **The tasks in a calendar** (`wi-brain-tasks-interop`, `brain.vtodo`). `brain agenda --ics FILE` writes the tasks of the
 scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
-the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
-said (a project under such a class floor; every store it lists, wherever else it is listed; the items it keeps in
-another project's store, by its `backlog:`; a store `config.json` classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
+the titles in clear: a new one is readable by its owner alone (on Windows, by whoever may read its folder), and what is
+confidential or stricter is left out and said (a project under such a class floor; every store it lists, wherever else
+it is listed; the items it keeps in another project's store, by its `backlog:`; a store `config.json` classes so). FILE
+is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
 written, for there is no task, a store does not parse (the file would be partial), or `BRAIN_STRICT=1 brain check --all`
 finds an error in `config.json`'s keys, its classes, the registry or the scope tree, and what is confidential cannot be
 told (any error refuses, one that touches no class too: the choice is not to guess which matters); an export before stays as it was, and the command says so. Keep FILE out of a git checkout,
@@ -1682,7 +1683,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
 - **`brain merge-check`**: after `git merge origin/main`, the base fetched again and nothing main brought since the
   merge base lost: the lines main added to the journals, decision logs (and their fragments), edge files and CHANGELOGs
   (as content, in any order), the fields main alone changed on the graph's nodes (one the branch changed too is listed
-  apart, to check by eye, and fails nothing, but for what main alone added or changed inside it), the nodes main has (a
+  apart, to check by eye, and fails nothing, but for what main alone added or changed inside it, and for one whose
+  merge holds the merge base's value again; one the branch moved on after the merge is by eye too), the nodes main has (a
   removal by the branch passes; a node or an edge moved to another file of its store is followed there); exit 1 when the
   branch is behind or lost something. The push guard `merges:stale` runs it on each pushed branch whose merge of main is
   not on the remote yet, against a fresh main, and refuses a file the merge resolved against a main that has moved on it
@@ -1767,7 +1769,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   crossed with each startable item's predicted surface (its features' CodeRefs, its module, the files it names): the
   items that can start now, and those that wait on a branch and its session. A branch or worktree idle 7 days (no
   commit on its tip, no uncommitted file written since) with no live session is hidden from all of it behind one
-  count; `--stale` shows it again (`brain tidy` proposes the removals; `--json` lists them under `stale`).
+  count; `--stale` shows it again (`brain tidy` proposes the removals; `--json` lists them under `stale`). The files the
+  merge driver resolves are no collision where the repo's git config defines it; a renamed file counts by both its names.
 - **`brain brief ITEM [--class C] [--budget B] [--coordinator ID]`**: a sub-session's brief from the graph: the item
   and its subgraph, its prerequisites still open or not released yet (read as `brain next` reads them), for a brainstorm
   (its title starts with the word, or its id ends with `-brainstorm`) its context (`python -m brain.speccontext
@@ -1843,11 +1846,11 @@ detail the graph's. The items worked on come first and are never cut.
   waits in the queue), idle (it starts a turn), waiting (it wakes the session before its background task does), archived
   (lost). `--report` prints its last final message in full, read from its transcript, never stored.
 - **`waiting`** (`brain.background`): the three commands above print it instead of `idle` for a session whose turn ended
-  with a background task still running, then « waits for » and the task: a command, an agent, a workflow or a monitor,
-  since when, and how long the same one took before in that session. Of a command only the programs, their subcommands
-  and the script files the Brain knows are shown (`python -m pytest tests`, `run.sh`): any other word may be a secret. `--json`
-  keeps `state` at `idle` and adds `background` (`task`, `kind`, `what`, `since`, `for_s`, and `usual_s`, `range_s`,
-  `runs` when a time is known). A server left running reads as a wait too.
+  with a background task still running; `tree` and `show` add « waits for » and the task: a command, an agent, a
+  workflow or a monitor, since when, and how long the same one took before in that session. Of a command only the
+  programs, their subcommands and the script files the Brain knows are shown (`python -m pytest tests`, `run.sh`): any
+  other word may be a secret. `--json` keeps `state` at `idle` and adds `background` (`task`, `kind`, `what`, `since`,
+  `for_s`, and `usual_s`, `range_s`, `runs` when a time is known). A server left running reads as a wait too.
 - **`brain sessions self [--json]`**: this session's own app id (`local_...`, from `$CLAUDE_CODE_HOST_SESSION_ID`,
   read as the stamps read it: only when the app's file of that id names this transcript), the one a report to its
   coordinator is signed with, never the coordinator's nor the shared notes folder's (`brain brief` says so). Exit 1
@@ -1912,13 +1915,12 @@ coordinator's own `brain resume` (its last section: « Stalled children ») name
 been silent 3 hours or more and at most 7 days, waits on no one (no question pending, no wrap-up marked blocked: the
 owner's queue shows those) and holds unfinished work: modified or untracked files in its folder (the app's worktree,
 else the folder its transcript last ran in, else its SessionStart's), commits on no remote branch (`git rev-list HEAD
---not --remotes`), or a PR the app (or its last report) saw open. Warn when it stopped mid-turn, on an API error or a
-usage refusal (the client's `<synthetic>` message, which the cockpit reads as idle) or has no transcript here, and error
-when such a child holds work that is nowhere but in its folder (files not committed, commits pushed nowhere): the owner's
-phone gets it; info
-when its turn ended cleanly (it waits on a message: a merge, an answer); a project's `alerts: levels: {child: ...}`
-sets another level (declare it only once every machine and CI run the release that carries this source: an older engine refuses an
-unknown source).
+--not --remotes`), or a PR the app (or its last report) saw open. When it stopped mid-turn, on an API error or a usage
+refusal (the client's `<synthetic>` message, which the cockpit reads as idle) or has no transcript here: error with
+commits or files that are nowhere but in its folder, warn with its work pushed and a PR open. Info when its turn ended
+cleanly (it waits on a message: a merge, an answer). `alerts: levels: {child: ...}` of the brain's own project sets one
+level for all of them (declare it only once every machine and CI run the release that carries this source: an older
+engine refuses an unknown source).
 On a host whose app runs on another machine (a remote session's host), the app's archive flag is not on disk: a
 child whose `SessionEnd` the ledger holds counts as archived, since the archive stops its process and a crash or a
 hang leaves none (a later SessionStart reopens it). Zero token, no network, read only: it never writes the app's files
@@ -2481,6 +2483,12 @@ runs are judged one by one (below). Never a symbolic link followed. Either stays
 - a git worktree, one whose folder or repo moved included;
 - a git repository with changes, commits or a stash its remotes do not have, its submodules' included. One with no remote at all is scratch, as the
   files beside it (the tests' own repositories): give one worth keeping a remote, or another place;
+- a git repository, with a remote or none, whose own config sets a key that no ordinary clone has (`brain.gittrust`,
+  `wi-brain-tidy-git-config-trust`): nobody vouched for it, and a config can name a command that git starts (a
+  `filter.<x>.clean` for `git status`, a partial clone's `core.sshCommand`). It is read as data, git is not run there,
+  and the plan names the key: `it sets filter.lfs.clean` after a `git lfs install --local`, for example. Your own
+  `~/.gitconfig` is yours: a filter in it changes nothing. A partial clone and one whose config is another folder's
+  (`commondir`) stay the same way;
 - only dates in the future.
 
 The folders are judged before any worktree goes, and `--apply` removes no other; it looks again just before each removal,

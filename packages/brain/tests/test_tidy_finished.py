@@ -277,6 +277,10 @@ def test_the_review_stamp_sweeps_the_prs_scratch(make_repo, tmp_path, monkeypatc
     assert cli.main([*argv, "--pr", "7"]) == 0
     assert f"review: removed review temp folder {scratch} (0 MB)" in capsys.readouterr().out and not scratch.exists()
 
+    run_git(repo_, "worktree", "add", "-q", "--detach", str(folder(scratch) / "wt"), "HEAD")
+    assert cli.main([*argv, "--pr", "7"]) == 0   # a worktree of the repository stamped, known by the stamp's --repo
+    assert f"removed worktree {scratch / 'wt'}" in capsys.readouterr().out and not scratch.exists()
+
     def broken(*a, **kw):
         raise OSError("disk gone")
     monkeypatch.setattr(tempsweep, "sweep_review", broken)

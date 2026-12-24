@@ -31,7 +31,8 @@ USAGE = """\
   brain owner check [--json]   the card and the dossier against their formats: an error (exit 1) on a schema, a
                  person members.yaml does not hold, an amount of money in a constraint, a class under its section's
                  floor, a confidential section tracked by git in clear, another file in the dossier's folder, a
-                 secret; a warning on a priority older than 14 days or a source that changed since it was read
+                 secret; a warning on a priority older than 14 days or set in the future, or a source that changed since
+                 it was read
   brain owner sections [--json]   the dossier's 14 frozen section ids, each with its floor class and its Anthropos
                  extension, the card's fields with their class and reach, and the dossier's reach (docs/owner.md); no
                  personal data
@@ -47,7 +48,8 @@ USAGE = """\
   brain owner propose FIELD|SECTION VALUE... --why W [--add] [--item ID]... [--dry-run]   the same change of the card,
                  or a line for a section of the dossier, asked as a decision in {owner}'s queue (accept, edit,
                  reject: brain decision); the card is not touched; refused for a confidential section, for the
-                 push-back's switch and for a change set would refuse
+                 push-back's switch, for a change set would refuse and for a value, a W or an ID with a character a
+                 terminal does not show (a control character, a bidirectional mark; a line break but in W)
 """
 
 
@@ -249,14 +251,25 @@ def _valid(card) -> dict:
     return owner.received(card, owner.OWN)[0]
 
 
+def _card_or_none(doc) -> dict | None:
+    """:func:`_valid`, None when there is a card and the default it says cannot be read: it may say off."""
+    from .. import pushback
+    card = _valid(doc)
+    hidden = not doc.data or ("pushback" in doc.data and not pushback.legible(card.get("pushback")))
+    return None if doc.present and hidden else card
+
+
 def _switch_row(s) -> dict:
     return {"state": s.state, "until": s.until or None, "from": s.source, "note": s.note or None}
 
 
 def _switch_said(s) -> str:
     origin = {"machine": "set on this machine", "card": "the card's default", "default": "the default"}[s.source]
-    return (s.state + (f" until the end of {s.until}" if s.until else "") + f" ({origin})"
-            + (f"; {s.note}" if s.note else ""))
+    return f"{_state_said(s)} ({origin})" + (f"; {s.note}" if s.note else "")
+
+
+def _state_said(s) -> str:
+    return s.state + (f" until the end of {s.until}" if s.until else "")
 
 
 # --- what writes --------------------------------------------------------------------------------------------------
@@ -278,18 +291,15 @@ def _gesture(args, root: Path) -> int:
 
 
 def _set(args, root: Path) -> int:
-    from .. import owner, owneredit, stateio
+    from .. import owner, owneredit, termtext
     done = owneredit.edit(root, args.field, args.value, owner.today(), args.add)
     if not args.dry_run:
-        try:
-            stateio.write_atomic(done.file, done.text, keep_mode=True)
-        except OSError as exc:   # no permission, a full disk: the card is as it was
-            raise owneredit.EditError(f"{done.file} cannot be written ({exc.strerror or type(exc).__name__})") from exc
+        owneredit.write(done)
     if args.json:
         print(json.dumps({"field": done.field, "old": done.old, "new": done.new, "file": str(done.file),
                           "written": not args.dry_run}, indent=2, ensure_ascii=False))
         return 0
-    was = f" (it was: {owneredit.said(done.old)})" if done.old not in (None, done.new) else ""
+    was = f" (it was: {termtext.visible(owneredit.said(done.old))})" if done.old not in (None, done.new) else ""
     print(f"{done.field}: {owneredit.said(done.new)}{was}")
     print("dry run: nothing written" if args.dry_run else f"written in {done.file}: commit it")
     return 0
@@ -299,22 +309,27 @@ def _pushback(args, root: Path) -> int:
     from .. import owner, pushback
     if args.duration and args.state != "snooze":
         raise pushback.PushbackError(f"{args.state} takes no duration: it holds until the next brain owner pushback")
-    card = _valid(owner.read_card(root))
+    card = _card_or_none(owner.read_card(root))
     now = pushback.switch(args.state, pushback.days_of(args.duration), card, owner.today())
     if args.json:
         print(json.dumps(_switch_row(now), indent=2, ensure_ascii=False))
         return 0
-    after = f"; then {pushback.card_default(card, owner.today()).state}, the default" if now.until else ""
-    print(f"push-back on this machine: {_switch_said(now)}{after}")
+    then = pushback.after(card, now) if card is not None else None   # None: now's note says the default is not known
+    print(f"push-back on this machine: {_switch_said(now)}"
+          + (f"; then {_state_said(then)}, the default" if then else ""))
     return 0
 
 
 def _propose(args, root: Path) -> int:
     """The change asked as a pending decision, beside the card or the dossier it is about. Exit 2 on a refusal."""
-    from .. import config, decisions, owner, owneredit, records
+    from .. import config, decisions, owner, owneredit, records, termtext
     from ._common import _now, _project, _queue_changed, _text
     try:
-        asked = owneredit.propose(root, args.field, args.value, owner.today(), args.add)
+        asked, why = owneredit.propose(root, args.field, args.value, owner.today(), args.add), _text(args.why)
+        why = why.removeprefix("\ufeff")   # a file that Windows PowerShell or an editor wrote starts with a BOM
+        owneredit.beside("--why", why, termtext.LAYOUT)
+        for item in args.item or []:
+            owneredit.beside("--item", item)
         known = [d for _, d in decisions.load(root)]
         waits = next((d["id"] for d in known if d.get("status") == "pending" and d.get("question") == asked.question),
                      "")
@@ -322,13 +337,13 @@ def _propose(args, root: Path) -> int:
             raise owneredit.EditError(f"already asked: {waits} waits for {config.name_of()}'s answer")
         now = _now()
         ddr, out = decisions.ask(root, title=asked.title, question=asked.question, options=asked.options,
-                                 why=_text(args.why), at=now, items=args.item, project=_project(args, root).name,
+                                 why=why, at=now, items=args.item, project=_project(args, root).name,
                                  slug=_free({d.get("id") for d in known}, asked.slug, now[:10]), dry_run=args.dry_run)
     except (owneredit.EditError, decisions.QueueError) as exc:
         print(f"brain owner: {exc}; nothing written", file=sys.stderr)
         return 2
     if out is None:
-        print(records._dump_yaml(ddr), end="")
+        print(termtext.visible(records._dump_yaml(ddr)), end="")
         return 0
     print(f"asked {ddr['id']} ({out.relative_to(root).as_posix()}): {config.name_of()} accepts, edits or rejects it "
           f"(brain decision answer {ddr['id']} <option>); the card is not touched")

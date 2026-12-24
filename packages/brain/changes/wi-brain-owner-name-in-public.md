@@ -18,5 +18,6 @@ section: Changes
   `BRAIN_GUARD_ALLOW=public:message`.
 - `brain check --public` refuses the files of the owner's new formats, `notes/owner/card.*` and `notes/owner/dossier/`,
   which no release before this one knew.
-- The guards read regular files only, and a bounded part of each: a FIFO or a device a command names blocked them past
-  their deadline, which let the call through.
+- The guards read regular files only: a FIFO or a device a command names blocked them past their deadline, which let
+  the call through. A file of more than a million characters is not read at all, as before (but for the conflict
+  markers of an untracked file, looked for whatever its size).
