@@ -2399,7 +2399,8 @@ delivery of it drops the queued copy, and a newer message of the same project an
 it. A timeout or a reset is not queued: the message may have arrived, and nothing is sent twice. Every alerts pass
 (`brain alerts --notify`, after its own sends) sends what is due again through the project's routes as they are
 then, waiting 5 minutes, then twice as long each time (at most 6 h, with full jitter); an entry is given up after 12
-tries or 7 days, said in the pass's lines. A pass leaves as they are the entries of projects outside its scope and
+tries or 7 days, said in the pass's lines. A pass leaves as they are the entries of projects outside its scope (a
+pointer about a rule or a note names no project: it goes with the pass of the project that asked) and
 every entry while `$BRAIN_NOTIFY` is `off` or `dry-run`; an outbox a newer brain wrote is not replayed. A refusal (a
 wrong token, an HTTP 401) is not queued: sending it again would not help. An open alert is not queued either, since
 the pass already sends a failed one again, nor the quiet mode's summary, which stays held. `brain notify status` says
@@ -2486,7 +2487,8 @@ config.json's `branches` section, every key optional:
 `brain quiet --for 2h` silences the notifications below `critical` for that long (90m, 2h, 1d; at most 7d); a
 `critical` one still goes through. What was held (`<BRAIN_HOME>/notify/held.jsonl`) is summed up in one message per
 project, through that project's routes, when the quiet ends: `brain quiet --off`, or the first alerts pass after the
-end. A project may also declare hours, in local time and across midnight if need be:
+end. The pointers to a blocking question about your rules or notes have a sum-up of their own, which names no project.
+A project may also declare hours, in local time and across midnight if need be:
 
 ```yaml
 brain:
@@ -2497,7 +2499,8 @@ brain:
 Quiet silences notifications and nothing else: no task is paused, no scheduled task is disabled, no window opens or
 closes, so a collector, whose data cannot be recovered, runs on and the alerts pass keeps recording what it finds.
 `brain quiet` alone, `brain status` and the cockpit's health card show the state: until when, the declared hours, how
-many are held. A summary that fails to send stays held for the next pass.
+many are held. A summary that fails to send, or that a pass finds switched off (`$BRAIN_NOTIFY`), stays held for the
+next pass.
 
 ## Where the brain is found
 
@@ -3237,7 +3240,9 @@ nothing under `machines/` and `memory/`, the folders committed in clear: the com
 scan even when gitleaks (which honours the mark) is on the PATH, and `brain check --public` refuses there too. A
 blocking decision about the owner's rules or notes (`brain decision ask --rule FILE#SECTION --note PATH`, stored as
 `links.rules` and `links.notes`) is notified as a pointer only, « A blocking decision waits for you »: never its
-question, options, a rule's text, its id, its project or the host.
+question, options, a rule's text, its id, its project or the host. When it cannot leave at once it waits as any other
+message does, in the outbox or for the end of a quiet; the project that asked is kept beside it on this machine, to
+send it through that project's routes, and is never sent.
 
 **The private text before a tag.** `brain check --public --private-text` also compares the tracked files with the
 personal brain's own text, its rules (`config.json` `rules`) and its notes (the Markdown under `memory`), by windows of
