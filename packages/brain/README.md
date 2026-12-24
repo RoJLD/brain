@@ -514,6 +514,13 @@ own repo's last PR that declares its status or a later one; with none, it is lef
 the same rule to the PR it closes with: the features it leaves are listed as `feature left: <id> (<why>)`, the JSON
 key `features_left`.
 
+`brain features link <feature> --code <path>` (`brain features add` too) makes the CodeRef in the repo that has the
+file: the repo of the feature's code first, then the one that lists it (its `repo` prop, which `link` needs), then
+the project's other checkouts. A file no checkout has yet (its PR still open) goes to the repo of the feature's code
+(of several, the one with the most of its folders) or, for a feature with no code, to the checkout with the most of
+them. When the first repo to look in is not cloned here, it takes the path unchecked. Both come with a warning that
+names the CodeRef made; `code:<repo>:<path>` names the repo outright.
+
 ### The technical reference
 
 `brain reference --write` writes `docs/reference/`: an arc42 skeleton, its twelve sections from the graph (goals and
@@ -759,6 +766,17 @@ proposal): `--accept` takes the proposal, `--set P` keeps or picks a level, both
 P2 » or « kept against the proposal »), after which the item leaves the backfill. `brain sync` does not recompute a
 backfill's proposal: a new `--backfill --write` refreshes it, and takes it away where the score now agrees; an item
 carrying another module's proposal is left.
+
+**Milestones proposed, then validated** (`wi-brain-milestone-at-creation`). `brain item add` without `--milestone`
+(and without a `milestone_proposed` prop) proposes a milestone for a new open item when its links point to one: the
+pending milestone (never a wave or an era) that holds the most items of its spec, else the most of its `depends_on`
+neighbours, else the most items of its theme. It writes `props.milestone_proposed` and `props.milestone_reason`, and
+attaches nothing. The owner validates with `brain milestone apply --only ID --write`, or gives another with
+`--only ID --set ID=MS --write`; without `--only`, every other proposal is applied too. Such a proposal is a guess:
+`apply` clears it, attaching nothing, once the item is closed or placed, or the milestone no longer pending, and
+`brain milestone suggest --only ID --write` moves it to what the links say now, or clears it when they say nothing
+any more (without `--only`, it also proposes for the other open items in no milestone). `suggest` never changes a
+proposal that was given by hand.
 
 What holds a node without being work is written as data, `props.gate` ([`docs/gates.md`](docs/gates.md)): a calendar
 count of days (from a date or an item's end, with a reset rule), a counter to reach (`ddr.answered`, `items.done`, or
@@ -3627,6 +3645,14 @@ budget watch's states are written through `brain.stateio` (a backup beside each,
 to it): [docs/formats.md](docs/formats.md) gives each file's policy and each log's retention. With `config.json`
 `integrity.sidecars: true` (or `BRAIN_STATE_INTEGRITY=1`; off by default) each of these files gets a sha256 sidecar
 (`<name>.sha256`), checked at each load: a file that rotted is set aside with a note.
+
+An action the capture hook could not confirm because git was too slow (20 s for a call's lookups) is a line of
+`ledger/errors.log` too, with what to do. A commit it could name is recorded without its items; `brain record
+backfill` completes it from a checkout that has the commit, unless `brain record ar --import` recorded it first. One
+it could not name, the backfill finds in the transcript when its message is in the command. A tag, or a push git
+printed nothing for, is in no transcript: check that it was made, then record it by hand (`brain record ar --kind
+tag|push --repo OWNER/NAME ...`). The backfill gives git longer; its report counts what git is still too slow for
+(`git too slow: ...`) and leaves it to the next run.
 
 **The engine times itself** (`brain.selftime`, local only, zero token). Every `brain` command and every hook writes
 one exec event (task `brain <command> [<subcommand>]` or `hook <name>`, a bash-only run marked `[bash]`, the engine's
