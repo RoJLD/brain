@@ -903,25 +903,66 @@ def test_a_project_whose_reading_breaks_keeps_its_state_and_stops_no_other(tmp_p
     assert any(ln.startswith("demo: error: not read (OSError") for ln in lines)
 
 
-def test_a_root_on_a_share_that_does_not_answer_stops_no_other_project(tmp_path, monkeypatch, phone):
+def _dead(m, folder, says_no):
+    """``folder`` is on a share that does not answer. ``Path.stat`` raises on every Python; ``is_dir``, ``is_file`` and
+    ``exists`` raise too before 3.14, and answer no since (``says_no``): both are played, whatever runs the test."""
+    def under(self):
+        return self == folder or folder in self.parents
+    exc = OSError(1231, "the network location cannot be reached")
+
+    def fail(real, answer):
+        def f(self, *a, **k):
+            if not under(self):
+                return real(self, *a, **k)
+            if answer is None:
+                raise exc
+            return answer
+        return f
+    for name in ("stat", "read_text", "open"):
+        m.setattr(alerts.Path, name, fail(getattr(alerts.Path, name), None))
+    for name in ("is_dir", "is_file", "exists"):
+        m.setattr(alerts.Path, name, fail(getattr(alerts.Path, name), False if says_no else None))
+
+
+@pytest.mark.parametrize("says_no", [False, True])
+def test_a_root_on_a_share_that_does_not_answer_stops_no_other_project(tmp_path, monkeypatch, phone, says_no):
     (tmp_path / "far" / "notes" / "graph").mkdir(parents=True)
     entry = f"far:\n  root: {(tmp_path / 'far').as_posix()}\n  stacks: stacks.yaml\n  alerts: alerts.yaml\n"
     _project(tmp_path, monkeypatch, more=entry)
     reg = projects.load()
+    was = {"level": "warn", "message": "m", "sent": "delivered"}
+    alerts._state_save({"far": {"open": {"k:x": {**was, "source": "events"}}},
+                        "demo": {"open": {"ready:wi-1": {**was, "source": "ready"}}}})
     alerts.emit("demo", "k:x", "warn", "x", at=START)
     monkeypatch.setattr(status, "_probes", PROBES)
-    stat_ = alerts.Path.stat
-
-    def no_stat(self, *a, **k):
-        if "far" in self.parts:
-            raise OSError(1231, "the network location cannot be reached")
-        return stat_(self, *a, **k)
     with monkeypatch.context() as m:
-        m.setattr(alerts.Path, "stat", no_stat)
+        _dead(m, tmp_path / "far", says_no)
         data = alerts.run(list(reg.values()))
     docs = {d["project"]: d for d in data["projects"]}
-    assert "OSError" in docs["far"]["error"] and "error" not in docs["demo"] and _keys(docs["demo"]) == {"k:x"}
-    assert all("cannot be reached" in docs["demo"]["unread"][source] for source in ("stack", "code-index", "ready"))
+    assert "OSError" in docs["far"]["error"] and "error" not in docs["demo"]
+    assert _keys(docs["demo"]) == {"k:x", "ready:wi-1"} and "cannot be reached" in docs["demo"]["unread"]["ready"]
+    assert _resolved(alerts.notify_pass(data, reg, env=ENV)) == set() and _open(reg["far"]) == {"k:x"}
+
+
+@pytest.mark.parametrize("says_no", [False, True])
+def test_a_loops_file_and_the_transcripts_that_do_not_answer_are_not_absent(tmp_path, monkeypatch, phone, says_no):
+    from brain import paths
+    p = _project(tmp_path, monkeypatch, name="brain")
+    (p.root / "loops.yaml").write_text(GOOD_LOOPS, encoding="utf-8")
+    paths.projects_dir().mkdir(parents=True, exist_ok=True)
+    was = {"level": "error", "message": "m", "source": "engine", "sent": "delivered", "since": alerts._iso(START)}
+    alerts._state_save({"brain": {"open": {"hook-timeout:guard": was}}})
+    with monkeypatch.context() as m:   # its transcripts first: they can be told from none
+        _dead(m, paths.projects_dir(), says_no)
+        _pass(p)
+        assert _open(p) == {"hook-timeout:guard", "loop:weekly"}
+        doc = _kept(p, phone, "hook-timeout:guard", "engine", "the transcripts: ")
+        assert "loop" not in doc["unread"]
+        _dead(m, p.root / "loops.yaml", says_no)
+        _kept(p, phone, "loop:weekly", "loop", "OSError")
+    (p.root / "loops.yaml").unlink()
+    paths.projects_dir().rmdir()
+    assert _resolved(_pass(p)[1]) == {"hook-timeout:guard", "loop:weekly"}   # surely not there: nothing to keep
 
 
 def test_one_unread_pass_does_not_silence_the_alert(tmp_path, monkeypatch, clock, phone):

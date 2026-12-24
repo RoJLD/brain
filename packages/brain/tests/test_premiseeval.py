@@ -436,6 +436,25 @@ def test_a_check_the_pass_cannot_evaluate_is_unknown_and_raises_nothing(lab):
     assert [a.key for a in alerts.of_project(p, premise_rows=rows, last_open=was)] == [rows[0]["key"]]
 
 
+@pytest.mark.parametrize("says_no", [False, True])
+def test_a_store_on_a_share_that_does_not_answer_is_not_an_empty_one(lab, monkeypatch, says_no):
+    """``is_file`` raises there before Python 3.14, and answers no since; ``stat`` raises on each."""
+    root, store = lab
+    p, schema = projects.load()["lab"], store / "schema.yaml"
+    stores, real, stat = projects.stores_of(p), Path.is_file, Path.stat
+
+    def dead(self, *a, **k):
+        if self == schema:
+            raise OSError(1231, "the network location cannot be reached")
+        return stat(self, *a, **k)
+    monkeypatch.setattr(projects, "stores_of", lambda p: stores)
+    monkeypatch.setattr(Path, "stat", dead)
+    monkeypatch.setattr(Path, "is_file", lambda self: False if says_no and self == schema else real(self)
+                        if self != schema else dead(self))
+    (row,) = alerts.premise_rows(p)
+    assert row["key"] == "premise:unreadable" and "cannot be reached" in row["message"]
+
+
 def test_a_store_that_cannot_be_read_is_an_alert_not_a_crash(lab):
     root, store = lab
     (store / "nodes" / "work.yaml").write_text("- {id: wi-now, type: [unclosed\n", encoding="utf-8")

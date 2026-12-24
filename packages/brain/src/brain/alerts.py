@@ -487,6 +487,16 @@ def _months(now: datetime) -> list[str]:
     return out
 
 
+def _there(p: Path) -> bool:
+    """Whether ``p`` is there; raises the OSError of a path no one can tell of (a share that does not answer).
+    ``Path.exists`` and ``is_dir`` do so before Python 3.14 only: since, they answer no, as for a path that is gone."""
+    try:
+        p.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def _jsonl(p: Path) -> tuple[list[Path], list[str]]:
     """(the event files of a declared path: itself, or a folder's ``*.jsonl`` with its subfolders'; why it, or a part
     of it, could not be read: not there, a share that does not answer, a folder that cannot be listed)."""
@@ -869,8 +879,8 @@ def hook_timeout_alerts(cfg: Config, now: datetime, gaps: Gaps | None = None) ->
     root, mine = paths.projects_dir(), _engine_hooks()
     seen: dict[tuple[str, str], list] = {}
     files = []
-    listed, unread = _jsonl(root) if root.exists() else ([], [])
-    if unread and gaps is not None:
+    listed, unread = _jsonl(root)
+    if unread and unread != [f"{root.as_posix()} not found"] and gaps is not None:
         gaps.add("engine", f"the transcripts: {unread[0]}", lambda key, was: key.startswith("hook-timeout:"))
     for f in listed:
         try:
@@ -1365,7 +1375,18 @@ def ready_read(root: Path | None, now: datetime) -> tuple[dict[str, list[dict]],
                                                  f"not read for the items free to start: {'; '.join(missing)}"[:400]})
     # an id two stores hold is an error too, and hides no item
     unread = {*b.plan.gate.lines(), *(f"{name}: {part.note}" for name, part in b.parts.items() if part.note)}
-    return out, "; ".join(e for e in missing if e in unread)
+    return out, "; ".join([e for e in missing if e in unread] + _far(b))
+
+
+def _far(b) -> list[str]:
+    """The projects of the backlog ``b`` whose root does not answer, each with why: read as not on this machine."""
+    out = []
+    for name, part in b.parts.items():
+        try:
+            _there(part.project.root)
+        except OSError as exc:
+            out.append(f"{name}: {type(exc).__name__}: {exc}")
+    return out
 
 
 def ready_alerts(cfg: Config, rows) -> list[Alert]:
@@ -1382,7 +1403,12 @@ def loop_alerts(cfg: Config, p: projects.Project, now: datetime, gaps: Gaps | No
     if p.shares_root_with:
         return []
     from . import loops
-    if not loops.applies(p.root):
+    try:
+        if not _there(p.root / loops.FILE) or not loops.applies(p.root):
+            return []
+    except OSError as exc:
+        if gaps is not None:
+            gaps.add("loop", f"{loops.FILE}: {type(exc).__name__}")
         return []
     rep = loops.read(p.root, strict=False)
     why = (rep.errors or [w for w in rep.warnings if w.endswith(loops.LEFT_UNREAD)])[:1]
@@ -1520,7 +1546,7 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
     for p in projs:
         d = {"project": p.name, "found": True}
         try:
-            d["found"] = p.root.is_dir()
+            d["found"] = _there(p.root) and p.root.is_dir()   # raises when no one can tell
             if d["found"]:
                 measured = {} if quick else {"audit": status.audit_of(p), **status.probed(p, stack_reg, index, scope),
                                              "premises": premise_rows(p), "ready": free.get(p.name) or [],

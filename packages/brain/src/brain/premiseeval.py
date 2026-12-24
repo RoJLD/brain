@@ -678,6 +678,15 @@ def sync(store: Path, root: Path, project: str, offline: bool = False) -> tuple[
 
 # --- the alerts pass and the digest ------------------------------------------------------------------------------
 
+def _reached(p: Path) -> None:
+    """Raise the OSError of a path no one can tell of (a share that does not answer); nothing for one that is there or
+    surely is not. Since Python 3.14 ``Path.is_file`` answers no for both, and the store would read as an empty one."""
+    try:
+        p.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+
+
 def alert_rows(stores: list[Path], root: Path, project: str) -> list[dict]:
     """What a sync would write and has not (the alerts pass reads it; nothing written, no network): {key, subject,
     message}; and what no one can tell now, a check or a trigger that was not evaluated: {key, subject, unknown}."""
@@ -685,6 +694,7 @@ def alert_rows(stores: list[Path], root: Path, project: str) -> list[dict]:
     rows = []
     for store in stores:
         try:
+            _reached(store / "schema.yaml")
             doc = report(store, root, project, offline=True)
         except (OSError, ValueError, graph.GraphError, yaml.YAMLError) as exc:   # said as an alert, never a crash
             rows.append({"key": "premise:unreadable", "subject": str(store), "message": f"not evaluated: {exc}"})
