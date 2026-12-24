@@ -2,6 +2,7 @@ import errno
 import os
 import signal
 import stat
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -311,6 +312,23 @@ def test_a_file_whose_rights_a_new_one_would_lose_is_written_in_place(tmp_path, 
     before = f.stat().st_ino
     notes.write(f, NEW)
     assert f.stat().st_ino == before and f.read_bytes() == NEW.encode() and _listing(tmp_path) == ["work.yaml"]
+
+
+@pytest.mark.skipif(not hasattr(os, "setxattr"), reason="Linux's access lists")
+def test_a_folder_that_gives_its_files_an_access_list_gives_a_written_one_none(tmp_path):
+    """A new file takes the list of its folder: one user more could read a file that had none."""
+    f, no_id = tmp_path / "work.yaml", 0xFFFFFFFF
+    f.write_bytes(OLD)
+    f.chmod(0o640)
+    entries = [(0x01, 7, no_id), (0x02, 7, 65534), (0x04, 5, no_id), (0x10, 7, no_id), (0x20, 0, no_id)]
+    try:   # rwx for the user 65534 on every file made here from now on
+        os.setxattr(tmp_path, "system.posix_acl_default",
+                    struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *e) for e in entries))
+    except OSError:
+        pytest.skip("no access list on this file system")
+    notes.write(f, NEW)
+    assert f.read_bytes() == NEW.encode() and "system.posix_acl_access" not in os.listxattr(f)
+    assert stat.S_IMODE(f.stat().st_mode) == 0o640 and _listing(tmp_path) == ["work.yaml"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="groups of POSIX")

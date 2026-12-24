@@ -79,8 +79,9 @@ def write(path: Path, text: str, nl: str = "\n", in_place: bool = False) -> None
 
 def _replaceable(path: Path) -> os.stat_result | None | bool:
     """The stat of the file a new one may take the place of, None when there is none yet. False when ``path`` is to be
-    written as it is: a file of another user, of a group this one is not in, with an access list or several names, no
-    regular file; or one the plain write refuses, and says why (a folder that is not there, a read-only file)."""
+    written as it is: a file of another user, of a group this one is not in, with an access list (its own, or one its
+    folder gives to each new file) or several names, no regular file; or one the plain write refuses, and says why (a
+    folder that is not there, a read-only file)."""
     try:
         st = path.lstat()
     except FileNotFoundError:
@@ -91,11 +92,12 @@ def _replaceable(path: Path) -> os.stat_result | None | bool:
         return False
     if os.name != "nt" and (st.st_uid != os.geteuid() or st.st_gid not in (os.getegid(), *os.getgroups())):
         return False
-    listed: list[str] = []
     if hasattr(os, "listxattr"):   # Linux
-        with contextlib.suppress(OSError):
-            listed = os.listxattr(path)
-    return False if "system.posix_acl_access" in listed else st
+        for held, name in ((path, "system.posix_acl_access"), (path.parent, "system.posix_acl_default")):
+            with contextlib.suppress(OSError):
+                if name in os.listxattr(held):
+                    return False
+    return st
 
 
 def _in_place(path: Path, data: bytes) -> None:
