@@ -214,22 +214,20 @@ class Hanging:
 FORMAT = "%(refname)%00%(objectname)%00%(committerdate:unix)%00%(subject)"
 
 
+def _not_in(repo, ref: str) -> dict[str, list[str]]:
+    """{ref: [sha, unix time, subject]} of the branches ``ref`` does not hold; raises OSError when git fails."""
+    res = _git(repo, "for-each-ref", f"--no-merged={ref}", f"--format={FORMAT}", "refs/remotes/origin", "refs/heads")
+    if res.returncode:
+        err = (res.stderr or "").strip().splitlines()
+        raise OSError(f"git for-each-ref: {err[-1] if err else f'exit {res.returncode}'}")
+    rows = (line.split("\0") for line in res.stdout.splitlines())
+    return {parts[0]: parts[1:] for parts in rows if len(parts) == 4}
+
+
 def _no_merged(repo, refs: list[str]) -> dict[str, tuple[str, int, str, set]]:
     """{branch: (sha, unix time, subject, {origin, local})} of the branches none of ``refs`` holds. Raises OSError or
     SubprocessError when git does not answer: that is no repo without branches."""
-    sets = []
-    for ref in refs:
-        rows = {}
-        res = _git(repo, "for-each-ref", f"--no-merged={ref}", f"--format={FORMAT}", "refs/remotes/origin",
-                   "refs/heads")
-        if res.returncode:
-            err = (res.stderr or "").strip().splitlines()
-            raise OSError(f"git for-each-ref: {err[-1] if err else f'exit {res.returncode}'}")
-        for line in res.stdout.splitlines():
-            parts = line.split("\0")
-            if len(parts) == 4:
-                rows[parts[0]] = parts[1:]
-        sets.append(rows)
+    sets = [_not_in(repo, ref) for ref in refs]
     common = set(sets[0]).intersection(*sets[1:]) if sets else set()
     out: dict[str, tuple[str, int, str, set]] = {}
     for ref in sorted(common):

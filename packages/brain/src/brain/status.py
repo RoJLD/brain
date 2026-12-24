@@ -234,24 +234,29 @@ def records_of(p: projects.Project) -> dict:
 
 # --- one project, every project ---
 
+def _failed(out: dict) -> dict[str, str]:
+    """{a source of brain.alerts: why its measure in ``out`` failed}."""
+    failed = {src: str(out[key]["error"]) for key, src in (("stacks", "stack"), ("code_index", "code-index"),
+                                                          ("audit", "audit"))
+              if isinstance(out.get(key), dict) and out[key].get("error")}
+    if "children" in out and out["children"] is None:
+        failed["child"] = "the probe failed (ledger/errors.log)"
+    return {**failed, **(out.get("failed") or {})}
+
+
 def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, last: dict) -> dict:
     """The project's open alerts (brain.alerts) from what this status measured; {"error": ...} on a bad alerts:."""
     def rows(key):
         return out.get(key) if isinstance(out.get(key), list) else None
 
     watched = {n for n, s in stack_reg.items() if s.watch} if isinstance(stack_reg, dict) else set()
-    failed = {src: str(out[key]["error"]) for key, src in (("stacks", "stack"), ("code_index", "code-index"),
-                                                          ("audit", "audit"))
-              if isinstance(out.get(key), dict) and out[key].get("error")}
-    if "children" in out and out["children"] is None:
-        failed["child"] = "the probe failed (ledger/errors.log)"
     try:
         found, unread = alerts.read_project(
             p, stacks_rows=rows("stacks"), index_rows=rows("code_index"),
             audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None, sched=sched, watched=watched,
             checkout_rows=rows("checkouts"), last_open=(last.get(p.name) or {}).get("open"),
             branch_rows=rows("branches"), premise_rows=rows("premises"), child_rows=rows("children"),
-            ready_rows=rows("ready"), failed={**failed, **(out.get("failed") or {})},
+            ready_rows=rows("ready"), failed=_failed(out),
             last_pass=(last.get(p.name) or {}).get("last_pass"))
     except alerts.AlertsError as exc:
         return {"error": str(exc)}
