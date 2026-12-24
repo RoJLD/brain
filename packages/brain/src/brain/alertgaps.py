@@ -174,7 +174,7 @@ def measured_gaps(gaps: Gaps, stacks_rows, index_rows, failed: Mapping[str, str]
     """The stacks and the code index, not read whole (``failed``: why, a registry error), or one of them half read: a
     stack that answers while Compose does not say whether its containers follow the compose file, a repo indexed at its
     head while GitNexus does not say whether it still lists it. Only the alert that half would tell of stays."""
-    from . import codeindex, stacks
+    from . import codeindex, stackreads, stacks
 
     if not isinstance(stacks_rows, list):
         gaps.add("stack", failed.get("stack", ""))
@@ -187,6 +187,10 @@ def measured_gaps(gaps: Gaps, stacks_rows, index_rows, failed: Mapping[str, str]
             if r.get("state") == "OK" and mark in str(r.get("why") or ""):
                 gaps.add(source, f"{r[name]}: {mark}", lambda key, was, one=clean_key(f"{source}:{r[name]}"), half=half:
                          key == one and half in was["message"], said=False)
+    for r in stacks_rows if isinstance(stacks_rows, list) else []:   # a stack that is not read may need it
+        if r.get("state") == "OFF" and stackreads.UNSURE in str(r.get("why") or ""):
+            gaps.add("stack", f"{r['name']}: OFF, but {stackreads.UNSURE}",
+                     lambda key, was, one=clean_key(f"stack:{r['name']}"): key == one, said=False)
 
 
 def audit_gaps(gaps: Gaps, measured, base: dict | None, failed: Mapping[str, str]) -> None:

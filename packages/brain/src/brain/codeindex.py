@@ -245,12 +245,13 @@ def _repo_path(path: Path) -> Path:
     return main.resolve() if main else path
 
 
-def load(root: Path | None = None, opt_in: bool = False) -> tuple[Indexer | None, dict[str, Repo]]:
+def load(root: Path | None = None, opt_in: bool = False,
+         reg: dict[str, stacks.Stack] | None = None) -> tuple[Indexer | None, dict[str, Repo]]:
     """The indexing stack (None when no stack declares index:) and the declared repos, in declaration order. Declared
     repos with neither GitNexus's stack nor codebase-memory-mcp are a declaration error, unless ``opt_in`` (xerj
-    named): an opt-in backend never stands for a counted one."""
+    named): an opt-in backend never stands for a counted one. ``reg``: the stacks, when they are read already."""
     try:
-        reg = stacks.load(root)
+        reg = stacks.load(root) if reg is None else reg
     except stacks.StackError as exc:
         raise CodeIndexError(str(exc)) from exc
     found = [s for s in reg.values() if s.index]

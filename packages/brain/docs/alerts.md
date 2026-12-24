@@ -100,8 +100,10 @@ and `levels`, or it is the name of a YAML file, relative to the project's root, 
 - `unread`, only when something could not be read: `{"stack": "project site: stacks file x.yaml not found"}`, each
   source with why. The open alerts of a source that was not read are the last pass's, unchanged, whatever the reason: an
   error, a timeout, a file that is not on this machine, a repo that is not (named only when it keeps an alert, and
-  known by the folder it is listed by), `--quick` (which `quick` says). A `stacks:` file that does not load leaves every
-  project's stacks and code index unread. An empty list with an `unread` is not « all is well ».
+  known by the folder it is listed by), `--quick` (which `quick` says). A `stacks:` file that does not load leaves its own
+  project's stacks unread, and opens the alert `stacks:unreadable` there (`warn`, or the level of `stack`); a stack name
+  that two projects declare does so for both. The other projects' stacks are read (`brain.stackreads`), and the code
+  index too when a stack that was read declares `index:`. An empty list with an `unread` is not « all is well ».
 - `{"project": ..., "found": false}`: the project's folder is not on this machine. An `error` in place of the alerts: the
   project's `alerts:` setting is wrong, or its reading broke. Neither is « no alert », and a pass leaves the state of
   both as it was.

@@ -8,6 +8,8 @@ through the notification channels (brain.notify) per level. Every source is read
   ledger     the exec events of ``brain timed`` (brain.timing) as the proof of a task's runs, for a task the
              scheduler does not run (``tasks: {name: {every, ledger}}``);
   stack      a watched stack (``watch: true``) or a stack the project names under ``alerts: stacks:`` DOWN or STALE;
+             the project's ``stacks:`` that cannot be read (key ``stacks:unreadable``, warn; brain.stackreads): none of
+             its stacks is watched meanwhile, the other projects' are;
   code-index a repo of the project's code index STALE, NOT INDEXED, MISSING or unreadable;
   audit      the audit debt above the counts of the project's written audit view (notes/audit.md);
   events     the alert events of the project (kind ``alert`` of ``schemas/event.schema.json``: ``brain alerts raise |
@@ -729,7 +731,12 @@ def scheduler_alerts(cfg: Config, sched: dict, events: list[dict], now: datetime
     return out
 
 
-def stack_alerts(cfg: Config, rows, watched: set[str]) -> list[Alert]:
+def stack_alerts(cfg: Config, rows, watched: set[str], bad: str = "") -> list[Alert]:
+    """The project's stacks that are down or stale; ``bad``: why its declaration could not be read (brain.stackreads),
+    an alert of its own, since none of them rings meanwhile."""
+    if bad:
+        return [Alert(cfg.project, "stacks:unreadable", cfg.levels.get("stack") or "warn", "stack", "stacks",
+                      f"its stacks are not watched: {bad}")]
     if not isinstance(rows, list):
         return []
     want = watched | set(cfg.stacks)
@@ -1481,11 +1488,12 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
 def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=None, sched: dict | None = None,
                  watched: set[str] | None = None, now: datetime | None = None, probe_rows=None, checkout_rows=None,
                  last_open: dict | None = None, branch_rows=None, premise_rows=None, child_rows=None, ready_rows=None,
-                 failed: Mapping[str, str] | None = None) -> tuple[list[Alert], dict[str, str]]:
+                 failed: Mapping[str, str] | None = None, bad_stacks: str = "") -> tuple[list[Alert], dict[str, str]]:
     """(the open alerts of ``p``, {source: why it was not read}) from what was measured (brain.status's stacks, code
     index, audit and main checkout rows; None when not probed), the scheduler's rows (read_scheduler; None or {} when
     not read) and, for the brain's own project, the dependency probes' rows (None: their last run,
-    brain.depprobes.last). ``failed``: why a measured source has no rows, when it is an error. ``last_open``: the
+    brain.depprobes.last). ``failed``: why a measured source has no rows, when it is an error; ``bad_stacks``: why the
+    project's own ``stacks:`` could not be read. ``last_open``: the
     project's open alerts of the last notify pass: those of a source that was not read, whatever the reason, are still
     open as that pass left them (brain.alertgaps), but one an event resolved since it opened: ``brain alerts resolve
     KEY`` ends an alert whose source will not come back. Raises AlertsError."""
@@ -1500,7 +1508,7 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
                             rows={"checkout": checkout_rows, "branch": branch_rows, "premise": premise_rows,
                                   "ready": ready_rows, "child": child_rows})
     out = scheduler_alerts(cfg, sched or {}, events, now)
-    out += stack_alerts(cfg, stacks_rows, watched or set())
+    out += stack_alerts(cfg, stacks_rows, watched or set(), bad_stacks)
     out += index_alerts(cfg, index_rows)
     out += audit_alerts(cfg, audit, base)
     out += event_alerts(cfg, events, now)

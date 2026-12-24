@@ -144,7 +144,8 @@ def test_a_file_that_does_not_load_stops_no_other_project_s_alerts(tmp_path, mon
     assert "demo: warn k:x: delivered" in lines and _open(demo) == {"k:x"}
     if key in ("alerts", "stacks"):   # its own state is as it was, and why is said
         doc = data["projects"][1]
-        assert _open(reg["site"]) == {"stack:old"} and "conf.yaml" in doc.get("error", "") + str(doc.get("unread"))
+        told = {"stacks:unreadable"} if key == "stacks" else set()   # brain.stackreads: the project's own alert
+        assert _open(reg["site"]) == {"stack:old"} | told and "conf.yaml" in doc.get("error", "") + str(doc.get("unread"))
 
 
 @pytest.mark.parametrize("bad", ["- a", "levels: [ntfy]", "channels: [ntfy]", "levels: {3: [ntfy]}", "level: {}",
@@ -203,7 +204,7 @@ def test_an_index_that_cannot_be_reached_leaves_the_stacks_read(tmp_path, monkey
     monkeypatch.setattr(stacks, "load", lambda root=None: {"web": stacks.Stack("web", "demo", ["run"], watch=True)})
     monkeypatch.setattr(stacks, "state", lambda s, *a: ("DOWN", "refused"))
 
-    def far(root=None):
+    def far(root=None, reg=None):
         raise OSError(1231, "unreachable")
     monkeypatch.setattr(codeindex, "load", far)
     doc, lines = _pass(p)
