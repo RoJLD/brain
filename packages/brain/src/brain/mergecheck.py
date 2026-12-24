@@ -634,8 +634,10 @@ def _node_losses(path: str, texts: list[str], ours: str, result: str,
     commit, when the result is a later state (None: the result is the merge)."""
     changed, gone = lost_nodes(*texts, ours, result)
     ids = list(dict.fromkeys(nid for nid, _, _ in changed))   # nothing changed: nothing parsed again
-    o, m, r = [_fields(t, ids) for t in (ours, texts[1], result)] if ids else ({}, {}, {})
-    at = _fields(merged(), ids) if ids and merged else r
+    if not ids:
+        return [], [{"path": path, "id": nid} for nid in gone]
+    o, m, r = [_fields(t, ids) for t in (ours, texts[1], result)]
+    at = _fields(merged(), ids) if merged else r
     lost = []
     for nid, k, v in changed:
         was, branch, now, then = (side[nid].get(k) for side in (m, o, r, at))
@@ -645,8 +647,8 @@ def _node_losses(path: str, texts: list[str], ours: str, result: str,
             row["both"] = bool(r[nid]) and _moved_on(was, v, then, now)
             continue
         # a side that shows nothing of the node (removed, a file that does not parse): no choice of the branch's is read
-        unread = not o[nid] or not r[nid] or (not m[nid] and nid in _ids(texts[1]))
-        own, why = ([v], UNREAD) if unread else _lost_in(was, branch, v, then, now, bool(at[nid]))
+        read = all((o[nid], r[nid], m[nid] or nid not in _ids(texts[1])))
+        own, why = _lost_in(was, branch, v, then, now, bool(at[nid])) if read else ([v], UNREAD)
         if own:
             row.update(text=f"{nid} {k}: {'; '.join(str(x) for x in own)}{why}", mains=True)
     return lost, [{"path": path, "id": nid} for nid in gone]
@@ -670,8 +672,11 @@ def _moved_on(was, mains, then, now) -> bool:
     """Whether a commit after the merge moved on a field main alone changed: the merge commit held main's value, and
     the result holds a new one, not the merge base's again (an old copy written over main's work reads so). Of a list
     or a mapping, the result must hold each of main's entries or keys as main has it, and none that main took out."""
-    if then != mains or now in (mains, was):
-        return False
+    return then == mains and now not in (mains, was) and _keeps(was, mains, now)
+
+
+def _keeps(was, mains, now) -> bool:
+    """Whether a new value holds main's list or mapping whole, and nothing main took out of it; any other value, yes."""
     if isinstance(mains, list):
         return isinstance(now, list) and all(x in now for x in mains) \
             and not any(x in now for x in _entries(was) if x not in mains)

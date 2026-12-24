@@ -799,15 +799,18 @@ def _written_elsewhere(root: Path, views: list[str], scope: list[projects.Projec
     if not reference.private_render(root / reference.DIR):
         how.update({v: "brain reference --write (--public for a public render, from the brain that tracks it)"
                     for v in views if v.startswith(f"{reference.DIR}/")})
-    out = {v: how[v] for v in views if v in how}
-    if scope is not None and len(out) < len(views):
-        here = [p for p in scope if p.root.resolve() == root.resolve()]
-        if all(p.shares_root_with for p in here):   # the owner's stores were not refreshed: its views stand as kept
-            return {v: out.get(v, "brain refresh here, without --project nor --all") for v in views}
-        for inside in _held_stores(here, root):
-            out.update({v: "brain refresh on a machine that has every project its graph names"
-                        for v in views if v not in out and not v.startswith(inside)})
-    return out
+    left = [v for v in views if v not in how]
+    held = _held_back(root, left, scope) if left and scope is not None else {}
+    return {v: how[v] for v in views if v in how} | held
+
+
+def _held_back(root: Path, views: list[str], scope: list[projects.Project]) -> dict[str, str]:
+    """The views among ``views`` that a refresh of ``scope`` left as they were, each with what writes it."""
+    here = [p for p in scope if p.root.resolve() == root.resolve()]
+    if all(p.shares_root_with for p in here):   # the owner's stores were not refreshed: its views stand as kept
+        return dict.fromkeys(views, "brain refresh here, without --project nor --all")
+    return {v: "brain refresh on a machine that has every project its graph names"
+            for inside in _held_stores(here, root) for v in views if not v.startswith(inside)}
 
 
 def _held_stores(here: list[projects.Project], root: Path) -> list[str]:
