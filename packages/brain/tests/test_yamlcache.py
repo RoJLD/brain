@@ -224,6 +224,36 @@ def test_the_plain_roots_are_read_for_a_file_in_no_checkout_only(bare):
     assert yamlcache._plain_roots([around])(asked[0]) == [bare["beside"].resolve()]
 
 
+def test_a_worktree_of_a_repo_under_a_sealed_machine_path_is_sealed_with_it(world):
+    """wi-brain-cache-worktree-of-sealed-path: a machine path that holds the main checkout, or names one file of it,
+    classes the same file in a worktree elsewhere, as brain.jsonld reads it; the deepest path decides in each place.
+    A worktree that is itself under the sealed path is sealed, its main checkout elsewhere is not."""
+    cfg = world["brain"] / "config.json"
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+    data["classes"]["stores"] = {"open": {"class": "private", "paths": ["~/vault/repo/open"]},
+                                 "tui": {"class": "sealed", "paths": ["~/plain/tui.yaml"]},
+                                 **data["classes"]["stores"]}
+    cfg.write_text(json.dumps(data), encoding="utf-8")
+    got = {}
+    for name, main, wt in (("sealed", world["home"] / "vault" / "repo", world["tmp"] / "wt-sealed"),
+                           ("plain", world["home"] / "plain", world["tmp"] / "wt-plain"),
+                           ("inside", world["tmp"] / "main", world["home"] / "vault" / "wt")):
+        gitdir = main / ".git" / "worktrees" / name
+        gitdir.mkdir(parents=True)
+        for top in (main, wt):
+            for rel in ("notes/x.yaml", "open/x.yaml", "tui.yaml"):
+                (top / rel).parent.mkdir(parents=True, exist_ok=True)
+                (top / rel).write_text("a: 1\n", encoding="utf-8")
+        (wt / ".git").write_text(f"gitdir: {gitdir.as_posix()}\n", encoding="utf-8")
+        allow = yamlcache.gate(None)
+        for rel in ("notes/x.yaml", "open/x.yaml", "tui.yaml"):
+            got[name, rel] = allow(str(main / rel)), allow(str(wt / rel))
+    assert got == {("sealed", "notes/x.yaml"): (False, False), ("sealed", "open/x.yaml"): (True, True),
+                   ("sealed", "tui.yaml"): (False, False), ("plain", "notes/x.yaml"): (True, True),
+                   ("plain", "open/x.yaml"): (True, True), ("plain", "tui.yaml"): (False, False),
+                   **{("inside", rel): (True, False) for rel in ("notes/x.yaml", "open/x.yaml", "tui.yaml")}}
+
+
 def _cached(folder: str) -> bytes:
     return b"".join(e.read_bytes() for e in (paths.brain_home() / "cache" / folder).iterdir() if e.is_file())
 

@@ -6,7 +6,8 @@ A file's class is the strictest of (as brain.jsonld's ``store_class`` reads a st
 - config.json ``classes.stores``: the first store whose glob matches the file's path relative to the config's repo,
   and relative to the repo that holds the file (a worktree of a project's repo is classed as its main checkout:
   ``records/ddr/**`` is confidential in either);
-- the store declared by the deepest machine path that holds it (``$BRAIN_HOME/...``, ``~/...``: sealed ones);
+- the store declared by the deepest machine path that holds it (``$BRAIN_HOME/...``, ``~/...``: sealed ones), a file of
+  a worktree read at its place in the main checkout too (wi-brain-cache-worktree-of-sealed-path);
 - the class floor (brain.classes ``floor``, along the scope tree) of every registered project whose repo holds the
   file (its root's, or one of its stores'; a worktree counts as its main checkout). A root or a store in no git
   checkout is its own place: its floor holds every file under it, and a glob is read from such a root as from a repo
@@ -37,7 +38,8 @@ INDEX_CEILING = "confidential"   # the read index's (the owner, 2026-12-15), in 
 INDEX_FOLDER_MIN = "sealed"      # the loosest class the index's folder may have for INDEX_CEILING to hold
 _FAIL = "sealed"      # the class of what cannot be read: never on disk
 # how file_class reads the classes, part of the fingerprint: raise it when a file's class may come out stricter than
-# before, so that a snapshot an older engine wrote is asked about again (2: a project in no git checkout)
+# before, so that a snapshot an older engine wrote is asked about again (2: a project in no git checkout, a worktree of
+# a repo under a sealed machine path)
 RULES = 2
 
 
@@ -169,22 +171,25 @@ def file_class(f: Path, declared: list, cfg_root: Path, machines: list[tuple[Pat
                plain: Callable[[Path], list[Path]] = lambda folder: []) -> str:
     """The strictest class of the file ``f``: its declared stores' (the globs, read against the config's repo and
     its own, or outside any checkout the project roots ``plain`` gives, :func:`_plain_roots`; the deepest machine path
-    that holds it) and the floors over its folder (:func:`_floors_over`). ``memo``, kept by the caller for one
-    ``machines``, ``floors`` and ``plain``, holds what each folder decides."""
+    that holds it, and that holds the same file in the main checkout when ``f`` is in a worktree) and the floors over
+    its folder (:func:`_floors_over`). ``memo``, kept by the caller for one ``machines``, ``floors`` and ``plain``,
+    holds what each folder decides."""
     from . import classes
     p = _resolved(f)
     folder = str(p.parent)
     known = memo.get(folder) if memo is not None else None
     if known is None:
         top, main = repo_of(p.parent)
+        places = [p.parent] if main == top else [p.parent, main / p.parent.relative_to(top)]
         known = ([b for b in (cfg_root, top) if b is not None and _rel(p.parent, b) is not None]
                  + (plain(p.parent) if top is None else []),
                  # a machine path holds the file when it holds its folder, or is the file itself (below)
-                 [(len(base.parts), cls) for base, cls in machines if _rel(p.parent, base) is not None],
+                 [(d, [(len(base.parts), cls) for base, cls in machines if _rel(d, base) is not None])
+                  for d in places],
                  _floors_over(p.parent, main, floors))
         if memo is not None:
             memo[folder] = known
-    bases, above, over = known
+    bases, places, over = known
     rels = {rel for base in bases if (rel := _rel(p, base)) is not None}
     found = [s.cls for rel in rels
              if (s := classes.store_of(declared, rel, p.parents[rel.count("/")]) if declared else None) is not None]
@@ -194,9 +199,11 @@ def file_class(f: Path, declared: list, cfg_root: Path, machines: list[tuple[Pat
         if memo is not None:
             memo["\0names"] = names
     name = os.path.normcase(p.name)
-    holders = above + [(len(base.parts), cls) for last, base, cls in names if last == name and _rel(p, base) == "."]
-    if holders:
-        found.append(max(holders)[1])   # the deepest machine path's store, as brain.jsonld reads it
+    for d, above in places:
+        holders = above + [(len(base.parts), cls) for last, base, cls in names
+                           if last == name and _rel(d / p.name, base) == "."]
+        if holders:
+            found.append(max(holders)[1])   # the deepest machine path's store, as brain.jsonld reads it
     # the strictest; a tenant's store wins a tie with confidential (it ranks as confidential but is sealed to its own
     # recipients: never on disk, whatever else classes the file)
     return max(found + over, key=lambda c: (_rank(c), c.startswith("tenant:")), default="private")

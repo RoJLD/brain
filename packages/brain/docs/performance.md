@@ -128,18 +128,18 @@ types a safe YAML load gives and refuses every other class: an entry is data, ne
 or written is skipped, never an error. The cache is disposable (deleting the folder costs one full parse), versioned,
 and off under `RESEARCH_GRAPH_YAML_CACHE=0`; nothing opens it but a command (no environment variable names a folder).
 
-**Only files of class private or below go to disk** (`brain.yamlcache`): a file's class is the strictest of
-config.json `classes.stores` (its glob read against the config's repo and against the repo that holds the file, so a
-worktree of a project's repo is classed as its main checkout; the deepest machine path that holds it, as
-`$BRAIN_HOME/...` or `~/...`) and of the class floor of every registered project whose repo holds it, as
-`brain.jsonld` reads a store's class. Where a project's root, or a store of its own, is in no git checkout, that folder
-stands for the repo: the floor holds the files under it, a checkout inside it included, and a glob is read from such a
-root too, for a file in no checkout. A link is classed where it leads. A confidential, sealed, resident, secret or
-tenant file stays in memory for the process, and the entry it may have left from before is removed when the file is
-read again. It fails closed: a config.json named or found but unreadable, malformed classes, an unreadable registry or
-scope tree keep every file in memory; a project whose floor cannot be read keeps its repo's files in memory. On the
-owner's records, `records/ddr/**` is confidential: `brain
-item show` re-parses its 826 DDR files on each run, which is most of what is left of its time.
+**Only files of class private or below go to disk** (`brain.yamlcache`): a file's class is the strictest of config.json
+`classes.stores` (its glob read against the config's repo and against the repo that holds the file, so a worktree of a
+project's repo is classed as its main checkout; the deepest machine path that holds it, as `$BRAIN_HOME/...` or `~/...`,
+or that holds the same file in the main checkout of its worktree) and of the class floor of every registered project
+whose repo holds it, as `brain.jsonld` reads a store's class. Where a project's root, or a store of its own, is in no
+git checkout, that folder stands for the repo: the floor holds the files under it, a checkout inside it included, and a
+glob is read from such a root too, for a file in no checkout. A link is classed where it leads. A confidential, sealed,
+resident, secret or tenant file stays in memory for the process, and the entry it may have left from before is removed
+when the file is read again. It fails closed: a config.json named or found but unreadable, malformed classes, an
+unreadable registry or scope tree keep every file in memory; a project whose floor cannot be read keeps its repo's files
+in memory. On the owner's records, `records/ddr/**` is confidential: `brain item show` re-parses its 826 DDR files on
+each run, which is most of what is left of its time.
 
 **The folder is bounded**: the first write of each process sweeps it, removing the entries not rewritten for 30
 days, then the oldest ones until it holds at most 256 MiB (`yamlio.DISK_MAX_BYTES`; every worktree of a project adds
