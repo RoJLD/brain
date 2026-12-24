@@ -132,6 +132,11 @@ def test_a_label_typed_as_it_was_shown_is_its_option(ada, capsys):
     assert decisions.load(ada)[0][1]["answer"]["choices"] == [ddr["options"][0]["label"]]
 
 
+def test_a_label_as_it_was_recorded_comes_before_one_that_is_shown_so():
+    ddr = {"options": [{"label": "Tea\x1b"}, {"label": "Tea[U+001B]"}]}
+    assert decisions._choice(ddr, "tea[u+001b]") == "Tea[U+001B]" and decisions._choice(ddr, "Tea\x1b") == "Tea\x1b"
+
+
 def test_the_owners_own_words_are_recorded_as_they_were_written(tmp_path):
     a = detail.Action("answer", "Answer", "demo", "ddr-x", tmp_path, options=[{"label": "Tea"}])
     words = detail.answer_steps(a, [], "co\u00adop\u00e9rer \u200f", "a\u200bb")[0]
@@ -144,11 +149,16 @@ def test_the_owners_own_words_are_recorded_as_they_were_written(tmp_path):
 def test_a_command_to_confirm_is_read_as_it_will_run(ada, capsys, monkeypatch):
     """Printed just above the question that runs it."""
     assert _run(ada, capsys, "queue", "add", "--title", "Sync\x1b[1A", "--what", "sync it", "--command",
-                "brain sync \x1b[2K\x1b[1Gbrain status")[0] == 0
+                "brain sync \x1b[2K\x1b[1Gbrain status", "--cwd", "notes/\x1b[8m")[0] == 0
     [(_, ddr)] = decisions.load(ada)
     monkeypatch.setattr("builtins.input", lambda text: "n")
     said = _run(ada, capsys, "queue", "apply", ddr["id"])[1]
     assert "Sync[U+001B][1A" in said and "sync [U+001B][2K[U+001B][1Gbrain status" in said and not RAW.search(said)
+    assert "notes/[U+001B][8m:" in said   # it would conceal the command and the question under it
+    from brain import projects
+    entry = {"id": ddr["id"], "kind": "action", "source": "ddr", "project": "ada", "title": "Sync"}
+    [a] = [x for x in detail.queue_actions(entry, projects.Project("ada", ada), ddr) if x.kind == "apply"]
+    assert not RAW.search("\n".join(a.plan)) and "[2K" in a.steps[1][-1]   # what the record is told, as it ran
 
 
 def test_the_cockpits_dialogs_write_the_code():
@@ -158,7 +168,7 @@ def test_the_cockpits_dialogs_write_the_code():
 
     from brain import tui_screens
     from textual.app import App
-    from textual.widgets import RadioButton, Static
+    from textual.widgets import Label, RadioButton, Static
 
     async def look() -> tuple[str, str]:
         app = App()
@@ -167,9 +177,11 @@ def test_the_cockpits_dialogs_write_the_code():
             app.push_screen(tui_screens.AnswerScreen(SimpleNamespace(multi=False, options=options), "Tea?"))
             await pilot.pause()
             label = str(app.screen.query(RadioButton).first().label)
-            a = SimpleNamespace(label="Answer", ref="ddr-x", cwd=".", plan=[], preview=None, note=False)
+            a = SimpleNamespace(label="Answer", ref="ddr-x", cwd="notes/\x1b[8m", plan=[], preview=None, note=False)
             app.push_screen(tui_screens.ConfirmScreen(a, [["brain", "decision", "answer", "Tea\x1b[8m\u202e"]]))
             await pilot.pause()
+            assert any("in notes/[U+001B][8m" in str(getattr(x, "content", None) or getattr(x, "renderable", ""))
+                       for x in app.screen.query(Label))
             commands = app.screen.query_one("#commands", Static)
             return label, str(getattr(commands, "content", None) or commands.renderable)
     label, commands = asyncio.run(look())
@@ -182,6 +194,8 @@ def test_the_cockpits_detail_writes_the_code_too():
     assert d["sections"] == [("Options", ["1. Tea[U+001B][2K"])] and detail._seen("a\x1b \n b") == "a[U+001B] b"
     said = detail.option_text({"label": "Tea\x1b[8m", "consequences": "brew\n\x07 it"})
     assert said == "Tea[U+001B][8m: brew [U+0007] it"
+    link = {"label": "PR 5 \x1b[2K", "kind": "url", "url": "https://example.com/5"}
+    assert detail.link_text(link) == "PR 5 [U+001B][2K: https://example.com/5"
     assert detail.option_text({"label": "Tea"}, " (recommended)") == "Tea (recommended)"
 
 

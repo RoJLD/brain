@@ -19,7 +19,7 @@ from textual.widgets import (Button, Checkbox, Footer, Input, Label, OptionList,
                              SelectionList, Static)
 from textual.widgets.selection_list import Selection
 
-from . import cockpit, config, detail
+from . import cockpit, config, detail, termtext
 
 
 def detail_lines(d: dict) -> Iterator[Static]:
@@ -387,7 +387,7 @@ def detail_foot(d: dict) -> str:
                                                        else "brain decision answer ... --via tui --by "
                                                        + config.owner_of())  # the id --by writes
                      for a in d["actions"])
-    parts = [f"o opens: {', '.join(x['label'] for x in d['links'][:4])}"
+    parts = [f"o opens: {termtext.visible(', '.join(x['label'] for x in d['links'][:4]))}"
              + (f" (+{len(d['links']) - 4})" if len(d["links"]) > 4 else "")] if d["links"] else []
     if acts:
         parts.append(("Actions, refused here: " + d["refused"] + ". " if d.get("refused") else "Actions: ") + acts)
@@ -492,7 +492,7 @@ class ConfirmScreen(ModalScreen):
         with VerticalScroll(id="confirm"):
             yield Label(Text(f"{self.a.label} {self.a.ref}: run as {config.name_of()}, logged as their action?",
                              style="bold"))
-            yield Label(Text(f"in {self.a.cwd}"), classes="field")
+            yield Label(Text(termtext.visible(f"in {self.a.cwd}")), classes="field")
             yield Static(Text("\n".join(f"$ {detail.shown(s)}" for s in self.steps)), id="commands")
             yield Static(Text("\n".join(self.a.plan)), classes="field")
             if self.a.preview:

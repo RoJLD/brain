@@ -356,10 +356,14 @@ def split(text: str) -> list[str]:
             for w in re.findall(r"\"[^\"]*\"|'[^']*'|\S+", text)]
 
 
+def typed(words: list[str]) -> str:
+    """A command as the owner would type it: a word with a space or a quote quoted."""
+    return " ".join(f'"{w}"' if not w or re.search(r"[\s\"'`;&|<>]", w) else w for w in words)
+
+
 def shown(words: list[str]) -> str:
-    """A command as the owner would type it, to be read: a word with a space or a quote quoted, a character a terminal
-    acts on written as its code."""
-    return termtext.visible(" ".join(f'"{w}"' if not w or re.search(r"[\s\"'`;&|<>]", w) else w for w in words))
+    """:func:`typed`, to be read on a screen: a character a terminal acts on written as its code."""
+    return termtext.visible(typed(words))
 
 
 def _brain(root, *words: str) -> list[str]:
@@ -396,11 +400,11 @@ def queue_actions(e: dict, p, ddr: dict | None = None, via: str = "brain tui") -
         for words in (given or commands(*texts))[:1]:
             steps = [words]
             if ddr is not None:
-                steps.append(_brain(root, "queue", "done", e["id"], "--note", f"applied in {via}: {shown(words)}"))
+                steps.append(_brain(root, "queue", "done", e["id"], "--note", f"applied in {via}: {typed(words)}"))
             plan_of = preview(words)  # an install.ps1 -Apply: its plan first, then run by a window (INST-2)
             out.append(Action("apply", "Apply", e["project"], e["id"], where, steps=steps, preview=plan_of,
                               handover=plan_of is not None,
-                              plan=[f"runs {shown(words)} in {where}, as {config.name_of()}",
+                              plan=[f"runs {shown(words)} in {termtext.visible(str(where))}, as {config.name_of()}",
                                     "then marks the entry done" if ddr is not None else
                                     "then the model clears the item's prop by a PR",
                                     *(["in a new window once the cockpit has closed (an install cannot replace the "
@@ -567,7 +571,7 @@ def item(nid: str, p, st, row: dict | None = None) -> dict:
         d["links"] += _node_links(a, p, st, "ADR")
     url = pr_url(pr, p) if pr else ""
     if url:
-        d["links"].append({"label": f"PR {_flat(pr)}", "kind": "url", "url": url})
+        d["links"].append({"label": f"PR {_seen(pr)}", "kind": "url", "url": url})
     for c in code:
         parts = c.split(":", 2)
         f = _file_of(parts[2], p, parts[1]) if len(parts) == 3 else None
@@ -774,10 +778,12 @@ def lines(d: dict, width: int = cockpit.WIDTH) -> list[str]:
 
 def link_text(x: dict) -> str:
     if x["kind"] == "url":
-        return f"{x['label']}: {x['url']}"
-    if x["kind"] == "item":
-        return f"{x['label']} (its detail)"
-    return f"{x['label']}: {x['path']}" + (f":{x['line']}" if x.get("line") else "")
+        said = f"{x['label']}: {x['url']}"
+    elif x["kind"] == "item":
+        said = f"{x['label']} (its detail)"
+    else:
+        said = f"{x['label']}: {x['path']}" + (f":{x['line']}" if x.get("line") else "")
+    return termtext.visible(said)
 
 
 # --- opening and running ---
