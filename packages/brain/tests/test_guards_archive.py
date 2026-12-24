@@ -115,26 +115,41 @@ def test_the_folder_must_be_clean(lab, tmp_path):
     (repo / "a.txt").write_text("a", encoding="utf-8")
     git(repo, "add", "a.txt")
     git(repo, "commit", "-qm", "a")
-    work(lab, K, prs=["MERGED"], cwd=str(repo))
+    work(lab, K, prs=["MERGED"], cwd=str(repo), worktreePath=str(repo))
     assert passed(arc(lab, K))
     (repo / "b.txt").write_text("b", encoding="utf-8")   # untracked
     (repo / "a.txt").write_text("changed", encoding="utf-8")
     asked(lab, arc(lab, K), f"{repo} has 2 uncommitted change(s) the archive would remove with its worktree")
 
 
-@pytest.mark.parametrize("cwd,why", [("", "its folder cannot be read from its app file"),
-                                     ("relative/wt", "is not an absolute path"),
-                                     (None, "its folder cannot be read from its app file")])
-def test_a_folder_the_guard_cannot_read_asks(lab, cwd, why):
-    work(lab, K, cwd=cwd)
+@pytest.mark.parametrize("wt,why", [("", "its worktree cannot be read from its app file"),
+                                    ("relative/wt", "is not an absolute path"),
+                                    (3, "its worktree cannot be read from its app file")])
+def test_a_worktree_the_guard_cannot_read_asks(lab, wt, why):
+    work(lab, K, worktreePath=wt)
     asked(lab, arc(lab, K), why)
 
 
-def test_a_folder_that_is_no_checkout_asks(lab, tmp_path):
+def test_a_worktree_that_is_no_checkout_asks(lab, tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
-    work(lab, K, cwd=str(plain))
+    work(lab, K, cwd=str(plain), worktreePath=str(plain))
     asked(lab, arc(lab, K), f"{plain} is not the top of a checkout git can read")
+
+
+@pytest.mark.parametrize("folder", ["plain", "dirty", "", None, "relative/wt"])
+def test_a_folder_the_session_merely_ran_in_holds_nothing_to_lose(lab, tmp_path, folder):
+    """The app removes its own worktree (its file's ``worktreePath``), never another folder: the plain folder a session
+    ran in, a checkout with changes included, stays whatever is archived."""
+    if folder in ("plain", "dirty"):
+        d = tmp_path / folder
+        d.mkdir()
+        if folder == "dirty":
+            git(d, "init", "-q")
+        (d / "a.txt").write_text("not committed", encoding="utf-8")
+        folder = str(d)
+    work(lab, K, prs=["MERGED"], cwd=folder)
+    assert passed(arc(lab, K))
 
 
 def test_a_child_with_a_blocking_child_asks(lab, monkeypatch):
@@ -515,9 +530,12 @@ def test_the_doctor_warns_of_a_withheld_rule(tmp_path, monkeypatch):
 def test_app_work_reads_only_the_prs_and_the_folder(lab):
     work(lab, K, prs=["merged", {"prNumber": 2}], cwd="C:/x", title="secret text")
     assert sessions.app_work(K) == {"prs": [("acme/x", "10", "MERGED"), ("", "2", "")], "cwd": "C:/x",
-                                    "folders": ["C:/x"]}
+                                    "folders": ["C:/x"], "worktree": None}
     work(lab, K, cwd="C:/x", worktreePath="D:/wt")
-    assert sessions.app_work(K)["folders"] == ["C:/x", "D:/wt"]
+    got = sessions.app_work(K)
+    assert got["folders"] == ["C:/x", "D:/wt"] and got["worktree"] == "D:/wt"
+    work(lab, K, cwd="C:/x", worktreePath=["D:/wt"])
+    assert sessions.app_work(K)["worktree"] == ""   # there, and not readable: never « no worktree »
     assert sessions.app_work("local_77777777-0000-4000-8000-777777777777") is None
 
 
@@ -542,7 +560,7 @@ def test_what_git_ignores_but_caches_asks(lab, tmp_path):
     repo = _repo(tmp_path)
     (repo / "__pycache__").mkdir()
     (repo / "__pycache__" / "x.pyc").write_bytes(b"0")
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     assert passed(arc(lab, K))   # a cache goes with the worktree
     (repo / ".env").write_text("A=1", encoding="utf-8")
     asked(lab, arc(lab, K), "1 path(s) git ignores that the archive would remove with its worktree: .env")
@@ -552,7 +570,7 @@ def test_a_folder_inside_another_checkout_asks(lab, tmp_path):
     repo = _repo(tmp_path)
     sub = repo / "sub"
     sub.mkdir()
-    work(lab, K, cwd=str(sub))
+    work(lab, K, cwd=str(sub), worktreePath=str(sub))
     asked(lab, arc(lab, K), f"{sub} is not the top of a checkout git can read")
 
 
@@ -571,11 +589,10 @@ def test_the_hook_outlives_its_git_calls():
 
 
 def test_every_folders_git_calls_share_one_deadline(lab, tmp_path, monkeypatch):
-    """Two folders (cwd and worktreePath) make ten git calls: they share GIT_TOTAL_S, and past it the card asks."""
+    """A folder makes five git calls: those of every folder share GIT_TOTAL_S, and past it the card asks."""
     import time
     a, b = _repo(tmp_path, "a"), _repo(tmp_path, "b")
     work(lab, K, cwd=str(a), worktreePath=str(b))
-    assert passed(arc(lab, K))
     seen = []
     real = guards._git_timeout
 
@@ -583,7 +600,9 @@ def test_every_folders_git_calls_share_one_deadline(lab, tmp_path, monkeypatch):
         seen.append(deadline)
         return real(deadline)
     monkeypatch.setattr(guards, "_git_timeout", spy)
-    assert passed(arc(lab, K)) and len(seen) == 10 and len(set(seen)) == 1
+    assert passed(arc(lab, K)) and len(seen) == 5 and len(set(seen)) == 1   # the worktree alone, never the cwd
+    seen.clear()
+    assert guards.folders_why([str(a), str(b)]) == "" and len(seen) == 10 and len(set(seen)) == 1
     with pytest.raises(subprocess.TimeoutExpired):
         real(time.monotonic() - 1)
     # two clock readings: their difference may pass 1 by a rounding (1.0000000000000568 seen)
@@ -609,7 +628,7 @@ def test_a_filter_the_target_repo_declares_asks_and_never_runs(lab, tmp_path):
     git(repo, "config", "filter.x.clean", f'"{sys.executable}" "{script}"')
     marker.unlink(missing_ok=True)
     os.utime(repo / "a.txt", (1, 1))   # stat dirty: git status would run the clean filter to compare
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     asked(lab, arc(lab, K), f"{repo}'s git config declares filter.x.clean: a program git would run")
     assert not marker.exists()
 
@@ -618,7 +637,7 @@ def test_a_filter_the_target_repo_declares_asks_and_never_runs(lab, tmp_path):
 def test_an_include_in_the_target_repo_asks(lab, tmp_path, key, value):
     repo = _repo(tmp_path)
     git(repo, "config", key, value)
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     asked(lab, arc(lab, K), "'s git config declares include")
 
 
@@ -627,7 +646,7 @@ def test_submodules_ask(lab, tmp_path):
     (repo / ".gitmodules").write_text("", encoding="utf-8")
     git(repo, "add", ".gitmodules")
     git(repo, "commit", "-qm", "m")
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     asked(lab, arc(lab, K), f"{repo} has submodules")
 
 
@@ -638,7 +657,7 @@ def test_a_nested_repo_without_gitmodules_asks(lab, tmp_path):
     git(repo, "add", "sub")
     git(repo, "commit", "-qm", "n")
     assert not (repo / ".gitmodules").exists()
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     asked(lab, arc(lab, K), f"{repo} holds nested repo(s) git status would enter: sub")
     assert nested.is_dir()
 
@@ -662,7 +681,7 @@ def test_git_runs_without_the_hooks_variables_nor_the_system_and_global_config(m
 
 def test_a_clean_repo_still_passes_under_the_safe_git(lab, tmp_path):
     repo = _repo(tmp_path)
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     assert passed(arc(lab, K))
 
 

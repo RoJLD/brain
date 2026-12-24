@@ -375,3 +375,62 @@ def test_a_note_it_cannot_read_refuses_nothing(lab, notes, gate, monkeypatch):
     work(lab, K, prs=["MERGED"])
     monkeypatch.setattr(leftovers, "MAX_NOTE_BYTES", 4)
     assert guards.archive_leftovers(arc(lab, K)) == ""
+
+
+# --- a point that names a pull request, merged or closed (wi-brain-archivable-after-merge) ---
+
+def test_the_pull_requests_a_point_names_are_read_from_its_raw_text(known):
+    n = note("## Left\n- acme/x#12: the review\n- [the page](https://github.com/acme/y/pull/7/files) and acme/x#12\n"
+             "- #9, brain #480, v1/x#y, issues https://github.com/acme/x/issues/3\n", known)
+    assert [p.prs for p in n.points] == [(("acme/x", "12"),), (("acme/x", "12"), ("acme/y", "7")), ()]
+    assert kinds(n) == ["unresolved"] * 3   # the check itself asks nobody: only the gate reads their state
+    assert "prs" not in leftovers.report([n])["notes"][0]["points"][0]   # leftovers/v1 as it was
+
+
+@pytest.fixture
+def states(monkeypatch):
+    """GitHub as the gate asks it: {(repo, number): state}, an unknown one answers nothing."""
+    seen = {}
+    monkeypatch.setattr(guards, "gh_exe", lambda: "fake-gh")
+    monkeypatch.setattr(guards, "gh_pr_state", lambda exe, repo, number, deadline: seen.get((repo, number), ""))
+    return seen
+
+
+@pytest.mark.parametrize("state,decision", [("MERGED", None), ("CLOSED", None), ("OPEN", "deny"), ("", "deny")])
+def test_a_point_that_names_only_a_pull_request_is_settled_once_it_is_done(lab, notes, gate, states, state, decision):
+    (notes / "lot.md").write_text("## Left\n- acme/x#12: waits for its merge\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states[("acme/x", "12")] = state
+    got, reason = hook(arc(lab, K))
+    assert (got == "deny") is (decision == "deny"), reason
+    if decision:
+        assert "leave 1 point(s) to no item" in reason and "lot.md:2" in reason, reason
+
+
+@pytest.mark.parametrize("point", [
+    "acme/x#12 and acme/x#13",                        # one of them is open
+    "acme/x#12, then wi-lab-no-such-item",            # an unknown id is an error, whatever it names beside
+    "wi-lab-ui-page props.nowhere, see acme/x#12",    # a prop it claims and that is not set
+    "now: merge acme/x#12",                           # a now point is ticked, never settled
+    "the map's republish",
+])
+def test_a_merged_pull_request_settles_nothing_else(lab, notes, gate, states, point):
+    (notes / "lot.md").write_text(f"## Left\n- {point}\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states.update({("acme/x", "12"): "MERGED", ("acme/x", "13"): "OPEN"})
+    assert hook(arc(lab, K))[0] == "deny"
+
+
+def test_a_points_pull_request_is_asked_within_the_gates_one_deadline(lab, notes, gate, monkeypatch):
+    """One answer per pull request and guard run, and the four seconds of the pull requests' check."""
+    asked_, ends = [], set()
+    monkeypatch.setattr(guards, "gh_exe", lambda: "fake-gh")
+    monkeypatch.setattr(guards, "gh_pr_state", lambda exe, repo, number, deadline: (
+        asked_.append((repo, number)), ends.add(deadline), "MERGED")[-1])
+    (notes / "lot.md").write_text("## Left\n- acme/x#10: a\n- acme/x#12: b\n- acme/x#12: c\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["OPEN"])   # acme/x#10, which the archive case asks too
+    assert hook(arc(lab, K))[0] == "ask"
+    assert sorted(asked_) == [("acme/x", "10"), ("acme/x", "12")] and len(ends) == 1

@@ -86,6 +86,38 @@ def test_a_later_wrap_up_without_a_question_clears_it_only_after_another_session
     assert newer["text"] == "And now this?"
 
 
+def offer(*actions, ask="Archive this session?", blocked=False, at="2026-12-08T11:20:00Z"):
+    """A wrap-up as the app draws it: its question and its buttons (an app action, or a reply's label)."""
+    rec = wrap(ask, blocked=blocked, at=at)
+    rec["message"]["content"][0]["input"]["actions"] = list(actions)
+    return rec
+
+
+ARCHIVE_ONLY = {"action": "archive"}
+
+
+def test_a_wrap_up_that_only_offers_the_archive_waits_on_nothing():
+    """The app's mark (its one action is archive), never its words."""
+    assert asks.read([owner("build it"), offer(ARCHIVE_ONLY), said("Archive this session?")]) is None
+    assert asks.read([owner("build it"), offer({**ARCHIVE_ONLY, "label": "Archive"}, ask="All done: shall I?")]) is None
+
+
+@pytest.mark.parametrize("rec", [
+    offer(ARCHIVE_ONLY, {"label": "Keep it open"}), offer({"label": "Archive"}), offer({"action": "merge"}), offer(),
+    offer(ARCHIVE_ONLY, blocked=True), offer("archive"), offer(ARCHIVE_ONLY, ARCHIVE_ONLY),
+])
+def test_any_other_wrap_up_question_still_waits(rec):
+    assert asks.read([owner("build it"), rec, said("Done.")])["text"] == "Archive this session?"
+
+
+def test_an_offer_of_the_archive_hides_no_earlier_question():
+    """In a turn a notice started it leaves the earlier question waiting, as a wrap-up without a question does."""
+    first = [owner("build it"), wrap("Je lance la v1 ?")]
+    assert asks.read([*first, notice(), offer(ARCHIVE_ONLY)])["text"] == "Je lance la v1 ?"
+    assert asks.read([*first, peer(), offer(ARCHIVE_ONLY)]) is None   # an answer relayed, as before
+    assert asks.read([owner("x"), question(), notice(), offer(ARCHIVE_ONLY)])["kind"] == "question"
+
+
 def test_a_blocked_wrap_up_without_ask_waits_on_its_recap():
     p = asks.read([owner("x"), wrap(blocked=True, recap="Waiting for your install.")])
     assert p["blocked"] is True and p["text"] == "Waiting for your install."
