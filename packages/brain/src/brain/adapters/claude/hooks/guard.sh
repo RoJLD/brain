@@ -31,6 +31,8 @@
 # Python whatever its program is, and proof_write reads them when no Python can.
 proof_names='[\\/"'"'"'](public-check|merge-ready)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_.-])(public-check|merge-ready)[\\/"'"'"']|reviews[\\/]+stamps([^A-Za-z0-9_-]|$)|cache[\\/]+(never\.json|node-clis\.txt|private-text\.json|governor(-app)?\.json|sessions-app\.json)|\.brain[\\/]+cache[\\/]+(yaml|index)([^A-Za-z0-9_-]|$)'
 
+proof_home='(\.brain|brain_home[}"'"'"']*)([^a-z0-9_.\\/-]|\\[nrt"]|$|[\\/]+([^a-z0-9_.\\/-]|$|(cache|reviews)([^a-z0-9_.-]|$)))'
+
 needs_python() {
   [ "$1" = "shell" ] || return 0
   case "$2" in *'gh '*) return 0 ;; esac
@@ -45,7 +47,12 @@ needs_python() {
   done
   case "$rest" in *git*) return 0 ;; esac
   [[ -n $reads && $rest =~ --output|--open-files-in-pager|[[:space:]]-O ]] && return 0
-  [[ ${2,,} =~ $proof_names ]] && return 0  # the call's folder too: a program that writes there by a relative name
+  # a call that names a proof, the home itself, its cache/ or its reviews/, its folder too (a program that writes there by a
+  # relative name): Python, whatever its program is
+  local json=${2,,} own=${BRAIN_HOME:-}
+  own=${own%[\\/]}; own=${own##*[\\/]}; own=${own,,}
+  [[ $json =~ $proof_names || $json =~ $proof_home ]] && return 0
+  [[ -n $own && ( $json == *[\\/]"$own"[\\/]* || $json == *[\\/]"$own"[^a-z0-9_.-]* ) ]] && return 0
   redirect=${text//[0-9*]>&[0-9]/}
   redirect=${redirect//>&[0-9]/}
   for discard in '/dev/null' ' /dev/null' '$null' ' $null'; do redirect=${redirect//">$discard"/}; done

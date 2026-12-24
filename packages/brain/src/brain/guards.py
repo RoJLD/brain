@@ -5642,14 +5642,14 @@ def refusals(payload: dict, strict: bool = False):
         if hit and (not only or hit[0] == "override"):
             yield "owner", *hit
         t = time.perf_counter()
-        yield from _proofs(tool, inp, cwd, strict)
-        _step("owner:proofs", t)
-        t = time.perf_counter()
         reason = floorguard.check_files(tool, inp, [], cwd, fl, cfg.file, anchor_file=anchor and anchor.file) \
             if floorguard else None
         _step("floor:config", t)
         if reason:
             yield "floor", "config", reason, None
+        t = time.perf_counter()
+        yield from _proofs(tool, inp, cwd, strict)
+        _step("owner:proofs", t)
         yield from _token(lambda: tokenguard.check(tool, inp, cwd), strict)   # under its key, whatever the floor
         return
     if SCHEDULED_TOOL.match(tool) or session_setting(tool, inp):
@@ -5689,14 +5689,12 @@ def refusals(payload: dict, strict: bool = False):
                                                                         anchor and anchor.file)),
                     ("floor", None, lambda: floorguard.check_floor(cmds, fl, command, shell))) if floorguard else ()
     checks = ((("owner", "override", lambda: check_override(cmds, powershell, command)),
-               ("owner", "override", lambda: stampguard.check(tool, inp, cwd, cmds, command, powershell)),
                ("owner", tokenguard.CHECK, lambda: tokenguard.check(tool, inp, cwd, cmds, command, powershell)),
                ("public", "config", lambda: check_config(cmds)), ("secrets", "secrets", lambda: check_secrets(cmds)))
               if only else
               (("production", "git", lambda: check_production(tool, inp, cmds, cwd)),
                ("production", "shell-write", lambda: check_shell_writes(cmds, powershell)),
                ("owner", None, lambda: check_owner(tool, inp, cmds, cwd, powershell, command)),
-               ("owner", "override", lambda: stampguard.check(tool, inp, cwd, cmds, command, powershell)),
                ("owner", tokenguard.CHECK, lambda: tokenguard.check(tool, inp, cwd, cmds, command, powershell)),
                ("power", None, lambda: check_power(cmds, powershell, command)),
                ("search", "root", lambda: check_search(cmds, powershell, command)),
@@ -5715,7 +5713,9 @@ def refusals(payload: dict, strict: bool = False):
                ("merges", "merger", lambda: check_merger(cmds, powershell, command)),
                ("merges", "same-item", lambda: check_same_item(cmds, powershell, command, cfg)),
                ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
-    for guard, check, run in (*checks, *floor_checks):
+    # the proofs of the brain's home, after the floor, whose own words say more of what both refuse
+    proofs = (("owner", "override", lambda: stampguard.check(tool, inp, cwd, cmds, command, powershell)),)
+    for guard, check, run in (*checks, *floor_checks, *proofs):
         t = time.perf_counter()
         try:
             out = run()

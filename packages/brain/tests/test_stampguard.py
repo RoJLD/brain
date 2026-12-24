@@ -112,6 +112,10 @@ BASH_REFUSED = [
     "git --work-tree={home}/public-check checkout -- .", "git init {home}/reviews/stamps", "openssl rand -out {s} 4",
     "base64 -d -o {s} a", "sqlite3 {s} .tables", "gcc x.c -o {s}", "gzip -d {s}", "sed -n 'w {s}' a",
     "awk '{{print > \"{s}\"}}' a",
+    # what only looks like the engine's command, or like a reader
+    "python -c \"open('{s}','w').write('x')\" -m brain", "touch -m brain {s}", "brain review prep --out {home}/public-check/x",
+    "aws s3 cp s3://b/x {s}", "rclone copyto r:x {s}", "restic restore latest --target {home}/public-check", "uniq f {s}",
+    "xxd -r f {s}", "cd {home}/cache && uniq f never.json", "cd {home}/cache && gzip never.json",
     # a link to one, a link to the home, a write through a link the same call makes
     "ln -s {home} l", "ln -s {home}/public-check l", "ln {s} l", "ln -sf /tmp/forged {home}/public-check", "cp -l {s} l",
     "ln -s {up} l && echo x > l/{name}/" + STAMP,
@@ -131,12 +135,6 @@ BASH_REFUSED = [
 def _cases(home: str, commands):
     up, name = os.path.split(home)
     return [c.format(home=home, s=f"{home}/{STAMP}", up=up, name=name) for c in commands]
-
-
-@pytest.mark.parametrize("n", range(len(BASH_REFUSED)))
-def test_a_shell_write_into_a_proof_is_refused(work, home, n):
-    command = _cases(home, BASH_REFUSED)[n]
-    assert refused(bash(work, command)), command
 
 
 BASH_PASSES = [
@@ -172,10 +170,64 @@ BASH_PASSES = [
 ]
 
 
-@pytest.mark.parametrize("n", range(len(BASH_PASSES)))
-def test_reading_and_naming_a_proof_pass(work, home, n):
-    command = _cases(home, BASH_PASSES)[n]
-    assert not refused(bash(work, command)), command
+# The classes three reviewers found open in a first version that listed the dangerous forms: each was run on a scratch home
+# and wrote. The check now refuses what it cannot read once a call has to do with a proof.
+BASH_REFUSED += [
+    # a value the guard cannot follow whole
+    "n=$(git rev-parse HEAD); d={home}/public-check/ada; echo x > $d/$n", "f={home}/reviews/stamps/$(id -u).json; cp good \"$f\"",
+    "p=$(ls -d {home}/public-check/ada/*); echo x > \"$p\"", "arr=({home}/public-check/a); echo x > ${{arr[0]}}",
+    "a=({home}/cache/*.json); rm \"${{a[@]}}\"", "read -r p <<< {home}/public-check/a; echo x > \"$p\"",
+    "mapfile -t p < <(find {home}/public-check -type f); rm \"${{p[@]}}\"", "d={home}; d+=/cache/never.json; echo x > $d",
+    "find {home}/public-check -type f | while read p; do rm \"$p\"; done", "for d in {home}/cache x; do rm -rf $d; done",
+    "for d in public-check merge-ready; do rm -rf {home}/$d; done", "c=\"cp good {s}\"; $c", "rm $(find {home} -name never.json)",
+    # the home with a default, a folder the reader does not follow
+    "cd \"${{NOPE_X:-{home}}}/cache\" && echo x > never.json", "B=${{NOPE_X:-{home}}}; rm -rf \"$B/cache\"",
+    "if cd {home}/cache; then echo x > never.json; fi", "for i in 1; do cd {home}/public-check; cp ~/good a; done",
+    "command cd {home}/cache && echo x > never.json", "cd {home}/public-check && cd /tmp && cd - && echo x > a",
+    "cd {home}/public-check && cd /tmp && echo x > $OLDPWD/a", "cd $(ls -d {home}/public-check) && touch b",
+    "env -C {home}/cache rm never.json", "ls {home}/cache/never.json && echo x > $_",
+    # what a nested shell, find or xargs is given
+    "bash -c 'echo x > \"$1\"' _ {s}", "bash -c 'cp \"$@\"' _ good {s}", "bash -s {s} <<'EOF'\necho x > $1\nEOF",
+    "find {home} -name never.json -exec sh -c 'echo x > \"$1\"' _ {{}} \\;", "find {home} -name never.json | xargs -I{{}} cp good {{}}",
+    "find {home} -name '*.json' | xargs truncate -s0", "xargs cp good <<< {s}", "cp good {s} <<< x", "cp <(echo x) {s}",
+    ". <(echo 'echo x > {s}')", "trap 'cp good {s}' EXIT", "powershell -c \"(Get-Item '{s}').Delete()\"",
+    # a folder that holds a proof, for what lands files in it; GNU's shortened options
+    "curl -s http://127.0.0.1/never.json -O --output-dir {home}/cache", "scp never.json {home}/cache/", "patch -p1 -d {home} < p.diff",
+    "cp --parents cache/never.json {home}/", "mv --target-dir={home}/cache never.json", "install -d {home}/public-check/z",
+    "cp good {s} --suff bak", "tar --extr -f a.tar --direc {home}", "zip -rm /tmp/x.zip {home}/public-check", "gzip -r {home}/cache",
+    "git --work-tree={home} checkout -f", "git config core.worktree {home}", "rm -rf {home}/!(handover)",
+    # awk and sed that write or run
+    "awk -v f={home}/cache/never.json 'BEGIN{{print \"x\" > f}}'", "awk 'BEGIN{{system(\"rm -rf {home}/public-check\")}}'",
+    "awk 'BEGIN{{print \"x\" | \"tee {s}\"}}'", "ex -s -c 'w! {s}' -c q good",
+    # inline code: an alias, a function, a folder's files, a folder whole, what it is given
+    "python - <<'EOF'\nfrom shutil import copy\ncopy('good', '{s}')\nEOF", "python - <<'EOF'\nimport os as o\no.replace('good', '{s}')\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\ndef put(p):\n    p.write_text('x')\nput(Path('{s}'))\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nc = Path('{home}') / 'cache'\nfor f in c.glob('*.json'):\n    f.unlink()\nEOF",
+    "python - <<'EOF'\nimport shutil\nshutil.rmtree('{home}/reviews')\nEOF", "python - <<'EOF'\nfrom pathlib import Path\nPath('{home}/cache').rename('/tmp/c')\nEOF",
+    "python - <<'EOF'\nimport os\nd = '{home}/cache'\nwith open(f'{{d}}/never.json', 'w') as f:\n    f.write('x')\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nf = Path('{home}/handover/n.md')\nprint(f)\nf = Path('{s}')\nf.write_text('x')\nEOF",
+    "python -c \"import sys; open(sys.argv[1], 'w').write('x')\" {s}", "P={s} python -c \"import os; open(os.environ['P'], 'w')\"",
+    "python - <<'EOF'\nimport os\nos.chdir('{home}/cache')\nopen('never.json', 'w').write('x')\nEOF",
+    "python - <<'EOF'\nimport subprocess\nsubprocess.run(['tar', 'xf', 'a.tar', '-C', '{home}'])\nEOF", "python <<< \"open('{s}', 'w')\"",
+    "node -e \"const w=fs.writeFileSync;w('{s}','x')\"", "node -pe \"fs.rmSync('{home}/cache', {{recursive: true}})\"",
+    "perl -MFile::Copy -e 'cp(\"good\", \"{s}\")'", "python -m json.tool x {s}",
+]
+
+BASH_PASSES += [
+    # the same shapes, away from the proofs or only reading them
+    "n=$(git rev-parse HEAD); d=/tmp/out; echo x > $d/$n; ls {home}/public-check", "x=$(cat {s}); rm -f /tmp/x-$x",
+    "for f in {home}/reviews/stamps/*; do cp \"$f\" /tmp/out/; done", "cd {home}/reviews/stamps && cp *.json /tmp/out/",
+    "find {home}/public-check -type f | while read p; do cat \"$p\"; done", "ls {home}/public-check && find . -name '*.pyc' | xargs rm -f",
+    "find {home}/public-check -type f | xargs cp -t /tmp/out", "rm src/merge-ready/*.tmp", "echo x > src/public-check/$NAME.ts",
+    "for f in src/public-check/*.ts; do sed -i s/a/b/ \"$f\"; done", "awk '$1 > 3 && /merge-ready\\//' docs/a.md",
+    "awk '/public-check\\//{{print > \"/tmp/x\"}}' docs/a.md", "rm -rf {home}/cache/yaml", "gzip -c {s} > /tmp/n.gz", "dd if={s} of=/tmp/n",
+    "pytest 'tests/test_stampguard.py::test_x[echo x > {s}]'", "cat Y:/a/b.txt", "vim -R {s}", "openssl dgst -sha256 {s}",
+    "python - <<'EOF'\nfrom pathlib import Path\np = Path('src/public-check/index.ts')\np.write_text(p.read_text().replace('a', 'b'))\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nsrc = Path('{home}') / 'reviews' / 'stamps'\nfor f in src.glob('*.json'):\n"
+    "    (Path('/tmp/out') / f.name).write_text(f.read_text())\nEOF",
+    "python - <<'EOF'\nimport shutil\nshutil.copytree('{home}/reviews/stamps', '/tmp/stamps')\nEOF",
+    "cat > tests/test_x.py <<'EOF'\n(tmp_path / '.brain' / 'public-check' / 'a').write_text('x')\nEOF\npython - <<'PY'\nprint(1)\nPY",
+]
 
 
 PS_REFUSED = [
@@ -194,6 +246,7 @@ PS_REFUSED = [
     "cmd /c \"copy forged {b}\"", "cmd /c mklink /J l {bh}", "bash -c 'echo x > {s}'", "robocopy forged {home} /E",
     "New-PSDrive -Name B -PSProvider FileSystem -Root {home}", "Tee-Object -InputObject x -FilePath {s}",
     "python -c \"open('{s}','w').write('x')\"", "Set-Content -Path (Join-Path '{home}' '" + STAMP + "') -Value x",
+    "Set-Content {s} x -WhatIf:$false", "Set-Content {s} x -WhatIf:$dry",
 ]
 PS_PASSES = [
     "Get-Content {s}", "Get-ChildItem -Recurse {home}/public-check", "Test-Path {s}", "Copy-Item {s} copy.json",
@@ -201,8 +254,44 @@ PS_PASSES = [
     "Get-Content {s} | Set-Content copy.json", "Get-Content {s} | Out-File copy.json", "[IO.File]::ReadAllText('{s}')",
     "Get-FileHash {s}", "Copy-Item -Recurse forged {home}", "(Get-Item {s}).CopyTo('out')", "(Get-Content {s}).Replace('a', 'b')", "Get-ChildItem {home}/reviews/stamps | Copy-Item -Destination out",
     "Set-Content note.md 'the stamps of {home}/public-check'", "Set-Content {home}/handover/note.md x", "brain check --public --history",
-    "Get-ChildItem {home}/public-check | ForEach-Object {{ $_.Name }}", "Compress-Archive {home}/public-check out.zip",
+    "Get-ChildItem {home}/public-check | ForEach-Object {{ $_.Name }}", "Set-Content {s} x -WhatIf", "Compress-Archive {home}/public-check out.zip",
 ]
+
+
+PS_REFUSED += [
+    "Set-Content ('{s}') x", "Remove-Item @('{home}/cache','{home}/reviews') -Recurse", "Set-Content ('{home}/cache/' + 'never.json') x",
+    "Set-Content (Get-ChildItem {home}/public-check -File).FullName x", "Get-ChildItem {home}/cache | Remove-Item -Recurse",
+    "Get-ChildItem {home}/public-check -File |\n  Remove-Item -Force", "'{s}' | % {{ 'x' > $_ }}", "'{s}' | % {{ Set-Content -Value x -Path $_ }}",
+    "1..3 | % {{ New-Item \"{home}/public-check/ada/$_\" }}", "Get-ChildItem {home}/public-check -File | % Delete",
+    "$p = '{home}' + '/cache/never.json'; Set-Content $p x", "$f = Get-ChildItem {home}/public-check -File; $f | Remove-Item",
+    "$p = '{s}'; (Get-Item $p).Delete()", "$p = '{s}'; $w = [IO.StreamWriter]::new($p); $w.Close()", "[IO.File]::WriteAllText(\n  '{s}', 'x')",
+    "$x = [xml]'<a/>'; $x.Save('{s}')", "$f = New-Object -ComObject Scripting.FileSystemObject; $f.DeleteFile('{s}')",
+    "New-Item -Path {home}/cache -Name never.json -Force", "Rename-Item {home}/cache/new.json never.json",
+    "Get-Item {home}/cache/new.json | Rename-Item -NewName never.json", "Copy-Item -Path never.json,b.json -Destination {home}/cache",
+    "Get-Item never.json | Copy-Item -Destination {home}/cache", "cd {home}/cache; Set-Content $PWD/never.json x",
+    "powershell -Command \"Get-Item '{s}' | Remove-Item\"", "function Go($p) {{ Remove-Item $p }}; Go {s}", "Set-Alias w Set-Content; w {s} x",
+    "$a = @{{Path='x';Destination='{s}'}}; Copy-Item @a", "& {{ param($p) Set-Content $p x }} {s}", "@'\nopen(r\"{s}\",\"w\")\n'@ | python -",
+    "Set-Content FileSystem::{s} x", "(Get-Item {s}).IsReadOnly = $true", "curl.exe -s -o {s} http://127.0.0.1/x",
+]
+PS_PASSES += [
+    "$x = Get-Content {s}", "foreach ($f in Get-ChildItem {home}/public-check) {{ $f.Name }}", "gc {s} -Raw | ConvertFrom-Json",
+    "[Math]::Round((Get-ChildItem {home}/public-check -Recurse | Measure-Object Length -Sum).Sum / 1MB, 2)",
+    "$r = [IO.StreamReader]::new('{s}'); $r.ReadToEnd(); $r.Close()", "[IO.File]::Copy('{s}', 'C:/tmp/n.json')",
+    "Get-ChildItem C:/tmp/old | Remove-Item; Get-ChildItem {home}/public-check", "Set-Content note.md \"see {s}\"",
+    "$j = [IO.File]::ReadAllText('{s}'); [IO.File]::WriteAllText('C:/tmp/n.json', $j)",
+]
+
+
+@pytest.mark.parametrize("n", range(len(BASH_REFUSED)))
+def test_a_shell_write_into_a_proof_is_refused(work, home, n):
+    command = _cases(home, BASH_REFUSED)[n]
+    assert refused(bash(work, command)), command
+
+
+@pytest.mark.parametrize("n", range(len(BASH_PASSES)))
+def test_reading_and_naming_a_proof_pass(work, home, n):
+    command = _cases(home, BASH_PASSES)[n]
+    assert not refused(bash(work, command)), command
 
 
 def _ps(home: str, commands):
