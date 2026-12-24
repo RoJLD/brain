@@ -123,7 +123,7 @@ def test_the_ways_a_head_is_written(head, priority, size):
 
 def test_a_priority_the_prose_names_is_not_the_points(lab, note, run):
     """Only the point's own fields count: never a level a sentence speaks of, nor another item's."""
-    text = ("## Left\n- wi-lab-retry-lost: the P0 lane drops a cut upload, as size L files do. wi-lab-ui-page (P1, XL) "
+    text = ("## To file\n- wi-lab-retry-lost: the P0 lane drops a cut upload, as size L files do. wi-lab-ui-page (P1, XL) "
             "shows it, unlike module A1\n")
     assert run(note(text), "--write")[0] == 0
     p = held(lab)["wi-lab-retry-lost"]["props"]
@@ -154,9 +154,17 @@ def test_a_step_of_the_work_is_no_item_until_it_is_taken(lab, note, run):
     """A Left point with no id, no field: most often a state of the work (a CI, a worktree)."""
     f = note("## Left\n- the CI of the last commit, still running\n")
     code, out, _ = run(f, "--write")
-    assert code == 1 and not held(lab) and "lot-bench.md:2" in out
+    assert code == 1 and not held(lab) and "waits   lot-bench.md:2" in out
     assert run(f, "--write", "--take", "2=wi-lab-ci-slow")[0] == 0
     assert held(lab)["wi-lab-ci-slow"]["title"] == "the CI of the last commit, still running"
+
+
+def test_an_id_under_left_with_no_field_waits(lab, note, run):
+    """Often a word on an item filed elsewhere (« wi-x: in train 8 »): its title would be that word."""
+    f = note("## Left\n- wi-lab-retry-lost: #539, in train 8\n")
+    code, out, _ = run(f, "--write")
+    assert code == 1 and not held(lab) and "waits   lot-bench.md:2" in out
+    assert run(note("## Follow-ups\n- wi-lab-retry-lost: a cut upload is lost\n"), "--write")[0] == 0
 
 
 # --- several lines -----------------------------------------------------------------------------------------------
@@ -258,7 +266,7 @@ def test_two_points_that_say_the_same_under_two_ids_wait_too(lab, note, run):
     text = CLEAN + "- wi-lab-upload-cut (P2, S): an upload the network cut is never sent again\n"
     code, out, _ = run(note(text), "--write")
     assert code == 1 and not held(lab)
-    assert "lot-bench.md:5" in out and "lot-bench.md:7" in out
+    assert "waits   lot-bench.md:5" in out and "waits   lot-bench.md:7" in out
 
 
 def test_the_same_note_given_twice_is_read_once(lab, note, run):
@@ -268,7 +276,7 @@ def test_the_same_note_given_twice_is_read_once(lab, note, run):
 
 def test_every_new_point_shows_the_closest_items(lab, note, run):
     """Below the bar the closest ones are shown, never a reason to wait: no measure of words tells every twin."""
-    _, out, _ = run(note("## Left\n- wi-lab-page-slow (P3, S): the lab's page takes ten seconds to list a day of runs\n"))
+    _, out, _ = run(note("## Left\n- wi-lab-page-slow (P3, S): the page freezes for ten seconds on a phone\n"))
     assert "closest" in out and "wi-lab-ui-page [doing]" in out
     assert "1 to write" in out
 
@@ -305,7 +313,7 @@ def test_a_field_beside_an_existing_name_waits(lab, note, run):
 def test_a_point_that_cannot_be_filed_as_written_is_said_not_guessed(lab, note, run, point):
     f = note(f"## Left\n- {point}\n")
     code, out, _ = run(f, "--write")
-    assert code == 1 and not held(lab) and "lot-bench.md:2" in out
+    assert code == 1 and not held(lab) and "broken  lot-bench.md:2" in out
     assert run(f, "--write", "--take", "2")[0] == 2 and not held(lab)
 
 
@@ -317,7 +325,9 @@ def test_a_point_that_cannot_be_filed_as_written_is_said_not_guessed(lab, note, 
     "```\n## Left\n- wi-lab-retry-lost (P2, S): a cut upload is lost\n```\n",
 ])
 def test_what_is_handled_or_quoted_files_nothing(lab, note, run, text):
-    assert run(note(text), "--write")[0] == 0 and not held(lab)
+    code, out, _ = run(note(text), "--write")
+    assert code == 0 and not held(lab) and "lot-bench.md:" not in out
+    assert ("no point left" if text.startswith("```") else "0 about a node that exists") in out
 
 
 @pytest.mark.parametrize("text", [
@@ -327,7 +337,8 @@ def test_what_is_handled_or_quoted_files_nothing(lab, note, run, text):
 ])
 def test_a_point_said_filed_or_done_waits(lab, note, run, text):
     """No node holds it here, and its own words say it is not left: filed on a branch this checkout has not seen."""
-    assert run(note(text), "--write")[0] == 1 and not held(lab)
+    code, out, _ = run(note(text), "--write")
+    assert code == 1 and not held(lab) and "waits   lot-bench.md:2" in out
 
 
 def test_an_id_outside_the_sections_read_is_never_dropped_in_silence(lab, note, run):
