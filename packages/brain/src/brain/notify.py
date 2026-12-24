@@ -84,6 +84,10 @@ class NotifyError(Exception):
     """A configuration error (exit code 2)."""
 
 
+class UnreadError(NotifyError):
+    """A project's ``notify:`` file that is not there or does not load."""
+
+
 class DeliveryError(Exception):
     """A channel failed; the text is already masked."""
 
@@ -203,8 +207,11 @@ def _entry(p: projects.Project) -> dict:
     if isinstance(raw, str):
         f = p.root / raw
         if not f.is_file():
-            raise NotifyError(f"{p.name}: notify file {raw} not found under {p.root}")
-        raw = graph.load_yaml_file(f) or {}
+            raise UnreadError(f"{p.name}: notify file {raw} not found under {p.root}")
+        try:
+            raw = graph.load_yaml_file(f) or {}
+        except graph.unreadable() as exc:
+            raise UnreadError(f"{p.name}: notify file {raw} does not load: {' '.join(str(exc).split())}") from None
     if not isinstance(raw, dict):
         raise NotifyError(f"{p.name}: notify: must be a mapping or a YAML file")
     unknown = set(raw) - TOP_KEYS
@@ -277,10 +284,15 @@ def _route(project: str, level: str, value, channels: dict[str, Channel]) -> Rou
 
 
 def channels(registry: Mapping[str, projects.Project]) -> dict[str, Channel]:
-    """Every project's channels; a name declared twice is an error."""
+    """Every project's channels; a name declared twice is an error. A project whose file cannot be read declares none:
+    its own sends say it (:func:`config`), the others' go on."""
     out: dict[str, Channel] = {}
     for p in registry.values():
-        for name, conf in (_entry(p).get("channels") or {}).items():
+        try:
+            entry = _entry(p)
+        except UnreadError:
+            continue
+        for name, conf in (entry.get("channels") or {}).items():
             if name in out:
                 raise NotifyError(f"notify channel {name!r} is declared by {out[name].project} and {p.name}")
             out[name] = _channel(p.name, name, conf)

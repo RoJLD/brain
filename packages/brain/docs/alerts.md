@@ -117,7 +117,8 @@ the state below, which do.
 
 A pass compares the open alerts with the last pass and sends:
 
-- an alert that is new, whose level rose, or whose last send did not go (`failed`, `unset`), at its level;
+- an alert that is new, whose level rose, or whose last send did not go (`failed`, `unset`, `not sent: ...`), at its
+  level;
 - `resolved: ...` at `info` for one that closed, only when its last send was delivered; `expired, never resolved: ...`
   for one whose event left the two months of the ledger (section 1).
 
@@ -126,9 +127,10 @@ did not go, and it closes at the first pass that reads its source and does not f
 closes one whose source will not come back, whatever the source (a checkout git still cannot read is then said at
 `info`). It holds for that one time: found again by its source, the alert is open again.
 
-What became of a send is the alert's `sent`: `delivered`; `failed` or `unset` (a channel's variable is not set), sent
-again by the next pass; `throttled` (the same key went at the same level less than `throttle` minutes ago, 60 by default),
-`held` by a quiet, `no-route`, `off` or `not sent: ...`, which wait for the alert to rise or to reopen.
+What became of a send is the alert's `sent`: `delivered`; `failed`, `unset` (a channel's variable is not set) or
+`not sent: ...` (the project's `notify:` cannot be used), sent again by the next pass; `throttled` (the same key went at
+the same level less than `throttle` minutes ago, 60 by default), `held` by a quiet, `no-route` or `off`, which wait for
+the alert to rise or to reopen.
 
 A pass is also what sends the messages that wait, whoever sent them first:
 
@@ -155,8 +157,8 @@ overwritten, and the pass sends nothing rather than send without a record):
  "_pass": {"at": "2026-12-20T08:30:00Z", "host": "workstation", "unset": [], "clock": {"boot": 1797750000, "awake": 5400}}}
 ```
 
-- one key per project, its open alerts by key and `last_pass`, when that pass began to read: what was written before it
-  has been judged. A run of spaces in an alert's key is written `-`, and is read so in a state another tool left;
+- one key per project, its open alerts by key and the time of its last pass; an alert's `since` is its last opening. A
+  run of spaces in an alert's key is written `-`, and is read so in a state another tool left;
 - `_pass`: the machine's last pass: when, where, the notification variables that were not set, and the machine's clock:
   `boot`, when the machine started, in seconds since 1970; `awake`, how many seconds it has been awake since, sleep left
   out. The dead-man counts the awake time only, so a night asleep is not a silence; with `{}`, where the clock cannot be

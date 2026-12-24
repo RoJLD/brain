@@ -993,7 +993,8 @@ def test_the_repos_a_probe_leaves_out_are_rows(tmp_path, monkeypatch):
     p = projects.load()["demo"]
     rows = {r["repo"]: r for r in alerts.branch_rows(p)}
     assert rows["site"]["error"] == "git did not answer" and rows["gone"] == {
-        "repo": "gone", "path": (tmp_path / "gone").as_posix(), "error": "not on this machine", "absent": True}
+        "repo": "gone", "path": (tmp_path / "gone").as_posix(), "error": "not on this machine", "absent": True,
+        "guessed": True}
     assert [r["repo"] for r in alerts.checkout_rows(p) if r.get("absent")] == ["gone"]
     other = alerts.Checkouts(branch_carrier={str(here): "lab"})   # another project of the run says it
     assert "site" not in {r["repo"] for r in alerts.branch_rows(p, other)}

@@ -6,16 +6,18 @@ repo that is not on this machine, ``--quick``, a view that does not measure it) 
 says here what it did not read (:func:`gather`, and the readers of brain.alerts that are given the :class:`Gaps`), and
 the alerts of the last pass that it would have told of stay open as that pass left them (:meth:`Gaps.kept`). What was
 read still closes its own: one repo, one file, one event. An event read closes any of them, ``brain alerts resolve KEY``
-included, when it is newer than the last pass (:func:`still_open`): an older one was judged there, the alert open.
+included, when it is newer than the alert's ``since``, whenever it could be read (:func:`still_open`). ``since`` is the
+last opening: an alert raised again after a ``resolved``, or found by its source all the same (:func:`overruled`), is
+open since then, and that line closes nothing more.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Callable, Mapping
 
-from .alerts import (ERROR_HOURS, NOT_COUNTED, OPEN_TEXTS, RANK, Alert, Config, Events, _event_key, _iso, _months,
-                     _of_error, _runs, _told, _ts, clean_key)   # brain.alerts imports this module when it reads
+from .alerts import (NOT_COUNTED, OPEN_TEXTS, RANK, Alert, Config, Events, _event_key, _iso, _of_error, _runs, _told,
+                     _ts, clean_key)   # brain.alerts imports this module when it reads
 
 
 class Gaps:
@@ -60,16 +62,19 @@ class Gaps:
     def repos(self, source: str, prefix: str, rows) -> None:
         """The rows of ``source`` (one per repo, key ``<prefix>:<repo>``) that say an ``error``; a row that names no
         repo's folder is the project's whole list, not read. A repo that is not here, or has no default branch, is one
-        every run finds so: said only when it keeps an alert."""
+        every run finds so: said only when it keeps an alert. A ``guessed`` name is the folder's, when only git could
+        say whose worktree it is: the row keeps the alerts of every repo that no other row names."""
         from .branches import NO_DEFAULT
         if not isinstance(rows, list):
             self.add(source)
             return
+        named = {clean_key(f"{prefix}:{r['repo']}") for r in rows}
         for r in rows:
             if r.get("error"):
-                one = clean_key(f"{prefix}:{r['repo']}")
+                one, guessed = clean_key(f"{prefix}:{r['repo']}"), r.get("guessed")
                 self.add(source, f"{r['repo']}: {r['error']}".lstrip(": "),
-                         (lambda key, was, one=one: key == one) if r.get("path") else None,
+                         (lambda key, was, one=one, guessed=guessed: key == one or guessed and key not in named)
+                         if r.get("path") else None,
                          not r.get("absent") and r["error"] != NO_DEFAULT)
 
 
@@ -81,59 +86,67 @@ def _open_of(last_open: object) -> dict[str, dict]:
             and was.get("level") in RANK and was.get("message")} if isinstance(last_open, dict) else {}
 
 
-def _closed_after(events: list[dict], key: str, after: datetime | None) -> bool:
-    """Whether the last alert event read of ``key`` is a ``resolved`` newer than ``after``. An older one closed nothing:
-    the last pass had it, and the alert was still open there."""
+def _resolved_after(events: list[dict], key: str, *since: str | None) -> datetime | None:
+    """When the last alert event read of ``key`` resolved it, if that is after each ``since``; else None."""
     last = next((ev for ev in reversed(events) if ev.get("kind") == "alert" and _event_key(ev) == key), None)
-    return last is not None and last.get("state") == "resolved" and (after is None or _ts(last["at"]) > after)
+    if last is None or last.get("state") != "resolved":
+        return None
+    at = _ts(last["at"])
+    return at if all(at > start for start in map(_ts, since) if start) else None
 
 
-def still_open(last_open: object, events: list[dict], judged: datetime | None) -> dict[str, dict]:
-    """The open alerts of the last pass (``judged``, its time), by key, less those an alert event read has resolved
-    since."""
+def still_open(last_open: object, events: list[dict]) -> dict[str, dict]:
+    """The open alerts of the last pass, by key, less those an alert event read has resolved since they opened."""
     return {key: was for key, was in _open_of(last_open).items()
-            if not _closed_after(events, key, judged or _ts(was.get("since")))}
+            if not _resolved_after(events, key, was.get("since"))}
 
 
-def gather(cfg: Config, read: Events, judged: datetime | None, failed: Mapping[str, str], *, sched: dict, stacks_rows,
-           index_rows, audit, base: dict | None, rows: Mapping[str, object]) -> Gaps:
+def overruled(found: list[Alert], last_open: object, events: list[dict], now: datetime) -> None:
+    """An alert its source finds though an event resolved it (typed while the stack was down) is open since ``now``. The
+    alert events themselves (source ``events``) say it by their fold."""
+    was = _open_of(last_open)
+    for a in found:
+        at = _resolved_after(events, a.key, a.since, (was.get(a.key) or {}).get("since"))
+        if at and a.source != "events":
+            a.since = _iso(now) if _ts(_iso(now)) >= at else at.isoformat()
+
+
+def gather(cfg: Config, read: Events, failed: Mapping[str, str], *, sched: dict, stacks_rows, index_rows, audit,
+           base: dict | None, rows: Mapping[str, object]) -> Gaps:
     """What the measures and the event files of a project leave unknown. ``rows``: the checkouts', branches', premises',
     items' and children's, by source (None: not probed); ``failed``: why a source has no rows, when it is an error."""
     gaps = Gaps()
-    event_gaps(gaps, cfg, read, judged)
+    event_gaps(gaps, cfg, read)
     scheduler_gaps(gaps, cfg, sched)
     measured_gaps(gaps, stacks_rows, index_rows, failed)
     audit_gaps(gaps, audit, base, failed)
     gaps.repos("checkout", "checkout", rows["checkout"])
     gaps.repos("branch", "branches", rows["branch"])
-    premise_gaps(gaps, rows["premise"])
+    unknown_gaps(gaps, "premise", rows["premise"])
+    unknown_gaps(gaps, "ready", rows["ready"])
     for source in ("premise", "ready", "child"):
         if failed.get(source) or not isinstance(rows[source], list):
             gaps.add(source, failed.get(source, ""))
     return gaps
 
 
-def event_gaps(gaps: Gaps, cfg: Config, events: Events, judged: datetime | None = None) -> None:
-    """What the event files that could not be read leave unknown. What was read closes an alert only by what the last
-    pass (``judged``, None: the alert's ``since``) had not judged yet, since the alert was open there all the same: a
-    good run of the task, for an error and for a task proven by the exec ledger; the day of the error event that was
-    read; the ledger's two months, for an alert it opened and that pass still read."""
+def event_gaps(gaps: Gaps, cfg: Config, events: Events) -> None:
+    """What the event files that could not be read leave unknown. What was read closes an alert by what is no older than
+    its ``since``: a good run of the task, for an error and for a task proven by the exec ledger; the day of the error
+    event itself; the ledger's two months, for an alert it opened."""
     if not events.unread:
         return
 
     def ran(was: dict, runs: list[dict], good: bool) -> bool:
-        after = judged or _ts(was.get("since"))
+        after = _ts(was.get("since"))
         return after is not None and any(_ts(ev["at"]) > after and (ev.get("exit") == 0 or not good) for ev in runs)
 
     def unknown(key: str, was: dict) -> bool:
         if _of_error(key, was):
-            last = next((ev for ev in reversed(events.rows)
-                         if ev.get("kind") == "error" and _event_key(ev) == key), None)
-            day = last is not None and (judged is None or _ts(last["at"]) + timedelta(hours=ERROR_HOURS) >= judged)
-            return not (day or ran(was, [ev for ev in events.rows if ev.get("kind", "exec") == "exec"
-                                         and str(ev.get("task")) == was.get("subject")], good=True))
-        aged = [ev for ev in events.aged if judged is None or _iso(_ts(ev["at"]))[:7] in _months(judged)]
-        return not _told(aged, key, was.get("since"))
+            return not (_told(events.rows, key, was.get("since"))
+                        or ran(was, [ev for ev in events.rows if ev.get("kind", "exec") == "exec"
+                                     and str(ev.get("task")) == was.get("subject")], good=True))
+        return not _told(events.aged, key, was.get("since"))
 
     def no_run_since(key: str, was: dict) -> bool:
         t = cfg.tasks.get(was.get("subject") or "")
@@ -188,11 +201,12 @@ def audit_gaps(gaps: Gaps, measured, base: dict | None, failed: Mapping[str, str
                  was["message"].partition(NOT_COUNTED)[2].split(", "), said=False)
 
 
-def premise_gaps(gaps: Gaps, rows) -> None:
-    """A store that was not evaluated hides every premise; a check that could not be, its own."""
+def unknown_gaps(gaps: Gaps, source: str, rows) -> None:
+    """A premise store that was not evaluated hides every premise; a check that could not be, or an item that waits on
+    one no store read holds (``unknown``), its own alert."""
     for r in rows or []:
         if r.get("key") == "premise:unreadable":
-            gaps.add("premise", f"{r['subject']}: {r['message']}")
+            gaps.add(source, f"{r['subject']}: {r['message']}")
         elif r.get("unknown"):
-            gaps.add("premise", f"{r['subject']}: {r['unknown']}", lambda key, was, one=clean_key(r["key"]): key == one,
+            gaps.add(source, f"{r['subject']}: {r['unknown']}", lambda key, was, one=clean_key(r["key"]): key == one,
                      said=False)

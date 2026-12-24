@@ -246,13 +246,17 @@ def load(root: Path | None = None) -> dict[str, Stack]:
     out: dict[str, Stack] = {}
     for p in projects.load(root).values():
         decl = p.stacks
-        if isinstance(decl, str) and not p.root.is_dir():   # a project cloned elsewhere: its stacks are not run here
+        if isinstance(decl, str) and not _here(p.root):   # a project cloned elsewhere: its stacks are not run here
             continue
         if isinstance(decl, str):
             f = p.root / decl
             if not f.is_file():
                 raise StackError(f"project {p.name}: stacks file {f} not found")
-            decl = graph.load_yaml_file(f) or {}
+            try:
+                decl = graph.load_yaml_file(f) or {}
+            except graph.unreadable() as exc:
+                raise StackError(f"project {p.name}: stacks file {f} does not load: "
+                                 f"{' '.join(str(exc).split())}") from None
         if not isinstance(decl or {}, dict):
             raise StackError(f"project {p.name}: stacks is a mapping or a file name")
         for name, d in (decl or {}).items():
@@ -264,7 +268,30 @@ def load(root: Path | None = None) -> dict[str, Stack]:
 
 def uncloned(root: Path | None = None) -> list[str]:
     """The projects whose stacks file sits in a root this machine does not hold: :func:`load` leaves them out."""
-    return [p.name for p in projects.load(root).values() if isinstance(p.stacks, str) and not p.root.is_dir()]
+    return [p.name for p in projects.load(root).values() if isinstance(p.stacks, str) and not _here(p.root)]
+
+
+def _here(root: Path) -> bool:
+    """Whether a project's root is on this machine; no for one on a share that does not answer, on every Python
+    (``is_dir`` raises there before 3.14)."""
+    try:
+        return root.is_dir()
+    except OSError:
+        return False
+
+
+def unreached(root: Path | None = None) -> list[str]:
+    """Those of :func:`uncloned` whose root is not surely gone: it does not answer (``name: why``)."""
+    out = []
+    for p in projects.load(root).values():
+        try:
+            if isinstance(p.stacks, str):
+                p.root.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            out.append(f"{p.name}: its root does not answer ({type(exc).__name__})")
+    return out
 
 
 def plan(reg: dict[str, Stack], names: list[str]) -> list[Stack]:

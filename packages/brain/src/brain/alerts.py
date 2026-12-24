@@ -286,7 +286,10 @@ def _entry(p: projects.Project) -> dict:
         f = p.root / raw
         if not f.is_file():
             raise AlertsError(f"{p.name}: alerts file {raw} not found under {p.root}")
-        raw = graph.load_yaml_file(f) or {}
+        try:
+            raw = graph.load_yaml_file(f) or {}
+        except graph.unreadable() as exc:
+            raise AlertsError(f"{p.name}: alerts file {raw} does not load: {' '.join(str(exc).split())}") from None
     if not isinstance(raw, dict):
         raise AlertsError(f"{p.name}: alerts: must be a mapping or a YAML file")
     unknown = set(map(str, raw)) - KEYS
@@ -1192,7 +1195,7 @@ def _unread_repo(r) -> dict | None:
     """The row of a repo that was not read. Its folder is not there (``absent``: a disk not mounted, a clone of another
     machine): it raises nothing, and says that nothing is known of the repo. Or it is under a ``.git``, and git did not
     answer (a slow disk, a repo it refuses). None for a folder in no repo."""
-    row = {"repo": r.name, "path": r.path.as_posix()}
+    row = {"repo": r.name, "path": r.path.as_posix(), **({"guessed": True} if r.name == r.path.name.lower() else {})}
     if not r.path.is_dir():
         return {**row, "error": ABSENT, "absent": True}
     held = any(os.path.lexists(d / ".git") for d in (r.path, *r.path.parents))
@@ -1364,7 +1367,7 @@ def ready_read(root: Path | None, now: datetime) -> tuple[dict[str, list[dict]],
         return {}, ""
     try:
         b = backlog.read(root or Path.cwd(), overlay=False)
-    except OSError as exc:   # a project's root on a share that does not answer
+    except Exception as exc:  # noqa: BLE001 - a root on a share that does not answer, a registry's file
         return {}, f"{type(exc).__name__}: {exc}"
     out = {name: ready.alert_rows(rows) for name, rows in b.ready_by_project(now.date()).items()}
     missing = [e for e in b.errors if b.plan.gate.state != "off" or e not in b.plan.gate.lines()]
@@ -1375,7 +1378,18 @@ def ready_read(root: Path | None, now: datetime) -> tuple[dict[str, list[dict]],
                                                  f"not read for the items free to start: {'; '.join(missing)}"[:400]})
     # an id two stores hold is an error too, and hides no item
     unread = {*b.plan.gate.lines(), *(f"{name}: {part.note}" for name, part in b.parts.items() if part.note)}
+    if any(part.plan is None and part.note for part in b.parts.values()):   # one is not here: renamed, not mounted
+        for nid, name, dep in _lost(b.plan, b.home):
+            out.setdefault(name, []).append({"key": f"ready:{nid}", "subject": nid, "unknown":
+                                             f"waits on {dep}, in no store of this machine"})
     return out, "; ".join([e for e in missing if e in unread] + _far(b))
+
+
+def _lost(plan, home: Mapping[str, str]) -> list[tuple[str, str, str]]:
+    """(item, its project, prerequisite) of each item to do that waits on an id no store read holds: whether it is free
+    to start is not known."""
+    return [(nid, home[nid], dep) for nid, deps in plan.deps.items() if nid in home and plan.status(nid) == "todo"
+            for dep in deps if dep not in plan.nodes][:1000]
 
 
 def _far(b) -> list[str]:
@@ -1393,7 +1407,7 @@ def ready_alerts(cfg: Config, rows) -> list[Alert]:
     """An item free to start: info (``levels: {ready: ...}``). ``rows``: one project's of :func:`ready_rows`, None
     when not probed."""
     return [Alert(cfg.project, r["key"], cfg.levels.get("ready") or "info", "ready", r["subject"], r["message"])
-            for r in rows or [] if isinstance(r, dict) and r.get("key")]
+            for r in rows or [] if isinstance(r, dict) and r.get("key") and not r.get("unknown")]
 
 
 def loop_alerts(cfg: Config, p: projects.Project, now: datetime, gaps: Gaps | None = None) -> list[Alert]:
@@ -1424,6 +1438,9 @@ def sampler_alerts(cfg: Config, p: projects.Project, now: datetime, gaps: Gaps |
     """The machine's sampler ``p`` declares, installed here, when its ticks stopped (brain.schedule.watch_sampler). A
     bad schedules: entry is brain check's to say, and keeps the open alert (``gaps``)."""
     from . import schedule
+    record = schedule.record_state()
+    if record.status == "unreadable" and gaps is not None:   # which tasks are installed here
+        gaps.add("sampler", record.refusal())
     try:
         w = schedule.watch_sampler(schedule.parse(p), now=now)
     except schedule.ScheduleError as exc:
@@ -1456,22 +1473,21 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
 def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=None, sched: dict | None = None,
                  watched: set[str] | None = None, now: datetime | None = None, probe_rows=None, checkout_rows=None,
                  last_open: dict | None = None, branch_rows=None, premise_rows=None, child_rows=None, ready_rows=None,
-                 failed: Mapping[str, str] | None = None,
-                 last_pass: str | None = None) -> tuple[list[Alert], dict[str, str]]:
+                 failed: Mapping[str, str] | None = None) -> tuple[list[Alert], dict[str, str]]:
     """(the open alerts of ``p``, {source: why it was not read}) from what was measured (brain.status's stacks, code
     index, audit and main checkout rows; None when not probed), the scheduler's rows (read_scheduler; None or {} when
     not read) and, for the brain's own project, the dependency probes' rows (None: their last run,
     brain.depprobes.last). ``failed``: why a measured source has no rows, when it is an error. ``last_open``: the
-    project's open alerts of the last notify pass (``last_pass``, its time): those of a source that was not read,
-    whatever the reason, are still open as that pass left them (brain.alertgaps), but one resolved by an event since:
-    ``brain alerts resolve KEY`` ends an alert whose source will not come back. Raises AlertsError."""
+    project's open alerts of the last notify pass: those of a source that was not read, whatever the reason, are still
+    open as that pass left them (brain.alertgaps), but one an event resolved since it opened: ``brain alerts resolve
+    KEY`` ends an alert whose source will not come back. Raises AlertsError."""
     from . import alertgaps
     now = now or _now()
-    cfg, judged = config(p), _ts(last_pass)
+    cfg, recorded = config(p), last_open
     read = _read_events(p.name, cfg.events, now)
     events, base = read.rows, audit_baseline(p.root) if audit else None
-    last_open = alertgaps.still_open(last_open, events, judged)
-    gaps = alertgaps.gather(cfg, read, judged, failed or {}, sched=sched or {}, stacks_rows=stacks_rows,
+    last_open = alertgaps.still_open(recorded, events)
+    gaps = alertgaps.gather(cfg, read, failed or {}, sched=sched or {}, stacks_rows=stacks_rows,
                             index_rows=index_rows, audit=audit, base=base,
                             rows={"checkout": checkout_rows, "branch": branch_rows, "premise": premise_rows,
                                   "ready": ready_rows, "child": child_rows})
@@ -1489,6 +1505,7 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
     out += sampler_alerts(cfg, p, now, gaps)
     if carries_engine(p):
         out += child_alerts(cfg, child_rows, last_open) + _engine_side(cfg, now, gaps, probe_rows)
+    alertgaps.overruled(out, recorded, events, now)
     out += gaps.kept(cfg.project, last_open, {a.key for a in out})
     seen, unique = set(), []
     for a in _sorted(out):
@@ -1536,7 +1553,8 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
         greenprs.run(root)
     try:
         stack_reg, index = status._probes(root, quick)
-    except OSError as exc:   # one project's share: no stack nor index was read
+    except Exception as exc:  # noqa: BLE001 - no stack nor index was read; the other sources are
+        _log_error("alerts probes", exc)
         stack_reg = index = exc
     sched = {} if quick else read_scheduler(status._alert_configs(projs))
     last = state_load()
@@ -1670,13 +1688,21 @@ def _history(a: dict, project: str, state: str, now: datetime) -> dict:
         timing._clean(a.get("message") or "", 500)}.items() if v not in (None, "")}
 
 
+def _later(was: str | None, found: str | None) -> str:
+    """The later opening of an alert: the one recorded, or the one its source says (raised again since)."""
+    a, b = _ts(was), _ts(found)
+    return (found if a is None or b and b > a else was) or ""
+
+
 def changes(prev: dict, alerts: list[dict]) -> tuple[list[dict], list[dict]]:
-    """(the alerts to send: new, level risen or never delivered; the previous ones now closed)."""
+    """(the alerts to send: new, level risen or never delivered, a ``notify:`` that could not be used included; the
+    previous ones now closed)."""
     now_keys = {a["key"] for a in alerts}
     send = []
     for a in alerts:
         p = prev.get(a["key"])
-        if p is None or RANK[a["level"]] > RANK.get(p.get("level"), -1) or p.get("sent") in ("failed", "unset"):
+        if p is None or RANK[a["level"]] > RANK.get(p.get("level"), -1) or p.get("sent") in ("failed", "unset") \
+                or str(p.get("sent")).startswith("not sent: "):
             send.append(a)
     closed = [{"key": k, **v} for k, v in prev.items() if k not in now_keys]
     return send, closed
@@ -1692,13 +1718,10 @@ def _expired(p: projects.Project | None, c: dict, now: datetime) -> bool:
 
 
 def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run: bool = False,
-                now: datetime | None = None, env: Mapping[str, str] | None = None,
-                read: datetime | None = None) -> list[str]:
+                now: datetime | None = None, env: Mapping[str, str] | None = None) -> list[str]:
     """Send the changes since the last pass through brain notify and record them (nothing written with
-    ``dry_run``); the lines to print. A project whose alerts could not be read keeps its state. ``read``: when the
-    reading of ``data`` began, each project's ``last_pass``: an event written while it went on was not judged."""
+    ``dry_run``); the lines to print. A project whose alerts could not be read keeps its state."""
     now = now or _now()
-    judged = _iso(read or now)
     loaded = state(write=not dry_run)
     if not dry_run and not loaded.writable:   # sent without a record, every pass would send them again
         return [f"nothing sent: {loaded.refusal()}"]
@@ -1722,7 +1745,7 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
         opened: dict[str, dict] = {}
         for a in d["alerts"]:
             p = prev.get(a["key"]) or {}
-            opened[a["key"]] = {"level": a["level"], "since": p.get("since") or a.get("since") or _iso(now),
+            opened[a["key"]] = {"level": a["level"], "since": _later(p.get("since"), a.get("since")) or _iso(now),
                                 "message": a["message"], "source": a["source"], "subject": a.get("subject", ""),
                                 "sent": p.get("sent", "")}
         hist = []
@@ -1754,7 +1777,7 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
                     timing.write_event(ev, state_dir())
                 except (ValueError, OSError) as exc:   # the sends are made: the state below must say so
                     lines.append(f"{name}: {ev['key']}: not in the history: {exc}")
-            st[name] = {"open": opened, "last_pass": judged}
+            st[name] = {"open": opened, "last_pass": _iso(now)}
         lines.append(f"{name}: {len(d['alerts'])} open, {len(send)} new, risen or retried, {len(closed) - aged} "
                      "resolved" + (f", {aged} expired" if aged else "")
                      + (" (dry run: nothing recorded)" if dry_run else ""))

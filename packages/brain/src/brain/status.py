@@ -256,8 +256,7 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
             audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None, sched=sched, watched=watched,
             checkout_rows=rows("checkouts"), last_open=(last.get(p.name) or {}).get("open"),
             branch_rows=rows("branches"), premise_rows=rows("premises"), child_rows=rows("children"),
-            ready_rows=rows("ready"), failed=_failed(out),
-            last_pass=(last.get(p.name) or {}).get("last_pass"))
+            ready_rows=rows("ready"), failed=_failed(out))
     except alerts.AlertsError as exc:
         return {"error": str(exc)}
     d = alerts.summary(found, (last.get(p.name) or {}).get("last_pass"))
@@ -329,6 +328,9 @@ def _probes(root: Path | None, quick: bool) -> tuple:
     try:
         ix, repos = codeindex.load(root)
         index = (ix, repos, codeindex.read_record(), codeindex.registry(ix) if ix and repos else None)
+        far = stacks.unreached(root) if ix is None else []
+        if far:   # one of them may declare the stack that indexes
+            index = codeindex.CodeIndexError("; ".join(far))
     except codeindex.CodeIndexError as exc:
         index = exc
     return stack_reg, index
