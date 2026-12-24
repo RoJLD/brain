@@ -20,7 +20,7 @@ USAGE = """\
                         lost (its lines in the journals, decision logs, edge files and CHANGELOGs, as content; the
                         fields it changed on the graph's nodes; its nodes, unless the branch removed them); a field
                         the branch changed too is a group of its own, to check by eye (--json: its row's both), but
-                        for what main alone added or changed inside it, or a merge that kept neither side's value,
+                        for what main alone added or changed inside it, or a merge back at the base's value,
                         lost (its row's mains); a field the branch moved on after the merge is in that group; exit 1
                         when the branch is behind the base or lost something, never for that group alone
 """

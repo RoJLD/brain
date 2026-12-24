@@ -770,13 +770,14 @@ def _check_identity(root: Path, project: str) -> int:
     return 1 if errors else 0
 
 
-def _merge_marks(root: Path, then: str, clear: bool = False, args=None) -> None:
+def _merge_marks(root: Path, then: str, clear: bool = False,
+                 scope: list[projects.Project] | None = None) -> None:
     """The views the merge driver kept from one side in this worktree (brain.mergedriver): said, or cleared once
     brain refresh regenerated them (``then``). One that brain refresh does not write is said with the command that
-    does, its mark kept until that command clears it. ``args``: the refresh's, whose scope names the root's stores."""
+    does, its mark kept until that command clears it. ``scope``: the projects the refresh wrote."""
     from .. import mergedriver
     views = mergedriver.marked(root)
-    others = _written_elsewhere(root, views, args)
+    others = _written_elsewhere(root, views, scope)
     here = [v for v in views if v not in others]
     if clear:
         mergedriver.clear(root, here)
@@ -788,27 +789,33 @@ def _merge_marks(root: Path, then: str, clear: bool = False, args=None) -> None:
             print(f"merge driver: {len(some)} view(s) kept from one side at the last merge ({', '.join(some)}); {what}")
 
 
-def _written_elsewhere(root: Path, views: list[str], args=None) -> dict[str, str]:
+def _written_elsewhere(root: Path, views: list[str], scope: list[projects.Project] | None = None) -> dict[str, str]:
     """The views among ``views`` (marked by the merge driver) that brain refresh does not write here, each with what
-    does: the audit, the pages of a public reference, and, while the root's graph names projects not on this machine
-    (brain.partial), every view outside its store (:func:`_views_held`)."""
+    does: the audit, the pages of a public reference, every view when ``scope`` lacks the project that owns the root,
+    and, while the root's graph names projects not on this machine (brain.partial), every view outside its store
+    (:func:`_views_held`)."""
     from .. import audit
-    out = {}
-    for v in views:
-        if v == audit.VIEW:
-            out[v] = "brain audit --write"
-        elif v.startswith(f"{reference.DIR}/") and not reference.private_render(root / reference.DIR):
-            out[v] = "brain reference --write (--public for a public render, from the brain that tracks it)"
-    if args is None or len(out) == len(views):
-        return out
-    for p in _scope(args, root, root_shared=True):
-        for store in projects.stores_of(p) if p.root.resolve() == root.resolve() else ():
-            rep = partial.load(root, store) if (store / "schema.yaml").is_file() else None
-            if rep is not None and rep.unknown:
-                inside = _store_label(root, store) + "/"
-                out.update({v: "brain refresh on a machine that has every project its graph names"
-                            for v in views if v not in out and not v.startswith(inside)})
+    how = {audit.VIEW: "brain audit --write"}
+    if not reference.private_render(root / reference.DIR):
+        how.update({v: "brain reference --write (--public for a public render, from the brain that tracks it)"
+                    for v in views if v.startswith(f"{reference.DIR}/")})
+    out = {v: how[v] for v in views if v in how}
+    if scope is not None and len(out) < len(views):
+        here = [p for p in scope if p.root.resolve() == root.resolve()]
+        if all(p.shares_root_with for p in here):   # the owner's stores were not refreshed: its views stand as kept
+            return {v: out.get(v, "brain refresh here, without --project nor --all") for v in views}
+        for inside in _held_stores(here, root):
+            out.update({v: "brain refresh on a machine that has every project its graph names"
+                        for v in views if v not in out and not v.startswith(inside)})
     return out
+
+
+def _held_stores(here: list[projects.Project], root: Path) -> list[str]:
+    """The folders of the stores of the root's projects whose graph names an id no store here holds:
+    :func:`_views_held` keeps their views as they are."""
+    stores = [s for p in here for s in projects.stores_of(p) if (s / "schema.yaml").is_file()]
+    loads = [(s, partial.load(root, s)) for s in stores]
+    return [_store_label(root, s) + "/" for s, rep in loads if rep is not None and rep.unknown]
 
 
 def check_registry(root: Path | None, projs: list[projects.Project], every: bool = False) -> int:

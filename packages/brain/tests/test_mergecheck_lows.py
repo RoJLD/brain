@@ -7,6 +7,7 @@ from itertools import count
 import pytest
 
 from brain import mergecheck, projects
+from brain.inventory import AuditError
 
 from conftest import run_git
 
@@ -52,18 +53,22 @@ def lost(r):
     ("status: todo", "status: doing", "status: done", "status: todo"),        # the merge base's again
     ("status: todo", "status: done", "status: done", "status: todo"),
     ("", "props: {open: ours}", "props: {open: mains}", ""),                  # both added it, neither is there
-    ("status: todo", "status: done", "status: done", "status: doing"),        # both set done: a third one
     ("props: {open: [q0, q1]}", "props: {open: [q0]}", "props: {open: [q1]}", "props: {open: [q0, q1]}"),
-], ids=["base-again", "same-value-base-again", "both-added-dropped", "same-value-third", "list-base-again"])
+], ids=["base-again", "same-value-base-again", "both-added-dropped", "list-base-again"])
 def test_a_merge_that_keeps_neither_side_s_value_lost_it(check, was, branch, mains, kept):
     r = check(was, branch, mains, kept)
     assert mergecheck.loses(r) and len(lost(r)) == 1 and lost(r)[0].endswith(mergecheck.NEITHER), r
     assert mergecheck._lost(r) == []   # the push guard refuses no field both sides changed, as before
 
 
-def test_a_third_value_between_two_is_a_choice(check):
-    r = check("status: todo", "status: doing", "status: done", "status: dropped")
-    assert not mergecheck.loses(r) and mergecheck.by_eye(r).endswith("(wi-e status)")
+@pytest.mark.parametrize("was, branch, mains, kept", [
+    ("props: {n: 50}", "props: {n: 51}", "props: {n: 52}", "props: {n: 53}"),
+    ("props: {n: 50}", "props: {n: 51}", "props: {n: 51}", "props: {n: 52}"),   # one count on each side, added up
+    ("", "props: {n: q1}", "props: {n: q1}", 'props: {n: "q1; q2"}'),
+], ids=["two-values", "the-same-count", "the-same-text"])
+def test_a_third_value_is_a_choice(check, was, branch, mains, kept):
+    r = check(was, branch, mains, kept)
+    assert not mergecheck.loses(r) and mergecheck.by_eye(r).endswith("(wi-e props.n)")
 
 
 @pytest.mark.parametrize("was, branch, mains, kept, later", [
@@ -90,8 +95,11 @@ def test_a_count_the_branch_moved_on_after_the_merge_is_its_own(check):
     ("props: {open: [a]}", "props: {open: [a, mains]}", "props: {open: [a, mains]}", "props: {open: [a, later]}"),
     ("props: {cost: 3}", "props: {cost: {est: 3, real: 4}}", "props: {cost: {est: 3, real: 4}}", "props: {cost: {est: 3}}"),
     ("props: {open: {a: 1}}", "props: {open: [mains]}", "props: {open: [mains]}", "props: {open: [later]}"),
+    ("props: {open: [a, b]}", "props: {open: [a]}", "props: {open: [a]}", "props: {open: [a, b, c]}"),
+    ('props: {open: "q1, q2"}', "props: {open: [q1, q2]}", "props: {open: [q1, q2]}", "props: {open: [z]}"),
+    ("props: {c: {a: 1, b: 1}}", "props: {c: {a: 1}}", "props: {c: {a: 1}}", "props: {c: {a: 1, b: 1, z: 1}}"),
 ], ids=["dropped-then-moved", "old-copy", "old-copy-absent", "entry-dropped-later", "key-dropped-later",
-        "entry-of-a-new-list-dropped-later"])
+        "entry-of-a-new-list-dropped-later", "removed-entry-back", "text-made-a-list-dropped", "removed-key-back"])
 def test_main_s_work_gone_after_the_merge_is_still_lost(check, was, mains, kept, later):
     r = check(was, was, mains, kept, later)
     assert mergecheck.loses(r) and mergecheck._lost(r)
@@ -124,6 +132,12 @@ def test_a_date_that_does_not_exist_is_read_as_its_text(check):
     assert lost(check(bad % 7, bad % 7, bad % 8, bad % 7)) == ["wi-e props.pr: 8"]
 
 
+def test_a_file_of_main_s_with_a_tag_that_does_not_hold_is_said(check):
+    """Never « nothing is lost » of a file no reader loads: the command says it and exits 2."""
+    with pytest.raises(AuditError, match="does not load"):
+        check("", "", "props: {n: !!int x, pr: 7}", "")
+
+
 def test_an_edge_with_a_date_that_does_not_exist_is_compared():
     edge = "- {from: wi-a, to: wi-b, type: depends_on, props: {since: 2026-02-30}}"
     spaced = "- {from: wi-a,  to: wi-b, type: depends_on, props: {since: 2026-02-30}}"
@@ -138,7 +152,9 @@ def test_an_edge_with_a_date_that_does_not_exist_is_compared():
     ('"ours; mains"', False),            # the text brain item set writes holds main's entry
     ("[ours, mains]", False),
     ('"ours; the mainsail"', True),
-], ids=["dropped", "in-the-text", "in-a-list", "a-longer-word"])
+    ('"ours; mains-check"', True),
+    ('"ours; mains."', False),
+], ids=["dropped", "in-the-text", "in-a-list", "a-longer-word", "a-longer-id", "a-sentence-s-end"])
 def test_main_s_entry_against_a_text_the_branch_wrote(check, kept, gone):
     r = check("props: {open: [q0]}", "props: {open: ours}", "props: {open: [q0, mains]}", f"props: {{open: {kept}}}")
     assert lost(r) == (["wi-e props.open: mains" + mergecheck.ALONE] if gone else [])
@@ -161,12 +177,18 @@ def test_a_mapping_the_branch_wrote_as_another_type_was_chosen_whole(check, bran
     ("[q0, a]", "[q0, a, b]", "[q0 mains, a]", "[q0 other, a, b]", ["q0 mains"]),              # main alone reworded it
     ("[a]", "[a, b]", "[a, new]", "[a, b, other]", ["new"]),                                   # nothing was reworded
     ("[q0, a]", "[a]", "[q0 mains, a]", "[a, other]", ["q0 mains"]),                           # the branch removed it
+    ("[q0, a]", "[q0 ours, a]", "[q0 mains, a]", "[q0 ours, a, z]", ["q0 mains"]),             # z joins nothing
 ], ids=["joined", "ours-kept", "joined-and-one-lost", "joined-and-one-kept", "main-alone", "no-rewording",
-        "branch-removed"])
+        "branch-removed", "ours-kept-and-a-new-one"])
 def test_an_entry_both_sides_reworded(check, was, branch, mains, kept, gone):
     r = check(*(f"props: {{open: {x}}}" for x in (was, branch, mains, kept)))
     assert lost(r) == ([f"wi-e props.open: {'; '.join(gone)}{mergecheck.ALONE}"] if gone else [])
     assert gone or "wi-e props.open" in mergecheck.by_eye(r)
+
+
+def test_an_entry_written_after_the_merge_joins_nothing(check):
+    r = check(*(f"props: {{open: {x}}}" for x in ("[q0]", "[ours]", "[mains]", "[ours]", "[z]")))
+    assert lost(r) == [f"wi-e props.open: mains{mergecheck.ALONE}"]
 
 
 # --- (7) a value that only changed its form ---

@@ -171,16 +171,12 @@ def _driver_paths(repo, paths: list[str]) -> set[str]:
     if not paths or not tidy._out(repo, "config", "--get", f"merge.{mergedriver.NAME}.driver").strip():
         return set()
     try:
-        r = subprocess.run(["git", "-C", str(repo), "check-attr", "--stdin", "merge"],  # bytes: LF on Windows too
-                           input="".join(f"{x}\n" for x in paths).encode("utf-8"), capture_output=True, timeout=60)
+        r = subprocess.run(["git", "-C", str(repo), "check-attr", "-z", "--stdin", "merge"],
+                           input="".join(f"{x}\0" for x in paths).encode("utf-8"), capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return set()
-    out = set()
-    for line in r.stdout.decode("utf-8", "replace").splitlines():
-        path, _, rest = line.rpartition(": merge: ")
-        if rest.strip() == "brain":
-            out.add(path)
-    return out
+    said = r.stdout.decode("utf-8", "replace").split("\0")   # path, attribute, value
+    return {path for path, value in zip(said[::3], said[2::3], strict=False) if value == mergedriver.NAME}
 
 
 def branches_of(p: projects.Project, state: list | None = None) -> tuple[list[Branch], list[str]]:

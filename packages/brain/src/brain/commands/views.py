@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from .. import actions, projects, skew, views
-from ._common import _on_main, _project
+from ._common import _on_main, _project, _scope
 from ._stores import _each_store, _merge_marks
 
 ORDER = 285   # its place in brain --help's list of commands (brain.commands)
@@ -100,10 +100,11 @@ def _write(args, root: Path) -> int:
     before = views.dirty(root)
     earlier = views.recall(root)   # what an earlier run wrote and left uncommitted (its check failed): still ours
     args.views_as_default = True   # its check is the one the default branch runs once this commit is merged
-    rc = _each_store(args, root, sync=True, check=True)
+    scope = _scope(args, root, root_shared=True)
+    rc = _each_store(args, root, sync=True, check=True, scope=scope)
     rc = _audit_view(args, root) or rc
     if not rc:
-        _merge_marks(root, "regenerated", clear=True, args=args)
+        _merge_marks(root, "regenerated", clear=True, scope=scope)
     after = views.dirty(root)
     written = sorted((after - before) | (earlier & after))
     views.remember(root, written)

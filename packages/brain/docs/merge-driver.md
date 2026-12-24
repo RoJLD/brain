@@ -77,13 +77,15 @@ regenerates it`). The conflict style follows `merge.conflictStyle` (`diff3` and 
 
 ### After a merge
 
-The views the driver kept from one side are listed in the worktree's git folder (`brain-refresh`):
-`brain merge-driver status` shows them, `brain check` names them, and `brain refresh` takes off the list what it wrote,
-once it passes. A mark goes with the command that regenerates its view: `notes/audit.md` waits for `brain audit
---write` (`brain views --write` runs it), a page of a public reference render for `brain reference --write`, and on a
-machine that lacks a project the graph names, the views `brain refresh` holds back wait for a machine that has it.
-`brain refresh` names them with their command. In a main checkout on the default branch it only checks, so it clears
-none (`--on-main` writes there). So the routine after `git merge origin/main` is `brain refresh`, then commit, then `brain merge-check`.
+The views the driver kept from one side are listed in the worktree's git folder (`brain-refresh`): `brain merge-driver
+status` shows them, `brain check` names them, and `brain refresh` takes off the list what it wrote, once it passes. A
+mark goes with the command that regenerates its view: `notes/audit.md` waits for `brain audit --write` (`brain views
+--write` runs it), a page of a public reference render for `brain reference --write`, and on a machine that lacks a
+project the graph names, the views `brain refresh` holds back wait for a machine that has it. A refresh that does not
+cover the project that owns the root (`--project` of one that shares it, `--all` from a worktree) clears none. `brain
+refresh` names them with their command. In a main checkout on the default branch it only checks, so it clears none
+(`--on-main` writes there). So the routine after `git merge origin/main` is `brain refresh`, then commit, then `brain
+merge-check`.
 
 A branch that does not commit its views meets none of this: `brain views --reset` before the merge, `brain refresh`
 after it, `brain views --unstage` before each commit, and the default branch gets its views from the one writer,
@@ -104,24 +106,27 @@ against the result. What main brought since the merge base must be in the result
   beside `notes/journal.md`), the graph's curated edge files and every `CHANGELOG*.md`, a line main added that the
   result lacks, compared as content (a reordered edge or a CHANGELOG section the merge driver moved is not lost); in
   a curated node file, a field or prop main alone changed on a node that the result does not keep;
-- **both changed**: such a field the branch changed too. The resolution had to choose, so it is listed apart, « check it
-  by eye », and fails nothing (`--json`: its row in `lost`, marked `both`). What main alone added or changed inside it
-  is no choice of the branch's: a list's entry (a question in `props.open`) or a mapping's key that the result does not
-  hold is **lost** (its row marked `mains` too). A text the branch wrote in place of the list (what `brain item set`
-  writes) excuses nothing: the result, a list or a text, must still name main's entry, whole words. A mapping the
+- **both changed**: such a field the branch changed too. The resolution had to choose, so it is listed apart, « check
+  it by eye », and fails nothing (`--json`: its row in `lost`, marked `both`). What main alone added or changed inside
+  it is no choice of the branch's: a list's entry (a question in `props.open`) or a mapping's key that the result does
+  not hold is **lost** (its row marked `mains` too). A text the branch wrote in place of the list (what `brain item
+  set` writes) excuses nothing: the result, a list or a text, must still name main's entry, whole words. A mapping the
   branch wrote as another type was chosen whole: by eye. An entry both sides reworded may be joined in a new one: when
-  the result holds as many new entries as main's are missing, the field is by eye. A date is compared as its text,
-  since the merge driver writes one without quotes again with them. The field is lost too when a side shows nothing of
-  the node (the branch removed it, a file that does not parse), and when the merge commit kept neither side's value:
-  the merge base's again, or, for a value both sides set alike, another one. `brain gate` and `brain merge-ready` say how many fields are to check by eye
-  and name the first ones, and stop on none; `brain ship` says it in the reason of each merge it makes, alone or in a
-  train. « The branch changed it » is read from its value before the newest merge, so a field an earlier merge had
-  dropped reads as changed by both once main changes it again: that earlier merge's own check is the one that says it
-  lost;
-- **changed after the merge**: a field main alone changed, that the merge commit holds as main has it, and that a later
-  commit of the branch moved on to a new value (a count main raised to 52, then the branch to 53) is in that same group:
-  the merge lost nothing. One that went back to its value before main's change is lost: an old copy written over main's
-  work reads the same;
+  the merge wrote as many new entries as main's are missing, and the branch's wordings are gone too, the field is by
+  eye. A date is compared as its text, since the merge driver writes one without quotes again with them. The field is
+  lost too when a side shows nothing of the node (the branch removed it, a file that does not parse), and when the
+  merge commit holds the merge base's value again; a third value may join the two sides' (one count on each side,
+  added up): by eye. A file with a tag that does not hold (`!!int x`) stops the check (exit 2), never read as nothing
+  lost. `brain gate` and `brain merge-ready` say how many fields are to check by eye and name the first ones, and stop
+  on none; `brain ship` says it in the reason of each merge it makes, alone or in a train. « The branch changed it »
+  is read from its value before the newest merge, so a field an earlier merge had dropped reads as changed by both
+  once main changes it again: that earlier merge's own check is the one that says it lost;
+- **changed after the merge**: a field main alone changed, that the merge commit holds as main has it, and that a
+  later commit of the branch moved on to a new value (a count main raised to 52, then the branch to 53) is in that
+  same group: the merge lost nothing. Of a list or a mapping, the result must hold each of main's entries and keys as
+  main has them, and none main took out: a question of main's removed there, or a count moved on inside a mapping,
+  reads as lost. One that went back to its value before main's change is lost: an old copy written over main's work
+  reads the same;
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in the branch).
 
@@ -200,7 +205,7 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
 - **merge-check**: `brain merge-check` (above) on that head against the merge base: nothing main brought up to it is
   lost, a head that merged an older main included; a no-op for a head that merged nothing. A field both sides changed
   is said with the check's answer, to check by eye, and stops no merge, but for what main alone added or changed inside
-  it;
+  it, or a merge that holds the merge base's value again;
 - **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one failed blocks at
   once, and so does a head with no check at all. One still running, none failed and nothing else blocking, is awaited
   (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`

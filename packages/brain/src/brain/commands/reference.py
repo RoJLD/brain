@@ -115,6 +115,13 @@ def _asof(args, root: Path) -> int:
     return 1 if kept else 0
 
 
+def _written(base: Path, files: dict) -> tuple:
+    """reference.write's answer, the merge driver's marks of its pages cleared, one no longer rendered included."""
+    done = reference.write(base, files)
+    mergedriver.clear(base, {p for p in mergedriver.marked(base) if p.startswith(f"{reference.DIR}/")})
+    return done
+
+
 def cmd_reference(args, root: Path) -> int:
     if args.asof:
         return _asof(args, root)
@@ -136,8 +143,7 @@ def cmd_reference(args, root: Path) -> int:
         return 1
     if skew.refuse_view(root, "reference --write", args.force, f"the committed {reference.DIR}"):
         return 1
-    changed, kept = reference.write(base, files)
-    mergedriver.clear(base, {f"{reference.DIR}/{p}" for p in files})   # kept from one side by a merge: regenerated
+    changed, kept = _written(base, files)
     for p in kept:
         print(f"brain: {base / p} is not generated (no '{reference.MARKER}'): kept, not overwritten", file=sys.stderr)
     print(f"reference: {len(changed)} file(s) written in {base}" if changed else "reference: unchanged")
