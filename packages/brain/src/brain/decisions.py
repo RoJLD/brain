@@ -26,7 +26,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import actions, config, defaults, graph, midsession, records, selftime, sessions
+from . import actions, config, defaults, graph, midsession, records, selftime, sessions, termtext
 
 KINDS = ("decision", "action", "permission")
 VIEW = "notes/decision_queue.md"
@@ -161,11 +161,13 @@ def find(root: Path, ref: str, exact: bool = False) -> tuple[Path, dict]:
 
 
 def _choice(ddr: dict, text: str) -> str:
-    """An option label from its label (any case), its number (1-based) or the start of its label."""
+    """An option label from its label (any case, or as the views write it), its number (1-based) or the start of its
+    label."""
     labels = [o["label"] for o in ddr.get("options", [])]
-    for lab in labels:
-        if text == lab or text.lower() == lab.lower():
-            return lab
+    for written in (labels, [termtext.visible(lab) for lab in labels]):   # as it was recorded before as it is shown
+        for lab, said in zip(labels, written):
+            if text.lower() == said.lower():
+                return lab
     if text.isdigit() and 1 <= int(text) <= len(labels):
         return labels[int(text) - 1]
     starts = [lab for lab in labels if lab.lower().startswith(text.lower())]
@@ -338,7 +340,7 @@ def render_pending(data: dict, width: int = 118) -> list[str]:
             [f"{b['id']}: {b['external_blocker']}" for b in s["blocked_on_owner"]])
         add(f"specs still proposed{tag}", [f"{p['id']} ({p['age_days']} d): {p['title']}" for p in
                                            s["proposed_specs"]])
-    return lines
+    return [termtext.visible(x) for x in lines]
 
 
 # --- generated view ---
@@ -395,7 +397,7 @@ def view(root: Path, name: str) -> str:
                 f"{_cell(', '.join(d['applied'].get('in', [])))} | {_day(d.get('archived'))} |"
                 for d in reversed(by["archived"])]
         out.append("")
-    return "\n".join(out).rstrip() + "\n"
+    return termtext.visible("\n".join(out)).rstrip() + "\n"   # an escape sequence of one text would rewrite another
 
 
 def _sign(d: dict, signs: dict[str, str]) -> str:

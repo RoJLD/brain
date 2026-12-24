@@ -645,27 +645,43 @@ def today() -> date:
     return faults.now().astimezone().date()
 
 
+def _priority_day(data: dict) -> date | None:
+    """The day the card says its priority was set; None without a priority or a valid day."""
+    pri = data.get("priority")
+    return _day(pri["set"]) if isinstance(pri, dict) and is_day(pri.get("set")) else None
+
+
 def stale_priority(data: dict, today: date) -> int | None:
     """The days since the priority was set when they pass :data:`STALE_DAYS`, else None."""
-    pri = data.get("priority")
-    day = _day(pri.get("set")) if isinstance(pri, dict) else None
+    day = _priority_day(data)
     age = (today - day).days if day else 0
     return age if age > STALE_DAYS else None
 
 
+def _ahead(day: date | None, today: date) -> bool:
+    """Whether ``day`` is to come, tomorrow left out: it has begun on a machine further east."""
+    return day is not None and (day - today).days > 1
+
+
 def _stale(data: dict, today: date) -> list[str]:
-    age = stale_priority(data, today)
-    return [] if age is None else [
-        f"{CARD}: the priority was set {age} days ago (over {STALE_DAYS}): the owner confirms it (brain owner set "
-        "priority.set today) or sets the next one (priority.now); a session asks before it pushes back"]
+    age, day = stale_priority(data, today), _priority_day(data)
+    if age is None and not _ahead(day, today):
+        return []
+    when = f"set on {day}, in the future" if age is None else f"set {age} days ago (over {STALE_DAYS})"
+    return [f"{CARD}: the priority was {when}: the owner confirms it (brain owner set priority.set today) or sets the "
+            "next one (priority.now); a session asks before it pushes back"]
 
 
 def check_lines(root: Path, today: date) -> list[str]:
-    """What ``brain check`` warns of: a stale priority, or a card that cannot be read, whose priority has no known
-    age. The rest is ``brain owner check``'s."""
+    """What ``brain check`` warns of: a priority that is stale or set in the future, or one whose age is not known
+    (a card that cannot be read, no valid day). The rest is ``brain owner check``'s."""
     card = read_card(root)
     if card.present and not card.data:
         return [f"{CARD}: not read, so nothing says how old its priority is (brain owner check says why)"]
+    if "priority" in card.data and _priority_day(card.data) is None:
+        mend = "brain owner set priority.set today; " if isinstance(card.data["priority"], dict) else ""
+        return [f"{CARD}: its priority has no valid day it was set, so nothing says how old it is ({mend}brain owner "
+                "check says what is wrong)"]
     return _stale(card.data, today)
 
 
@@ -678,7 +694,7 @@ def check_card(root: Path, today: date) -> Doc:
     doc.errors += _person(data.get("person"), root) + amounts(data.get("constraints"))
     doc.warnings += _stale(data, today)
     updated = _day(data.get("updated"))
-    if updated and updated > today:
+    if _ahead(updated, today):
         doc.warnings.append(f"{CARD}: updated {updated} is in the future")
     doc.warnings += _sources(data.get("sources"), updated, doc.file.parents[len(Path(CARD).parts) - 1])
     size = len(render(data))
