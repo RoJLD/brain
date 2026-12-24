@@ -977,6 +977,16 @@ def test_a_clicked_column_sorts_by_its_own_field_against_every_other(column, fie
     assert [r["id"] for r in sorted([second, first], key=key)] == ["z", "a"]
 
 
+def test_a_project_gone_from_this_machine_is_no_longer_uncounted(brain):
+    _registry(brain, "garden: {root: ../garden,", "garden: {root: ../garden, stores: [notes/gone],")
+    cp = _cockpit(brain, "lab")
+    cp._read_due(probe=True)
+    assert cp.uncounted == {"garden"}
+    (brain / "garden").rename(brain / "moved")
+    cp._read_due(probe=True)
+    assert cp.uncounted == set() and "garden" not in cp.due
+
+
 def test_a_project_gone_from_this_machine_is_no_longer_partial(brain):
     _registry(brain, "garden: {root: ../garden,", "garden: {root: ../garden, stores: [notes/graph, notes/gone],")
     cp = _cockpit(brain, "lab")
@@ -988,6 +998,18 @@ def test_a_project_gone_from_this_machine_is_no_longer_partial(brain):
     assert snap["partial"] == [] and "garden" not in snap["due"]
     options = [x[0] for x in cockpit.scope_choices(cp.choices, snap["due"], snap["uncounted"], snap["partial"])]
     assert options[0] == "global: every project · 1 due" and "garden (not on this machine)" in options
+
+
+def test_the_selector_counts_no_folder_a_session_is_not_shown(brain, monkeypatch):
+    """A folder the registry does not name, inside garden's root: the Agenda tab leaves it out, and so does its count."""
+    _store(brain / "garden" / "sub", _task("wi-sub", "Sweep the hidden path", "every: daily, due: 2026-12-09"))
+    folder = resume.project_for(brain / "garden" / "sub")
+    for session, due in ((False, 1), (True, None)):
+        if session:
+            monkeypatch.setenv("CLAUDECODE", "1")
+        cp = cockpit.Cockpit([folder], root=brain / "lab")
+        cp._read_due(probe=True)
+        assert cp.due.get(folder.name) == due and (folder.name in cp.uncounted) == session
 
 
 def test_the_selector_counts_no_item_a_session_is_not_shown(brain, monkeypatch):
@@ -1006,6 +1028,13 @@ def test_the_selector_counts_no_item_a_session_is_not_shown(brain, monkeypatch):
     assert counts() == (2, 2, [])   # the owner's own cockpit
     monkeypatch.setenv("CLAUDECODE", "1")
     assert counts() == (1, 1, ["garden", "purse"])
+    _registry(brain, "backlog: {in: lab, where: {repo: garden}}, ", "")
+    cp = _cockpit(brain, "lab")   # one cockpit, the registry edited while it runs: no count kept from before
+    cp._read_due(probe=True)
+    assert cp.due["lab"] == 2
+    _registry(brain, "garden: {root: ../garden, ", "garden: {root: ../garden, backlog: {in: lab, where: {repo: garden}}, ")
+    cp._read_due(probe=True)
+    assert cp.due["lab"] == 1
     _registry(brain, "in: lab, where", "in: nowhere, where")   # what is hidden cannot be told: no count at all
     cp = _cockpit(brain, "lab")
     cp._read_due(probe=True)

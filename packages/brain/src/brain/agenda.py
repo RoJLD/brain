@@ -327,18 +327,25 @@ def slices(names: Iterable[str], root: Path | None) -> list[Slice]:
 def split(p: projects.Project, st: resume.Store, held: Iterable[Slice]) -> tuple[resume.Store, dict[str, dict]]:
     """(the graph of ``p``'s stores without the items ``held`` keeps in them, these items by id). In a project that only
     shares a store with the host, an item is looked for in that store alone: one of its own that the slice's ``where``
-    also describes is its own. The graph keeps the edges to what is left out."""
+    also describes is its own. An id that several stores hold is left out when one of its copies is, whichever the graph
+    shows. The graph keeps the edges to what is left out."""
     mine = [s for s in held if s.within(p)]
-    at = {} if all(s.every(p) for s in mine) else _origins(p)
+    copies = _copies(p) if mine else {}
     out = {i: n for i, n in st.nodes.items()
-           if any(s.scope.keep(n) and (s.every(p) or at.get(i, s.places) & s.places) for s in mine)}
+           if any(s.scope.keep(c) and (s.every(p) or at & s.places) for s in mine
+                  for at, c in copies.get(i, [(s.places, n)]))}
     return (resume.Store({i: n for i, n in st.nodes.items() if i not in out}, st.edges) if out else st), out
 
 
-def _origins(p: projects.Project) -> dict[str, frozenset[str]]:
-    """{id: the places of the store it is read from}: the last one that holds it, as the graph (status ``_store``)."""
-    return {i: place for s in projects.stores_of(p) if (s / "nodes").is_dir()
-            for place in [_place(s)] for i in resume._nodes(s)}
+def _copies(p: projects.Project) -> dict[str, list[tuple[frozenset[str], dict]]]:
+    """{id: (the places of a store of ``p`` that holds it, the item there), for each}."""
+    out: dict[str, list[tuple[frozenset[str], dict]]] = {}
+    for s in projects.stores_of(p):
+        if (s / "nodes").is_dir():
+            at = _place(s)
+            for i, n in resume._nodes(s).items():
+                out.setdefault(i, []).append((at, n))
+    return out
 
 
 def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typologies.Catalog, first: date,
@@ -364,7 +371,8 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
 
         @cache   # read once, whoever asks: the rows, then each goal of the review
         def elsewhere() -> dict[str, str]:   # an item left out of this graph holds a task until it is done, as any
-            return {**_elsewhere(root, mine.stores, without), **{i: str(n.get("status") or "") for i, n in hidden.items()}}
+            return {**_elsewhere(root, mine.stores, without),
+                    **{i: str(n.get("status") or "") for i, n in hidden.items()}}
         found, unread = rows(whole, cat, p.lifecycle, first, days, elsewhere=elsewhere)
         added = more(Read(mine, whole, found, cat, first, elsewhere, hidden)) if more else {}
     except Exception as exc:  # noqa: BLE001 - one broken store never hides the others: its error is its own line

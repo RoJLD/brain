@@ -223,7 +223,7 @@ def _open_stores(cfg: config.Config, p: projects.Project, kept: scopes.Sphere, r
     """The stores of ``p`` that may leave the brain in clear: none of a withheld project (``kept``), listed by it or
     nearer to its root (``roots``) than to ``p``'s, none whose declared class is confidential or stricter."""
     def theirs(store: Path) -> bool:
-        near = projects.nearest(store, [*roots, (p.name, p.root.resolve())])
+        near = projects.nearest(store, [*roots, (p.name, p.root.resolve())])   # p may be read in a worktree
         return p.name not in near and bool(near & kept.names)
     return [s for s in projects.stores_of(p) if not agenda._left_out(s, kept) and not theirs(s)
             and not jsonld.refusal(*jsonld.store_class(cfg, s, ""), ceiling="private")]
@@ -292,8 +292,7 @@ def _may_leave(projs: list[projects.Project], root: Path | None) \
     names = frozenset(n for n in {*reg, *tree.nodes, *(p.name for p in projs)} if scopes.withheld(tree, n))
     kept = scopes.Sphere(names, frozenset(projects._norm(Path(s).resolve()) for n in names & set(reg)
                                           for s in projects.stores_of(reg[n])))
-    roots = [(n, d.root.resolve()) for n, d in reg.items()]
-    out, said = [], {}
+    roots, out, said = projects.roots(root), [], {}
     for p in projs:
         every = projects.stores_of(p)
         mine = every if projects.holder(p, root, unseen) in unseen else [] if projects.holder(p, root, names) in names \
@@ -301,7 +300,8 @@ def _may_leave(projs: list[projects.Project], root: Path | None) \
         if mine:
             out.append(p if mine == every else replace(p, stores=mine))
         if len(mine) < len(every):
-            said[f"{len(every) - len(mine)} store(s) of {p.name}" if mine else p.name] = [s for s in every if s not in mine]
+            what = f"{len(every) - len(mine)} store(s) of {p.name}" if mine else p.name
+            said[what] = [s for s in every if s not in mine]
     return out, said, _slices(names | unseen, root)
 
 
@@ -312,29 +312,37 @@ def _part(read: agenda.Read, slices: list[agenda.Slice]) -> dict:
     others), but the ones a withheld project keeps in one of its stores (``slices``), whose ids are ``tasks_kept``.
     ``ids``: every item of its stores, to tell a task gone from one not read (:func:`lost`)."""
     def ours(nodes: Iterable[dict], word: bool = True) -> list[dict]:
-        return [n for n in sorted(nodes, key=lambda n: str(n["id"])) if tasks.is_task(n, read.cat, read.project.lifecycle)
-                and str(n.get("status")) != ASIDE and (str(n.get("status")) in STATUS) == word]
+        return [n for n in sorted(nodes, key=lambda n: str(n["id"])) if str(n.get("status")) != ASIDE
+                and (str(n.get("status")) in STATUS) == word and tasks.is_task(n, read.cat, read.project.lifecycle)]
     st, held = agenda.split(read.project, read.store, slices)
     held = {**read.hidden, **held}
     return {"tasks": ours(st.nodes.values()), "tasks_kept": [n["id"] for n in ours(held.values())],
-            "no_word": [f"{n['id']} ({agenda._text(n.get('status')) or 'none'})" for n in ours(st.nodes.values(), False)],
+            "no_word": [f"{n['id']} ({agenda._text(n.get('status')) or 'none'})"
+                        for n in ours(st.nodes.values(), word=False)],
             "ids": [*read.store.nodes, *read.hidden]}
 
 
 def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict:
     """What the file holds and what it does not: ``{tasks, left_out, stores_left_out, kept, tasks_kept, twice, no_word,
-    unread, errors, seen, broken, ids}``. ``broken``: the projects whose store is here and does not parse. ``left_out``
-    and ``stores_left_out``: how many projects and stores this caller does not see; ``kept``: what its class keeps in the
-    brain; ``tasks_kept``: how many tasks are a withheld project's, each once, however many projects list its store;
-    ``no_word``: the tasks whose status VTODO has no word for; ``errors``: {why: the projects not read whole}; ``seen``:
-    how many were looked at; ``ids``: every item of the stores read, the kept ones' included, never shown. ClassError
-    when what is confidential cannot be told (:func:`_trusted`)."""
-    may, kept, slices = _may_leave(list(projs), root)
+    unread, errors, seen, broken, away, unnamed, ids}``. ``broken``: the projects whose store is here and does not
+    parse. ``left_out`` and ``stores_left_out``: how many projects and stores this caller does not see; ``kept``: what
+    its class keeps in the brain; ``tasks_kept``: how many tasks are a withheld project's, each once, however many projects list
+    its store; ``unnamed``: whether a folder the registry does not name was read, where these may be its own;
+    ``no_word``: the tasks whose status VTODO has no word for; ``errors``: {why: the projects not read whole}; ``away``:
+    whether one of them is not here, a hosted project aside (its items are its host's to miss); ``seen``: how many were
+    looked at; ``ids``: every item of the stores read, the kept ones' included, never shown. ClassError when what is
+    confidential cannot be told (:func:`_trusted`)."""
+    projs = list(projs)
+    may, kept, slices = _may_leave(projs, root)
+    hosts = {p.name for p in projs if p.backlog is None}
     doc = agenda.collect(may, root, more=lambda read: _part(read, slices))
     out: dict = {"tasks_kept": len({i for p in doc["projects"] for i in p.get("tasks_kept", [])}),
                  "tasks": [], "left_out": doc["left_out"], "kept": list(kept), "twice": [], "unread": [], "errors": {},
                  "no_word": list(dict.fromkeys(x for p in doc["projects"] for x in p.get("no_word", []))),
                  "ids": {i for p in doc["projects"] for i in p.get("ids", [])}.union(*map(_ids, kept.values())),
+                 "away": any(p["project"] in hosts and (p["error"] in agenda.AWAY or p["missing"])
+                             for p in doc["projects"]),
+                 "unnamed": any(not p.registered for p in projs),
                  "stores_left_out": sum(p["left_out"] for p in doc["projects"]), "seen": len(doc["projects"]),
                  "broken": [p["project"] for p in doc["projects"] if p["error"] and p["error"] not in agenda.AWAY]}
     ids: set[str] = set()
@@ -362,14 +370,17 @@ def _ids(stores: Iterable[Path]) -> set[str]:
     return out
 
 
-def lost(doc: dict, path: Path) -> int:
-    """How many tasks of the export at ``path`` would leave it though nothing says they are gone: a project or a store of
-    the scope is not here (``errors``), and no store read holds them. 0 when every store was read, or without an export."""
-    if not doc["errors"] or not path.exists():
-        return 0
+def lost(doc: dict, path: Path, root: Path | None) -> list[str]:
+    """The tasks of the export at ``path``, by UID, that would leave it though nothing says they are gone: a project or
+    a store of the scope is not here (``away``), and no store of the registry on this machine holds them, in the scope
+    or out of it. [] when every store was read, or without an export."""
+    if not doc["away"] or not path.exists():
+        return []
     old = re.sub(r"\r?\n[ \t]", "", path.read_bytes().decode("utf-8", errors="replace"))   # unfolded (3.1)
-    known = {text(i) for i in doc["ids"]}
-    return len(set(re.findall(r"(?m)^UID:([^\r\n]*)", old)) - known)
+    gone = set(re.findall(r"(?m)^UID:([^\r\n]*)", old)) - {text(i) for i in doc["ids"]}
+    if gone:
+        gone -= {text(i) for i in _ids(s for p in projects.declared(root).values() for s in projects.stores_of(p))}
+    return sorted(gone)
 
 
 def render(nodes: Iterable[dict], stamp: datetime | None = None) -> str:
@@ -401,8 +412,9 @@ def notes(doc: dict) -> list[str]:
     """What the file does not hold, a line each."""
     out = [agenda.left_out(doc["left_out"])] if doc["left_out"] else []
     out += [agenda.left_out(doc["stores_left_out"], "store(s)")] if doc["stores_left_out"] else []
-    out += [f"{doc['tasks_kept']} task(s) left out: they are a project's that stays in the brain, hosted in this store"] \
-        if doc["tasks_kept"] else []
+    why = ("they may be a project's that stays in the brain, hosted in a copy of this folder (register the folder to "
+           "export its own)" if doc["unnamed"] else "they are a project's that stays in the brain, hosted in this store")
+    out += [f"{doc['tasks_kept']} task(s) left out: {why}"] if doc["tasks_kept"] else []
     out += [f"left out, their class keeps them in the brain (brain scopes, brain classes): {', '.join(doc['kept'])}"] \
         if doc["kept"] else []
     out += [f"not read, {why}: {', '.join(names)}" for why, names in doc["errors"].items()]

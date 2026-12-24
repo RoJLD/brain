@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from brain import cli, config, projects, schema, scopes
+from brain import cli, config, graph, projects, schema, scopes
 from brain.commands import _stores
 
 TREE = """\
@@ -453,6 +453,21 @@ def test_a_floor_nothing_reads_is_noted_in_read_mode_and_refused_in_strict(brain
     kept = scopes.check(brain.root)[0] + projects.check(brain.root)
     noted = capsys.readouterr().err
     assert not [e for e in kept for w in want if e.startswith(w)] and all(f"brain: note: {w}" in noted for w in want)
+
+
+@pytest.mark.parametrize("text, want", [
+    ("", []), ("a: 1\n", []), ("- {a: 1, a: 2}\n- b\n", ["a"]), ("a: {b: 1, c: {b: 1, b: 2}}\na: 2\n", ["a", "a.c.b"]),
+    ("a: &x {b: 1, b: 2}\nc: *x\n", ["c.b"]), ("a: &x {b: *x}\n", []),   # an alias read once, one that holds itself
+    ("a: &x {b: 1}\nc: {<<: *x, <<: *x}\n", []), ("{[1]: {a: 1, a: 2}}\n", ["?.a"])])
+def test_the_keys_a_yaml_text_writes_twice(text, want):
+    assert graph.repeated_keys(text) == want
+
+
+def test_an_alias_that_holds_itself_ends_no_check(brain):
+    _tree(brain.root, TREE + "  odd: {type: folder, rules: &r {a: *r}}\n")
+    assert scopes.check(brain.root) == ([], [])
+    _tree(brain.root, TREE + "  odd: {type: folder, rules: &r {a: *r, b: [{floor: secret}]}}\n")
+    assert "scope odd: a class floor under rules: is not read" in scopes.check(brain.root)[0][0]
 
 
 def test_a_scope_tree_named_and_missing_is_an_error(brain, monkeypatch):

@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import agenda, config, graph, typologies
+from .. import agenda, config, gestures, graph, typologies
 from ._common import _print_json, _scope
 
 ORDER = 27   # its place in brain --help's list of commands (brain.commands), after brain today
@@ -99,7 +99,7 @@ def _ics(args, root: Path) -> int:
         return 2
     try:
         doc = vtodo.collect(_scope(args, root), root)
-    except (typologies.CatalogError, graph.GraphError, classes.ClassError, yaml.YAMLError) as exc:
+    except (typologies.CatalogError, graph.GraphError, classes.ClassError, yaml.YAMLError, OSError, ValueError) as exc:
         return _nothing(" ".join(str(exc).split()), path)
     except SystemExit as exc:   # a scope that names nothing
         if not isinstance(exc.code, str):
@@ -111,10 +111,12 @@ def _ics(args, root: Path) -> int:
         print(f"brain agenda: {note}", file=sys.stderr)
     if doc["broken"]:
         return _nothing("a store does not parse, the file would be partial", path)
-    lost = vtodo.lost(doc, path) if path else 0
+    lost = vtodo.lost(doc, path, root) if path else []
     if lost:
-        return _nothing(f"{lost} task(s) of the export before are in no store read here and a store is not here, the file "
-                        "would be partial", path)
+        named = "" if gestures.agent_session() else f" ({', '.join(lost[:5])}{', ...' if len(lost) > 5 else ''})"
+        return _nothing(f"{len(lost)} task(s) of the export before are in no store of this machine{named}, where a "
+                        f"project or a store of the scope is missing: the file may be partial (delete {path} to write it "
+                        "without them)", path)
     return _written(doc["tasks"], path) if doc["tasks"] else _nothing("no task to export", path)
 
 

@@ -583,13 +583,19 @@ def declared(root: Path | None = None) -> dict[str, Project]:
     return out
 
 
-def nearest(folder: Path, roots: Iterable[tuple[str, Path]]) -> set[str]:
-    """The names, among ``roots`` (a name, its root resolved), of the deepest root that holds ``folder`` as it is or as
-    it is in the main checkout, in a linked worktree: several when they share that root, none when no root does."""
+def nearest(folder: Path, among: Iterable[tuple[str, Path]]) -> set[str]:
+    """The names, ``among`` these (:func:`roots`), of the deepest root that holds ``folder`` as it is or as it is in the
+    main checkout, in a linked worktree: several when they share that root, none when no root does."""
     places = (folder.resolve(), paths.main_twin(folder))
-    found = [(len(r.parts), n) for n, r in roots if any(x.is_relative_to(r) for x in places)]
+    found = [(len(r.parts), n) for n, r in among if any(x.is_relative_to(r) for x in places)]
     deepest = max(found, default=(0, ""))[0]
     return {n for depth, n in found if depth == deepest}
+
+
+def roots(root: Path | None = None) -> list[tuple[str, Path]]:
+    """(an entry of the registry, its root) for :func:`nearest`: resolved, and as it is in the main checkout too when
+    the registry read is a linked worktree's."""
+    return [(n, r) for n, d in declared(root).items() for r in {d.root.resolve(), paths.main_twin(d.root)}]
 
 
 def holder(p: Project, root: Path | None = None, withheld: Iterable[str] = ()) -> str:
@@ -598,7 +604,7 @@ def holder(p: Project, root: Path | None = None, withheld: Iterable[str] = ()) -
     ``withheld`` (those the caller does not show) goes first: a doubt hides a folder and never shows it."""
     if p.registered:
         return p.name
-    found = nearest(p.root, [(n, d.root.resolve()) for n, d in declared(root).items()])
+    found = nearest(p.root, roots(root))
     return max(found & frozenset(withheld) or found, default=p.name)
 
 

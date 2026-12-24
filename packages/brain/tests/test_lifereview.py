@@ -561,11 +561,12 @@ def test_an_inbox_that_cannot_be_read_is_not_said_empty(brain, capsys):
 @pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0,
                     reason="a folder its owner cannot read: neither on Windows nor for root")
 @pytest.mark.parametrize("folder", ["", "sub"])
-def test_an_inbox_whose_folder_is_closed_is_not_said_empty(brain, capsys, folder):
+@pytest.mark.parametrize("mode", [0, 0o400, 0o300])   # closed, listed and not entered, entered and not listed
+def test_an_inbox_whose_folder_is_closed_is_not_said_empty(brain, capsys, folder, mode):
     closed = brain / "notes-home" / "inbox" / folder
     closed.mkdir(exist_ok=True)
     (closed / "seeds.md").write_text("x", encoding="utf-8")
-    closed.chmod(0)
+    closed.chmod(mode)
     try:
         assert UNREAD in _run(capsys)[1].splitlines()
     finally:

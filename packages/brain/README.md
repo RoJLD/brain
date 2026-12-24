@@ -1147,8 +1147,8 @@ the store's git history, on the branch checked out: a store with no history to r
 ignores or that has moved since, a shallow clone), or a wait not committed yet (`brain task` commits nothing), gives
 « waiting since an unknown day ». An item another project's store holds is not seen as a
 goal's action. In an agent's session the inbox is read from a project of the personal sphere only, and an item left out
-of the session still counts for its goal, so that no goal is said stuck for it. An inbox folder that cannot be read has
-unknown notes, never none. On the owner's yes,
+because it is another project's by its `backlog:` still counts for its goal, so that no goal is said stuck for it. An
+inbox folder that cannot be read has unknown notes, never none. On the owner's yes,
 an agent may propose next actions, five at most in one pull request; it never ticks, moves or drops a task:
 
 ```bash
@@ -1164,14 +1164,18 @@ cannot be read, `unseen` in a session that is not shown it) and `turn` (whether 
 scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
 the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
-said (a project under such a class floor; every store it lists or that is inside its root, wherever else it is listed;
-the items it keeps in another project's store, by its `backlog:`; a store `config.json` classes so). A task whose status
+said (a project under such a class floor; every store it lists or that is inside its root, unless a project registered
+deeper holds it, wherever else it is listed; the items it keeps in another project's store, by its `backlog:`; a store
+`config.json` classes so). All of it is told by the places the registry names: a folder it does not name shows none of a
+hosted project's items, for it may be a copy of the host, but a clone of a confidential project itself, or a clone
+registered under another name, is read as what it is there. A task whose status
 a calendar has no word for is named too. FILE is replaced only when it is an export of this command (exit 2 otherwise).
-Exit 1: nothing was written, for one of these reasons, and the command says when an export before stays as it was:
+Exit 1: nothing was written, for one of these reasons, and the command says when an export before stays as it was (an
+unknown `--project` ends it before it looks at FILE):
 
 - there is no task, or the scope, the registry or FILE's folder cannot be used;
 - the file would be partial: a store does not parse, or a project or a store of the scope is not on this machine and the
-  export before holds tasks that no store read here holds (delete FILE to write it without them);
+  export before holds tasks that no store of this machine holds (delete FILE to write it without them);
 - `BRAIN_STRICT=1 brain check --all` finds an error in `config.json`'s keys, its classes, the registry or the scope tree,
   and what is confidential cannot be told (any error refuses, one that touches no class too: the choice is not to guess
   which matters).
@@ -3132,7 +3136,8 @@ government, association, unit, office, team, folder, project, tenant); `config.j
 --all` (and a brain's own root) refuses an unknown parent, a cycle, an id used by a project and a container, an unknown
 type or one its parent does not accept, a class floor under an ancestor's (a guard only tightens), and a tree that
 `config.json` or `BRAIN_SCOPES` names and that is missing; it notes, and refuses in strict mode, what would read as no
-floor (a key written twice, an empty `classes:`, a floor indented under another key); it warns past six
+floor (a key written twice, in `projects.yaml` and `config.json` too, an empty `classes:`, a floor indented under another
+key) and a registered store that holds nodes and no `schema.yaml`, which nothing checks; it warns past six
 levels. `brain scopes [--scope REF] [--depth N] [--archived] [--lang fr] [--types] [--json]` prints the tree with the
 projects under each node; with `--json`, each node carries its class floor (wi-brain-scopes-json-floor): `floor`, its
 own `classes.floor` as declared (`null` without one), and `floor_effective` and `floor_from`, the strictest floor along

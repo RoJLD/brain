@@ -877,7 +877,8 @@ class Cockpit:
         for p in here:
             mine = agenda.seen(p, without)
             gone = agenda.missing(mine)
-            unknown = held is None or p.name in without.names or bool(mine.stores and len(gone) == len(mine.stores))
+            unknown = (held is None or projects.holder(p, self.root, without.names) in without.names
+                       or bool(mine.stores and len(gone) == len(mine.stores)))
             self._counted(p.name, None if unknown else self._due_of(mine, cat, day, held), not gone)
 
     def _due_of(self, p: projects.Project, cat: typologies.Catalog, day: date, held: list[agenda.Slice]) -> int | None:

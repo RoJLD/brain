@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import stat
 import subprocess
 from collections.abc import Iterable
 from datetime import date, timedelta
@@ -196,12 +197,13 @@ def inbox(root: Path | None) -> dict:
 
 
 def _notes(box: Path) -> list[str]:
-    """The notes under ``box``, no symbolic link among them; OSError when a folder of it cannot be read."""
+    """The notes under ``box``, no symbolic link among them; OSError when a folder of it cannot be read, or lists what
+    it does not let see."""
     def stop(exc: OSError) -> None:   # os.walk passes over what it cannot list, as Path.rglob does
         if not isinstance(exc, FileNotFoundError):
             raise exc
     found = [Path(at) / name for at, _, names in os.walk(box, onerror=stop) for name in fnmatch.filter(names, "*.md")]
-    return [f.relative_to(box).as_posix() for f in found if f.is_file() and not f.is_symlink()]
+    return [f.relative_to(box).as_posix() for f in found if stat.S_ISREG(f.lstat().st_mode)]
 
 
 # --- the review -----------------------------------------------------------------------------------------------------

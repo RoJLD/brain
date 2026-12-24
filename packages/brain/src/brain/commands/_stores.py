@@ -986,9 +986,9 @@ def _each_store(args, root: Path, *, sync: bool, check: bool, written_on_main: b
         branch = "" if on_main or not sync else _on_main(p.root)
         for store in projects.stores_of(p):
             if not (store / "schema.yaml").is_file():
-                if check and (store / "nodes").is_dir():   # read by the agenda and the views, checked by nothing
-                    found = schema.tolerate(f"{p.name}: {store} holds nodes and no schema.yaml: nothing of it is checked",
-                                            hint="a note here;")
+                if check and any((store / "nodes").glob("*.yaml")):   # the agenda and the views read them
+                    found = schema.tolerate(f"{p.name}: {store} holds nodes and no schema.yaml: nothing of it is "
+                                            "checked", hint="a note here;")
                     print(f"== {p.name}: " + (f"error: {found[0]}" if found else f"no schema at {store}, skipped"))
                     failed += [p.name] if found else []
                     continue
