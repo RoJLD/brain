@@ -32,6 +32,7 @@ A project's sphere (:func:`sphere_of`) is the top node above it in the scope tre
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, tzinfo
@@ -366,6 +367,9 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
     if mine.stores and len(base["missing"]) == len(mine.stores):
         return {**base, "error": NO_GRAPH}
     try:
+        for s in mine.stores:   # a folder that cannot be listed is no empty one, as Path.glob takes it
+            if (s / "nodes").is_dir():
+                os.listdir(s / "nodes")
         whole, hidden = split(mine, st if st is not None and mine is p else status._store(mine), held)
         base["tasks_left_out"] = len(open_tasks(hidden.values(), cat, p.lifecycle))
 
@@ -401,9 +405,10 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None, days: i
     tree, cat = scopes.load(root), typologies.load(config.load(root))
     without = unseen(root)
     held = _unseen_items(without, root)
+    among = projects.roots(root) if without.names else []
     found = [_project(p, (stores or {}).get(p.name), sphere_of(tree, p.name), cat, first, days, root, without, more,
                       held)
-             for p in projs if not (without.names and projects.holder(p, root, without.names) in without.names)]
+             for p in projs if not (without.names and projects.holder(p, among, without.names) in without.names)]
     return {"v": V, "from": first.isoformat(), "to": (first + timedelta(days=days - 1)).isoformat(), "days": days,
             "left_out": len(projs) - len(found), "projects": found}
 

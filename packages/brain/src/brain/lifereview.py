@@ -30,6 +30,7 @@ in an agent's session). The review only says so: it starts nothing.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import os
 import stat
@@ -202,8 +203,11 @@ def _notes(box: Path) -> list[str]:
     def stop(exc: OSError) -> None:   # os.walk passes over what it cannot list, as Path.rglob does
         if not isinstance(exc, FileNotFoundError):
             raise exc
-    found = [Path(at) / name for at, _, names in os.walk(box, onerror=stop) for name in fnmatch.filter(names, "*.md")]
-    return [f.relative_to(box).as_posix() for f in found if stat.S_ISREG(f.lstat().st_mode)]
+    out = []
+    for f in [Path(at) / name for at, _, names in os.walk(box, onerror=stop) for name in fnmatch.filter(names, "*.md")]:
+        with contextlib.suppress(FileNotFoundError):   # sorted since it was listed
+            out += [f.relative_to(box).as_posix()] if stat.S_ISREG(f.lstat().st_mode) else []
+    return out
 
 
 # --- the review -----------------------------------------------------------------------------------------------------

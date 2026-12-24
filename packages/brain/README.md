@@ -1131,7 +1131,8 @@ project's `backlog:`).
 
 The owner's own terminal and cockpit show every sphere. In an agent's session `brain today`, `brain agenda` and the
 Agenda tab show no task of the personal sphere (the sphere `personal`, or a class floor of confidential or stricter)
-but those of the project it works in, even where another project lists a store of that sphere: they say how many
+but those of the project it works in, even where another project lists a store that one of that sphere lists (a store
+of that sphere that it alone lists is shown as its own): they say how many
 projects were left out, never which, and `--project` or `--scope` on that sphere alone is refused (exit 2). The
 cockpit's other panels keep every project of its scope. The SessionStart hooks name nothing of that sphere: the
 workspace banner is the session's own project's, and the health report counts the down watched stacks that
@@ -1170,8 +1171,8 @@ deeper holds it, wherever else it is listed; the items it keeps in another proje
 hosted project's items, for it may be a copy of the host, but a clone of a confidential project itself, or a clone
 registered under another name, is read as what it is there. A task whose status
 a calendar has no word for is named too. FILE is replaced only when it is an export of this command (exit 2 otherwise).
-Exit 1: nothing was written, for one of these reasons, and the command says when an export before stays as it was (an
-unknown `--project` ends it before it looks at FILE):
+Exit 1: nothing was written, for one of these reasons, and the command says when an export before stays as it was (a
+`--project` that is unknown, or named while the registry cannot be read, ends it before it looks at FILE):
 
 - there is no task, or the scope, the registry or FILE's folder cannot be used;
 - the file would be partial: a store does not parse, or a project or a store of the scope is not on this machine and the

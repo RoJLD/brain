@@ -910,6 +910,63 @@ def test_a_folder_goes_by_the_deepest_root_that_holds_it(brain, capsys):
     assert _at(capsys, brain / "purse" / "open" / "one", "--ics", "-")[0] == 0
 
 
+@pytest.mark.parametrize("parent, session", [("drawer", False), ("drawer", True), ("personal", True)])
+def test_a_folder_of_a_registered_checkout_goes_by_the_project_that_holds_it(brain, capsys, monkeypatch, parent, session):
+    """lab is a git checkout: a folder of it is read under lab's name, wherever it is, and still belongs to safe."""
+    lab, tree = brain / "lab", brain / "trees" / "one"
+    for folder in ("safe", "open"):
+        _store(lab / folder / "bank", _task("wi-bank", "Owe nothing", "every: daily"))
+    _add(brain, f"safe: {{root: safe, parent: {parent}}}")
+    _repo(lab, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"], ["worktree", "add", "-q", str(tree), "-b",
+                                                                             "one"])
+    if session:
+        monkeypatch.setenv("CLAUDECODE", "1")
+    for root in (lab, tree):
+        for view in ("--ics=-", "--week", "--review") if session else ("--ics=-",):
+            code, out, err = _at(capsys, root / "safe" / "bank", view)
+            assert code == (2 if session else 1) and "Owe" not in out + err, (root, view)
+            code, out, _ = _at(capsys, root / "open" / "bank", view)   # lab's: its class is lab's
+            assert code == 0 and ("wi-bank" in out or view == "--review")
+        assert _at(capsys, root, "--ics", "-")[0] == 0   # the checkout itself, and its worktree
+
+
+def test_a_project_registered_in_a_worktree_takes_nothing_of_the_main_checkout(brain, capsys):
+    _store(brain / "box" / "open" / "bank", _task("wi-bank", "Owe nothing", "every: daily"))
+    _repo(brain / "box", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+          ["worktree", "add", "-q", str(brain / "wt"), "-b", "one"])
+    stores = "stores: [../../box/open/bank/notes/graph]"
+    _add(brain, "open: {root: ../box/open, parent: drawer}", f"opened: {{root: ../wt/open, {stores}, parent: pro}}")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "opened")
+    assert code == 1 and out == "" and f"{KEPT}: opened\n" in err
+    _swap(brain / "lab" / "projects.yaml", "root: ../box/open, parent: drawer", "root: ../box/open, parent: pro")
+    _swap(brain / "lab" / "projects.yaml", f"root: ../wt/open, {stores}, parent: pro", "root: ../wt/open, parent: drawer")
+    code, out, err = _at(capsys, brain / "box" / "open" / "bank", "--ics", "-")
+    assert code == 0 and "UID:wi-bank" in out and err == ""
+
+
+@pytest.mark.parametrize("session", [False, True])
+def test_a_registered_projects_worktree_is_its_own_wherever_it_is(brain, capsys, monkeypatch, session):
+    tree = brain / "purse" / "trees" / "one"   # inside a confidential root
+    _repo(brain / "lab", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+          ["worktree", "add", "-q", str(tree), "-b", "one"])
+    if session:
+        monkeypatch.setenv("CLAUDECODE", "1")
+    assert "UID:wi-lab" in _at(capsys, tree, "--ics", "-")[1] and "wi-lab" in _at(capsys, tree, "--week")[1]
+
+
+def test_a_worktree_inside_another_projects_root_goes_by_its_main_checkout_too(brain, capsys, monkeypatch):
+    _store(brain / "box" / "safe" / "bank", _task("wi-bank", "Owe nothing", "every: daily"))
+    tree = brain / "work" / "area" / "bench" / "trees" / "one"
+    _repo(brain / "box", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+          ["worktree", "add", "-q", str(tree), "-b", "one"])
+    _add(brain, "safe: {root: ../box/safe, parent: drawer}", "bench: {root: ../work/area/bench, stores: [notes/graph, "
+         "trees/one/safe/bank/notes/graph], parent: pro}")
+    _store(brain / "work" / "area" / "bench", _task("wi-vice", "Oil the vice", "every: daily"))
+    assert _at(capsys, tree / "safe" / "bank", "--ics", "-")[:2] == (1, "")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "bench")
+    assert code == 0 and "UID:wi-vice" in out and "Owe" not in out and f"{KEPT}: 1 store(s) of bench\n" in err
+
+
 def test_a_folder_of_a_linked_worktree_goes_by_its_main_checkout(brain, capsys):
     """The registry names a folder of the main checkout, whose top is no project: the worktree is at another place."""
     _store(brain / "box" / "safe" / "bank", _task("wi-bank", "Owe nothing", "every: daily"))
@@ -1103,11 +1160,12 @@ def test_an_item_of_a_projects_own_store_is_its_own_whatever_a_slice_says(brain,
 # --- the independent review of these fixes ---
 
 @pytest.mark.parametrize("stores", ["../acme/notes/graph, own/graph", "own/graph, ../acme/notes/graph"])
-@pytest.mark.parametrize("own", ["Prime the canvas", "Pay the invented bill"])
+@pytest.mark.parametrize("own", ["", ", module: M7"])
 def test_a_hosted_item_two_stores_hold_is_left_out_whichever_comes_last(brain, capsys, monkeypatch, stores, own):
-    item = "typology: life, module: M7, due: 2026-12-01"
-    _store(brain / "acme", _task("wi-bill", "Pay the invented bill", item))
-    _store(brain / "studio", _task("wi-bill", own, item), _task("wi-own", "Sweep", "typology: life"))
+    """The copy in studio's own store names the module or not: the item is acme's guest all the same."""
+    item = "typology: life, due: 2026-12-01"
+    _store(brain / "acme", _task("wi-bill", "Pay the invented bill", f"{item}, module: M7"))
+    _store(brain / "studio", _task("wi-bill", "Pay the invented bill", item + own), _task("wi-own", "Sweep", "typology: life"))
     (brain / "studio" / "own").mkdir()
     (brain / "studio" / "notes" / "graph").rename(brain / "studio" / "own" / "graph")
     _swap(brain / "lab" / "projects.yaml", HOST[0],
@@ -1144,6 +1202,32 @@ def test_a_confidential_folder_goes_by_a_worktrees_registry_too(brain, capsys, m
     for root in (lab, tree):
         code, out, err = _at(capsys, root / "safe" / "one", "--ics", "-")
         assert code == 1 and out == "" and KEPT in err
+
+
+def test_a_store_gone_beside_another_makes_no_whole_file_partial(brain, capsys):
+    lab, out_file = brain / "lab", brain / "tasks.ics"
+    _store(lab / "more", _task("wi-more", "Dust", "every: daily"))
+    _swap(lab / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, more/notes/graph],")
+    assert _run(capsys, "--ics", str(out_file))[0] == 0 and set(_read(out_file)) == {"wi-lab", "wi-more"}
+    (lab / "more").rename(brain / "elsewhere")
+    code, _, err = _run(capsys, "--ics", str(out_file))
+    assert code == 1 and "(wi-more)" in err and set(_read(out_file)) == {"wi-lab", "wi-more"}
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="what its owner cannot read: neither on Windows nor for root")
+def test_what_cannot_be_opened_is_never_read_as_empty(brain, capsys):
+    out_file, nodes = brain / "tasks.ics", brain / "garden" / "notes" / "graph" / "nodes"
+    assert _run(capsys, "--ics", str(out_file), "--all")[0] == 0
+    before = out_file.read_bytes()
+    for closed, scope in ((nodes, "--all"), (brain / "lab" / "projects.yaml", "--all")):
+        mode = closed.stat().st_mode & 0o777
+        closed.chmod(0)
+        try:
+            code, _, err = _run(capsys, "--ics", str(out_file), scope)
+        finally:
+            closed.chmod(mode)
+        assert code == 1 and "still holds the export before" in err and out_file.read_bytes() == before, closed
 
 
 def test_what_is_known_on_this_machine_is_never_called_lost(brain, capsys, monkeypatch):

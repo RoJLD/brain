@@ -222,9 +222,9 @@ def _open_stores(cfg: config.Config, p: projects.Project, kept: scopes.Sphere, r
         -> list[Path]:
     """The stores of ``p`` that may leave the brain in clear: none of a withheld project (``kept``), listed by it or
     nearer to its root (``roots``) than to ``p``'s, none whose declared class is confidential or stricter."""
-    def theirs(store: Path) -> bool:
-        near = projects.nearest(store, [*roots, (p.name, p.root.resolve())])   # p may be read in a worktree
-        return p.name not in near and bool(near & kept.names)
+    def theirs(store: Path) -> bool:   # p's own root beside: it may be read in a worktree
+        return any(near & kept.names and p.name not in near
+                   for near in projects.nearest(store, [*roots, (p.name, p.root.resolve())]))
     return [s for s in projects.stores_of(p) if not agenda._left_out(s, kept) and not theirs(s)
             and not jsonld.refusal(*jsonld.store_class(cfg, s, ""), ceiling="private")]
 
@@ -295,7 +295,7 @@ def _may_leave(projs: list[projects.Project], root: Path | None) \
     roots, out, said = projects.roots(root), [], {}
     for p in projs:
         every = projects.stores_of(p)
-        mine = every if projects.holder(p, root, unseen) in unseen else [] if projects.holder(p, root, names) in names \
+        mine = every if projects.holder(p, roots, unseen) in unseen else [] if projects.holder(p, roots, names) in names \
             else _open_stores(cfg, p, kept, roots)
         if mine:
             out.append(p if mine == every else replace(p, stores=mine))
@@ -373,7 +373,8 @@ def _ids(stores: Iterable[Path]) -> set[str]:
 def lost(doc: dict, path: Path, root: Path | None) -> list[str]:
     """The tasks of the export at ``path``, by UID, that would leave it though nothing says they are gone: a project or
     a store of the scope is not here (``away``), and no store of the registry on this machine holds them, in the scope
-    or out of it. [] when every store was read, or without an export."""
+    or out of it. [] when every store was read, or without an export. A session is told how many: it can tell from it
+    whether an id it already guesses is in a store it does not see, never an id nor whose it is."""
     if not doc["away"] or not path.exists():
         return []
     old = re.sub(r"\r?\n[ \t]", "", path.read_bytes().decode("utf-8", errors="replace"))   # unfolded (3.1)

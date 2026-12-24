@@ -583,28 +583,44 @@ def declared(root: Path | None = None) -> dict[str, Project]:
     return out
 
 
-def nearest(folder: Path, among: Iterable[tuple[str, Path]]) -> set[str]:
-    """The names, ``among`` these (:func:`roots`), of the deepest root that holds ``folder`` as it is or as it is in the
-    main checkout, in a linked worktree: several when they share that root, none when no root does."""
-    places = (folder.resolve(), paths.main_twin(folder))
-    found = [(len(r.parts), n) for n, r in among if any(x.is_relative_to(r) for x in places)]
-    deepest = max(found, default=(0, ""))[0]
-    return {n for depth, n in found if depth == deepest}
+def nearest(folder: Path, among: Iterable[tuple[str, Path]]) -> list[set[str]]:
+    """For each place of ``folder``, where it is and, in a linked worktree, what it is in the main checkout: the names,
+    ``among`` these (:func:`roots`), of the deepest root that holds it, several when they share that root, none when no
+    root does."""
+    among, out = list(among), []
+    for place in dict.fromkeys((folder.resolve(), paths.main_twin(folder))):
+        found = [(len(r.parts), n) for n, r in among if place.is_relative_to(r)]
+        deepest = max(found, default=(0, ""))[0]
+        out.append({n for depth, n in found if depth == deepest})
+    return out
 
 
 def roots(root: Path | None = None) -> list[tuple[str, Path]]:
-    """(an entry of the registry, its root) for :func:`nearest`: resolved, and as it is in the main checkout too when
-    the registry read is a linked worktree's."""
-    return [(n, r) for n, d in declared(root).items() for r in {d.root.resolve(), paths.main_twin(d.root)}]
+    """(an entry of the registry, its root) for :func:`nearest`, resolved. When the registry read is a linked worktree's,
+    an entry of that worktree has its root in the main checkout too."""
+    f = registry_file(root)
+    top = paths.worktree_top(f.parent) if f is not None else None
+    top = top if paths.linked_main(top) is not None else None
+    out = [(n, d.root.resolve()) for n, d in declared(root).items()]
+    return out + [(n, paths.main_twin(r)) for n, r in out if top is not None and r.is_relative_to(top)]
 
 
-def holder(p: Project, root: Path | None = None, withheld: Iterable[str] = ()) -> str:
-    """The name ``p`` goes by for who may read it: its own when it is registered, else that of the deepest entry of the
-    registry whose root holds it (:func:`nearest`), its own when none does. When several entries share that root, one of
-    ``withheld`` (those the caller does not show) goes first: a doubt hides a folder and never shows it."""
-    if p.registered:
+def _in_place(p: Project, among: Iterable[tuple[str, Path]]) -> bool:
+    """Whether ``p`` is read at its registered root (``among``: :func:`roots`) or at its place in a worktree. A folder
+    inside a registered checkout is read under the checkout's name and layout (brain.resume ``project_for``), and is not
+    its root."""
+    places = {p.root.resolve(), paths.main_twin(p.root)}
+    return any(n == p.name and r in places for n, r in among)
+
+
+def holder(p: Project, among: Iterable[tuple[str, Path]], withheld: Iterable[str] = ()) -> str:
+    """The name ``p`` goes by for who may read it: its own at its registered root, else that of the deepest entry of the
+    registry (``among``: :func:`roots`) whose root holds it (:func:`nearest`), its own when none does. Of several (a root
+    they share, a worktree inside another project's), one of ``withheld`` (those the caller does not show) goes first: a
+    doubt hides a folder and never shows it."""
+    if p.registered and _in_place(p, among):
         return p.name
-    found = nearest(p.root, roots(root))
+    found = set().union(*nearest(p.root, among))
     return max(found & frozenset(withheld) or found, default=p.name)
 
 

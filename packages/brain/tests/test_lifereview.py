@@ -574,6 +574,20 @@ def test_an_inbox_whose_folder_is_closed_is_not_said_empty(brain, capsys, folder
     assert "1 note(s) to sort" in _run(capsys)[1]
 
 
+def test_a_note_sorted_while_the_inbox_is_read_hides_no_other(brain, monkeypatch):
+    box = brain / "notes-home" / "inbox"
+    for name in ("a.md", "b.md"):
+        (box / name).write_text("x", encoding="utf-8")
+    real = os.walk
+
+    def walk(top, **kw):
+        found = list(real(top, **kw))
+        (box / "a.md").unlink()
+        return found
+    monkeypatch.setattr(lifereview.os, "walk", walk)
+    assert lifereview.inbox(brain / "lab") == {"state": "read", "notes": ["b.md"]}
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link asks for a right on Windows")
 def test_a_link_in_the_inbox_is_no_note_of_it(brain, capsys):
     (brain / "elsewhere").mkdir()
