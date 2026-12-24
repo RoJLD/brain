@@ -344,7 +344,31 @@ and `dropped` is `- [ ]`, `- [/]`, `- [ ]` (blocked stays open), `- [x]` and `- 
 `NEEDS-ACTION`, `COMPLETED` with its `COMPLETED` time, `CANCELLED`); its priority P0 to P3 is `[priority:: highest]`,
 `high`, `medium`, `low` (`PRIORITY:1`, `3`, `5`, `7`); its id is VTODO's `UID`. An RRULE outside the subset (an
 `UNTIL`, a `COUNT`, an hourly `FREQ`, a `BYSETPOS`) has no `every`: an importer keeps the task without it and says so.
-The import and export themselves are a later item's (wi-brain-tasks-interop): this table is their contract.
+This table is the contract of the import and the export.
+
+**The VTODO export** (`brain agenda --ics FILE`, `brain.vtodo`, wi-brain-tasks-interop) writes the owner's tasks, open
+and closed, as one RFC 5545 calendar. It only reads the stores. A milestone `pending` or `reached` is `NEEDS-ACTION` or
+`COMPLETED`; a task put aside (`deferred`) is not written; `COMPLETED` is the day of closing at noon UTC. Beyond the
+table, for what RFC 5545 asks of the dates:
+
+- `DTSTART` and `DUE` have one type, and `DUE` is the later: a `start` takes the type of the `due` (its day as written,
+  or that day's midnight in the due's zone), and one that is not before it is no `DTSTART`. `X-BRAIN-START` holds the
+  `start` whenever `DTSTART` does not say it exactly.
+- A recurring task has its `RRULE` only when an application repeats it as `brain task done` does. The date that
+  command moves, the first of `due`, `scheduled` and `start`, is then on the rule's days: under a rule that names days,
+  or goes by months or years, the same day in UTC; under a monthly one, not after the 28th; under a yearly one, not 29
+  February. It is `DTSTART`, unless it is the `due`: the occurrences are then equally spaced, and `DTSTART` is the `start` when it is on the rule's days, else the
+  occurrence before the `due`. Otherwise (a `due` every month, every year or on several days of the week, among
+  others) the task's own dates are written alone. `X-BRAIN-EVERY` always holds `every` as written. A closed task has
+  no `RRULE`: its next occurrence is another item.
+- An id two projects share is written once, the second said. A date outside its grammar is not written, an `every`
+  outside it only as `X-BRAIN-EVERY`; their task is.
+- Nothing confidential or stricter is written: a project under such a class floor, every store it lists, wherever else
+  it is listed, the items it keeps in another project's store (`backlog:`), and a store `config.json` classes so. No
+  file is written while the strict checks (an unknown key is an error, in every mode) find one in `config.json`, the
+  registry or the scope tree, nor while a store of the scope does not parse.
+
+The import, and the adapters of a service (CalDAV, Todoist, TickTick), are not built.
 
 - **Where they are checked.** On a task: a WorkItem or a Milestone whose kinds take the owner's clause of done (the
   `life` pack's, [typologies.md](typologies.md#the-definition-of-done-by-typology): its `props.typology`, else its

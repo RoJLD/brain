@@ -1036,6 +1036,10 @@ brain journal last [N] [--titles] [--json]     # the last N dated entries (defau
 brain today [--project P | --scope REF | --all] [--json]   # the owner's tasks: overdue, due, scheduled, then the
                                                # next actions by area, per sphere and project
 brain agenda --week [--project P | --scope REF | --all] [--json]   # the same over seven days
+brain agenda --review [--project P | --scope REF | --all] [--json]   # the weekly review: the notes inbox, overdue,
+                                               # goals with no next action, waits over seven days, the icebox monthly
+brain agenda --ics FILE [--project P | --scope REF | --all]   # the tasks as an iCalendar file for a calendar
+                                               # application to read (- prints it), nothing confidential in it
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
@@ -1101,8 +1105,9 @@ unknown tasks, never none: its line says so. When a store is missing beside othe
 not shown, and the last lines name those not on this machine and those with no graph. The Agenda tab's title says « no
 graph here, tasks unknown: <projects> », and the project selector « 3+ due » where a count is not the whole one. In
 `--json` each project holds `missing` (its stores with no graph here), `error` (why nothing of it was read, '' when it
-was), `unread` (the items with a date outside the grammar) and `left_out` (how many of its stores the caller does not
-see).
+was), `unread` (the items with a date outside the grammar), `left_out` (how many of its stores the caller does not see)
+and `tasks_left_out` (how many open tasks of its stores are those of a project the caller does not see, by that
+project's `backlog:`).
 
 The owner's own terminal and cockpit show every sphere. In an agent's session `brain today`, `brain agenda` and the
 Agenda tab show no task of the personal sphere (the sphere `personal`, or a class floor of confidential or stricter)
@@ -1111,6 +1116,38 @@ projects were left out, never which, and `--project` or `--scope` on that sphere
 cockpit's other panels keep every project of its scope. The SessionStart hooks name nothing of that sphere: the
 workspace banner is the session's own project's, and the health report counts the down watched stacks that
 personal projects declare (`brain health` lists them) and says a silent alerts pass of theirs without its name.
+
+**The weekly review** (`wi-brain-life-review`, `brain.lifereview`). `brain agenda --review` prints what is stuck or late,
+at zero token, writing nothing: the notes that wait in the notes home's `inbox/`; the tasks overdue; the goals with no
+next action (an open milestone of the owner's none of whose open items can move: each waits on someone, is blocked or
+is behind an item not done); the tasks that have waited on the same person or event for more than seven days; and, in
+the first seven days of a month, the tasks put aside (status `deferred`), to thaw, keep or drop. It ends with the count
+of the week ahead, and its first line says how many projects could not be read. How long a task has waited is read from
+the store's git history, on the branch checked out: a store with no history to read there (no repository, a store git
+ignores or that has moved since, a shallow clone), or a wait not committed yet (`brain task` commits nothing), gives
+« waiting since an unknown day ». An item another project's store holds is not seen as a
+goal's action. In an agent's session the inbox is read from a project of the personal sphere only. On the owner's yes,
+an agent may propose next actions, five at most in one pull request; it never ticks, moves or drops a task:
+
+```bash
+brain agenda --review --scope personal   # the review of a sphere
+brain agenda --review --all --json       # as data: each project's goals, waiting (old: true, false, null) and icebox
+```
+
+**The tasks in a calendar** (`wi-brain-tasks-interop`, `brain.vtodo`). `brain agenda --ics FILE` writes the tasks of the
+scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
+fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
+the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
+said (a project under such a class floor; every store it lists, wherever else it is listed; the items it keeps in
+another project's store, by its `backlog:`; a store `config.json` classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
+written, for there is no task, a store does not parse (the file would be partial), or `BRAIN_STRICT=1 brain check --all`
+finds an error in `config.json`'s keys, its classes, the registry or the scope tree, and what is confidential cannot be
+told (any error refuses, one that touches no class too: the choice is not to guess which matters); an export before stays as it was, and the command says so. Keep FILE out of a git checkout,
+where `git add` would take the titles:
+
+```bash
+brain agenda --ics ~/Documents/tasks.ics --scope personal
+```
 
 Once its PR is merged, `brain close ID --pr "repo #N" [--write]` walks the rest of the definition of done at zero
 token (brain.closing): from the PR as `gh pr view` gives it, the item closed done with the PR (after the refs its
