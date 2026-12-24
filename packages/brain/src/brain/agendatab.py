@@ -86,10 +86,12 @@ def notes(data: dict) -> list[str]:
     blind = [p["project"] for p in data["projects"] if p["missing"]]
     odd = [i for p in data["projects"] for i in p["unread"]]
     stores = sum(p["left_out"] for p in data["projects"])
+    hidden = sum(p["tasks_left_out"] for p in data["projects"])
     return ([f"not read: {', '.join(bad)}"] if bad else []) + (
         [f"no graph here, tasks unknown: {', '.join(blind)}"] if blind else []) + ([f"dates not read: {', '.join(odd)}"] if odd else []) + (
         [agenda.left_out(data["left_out"])] if data["left_out"] else []) + (
-        [agenda.left_out(stores, "store(s)")] if stores else [])
+        [agenda.left_out(stores, "store(s)")] if stores else []) + (
+        [agenda.left_out(hidden, "task(s)")] if hidden else [])
 
 
 def card(data: dict | None) -> list[str]:

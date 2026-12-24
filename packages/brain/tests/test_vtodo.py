@@ -9,7 +9,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
-from brain import agenda, cli, faults, projects, tasks, vtodo
+from brain import agenda, agendatab, cli, faults, projects, tasks, vtodo
 
 STAMP = datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)
 KEPT = "left out, their class keeps them in the brain (brain scopes, brain classes)"
@@ -549,10 +549,93 @@ def test_a_host_that_is_not_on_this_machine_puts_nothing_in_doubt(brain, capsys,
     for scope in (["--project", "lab"], ["--all"]):
         code, out, err = _run(capsys, "--ics", "-", *scope)
         assert code == 0 and "UID:wi-lab" in out and "backlog" not in err
-    (brain / "acme" / "notes" / "graph" / "nodes").mkdir(parents=True)   # a graph with no schema: read all the same
+    _store(brain / "acme", BILL)
+    (brain / "acme" / "notes" / "graph" / "schema.yaml").unlink()   # a graph with no schema: read all the same
     code, out, err = _run(capsys, "--ics", "-", "--all")
-    assert code == 1 and out == "" and "a hosted project's backlog cannot be resolved" in err
-    assert ("(project purse: its host acme" in err) != session and ("purse" in err) != session
+    assert code == 0 and "UID:wi-lab" in out and "invented bill" not in out and "1 task(s) left out" in err
+
+
+BILL = _task("wi-bill", "Pay the invented bill", "typology: life, repo: purse, due: 2026-12-01")
+
+
+def _no_bill(capsys, monkeypatch, *scope):
+    """Neither the file nor a session's agenda shows the item of purse that lab's store holds: both count it."""
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    code, out, err = _run(capsys, "--ics", "-", *scope)
+    assert "bill" not in out + err and "1 task(s) left out" in err, (code, err)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for view in ("--week", "--review"):
+        code, out, err = _run(capsys, view, *scope)
+        assert code == 0 and "bill" not in out + err and "1 task(s) of the personal sphere left out" in out
+    monkeypatch.delenv("CLAUDECODE")
+
+
+def _repo(folder, *steps):
+    who = ["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgsign=false"]
+    for args in steps:
+        subprocess.run(["git", "-C", str(folder), *who, *args], check=True, capture_output=True, timeout=60)
+
+
+@pytest.mark.parametrize("strict", ["0", "1"])
+def test_a_host_whose_main_checkout_has_no_graph_keeps_its_slice_in_a_worktree(brain, capsys, monkeypatch, strict):
+    """The graph is on a branch a linked worktree holds; the main checkout, where the registry looks, is on another."""
+    lab, tree = brain / "lab", brain / "trees" / "one"
+    (lab / "notes" / "graph" / "nodes" / "work.yaml").write_text(f"- {{{BILL}}}\n", encoding="utf-8")
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
+    _repo(lab, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"], ["worktree", "add", "-q", str(tree), "-b",
+                                                                             "one"],
+          ["rm", "-r", "-q", "notes"], ["commit", "-q", "-m", "no graph here"])
+    assert not (lab / "notes" / "graph").exists() and (tree / "notes" / "graph").is_dir()
+    monkeypatch.setenv("BRAIN_STRICT", strict)
+    monkeypatch.chdir(tree)
+    _no_bill(capsys, monkeypatch)
+
+
+def test_a_store_a_branch_moved_keeps_its_slice(brain, capsys, monkeypatch):
+    """The registry already names the new place, which only the worktree's branch has."""
+    lab, tree = brain / "lab", brain / "trees" / "one"
+    (lab / "notes" / "graph" / "nodes" / "work.yaml").write_text(f"- {{{BILL}}}\n", encoding="utf-8")
+    _repo(lab, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"], ["worktree", "add", "-q", str(tree), "-b",
+                                                                             "one"])
+    _repo(tree, ["mv", "notes", "records"], ["commit", "-q", "-m", "moved"])
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
+    _swap(lab / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [records/graph],")
+    monkeypatch.chdir(tree)
+    monkeypatch.setenv("BRAIN_ROOT", str(tree))   # a root is found by its notes/graph, which moved
+    code, out, err = _run(capsys, "--week")
+    assert code == 0 and "wi-bill" in out, err   # the worktree's graph is the one read
+    _no_bill(capsys, monkeypatch)
+
+
+def test_a_host_whose_first_store_is_absent_keeps_its_slice_in_the_second(brain, capsys, monkeypatch):
+    lab = brain / "lab"
+    (lab / "more").mkdir()
+    (lab / "notes" / "graph").rename(lab / "more" / "graph")
+    (lab / "more" / "graph" / "nodes" / "work.yaml").write_text(f"- {{{BILL}}}\n", encoding="utf-8")
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
+    _swap(lab / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, more/graph],")
+    _no_bill(capsys, monkeypatch, "--project", "lab")
+
+
+def test_an_ended_project_whose_backlog_cannot_be_resolved_refuses(brain, capsys, monkeypatch):
+    """The registry's check passes over an ended entry's backlog: the export does not."""
+    _swap(brain / "lab" / "projects.yaml", HOST[0], HOST[1] % "nowhere" + " status: archived,")
+    monkeypatch.setattr(vtodo, "_doubts", lambda cfg, root: [])
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 1 and out == "" and "a hosted project's backlog cannot be resolved (project purse: " in err
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 1 and out == "" and "backlog cannot be resolved: " in err and "purse" not in err
+
+
+def test_the_agenda_tab_counts_the_hosted_items_a_session_is_not_shown(brain, monkeypatch):
+    lab = brain / "lab"
+    (lab / "notes" / "graph" / "nodes" / "work.yaml").write_text(f"- {{{BILL}}}\n", encoding="utf-8")
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    doc = agenda.collect([projects.load(lab)["lab"]], lab)
+    assert agendatab.rows(doc) == [] and doc["projects"][0]["tasks_left_out"] == 1
+    assert "1 task(s) of the personal sphere left out" in agendatab.heading(agendatab.panel(doc), "Agenda")
 
 
 @pytest.mark.parametrize("host", ["nowhere", "lab:other/graph", "purse"])

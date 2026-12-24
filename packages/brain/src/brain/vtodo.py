@@ -263,7 +263,7 @@ def _trusted(root: Path | None) -> config.Config:
     return cfg
 
 
-def _slices(names: Iterable[str], root: Path | None) -> list[hosted.Scope]:
+def _slices(names: Iterable[str], root: Path | None) -> list[agenda.Slice]:
     """The items the hosted projects among ``names`` keep in another project's store (brain.hosted): the host's own
     class says nothing of them. ClassError when one cannot be resolved."""
     try:
@@ -275,7 +275,7 @@ def _slices(names: Iterable[str], root: Path | None) -> list[hosted.Scope]:
 
 
 def _may_leave(projs: list[projects.Project], root: Path | None) \
-        -> tuple[list[projects.Project], list[str], list[hosted.Scope]]:
+        -> tuple[list[projects.Project], list[str], list[agenda.Slice]]:
     """(``projs`` with the stores that may leave the brain, what is kept: a project, or « 1 store(s) of » one, the slices
     of the other stores that are kept). Every store a withheld project lists is kept, wherever another one lists it and
     whether or not the registry loads that project. A project the caller does not see passes as it is: the agenda counts
@@ -298,7 +298,7 @@ def _may_leave(projs: list[projects.Project], root: Path | None) \
 
 # --- the file ---------------------------------------------------------------------------------------------------------
 
-def _part(read: agenda.Read, slices: list[hosted.Scope]) -> dict:
+def _part(read: agenda.Read, slices: list[agenda.Slice]) -> dict:
     """The tasks of a project the file holds: those whose status VTODO has a word for, but the ones a withheld project
     keeps in one of its stores (``slices``), counted."""
     def ours(nodes: Iterable[dict]) -> list[dict]:

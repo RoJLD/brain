@@ -282,33 +282,47 @@ class Read:
     elsewhere: Callable[[], dict[str, str]]
 
 
-def slices(names: Iterable[str], root: Path | None) -> list[hosted.Scope]:
-    """The items the hosted projects among ``names`` keep in another project's store (brain.hosted), for a read that
-    leaves these projects out: the host shows them as its own. A host store that is not here holds none to leave out;
-    HostedError when one cannot be resolved for another reason."""
+@dataclass(frozen=True)
+class Slice:
+    """The items a hosted project keeps in its host's stores (brain.hosted): the ``scope`` that selects them, and every
+    place where they may be read, whether or not a graph is there now."""
+    scope: hosted.Scope
+    places: frozenset[str]
+
+    def within(self, p: projects.Project) -> bool:
+        """Whether ``p`` may show them: it is the host, or reads one of the host's stores."""
+        return p.name == self.scope.owner or bool(self.places & _places(p))
+
+
+def _places(p: projects.Project) -> frozenset[str]:
+    """The places of ``p``'s stores: as listed, and what they are in the main checkout."""
+    return frozenset(projects._norm(x) for s in projects.stores_of(p) for x in (s.resolve(), paths.main_twin(s)))
+
+
+def slices(names: Iterable[str], root: Path | None) -> list[Slice]:
+    """The items the hosted projects among ``names`` keep in another project's store, for a read that leaves these
+    projects out: the host shows them as its own. A host with no graph at its registered place keeps its slice: another
+    of its stores, or a linked worktree, may hold them; one that nothing reads changes nothing. HostedError when a
+    backlog cannot be resolved."""
     from . import hosted
     reg, out = projects.declared(root), []
     for p in (reg[n] for n in sorted(names) if n in reg and reg[n].backlog is not None):
-        try:
-            out.append(hosted.scope_of(p, root))
-        except hosted.NoStoreError as exc:
-            if (exc.store / "nodes").is_dir():   # a graph with no schema: its items are read all the same
-                raise
+        scope = hosted.scope_of(p, root, present=False)
+        host = reg.get(scope.owner)
+        out.append(Slice(scope, frozenset({projects._norm(scope.store.resolve())}) | (_places(host) if host else set())))
     return out
 
 
-def split(p: projects.Project, st: resume.Store, held: list[hosted.Scope]) -> tuple[resume.Store, list[dict]]:
-    """(the graph of ``p``'s stores without the items ``held`` keeps in them, these items). A store is its registered
-    one's twin in a linked worktree."""
-    at = {projects._norm(x) for s in p.stores for x in (s.resolve(), paths.main_twin(s.resolve()))}
-    mine = [s for s in held if projects._norm(s.store.resolve()) in at]
+def split(p: projects.Project, st: resume.Store, held: Iterable[Slice]) -> tuple[resume.Store, list[dict]]:
+    """(the graph of ``p``'s stores without the items ``held`` keeps in them, these items)."""
+    mine = [s.scope for s in held if s.within(p)]
     out = {i: n for i, n in st.nodes.items() if any(s.keep(n) for s in mine)}
     return (resume.Store({i: n for i, n in st.nodes.items() if i not in out}, st.edges) if out else st), [*out.values()]
 
 
 def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typologies.Catalog, first: date,
              days: int, root: Path | None, without: scopes.Sphere, more: Callable[[Read], dict] | None = None,
-             held: list[hosted.Scope] | None = ()) -> dict:
+             held: Iterable[Slice] | None = ()) -> dict:
     """One project's part: its rows, or why its store is not read (the others are still shown), its stores that hold no
     graph here (``missing``) and how many the caller does not see (``left_out``), as of its tasks (``tasks_left_out``:
     the items ``held`` keeps; None when these cannot be told), then what ``more`` adds to it."""
@@ -337,7 +351,7 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
     return {**base, "rows": found, "unread": unread, **added}
 
 
-def _unseen_items(without: scopes.Sphere, root: Path | None) -> list[hosted.Scope] | None:
+def _unseen_items(without: scopes.Sphere, root: Path | None) -> list[Slice] | None:
     """The items of the projects the caller does not see that another project's store holds, None when they cannot be
     told: no project is then read (fail closed)."""
     from . import hosted
