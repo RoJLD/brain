@@ -1,5 +1,7 @@
 section: Fixes
 
-- `brain alerts` judges a task of `alerts: tasks:` on the machines its schedule runs on: one whose schedule of the same
-  name has a `machines:` that names other machines rang `no run proven yet` on every other machine, at each pass. It is
-  left out there, and the alert it had open closes (`wi-brain-alerts-tasks-machines`).
+- `brain alerts` leaves a task of `alerts: tasks:` to the machines its schedule names: one whose schedule of the same
+  name has a `machines:` that names other machines rang `no run proven yet` on every other machine, at each pass. The
+  alert it had open there closes. A task whose runs on the other machine are read here is still watched. The machine
+  named must run its own `brain alerts --notify` (docs/alerts.md); `brain schedule list` prints the machines of a
+  schedule that is not for this one (`wi-brain-alerts-tasks-machines`).

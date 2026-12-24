@@ -7,8 +7,8 @@ through the notification channels (brain.notify) per level. Every source is read
              task that ran without leaving its proof in the exec ledger (silent);
   ledger     the exec events of ``brain timed`` (brain.timing) as the proof of a task's runs, for a task the
              scheduler does not run (``tasks: {name: {every, ledger}}``); a task whose schedule of the same name
-             (the project's ``schedules:``, brain.schedule) is declared for other machines alone is judged on those
-             (:func:`tasks_here`);
+             (the project's ``schedules:``, brain.schedule) is declared for other machines alone is left to those,
+             unless its runs there are read here (:func:`tasks_here`);
   stack      a watched stack (``watch: true``) or a stack the project names under ``alerts: stacks:`` DOWN or STALE;
   code-index a repo of the project's code index STALE, NOT INDEXED, MISSING or unreadable;
   audit      the audit debt above the counts of the project's written audit view (notes/audit.md);
@@ -715,27 +715,46 @@ def _held_here(cfg: Config, sched: dict) -> dict[str, dict]:
             if _norm_folder(str(r.get("folder") or "\\")) in mine and r.get("name")}
 
 
-def tasks_here(p: projects.Project, cfg: Config, sched: dict) -> dict[str, Task]:
+def _windows() -> bool:
+    return os.name == "nt"
+
+
+def _seen_here(t: Task, read: Events) -> bool:
+    """Whether another machine's runs of ``t`` are read on this one (an ``events:`` path the two share), which can then
+    tell that they stopped; or may be, in a file that was not read this time."""
+    return bool(t.ledger) and (bool(read.unread) or any(e.get("host") not in (None, timing.host())
+                                                        for e in _runs(t, read.rows)))
+
+
+def tasks_here(p: projects.Project, cfg: Config, sched: dict, read: Events) -> dict[str, Task]:
     """The declared tasks this machine judges: all of them but those whose schedule names other machines, and not this
-    one, under ``machines:``: no run of theirs is due here, and an alert one left open closes. Every one stays when that
-    is not known (no schedule of that name, a ``schedules:``, a declared scheduler or the record of the tasks installed
-    here that cannot be read), and one that runs here all the same: in the project's scheduler folders, or installed by
-    ``brain schedule`` before it moved. ``Schedule.here`` is not the question: it says no as well for a schedule that is
-    off, or on a machine that runs none, and then nothing says that the task runs elsewhere."""
-    if not cfg.tasks or cfg.scheduler and "error" in sched:
+    one, under ``machines:``: no run of theirs is due here, and an alert one left open closes. These stay all the same:
+
+    - every one when that is not known: no schedule of that name, a ``schedules:``, a declared scheduler or the record
+      of the tasks installed here that was not read;
+    - one that runs here: in the project's scheduler folders, or installed by ``brain schedule`` before it moved;
+    - one whose runs on the other machine are read here (:func:`_seen_here`);
+    - one whose ``machines:`` names none of config.json's ``hosts``, when it lists some: a name mistyped is installed
+      nowhere, and every machine would leave the task to another.
+
+    ``Schedule.here`` is not the question: it says no as well for a schedule that is off, or on a machine that runs
+    none, and then nothing says that the task runs elsewhere."""
+    if not cfg.tasks or cfg.scheduler and ("error" in sched or not sched and _windows()):   # {} there: --quick
         return cfg.tasks
-    from . import machine, schedule   # here: brain.schedule reads this module's state
+    from . import config as recipe, machine, schedule   # here: brain.schedule reads this module's state
     try:
         declared = schedule.parse(p)
     except schedule.ScheduleError:   # brain check says it
         return cfg.tasks
     here = schedule.machine()   # a normalized name: a host name written as it is (My_PC) is this machine all the same
-    away = {s.name for s in declared if s.machines and here not in map(machine.normalize, s.machines)}
-    record = schedule.record_state() if away & set(cfg.tasks) else None
+    named = {s.name: {machine.normalize(m) for m in s.machines} for s in declared if s.name in cfg.tasks}
+    away = {name for name, machines in named.items() if machines and here not in machines}
+    record = schedule.record_state() if away else None
     if record is None or record.status == "unreadable":
         return cfg.tasks
-    away -= {*_held_here(cfg, sched), *record.data}
-    return {name: t for name, t in cfg.tasks.items() if name not in away}
+    hosts = {machine.normalize(str(m)) for m in machine.hosts(recipe.load(p.registry_dir).data)}
+    away = {name for name in away - {*_held_here(cfg, sched), *record.data} if not hosts or hosts & named[name]}
+    return {name: t for name, t in cfg.tasks.items() if name not in away or _seen_here(t, read)}
 
 
 def scheduler_alerts(cfg: Config, sched: dict, events: list[dict], now: datetime) -> list[Alert]:
@@ -1525,8 +1544,8 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
     from . import alertgaps
     now = now or _now()
     cfg, recorded = config(p), last_open
-    cfg.tasks = tasks_here(p, cfg, sched or {})
     read = _read_events(p.name, cfg.events, now)
+    cfg.tasks = tasks_here(p, cfg, sched or {}, read)
     events, base = read.rows, audit_baseline(p.root) if audit else None
     last_open = alertgaps.still_open(recorded, events)
     gaps = alertgaps.gather(cfg, read, failed or {}, sched=sched or {}, stacks_rows=stacks_rows,

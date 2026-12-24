@@ -1,10 +1,11 @@
 """A declared task is judged on the machines its schedule runs on (wi-brain-alerts-tasks-machines), and a code index far
 behind its branch is a warn (wi-brain-code-index-refresh)."""
 
+import json
 from datetime import timedelta
 
 import pytest
-from brain import alerts, codeindex, schedule, timing
+from brain import alerts, codeindex, schedule, schedview, timing
 from test_alerts import EVERY_15, NOTIFY, NOW, _keys, _pass, _project, _row
 from test_notify import Fake
 
@@ -16,6 +17,15 @@ KEY = "task:canary:unproven"
 def here(monkeypatch):
     monkeypatch.setattr(alerts, "_now", lambda: NOW)
     monkeypatch.setenv("BRAIN_MACHINE", "Desk")   # a schedule's machines are read in lowercase, as this name is
+
+
+@pytest.fixture
+def phone(monkeypatch):
+    """The notifications, kept by a fake: none leaves."""
+    f = Fake()
+    monkeypatch.setattr(alerts.notify, "_post_json", f.post)
+    monkeypatch.delenv("BRAIN_NOTIFY", raising=False)
+    return f
 
 
 def _scheduled(tmp_path, monkeypatch, entry, alerts_entry=CANARY, notify_entry=""):
@@ -76,27 +86,19 @@ def test_old_runs_of_a_task_moved_to_another_machine_do_not_ring_here(tmp_path, 
 
 def test_a_task_the_scheduler_of_this_machine_holds_is_judged(tmp_path, monkeypatch):
     """Installed here by hand, or left by an old declaration: its runs are this machine's to say."""
-    entry = "scheduler: ['\\demo']\n" + CANARY
+    entry = "scheduler: ['\\demo']\ntasks:\n  canary: {missed: 9}"   # its own settings, not a default task's
     p = _scheduled(tmp_path, monkeypatch, _canary(machines=["server"]), entry)
     late = {"rows": [_row("canary", NOW - timedelta(hours=1), triggers=EVERY_15)]}
-    assert _keys(alerts.of_project(p, sched=late)) == {"task:canary:missed": "error"}
+    assert _keys(alerts.of_project(p, sched=late)) == {"task:canary:missed": "info"}
     assert alerts.of_project(p, sched={"rows": []}) == []
     elsewhere = {"rows": [_row("canary", NOW - timedelta(hours=1), folder="\\other\\")]}   # another project's folder
     assert alerts.of_project(p, sched=elsewhere) == []
 
 
-def test_an_alert_open_before_closes_once_even_with_an_event_path_missing(tmp_path, monkeypatch):
-    """The missing path keeps the alerts of the tasks judged here, not one that is judged elsewhere: it would stay for
-    as long as the path is away."""
-    phone = Fake()
-    monkeypatch.setattr(alerts.notify, "_post_json", phone.post)
-    monkeypatch.delenv("BRAIN_NOTIFY", raising=False)
-    entry = "tasks:\n  canary: {every: 1d, ledger: 'canary*'}\nevents: [gone]"
-    p = _scheduled(tmp_path, monkeypatch, None, entry, NOTIFY)
-    alerts._state_save({"demo": {"open": {KEY: {
-        "level": "warn", "message": "canary: no run proven yet", "source": "ledger", "subject": "canary",
-        "since": alerts._iso(NOW - timedelta(days=1)), "sent": "delivered"}}}})
-    assert KEY in _keys(alerts.of_project(p, last_open=alerts.state_load()["demo"]["open"]))   # judged here: kept
+def test_an_alert_open_before_closes_once(tmp_path, monkeypatch, phone):
+    p = _scheduled(tmp_path, monkeypatch, None, CANARY, NOTIFY)
+    _pass(p)
+    assert KEY in alerts.state_load()["demo"]["open"]
     p.schedules = _canary(machines=["server"])
     _, lines = _pass(p)
     assert sum(f"resolved {KEY}" in ln for ln in lines) == 1 and alerts.state_load()["demo"]["open"] == {}
@@ -132,6 +134,75 @@ def test_a_task_still_installed_here_after_it_moved_is_judged(tmp_path, monkeypa
     assert alerts.of_project(p) == []
     schedule.record_file().write_text("{", encoding="utf-8")   # which tasks are here is not known
     assert _keys(alerts.of_project(p)) == {KEY: "warn"}
+
+
+def _runs_of(host, tmp_path, *runs):
+    """The project's own event file, one two machines share, with ``host``'s runs: (age, exit)."""
+    lines = [json.dumps({"v": 1, "kind": "exec", "project": "demo", "task": "canary", "host": host, "exit": code,
+                         "start": alerts._iso(NOW - age), "at": alerts._iso(NOW - age)}) for age, code in runs]
+    (tmp_path / "shared.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+SHARED = "tasks:\n  canary: {every: 1d, ledger: 'canary*'}\nevents: [../shared.jsonl]"
+HOUR, DAYS_9 = timedelta(hours=1), timedelta(days=9)
+
+
+@pytest.mark.parametrize("run, rings", [((HOUR, 0), {}), ((DAYS_9, 0), {"task:canary:missed": "error"}),
+                                        ((HOUR, 3), {"task:canary:result": "error"})])
+def test_a_task_whose_runs_elsewhere_are_read_here_is_still_watched(tmp_path, monkeypatch, run, rings):
+    """The other machine cannot say that it is dead: this one, which reads its runs, can."""
+    p = _scheduled(tmp_path, monkeypatch, _canary(machines=["server"]), SHARED)
+    _runs_of("server", tmp_path, run)
+    assert _keys(alerts.of_project(p)) == rings
+    _runs_of(timing.host(), tmp_path, run)   # this machine's own, from before the task moved
+    assert alerts.of_project(p) == []
+
+
+def test_a_shared_path_away_for_a_pass_resolves_nothing(tmp_path, monkeypatch, phone):
+    """Whether the other machine's runs are there is not known then: its dead task is not said to be well. (What else
+    rings while a path is missing is another rule's.)"""
+    p = _scheduled(tmp_path, monkeypatch, _canary(machines=["server"]), SHARED, NOTIFY)
+    _runs_of("server", tmp_path, (DAYS_9, 0))
+    _pass(p)
+    assert "canary: 8 passes missed" in phone.posts[0][1]["message"]
+    (tmp_path / "shared.jsonl").rename(tmp_path / "away.jsonl")
+    _, lines = _pass(p)
+    assert not any("resolved task:" in ln for ln in lines)
+    assert "task:canary:missed" in alerts.state_load()["demo"]["open"]
+
+
+def test_a_quick_pass_on_windows_judges_a_task_the_scheduler_was_not_asked_about(tmp_path, monkeypatch):
+    """It may hold the task here: its open alert is not said resolved."""
+    entry = "scheduler: ['\\demo']\ntasks:\n  canary: {every: 1d, ledger: 'canary*'}"
+    p = _scheduled(tmp_path, monkeypatch, _canary(machines=["server"]), entry)
+    t0 = NOW - HOUR
+    timing.write_event(timing.make_event("canary", t0, t0, 0, 3, project="demo", version="abc"))
+    held = {"rows": [_row("canary", t0, result=3, triggers=EVERY_15)]}
+    monkeypatch.setattr(alerts, "_windows", lambda: True, raising=False)
+    for sched in (held, {}):   # {}: --quick, it was not read
+        assert _keys(alerts.of_project(p, sched=sched)) == {"task:canary:result": "error"}
+    monkeypatch.setattr(alerts, "_windows", lambda: False)
+    assert alerts.of_project(p, sched={}) == []   # no Task Scheduler there: nothing was left unread
+
+
+@pytest.mark.parametrize("names, judged", [(["server"], False), (["srever"], True), (["all"], True), (["*"], True),
+                                           (["srever", "server"], False)])
+def test_a_name_that_is_no_machine_of_the_recipe_leaves_no_task_out(tmp_path, monkeypatch, names, judged):
+    """config.json's ``hosts`` lists the machines: with a typo the schedule is installed nowhere, and every machine
+    would leave its task to another."""
+    (tmp_path / "config.json").write_text(json.dumps({"hosts": {"desk": {}, "server": {}}}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(tmp_path / "config.json"))
+    p = _scheduled(tmp_path, monkeypatch, _canary(machines=names))
+    assert _keys(alerts.of_project(p)) == ({KEY: "warn"} if judged else {})
+
+
+def test_the_list_of_schedules_says_the_machines_of_one_that_is_not_for_this_one(tmp_path, monkeypatch, capsys):
+    p = _scheduled(tmp_path, monkeypatch, _canary(machines=["srever", "nas"]))
+    assert schedview.list_main({"demo": p}) == 0
+    assert "daily at 07:30: not for this machine (machines: srever, nas)\n" in capsys.readouterr().out
+    p.schedules = _canary(enabled=False)   # it names none
+    assert schedview.list_main({"demo": p}) == 0
+    assert "daily at 07:30: not for this machine\n" in capsys.readouterr().out
 
 
 # --- a code index far behind ---
