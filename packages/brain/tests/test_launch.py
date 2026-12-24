@@ -214,6 +214,11 @@ def ctx(box, entry=RECIPE, *, platform="linux", **env) -> launch.Ctx:
     return launch.context(None, run=box["tools"], env=env, platform=platform)
 
 
+def run_as(box, uid: int) -> None:
+    """brain launch run by the account ``uid`` (0: root), whichever one runs the tests."""
+    box["monkeypatch"].setattr(os, "geteuid", lambda: uid, raising=False)
+
+
 def by_name(steps) -> dict[str, launch.Step]:
     return {s.name: s for s in steps}
 
@@ -324,6 +329,7 @@ def test_another_machine_s_wrong_recipe_does_not_stop_this_one(box):
 # --- the plan of a machine where nothing is done ---
 
 def test_the_plan_names_each_gesture_in_order_with_its_command_and_changes_nothing(box, capsys):
+    run_as(box, 1000)
     c = ctx(box)
     machine.identity(c.cfg.data)   # the first sight is stage 1's
     before = tree(box["home"], box["repos"])
@@ -343,6 +349,12 @@ def test_the_plan_names_each_gesture_in_order_with_its_command_and_changes_nothi
     text = "\n".join(launch.render(c, steps))
     assert "left     7 of yours, 3 of the brain's, 1 check(s); nothing was changed" in text
     assert "record   brain item set wi-box1-launch 'external_blocker=on box1, in their own terminal: (1) linger: sudo" in text
+
+
+@pytest.mark.parametrize("uid, command", [(1000, "sudo loginctl enable-linger ada"), (0, "loginctl enable-linger ada")])
+def test_the_lingering_command_takes_sudo_only_from_an_ordinary_account(box, uid, command):
+    run_as(box, uid)
+    assert by_name(launch.read(ctx(box)))["linger"].commands == [command]
 
 
 def test_the_report_is_a_lifecycle_report(box):
@@ -1154,6 +1166,7 @@ def test_the_profile_is_the_recipe_s_until_the_machine_says_another(box):
 # --- what is left, for the owner's queue ---
 
 def test_the_gestures_left_are_in_the_queue_until_the_next_apply(box, capsys):
+    run_as(box, 1000)
     declare(box, RECIPE)
     reg = box["repos"] / "reg"
     for f in (box["tmp"] / "cfg").iterdir():   # the personal brain is the registry's folder here
