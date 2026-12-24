@@ -742,12 +742,16 @@ def stack_alerts(cfg: Config, rows, watched: set[str]) -> list[Alert]:
 
 
 def index_alerts(cfg: Config, rows) -> list[Alert]:
+    """The repos whose code index is not at their branch head; one FAR_BEHIND it (brain.codeindex) is a warn."""
+    from . import codeindex
     if not isinstance(rows, list):
         return []
     out = []
     for r in rows:
         if r.get("state") != "OK":
-            lvl = cfg.levels.get("code-index") or DEFAULT_LEVEL["code-index"].get(r["state"], "warn")
+            far = r["state"] == "STALE" and codeindex.behind(r.get("why")) >= codeindex.FAR_BEHIND
+            lvl = cfg.levels.get("code-index") or (
+                "warn" if far else DEFAULT_LEVEL["code-index"].get(r["state"], "warn"))
             out.append(Alert(cfg.project, f"code-index:{r['repo']}", lvl, "code-index", r["repo"],
                              f"code index of {r['repo']} {r['state']}" + (f": {r['why']}" if r.get("why") else "")
                              + ("" if r["state"] == "ERROR" else f" (brain index {r['repo']})")))
