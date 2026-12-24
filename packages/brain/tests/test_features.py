@@ -492,6 +492,18 @@ def test_a_feature_whose_code_is_all_retired_keeps_its_repo(fstore, tmp_path):
     assert features.place_code(fstore, "feat-eng-docs", ["new.py"], places, "plan")[0] == ["code:eng:new.py"]
 
 
+def test_a_code_id_needs_no_repo_of_the_feature(fstore):
+    """code:<repo>:<path>, the form the refusal of a short path asks for, is taken; a short one is still refused."""
+    _seed(fstore)
+    features.set_feature(fstore, "feat-lab-search", ["repo="])
+    for code in (["src/a.py"], ["code:sib:src/a.py", "src/b.py"]):
+        with pytest.raises(features.FeatureError, match="no repo prop, so a short CodeRef has no repo"):
+            features.link(fstore, "feat-lab-search", code=code)
+    assert features.link(fstore, "feat-lab-search", code=["code:sib:src/a.py"]) == [
+        {"from": "feat-lab-search", "to": "code:sib:src/a.py", "type": "implemented_by"}]
+    assert features.load_store(fstore).code("feat-lab-search") == ["code:sib:src/a.py"]
+
+
 def test_a_link_with_no_path_to_place_looks_at_no_checkout(fstore, tmp_path, monkeypatch, capsys):
     """A project whose repos cannot be resolved here (one on another drive: relpath's ValueError) links as before."""
     from brain.commands import _common

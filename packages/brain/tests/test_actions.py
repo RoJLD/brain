@@ -1,5 +1,7 @@
+import ast
 import json
 import os
+import shlex
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -8,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import git_init, run_git
 
-from brain import actions, schema
+from brain import actions, cli, schema
 
 META = {"session_id": "s-1", "tool": "claude-code", "model": "claude-opus-5-5", "effort": "xhigh"}
 
@@ -435,12 +437,42 @@ def test_the_hook_says_what_no_transcript_gives_back(git_repo, monkeypatch, brai
     assert commit["branch"] == "main"   # read in the repo's own files
     tag, push = _errors(brain_home)
     assert "tag of " in tag and "not recorded: git rev-parse in " in tag
-    assert "no transcript shows it: if it was made, brain record ar --kind tag --tag v9, by hand" in tag
-    assert "push of " in push and "if it was made, brain record ar --kind push --branch main, by hand" in push
+    assert "no transcript shows it: if it was made, brain record ar --repo RoJLD/demo --kind tag --tag v9, by hand" in tag
+    assert "push of " in push
+    assert "if it was made, brain record ar --repo RoJLD/demo --kind push --branch main, by hand" in push
     slow_git(monkeypatch, {"log": 500})
     assert actions.from_tool_call("git commit -qF message.txt", git_repo, {}, META) == []
     assert ("brain record backfill looks for it in the transcript, which gives back a commit only when its message is "
             "in the command") in _errors(brain_home)[-1]
+
+
+@pytest.mark.parametrize("origin, repo", [
+    ("https://github.com/RoJLD/demo.git", "RoJLD/demo"),
+    ("", "repo"),                                             # no origin: its folder's name, as the hook records it
+    ("https://github.com/insteadof/demo.git", "OWNER/NAME")])   # only git can say: to fill in
+def test_the_command_said_for_what_no_transcript_gives_back_is_accepted(git_repo, monkeypatch, brain_home, capsys,
+                                                                        origin, repo):
+    """What the line gives, typed as it is, records the tag and the push, a name with a sign quoted whole."""
+    if origin:
+        run_git(git_repo, "remote", "add", "origin", origin)
+    slow_git(monkeypatch, {"rev-parse": 500})
+    assert actions.from_tool_call("git tag 'v9&co' && git push -q origin feat/side", git_repo, {}, META) == []
+    recorded = {}
+    for line in _errors(brain_home):
+        command = line.partition("if it was made, brain ")[2].partition(", by hand")[0]
+        assert cli.main(["--root", str(git_repo), *shlex.split(command), "--dry-run"]) == 0, command
+        ar = ast.literal_eval(capsys.readouterr().out)
+        recorded[ar["kind"]] = (ar["repo"], ar.get("tag") or ar.get("branch"))
+    assert recorded == {"tag": (repo, "v9&co"), "push": (repo, "feat/side")}
+
+
+def test_a_push_whose_address_was_printed_is_said_with_its_repo(git_repo, monkeypatch, brain_home):
+    """git printed where it pushed, and no ref: the checkout's origin is another repo."""
+    run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    slow_git(monkeypatch, {"rev-parse": 500})
+    printed = {"stderr": "To https://github.com/RoJLD/fork.git\n"}
+    assert actions.from_tool_call("git push fork feat/side", git_repo, printed, META) == []
+    assert "brain record ar --repo RoJLD/fork --kind push --branch feat/side, by hand" in _errors(brain_home)[0]
 
 
 def test_a_commit_is_recorded_though_git_is_too_slow_to_name_its_repo(git_repo, tmp_path, monkeypatch):

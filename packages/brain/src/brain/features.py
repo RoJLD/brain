@@ -543,7 +543,7 @@ def _plan(store: Path, index: dict, fid: str, repo: str, code=(), tests=(), docs
           parent: str = "", items=()) -> tuple[list[str], list[dict]]:
     """(the CodeRefs to create, the new edges) for a feature's links, every one checked before anything is written;
     ``fid`` may be a feature still to be written."""
-    if code and not repo:
+    if not repo and not all(ref.startswith("code:") for ref in code):
         raise FeatureError(f"{fid}: no repo prop, so a short CodeRef has no repo (give code:<repo>:<path>)")
     want = [{"from": fid, "to": code_id(ref, repo), "type": "implemented_by"} for ref in code]
     make = [e["to"] for e in want if e["to"] not in index]

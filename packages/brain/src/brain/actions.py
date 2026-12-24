@@ -632,9 +632,18 @@ def _quiet_push(op: dict) -> str | None:
     return branch if local and local == tracking else None
 
 
-def _by_hand(op: dict) -> str:
-    """The options that record a quiet push by hand."""
-    return "--kind push" + (f" --branch {shlex.quote(op['to'])}" if op.get("to") else "")
+def _repo_by_hand(d: Path) -> str:
+    """The --repo of a command that records an action of ``d`` by hand, which the record needs: the name known by now or
+    the one in the checkout's files (git was too slow), else OWNER/NAME, for the reader to fill in."""
+    waits = _WAITS.get()
+    name = (waits.names.get(str(d)) if waits else "") or name_in_files(d) or "OWNER/NAME"
+    return f"--repo {shlex.quote(name)}"
+
+
+def _by_hand(op: dict, repo: str = "") -> str:
+    """The options that record a quiet push by hand, into ``repo`` when git printed it."""
+    return (f"--repo {shlex.quote(repo)}" if repo else _repo_by_hand(op["dir"])) + " --kind push" + (
+        f" --branch {shlex.quote(op['to'])}" if op.get("to") else "")
 
 
 def _pushed_sha(op: dict, branch: str) -> str:
@@ -663,7 +672,7 @@ def _push(op: dict, output: str, git_op: dict, at: str, meta: dict, source: str,
             return []
         repo = repo or ((_named if source == "hook" else repo_name)(op["dir"]) if op["dir"] else "")
     except GitTimeout as exc:
-        raise GitTimeout(str(exc), lost=_by_hand(op) if quiet else "") from exc
+        raise GitTimeout(str(exc), lost=_by_hand(op, repo) if quiet else "") from exc
     if not repo:
         return []
     branch = pushed or (refs[0].split(" -> ")[-1] if refs else "")
@@ -721,7 +730,7 @@ def _tag(op: dict, at: str, meta: dict, source: str, tuid: str) -> list[dict]:
             return []
         repo = _named(op["dir"])
     except GitTimeout as exc:   # the live hook alone records a tag
-        raise GitTimeout(str(exc), lost=f"--kind tag --tag {shlex.quote(name)}") from exc
+        raise GitTimeout(str(exc), lost=f"{_repo_by_hand(op['dir'])} --kind tag --tag {shlex.quote(name)}") from exc
     return [make_ar("tag", f"{_key(repo)}-{slug(name, 32)}", at, meta, source, tuid, repo=repo, tag=name, sha=sha)]
 
 
