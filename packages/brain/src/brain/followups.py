@@ -713,28 +713,32 @@ def _taken(found: list[Point], taken: dict[int, str], waited: set[int], index: i
                                 "(--take ID=ANOTHER-ID) or --skip it")
 
 
-def plan(notes: list[tuple[str, str]], index: itemtwins.Index, modules: set[str] | None, take: list[str] = (),
-         skip: list[str] = ()) -> Plan:
-    """The notes' points (each ``(its name, its text)``), judged, the choices applied."""
-    layouts = [(name, _Layout(text)) for name, text in notes]
-    found = [p for name, layout in layouts for p in _points(layout, modules, name)]
-    for p in found:
-        if not p.state:
-            _judge(p, index)
-    open_ = [p for p in found if p.state != "handled"]
-    taken, skipped = _choices(list(take), open_, "take"), _choices(list(skip), open_, "skip")
+def _choose(out: Plan, take: list[str], skip: list[str]) -> None:
+    """The points skipped, the ones that wait for one another, then the points taken."""
+    open_ = [p for p in out.points if p.state != "handled"]
+    taken, skipped = _choices(take, open_, "take"), _choices(skip, open_, "skip")
     if set(taken) & set(skipped):
         raise FollowupError("a point is both taken and skipped")
-    out = Plan(found, index)
-    pairs = list(_pairs(out.of("new", "waits"), index))
+    pairs = list(_pairs(out.of("new", "waits"), out.index))
     waited = {id(p) for p in out.of("waits")} | {id(p) for p, _, _ in pairs}   # as the plan without choices shows them
     for p in open_:
         p.state = "skipped" if id(p) in skipped else p.state
     for p, other, why in pairs:
         if "skipped" not in (p.state, other.state):
             _wait(p, why)
-    _taken(found, taken, waited, index)
-    out.unread = [u for name, layout in layouts for u in _unread(name, layout, found, index)]
+    _taken(out.points, taken, waited, out.index)
+
+
+def plan(notes: list[tuple[str, str]], index: itemtwins.Index, modules: set[str] | None, take: list[str] = (),
+         skip: list[str] = ()) -> Plan:
+    """The notes' points (each ``(its name, its text)``), judged, the choices applied."""
+    layouts = [(name, _Layout(text)) for name, text in notes]
+    out = Plan([p for name, layout in layouts for p in _points(layout, modules, name)], index)
+    for p in out.points:
+        if not p.state:
+            _judge(p, index)
+    _choose(out, list(take), list(skip))
+    out.unread = [u for name, layout in layouts for u in _unread(name, layout, out.points, index)]
     return out
 
 
