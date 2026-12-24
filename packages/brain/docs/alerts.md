@@ -79,8 +79,9 @@ closes. It is judged here all the same when:
 - it runs here: found in the project's `alerts: scheduler:` folders, or put on this machine by `brain schedule install`
   and not removed yet;
 - its `ledger:` runs on another machine are read here, through an `events:` path the two share, or may be, that path not
-  being readable now;
-- its `machines:` names none of the machines of config.json's `hosts:`, when that lists some.
+  being readable now or being an empty folder (a share that is not mounted);
+- its `machines:` names none of the machines of config.json's `hosts:`, when that lists some, or only machines that run
+  no schedule (`schedules: false` there).
 
 So a machine that a schedule names must hold the project and run its own `brain alerts --notify`, or have its runs read
 here: otherwise no machine tells that the task stopped. Without `hosts:`, a name mistyped in `machines:` leaves the task

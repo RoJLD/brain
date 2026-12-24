@@ -136,9 +136,9 @@ def test_a_task_still_installed_here_after_it_moved_is_judged(tmp_path, monkeypa
     assert _keys(alerts.of_project(p)) == {KEY: "warn"}
 
 
-def _runs_of(host, tmp_path, *runs):
+def _runs_of(host, tmp_path, *runs, task="canary"):
     """The project's own event file, one two machines share, with ``host``'s runs: (age, exit)."""
-    lines = [json.dumps({"v": 1, "kind": "exec", "project": "demo", "task": "canary", "host": host, "exit": code,
+    lines = [json.dumps({"v": 1, "kind": "exec", "project": "demo", "task": task, "host": host, "exit": code,
                          "start": alerts._iso(NOW - age), "at": alerts._iso(NOW - age)}) for age, code in runs]
     (tmp_path / "shared.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -156,6 +156,27 @@ def test_a_task_whose_runs_elsewhere_are_read_here_is_still_watched(tmp_path, mo
     assert _keys(alerts.of_project(p)) == rings
     _runs_of(timing.host(), tmp_path, run)   # this machine's own, from before the task moved
     assert alerts.of_project(p) == []
+    _runs_of("server", tmp_path, run, task="other")   # another task's say nothing of this one
+    assert alerts.of_project(p) == []
+
+
+def test_a_task_no_run_proves_is_left_out_whatever_the_event_files(tmp_path, monkeypatch):
+    p = _scheduled(tmp_path, monkeypatch, _canary(machines=["server"]), CANARY + "\nevents: [gone]")
+    assert not any(k.startswith("task:") for k in _keys(alerts.of_project(p)))
+
+
+def test_a_shared_folder_that_is_empty_leaves_an_alert_open(tmp_path, monkeypatch, phone):
+    """A share that is not mounted: its folder is there, and holds nothing. The last word is not « resolved »."""
+    share = tmp_path / "share"
+    share.mkdir()
+    p = _scheduled(tmp_path, monkeypatch, _canary(machines=["server"]), SHARED, NOTIFY)
+    p.alerts["events"] = ["../share"]
+    _runs_of("server", share, (DAYS_9, 0))
+    _pass(p)
+    assert "task:canary:missed" in alerts.state_load()["demo"]["open"]
+    (share / "shared.jsonl").unlink()
+    _pass(p)
+    assert set(alerts.state_load()["demo"]["open"]) & {KEY, "task:canary:missed"}
 
 
 def test_a_shared_path_away_for_a_pass_resolves_nothing(tmp_path, monkeypatch, phone):
@@ -185,12 +206,15 @@ def test_a_quick_pass_on_windows_judges_a_task_the_scheduler_was_not_asked_about
     assert alerts.of_project(p, sched={}) == []   # no Task Scheduler there: nothing was left unread
 
 
-@pytest.mark.parametrize("names, judged", [(["server"], False), (["srever"], True), (["all"], True), (["*"], True),
-                                           (["srever", "server"], False)])
-def test_a_name_that_is_no_machine_of_the_recipe_leaves_no_task_out(tmp_path, monkeypatch, names, judged):
-    """config.json's ``hosts`` lists the machines: with a typo the schedule is installed nowhere, and every machine
-    would leave its task to another."""
-    (tmp_path / "config.json").write_text(json.dumps({"hosts": {"desk": {}, "server": {}}}), encoding="utf-8")
+@pytest.mark.parametrize("names, judged", [
+    (["server"], False), (["srever"], True), (["all"], True), (["*"], True), (["srever", "server"], False),
+    (["off"], True), (["off", "server"], False), (["off", "srever"], True),
+    (["desk", "server"], True)])   # this machine runs none either, and it is named: its task is its own to judge
+def test_a_name_that_runs_no_schedule_leaves_no_task_out(tmp_path, monkeypatch, names, judged):
+    """config.json's ``hosts`` lists the machines, and those that run no schedule: with a typo, or one of these alone,
+    the schedule is installed nowhere, and every machine would leave its task to another."""
+    hosts = {"desk": {"schedules": False}, "SERVER": {}, "off": {"schedules": False}}
+    (tmp_path / "config.json").write_text(json.dumps({"hosts": hosts}), encoding="utf-8")
     monkeypatch.setenv("BRAIN_CONFIG", str(tmp_path / "config.json"))
     p = _scheduled(tmp_path, monkeypatch, _canary(machines=names))
     assert _keys(alerts.of_project(p)) == ({KEY: "warn"} if judged else {})

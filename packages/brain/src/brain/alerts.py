@@ -719,11 +719,12 @@ def _windows() -> bool:
     return os.name == "nt"
 
 
-def _seen_here(t: Task, read: Events) -> bool:
+def _seen_here(t: Task, cfg: Config, read: Events) -> bool:
     """Whether another machine's runs of ``t`` are read on this one (an ``events:`` path the two share), which can then
-    tell that they stopped; or may be, in a file that was not read this time."""
-    return bool(t.ledger) and (bool(read.unread) or any(e.get("host") not in (None, timing.host())
-                                                        for e in _runs(t, read.rows)))
+    tell that they stopped; or may be, in a file that was not read this time or a folder that is there and holds none
+    (a share that is not mounted)."""
+    return bool(t.ledger) and (bool(read.unread) or any(_jsonl(f) == ([], []) for f in cfg.events)
+                               or any(e.get("host") not in (None, timing.host()) for e in _runs(t, read.rows)))
 
 
 def tasks_here(p: projects.Project, cfg: Config, sched: dict, read: Events) -> dict[str, Task]:
@@ -734,8 +735,8 @@ def tasks_here(p: projects.Project, cfg: Config, sched: dict, read: Events) -> d
       of the tasks installed here that was not read;
     - one that runs here: in the project's scheduler folders, or installed by ``brain schedule`` before it moved;
     - one whose runs on the other machine are read here (:func:`_seen_here`);
-    - one whose ``machines:`` names none of config.json's ``hosts``, when it lists some: a name mistyped is installed
-      nowhere, and every machine would leave the task to another.
+    - one whose ``machines:`` names none of config.json's ``hosts``, when it lists some, or only machines that run no
+      schedule (``schedules: false``): it is installed nowhere, and every machine would leave the task to another.
 
     ``Schedule.here`` is not the question: it says no as well for a schedule that is off, or on a machine that runs
     none, and then nothing says that the task runs elsewhere."""
@@ -747,21 +748,23 @@ def tasks_here(p: projects.Project, cfg: Config, sched: dict, read: Events) -> d
     if record.status == "unreadable":
         return cfg.tasks
     away -= {*_held_here(cfg, sched), *record.data}
-    return {name: t for name, t in cfg.tasks.items() if name not in away or _seen_here(t, read)}
+    return {name: t for name, t in cfg.tasks.items() if name not in away or _seen_here(t, cfg, read)}
 
 
 def _declared_elsewhere(p: projects.Project) -> set[str]:
     """The project's schedules whose ``machines:`` names other machines and not this one, less those that name none of
-    config.json's ``hosts``, when it lists some; none when the ``schedules:`` cannot be read (brain check says it)."""
+    config.json's ``hosts``, when it lists some, or none that runs a schedule; none when the ``schedules:`` cannot be
+    read (brain check says it)."""
     from . import config as recipe, machine, schedule
     try:
         declared = schedule.parse(p)
     except schedule.ScheduleError:
         return set()
     here = schedule.machine()   # a normalized name: a host name written as it is (My_PC) is this machine all the same
-    named = {s.name: {machine.normalize(m) for m in s.machines} for s in declared if s.machines}
+    named = {s.name: {machine.normalize(m) for m in s.machines if m == here or m not in s.off} for s in declared}
     hosts = {machine.normalize(str(m)) for m in machine.hosts(recipe.load(p.registry_dir).data)}
-    return {name for name, machines in named.items() if here not in machines and (not hosts or hosts & machines)}
+    return {name for name, machines in named.items()
+            if machines and here not in machines and (not hosts or hosts & machines)}
 
 
 def scheduler_alerts(cfg: Config, sched: dict, events: list[dict], now: datetime) -> list[Alert]:
