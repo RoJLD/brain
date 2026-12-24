@@ -32,8 +32,9 @@ one); a log kept 6 months (brain.stateio.LOG_RETENTION's ``notify``: the older m
 A failure is reported by its HTTP or SMTP status or its exception class, with every configured secret masked.
 ``--dry-run`` prints what would be sent and sends nothing; ``$BRAIN_NOTIFY=off`` sends nothing at all (the tests run
 so), ``dry-run`` turns every send into a dry run. Exit code 0 when a channel delivered or nothing was due (no route,
-held back by the throttle, off, dry run); 1 when every channel of the route failed or is not set up; 2 for a
-configuration error. The transports use the standard library only (urllib, smtplib), imported when they send.
+held by a quiet, held back by the throttle, off, dry run): 0 alone does not say the message left, ``delivered`` in
+``--json`` does; 1 when every channel of the route failed or is not set up; 2 for a configuration error. The
+transports use the standard library only (urllib, smtplib), imported when they send.
 
 The watchdog's interface (a project's own watchdog item, then ``wi-brain-project-alerts``) is ``brain notify
 send --project P --level L --source watchdog --key ALERT-ID``, or ``notify()`` from Python: the key holds back a
@@ -166,6 +167,8 @@ class Result:
 
     @property
     def code(self) -> int:
+        """``brain notify send``'s exit code: 1 when every channel failed, 0 also when nothing left because nothing
+        was due (no route, held, throttled, off, a dry run)."""
         return 1 if self.status == "failed" else 0
 
     def lines(self) -> list[str]:

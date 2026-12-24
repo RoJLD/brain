@@ -238,16 +238,23 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
         return out.get(key) if isinstance(out.get(key), list) else None
 
     watched = {n for n, s in stack_reg.items() if s.watch} if isinstance(stack_reg, dict) else set()
+    failed = {src: str(out[key]["error"]) for key, src in (("stacks", "stack"), ("code_index", "code-index"),
+                                                          ("audit", "audit"))
+              if isinstance(out.get(key), dict) and out[key].get("error")}
+    if "children" in out and out["children"] is None:
+        failed["child"] = "the probe failed (ledger/errors.log)"
     try:
-        found = alerts.of_project(p, stacks_rows=rows("stacks"), index_rows=rows("code_index"),
-                                  audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None,
-                                  sched=sched, watched=watched, checkout_rows=rows("checkouts"),
-                                  last_open=(last.get(p.name) or {}).get("open"), branch_rows=rows("branches"),
-                                  premise_rows=rows("premises"), child_rows=rows("children"),
-                                  ready_rows=rows("ready"))
+        found, unread = alerts.read_project(
+            p, stacks_rows=rows("stacks"), index_rows=rows("code_index"),
+            audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None, sched=sched, watched=watched,
+            checkout_rows=rows("checkouts"), last_open=(last.get(p.name) or {}).get("open"),
+            branch_rows=rows("branches"), premise_rows=rows("premises"), child_rows=rows("children"),
+            ready_rows=rows("ready"), failed={**failed, **(out.get("failed") or {})})
     except alerts.AlertsError as exc:
         return {"error": str(exc)}
     d = alerts.summary(found, (last.get(p.name) or {}).get("last_pass"))
+    if unread:
+        d["unread"] = unread   # source -> why: its open alerts are the last pass's
     from . import schedule
     try:
         w = schedule.watch(schedule.parse(p))  # the dead-man of the alerts pass this project schedules here

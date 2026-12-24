@@ -1,0 +1,8 @@
+section: Fixes
+
+- A source of `brain alerts` that could not be read no longer closes its alerts: a scheduler that timed out, a stacks
+  file gone, an audit that failed, a repo or a declared event path that is not on this machine, or `--quick`, made the
+  pass write and announce « resolved » for alerts that were still open, then hold back their return. They stay open as
+  the last pass left them, in the pass and in every view, until their source is read again. What could not be read is
+  named: `unread` in `brain alerts --json`, « not read » in the text, `brain status` and the cockpit
+  (`wi-brain-alerts-unread-source-closes`).

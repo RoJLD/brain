@@ -2299,7 +2299,10 @@ there are `checkout:<repo>` at warn (a project's `levels: {checkout: ...}` chang
 last session whose working folder it was (the ledger's SessionStart events), since sessions write in worktrees and a
 file left in a main checkout trips the next pull or merge there. Ignored files and `.claude/worktrees/` (the worktrees
 Claude Code makes inside a main checkout) do not count. A checkout git cannot read is the same key at info, or keeps
-its last known alert when it was dirty, so a slow pass neither resolves it nor raises it again. One checkout spanned
+its last known alert when it was dirty, so a slow pass neither resolves it nor raises it again. So it goes for every
+source: one that was not read (the scheduler that does not answer, a stacks file gone, an audit that fails, a declared
+event path that is not mounted, `--quick`) keeps its alerts as the last pass left them, and an error is named (`not read
+stack: ...`, `unread` in the JSON); one that was read and holds nothing closes them. One checkout spanned
 by several projects is read once and alerts once, in the project whose root it is, else the first project that lists
 it. Zero token: git only.
 

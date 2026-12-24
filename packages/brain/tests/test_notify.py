@@ -292,6 +292,42 @@ def test_a_worktree_gets_its_project_routes(tmp_path, monkeypatch, fake, git_rep
     assert fake.posts[0][1]["title"] == "[demo error] x"
 
 
+def test_the_exit_code_of_send_and_what_its_help_says(tmp_path, monkeypatch, fake, capsys):
+    """0 is not « it left »: held, throttled, without a route or switched off, a message exits 0 too."""
+    from brain import quiet
+    _cfg(tmp_path, monkeypatch, LEVELS)
+
+    def send(*args):
+        capsys.readouterr()
+        code = cli.main(["notify", "send", "--project", "demo", "--json", *args, "x"])
+        got = json.loads(capsys.readouterr().out)
+        return code, got["status"], got["delivered"]
+    assert send("--level", "error", "--key", "k") == (0, "delivered", True)
+    assert send("--level", "error", "--key", "k") == (0, "throttled", False)
+    assert send("--level", "info") == (0, "no-route", False)
+    assert send("--level", "error", "--dry-run") == (0, "dry-run", False)
+    quiet.start(timedelta(hours=2))
+    assert send("--level", "error") == (0, "held", False)
+    quiet.stop()
+    monkeypatch.setenv("BRAIN_NOTIFY", "off")
+    assert send("--level", "error") == (0, "off", False)
+    monkeypatch.delenv("BRAIN_NOTIFY")
+    fake.fail = {"ntfy", "telegram", "email"}
+    assert send("--level", "error") == (1, "failed", False)
+    for name in ENV:
+        monkeypatch.delenv(name)
+    assert send("--level", "error") == (1, "failed", False)   # not set up
+    from brain.commands import notify as command
+    said = " ".join(command.USAGE.split())
+    assert "exit 1 when every channel failed or is not set up, 0 when one delivered or nothing was due (no route at " \
+           "that level, held by a quiet, within the throttle, off, --dry-run)" in said
+    assert "nothing delivered" not in said
+    with pytest.raises(SystemExit):
+        cli.main(["notify", "--help"])
+    shown = " ".join(capsys.readouterr().out.split())
+    assert "exit 1 when every channel failed or is not set up" in shown and "nothing delivered" not in shown
+
+
 def test_cli_send_status_setup_and_the_blocking_ask(tmp_path, monkeypatch, fake, store, capsys):
     root = store.parents[1]
     _registry(tmp_path, monkeypatch, root, f"  notify:\n    channels:\n{CHANNELS}{LEVELS}")

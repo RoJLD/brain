@@ -173,6 +173,9 @@ class RepoRef:
     error: str = ""
 
 
+NO_DEFAULT = "no default branch (origin/HEAD, main or master)"
+
+
 def repos(scope: list[projects.Project]) -> list[RepoRef]:
     """Each git repository of ``scope``'s projects once (by its common git folder), first project first."""
     out, seen = [], set()
@@ -187,7 +190,7 @@ def repos(scope: list[projects.Project]) -> list[RepoRef]:
             seen.add(common)
             default, refs = tidy.default_branch(path)
             out.append(RepoRef(p.name, name, str(paths.main_checkout(path) or path), slug_of(path), default, refs,
-                               "" if refs else "no default branch (origin/HEAD, main or master)"))
+                               "" if refs else NO_DEFAULT))
     return out
 
 
@@ -212,12 +215,17 @@ FORMAT = "%(refname)%00%(objectname)%00%(committerdate:unix)%00%(subject)"
 
 
 def _no_merged(repo, refs: list[str]) -> dict[str, tuple[str, int, str, set]]:
-    """{branch: (sha, unix time, subject, {origin, local})} of the branches none of ``refs`` holds."""
+    """{branch: (sha, unix time, subject, {origin, local})} of the branches none of ``refs`` holds. Raises OSError or
+    SubprocessError when git does not answer: that is no repo without branches."""
     sets = []
     for ref in refs:
         rows = {}
-        for line in _out(repo, "for-each-ref", f"--no-merged={ref}", f"--format={FORMAT}", "refs/remotes/origin",
-                         "refs/heads").splitlines():
+        res = _git(repo, "for-each-ref", f"--no-merged={ref}", f"--format={FORMAT}", "refs/remotes/origin",
+                   "refs/heads")
+        if res.returncode:
+            err = (res.stderr or "").strip().splitlines()
+            raise OSError(f"git for-each-ref: {err[-1] if err else f'exit {res.returncode}'}")
+        for line in res.stdout.splitlines():
             parts = line.split("\0")
             if len(parts) == 4:
                 rows[parts[0]] = parts[1:]
@@ -315,7 +323,10 @@ def row(r: RepoRef, days: int, *, prs: bool = False, now: float | None = None) -
          "days": days}
     if r.error:
         return {**d, "error": r.error}
-    found, unmerged, total = hanging(r, days, now)
+    try:
+        found, unmerged, total = hanging(r, days, now)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {**d, "error": str(exc) if isinstance(exc, OSError) else f"git: {type(exc).__name__}"}
     note, squashed = "", 0
     if prs and found:
         table, note = prs_of(r)

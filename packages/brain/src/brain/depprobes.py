@@ -517,6 +517,9 @@ def _with_history(r: dict, p: dict, at: str) -> dict:
     return r
 
 
+NOT_RECORDED = "not recorded: "
+
+
 def _record(loaded: stateio.State, rows: list[dict], at: str, host: str) -> str:
     """The run saved to the state file: '' once saved, else why it was not."""
     record = {r["name"]: {k: v for k, v in r.items() if k != "name"} for r in rows}
@@ -524,13 +527,14 @@ def _record(loaded: stateio.State, rows: list[dict], at: str, host: str) -> str:
     try:
         stateio.save(loaded, record)
     except (stateio.StateError, OSError) as exc:
-        return f"not recorded: {exc}"
+        return f"{NOT_RECORDED}{exc}"
     return ""
 
 
 def last() -> dict:
     """The last run's results on this machine (this process's own run first, else $BRAIN_HOME/probes/state.json):
-    {host, at, probes, errors}; probes [] when none ever ran here."""
+    {host, at, probes, errors}; probes [] when none ever ran here, or when the file cannot be read (``errors`` says
+    it)."""
     mem = _LATEST.get(str(state_file()))
     if mem is not None:
         return mem
@@ -538,7 +542,8 @@ def last() -> dict:
     meta = st.data.get("_run") if isinstance(st.data.get("_run"), dict) else {}
     rows = [{"name": k, **v} for k, v in sorted(st.data.items()) if not k.startswith("_") and isinstance(v, dict)
             and v.get("state") in STATES]
-    return {"host": meta.get("host") or "", "at": meta.get("at") or "", "probes": rows, "errors": [], "saved": True}
+    return {"host": meta.get("host") or "", "at": meta.get("at") or "", "probes": rows, "saved": True,
+            "errors": [st.refusal()] if st.status == "unreadable" else []}
 
 
 # --- the views ---
