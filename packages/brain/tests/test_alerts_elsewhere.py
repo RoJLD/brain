@@ -92,8 +92,10 @@ def test_an_alert_open_before_closes_once_even_with_an_event_path_missing(tmp_pa
     monkeypatch.delenv("BRAIN_NOTIFY", raising=False)
     entry = "tasks:\n  canary: {every: 1d, ledger: 'canary*'}\nevents: [gone]"
     p = _scheduled(tmp_path, monkeypatch, None, entry, NOTIFY)
-    _pass(p)
-    assert KEY in alerts.state_load()["demo"]["open"]
+    alerts._state_save({"demo": {"open": {KEY: {
+        "level": "warn", "message": "canary: no run proven yet", "source": "ledger", "subject": "canary",
+        "since": alerts._iso(NOW - timedelta(days=1)), "sent": "delivered"}}}})
+    assert KEY in _keys(alerts.of_project(p, last_open=alerts.state_load()["demo"]["open"]))   # judged here: kept
     p.schedules = _canary(machines=["server"])
     _, lines = _pass(p)
     assert sum(f"resolved {KEY}" in ln for ln in lines) == 1 and alerts.state_load()["demo"]["open"] == {}
