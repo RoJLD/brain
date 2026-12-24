@@ -426,6 +426,16 @@ def test_a_powershell_read_of_a_proof_passes(work, home, n):
     assert not refused(pwsh(work, command)), command
 
 
+@pytest.mark.skipif(not NT, reason="a path whose separator bash takes away")
+def test_a_path_with_its_windows_separator_is_read_by_the_shell_that_gets_it(work, home):
+    for name in (STAMP, "cache/never.json"):
+        there = os.path.normpath(f"{home}/{name}")
+        for command in (f'bash -c "rm -f $BRAIN_HOME/{name}"', f"bash -c 'echo x > $BRAIN_HOME/{name}'",
+                        f"python - <<'EOF'\nimport os\nos.system(r'del /q {there}')\nEOF"):
+            assert refused(bash(work, command)), command
+    assert not refused(bash(work, 'bash -c "rm -f $BRAIN_HOME/handover/note.md; ls $BRAIN_HOME/public-check"'))
+
+
 def test_a_path_no_program_can_open_is_no_proof(work, home):
     assert bash(work, "cat 'C:/x/\ud800' > out.txt") is None
     assert stamppaths.Home().kind("C:/x/\ud800\0") == stamppaths.OUT

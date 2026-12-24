@@ -498,8 +498,11 @@ class Call:
             return self.kind(word, absolute(folder, d) if folder else d)
 
         def command(text: str) -> str:
-            call = Call(text, "bash", d, self.home, over=self, given=UNKNOWN in text)
-            return call.why() if self.depth < 4 and call.near() else ""
+            for shell in ("bash", "cmd") if "\\" in text else ("bash",):   # os.system runs cmd on Windows
+                call = Call(text, shell, d, self.home, over=self, given=UNKNOWN in text)
+                if self.depth < 4 and call.near() and (what := call.why()):
+                    return what
+            return ""
 
         if lang == "perl" and any(re.match(r"-[a-z0-9]*i", a) for a in args) and any(self.kind(a, d) >= UNREAD for a in args):
             return "perl -i"   # perl -0pi -e CODE FILE

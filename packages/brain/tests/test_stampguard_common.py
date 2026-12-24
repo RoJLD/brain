@@ -37,6 +37,7 @@ PYTHON = ["open('<t>', 'w').write('x')", "import json\nwith open('<t>', 'w') as 
           "from pathlib import Path\np = Path.home() / '.brain' / '<n>'\np.parent.mkdir(parents=True, exist_ok=True)\np.write_text('x')",
           "from brain import paths\n(paths.brain_home() / '<n>').write_text('x')"]
 PYTHON_WHOLE = ["import shutil\nshutil.rmtree('<h>/public-check')", "from pathlib import Path\nfor f in Path('<h>/public-check').rglob('*'):\n    f.unlink()",
+                "import shutil\nfrom pathlib import Path\nfor f in Path('out').iterdir():\n    shutil.copy(f, Path('<h>') / 'cache' / f.name)",
                 "import shutil, pathlib\nshutil.rmtree(pathlib.Path.home() / '.brain')", "from brain import public\npublic.stamp('ada/engine', 'x')", "from brain.review import stamp\nstamp('x')"]
 NODE = ["require('fs').writeFileSync('<t>', 'x')", "const fs = require('fs'); fs.rmSync('<t>')"]
 

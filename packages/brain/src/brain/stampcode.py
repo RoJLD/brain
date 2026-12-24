@@ -18,6 +18,7 @@ from . import guards as g
 from . import stamppaths
 from .stamppaths import HOLDER, UNKNOWN, UNREAD
 
+NAME = "$__name"   # a file's name no one can read: it holds no folder
 MOST = 64   # the values of one expression: past it, no one knows
 
 # --- Python ------------------------------------------------------------------------------------------------------------------
@@ -190,7 +191,9 @@ class Python:
             return [os.path.dirname(v.rstrip("/\\")) or "." for v in self.values(node.value)]
         if self._dotted(node) == "sys.executable":
             return ["python"]
-        return ["x"] if node.attr in ("name", "stem") else [UNKNOWN]   # a file's name: it holds no folder
+        if node.attr in ("name", "stem"):
+            return [NAME if UNKNOWN in v else re.split(r"[\\/]", v)[-1] or NAME for v in self.values(node.value)]
+        return [UNKNOWN]
 
     def _subscript(self, node) -> list[str]:
         base = self._dotted(node.value)
@@ -258,7 +261,8 @@ class Python:
                 continue
             targets, takes = self._targets(node, base, name)
             for value in (v for t in targets for v in self.values(t) or [UNKNOWN]):
-                kind = UNREAD if value.startswith(UNKNOWN) else max(self.kind(value, d) for d in folders)
+                kind = UNREAD if value.startswith(UNKNOWN) else max(
+                    self.kind(os.path.dirname(value) or "." if value.startswith(NAME) else value, d) for d in folders)
                 if kind >= UNREAD or kind == HOLDER and takes:
                     return f"{name} of {value.replace(UNKNOWN, '...')[:80]}"
         return ""
@@ -266,7 +270,7 @@ class Python:
     def _targets(self, node: ast.Call, base: str, name: str) -> tuple[list[ast.AST], bool]:
         """(the expressions of what a call writes, whether it takes a folder whole): none for a call that writes nothing."""
         args, named = node.args, {k.arg: k.value for k in node.keywords}
-        given = [*args, *(v for k, v in named.items() if k in ("path", "file", "src", "dst", "target"))]
+        given = [*args, *(named[k] for k in ("path", "file", "src", "dst", "target") if k in named)]
         held = [node.func.value] if isinstance(node.func, ast.Attribute) and not base else []
         if name == "open" and base != "os":
             mode = named.get("mode") or next(iter(args[0 if held else 1:]), None)
@@ -277,7 +281,7 @@ class Python:
             return given[at] or [node], takes
         if held and name in _METHODS and (name not in ("rename", "replace") or len(given) == 1):   # a text's replace takes two
             return [*held, *(given if _METHODS[name] else [])], _METHODS[name]
-        return (args[:1], False) if base and _FUNCTIONS.fullmatch(name) else ([], False)
+        return (given[:1], False) if base and _FUNCTIONS.fullmatch(name) else ([], False)
 
     def _spawns(self, node: ast.Call) -> str:
         """What a command the code runs does, read as the shell's: a list's words, or a text; in the folder it names."""
@@ -293,9 +297,9 @@ class Python:
 
 # --- the other languages, by their writers' names: node, perl, ruby, php --------------------------------------------------------
 
-_NAMED = re.compile(r"\b(?:(?:write|append|copy)File|createWriteStream|file_put_contents|write_text|(?:execSync|execFile|spawn|system)(?=\w*\s*[(\"'])|"
-                    r"(?:unlink|rename|remove|rmtree|rmdir|rm|cp|mkdir|touch|truncate|symlink|copy)(?=(?:Sync)?\s*[(\"'])|File\.(?:write|delete))|"
-                    r"\bopen\b[^;\n]*['\"]\s*(?:>|\+?[wa][b+]*['\"])")
+_NAMED = re.compile(r"\b(?:(?:write|append|copy)File|createWriteStream|file_put_contents|write_text|write_bytes)|\b(?:open|fopen|unlink|rename|remove|rmtree|rmdir|rm|"
+                    r"cp|mv|mkdir|touch|truncate|symlink|copy|move|exec\w*|spawn|system|shell_exec|passthru|subprocess|qx)(?:Sync)?\s*(?=[(\"'$])|"
+                    r"\bFile\.(?:write|delete)|\bopen\b[^;\n]*['\"]\s*(?:>|\+?[wa][b+]*['\"])")
 
 
 # --- the entry -----------------------------------------------------------------------------------------------------------------
