@@ -462,6 +462,47 @@ def test_the_clone_is_config_s_engine_clone_else_the_registry_s(clones, tmp_path
 
 
 @needs_git
+@pytest.mark.parametrize("engine_at", ["another project", "the root", "the production checkout", "a declared repo"])
+def test_a_production_checkout_on_another_drive_hides_no_checkout_of_the_engine(clones, tmp_path, monkeypatch,
+                                                                                engine_at):
+    """On Windows no relative path leads from a root on C: to a checkout on D:, and os.path.relpath raises: the
+    folders of that project are looked at all the same, and the projects after it are read."""
+    git(clones.clone, "remote", "set-url", "origin", "https://github.com/ada/engine.git")
+    (tmp_path / "far").mkdir()
+    (tmp_path / "lab").mkdir()
+    here = clones.clone.as_posix()
+    root, prod, repos = {"the root": (here, "../far", ""), "the production checkout": ("../lab", here, ""),
+                         "a declared repo": ("../lab", "../far", f", repos: ['{here}']")}.get(
+                             engine_at, ("../lab", "../far", ""))
+    reg = f"lab: {{root: '{root}', production: '{prod}'{repos}}}\n"
+    if engine_at == "another project":
+        reg += f"tools: {{root: '{here}'}}\n"
+    root = brain_with(tmp_path, monkeypatch, {"repo": "ada/engine", "pin": "v1.0.0"}, reg)
+    relpath = os.path.relpath
+    production = {(tmp_path / "far").resolve(), Path(prod).resolve()} if engine_at == "the production checkout" else {
+        (tmp_path / "far").resolve()}
+
+    def drives(path, *start):
+        if Path(path).resolve() in production:
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+        return relpath(path, *start)
+    monkeypatch.setattr(os.path, "relpath", drives)
+    assert engineclone.find(root) == (clones.clone.resolve(), "")
+
+
+@needs_git
+def test_a_bad_repos_entry_beside_another_drive_stops_no_search(clones, tmp_path, monkeypatch):
+    git(clones.clone, "remote", "set-url", "origin", "https://github.com/ada/engine.git")
+    root = brain_with(tmp_path, monkeypatch, {"repo": "ada/engine", "pin": "v1.0.0"},
+                      f"lab: {{root: ., production: ../far, repos: [4]}}\ntools: {{root: '{clones.clone.as_posix()}'}}\n")
+
+    def drives(path, *start):
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+    monkeypatch.setattr(os.path, "relpath", drives)
+    assert engineclone.find(root) == (clones.clone.resolve(), "")
+
+
+@needs_git
 def test_refresh_pulls_it_unless_offline_or_no_clone(clones, tmp_path, monkeypatch, capsys):
     root = brain_with(tmp_path, monkeypatch, {"repo": "ada/engine", "pin": "v1.0.0", "clone": str(clones.clone)})
     for flags in ({"offline": True, "no_clone": False}, {"offline": False, "no_clone": True}):
