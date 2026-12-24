@@ -85,8 +85,9 @@ from any folder (`git -C` would otherwise read it inside the engine's clone).
 3. **The owner's gestures, in order**, each `[done]` or `[todo]` where the machine can tell:
    1. `sudo`: the root line.
    2. The GitHub login, a secret typed by you: `gh auth login` on your own PC; on a server or a container, a
-      fine-grained token limited to the machine's repos, with an expiry, pasted into a line that shows nothing
-      (`read -rs`) and hands it to `gh auth login --with-token`.
+      fine-grained token limited to the machine's repos, with an expiry, pasted into a line that shows nothing of it,
+      asks again until it gets one, hands it to `gh auth login --with-token` and says which login is then in place
+      (stage 2, « The GitHub token »).
    3. The installer: the machine named first (`BRAIN_MACHINE` in the file a login shell reads: `~/.bash_profile`
       when it exists, as on Fedora, else `~/.profile`; before its first ledger line; a host name that is not a plain
       name asks for `--machine`), the
@@ -125,8 +126,8 @@ Yours, in order (each typed by you, on this machine)
   done     tools: stage 0: nothing required is missing
   todo     linger: lingering off for ada: the timers would stop with your last session
            sudo loginctl enable-linger ada
-  todo     github: the login here reaches the whole account, and the recipe asks for a limited token: a fine-grained token you create at ...
-           read -rs T && printf %s "$T" | gh auth login --with-token && gh auth setup-git; unset T
+  todo     github: the login here reaches the whole account: a fine-grained token you create at ...
+           (while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git; case $(gh api -i rate_limit) in *X-Oauth-Scopes*) echo "login: the WHOLE account, not a limited token";; HTTP/?.?" 200"*) echo "login: a limited token";; *) echo "login: not known";; esac)
   ...
 The brain's (brain launch --apply)
   waits    clones: to clone into /srv/code: lab; after the GitHub login
@@ -170,7 +171,7 @@ machine with no entry gets the smallest recipe (the registry's own project, Clau
 | `projects` | the registry's projects this machine holds, beside the registry's own (always held) | the same: `brain projects clone` then plans these alone (`--project P` still names any); undeclared, it plans the whole registry, and `brain launch` the registry's own |
 | `harnesses` | the agent harnesses that work here, each with a seat; default `claude-code`, the one whose plugin and rules are checked | `brain launch` |
 | `schedules` | whether the registry's `schedules:` run here; default `true`. `false`: none, and the next install removes those it installed | `brain schedule`, `brain launch` |
-| `github` | `login` (your own PC) or `token` (a fine-grained token limited to the machine's repos, with an expiry: a server, a container). The kind, never a credential. Undeclared: any working login passes, its kind said | `brain launch` |
+| `github` | `login` (your own PC) or `token` (a fine-grained token limited to the machine's repos, with an expiry: a server, a container). The kind, never a credential. Undeclared: `login` on Windows, `token` on Linux (on a Linux PC of your own, say `login`); on macOS any working login passes, its kind said | `brain launch` |
 | `profile` | `{base, components}`, the profile this machine runs in place of `tier`; its own `profile.json` (`brain profile set`) still wins until `brain launch --apply` writes the recipe's | `brain profile`, the installer, `brain launch` |
 | `item` | the work item of this machine's launch: `brain launch` prints the `brain item set` line that records on it what is left | `brain launch` |
 | `install` | the projects' own install commands this machine needs (below) | `brain launch` |
@@ -224,7 +225,19 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   and on a settled machine a second run changes nothing.
 - **The GitHub token.** You paste it into the line the step prints, in bash: `read -rs` shows nothing as you do, the pipe
   gives it to `gh auth login --with-token`, and `gh` keeps it (on Windows, `gh auth login` asks for it, masked).
-  `brain launch` does not read, store or print the token `gh` holds. It asks GitHub through `gh` (`gh api -i
+  An empty paste, or one that does not start with `github_pat_`, is asked again: given an empty token, `gh` opens its
+  browser login, which reaches every repo of your account. If a code or a browser page appears, stop there: it is that
+  login. The line ends with the login in place, read from GitHub's answer: `a limited token`, `the WHOLE account` (when
+  GitHub refused the token, the login of before is still there) or `not known`.
+- **A login wider than the machine.** Where a token is due (`github: token`, or a Linux machine that says nothing), the
+  step stays `todo` for an account's login, a token with no expiry and a token that reads a private repo which is not
+  this machine's: the registry's own and those of its recipe's `projects`. It asks GitHub for the list of the private
+  repos the token reads and says how many are others, never which. Either cut the token's list on its GitHub page, which
+  needs no new paste, or declare the project the machine does hold. A repo renamed on GitHub counts as another until the
+  registry's remote has its new name. Public repos are not counted, not even one the token may write: any login reads
+  them. When GitHub does not say what the token reads, the step is `unknown`.
+- **What it reads of the login.** `brain launch` does not read, store or print the token `gh` holds.
+  It asks GitHub through `gh` (`gh api -i
   rate_limit`) and reads two headers of the answer: an account's login has scopes, a fine-grained token none; a token with an expiry says its date, and the plan says so
   14 days before. Make it for the repos the step names, with Contents and Pull requests read and write.
 - **A credential in the registry's `origin` URL** (a user and a token before the host) is another matter: `brain projects clone`

@@ -24,6 +24,8 @@ one. It reads the login's state from the headers GitHub answers ``gh api rate_li
 login has some, a fine-grained token none; its expiry), and prints no other word of that answer. A credential written
 in the registry's ``origin`` URL is another matter: the clones keep that URL (brain.projectclone; docs/launch.md). A notification topic
 is said set or not, never shown.
+Off the owner's own PCs it also asks GitHub for the list of the private repos the login reads, compares it with the
+machine's and says how many are others, never which.
 
 **A project's install command** (``install``) belongs to the project: the brain knows its name, its project, the
 command whose run changes nothing (``argv``), what that prints once nothing is left (``expect``) and the arguments that
@@ -67,14 +69,25 @@ OWNER, BRAIN, CHECK = "owner", "brain", "check"
 ASK_S = 20.0          # a tool asked for its state (gh, git, loginctl)
 PLAN_S = 60.0         # a project's install command, its plan
 APPLY_S = 900.0       # the same, applied
-# typed in bash: the token is read with no echo, given to gh by a pipe (printf is the shell's own: no argument shows it)
-TYPE_TOKEN = 'read -rs T && printf %s "$T" | gh auth login --with-token && gh auth setup-git; unset T'
+# typed in bash: the token is read with no echo, given to gh by a pipe (printf is the shell's own: no argument shows it).
+# Asked again until it is a fine-grained one: gh, given an empty token, opens its browser login, which reaches the whole
+# account. Then the kind of login in place is read back: an account's has a scopes header (gh writes it X-Oauth-Scopes;
+# GitHub names it X-OAuth-Scopes in every answer). In a subshell, which keeps nothing. preflight.sh and docs/launch.md
+# print the same line (a test compares them); no apostrophe in it: the record line quotes it.
+TYPE_TOKEN = ('(while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; '
+              'case $T in github_pat_*) break;; esac; done; '
+              'printf %s "$T" | gh auth login --with-token && gh auth setup-git; '
+              'case $(gh api -i rate_limit) in *X-Oauth-Scopes*) echo "login: the WHOLE account, not a limited token";; '
+              'HTTP/?.?" 200"*) echo "login: a limited token";; *) echo "login: not known";; esac)')
 SOON = timedelta(days=14)
 TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new"
 LINGER = Path("/var/lib/systemd/linger")      # systemd keeps a user's lingering as a file there
 SYSTEMD = Path("/run/systemd/system")         # there when systemd is the init
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _GITHUB = re.compile(r"^(?:https?://github\.com/|(?:ssh://)?git@github\.com[:/])(?P<slug>[^/\s]+/[^/\s]+?)(?:\.git)?/?$")
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")       # around the names of gh's headers, when the environment forces colours
+_SLUG = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+_PAGE = 100                                   # the most repos GitHub lists in one answer
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -292,7 +305,7 @@ def _when(text: str) -> datetime | None:
 
 def _headers(out: str) -> tuple[int | None, dict[str, str]]:
     """(the HTTP status, {header: value}, lowercase names) of what ``gh api -i`` prints; (None, {}) for another text."""
-    head, _, _ = out.replace("\r\n", "\n").partition("\n\n")
+    head, _, _ = _COLOUR.sub("", out).replace("\r\n", "\n").partition("\n\n")
     first, *rest = head.split("\n")
     m = re.match(r"HTTP/[\d.]+ (\d{3})\b", first)
     if not m:
@@ -319,11 +332,11 @@ def _github(c: Ctx) -> Step:
     # the token never shows as it is typed: read -s on POSIX, gh's own masked prompt on Windows
     how = ([TYPE_TOKEN] if token and not c.windows else ["gh auth login", "gh auth setup-git"])
     make = (f"a fine-grained token you create at {TOKEN_PAGE}: an expiry, only {repos}, Contents and Pull requests "
-            "read and write; " + ("the line below waits, showing nothing: paste the token, Enter" if not c.windows else
+            "read and write; " + ("the line below asks for it, showing nothing of it: paste it, Enter" if not c.windows else
                                   "gh asks for it: « Paste an authentication token »") if token else
             "your GitHub login, typed by you")
 
-    state, line, rc = _login(c, want, token)
+    state, line, rc = _login(c, want)
     if c.which("gh") is None:   # its install first: stage 0 prints it, an optional tool missing being no error there
         stage0 = _stage0(c)
         how = [*([c.typed(stage0)] if stage0 else []), *how]
@@ -341,17 +354,40 @@ def _github(c: Ctx) -> Step:
     return Step("github", OWNER, DONE, line)
 
 
-def _login(c: Ctx, want: str, token: bool) -> tuple[str, str, int | None]:
+def _ask_gh(c: Ctx, gh: str, *words: str) -> tuple[int | None, str, str, str]:
+    """``gh api`` asked (:meth:`Ctx.ask`). gh writes a device id in its state folder at its first run: it gets one of the
+    plan's own, so that a plan leaves nothing in the home."""
+    with tempfile.TemporaryDirectory(prefix="brain-launch-", ignore_cleanup_errors=True) as state:
+        return c.ask([gh, "api", *words], env={**c.env, "XDG_STATE_HOME": state, "GH_TELEMETRY": "0",
+                                               "GH_NO_UPDATE_NOTIFIER": "1"})
+
+
+def _others(c: Ctx, gh: str) -> tuple[str, str]:
+    """(what the login reads beyond this machine's repos, '' for nothing; why it is not known, '' when it is). One call,
+    one page: GitHub's list of the private repos the login reads, compared here with :func:`github_repos`; how many are
+    others is said, never which. A public repo is read by any login: none is counted, not even one the token may write."""
+    rc, out, _, why = _ask_gh(c, gh, f"user/repos?visibility=private&per_page={_PAGE}", "--jq", ".[].full_name")
+    names = out.splitlines()
+    if rc != 0 or not all(_SLUG.fullmatch(n) for n in names):   # nothing of the answer is shown
+        return "", why or f"GitHub did not say which private repos the token here reads (exit {rc})"
+    mine = {r.lower() for r in github_repos(c)}
+    extra = sum(1 for n in names if n.lower() not in mine)
+    more = " or more" if len(names) >= _PAGE else ""
+    return (f"reads {extra}{more} private repo(s) that are not this machine's" if extra else ""), ""
+
+
+def _login(c: Ctx, want: str) -> tuple[str, str, int | None]:
     """(done, todo or unknown; what is said of it; gh's exit code) of the login gh holds here, asked of GitHub itself:
-    only its status and two headers are read, never a credential."""
+    its status, two headers and, for a limited token, the list of :func:`_others` are read, never a credential.
+
+    ``want`` is the kind it should be ('' when the recipe says none, and the system is not Windows, an owner's PC). A
+    machine that should hold a token, and a Linux one that says nothing, is held to it: an account's login, a token that
+    reads more than the machine's repos or one with no expiry is a gesture left."""
     gh = c.which("gh")
     if gh is None:
         return TODO, ("gh is not installed (" + ("cli.github.com" if c.windows else "stage 0 prints its install, no sudo: "
                                                  "docs/launch.md") + "); install it first, then"), None
-    with tempfile.TemporaryDirectory(prefix="brain-launch-", ignore_cleanup_errors=True) as state:
-        # gh writes a device id in its state folder at its first run: a plan leaves nothing in the home
-        rc, out, err, why = c.ask([gh, "api", "-i", "rate_limit"], env={
-            **c.env, "XDG_STATE_HOME": state, "GH_TELEMETRY": "0", "GH_NO_UPDATE_NOTIFIER": "1"})
+    rc, out, err, why = _ask_gh(c, gh, "-i", "rate_limit")
     status, headers = _headers(out)
     if rc is None:
         return UNKNOWN, why, None
@@ -364,11 +400,17 @@ def _login(c: Ctx, want: str, token: bool) -> tuple[str, str, int | None]:
                          + (f", HTTP {status}" if status else "") + ")"), rc
     scoped = "x-oauth-scopes" in headers   # an account's login or a classic token; a fine-grained one has no scopes
     raw = headers.get("github-authentication-token-expiration", "")
-    if token and scoped and want:
-        return TODO, "the login here reaches the whole account, and the recipe asks for a limited token", rc
-    if token and not raw and want:
-        return TODO, "the token here has no expiry, and the recipe asks for one", rc
-    return DONE, _said_of_login(c, scoped, raw, want), rc
+    said = _said_of_login(c, scoped, raw, want)
+    if want == "login" or not want and not c.linux:
+        return DONE, said, rc
+    if scoped:
+        return TODO, "the login here reaches the whole account" + (
+            "" if want else f" (your own PC? Say so: config.json hosts.{c.me}.github: login)"), rc
+    others, why = _others(c, gh)
+    wrong = " and ".join(w for w in (others, "" if raw else "has no expiry") if w)
+    if wrong:   # said together: one new token settles both
+        return TODO, f"the token here {wrong}" + (f" ({why})" if why else ""), rc
+    return (UNKNOWN, why, rc) if why else (DONE, f"{said}; it reads no other private repo", rc)
 
 
 def _said_of_login(c: Ctx, scoped: bool, raw: str, want: str) -> str:
@@ -379,7 +421,7 @@ def _said_of_login(c: Ctx, scoped: bool, raw: str, want: str) -> str:
                    ", with an expiry this engine does not read" if raw else "" if scoped else ", with no expiry")
     if expires and expires - _now() <= SOON:
         line += f" ({max((expires - _now()).days, 0)} day(s) left: make the next one)"
-    if not want:
+    if not want and not c.linux:
         line += f" (hosts.{c.me}.github does not say which it should be; a limited token off your own PCs)"
     return line
 
