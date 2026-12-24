@@ -1,5 +1,6 @@
 import errno
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from brain import graph, notes, stateio
+from brain import graph, notes, shutdown, stateio
 
 JOURNAL = "# Journal\n\nOne entry per day.\n\n## 2026-10-31 — Old day\n\n- done\n"
 LOG = ("# Decisions\n\n## 2026-10-30 — Old rule (ADR)\n\n**Context.** c\n\n**Décision.** d\n\n"
@@ -241,7 +242,7 @@ def test_a_folder_that_takes_no_new_file_is_no_new_refusal(tmp_path):
 
 
 def test_a_file_a_reader_holds_open_is_written(tmp_path):
-    """Windows refuses to replace it for as long as it is open: written in place after a second, as before."""
+    """Windows refuses to replace it for as long as it is open: written in place, as before."""
     f = tmp_path / "work.yaml"
     f.write_bytes(OLD)
     code = "import sys; f = open(sys.argv[1], 'rb'); print('open', flush=True); sys.stdin.read()"
@@ -278,13 +279,56 @@ def test_a_disk_that_syncs_no_file_is_no_new_refusal(tmp_path, monkeypatch):
 
 
 def test_a_name_with_no_room_for_a_longer_one_is_written(tmp_path):
-    f = tmp_path / ("w" * 240 + ".yaml")
+    f = tmp_path / ("w" * 250 + ".yaml")   # 255 characters: whatever the process's number
     try:
         f.write_bytes(OLD)
     except OSError:
         pytest.skip("no name that long here")
     notes.write(f, NEW)
     assert f.read_bytes() == NEW.encode() and _listing(tmp_path) == [f.name]
+
+
+def test_a_move_refused_waits_for_nobody(tmp_path, monkeypatch):
+    """What another program saves in the meantime would be written over with a text built from what we read before."""
+    f, waited = tmp_path / "work.yaml", []
+    f.write_bytes(OLD)
+    _no_replace(monkeypatch)
+    monkeypatch.setattr(stateio.time, "sleep", waited.append)
+    notes.write(f, NEW)
+    assert f.read_bytes() == NEW.encode() and waited == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="groups and access lists of POSIX")
+@pytest.mark.parametrize("held", ["another group's", "an access list"])
+def test_a_file_whose_rights_a_new_one_would_lose_is_written_in_place(tmp_path, monkeypatch, held):
+    f = tmp_path / "work.yaml"
+    f.write_bytes(OLD)
+    if held == "another group's":   # one this user is not in: a new file could not be given to it
+        monkeypatch.setattr(os, "getgroups", lambda: [])
+        monkeypatch.setattr(os, "getegid", lambda: f.stat().st_gid + 1)
+    else:
+        monkeypatch.setattr(os, "listxattr", lambda path, **kw: ["system.posix_acl_access"], raising=False)
+    before = f.stat().st_ino
+    notes.write(f, NEW)
+    assert f.stat().st_ino == before and f.read_bytes() == NEW.encode() and _listing(tmp_path) == ["work.yaml"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="groups of POSIX")
+def test_a_signal_during_the_move_does_not_change_the_group(tmp_path, monkeypatch):
+    other = [g for g in os.getgroups() if g != os.getegid()]
+    if not other:
+        pytest.skip("a user of one group")
+    f, move = tmp_path / "work.yaml", os.replace
+    f.write_bytes(OLD)
+    os.chown(f, -1, other[0])
+
+    def replace(src, dst):
+        os.kill(os.getpid(), signal.SIGTERM)
+        return move(src, dst)
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(shutdown.Stopped), shutdown.graceful():
+        notes.write(f, NEW)
+    assert f.read_bytes() == NEW.encode() and f.stat().st_gid == other[0]
 
 
 @pytest.mark.parametrize("cut", [0, 40, None])

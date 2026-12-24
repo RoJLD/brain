@@ -359,16 +359,13 @@ def import_ledger(root: Path, kinds=("ar", "ddr"), session: str = "", since: str
     """The ledger's records written to the repo; {kind: how many}. ``dry_run``: how many would be, nothing written."""
     counts = {}
     for kind in kinds:
-        n, would = 0, set()   # would: the ids an earlier line of a dry run stands for
+        got: set[str] = set()   # the ids written, or that would be
         for rec in ledger_records(kind, session, since):
-            if kind == "ddr" and record_path(root, "ddr", rec).exists():
-                continue
-            if dry_run and rec.get("id") in would:
+            if kind == "ddr" and (record_path(root, "ddr", rec).exists() or rec["id"] in got):
                 continue
             if write(root, kind, rec, dry_run=dry_run) is not None:
-                would.add(rec["id"])
-                n += 1
-        counts[kind] = n
+                got.add(rec["id"])
+        counts[kind] = len(got)
     return counts
 
 

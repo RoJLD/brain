@@ -57,37 +57,44 @@ _DISK = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO})
 def write(path: Path, text: str, nl: str = "\n") -> None:
     """``text`` into ``path``, its lines ended by ``nl``, in one step (brain.stateio.write_atomic): a write refused, cut
     or interrupted leaves the file as it was. A symbolic link is written through, and the file keeps its mode and its
-    group. One that cannot be replaced (tried again for a second when the system refuses it), or whose replacement would
-    be another file (another user's, of several names, no regular one), is written in place."""
+    group. One that cannot be replaced, or whose replacement would be another file (:func:`_replaceable`), is written in
+    place, at once: what another program saved while we waited would be lost under a text that does not hold it."""
     path = Path(os.path.realpath(path)) if path.is_symlink() else path
     text = text.replace("\n", nl)
     old = _replaceable(path)
     if old is not False:
         try:
-            stateio.write_atomic(path, text, keep_mode=True)
+            with shutdown.critical():   # the new file and its group: a signal waits for both
+                stateio.write_atomic(path, text, keep_mode=True, tries=1)
+                if old and os.name != "nt" and path.stat().st_gid != old.st_gid:
+                    with contextlib.suppress(OSError):
+                        os.chown(path, -1, old.st_gid)
+            return
         except OSError as exc:
             if exc.errno in _DISK:
                 raise
-        else:
-            if old and os.name != "nt" and path.stat().st_gid != old.st_gid:
-                with contextlib.suppress(OSError):   # a group this user is not in
-                    os.chown(path, -1, old.st_gid)
-            return
     _in_place(path, text.encode("utf-8"))
 
 
 def _replaceable(path: Path) -> os.stat_result | None | bool:
-    """The stat of the file a new one may take the place of, None when there is none yet; False when ``path`` is to be
-    written as it is, by a plain write which says itself what is wrong (a folder that is not there, a read-only
-    file)."""
+    """The stat of the file a new one may take the place of, None when there is none yet. False when ``path`` is to be
+    written as it is: a file of another user, of a group this one is not in, with an access list or several names, no
+    regular file; or one the plain write refuses, and says why (a folder that is not there, a read-only file)."""
     try:
         st = path.lstat()
     except FileNotFoundError:
         return None if path.parent.is_dir() else False
     except OSError:
         return False
-    ours = os.name == "nt" or st.st_uid == os.geteuid()
-    return st if ours and stat.S_ISREG(st.st_mode) and st.st_nlink <= 1 and os.access(path, os.W_OK) else False
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1 or not os.access(path, os.W_OK):
+        return False
+    if os.name != "nt" and (st.st_uid != os.geteuid() or st.st_gid not in (os.getegid(), *os.getgroups())):
+        return False
+    listed: list[str] = []
+    if hasattr(os, "listxattr"):   # Linux
+        with contextlib.suppress(OSError):
+            listed = os.listxattr(path)
+    return False if "system.posix_acl_access" in listed else st
 
 
 def _in_place(path: Path, data: bytes) -> None:

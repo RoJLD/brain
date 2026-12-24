@@ -146,6 +146,19 @@ def test_an_import_run_dry_counts_and_writes_nothing(store, brain_home, capsys, 
     assert cli.main([*argv, "--dry-run"]) == 0 and "would import 0 " in capsys.readouterr().out
 
 
+def test_a_dry_import_stops_where_the_import_does(store, brain_home):
+    """An action said twice, the second time not valid: both refuse it."""
+    ledger = brain_home / "ledger"
+    ledger.mkdir(parents=True, exist_ok=True)
+    ar = {"v": 1, "id": "ar-2026-10-30-push-demo-a", "kind": "push", "at": "2026-10-30T10:00:00Z", "repo": "ada/demo",
+          "branch": "a", "session": {"id": "s-1", "tool": "claude-code"}, "source": "hook"}
+    bad = {k: v for k, v in ar.items() if k != "repo"}
+    (ledger / "ar-2026-10.jsonl").write_text(json.dumps(ar) + "\n" + json.dumps(bad) + "\n", encoding="utf-8")
+    for dry_run in (True, False):
+        with pytest.raises(SystemExit, match="missing 'repo'"):
+            records.import_ledger(_root(store), ("ar",), dry_run=dry_run)
+
+
 def test_a_dry_import_of_an_empty_store_makes_no_folder(tmp_path, brain_home):
     ledger = brain_home / "ledger"
     ledger.mkdir(parents=True, exist_ok=True)
