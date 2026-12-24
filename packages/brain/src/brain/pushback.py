@@ -13,7 +13,7 @@ Two layers, the machine's first:
 read is no state: the card's default holds, and :attr:`Switch.note` says why.
 
 The switch is the owner's gesture (brain.gestures): :func:`switch` refuses an agent's session, as the command does, and
-the guards refuse a session's write into the file or its folder (brain.guards).
+the guards refuse a session's write into the file, and a move or a removal of its folder (brain.guards).
 """
 
 from __future__ import annotations
@@ -116,6 +116,8 @@ def switch(word: str, days: int, card: dict, today: date) -> Switch:
     kept = {k: v for k, v in st.data.items() if k not in KEYS}
     try:
         stateio.save(st, {**kept, **new, "at": transcript.iso(faults.now())})
-    except stateio.StateError as exc:
-        raise PushbackError(str(exc)) from exc
+    except stateio.StateError as exc:   # it ends with « nothing written », which the command says itself
+        raise PushbackError(re.sub(r"[;:] nothing written$", "", str(exc))) from exc
+    except OSError as exc:   # no permission, a full disk: the state is as it was
+        raise PushbackError(f"{st.path} cannot be written ({exc.strerror or type(exc).__name__})") from exc
     return current(card, today)

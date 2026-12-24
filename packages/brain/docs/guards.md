@@ -1365,7 +1365,8 @@ and each call it lets through one more (`"decision": "overridden"`, `"by": "allo
 0.5.0 (no `checks`) lifts every check but `stale` until it ends.
 
 The guards refuse `brain usage allow` to a session, and any write of its file (`<BRAIN_HOME>/usage/allow.json`).
-They refuse `brain owner pushback` and any write of its file or folder (`<BRAIN_HOME>/owner/pushback.json`) in the same way.
+They refuse `brain owner pushback` too, a write of its file (`<BRAIN_HOME>/owner/pushback.json`) and a move or a removal
+of its folder, category `profile`: not on a floor-only machine, since the switch lifts no guard.
 `BRAIN_GUARD_ALLOW=usage` in Claude Code's environment lifts every check, for every session started with it;
 `BRAIN_GUARD_ALLOW=usage:CHECK` that one only.
 
@@ -1396,7 +1397,8 @@ U+0085), `~` alone or before a `/` as the user's folder (`~x/y` and `~\y` are na
 variable expanded, and on Windows Git Bash's `/c/x` as `C:/x` (a lone `/c` is `\c`), the call's working folder too
 (`brain.guards.tool_path`).
 Every guard that judges an edit's path reads it so: the production checkouts, the owner guard's override files (the
-usage allow file, the chain roots, the desktop app's session files) and the locked floor's config.json.
+usage allow file, the chain roots, the desktop app's session files), the push-back's switch and the locked floor's
+config.json.
 
 The refusal names the owner and the key; `BRAIN_GUARD_ALLOW=owner` (or `owner:token`) lifts it for the owner. Nothing
 is queued: the owner reads their own token in their own terminal.

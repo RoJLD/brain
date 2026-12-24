@@ -403,7 +403,9 @@ def write_atomic(path: Path, text: str, *, keep_mode: bool = False) -> None:
     try:
         with shutdown.critical():   # a signal waits for the file to be replaced (brain.shutdown)
             with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-                if keep_mode and path.exists():   # before a word of it is written
+                # before a word of it is written; Windows' only bit is read-only, which would keep the copy from being
+                # removed when the move is refused
+                if keep_mode and os.name != "nt" and path.exists():
                     os.chmod(tmp, path.stat().st_mode & 0o777)
                 if fault == "disk-full":   # half of it written, then no room left
                     fh.write(text[: len(text) // 2])

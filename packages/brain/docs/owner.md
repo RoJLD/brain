@@ -235,7 +235,7 @@ When a request is one of the priority's `detours`, a session is meant to propose
 and the owner then chooses. The switch says whether it does, in two layers, the machine's first:
 
 1. **this machine's state**, `$BRAIN_HOME/owner/pushback.json`, written by `brain owner pushback` alone (the
-   guards refuse a session's write into the file or its folder): no commit, and
+   guards refuse a session's write into the file, and a move or a removal of its folder): no commit, and
    nothing for the other machines;
 2. **the card's `pushback`**, the tracked default for every machine (`brain owner set pushback.state on`, or `off`). A
    card without it reads `on`.

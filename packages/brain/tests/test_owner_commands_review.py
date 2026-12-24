@@ -12,7 +12,7 @@ import time
 from datetime import date
 
 import pytest
-from brain import cli, decisions, gestures, guards, owner, owneredit, pushback
+from brain import cli, decisions, gestures, guards, owner, owneredit, pushback, stateio
 
 from conftest import run_git
 
@@ -96,6 +96,53 @@ def test_a_card_kept_private_stays_private(ada, capsys):
     assert f.stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.skipif(os.name == "nt", reason="permission bits")
+def test_a_write_keeps_the_files_mode_only_when_asked(tmp_path):
+    f = tmp_path / "card.yaml"
+    stateio.write_atomic(f, "a", keep_mode=True)   # no file yet: the umask's
+    fresh = f.stat().st_mode & 0o777
+    f.chmod(0o640 if fresh != 0o640 else 0o604)   # group bits too
+    kept = f.stat().st_mode & 0o777
+    stateio.write_atomic(f, "b", keep_mode=True)
+    assert f.stat().st_mode & 0o777 == kept
+    stateio.write_atomic(f, "c")
+    assert f.stat().st_mode & 0o777 == fresh and f.read_text(encoding="utf-8") == "c"
+
+
+@pytest.mark.parametrize("argv", [("owner", "pushback", "off"), ("owner", "set", "goals.short", "rest")])
+def test_a_full_disk_names_the_file_and_an_error_after_the_write_is_no_refusal(ada, capsys, monkeypatch, argv):
+    def full(*a, **k):
+        raise OSError(28, "No space left on device", "card.yaml.123.tmp")
+    with monkeypatch.context() as m:
+        m.setattr(stateio, "write_atomic", full)
+        code, _, err = _run(ada, capsys, *argv)
+    assert code == 2 and "No space left on device" in err and ".tmp" not in err and err.count("nothing written") == 1
+    monkeypatch.setattr("builtins.print", full)   # a closed pipe: the file is written, « nothing written » would lie
+    with pytest.raises(OSError):
+        cli.main(["--root", str(ada), *argv])
+    monkeypatch.undo()
+
+
+def test_a_newer_brains_state_is_refused_in_one_sentence(ada, capsys):
+    f = pushback.state_file()
+    f.parent.mkdir(parents=True)
+    f.write_text('{"v": 2, "state": "off"}', encoding="utf-8")
+    code, _, err = _run(ada, capsys, "owner", "pushback", "on")
+    assert code == 2 and "brain update" in err and err.count("nothing written") == 1
+
+
+def test_a_floor_only_machine_holds_neither_the_command_nor_its_file(tmp_path, monkeypatch):
+    """The floor keeps what lifts a guard; the switch lifts none, so a Write and a redirection pass alike there."""
+    from test_floor import config, payload
+    calls = [payload("Bash", tmp_path, command=f"echo x > {pushback.state_file().as_posix()}"),
+             payload("Write", tmp_path, file_path=pushback.state_file().as_posix(), content="{}")]
+    config(tmp_path, monkeypatch, only=True)
+    monkeypatch.setattr(guards.floor, "unlocked", lambda *a, **k: "")   # a lock that holds (test_floor_watched's)
+    assert [list(guards.refusals(c)) for c in calls] == [[], []]
+    allow = (pushback.state_file().parents[1] / "usage" / "allow.json").as_posix()   # what does lift one is held
+    assert list(guards.refusals(payload("Write", tmp_path, file_path=allow, content="{}")))
+
+
 # --- the card of a worktree ---
 
 @pytest.mark.parametrize("var", ["BRAIN_CONFIG", "BRAIN_PERSONAL", "CLAUDE_BRAIN_DIR"])
@@ -117,6 +164,21 @@ def test_a_worktree_of_the_brain_has_its_own_card_whatever_a_variable_names(ada,
     assert _run(wt, capsys, "owner", "set", "priority.now", "hire a baker")[0] == 0
     assert owner.read_card(wt).data["priority"]["now"] == "hire a baker"
     assert (ada / owner.CARD).read_bytes() == before
+
+
+def test_a_folder_with_a_config_of_its_own_is_no_checkout_of_the_brain(ada, tmp_path):
+    run_git(ada, "init", "-q", "-b", "main")
+    shop, twin, bare = ada / "apps" / "shop", tmp_path / "twin", tmp_path / "bare"
+    for folder in (shop, twin):
+        folder.mkdir(parents=True)
+        (folder / "config.json").write_text("{}", encoding="utf-8")
+    run_git(twin, "init", "-q", "-b", "main")   # another repo, with a config.json
+    run_git(ada, "add", "-A")
+    run_git(ada, "commit", "-q", "-m", "ada")
+    run_git(ada, "worktree", "add", "-q", str(bare), "-b", "bare")
+    (bare / "config.json").unlink()             # the brain's repo, without one
+    for folder in (shop, twin, bare):
+        assert owner.card_file(folder) == ada / owner.CARD and not owner.is_home(folder), folder.name
 
 
 def test_brain_check_warns_in_the_cards_brain_only_and_never_fails_for_it(ada, tmp_path, capsys, monkeypatch):
@@ -151,6 +213,21 @@ def test_the_accept_line_is_read_alike_by_both_shells(tmp_path, shell):
     argv = [exe, "-NoProfile", "-Command", call] if shell == "pwsh" else [exe, "-c", call]
     out = subprocess.run(argv, capture_output=True, timeout=60)
     assert json.loads(out.stdout.decode("utf-8")) == ["--add", "constraints", "--", *VALUES], out.stderr
+
+
+@pytest.mark.parametrize("char", list('$`\\!"\u201c\u201d\u201e'))
+def test_an_apostrophe_beside_a_character_double_quotes_do_not_hold_gets_two_lines(char):
+    line = owneredit._command("goals.short", [f"l'or {char}x"], False)
+    assert line.startswith("in bash, ") and f"in PowerShell 7, brain owner set goals.short 'l''or {char}x'" in line
+
+
+@pytest.mark.parametrize("char", list("'\u2018\u2019\u201a\u201b"))
+def test_every_quote_powershell_reads_is_doubled(char):
+    assert owneredit._command("goals.short", [f"l{char}or $x"], False).endswith(f"'l{char}{char}or $x'")
+
+
+def test_a_double_quote_is_never_left_inside_the_common_form():
+    assert owneredit._quoted('an "open" day') == "" and owneredit._quoted("a $5 day") == "'a $5 day'"
 
 
 def test_a_value_no_single_form_can_quote_gets_a_line_for_each_shell():
@@ -189,6 +266,7 @@ def test_a_list_that_holds_no_text_is_changed_and_said(ada, capsys, body, field,
     ("[\n    tea,   # since 2010\n    blending   # the best\n  ]",
      "[\n    tea,   # since 2010\n    blending, baking   # the best\n  ]"),
     ("[tea, blending,]", "[tea, blending, baking,]"), ("[]", "[baking]"),
+    ("[\n    # nothing yet\n  ]", "[\n    # nothing yet\n  baking]"),
 ])
 def test_adding_to_a_bracketed_list_keeps_its_comments(ada, before, after):
     body = "level:\n  masters: {}\n  discovering: [kilns]\n"

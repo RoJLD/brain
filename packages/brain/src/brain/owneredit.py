@@ -175,9 +175,9 @@ def _put(text: str, keys: list[str], value, fresh: list | None) -> str:
         if fresh:
             return _after(text, end, "".join(f"{lead}- {_scalar(v)}" for v in fresh))
         return text[:start] + lead.join(f"- {_scalar(v)}" for v in value) + text[end:]
-    if fresh and node.value:   # after the last value, before the comment that may follow it
-        at = _end(text, node.value[-1])
-        return text[:at] + "".join(f", {_scalar(v)}" for v in fresh) + text[at:]
+    if fresh:   # after the last value, before the comment that may follow it; in an empty list, before its ]
+        at = _end(text, node.value[-1]) if node.value else node.end_mark.index - 1
+        return text[:at] + (", " if node.value else "") + ", ".join(map(_scalar, fresh)) + text[at:]
     return text[:start] + (" " if start == end else "") + _render(value) + text[end:]
 
 

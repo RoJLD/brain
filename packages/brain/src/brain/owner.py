@@ -255,9 +255,16 @@ def card_file(root: Path) -> Path:
 
 
 def _same_brain(root: Path, home: Path) -> bool:
-    """Whether ``root`` is a checkout of the brain at ``home``: it holds a config.json, in the same git repo."""
+    """Whether ``root`` is a checkout of the brain at ``home``: it holds a config.json, in the same git repo and at the
+    same place in it (an app's folder of that repo, with a config.json of its own, is none)."""
     main = paths.main_checkout(root) if (root / config.FILE).is_file() else None
-    return main is not None and main == paths.main_checkout(home)
+    return main is not None and main == paths.main_checkout(home) and _place(root) == _place(home)
+
+
+def _place(folder: Path) -> str:
+    """Where ``folder`` stands in its checkout: ``.`` at its top."""
+    top = paths.worktree_top(folder) or paths.main_checkout(folder)   # a linked worktree's, else the main checkout's
+    return os.path.relpath(folder.resolve(), top.resolve()) if top else str(folder)
 
 
 def is_home(root: Path) -> bool:

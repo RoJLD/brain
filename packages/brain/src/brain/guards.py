@@ -2966,7 +2966,7 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
     """(category, reason, request) for a call that does what only the owner does, else None: a command of a
     never-grantable category, a file that starts something on its own (scheduled), the scheduled-tasks tools, or the
     guards' override set for later sessions, the usage allow file, the chain roots and the desktop app's session files
-    (check override). The reasons name the owner (config.owner_of)."""
+    (check override), this machine's switch of the push-back (check profile). The reasons name the owner (config.owner_of)."""
     shell = "powershell" if powershell else "bash"
     if tool in EDIT_TOOLS:
         target = _edit_target(inp, tool, cwd)
@@ -5819,8 +5819,7 @@ def check_override(cmds, powershell: bool = False, command: str = ""):
     if what:
         return ("override", f"{what} refused: the desktop app writes its session files, which the guards read to let "
                             f"Remote Control and archive_session through; a session writes none", None)
-    what = _pushback_write(cmds, sub)
-    return _pushback_refusal(what) if what else None
+    return None   # the push-back's switch lifts no guard: check_owner's alone, like its command (category profile)
 
 
 def floor_settings(cfg) -> dict:
