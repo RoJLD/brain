@@ -186,6 +186,15 @@ def test_a_record_of_an_unexpected_shape_is_skipped_not_the_transcript():
     assert asks.read([owner("x"), wrap("Go?"), *bad])["text"] == "Go?"
 
 
+def test_a_question_that_is_not_valid_text_does_not_hide_the_others(projects, brain_home):
+    """Half of an emoji, which JSON holds and UTF-8 refuses: the cache is written, and read back."""
+    write(projects / "s1.jsonl", [owner("x"), wrap("Ship \ud83d now?", at="2026-12-08T11:04:00Z")])
+    write(projects / "s2.jsonl", [owner("x"), wrap("Go?", at="2026-12-08T11:05:00Z")])
+    for _ in range(2):
+        assert [r["text"] for r in asks.recent(7)] == ["Ship \ud83d now?", "Go?"]
+    assert asks.cache_file().is_file()
+
+
 def test_a_cache_entry_of_another_shape_is_read_again(projects, brain_home):
     f = write(projects / "s1.jsonl", [owner("x"), wrap("Go?")])
     st = f.stat()
@@ -275,7 +284,44 @@ HARD = [
     peer(), notice(), notice(origin="sdk", text="run"), {"type": "queue-operation", "content": "yes"},
     # a record that names another kind beside its own, or holds another record
     {**queued("human", "oui"), "seenBy": "assistant"}, {**said("Shall I?"), "about": result("q1")},
+    {**owner("oui"), "about": result("t9")}, {"about": result("t9"), **owner("oui")},
+    # as Claude Code writes them, their kind after other keys: the first "type" of the line is a block's or another's
+    {"parentUuid": "p", "message": said("Shall I?")["message"], "type": "assistant"},
+    {"parentUuid": "p", "origin": {"kind": "human", "type": "typed"}, **owner("oui")},
+    notice(origin="sdk", text="run"), notice(origin="sdk", text="run"),
 ]
+
+
+def escaped(rec, word):
+    """``rec`` as one line of JSON, the first letter of the string ``word`` spelled with an escape."""
+    line = json.dumps(rec, separators=(",", ":"))
+    assert f'"{word}"' in line
+    return line.replace(f'"{word}"', f'"\\u{ord(word[0]):04x}{word[1:]}"')
+
+
+@pytest.mark.parametrize("before, rec, word, want", [
+    ([owner("x")], question("q1"), "AskUserQuestion", "question"),
+    ([owner("x")], wrap("Go?"), WRAP, "wrap-up"),
+    ([owner("x")], said("Shall I?"), "assistant", "closing"),
+    ([owner("x")], said("Shall I?"), "text", "closing"),
+    ([owner("x"), wrap("Go?")], owner("yes"), "user", None),
+    ([owner("x"), wrap("Go?")], queued("human", "oui"), "queued_command", None),
+    ([owner("x"), question("q1")], answer("q1"), "q1", None),
+])
+def test_a_name_spelled_with_an_escape_is_read(projects, before, rec, word, want):
+    f = write(projects / "s1.jsonl", before)
+    with open(f, "a", encoding="utf-8") as fh:
+        fh.write(escaped(rec, word) + "\n")
+    assert (asks.pending(f) or {}).get("kind") == want
+
+
+def test_a_tools_id_that_is_no_text_never_hides_the_question(projects):
+    """A lone surrogate in an id: json.loads accepts it, UTF-8 does not. The question waits until its own answer."""
+    recs = [owner("x"), question("q\ud800"), call(), result()]
+    assert asks.pending(write(projects / "s1.jsonl", recs))["text"] == "Which host first?"
+    assert asks.pending(write(projects / "s2.jsonl", [*recs, answer("q\ud800")])) is None
+    quoted = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": 'q"1'}]}}
+    assert asks.pending(write(projects / "s3.jsonl", [owner("x"), question('q"1'), quoted])) is None
 
 
 def test_what_is_left_unparsed_never_changes_the_answer(projects, monkeypatch):
@@ -285,7 +331,7 @@ def test_what_is_left_unparsed_never_changes_the_answer(projects, monkeypatch):
     rng = random.Random(7)
     kinds = [*HARD, queued("human", "oui"), queued("peer", "Another Claude session: go"), *requests(1, kb=1)]
     f = projects / "s1.jsonl"
-    answers = set()
+    answers, short = set(), 0
     for i in range(400):
         recs = [owner("x"), *rng.choices(kinds, k=rng.randint(1, 14))]
         sep = (",", ":") if i % 2 else (", ", ": ")
@@ -296,8 +342,88 @@ def test_what_is_left_unparsed_never_changes_the_answer(projects, monkeypatch):
         assert r.end() == want, recs
         monkeypatch.setattr(asks, "TAILS", (rng.randint(50, 3000),))
         tail = f.read_bytes()[-asks.TAILS[0]:].split(b"\n")[1 if f.stat().st_size > asks.TAILS[0] else 0:]
-        whole = asks._read([json.loads(x) for x in tail if x.strip()])
-        out = whole.end()
-        assert asks.pending(f) == (out if whole.decided else want)
+        r, cut = asks._scan(f, asks.TAILS[0])
+        assert r.end() == asks._read([json.loads(x) for x in tail if x.strip()]).end(), recs
+        assert asks.pending(f) == want, recs   # a tail answers as the whole file, or more is read
         answers.add((want or {}).get("kind"))
-    assert answers == {None, "wrap-up", "question", "closing"}
+        short += cut and r.settled
+    assert answers == {None, "wrap-up", "question", "closing"} and short > 50
+
+
+def test_a_tail_of_program_prompts_does_not_hide_a_closing_question(projects, monkeypatch):
+    """In the tail alone the session looks like a program's, whose questions nobody reads; the owner wrote before it."""
+    sdk = notice(origin="sdk", text="run")
+    recs = [owner("x"), *[notice() for _ in range(9)], sdk, question("q1"), answer("q1"), sdk, said("Shall I?")]
+    monkeypatch.setattr(asks, "TAILS", (1200,))
+    for more in ([], [notice()], [notice(), said("Done.")]):   # the question last, or behind an interactive turn
+        f = write(projects / "s1.jsonl", recs + more)
+        assert f.stat().st_size > 2400
+        assert (asks.pending(f) or {}).get("text") == "Shall I?", more
+
+
+def test_a_tail_that_settles_answers_as_the_whole_file(projects):
+    """Every cut of thousands of transcripts that programs mostly drive, the records fed as they are."""
+    import random
+    rng, sdk = random.Random(11), notice(origin="sdk", text="run")
+    kinds = [*[sdk, question("q1"), answer("q1"), said("Shall I?")] * 3, notice(), peer(), said("Done."), wrap(),
+             queued("human", "oui"), wrap("Go?"), owner("yes")]
+    settled = 0
+    for _ in range(4000):
+        recs = [owner("x") if rng.random() < .6 else sdk, *rng.choices(kinds, k=rng.randint(2, 12))]
+        want = asks.read(recs)
+        for i in range(1, len(recs)):
+            r = asks._read(recs[i:])
+            out = r.end()
+            assert not r.settled or out == want, (recs[:i], recs[i:])
+            settled += r.settled
+    assert settled > 5000
+
+
+def test_the_answer_to_an_older_question_does_not_settle_what_was_asked_since(projects, monkeypatch):
+    """A question tool, then a closing question that the tail drops, then the first one's answer: the second waits."""
+    sdk = notice(origin="sdk", text="run")
+    program = [sdk, question("q1"), said("Shall I?"), sdk, answer("q1"), sdk]
+    size = write(projects / "s1.jsonl", program).stat().st_size
+    assert asks.pending(projects / "s1.jsonl") is None   # a program's alone: nobody reads its closing question
+    monkeypatch.setattr(asks, "TAILS", (size + 20,))   # the program's part, and the end of the record before it
+    assert asks.pending(write(projects / "s2.jsonl", [owner("x"), notice(), *program]))["text"] == "Shall I?"
+
+
+def test_a_tail_that_decides_is_all_that_is_read(projects, monkeypatch):
+    """From its first whole record on, never the start of the file nor the end of the record the cut fell in."""
+    seen, real = [], asks._parsed
+
+    def parsed_(raw):
+        seen.append(raw)
+        return real(raw)
+    monkeypatch.setattr(asks, "_parsed", parsed_)
+    monkeypatch.setattr(asks, "TAILS", (800,))
+    before = [owner("x"), wrap("Old?"), *[owner(f"no {i}") for i in range(20)]]
+    program = [notice(origin="sdk", text="run"), question("q1"), answer("q1"), said("Done.")]   # it asks nothing
+    for last, want in (([wrap("Go?")], "Go?"), (program, None)):
+        seen.clear()
+        assert (asks.pending(write(projects / "s1.jsonl", before + last)) or {}).get("text") == want
+        assert 1 < len(seen) < 7 and all(raw.startswith(b"{") for raw in seen)
+        assert last is not program or not any(b'"human"' in raw for raw in seen)   # the program's part alone
+
+
+def test_a_tools_result_is_parsed_only_while_its_question_is_open(projects, parsed):
+    results = [r for i in range(9) for r in (call(tid=f"t{i}"), result(f"t{i}"))]
+    f = write(projects / "s1.jsonl", [owner("x"), *results, question("q1"), *results, answer("q1"), *results])
+    parsed.clear()
+    assert asks.pending(f) is None and parsed.count("user") == 2   # the owner's message, the answer
+
+
+def test_a_line_still_being_written_is_skipped(projects):
+    f = write(projects / "s1.jsonl", [owner("x"), wrap("Go?")])
+    with open(f, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(owner("yes"))[:-9])
+    assert asks.pending(f)["text"] == "Go?"
+
+
+def test_the_folder_is_the_last_one_the_session_ran_in(projects):
+    f = write(projects / "s1.jsonl", [owner("x")], cwd="E:/lab")
+    with open(f, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({**wrap("Go?"), "cwd": "E:/lab/.claude/worktrees/y"}) + "\n")
+        fh.write(json.dumps({"type": "summary", "about": "cwd"}) + "\n")
+    assert asks._cwd(f) == "E:/lab/.claude/worktrees/y"
