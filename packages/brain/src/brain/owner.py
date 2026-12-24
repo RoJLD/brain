@@ -659,7 +659,7 @@ def stale_priority(data: dict, today: date) -> int | None:
 
 
 def _ahead(day: date | None, today: date) -> bool:
-    """Whether ``day`` is to come on every machine: it is already tomorrow on one further east."""
+    """Whether ``day`` is to come, tomorrow left out: it has begun on a machine further east."""
     return day is not None and (day - today).days > 1
 
 

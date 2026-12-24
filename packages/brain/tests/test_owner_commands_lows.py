@@ -64,8 +64,9 @@ def _accept(ddr: dict) -> str:
 
 ODD = ["\x1b", "\x07", "\x00", "\x7f", "\x9b", "\t", "\n", "\r", "\x85", "\u2028", "\u2029", "\u061c", "\u200e",
        "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069", "\u200b",
-       "\u2060", "\ufeff", "\u00ad", "\U000e0041", "\ufe0f", "\ufe00", "\U000e0100", "\u3164", "\u115f", "\uffa0", "\u034f",
-       "\u17b4", "\u180b", "\u2065", "\ufff0", "\U000e0080", "\ufffe", "\u2800", "\u200c", "\u200d"]
+       "\u2060", "\ufeff", "\u00ad", "\U000e0041", "\ufe0f", "\ufe00", "\U000e0100", "\u3164", "\u115f",
+       "\uffa0", "\u034f", "\u17b4", "\u180b", "\u2065", "\ufff0", "\U000e0080", "\ufffe", "\ufdd0", "\U0010ffff",
+       "\U00013430", "\u2800", "\u200c", "\u200d"]
 
 
 @pytest.mark.parametrize("field", ["goals.short", "home"])
@@ -92,7 +93,8 @@ def test_a_character_is_refused_in_any_value_of_a_list(ada, capsys):
     "l\u2019atelier d\u2019\u00e9t\u00e9", "two\u00a0weeks\u00a0!", "\u0645\u06cc\u200c\u0631\u0648\u0645",
     "\U0001f469\u200d\U0001f373 baking", "\U0001f469\u200d\u2764\ufe0f\u200d\U0001f468",
     "\u26a0\ufe0f 1\ufe0f\u20e3 rest",
-    "\u06dd \u0661", "\u05e9\u05dc\u05d5\u05dd", "50 % of 1/2"])
+    "\u06dd \u0661", "API\u200c\u0647\u0627", "\u0647\u200d.\u0634",
+    "\u0d28\u0d4d\u200d rest", "\u0645\u200c", "\u05e9\u05dc\u05d5\u05dd", "50 % of 1/2"])
 def test_a_text_in_any_language_is_proposed(ada, capsys, value):
     assert _run(ada, capsys, "owner", "propose", "goals.short", value, "--why", "x")[0] == 0
     [(_, ddr)] = decisions.load(ada)
@@ -100,8 +102,8 @@ def test_a_text_in_any_language_is_proposed(ada, capsys, value):
 
 
 @pytest.mark.parametrize("value", [
-    "\u0645\u200c\u200c\u0631", "\u0645\u200c\u200d\u0631", "\u0645\u200c", "\u200d\u0645", "a\u200db",
-    "\u26a0\ufe0f\ufe0f", "\u26a0\ufe0e\ufe0f", "\u0645\u200c rest", "1\ufe0f"])
+    "\u0645\u200c\u200c\u0631", "\u0645\u200c\u200d\u0631", "\u0645\u200c\u200c", "\u200d\u200d\u0645", "a\u200db",
+    "a\u200c", "\u26a0\ufe0f\ufe0f", "\u26a0\ufe0e\ufe0f", "\u26a0\u200d\ufe0f", "1\ufe0f", "a\ufe0f"])
 def test_a_joiner_or_a_selector_passes_only_alone_and_in_its_place(value):
     assert owneredit._unshown([value]).startswith("U+")
 

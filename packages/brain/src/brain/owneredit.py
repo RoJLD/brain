@@ -279,17 +279,19 @@ def propose(root: Path, field: str, given: list[str], today: date, add: bool = F
 
 
 # What a terminal acts on or does not show: the control characters, the line and paragraph separators, half a character
-# (an argument that is no UTF-8), the annotation marks, a blank, two code points that are no character, and what Unicode
-# calls default ignorable (the marks that turn a text's direction, the fillers, the variation selectors, the tags)
-_HIDDEN = ("\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff\\ufff9-\\ufffb\\u2800\\ufffe\\uffff"
+# (an argument that is no UTF-8), the annotation marks, the hieroglyphs' controls, a blank, the code points that are no
+# character, and what Unicode calls default ignorable (the marks that turn a text's direction, the fillers, the
+# variation selectors, the tags)
+_HIDDEN = ("\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff\\ufff9-\\ufffb\\U00013430-\\U0001343f\\u2800"
+           "\\ufdd0-\\ufdef" + "".join(f"\\U{plane:04x}fffe\\U{plane:04x}ffff" for plane in range(17)) +
            "\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e"
            "\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0"
-           "\\ufff0-\\ufff8\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a"
-           "\\U000e0000-\\U000e0fff")
+           "\\ufff0-\\ufff8\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a\\U000e0000-\\U000e0fff")
 _LETTER = f"[^\\x00-\\x7f{_HIDDEN}]"
-# Those a text needs, one at a time: an emoji's selector after it, a joiner between two characters (Persian, an emoji of
-# several), the selector of a digit in its key. A run of them would carry a text of its own.
-_NEEDED = re.compile(f"(?<={_LETTER})[\ufe0e\ufe0f]?(?:[\u200c\u200d](?={_LETTER}))?|(?<=[0-9#*])\ufe0f(?=\u20e3)")
+# Those a text needs, never two of a kind in a row: an emoji's selector after it, a joiner beside a character outside
+# ASCII (Persian, an emoji of several), the selector of a digit in its key
+_NEEDED = re.compile(f"(?<={_LETTER})[\ufe0e\ufe0f]?[\u200c\u200d]?|"
+                     f"(?<![{_HIDDEN}])[\u200c\u200d](?={_LETTER})|(?<=[0-9#*])\ufe0f(?=\u20e3)")
 _NAMED = {"\n": "a line break", "\r": "a line break", "\t": "a tab"}   # Unicode names no control character
 
 

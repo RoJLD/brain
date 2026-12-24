@@ -244,8 +244,9 @@ waits; `propose priority.set today` asks for the day the owner accepts, so it is
 **Nothing hidden in the line.** `propose` refuses, for a field or a section, a value that holds a character a terminal
 acts on or does not show, and names it (`U+202E (RIGHT-TO-LEFT OVERRIDE)`): a control character, a tab and a line break
 included, a mark that turns the text's direction, one that Unicode calls ignorable (the zero-width ones, the fillers,
-the variation selectors, the tags). A joiner between two letters or emojis and an emoji's own selector pass, one at a
-time; an emoji made of tags (the flag of Scotland) does not. `--%` alone is refused too: PowerShell 7 drops it even
+the variation selectors, the tags). One joiner (U+200C, U+200D) or one selector (U+FE0E, U+FE0F) beside a character
+outside ASCII passes, since Persian and the emojis need them; an emoji made of tags (the flag of Scotland) does not.
+`--%` alone is refused too: PowerShell 7 drops it even
 between quotes. Spaces are not judged: a view of the queue may show several as one. `set`, which the owner types, takes
 a text of several lines.
 
