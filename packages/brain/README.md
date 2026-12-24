@@ -2498,7 +2498,8 @@ in `config.json` `hosts` (`profile`, `projects`, `harnesses`, `schedules`, `gith
 `repos_root`), then the machine, and says what is left: the owner's gestures with their exact commands (the lingering
 session, the GitHub token typed into `gh`, the plugin, git's identity, the seat, the notification topic), what `brain
 launch --apply`, the owner's, does (the profile, the clones, the schedules, the projects' own install commands) and
-the checks (the rules a session starts with, `brain doctor`). Nothing is remembered from one run to the next
+the checks (the rules a session starts with, `brain doctor`). On a server, a GitHub login wider than the machine's
+repos, or a token with no expiry, is a gesture left. Nothing is remembered from one run to the next
 ([docs/launch.md](docs/launch.md), « Stage 2 »).
 
 **The seat** (`brain.seat`, wi-brain-seat-identity): where an agent works, `{machine, harness, account}`, written
