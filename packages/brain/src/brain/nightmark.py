@@ -6,7 +6,7 @@ of the call does not count.
 
 Who asks: ``brain ship PR`` (the queue, the ship request), ``brain ship --run`` and its trains, ``brain views --pr``
 unless ``--no-merge``, ``brain decision answer`` (ID, ``--batch``, ``--captured``), ``brain queue done`` and an answer
-written by ``brain record ddr``. ``brain night run --apply`` refuses any session's marker by itself. A command of the
+written by ``brain record ddr`` or brought in by its ``--import``. ``brain night run --apply`` refuses any session's marker by itself. A command of the
 engine that merges, or that records an owner's answer, asks here too.
 
 A session that cleared its marker is still known while the night runs, where the parents of a process can be read (Linux,

@@ -157,6 +157,25 @@ def test_a_record_carries_no_new_answer(marked, monkeypatch):
     record._one_writer({"id": "ddr-x"}, None)
 
 
+def test_the_captured_decisions_are_not_imported(marked, tmp_path, monkeypatch, capsys):
+    """``brain record ddr --import``: a decision of the ledger may carry its answer."""
+    from brain import cli, records
+    monkeypatch.setattr(records, "import_ledger", never)
+    store = tmp_path / "notes" / "graph"
+    store.mkdir(parents=True)
+    (store / "schema.yaml").write_text("node_types: {}\nedge_types: {}\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match=SAID):
+        cli.main(["--root", str(tmp_path), "record", "ddr", "--import"])
+
+
+def test_the_ship_requests_are_not_read_before_the_refusal(marked, brain_home, monkeypatch, capsys):
+    """On the merger of several machines, reading them queues them."""
+    from brain import cli
+    for name in ("merges_nothing", "central", "foreign", "requests", "registry_repos"):
+        monkeypatch.setattr(merger, name, never)
+    assert cli.main(["ship", "--run"]) == 1 and SAID in capsys.readouterr().err
+
+
 # --- the opposite error: a day's session, the merger, a stack ----------------------------------------------------------
 
 @pytest.mark.parametrize("value", [None, "", "1", "nightly"])

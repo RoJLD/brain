@@ -290,9 +290,11 @@ def _marked(d: Path, mark: str) -> bool:
 
 def outlives(env) -> dict:
     """What a program meant to outlive the tree this process is in, and a night's session, is started with besides
-    ``env``: {variable: its value, None: taken out}; {} in neither."""
+    ``env``: {variable: its value, None: taken out}; {} in neither. A tree is known by the processes above too: the
+    mark may have been cleared on the way."""
     from . import nightmark
-    return {**({MARK: STAYS} if MARK in env else {}),
+    inside = MARK in env or any(_trees(PROC / str(pid)) for pid in (ancestors(os.getpid()) if os.name != "nt" else ()))
+    return {**({MARK: STAYS} if inside else {}),
             **({nightmark.VAR: None} if env.get(nightmark.VAR) == nightmark.VALUE else {})}
 
 

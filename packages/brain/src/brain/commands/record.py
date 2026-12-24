@@ -134,6 +134,10 @@ def _existing(root: Path, ddr) -> dict | None:
 def cmd_record_ddr(args, root: Path) -> int:
     yaml = graph._yaml()
     if args.import_:
+        from .. import nightmark
+        night = nightmark.refusal("brain record ddr --import")   # a captured decision may carry its answer
+        if night:
+            raise SystemExit(f"brain: {night}")
         counts = records.import_ledger(root, ("ddr",), args.session or "", args.since or "")
         print(f"imported {counts['ddr']} DDR(s) from {paths.ledger_dir()}")
         return 0

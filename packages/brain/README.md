@@ -2096,7 +2096,7 @@ night never types, reads or stores a key, and refuses to start without a login).
   `gh` and any other program they are a reminder, not a lock (a protected main branch is one). And the session carries
   `BRAIN_AGENT_SESSION=night`, under which the engine refuses by itself, however it is called (`brain.nightmark`): `brain
   ship PR`, `brain ship --run` with its trains, `brain views --pr` (but `--no-merge`), `brain decision answer` (an ID,
-  `--batch`, `--captured`; a `--dry-run` still says), `brain queue done`, an answer in `brain record ddr`, and `brain night
+  `--batch`, `--captured`; a `--dry-run` still says), `brain queue done`, an answer in `brain record ddr` and its `--import`, and `brain night
   run --apply`. While the night runs, a session that cleared the variable is still known on Linux and Windows, by the run
   above it; a program that left its parents and its environment both, or on macOS the environment alone, is not. A stack
   the lot brings up is started without the variable; a terminal that kept it is told to open a new one.

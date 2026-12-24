@@ -277,6 +277,26 @@ def test_a_stacks_start_alone_says_that_it_outlives_the_tree(monkeypatch):
     assert seen[-1]["KEY"] == "x" and seen[-1][proctree.MARK] == "m0:m1"
 
 
+@LINUX
+def test_on_linux_a_stack_brought_up_from_a_cleared_environment_outlives_the_tree(tmp_path):
+    """``env -i ... brain up``: the mark is gone from its own environment, but the tree is still above it."""
+    pidfile = tmp_path / "held.pid"
+    up = ("import sys, time\nsys.path[:0] = " + repr(_importing()["PYTHONPATH"].split(os.pathsep)) + "\n"
+          "from brain import stacks\n"
+          f"s = stacks.Stack('app', 'lab', [sys.executable, '-c', {holder(pidfile)!r}], detach=True)\n"
+          "assert stacks._start(s, stacks._clock() + 30) == ''\ntime.sleep(60)\n")   # it waits for the stack's health
+    with proctree.Tree([sys.executable, "-c", CLEARS, up], stdin=subprocess.DEVNULL) as tree:
+        try:
+            _wait_for(pidfile)
+            tree.kill()
+            time.sleep(0.3)
+            assert not all_gone(pidfile)
+        finally:
+            for pid in pidfile.read_text(encoding="utf-8").split() if pidfile.exists() else ():
+                with contextlib.suppress(OSError):
+                    os.kill(int(pid), 9)
+
+
 def test_a_stack_with_secrets_brought_up_by_a_lot(monkeypatch, capsys):
     """Its secrets and the mark go in one environment: neither takes the other's place, and its output stays hidden."""
     from brain import stacks
