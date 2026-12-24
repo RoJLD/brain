@@ -55,7 +55,9 @@ for changes, split a pull request, or close one that does not fit the engine's s
 ## The checks a pull request passes
 
 The CI (`.github/workflows/ci.yml`) runs on every pull request; a pull request is merged with every job that can
-fail the run green.
+fail the run green. A push to a pull request cancels the run of the head it replaced: its cancelled checks stay on that
+old commit, and the merge gate reads the new head's only (do not re-run a replaced head's run: it could cancel the new
+head's). A run of `main` or of a tag is never cancelled.
 
 | Job | What it runs | Fails the run |
 |---|---|---|

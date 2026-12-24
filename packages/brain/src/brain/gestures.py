@@ -112,6 +112,9 @@ GESTURES: tuple[Gesture, ...] = (
     Gesture(("task", "add"), "tasks", "it writes a task of the owner's (an agent proposes one by a pull request)"),
     Gesture(("task", "done"), "tasks", "it marks a task done with the owner's evidence (an agent never ticks one)"),
     Gesture(("task", "defer"), "tasks", "it moves a task's dates (an agent never moves one)"),
+    Gesture(("owner", "set"), "profile", "it changes the owner's card (an agent asks: brain owner propose)"),
+    Gesture(("owner", "pushback"), "profile", "it switches the push-back on, off or snoozed on this machine (a session "
+            "never quiets what pushes back on it)"),
     Gesture(("release", "apply"), "release", "it runs the brain's installer with -Apply: the machine's settings, "
             "hooks and engine"),
     Gesture((), "installer", "it writes the machine's settings, hooks and scheduled tasks", flags=("-Apply",),
@@ -235,6 +238,10 @@ CATALOGUE: tuple[Automation, ...] = (
                commands=("brain task add", "brain task done", "brain task defer"),
                note="an agent proposes a task by a pull request, never ticks, moves or drops one "
                     "(wi-brain-task-fields)"),
+    Automation("owner-profile", "change the owner's card or their push-back (brain owner)", "terminal", "manual",
+               "manual", commands=("brain owner set", "brain owner pushback"),
+               note="an agent proposes a change of the card as a decision (brain owner propose), never the push-back's "
+                    "(wi-brain-owner-commands)"),
     # The floor (AUTO-1): shown locked, refused above manual whatever config.json says
     Automation("handover-root", "mark a coordinators' chain root", "terminal", "manual", "manual",
                floor="security-settings", commands=("brain handover root",),
