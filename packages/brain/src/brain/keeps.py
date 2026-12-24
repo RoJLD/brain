@@ -234,20 +234,25 @@ def _lost_in(path: str, rel: str, full: str, name: str) -> list[str]:
         entries = sorted(os.scandir(full), key=lambda e: e.name)
     except OSError:
         return [rel]
-    beside = {m for m in PY_MANIFESTS if os.path.isfile(os.path.join(os.path.dirname(full), m))}
-    foreign: list[str] = []
-    ends: tuple[str, ...] = ()
-    if _is_env(full):
-        foreign = [_named(rel, e) for e in entries if e.name.lower() not in ENV_TOP]
-    elif name == "build" and beside:
-        foreign = [_named(rel, e) for e in entries if not (PY_BUILD.match(e.name) and _dir(e))]
-        ends = BUILD_DATA
-    elif name == "dist" and beside:
-        foreign = [_named(rel, e) for e in entries if _dir(e) or not e.name.endswith(PY_DIST)]
-    elif name not in TOOL_FOLDERS and not _tagged(full):
+    own = _own(full, name)
+    if own is None:
         held = any(not folder_link(e.path) and lost(path, _named(rel, e)) for e in entries)
         return [rel] if held else []
-    return foreign or data_in(full, rel, ends)
+    foreign = [_named(rel, e) for e in entries if not own(e)]
+    return foreign or data_in(full, rel, BUILD_DATA if name == "build" else ())
+
+
+def _own(full: str, name: str):
+    """Which entries at the top of the folder ``full`` its tool puts there, as a test of one; None for a folder no tool
+    is known for."""
+    if _is_env(full):
+        return lambda e: e.name.lower() in ENV_TOP
+    if any(os.path.isfile(os.path.join(os.path.dirname(full), m)) for m in PY_MANIFESTS):
+        if name == "build":
+            return lambda e: bool(PY_BUILD.match(e.name)) and _dir(e)
+        if name == "dist":
+            return lambda e: not _dir(e) and e.name.endswith(PY_DIST)
+    return (lambda e: True) if name in TOOL_FOLDERS or _tagged(full) else None
 
 
 def _dir(e: os.DirEntry) -> bool:

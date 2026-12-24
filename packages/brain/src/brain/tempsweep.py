@@ -395,6 +395,13 @@ def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, gone: str = "
     return Sweep(kind, path, True, f"{why}, no process holds it{later}", seen.bytes, newest)
 
 
+def _session_sweep(slug_name: str, sid: str, path: str, h: Holds, now: float, idle: bool, state) -> Sweep:
+    cwd = session_cwd(slug_name, sid)
+    gone = _gone(cwd) if cwd else ""
+    # two folders may share a slug (wt-1, wt.1): a session whose own folder is there keeps the idle rule
+    return _judge("session", path, h, now, idle or bool(cwd and not gone), gone, _app_live(sid, state))
+
+
 def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs: set[str] | None = None,
          lots: set[str] | None = None, idle: bool = True) -> list[Sweep]:
     """The session temp folders, lot copies and pytest runs, each judged. ``slugs`` and ``lots`` narrow the plan to
@@ -403,11 +410,7 @@ def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs:
     now = time.time() if now is None else now
     h = holds() if h is None else h
     out: list[Sweep] = []
-    for s, sid, path in session_folders(slugs):
-        cwd = session_cwd(s, sid)
-        gone = _gone(cwd) if cwd else ""
-        # two folders may share a slug (wt-1, wt.1): a session whose own folder is there keeps the idle rule
-        out.append(_judge("session", path, h, now, idle or bool(cwd and not gone), gone, _app_live(sid, state)))
+    out += [_session_sweep(s, sid, path, h, now, idle, state) for s, sid, path in session_folders(slugs)]
     base = str(lot_root())
     for name in sorted(_list(base)) if lots is None or lots else []:
         path = os.path.join(base, name)

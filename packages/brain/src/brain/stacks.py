@@ -664,6 +664,18 @@ def hook_contract_notes() -> list[str]:
     return out
 
 
+def _filling(sid: str) -> list[str]:
+    """/tmp or the home disk filling (brain.tempfull, wi-brain-temp-full-alert): a stat per filesystem."""
+    try:
+        from . import tempfull
+        full = tempfull.notice(sid, start=True)
+        return [full] if full else []
+    except Exception as exc:  # noqa: BLE001 - one report's error never drops the others
+        from .capture import _log_error
+        _log_error("temp-full", exc)
+        return []
+
+
 def hook_main(argv: list[str], stdin=None) -> int:
     """SessionStart hook: the down watched stacks as additionalContext, those the session's folder may be told of
     (:func:`_told`), and first /tmp or the home disk filling (brain.tempfull); nothing when all is well. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
@@ -675,14 +687,7 @@ def hook_main(argv: list[str], stdin=None) -> int:
         except ValueError:   # not JSON: the hook's own folder
             payload = {}
         cwd = str(payload.get("cwd") or ".")
-        parts, told = [], _told(cwd)
-        try:   # first, a stat per filesystem: /tmp or the home disk filling (wi-brain-temp-full-alert)
-            from . import tempfull
-            full = tempfull.notice(str(payload.get("session_id") or ""), start=True)
-            if full:
-                parts.append(full)
-        except Exception as exc:  # noqa: BLE001
-            _log_error("temp-full", exc)
+        parts, told = _filling(str(payload.get("session_id") or "")), _told(cwd)
         try:
             parts.extend(_down_report(watched_down(load(), HOOK_BUDGET, told)))
         except Exception as exc:  # noqa: BLE001 - one report's error never drops the other
