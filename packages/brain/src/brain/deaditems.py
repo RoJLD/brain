@@ -30,7 +30,7 @@ import re
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import branches, closemerged, releasedeps, speccontext, targets, typologies, waves
+from . import closemerged, releasedeps, speccontext, targets, typologies, waves
 
 FIRST = 20   # the items brain next's text names per group; --json holds them all
 RELEASE = re.compile(r"\b(?:[Rr]eleases?(?! notes)|[Pp]in(?:ned)?|[Tt]ag(?:ged)?)\b")   # not a card's PIN
@@ -75,7 +75,11 @@ class _Merges:
                 for key in (n, Path(p).name):
                     self._paths.setdefault(key.lower(), Path(p))
         path = self._paths.get(repo.split("/")[-1])
-        return path if path and ("/" not in repo or branches.slug_of(path).lower() == repo) else None
+        if path is None or "/" not in repo:
+            return path
+        from . import public   # only for a repo named with its owner; brain.branches would bring the cockpit
+        slug = public.repo_slug(closemerged._git(path, "remote", "get-url", "origin"))   # a CloseError: _of says none
+        return path if slug.lower() == repo else None
 
     def _of(self, repo: str) -> tuple[set[int], set[int]]:
         key = "" if self.engine(repo) else repo
