@@ -600,7 +600,7 @@ def doctor(root: Path | None, quick: bool = False, doc: dict | None = None) -> d
         "facts": facts,
         "sources": sourced,
         "identity": ident,
-        "warnings": ch.warnings + warnings + provider_errors + _unguarded(root) + _temp_full(),
+        "warnings": ch.warnings + warnings + provider_errors + _unguarded(root) + _temp_full() + _seat_in_use(os.environ),
         "errors": errors,
     }
     return doc
@@ -614,6 +614,17 @@ def _temp_full() -> list[str]:
         return tempsweep.warnings()
     except Exception as exc:   # the doctor reports, it never breaks
         return [f"temp: the temp filesystem could not be read ({type(exc).__name__})"]
+
+
+def _seat_in_use(env) -> list[str]:
+    """The Claude account in use when it is not the default seat's (brain.seat.in_use), as doctor's warning; never
+    raised."""
+    from . import seat
+    try:
+        use = seat.in_use(env)
+        return [f"seat: {use.said()}"] if use and use.said() else []
+    except Exception as exc:   # the doctor reports, it never breaks
+        return [f"seat: the Claude account in use cannot be read ({type(exc).__name__})"]
 
 
 def _unguarded(root: Path | None) -> list[str]:

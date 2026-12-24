@@ -95,7 +95,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `memory-sync` | `$BRAIN_HOME/memory-sync` | sealed | truth-local | the memory export's state, alerts and backups |
 | `schedules` | `$BRAIN_HOME/schedules` | sealed | truth-local | the scheduled tasks this machine installed |
 | `alerts` | `$BRAIN_HOME/alerts` | sealed | truth-local | the alerts already raised |
-| `machine.json` | `$BRAIN_HOME/machine.json` | sealed | truth-local | this machine's first sight: name, OS install anchor (a sha256), local id |
+| `machine.json` | `$BRAIN_HOME/machine.json` | sealed | truth-local | this machine's first sight: name, OS install anchor (a sha256), local id; its seats, each with a sha256 of its Claude account's id when it keeps one |
 | `facts.json` | `$BRAIN_HOME/facts.json` | sealed | derived | the machine's last facts with their source |
 | `content` | `$BRAIN_HOME/content` | sealed | derived | the snapshot of the brain's rules at main's commit, and the compiled content's work folders (brain.compiled) |
 | `compiled` | `$BRAIN_HOME/compiled` | sealed | derived | the compiled content the session start injects, each level within its budget |

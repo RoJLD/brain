@@ -5,7 +5,8 @@ there. Standard library and git only.
 
 **The line, ``brain.allow/v1``.** One JSON object per line of ``streams/allow/owner.jsonl`` on the machine's branch of
 the seat stream (brain.stream): ``v`` (1), ``kind`` (``allow``), ``at`` (UTC, to the millisecond), ``machine``,
-``account`` (the alias of that machine's default seat, '' when it declares none), ``checks`` (each check it lifts,
+``account`` (the alias of that machine's default seat, where the owner's terminal has none of its own, '' when it
+declares none), ``checks`` (each check it lifts,
 critical, wave_quota or warn, with its allows: when each was typed and its end, ``[{"at": ..., "until": ...}]``; empty:
 the lift is ended), ``reason``, and ``sig``, the signature of brain.msg over the rest under a namespace of its own
 (:data:`NAMESPACE`), so that no signed message is ever a lift. Each line says the whole of the account's lift, so the
@@ -26,7 +27,7 @@ that was wrong) is kept as soon as it is read (the :data:`AHEAD` newest of a rea
 typed meanwhile stops then, and the command says so (:meth:`Account.stops`).
 
 **Beside this machine's allow.json** (brain.governor), whose ``account`` then says these checks as the line does, and
-``account_of`` whose they are: a machine whose default seat names another account since ignores them. The account's
+``account_of`` whose they are: a session whose seat names another account ignores them. The account's
 newest word decides in its place when it is as new.
 
 **The hook** (:class:`Account`) looks only when one of these checks holds, for :data:`LOOK` seconds, its git calls and
@@ -48,6 +49,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -277,10 +279,12 @@ def typed(override: dict | None, now: datetime, account: str) -> list[Lift]:
 
 
 def _alias() -> str:
-    """The account of this machine's default seat (brain.seat), '' when it declares none."""
+    """The account of this process's seat (brain.seat.current: a session's follows the Claude account it runs on, the
+    owner's terminal has the default), else of this machine's default seat, '' when it declares none: a BRAIN_SEAT that
+    picks no seat never reads as « any account »."""
     from . import seat
-    d = seat.default()
-    return d.account if d else ""
+    s = seat.current(os.environ)[0] or seat.default()
+    return s.account if s else ""
 
 
 def _mtime(f: Path) -> float | None:

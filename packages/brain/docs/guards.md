@@ -1390,10 +1390,11 @@ owner types the lift on each machine. With `account`, one `brain usage allow` ho
   nor `brainstorms`, which measure one machine, nor `streams`, which counts one master's children on it: an allow of
   these alone sends nothing.
 - **Whose account**: the line names the alias of the default seat of the machine it was typed on (`brain seat`,
-  `machine.json`), and a machine whose default seat names another account ignores it, an end too. A machine that
+  `machine.json`), and a session whose seat names another account ignores it, an end too: its seat is the one that
+  keeps the Claude account it runs on, else the machine's default one. A machine that
   declares no seat cannot tell: it takes every line, and every machine takes its lines. So a brain whose machines are
   on several Claude accounts declares their seats before it sets `account`. This machine's `allow.json` says its account
-  too: once the default seat names another one, the quota checks it lifts are ignored, and never sent on.
+  too: where the seat names another one, the quota checks it lifts are ignored, and never sent on.
 - **The end**: each check has its own, the same on every machine, 24 hours after it was allowed at most (on the machine
   it was typed on too, once sent). An allow adds to the lift in force, the other machines' too, never lengthens a check
   it does not name (`--check critical --hours 2`, then `--check wave_quota --hours 5`, still ends `critical` after 2

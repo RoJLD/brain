@@ -12,8 +12,9 @@ Where each value comes from, the first that gives one:
             else ``claude-code`` (the one harness whose transcripts the engine reads today; another harness's reader
             comes with its adapter).
   account   what the session captured; in the Stop hook, ``BRAIN_ACCOUNT`` (an alias, for an owner who runs two
-            accounts on one machine); the seat (brain.seat: the one ``BRAIN_SEAT`` picks in the Stop hook, else this
-            machine's default seat, from machine.json's ``seats``); else the entry of config.json ``usage.accounts``
+            accounts on one machine); the seat (brain.seat: the one ``BRAIN_SEAT`` picks in the Stop hook, else the one
+            that keeps the Claude account the session runs on, else this machine's default seat, from machine.json's
+            ``seats``); else the entry of config.json ``usage.accounts``
             in force on the session's
             day (the latest ``since`` on or before it; an entry that names the session's harness first). The day is
             the UTC date the session started (YYYY-MM-DD): a switch of account within a day is told by
@@ -30,8 +31,8 @@ fields, then what the session's snapshot captured, then config.json and the mode
 An alias is a short name (``main``, ``team-2``), **never an e-mail address and never an account id**: an alias that
 holds an ``@`` or looks like a UUID is never written nor shown (:func:`safe_alias` drops it; a row that would carry
 one, from a later scanner or another harness's adapter, shows as ``(masked)``) and an SR or a config.json that holds
-one is refused by its schema. Nothing here reads Claude Code's account files or its telemetry: the alias is the
-owner's configuration only.
+one is refused by its schema. The alias is the owner's configuration only: nothing here reads Claude Code's telemetry
+nor takes a name from its account, which brain.seat only compares, by its digest, with the one a seat keeps.
 """
 
 from __future__ import annotations

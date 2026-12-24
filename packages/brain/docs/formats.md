@@ -499,7 +499,12 @@ id and family, never the id), `local_id`, `since`, and `asked` (the date each do
 first sight; a doubt never rewrites it. `seats` (wi-brain-seat-identity, `brain.seat`), additive: a list of
 `{account, harness, provider, plan, default}`, the accounts that work on this machine, written by `brain seat set
 --apply` alone (every other key kept); an older engine reads the file as before (it reads its keys by name), and an
-entry whose account is not an alias is skipped, never used. `<BRAIN_HOME>/facts.json` (`v: 1`, derived): `machine`, `at` and `facts`,
+entry whose account is not an alias is skipped, never used. An entry's `login` (wi-brain-seat-account-detect, in the
+version after 0.12.1), optional: 64 hexadecimal digits, `sha256("<the account's id, lower case>\0claude account")`,
+the Claude account the seat names, never its id; another value reads as none. An engine up to 0.12.1 does not see it,
+and its own `brain seat set --apply` writes the entries back without it: the seats then read as before, until
+`--login` is given again. `<BRAIN_HOME>/cache/seat-unkept.json` (derived): `{<login>: <UTC day>}`, the accounts no seat
+keeps that a session's start has said today. `<BRAIN_HOME>/facts.json` (`v: 1`, derived): `machine`, `at` and `facts`,
 `{fact: {value, source}}` with `value` true, false, a text or null (unknown) and `source` agent, probed,
 `nodes-file@<ref>:<sha256[:12]>`, declared or unknown; rewritten by each `brain doctor`. The status document's `brain`
 block gains `hardware` (`ecc`, `battery`, each true, false or null, and their sources), an optional key.
