@@ -657,7 +657,7 @@ def build_report(session: str, records: list[dict], sr: dict, meta: dict, plan_s
            "ddrs": list(dict.fromkeys([*(ddrs_pending or []), *_DDR_RE.findall(named)]))[:20],
            "waits_on": _cut(waits), "next": _cut(nxt), "recap": _cut(wrap.get("recap") or ""),
            "plan": f"{done}/{len(plan_steps)}" if plan_steps else "", "unacked": (unacked or [])[:10]}
-    return secretscan.clean({k: v for k, v in rep.items() if v or k in ("turn", "blocked", "roles")})[0]
+    return secretscan.clean({k: v for k, v in rep.items() if v or k in ("turn", "blocked", "roles", "work")})[0]
 
 REPORT_V = 1  # sessions/<id>.report.json's v (brain.stateio)
 

@@ -559,7 +559,7 @@ def test_brain_tui_detail_prints_a_row_or_a_node(demo, capsys):
     assert cli.main(["--root", str(p.root), "tui", "--detail", "ms-x", "--quick"]) == 0
     assert capsys.readouterr().out.startswith("Milestone X")
     assert cli.main(["--root", str(p.root), "tui", "--detail", "nothing-here", "--quick"]) == 1
-    assert "no row, DDR, item or milestone" in capsys.readouterr().err
+    assert "no row, DDR, item, milestone or session" in capsys.readouterr().err
 
 
 def test_an_actions_own_command_and_brain_queue_apply(demo, monkeypatch, capsys):

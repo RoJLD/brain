@@ -1739,6 +1739,12 @@ report, `<BRAIN_HOME>/sessions/<id>.report.json`: its PRs and its branch's head,
 waits on (a wrap-up marked blocked, a question), what comes next (the wrap-up's question, else the plan's next step)
 and its recap.
 
+Each item of a report has a role (`brain.sessionwork`), read at zero token: **delivered** (a merged pull request the
+session opened: it closed the item with it, or its title names it), **acted** (a `brain item` write that succeeded),
+**assigned** (its brief names it, or it claimed it) or only **mentioned**. In doubt an item is acted, never delivered: a
+close whose `--pr` is a variable, or an item left to do, is not. « Merged » is the desktop app's word, or in the
+cockpit's detail the graph's. The items worked on come first and are never cut.
+
 - **`brain sessions [--hours H] [--all] [--json]`**: the sessions active in the last 24 h with both ids, role
   (`master`, `sub`, `relay`, `solo`), parent, children live/started, state and context against its budget (the
   brief's; a master's without one: config.json `usage.master_budget`, else the model's window, 1M). The options may
@@ -1748,10 +1754,11 @@ and its recap.
   their transcripts (archived branches counted, `--all` draws them). A session detached to the top level
   (`lineageDetached`, a hand-over's session living on) heads its own family; a parent the app's file no longer names
   does not come back from the ledger or the brief hash (the briefs give a parent only to a session the app does not
-  know). A report's wait and recap come from the wrap-up of its last turn only.
+  know). A report's wait and recap come from the wrap-up of its last turn only. The first five items worked on are
+  printed with their role, then how many more, and how many are only mentioned.
 - **`brain sessions show ID [--report]`**: one session by either id (a prefix of 8 or more) or its short name, its
-  family, and what a message would meet: live and working (it waits in the queue), idle (it starts a turn), archived
-  (lost). `--report` prints its last final message in full, read from its transcript, never stored.
+  family with each child's items, every item it worked on by role, and what a message would meet: live and working (it
+  waits in the queue), idle (it starts a turn), archived (lost). `--report` prints its last final message in full, read from its transcript, never stored.
 - **`brain sessions self [--json]`**: this session's own app id (`local_...`, from `$CLAUDE_CODE_HOST_SESSION_ID`,
   read as the stamps read it: only when the app's file of that id names this transcript), the one a report to its
   coordinator is signed with, never the coordinator's nor the shared notes folder's (`brain brief` says so). Exit 1
