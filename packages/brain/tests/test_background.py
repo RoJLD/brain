@@ -347,6 +347,13 @@ def test_a_finished_task_is_not_awaited(awaited, brain_home, end):
     assert awaited() == []   # the record alone: a start the transcript does not hold is nobody's wait
 
 
+def test_a_session_start_written_late_ends_only_what_was_launched_before_it(awaited):
+    """An async hook's record comes with its own, older time: 7 real tasks were dropped while they ran."""
+    late = {"type": "attachment", "timestamp": _at(15), "attachment": {
+        "type": "hook_success", "hookEvent": "SessionStart", "hookName": "SessionStart:startup"}}
+    assert [w["task"] for w in awaited(_shell(1, 20, "make a", "b1"), _shell(2, 10, "make b", "b2"), late)] == ["b2"]
+
+
 def test_a_notification_written_before_its_launchs_record_ends_it(awaited):
     """A quick command: 2 of the 11 waits said on a real day were tasks done before their launch was written."""
     call, answer = _shell(1, 20, "git status", "b1")
@@ -527,6 +534,8 @@ WORD, HEX = "correct4" + "horse", "9f8e7d6c5b4a" * 2   # an invented password, a
     ("cat > a.py <<'EOF'\nit's make\nEOF\nuv run pytest tests", "uv run pytest tests"), ("scripts/deploy.sh --all", "deploy.sh"),
     ("B=~/.local/bin/brain; $B --project lab check", "brain check"), ("bash -lc 'cd /x && uv run pytest -q'", "uv run pytest"),
     ("python -u scripts/train.py", "python train.py"), ("powershell -ExecutionPolicy Bypass -File a/b.ps1", "powershell b.ps1"),
+    ("command -v docker && docker compose up -d", "docker compose up"),
+    ('case "$1" in python|node) make;; esac', "make"), ("if [[ $f =~ \\.(py|sh)$ ]]; then ruff check $f; fi", "ruff check"),
     ("npm run build && docker compose up -d", "npm run build, docker compose up"), (f"restic -p test {WORD} check", "restic")])
 def test_a_command_shows_its_programs_and_no_value(awaited, command, shown):
     """An allow list: the program and, for a few, its first argument; never an assignment, an option, its value, a header or
@@ -564,7 +573,8 @@ def test_a_description_keeps_its_words_without_its_secrets(awaited):
                  "Try access_token correcthorse", "accessToken correcthorse", "The passwords correcthorse", "tokens: correcthorse",
                  "private_key correcthorse", "privateKey correcthorse", "migrate with DB_PASS=correcthorse", "pass: correcthorse",
                  "MYSQL_PW=correcthorse import", "motdepasse correcthorse", "signingKey correcthorse", "cred: correcthorse",
-                 f"pass {WORD}", "Log in as ada:" + WORD):
+                 f"pass {WORD}", "Log in as ada:" + WORD, "DBPASS=correcthorse", "Log in as ada with pw correcthorse",
+                 "Test login with creds ada/correcthorse", "The pass is correcthorse", "The OTP is 482913", "pin 482913"):
         (w,) = awaited([_use(1, "Agent", 4, subagent_type="Explore", description=said),
                         _answer(1, 4, status="async_launched", agentId="a1")])
         assert w["what"] == "Explore"   # the agent's type alone

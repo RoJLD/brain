@@ -304,8 +304,8 @@ _NOTE_RE = re.compile(r"<task-notification>\s*<task-id>([^<]+)</task-id>(?:\s*<(
 _SECRET_NAME_RE = re.compile(
     r"password|passwd|passphrase|passcode|passkey|pwd|pgpass|mots?[ _-]?de[ _-]?passe|jeton|secret|credential|bearer|"
     r"token(?!i[sz])(?!s(?![a-z])(?!\s*[=:]))|(?:api|private|access|ssh|signing|master|encryption|host|deploy)[ _-]?key|"
-    r"(?<![^\W_])(?:mdp|keys?|cl[ée]s?)(?![^\W_])|_pass(?![a-z])|(?<![^\W_])(?:pass|pw|creds?|otp|pin)\s*[:=]|"
-    r"\bpass\s+(?=\S*[a-z])(?=\S*\d)\S{6}|://[^/\s]*@|\b(?=\w*\d)(?=\w*[a-z])\w{16,}|"
+    r"(?<![^\W_])(?:mdp|keys?|cl[ée]s?|pw|creds?)(?![^\W_])|_pass(?![a-z])|pass\s*=|"
+    r"(?<![^\W_])(?:pass|otp|pin)(?:\s*[:=]|\s+(?:is|est)\b|\s+\d{4})|\bpass\s+(?=\S*[a-z])(?=\S*\d)\S{6}|://[^/\s]*@|\b(?=\w*\d)(?=\w*[a-z])\w{16,}|"
     r"(?<![\w/.-])[\w.-]+:(?=\S*(?:\d[a-z]|[a-z]\d))[^\s/:]{8,}", re.I)   # name:value, letters and digits mixed
 SAID_MAX = 400          # a description's characters read: 80 are shown, and a secret across that cut is whole here
 CLOCK_S = 300.0         # a task launched this little before the machine's start may be after it: its clock was set
@@ -481,7 +481,8 @@ def runs(records: list[dict]) -> list[dict]:
         hook = rec.get("attachment") if isinstance(rec.get("attachment"), dict) else {}
         if hook.get("hookEvent") == "SessionStart" and str(hook.get("hookName")).split(":")[-1] in _NEW_PROCESS:
             for r in out:
-                close(r["task"], "gone")
+                if not r["end"] and r["at"][:19] <= at[:19]:   # an async hook's record may be written an hour late
+                    r.update(end=at, status="gone")
         for task, status in _notes(rec):
             if not any(r["task"] == task for r in out):
                 early[task] = (at, status)
