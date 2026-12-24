@@ -99,7 +99,6 @@ def _parts_kind(parts: list[str]) -> int:
 # --- a path ----------------------------------------------------------------------------------------------------------------
 
 _DRIVES: dict[str, bool] = {}
-DEVICE = re.compile(r"(?i)^(?:(?:Microsoft\.PowerShell\.Core\\)?FileSystem::)?(?:[\\/]{2}[?.][\\/](?=[A-Za-z]:))?")   # \\?\C:\x
 
 
 def asked(path: str) -> bool:
@@ -194,7 +193,7 @@ class Home:
     def kind(self, path: str) -> int:
         """What ``path`` (absolute, as a program opens it) is to the proofs."""
         try:
-            path = os.path.abspath(DEVICE.sub("", path))
+            path = os.path.abspath(path)
             low = os.path.normcase(path)
             if low not in self.kinds:
                 self.kinds[low] = self._kind(path, low)

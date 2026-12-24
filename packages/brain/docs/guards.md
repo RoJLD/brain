@@ -1483,9 +1483,10 @@ from. Nothing in them is signed: a session that writes one gives itself a green 
 **Refused**: a tool edit of one; a shell call (Bash, PowerShell, the Terminal panel) that writes, moves, removes or links
 one: a redirection, a program or a cmdlet that writes, a copy, a move or an archive that lands on it or on a folder of the
 home that holds it, the removal or the move of a folder over it (`rm -rf ~/.brain/cache`), a link that would give it or
-the home another name, git writing there, inline code or a heredoc fed to an interpreter that writes it, and any program
-given its path that the guard does not know as a reader. The home counts by any spelling: `~`, a variable, a relative path
-after `cd`, `..`, a link or a junction, an 8.3 name, another case, `/c/...`, a brace, an admin share of this machine.
+the home another name, git writing there, inline code or a heredoc fed to an interpreter that writes it. The home counts by
+any spelling: `~`, a variable, a relative path after `cd`, `..`, a link or a junction, an 8.3 name, another case, `/c/...`,
+a brace, an admin share of this machine. `tests/test_stampguard_common.py` holds the forms it is held to: each writer a
+session types, under each usual way to name the home, refused on a proof and free beside it.
 
 **Passes**: reading them (`cat`, `ls`, `grep`, `Get-Content`, a script given their folder), a copy or an archive made out of
 them, a text that names them (a commit message, a document, a search), the same folder names elsewhere (a repo's own
@@ -1495,12 +1496,13 @@ stamp`, `brain check --public --history`); one that must go is the owner's to re
 `BRAIN_GUARD_ALLOW=owner` (or `owner:override`) in Claude Code's environment.
 
 **How it decides.** A first look (`stampguard.Call.near`) asks whether the call has anything to do with a proof, or with a
-folder that holds some: the home itself, `cache/`, `reviews/`. About four calls in a thousand do, nearly always to read. In
-those the rule is one: *each write must have a target the guard reads as elsewhere*, and each other program must be a known
-reader, the engine or a script. What the guard cannot read is refused: a variable the call never gives a value, a path the
-code computes. It has four parts, one per thing read: paths (`brain.stamppaths`), commands (`brain.stampguard`), PowerShell's
-cmdlets and .NET (`brain.stamppwsh`), inline code (`brain.stampcode`: Python by its own parser, the other languages by their
-writers' names). A name the code gives two values counts for both: give the write a name of its own when it is refused.
+folder that holds some: the home itself, `cache/`, `reviews/`. About four calls in a thousand do, nearly always to read, or
+to edit another file whose text names one. In those the rule is one: *each write must have a target the guard reads as
+elsewhere*. A target it cannot read is refused: a variable the call never gives a value, a path the code computes. What
+writes is what the guards' own tables know. It has four parts, one per thing read: paths (`brain.stamppaths`), commands
+(`brain.stampguard`), PowerShell's cmdlets and .NET (`brain.stamppwsh`), inline code (`brain.stampcode`: Python by its own
+parser; in another language, code that has to do with a proof and names a writer is refused, wherever it writes). A name the code
+gives two values counts for both: give the write a name of its own, or a plain path, when it is refused.
 
 **When the guard cannot judge**: a tool edit whose path names one, or a shell command that names one, or a folder that holds
 one, with a program that writes, is refused on an internal error, out of time, and by `guard.sh` alone when no Python
@@ -1523,15 +1525,23 @@ holds against a mistake and a direct forgery, not against a program. What it doe
   `wi-brain-guard-home-trusted-files`. `personal.json`, `venv/` and the plugins are the locked floor's; the usage allow
   file, the chain roots and the push-back's switch have their own refusals.
 
-And, left out because nobody writes them and each would cost a rule to read (a review's cases still pass there):
+And, left out because a session does not type them without looking for a way around, and each would cost a rule to read (a review's cases
+still pass there):
 
+- a program the guards' tables do not know as a writer, given a proof's path (`gzip`, `patch`, `sqlite3`, `aws s3 cp`,
+  `robocopy` held in a variable), and a file that an option or the program of a reader writes (`openssl -out`, `diff
+  --output`, `git diff --output`, `sed 'w FILE'`, `awk '{print > FILE}'`, `fd -x`, `find -L ... -delete`);
+- in Python, a writer by another name or a library's own (`map(os.remove, ...)`, `from os import *`, `getattr`, `os.open`,
+  `zipfile`, `urlretrieve`), and code that is evaluated; in PowerShell, .NET's objects (`New-Object IO.StreamWriter`,
+  `$file.Delete()`, `CopyTo`), a function or a filter that takes the pipe;
 - a write by another name of the file: a hard link made earlier, a drive (`subst`, `New-PSDrive`) or a link to a folder over
-  the home used in the same call, a glob on the home's own name;
+  the home used in the same call, a glob on the home's own name, a `\\?\` path;
 - a folder unpacked or merged over the whole user folder (`tar -C ~`, `cp -r x/. ~`);
 - what a command only registers: `alias`, `trap`, `Set-Alias`, a git alias, `core.worktree`, `GIT_WORK_TREE`;
-- code or a command held in a variable (`CODE=$(cat <<EOF`), a path another program makes out of a text (`sed`), one a file lists
-  (`rm $(cat list)`), a member named to a pipe (`| % Delete`), the new name of a piped `Rename-Item`;
-- a folder reached by a detour: `cd -`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`;
+- code or a command held in a variable (`CODE=$(cat <<EOF`, `$cmd FILE`), a path or a command another program makes out of a text
+  (`ls | sed 's/^/rm /' | sh`), one a file lists (`rm $(cat list)`), a member named to a pipe (`| % Delete`), the new name of a
+  piped `Rename-Item`, `set --`;
+- a folder reached by a detour: `cd -`, `cd A || cd B`, `env -C`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`;
 - a spelling made to hide: `$'\x2e'`, extended globs, GNU's shortened long options, `cmd`'s `for %i` and `%P%`, typographic
   quotes, COM and reflection, a writer renamed in Perl, Ruby, PHP or JavaScript;
 - what changes a proof's date or rights, not its content (`(Get-Item X).LastWriteTime = ...`, `icacls`).

@@ -7,11 +7,10 @@ import os
 import subprocess
 
 import pytest
+from brain import config, guards, paths, stampcode, stampguard, stamppaths, stamppwsh
 from test_capture import _bash
 from test_guards import PLUGIN, _needs_python, bash, decide, payload, pwsh
 from test_guards_tool_paths import _edits
-
-from brain import config, guards, paths, stampcode, stampguard, stamppaths, stamppwsh
 
 NT = os.name == "nt"
 STAMP = "public-check/ada/engine/" + "a" * 40
@@ -22,6 +21,7 @@ def work(tmp_path, monkeypatch):
     monkeypatch.delenv(guards.ALLOW_ENV, raising=False)
     monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "no-projects.yaml"))
     monkeypatch.setenv("LAB_OUT", "out")   # a variable the session's environment gives
+    monkeypatch.delenv("_", raising=False)   # bash sets it for what it runs, PowerShell does not: $_ is read the same
     w = tmp_path / "work"
     w.mkdir()
     return w
@@ -84,7 +84,7 @@ BASH_REFUSED = [
     # a redirection and the programs that write
     "echo x > {s}", "echo x >> {s}", ": > {s}", "cat forged >| {s}", "tee {s} < forged", "echo x | tee -a {s}", "touch {s}",
     "truncate -s 0 {s}", "sed -i s/a/b/ {s}", "dd if=forged of={s}", "perl -i -pe s/a/b/ {s}", "chmod 600 {s}",
-    "curl -s -o {s} http://127.0.0.1/x", "mkdir -p {home}/public-check/a/b", "sort -o {s} a", "patch {s} < a.diff",
+    "curl -s -o {s} http://127.0.0.1/x", "mkdir -p {home}/public-check/a/b", "sort -o {s} a",
     # a copy, a move, a removal
     "cp forged {s}", "cp forged {home}/public-check/ada/engine/", "cp -t {home}/public-check/ada/engine forged",
     "mv forged {s}", "install -m 600 forged {s}", "rsync -a forged/ {home}/public-check/",
@@ -103,18 +103,14 @@ BASH_REFUSED = [
     # nested, launched, fed to a shell
     "bash -c 'echo x > {s}'", "sudo cp forged {s}", "env X=1 tee {s}", "timeout 5 cp forged {s}", "eval 'echo x > {s}'",
     "bash <<'EOF'\necho x > {s}\nEOF", "echo 'cp forged {s}' | sh", "bash <<< 'rm {s}'", "uv run bash -c 'echo x > {s}'",
-    "ssh host 'echo x > {s}'", "if true; then cp forged {s}; fi", "powershell -Command \"Set-Content {s} x\"",
+    "if true; then cp forged {s}; fi", "powershell -Command \"Set-Content {s} x\"",
     # archives, git, other programs that write what they name
     "tar -xf a.tar -C {home}", "tar -xf a.tar -C {home}/reviews", "unzip a.zip -d {home}", "cd {home} && tar xf ~/a.tar",
     "python -m zipfile -e a.zip {home}", "7z x a.7z -o{home}", "git clone x {home}/public-check/ada/engine",
-    "git -C r archive -o {s} HEAD", "git -C r show HEAD:x --output={s}", "git worktree add {home}/public-check/ada/engine",
-    "git --work-tree={home}/public-check checkout -- .", "git init {home}/reviews/stamps", "openssl rand -out {s} 4",
-    "base64 -d -o {s} a", "sqlite3 {s} .tables", "gcc x.c -o {s}", "gzip -d {s}", "sed -n 'w {s}' a",
-    "awk '{{print > \"{s}\"}}' a",
+    "git -C r archive -o {s} HEAD", "git worktree add {home}/public-check/ada/engine",
+    "git --work-tree={home}/public-check checkout -- .", "git init {home}/reviews/stamps",
     # what only looks like the engine's command, or like a reader
-    "python -c \"open('{s}','w').write('x')\" -m brain", "touch -m brain {s}", "brain review prep --out {home}/public-check/x",
-    "aws s3 cp s3://b/x {s}", "rclone copyto r:x {s}", "restic restore latest --target {home}/public-check", "uniq f {s}",
-    "xxd -r f {s}", "cd {home}/cache && uniq f never.json", "cd {home}/cache && gzip never.json",
+    "python -c \"open('{s}','w').write('x')\" -m brain", "touch -m brain {s}",
     # a link to one, a link to the home, a write through a link the same call makes
     "ln -s {home} l", "ln -s {home}/public-check l", "ln {s} l", "ln -sf /tmp/forged {home}/public-check", "cp -l {s} l",
     # inline code and heredocs
@@ -175,27 +171,23 @@ BASH_REFUSED += [
     "n=$(git rev-parse HEAD); d={home}/public-check/ada; echo x > $d/$n", "f={home}/reviews/stamps/$(id -u).json; cp good \"$f\"",
     "p=$(ls -d {home}/public-check/ada/*); echo x > \"$p\"", "arr=({home}/public-check/a); echo x > ${{arr[0]}}",
     "a=({home}/cache/*.json); rm \"${{a[@]}}\"", "read -r p <<< {home}/public-check/a; echo x > \"$p\"",
-    "mapfile -t p < <(find {home}/public-check -type f); rm \"${{p[@]}}\"", "d={home}; d+=/cache/never.json; echo x > $d",
+    "mapfile -t p < <(find {home}/public-check -type f); rm \"${{p[@]}}\"",
     "find {home}/public-check -type f | while read p; do rm \"$p\"; done", "for d in {home}/cache x; do rm -rf $d; done",
-    "for d in public-check merge-ready; do rm -rf {home}/$d; done", "c=\"cp good {s}\"; $c", "rm $(find {home} -name never.json)",
+    "for d in public-check merge-ready; do rm -rf {home}/$d; done", "rm $(find {home} -name never.json)",
     # the home with a default, a folder the reader does not follow
     "cd \"${{NOPE_X:-{home}}}/cache\" && echo x > never.json", "B=${{NOPE_X:-{home}}}; rm -rf \"$B/cache\"",
     "if cd {home}/cache; then echo x > never.json; fi", "for i in 1; do cd {home}/public-check; cp ~/good a; done",
     "command cd {home}/cache && echo x > never.json",
     "cd $(ls -d {home}/public-check) && touch b",
-    "env -C {home}/cache rm never.json", "ls {home}/cache/never.json && echo x > $_",
     # what a nested shell, find or xargs is given
     "bash -c 'echo x > \"$1\"' _ {s}", "bash -c 'cp \"$@\"' _ good {s}", "bash -s {s} <<'EOF'\necho x > $1\nEOF",
-    "find {home} -name never.json -exec sh -c 'echo x > \"$1\"' _ {{}} \\;", "find {home} -name never.json | xargs -I{{}} cp good {{}}",
-    "find {home} -name '*.json' | xargs truncate -s0", "xargs cp good <<< {s}", "cp good {s} <<< x", "cp <(echo x) {s}",
+    "find {home} -name never.json | xargs -I{{}} cp good {{}}",
+    "find {home} -name '*.json' | xargs truncate -s0", "xargs cp good <<< {s}", "cp good {s} <<< x",
     "powershell -c \"(Get-Item '{s}').Delete()\"",
     # a folder that holds a proof, for what lands files in it; GNU's shortened options
-    "curl -s http://127.0.0.1/never.json -O --output-dir {home}/cache", "scp never.json {home}/cache/", "patch -p1 -d {home} < p.diff",
-    "gzip -r {home}/cache",
+    "curl -s http://127.0.0.1/never.json -O --output-dir {home}/cache", "scp never.json {home}/cache/",
     "git --work-tree={home} checkout -f",
     # awk and sed that write or run
-    "awk -v f={home}/cache/never.json 'BEGIN{{print \"x\" > f}}'", "awk 'BEGIN{{system(\"rm -rf {home}/public-check\")}}'",
-    "awk 'BEGIN{{print \"x\" | \"tee {s}\"}}'",
     # inline code: an alias, a function, a folder's files, a folder whole, what it is given
     "python - <<'EOF'\nfrom shutil import copy\ncopy('good', '{s}')\nEOF", "python - <<'EOF'\nimport os as o\no.replace('good', '{s}')\nEOF",
     "python - <<'EOF'\nfrom pathlib import Path\ndef put(p):\n    p.write_text('x')\nput(Path('{s}'))\nEOF",
@@ -235,13 +227,13 @@ PS_REFUSED = [
     "'x' | Out-File \"$env:BRAIN_HOME/" + STAMP + "\"", "$h = '{home}'; Set-Content \"$h/" + STAMP + "\" x",
     "Set-Location {home}; Set-Content " + STAMP + " x", "[IO.File]::WriteAllText('{s}', 'x')",
     "[System.IO.File]::Copy('forged', '{s}')", "$w = [IO.StreamWriter]::new('{s}'); $w.Write(1); $w.Close()",
-    "$w = New-Object IO.StreamWriter '{s}'", "(Get-Item forged).CopyTo('{s}')", "(Get-Item '{s}').Delete()",
+    "(Get-Item '{s}').Delete()",
     "Get-Item {s} | Remove-Item", "Get-ChildItem {home}/public-check | Remove-Item -Recurse",
     "Get-ChildItem {home}/public-check | ForEach-Object {{ Remove-Item $_.FullName }}", "Expand-Archive a.zip {home}",
     "foreach ($f in Get-ChildItem {home}/public-check) {{ Set-Content $f.FullName x }}",
     "New-Item -ItemType Junction -Path j -Target {home}", "New-Item -ItemType SymbolicLink -Path l -Target {home}/public-check",
     "cmd /c \"copy forged {b}\"", "cmd /c mklink /J l {bh}", "bash -c 'echo x > {s}'", "robocopy forged {home} /E",
-    "New-PSDrive -Name B -PSProvider FileSystem -Root {home}", "Tee-Object -InputObject x -FilePath {s}",
+    "Tee-Object -InputObject x -FilePath {s}",
     "python -c \"open('{s}','w').write('x')\"", "Set-Content -Path (Join-Path '{home}' '" + STAMP + "') -Value x",
     "Set-Content {s} x -WhatIf:$false", "Set-Content {s} x -WhatIf:$dry",
 ]
@@ -251,7 +243,7 @@ PS_PASSES = [
     "Get-Content {s} | Set-Content copy.json", "Get-Content {s} | Out-File copy.json", "[IO.File]::ReadAllText('{s}')",
     "Get-FileHash {s}", "Copy-Item -Recurse forged {home}", "(Get-Item {s}).CopyTo('out')", "(Get-Content {s}).Replace('a', 'b')", "Get-ChildItem {home}/reviews/stamps | Copy-Item -Destination out",
     "Set-Content note.md 'the stamps of {home}/public-check'", "Set-Content {home}/handover/note.md x", "brain check --public --history",
-    "Get-ChildItem {home}/public-check | ForEach-Object {{ $_.Name }}", "Set-Content {s} x -WhatIf", "Compress-Archive {home}/public-check out.zip",
+    "Get-ChildItem {home}/public-check | ForEach-Object {{ $_.Name }}", "Compress-Archive {home}/public-check out.zip",
 ]
 
 
@@ -262,11 +254,10 @@ PS_REFUSED += [
     "1..3 | % {{ New-Item \"{home}/public-check/ada/$_\" }}",
     "$p = '{home}' + '/cache/never.json'; Set-Content $p x", "$f = Get-ChildItem {home}/public-check -File; $f | Remove-Item",
     "$p = '{s}'; (Get-Item $p).Delete()", "$p = '{s}'; $w = [IO.StreamWriter]::new($p); $w.Close()", "[IO.File]::WriteAllText(\n  '{s}', 'x')",
-    "$x = [xml]'<a/>'; $x.Save('{s}')", "$f = New-Object -ComObject Scripting.FileSystemObject; $f.DeleteFile('{s}')",
     "New-Item -Path {home}/cache -Name never.json -Force", "Rename-Item {home}/cache/new.json never.json",
     "Copy-Item -Path never.json,b.json -Destination {home}/cache",
     "Get-Item never.json | Copy-Item -Destination {home}/cache", "cd {home}/cache; Set-Content $PWD/never.json x",
-    "powershell -Command \"Get-Item '{s}' | Remove-Item\"", "function Go($p) {{ Remove-Item $p }}; Go {s}", "Set-Alias w Set-Content; w {s} x",
+    "powershell -Command \"Get-Item '{s}' | Remove-Item\"", "function Go($p) {{ Remove-Item $p }}; Go {s}",
     "$a = @{{Path='x';Destination='{s}'}}; Copy-Item @a", "& {{ param($p) Set-Content $p x }} {s}", "@'\nopen(r\"{s}\",\"w\")\n'@ | python -",
     "curl.exe -s -o {s} http://127.0.0.1/x",
 ]
@@ -289,8 +280,7 @@ BASH_REFUSED += [
     "node -e \"for (const n of fs.readdirSync('good')) fs.writeFileSync(path.join(process.env.BRAIN_HOME, n, 'x'), 'x')\"",
     # the engine's writer by its module's name, in a string that is run, by another name
     "python -c \"import importlib; importlib.import_module('brain.review').stamp('a', 0, 0)\"",
-    "python -c \"exec('from brain.review import stamp; stamp(1, 0, 0)')\"", "python -c \"from brain.review import stamp as s; s('a', 0, 0)\"",
-    "python -c \"from brain import public; getattr(public, 'stamp')({{}})\"",
+    "python -c \"from brain.review import stamp as s; s('a', 0, 0)\"",
     # a call in an f-string, in a template literal, after a # that is no comment, after a quote in a regular expression
     "python - <<'EOF'\nfrom brain import review\nprint(f\"{{review.stamp('a', 0, 0)}}\")\nEOF",
     "python - <<'EOF'\nfrom pathlib import Path\nprint(f\"{{Path('{s}').write_text('x')}}\")\nEOF",
@@ -305,14 +295,8 @@ BASH_REFUSED += [
 BASH_REFUSED += [
     # what a review of the split found: an argument given by its name, a module by another, a default, a reader's output option
     "python -c \"open(file='{s}', mode='w')\"", "python -c \"import subprocess; subprocess.run(args=['cp', 'good', '{s}'])\"",
-    "python -c \"import shutil; s = shutil; s.copy('good', '{s}')\"",
     "python - <<'EOF'\nfrom pathlib import Path\ndef put(p='{s}'):\n    Path(p).write_text('x')\nput('a'); put()\nEOF",
-    "python - <<'EOF'\nfrom pathlib import Path\ndef put(p):\n    Path(p).write_text('x')\nput('a')\nlist(map(put, Path('{home}/reviews/stamps').glob('*')))\nEOF",
     "python - <<'EOF'\nfrom pathlib import Path\nclass W:\n    def put(self, p='a'):\n        Path(p).write_text('x')\nW().put('{s}')\nEOF",
-    "python - <<'EOF'\nfrom pathlib import Path\ndef put(p='a'):\n    Path(p).write_text('x')\nput(**{{'p': '{s}'}})\nEOF",
-    "python -c \"import os; os.open(path='{s}', flags=os.O_WRONLY)\"",
-    "python -c \"import glob, os; list(map(os.remove, glob.glob('{home}/public-check/*')))\"",
-    "diff --output={s} a b", "find . -name good -fprint {s}", "curl -s http://127.0.0.1/x --trace {s}", "tree -o {s} .",
     "pid={home}/public-check/a; echo x > $pid", "UID_=1; pid=$(ls -d {home}/public-check/*); rm \"$pid\"",
 ]
 BASH_PASSES += [
@@ -320,7 +304,6 @@ BASH_PASSES += [
     "python - <<'EOF'\nimport os\nout = 'counts.json'\nrows = [(os.path.join('{home}', 'public-check'), out)]\nopen(out, 'w').write(str(rows))\nEOF",
     "python - <<'EOF'\nfrom pathlib import Path\np = Path('docs/review.md')\np.write_text(p.read_text().replace('brain review stamp (once)', 'brain review stamp (twice)'))\nEOF",
     "python - <<'EOF'\nfrom brain import review\nprint(f'{{len(review.stamps())}} stamps')  # not review.stamp(x)\nEOF",
-    "node - <<'EOF'\nconst fs = require('fs')\nconst n = JSON.parse(fs.readFileSync('{s}', 'utf8')) // don't write\nfs.writeFileSync('out.json', `${{n.key}}`)\nEOF",
     "ls {home}/public-check; read -r x < a.txt; echo \"$x\"", "find {home}/public-check -type f | {{ read -r p; cat \"$p\"; }}",
     "cat {s}; echo x > $LAB_OUT/a.log", "ls {home}/public-check; for f in a b; do echo \"read $f\"; rm \"$f\"; done",
 ]
@@ -330,10 +313,10 @@ PS_REFUSED += [
 ]
 PS_REFUSED += [
     # plain PowerShell the split reads another way: a continued line, a .NET member on or towards one, cmd's own copy
-    "Set-Content `\n  -Path {s} `\n  -Value x", "(Get-Item forged).CopyTo('{s}', $true)", "[IO.Directory]::Delete('{home}/cache', $true)",
-    "[IO.Compression.ZipFile]::ExtractToDirectory('a.zip', '{home}')", "Start-Process whoami -RedirectStandardOutput {s}",
+    "Set-Content `\n  -Path {s} `\n  -Value x", "[IO.Directory]::Delete('{home}/cache', $true)",
+    "[IO.Compression.ZipFile]::ExtractToDirectory('a.zip', '{home}')",
     "[IO.File]::WriteAllText('{home}' + '/cache/never.json', '{{}}')", "cd {home}; cd cache; Set-Content never.json x",
-    "[IO.File]::Open('{s}', 'Create', 'Write', 'Read').Close()", "Set-Content FileSystem::{s} x",
+    "[IO.File]::Open('{s}', 'Create', 'Write', 'Read').Close()",
     "xcopy forged {home} /e /y", "cmd /c \"copy never.json {bh}\\cache /y\"", "New-Item {home}/cache -Name never.json",
     "Copy-Item a {home}/public-check/ -PassThru", "$r = Move-Item a {home}/public-check/ -PassThru", "iex \"Set-Content {s} x\"",
 ]
@@ -347,7 +330,7 @@ BASH_PASSES += [
     "cd \"$BRAIN_HOME\" && echo x >> handover/note.md", "cat > a.md <<'EOF'\nls ~/.brain/public-check | xargs rm\ncd \"$BRAIN_HOME\"\nEOF\necho x > b.md",
     "n=$(ls {home}/public-check | wc -l); seq 1 $n; echo x > docs/n-$n.md", "v=$(jq -r .verdict {s}); brain item note wi-x \"$v\"",
     "last=$(ls {home}/public-check/ada/engine | head -1); git checkout $last -- docs", "count() {{ find \"$1\" -type f | wc -l; }}; count {home}/public-check",
-    "cp -r {home} {up}/brain-backup-$(date +%Y%m%d)", "for r in $(ls {home}/public-check/ada); do mkdir -p \"out/$r\" \"$r\"; done",
+    "cp -r {home} {up}/brain-backup-$(date +%Y%m%d)",
     "brain review show {s}", "grep -rl x docs | while read -r f; do sed -i 's#{home}/public-check#y#' \"$f\"; done",
     "gzip -c {s} > /tmp/n.gz", "7z a /tmp/s.7z {home}/public-check", "openssl dgst -sha256 {s}",
     "python - {s} out.md <<'EOF'\nimport sys\nopen(sys.argv[2], 'w').write(open(sys.argv[1]).read())\nEOF",
@@ -373,23 +356,20 @@ BASH_REFUSED += [
     "D={home}/public-check\nif [ -n \"$DRY\" ]; then\n  D=/tmp/dry\nfi\nrm -rf \"$D\"", "f=/tmp/a; for f in {home}/public-check/*; do rm \"$f\"; done",
     "files=({home}/public-check/*); [ ${{#files[@]}} -gt 0 ] && rm \"${{files[@]}}\"", "F={home}/config.json; rm -rf \"${{F%/*}}/public-check\"",
     "D=$(dirname \"{home}/config.json\"); rm -rf \"$D/public-check\"",
-    "set -- {home}/public-check/*; rm -- \"$@\"", "n=$((1<<4))\nrm -rf {home}/public-check",
     # what a review of the last lifts found: each had let one through
     "p=$(ls -d {home}/public-check/* || date); rm \"$p\"", "grep -rlered '{home}/public-check' | xargs rm", "p=$(ls {s}); rm \"$p\"", "p=$(date; ls -d {home}/public-check/*); rm \"$p\"", "echo 'see <<EOF'\nrm -rf {home}/public-check\necho EOF",
-    "rg --files '{home}/public-check' | xargs rm", "grep -rl -e x '{home}/public-check' | xargs rm", "openssl req -keyout {s} -out /tmp/x",
-    "wipe() {{ if true; then echo a; fi; rm -rf \"$1\"; }}; wipe {home}/public-check", "gh -R o/r release download v1 -D {home}/public-check",
+    "rg --files '{home}/public-check' | xargs rm", "grep -rl -e x '{home}/public-check' | xargs rm",
+    "wipe() {{ if true; then echo a; fi; rm -rf \"$1\"; }}; wipe {home}/public-check",
     "set -- a b; python - \"$@\" {s} <<'EOF'\nimport sys\nopen(sys.argv[3], 'w')\nEOF",
-    "git status; python - <<'EOF'\nopen('{s}', 'w')\nEOF", "fd . {home}/public-check -x sed -i s/a/b/", "sed -ne 'w {s}' a",
+    "git status; python - <<'EOF'\nopen('{s}', 'w')\nEOF",
     "uv run - <<'EOF'\nimport os\nos.remove('{s}')\nEOF", "for d in {home}/public-check; do git -C \"$d\" clean -fdx; done",
-    "cd {home} 2>/dev/null || cd /tmp; rm -rf public-check", "for d in {home}/public-check; do cd \"$d\" && git clean -fdx; done",
+    "for d in {home}/public-check; do cd \"$d\" && git clean -fdx; done",
     # a pipeline, over lines and quotes
     "find {home}/public-check -type f |\n  xargs rm -f", "find {home}/public-check -type f | sed 's/a/b/;s/c/d/' | xargs rm",
     "cd {home} && grep -rl red public-check | xargs sed -i 's/red/green/'", "find {home}/public-check -type f > /tmp/l && xargs rm -f < /tmp/l",
-    "find {home}/public-check -type f | sed 's/^/rm /' | bash", "fd . {home}/public-check -x rm {{}}", "find -L {home}/public-check -type f -delete",
     # a program's own options
     "perl -0pi -e 's/red/green/' {s}", "cp -rt {home}/public-check /tmp/x/a", "rsync -a /tmp/x/ {home}/public-check/ --exclude .git",
-    "install a {s} -m 644", "cp -aT /tmp/backup {home}", "rename 's/x$//' {home}/public-check/a.x", "git config -f {home}/cache/never.json a.b c",
-    "awk -vout={s} 'BEGIN{{print \"x\" > out}}'", "winpty bash -c 'rm -rf {home}/public-check'",
+    "install a {s} -m 644", "cp -aT /tmp/backup {home}", "rename 's/x$//' {home}/public-check/a.x",
     # code: a name joined to itself, a command in a list, a template, pairs, a list filled later, a function's result
     "PY=/x/.venv/bin/python\n$PY - <<'EOF'\nopen('{s}', 'w').write('x')\nEOF", "PY=$(command -v python3)\n\"$PY\" -c \"import os; os.remove('{s}')\"",
     "python - <<'EOF'\nfrom pathlib import Path\np = Path('{home}')\np = p / 'cache'\np = p / 'never.json'\np.write_text('x')\nEOF",
@@ -411,8 +391,7 @@ PS_REFUSED += [
     "Remove-Item {home}/cache/yaml/*, {home}/cache/never.json -Force", "Copy-Item (Get-ChildItem out) {home}/cache",
     "$h = (Resolve-Path {home}).Path\nPush-Location $h\nSet-Content public-check/x y", "$h = (Resolve-Path {home}).Path\nSet-Content \"${{h}}/public-check/x\" y",
     "Get-ChildItem {home}/public-check -Recurse\n  | Remove-Item -Force", "[IO.File]::WriteAllText('{home}\\public-check\\' + $sha, 'x')",
-    "[IO.File]::AppendAllText('{s}', 'x')", "gci {home}/public-check -File | % {{ cmd /c del $_.FullName }}", "filter Clear-It {{ try {{ Remove-Item $_ }} catch {{}} }}\nGet-ChildItem {home}/public-check | Clear-It",
-    "function Clear-It {{ process {{ Remove-Item $_ }} }}\nGet-ChildItem {home}/public-check | Clear-It",
+    "[IO.File]::AppendAllText('{s}', 'x')", "gci {home}/public-check -File | % {{ cmd /c del $_.FullName }}",
     "Remove-Item -ErrorVariable err {s}", "$py = (Get-Command python).Source\n& $py -c \"open('{s}', 'w')\"", "$g = 'git'\n& $g -C {home} checkout -- cache/never.json",
 ]
 
@@ -491,9 +470,8 @@ def test_the_owners_override_lifts_it(work, home, monkeypatch):
 
 
 def test_a_floor_only_machine_refuses_it_too(work, home, tmp_path, monkeypatch):
-    from test_floor import config as floor_config
-
     from brain import floor
+    from test_floor import config as floor_config
     monkeypatch.setattr(floor, "unlocked", lambda *a, **k: "")
     floor_config(tmp_path, monkeypatch, only=True)
     assert config.load()
