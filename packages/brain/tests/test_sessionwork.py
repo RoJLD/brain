@@ -292,10 +292,22 @@ def test_a_pull_request_closed_unmerged_delivers_nothing_and_its_last_title_coun
 
 @pytest.mark.parametrize("command", [
     "gh pr edit 7 --title \"$T\"", "gh -R \"ada/lab\" pr edit 7 --title 'First half'", "gh pr edit 7 -t'First half'",
-    "gh pr edit 7 --title 'First half' --body-file b.md", "gh pr edit 7 --title 'A (wi-aa)'; gh pr edit 8 --title B"])
+    "gh pr edit 7 --title 'First half' --body-file b.md", "gh pr edit 7 --title 'A (wi-aa)'; gh pr edit 8 --title B",
+    "GH=\"/c/Program Files/GitHub CLI/gh.exe\"; \"$GH\" pr edit 7 --title 'First half'",
+    "GH=$(command -v gh); \"$GH\" pr edit 7 --title 'First half'"])
 def test_a_new_title_ends_the_old_one_even_when_it_is_not_read(app, brain_home, command):  # noqa: F811
     recs = [*_opened(1, "gh pr create -t 'Fix (wi-aa)'", 7), *_opened(2, command, 7, action="edited")]
     assert _delivers(app, recs) == []
+
+
+@pytest.mark.parametrize("command, got", [
+    ("gh api -X PATCH repos/ada/lab/pulls/7 -f title='First half'", []), ("gh api -X PATCH repos/ada/lab/pulls/7 --input b.json", []),
+    ("gh api -X PATCH repos/{owner}/{repo}/pulls/7 -f title='First half'", []),
+    ("gh api -X PATCH repos/ada/lab/pulls/7 -f title='Both (wi-bb)'", ["wi-bb"]),
+    ("gh api -X PATCH repos/ada/lab/pulls/8 -f title='First half'", ["wi-aa"]), ("gh api repos/ada/lab/pulls/7", ["wi-aa"])])
+def test_a_title_changed_through_the_api_is_read(app, brain_home, tmp_path, command, got):  # noqa: F811
+    _transcript(tmp_path, C_CLI, *_opened(1, "gh pr create -t 'Fix (wi-aa)'", 7), _call(2, command), _result(2, "{}"))
+    assert _delivers(app, []) == got
 
 
 @pytest.mark.parametrize("on_disk", [False, True])
@@ -306,6 +318,11 @@ def test_a_new_title_ends_the_old_one_even_when_it_is_not_read(app, brain_home, 
      "link: wi-aa -depends_on-> wi-bb; then brain sync and brain check"),
     ("brain item close wi-aa --pr 'lab #7'; brain item set wi-aa status=todo >/dev/null", _wrote("close", "wi-aa", "done")),
     ("for i in wi-aa wi-bb; do brain item set $i status=todo; done | tail -1", _wrote("set", "wi-bb", "todo")),
+    ("$PY -m brain item set wi-aa status=todo >/dev/null", ""), ("py -3 -m brain item set wi-aa status=todo >/dev/null", ""),
+    ("bash -euo pipefail -c 'brain item set wi-aa status=todo >/dev/null'", ""),
+    ("IDS='wi-aa wi-bb'; for i in $IDS; do brain item set $i status=todo; done >/dev/null", ""),
+    ("for i in aa bb; do brain item set wi-$i status=todo; done | tail -1", _wrote("set", "wi-bb", "todo")),
+    ("for i in wi-{aa,bb}; do brain item set $i status=todo; done >/dev/null", ""),
     ("brain item close --status dropped --evidence x wi-aa | tail -1", "journal line (brain journal add): x"),
     ("python reopen.py", "reopened: " + _wrote("set", "wi-aa", "todo")), ("python reopen.py", "0 " + _wrote("set", "wi-aa", "todo")),
     ("brain item close wi-aa --status dropped --evidence x | tail -1", "journal line (brain journal add): x"),
@@ -354,6 +371,12 @@ def test_an_add_cut_to_its_last_line_is_read_whatever_holds_the_program():
     cmd = "B=~/.local/bin/brain\n$B item add wi-aa --title x 2>&1 | tail -1\n$B item add wi-bb --title y 2>&1 | tail -1"
     recs = [_call(1, cmd), _result(1, "milestone: ms-a (guessed)\nmilestone: none, and no signal suggests one")]
     assert _report(recs)["work"] == {"wrote": {"wi-aa": "todo", "wi-bb": "todo"}}
+
+
+def test_a_write_of_another_node_puts_no_item_in_doubt(app, brain_home):  # noqa: F811
+    recs = [*_opened(1, "gh pr create -t 'Fix (wi-aa)'", 7),
+            _call(2, "brain item set feat-tidy \"props.note=since wi-aa\" 2>&1 | tail -1"), _result(2, "x")]
+    assert _delivers(app, recs) == ["wi-aa"]
 
 
 def test_an_id_the_shell_builds_is_no_item():

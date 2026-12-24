@@ -10,7 +10,8 @@ written (:func:`ran` follows those the line itself sets, and reads what ``bash -
 quote, a parenthesis or a here-document left open means a word may be missing, and the caller takes its safe side.
 
 Bash and PowerShell differ by their escape (a backslash, a backquote), by a quote doubled inside quotes, by here-strings
-(``@'...'@``) and by braces, which cut a command in PowerShell.
+(``@'...'@``), by braces, which hold commands in PowerShell, and by a quoted text where a command starts: a value there,
+unless ``&`` calls it (an empty word stands for it).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import re
 
 INNER = "(...)"   # in a word: what an inner command prints, which is not known
 DEPTH = 20        # inner commands inside inner commands: past it the line is not read further
+HELD_MAX = 400    # a variable's value followed: past it, it is a text
 _BASH_RUN = re.compile(r"[^ \t\r\n;|&()<>'\"`\\#]+")
 _PS_RUN = re.compile(r"[^ \t\r\n;|&()<>'\"`{}#]+")
 _BASH_TEXT = re.compile(r"[^\"\\`$]+")
@@ -38,6 +40,11 @@ RUN_VALUED = ("--with", "--with-requirements", "--project", "--directory", "--py
               "--package", "--env-file")
 
 
+def _in_test(words: list[str]) -> bool:
+    """Between ``[[`` and ``]]``, where parentheses and bars are a pattern's."""
+    return "[[" in words[:3] and words[-1] != "]]"
+
+
 class _Open(ValueError):
     """A quote, a parenthesis or a here-document that the line does not close."""
 
@@ -52,18 +59,24 @@ class _Reader:
         self.out.append([])
         return self.out[-1]
 
-    def commands(self, i: int, inner: bool = False, depth: int = 0) -> int:
-        """Read the commands from ``i`` on, to the line's end or, for ``inner`` ones, past their closing parenthesis."""
+    def commands(self, i: int, inner: str = "", depth: int = 0) -> int:
+        """Read the commands from ``i`` on, to the line's end or past ``inner``, the parenthesis or brace that closes them."""
         if depth > DEPTH:
             raise _Open
         t, run = self.t, _PS_RUN if self.ps else _BASH_RUN
         words, word, target = self._new(), None, False   # target: the next word is a redirection's, not the command's
+        cases, pattern = 0, False      # inside case ... esac; before the ) of one of its patterns
+        called = quoted = False        # PowerShell's & before a command; its first word is a quoted text
         while True:
             c = t[i] if i < self.n else ""
             if c and (m := run.match(t, i)):
                 word = word or []
                 word.append(m.group())
                 i = m.end()
+                continue
+            if c and c in "()|&<>" and not self.ps and (pattern and c in "(|" or _in_test(words)):   # [[ $f =~ (a|b) ]]
+                word = [*(word or []), c]
+                i += 1
                 continue
             if c == "(" or (c in "<>" and c and t[i + 1:i + 2] == "(" and not self.ps):
                 i, word = self._inner(i + (c != "("), word, depth, bool(words))
@@ -84,21 +97,43 @@ class _Reader:
                     said = "".join(word)
                     fd = c in "<>" and c and said.isdigit()   # the 2 of 2>
                     if not target and not fd and (words or not _FUNCTION_RE.fullmatch(said)):
-                        words.append(said)
-                    word, target = None, False
+                        words.append("" if quoted and not called and not words else said)
+                    word, target, quoted = None, False, False
+                    if said == "esac" and len(words) == 1 and cases:
+                        cases, pattern = cases - 1, False
+                    elif said == "in" and words[:1] == ["case"] and len(words) == 3 and not self.ps:
+                        words, cases, pattern = self._new(), cases + 1, True
                 if not c:
                     if inner or self.docs:
                         raise _Open
                     return i
-                if c == ")" and inner:
+                if c == ")" and pattern:
+                    words.clear()
+                    i, pattern = i + 1, False
+                    continue
+                if c == inner:
                     return i + 1
+                if c == "{":   # PowerShell's block: its commands; a table's keys (@{...}) are none
+                    before, table = len(self.out), t[i - 1:i] == "@"
+                    i = self.commands(i + 1, "}", depth + 1)
+                    if table:
+                        del self.out[before:]
+                    continue
+                if c == "<" and self.ps and t.startswith("<#", i):
+                    end = t.find("#>", i)
+                    if end < 0:
+                        raise _Open
+                    i = end + 2
+                    continue
                 if c in "<>":
                     i, target = self._redirected(i)
                     continue
                 i += 1
                 if c in " \t\r" or c == "&" and t[i:i + 1] == ">":   # &> file
                     continue
-                words, target = self._new(), False
+                words, target, called = self._new(), False, c == "&" and self.ps
+                pattern = bool(cases) and c == ";" and t[i:i + 1] == ";"
+                i += pattern
                 i = self._bodies(i) if c == "\n" and self.docs else i
                 continue
             if c == "#":
@@ -112,6 +147,7 @@ class _Reader:
             if c == ("`" if self.ps else "\\") and t[i + 1:i + 2] == "\n":   # a line continued
                 i += 2
                 continue
+            quoted = quoted or self.ps and word is None and c in "'\""
             word = word or []
             i = self._quoted(i, word, depth)
 
@@ -124,7 +160,7 @@ class _Reader:
                 raise _Open
             return end + 2, [*(word or []), INNER] if word else word
         before = len(self.out)
-        i = self.commands(i + 1, True, depth + 1)
+        i = self.commands(i + 1, ")", depth + 1)
         if last == "=" and not self.ps:   # A=(one two): words, not commands
             del self.out[before:]
         return i, [*word, INNER] if word else word
@@ -262,6 +298,8 @@ def runs(words: list[str]) -> list[str]:
             words = words[1:]
         elif words[0][:1] == "$" and words[1:2] == ["="]:   # PowerShell's $x = program
             words = words[2:]
+        elif words[0] == "command" and words[1:2] in (["-v"], ["-V"]):   # it looks a program up
+            return []
         elif (own := _WRAPPERS.get(name_of(words[0]))) and (rest := without(words[1:], own[0])[own[1]:]):
             words = rest
         else:
@@ -269,8 +307,9 @@ def runs(words: list[str]) -> list[str]:
     return []
 
 
-def _held(commands: list[list[str]]) -> dict[str, str]:
-    """The variables the line sets once, to a value it says: two values, or a command's output, say nothing sure."""
+def _held(commands: list[list[str]], powershell: bool) -> dict[str, str]:
+    """The variables the line sets once, to a value it says: two values, or a command's output, say nothing sure.
+    PowerShell's names have no case."""
     sets: dict[str, list[str]] = {}
     for words in commands:
         if words[0][:1] == "$" and words[1:2] == ["="]:   # PowerShell's $x = value
@@ -282,22 +321,27 @@ def _held(commands: list[list[str]]) -> dict[str, str]:
                     continue
                 break
             sets.setdefault(m.group(1), []).append(w[m.end():])
-        if words[0] in ("for", "foreach", "read") and len(words) > 1:
-            sets.setdefault(words[1], []).append(INNER)
-    return {k: v[0] for k, v in sets.items() if len(v) == 1 and v[0] and INNER not in v[0] and "$" not in v[0]}
+        for w in words[1:2] if words[0] in ("for", "foreach") else words if "read" in words[:3] else []:
+            sets.setdefault(w.lstrip("$"), []).append(INNER)   # its other words are no variable's name
+    if powershell:
+        sets = {k.lower(): [x for n, v in sets.items() if n.lower() == k.lower() for x in v] for k in sets}
+    return {k: v[0] for k, v in sets.items() if len(v) == 1 and 0 < len(v[0]) <= HELD_MAX and INNER not in v[0] and "$" not in v[0]}
 
 
-def programs(commands: list[list[str]]) -> list[list[str]]:
+def programs(commands: list[list[str]], powershell: bool = False) -> list[list[str]]:
     """Each simple command from the program it runs on (:func:`runs`), a word that is only a variable the line sets
-    replaced by its value (``B=~/bin/brain; $B sync``): a value of several words is cut when it is the program or an option."""
-    held = _held(commands)
+    replaced by its value (``B=~/bin/brain; $B sync``): in bash a value of several words is cut when it is options, or a
+    program that is no path (``B="uv run brain"``, not ``"/c/Program Files/x"``)."""
+    held = _held(commands, powershell)
     out = []
     for words in commands:
         said: list[str] = []
         for w in [] if words[0][:1] == "$" and words[1:2] == ["="] and len(words) == 3 else runs(words):   # $x = "a value"
             m = _VARIABLE_RE.fullmatch(w)
-            value = held.get(m.group(1) or m.group(2)) if m else None
-            said += [w] if value is None else value.split() if not said or value[:1] == "-" else [value]
+            name = m.group(1) or m.group(2) if m else ""
+            value = held.get(name.lower() if powershell else name)
+            parts = not powershell and value and (value[0] == "-" or not said and not re.match(r"[/~.\\]|\w:", value))
+            said += [w] if value is None else value.split() if parts else [value]
         out.append(runs(said))
     return out
 
@@ -308,7 +352,7 @@ def _handed(words: list[str]) -> tuple[str, bool] | None:
     for i, w in enumerate(words[1:-1] if name in ("bash", "sh", "zsh", "dash") else [], 2):
         if re.fullmatch(r"-[a-z]*c", w):
             return words[i], False
-        if not w.startswith("-"):
+        if not w.startswith("-") and not re.fullmatch(r"-[a-zA-Z]*[oO]", words[i - 2]):   # -euo pipefail
             break
     if name in ("powershell", "pwsh"):
         for i, w in enumerate(words[1:-1], 2):
@@ -322,7 +366,7 @@ def ran(text: str, powershell: bool = False, depth: int = 0) -> tuple[list[list[
     :func:`programs`, those of a line handed to another shell in its place."""
     lines, whole = read(text, powershell)
     out = []
-    for words in programs(lines):
+    for words in programs(lines, powershell):
         inner = _handed(words) if depth < 3 else None
         if inner:
             these, ended = ran(*inner, depth + 1)

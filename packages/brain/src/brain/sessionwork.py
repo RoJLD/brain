@@ -60,7 +60,7 @@ _WRITES = frozenset({"add", "set", "close", "link", "unlink", "alias", "priority
 _LEAVES = ("add", "set", "close")   # those whose line shows the status the item is left in
 _ADDED_RE = re.compile(r"^milestone: ", re.M)   # item add's last line, once it has written
 # what a result that says any of it holds, or a call that writes: each is found from the other
-MARKS = (b"then brain sync", b"milestone: ", b"claimed  ", b"renewed  ", b'"gitOperation"', b"item set ", b"item close ")
+MARKS = (b"then brain sync", b"milestone: ", b"claimed  ", b"renewed  ", b'"gitOperation"', b"item set ", b"item close ", b"/pulls/")
 # programs that only print, what files hold or what they are given, and the shell's own words
 READERS = frozenset("""grep egrep rg cat bat head tail sed awk less more jq cut sort uniq wc ls dir find diff tr tee column
     git gh brain select-string get-content gc select-object where-object foreach-object format-table format-list out-string
@@ -68,6 +68,8 @@ READERS = frozenset("""grep egrep rg cat bat head tail sed awk less more jq cut 
     false : test [ [[ sleep start-sleep set export local unset read wait exit return break continue for foreach case function
     in % ?""".split())
 _RUNNERS = ("uv", "poetry", "pdm", "hatch", "rye")   # their `run` runs another program
+_PULL_RE = re.compile(r"([\w.{}-]+)/pulls/(\d+)$")   # gh api repos/ada/lab/pulls/7
+_CUT_RE = re.compile(r"\b(?:tail|head)\b|/dev/null|out-null|select-object|>", re.I)   # a line whose output may be cut
 _ITEM_OPTIONS = ("--project", "--root", "--store")   # brain's own, before its subcommand
 _PR_REF_RE = re.compile(r"([\w.-]+)?(?:/pull/|\s*#)(\d+)")
 _PR_URL_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
@@ -198,7 +200,8 @@ class Work:
         lines, whole = shellread.ran(cmd, powershell)
         ran = [_program(words) for words in lines]
         if not whole or ".output" in cmd or _may_write(ran):   # a background task's output file holds the session's own command
-            self._wrote(ran, text)
+            self._wrote(ran, text, cmd)
+        self._retitled(ran)
         done = rec.get("toolUseResult")
         git = done.get("gitOperation") if isinstance(done, dict) else None
         pr = git.get("pr") if isinstance(git, dict) else None
@@ -212,7 +215,20 @@ class Work:
                 if created or titles or not whole:   # a new title, read or not, ends the old one
                     self.titles[key] = re.split(r",[ ]*", named.group(1)) if named else []
 
-    def _wrote(self, ran: list[tuple[str, list[str]]], text: str) -> None:
+    def _retitled(self, ran: list[tuple[str, list[str]]]) -> None:
+        """A title given by ``gh api -X PATCH repos/ada/lab/pulls/7 -f title=...``, which no gitOperation says; a body in a
+        file may hold one."""
+        for args in (args[1:] for name, args in ran if (name == "gh" or name[:1] == "$") and args[:1] == ["api"]):
+            pull = next((m for m in map(_PULL_RE.search, args) if m), None)
+            title = next((w[6:] for w in args if w.startswith("title=")), None)
+            if pull is None or title is None and _option(args, "--input") is None:
+                continue
+            named = _TITLED_RE.search((title or "").strip())
+            key = pr_key(pull.group(1), pull.group(2))
+            for k in [key] if "{" not in key else [k for k in self.titles if k.endswith(f"#{pull.group(2)}")]:
+                self.titles[k] = re.split(r",[ ]*", named.group(1)) if named else []
+
+    def _wrote(self, ran: list[tuple[str, list[str]]], text: str, cmd: str) -> None:
         writes = [_write(args) for name, args in ran if name == "brain" or name[:1] == "$"]
         said = [(verb, item, args) for verb, item, args in filter(None, writes) if verb in _LEAVES]
         shown: list[str] = []   # the items whose line says what a write left, one per write
@@ -234,14 +250,17 @@ class Work:
             for i in filter(None, adds):
                 self.wrote.setdefault(i, "todo")
                 shown += [i] if i not in shown else []
-        self._doubt(ran, said, shown, text)
+        self._doubt(said, shown, text, cmd)
         self.claimed += [i for i in dict.fromkeys(_CLAIM_RE.findall(text)) if i not in self.claimed]
 
-    def _doubt(self, ran: list, said: list, shown: list[str], text: str) -> None:
+    def _doubt(self, said: list, shown: list[str], text: str, cmd: str) -> None:
         """Keep as ``unproven`` the items that a command wrote, or may have, without a line for each write: its output may
-        be cut, and what it left is not known. A write through a variable may be any item the command names."""
+        be cut, and what it left is not known. A write through a variable may be any item the command names, and when its
+        output is cut, any that a pull request of the session is tied to."""
         wrote = [i for _, i, _ in said]
-        named = [w for _, args in ran for w in args if re.fullmatch(_ID, w)] if "" in wrote else []
+        named = re.findall(rf"\b{_ID}(?![\w-])", cmd) if "" in wrote else []   # not the start of wi-x-$N
+        if "" in wrote and _CUT_RE.search(cmd):
+            named += [i for ids in (*self.titles.values(), self.closed) for i in ids]
         doubt = [i for i in dict.fromkeys(filter(None, [*wrote, *named, *_QUOTED_PROOF_RE.findall(text)]))
                  if shown.count(i) < max(1, wrote.count(i))]
         self.unproven = [i for i in self.unproven if i not in shown and i not in doubt] + doubt
@@ -282,26 +301,30 @@ def _program(words: list[str]) -> tuple[str, list[str]]:
     :func:`brain.shellread.ran`."""
     while words and shellread.name_of(words[0]) in _RUNNERS and words[1:2] == ["run"]:
         words = shellread.runs(shellread.without(words[2:], shellread.RUN_VALUED))
-    if words and shellread.name_of(words[0]).startswith("py") and words[1:3] == ["-m", "brain"]:
-        words = words[2:]
+    if words and (words[0][:1] == "$" or shellread.name_of(words[0]).startswith("py")):
+        module = shellread.without([w for w in words[1:] if w != "-m"], ("-X", "-W"))   # python -X utf8 -m brain
+        words = module if module[:1] == ["brain"] and "-m" in words[1:words.index("brain")] else words
     return (shellread.name_of(words[0]), words[1:]) if words else ("", [])
 
 
 def _write(args: list[str]) -> tuple[str, str, list[str]] | None:
     """(the verb, the item, the verb's arguments) of a ``brain`` command that writes an item, '' for an item it holds in a
-    variable; None for any other, and for one that only says its help."""
+    variable; None for any other, for one that only says its help or writes a node of another type (a feature)."""
     while args and (args[0].startswith("-") or args[0].startswith("$")):   # brain's options, some held in a variable
         args = args[1:] if args[0][:1] == "$" else shellread.without(args, _ITEM_OPTIONS)
     if len(args) < 2 or args[0] != "item" or args[1] not in _WRITES or {"--help", "-h"} & set(args):
         return None
     rest = args[2:]
     ids = [w for i, w in enumerate(rest) if re.fullmatch(_ID, w) and (i == 0 or not rest[i - 1].startswith("--"))]
-    return args[1], "" if rest and not rest[0].startswith("-") and rest[:1] != ids[:1] else (ids or [""])[0], rest
+    first = rest[0] if rest and not rest[0].startswith("-") else ""
+    if first and rest[:1] != ids[:1]:
+        return (args[1], "", rest) if re.search(r"[$({*%]", first) else None
+    return args[1], (ids or [""])[0], rest
 
 
 def _pr_calls(ran: list[tuple[str, list[str]]]) -> list[list[str]]:
     """The arguments of each command that gives a pull request its title: ``gh pr create``, and ``gh pr edit`` with one."""
-    calls = [shellread.without(args, ("-R", "--repo")) for name, args in ran if name == "gh"]
+    calls = [shellread.without(args, ("-R", "--repo")) for name, args in ran if name == "gh" or name[:1] == "$"]
     return [args[2:] for args in calls if args[:2] == ["pr", "create"]
             or args[:2] == ["pr", "edit"] and _option(args[2:], "--title", "-t") is not None]
 
