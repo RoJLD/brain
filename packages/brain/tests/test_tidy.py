@@ -10,7 +10,7 @@ import time
 import pytest
 from conftest import GIT_ENV, git_init, run_git
 
-from brain import cli, projects, tidy
+from brain import cli, nightqueue, projects, tidy
 
 
 @pytest.fixture
@@ -187,6 +187,55 @@ def test_a_worktree_whose_session_is_archived_is_removed_then_its_branch(repo, t
     assert f"removed worktree {done}" in out and "deleted branch claude/done" in out
     assert not done.exists() and live.is_dir()
     assert "claude/done" not in branches(repo) and "claude/live" in branches(repo)
+
+
+def _night_lot(repo, tmp_path, name="wi-a"):
+    """A lot prepared in the evening: its worktree on a branch with no commit yet (so git calls it merged), the
+    session that prepared it archived since."""
+    run_git(repo, "branch", "-q", f"claude/{name}", "main")
+    wt = add_worktree(repo, tmp_path, name, base=f"claude/{name}")
+    run_git(wt, "checkout", "-q", f"claude/{name}")
+    app(tmp_path, leases={wt: "local_a"}, sessions={"local_a": (wt, True)})
+    return wt, nightqueue.make_lot(name, str(wt), str(tmp_path / "brief.md"))
+
+
+def test_a_worktree_the_night_queue_names_is_kept_with_its_branch(repo, tmp_path, capsys):
+    wt, lot = _night_lot(repo, tmp_path)
+    nightqueue.add(lot)
+    rp = one()
+    (s,) = rp.of("worktree")
+    assert not s.remove and s.why == "the night queue's lot wi-a runs in it"
+    assert not {b.target: b for b in rp.of("branch")}["claude/wi-a"].remove
+    assert tidy.main([demo()], apply=True) == 0 and wt.is_dir() and "claude/wi-a" in branches(repo)
+    nightqueue.remove("wi-a")   # the lot ran, or was taken out
+    assert one().of("worktree")[0].remove
+
+
+def test_a_lot_whose_folder_is_named_through_a_link_keeps_its_worktree(repo, tmp_path):
+    wt, lot = _night_lot(repo, tmp_path)
+    link = tmp_path / "short"
+    _link(wt, link)
+    nightqueue.add({**lot, "cwd": str(link)})
+    assert one().of("worktree")[0].why == "the night queue's lot wi-a runs in it"
+
+
+def test_a_lot_queued_after_the_plan_keeps_its_worktree(repo, tmp_path):
+    wt, lot = _night_lot(repo, tmp_path)
+    rp = one()
+    assert rp.of("worktree")[0].remove
+    nightqueue.add({**lot, "cwd": str(wt / "sub")})   # a folder of it counts
+    assert f"kept {wt}: the night queue's lot wi-a runs in it" in tidy.apply_repo(rp) and wt.is_dir()
+
+
+def test_a_night_queue_that_cannot_be_read_removes_no_worktree(repo, tmp_path):
+    wt, lot = _night_lot(repo, tmp_path)
+    f = nightqueue.queue_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"v": nightqueue.V + 1, "lots": []}), encoding="utf-8")   # a newer brain's
+    (s,) = one().of("worktree")
+    assert not s.remove and "the night queue cannot be read here (newer)" in s.why
+    f.write_text("{", encoding="utf-8")
+    assert not one().of("worktree")[0].remove and f.read_text(encoding="utf-8") == "{"   # nothing set aside by a plan
 
 
 def test_a_lease_to_a_session_without_a_file_is_gone(repo, tmp_path):

@@ -53,7 +53,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import boundary, classes, paths, schema, stateio
+from . import boundary, classes, paths, proctree, schema, stateio
 
 DIR = "formats"   # $BRAIN_HOME/formats/<project>.json: the checks' cached results (classes.ENGINE_STORES)
 CACHE_V = 1
@@ -437,7 +437,9 @@ def resolve_exe(args: list[str], top: Path) -> list[str]:
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
-    """Stop the check and every process it started (a .cmd's child holds the pipes open after cmd.exe dies)."""
+    """Stop ``proc``, a plain Popen, and what it started: brain.engineclone, brain.ship and brain.targeted call it.
+    ``taskkill /T`` ends one process after another, so a child started during the walk runs on: a program started
+    through brain.proctree, as :func:`run_one` does, has no such gap."""
     try:
         if os.name == "nt":
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30,
@@ -456,23 +458,24 @@ def run_one(f: Format, top: Path) -> Result:
     """Run a format's check in ``top``, bounded (its process tree stopped at the timeout): pass (exit 0), fail (1),
     timeout, or error (another exit code, a command not found or outside the repo)."""
     t0 = time.monotonic()
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     try:
-        proc = subprocess.Popen(resolve_exe(f.check or [], top), cwd=top, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
-                                errors="replace", **group)
+        tree = proctree.Tree(resolve_exe(f.check or [], top), cwd=top, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", **group)
     except (OSError, ValueError) as exc:
         why = str(exc) if isinstance(exc, ValueError) else exc.__class__.__name__
         return Result(f.id, "error", seconds=time.monotonic() - t0, detail=f"cannot run {f.check[0]!r}: {why}")
-    try:
-        out, err = proc.communicate(timeout=f.timeout)
-    except subprocess.TimeoutExpired:
-        _kill_tree(proc)
+    with tree:
+        proc = tree.child
         try:
-            proc.communicate(timeout=10)
-        except (subprocess.TimeoutExpired, OSError, ValueError):
-            pass
-        return Result(f.id, "timeout", seconds=time.monotonic() - t0, detail=f"stopped after {f.timeout} s")
+            out, err = proc.communicate(timeout=f.timeout)
+        except subprocess.TimeoutExpired:
+            tree.kill()   # a .cmd's child holds the pipes open after cmd.exe dies
+            try:
+                proc.communicate(timeout=10)
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                pass
+            return Result(f.id, "timeout", seconds=time.monotonic() - t0, detail=f"stopped after {f.timeout} s")
     status = {0: "pass", 1: "fail"}.get(proc.returncode, "error")
     detail = "" if status != "error" else f"exit {proc.returncode} (a check exits 0 or 1)"
     return Result(f.id, status, seconds=time.monotonic() - t0, detail=detail, tail=_tail(out + "\n" + err))

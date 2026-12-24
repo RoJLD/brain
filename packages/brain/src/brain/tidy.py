@@ -12,7 +12,9 @@ For each repo of the project (its ``repos:``, root and production checkouts, eac
   every one is archived or gone (a lease to a session without a file). A worktree it does not know is live while its
   HEAD moved or committed in the last RECENT_HOURS. A stale worktree is removed by ``git worktree remove`` (never
   --force), after the junctions and links to folders it holds that git does not track (one into a production checkout
-  is named): git's recursive removal never follows them;
+  is named): git's recursive removal never follows them. One the night's queue names (brain.nightqueue) is never
+  stale: its lot has not run, so its branch has no commit of its own and reads as merged, and the session that prepared
+  it may be archived. A queue that cannot be read keeps every worktree;
 - a local branch merged into the default branch, other than it, main or master, is removed by compare-and-delete
   (``git branch -d`` first; when it refuses as « not fully merged », ``git update-ref --no-deref -d refs/heads/<b>
   <sha>`` once origin/<default> or the local <default> holds ``<sha>``: in a clone whose main lags, -d refused every
@@ -264,6 +266,7 @@ class AppState:
     sessions: dict[str, dict] = field(default_factory=dict)   # session id -> {cwd, archived}
     cli: dict[str, str] = field(default_factory=dict)        # Claude Code session id (a transcript's) -> session id
     holds: object = None   # what this user's processes hold (brain.tempsweep.holds), read once when a worktree asks
+    night: tuple | None = None   # night_queue(), read once when a worktree asks
 
 
 def app_state() -> AppState:
@@ -308,6 +311,25 @@ def session_state(path: str, st: AppState) -> tuple[str, str]:
         return "live", live[0]
     archived = sorted(sid for sid in ids if sid in st.sessions)
     return ("archived", archived[0]) if archived else ("gone", sorted(ids)[0])
+
+
+# --- the night's lots ---------------------------------------------------------------------------------------------
+
+def night_queue() -> tuple[list[tuple[str, str]], str]:
+    """([(folder, lot's id)] of the lots queued for the night, why the queue cannot be read)."""
+    from . import nightqueue
+    state = nightqueue.load_queue(aside=False)
+    return ([(str(x["cwd"]), str(x.get("id") or "?")) for x in nightqueue.lots_of(state) if x.get("cwd")],
+            "" if state.writable else f"the night queue cannot be read here ({state.status})")
+
+
+def night_refusal(path: str, queue: tuple[list[tuple[str, str]], str] | None = None) -> str:
+    """Why the night's queue keeps the worktree ``path``: a lot of it runs there, or it cannot be read; '' when it does
+    not."""
+    lots, err = night_queue() if queue is None else queue
+    real = os.path.realpath(path)   # a lot's folder may be named through a junction
+    lot = next((name for folder, name in lots if _inside(folder, path) or _inside(os.path.realpath(folder), real)), "")
+    return f"the night queue's lot {lot} runs in it" if lot else err
 
 
 # --- links a worktree holds --------------------------------------------------------------------------------------
@@ -509,6 +531,11 @@ def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: 
     if state is not None and not state:
         state.append(app_state())
     st = state[0] if state else app_state()
+    if st.night is None:
+        st.night = night_queue()
+    queued = night_refusal(wt.path, st.night)
+    if queued:
+        return queued, False
     known, sid = session_state(wt.path, st)
     if known == "live":
         return f"session {sid} is open", False
@@ -646,6 +673,9 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None) -
     gone: set[str] = set()
     for s in rp.of("worktree", True):
         ok, why = clean(s.target)   # the plan may be minutes old
+        if ok:
+            why = night_refusal(s.target)
+            ok = not why
         if ok and rp.keep_ignored:
             why = ignored_refusal(s.target)
             ok = not why

@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone
 
 import pytest
-from brain import alerts, childwatch, sessions
+from brain import alerts, childwatch, cockpit, sessions
 from conftest import GIT_ENV, git_init, run_git
 
 PARENT = "local_aaaaaaaa-0000-4000-8000-000000000001"
@@ -95,22 +95,22 @@ def _ledger_child(tmp_path, brain_home, records, hours_ago, folder=None, **wt):
 
 
 def test_a_child_stopped_mid_turn_with_commits_pushed_nowhere_is_stalled(tmp_path, brain_home):
-    """The process stopped mid-turn hours ago, its commit never pushed: a warn to its parent."""
+    """The process stopped mid-turn hours ago, its commit never pushed: an error, which the owner's phone gets."""
     folder = _ledger_child(tmp_path, brain_home, MID_TURN, 5)
     (row,) = childwatch.stalled()
     assert (row["key"], row["parent_key"], row["how"], row["unpushed"], row["dirty"]) == (CHILD, PARENT, "stale", 1, 0)
     assert row["folder"] == str(folder) and row["name"] == "lot-x" and row["silent_h"] >= 5
-    assert childwatch.level(row) == "warn"
+    assert childwatch.level(row) == "error"
     text = childwatch.describe(row)
     assert "lot-x" in text and "1 commit(s) pushed nowhere" in text and "stopped mid-turn" in text
     assert f"a message to {CHILD}" in text
 
 
 def test_a_turn_ended_on_a_usage_refusal_is_an_error_not_idle(tmp_path, brain_home):
-    """The cockpit reads a ``<synthetic>`` end_turn as idle: here it is how the child stopped, at warn."""
+    """The cockpit reads a ``<synthetic>`` end_turn as idle: here it is how the child stopped."""
     _ledger_child(tmp_path, brain_home, REFUSED, 4, dirty=True)
     (row,) = childwatch.stalled()
-    assert (row["how"], row["dirty"], childwatch.level(row)) == ("error", 1, "warn")
+    assert (row["how"], row["dirty"], childwatch.level(row)) == ("error", 1, "error")
 
 
 def test_a_clean_end_is_info_and_finished_work_raises_nothing(tmp_path, brain_home):
@@ -151,7 +151,7 @@ def test_a_failing_probe_never_takes_its_readers_down(tmp_path, brain_home, monk
     def boom(**kwargs):
         raise ValueError("a path holding a NUL")
     monkeypatch.setattr(childwatch, "stalled", boom)
-    assert childwatch.safe_stalled("status") == []
+    assert childwatch.safe_stalled("status") is None   # not « none stalled »
     assert childwatch.resume_line({"host_id": PARENT}) == ""
 
 
@@ -212,13 +212,143 @@ def test_an_app_child_with_an_open_pr_is_stalled_and_an_archived_one_is_not(tmp_
     assert childwatch.stalled() == []
 
 
+@pytest.mark.parametrize("how, held, level", [
+    ("stale", {"unpushed": 2}, "error"),
+    ("error", {"dirty": 1}, "error"),                       # files saved nowhere else: as lost as a commit
+    ("unknown", {"unpushed": 1, "prs": ["o/r#12"]}, "error"),
+    ("stale", {"prs": ["o/r#12"]}, "warn"),                 # its work is pushed
+    ("stale", {"prs": ["o/r#12"], "error": "git status took over 10 s"}, "warn"),
+    ("stale", {"error": "git status took over 10 s"}, "info"),   # nothing is known of its work: said, no more
+    ("idle", {"unpushed": 2, "dirty": 1}, "info"),          # its turn ended: it waits on a message
+])
+def test_only_a_stopped_child_whose_work_is_nowhere_else_is_an_error(how, held, level):
+    row = {"how": how, "dirty": 0, "unpushed": 0, "prs": [], **held}
+    assert childwatch.level(row) == level
+
+
+def test_work_git_cannot_read_is_said_and_never_taken_for_none(tmp_path, monkeypatch):
+    wt = _worktree(tmp_path)
+    real = childwatch._git
+    for failing in ("rev-parse", "remote", "rev-list"):   # a call that timed out, each in turn
+        monkeypatch.setattr(childwatch, "_git", lambda p, *a, f=failing: None if a[0] == f else real(p, *a))
+        assert f"git {failing}" in childwatch.git_work(str(wt))["error"]
+    monkeypatch.setattr(childwatch, "_git", real)
+    assert childwatch.git_work(str(wt)) == {"dirty": 0, "unpushed": 1}
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert childwatch.git_work(str(plain)) == {}   # no repository there: an answer, not a failure
+    shutil.rmtree(tmp_path / "main" / ".git" / "worktrees")   # git forgot the worktree, its folder is left
+    assert childwatch.git_work(str(wt)) == {}
+
+
+def test_a_repo_whose_path_holds_a_space_is_read(tmp_path):
+    (tmp_path / "my repos").mkdir()
+    wt = _worktree(tmp_path / "my repos", dirty=True)
+    assert childwatch.git_work(str(wt)) == {"dirty": 1, "unpushed": 1}
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a drive is Windows'")
+def test_a_drive_that_is_away_is_said(tmp_path):
+    gone = next(f"{c}:/" for c in "QXYZW" if not os.path.exists(f"{c}:/"))
+    assert "cannot be reached" in childwatch.git_work(gone + "wt")["error"]
+    wt = tmp_path / "wt"   # here, its main repo there
+    wt.mkdir()
+    (wt / ".git").write_text(f"gitdir: {gone}main/.git/worktrees/wt\n", encoding="utf-8")
+    assert "cannot be reached" in childwatch.git_work(str(wt))["error"]
+
+
+def test_an_idle_child_of_which_nothing_is_known_is_not_listed(tmp_path, brain_home, monkeypatch):
+    _ledger_child(tmp_path, brain_home, DONE, 5)
+    monkeypatch.setattr(childwatch, "git_work", lambda folder: {"error": "Q:/ cannot be reached"})
+    assert childwatch.stalled() == []
+
+
+def test_a_child_stopped_after_a_record_larger_than_the_tail_still_rings(tmp_path, brain_home):
+    """A screenshot as the last record: the tail holds no whole record, on every pass."""
+    shot = {"type": "user", "message": {"content": [{"type": "tool_result", "content": "x" * 400_000}]}}
+    _ledger_child(tmp_path, brain_home, [*MID_TURN, shot], 5, dirty=True)
+    (row,) = childwatch.stalled()
+    assert row["how"] == "stale" and childwatch.level(row) == "error"
+
+
+def test_a_stalled_lot_rings_once_over_the_passes(tmp_path, brain_home, monkeypatch):
+    """The phone gets error and critical only. The lot found stopped, still so, its folder unreadable for two passes (a
+    slow disk), still so again, then its work pushed: one ring in all."""
+    from brain import notify, projects, status
+    from test_notify import ENV, Fake
+    folder = _ledger_child(tmp_path, brain_home, MID_TURN, 5)
+    phone = Fake()
+    monkeypatch.setattr(notify, "_post_json", phone.post)
+    for name in ("engine_alerts", "hook_timeout_alerts", "master_alerts", "probe_alerts"):
+        monkeypatch.setattr(alerts, name, lambda *a, **k: [])
+    (tmp_path / "b").mkdir()
+    (tmp_path / "projects.yaml").write_text(json.dumps({"brain": {"root": (tmp_path / "b").as_posix(), "notify": {
+        "channels": {"ntfy": {"type": "ntfy", "server": "https://ntfy.sh", "topic_env": "T_TOPIC"}},
+        "levels": {"error": ["ntfy"], "critical": ["ntfy"]}}}}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "projects.yaml"))
+    brain = projects.load()["brain"]
+
+    def notify_pass():
+        """(the rings so far, the alert's level now) after one pass."""
+        found = status.alerts_of(brain, {"children": childwatch.safe_stalled("status")}, None, {}, alerts.state_load())
+        alerts.notify_pass({"projects": [{"project": "brain", "found": True, **found}]}, {"brain": brain}, env=ENV)
+        now = alerts.state_load()["brain"]["open"].get(f"child:{CHILD}") or {}
+        return len(phone.posts), now.get("level")
+
+    assert notify_pass() == (1, "error") and "1 commit(s) pushed nowhere" in str(phone.posts[0])
+    assert notify_pass() == (1, "error")
+    with monkeypatch.context() as slow:
+        slow.setattr(alerts, "_porcelain", lambda path: (None, "git status took over 10 s"))
+        assert notify_pass() == (1, "error")   # neither resolved nor raised again
+    git = childwatch._git
+    with monkeypatch.context() as slow:
+        slow.setattr(childwatch, "_git", lambda p, *a: None if a[0] == "rev-list" else git(p, *a))
+        assert notify_pass() == (1, "error")
+    assert notify_pass() == (1, "error")
+    for broken in ("load", "tail"):   # the whole probe failing, then the child's transcript unreadable, for one pass
+        with monkeypatch.context() as slow:
+            if broken == "load":
+                slow.setattr(childwatch.sessions, "load", lambda *a: (_ for _ in ()).throw(PermissionError("in use")))
+            else:
+                slow.setattr(cockpit, "tail", lambda f, *a: [])
+                slow.setattr(childwatch, "_opens", lambda f: False)
+            assert notify_pass() == (1, "error"), broken
+        assert notify_pass() == (1, "error")
+    run_git(folder, "push", "-q", "origin", "claude/lot")
+    assert notify_pass() == (1, None)
+
+
+def test_an_idle_child_whose_transcript_cannot_be_read_never_rings(tmp_path, brain_home, monkeypatch):
+    """No record read is no « stopped mid-turn »: how it stopped is not known."""
+    _ledger_child(tmp_path, brain_home, DONE, 5, dirty=True)
+    assert [childwatch.level(r) for r in childwatch.stalled()] == ["info"]
+    monkeypatch.setattr(cockpit, "tail", lambda f, *a: [])
+    monkeypatch.setattr(childwatch, "_opens", lambda f: False)
+    (row,) = childwatch.stalled()
+    assert childwatch.level(row) == "info" and "how it stopped is not known" in childwatch.describe(row)
+    assert "transcript" in row["error"] and "1 commit(s) pushed nowhere" in childwatch.describe(row)
+
+
+def test_an_unread_child_with_no_alert_before_is_said_at_info(tmp_path, brain_home, monkeypatch):
+    _ledger_child(tmp_path, brain_home, MID_TURN, 5)
+    monkeypatch.setattr(alerts, "_porcelain", lambda path: (None, "git status took over 10 s"))
+    rows = childwatch.stalled()
+    (a,) = alerts.child_alerts(alerts.Config("brain"), rows, {})
+    assert a.level == "info" and "not all of its work could be read (git status took over 10 s)" in a.message
+    was = {a.key: {"level": "error", "message": "child lot-x: 1 commit(s) pushed nowhere", "since": "2026-11-02T00:00:00Z"}}
+    (b,) = alerts.child_alerts(alerts.Config("brain"), rows, was)
+    assert (b.level, b.message, b.since) == ("error", was[a.key]["message"], was[a.key]["since"])
+    (c,) = alerts.child_alerts(alerts.Config("brain"), [{**rows[0], "how": "idle"}], was)
+    assert c.level == "info"   # it spoke again and its turn ended: the old alert no longer holds
+
+
 def test_the_alert_and_the_coordinators_resume_line(tmp_path, brain_home):
     _ledger_child(tmp_path, brain_home, MID_TURN, 5)
     rows = childwatch.stalled()
     (a,) = alerts.child_alerts(alerts.Config("brain"), rows)
-    assert (a.key, a.level, a.source, a.subject) == (f"child:{CHILD}", "warn", "child", "lot-x")
-    (b,) = alerts.child_alerts(alerts.Config("brain", levels={"child": "error"}), rows)
-    assert b.level == "error"
+    assert (a.key, a.level, a.source, a.subject) == (f"child:{CHILD}", "error", "child", "lot-x")
+    (b,) = alerts.child_alerts(alerts.Config("brain", levels={"child": "warn"}), rows)
+    assert b.level == "warn"   # the owner's own level
     assert alerts.child_alerts(alerts.Config("brain"), None) == []
     assert "child" in alerts.SOURCES
     line = childwatch.resume_line({"host_id": PARENT, "session": P_CLI})
