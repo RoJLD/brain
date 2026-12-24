@@ -50,12 +50,13 @@ Its ends are checked like any edge's (`brain check`); one that does not join two
 A hand-written doc is stale when, after its last commit:
 
 - a node one of its sections cites changed: its status or its title differs from the store as of the doc's last
-  commit, or it was created since, or removed. A node removed from the store's hand files that the doc names by its id
-  is named until the doc is re-read; one it cites only by its code (a script, a folder), or one that moved to another
-  store of the registry, until the next `brain sync`, which drops the citation. A node a generator wrote and dropped is
-  not named. Nothing else of its entry counts (a priority, a progress note, its layout, its comments, the file it is in, a
-  generator that took it over or handed it back): it changes nothing the doc says of it. An entry that is not valid
-  YAML is compared as text. Or
+  commit, or it was created since, or removed. A removed node is in the view until the next `brain sync`, which drops
+  the citation; after it, `brain check` alone still warns of a doc that names the id, until the doc is re-read, unless
+  another store of the registry holds the node (that answer varies with the projects on the machine, so it is never in
+  the view). That warning covers the nodes of the store's hand files, not those a generator wrote. Nothing else of its
+  entry counts (a priority, a progress note, its layout, its comments, the file it is in, a generator that took it
+  over or handed it back): it changes nothing the doc says of it. An entry that is not valid YAML is compared as
+  text. Or
 - a doc it declares to depend on was committed, or has uncommitted changes.
 
 A doc of the store's own repo is compared with the store at its own last commit, so a doc merged together with its
