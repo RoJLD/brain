@@ -198,10 +198,14 @@ def test_a_file_cut_short_and_not_put_back_keeps_its_whole_copy(lab, monkeypatch
     assert copy.read_bytes().startswith(before.rstrip()) and NEW.encode() in copy.read_bytes()
 
 
-def test_a_read_only_layer_is_refused_and_leaves_nothing(lab, capsys):
+def test_a_read_only_layer_is_refused_and_leaves_nothing(lab, monkeypatch, capsys):
     f = lab / "edges" / "work.yaml"
     before = f.read_bytes()
     f.chmod(0o444)
+    if os.access(f, os.W_OK):   # root writes whatever the mode: it is given the answer of a read-only file system
+        real = os.access
+        monkeypatch.setattr(os, "access", lambda path, mode, **kw: not (Path(path) == f and mode & os.W_OK)
+                            and real(path, mode, **kw))
     try:
         assert _new("--decides", "wi-one") == 1 and f.read_bytes() == before and _no_leftover(lab)
         assert "read-only" in capsys.readouterr().err
