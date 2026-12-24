@@ -602,14 +602,33 @@ def nearest(folder: Path, among: Iterable[tuple[str, Path]]) -> list[set[str]]:
     return out
 
 
-def roots(root: Path | None = None) -> list[tuple[str, Path]]:
-    """(an entry of the registry, its root) for :func:`nearest`, resolved. When the registry read is a linked worktree's,
-    an entry of that worktree has its root in the main checkout too."""
-    f = registry_file(root)
+def roots(root: Path | None = None, withheld: Iterable[str] = ()) -> list[tuple[str, Path]]:
+    """(an entry of the registry, its root) for :func:`nearest`, resolved, then the other checkouts each of ``withheld``
+    names (:func:`_checkouts`), but one another entry is registered at: a doubt hides a folder, and what a visible
+    project names opens none. When the registry read is a linked worktree's, an entry of that worktree has its root in
+    the main checkout too."""
+    f, reg = registry_file(root), declared(root)
     top = paths.worktree_top(f.parent) if f is not None else None
     top = top if paths.linked_main(top) is not None else None
-    out = [(n, d.root.resolve()) for n, d in declared(root).items()]
+    out = [(n, d.root.resolve()) for n, d in reg.items()]
+    names = set(withheld) & set(reg)
+    names -= set(tombstones(root)) if names else set()   # their repos: are names (brain.projectids.TOMBSTONE_KEYS)
+    own = {r for _, r in out}
+    out += [(n, r) for n in sorted(names) for r in _checkouts(reg[n]) if r not in own]
     return out + [(n, paths.main_twin(r)) for n, r in out if top is not None and r.is_relative_to(top)]
+
+
+def _checkouts(p: Project) -> list[Path]:
+    """The checkouts ``p`` names beside its root, its ``repos:`` and its ``production:``, resolved as :func:`repos_of`
+    does; a malformed one is passed over (check() names it)."""
+    named = [e.get("path") if isinstance(e, dict) else e for e in (p.repos if isinstance(p.repos, list) else [])]
+    named = [x for x in named if isinstance(x, str) and x]
+    for x in p.production:
+        try:
+            named.append(os.path.relpath(x, p.root))
+        except ValueError:   # on another drive
+            named.append(str(x))
+    return [_resolve_root(x, p.root) for x in named]
 
 
 def holder(p: Project, among: Iterable[tuple[str, Path]], withheld: Iterable[str] = ()) -> str:
@@ -618,14 +637,17 @@ def holder(p: Project, among: Iterable[tuple[str, Path]], withheld: Iterable[str
     checkout has the checkout's: brain.resume ``project_for``); else the deepest one whose root holds it
     (:func:`nearest`); its own when none does. Of several (a root they share, a worktree inside another project's), its
     own at its root, else one of ``withheld`` (those the caller does not show): a doubt hides a folder and never shows
-    it."""
-    among = list(among)
+    it. A folder read under the name of one of ``withheld`` is that one's whoever holds it: it has its name and its
+    layout, so what is read of it would be too."""
+    among, withheld = list(among), frozenset(withheld)
+    if p.name in withheld:
+        return p.name
     for place in places(p.root):
         found = {n for n, r in among if r == place}
         if found:
-            return p.name if p.registered and p.name in found else max(found & frozenset(withheld) or found)
+            return p.name if p.registered and p.name in found else max(found & withheld or found)
     found = set().union(*nearest(p.root, among))
-    return max(found & frozenset(withheld) or found, default=p.name)
+    return max(found & withheld or found, default=p.name)
 
 
 def lifecycle_for(p: Project, store: Path) -> dict | None:

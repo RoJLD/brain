@@ -47,7 +47,7 @@ from pathlib import Path
 
 import yaml
 
-from . import agenda, classes, config, faults, gestures, hosted, jsonld, projects, resume, schema, scopes, tasks
+from . import agenda, classes, config, faults, gestures, graph, hosted, jsonld, projects, resume, schema, scopes, tasks
 
 PRODID = "-//brain//brain agenda --ics//EN"
 FOLD = 75   # octets a line holds at most, its line break left out (3.1)
@@ -292,7 +292,7 @@ def _may_leave(projs: list[projects.Project], root: Path | None) \
     names = frozenset(n for n in {*reg, *tree.nodes, *(p.name for p in projs)} if scopes.withheld(tree, n))
     kept = scopes.Sphere(names, frozenset(projects._norm(Path(s).resolve()) for n in names & set(reg)
                                           for s in projects.stores_of(reg[n])))
-    roots, out, said = projects.roots(root), [], {}
+    roots, out, said = projects.roots(root, names | unseen), [], {}
     for p in projs:
         every = projects.stores_of(p)
         mine = every if projects.holder(p, roots, unseen) in unseen else [] if projects.holder(p, roots, names) in names \
@@ -342,7 +342,7 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict
                  "ids": {i for p in doc["projects"] for i in p.get("ids", [])}.union(*map(_ids, kept.values())),
                  "away": any(p["project"] in hosts and (p["error"] in agenda.AWAY or p["missing"])
                              for p in doc["projects"]),
-                 "unnamed": any(not p.registered for p in projs),
+                 "unnamed": any(not s.named(p) for s in slices for p in projs),
                  "stores_left_out": sum(p["left_out"] for p in doc["projects"]), "seen": len(doc["projects"]),
                  "broken": [p["project"] for p in doc["projects"] if p["error"] and p["error"] not in agenda.AWAY]}
     ids: set[str] = set()
@@ -362,10 +362,10 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict
 
 
 def _ids(stores: Iterable[Path]) -> set[str]:
-    """The ids the ``stores`` hold; none of one that does not parse."""
+    """The ids the ``stores`` hold; none of one that does not load."""
     out: set[str] = set()
     for s in stores:
-        with contextlib.suppress(OSError, ValueError, yaml.YAMLError):
+        with contextlib.suppress(*graph.unreadable()):
             out |= set(resume._nodes(s))
     return out
 

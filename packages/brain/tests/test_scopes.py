@@ -458,7 +458,8 @@ def test_a_floor_nothing_reads_is_noted_in_read_mode_and_refused_in_strict(brain
 @pytest.mark.parametrize("text, want", [
     ("", []), ("a: 1\n", []), ("- {a: 1, a: 2}\n- b\n", ["a"]), ("a: {b: 1, c: {b: 1, b: 2}}\na: 2\n", ["a", "a.c.b"]),
     ("a: &x {b: 1, b: 2}\nc: *x\n", ["c.b"]), ("a: &x {b: *x}\n", []),   # an alias read once, one that holds itself
-    ("a: &x {b: 1}\nc: {<<: *x, <<: *x}\n", []), ("{[1]: {a: 1, a: 2}}\n", ["?.a"])])
+    ("a: &x {b: 1}\nc: {<<: *x, <<: *x}\n", []), ("{[1]: {a: 1, a: 2}}\n", ["?.a"]),
+    ("7: {a: 1}\n'7': {a: 2}\n", ["7"])])   # one name for the readers, who take a key's text
 def test_the_keys_a_yaml_text_writes_twice(text, want):
     assert graph.repeated_keys(text) == want
 

@@ -369,9 +369,9 @@ table, for what RFC 5545 asks of the dates:
   outside it only as `X-BRAIN-EVERY`; their task is.
 - A status the table has no word for (a milestone's `active`, say) is not written, and its task is named.
 - Nothing confidential or stricter is written: a project under such a class floor, every store it lists or that is
-  inside its root (a project registered deeper keeps its own), the items it keeps in another project's store
-  (`backlog:`), and a store
-  `config.json` classes so. No file is written while the strict checks (an unknown key is an error, in every mode, and
+  inside its root or a checkout its `repos:` or `production:` name (a project registered deeper, or at the same root,
+  keeps those it lists), the items it keeps in another project's store (`backlog:`), and a store `config.json` classes
+  so ([README](../README.md), « The tasks in a calendar », says what the registry cannot place). No file is written while the strict checks (an unknown key is an error, in every mode, and
   so is a key written twice) find one in `config.json`, the registry or the scope tree, nor while a store of the scope
   does not parse, nor, when a project or a store of the scope is not here, over an export that holds tasks no store of
   this machine holds.

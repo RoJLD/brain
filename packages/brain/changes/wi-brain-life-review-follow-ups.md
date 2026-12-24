@@ -1,9 +1,11 @@
 section: Fixes
 
-- `brain agenda --ics` keeps in the brain a store that is inside a confidential project's root when only another project
-  lists it, or when it is read from its own folder in a checkout whose top is another project (a session's `brain today`
-  and `brain agenda` leave such a folder of a personal project out too), and the items a confidential project keeps in another's store when that store is read from a clone the
-  registry does not name or with a linked worktree's registry. It refuses, in every mode, a class floor that nothing reads: a key written twice, an
+- `brain agenda --ics` keeps in the brain a store that is inside a confidential project's root, or a checkout its `repos:`
+  or `production:` name, when only another project lists it, or when it is read from its own folder in a checkout whose
+  top is another project or in a repository inside a linked worktree (a session's `brain today` and `brain agenda` leave
+  such a folder of a personal project out too), and the items a confidential project keeps in another's store when that
+  store is read from a copy the registry does not name, inside a registered checkout or not, or with a linked worktree's
+  registry. It refuses, in every mode, a class floor that nothing reads: a key written twice, an
   empty `classes:`, a floor indented under another key, a scope tree or a registry `config.json` (or `BRAIN_SCOPES`)
   names and that is missing (`wi-brain-life-review-follow-ups`).
 - `brain agenda --ics` no longer replaces a whole export with a partial one when a project or a store of the scope is

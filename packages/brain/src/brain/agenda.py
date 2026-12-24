@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:   # imported where it is used: it loads the plan's modules, which the hooks do without
     from . import hosted
 
-from . import chain, config, crossstore, decisions, faults, gestures, paths, projects, resume, scopes, tasks, typologies
+from . import chain, config, crossstore, decisions, faults, gestures, projects, resume, scopes, tasks, typologies
 
 V = 1
 WEEK = 7
@@ -237,10 +237,8 @@ def _stores_of(reg: dict[str, projects.Project], names: frozenset[str]) -> set[s
 
 def _left_out(store: Path, without: scopes.Sphere) -> bool:
     """Whether the caller does not see ``store``, itself or, in a linked worktree, what it is in the main checkout
-    (where the registry names it)."""
-    if without is scopes.NO_SPHERE:
-        return False
-    return without.holds(store) or without.holds(paths.main_twin(store))
+    (where the registry names it: :func:`brain.projects.places`)."""
+    return without is not scopes.NO_SPHERE and any(without.holds(x) for x in projects.places(store))
 
 
 def seen(p: projects.Project, without: scopes.Sphere) -> projects.Project:
@@ -294,14 +292,21 @@ class Read:
 @dataclass(frozen=True)
 class Slice:
     """The items a hosted project keeps in its host's stores (brain.hosted): the ``scope`` that selects them, and every
-    place where they may be read, whether or not a graph is there now."""
+    place where they may be read, whether or not a graph is there now. ``roots``: those of the registry's entries
+    (:func:`brain.projects.roots`)."""
     scope: hosted.Scope
     places: frozenset[str]
+    roots: frozenset[Path] = frozenset()
+
+    def named(self, p: projects.Project) -> bool:
+        """Whether the registry names the folder ``p`` is read from. Its place says so, not its name: a folder of a
+        registered checkout has the checkout's (brain.resume ``project_for``)."""
+        return p.registered and not self.roots.isdisjoint(projects.places(p.root))
 
     def every(self, p: projects.Project) -> bool:
         """Whether any store of ``p`` may hold them: ``p`` is the host, or a folder the registry does not name, which
         may be another copy of the host's (a second clone, a registry read from a worktree)."""
-        return p.name == self.scope.owner or not p.registered
+        return p.name == self.scope.owner or not self.named(p)
 
     def within(self, p: projects.Project) -> bool:
         """Whether ``p`` may show them: every store of it may, or one is a store of the host."""
@@ -314,8 +319,8 @@ def _places(p: projects.Project) -> frozenset[str]:
 
 
 def _place(store: Path) -> frozenset[str]:
-    """The places of a store: as listed, and what it is in the main checkout."""
-    return frozenset(projects._norm(x) for x in (store.resolve(), paths.main_twin(store)))
+    """The places of a store: as listed, and what it is in the main checkout (:func:`brain.projects.places`)."""
+    return frozenset(map(projects._norm, projects.places(store)))
 
 
 def slices(names: Iterable[str], root: Path | None) -> list[Slice]:
@@ -324,11 +329,12 @@ def slices(names: Iterable[str], root: Path | None) -> list[Slice]:
     of its stores, or a linked worktree, may hold them; one that nothing reads changes nothing. HostedError when a
     backlog cannot be resolved."""
     from . import hosted
-    reg, out = projects.declared(root), []
+    reg, roots, out = projects.declared(root), frozenset(r for _, r in projects.roots(root)), []
     for p in (reg[n] for n in sorted(names) if n in reg and reg[n].backlog is not None):
         scope = hosted.scope_of(p, root, present=False)
         host = reg.get(scope.owner)
-        out.append(Slice(scope, frozenset({projects._norm(scope.store.resolve())}) | (_places(host) if host else set())))
+        out.append(Slice(scope, frozenset({projects._norm(scope.store.resolve())}) | (_places(host) if host else set()),
+                         roots))
     return out
 
 
@@ -337,10 +343,10 @@ def split(p: projects.Project, st: resume.Store, held: Iterable[Slice]) -> tuple
     shares a store with the host, an item is looked for in that store alone: one of its own that the slice's ``where``
     also describes is its own. An id that several stores hold is left out when one of its copies is, whichever the graph
     shows. The graph keeps the edges to what is left out."""
-    mine = [s for s in held if s.within(p)]
+    mine = [(s, s.every(p)) for s in held if s.within(p)]
     copies = _copies(p) if mine else {}
     out = {i: n for i, n in st.nodes.items()
-           if any(s.scope.keep(c) and (s.every(p) or at & s.places) for s in mine
+           if any(s.scope.keep(c) and (every or at & s.places) for s, every in mine
                   for at, c in copies.get(i, [(s.places, n)]))}
     return (resume.Store({i: n for i, n in st.nodes.items() if i not in out}, st.edges) if out else st), out
 
@@ -410,7 +416,7 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None, days: i
     tree, cat = scopes.load(root), typologies.load(config.load(root))
     without = unseen(root)
     held = _unseen_items(without, root)
-    among = projects.roots(root) if without.names else []
+    among = projects.roots(root, without.names) if without.names else []
     found = [_project(p, (stores or {}).get(p.name), sphere_of(tree, p.name), cat, first, days, root, without, more,
                       held)
              for p in projs if not (without.names and projects.holder(p, among, without.names) in without.names)]

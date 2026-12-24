@@ -102,8 +102,8 @@ def repeated_keys(text: str) -> list[str]:
         if isinstance(node, y.SequenceNode):
             todo += [(v, at) for v in node.value]
         elif isinstance(node, y.MappingNode):
-            keys = [(k.tag, k.value) for k, _ in node.value if isinstance(k, y.ScalarNode)]
-            out += [f"{at}{k[1]}" for k in dict.fromkeys(keys) if keys.count(k) > 1 and k[1] != "<<"]
+            keys = [k.value for k, _ in node.value if isinstance(k, y.ScalarNode)]   # 7 and '7': one name, str(key)
+            out += [f"{at}{k}" for k in dict.fromkeys(keys) if keys.count(k) > 1 and k != "<<"]
             todo += [(v, f"{at}{k.value if isinstance(k, y.ScalarNode) else '?'}.") for k, v in node.value]
     return sorted(out)
 

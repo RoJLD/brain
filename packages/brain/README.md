@@ -1131,11 +1131,13 @@ project's `backlog:`).
 
 The owner's own terminal and cockpit show every sphere. In an agent's session `brain today`, `brain agenda` and the
 Agenda tab show no task of the personal sphere (the sphere `personal`, or a class floor of confidential or stricter)
-but those of the project it works in, even where another project lists a store that one of that sphere lists (a store
-of that sphere that it alone lists is shown as its own): they say how many
-projects were left out, never which, and `--project` or `--scope` on that sphere alone is refused (exit 2). The
-cockpit's other panels keep every project of its scope. The SessionStart hooks name nothing of that sphere: the
-workspace banner is the session's own project's, and the health report counts the down watched stacks that
+but those of the project it works in: they say how many projects were left out, never which, and `--project` or
+`--scope` on that sphere alone is refused (exit 2). A store that several projects list belongs to the one that lists it
+first and to the one whose root holds it most closely, each weighing the same, and on a tie to each: a session is not
+shown it when one of these is of that sphere. It is shown one that a project of that sphere lists second, in another
+project's root, and one inside that sphere's roots that only another project lists; the calendar file (below) holds
+neither when that sphere's project is confidential. The cockpit's other panels keep every project of its scope. The
+SessionStart hooks name nothing of that sphere: the workspace banner is the session's own project's, and the health report counts the down watched stacks that
 personal projects declare (`brain health` lists them) and says a silent alerts pass of theirs without its name.
 
 **The weekly review** (`wi-brain-life-review`, `brain.lifereview`). `brain agenda --review` prints what is stuck or late,
@@ -1165,13 +1167,20 @@ cannot be read, `unseen` in a session that is not shown it) and `turn` (whether 
 scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
 the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
-said (a project under such a class floor; every store it lists or that is inside its root, unless a project registered
-deeper holds it, wherever else it is listed, a store in a linked worktree going by its place in the main checkout too;
-the items it keeps in another project's store, by its `backlog:`; a store
-`config.json` classes so). All of it is told by the places the registry names: a folder it does not name shows none of a
-hosted project's items, for it may be a copy of the host, but a clone of a confidential project itself, or a clone
-registered under another name, is read as what it is there. A task whose status
-a calendar has no word for is named too. FILE is replaced only when it is an export of this command (exit 2 otherwise).
+said (a project under such a class floor; every store it lists or that is inside its root or a checkout its `repos:`
+or `production:` name, wherever else it is listed; the items it keeps in another project's store, by its `backlog:`; a
+store `config.json` classes so). A task whose status a calendar has no word for is named too.
+
+All of it, for the file and for a session, is told by the places the registry names. Two projects keep a store of
+their own inside a confidential root: one registered deeper, and one registered at the same root, for the stores it
+lists. A folder of a linked worktree goes by its place in the main checkout too, and a folder the registry does not name
+shows none of a hosted project's items, for it may be a copy of the host. What the registry cannot place is read as what
+it is there: a clone of a confidential project that no entry names, or one registered under another name; a worktree
+whose main checkout git does not give (a submodule's, a bare repository's, one made with `--separate-git-dir`, one
+whose main checkout has moved); a folder renamed on a worktree's branch; a store reached through a symbolic link in a
+confidential root.
+
+FILE is replaced only when it is an export of this command (exit 2 otherwise).
 Exit 1: nothing was written, for one of these reasons, and the command says when an export before stays as it was (a
 `--project` that is unknown, or named while the registry cannot be read, ends it before it looks at FILE):
 
