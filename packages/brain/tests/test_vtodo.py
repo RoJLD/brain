@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from brain import agenda, agendatab, cli, faults, projects, schema, tasks, vtodo
@@ -1515,6 +1516,47 @@ def test_a_repository_named_in_a_worktrees_registry_is_kept_in_the_main_checkout
     monkeypatch.setenv("BRAIN_CONFIG", str(tree / "config.json"))
     for folder in (lab / "vault", tree / "vault"):
         assert _at(capsys, folder, "--ics", "-")[:2] == (1, "")
+
+
+@pytest.mark.parametrize("session", [False, True])
+@pytest.mark.parametrize("nested", ["a clone", "a linked worktree of box"])
+def test_a_confidential_repository_in_the_brains_checkout_goes_by_a_worktrees_registry(brain, capsys, monkeypatch,
+                                                                                       nested, session):
+    """safe is a repository of its own in lab and in lab's worktree, whose registry is read: its root there is a place in
+    lab, and one in box when it is box's worktree."""
+    lab, box, tree = brain / "lab", brain / "box", brain / "trees" / "one"
+    _store(box, _task("wi-owe", "Owe nothing", "every: daily"))
+    _repo(box, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"])
+    _add(brain, "safe: {root: safe, parent: drawer}")
+    _repo(lab, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"], ["worktree", "add", "-q", str(tree), "-b",
+                                                                             "one"])
+    for i, top in enumerate((lab, tree)):
+        _repo(box, ["clone", "-q", str(box), str(top / "safe")] if nested == "a clone" else
+              ["worktree", "add", "-q", str(top / "safe"), "-b", f"safe{i}"])
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tree / "projects.yaml"))
+    monkeypatch.setenv("BRAIN_CONFIG", str(tree / "config.json"))
+    if session:
+        monkeypatch.setenv("CLAUDECODE", "1")
+    for folder in (lab / "safe", tree / "safe", *([box] if nested != "a clone" else [])):
+        for view in ("--ics=-", "--week") if session else ("--ics=-",):
+            code, out, err = _at(capsys, folder, view)
+            assert code == (2 if session else 1) and "Owe" not in out + err, (folder, view)
+
+
+@pytest.mark.parametrize("key", ["repos: [., ../locked]", "production: ../locked"])
+def test_a_checkout_that_cannot_be_read_ends_no_agenda(brain, capsys, monkeypatch, key):
+    """What Path.is_file does before Python 3.14 in a folder closed to this account."""
+    (brain / "locked").mkdir()
+    _swap(brain / "lab" / "projects.yaml", "purse: {root: ../purse,", f"purse: {{root: ../purse, {key},")
+
+    def is_file(self, *args, real=Path.is_file, **kwargs):
+        if self.parent.name == "locked":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _run(capsys, "--week")
+    assert code == 0 and "wi-lab" in out and "locked" not in out + err
 
 
 def test_a_production_checkout_on_another_drive_is_hidden_too(brain, capsys, monkeypatch):

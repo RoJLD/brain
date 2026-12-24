@@ -588,7 +588,8 @@ def places(folder: Path) -> list[Path]:
     """Where ``folder`` is, then what it is in the main checkout of each linked worktree above it: a repository of its
     own may lie inside a worktree (a submodule, a clone), whose main checkout says whose it is."""
     here = folder.resolve()
-    mains = [(top, paths.linked_main(top)) for top in (here, *here.parents) if (top / ".git").is_file()]
+    # os.path: before Python 3.14 Path.is_file raises in a folder this account cannot read
+    mains = [(top, paths.linked_main(top)) for top in (here, *here.parents) if os.path.isfile(top / ".git")]
     return list(dict.fromkeys([here, *(main / here.relative_to(top) for top, main in mains if main is not None)]))
 
 
@@ -605,14 +606,14 @@ def nearest(folder: Path, among: Iterable[tuple[str, Path]]) -> list[set[str]]:
 
 def roots(root: Path | None = None, withheld: Iterable[str] = ()) -> list[tuple[str, Path]]:
     """(an entry of the registry, its root) for :func:`nearest`, resolved; when the registry read is a linked worktree's,
-    an entry of that worktree has its root in the main checkout too. Then the places (:func:`places`) of the other
+    an entry of that worktree has its root at each of its places (:func:`places`) too. Then the places of the other
     checkouts each of ``withheld`` names (:func:`_checkouts`), but of one an entry is registered at: a doubt hides a
     folder, and what a visible project names opens none."""
     f, reg = registry_file(root), declared(root)
     top = paths.worktree_top(f.parent) if f is not None else None
     top = top if paths.linked_main(top) is not None else None
     out = [(n, d.root.resolve()) for n, d in reg.items()]
-    out += [(n, paths.main_twin(r)) for n, r in out if top is not None and r.is_relative_to(top)]
+    out += [(n, x) for n, r in out if top is not None and r.is_relative_to(top) for x in places(r)[1:]]
     names = set(withheld) & set(reg)
     names -= set(tombstones(root)) if names else set()   # their repos: are names (brain.projectids.TOMBSTONE_KEYS)
     own = {r for _, r in out}

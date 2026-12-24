@@ -1174,7 +1174,9 @@ store `config.json` classes so). A task whose status a calendar has no word for 
 All of it, for the file and for a session, is told by the places the registry names. Two projects keep a store of
 their own inside a confidential root: one registered deeper, and one registered at the same root, for the stores it
 lists. A checkout that `repos:` or `production:` names and that an entry is registered at is that entry's, whoever else
-names it. A folder of a linked worktree goes by its place in the main checkout too, and a folder the registry does not name
+names it. The session's own project is told otherwise: a session that works in a checkout a project names in `repos:` or
+`production:` may be that project's, a confidential one included, and is then shown its tasks
+([docs/typologies.md](docs/typologies.md), « At session start »). A folder of a linked worktree goes by its place in the main checkout too, and a folder the registry does not name
 shows none of a hosted project's items, for it may be a copy of the host. What the registry cannot place is read as what
 it is there: a clone of a confidential project that no entry names, or one registered under another name; a worktree
 whose main checkout git does not give (a submodule's, a bare repository's, one made with `--separate-git-dir`, one
