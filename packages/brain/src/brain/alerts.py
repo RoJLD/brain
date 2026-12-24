@@ -123,7 +123,8 @@ FILE_DAYS = 7         # a writer's latest block of a Markdown alert file stays o
 ERROR_HOURS = 24      # an error event without a later successful run of its task
 ENGINE_FAILS = 3      # the engine's errors of one task and class in ERROR_HOURS that raise an alert
 MONTHS = 2            # the event files read: this month's and the one before
-SHOWN = 3             # alerts named in brain status's row
+KEY_MAX = 200         # an alert's key at most (event.schema.json)
+SHOWN = 3            # alerts named in brain status's row
 SOURCES = ("scheduler", "ledger", "stack", "code-index", "audit", "events", "file", "engine", "session", "probe",
            "checkout", "branch", "premise", "loop", "child", "sampler", "ready", "green-pr")
 CHECKOUT_TIMEOUT = 10.0   # seconds a main checkout's git status may take
@@ -160,6 +161,13 @@ class AlertsError(Exception):
     """A bad alerts: entry in the registry (exit code 2)."""
 
 
+def clean_key(text: str) -> str:
+    """An alert's key as the event schema takes it, each run of spaces written ``-``: a key is made of a task's or a
+    repo's name, which may hold one. Refused by the schema, it stopped the pass at the history: its alerts were sent,
+    not recorded, and sent again by the next pass."""
+    return "-".join(text.split())[:KEY_MAX]
+
+
 @dataclass
 class Alert:
     project: str
@@ -170,6 +178,9 @@ class Alert:
     message: str
     since: str = ""    # when it started, when known (UTC, ISO)
     code: int | str | None = None
+
+    def __post_init__(self):
+        self.key = clean_key(self.key)
 
     def to_json(self) -> dict:
         return {k: v for k, v in asdict(self).items() if v not in (None, "")}
@@ -1082,7 +1093,7 @@ def checkout_alerts(cfg: Config, rows, starts: dict[str, dict] | None = None,
     out = []
     for row in rows:
         if row.get("error"):
-            out.append(_unread(cfg, row, (last_open or {}).get(f"checkout:{row['repo']}") or {}))
+            out.append(_unread(cfg, row, (last_open or {}).get(clean_key(f"checkout:{row['repo']}")) or {}))
         elif row.get("files"):
             out.append(_dirty(cfg, row, starts or {}))
     return out

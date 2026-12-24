@@ -2181,7 +2181,8 @@ A project's `schedules:` entry in the registry declares the brain commands a mac
 {command, every, at, days, at_logon, machines, timeout, enabled, visible, floor}}`, with `days` the days `at` runs on
 (`days: [mon]` is weekly, none is every day), `visible: true` for a console window (hidden by default) and `floor` for
 a collector, whose data cannot be recovered: the slowest cadence its `every` may take (an engine before 0.5.1
-refuses these two keys: declare them once every machine runs 0.5.1); the alerts pass, say:
+refuses these two keys: declare them once every machine runs 0.5.1); the alerts pass, say (what it reads and leaves,
+for a tool that would take its place: [docs/alerts.md](docs/alerts.md)):
 
 ```yaml
 brain:
