@@ -58,7 +58,9 @@ it is open at that severity and with that message; `resolved`, it is closed. At 
 the lower line of a file, and the project's own files after the ledger's. Its `since` is the first `open` after the last
 `resolved`. An older line is never rewritten. An alert that no file read still holds is closed too, and said
 « expired, never resolved », not resolved: a writer of the ledger raises again, at least once a month, one that must
-stay open. When a file could not be read, an alert the others tell nothing of stays open: its event may be in that one.
+stay open. When a file could not be read, an alert the others tell nothing of stays open, an error event's too: its last
+event may be in that one. If the file will not come back, take its path out of `events:`, or close the alert with
+`brain alerts resolve KEY`.
 
 **The error events** open alerts too. A line of kind `error` (`task`, `code` and `severity` required), in
 `$BRAIN_HOME/ledger/error-<yyyy-mm>.jsonl` or under the same paths, opens the alert `error:TASK:CODE` at its severity,
@@ -119,8 +121,9 @@ A pass compares the open alerts with the last pass and sends:
 - `resolved: ...` at `info` for one that closed, only when its last send was delivered; `expired, never resolved: ...`
   for one whose event left the two months of the ledger (section 1).
 
-An alert whose source was not read has not closed: it stays in the state as it was, nothing is sent, and it closes at
-the first pass that reads its source and does not find it.
+An alert whose source was not read has not closed: it stays in the state as it was, sent again only if its last send
+did not go, and it closes at the first pass that reads its source and does not find it. `brain alerts resolve KEY`
+closes one whose source will not come back, whatever the source.
 
 What became of a send is the alert's `sent`: `delivered`; `failed` or `unset` (a channel's variable is not set), sent
 again by the next pass; `throttled` (the same key went at the same level less than `throttle` minutes ago, 60 by default),

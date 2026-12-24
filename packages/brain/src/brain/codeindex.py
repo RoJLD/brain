@@ -334,12 +334,11 @@ def _entry(entries: list | None, ix: Indexer, name: str) -> dict | None:
     return next((e for e in entries or [] if isinstance(e, dict) and e.get("path") == ix.target(name)), None)
 
 
-UNLISTED = "GitNexus did not say whether it still lists it"
+UNLISTED = "GitNexus did not say whether it still lists it"   # brain.status, brain.alerts: it was asked
 
 
 def state(ix: Indexer, r: Repo, rec: dict | None, entries: list | None) -> State:
-    """The state of ``r``'s index; GitNexus's registry is checked when ``entries`` is not None, and an OK state says so
-    when it is (:data:`UNLISTED`)."""
+    """The state of ``r``'s index; GitNexus's registry is checked when ``entries`` is not None."""
     branch, sha, why = head(r)
     if why:
         return State(r, branch, sha, "ERROR", why)
@@ -356,8 +355,7 @@ def state(ix: Indexer, r: Repo, rec: dict | None, entries: list | None) -> State
             return State(r, branch, sha, "MISSING", "GitNexus no longer lists it (its volume reset?)")
         if e.get("lastCommit") and e["lastCommit"] != sha:
             return State(r, branch, sha, "STALE", f"GitNexus's index is at {str(e['lastCommit'])[:7]}")
-    return State(r, branch, sha, "OK", f"{branch}@{sha[:7]}, indexed {str(rec.get('indexed_at', '?'))[:16]}"
-                 + ("" if entries is not None else f"; {UNLISTED}"))
+    return State(r, branch, sha, "OK", f"{branch}@{sha[:7]}, indexed {str(rec.get('indexed_at', '?'))[:16]}")
 
 
 def _line(s: State) -> str:

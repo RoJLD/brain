@@ -113,6 +113,7 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -240,11 +241,13 @@ class Gaps:
         said only when it keeps an alert."""
         self.rows.append({"source": source, "why": why, "covers": covers, "said": said})
 
-    def kept(self, project: str, last_open: Mapping[str, dict], found: set[str]) -> list[Alert]:
-        """The alerts of ``last_open`` (the state's, by key) that this run neither found nor could tell closed."""
+    def kept(self, project: str, last_open: Mapping[str, dict], found: set[str], events: list[dict]) -> list[Alert]:
+        """The alerts of ``last_open`` (:func:`_open_of`) that this run neither found nor could tell closed. One that an
+        event read (``events``) resolved since is closed, whatever its source: ``brain alerts resolve KEY`` ends an
+        alert whose source will not come back."""
         out = []
         for key, was in last_open.items():
-            if key in found or not isinstance(was, dict) or was.get("level") not in RANK or not was.get("message"):
+            if key in found or _told(events, key, was.get("since")):
                 continue
             rows = [r for r in self.rows if r["source"] == was.get("source")
                     and (r["covers"] is None or r["covers"](key, was))]
@@ -277,6 +280,14 @@ class Gaps:
                 self.add(source, f"{r['repo']}: {r['error']}".lstrip(": "),
                          (lambda key, was, one=one: key == one) if r.get("path") else None,
                          not r.get("absent") and r["error"] != NO_DEFAULT)
+
+
+def _open_of(last_open: object) -> dict[str, dict]:
+    """The open alerts of the last pass, by key, those another tool or an older engine wrote in another shape left out
+    (their key closes as it did)."""
+    return {key: was for key, was in last_open.items() if isinstance(was, dict)
+            and all(isinstance(was.get(k, ""), str) for k in ("level", "message", "source", "subject", "since"))
+            and was.get("level") in RANK and was.get("message")} if isinstance(last_open, dict) else {}
 
 
 # --- time ---
@@ -444,7 +455,9 @@ def check(registry: Mapping[str, projects.Project]) -> list[str]:
 PS_QUERY = r"""
 $ErrorActionPreference = 'Stop'
 $out = foreach ($folder in @(FOLDERS)) {
-  foreach ($t in @(Get-ScheduledTask -TaskPath $folder -ErrorAction SilentlyContinue)) {
+  $tasks = @(Get-ScheduledTask -TaskPath $folder -ErrorAction SilentlyContinue -ErrorVariable failed)
+  foreach ($e in @($failed)) { if ($e.CategoryInfo.Category -ne 'ObjectNotFound') { throw $e } }
+  foreach ($t in $tasks) {
     $i = $t | Get-ScheduledTaskInfo
     $a = @($t.Actions)[0]
     [pscustomobject]@{
@@ -538,53 +551,73 @@ def _months(now: datetime) -> list[str]:
     return out
 
 
-def _event_files(paths_: list[Path], kinds: tuple[str, ...], now: datetime) -> list[Path]:
-    """The ledger's files of these kinds for this month and the one before, then the declared files and folders."""
-    out = [paths.ledger_dir() / f"{k}-{month}.jsonl" for month in _months(now) for k in kinds]
-    for p in paths_:
-        out += sorted(p.rglob("*.jsonl")) if p.is_dir() else [p]
-    seen, files = set(), []
-    for f in out:
-        key = os.path.normcase(str(f))
-        if key not in seen and f.is_file():
-            seen.add(key)
-            files.append(f)
-    return files
+def _jsonl(p: Path) -> tuple[list[Path], list[str]]:
+    """(the event files of a declared path: itself, or a folder's ``*.jsonl`` with its subfolders'; why it, or a part
+    of it, could not be read: not there, a share that does not answer, a folder that cannot be listed)."""
+    try:
+        folder = stat.S_ISDIR(p.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return [], [f"{p.as_posix()} not found"]
+    except OSError as exc:
+        return [], [f"{p.as_posix()}: {type(exc).__name__}"]
+    if not folder:
+        return [p], []
+    unread: list[str] = []
+    found = [Path(d) / n for d, _, names in os.walk(p, onerror=lambda exc: unread.append(
+        f"{Path(exc.filename or p).as_posix()}: {type(exc).__name__}")) for n in names if fnmatch.fnmatch(n, "*.jsonl")]
+    return sorted(found), unread
 
 
 def read_events(project: str, extra: list[Path], now: datetime | None = None) -> list[dict]:
     """The project's exec, error and alert events of the ledger and of its declared files and folders, oldest first;
     a line that is not an event of the project is skipped."""
-    return _read_events(project, extra, now or _now())[0]
+    return _read_events(project, extra, now or _now()).rows
 
 
-def _read_events(project: str, extra: list[Path], now: datetime) -> tuple[list[dict], list[str]]:
-    """(:func:`read_events`, the files and declared paths that could not be read, each with why). A project with files
-    of its own also has the older ``resolved`` events of the ledger, nothing else of those months: its files are read
-    whole, and an alert opened there and resolved in the ledger would open again once that line is two months old."""
-    out, unread = [], [f"{p.as_posix()} not found" for p in extra if not p.exists()]
-    files = [(f, False) for f in _event_files(extra, ("exec", "error", "alert"), now)]
-    if extra:
+@dataclass
+class Events:
+    """What the event files of a project say (:func:`_read_events`), each list oldest first."""
+    rows: list[dict] = field(default_factory=list)   # the events that count: read_events
+    aged: list[dict] = field(default_factory=list)   # the ledger's alerts opened before the two months: they do not
+    unread: list[str] = field(default_factory=list)  # the files and declared paths that could not be read, with why
+
+
+def _read_events(project: str, extra: list[Path], now: datetime, older: bool = False) -> Events:
+    """The project's events. With files of its own (``extra``), or ``older``, the ledger's older alert files are read
+    too, their ``resolved`` lines alone counting: a project's own files are read whole, and an alert opened there and
+    resolved in the ledger would open again once that line is two months old."""
+    got, files, seen = Events(), [], set()
+    for f in (paths.ledger_dir() / f"{k}-{month}.jsonl" for month in _months(now) for k in ("exec", "error", "alert")):
+        files.append((f, False))
+    for p in extra:
+        found, why = _jsonl(p)
+        files += [(f, False) for f in found]
+        got.unread += why
+    if extra or older:
         first = f"alert-{_months(now)[-1]}.jsonl"
         files += [(f, True) for f in sorted(paths.ledger_dir().glob("alert-*.jsonl")) if f.name < first]
-    for f, older in files:
+    for f, past in files:
+        key = os.path.normcase(str(f))
+        if key in seen:
+            continue
+        seen.add(key)
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:   # a month without an event
+            continue
         except OSError as exc:
-            unread.append(f"{f.name}: {type(exc).__name__}")
+            got.unread.append(f"{f.name}: {type(exc).__name__}")
             continue
         for line in text.splitlines():
-            if older and '"resolved"' not in line:
-                continue
             try:
                 ev = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(ev, dict) and ev.get("project") == project and _ts(ev.get("at")) \
-                    and (not older or ev.get("state") == "resolved"):
-                out.append(ev)
-    out.sort(key=lambda e: _ts(e["at"]))
-    return out, unread
+            if isinstance(ev, dict) and ev.get("project") == project and _ts(ev.get("at")):
+                (got.aged if past and ev.get("state") != "resolved" else got.rows).append(ev)
+    for rows in (got.rows, got.aged):
+        rows.sort(key=lambda e: _ts(e["at"]))
+    return got
 
 
 def _event_key(ev: dict) -> str:
@@ -603,21 +636,34 @@ def _told(events: list[dict], key: str, since: str | None) -> bool:
     return last is not None and (start is None or _ts(last["at"]) >= start)
 
 
-def event_gaps(gaps: Gaps, cfg: Config, events: list[dict], unread: list[str]) -> None:
-    """What the event files that could not be read leave unknown: the alerts of the events read tell nothing of, and
-    those of the tasks proven by the exec ledger that no run read has followed."""
-    if not unread:
+def _of_error(key: str, was: dict) -> bool:
+    """Whether the open alert ``key`` is an error event's (``error:TASK:CODE``)."""
+    return key.startswith(clean_key(f"error:{was.get('subject')}:"))
+
+
+def event_gaps(gaps: Gaps, cfg: Config, events: Events) -> None:
+    """What the event files that could not be read leave unknown: the alerts of the events read tell nothing of
+    (:meth:`Gaps.kept`), but one the ledger opened over two months ago, which aged out of it, and an error whose task
+    ran well since; and those of the tasks proven by the exec ledger that no run read has followed."""
+    if not events.unread:
         return
+
+    def unknown(key: str, was: dict) -> bool:
+        since = _ts(was.get("since"))
+        if _of_error(key, was):
+            return not (since and any(ev.get("kind", "exec") == "exec" and ev.get("exit") == 0 and _ts(ev["at"]) > since
+                                      and str(ev.get("task")) == was.get("subject") for ev in events.rows))
+        return not _told(events.aged, key, was.get("since"))
 
     def no_run_since(key: str, was: dict) -> bool:
         t = cfg.tasks.get(was.get("subject") or "")
         since = _ts(was.get("since"))
-        return t is not None and not (since and any(_start(ev) and _start(ev) >= since for ev in _runs(t, events)))
+        return t is not None and bool(t.ledger) and not (
+            since and any(_start(ev) and _start(ev) >= since for ev in _runs(t, events.rows)))
 
-    why = "; ".join(unread)
-    gaps.add("events", why, lambda key, was: not _told(events, key, was.get("since")))
-    if cfg.tasks:
-        gaps.add("ledger", why, no_run_since)
+    why = "; ".join(events.unread)
+    gaps.add("events", why, unknown)
+    gaps.add("ledger", why, no_run_since, said=False)   # the same files, said above
 
 
 def _runs(t: Task, events: list[dict]) -> list[dict]:
@@ -809,12 +855,15 @@ def audit_baseline(root: Path) -> dict | None:
 NOT_COUNTED = "not counted, not on this machine: "
 
 
-def audit_gaps(gaps: Gaps, measured, failed: Mapping[str, str]) -> None:
-    """An audit that failed or was not run; and one that counted fewer repos than when the alert was raised (the
-    message names those it did not count: a repo that is never on this machine hides nothing new)."""
+def audit_gaps(gaps: Gaps, measured, base: dict | None, failed: Mapping[str, str]) -> None:
+    """An audit that failed or was not run, or whose written view has no counts to compare with (``base``); and one
+    that counted fewer repos than when the alert was raised (the message names those it did not count: a repo that is
+    never on this machine hides nothing new)."""
     if not isinstance(measured, dict) or not measured.get("counts"):
         gaps.add("audit", failed.get("audit", ""))
         return
+    if not base:
+        gaps.add("audit", "the written view (notes/audit.md) holds no counts", said=False)
     for repo in measured.get("unreadable") or []:
         gaps.add("audit", f"{repo} not found", lambda key, was, repo=repo: repo not in
                  was["message"].partition(NOT_COUNTED)[2].split(", "), said=False)
@@ -1032,10 +1081,13 @@ def master_alerts(cfg: Config, now: datetime, gaps: Gaps | None = None) -> list[
             gaps.add("session", f"the budget states: {type(exc).__name__}")
         return out
     tree = None
+    read: set[str] = set()   # the masters whose state was read: another's file, unread, says nothing of theirs
     for f, mtime in files:
         m, why = budget.master_read(f.stem)
-        if why and gaps is not None:   # held by its writer, or cut short: whose alert it is, the file alone says
-            gaps.add("session", f"{f.stem}: {why}")
+        if why and gaps is not None:   # held by its writer, or cut short
+            gaps.add("session", f"{f.stem}: {why}", lambda key, was: key not in read)
+        if m:
+            read.add(clean_key(f"session:master:{m.get('host_id') or f.stem}"))
         if not m or m.get("pct", 0) < 80:
             continue
         if tree is None:  # read once, and only when a master is past 80 %
@@ -1128,9 +1180,9 @@ def parse_file(text: str) -> list[dict]:
 
 def file_alerts(cfg: Config, root: Path, now: datetime, gaps: Gaps | None = None) -> list[Alert]:
     """Each writer's latest block of each alert file, when it is FILE_DAYS old or less. A file that cannot be read
-    (``gaps``) keeps the alerts it raised: their message names their file, one of a file that was read is not its."""
+    (``gaps``) keeps the alerts it raised, for as long: their message names their file and their block's day."""
     out: dict[str, Alert] = {}
-    read: list[str] = []
+    oldest = (now - timedelta(days=FILE_DAYS)).strftime("%Y-%m-%d")
     for f in cfg.files:
         # named with its repo's folder (demo/notes/alerts.md, trade-desk/notes/alerts.md)
         base, path = Path(os.path.normpath(root.parent)), Path(os.path.normpath(f))
@@ -1140,9 +1192,9 @@ def file_alerts(cfg: Config, root: Path, now: datetime, gaps: Gaps | None = None
         except OSError as exc:
             if gaps is not None:
                 why = "not found" if isinstance(exc, FileNotFoundError) else type(exc).__name__
-                gaps.add("file", f"{rel} {why}", lambda key, was: not any(f" ({r}, " in was["message"] for r in read))
+                gaps.add("file", f"{rel} {why}", lambda key, was, rel=rel: f" ({rel}, " in was["message"]
+                         and was["message"][-11:-1] >= oldest)
             continue
-        read.append(rel)
         latest: dict[str, dict] = {}
         for b in blocks:
             if b["lines"] and (b["writer"] not in latest or b["date"] >= latest[b["writer"]]["date"]):
@@ -1231,6 +1283,13 @@ def _absent(r) -> dict:
     return {"repo": r.name, "path": r.path.as_posix(), "error": ABSENT, "absent": True}
 
 
+def _unanswered(r) -> dict | None:
+    """The row of a folder under a ``.git`` whose main checkout git did not give (a slow disk, a repo it refuses); None
+    for a folder in no repo."""
+    held = any(os.path.lexists(d / ".git") for d in (r.path, *r.path.parents))
+    return {"repo": r.name, "path": r.path.as_posix(), "error": "git did not answer"} if held else None
+
+
 def _unlisted(exc: Exception) -> dict:
     """The row that says the project's repos cannot be listed (brain check says it too)."""
     return {"repo": "", "path": "", "error": f"its repos cannot be listed: {exc}"}
@@ -1254,6 +1313,7 @@ def checkout_rows(p: projects.Project, scope: Checkouts | None = None) -> list[d
             continue
         main = paths.main_checkout(r.path)
         if main is None or not main.is_dir():
+            out += [row for row in [_unanswered(r)] if row]
             continue
         key = _ckey(main)
         if key in seen:
@@ -1344,8 +1404,8 @@ def branch_rows(p: projects.Project, scope: Checkouts | None = None) -> list[dic
         main = paths.main_checkout(r.path) if r.path.is_dir() else None
         if not r.path.is_dir():
             rows.append(_absent(r))
-        elif main is not None and _ckey(main) not in read and carrier.get(_ckey(main), p.name) == p.name:
-            rows.append({"repo": r.name, "path": main.as_posix(), "error": "git did not answer"})
+        elif main is None or (_ckey(main) not in read and carrier.get(_ckey(main), p.name) == p.name):
+            rows += [row for row in [_unanswered(r)] if row and r.name not in {x["repo"] for x in rows}]
     return rows
 
 
@@ -1376,9 +1436,19 @@ def premise_rows(p: projects.Project) -> list[dict]:
 
 def premise_alerts(cfg: Config, rows) -> list[Alert]:
     """A status to record or a met trigger to file: info (``levels: {premise: ...}``). ``rows``: :func:`premise_rows`,
-    None when not probed."""
+    None when not probed; one that says ``unknown`` raises nothing (its check could not be evaluated)."""
     return [Alert(cfg.project, r["key"], cfg.levels.get("premise") or "info", "premise", r["subject"], r["message"])
-            for r in rows or [] if isinstance(r, dict) and r.get("key")]
+            for r in rows or [] if isinstance(r, dict) and r.get("key") and not r.get("unknown")]
+
+
+def premise_gaps(gaps: Gaps, rows) -> None:
+    """A store that was not evaluated hides every premise; a check that could not be, its own."""
+    for r in rows or []:
+        if r.get("key") == "premise:unreadable":
+            gaps.add("premise", f"{r['subject']}: {r['message']}")
+        elif r.get("unknown"):
+            gaps.add("premise", f"{r['subject']}: {r['unknown']}", lambda key, was, one=clean_key(r["key"]): key == one,
+                     said=False)
 
 
 def ready_rows(root: Path | None, now: datetime) -> dict[str, list[dict]]:
@@ -1424,8 +1494,11 @@ def loop_alerts(cfg: Config, p: projects.Project, now: datetime, gaps: Gaps | No
     if not loops.applies(p.root):
         return []
     rep = loops.read(p.root, strict=False)
-    if gaps is not None and not rep.loops and (rep.errors or rep.warnings):
-        gaps.add("loop", (rep.errors or rep.warnings)[0])
+    why = (rep.errors or [w for w in rep.warnings if w.endswith(loops.LEFT_UNREAD)])[:1]
+    if gaps is not None and why:   # the loops that could be judged are not in doubt
+        judged = {clean_key(f"loop:{x.get('id')}") for x in rep.loops if loops.period_seconds(x.get("period"))
+                  and loops.last_run(x.get("last_run"))}
+        gaps.add("loop", why[0], lambda key, was: key not in judged, said=not rep.loops)
     return [Alert(cfg.project, r["key"], cfg.levels.get("loop") or "warn", "loop", r["subject"], r["message"])
             for r in loops.missed(rep.loops, now)]
 
@@ -1475,24 +1548,23 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
     open as that pass left them (:class:`Gaps`). Raises AlertsError."""
     now = now or _now()
     cfg = config(p)
-    gaps, failed = Gaps(), failed or {}
-    events, unread = _read_events(p.name, cfg.events, now)
-    event_gaps(gaps, cfg, events, unread)
+    gaps, failed, last_open = Gaps(), failed or {}, _open_of(last_open)
+    read = _read_events(p.name, cfg.events, now)
+    events, base = read.rows, audit_baseline(p.root) if audit else None
+    event_gaps(gaps, cfg, read)
     scheduler_gaps(gaps, cfg, sched or {})
     measured_gaps(gaps, stacks_rows, index_rows, failed)
-    audit_gaps(gaps, audit, failed)
+    audit_gaps(gaps, audit, base, failed)
     gaps.repos("checkout", "checkout", checkout_rows)
     gaps.repos("branch", "branches", branch_rows)
-    for r in premise_rows or []:
-        if r.get("key") == "premise:unreadable":
-            gaps.add("premise", f"{r['subject']}: {r['message']}")
+    premise_gaps(gaps, premise_rows)
     for source, rows in (("premise", premise_rows), ("ready", ready_rows), ("child", child_rows)):
         if failed.get(source) or not isinstance(rows, list):
             gaps.add(source, failed.get(source, ""))
     out = scheduler_alerts(cfg, sched or {}, events, now)
     out += stack_alerts(cfg, stacks_rows, watched or set())
     out += index_alerts(cfg, index_rows)
-    out += audit_alerts(cfg, audit, audit_baseline(p.root) if audit else None)
+    out += audit_alerts(cfg, audit, base)
     out += event_alerts(cfg, events, now)
     out += file_alerts(cfg, p.root, now, gaps)
     out += checkout_alerts(cfg, checkout_rows, last_open=last_open)
@@ -1508,18 +1580,16 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
         out += child_alerts(cfg, child_rows, last_open)
         if probe_rows is None:
             from . import depprobes
-            last = depprobes.last()
-            probe_rows, bad = last["probes"], [e for e in last["errors"] if not e.startswith(depprobes.NOT_RECORDED)]
-            if bad:   # a bad declaration is left out of the rows, its probe with it
-                ran = {clean_key(f"probe:{r['name']}") for r in probe_rows}
-                gaps.add("probe", "; ".join(bad), lambda key, was: key not in ran)
+            probe_rows = depprobes.last()["probes"]
+            for name, why in depprobes.unread().items():
+                gaps.add("probe", why, (lambda key, was, one=f"probe:{name}": key == one) if name else None)
         out += probe_alerts(cfg, probe_rows)
         from . import greenprs
         green = greenprs.last()
         if not green:   # no reading here, or its cache lost
             gaps.add("green-pr")
         out += green_pr_alerts(cfg, green, now)
-    out += gaps.kept(cfg.project, last_open or {}, {a.key for a in out})
+    out += gaps.kept(cfg.project, last_open, {a.key for a in out}, events)
     seen, unique = set(), []
     for a in _sorted(out):
         if a.key not in seen:
@@ -1685,11 +1755,12 @@ def changes(prev: dict, alerts: list[dict]) -> tuple[list[dict], list[dict]]:
 
 
 def _expired(p: projects.Project | None, c: dict, now: datetime) -> bool:
-    """Whether the closed alert ``c`` of an alert event aged out: no event read tells that it was resolved, the one that
-    opened it left the ledger's two months. An error event's alert closes by its day (:func:`event_alerts`)."""
-    if p is None or c.get("source") != "events" or c["key"].startswith(clean_key(f"error:{c.get('subject')}:")):
+    """Whether the closed alert ``c`` of an alert event aged out: no event, the older ledger files' included, tells that
+    it was resolved, the one that opened it left the ledger's two months. An error event's alert closes by its day
+    (:func:`event_alerts`)."""
+    if p is None or c.get("source") != "events" or _of_error(c["key"], c):
         return False
-    return not _told(read_events(p.name, config(p).events, now), c["key"], c.get("since"))
+    return not _told(_read_events(p.name, config(p).events, now, older=True).rows, c["key"], c.get("since"))
 
 
 def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run: bool = False,

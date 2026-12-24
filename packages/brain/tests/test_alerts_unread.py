@@ -4,12 +4,13 @@ was read and holds nothing still closes its own. Then what a pass does with an a
 cannot keep."""
 
 import json
+import os
 import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from brain import (alerts, branches, budget, cockpit, codeindex, depprobes, greenprs, notify, projects, stacks, status,
-                   timing)
+from brain import (alerts, branches, budget, cockpit, codeindex, depprobes, greenprs, loops, notify, projects, stacks,
+                   status, timing)
 from conftest import git_init
 from test_alerts import EVERY_15, NOTIFY
 from test_notify import ENV, Fake
@@ -233,11 +234,15 @@ def test_a_code_index_that_cannot_be_read_keeps_its_alerts(tmp_path, monkeypatch
     assert "code-index:lab" in _resolved(lines)
 
 
-def test_the_index_s_state_says_when_gitnexus_did_not_answer(monkeypatch, tmp_path):
-    monkeypatch.setattr(codeindex, "head", lambda r: ("main", "a" * 40, ""))
-    r, rec = codeindex.Repo("lab", tmp_path, "demo"), {"sha": "a" * 40, "indexed_at": "2026-11-02T10:00:00Z"}
-    s = codeindex.state(None, r, rec, None)
-    assert s.state == "OK" and s.why.endswith(codeindex.UNLISTED)
+def test_the_measured_index_says_when_gitnexus_did_not_answer(monkeypatch, tmp_path):
+    p = _project(tmp_path, monkeypatch)
+    states = {"lab": "OK", "site": "STALE"}
+    monkeypatch.setattr(codeindex, "of_project", lambda repos, name: repos)
+    monkeypatch.setattr(codeindex, "state", lambda ix, r, *a: codeindex.State(r, "main", "a", states[r.name], "w"))
+    repos = {n: codeindex.Repo(n, "demo", tmp_path) for n in states}
+    whys = [r["why"] for r in status.code_index_of(p, None, repos, {}, None)]
+    assert whys == [f"w; {codeindex.UNLISTED}", "w"]
+    assert [r["why"] for r in status.code_index_of(p, None, repos, {}, [])] == ["w", "w"]
 
 
 def _audit(monkeypatch, p, counts=None, **doc):
@@ -258,6 +263,12 @@ def test_an_audit_that_fails_or_misses_a_repo_keeps_its_alert(tmp_path, monkeypa
     _kept(p, phone, "audit:debt", "audit", "lab")
     _audit(monkeypatch, p, less)
     _closed(p, phone, "audit:debt")
+    _audit(monkeypatch, p, more)
+    _pass(p)
+    (p.root / "notes" / "audit.md").unlink()   # nothing to compare with
+    _kept(p, phone, "audit:debt", "audit", "notes/audit.md")
+    _audit(monkeypatch, p, less)
+    _pass(p)
     _audit(monkeypatch, p, more, unreadable=["lab"])   # a repo that is never on this machine
     _pass(p)
     _audit(monkeypatch, p, less, unreadable=["lab"])
@@ -329,9 +340,37 @@ def test_a_premise_store_or_an_item_store_that_cannot_be_read_keeps_what_it_said
     assert "bad yaml" in doc["unread"]["premise"] and doc["unread"]["ready"] == "lab: bad yaml"
     doc, _ = _pass(p, quick=True)
     assert {"premise:a-1", "ready:wi-1"} <= _open(p) & _keys(doc) and "unread" not in doc
+    rows([{"key": "premise:a-1", "subject": "a-1", "unknown": "no probe row"},
+          {"key": "premise:a-2", "subject": "a-2", "unknown": "no probe row"}], [])
+    doc, lines = _pass(p)   # its check could not be evaluated; the stores were read
+    assert _resolved(lines) == {"premise:unreadable", "ready:wi-1"} and _open(p) == {"premise:a-1"} == _keys(doc)
+    assert doc["unread"] == {"premise": "a-1: no probe row"}
     rows([], [])
     _, lines = _pass(p)
-    assert {"premise:a-1", "ready:wi-1"} <= _resolved(lines)
+    assert _resolved(lines) == {"premise:a-1"}
+
+
+def test_the_child_probe_that_fails_is_named(tmp_path, monkeypatch, phone):
+    p = _project(tmp_path, monkeypatch)
+    was = {"level": "warn", "message": "silent", "source": "child", "sent": "delivered"}
+    alerts._state_save({"demo": {"open": {"child:local_1": was}}})
+    monkeypatch.setattr(status, "_children", lambda p: None)
+    _kept(p, phone, "child:local_1", "child", "the probe failed")
+    monkeypatch.setattr(status, "_children", lambda p: [])
+    _closed(p, phone, "child:local_1")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Task Scheduler is Windows's")
+@pytest.mark.parametrize("category, said", [("ConnectionError", "cannot connect"), ("ObjectNotFound", "")])
+def test_a_scheduler_that_fails_quietly_is_not_an_empty_one(monkeypatch, category, said):
+    """The cmdlet is silent on every error, since a folder that holds no task is one; a service that is down is not."""
+    fake = f"""
+function Get-ScheduledTask {{ [CmdletBinding()] param($TaskPath)
+  Write-Error -Message 'cannot connect' -Category {category} }}
+"""
+    monkeypatch.setattr(alerts, "PS_QUERY", fake + alerts.PS_QUERY)
+    rows, why = alerts._powershell(["\\demo"])
+    assert rows == [] and (said in why if said else why == "")
 
 
 # --- the files read on every run ---
@@ -358,6 +397,82 @@ def test_a_declared_event_path_that_is_not_there_keeps_what_it_opened(tmp_path, 
     _, lines = _pass(p)   # what was read closes them, the path still missing
     assert {"freshness:prices", "task:cycle:result"} <= _resolved(lines)
     assert "error:copy:7" in _open(p)
+
+
+def test_a_missing_event_path_says_nothing_of_what_the_ledger_or_the_scheduler_tells(tmp_path, monkeypatch, clock,
+                                                                                      phone):
+    """A path of another machine, never here: what was read still closes its alerts, or lets them age out."""
+    entry = "scheduler: ['\\demo']\ntasks:\n  rec: {running: true}\nevents: ['never/here']"
+    p = _project(tmp_path, monkeypatch, entry)
+    answer = {"rows": []}
+    monkeypatch.setattr(alerts, "read_scheduler", lambda cfgs: answer)
+    alerts.emit("demo", "ledger:one", "warn", "x", at=START)
+    timing.write_event({"v": 1, "kind": "error", "at": "2026-11-03T07:00:00Z", "host": "pc", "project": "demo",
+                        "task": "copy", "code": 7, "severity": "error"})
+    doc, _ = _pass(p)
+    assert _keys(doc) == {"task:rec:stopped", "ledger:one", "error:copy:7"} and "never/here" in doc["unread"]["events"]
+    answer = {"rows": [{**FRESH, "name": "rec", "state": "Running"}]}
+    clock.set(2026, 11, 5)
+    _, lines = _pass(p)
+    assert _resolved(lines) == {"task:rec:stopped", "error:copy:7"}
+    clock.set(2027, 1, 1)
+    _, lines = _pass(p)
+    assert "demo: expired ledger:one: delivered" in lines and _open(p) == set()
+
+
+def test_an_error_of_a_missing_file_closes_once_its_task_ran_well(tmp_path, monkeypatch, phone):
+    own = _write(tmp_path / "own" / "watch.jsonl", {
+        "v": 1, "kind": "error", "at": "2026-11-03T07:00:00Z", "host": "pc", "project": "demo", "task": "copy",
+        "code": 7, "severity": "error"})
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']")
+    _pass(p)
+    own.unlink()
+    for at, code in ((START - timedelta(hours=2), 0), (START + timedelta(minutes=1), 1)):   # before it, or a failure
+        timing.write_event(timing.make_event("copy", at, at, 1, code, project="demo", version="x"))
+    _kept(p, phone, "error:copy:7", "events", "watch.jsonl not found")
+    at = START + timedelta(minutes=2)
+    timing.write_event(timing.make_event("copy", at, at, 1, 0, project="demo", version="x"))
+    assert "error:copy:7" in _resolved(_pass(p)[1])
+
+
+def test_an_alert_whose_source_will_not_come_back_is_closed_by_hand(tmp_path, monkeypatch, phone):
+    own = _write(tmp_path / "own" / "watch.jsonl", _event("2026-11-03T07:00:00Z"))
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']")
+    _stack(monkeypatch, "DOWN", "refused")
+    _pass(p)
+    own.unlink()
+    monkeypatch.setattr(status, "_probes", lambda root, quick: (stacks.StackError("x"), (None, {}, {}, None)))
+    assert {"stack:web", "freshness:prices"} == _keys(_pass(p)[0])
+    for key in ("stack:web", "freshness:prices"):
+        alerts.emit("demo", key, "info", state="resolved", at=START + timedelta(minutes=5))
+    assert _resolved(_pass(p)[1]) == {"stack:web", "freshness:prices"} and _open(p) == set()
+    _stack(monkeypatch, "DOWN", "refused")   # and it is found again when its source is read
+    assert _keys(_pass(p)[0]) == {"stack:web"}
+
+
+@pytest.mark.parametrize("broken", ["the share", "a subfolder"])
+def test_a_path_that_fails_in_another_way_than_missing_neither_stops_the_pass_nor_closes(tmp_path, monkeypatch, phone,
+                                                                                       broken):
+    own = tmp_path / "own"
+    _write(own / "deep" / "watch.jsonl", _event("2026-11-03T07:00:00Z"))
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']")
+    _pass(p)
+    stat_, scandir = alerts.Path.stat, os.scandir
+
+    def no_stat(self, *a, **k):
+        if self == own:
+            raise OSError(22, "the network location cannot be reached")
+        return stat_(self, *a, **k)
+
+    def no_list(path="."):
+        if str(path).endswith("deep"):
+            raise PermissionError(13, "denied", str(path))
+        return scandir(path)
+    share = broken == "the share"
+    with monkeypatch.context() as m:
+        m.setattr(*((alerts.Path, "stat", no_stat) if share else (os, "scandir", no_list)))
+        _kept(p, phone, "freshness:prices", "events", "own: OSError" if share else "deep: PermissionError")
+    _kept(p, phone, "freshness:prices", "events", "")
 
 
 def test_a_missing_event_path_does_not_let_an_older_resolved_line_close_a_newer_alert(tmp_path, monkeypatch, phone):
@@ -400,6 +515,23 @@ def test_a_markdown_file_that_is_not_there_keeps_its_own_alerts_only(tmp_path, m
     _closed(p, phone, "a:x")
 
 
+def test_an_absent_markdown_file_keeps_its_alerts_no_longer_than_a_read_one_and_no_other_s(tmp_path, monkeypatch, clock,
+                                                                                           phone):
+    p = _project(tmp_path, monkeypatch, "files: [a.md]")
+    (p.root / "a.md").write_text("## 2026-11-03 — m\nWARN  a:x  bad\n", encoding="utf-8")
+    _pass(p)
+    (p.root / "a.md").unlink()
+    clock.set(2026, 11, 9)
+    _kept(p, phone, "a:x", "file", "a.md not found")
+    clock.set(2026, 11, 12)   # FILE_DAYS after its block
+    assert _resolved(_pass(p)[1]) == {"a:x"}
+    clock.set(2026, 11, 3)
+    (p.root / "a.md").write_text("## 2026-11-03 — m\nWARN  a:x  bad\n", encoding="utf-8")
+    _pass(p)
+    p = _project(tmp_path, monkeypatch, "files: [new.md]")   # its file no longer declared, the new one not there yet
+    assert _resolved(_pass(p)[1]) == {"a:x"}
+
+
 GOOD_LOOPS = "v: 1\nloops:\n  - {id: weekly, scale: macro, period: 1w, last_run: 2026-10-01}\n"
 
 
@@ -412,6 +544,18 @@ def test_a_loops_file_that_does_not_load_keeps_its_loops_alerts(tmp_path, monkey
     _kept(p, phone, "loop:weekly", "loop", "unreadable YAML")
     f.write_text(GOOD_LOOPS.replace("2026-10-01", "2026-11-02"), encoding="utf-8")
     _closed(p, phone, "loop:weekly")
+    two = GOOD_LOOPS + "  - {id: daily, scale: macro, period: 1w, last_run: 2026-10-01}\n"
+    f.write_text(two, encoding="utf-8")
+    _pass(p)
+    f.write_text(two.replace("{id: weekly, scale: macro, period: 1w, last_run: 2026-10-01}",
+                             "{id: weekly, scale: macro, period: 1w, last_run: soon}").replace(
+        "2026-10-01", "2026-11-02"), encoding="utf-8")
+    doc, lines = _pass(p)   # one entry no one can judge, beside one that ran
+    assert _resolved(lines) == {"loop:daily"} and _open(p) == {"loop:weekly"} and "loop" in doc["unread"]
+    f.write_text(GOOD_LOOPS.replace("v: 1", "v: 99"), encoding="utf-8")
+    _kept(p, phone, "loop:weekly", "loop", loops.LEFT_UNREAD)
+    f.write_text("v: 1\nloops: []\n", encoding="utf-8")
+    assert _resolved(_pass(p)[1]) == {"loop:weekly"}
 
 
 def test_the_brain_s_own_sources_keep_their_alerts_too(tmp_path, monkeypatch, phone):
@@ -421,6 +565,8 @@ def test_the_brain_s_own_sources_keep_their_alerts_too(tmp_path, monkeypatch, ph
     last = {"host": "pc", "at": "", "probes": [probe], "errors": []}
     monkeypatch.setattr(depprobes, "run", lambda *a, **k: last)
     monkeypatch.setattr(depprobes, "last", lambda: last)
+    hidden = {}
+    monkeypatch.setattr(depprobes, "unread", lambda: hidden)
     lab = {"at": alerts._iso(START), "prs": [], "error": "gh failed"}
     green = {"at": alerts._iso(START), "repos": {"acme/lab": lab}}
     monkeypatch.setattr(greenprs, "last", lambda: green)
@@ -431,42 +577,95 @@ def test_the_brain_s_own_sources_keep_their_alerts_too(tmp_path, monkeypatch, ph
     mine = {"probe:backup": "probe", "green-prs": "green-pr", "session:master:local_1": "session"}
     doc, _ = _pass(p)
     assert set(mine) <= _keys(doc)
-    last, green = {**last, "probes": [], "errors": ["probe backup: unknown key"]}, {}
+    last, hidden, green = {**last, "probes": []}, {"backup": "probes.backup: unknown key"}, {}
     state.write_text("{ half a line", encoding="utf-8")
     doc, lines = _pass(p)
     assert set(mine) <= _open(p) & _keys(doc) and _resolved(lines) == set()
     assert "unknown key" in doc["unread"]["probe"] and "s-1" in doc["unread"]["session"]
     assert "green-pr" not in doc["unread"]   # never read here, or its cache gone: no error to say
-    last, green = {**last, "errors": []}, {"at": alerts._iso(START), "repos": {}}
+    hidden, green = {}, {"at": alerts._iso(START), "repos": {}}
     state.write_text("{}", encoding="utf-8")
     _, lines = _pass(p)
     assert set(mine) <= _resolved(lines)
 
 
-def test_a_probe_that_ran_closes_its_alert_beside_a_bad_declaration(tmp_path, monkeypatch, phone):
+def test_a_bad_declaration_keeps_its_own_probe_s_alert_in_the_pass_and_in_a_view(tmp_path, monkeypatch, phone):
     p = _project(tmp_path, monkeypatch, name="brain")
-    rows = [{"name": n, "state": "FAIL", "why": "x", "level": "warn", "kind": "file-age"} for n in ("one", "two")]
-    last = {"probes": rows, "errors": []}
-    monkeypatch.setattr(depprobes, "run", lambda *a, **k: last)
-    monkeypatch.setattr(depprobes, "last", lambda: last)
+    cfg = tmp_path / "config.json"
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+
+    def declare(**probes):
+        cfg.write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"}, "probes": probes}), encoding="utf-8")
+    age = {"kind": "file-age", "path": str(tmp_path / "none"), "max_age": "1d"}
+    declare(one=age, two=age)
     _pass(p)
-    last = {"probes": [{**rows[0], "state": "OK"}], "errors": ["probe two: unknown key"]}
-    _, lines = _pass(p)
-    assert _resolved(lines) == {"probe:one"} and _open(p) == {"probe:two"}
-    last = {"probes": [], "errors": [f"{depprobes.NOT_RECORDED}disk full"]}   # each probe ran: its state was not saved
+    assert _open(p) == {"probe:one", "probe:two"}
+    declare(two={**age, "max_age": "soon"})   # one taken out, the other's declaration broken
     doc, lines = _pass(p)
-    assert _resolved(lines) == {"probe:two"} and "unread" not in doc
+    assert _resolved(lines) == {"probe:one"} and _open(p) == {"probe:two"} and "probes.two" in doc["unread"]["probe"]
+    monkeypatch.setattr(depprobes, "_LATEST", {})   # another process: a view reads the state file
+    assert "probe:two" in _keys(alerts.run([p], quick=True)["projects"][0])
+    cfg.write_text("{ half", encoding="utf-8")
+    monkeypatch.setattr(depprobes, "_LATEST", {})
+    assert "probe:two" in _keys(alerts.run([p], quick=True)["projects"][0])
+    declare()
+    _closed(p, phone, "probe:two")
 
 
-def test_the_probes_last_run_that_cannot_be_read_is_an_error_not_an_empty_run(tmp_path, monkeypatch):
+def test_what_hides_a_probe(tmp_path, monkeypatch):
+    cfg = tmp_path / "config.json"
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    monkeypatch.setattr(depprobes, "_LATEST", {})
+    cfg.write_text('{"v": 1, "probes": []}', encoding="utf-8")
+    assert "an object" in depprobes.unread()[""]
+    cfg.write_text('{"v": 1, "probes": {"x": 3}}', encoding="utf-8")
+    assert list(depprobes.unread()) == ["x"] and depprobes.declared()[1] == list(depprobes.unread().values())
+    cfg.write_text('{"v": 1}', encoding="utf-8")
     f = depprobes.state_file()
     f.parent.mkdir(parents=True)
     f.write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(depprobes, "_LATEST", {})
-    assert depprobes.last()["errors"] == []
+    assert depprobes.unread() == {}
     f.write_text("{ half", encoding="utf-8")
-    (why,) = depprobes.last()["errors"]
-    assert "cannot be read" in why
+    assert "cannot be read" in depprobes.unread()[""]
+
+
+def test_a_budget_state_cut_short_holds_no_other_master_s_alert(tmp_path, monkeypatch, phone):
+    p = _project(tmp_path, monkeypatch, name="brain")
+    d, live = budget.state_dir(), {"s-1": 2, "s-2": 2}
+    d.mkdir(parents=True)
+    for s in live:
+        master = {"pct": 92, "live": 2, "host_id": f"local_{s}"}
+        (d / f"{s}.json").write_text(json.dumps({"master": master}), encoding="utf-8")
+    monkeypatch.setattr(alerts, "_live_now", lambda tree, s, *a: live[s])
+    _pass(p)
+    live["s-1"] = 0   # archived
+    (d / "s-2.json").write_text("{ half", encoding="utf-8")
+    _, lines = _pass(p)
+    assert _resolved(lines) == {"session:master:local_s-1"} and _open(p) == {"session:master:local_s-2"}
+
+
+def test_a_transcript_that_cannot_be_read_keeps_the_hook_s_kill(tmp_path, monkeypatch, phone):
+    from brain import paths
+    p = _project(tmp_path, monkeypatch, name="brain")
+    monkeypatch.setattr(alerts, "_now", lambda: datetime.now(UTC))   # a transcript is in the window by its file's time
+    line = {"type": "attachment", "timestamp": alerts._iso(datetime.now(UTC) - timedelta(minutes=5)), "attachment": {
+        "type": "hook_cancelled", "timedOut": True, "command": "bash /x/hooks/guard.sh edit", "timeoutMs": 5000,
+        "durationMs": 5000}}
+    f = paths.projects_dir() / "x" / "s.jsonl"
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps(line, separators=(",", ":")) + "\n", encoding="utf-8")
+    monkeypatch.setattr(alerts, "_engine_hooks", lambda: {"guard"})
+    _pass(p)
+    assert _open(p) == {"hook-timeout:guard-edit"}
+    real = alerts.Path.read_bytes
+
+    def locked(self):
+        if self.name == "s.jsonl":
+            raise PermissionError("in use")
+        return real(self)
+    with monkeypatch.context() as m:
+        m.setattr(alerts.Path, "read_bytes", locked)
+        _kept(p, phone, "hook-timeout:guard-edit", "engine", "a transcript")
 
 
 def test_the_engine_s_errors_and_the_sampler_s_schedule_unread(tmp_path, monkeypatch, phone):
@@ -515,6 +714,18 @@ def test_a_kept_alert_that_had_not_left_is_still_sent_and_one_of_another_tool_cl
     assert "x:y" in _resolved(lines) and "stack:web" in _open(p)
 
 
+@pytest.mark.parametrize("odd", [
+    {"level": ["x"]}, {"message": 5}, {"subject": 5}, {"subject": ["x"], "source": "ledger"}, {"source": {}},
+    {"since": 3}, "text", None])
+def test_a_state_another_tool_left_in_another_shape_never_stops_a_view(tmp_path, monkeypatch, odd):
+    p = _project(tmp_path, monkeypatch, "scheduler: ['\\demo']\ntasks:\n  copy: {every: 1h}\nevents: ['never/here']")
+    was = {"level": "warn", "message": "m", "source": "stack", "sent": "delivered"}
+    last = {"demo": {"open": {"k:x": {**was, **odd} if isinstance(odd, dict) else odd, "stack:web": was}}}
+    assert _keys(status.alerts_of(p, {}, None, {}, last)) == {"stack:web"}
+    for whole in ([1], "text", 3, None):
+        assert status.alerts_of(p, {}, None, {}, {"demo": {"open": whole}})["alerts"] == []
+
+
 def test_one_unread_pass_does_not_silence_the_alert(tmp_path, monkeypatch, clock, phone):
     """A pass every 15 minutes, a throttle of 60: the last message said resolved while the alert was open."""
     p = _project(tmp_path, monkeypatch, "scheduler: ['\\demo']")
@@ -544,6 +755,12 @@ def test_the_repos_a_probe_leaves_out_are_rows(tmp_path, monkeypatch):
     assert rows["site"]["error"] == "git did not answer" and rows["gone"] == {
         "repo": "gone", "path": (tmp_path / "gone").as_posix(), "error": "not on this machine", "absent": True}
     assert [r["repo"] for r in alerts.checkout_rows(p) if r.get("absent")] == ["gone"]
+    monkeypatch.setattr(alerts.paths, "main_checkout", lambda d: None)   # git took over 5 s to say whose checkout it is
+    for rows in (alerts.checkout_rows(p), alerts.branch_rows(p)):
+        assert {r["repo"]: r["error"] for r in rows} == {"site": "git did not answer", "gone": alerts.ABSENT}
+    (tmp_path / "plain").mkdir()
+    lab = projects.Project(name="lab", root=tmp_path / "plain")
+    assert alerts.checkout_rows(lab) == [] == alerts.branch_rows(lab)   # no git repo there: nothing to read
     lab = projects.Project(name="lab", root=root, repos="bad")
     assert "cannot be listed" in alerts.checkout_rows(lab)[0]["error"] and not alerts.checkout_rows(lab)[0]["repo"]
     assert alerts.checkout_alerts(alerts.Config("lab"), alerts.checkout_rows(lab)) == []
@@ -589,6 +806,16 @@ def test_an_alert_resolved_then_raised_again_expires_whatever_the_older_line_say
     assert _pass(p)[1][0] == "demo: expired k:x: delivered"
 
 
+def test_an_alert_resolved_in_a_month_no_longer_read_is_resolved(tmp_path, monkeypatch, clock, phone):
+    """The first pass after two months without one."""
+    p = _project(tmp_path, monkeypatch)
+    alerts.emit("demo", "k:x", "error", "x", at=START)
+    _pass(p)
+    alerts.emit("demo", "k:x", "info", state="resolved", at=START + timedelta(days=2))
+    clock.set(2027, 1, 2)
+    assert _pass(p)[1][0] == "demo: resolved k:x: delivered"
+
+
 def test_an_error_event_closes_by_its_day_as_before(tmp_path, monkeypatch, clock, phone):
     p = _project(tmp_path, monkeypatch)
     timing.write_event({"v": 1, "kind": "error", "at": "2026-11-03T07:00:00Z", "host": "pc", "project": "demo",
@@ -604,7 +831,7 @@ def test_an_own_file_s_alert_resolved_in_the_ledger_stays_closed_when_that_line_
     p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']")
     _pass(p)
     alerts.emit("demo", "freshness:prices", "info", state="resolved", at=clock.set(2026, 11, 30, 12))
-    alerts.emit("demo", "ledger:only", "warn", "x", at=clock.now)
+    alerts.emit("demo", "ledger:only", "warn", "x", task="resolved", at=clock.now)
     _pass(p)
     n = len(phone.posts)
     for at in ((2027, 1, 1), (2027, 6, 1)):

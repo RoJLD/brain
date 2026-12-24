@@ -180,7 +180,9 @@ def stacks_of(p: projects.Project, reg: dict, off: dict | None = None) -> list[d
 
 
 def code_index_of(p: projects.Project, ix, repos: dict, rec: dict, entries) -> list[dict]:
-    return [{"repo": r.name, "state": s.state, "why": s.why}
+    """Each of ``p``'s indexed repos and its state; an OK one says when GitNexus did not answer (``entries`` None)."""
+    return [{"repo": r.name, "state": s.state, "why": s.why + (f"; {codeindex.UNLISTED}" if entries is None
+                                                               and s.state == "OK" else "")}
             for r in codeindex.of_project(repos, p.name).values() for s in [codeindex.state(ix, r, rec.get(r.name),
                                                                                              entries)]]
 
