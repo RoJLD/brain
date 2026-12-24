@@ -4,25 +4,26 @@ requests at zero token (wi-brain-session-item-links). Standard library only.
 An item cited in a last message is not one worked on. The roles, the strongest first (:data:`ROLES`):
 
   delivered  a merged pull request the session opened is its: the session closed the item as done with that ``--pr``, or
-             the title names it, or the text given on the command line does and the item was the session's (closed as
-             done, or assigned). An item the session last left to do, or closed with another pull request, is not. A
-             text in a file is not read. Merged is the desktop app's word: without the app, or once it forgets the
+             the title names it and the session neither closed it another way nor left it open. In doubt an item is
+             ``acted``, never ``delivered``: what a pull request's text names is not read, and a close whose ``--pr`` is
+             a variable delivers nothing. Merged is the desktop app's word: without the app, or once it forgets the
              session, nothing is delivered but what a graph proves (:func:`with_graph`);
   acted      a ``brain item`` command that writes (add, set, close, link, unlink, alias, priority) succeeded on it. The
-             proof is the line the command prints once it has written (``close: wi-x [done]; then brain sync...``) in a
-             shell's output, so a refused command, a ``--help`` or an ``item show`` never counts, and a loop or a script
-             does; a file only read (grep, cat, git log) does not. An ``item add`` whose output kept no more than its
-             ``milestone:`` line counts too. Any other cut output, a command left to the background and a sub-agent's
-             write (its own transcript) show nothing: the item stays ``mentioned``;
+             proof is the line the command prints once it has written (``close: wi-x [done]; then brain sync...``) in the
+             output of a command that may have written it (:func:`_may_write`), so a refused command, a ``--help``, an
+             ``item show`` or a report that quotes the line never counts, and a loop or a script does. An ``item add``
+             whose output kept no more than its ``milestone:`` line counts too. Any other cut output, a command left to
+             the background, a sub-agent's write (its own transcript) and the turns a fork copies show nothing;
   assigned   the session's brief (its first prompt) names it; once the session has claimed items (``brain claim``), those
              it claimed: a brief names others as context;
   mentioned  only cited: in the brief, the last message, the wrap-up, or a command that did not succeed.
 
 The Stop hook's report (brain.sessions.build_report) keeps them: ``items`` stays a list of ids, the brief's first, then
 the others worked on, none ever cut; the mentioned ones fill it up to :data:`ITEMS_MAX`. ``roles`` maps each id to its
-role (there, empty or not, in every report of an engine that knows them), and a pull request the session opened carries
-the ``items`` it delivers, so that a merge that comes after the session's end still raises them when the report is read
-(:func:`current`, from brain.sessions.app_work).
+role; a pull request the session opened carries the ``items`` it delivers, so that a merge that comes after the session's
+end still raises them when the report is read (:func:`current`, from brain.sessions.app_work); ``work`` keeps what the
+roles come from (:meth:`Work.state`: the items written with the status each was left in, claimed, closed with which pull
+request, the titles), so that a later turn adds to it and infers nothing from the roles.
 
 The transcript is read back from its end to the last report's time (:func:`lines_back`), so a turn reads what it added;
 the first report of a session reads it whole, up to :data:`READ_MAX`.
@@ -41,6 +42,8 @@ WORKED = ROLES[:3]
 ITEMS_MAX = 20   # a report's items: the mentioned ones fill it up to this many, a worked one is never cut
 STEP = 256 * 1024            # the transcript's end read first, then four times more at each step back
 READ_MAX = 64 * 1024 * 1024  # how far back a transcript is read
+CMD_MAX = 20_000             # a command's characters read: a here-document may hold a whole file
+UNSURE = "?"                 # a close whose pull request the command does not say
 SHELLS = ("Bash", "PowerShell")
 _ID = r"(?:wi|ms|spec)-[a-z0-9]+(?:-[a-z0-9]+)*"
 # an item a pull request names: never « spec-compliant », nor the glob « wi-x-* »
@@ -49,16 +52,19 @@ _ITEM_RE = re.compile(r"\bwi-[a-z0-9]+(?:-[a-z0-9]+)*(?![\w*-])")
 _PROOF_RE = re.compile(rf"^(?:(add|set|close): ({_ID}) \[(\w*)\]|(?:link|unlink): ({_ID}) -|alias \w+: ({_ID}) "
                        rf"answers to |validated: ({_ID}) )", re.M)
 _CLAIM_RE = re.compile(rf"^(?:claimed|renewed)\s+[\w.-]+/({_ID})\s", re.M)   # brain claim's line
-_ADD_RE = re.compile(rf"\bitem\s+add\s+({_ID})")
+_ADD_RE = re.compile(rf"\bitem[ \t]+add[ \t]+({_ID})")
+_WRITE_RE = re.compile(r"\bitem[ \t]+(?:add|set|close|link|unlink|alias|priority)\b|\bclaim[ \t]")
 _ADDED_RE = re.compile(r"^milestone: ", re.M)   # item add's last line, once it has written
 # what a result that says any of it holds; the calls are found from there
 MARKS = (b"then brain sync", b"milestone: ", b"claimed  ", b"renewed  ", b'"gitOperation"')
 READERS = frozenset({"grep", "rg", "cat", "head", "tail", "sed", "awk", "less", "more", "jq", "cut", "sort", "uniq", "wc",
                      "ls", "find", "diff", "tr", "git grep", "git log", "git show", "git diff", "git blame", "gh pr view",
                      "select-string", "get-content", "select-object", "findstr", "type"})
+RUNNERS = frozenset({"python", "python3", "py", "bash", "sh", "zsh", "pwsh", "powershell", "node", "uv", "npx", "xargs", "ssh"})
+SCRIPTS = (".sh", ".py", ".ps1", ".cmd", ".bat")
 _WORD = r"(?:\"[^\"]*\"|'[^']*'|[^\s;&|\"'])+"   # a shell word, its quoted parts whole
-_CLOSE_RE = re.compile(rf"\bitem\s+close\s+({_ID})((?:\s+{_WORD})*)")
-_PR_ARG_RE = re.compile(rf"(?:^|\s)--pr[ =]+({_WORD})")
+_CLOSE_RE = re.compile(rf"\bitem[ \t]+close[ \t]+({_ID})((?:[ \t]+{_WORD})*)")   # one line: the next is another command
+_PR_ARG_RE = re.compile(rf"(?:^|[ \t])--pr[ =]+({_WORD})")
 _PR_CMD_RE = re.compile(r"\bpr\s+(?:create|edit)\b")
 _TITLE_RE = re.compile(r"(?:--title|-t)[ =]+(\"(?:[^\"\\]|\\.)*\"|'[^']*'|\S+)")
 _PR_REF_RE = re.compile(r"([\w.-]+)?(?:/pull/|\s*#)(\d+)")
@@ -147,18 +153,23 @@ def text_of(content) -> str:
 # --- what the session did ---
 
 class Work:
-    """The items a session's ``brain item`` commands wrote (``acted``, and the ``status`` each write left), those it
-    claimed, and those each pull request it created or edited names (``prs``: {``brain#63``: {"title": ids, "text":
-    ids}}), from the records fed in order."""
+    """What the session did with items, from the records fed in order after an earlier report's (``state``): each item it
+    wrote with the status its last write left ('' when it said none), those it claimed, the pull requests each was closed
+    with (:data:`UNSURE` when the command does not say which), the ones it opened and the items each one's title names."""
 
-    def __init__(self) -> None:
-        self.acted: list[str] = []
-        self.claimed: list[str] = []
-        self.status: dict[str, str] = {}
-        self.prs: dict[str, dict[str, list[str]]] = {}
-        self.opened: set[str] = set()            # the pull requests it created
-        self.closed: dict[str, list[str]] = {}   # a --pr's key -> the items closed with it
-        self._calls: dict[str, str] = {}         # a shell call waiting for its result: its command
+    def __init__(self, state: dict | None = None) -> None:
+        state = state if isinstance(state, dict) else {}
+        self.wrote: dict[str, str] = {str(i): str(s) for i, s in _dict(state.get("wrote")).items()}
+        self.claimed: list[str] = _ids(state.get("claimed"))
+        self.closed: dict[str, list[str]] = {str(i): _ids(p) for i, p in _dict(state.get("closed")).items()}
+        self.opened: list[str] = _ids(state.get("opened"))
+        self.titles: dict[str, list[str]] = {str(k): _ids(i) for k, i in _dict(state.get("titles")).items()}
+        self._calls: dict[str, str] = {}   # a shell call waiting for its result: its command
+
+    def state(self) -> dict:
+        """What the next report goes on from: the report's ``work``, its empty parts left out."""
+        kept = {k: getattr(self, k) for k in ("wrote", "claimed", "closed", "opened", "titles")}
+        return {k: v for k, v in kept.items() if v}
 
     def feed_lines(self, lines: list[bytes]) -> Work:
         for rec in with_calls(lines, MARKS):
@@ -166,29 +177,17 @@ class Work:
         return self
 
     def feed(self, rec: dict) -> None:
+        if rec.get("forkedFrom"):   # a fork's copy of its parent's turn: the parent's work
+            return
         for b in blocks(rec):
             if b.get("type") == "tool_use" and b.get("name") in SHELLS:
-                self._calls[str(b.get("id"))] = str((b.get("input") or {}).get("command") or "")
+                self._calls[str(b.get("id"))] = str((b.get("input") or {}).get("command") or "")[:CMD_MAX]
             elif b.get("type") == "tool_result" and str(b.get("tool_use_id")) in self._calls:
                 self._result(self._calls.pop(str(b["tool_use_id"])), text_of(b.get("content")), rec)
 
-    def _wrote(self, cmd: str, text: str) -> None:
-        for verb, item, status, *others in _PROOF_RE.findall(text):
-            self.acted += [i for i in (item, *others) if i and i not in self.acted]
-            if item and (verb != "set" or status != "done" or "status=done" in cmd):   # a set on a done item: not its end
-                self.status[item] = status
-        adds = _ADD_RE.findall(cmd)
-        if adds and len(_ADDED_RE.findall(text)) == len(adds):   # cut to its last line, one per add
-            self.acted += [i for i in adds if i not in self.acted]
-            self.status.update({i: "todo" for i in adds if i not in self.status})
-        self.claimed += [i for i in _CLAIM_RE.findall(text) if i not in self.claimed]
-        for item, args in _CLOSE_RE.findall(cmd.replace("\\\n", " ")):
-            named = _PR_ARG_RE.search(args) if self.status.get(item) == "done" else None
-            for key in pr_refs(named.group(1)) if named else ():
-                self.closed.setdefault(key, []).append(item)
-
     def _result(self, cmd: str, text: str, rec: dict) -> None:
-        if not _only_reads(cmd):
+        cmd = cmd.replace("\\\n", " ")
+        if _may_write(cmd):
             self._wrote(cmd, text)
         done = rec.get("toolUseResult")
         git = done.get("gitOperation") if isinstance(done, dict) else None
@@ -197,27 +196,62 @@ class Work:
             call = _PR_CMD_RE.search(cmd)
             title = _TITLE_RE.search(cmd, call.end()) if call else None   # its own title, no other command's
             for key in pr_refs(pr["url"]):
-                named = self.prs.setdefault(key, {"title": [], "text": []})
-                named["title"] += _ITEM_RE.findall(title.group(1)) if title else []
-                named["text"] += _ITEM_RE.findall(cmd)
-                self.opened |= {key} if pr["action"] == "created" else set()
+                self.opened += [key] if pr["action"] == "created" and key not in self.opened else []
+                self.titles.update({key: list(dict.fromkeys(_ITEM_RE.findall(title.group(1))))} if title else {})
+
+    def _wrote(self, cmd: str, text: str) -> None:
+        said = dict(_CLOSE_RE.findall(cmd))   # the closes written out: each item's own arguments
+        for verb, item, status, *others in _PROOF_RE.findall(text):
+            for i in filter(None, (item, *others)):
+                self.wrote.setdefault(i, "")
+            if item and (verb != "set" or status != "done" or "status=done" in cmd):   # a set on a done item: not its end
+                self.wrote[item] = status
+            if verb == "close":
+                self.closed.pop(item, None)
+                if item not in said or (named := _PR_ARG_RE.search(said[item])):
+                    self.closed[item] = _ties(named.group(1)) if item in said else [UNSURE]
+        adds = _ADD_RE.findall(cmd)
+        if adds and len(_ADDED_RE.findall(text)) == len(adds):   # cut to its last line, one per add
+            for i in adds:
+                self.wrote.setdefault(i, "todo")
+        self.claimed += [i for i in dict.fromkeys(_CLAIM_RE.findall(text)) if i not in self.claimed]
+
+    def delivers(self, key: str) -> list[str]:
+        """The items a pull request of the session delivers once merged: those it closed with it, and those its title
+        names, unless the session closed one with another, or does not say which, or left it open. In doubt, none: a
+        coordinator skips what reads delivered."""
+        ids = [i for i in self.titles.get(key, []) if i not in self.closed and self.wrote.get(i, "") in ("", "done")]
+        return list(dict.fromkeys([*ids, *(i for i, ties in self.closed.items() if self.wrote.get(i) == "done"
+                                           and any(t == key or t[:1] == "#" and key.endswith(t) for t in ties))]))
 
 
-def _only_reads(cmd: str) -> bool:
-    """The command prints what files hold: a proof line there is somebody's log. A background task's own output file is
-    the session's command read later."""
+def _ties(text: str) -> list[str]:
+    """The pull requests a ``--pr`` names: with their repo, else by number (``#7``), else :data:`UNSURE` (``"$PR"``)."""
+    return pr_refs(text) or [f"#{n}" for n in re.findall(r"#(\d+)", text)] or [UNSURE]
+
+
+def _may_write(cmd: str) -> bool:
+    """The command may have written an item, so that a proof line in its output is its own: a ``brain item`` write or a
+    claim, a script, a here-document (what follows it is not read), a background task's output file read later. Not a
+    command that prints what files hold, or a report (``brain sessions show --report``)."""
     from .usage_shell import commands
+    if "<<" in cmd or ".output" in cmd:
+        return True
     ran = commands(cmd)
-    return bool(ran) and all(c in READERS for c in ran) and ".output" not in cmd
+    if ran and all(c in READERS for c in ran):
+        return False
+    return bool(_WRITE_RE.search(cmd)) or any(c.split()[0] in RUNNERS or c.endswith(SCRIPTS) for c in ran)
 
 
-def done_by(session: str, records: list[dict], since: str = "") -> Work:
-    """The session's work since ``since``: from ``records`` (its transcript's end, already read) when they go back that
-    far, else from its transcript on this machine; from ``records`` alone when it is not here."""
+def done_by(session: str, records: list[dict], prior: dict) -> Work:
+    """The session's work: what the earlier report (``prior``) kept, then the records since: ``records`` (its
+    transcript's end, already read) when they go back that far, else its transcript on this machine; ``records`` alone
+    when it is not here. An earlier report that kept none is an older engine's: the transcript is read whole, once."""
+    since = str(prior.get("at") or "") if isinstance(prior.get("work"), dict) else ""
     oldest = next((str(r["timestamp"]) for r in records if r.get("timestamp")), "")
     whole = bool(since and oldest) and oldest[:19] < since[:19]
     f = paths.find_transcript(session) if session and not whole else None   # a walk of every project's folder
-    work = Work()
+    work = Work(prior.get("work"))
     if f is not None:
         return work.feed_lines(lines_back(f, since))
     for rec in records:
@@ -227,10 +261,13 @@ def done_by(session: str, records: list[dict], since: str = "") -> Work:
 
 # --- the report's items, roles and pull requests ---
 
+def _dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
 def roles_of(rep: dict) -> dict[str, str]:
     """A report's roles, those this engine knows; {} for a report without any, or a damaged one."""
-    roles = rep.get("roles")
-    return {str(i): r for i, r in roles.items() if r in ROLES} if isinstance(roles, dict) else {}
+    return {str(i): r for i, r in _dict(rep.get("roles")).items() if r in ROLES}
 
 
 def _prs(rep: dict) -> list[dict]:
@@ -246,12 +283,6 @@ def _key(p: dict) -> str:
     return pr_key(p.get("repo") or "", p.get("number"))
 
 
-def _since(prior: dict) -> str:
-    """How far back the earlier report leaves the transcript to read: its time when its engine knew the roles, else ''
-    (read whole, once)."""
-    return str(prior.get("at") or "") if isinstance(prior.get("roles"), dict) else ""
-
-
 def report_prs(sr: dict, final: str) -> list[dict]:
     """The session record's PRs, then the GitHub PR links its last message (``final``) names."""
     prs = [{k: p[k] for k in ("repo", "number", "url", "state") if p.get(k)} for p in sr.get("prs") or []]
@@ -263,27 +294,12 @@ def report_prs(sr: dict, final: str) -> list[dict]:
     return prs
 
 
-def _its(item: str, key: str, title: bool, work: Work, assigned: list[str]) -> bool:
-    """The pull request ``key`` that names ``item`` (in its title, else in its text) delivers it: not when the session
-    closed it with another one or last left it to do; in progress or with nothing written, when the title names it or it
-    was the session's."""
-    other = [k for k, ids in work.closed.items() if item in ids]
-    left = work.status.get(item, "")
-    return key in other if other else left == "done" or (left in ("", "doing") and (title or item in assigned))
-
-
-def pr_items(prs: list[dict], opened: set[str], work: Work, prior: dict, assigned: list[str]) -> list[dict]:
-    """``prs``, each one the session opened (``opened``: their keys) with the ``items`` it delivers (:func:`_its`):
-    of its title, of its text, those closed with it, and those an earlier report kept."""
-    kept = {_key(p): _ids(p.get("items")) for p in _prs(prior)}
+def pr_items(prs: list[dict], opened: set[str], work: Work) -> list[dict]:
+    """``prs``, each one the session opened (``opened``: their keys) with the ``items`` it delivers."""
     out = []
     for p in prs:
-        key = _key(p)
-        named = work.prs.get(key, {"title": [], "text": []})
-        ids = [*kept.get(key, []), *(i for part in ("title", "text") for i in named[part]
-                                     if _its(i, key, part == "title", work, assigned)),
-               *work.closed.get(key, [])] if key in opened | work.opened else []
-        out.append({**p, "items": list(dict.fromkeys(ids))} if ids else p)
+        ids = work.delivers(_key(p)) if _key(p) in opened else []
+        out.append({**p, "items": ids} if ids else p)
     return out
 
 
@@ -301,37 +317,25 @@ def ranked(roles: dict[str, str]) -> list[str]:
     return did + [i for i in roles if i not in did][:max(0, ITEMS_MAX - len(did))]
 
 
-def _given(brief: list[str], claimed: list[str], before: dict[str, str]) -> list[str]:
-    """The items assigned to the session: its brief's, or, once it has claimed some, those it claimed; ``before`` the
-    earlier report's roles, where a brief's item only mentioned says that a claim has narrowed the brief already."""
-    earlier = [i for i, r in before.items() if r == "assigned"]
-    narrowed = any(before.get(i) == "mentioned" for i in brief)
-    if claimed:
-        return list(dict.fromkeys([*(i for i in brief if i in claimed), *claimed, *(earlier if narrowed else [])]))
-    unsaid = "mentioned" if narrowed else "assigned"   # an item the earlier report does not name
-    return list(dict.fromkeys([*(i for i in brief if before.get(i, unsaid) != "mentioned"), *earlier]))
-
-
 def report_work(session: str, records: list[dict], sr: dict, final: str, assigned: list[str], cited: list[str],
                 host_id: str = "") -> dict:
-    """``{items, roles, prs}`` of a session's report, from its record (``sr``) and its last message (``final``):
-    ``assigned`` the items its brief names, ``cited`` those its last message, its wrap-up and its commands name; what
-    the earlier report kept as worked stays."""
-    from . import sessions
+    """``{items, roles, prs, work}`` of a session's report, from its record (``sr``) and its last message (``final``):
+    ``assigned`` the items its brief names, ``cited`` those its last message, its wrap-up and its commands name. The
+    roles come from the work kept in ``work``, never from the earlier report's roles, but for a delivery the app may have
+    forgotten since."""
+    from . import secretscan, sessions
     prior = sessions.read_report(session)
-    work = done_by(session, records, _since(prior))
-    before = roles_of(prior)
-    acted = [*(i for i, r in before.items() if r in ("acted", "delivered")), *work.acted]
-    given = _given(assigned, work.claimed, before)
-    opened = {_key(p) for p in _prs(sr) if "created" in (p.get("actions") or [])}
-    prs = pr_items(report_prs(sr, final), opened, work, prior, given)
-    roles = {i: "mentioned" for i in [*assigned, *cited]}
-    roles.update({i: "assigned" for i in given})
-    roles.update({i: "acted" for i in acted})
+    work, before = done_by(session, records, prior), roles_of(prior)
+    brief = assigned or [i for i, r in before.items() if r == "assigned"]
+    given = [*(i for i in brief if i in work.claimed), *work.claimed] if work.claimed else brief
+    prs = pr_items(report_prs(sr, final), {_key(p) for p in _prs(sr) if "created" in (p.get("actions") or [])}
+                   | set(work.opened), work)
+    roles = {i: "mentioned" for i in [*given, *work.wrote, *brief, *cited]}
+    roles.update(dict.fromkeys(given, "assigned") | dict.fromkeys(work.wrote, "acted"))
     roles = _raise(roles, prs, merged(host_id) if any(p.get("items") for p in prs) else set(),
-                   [i for i, r in before.items() if r == "delivered"])
-    ids = ranked({i: roles[i] for i in dict.fromkeys([*given, *acted, *assigned, *cited, *roles])})
-    return {"items": ids, "roles": {i: roles[i] for i in ids}, "prs": prs}
+                   [i for i, r in before.items() if r == "delivered" and work.wrote.get(i, "") in ("", "done")])
+    ids = ranked({i: r for i, r in roles.items() if secretscan.clean_text(i)[0] == i})   # a key is not scanned later
+    return {"items": ids, "roles": {i: roles[i] for i in ids}, "prs": prs, "work": work.state()}
 
 
 def _raise(roles: dict[str, str], prs: list[dict], done: set[str], also: list[str] = ()) -> dict[str, str]:
