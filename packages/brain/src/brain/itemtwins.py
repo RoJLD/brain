@@ -4,7 +4,9 @@ zero token. ``brain leftovers file`` (brain.followups) reads it before it writes
 **What is read** (:func:`load`): every node of the store the item would go to, as the checkout has it; the nodes
 origin's default branch holds and this checkout lacks (origin is asked first, :data:`FETCH_S` seconds at most); the
 nodes a branch not merged here adds in files of their own (a records branch whose pull request is still open), local or
-as last fetched; the ids of the registry's other stores. A branch nobody pushed from another machine is not seen.
+as last fetched; the ids of the registry's other stores (never their titles). Not seen: a branch nobody pushed from
+another machine, what another worktree has not committed, a stash, an alias given on a branch, and in a store that keeps
+its items in one file, any branch but origin's default one (the plan says so).
 
 **The measure.** An id is taken when a node answers to it (its id or an alias, case and separators folded). Two items
 are said to be twins when their ids are a letter or an order apart (:func:`close_id`), or when their titles share
@@ -42,6 +44,7 @@ class Item:
     title: str = ""
     where: str = ""       # '' : this checkout; else the branch or the store that holds it
     pending: bool = False   # on a branch that is not merged: it may never be
+    props: frozenset | None = None   # its props' keys, None when they were not read
 
     def shown(self) -> str:
         there = f", on {self.where}{' (not merged here)' if self.pending else ''}" if self.where else ""
@@ -127,8 +130,9 @@ class Index:
 
 
 def _item(node: dict, where: str = "", pending: bool = False) -> Item:
+    props = node.get("props")
     return Item(str(node["id"]), str(node.get("type") or ""), str(node.get("status") or ""),
-                str(node.get("title") or ""), where, pending)
+                str(node.get("title") or ""), where, pending, frozenset(props if isinstance(props, dict) else ()))
 
 
 def load(store: Path, root: Path | None) -> Index:
@@ -140,6 +144,8 @@ def load(store: Path, root: Path | None) -> Index:
     items = [_item(n) for _, n in index.values()]
     names = {a: nid for nid, (_, n) in index.items() for a in aliases.of(n.get("props"))}
     there, notes = _unmerged(store, set(index))
+    if not graph.owns_files(index) and not notes:
+        notes = ["this store keeps its items in one file: those a branch not merged yet adds are not compared"]
     foreign = [Item(nid, where=label) for nid, label in sorted(crossstore.registry_ids(root, store).items())
                if nid not in index]
     return Index([*items, *there, *foreign], names, notes)
@@ -209,25 +215,29 @@ def _base(top: Path) -> str:
     return next((b for b in (mergecheck.default_base(top), "origin/master") if mergecheck._rev(top, b)), "")
 
 
-def _on_base(top: Path, base: str, place: str) -> list[tuple[str, str]]:
-    """(branch, path) of each node file origin's default branch holds otherwise than HEAD."""
+def _on_base(top: Path, base: str, place: str) -> list[tuple[str, str, str]]:
+    """(ref, commit, path) of each node file origin's default branch holds otherwise than HEAD."""
     from .inventory import git
     files = git(top, "diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", "HEAD", base, "--", place)
-    return [(base, f) for f in files.split("\0") if f.endswith(".yaml") and "/_generated" not in f]
+    return [(f"refs/remotes/{base}", "", f) for f in files.split("\0") if _curated(f)]
 
 
-def _on_branches(top: Path, base: str, place: str) -> list[tuple[str, str]]:
-    """(branch, path) of each node file a commit of a branch adds that neither HEAD nor ``base`` holds."""
+def _curated(path: str) -> bool:
+    return path.endswith(".yaml") and "/_generated" not in path
+
+
+def _on_branches(top: Path, base: str, place: str) -> list[tuple[str, str, str]]:
+    """(ref, commit, path) of each node file a commit of a branch adds that neither HEAD nor ``base`` holds. A later
+    commit that takes it away may be another branch's: the item is read at the commit then."""
     from .inventory import git
     log = git(top, "log", "--branches", "--remotes", "--not", "HEAD", *([base] if base else []), "--diff-filter=A",
-              "--no-renames", "--name-only", "-z", "--format=%x01%S%x01", "--", place)
-    out, ref = [], ""
+              "--no-renames", "--name-only", "-z", "--format=%x01%H %S%x01", "--", place)
+    out, commit, ref = [], "", ""
     for i, part in enumerate(log.split("\x01")):
         if i % 2:
-            ref = part.removeprefix("refs/heads/").removeprefix("refs/remotes/")
+            commit, _, ref = part.partition(" ")
             continue
-        out += [(ref, f) for f in part.replace("\n", "\0").split("\0") if f.endswith(".yaml")
-                and "/_generated" not in f]
+        out += [(ref, commit, f) for f in part.replace("\n", "\0").split("\0") if _curated(f)]
     return out
 
 
@@ -244,16 +254,16 @@ def _unmerged(store: Path, known: set[str]) -> tuple[list[Item], list[str]]:
         if why:
             notes.append(f"origin did not answer ({why}): its branches are read as last fetched")
         base = _base(top)
-        rows = [(r, f, False) for r, f in (_on_base(top, base, place) if base else [])]
-        rows += [(r, f, True) for r, f in _on_branches(top, base, place)]
-        blobs = _blobs(top, list(dict.fromkeys(f"{r}:{f}" for r, f, _ in rows)))
+        rows = [*(_on_base(top, base, place) if base else []), *_on_branches(top, base, place)]
+        blobs = _blobs(top, list(dict.fromkeys(f"{rev}:{f}" for ref, commit, f in rows for rev in (ref, commit) if rev)))
     except (AuditError, OSError, ValueError) as exc:
         return [], [*notes, f"the other branches could not be read ({str(exc)[:160]}): their items are not compared"]
     out, seen = [], set(known)
-    for ref, path, pending in rows:
-        blob = blobs.get(f"{ref}:{path}")
+    for ref, commit, path in rows:
+        blob = blobs.get(f"{ref}:{path}", blobs.get(f"{commit}:{path}"))
+        where = ref.removeprefix("refs/heads/").removeprefix("refs/remotes/")
         for node in _nodes(blob, path) if blob is not None else []:
             if str(node["id"]) not in seen:
                 seen.add(str(node["id"]))
-                out.append(_item(node, ref, pending))
+                out.append(_item(node, where, bool(commit)))
     return out, notes

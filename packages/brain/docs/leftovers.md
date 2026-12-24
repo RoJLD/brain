@@ -35,15 +35,18 @@ the milestone it proposes as for any new item. No token is used.
 | `props.module` | a module of the store's registry |
 | `props.origin` | the lot (`--lot`, else the note's name without its date), the note and its line, `--pr` |
 
-The fields stand in the brackets after the id, in brackets of their own anywhere in the point, before its colon
-(`wi-x, P2, S: ...`), or in a sentence of their own (`Size: M, one parser.`). A level the prose speaks of (« the P0 lane »)
-or another item's is not the point's. A field given twice with two values is not kept. What a point does not give is left
-out, and the plan names it; an item without a priority gets the score's proposal from `brain item add`, under the score's
-name. `--prop k=v` puts a prop on every item written (`repo=lab`); the point's own module wins over it.
+The fields stand in the brackets right after the id, bare before its colon (`wi-x-y, P2, S: ...`), in brackets that end a
+sentence naming no other item nor pull request, or in a sentence of their own (`Size: M, one parser.`). A level the prose
+speaks of (« the P0 lane ») or another item's is not the point's, and what is struck out is not read. A field given with
+two values (`P1`, `P2`) is not kept. What a point does not give is left out, and the plan names it; an item without a
+priority gets the score's proposal from `brain item add`, under the score's name. `--prop k=v` puts a prop on every item
+written (`repo=lab`), never one of the owner's (a priority, a validation) nor of the node's own; the point's own module
+wins over it.
 
 The sections read are those of `brain leftovers check` (Left, Not done, Follow-up, For whoever continues), and « To file »,
 « Reste », « À déposer », « À classer » and the like in French; a heading, a bold line alone or `Left:` alone on its line,
-as a report sent by message has them. A nested list of ids under a line that names none is one point per id.
+as a report sent by message has them. A nested list of ids under a line that names none is one point per id. A code block
+is never read: the plan says which point had one.
 
 ## What waits, and why
 
@@ -54,7 +57,8 @@ The plan gives each point a state:
 | `new` | will be written by `--write` | nothing, or `--skip` it |
 | `waits` | may double something, or may be no item | `--take [NAME:]LINE`, `--take [NAME:]LINE=wi-another-id`, or `--skip` |
 | `named` | is about a node that exists; a closed one is said, since the point is then left nowhere | nothing |
-| `broken` | cannot be filed as written: two ids in one point, no sentence, a prop of a node that is not there | change the note |
+| `broken` | cannot be filed as written: two ids in one point, an id misspelt, no sentence, a prop of a node that is not there | change the note |
+| `unread` | is no point the command reads: an id no node holds inside another point or outside the sections, a priority given there, `Left: some text` on one line, a code block never closed | write it as an item of the list |
 
 A point waits when:
 
@@ -63,20 +67,23 @@ A point waits when:
 - **a branch that is not merged holds it already**: a records branch whose pull request is open. origin is asked for
   its branches first, ten seconds at most;
 - **two points of the notes** propose one id, or say nearly the same;
-- **its own words say it is done**: « filed », « already fixed », a heading « Follow-ups filed »;
+- **its own words say something is done**: « filed », « already fixed », a heading « Follow-ups filed »; or that there is
+  nothing;
 - **it gives no priority and no size, under a Left heading.** Such a section holds the steps of the work too (a CI that
-  runs, a worktree to remove, « wi-x: in the next train »). Under Follow-up or To file, an item of the list is enough.
+  runs, a worktree to remove, « wi-x-y: in the next train »). Right under a Follow-up or To file heading, an item of the
+  list is enough; under a heading inside it (« Checks »), it waits.
 
-An id that no node holds in a section the command does not read is listed as `unread`. The command exits 1 while
-something waits, is broken or is unread, and 2, with nothing written, on a choice that names no point or two points for
-one id. An item refused by the writer stops the rest, and what is written is said.
+The command exits 1 while something waits, is broken or is unread, and 2, with nothing written, on a choice that names no
+point or two points for one id. An item refused by the writer stops the rest, and what is written is said.
 
 ## What it cannot tell
 
 No measure of words tells every twin. The bar was set on the items a real triage had folded into others: it stops one new
 item in eight and one real twin in four. So **the three closest items are shown under every point**, with their status:
 the real twin was among them two times out of three. Read them before `--write`. Two texts in two languages share no
-word, and an item on another machine's unpushed branch is not seen.
+word. Not compared at all: a branch no machine has pushed, another worktree's uncommitted files, a stash, an alias given on
+a branch, the titles of another project's store (its ids are), and in a store that keeps its items in one file, any
+unmerged branch (the plan says so).
 
 The title is the lot's sentence, most often the defect rather than what is wanted, in the note's language:
 `brain item set ID title=...` changes it, and gives the size and the module that were missing. The command does not write

@@ -127,7 +127,7 @@ def _notes(paths: list[str]) -> list[tuple[str, str]]:
             raise followups.FollowupError(f"not a file: {typed}")
         if f.stat().st_size > leftovers.MAX_NOTE_BYTES:
             raise followups.FollowupError(f"{typed}: over {leftovers.MAX_NOTE_BYTES // 1024 // 1024} MiB: not read")
-        out.append((f.name if names.count(f.name) == 1 else typed, f.read_text(encoding="utf-8", errors="replace")))
+        out.append((f.name if names.count(f.name) == 1 else typed, f.read_text(encoding="utf-8-sig", errors="replace")))
     return out
 
 
@@ -139,10 +139,10 @@ def _given(pairs: list[str] | None) -> dict:
         k = k.strip()
         if not eq or not k:
             raise followups.FollowupError(f"--prop {pair}: expected key=value")
-        if k in followups.OWN_PROPS + followups.OWNERS_PROPS:
-            raise followups.FollowupError(f"--prop {k}: " + ("the owner's to give (brain item priority)"
-                                                             if k in followups.OWNERS_PROPS else
-                                                             "read from the point alone (brain item set changes it)"))
+        if followups.OWNERS_PROPS.fullmatch(k):
+            raise followups.FollowupError(f"--prop {k}: the owner's to give (brain item priority)")
+        if k in followups.OWN_PROPS:
+            raise followups.FollowupError(f"--prop {k}: read from the point alone (brain item set changes it)")
         out[k] = v
     return out
 
@@ -173,10 +173,17 @@ def run(args, root: Path) -> int:
               "(a worktree on a branch of its own is the place)")
     print("\n".join(followups.lines(plan, args.write)))
     new = plan.of("new") if args.write else []
-    for i, p in enumerate(new):
-        if _add(args, root, p, given):
-            print(f"brain leftovers file: stopped at {p.id} ({p.ref}); written: {', '.join(o.id for o in new[:i]) or 'none'};"
-                  f" not written: {', '.join(o.id for o in new[i:])}", file=sys.stderr)
+    for p in new:
+        try:
+            refused = _add(args, root, p, given)
+        except Exception as exc:  # noqa: BLE001 - whatever stops the writer, what it left on the disk is said
+            print(f"brain leftovers file: {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
+            refused = 1
+        if refused:
+            held = graph.node_index(store)
+            print(f"brain leftovers file: stopped at {p.id} ({p.ref}); written: "
+                  f"{', '.join(o.id for o in new if o.id in held) or 'none'}; not written: "
+                  f"{', '.join(o.id for o in new if o.id not in held) or 'none'}", file=sys.stderr)
             return 1
     if new:
         print(f"{len(new)} item(s) written, each a proposal; name in its note the id of a point that had none")
