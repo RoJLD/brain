@@ -10,7 +10,8 @@ fine; a test took 432 ms with 3 sessions or fewer, 779 ms with 13 or more).
   started, so that a pid the OS gave to another process since is told apart), its agent session, its workers, the
   workers it asked for, when it started and what it runs. ``brain test`` holds its slot while pytest runs and removes
   the file in a ``finally``; ``brain gate`` and ``brain ship`` run ``brain test``, so they take theirs through it, and
-  ``brain ship``'s full suite every N takes one worker itself.
+  ``brain ship``'s full suite every N takes its own (half the logical processors, 8 at most; one once
+  they were not free for five minutes).
 - **Taking**: under a short claim lock (brain.filelock's, ``locks/tests-claim.lock``), the live holders are read, the
   stale ones reclaimed (their pid gone: a run killed before its ``finally``), and the run takes what it asked for when
   that many workers are free. When fewer are free it **shrinks**: it takes what is free once that is at least half of
