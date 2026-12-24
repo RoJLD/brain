@@ -115,6 +115,14 @@ def test_a_green_train_merges_each_car_at_its_own_head_with_no_push_and_one_proo
     assert json.loads(json.dumps(m.report.to_json()))["trains"][0]["merged"] == [1, 2, 3]
 
 
+def test_a_car_says_the_fields_its_own_merge_chose(tmp_path):
+    clause = "; 1 field(s) both sides changed, to check by eye (wi-a status)"
+    w = World(tmp_path, [1, 2])
+    m, _ = w.run(gate=_gate(by_eye=clause))
+    assert w.status() == {1: "merged", 2: "merged"}
+    assert all(x["reason"].startswith("in a train of 2") and x["reason"].endswith(clause) for x in m.report.done)
+
+
 def test_the_trains_size_caps_a_train_and_the_rest_rides_the_next(tmp_path):
     w = World(tmp_path, [1, 2, 3, 4, 5])
     m, _ = w.run(size=2)

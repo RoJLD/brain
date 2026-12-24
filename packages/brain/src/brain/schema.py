@@ -19,6 +19,8 @@ import json
 import os
 import re
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -128,7 +130,9 @@ def load(kind: str) -> dict:
 def mode() -> str:
     """The mode a check reads files in: :data:`STRICT` in CI (``CI`` set, as GitHub Actions does: the engine there is
     the pin) or with ``BRAIN_STRICT=1``; :data:`READ` elsewhere, or with ``BRAIN_STRICT=0`` (an older engine reading a
-    newer one's data: a rollback)."""
+    newer one's data: a rollback). Within :func:`strictly`, :data:`STRICT` whatever these say."""
+    if _STRICTLY.get():
+        return STRICT
     forced = os.environ.get("BRAIN_STRICT", "").strip().lower()
     if forced:
         return READ if forced in _OFF else STRICT
@@ -136,6 +140,18 @@ def mode() -> str:
 
 
 _OFF = ("0", "false", "no", "off", "n", "f")
+_STRICTLY: ContextVar[bool] = ContextVar("brain_schema_strictly", default=False)
+
+
+@contextmanager
+def strictly():
+    """Read in strict mode whatever the environment says: for a gate that must not pass on a doubt, where a key it does
+    not know (a mistyped ``classes:``) is no longer a note but an error."""
+    token = _STRICTLY.set(True)
+    try:
+        yield
+    finally:
+        _STRICTLY.reset(token)
 
 
 def known_v(kind: str) -> int:

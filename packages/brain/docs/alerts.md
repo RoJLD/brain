@@ -138,6 +138,9 @@ A pass is also what sends the messages that wait, whoever sent them first:
 - **the sum-up of a quiet** (`brain quiet`): what was held is sent once the quiet has ended (`brain.quiet.release`), by a
   pass or by `brain quiet`, alone or with `--off`.
 
+A blocking question about a rule or a note is sent as a pointer that names no project. It waits in both like any other
+message: the project that asked is kept beside it (`via`), its pass sends it, and the message still says nothing of it.
+
 Then it writes two things.
 
 **`$BRAIN_HOME/alerts/state.json`** (the contract `state-alerts`, `v` 1, left unwritten; a file of a higher `v` is never

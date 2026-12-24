@@ -448,6 +448,12 @@ def test_the_github_login_is_read_from_gh_s_hosts_file(machine):
 
 
 @needs_posix
+def test_the_token_s_line_is_printed_as_brain_launch_prints_it(machine):
+    from brain import launch
+    assert f"   {launch.TYPE_TOKEN}" in machine.run().stdout.splitlines()
+
+
+@needs_posix
 def test_a_relative_personal_folder_is_made_absolute(machine):
     out = machine.run("--personal", "rel/brain", "--engine-dir", "eng").stdout
     assert f"gpg.ssh.allowedSignersFile={machine.tmp}/rel/brain/allowed_signers" in out

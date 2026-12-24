@@ -362,8 +362,11 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
 - **The tag's signature** (from 0.3.2): `brain update` and the installer check the tag with `git verify-tag` before
   installing it, and say `verify   vX.Y.Z: signed by ...` or why not. `brain update` reads the `releaser` keys of your
   `members.yaml` (else `allowed_signers`); the installer reads `allowed_signers` only, the file
-  `brain identity allowed-signers --write` generates from those keys. With no key to check against they say so and
-  install anyway; `config.json` `engine.verify_tags: true` makes them refuse a tag they cannot verify
+  `brain identity allowed-signers --write` generates from those keys. A brain that names no releaser of its own
+  copies the engine's published file beside its `config.json`: [`allowed_signers`](../allowed_signers), at the root of
+  the engine's repository ([`SECURITY.md`](../SECURITY.md), « Verifying a release », which also says how to verify a
+  tag by hand before any install). With no key to check against they say so and install anyway; `config.json`
+  `engine.verify_tags: true` makes them refuse a tag they cannot verify
   ([`packages/brain/docs/identity.md`](../packages/brain/docs/identity.md), « Signed releases »).
 - **The dependencies by hash** (from 0.9.0): the installer and `brain update` read the tag's lock
   (`packages/brain/locks`, at the commit the signature verified), install it with `pip install --require-hashes`,

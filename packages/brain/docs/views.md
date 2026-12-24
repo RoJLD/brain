@@ -67,7 +67,8 @@ on any branch but the default one; `wi-brain-lot-views-unstaged`): its clean ste
 views are staged and fails on one still staged (`git reset -q -- <view>`), a view changed in the working tree only
 is not a change left out of HEAD, and its views step passes when `brain refresh` rewrote only views. It names the
 views the branch's commits change since the base (each one meets the default branch's next views in the merge
-driver), and tells a branch behind its base `brain views --reset && git merge <base>`. A repo with no graph store
+driver), and tells a branch that has to merge its base (a conflict, a file both sides changed, the push guard's rule;
+merely behind is no reason) `brain views --reset && git merge <base>`. A repo with no graph store
 (the engine's, whose views are fixtures and docs) commits its views as any file.
 
 `brain views` lists the tracked views, where the checkout stands, those changed or staged here, and those the merge

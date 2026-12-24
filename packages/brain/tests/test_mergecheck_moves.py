@@ -14,6 +14,7 @@ import pytest
 from brain import graph, graphsplit, mergecheck, projects
 
 from conftest import run_git
+from test_mergecheck import found
 
 A = '- {id: wi-a, type: WorkItem, status: todo, title: "A"}\n'
 A_MAIN = '- {id: wi-a, type: WorkItem, status: todo, title: "A", props: {priority: P1}}\n'
@@ -81,7 +82,7 @@ def test_the_fragments_folder_of_a_log_is_watched(repo):
 def test_a_split_resolution_that_keeps_main_s_work_passes(repo, make_repo):
     _resolve(repo, make_repo, GOOD)
     r = _check(repo)
-    assert not mergecheck.failed(r), r   # on main's code: wi-c and main's edge read as lost from work.yaml
+    assert not found(r), r   # on main's code: wi-c and main's edge read as lost from work.yaml
 
 
 def test_main_s_field_on_a_node_the_branch_moved_is_compared(repo, make_repo):
@@ -132,7 +133,7 @@ def test_main_s_own_split_against_a_branch_on_the_old_layout(make_repo):
     run_git(r, "checkout", "-q", "old")
     run_git(r, "merge", "-q", "--no-commit", "-s", "ours", "main")
     make_repo.commit(r, {WORK: A_MAIN + D + C}, msg="kept the old layout with main's change")
-    assert not mergecheck.failed(_check(r))
+    assert not found(_check(r))
     make_repo.commit(r, {WORK: A + D + C}, msg="main's priority dropped")
     assert [x["text"] for x in _check(r)["lost"]] == [f"wi-a props.priority: P1 (moved to {WORK})"]
 
@@ -159,13 +160,13 @@ def test_the_branch_s_own_change_passes_when_main_split(make_repo):
     doing = A.replace("todo", "doing")
     r = _main_splits(make_repo, {WORK: doing + D}, SPLIT)
     make_repo.commit(r, {WORK: None, WORK_E: None, **SPLIT, _node("wi-a"): doing}, msg="resolution")
-    assert not mergecheck.failed(_check(r)), _check(r)
+    assert not found(_check(r)), _check(r)
 
 
 def test_the_branch_s_own_removal_passes_when_main_split(make_repo):
     r = _main_splits(make_repo, {WORK: A, WORK_E: ""}, SPLIT)
     make_repo.commit(r, {WORK: None, WORK_E: None, _node("wi-a"): A}, msg="resolution")
-    assert not mergecheck.failed(_check(r)), _check(r)
+    assert not found(_check(r)), _check(r)
 
 
 def test_main_s_change_made_while_it_split_is_still_lost(make_repo):
@@ -197,7 +198,7 @@ def test_an_edge_over_several_lines_is_not_found_in_the_lines_of_others(make_rep
     assert [x["path"] for x in _check(r)["lost"]] == [WORK_E]
     make_repo.commit(r, {f"{G}/edges/wi-a.yaml": "- {type: depends_on, to: wi-c, from: wi-a"
                                                  + (", props: {k: v}}" if "props" in lost else "}") + "\n"}, msg="moved")
-    assert not mergecheck.failed(_check(r))   # the same edge, written otherwise, in another file
+    assert not found(_check(r))   # the same edge, written otherwise, in another file
 
 
 def test_what_the_engine_s_own_writers_add_and_split_is_not_lost(store, make_repo, tmp_path):
@@ -220,7 +221,7 @@ def test_what_the_engine_s_own_writers_add_and_split_is_not_lost(store, make_rep
     graphsplit.write(graphsplit.plan(store))
     make_repo.commit(r, {}, msg="split again")
     got = mergecheck.check(r, project, "main", fetch=False)
-    assert got["files"] and not mergecheck.failed(got), got
+    assert got["files"] and not found(got), got
 
 
 def test_many_fragments_cost_one_read(repo, make_repo, monkeypatch):
@@ -235,7 +236,7 @@ def test_many_fragments_cost_one_read(repo, make_repo, monkeypatch):
     for name in ("git", "_run_git"):
         real = getattr(mergecheck, name)
         monkeypatch.setattr(mergecheck, name, lambda *a, _real=real, **kw: calls.append(a[1:]) or _real(*a, **kw))
-    assert not mergecheck.failed(_check(repo)) and len(calls) <= 25, calls
+    assert not found(_check(repo)) and len(calls) <= 25, calls
 
 
 # --- the review's second round ---
@@ -281,7 +282,7 @@ def test_a_moved_node_keeps_its_block_scalar_whatever_follows_it(make_repo, flow
     run_git(r, "merge", "-q", "--no-commit", "-s", "ours", "main")
     make_repo.commit(r, {_node("wi-a"): "- {id: wi-a, s: 2}\n" if flow else new,
                          **({} if flow else {_node("wi-c"): _noted("wi-c", "c")})}, msg="kept")
-    assert not mergecheck.failed(_check(r)), _check(r)
+    assert not found(_check(r)), _check(r)
 
 
 @pytest.mark.parametrize("kept, lost", [("- {from: wi-a, to: wi-d, type: depends_on, props: {w: mine}}\n", False),
@@ -406,4 +407,4 @@ def test_what_is_lost_is_said_whatever_the_layout(make_repo, seed):
     must, may = _model(mb, main, ours, result, moved)
     assert must <= said <= may, (sorted(map(str, must - said)), sorted(map(str, said - may)))
     if seed % 3 == 0:   # the right merge: only a field both sides changed is said, never refused at the push
-        assert mergecheck._lost(got) == []
+        assert mergecheck._lost(got) == [] and not mergecheck.loses(got)

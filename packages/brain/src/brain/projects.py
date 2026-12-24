@@ -562,6 +562,37 @@ def stores_of(p: Project) -> list[Path]:
     return list(p.stores) or [p.root / "notes" / "graph"]
 
 
+def declared(root: Path | None = None) -> dict[str, Project]:
+    """Every entry of the registry with its place and its stores, the ones :func:`load` skips included (read only, ended,
+    a notes home, an invalid access, refused at a shared root), for a read that must know whose a folder is and never
+    walks into it. A tenant mount and a malformed entry have none (check() names the latter), nor has a read-only
+    or an ended one that names no root: the default root is the registry's own folder, never its place (it is a notes
+    home's)."""
+    f, out = registry_file(root), {}
+    for name, entry in raw(root).items():
+        if f is None or is_mount(entry) or not (entry is None or isinstance(entry, dict)):
+            continue
+        if (is_read_only(entry) or is_tombstone(entry)) and "root" not in (entry or {}):
+            continue
+        try:
+            out[str(name)] = _project(str(name), entry or {}, _resolve_root(str((entry or {}).get("root") or "."),
+                                                                            f.parent))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def holder(p: Project, root: Path | None = None) -> str:
+    """The name ``p`` goes by for who may read it: its own when it is registered, else that of the deepest entry of the
+    registry whose root holds it (at its main checkout, in a linked worktree), its own when none does."""
+    if p.registered:
+        return p.name
+    places = (p.root.resolve(), paths.main_twin(p.root.resolve()))
+    found = [(len(d.root.resolve().parts), n) for n, d in declared(root).items()
+             if any(x.is_relative_to(d.root.resolve()) for x in places)]
+    return max(found)[1] if found else p.name
+
+
 def lifecycle_for(p: Project, store: Path) -> dict | None:
     """``p``'s lifecycle when ``store`` is one of its own, else None: another project's items read their own props."""
     return p.lifecycle if store.resolve() in {s.resolve() for s in stores_of(p)} else None

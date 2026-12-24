@@ -71,8 +71,9 @@ it. The order does not age (`brain next`'s rank does, `brain.ageing`).
 
 ## A prerequisite is met where it lives
 
-- **In another store**: `brain next`, `brain next --all` and `brain wave plan` read the prerequisite in the store that
-  holds it. A done item of another project no longer reads as unmet.
+- **In another store**: `brain next`, `brain next --all`, `brain wave plan`, `brain brief` and the cockpit's Tree (the
+  Milestones tab) read the prerequisite in the store that holds it. A done item of another project no longer reads as
+  unmet.
 - **In the engine**: an engine item closes at its merge, but a brain runs the release its `config.json` pins
   (`engine.pin`). So a done item whose `props.pr` names a pull request of `engine.repo` that the pinned tag does not
   hold is not met yet: the row says « after wi-x (merged in brain #470, not in the pinned release) ». It is read from
@@ -84,7 +85,8 @@ it. The order does not age (`brain next`'s rank does, `brain.ageing`).
   that says neither waits for the release.
 
 Without a pin or an `engine.repo` the gate is off and a done item is met. With both and no clone on this machine, or
-when git fails, the gate holds nothing, and `brain next`, `brain next --all` and `brain wave plan` say so in a line.
+when git fails, the gate holds nothing, and `brain next`, `brain next --all`, `brain wave plan` and `brain brief` say so
+in a line, the Tree in its heading. The Tree reads them again when the project's own files change.
 `brain wave plan` marks the lot of an item that waits for a release (« Lots that wait »; `--json`: `unreleased`,
 `gate`).
 
