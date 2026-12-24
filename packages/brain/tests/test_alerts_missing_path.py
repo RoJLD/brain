@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 from brain import alertdoubt, alerts, projects, timing
-from test_alerts_unread import (FRESH, START, _event, _keys, _open, _pass, _project, _write, clock,  # noqa: F401
+from test_alerts_unread import (FRESH, START, _event, _history, _keys, _open, _pass, _project, _write, clock,  # noqa: F401
                                 machine, phone)
 
 KEY = "freshness:prices"
@@ -95,7 +95,7 @@ def test_a_run_that_was_going_when_the_alert_closed_rings_when_it_fails(tmp_path
 def test_an_event_that_bears_a_task_alert_s_key_rings(tmp_path, monkeypatch, step):
     p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  copy: {every: 1d, ledger: copy}")
     alerts.emit("demo", "task:copy:silent", "warn", "said by its own monitor", at=_mins(0), task="copy")
-    assert step(p, 1)[:2] == ({"task:copy:silent"}, 1)
+    assert "task:copy:silent" in step(p, 1)[0]
 
 
 def test_a_line_that_holds_a_line_separator_is_read_whole(tmp_path, monkeypatch, own, step):
@@ -188,8 +188,80 @@ def test_a_task_proven_only_in_the_missing_file_does_not_ring_unproven(tmp_path,
     assert step(p, 1)[0] == {"task:bare:unproven"}   # it names no proof: nothing that was not read holds one
     own.unlink()
     keys, sent, doc = step(p, 70)
-    assert (keys, sent) == ({"task:bare:unproven"}, 0)
+    assert {k for k in keys if not k.startswith(GONE)} == {"task:bare:unproven"}
     assert "copy: no run of it" in doc["unread"]["ledger"] and "bare" not in doc["unread"]["ledger"]
+
+
+GONE = "events:unreadable:"
+
+
+def _day(step, p, day):
+    keys, sent, doc = step(p, day * 24 * 60)
+    return {k if not k.startswith(GONE) else GONE for k in keys}, sent, doc
+
+
+def test_a_file_that_goes_for_good_with_its_task_rings_once_a_day_later(tmp_path, monkeypatch, own, step):
+    """Left out and nothing more, the task was silent for good: main rang it unproven."""
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']\ntasks:\n  copy: {{ledger: copy, every: 1d}}")
+    for day in range(3):
+        _write(own, *(_run(START + timedelta(days=d)) for d in range(day + 1)))
+        assert _day(step, p, day)[:2] == (set(), 0)
+    own.unlink()
+    keys, sent, doc = _day(step, p, 3)
+    (a,) = doc["alerts"]
+    assert (keys, sent, a["level"]) == ({GONE}, 1, "info")   # sent because info is routed here
+    assert "copy" in a["message"] and "watch.jsonl not found" in a["message"] and a["key"].endswith("own/watch.jsonl")
+    keys, sent, doc = _day(step, p, 4)
+    assert (keys, sent, doc["alerts"][0]["level"]) == ({GONE}, 1, "warn")
+    for day in (5, 30, 120):
+        assert _day(step, p, day)[:2] == ({GONE}, 0)
+    _write(own, _run(START + timedelta(days=120)))
+    assert _day(step, p, 120.1)[:2] == (set(), 1)   # said resolved, not expired
+    last = [ln for ln in _history(tmp_path) if ln["state"] == "resolved"][-1]
+    assert not last["message"].startswith(alerts.EXPIRED)
+
+
+def test_a_file_away_for_a_while_never_rings_at_warn(tmp_path, monkeypatch, own, step):
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']\ntasks:\n  copy: {{ledger: copy, every: 1d}}")
+    for night in range(4):
+        for hour, there in ((0, True), (8, False), (9, False), (18, True)):
+            _write(own, _run(START + timedelta(days=night))) if there else own.unlink(missing_ok=True)
+            _, _, doc = step(p, (night * 24 + hour) * 60 + 1)
+            assert [a["level"] for a in doc["alerts"]] == ([] if there else ["info"])
+
+
+def test_a_second_path_that_goes_has_an_alert_of_its_own(tmp_path, monkeypatch, own, step):
+    """The first is missing for good, known and left so."""
+    p = _project(tmp_path, monkeypatch, f"events: ['never/here', '{own.as_posix()}']\ntasks:\n"
+                                        "  copy: {ledger: copy, every: 30d}\n  other: {ledger: other, every: 30d}")
+    _write(own, _run(_mins(0)))
+    assert len(_day(step, p, 0)[2]["alerts"]) == 1   # other was never proven
+    assert _day(step, p, 1.1)[1] == 1
+    own.unlink()
+    assert len(_day(step, p, 1.2)[2]["alerts"]) == 2
+    _, sent, doc = _day(step, p, 2.3)
+    assert sent == 1 and [a["level"] for a in doc["alerts"]] == ["warn", "warn"]
+
+
+def test_a_missing_path_that_leaves_no_task_out_has_no_alert(tmp_path, monkeypatch, step):
+    """A path of another machine: `unread` says it, as before."""
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  copy: {ledger: copy, every: 1d}")
+    timing.write_event(_run(_mins(0)))
+    assert _day(step, p, 0.5)[:2] == (set(), 0)
+
+
+def test_the_alert_closes_once_no_task_is_left_out_though_the_path_is_missing(tmp_path, monkeypatch, step):
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  copy: {ledger: copy, every: 1d}")
+    assert _day(step, p, 0)[0] == {GONE}
+    timing.write_event(_run(START + timedelta(hours=1)))
+    assert _day(step, p, 0.1)[0] == set()
+
+
+def test_a_task_the_scheduler_says_never_ran_rings_though_a_path_is_missing(tmp_path, monkeypatch, step):
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\nscheduler: ['\\demo']\ntasks:\n"
+                                        "  snap: {ledger: snap, every: 1d}")
+    monkeypatch.setattr(alerts, "read_scheduler", lambda cfgs: {"rows": [{**FRESH, "last_run": None}]})
+    assert step(p, 1)[:2] == ({"task:snap:unproven"}, 1)
 
 
 def test_a_task_of_the_scheduler_proven_only_in_the_missing_file_does_not_ring_silent(tmp_path, monkeypatch, own, step):
@@ -199,7 +271,7 @@ def test_a_task_of_the_scheduler_proven_only_in_the_missing_file_does_not_ring_s
     _write(own, _run(_mins(0), task="snap"))
     assert step(p, 1)[0] == set()
     own.unlink()
-    assert step(p, 70)[:2] == (set(), 0)
+    assert {k for k in step(p, 70)[0] if not k.startswith(GONE)} == set()
     timing.write_event(_run(START - timedelta(days=2), task="snap"))   # its proofs are in the ledger too: judged on them
     assert step(p, 85)[0] == {"task:snap:silent"}
 

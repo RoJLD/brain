@@ -1,10 +1,11 @@
 """An alert the throttle held back (wi-brain-alerts-reopened-throttled): sent once the throttle is over when no message
 said it was open again, never sent twice when it did not close; and the last message about a key says what it is."""
 
+import urllib.error
 from datetime import timedelta
 
 import pytest
-from brain import alerts, alertthrottle, notify, projects, quiet
+from brain import alerts, alertthrottle, net, notify, outbox, projects, quiet
 from test_notify import ENV
 from test_alerts_unread import START, _pass, _project, clock, machine, phone  # noqa: F401 (the fixtures)
 
@@ -16,6 +17,8 @@ RESOLVED = "info resolved: 26 h old"
 def at(tmp_path, monkeypatch, clock, phone):  # noqa: F811 (the fixtures)
     """``at(minutes, level)``: the pass made then, the alert open at ``level`` ('' : closed); the messages it sent."""
     p = _project(tmp_path, monkeypatch)
+    monkeypatch.setattr(net, "_sleep", lambda s: None)
+    monkeypatch.setenv(net.SWITCH, "off")
     found: list = []
     monkeypatch.setattr(alerts, "event_alerts", lambda *a: list(found))
 
@@ -132,6 +135,53 @@ def test_an_alert_held_by_a_quiet_that_closes_is_said_closed_too(at, monkeypatch
     (title,) = at(150, "")
     text = phone.posts[-1][1]["message"]
     assert "2 held" in title and text.index("warn: 26 h old") < text.index("info: resolved: 26 h old")
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_a_sum_up_says_nothing_older_than_what_left_during_the_quiet(at, phone, before):  # noqa: F811
+    """Held at warn (or delivered before the quiet), closed, then critical, which passes: its last word was resolved."""
+    if before:
+        assert at(0, "warn") == ["warn"]
+    quiet.start(timedelta(minutes=60), START + timedelta(minutes=2))
+    assert at(5, "warn") == [] and at(20, "") == [] and at(35, "critical") == ["critical"]
+    for minutes in (65, 80, 600):
+        assert at(minutes, "critical") == []   # nothing newer to say, and no sum-up
+    assert quiet.held() == [] and at(615, "") == [RESOLVED]
+
+
+def test_a_sum_up_keeps_what_was_held_after_the_message_that_left(at, phone):  # noqa: F811
+    quiet.start(timedelta(minutes=60), START)
+    assert at(5, "warn") == [] and at(20, "critical") == ["critical"] and at(35, "") == []
+    (title,) = at(65, "")
+    text = phone.posts[-1][1]["message"]
+    assert "1 held" in title and "info: resolved: 26 h old" in text and "warn: " not in text
+
+
+def test_a_resolved_message_in_the_outbox_does_not_follow_the_alert_held_again(at, phone):  # noqa: F811
+    """The channel was down when it closed; it is open again in a quiet: the sum-up ended on resolved."""
+    assert at(0, "warn") == ["warn"]
+    phone.fail = {"ntfy"}
+    monkey = notify._post_json
+
+    def refused(*a):
+        raise urllib.error.URLError(ConnectionRefusedError("refused"))
+    notify._post_json = refused
+    try:
+        assert at(15, "") == [] and outbox.pending()
+    finally:
+        notify._post_json = monkey
+    phone.fail = set()
+    quiet.start(timedelta(minutes=50), START + timedelta(minutes=20))
+    assert at(30, "warn") == [] and outbox.pending() == {}
+    (title,) = at(80, "warn")
+    assert "1 held" in title and "resolved" not in phone.posts[-1][1]["message"]
+
+
+def test_a_message_stamped_in_the_future_holds_nothing_back(at):
+    """The clock was ten days ahead, then set right."""
+    days = 10 * 24 * 60
+    assert at(days, "warn") == ["warn"] and at(days + 5, "") == [RESOLVED]
+    assert at(0, "warn") == ["warn"] and at(15, "warn") == []
 
 
 def test_an_alert_told_by_a_sum_up_is_said_closed_when_it_closes(at):

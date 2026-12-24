@@ -8,21 +8,26 @@ alerts, and here the others are not rung again as new. Two are left out (:func:`
   the line that closed it was read once. Its last opening counts, no later than that send, never its ``since``: read
   alone, the first line of an alert raised again since is the one that was closed. A later opening rings, even one
   written before the alert closed: nothing says that the pass which closed it could read that line;
-- ``unproven`` or ``silent`` for a task whose ``ledger:`` names its proof, when no run of it was read at all.
+- ``unproven`` or ``silent`` for a task whose ``ledger:`` names its proof, when no run of it was read at all. One the
+  scheduler itself says never ran is ``unproven`` all the same.
 
-Both are said with what was not read (``unread``). Everything else rings, a task whose last run read is too old included:
+Both are said with what was not read (``unread``). A task left out has nothing to ring with, for good if the path is gone
+for good with it: each path that was not read then has an alert of its own (:func:`_lost`), at info, which no one is
+sent unless info is routed, and after GONE at warn. Everything else rings, a task whose last run read is too old included:
 a path that is missing for good must not silence what stops. Holding back every new alert while a path is missing would.
 """
 
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Mapping
 
 from .alertgaps import Gaps
-from .alerts import EXPIRED, Alert, Config, Events, _event_key, _runs, _start, _ts, clean_key, state_dir
+from .alerts import EXPIRED, Alert, Config, Events, _event_key, _iso, _runs, _start, _ts, clean_key, state_dir
 
-PROOFS = ("unproven", "silent")   # a task's alerts that say no run is there
+PROOFS = {("unproven", "ledger"), ("silent", "scheduler")}   # a task's alerts that say no proof is there, by source
+GONE = timedelta(days=1)          # a path not read for so long is no passing failure
 RUNS = ("result", "killed")       # those of one run, the last to start
 
 
@@ -52,21 +57,24 @@ def closed_until(project: str) -> dict[str, datetime]:
     return out
 
 
-def rung(found: list[Alert], cfg: Config, events: Events, was_open: object, gaps: Gaps) -> list[Alert]:
+def rung(found: list[Alert], cfg: Config, events: Events, was_open: object, last_open: Mapping[str, dict], gaps: Gaps,
+         now: datetime) -> list[Alert]:
     """``found`` less the new alerts that what was not read may close (``was_open``: the last pass's, which stay as they
-    are found)."""
+    are found), and the alerts of the paths that leave a task out (``last_open``: those of the last pass that no event
+    resolved since)."""
     if not events.unread:
         return found
     old = was_open if isinstance(was_open, dict) else {}
     closed: dict[str, datetime] | None = None
-    out = []
+    out, tasks = [], []
     for a in found:
         if a.key in old:
             out.append(a)
             continue
         kind = a.key.rpartition(":")[2] if a.key.startswith("task:") else ""
-        if kind in PROOFS and a.source != "events" and _unproven(cfg, a.subject, events):
+        if (kind, a.source) in PROOFS and _unproven(cfg, a.subject, events):
             gaps.add("ledger", f"{a.subject}: no run of it in what was read", lambda key, was: False)
+            tasks.append(a.subject)
             continue
         opened = _opening(a, kind, cfg, events)
         if opened is not None:
@@ -75,6 +83,20 @@ def rung(found: list[Alert], cfg: Config, events: Events, was_open: object, gaps
                 gaps.add("events", f"{a.key}: open in what was read, closed by an earlier pass", lambda key, was: False)
                 continue
         out.append(a)
+    return out + (_lost(cfg, events, sorted(set(tasks)), last_open, now) if tasks else [])
+
+
+def _lost(cfg: Config, events: Events, tasks: list[str], last_open: Mapping[str, dict], now: datetime) -> list[Alert]:
+    """An alert for each declared path that was not read, while ``tasks`` are left out: one each, so that a path that
+    goes is told though another is known to be missing. Its source is the ledger, the proofs of the tasks: no event
+    opens it, so none is missed when it closes."""
+    out = []
+    for path, why in events.lost.items():
+        key = clean_key(f"events:unreadable:{path}")
+        since = _ts((last_open.get(key) or {}).get("since")) or now
+        level = "info" if now - since < GONE else cfg.levels.get("ledger") or "warn"
+        out.append(Alert(cfg.project, key, level, "ledger", path, f"{why}: no run of {', '.join(tasks)} in what was read, "
+                         "so nothing rings when it stops", _iso(since)))
     return out
 
 

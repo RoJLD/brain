@@ -81,14 +81,13 @@ def test_a_writer_that_waits_for_the_lock_writes_to_the_file_that_took_its_place
             asked.set()
         return real(folder, timeout)
     monkeypatch.setattr(timing, "locked", locked)
-    unlink = quiet.Path.unlink
+    unlink = stateio._unlink
 
-    def gone(self, *a, **kw):   # under the lock, the writer already waiting for it
-        if self.name == quiet.HELD:
-            writer.start()
-            assert asked.wait(5)
-        return unlink(self, *a, **kw)
-    monkeypatch.setattr(quiet.Path, "unlink", gone)
+    def gone(path, *a, **kw):   # under the lock, the writer already waiting for it
+        writer.start()
+        assert asked.wait(5)
+        return unlink(path, *a, **kw)
+    monkeypatch.setattr(stateio, "_unlink", gone)
     _release()
     writer.join(10)
     assert [r["key"] for r in quiet.held()] == ["k3"]
@@ -101,6 +100,51 @@ def test_what_is_not_summed_up_is_not_written_again(tmp_path, monkeypatch, fake)
     fake.fail = {"ntfy", "telegram", "email"}
     assert _release() == ["quiet: demo: summary of 2 held: failed"]
     assert os.stat(f).st_mtime_ns == before.st_mtime_ns and len(quiet.held()) == 2
+
+
+@pytest.mark.parametrize("n", [12, 13, 20, 40])
+def test_a_sum_up_names_what_is_still_open_first(tmp_path, monkeypatch, fake, n):  # noqa: F811
+    """``n`` alerts opened and closed in the night, then one that stays open: it was in « and N more », and is not sent
+    again. One that closed is never shown open: its lines are shown or left out together."""
+    cfg = _cfg(tmp_path, monkeypatch, LEVELS)
+    quiet.start(timedelta(hours=2), NOW)
+    for i in range(n):
+        for level, body, minutes in (("warn", f"night-{i} is down", 1), ("info", f"resolved: night-{i} is down", 30)):
+            quiet.hold(_msg(level, key=f"n{i}", body=body, source="alerts"), NOW + timedelta(minutes=minutes))
+    quiet.hold(_msg("error", key="open", body="the disk is full", source="alerts"), NOW + timedelta(minutes=60))
+    assert cfg and _release() == [f"quiet: demo: summary of {2 * n + 1} held: delivered"]
+    lines = fake.posts[0][1]["message"].splitlines()
+    shown = [ln for ln in lines if ln.startswith("- ") and " more" not in ln]
+    assert len(shown) <= quiet.MAX_LINES and shown[-1].endswith("error: the disk is full")   # in the order of time
+    opened = {ln.split("warn: ")[1] for ln in shown if "warn: " in ln}
+    assert opened == {ln.split("resolved: ")[1] for ln in shown if "resolved: " in ln}
+    assert len(shown) == min(2 * n + 1, quiet.MAX_LINES)
+    assert (f"- and {2 * n + 1 - len(shown)} more" in lines) == (2 * n + 1 > len(shown))
+
+
+def test_an_audit_that_cannot_be_read_leaves_nothing_out(tmp_path, monkeypatch, fake):  # noqa: F811
+    _held_two(tmp_path, monkeypatch)
+
+    def refused(*a, **kw):
+        raise PermissionError("in use")
+    monkeypatch.setattr(notify, "history", refused)
+    assert _release() == ["quiet: demo: summary of 2 held: delivered"]
+
+
+def test_the_held_file_is_changed_under_the_lock_its_writers_take(tmp_path, monkeypatch, fake):  # noqa: F811
+    _held_two(tmp_path, monkeypatch)
+    seen, real = [], stateio._unlink
+
+    def unlink(path, *a, **kw):
+        fd = os.open(quiet.folder() / timing.LOCK_NAME, os.O_RDWR | os.O_CREAT)
+        try:
+            seen.append(timing._try_lock(fd))
+        finally:
+            os.close(fd)
+        return real(path, *a, **kw)
+    monkeypatch.setattr(stateio, "_unlink", unlink)   # it waits for a reader that has the file open (Windows)
+    _release()
+    assert seen == [False] and quiet.held() == []
 
 
 @pytest.mark.parametrize("step", ["read", "write"])

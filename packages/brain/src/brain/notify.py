@@ -64,6 +64,7 @@ PUBLIC_NTFY = {"ntfy.sh"}
 TELEGRAM_API = "https://api.telegram.org"
 TIMEOUT = 10.0
 THROTTLE = 60
+AHEAD = timedelta(minutes=5)   # a message sent since a pass took its time; further ahead, the clock was set back
 MAX_TEXT = 3800  # ntfy keeps 4,096 bytes as a message, Telegram 4,096 characters
 PRIORITY = {"info": 2, "warn": 3, "error": 4, "critical": 5}
 TAG = {"info": "information_source", "warn": "warning", "error": "x", "critical": "rotating_light"}
@@ -507,12 +508,12 @@ def history(now: datetime | None = None, months: int = 2) -> list[dict]:
 def _held(cfg: Config, msg: Message, now: datetime) -> bool:
     if not msg.key or not cfg.throttle:
         return False
-    since = now - timedelta(minutes=cfg.throttle)
+    since, until = now - timedelta(minutes=cfg.throttle), now + AHEAD
     for line in history(now):
         if (line.get("project"), line.get("level"), line.get("key"), line.get("outcome")) == \
                 (msg.project, msg.level, msg.key, "sent"):
             try:
-                if datetime.fromisoformat(str(line["at"]).replace("Z", "+00:00")) >= since:
+                if since <= datetime.fromisoformat(str(line["at"]).replace("Z", "+00:00")) <= until:
                     return True
             except (KeyError, ValueError):
                 continue
@@ -560,6 +561,7 @@ def send(cfg: Config, msg: Message, *, only: list[str] | None = None, dry_run: b
     why = "" if dry_run else quiet.active(cfg.quiet_hours, now)
     if why and msg.level != quiet.PASS:
         quiet.hold(msg, now)
+        _supersede(msg, only, force)   # what waits in the outbox is older: it would be the sum-up's last word
         res.status = "held"
         _audit([{**base, "channel": "", "outcome": "held", "detail": why}], now)
         return res
@@ -603,17 +605,22 @@ def send(cfg: Config, msg: Message, *, only: list[str] | None = None, dry_run: b
 def _outbox(res: Result, msg: Message, only: list[str] | None, force: bool, queue: bool, now: datetime) -> None:
     """Delivered: drop a queued copy of ``msg``, and an older message of the same project and key (a resolved one
     queued before its alert reopened); failed because a channel was down: queue it (brain.outbox)."""
-    fields = _fields(msg, only, force)
-    key = outbox.key_of("notify", *fields.values())
-    if msg.key:
-        outbox.supersede(lambda p: (p.get("project"), p.get("via") or "", p.get("key")) ==
-                         (msg.project, msg.via, msg.key), keep=key)
+    fields, key = _fields(msg, only, force), _supersede(msg, only, force)
     if res.status == "delivered":
         outbox.drop(key)
     elif queue and any(a.again for a in res.attempts):
         why = "; ".join(f"{a.channel}: {a.detail}" for a in res.attempts if a.outcome == "failed")
         res.outbox = outbox.put("notify", key, fields, why, now=now)
         res.queued = not res.outbox
+
+
+def _supersede(msg: Message, only: list[str] | None, force: bool) -> str:
+    """Drop the older queued messages of the same project and key as ``msg``; its own key in the outbox."""
+    key = outbox.key_of("notify", *_fields(msg, only, force).values())
+    if msg.key:
+        outbox.supersede(lambda p: (p.get("project"), p.get("via") or "", p.get("key")) ==
+                         (msg.project, msg.via, msg.key), keep=key)
+    return key
 
 
 def _fields(msg: Message, only: list[str] | None, force: bool = False) -> dict:

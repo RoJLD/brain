@@ -162,7 +162,7 @@ def _take_off(sent: list[dict]) -> None:
         if keep:
             stateio.write_atomic(f, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
         else:
-            f.unlink(missing_ok=True)
+            stateio._unlink(f)   # waits for a reader that has it open (Windows)
 
 
 def _same(row: dict) -> str:
@@ -180,17 +180,46 @@ def hold(msg, now: datetime) -> None:
 
 def summary_text(rows: list[dict]) -> tuple[str, str]:
     """(level, body) of one project's held notifications: the highest level among them, then one line each (the latest
-    of a key), the oldest first."""
-    latest: dict[tuple, dict] = {}
-    for r in rows:
-        latest[(r.get("level"), r.get("key") or r.get("title"))] = r
-    kept = sorted(latest.values(), key=lambda r: str(r.get("at")))
+    of a key at a level), the oldest first. Past MAX_LINES, the keys whose last word has the highest level are named,
+    then the latest: an alert that closed is at info by then, and its lines are shown or left out together."""
+    latest: dict[tuple, tuple[str, int, dict]] = {}
+    for i, r in enumerate(rows):
+        latest[(r.get("level"), r.get("key") or r.get("title"))] = (str(r.get("at")), i, r)
+    about: dict[object, list[tuple[str, int, dict]]] = {}
+    for (_, what), row in sorted(latest.items(), key=lambda x: x[1][:2]):
+        about.setdefault(what, []).append(row)
+    shown: list[tuple[str, int, dict]] = []
+    for mine in sorted(about.values(), key=lambda x: (RANK.get(x[-1][2].get("level"), 0), x[-1][:2]), reverse=True):
+        shown += mine if len(shown) + len(mine) <= MAX_LINES else []
+    kept = [r for _, _, r in latest.values()]
     level = max((r.get("level", "info") for r in kept), key=lambda x: RANK.get(x, 0), default="info")
     lines = [f"- {str(r.get('at', ''))[11:16]}Z {r.get('level')}: "
-             f"{(str(r.get('body') or r.get('title')).splitlines() or [''])[0][:160]}" for r in kept[:MAX_LINES]]
-    if len(kept) > MAX_LINES:
-        lines.append(f"- and {len(kept) - MAX_LINES} more")
+             f"{(str(r.get('body') or r.get('title')).splitlines() or [''])[0][:160]}" for _, _, r in sorted(shown, key=lambda x: x[:2])]
+    if len(kept) > len(shown):
+        lines.append(f"- and {len(kept) - len(shown)} more")
     return level, f"{len(rows)} held during the quiet:\n" + "\n".join(lines)
+
+
+def _left(now: datetime) -> dict[tuple, str]:
+    """{(project, key): when the last message of that alert left}, from the notify audit; {} when it cannot be read."""
+    from . import notify
+    left: dict[tuple, str] = {}
+    try:
+        lines = notify.history(now)
+    except OSError:
+        return left
+    for line in lines:
+        if isinstance(line, dict) and line.get("outcome") == "sent" and line.get("source") == "alerts" and line.get("key"):
+            what = (line.get("project"), line["key"])
+            left[what] = max(left.get(what, ""), str(line.get("at") or ""))
+    return left
+
+
+def _newer(rows: list[dict], left: dict[tuple, str]) -> list[dict]:
+    """The held rows less the alerts' that are older than a message of their key that left since (a critical one passes
+    a quiet): told after it, « resolved » would be the last word on an alert that is open."""
+    return [r for r in rows if r.get("source") != "alerts"
+            or left.get((r.get("project"), r.get("key")), "") <= str(r.get("at") or "")]
 
 
 def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = False,
@@ -204,12 +233,13 @@ def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = F
     rows = held()
     if not rows:
         return []
-    sent, lines = [], []
+    sent, lines, left = [], [], _left(now)
     by: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
         by.setdefault((str(r.get("project")), str(r.get("via") or "")), []).append(r)
     for (named, via), mine in by.items():
-        level, body = summary_text(mine)
+        fresh = _newer(mine, left)
+        level, body = summary_text(fresh or mine)
         project = notify.carrier(registry, via or named, level)
         name = named or f"{via or 'no project named'} (a pointer)"
         try:
@@ -221,12 +251,16 @@ def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = F
             continue
         if active(cfg.quiet_hours, now):
             continue
-        msg = notify.Message(named, level, body, f"{len(mine)} held during the quiet", source="quiet")
+        if not fresh:
+            lines.append(f"quiet: {name}: {len(mine)} held, a newer message of each has left: no summary")
+            sent += [] if dry_run else mine
+            continue
+        msg = notify.Message(named, level, body, f"{len(fresh)} held during the quiet", source="quiet")
         if not named:
             msg = dataclasses.replace(msg, source="", host="", via=via)
         res = notify.send(cfg, msg, dry_run=dry_run, force=True, now=now, env=env,
                           queue=False)   # a summary that fails stays held: the next pass sends it again
-        lines.append(f"quiet: {name}: summary of {len(mine)} held: {res.status}")
+        lines.append(f"quiet: {name}: summary of {len(fresh)} held: {res.status}")
         if not dry_run and res.status not in ("failed", "off", "dry-run"):   # the last two: $BRAIN_NOTIFY
             sent += mine
     if sent:

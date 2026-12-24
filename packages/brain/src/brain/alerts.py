@@ -6,7 +6,9 @@ through the notification channels (brain.notify) per level. Every source is read
              missed passes against the task's cadence, killed, failed, disabled, a permanent task not running, and a
              task that ran without leaving its proof in the exec ledger (silent);
   ledger     the exec events of ``brain timed`` (brain.timing) as the proof of a task's runs, for a task the
-             scheduler does not run (``tasks: {name: {every, ledger}}``);
+             scheduler does not run (``tasks: {name: {every, ledger}}``); and a declared event path that is not read
+             while no run of a task was (key ``events:unreadable:<path>``, info, then warn after a day;
+             brain.alertdoubt), since such a task does not ring meanwhile;
   stack      a watched stack (``watch: true``) or a stack the project names under ``alerts: stacks:`` DOWN or STALE;
              the project's ``stacks:`` that cannot be read (key ``stacks:unreadable``, warn; brain.stackreads): none of
              its stacks is watched meanwhile, the other projects' are;
@@ -535,23 +537,25 @@ class Events:
     rows: list[dict] = field(default_factory=list)   # the events that count: read_events
     aged: list[dict] = field(default_factory=list)   # the ledger's alerts opened before the two months: they do not
     unread: list[str] = field(default_factory=list)  # the files and declared paths that could not be read, with why
+    lost: dict[str, str] = field(default_factory=dict)   # the same by declared path ("ledger": its own files)
 
 
-def _event_files(extra: list[Path], now: datetime, older: bool) -> tuple[list[tuple[Path, bool]], list[str]]:
-    """(the event files to read, each once, and whether it is a past month's of the ledger; the declared paths, or the
-    parts of them, that could not be read)."""
-    files, unread = [(paths.ledger_dir() / f"{k}-{month}.jsonl", False) for month in _months(now)
+def _event_files(extra: list[Path], now: datetime, older: bool) -> tuple[list[tuple[Path, bool, str]],
+                                                                         list[tuple[str, str]]]:
+    """(the event files to read, each once, whether it is a past month's of the ledger and the declared path that holds
+    it, or "ledger"; the declared paths, or the parts of them, that could not be read, with why)."""
+    files, unread = [(paths.ledger_dir() / f"{k}-{month}.jsonl", False, "ledger") for month in _months(now)
                      for k in ("exec", "error", "alert")], []
     for p in extra:
         found, why = _jsonl(p)
-        files += [(f, False) for f in found]
-        unread += why
+        files += [(f, False, p.as_posix()) for f in found]
+        unread += [(p.as_posix(), w) for w in why]
     if extra or older:
         first = f"alert-{_months(now)[-1]}.jsonl"
-        files += [(f, True) for f in sorted(paths.ledger_dir().glob("alert-*.jsonl")) if f.name < first]
-    once: dict[str, tuple[Path, bool]] = {}
-    for f, past in files:
-        once.setdefault(os.path.normcase(str(f)), (f, past))
+        files += [(f, True, "ledger") for f in sorted(paths.ledger_dir().glob("alert-*.jsonl")) if f.name < first]
+    once: dict[str, tuple[Path, bool, str]] = {}
+    for f, past, of in files:
+        once.setdefault(os.path.normcase(str(f)), (f, past, of))
     return list(once.values()), unread
 
 
@@ -579,12 +583,15 @@ def _read_events(project: str, extra: list[Path], now: datetime, older: bool = F
     too, their ``resolved`` lines alone counting: a project's own files are read whole, and an alert opened there and
     resolved in the ledger would open again once that line is two months old."""
     files, unread = _event_files(extra, now, older)
-    got = Events(unread=unread)
-    for f, past in files:
+    got = Events()
+    for f, past, of in files:
         events, why = _events_in(f, project)
-        got.unread += [why] if why else []
+        unread += [(of, why)] if why else []
         for ev in events:
             (got.aged if past and ev.get("state") != "resolved" else got.rows).append(ev)
+    got.unread = [why for _, why in unread]
+    for of, why in unread:
+        got.lost.setdefault(of, why)
     for rows in (got.rows, got.aged):
         rows.sort(key=lambda e: _ts(e["at"]))
     return got
@@ -1521,7 +1528,7 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
     out += sampler_alerts(cfg, p, now, gaps)
     if carries_engine(p):
         out += child_alerts(cfg, child_rows, last_open) + _engine_side(cfg, now, gaps, probe_rows)
-    out = alertdoubt.rung(out, cfg, read, recorded, gaps)
+    out = alertdoubt.rung(out, cfg, read, recorded, last_open, gaps, now)
     alertgaps.overruled(out, recorded, events, now)
     out += gaps.kept(cfg.project, last_open, {a.key for a in out})
     seen, unique = set(), []

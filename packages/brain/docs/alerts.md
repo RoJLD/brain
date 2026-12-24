@@ -132,8 +132,12 @@ did not go, and it closes at the first pass that reads its source and does not f
 the file that closed it is not read. While an event file or a declared path is missing, an alert is left out when the
 history below says that a pass sent it after its last `open` line, or after its failed run ended, and that a pass closed
 it since (`unread` names it under `events`). So is `unproven`, or `silent`, for a task whose `ledger:` names its proof,
-when no run of it was read: it may be there (`unread` names the task under `ledger`). Everything else rings: a line
-written after that send, even one that the missing file closed since, and a task whose last run read is too old. `brain alerts resolve KEY`
+when no run of it was read: it may be there (`unread` names the task under `ledger`). A task the scheduler itself says
+never ran is `unproven` all the same. While a task is left out, each path that is not read has an alert of its own,
+`events:unreadable:<path>` (source `ledger`): at `info`, then, after a day, at `warn` or the level of `ledger`. A path
+that comes back within the day has rung nothing above `info`; one gone for good is told once, and stays open until it
+is back, or out of the settings. Everything else rings: a line written after that send, even one that the missing file
+closed since, and a task whose last run read is too old. `brain alerts resolve KEY`
 closes one whose source will not come back, whatever the source (a checkout git still cannot read is then said at
 `info`). It holds for that one time: found again by its source, the alert is open again.
 
@@ -156,7 +160,8 @@ A pass is also what sends the messages that wait, whoever sent them first:
   alias, a merge) leaves under that one, unless a newer message of the same key did; one whose project left the registry counts its tries, says why, and is given up
   like the others;
 - **the sum-up of a quiet** (`brain quiet`): what was held is sent once the quiet has ended (`brain.quiet.release`), by a
-  pass or by `brain quiet`, alone or with `--off`.
+  pass or by `brain quiet`, alone or with `--off`. It says nothing of an alert that a newer message has told (a
+  `critical` one leaves during a quiet), and names at most 25 lines: the alerts still open first, by their level.
 
 A blocking question about a rule or a note is sent as a pointer that names no project. It waits in both like any other
 message: the project that asked is kept beside it (`via`), its pass sends it, and the message still says nothing of it.

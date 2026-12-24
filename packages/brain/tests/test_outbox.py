@@ -8,7 +8,7 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from brain import alerts, net, notify, outbox, projects, quiet
+from brain import alerts, net, notify, outbox, paths, projects, quiet
 from test_notify import ENV, LEVELS, _cfg, _msg
 
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
@@ -463,6 +463,11 @@ def test_the_command_reads_the_registry_it_was_given(tmp_path, monkeypatch, flak
     _cfg(tmp_path, monkeypatch, ONLY_NTFY)
     notify.send(notify.config(projects.get("demo")), _msg(key="k1"), now=NOW)
     monkeypatch.delenv("BRAIN_PROJECTS")
+    machine = tmp_path / "machine"   # what this machine's pointer names: a registry that holds no demo
+    machine.mkdir()
+    (machine / "projects.yaml").write_text("other:\n  root: ../other\n", encoding="utf-8")
+    monkeypatch.setattr(paths, "pointer_root", lambda: machine)
+    assert set(projects.load()) == {"other"}
     mine = projects.load(tmp_path / "brain")
     alerts.notify_pass({"projects": []}, {"other": mine["other"]}, now=NOW + timedelta(hours=1), root=tmp_path / "brain")
     assert [e["tries"] for e in outbox.pending().values()] == [0]
