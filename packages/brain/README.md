@@ -2185,6 +2185,9 @@ the level hooks and the job are registered only while it is on.
 
 ## Schedules and the alerts pass
 
+To replace a part of the alerting by another tool: [docs/alerts.md](docs/alerts.md). What each key of a stack does:
+[docs/stacks.md](docs/stacks.md).
+
 A project's `schedules:` entry in the registry declares the brain commands a machine's scheduler runs, `{name:
 {command, every, at, days, at_logon, machines, timeout, enabled, visible, floor}}`, with `days` the days `at` runs on
 (`days: [mon]` is weekly, none is every day), `visible: true` for a console window (hidden by default) and `floor` for

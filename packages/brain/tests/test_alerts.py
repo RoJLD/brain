@@ -2,7 +2,9 @@
 files), the 2-missed-passes rule, the notify pass and the alerts row of brain status."""
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -634,3 +636,28 @@ def test_the_scheduled_pass_measures_the_hygiene_line_brain_check_reads(tmp_path
     for args in (["--notify", "--quick"], ["--notify", "--dry-run"], []):
         assert cli.main(["alerts", "--project", "demo", *args]) == 0
     assert seen == [["demo"]]
+
+
+# --- docs/alerts.md: the page another tool is written from ---
+
+def _page():
+    return (Path(__file__).resolve().parents[1] / "docs/alerts.md").read_text(encoding="utf-8")
+
+
+def test_the_docs_example_event_opens_an_alert_until_its_resolved(tmp_path, monkeypatch, capsys):
+    line = re.search(r"<!-- example: event -->\n```json\n(.+)\n```", _page()).group(1)
+    ev = json.loads(line)
+    assert schema.check("event", ev) == ([], [])
+    p = _project(tmp_path, monkeypatch, "events: [events]")
+    f = p.root / "events/sub/monitor.jsonl"
+    f.parent.mkdir(parents=True)
+    f.write_text(line + "\n", encoding="utf-8")
+    assert cli.main(["alerts", "--project", "demo", "--quick", "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    d = doc["projects"][0]
+    assert [(a["key"], a["level"], a["source"]) for a in d["alerts"]] == [("export:nightly", "error", "events")]
+    named = set(re.findall(r"[a-z_]+", _page().split("## Format 2")[1].split("What a sender must do")[0]))
+    assert set(doc) | set(d) | set(d["alerts"][0]) <= named
+    done = {**ev, "at": "2026-11-02T04:00:00Z", "state": "resolved"}
+    f.write_text(line + "\n" + json.dumps(done) + "\n", encoding="utf-8")
+    assert alerts.of_project(p) == []
