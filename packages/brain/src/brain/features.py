@@ -65,7 +65,7 @@ DOMAIN_HEAD = "| Domain | " + " | ".join(STATUSES) + " |"
 NODES = "nodes/features.yaml"
 CODE_NODES = "nodes/code.yaml"
 EDGES = "edges/features.yaml"
-INDEX_VERSION = 2   # 2: the searched text folded (_fold)
+INDEX_VERSION = 3   # 2: the searched text folded (_fold); 3: a property's name is no word of it (_text)
 HEAD_WEIGHT = 2.0   # a word of the id or the title, against one of the links and props, in the search's rank
 PR_STATUS = re.compile(r"(?<![\w-])(feat-[a-z0-9][a-z0-9-]*[a-z0-9])\s*(?::|=|->|→)\s*(have|partial|planned|no)\b")
 PR_LIMIT = 200
@@ -842,8 +842,9 @@ def index_path(store: Path, project: str = "") -> Path:
 
 
 def _text(v) -> str:
+    """The values a property holds, as words; never a key's name: ``domain`` or ``status_merged`` is on every feature."""
     if isinstance(v, dict):
-        return " ".join(f"{k} {_text(x)}" for k, x in v.items())
+        return " ".join(_text(x) for x in v.values())
     if isinstance(v, (list, tuple)):
         return " ".join(_text(x) for x in v)
     return "" if v is None else str(v)

@@ -227,6 +227,16 @@ def test_an_edge_types_name_is_no_word_of_the_feature(search, fstore):
     assert search("Spec X") == ["feat-lab-core"]   # the node at its other end is
 
 
+def test_a_propertys_name_is_no_word_of_the_feature(search, fstore):
+    """« which PR merged it » is no question about every feature a merged PR has stamped."""
+    features.add(fstore, "feat-lab-stamped", "Fast path", "engine", "lab", props={
+        "status_pr": "ada/lab#7", "status_merged": "2026-11-02", "evidence": [{"seen_on": "a quartz bench"}]})
+    for text in ("domain", "repo", "value", "pr", "merged", "status", "evidence", "seen", "which PR merged it"):
+        assert search(text) == [], text
+    for text in ("engine", "ada", "2026-11-02", "quartz bench"):   # what they hold is
+        assert search(text) == ["feat-lab-stamped"], text
+
+
 def test_a_ligature_is_found_by_its_letters(search):
     search.add("feat-lab-heart", "Le cœur de l'œuvre")
     search.add("feat-lab-paper", "Curriculum vitæ")
@@ -234,11 +244,12 @@ def test_a_ligature_is_found_by_its_letters(search):
     assert search("vitae") == search("vitæ") == ["feat-lab-paper"]
 
 
-def test_an_index_of_the_older_search_is_built_again(fstore, monkeypatch):
-    """Its text is not folded: read as it is, an accent would find nothing."""
+@pytest.mark.parametrize("version", [1, 2])
+def test_an_index_of_the_older_search_is_built_again(fstore, monkeypatch, version):
+    """Its text is not folded (1), or holds the names of the properties (2): read as it is, it answers wrong."""
     _seed(fstore)
     with monkeypatch.context() as older:
-        older.setattr(features, "INDEX_VERSION", 1)
+        older.setattr(features, "INDEX_VERSION", version)
         db = features.open_index(fstore, "lab")
         db.execute("DELETE FROM features")
         db.commit()
