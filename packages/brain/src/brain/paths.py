@@ -20,6 +20,12 @@ def brain_home() -> Path:
     return Path(env).expanduser() if env else Path.home() / ".brain"
 
 
+def pushback_file() -> Path:
+    """This machine's switch of the push-back, which brain.pushback reads and writes and the guards keep a session from
+    (here, so that the guard hook learns the path without importing the owner's card)."""
+    return brain_home() / "owner" / "pushback.json"
+
+
 def home_folders() -> list[Path]:
     """The ``.brain`` folders that exist under each home a hook may spell, when $BRAIN_HOME is unset: Python's
     (``Path.home()``, %USERPROFILE% on Windows) first, then $USERPROFILE's and $HOME's (the bash hooks before 0.3.2

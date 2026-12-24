@@ -2744,8 +2744,7 @@ def _is_roots(target) -> bool:
 def _is_pushback(target) -> bool:
     """Whether ``target`` is this machine's switch of the push-back (brain.pushback.state_file), or the folder that
     holds it, by any spelling, as :func:`_is_roots` reads the chain roots."""
-    from . import pushback
-    f = pushback.state_file()
+    f = paths.pushback_file()   # not brain.pushback, which imports the card's reader: this runs on every tool call
     return _real(target) in (_real(f), _real(f.parent))
 
 

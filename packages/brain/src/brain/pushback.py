@@ -48,7 +48,7 @@ class Switch:
 
 
 def state_file() -> Path:
-    return paths.brain_home() / "owner" / "pushback.json"
+    return paths.pushback_file()
 
 
 def _shape(data: dict) -> str:
