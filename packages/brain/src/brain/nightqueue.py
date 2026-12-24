@@ -41,7 +41,8 @@ digest; each run named by :func:`run_id`). For each ready lot, in order:
    morning to expand. An error, a timeout, an exit code other than 0, a turn with no result file or ``failed`` is a
    failure: the run stops. A turn that met the account's usage limit, or found the machine's login ended
    (:func:`no_more_turns`), is no failure of the lot: the run stops for the ``quota``, or ``blocked`` until the owner
-   logs in, and the lot stays queued. Each session starts with ``gh pr merge`` denied (:data:`NO_MERGE`);
+   logs in, and the lot stays queued. Each session starts with the ways to merge denied (:data:`NO_MERGE`), and what
+   its turn left running is stopped (:func:`default_runner`);
 3. the merge gate (brain.nightgate), per PR of the result: held for the morning when its lot stopped checkpointed,
    when it is a draft or not open, when gh lists 100 files or more, when it touches a one-way door (a
    contract lock, a schema, a licence, a version, tag or pin PR, a ``Contract:`` line, the lot's own word,
@@ -70,7 +71,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -97,8 +100,30 @@ QUOTA_MAX_AGE = timedelta(hours=12)
 QUOTA_FRESH = timedelta(minutes=60)   # brain.governor.DEFAULTS fresh_minutes
 RUN_LOCK = "night"   # one run at a time: brain night run holds it from its start to its digest
 QUEUE_LOCK, QUEUE_LOCK_TTL, QUEUE_LOCK_WAIT = "night-queue", 30, 30   # seconds; an edit of the queue file
-# what a night's session may not run, whatever its permission mode: the night's own gate merges (brain.nightgate)
-NO_MERGE = ("Bash(gh pr merge *)", "PowerShell(gh pr merge *)")
+# what a night's session may not run, whatever its permission mode: the night's own gate merges (brain.nightgate). gh pr
+# merge, its -R before either word or none; gh api on a pull's /merge, a repo's /merges, its main branch, and graphql, which
+# can read a merge from a file; brain ship, which queues for the merger or is it, brain decision answer and brain views
+# --pr, which merge their own PR; a push to the main branch. A rule reads the command's whole text, a PR's body included: each
+# starts with the program and names its options, so that ordinary work is not refused for its words, and some spellings
+# get past (a quoted « main », git.exe, a variable, an alias, a script). wi-brain-night-session-marker closes them. The gate
+# flags a merged PR that the lot's result names
+_GH = [" pr merge*", " -R* pr merge*", " --repo* pr merge*", " pr -R* merge", " pr -R* merge *", " pr --repo* merge",
+       " pr --repo* merge *", " api *pulls/*/merge*", " api */merges*", " api *git/refs/heads/main*",
+       " api *git/refs/heads/master*", " api *graphql*"]
+_BRAIN = [" ship*", " decision answer*", " views --pr", " views --pr *"]
+_BRAIN_OF = [f" --project * {verb}" for verb in ("ship --run", "decision answer ddr-*", "views --pr")] + \
+    [f" --project * ship *{n}" for n in range(10)]   # its last word a PR's number: a text ends with its quote
+_GIT = [f" push*{form}" for b in ("main", "master") for form in (f" {b}", f" {b} *", f":{b}*", f"+{b}*", f"heads/{b}*")]
+_GIT_C = [f" -C * push* origin {ref}" for b in ("main", "master") for ref in (f"{b}*", f"+{b}*", f"*:{b}", f"*heads/{b}")]
+_ALIKE = ((("git",), _GIT_C), (("brain",), _BRAIN_OF))
+_DENIED = {"Bash": ((("gh", "gh.exe", "/*/gh*"), _GH), (("git", "/*/git*"), _GIT),
+                    (("brain", "brain.exe", "/*/brain*", "python -m brain", "python3 -m brain", "*/python* -m brain"), _BRAIN),
+                    *_ALIKE),
+           "PowerShell": ((("gh", "gh.exe", "& *gh.exe*"), _GH), (("git", "& *git.exe*"), _GIT),
+                          (("brain", "brain.exe", "& *brain.exe*", "python -m brain", "*python.exe* -m brain"), _BRAIN),
+                          *_ALIKE)}
+NO_MERGE = tuple(f"{shell}({program}{rest})" for shell, denied in _DENIED.items() for programs, rests in denied
+                 for program in programs for rest in rests)
 
 
 class NightError(RuntimeError):
@@ -111,6 +136,7 @@ class Result:
     out: str = ""
     err: str = ""
     timed_out: bool = False
+    left: list = field(default_factory=list)   # the programs it left running, stopped once it had ended
 
 
 Runner = Callable[[list, "Path | None", float], Result]
@@ -118,30 +144,74 @@ Runner = Callable[[list, "Path | None", float], Result]
 
 def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
     """Run ``argv`` with no shell and no stdin, bounded by ``timeout`` seconds; past it the whole process tree is
-    stopped (brain.proctree: a job object on Windows, its descendants and process group on POSIX), so a session's
-    tools do not run on."""
+    stopped (brain.proctree), so a session's tools do not run on. One that ends by itself gets the same,
+    :data:`LEFT_WAIT` seconds later: a tool left in the background would run on beside the next lot. A stack's own
+    program (:func:`_stays`) runs on. The output goes to files, not to pipes: one that a leftover holds open would keep
+    a finished turn waiting to its bound."""
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
-    try:
-        tree = proctree.Tree([str(a) for a in argv], cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
-                             errors="replace", **group)
-    except OSError as exc:
-        return Result(127, "", str(exc))
-    with tree:
-        p = tree.child
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            out, err = p.communicate(timeout=timeout)
+            tree = proctree.Tree([str(a) for a in argv], cwd=str(cwd) if cwd else None, stdout=out, stderr=err,
+                                 stdin=subprocess.DEVNULL, **group)
+        except OSError as exc:
+            return Result(127, "", str(exc))
+        with tree:
+            stays = _stays()
+            try:
+                rc = _wait(tree.child, timeout)
+                said = _text(out), _text(err)   # before what it left is waited for: that may write there too
+                return Result(rc, *said, left=tree.sweep(LEFT_WAIT, stays))
+            except subprocess.TimeoutExpired:
+                with _shielded():
+                    tree.kill(KILL_WAIT, stays)
+                return Result(124, _text(out), _text(err), timed_out=True)
+            except BaseException:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on unbounded
+                with _shielded():
+                    tree.kill(KILL_WAIT, stays)
+                raise
+
+
+def _wait(p: subprocess.Popen, timeout: float) -> int:
+    """``p.wait(timeout)``, a second at a time: on Windows a signal is not seen while one waits."""
+    end = time.monotonic() + timeout
+    while True:
+        try:
+            return p.wait(timeout=max(0.0, min(1.0, end - time.monotonic())))
         except subprocess.TimeoutExpired:
-            with _shielded():
-                tree.kill(KILL_WAIT)
-                out, err = _drain(p)
-            return Result(124, out, err, timed_out=True)
-        except BaseException:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on unbounded
-            with _shielded():
-                tree.kill(KILL_WAIT)
-                _drain(p)
-            raise
-        return Result(p.returncode, out or "", err or "")
+            if time.monotonic() >= end:
+                raise
+
+
+def _text(f) -> str:
+    f.seek(0)
+    return f.read().decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def _stays() -> Callable[[str], bool]:
+    """Whether a program's file is one that a stack of the registry starts to keep running (``detach: true``, a desktop
+    app): a lot that brought a stack up does not take it down. For Windows, whose job holds a stack too; on Linux a stack
+    is started without the mark (brain.stacks) and never seen. Never a shell's or an interpreter's file, which would keep
+    any script. The registry is read at the first question: most turns leave nothing."""
+    kept: set[str] | None = None
+
+    def stays(file: str) -> bool:
+        nonlocal kept
+        if kept is None:
+            from . import stacks
+            try:
+                starts = [stacks._resolve(s.start) for s in stacks.load().values() if s.detach]
+            except Exception:  # noqa: BLE001 - a registry that cannot be read keeps nothing
+                starts = []
+            kept = {os.path.normcase(os.path.realpath(a[0])) for a in starts if a and not _runs_any(a[0])}
+        return os.path.normcase(os.path.realpath(file)) in kept and not _runs_any(file)
+    return stays
+
+
+def _runs_any(file: str) -> bool:
+    """``file``, or what it links to, is a shell or an interpreter (python3.12 as python)."""
+    from . import depprobes
+    names = [Path(f).name.lower().removesuffix(".exe") for f in (file, os.path.realpath(file))]
+    return any(n in depprobes.REFUSED or n.rstrip("0123456789.-") in depprobes.REFUSED for n in names)
 
 
 class Interrupted(BaseException):
@@ -149,7 +219,10 @@ class Interrupted(BaseException):
     KeyboardInterrupt): the running session's tree is stopped and the digest written with the stop ``crash``."""
 
 
-KILL_WAIT = 10   # seconds a killed session is waited for, then its pipes read: one held open never blocks the night
+KILL_WAIT = 10   # seconds a killed session is waited for
+LEFT_WAIT = 630   # seconds what a turn left running has to end by itself: a session's end starts the engine's own jobs,
+# detached, and none is cut (the memory's sync: 300 s at most for another session's to end, 300 s for its own,
+# brain.memory.DEFAULT_TIMEOUT); a turn that left nothing does not wait
 SHIELDED = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
 
 
@@ -170,14 +243,6 @@ def _shielded():
         for sig, handler in old.items():
             with contextlib.suppress(OSError, ValueError, TypeError):
                 signal.signal(sig, handler)
-
-
-def _drain(p: subprocess.Popen) -> tuple[str, str]:
-    try:
-        out, err = p.communicate(timeout=KILL_WAIT)
-    except (subprocess.TimeoutExpired, OSError, ValueError):
-        return "", ""
-    return out or "", err or ""
 
 
 def _now() -> datetime:
@@ -568,11 +633,13 @@ class LotRun:
     prs: list[dict] = field(default_factory=list)
     one_way_door: bool = False
     note: str = ""
+    left: list[str] = field(default_factory=list)   # the programs its turns left running, stopped after each
 
     def to_json(self) -> dict:
         return {"id": self.id, "kind": self.kind, "state": self.state, "why": self.why, "sessions": self.sessions,
                 "turns": self.turns, "restarts": self.restarts, "cost_usd": round(self.cost_usd, 4),
-                "context": self.context, "prs": self.prs, "one_way_door": self.one_way_door, "note": self.note}
+                "context": self.context, "prs": self.prs, "one_way_door": self.one_way_door, "note": self.note,
+                **({"left_running": self.left} if self.left else {})}
 
 
 # How a turn that ended on an error says that no turn can run now. ``api_error`` names it in Claude Code's own words (the
@@ -612,13 +679,15 @@ def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Pa
         pass
     r = runner(argv, cwd, timeout)
     run.turns += 1
+    run.left += [name for name in r.left if name not in run.left]
     if r.timed_out:
         run.state, run.why = "failed", f"the turn passed its bound of {timeout / 60:g} min"
         return None
     res = _json_result(r.out)
     _count(res, run)
     if r.rc != 0 or not res or res.get("is_error"):
-        detail = _clean(str(res.get("result") or res.get("api_error") or r.err.strip()[-300:] or "")[:300])
+        said = str(res.get("result") or res.get("api_error") or "")
+        detail = _clean(said)[:300] or _clean(r.err.strip())[-300:]   # cleaned whole: half a secret matches no pattern
         stop = no_more_turns(res, r.err)
         if stop:
             run.state, run.stop, run.why = "stopped", stop, f"{NO_TURN_SAID[stop]}: {detail}"
@@ -667,14 +736,18 @@ def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = defa
     if live is not None:
         live["run"] = s.run
     argv = s.argv("--session-id", lot_prompt(lot, s.result))
-    while argv:
-        tick(s.sid)
-        if _turn(argv, s.cwd, s.timeout, runner, s.result, s.run) is None:
-            s.cut_short()
-            return s.run
-        if not s.absorb():
-            return s.run
-        argv = s.next_turn(quota)
+    try:
+        while argv:
+            tick(s.sid)
+            if _turn(argv, s.cwd, s.timeout, runner, s.result, s.run) is None:
+                s.cut_short()
+                return s.run
+            if not s.absorb():
+                return s.run
+            argv = s.next_turn(quota)
+    except BaseException:   # interrupted, maybe while what a turn left running was waited for: what it had written holds
+        s.cut_short()
+        raise
     return s.run
 
 
@@ -698,7 +771,7 @@ class _Session:
         res, run = read_result(self.result), self.run
         run.prs += [p for p in prs_of(res) if p not in run.prs]
         run.one_way_door = run.one_way_door or res.get("one_way_door") is True
-        run.note = str(res.get("note") or run.note)[:300]
+        run.note = _clean(str(res.get("note") or run.note))[:300]
         status = res.get("status")
         if status == "continue":
             return True
@@ -709,14 +782,14 @@ class _Session:
         return False
 
     def cut_short(self) -> None:
-        """What a turn that ended on an error had already written to its result file: its PRs, listed as never gated. A
-        turn that said ``done`` and only then met the usage limit, or a login that ended, is done: its lot does not
-        run again, and the night stops there all the same (``wall``)."""
+        """What a turn that ended on an error or an interrupt had already written to its result file: its PRs, listed
+        as never gated. A turn that said ``done`` and only then met the usage limit, a login that ended or an interrupt
+        is done: its lot does not run again; the limit and the login stop the night all the same (``wall``)."""
         res, run = read_result(self.result), self.run
         run.prs += [p for p in prs_of(res) if p not in run.prs]
         run.one_way_door = run.one_way_door or res.get("one_way_door") is True
-        run.note = str(res.get("note") or run.note)[:300]
-        if run.state == "stopped" and res.get("status") == "done":
+        run.note = _clean(str(res.get("note") or run.note))[:300]
+        if run.state in ("stopped", "running") and res.get("status") == "done":
             run.state, run.wall, run.why = "done", run.why, ""
 
     def bound(self, quota: Callable[[], dict]) -> tuple[str, str]:
@@ -795,7 +868,11 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
     """The night: each ready lot of the queue in order, its PRs through the gate, stopped at the first failure or at
     the quota (the reading plus the night's own spend, :func:`effective_quota`); a lot that ran to its end taken out
     of the queue at once; the digest written after each lot and once more at the end, whatever ends the run (an
-    exception or a signal: its stop ``crash``, the lot in flight listed, then raised again)."""
+    exception or a signal: its stop ``crash``, the lot in flight listed, then raised again). :class:`NightError` in a
+    Claude Code session (:func:`refused`), whoever calls."""
+    why = refused()
+    if why:
+        raise NightError(why)
     start = now()
     rid = run_id(start)
     out_dir = night_dir() / "runs" / rid
@@ -994,6 +1071,8 @@ def _lot_line(r: dict) -> str:
         bits.append(f"{r['turns']} turns, {r.get('restarts', 0)} restarts, ${r.get('cost_usd', 0):.2f}")
     if r.get("why"):
         bits.append(str(r["why"]))
+    if r.get("left_running"):
+        bits.append(f"left running and stopped: {', '.join(r['left_running'])}")
     return f"- {r.get('id')} [{r.get('kind')}]: " + "; ".join(bits)
 
 

@@ -11,10 +11,16 @@ its child so that the question does not arise:
            parent pid, so one that moved to another group or session is found while it is still a child), then the
            group and each of them are killed.
 
-Only :meth:`Tree.kill` stops the tree. A child that ends by itself leaves what it started running, as without this
+Only :meth:`Tree.kill` and :meth:`Tree.sweep` stop the tree. A child that ends by itself leaves what it started running, as without this
 module: closing the job's handle stops nothing. The job lets nothing break away from it: Git Bash asks to for every
 program it starts, so a job that allowed it would keep none of a session's shell commands. A server started detached
 under the child ends with a kill too.
+
+A program that leaves the child's process group for a session of its own (Claude Code's shell tool starts each command so)
+is still the child's: on Linux every program of the tree carries a mark in its environment, :data:`MARK`, read back in
+/proc. What is meant to outlive the tree is started without the mark (a stack, brain.stacks) and in a session of its own:
+it is spared even while the command that started it runs. So is a program that cleared its environment and left the group.
+Elsewhere (macOS) the process group is all there is to see, and at the bound the child's descendants.
 
 A signal that arrives while the child starts waits until it can be stopped: raised inside Popen, before the child's
 pid is known, Ctrl+C would leave a suspended child that no one can resume nor end.
@@ -25,16 +31,23 @@ from __future__ import annotations
 import contextlib
 import functools
 import os
+import secrets
 import shutil
 import signal
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 KILL_WAIT = 10.0         # seconds a killed child is waited for
 TASKKILL_WAIT = 30.0     # seconds taskkill has
 CREATE_SUSPENDED = 0x4   # not in subprocess
 PROCESS_TERMINATE, PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME = 0x0001, 0x0100, 0x0800
+PROCESS_QUERY = 0x1000   # PROCESS_QUERY_LIMITED_INFORMATION
+JOB_PIDS = 3             # JobObjectBasicProcessIdList
+MARK = "BRAIN_PROCTREE"  # Linux: the trees a program is in, the outermost first, one random word each
+PROC = Path("/proc")
+ROUNDS = 5               # a kill one process after another is looked at again: one of them may have started another
 SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
 
 
@@ -44,7 +57,7 @@ class Tree:
     start, as Popen's. A context manager: its end, or :meth:`close`, gives the job's handle back and stops nothing."""
 
     def __init__(self, argv: list, **kw):
-        self._job, self._closed = None, False
+        self._job, self._closed, self._mark = None, False, ""
         self.child: subprocess.Popen | None = None
         try:
             with _signals_held():
@@ -57,6 +70,11 @@ class Tree:
 
     def _start(self, argv: list, kw: dict) -> None:
         if os.name != "nt":
+            if PROC.is_dir():
+                env = dict(os.environ if kw.get("env") is None else kw["env"])
+                self._mark = secrets.token_hex(8)
+                env[MARK] = ":".join(x for x in (env.get(MARK), self._mark) if x)
+                kw = {**kw, "env": env}
             self.child = subprocess.Popen(argv, **{**kw, "start_new_session": True})
             return
         self._job = _create_job()
@@ -82,11 +100,14 @@ class Tree:
     def __exit__(self, *exc) -> None:
         self.close()
 
-    def kill(self, wait: float = KILL_WAIT) -> bool:
-        """End the child and every process it started; True when the child ended within ``wait`` seconds. Never raises:
-        what cannot be stopped is left behind, and the caller reads it in the answer."""
+    def kill(self, wait: float = KILL_WAIT, stays=None) -> bool:
+        """End the child and every process it started (but, on Windows, what ``stays``: see :meth:`left`); True when the
+        child ended within ``wait`` seconds. Never raises: what cannot be stopped is left behind, and the caller reads
+        it in the answer."""
         if os.name != "nt":
             self._kill_posix()
+        elif stays is not None and self.left(stays).keys() != self.left().keys():
+            self._end_each(lambda: self.left(stays))   # the job ended at once would take it too
         elif not (self._job is not None and _terminate(self._job)) and self.child.poll() is None:
             _taskkill(self.child.pid)
         with contextlib.suppress(OSError):
@@ -97,17 +118,62 @@ class Tree:
             return False
         return True
 
+    def left(self, stays=None) -> dict[int, tuple[int, str, str]]:
+        """{pid: (its parent's, its name, its file)} of the tree's processes that run now; {} once closed, and where they
+        cannot be told (no job). ``stays(file)``: a program meant to run on, left out with all it started."""
+        if self._closed:
+            return {}
+        if os.name != "nt":
+            found = _of_proc(self.child.pid, self._mark)
+        else:
+            found = _of_job(self._job) if self._job is not None else {}
+        if stays is None:
+            return found
+        kept = {pid for pid, (_parent, _name, file) in found.items() if file and stays(file)}
+        while more := {pid for pid, row in found.items() if row[0] in kept and pid not in kept}:
+            kept |= more
+        return {pid: row for pid, row in found.items() if pid not in kept}
+
+    def sweep(self, wait: float, stays=None) -> list[str]:
+        """Once the child ended by itself: what it left running (but what ``stays``, see :meth:`left`) given ``wait``
+        seconds to end too, then ended. The names of the programs that were."""
+        deadline, pause = time.monotonic() + wait, 0.05
+        while (left := self.left(stays)) and time.monotonic() < deadline:
+            time.sleep(pause)
+            pause = min(1.0, pause * 2)
+        if not left:
+            return []
+        names = {name for _parent, name, _file in left.values()}
+        if left.keys() == self.left().keys():
+            self.kill()   # nothing stays: all at once
+        else:
+            self._end_each(lambda: self.left(stays))
+        return sorted(names - {"conhost.exe"} or names, key=str.lower)
+
     def _kill_posix(self) -> None:
-        """The group even when the child itself just ended: a grandchild may still hold its pipes. Its number stays its
-        own while one of the group lives; once closed, nothing is sent to it."""
+        """The group while the child holds its number, then each process that carries the mark: a descendant without it
+        that left the group is a stack's. Without a mark (macOS), the group even once the child has ended, since one it
+        started may live on, and every descendant. Closed: nothing is sent."""
         if self._closed:
             return
-        under = descendants(self.child.pid) if self.child.returncode is None else []
-        with contextlib.suppress(OSError):
-            os.killpg(self.child.pid, signal.SIGKILL)
-        for pid in under:
+        if self.child.returncode is None or not self._mark:
+            under = descendants(self.child.pid) if self.child.returncode is None and not self._mark else []
             with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGKILL)
+                os.killpg(self.child.pid, signal.SIGKILL)
+            for pid in under:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
+        self._end_each(self.left)
+
+    def _end_each(self, those) -> None:
+        """Each process ``those()`` gives ended, and looked for again: one may have started another meanwhile."""
+        for _ in range(ROUNDS):
+            found = those()
+            if not found:
+                return
+            for pid in found:
+                _end(pid, self._job)
+            time.sleep(0.05)
 
     def close(self) -> None:
         self._closed = True
@@ -137,6 +203,61 @@ def _signals_held():
             signal.raise_signal(signum)
 
 
+def _of_proc(group: int, mark: str, proc: Path = PROC) -> dict[int, tuple[int, str, str]]:
+    """The live processes that carry ``mark`` (Linux: /proc; one that ended and waits for its parent left out), or with
+    no mark those of the process group ``group``: its number may be another's once it emptied. Elsewhere, one row while
+    the group holds any. A program is named by its file: a process may call itself anything (Node's: MainThread)."""
+    out = {}
+    for d in proc.glob("[0-9]*"):
+        with contextlib.suppress(OSError, ValueError, IndexError):
+            name, rest = (d / "stat").read_text(encoding="utf-8", errors="replace").split("(", 1)[1].rsplit(")", 1)
+            state, parent, pgrp = rest.split()[:3]
+            if state not in ("Z", "X") and (_marked(d, mark) if mark else int(pgrp) == group):
+                file = _link(d / "exe")
+                out[int(d.name)] = (int(parent), Path(file).name or name, file)
+    if out or proc.is_dir():
+        return out
+    try:
+        os.killpg(group, 0)
+    except OSError:
+        return {}
+    return {group: (0, "its process group", "")}
+
+
+def _marked(d: Path, mark: str) -> bool:
+    try:
+        return bool(mark) and mark.encode() in (d / "environ").read_bytes()
+    except OSError:   # another user's
+        return False
+
+
+def unmarked(env) -> dict:
+    """``env`` without the trees' mark: what a program meant to outlive them is started with."""
+    return {k: v for k, v in env.items() if k != MARK}
+
+
+def _link(f: Path) -> str:
+    try:
+        return os.readlink(f)
+    except OSError:
+        return ""
+
+
+def _end(pid: int, job) -> None:
+    if os.name != "nt":
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+        return
+    import ctypes
+    k32 = _dlls()[0]
+    handle = k32.OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY, False, pid)
+    if handle:
+        inside = ctypes.c_int(0)   # still the job's: a pid is given again within seconds
+        if k32.IsProcessInJob(handle, job, ctypes.byref(inside)) and inside.value:
+            k32.TerminateProcess(handle, 1)
+        _close(handle)
+
+
 def descendants(pid: int, proc: Path = Path("/proc")) -> list[int]:
     """Every process under ``pid``, read from /proc's parent pids ([] where there is no /proc)."""
     children: dict[int, list[int]] = {}
@@ -146,7 +267,7 @@ def descendants(pid: int, proc: Path = Path("/proc")) -> list[int]:
         return []
     for e in entries:
         try:
-            ppid = int((e / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[1])
+            ppid = int((e / "stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):
             continue
         children.setdefault(ppid, []).append(int(e.name))
@@ -176,16 +297,77 @@ def _dlls():
     from ctypes import wintypes as w
     k32, ntdll = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll")
     k32.CreateJobObjectW.restype, k32.CreateJobObjectW.argtypes = w.HANDLE, [ctypes.c_void_p, w.LPCWSTR]
+    k32.QueryInformationJobObject.restype = w.BOOL
+    k32.QueryInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.c_void_p]
     k32.OpenProcess.restype, k32.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
     k32.AssignProcessToJobObject.restype, k32.AssignProcessToJobObject.argtypes = w.BOOL, [w.HANDLE, w.HANDLE]
     k32.TerminateJobObject.restype, k32.TerminateJobObject.argtypes = w.BOOL, [w.HANDLE, w.UINT]
     k32.CloseHandle.restype, k32.CloseHandle.argtypes = w.BOOL, [w.HANDLE]
+    k32.IsProcessInJob.restype, k32.IsProcessInJob.argtypes = w.BOOL, [w.HANDLE, w.HANDLE, ctypes.c_void_p]
+    k32.TerminateProcess.restype, k32.TerminateProcess.argtypes = w.BOOL, [w.HANDLE, w.UINT]
+    k32.CreateToolhelp32Snapshot.restype, k32.CreateToolhelp32Snapshot.argtypes = w.HANDLE, [w.DWORD, w.DWORD]
+    for walk in (k32.Process32FirstW, k32.Process32NextW):
+        walk.restype, walk.argtypes = w.BOOL, [w.HANDLE, ctypes.c_void_p]
+    k32.QueryFullProcessImageNameW.restype = w.BOOL
+    k32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.c_void_p]
     ntdll.NtResumeProcess.restype, ntdll.NtResumeProcess.argtypes = ctypes.c_long, [w.HANDLE]
     return k32, ntdll
 
 
 def _create_job():
     return _dlls()[0].CreateJobObjectW(None, None) or None
+
+
+def _of_job(job) -> dict[int, tuple[int, str, str]]:
+    """The processes the job holds now."""
+    import ctypes
+    from ctypes import wintypes as w
+    size = 4096
+
+    class Pids(ctypes.Structure):
+        _fields_ = [("Assigned", w.DWORD), ("Listed", w.DWORD), ("Pid", ctypes.c_size_t * size)]
+    held = Pids()
+    _dlls()[0].QueryInformationJobObject(job, JOB_PIDS, ctypes.byref(held), ctypes.sizeof(held), None)
+    pids = {int(x) for x in held.Pid[:min(held.Listed, size)]}
+    return {pid: (parent, name, _image(pid)) for pid, (parent, name) in _snapshot().items() if pid in pids} if pids else {}
+
+
+def _snapshot() -> dict[int, tuple[int, str]]:
+    """{pid: (its parent's, its name)} of every process."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", w.DWORD), ("cntUsage", w.DWORD), ("pid", w.DWORD), ("heap", ctypes.c_size_t),
+                    ("module", w.DWORD), ("threads", w.DWORD), ("parent", w.DWORD), ("priority", w.LONG),
+                    ("flags", w.DWORD), ("name", w.WCHAR * 260)]
+    k32 = _dlls()[0]
+    snap = k32.CreateToolhelp32Snapshot(2, 0)   # TH32CS_SNAPPROCESS
+    if not snap or snap == ctypes.c_void_p(-1).value:
+        return {}
+    out, e = {}, Entry()
+    e.dwSize = ctypes.sizeof(e)
+    try:
+        more = k32.Process32FirstW(snap, ctypes.byref(e))
+        while more:
+            out[e.pid] = (e.parent, e.name)
+            more = k32.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        _close(snap)
+    return out
+
+
+def _image(pid: int) -> str:
+    import ctypes
+    from ctypes import wintypes as w
+    k32 = _dlls()[0]
+    handle = k32.OpenProcess(PROCESS_QUERY, False, pid)
+    if not handle:
+        return ""
+    buf, n = ctypes.create_unicode_buffer(32768), w.DWORD(32768)
+    ok = k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(n))
+    _close(handle)
+    return buf.value if ok else ""
 
 
 def _open(pid: int):

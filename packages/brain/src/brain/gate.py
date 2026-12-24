@@ -15,7 +15,9 @@ The steps, in order (the cheap ones first; each runs even when one before it fai
    on a branch that keeps its views out) only when something asks for the merge (wi-brain-gate-before-push): a
    conflict (git's own merge of the two, nothing checked out), a file both sides changed (``brain merge-ready``
    refuses such a head: brain.mergeready.stale_files) or the push guard's rule (brain.mergecheck.stale). Merely
-   behind, on other files only, it passes and is told so; what it had merged before is still checked;
+   behind, on other files only, it passes and is told so; what it had merged before is still checked. A node field
+   both sides changed is told, « check it by eye », and fails nothing, but for what main alone added or
+   changed inside it (wi-brain-merge-check-both-changed);
 3. **review**: ``brain review stamp`` recorded the review of HEAD with no finding open (or HEAD is only git's own
    merge of the base into a reviewed head: brain.mergeready.carried_review); a change whose every file config.json
    ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views) needs none
@@ -342,9 +344,9 @@ class Gate:
                         f"{add} (or .gitignore what is not the change's), then brain gate", log)
         return Step("clean", True, "; ".join(["nothing left out of HEAD", *vo.notes(self.base)]), log=log)
 
-    def _merge_checked(self, base: str, *more: str) -> tuple[dict | None, Step]:
-        """(brain merge-check's JSON against ``base``, the step it makes of what was lost); no JSON: None and the step
-        that says why."""
+    def _merge_checked(self, base: str, *more: str) -> tuple[dict | None, Step, str]:
+        """(brain merge-check's JSON against ``base``, the step it makes of what was lost, what is to check by eye:
+        the fields both sides changed, '' without any); no JSON: None and the step that says why."""
         r, log = self._run("merge-check", self._brain("merge-check", "--repo", str(self.top), "--base", base, *more,
                                                       "--json"), CHECK_TIMEOUT)
         try:
@@ -353,32 +355,36 @@ class Gate:
             data = None
         if not isinstance(data, dict):
             return None, Step("merge-check", False, f"brain merge-check: {verdict.last_line(r.err, r.out) or r.rc}",
-                              f"brain merge-check --base {base}", log)
-        lost = len(data.get("lost") or []) + len(data.get("lost_ids") or [])
+                              f"brain merge-check --base {base}", log), ""
+        from . import mergecheck
+        found = {"lost": data.get("lost") or []}
+        lost = len(mergecheck.only_lost(found)) + len(data.get("lost_ids") or [])
+        by_eye = mergecheck.by_eye(found)
         if lost or r.rc:
-            return data, Step("merge-check", False, f"{lost} line(s), node change(s) or id(s) of {self.base} lost",
-                              f"brain merge-check --base {base} (put each lost line back), then brain gate", log)
-        return data, Step("merge-check", True, f"holds {self.base} ({str(data.get('base_sha', ''))[:8]}), nothing lost",
-                          log=log)
+            step = Step("merge-check", False, f"{lost} line(s), node change(s) or id(s) of {self.base} lost{by_eye}",
+                        f"brain merge-check --base {base} (put each lost line back), then brain gate", log)
+            return data, step, by_eye
+        return data, Step("merge-check", True, f"holds {self.base} ({str(data.get('base_sha', ''))[:8]}), nothing lost"
+                                               + by_eye, log=log, told=bool(by_eye)), by_eye
 
     def merge_check(self) -> Step:
-        data, step = self._merge_checked(self.base)
+        data, step, by_eye = self._merge_checked(self.base)
         if data is None or not data.get("behind"):
             return step
         # behind: what it had merged before is checked first, against the commit of the base it holds
         mb, log = self._merge_base(), step.log
         if mb:
-            _, step = self._merge_checked(mb, "--no-fetch")
+            _, step, by_eye = self._merge_checked(mb, "--no-fetch")
             if not step.ok:
                 return step
         why = self._merge_asked()
         if why:
             reset = "brain views --reset && " if self.keeps_views_out() else ""
-            return Step("merge-check", False, f"behind {self.base}: {why}",
+            return Step("merge-check", False, f"behind {self.base}: {why}{by_eye}",
                         f"{reset}git merge {self.base}, resolve, commit, then brain gate", log)
         n = git(self.top, "rev-list", "--count", f"{self.head}..{self.base}").strip()
         return Step("merge-check", True, f"behind {self.base} by {n} commit(s), on other files only: no conflict, no "
-                                         f"rule asks for a merge; nothing lost", log=step.log, told=True)
+                                         f"rule asks for a merge; nothing lost{by_eye}", log=step.log, told=True)
 
     def _merge_asked(self) -> str:
         """What asks a branch behind the base to merge it, '' when nothing does: a conflict; a file both sides changed
@@ -483,8 +489,9 @@ class Gate:
         r, log = self._run("public", self._brain("check", "--public", "--history"), CHECK_TIMEOUT)
         if not r.ok:
             return Step("public", False, f"brain check --public: {verdict.last_line(r.out, r.err) or r.rc}",
-                        "brain check --public --history (read its findings), fix them in a new commit, then brain "
-                        "gate", log)
+                        "brain check --public --history (read its findings); a commit on top never clears one of a "
+                        "commit: make the branch again without it (a new branch once it is pushed), then brain gate",
+                        log)
         return Step("public", True, f"{slug}: HEAD stamped", log=log)
 
     def contract(self) -> Step:

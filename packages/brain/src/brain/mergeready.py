@@ -7,7 +7,8 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   other files only is fresh;
 - **merge-check**: ``brain merge-check`` on the head against the merge base: nothing the base brought up to it is lost
   (its lines in the journals, decision logs, edge files and CHANGELOGs, its nodes), a head that merged an older base
-  included; a no-op for a head that merged nothing;
+  included; a no-op for a head that merged nothing; a node field both sides changed is said, to check by eye, and stops
+  no merge, but for what main alone added or changed inside it (brain.mergecheck.loses);
 - **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
@@ -23,8 +24,9 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   file a glob of ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views: the review-every-pr rule
   asks code PRs only) passes without one (:func:`review_exempt`);
 - **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` stamped this head
-  and the stamp is valid now (the push guard's question); with none valid here (a stamp is one machine's file: the
-  PR checked on another one), the gate runs that check itself on the head (brain.public.check_head: deterministic
+  and the stamp is valid now (the push guard's question) and read every commit of the PR beyond its base (its range:
+  brain.public.base_refusal, wi-brain-public-stamp-says-its-range); with none such here (a stamp is one machine's
+  file: the PR checked on another one), the gate runs that check itself on the head (brain.public.check_head: deterministic
   for this machine's rules) and, green, stamps it here (wi-brain-ship-stamps-across-machines);
 - **body**: the PR's title and body hold nothing ``brain check --public`` refuses (a private term, a secret, an
   address); public rules that do not load block too. For a private repo only a secret blocks: its PR may name its
@@ -367,6 +369,15 @@ def _fresh(g: Gate, repo: Path, base_ref: str) -> str:
     return mb
 
 
+KEPT = "nothing the base brought is lost"   # merge-check's passing detail, mergecheck.by_eye's clause after it
+
+
+def by_eye(g: Gate) -> str:
+    """The clause of the gate's merge-check on the fields both sides changed ('' without any): the merger repeats it in
+    the merge's reason."""
+    return next((c["detail"].partition(KEPT)[2] for c in g.checks if c["check"] == "merge-check"), "")
+
+
 def _merge_check(g: Gate, repo: Path, mb: str) -> None:
     """brain merge-check on the head against the merge base: what the base brought up to it is not lost (a head that
     merged an older base too); a no-op for a head that merged nothing."""
@@ -375,9 +386,10 @@ def _merge_check(g: Gate, repo: Path, mb: str) -> None:
     except (OSError, ValueError):
         project = None
     r = mergecheck.check(repo, project if project and project.registered else None, mb, fetch=False, head=g.head)
-    lost = mergecheck.failed(r)
-    g.add("merge-check", not lost, f"{len(r['lost'])} line(s) or node change(s) and {len(r['lost_ids'])} node id(s) "
-                                   "of the base lost" if lost else "nothing the base brought is lost")
+    lost = mergecheck.loses(r)
+    said = (f"{len(mergecheck.only_lost(r))} line(s) or node change(s) and {len(r['lost_ids'])} node id(s) of the base "
+            "lost") if lost else KEPT
+    g.add("merge-check", not lost, said + mergecheck.by_eye(r))
 
 
 def carried_review(repo: Path, head: str, base_sha: str, stamp_of=None) -> tuple[dict | None, str]:
@@ -472,11 +484,11 @@ def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:
 
 
 def _public_head(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> tuple[bool, str]:
-    """(whether a public repo's head may merge, why): its stamp valid on this machine, else the check run here on it
-    (a stamp made on another machine stays there, wi-brain-ship-stamps-across-machines) and stamped when green; its
-    findings, or why it could not run, block."""
+    """(whether a public repo's head may merge, why): its stamp valid on this machine and read on every commit of the
+    PR, else the check run here on it (a stamp made on another machine stays there,
+    wi-brain-ship-stamps-across-machines) and stamped when green; its findings, or why it could not run, block."""
     base = f"refs/remotes/{remote}/{g.base}"
-    why = public.stamp_refusal(g.slug, g.head, cfg) or public.base_refusal(repo, g.slug, g.head, base)
+    why = public.stamp_refusal(g.slug, g.head, cfg) or public.base_refusal(repo, g.slug, g.head, base, remote)
     if not why:
         return True, "the head is stamped"
     text = "\n".join([str(data.get("title") or ""), str(data.get("body") or "")])

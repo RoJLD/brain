@@ -3,6 +3,7 @@ that start and stop theirs through it: brain.formats, brain.depprobes, brain.cbm
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import signal
@@ -76,6 +77,241 @@ def test_a_child_that_ended_by_itself_leaves_what_it_started_running(tmp_path):
     while not (tmp_path / "ended").exists() and time.monotonic() < end:
         time.sleep(0.05)
     assert (tmp_path / "ended").exists()   # it was still there to see the file
+
+
+def _starts(code, own_session=False) -> list[str]:
+    """A program that starts ``code`` in the background and ends; ``own_session``: as Claude Code's shell tool does."""
+    return [sys.executable, "-c", "import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', sys.argv[1]], "
+            "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL"
+            + (", start_new_session=True" if own_session else "") + ")\n", code]
+
+
+LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a session of its own, and /proc")
+
+
+@LINUX
+@pytest.mark.parametrize("how", ["sweep", "kill once it ended", "kill while it runs"])
+def test_on_linux_a_program_in_a_session_of_its_own_is_the_turns_still(tmp_path, how):
+    pidfile = tmp_path / "held.pid"
+    argv = _starts(holder(pidfile), own_session=True)
+    if how == "kill while it runs":
+        argv[2] += "import time; time.sleep(60)\n"
+    with proctree.Tree(argv, stdin=subprocess.DEVNULL) as tree:
+        if how != "kill while it runs":
+            assert tree.child.wait(timeout=60) == 0
+        _wait_for(pidfile)
+        assert len(tree.left()) == (2 if how == "kill while it runs" else 1)
+        if how == "sweep":
+            assert tree.sweep(0.2) == [os.path.basename(os.path.realpath(sys.executable))]   # its file's name
+        else:
+            assert tree.kill() is True
+        assert _nothing_left(pidfile) and tree.left() == {}
+
+
+@LINUX
+def test_on_linux_the_number_of_a_group_that_emptied_is_no_ones(tmp_path):
+    """Once the child was waited for, the number may be another program's group: only the mark counts."""
+    with proctree.Tree([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL) as tree:
+        assert tree.child.wait(timeout=60) == 0
+        other = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            tree.child.pid = other.pid   # as if the number had been given again
+            assert tree.left() == {} and tree.sweep(0) == [] and tree.kill() is True
+            assert other.poll() is None
+        finally:
+            other.kill()
+            other.wait(timeout=10)
+
+
+def _importing() -> dict:
+    """The environment of a child that imports the engine from where this process does."""
+    return {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(proctree.__file__).parents[1]), *filter(None, sys.path)])}
+
+
+@LINUX
+@pytest.mark.parametrize("starter", ["still runs", "has ended"])
+@pytest.mark.parametrize("detach", [True, False], ids=["a launcher that execs the app", "a control script that returns"])
+def test_on_linux_a_stack_brought_up_under_a_tree_outlives_it(tmp_path, detach, starter):
+    """brain up waits two minutes for a stack's health: a lot can meet its bound meanwhile, the starter still running."""
+    pidfile, script = tmp_path / "held.pid", tmp_path / "ctl.sh"
+    (tmp_path / "app.py").write_text(holder(pidfile), encoding="utf-8")
+    app = f"exec {sys.executable} {tmp_path / 'app.py'}"
+    script.write_text(f"{app}\n" if detach else f"setsid sh -c '{app}' >/dev/null 2>&1 &\n", encoding="utf-8")
+    code = (f"import time\nfrom brain import stacks\ns = stacks.Stack('app', 'lab', ['sh', {str(script)!r}], detach={detach})\n"
+            "assert stacks._start(s, stacks._clock() + 30) == ''\n" + ("time.sleep(60)\n" if starter == "still runs" else ""))
+    with proctree.Tree([sys.executable, "-c", code], stdin=subprocess.DEVNULL, env=_importing()) as tree:
+        try:
+            _wait_for(pidfile)
+            if starter == "has ended":
+                assert tree.child.wait(timeout=60) == 0 and tree.sweep(0) == []
+            tree.kill()
+            time.sleep(0.3)
+            assert tree.child.poll() is not None and not all_gone(pidfile)
+        finally:
+            for pid in pidfile.read_text(encoding="utf-8").split() if pidfile.exists() else ():
+                with contextlib.suppress(OSError):
+                    os.kill(int(pid), 9)
+
+
+@LINUX
+def test_on_linux_the_childs_group_goes_with_it_whatever_it_carries(tmp_path):
+    """One that cleared its environment has no mark, but it is still in the group."""
+    pidfile, script = tmp_path / "held.pid", tmp_path / "hold.py"
+    script.write_text(holder(pidfile), encoding="utf-8")
+    with proctree.Tree(["sh", "-c", f"env -i {sys.executable} {script} & wait"], stdin=subprocess.DEVNULL) as tree:
+        _wait_for(pidfile)
+        assert int(pidfile.read_text(encoding="utf-8")) not in tree.left()
+        tree.kill()
+        assert _nothing_left(pidfile)
+
+
+@LINUX
+def test_without_a_mark_every_descendant_goes_at_the_bound(tmp_path, monkeypatch):
+    """macOS, played on Linux: one that left the group is found by its parents while the child runs."""
+    monkeypatch.setattr(proctree, "PROC", tmp_path / "none")
+    pidfile = tmp_path / "held.pid"
+    argv = _starts(holder(pidfile), own_session=True)
+    argv[2] += "import time; time.sleep(60)\n"
+    with proctree.Tree(argv, stdin=subprocess.DEVNULL) as tree:
+        _wait_for(pidfile)
+        assert tree._mark == ""
+        tree.kill()
+        assert _nothing_left(pidfile)
+
+
+def test_the_callers_environment_is_the_childs(tmp_path):
+    env = {**os.environ, "ONLY_HERE": "1"}
+    with proctree.Tree([sys.executable, "-c", "import os; print(os.environ.get('ONLY_HERE'))"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, text=True, env=env) as tree:
+        assert tree.child.communicate(timeout=60)[0].strip() == "1"
+
+
+def test_a_stacks_start_alone_is_run_without_the_mark(monkeypatch):
+    """Its health, its logs or its stop are the turn's own work: one of them cut at its bound leaves nothing behind."""
+    from brain import stacks, xerj
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    monkeypatch.setenv(proctree.MARK, "m0:m1")
+    monkeypatch.setenv("KEPT", "1")
+    monkeypatch.setattr(stacks, "_resolve", list)
+    monkeypatch.setattr(stacks.subprocess, "run", run)
+    monkeypatch.setattr(stacks.subprocess, "Popen", run)
+    monkeypatch.setattr(xerj, "installed", lambda: True)
+    monkeypatch.setattr(xerj, "_argv", lambda: ["xerj"])
+    for detach in (True, False):
+        assert stacks._start(stacks.Stack("app", "lab", ["app"], detach=detach), stacks._clock() + 30) == ""
+    xerj._exec(["--detach"], 5)
+    assert len(seen) == 3 and all(proctree.MARK not in env and env["KEPT"] == "1" for env in seen)
+    stacks._run(["docker", "info"], None, 5)
+    assert seen[-1] is None   # inherited, the mark with it
+    stacks._run(["app"], None, 5, {"KEY": "x"})
+    assert seen[-1]["KEY"] == "x" and seen[-1][proctree.MARK] == "m0:m1"
+
+
+@LINUX
+def test_on_linux_a_tree_inside_a_tree_is_the_outer_ones_too(tmp_path):
+    """A night lot runs brain, which starts a tree of its own: its mark is added, not put in the other's place."""
+    pidfile = tmp_path / "held.pid"
+    inner = ("import subprocess, sys\nfrom brain import proctree\nproctree.Tree([sys.executable, '-c', sys.argv[1]], "
+             "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
+    argv = [sys.executable, "-c", inner, holder(pidfile)]
+    with proctree.Tree(argv, stdin=subprocess.DEVNULL, env=_importing()) as tree:
+        assert tree.child.wait(timeout=60) == 0
+        _wait_for(pidfile)
+        tree.sweep(0.2)
+        assert _nothing_left(pidfile)
+
+
+def test_a_program_meant_to_run_on_stays_with_what_it_started(tmp_path):
+    """The leftover is a venv's Python on Windows: a launcher, and the interpreter it starts."""
+    pidfile = tmp_path / "held.pid"
+    me = os.path.realpath(sys.executable)
+    with proctree.Tree(_starts(holder(pidfile)), stdin=subprocess.DEVNULL) as tree:
+        assert tree.child.wait(timeout=60) == 0
+        _wait_for(pidfile)
+        t = time.monotonic()
+        assert tree.sweep(60, lambda file: os.path.realpath(file) == me) == [] and time.monotonic() - t < 30
+        assert tree.left() and not all_gone(pidfile)
+        assert tree.sweep(0.2, lambda file: False) != [] and _nothing_left(pidfile)
+
+
+def test_beside_a_program_that_stays_the_others_are_ended_one_by_one(monkeypatch):
+    """A job ended at once would take the stack with it. One that starts another during the kill is looked at again."""
+    rows = {1: (0, "stack", "/s"), 2: (1, "its-helper", "/h"), 3: (0, "tool", "/t"), 5: (0, "conhost.exe", "/c")}
+    tree = proctree.Tree([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL)
+    tree.child.wait(timeout=60)
+    again = {3: (4, (0, "tool", "/t"))}
+
+    def end(pid, job):
+        rows.pop(pid, None)
+        if pid in again:
+            new, row = again.pop(pid)
+            rows[new] = row
+    monkeypatch.setattr(proctree, "_of_job" if os.name == "nt" else "_of_proc", lambda *a: dict(rows))
+    monkeypatch.setattr(proctree, "_end", end)
+    assert tree.sweep(0, lambda file: file == "/s") == ["tool"] and set(rows) == {1, 2}   # not the console's host
+    rows[7] = (0, "conhost.exe", "/c")
+    assert tree.sweep(0, lambda file: file == "/s") == ["conhost.exe"] and set(rows) == {1, 2}   # unless it is alone
+    rows[6] = (0, "tool", "/t")
+    if os.name == "nt":   # at the bound too; on Linux a stack is not the tree's
+        tree.kill(5, lambda file: file == "/s")
+        assert set(rows) == {1, 2}
+    tree.close()
+    assert tree.left() == {}   # closed: nothing is read, nor ended, by numbers that may be others' by now
+
+
+def test_a_sweep_stops_what_a_child_that_ended_left_running(tmp_path):
+    pidfile = tmp_path / "held.pid"
+    with proctree.Tree(_starts(holder(pidfile)), stdin=subprocess.DEVNULL) as tree:
+        assert tree.child.wait(timeout=60) == 0
+        _wait_for(pidfile)
+        assert tree.left()
+        assert any("python" in name.lower() for name in tree.sweep(0.5))   # named, for the digest
+        assert _nothing_left(pidfile) and tree.left() == {}
+
+
+def test_a_sweep_lets_what_ends_in_time_end(tmp_path):
+    """A job a session starts at its end (the memory's sync) is waited for, never cut."""
+    done = tmp_path / "done"
+    code = f"import time; time.sleep(1.5); open({str(done)!r}, 'w').write('whole')"
+    with proctree.Tree(_starts(code), stdin=subprocess.DEVNULL) as tree:
+        assert tree.child.wait(timeout=60) == 0
+        t = time.monotonic()
+        assert tree.sweep(60) == [] and time.monotonic() - t < 50
+    assert done.read_text(encoding="utf-8") == "whole"
+
+
+def test_the_tree_is_read_from_proc_whatever_its_names(tmp_path, monkeypatch):
+    """A program's name is cut at 15 bytes, inside a letter too, and may hold a parenthesis; a zombie is over."""
+    for pid, stat, env in ((10, b"10 (caf\xc3) S 1 77 77 0", b""), (11, b"11 (a) b) R 1 77 77 0", b""),
+                           (12, b"12 (x) Z 1 77 77 0", b""), (13, b"13 (y) S 1 78 78 0", b"A=1\0BRAIN_PROCTREE=m0:m1"),
+                           (14, b"14 (z) S 1 79 79 0", b"A=1"), (15, b"15 (w) X 1 77 77 0", b"")):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "stat").write_bytes(stat)
+        (tmp_path / str(pid) / "environ").write_bytes(env)
+    assert set(proctree._of_proc(77, "m1", tmp_path)) == {13}   # the mark alone: a group's number may be another's
+    assert {pid: row[1] for pid, row in proctree._of_proc(77, "", tmp_path).items()} == {10: "caf\ufffd", 11: "a) b"}
+    assert proctree._of_proc(5, "", tmp_path) == {} == proctree._of_proc(77, "m9", tmp_path)
+    monkeypatch.setattr(proctree, "_link", lambda f: "/opt/node/bin/node")
+    assert [row[1] for row in proctree._of_proc(77, "m1", tmp_path).values()] == ["node"]   # not what it calls itself
+    assert set(proctree.descendants(1, tmp_path)) == {10, 11, 12, 13, 14, 15}
+
+
+def test_without_proc_the_group_alone_tells(tmp_path, monkeypatch):
+    """macOS: no list of the processes to read, but a group answers while it holds one."""
+    alive = [True]
+
+    def killpg(group, sig):
+        assert (group, sig) == (77, 0)
+        if not alive[0]:
+            raise ProcessLookupError
+    monkeypatch.setattr(proctree.os, "killpg", killpg, raising=False)
+    assert set(proctree._of_proc(77, "", tmp_path / "none")) == {77}
+    alive[0] = False
+    assert proctree._of_proc(77, "", tmp_path / "none") == {}
 
 
 def test_the_callers_flags_and_pipes_are_kept(tmp_path):

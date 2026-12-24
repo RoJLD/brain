@@ -52,6 +52,8 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain task add` | tasks | refuses | refuses (its own check: an agent proposes a task by a pull request) |
 | `brain task done` | tasks | refuses | refuses (its own check: an agent never ticks a task) |
 | `brain task defer` | tasks | refuses | refuses (its own check: an agent never moves a task's dates) |
+| `brain owner set` | profile | refuses | refuses (its own check: a session asks for a change of the card, `brain owner propose`) |
+| `brain owner pushback` | profile | refuses | refuses (its own check: a session never quiets what pushes back on it) |
 | `brain release tag` | release | refuses (never queued: it needs the owner's terminal) | refuses (its own check, after its plan; `--json` too) |
 | `install.ps1 -Apply` | installer | refuses when permissions.yaml declares `installer` | not the engine's |
 | `age -d` (or `--decrypt`; `rage` too) | keys | refuses, queued (it decrypts: T05) | not the engine's |
@@ -1363,6 +1365,8 @@ and each call it lets through one more (`"decision": "overridden"`, `"by": "allo
 0.5.0 (no `checks`) lifts every check but `stale` until it ends.
 
 The guards refuse `brain usage allow` to a session, and any write of its file (`<BRAIN_HOME>/usage/allow.json`).
+They refuse `brain owner pushback` too, a write of its file (`<BRAIN_HOME>/owner/pushback.json`) and a move or a removal
+of its folder, category `profile`: not on a floor-only machine, since the switch lifts no guard.
 `BRAIN_GUARD_ALLOW=usage` in Claude Code's environment lifts every check, for every session started with it;
 `BRAIN_GUARD_ALLOW=usage:CHECK` that one only.
 
@@ -1393,7 +1397,8 @@ U+0085), `~` alone or before a `/` as the user's folder (`~x/y` and `~\y` are na
 variable expanded, and on Windows Git Bash's `/c/x` as `C:/x` (a lone `/c` is `\c`), the call's working folder too
 (`brain.guards.tool_path`).
 Every guard that judges an edit's path reads it so: the production checkouts, the owner guard's override files (the
-usage allow file, the chain roots, the desktop app's session files) and the locked floor's config.json.
+usage allow file, the chain roots, the desktop app's session files), the push-back's switch and the locked floor's
+config.json.
 
 The refusal names the owner and the key; `BRAIN_GUARD_ALLOW=owner` (or `owner:token`) lifts it for the owner. Nothing
 is queued: the owner reads their own token in their own terminal.
@@ -1442,8 +1447,8 @@ of the token's folder is refused even when it only counts (`ls ~/.brain/ipc | wc
 ## Text copied from a private repo
 
 `brain check --public --history` (`brain.privatecopy`, `wi-brain-public-check-host-and-private-text`), whose stamp the
-push guard asks, refuses a passage of a private repo in what leaves for a public one: the lines the commits to push
-add, their messages, and the PR's title and body (the branch's open PR, or `--pr-body FILE` before it is opened).
+push guard asks, refuses a passage of a private repo in what leaves for a public one: the lines the branch's commits
+(beyond the remote's default branch, pushed or not) add, their messages, and the PR's title and body (the branch's open PR, or `--pr-body FILE` before it is opened).
 
 - **Compared with** the repos of the registry's projects that are on this machine (an entry brain skips, read only or
   with a typo, included), but the public repo itself, the repos whose `origin` is in `public.repos`, those named in
