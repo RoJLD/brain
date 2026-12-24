@@ -72,8 +72,17 @@ preflight() {
 home_section() { sed -n '/^== 2\. In your home/,/^$/p' | sed -e 1d -e '/^$/d'; }
 logged_in() { have gh && gh auth status --hostname github.com >/dev/null 2>&1; }
 
-# the desktop app's copy of the CLI, on a machine it reaches over SSH: its sessions bring their own login
-lent() { for _c in "$HOME"/.claude/remote/ccd-cli/*; do [ -e "$_c" ] && return 0; done; return 1; }
+# the desktop app's copy of the CLI, on a machine it reaches over SSH: its sessions bring their own login. A version's
+# name, with the build's hex id or without, and a program this user can run, as the preflight takes it: never a download
+# that was cut
+lent() {
+    for _c in "$HOME"/.claude/remote/ccd-cli/*; do
+        case ${_c##*/} in [!0-9vV]*|*[!0-9a-fA-FvV.-]*) continue ;; esac
+        if [ -d "$_c" ]; then _c=$_c/claude; fi
+        if [ -f "$_c" ] && [ -x "$_c" ]; then return 0; fi
+    done
+    return 1
+}
 
 nl='
 '
@@ -160,7 +169,9 @@ if have claude && claude auth status >/dev/null 2>&1; then line ok "Claude Code 
 elif lent; then line ok "Claude Code comes from the desktop app, with its own login"
 elif have claude; then
     line login "Claude opens your browser, or shows a link to open"
+    trap : INT   # Ctrl-C ends that login alone: what follows is still said
     claude auth login || line warn "the Claude login did not end: claude auth login, when you want it"
+    trap - INT
 else line warn "Claude Code is not here: install it (https://code.claude.com/docs/en/setup), then run this again"
 fi
 

@@ -180,6 +180,7 @@ def box(tmp_path, monkeypatch, brain_home, made):
     monkeypatch.setattr(launch.Ctx, "which", lambda self, n: None if n in self.env.get("LACKS", "").split() else f"/usr/bin/{n}")
     monkeypatch.setattr(schedule, "system", lambda *a, **k: sched)
     monkeypatch.setattr(machine, "anchor", lambda: ("a" * 64, "/etc/machine-id"))   # a bare container has no machine-id
+    monkeypatch.setattr("brain.probe._remote_claude", lambda version=None: None)   # it reads the tester's own ~/.claude
     return {"tmp": tmp_path, "repos": repos, "remotes": remotes, "tools": tools, "sched": sched, "home": brain_home,
             "monkeypatch": monkeypatch}
 
@@ -212,10 +213,10 @@ def plugin_installed(box) -> Path:
     return where
 
 
-def claude_ran(box, until: str | None = None, **more) -> None:
-    """Claude Code started once on the machine, and logged in; what `claude auth status` printed on 2026-12-23
-    (2.1.357), its folders taken out, with an account's address in it."""
-    f = Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
+def claude_ran(box, until: str | None = None, at: Path | None = None, **more) -> None:
+    """Claude Code started once on the machine (it left the file ``at``), and logged in; what `claude auth status`
+    printed on 2026-12-23 (2.1.357), its folders taken out, with an account's address in it."""
+    f = at or Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text("{}", encoding="utf-8")
     box["tools"].claude = (0, json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
@@ -410,15 +411,26 @@ def test_the_token_s_repos_are_the_recipe_s(box):
     (SECRET, {}, "done", "Claude Code is logged in"),
     ("2027-06-01T00:00:00", {}, "done", "Claude Code is logged in"),   # no offset: not a time to compare
     (None, {"loggedIn": False}, "todo", "not logged in here"),
-    (None, {"loggedIn": "yes"}, "unknown", "did not say"),
+    (None, {"loggedIn": "yes"}, "unknown", "did not say whether it is logged in"),
 ])
 def test_the_claude_login_is_read_and_its_account_never_shown(box, until, more, state, says):
     c = ctx(box)
     claude_ran(box, until, **more)
     s = launch._claude(c)
-    assert s.state == state and says in s.line, s.line
+    assert s.state == state and s.line.endswith(says), s.line   # nothing after it: no days left when the end is far
     assert s.commands == (["claude auth login"] if state == "todo" else [])
     assert SECRET not in s.line
+
+
+@pytest.mark.parametrize("name", [".claude.json", ".claude/.credentials.json"])
+def test_a_login_in_claude_code_s_default_places_is_found(box, name):
+    """With no $CLAUDE_CONFIG_DIR, its state file is beside ~/.claude and its credentials in it: either one says that it
+    ran here."""
+    c, user = ctx(box), box["tmp"] / "user"
+    box["monkeypatch"].delenv("CLAUDE_CONFIG_DIR")
+    box["monkeypatch"].setattr(Path, "home", lambda: user)
+    claude_ran(box, "2027-06-01T00:00:00.000Z", user / name)
+    assert launch._claude(c).state == "done"
 
 
 def test_a_claude_that_never_ran_is_not_started_by_the_plan(box):
@@ -429,7 +441,8 @@ def test_a_claude_that_never_ran_is_not_started_by_the_plan(box):
 
 
 def test_claude_missing_slow_or_answering_something_else(box):
-    assert "install Claude Code" in launch._claude(ctx(box, LACKS="claude")).line
+    s = launch._claude(ctx(box, LACKS="claude"))
+    assert s.state == "todo" and "install Claude Code" in s.line and s.commands == ["claude auth login"]
     claude_ran(box)
     box["tools"].garbage = {"claude"}
     s = launch._claude(ctx(box))
@@ -445,6 +458,13 @@ def test_the_desktop_app_s_copy_needs_no_login(box, lacks):
     box["monkeypatch"].setattr("brain.probe._remote_claude", lambda version=None: ("/x/claude", "2.1.357"))
     s = launch._claude(c)
     assert s.state == "skipped" and "bring their own login" in s.line
+
+
+@pytest.mark.parametrize("platform, state", [("win32", "skipped"), ("linux", "todo")])
+def test_the_desktop_app_s_own_copy_counts_on_windows_alone(box, platform, state):
+    c = ctx(box, platform=platform, LACKS="claude")
+    box["monkeypatch"].setattr("brain.probe._desktop_claude", lambda version=None: ("C:/x/claude.exe", "2.1.357"))
+    assert launch._claude(c).state == state
 
 
 def test_no_claude_login_where_claude_code_does_not_work(box):

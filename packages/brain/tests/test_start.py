@@ -65,9 +65,9 @@ class Bare:
         path.write_text(f'#!{SH}\necho "{name} $*" >> "{self.log}"\n{body}\n', encoding="utf-8")
         path.chmod(0o755)
 
-    def run(self, *args: str) -> subprocess.CompletedProcess:
+    def run(self, *args: str, **kw) -> subprocess.CompletedProcess:
         return subprocess.run([SH, str(self.installer / "start.sh"), *args], env=self.env, capture_output=True,
-                              text=True, timeout=60, cwd=self.tmp)
+                              text=True, timeout=60, cwd=self.tmp, **kw)
 
     def calls(self, name: str) -> list[str]:
         lines = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
@@ -135,16 +135,44 @@ def test_a_claude_login_that_does_not_end_stops_nothing(bare):
     assert len(bare.calls("preflight")) == 2
 
 
+def test_ctrl_c_at_the_claude_login_ends_that_login_alone(bare):
+    """It reaches the whole foreground group, claude and start.sh: the rest is still said."""
+    bare.stub("claude", 'case "$*" in "auth login") kill -INT 0; exit 130 ;; *) exit 1 ;; esac')
+    bare.preflight(END, 0)
+    r = bare.run("--repo", "ada/my-brain", "--apply", start_new_session=True)
+    assert r.returncode == 0 and "the Claude login did not end" in r.stdout
+    assert len(bare.calls("preflight")) == 2
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_claude_account_is_never_shown(bare, code):
+    """What `claude auth status` prints holds the account's address."""
+    bare.stub("claude", f'case "$*" in "auth status") echo me@example.org; echo me@example.org >&2; exit {code} ;; esac')
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert bare.calls("claude")[0] == "claude auth status" and "Claude" in r.stdout
+    assert "me@example.org" not in r.stdout + r.stderr
+
+
 def test_no_claude_code_is_said(bare):
     (bare.bin / "claude").unlink()
     r = bare.run("--repo", "ada/my-brain", "--apply")
     assert "Claude Code is not here" in r.stdout and len(bare.calls("preflight")) == 2
 
 
-def test_the_desktop_apps_copy_brings_its_own_login(bare):
-    (bare.home / ".claude" / "remote" / "ccd-cli" / "2.1.357").mkdir(parents=True)
+@pytest.mark.parametrize("copy, mode, lent", [
+    ("2.1.357", 0o755, True), ("2.1.345-0cb6427fc088/claude", 0o755, True),
+    ("2.1.357.download", 0o755, False), ("2.1.357-0cb6427fc088.download/claude", 0o755, False),   # one cut in the middle
+    ("2.1.357", 0o644, False), ("2.1.357/readme", 0o755, False), ("cache", 0o755, False),
+])
+def test_the_desktop_apps_copy_brings_its_own_login(bare, copy, mode, lent):
+    """A version's name and a program this user can run, as the preflight and brain launch take it."""
+    program = bare.home / ".claude" / "remote" / "ccd-cli" / copy
+    program.parent.mkdir(parents=True)
+    program.write_text("", encoding="utf-8")
+    program.chmod(mode)
     r = bare.run("--repo", "ada/my-brain", "--apply")
-    assert "with its own login" in r.stdout and "claude auth login" not in bare.calls("claude")
+    assert ("with its own login" in r.stdout) == lent
+    assert ("claude auth login" in bare.calls("claude")) != lent
 
 
 def test_no_downloader_names_the_root_line(bare):
