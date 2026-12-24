@@ -21,9 +21,10 @@ have confirmed is left out whole, never recorded without its items or ADRs, and 
 message in a file, a branch deleted since), records the commit it knows without its items, says so in
 ledger/errors.log, and the backfill completes it (:func:`completed`) when nothing recorded it before. The hook's lookups
 share ``HOOK_S`` seconds, each operation of the call its part (:meth:`_Waits.share`), since a tag or a push without
-output is recorded by the hook or never; one that was late is looked up again in the time the others left. The session
-goes on beside its hook, and may switch branch: the branch and the commit an operation was made on are read once, before
-any lookup (:func:`_head`). A transcript's lookups, which no session waits on, have ``REPLAY_S`` each.
+output is recorded by the hook or never; what was late is looked up again in the time the others left
+(:func:`_in_turn`). The session goes on beside its hook, and may switch branch: the branch and the commit an operation
+was made on are read once, before any lookup (:func:`_head`). A transcript's lookups, which no session waits on, have
+``REPLAY_S`` each.
 """
 
 from __future__ import annotations
@@ -45,7 +46,11 @@ from .transcript import iso, iter_records, parse_ts
 
 COMMIT_MAX_AGE_S = 900
 HOOK_S = 20.0  # the live hook's lookups, all together (_Waits.share): under the 30 s its harness gives it
+PART_S = 4.0  # an operation's part of them at a second try, at least: two lookups of a slow git, which a tag needs
 REPLAY_S = 120.0  # one lookup for a transcript read afterwards: a loaded machine took over 5 s, no session waits
+# a path read from the top of the checkout, whatever the folder git runs in; a decision log is looked for in that folder
+# too, since a project may sit in a folder of its repo
+TOP = ":(top)"
 LATE_MAX = 3  # late lookups in a row in one folder: its next ones get their usual time (a disk gone, not slow)
 LATE_TOTAL_S = 900.0  # what the late lookups of a run may cost in all: past it, every one gets its usual time
 _SEP_RE = re.compile(r"&&|\|\||;|\||\n")
@@ -182,14 +187,15 @@ class _Waits:
     end: float | None = None
     until: float | None = None
     late: dict[str, int] = field(default_factory=dict)   # folder -> its late lookups in a row
+    names: dict[str, str] = field(default_factory=dict)   # folder -> its repo's name (_named), asked once
     lost: float = 0.0   # what the late ones cost so far
 
-    def share(self, left: int) -> None:
+    def share(self, left: int, least: float = 0.0) -> None:
         """An operation starts, ``left`` of them still to do, itself included: of the time they share, its lookups have
-        one part; what it does not use goes to the next ones."""
+        one part, of ``least`` seconds at least while there is time; what it does not use goes to the next ones."""
         if self.end is not None:
             now = time.monotonic()
-            self.until = now + max(0.0, self.end - now) / left
+            self.until = min(self.end, now + max(least, (self.end - now) / left))
 
     def of(self, d: str, timeout: float) -> float:
         if self.end is not None:
@@ -284,7 +290,7 @@ def make_ar(kind: str, key: str, at: str, meta: dict, source: str, tool_use_id: 
 
 def changed_items(d: str | Path, sha: str) -> list[str]:
     """WorkItem, Milestone and Spec ids whose node blocks a commit changed in any notes/graph/nodes/*.yaml."""
-    diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", "*nodes/*.yaml"))
+    diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", f"{TOP}*nodes/*.yaml"))
     items: list[str] = []
     lines_by_file: dict[str, list[int]] = {}
     for f in diffs.parse(diff):   # brain.diffs: the engine's one reader (a merge's combined diff included)
@@ -315,7 +321,7 @@ def added_adrs(d: str | Path, sha: str) -> list[dict]:
     from research_graph import fragments as frags
     out = []
     for fname, kind in (("notes/decisions.md", "adr"), ("notes/scientific_decisions.md", "sdr")):
-        diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", fname))
+        diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", TOP + fname, fname))
         for line in diffs.lines(diffs.parse(diff), "+"):
             m = _ADR_HEAD_RE.match(line)
             if m:
@@ -323,7 +329,7 @@ def added_adrs(d: str | Path, sha: str) -> list[dict]:
                 out.append({"id": f"{kind}-{date}-{slug(title) if title else 'entry'}", "title": title[:120],
                             "file": fname})
         folder = fname[:-3] + "/"
-        added = git(d, "show", "--format=", "--name-only", "--diff-filter=A", sha, "--", folder)
+        added = git(d, "show", "--format=", "--name-only", "--diff-filter=A", sha, "--", TOP + folder, folder)
         for rel in (x.strip() for x in (added or "").splitlines()):
             frag = frags.from_text(Path(rel), git(d, "show", f"{sha}:{rel}") or "") if rel.endswith(".md") else None
             if frag is not None and frag.heading:
@@ -334,6 +340,10 @@ def added_adrs(d: str | Path, sha: str) -> list[dict]:
 _ORIGIN_RE = re.compile(r'^\[remote "origin"\][^\[]*?^\s*url\s*=\s*(\S+)', re.M)
 # What only git resolves: a URL it rewrites or resets, another file that may hold the origin.
 _UNSURE_RE = re.compile(r"insteadof|include|worktreeconfig|^[ \t]*url[ \t]*=[ \t]*$", re.I | re.M)
+_SECTION_RE = re.compile(r'\s*\[\s*([\w-]+)(?:\s+"([^"]*)")?\s*(?:\.[^\]]*)?\]')
+_KEY_RE = re.compile(r"^\s*(insteadof|path)\s*=(.*)", re.I)
+# a value read as git reads it: quoted whole or not at all, a comment after it, no escape but a backslash's
+_VALUE_RE = re.compile(r'\s*(?:"((?:[^"\\]|\\\\)*)"|((?:[^"\\;#]|\\\\)*))\s*(?:[;#].*)?')
 
 
 def _git_folders(d: Path) -> tuple[Path, Path, Path]:
@@ -351,22 +361,77 @@ def _git_folders(d: Path) -> tuple[Path, Path, Path]:
     return top, own, own / common.read_text(encoding="utf-8").strip() if common.is_file() else own
 
 
-def _named(d: Path) -> str:
-    """:func:`repo_name`, read in the checkout's own files when git is too slow to say it; the :class:`GitTimeout` when
-    they do not say it for sure: an action under a wrong name would be dropped by the backfill, for good."""
+def _user_rewrites() -> list[tuple[str | None, str]]:
+    """The (base, insteadOf) pairs of the user's own git configuration (GIT_CONFIG_GLOBAL, else ~/.gitconfig and the XDG
+    one) and of the files it includes, whatever their condition; the base None for one only git can read. OSError when a
+    file that is there does not read. The system's configuration is not looked at: only git knows where it is."""
+    own, home = os.environ.get("GIT_CONFIG_GLOBAL"), Path(os.environ.get("HOME") or os.path.expanduser("~"))
+    todo = [Path(own)] if own else [
+        home / ".gitconfig", Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "git" / "config"]
+    seen: set[Path] = set()
+    out: list[tuple[str | None, str]] = []
+    while todo:
+        f = todo.pop()
+        if f in seen or not f.is_file():
+            continue
+        seen.add(f)
+        section, base = "", None
+        for line in f.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            if line.lstrip().startswith(("#", ";")):
+                continue
+            head = _SECTION_RE.match(line)
+            if head:
+                section, base = head.group(1).lower(), head.group(2)
+            m = _KEY_RE.match(line[head.end():] if head else line)
+            included = section in ("include", "includeif")
+            if not m or m.group(1).lower() == "path" and not included:
+                continue
+            read = _VALUE_RE.fullmatch(m.group(2))
+            value = (read.group(1) or read.group(2) or "").strip().replace("\\\\", "\\") if read else ""
+            if not read:   # any URL may be rewritten by it
+                out.append((None, ""))
+            elif included:
+                todo.append(f.parent / (home / value[2:] if value.startswith("~/") else value))
+            else:
+                out.append((base if section == "url" else None, value))
+    return out
+
+
+def name_in_files(d: Path) -> str:
+    """:func:`repo_name` read in the checkout's own files, without git; '' when they do not say it for sure: an action
+    under a wrong name would be dropped by the backfill, for good."""
     try:
-        return repo_name(d)
+        top, _, holds = _git_folders(d)
+        config, rewrites = (holds / "config").read_text(encoding="utf-8"), _user_rewrites()
+    except (OSError, ValueError):
+        return ""
+    m = _ORIGIN_RE.search(config)
+    url = m.group(1) if m else ""
+    name = remote_repo(url)
+    if _UNSURE_RE.search(config) or not name and "origin" in config.lower():   # quoted, or spelled another way
+        return ""
+    for base, old in rewrites if url else ():   # git applies one of them at most: none may change the name
+        if url.startswith(old) and (base is None or remote_repo(base + url[len(old):]) != name):
+            return ""
+    return name or top.name
+
+
+def _named(d: Path) -> str:
+    """:func:`repo_name`, once for the operations of a call, or :func:`name_in_files` when git is too slow to say it;
+    the :class:`GitTimeout` when they do not say it either."""
+    waits = _WAITS.get()
+    known = waits.names if waits else {}
+    if str(d) in known:
+        return known[str(d)]
+    try:
+        name = repo_name(d)
     except GitTimeout:
-        try:
-            top, _, holds = _git_folders(d)
-            config = (holds / "config").read_text(encoding="utf-8")
-        except (OSError, ValueError):
-            config = "include"
-        m = _ORIGIN_RE.search(config)
-        name = remote_repo(m.group(1)) if m else ""
-        if _UNSURE_RE.search(config) or not name and "origin" in config.lower():   # quoted, or spelled another way
+        name = name_in_files(d)
+        if not name:
             raise
-        return name or top.name
+    if "/" in name:   # a folder's name may stand for a git that failed: asked again
+        known[str(d)] = name
+    return name
 
 
 def _ref(folder: Path, name: str) -> str:
@@ -434,8 +499,9 @@ def completed(ar: dict, dirs: list[Path], sure: bool = True) -> list[dict]:
     d = next((d for d in dirs if git(d, "rev-parse", "--verify", "-q", f"{ar['sha']}^{{commit}}")), None)
     if d is None and not sure:
         raise GitTimeout(f"commit {ar['sha'][:10]}: the checkouts of {ar['repo']} not all named in time")
-    if d is None or not git(d, "show", "--format=", "--name-only", ar["sha"], "--", "*nodes/*.yaml", "notes/decisions*",
-               "notes/scientific_decisions*"):
+    logs = ("notes/decisions*", "notes/scientific_decisions*")
+    if d is None or not git(d, "show", "--format=", "--name-only", ar["sha"], "--", f"{TOP}*nodes/*.yaml", *logs,
+                            *(TOP + log for log in logs)):
         return [ar]
     meta = {**ar["session"], "session_id": ar["session"]["id"]}
     return _commit_ars(d, ar["sha"], parse_ts(ar["at"]), ar.get("subject", ""), ar.get("branch", ""), meta,
@@ -483,11 +549,11 @@ class History:
     def top(self, d: Path) -> Path | None:
         return self._once("top", d, _top)
 
-    def tops(self) -> tuple[list[Path], bool]:
-        """(the work trees the commands read so far ran in, whether git named them all in time)."""
-        got = [x for (what, _), x in self._read.items() if what == "top"]
-        return (list(dict.fromkeys(x for x in got if isinstance(x, Path))),
-                not any(isinstance(x, GitTimeout) for x in got))
+    def tops(self) -> tuple[list[Path], list[Path]]:
+        """(the work trees the commands read so far ran in, the folders whose own git did not name in time)."""
+        got = [(d, x) for (what, d), x in self._read.items() if what == "top"]
+        return (list(dict.fromkeys(x for _, x in got if isinstance(x, Path))),
+                [Path(d) for d, x in got if isinstance(x, GitTimeout)])
 
     def name(self, d: Path) -> str:
         return self._once("name", d, repo_name)
@@ -566,6 +632,11 @@ def _quiet_push(op: dict) -> str | None:
     return branch if local and local == tracking else None
 
 
+def _by_hand(op: dict) -> str:
+    """The options that record a quiet push by hand."""
+    return "--kind push" + (f" --branch {shlex.quote(op['to'])}" if op.get("to") else "")
+
+
 def _pushed_sha(op: dict, branch: str) -> str:
     """The SHA a push sent, '' when git is too slow to say: what git printed is the evidence, the SHA a detail."""
     if branch == op.get("branch"):
@@ -592,8 +663,7 @@ def _push(op: dict, output: str, git_op: dict, at: str, meta: dict, source: str,
             return []
         repo = repo or ((_named if source == "hook" else repo_name)(op["dir"]) if op["dir"] else "")
     except GitTimeout as exc:
-        to = f" --branch {shlex.quote(op['to'])}" if op.get("to") else ""
-        raise GitTimeout(str(exc), lost=f"--kind push{to}" if quiet else "") from exc
+        raise GitTimeout(str(exc), lost=_by_hand(op) if quiet else "") from exc
     if not repo:
         return []
     branch = pushed or (refs[0].split(" -> ")[-1] if refs else "")
@@ -676,6 +746,37 @@ def _in_time(op: dict, ars_of, history: History | None, replay: bool) -> tuple[l
     return found, None if found else late
 
 
+def _in_turn(ops: list[dict], look, waits: _Waits) -> list[tuple[list[dict], GitTimeout | None]]:
+    """``look(op)`` for each operation, in their order. When they share their time (the live hook), one that is late
+    puts off, in its folder, those of its kind, which would be late too in so short a part, and the commits, which could
+    spend all the time on their items. All of them are then looked up once more in the time left, with parts long enough
+    for a tag: after the others, a commit that is recorded already, whose items the backfill gives, and what is in a
+    folder late again."""
+    got: list = [None] * len(ops)
+    late: set[tuple] = set()
+    for i, op in enumerate(ops):
+        waits.share(len(ops) - i)
+        if (op["op"], op["dir"]) not in late and not (op["op"] == "commit" and op["dir"] in (d for _, d in late)):
+            got[i] = look(op)
+            if got[i][1] and waits.end is not None:
+                late.add((op["op"], op["dir"]))
+    again = [i for i, x in enumerate(got) if x is None or x[1]] if waits.end is not None else []
+    slow: set[Path | None] = set()
+    while again:
+        known = {op["dir"] for op, x in zip(ops, got) if op["op"] == "commit" and x and x[0]}
+        i = min(again, key=lambda i: (ops[i]["dir"] in slow, ops[i]["op"] == "commit" and ops[i]["dir"] in known))
+        waits.share(len(again), PART_S)
+        again.remove(i)
+        found = look(ops[i])
+        if found == ([], None) and got[i] is None and ops[i]["op"] == "push":   # looked at so late, nobody can say
+            found = [], GitTimeout(f"git rev-parse in {ops[i]['dir']}: looked up too late", lost=_by_hand(ops[i]))
+        elif found[1]:
+            slow.add(ops[i]["dir"])
+        if found[0] or got[i] is None:   # nothing found this late says nothing: the repo has moved on
+            got[i] = found
+    return got
+
+
 def _say_late(late: Late, source: str, kept: bool = False, lost: str = "") -> None:
     """A late lookup no history collects: in ledger/errors.log for the hook, whose stderr nobody reads, else on
     stderr."""
@@ -725,7 +826,7 @@ def from_tool_call(command: str, cwd: str | Path, response, meta: dict, at: str 
            if not family or family == ("gh" if op["op"].startswith("pr-") else "git")]
     heads: dict[Path, dict] = {}
     with waiting(total=HOOK_S) if source == "hook" else waiting(each=REPLAY_S):
-        waits, got = _WAITS.get(), []
+        waits = _WAITS.get()
         waits.share(len(ops) + 1)
         for op in ops if source == "hook" else ():
             if op["op"] in ("commit", "push"):
@@ -734,15 +835,7 @@ def from_tool_call(command: str, cwd: str | Path, response, meta: dict, at: str 
                     with contextlib.suppress(GitTimeout):   # said by the operation that needs it
                         heads[op["dir"]] = _head(op["dir"])
                 op.update(heads[op["dir"]])
-        for i, op in enumerate(ops):
-            waits.share(len(ops) - i)
-            got.append(_in_time(op, ars_of, history, source == "transcript"))
-        again = [i for i, (_, late) in enumerate(got) if late] if waits.end is not None else []
-        for n, i in enumerate(again):   # once more, in the time the others left: a first lookup is the slow one
-            waits.share(len(again) - n)
-            found, late = _in_time(ops[i], ars_of, history, source == "transcript")
-            if found:   # nothing found this late says nothing: the repo has moved on
-                got[i] = found, late
+        got = _in_turn(ops, lambda op: _in_time(op, ars_of, history, source == "transcript"), waits)
     for op, (found, late) in zip(ops, got):
         out += found
         if late and history is not None:

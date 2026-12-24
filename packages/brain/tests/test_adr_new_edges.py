@@ -3,6 +3,7 @@ put in its place in one move, a transient refusal tried again, and each edge not
 adds it."""
 
 import errno
+import io
 import os
 import shlex
 import subprocess
@@ -165,7 +166,7 @@ def test_a_write_in_place_cut_short_is_put_back(lab, monkeypatch, cut):
             tries.append(data)
             if len(tries) == 1:
                 real(path, data[:cut])
-                raise OSError(errno.EINVAL, "Invalid argument", str(path))
+                raise OSError(errno.EINVAL, "Invalid argument")
         return real(path, data)
 
     def replace(src, dst):
@@ -184,7 +185,7 @@ def test_a_file_cut_short_and_not_put_back_keeps_its_whole_copy(lab, monkeypatch
     def write_bytes(path, data):
         if path == f:   # a disk that refuses from now on, after the first bytes
             real(path, data[:10])
-            raise OSError(errno.EIO, "I/O error", str(path))
+            raise OSError(errno.EIO, "I/O error")
         return real(path, data)
 
     def replace(src, dst):
@@ -411,7 +412,7 @@ def test_another_writers_content_is_left_after_a_refused_write_in_place(lab, mon
         tries.append(data)
         if len(tries) == 1:
             write(path, theirs)
-            raise OSError(errno.EINVAL, "Invalid argument", str(path))
+            raise OSError(errno.EINVAL, "Invalid argument")
         return write(path, data)
     _held_open(monkeypatch, lab, first_theirs)
     assert _new("--decides", "wi-one") == 0
@@ -457,14 +458,16 @@ def test_a_second_interrupt_names_the_whole_copy(lab, monkeypatch, capsys):
     assert f"its whole content is in {copy.name}" in capsys.readouterr().err
 
 
-def test_a_file_that_stays_unreadable_is_not_said_cut(lab, monkeypatch, capsys):
-    """Another program holds it alone for good: nothing of ours is in it, and our copy must not go over its save."""
+@pytest.mark.parametrize("opened", [False, True])
+def test_a_file_that_stays_unreadable_is_not_said_cut(lab, monkeypatch, capsys, opened):
+    """Another program holds it alone for good: our copy must not go over its save. Refused as the file opens, nothing
+    of ours is in it; refused later, nobody can say."""
     f, real, refused = lab / "edges" / "work.yaml", Path.read_bytes, []
     before = f.read_bytes()
 
     def on_write(path, data, write):
         refused.append(path)
-        raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        raise PermissionError(errno.EACCES, "Permission denied", *([] if opened else [str(path)]))
 
     def read_bytes(path):
         if path == f and refused:
@@ -474,8 +477,8 @@ def test_a_file_that_stays_unreadable_is_not_said_cut(lab, monkeypatch, capsys):
     monkeypatch.setattr(Path, "read_bytes", read_bytes)
     assert _new("--decides", "wi-one") == 1
     err = capsys.readouterr().err
-    assert "maybe cut short, it cannot be read (Permission denied): compare it with .work.yaml." in err
-    assert "not put back" not in err and real(f) == before
+    assert ("maybe cut short, it cannot be read (Permission denied): compare it with .work.yaml." in err) is opened
+    assert "not put back" not in err and real(f) == before and _no_leftover(lab) is not opened
 
 
 def test_the_time_between_two_writes_is_not_the_files(lab, monkeypatch):
@@ -589,7 +592,318 @@ def test_a_write_refused_once_whole_is_not_done_twice(lab, monkeypatch):
     def on_write(path, data, write):   # the error comes with the close
         tries.append(data)
         write(path, data)
-        raise OSError(errno.EINVAL, "Invalid argument", str(path))
+        raise OSError(errno.EINVAL, "Invalid argument")
     _held_open(monkeypatch, lab, on_write)
     assert _new("--decides", "wi-one") == 0
     assert _edges(lab) == [("wi-one", "decided_by", NEW)] and len(tries) == 1 and _no_leftover(lab)
+
+
+# --- the reviews' last findings (wi-brain-writers-review-lows)
+
+def test_the_system_names_the_file_it_refuses_to_open_and_not_the_one_it_refuses_to_write(tmp_path):
+    """What _in_place tells an untouched file from a cut one by."""
+    with pytest.raises(OSError) as opening:
+        tmp_path.write_bytes(b"x")   # a folder
+    assert opening.value.filename == str(tmp_path)
+    with open(tmp_path / "f", "w+b", buffering=0) as fh:
+        os.close(fh.fileno())
+        with pytest.raises(OSError) as writing:
+            fh.write(b"x")
+        assert writing.value.filename is None
+        os.dup2(os.open(tmp_path / "g", os.O_CREAT | os.O_WRONLY), fh.fileno())   # its close() needs one
+
+
+def _dead_pid():
+    done = subprocess.Popen([sys.executable, "-c", ""])
+    done.wait()
+    return done.pid
+
+
+def test_what_a_killed_adr_new_left_is_named_or_removed(lab, monkeypatch, capsys):
+    """Killed before its move, it leaves the only copy of its edges beside the layer; killed later, nothing is lost."""
+    edges, pid = lab / "edges", _dead_pid()
+    before = (edges / "work.yaml").read_bytes()
+    only, held = edges / f".work.yaml.{pid}.tmp", edges / f".decisions.yaml.{pid}.tmp"
+    only.write_bytes(before + b"- {from: wi-one, to: adr-lost, type: decided_by}\n")
+    (edges / "decisions.yaml").write_bytes(b"# premises\n- {from: wi-one, to: wi-two, type: rests_on}\n")
+    held.write_bytes(b"# premises\n")
+    other = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    ours = edges / f".work.yaml.{other.pid}.tmp"   # a live process's: it is writing
+    ours.write_bytes(b"x")
+    try:
+        assert _new() == 0
+    finally:
+        other.communicate(b"")
+    err = capsys.readouterr().err
+    assert f"{only}: left by a brain adr new that was stopped" in err and "that work.yaml lacks" in err
+    assert only.is_file() and ours.is_file() and not held.exists() and err.count("left by") == 1
+
+
+@pytest.mark.parametrize("layer", ["refused", "gone"])
+def test_a_copy_whose_layer_cannot_be_read_is_kept_and_named(lab, monkeypatch, capsys, layer):
+    """It may be the only one there is."""
+    edges, real = lab / "edges", Path.read_bytes
+    f, only = edges / "old.yaml", edges / f".old.yaml.{_dead_pid()}.tmp"
+    only.write_bytes(b"- {from: wi-one, to: adr-lost, type: decided_by}\n")
+
+    def read_bytes(path):
+        if path == f:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real(path)
+    if layer == "refused":
+        f.write_bytes(only.read_bytes())
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    adr._say_leftovers(lab)
+    assert only.is_file() and f"{only}: left by a brain adr new that was stopped" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("pid", [str(2 ** 70), "own"])
+def test_a_copy_named_by_a_number_that_is_no_other_process_is_kept_and_named(lab, capsys, pid):
+    """Too large for any process; or the number this one has been given since: our own copy takes another name."""
+    only = lab / "edges" / f".work.yaml.{os.getpid() if pid == 'own' else pid}.tmp"
+    lost = b"- {from: wi-one, to: adr-lost, type: decided_by}\n"
+    only.write_bytes(lost)
+    assert _new("--decides", "wi-one") == 0 and _edges(lab) == [("wi-one", "decided_by", NEW)]
+    assert only.read_bytes() == lost and capsys.readouterr().err.count(f"{only}: left by a brain adr new") == 1
+
+
+def test_a_copy_of_ours_that_could_take_no_free_name_is_named_too(lab, capsys):
+    pid = _dead_pid()
+    second = lab / "edges" / f".work.yaml.{pid}.1.tmp"
+    second.write_bytes(b"- {from: wi-one, to: adr-lost, type: decided_by}\n")
+    adr._say_leftovers(lab)
+    assert f"{second}: left by a brain adr new" in capsys.readouterr().err
+
+
+def test_a_layer_linked_to_its_own_folder_is_said_once(lab, capsys):
+    f = lab / "edges" / "work.yaml"
+    try:
+        (lab / "edges" / "same.yaml").symlink_to(f)
+    except OSError:
+        pytest.skip("no right to make a link here")
+    (lab / "edges" / f".work.yaml.{_dead_pid()}.tmp").write_bytes(b"x: 1\n")
+    adr._say_leftovers(lab)
+    assert capsys.readouterr().err.count("left by a brain adr new") == 1
+
+
+def test_what_was_left_beside_a_linked_layer_is_named_too(lab, tmp_path, capsys):
+    f, real = lab / "edges" / "work.yaml", tmp_path / "elsewhere" / "real.yaml"
+    real.parent.mkdir()
+    f.rename(real)
+    try:
+        f.symlink_to(real)
+    except OSError:
+        pytest.skip("no right to make a link here")
+    left = real.with_name(f".real.yaml.{_dead_pid()}.tmp")
+    left.write_bytes(real.read_bytes() + b"- {from: wi-one, to: adr-lost, type: decided_by}\n")
+    assert _new() == 0 and left.is_file()
+    assert f"{left}: left by a brain adr new that was stopped" in capsys.readouterr().err
+
+
+def test_a_temporary_folder_that_is_gone_is_named_as_such(lab, monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(adr.tempfile, "tempdir", str(tmp_path / "gone"))
+    assert _new("--decides", "wi-one") == 1
+    err = capsys.readouterr().err
+    assert "edges/work.yaml: the temporary folder: " in err and _no_leftover(lab)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_a_full_temporary_folder_is_told_from_a_layer_that_does_not_read(lab, monkeypatch, capsys, full):
+    """The copy's write fails with no name in the error, or the layer's read with the layer's."""
+    read, write, copying, inside = Path.read_bytes, Path.write_bytes, adr._with_edges, []
+
+    def with_edges(*args):
+        inside.append(True)
+        try:
+            return copying(*args)
+        finally:
+            inside.clear()
+
+    def read_bytes(path):
+        if inside and not full and path == lab / "edges" / "work.yaml":
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return read(path)
+
+    def write_bytes(path, data):
+        if full and "brain-adr-" in str(path):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return write(path, data)
+    monkeypatch.setattr(adr, "_with_edges", with_edges)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    assert _new("--decides", "wi-one") == 1
+    err = capsys.readouterr().err
+    assert ("edges/work.yaml: the temporary folder: No space left on device" if full else
+            "edges/work.yaml: Permission denied") in err and ("temporary folder" in err) is full
+
+
+def _no_new_file(monkeypatch, store, on_write=None):
+    """A folder of edges that takes no new file, its files writable (``on_write`` does that write)."""
+    real = Path.write_bytes
+
+    def write_bytes(path, data):
+        if path.parent == store / "edges" and path.suffix == ".tmp":
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return on_write(path, data, real) if on_write and path.parent == store / "edges" else real(path, data)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+
+
+def test_a_layer_whose_folder_takes_no_new_file_is_written_in_place(lab, monkeypatch, tmp_path, capsys):
+    (tmp_path / "temp").mkdir()
+    monkeypatch.setattr(adr.tempfile, "tempdir", str(tmp_path / "temp"))
+    _no_new_file(monkeypatch, lab)
+    assert _new("--decides", "wi-one") == 0 and _edges(lab) == [("wi-one", "decided_by", NEW)]
+    assert 1 <= adr.time.now < 2 and not list((tmp_path / "temp").iterdir())   # tried again first, then no copy left
+    assert _new("--rests-on", "wi-one=open") == 1   # no layer to write in: refused, as before
+    assert "Permission denied" in capsys.readouterr().err
+
+
+def test_a_copy_that_does_not_fit_in_the_temporary_folder_is_taken_away(monkeypatch, tmp_path):
+    class Full(io.BytesIO):
+        def write(self, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(adr.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(adr.os, "fdopen", lambda fd, mode: os.close(fd) or Full())
+    with pytest.raises(OSError, match="No space left"):
+        adr._elsewhere(tmp_path / "edges" / "work.yaml", b"x")
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_write_in_place_without_a_copy_beside_says_where_the_copy_is(lab, monkeypatch, tmp_path, capsys):
+    (tmp_path / "temp").mkdir()
+    monkeypatch.setattr(adr.tempfile, "tempdir", str(tmp_path / "temp"))
+
+    def cut(path, data, write):
+        write(path, data[:10])
+        raise OSError(errno.EIO, "I/O error")
+    _no_new_file(monkeypatch, lab, cut)
+    assert _new("--decides", "wi-one") == 1
+    (copy,) = (tmp_path / "temp").iterdir()
+    assert f"its whole content is in {copy}" in capsys.readouterr().err and NEW.encode() in copy.read_bytes()
+
+
+def test_a_writer_that_changed_the_layer_meanwhile_is_not_written_over_in_place(lab, monkeypatch):
+    f, real = lab / "edges" / "work.yaml", adr._elsewhere
+    theirs = f.read_bytes().rstrip() + b"\n- {from: wi-two, to: wi-one, type: depends_on}\n"
+    done = []
+
+    def elsewhere(path, after):
+        if not done:
+            done.append(f.write_bytes(theirs))
+        return real(path, after)
+    monkeypatch.setattr(adr, "_elsewhere", elsewhere)
+    _no_new_file(monkeypatch, lab)
+    assert _new("--decides", "wi-one") == 0
+    assert {"from": "wi-two", "to": "wi-one", "type": "depends_on"} in yaml.safe_load(f.read_text(encoding="utf-8"))
+    assert _edges(lab) == [("wi-one", "decided_by", NEW)]
+
+
+def test_an_edge_taken_away_by_another_writer_does_not_come_back(lab, monkeypatch):
+    """What it leaves is the start of what we were writing: a write of ours refused as the file opened is not it."""
+    f, tries = lab / "edges" / "work.yaml", []
+    shorter = f.read_bytes()
+    f.write_bytes(shorter.rstrip() + b"\n- {from: wi-two, to: wi-one, type: depends_on}\n")
+
+    def first_theirs(path, data, write):
+        tries.append(data)
+        if len(tries) == 1:
+            write(path, shorter)
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return write(path, data)
+    _held_open(monkeypatch, lab, first_theirs)
+    assert _new("--decides", "wi-one") == 0
+    assert {"from": "wi-two", "to": "wi-one", "type": "depends_on"} not in yaml.safe_load(f.read_text(encoding="utf-8"))
+    assert _edges(lab) == [("wi-one", "decided_by", NEW)] and len(tries) == 2 and _no_leftover(lab)
+
+
+def test_a_new_layer_cut_short_is_taken_away(lab, monkeypatch):
+    """decisions.yaml did not exist: put back means none, not an empty one."""
+    f, tries = lab / "edges" / "decisions.yaml", []
+
+    def cut(path, data, write):
+        tries.append(data)
+        write(path, data[:10])
+        raise OSError(errno.ENOSPC, "No space left on device")
+    _held_open(monkeypatch, lab, cut)
+    assert not f.exists() and _new("--rests-on", "wi-one=open") == 1
+    assert not f.exists() and len(tries) == 1 and _no_leftover(lab)
+
+
+@pytest.mark.parametrize("code, tried_again", [
+    *((c, True) for c in ("EINVAL", "EACCES", "EPERM", "EBUSY", "EAGAIN")),
+    *((c, False) for c in ("ENOSPC", "EROFS", "EIO", "ENOENT"))])
+def test_only_a_refusal_of_a_moment_is_tried_again(lab, monkeypatch, code, tried_again):
+    append, tries = adr._append, []
+
+    def once(*args):
+        tries.append(args)
+        if len(tries) == 1:
+            raise OSError(getattr(errno, code), code)
+        return append(*args)
+    monkeypatch.setattr(adr, "_append", once)
+    assert _new("--decides", "wi-one") == (0 if tried_again else 1) and len(tries) == (2 if tried_again else 1)
+
+
+def test_the_command_that_adds_an_edge_names_the_places_given(lab, monkeypatch, capsys, tmp_path):
+    root, elsewhere = lab.parents[1], tmp_path / "a store"
+    lab.rename(elsewhere)
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    with monkeypatch.context() as full:
+        _refusing(full, elsewhere, lambda path, n: True, OSError(errno.ENOSPC, "No space left on device"))
+        assert cli.main(["--root", str(root), "--store", str(elsewhere), "adr", "new", "One pass", "--decision", "d",
+                         "--date", DAY, "--no-affects", "--decides", "wi-one", "--edges-file", "edges/adrs.yaml"]) == 1
+    (line,) = [x.strip() for x in capsys.readouterr().err.splitlines() if x.startswith("  brain ")]
+    assert shlex.split(line)[1:5] == ["--root", str(root), "--store", str(elsewhere)]
+    assert line.endswith(f"item link wi-one decided_by {NEW} --edges-file edges/adrs.yaml")
+    with open(elsewhere / "nodes" / "work.yaml", "a", encoding="utf-8") as fh:
+        fh.write(f'- {{id: {NEW}, type: ADR, status: active, title: "One pass"}}\n')
+    assert cli.main(shlex.split(line)[1:]) == 0
+    assert _edges(elsewhere, "adrs.yaml") == [("wi-one", "decided_by", NEW)]
+
+
+def test_the_layer_keeps_its_mode(lab, monkeypatch):
+    f, real, copied = lab / "edges" / "work.yaml", adr.shutil.copymode, []
+    f.chmod(0o640)
+    monkeypatch.setattr(adr.shutil, "copymode", lambda a, b: copied.append(Path(a).name) or real(a, b))
+    assert _new("--decides", "wi-one") == 0 and copied == ["work.yaml"]
+    assert os.name == "nt" or f.stat().st_mode & 0o777 == 0o640   # Windows keeps no such mode
+
+
+def test_a_layer_that_is_a_link_stays_one(lab, tmp_path):
+    f, real = lab / "edges" / "work.yaml", tmp_path / "real.yaml"
+    f.rename(real)
+    try:
+        f.symlink_to(real)
+    except OSError:
+        pytest.skip("no right to make a link here")
+    assert _new("--decides", "wi-one") == 0
+    assert f.is_symlink() and NEW in real.read_text(encoding="utf-8") and _no_leftover(lab)
+
+
+def test_a_store_with_edges_yaml_alone_gets_its_first_layer(lab):
+    (lab / "edges.yaml").write_bytes((lab / "edges" / "work.yaml").read_bytes())
+    for f in (lab / "edges").iterdir():
+        f.unlink()
+    (lab / "edges").rmdir()
+    assert _new("--decides", "wi-one") == 0 and _edges(lab) == [("wi-one", "decided_by", NEW)]
+
+
+def test_a_premise_of_another_type_on_the_same_node_is_no_double(lab):
+    """A pair holds one edge, and one premise of each type."""
+    log = lab.parents[1] / "notes" / "decisions.md"
+    before = log.read_bytes()
+    assert _new("--rests-on", "wi-two=open") == 0
+    log.write_bytes(before)
+    assert _new("--rests-on", "wi-two=open", "--revisit-when", "wi-two=done") == 0
+    assert _edges(lab, "decisions.yaml") == [(NEW, "rests_on", "wi-two"), (NEW, "revisit_when", "wi-two")]
+
+
+def test_the_files_of_one_adr_share_their_time_across_its_writes(lab, monkeypatch):
+    """Past ALL_S, a file gets its two tries and no more: the next adr new waits on them."""
+    def refused(*args):
+        raise PermissionError(errno.EACCES, "Permission denied")
+    monkeypatch.setattr(adr, "_append", refused)
+    edges = adr._Edges(lab, NEW)
+    for i in range(12):
+        edges.write([{"from": "wi-one", "to": NEW, "type": "decided_by"}], f"edges/l{i}.yaml")
+    assert adr.ALL_S <= adr.time.now < adr.ALL_S + 12 * 0.05 + 0.01 and len(edges.missing) == 12
