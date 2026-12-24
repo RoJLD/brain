@@ -1618,7 +1618,8 @@ def test_a_personal_project_that_names_a_confidential_folder_opens_nothing(brain
 
 
 @pytest.mark.parametrize("held", ["garden", "purse"])
-def test_a_repository_the_sessions_project_works_in_is_its_own_whoever_names_it(brain, capsys, monkeypatch, held):
+@pytest.mark.parametrize("named", ["../tool", "../trees/tool"])
+def test_a_repository_the_sessions_project_works_in_is_its_own_whoever_names_it(brain, capsys, monkeypatch, held, named):
     """lab and a hidden project both name tool, and the hidden one names a folder of lab: a session of lab is shown both,
     another project's is not, and the file holds none that a confidential project names."""
     lab, tree = brain / "lab", brain / "trees" / "tool"
@@ -1627,7 +1628,7 @@ def test_a_repository_the_sessions_project_works_in_is_its_own_whoever_names_it(
     (brain / "bench").mkdir()
     _repo(brain / "tool", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
           ["worktree", "add", "-q", str(tree), "-b", "one"])
-    _swap(lab / "projects.yaml", "lab: {root: .,", "lab: {root: ., repos: [., ../tool],")
+    _swap(lab / "projects.yaml", "lab: {root: .,", f"lab: {{root: ., repos: [., {named}],")
     _swap(lab / "projects.yaml", f"{held}: {{root: ../{held},",
           f"{held}: {{root: ../{held}, repos: [., ../tool, ../lab/kit],")
     _add(brain, "bench: {root: ../bench, parent: pro}")
