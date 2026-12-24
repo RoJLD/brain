@@ -365,6 +365,21 @@ def test_the_late_lookups_of_a_transcript_are_counted_together(git_repo, tmp_pat
     capsys.readouterr()
 
 
+def test_a_bare_commit_that_touches_a_decision_log_alone_is_completed(git_repo):
+    log = git_repo / "notes" / "decisions.md"
+    log.write_text((log.read_text(encoding="utf-8") if log.is_file() else "# Decisions\n")
+                   + "\n## 2026-10-30 — Decide it (ADR)\n\nBody.\n", encoding="utf-8")
+    run_git(git_repo, "add", "notes/decisions.md")
+    run_git(git_repo, "commit", "-qm", "Decide it")
+    sha = run_git(git_repo, "rev-parse", "HEAD").strip()
+    bare = {"id": f"ar-2026-10-30-commit-demo-{sha[:10]}", "kind": "commit", "at": "2026-10-30T10:00:05Z", "sha": sha,
+            "repo": "RoJLD/demo", "subject": "Decide it", "session": {"id": "s-1", "tool": "claude-code"},
+            "source": "hook"}
+    commit, adr = actions.completed(bare, [git_repo])
+    assert commit["sha"] == sha and "items" not in commit
+    assert adr["kind"] == "adr" and adr["adr"]["title"] == "Decide it (ADR)"
+
+
 def _errors(brain_home):
     log = brain_home / "ledger" / "errors.log"
     return log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
@@ -498,6 +513,47 @@ def test_a_repos_name_is_never_guessed(git_repo, tmp_path, monkeypatch):
             actions._named(git_repo)
 
 
+def test_a_name_the_users_own_configuration_may_rewrite_is_not_given(git_repo, tmp_path, monkeypatch):
+    """insteadOf in ~/.gitconfig, in the file GIT_CONFIG_GLOBAL names, or in one they include: git says another owner
+    than the checkout's files. An include that rewrites nothing costs no name: a tag not recorded is lost."""
+    run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    home = tmp_path / "home"
+    (home / ".config" / "git").mkdir(parents=True)
+    rewrites = '[url "https://github.com/New/"]\n\tinsteadOf = https://github.com/RoJLD/\n'
+    named = tmp_path / "named"
+    named.write_text(rewrites, encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "profile"))   # git reads HOME first, on Windows too
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(named))
+    with actions.waiting(each=60):   # git itself, on a machine that may be busy
+        assert actions.repo_name(git_repo) == "New/demo"
+    assert actions.name_in_files(git_repo) == ""
+    slow_git(monkeypatch, {"remote": 500})
+    with actions.waiting(total=20), pytest.raises(actions.GitTimeout):
+        actions._named(git_repo)
+    named.write_text("[user]\n\tname = Ada\n", encoding="utf-8")
+    assert actions.name_in_files(git_repo) == "RoJLD/demo"
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL")
+    for f in (home / ".gitconfig", home / ".config" / "git" / "config"):
+        assert actions.name_in_files(git_repo) == "RoJLD/demo"
+        more = f.with_name("more")
+        for text in ('[include]\n\tpath = more\n', '[INCLUDEIF "gitdir:~/work/"] path = "more"\n',
+                     f"[include]\n\tpath = gone\n\tpath = {more.as_posix()}\n"):
+            f.write_text(text, encoding="utf-8")
+            assert actions.name_in_files(git_repo) == "RoJLD/demo", text   # nothing there: git goes on without it
+            more.write_text(rewrites, encoding="utf-8")
+            assert actions.name_in_files(git_repo) == "", text
+            more.write_bytes(b"[user]\n\tname = Ren\xe9\n[include]\n\tpath = more\n")   # not UTF-8, and a loop
+            assert actions.name_in_files(git_repo) == "RoJLD/demo", text
+            more.unlink()
+        f.write_text('[alias]\n\tincluded = log\n[difftool "x"]\n\tpath = more\n', encoding="utf-8")
+        more.write_text(rewrites, encoding="utf-8")   # a path that includes nothing
+        assert actions.name_in_files(git_repo) == "RoJLD/demo"
+        more.unlink()
+        f.unlink()
+
+
 def test_a_folder_that_cannot_be_looked_at_costs_its_own_action_alone(git_repo, monkeypatch, brain_home):
     command = _commit_tag_push(git_repo)
     slow_git(monkeypatch, {"remote": 500})
@@ -524,6 +580,44 @@ def test_a_slow_first_lookup_is_done_again_in_the_time_left(git_repo, monkeypatc
     ars = actions.from_tool_call(command, git_repo, {}, META)
     assert [a["kind"] for a in ars] == ["commit", *["tag"] * tags, "push"] and ars[0]["items"] == ["wi-a"]
     assert _errors(brain_home) == [] and round(spent(), 6) <= actions.HOOK_S
+
+
+def test_a_dozen_slow_operations_record_what_their_time_allows(git_repo, monkeypatch, brain_home):
+    """Twelve tags at two lookups of 1.9 s each: twelve equal parts would be too short for every one of them."""
+    _commit_tag_push(git_repo)
+    names = [f"t{i}" for i in range(12)]
+    for name in names:
+        run_git(git_repo, "tag", name)
+    spent = timed_git(monkeypatch, lambda what, n: 1.9)
+    ars = actions.from_tool_call(" && ".join(f"git tag {n}" for n in names), git_repo, {}, META)
+    assert [a["tag"] for a in ars] == names[:5] and round(spent(), 6) <= actions.HOOK_S
+    said = _errors(brain_home)
+    assert len(said) == 7 and all(f"--kind tag --tag {n}, by hand" in line for n, line in zip(names[5:], said))
+
+
+def test_the_second_tries_share_the_time_left(git_repo, monkeypatch, brain_home):
+    """Two of six tags are late; the first hangs again, and the second still has its part."""
+    _commit_tag_push(git_repo)
+    names = [f"t{i}" for i in range(6)]
+    for name in names:
+        run_git(git_repo, "tag", name)
+    timed_git(monkeypatch, lambda what, n: 500 if what == "rev-parse" and n in (1, 2, 7) else 0.1)
+    ars = actions.from_tool_call(" && ".join(f"git tag {n}" for n in names), git_repo, {}, META)
+    assert [a["tag"] for a in ars] == names[1:]
+    (line,) = _errors(brain_home)
+    assert "--kind tag --tag t0, by hand" in line
+
+
+def test_a_head_only_git_can_say_has_its_part_of_the_time_too(git_repo, monkeypatch, brain_home):
+    """Refs kept in another format, and a rev-parse that hangs: the three operations keep three parts of four."""
+    command = _commit_tag_push(git_repo)
+    monkeypatch.setattr(actions, "_ref", lambda folder, name: "")
+    spent = timed_git(monkeypatch, lambda what, n: 500 if what == "rev-parse" else 0.1)
+    given, of = [], actions._Waits.of
+    monkeypatch.setattr(actions._Waits, "of", lambda self, d, t: given.append(of(self, d, t)) or given[-1])
+    actions.from_tool_call(command, git_repo, {}, META)
+    assert round(given[0], 6) == actions.HOOK_S / 4 and round(spent(), 6) <= actions.HOOK_S
+    assert len(_errors(brain_home)) == 3   # each one said
 
 
 @pytest.mark.parametrize("late", ["show", "log"])

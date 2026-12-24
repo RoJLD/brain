@@ -45,6 +45,7 @@ from .transcript import iso, iter_records, parse_ts
 
 COMMIT_MAX_AGE_S = 900
 HOOK_S = 20.0  # the live hook's lookups, all together (_Waits.share): under the 30 s its harness gives it
+PART_S = 4.0  # an operation's part of them, at least: two lookups of a slow git, which a tag needs
 REPLAY_S = 120.0  # one lookup for a transcript read afterwards: a loaded machine took over 5 s, no session waits
 LATE_MAX = 3  # late lookups in a row in one folder: its next ones get their usual time (a disk gone, not slow)
 LATE_TOTAL_S = 900.0  # what the late lookups of a run may cost in all: past it, every one gets its usual time
@@ -186,10 +187,11 @@ class _Waits:
 
     def share(self, left: int) -> None:
         """An operation starts, ``left`` of them still to do, itself included: of the time they share, its lookups have
-        one part; what it does not use goes to the next ones."""
+        one part, of PART_S at least while there is time (a dozen parts too short for any would record none); what it
+        does not use goes to the next ones."""
         if self.end is not None:
             now = time.monotonic()
-            self.until = now + max(0.0, self.end - now) / left
+            self.until = min(self.end, now + max(PART_S, (self.end - now) / left))
 
     def of(self, d: str, timeout: float) -> float:
         if self.end is not None:
@@ -334,6 +336,8 @@ def added_adrs(d: str | Path, sha: str) -> list[dict]:
 _ORIGIN_RE = re.compile(r'^\[remote "origin"\][^\[]*?^\s*url\s*=\s*(\S+)', re.M)
 # What only git resolves: a URL it rewrites or resets, another file that may hold the origin.
 _UNSURE_RE = re.compile(r"insteadof|include|worktreeconfig|^[ \t]*url[ \t]*=[ \t]*$", re.I | re.M)
+_SECTION_RE = re.compile(r"\s*\[\s*([\w.-]+)")
+_PATH_RE = re.compile(r"(?:^|[\s\]])path\s*=\s*(.+)", re.I)
 
 
 def _git_folders(d: Path) -> tuple[Path, Path, Path]:
@@ -351,22 +355,56 @@ def _git_folders(d: Path) -> tuple[Path, Path, Path]:
     return top, own, own / common.read_text(encoding="utf-8").strip() if common.is_file() else own
 
 
+def _user_rewrites() -> bool:
+    """Whether the user's own git configuration (GIT_CONFIG_GLOBAL, else ~/.gitconfig and the XDG one) may rewrite a
+    URL: an insteadOf in it, or in a file it includes, whatever the condition. OSError when a file that is there does
+    not read. The system's configuration is not looked at: only git knows where it is."""
+    own, home = os.environ.get("GIT_CONFIG_GLOBAL"), Path(os.environ.get("HOME") or os.path.expanduser("~"))
+    todo = [Path(own)] if own else [
+        home / ".gitconfig", Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "git" / "config"]
+    seen: set[Path] = set()
+    while todo:
+        f = todo.pop()
+        if f in seen or not f.is_file():
+            continue
+        seen.add(f)
+        text, section = f.read_text(encoding="utf-8", errors="replace"), ""
+        if "insteadof" in text.lower():
+            return True
+        for line in text.splitlines():
+            head, path = _SECTION_RE.match(line), _PATH_RE.search(line)
+            section = head.group(1).lower() if head else section
+            if path and section in ("include", "includeif"):
+                named = path.group(1).strip().strip('"')
+                todo.append(f.parent / (home / named[2:] if named.startswith("~/") else named))
+    return False
+
+
+def name_in_files(d: Path) -> str:
+    """:func:`repo_name` read in the checkout's own files, without git; '' when they do not say it for sure: an action
+    under a wrong name would be dropped by the backfill, for good."""
+    try:
+        top, _, holds = _git_folders(d)
+        config = (holds / "config").read_text(encoding="utf-8")
+        if _UNSURE_RE.search(config) or _user_rewrites():
+            return ""
+    except (OSError, ValueError):
+        return ""
+    m = _ORIGIN_RE.search(config)
+    name = remote_repo(m.group(1)) if m else ""
+    return name or ("" if "origin" in config.lower() else top.name)   # quoted, or spelled another way
+
+
 def _named(d: Path) -> str:
-    """:func:`repo_name`, read in the checkout's own files when git is too slow to say it; the :class:`GitTimeout` when
-    they do not say it for sure: an action under a wrong name would be dropped by the backfill, for good."""
+    """:func:`repo_name`, or :func:`name_in_files` when git is too slow to say it; the :class:`GitTimeout` when they do
+    not say it either."""
     try:
         return repo_name(d)
     except GitTimeout:
-        try:
-            top, _, holds = _git_folders(d)
-            config = (holds / "config").read_text(encoding="utf-8")
-        except (OSError, ValueError):
-            config = "include"
-        m = _ORIGIN_RE.search(config)
-        name = remote_repo(m.group(1)) if m else ""
-        if _UNSURE_RE.search(config) or not name and "origin" in config.lower():   # quoted, or spelled another way
+        name = name_in_files(d)
+        if not name:
             raise
-        return name or top.name
+        return name
 
 
 def _ref(folder: Path, name: str) -> str:

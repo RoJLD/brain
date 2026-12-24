@@ -452,3 +452,88 @@ def test_an_update_rewrites_a_grown_session_whole_rather_than_joining_it(store, 
     assert backfill.run(root, now=later, update=True)["2026-10"]["sr-updated"] == 1
     new = yaml.safe_load(f.read_text("utf-8"))
     assert new["end"] == sr["end"] and len(new["actions"]) == 1   # its numbers too, not the push alone
+
+
+# --- the reviews' last findings (wi-brain-writers-review-lows)
+
+@pytest.mark.parametrize("kinds", [("commit", "pr"), ("commit",)])
+def test_a_bare_commit_does_not_wait_for_good_on_a_repo_that_never_answers(store, machine, git_repo, monkeypatch,
+                                                                           tmp_path, brain_home, kinds):
+    """Published by a pull request, or by the registry alone: git never names the repo, its own files do."""
+    root = _root(store)
+    _registered(monkeypatch, tmp_path, git_repo)
+    _quiet_session(machine)
+    _in_ledger(brain_home, git_repo, *kinds)
+    needs = {"remote": 500}
+    slow_git(monkeypatch, needs)
+    almost = datetime(2026, 11, 6, 9, 0, tzinfo=timezone.utc)   # six days and some after the commit
+    report = backfill.run(root, now=almost)
+    assert _items(root) == [] and any(x.startswith("git remote in ") for x in report.late)   # the lookup, named
+    report = backfill.run(root, now=almost + timedelta(days=1))
+    assert _items(root) == [None] and report["2026-10"]["ar-commit"] == 1
+    assert "recorded without its items: over 7 days old" in " ".join(report.late)
+    (sr,) = [s for _, s in records.load(root)["sr"] if s["session_id"] == QUIET]
+    (commit,) = [a for _, a in records.load(root)["ar"] if a["kind"] == "commit"]
+    assert commit["id"] in sr["actions"] and records.check(root) == ([], [])
+
+
+def test_an_old_action_of_a_repo_nobody_knows_still_waits_for_the_one_not_named(store, machine, git_repo, monkeypatch,
+                                                                                tmp_path, brain_home):
+    """The registered repo's own files do not say its name for sure: it may be the one."""
+    root = _root(store)
+    _registered(monkeypatch, tmp_path, git_repo)
+    run_git(git_repo, "config", "url.https://github.com/New/.insteadOf", "https://github.com/RoJLD/")
+    _quiet_session(machine)
+    _in_ledger(brain_home, git_repo, "push")
+    slow_git(monkeypatch, {"remote": 500})
+    counts = backfill.run(root, now=NOW + timedelta(days=30))["2026-10"]
+    assert counts["ar-late"] == 2   # with the scratch repo's
+    assert "toolu_push" not in [a.get("tool_use_id") for _, a in records.load(root)["ar"]]
+
+
+def test_a_commit_that_still_waits_is_not_said_recorded(store, machine, git_repo, monkeypatch, tmp_path, brain_home):
+    """Old enough, but neither git nor the repo's files name the registered repo: is it the commit's? Nobody can say."""
+    root = _root(store)
+    _registered(monkeypatch, tmp_path, git_repo)
+    run_git(git_repo, "config", "url.https://github.com/New/.insteadOf", "https://github.com/RoJLD/")
+    _quiet_session(machine)
+    _in_ledger(brain_home, git_repo, "commit")
+    slow_git(monkeypatch, {"remote": 500})
+    report = backfill.run(root, now=NOW + timedelta(days=30))
+    assert _items(root) == [] and report["2026-10"]["ar-late"] == 2
+    assert "recorded without its items" not in " ".join(report.late)
+    assert any(x.startswith("git remote in ") for x in report.late)
+
+
+@pytest.mark.parametrize("late, items", [(1, ["wi-a", "wi-b"]), (2, None)])
+def test_an_old_commit_is_looked_up_twice_before_it_goes_without_its_items(store, machine, git_repo, monkeypatch,
+                                                                           tmp_path, brain_home, late, items):
+    """The first backfill in a month: one slow lookup is not a repo that never answers."""
+    root = _root(store)
+    _registered(monkeypatch, tmp_path, git_repo)
+    _quiet_session(machine)
+    _in_ledger(brain_home, git_repo, "commit")
+    real, tries = actions.completed, []
+
+    def completed(ar, *args):
+        if ar["repo"] == "RoJLD/demo":   # not the machine's scratch repo
+            tries.append(ar)
+            if len(tries) <= late:
+                raise actions.GitTimeout("git show in repo: no answer in 120 s")
+        return real(ar, *args)
+    monkeypatch.setattr(actions, "completed", completed)
+    report = backfill.run(root, now=NOW + timedelta(days=30))
+    assert _items(root) == [items] and len(tries) == 2
+    assert ("recorded without its items" in " ".join(report.late)) is (items is None)
+
+
+def test_an_action_already_recorded_is_not_left_to_the_next_run(store, machine, git_repo, monkeypatch, tmp_path,
+                                                                brain_home):
+    root = _root(store)
+    _registered(monkeypatch, tmp_path, git_repo)
+    _quiet_session(machine)
+    _in_ledger(brain_home, git_repo, "push")
+    known = backfill.run(root, now=NOW)["2026-10"]["ar-known"]
+    slow_git(monkeypatch, {"remote": 500})
+    counts = backfill.run(root, now=NOW)["2026-10"]
+    assert counts["ar-known"] > known and counts["ar-late"] == 1   # the scratch repo's alone
