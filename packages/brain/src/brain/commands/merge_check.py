@@ -19,8 +19,9 @@ USAGE = """\
                         main into a branch: a remote base fetched again, nothing main brought since the merge base
                         lost (its lines in the journals, decision logs, edge files and CHANGELOGs, as content; the
                         fields it changed on the graph's nodes; its nodes, unless the branch removed them); a field
-                        the branch changed too is a group of its own, to check by eye (--json: its row's both); exit 1
-                        when the branch is behind the base or lost something, never for that group alone
+                        the branch changed too is a group of its own, to check by eye (--json: its row's both), but
+                        for what main alone added or changed inside it, lost (its row's mains); exit 1 when the branch
+                        is behind the base or lost something, never for that group alone
 """
 
 

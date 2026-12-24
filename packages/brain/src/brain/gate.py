@@ -16,7 +16,8 @@ The steps, in order (the cheap ones first; each runs even when one before it fai
    conflict (git's own merge of the two, nothing checked out), a file both sides changed (``brain merge-ready``
    refuses such a head: brain.mergeready.stale_files) or the push guard's rule (brain.mergecheck.stale). Merely
    behind, on other files only, it passes and is told so; what it had merged before is still checked. A node field
-   both sides changed is told, « check it by eye », and fails nothing (wi-brain-merge-check-both-changed);
+   both sides changed is told, « check it by eye », and fails nothing, but for what main alone added or
+   changed inside it (wi-brain-merge-check-both-changed);
 3. **review**: ``brain review stamp`` recorded the review of HEAD with no finding open (or HEAD is only git's own
    merge of the base into a reviewed head: brain.mergeready.carried_review); a change whose every file config.json
    ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views) needs none

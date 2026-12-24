@@ -161,6 +161,88 @@ def test_a_field_both_changed_that_the_branch_cleared_later_blocks_nothing(repo,
     assert not mergecheck.loses(r) and mergecheck.by_eye(r).endswith("to check by eye (wi-a props.open)")
 
 
+def _three(repo, make_repo, was, branch, mains, kept):
+    """wi-e's fields at the fork, on the branch, on main and in the resolution: the check of that resolution."""
+    row = '- {id: wi-e, type: WorkItem, title: "E"%s}\n'
+    texts = [t if t is None or t.startswith("-") else A_MAIN + D + C + row % (f", {t}" if t else "")
+             for t in (was, branch, mains, kept)]
+    texts = [A_MAIN + D + C if t is None else t for t in texts]   # None: the side has no such node
+    run_git(repo, "checkout", "-q", "main")
+    make_repo.commit(repo, {NODES: texts[0]}, msg="the fork")
+    run_git(repo, "checkout", "-q", "-b", "side", "main")
+    make_repo.commit(repo, {NODES: texts[1]}, msg="the branch")
+    run_git(repo, "checkout", "-q", "main")
+    make_repo.commit(repo, {NODES: texts[2]}, msg="main")
+    run_git(repo, "checkout", "-q", "side")
+    _resolve(repo, make_repo, {NODES: texts[3]})
+    return _check(repo)
+
+
+@pytest.mark.parametrize("was, branch, mains, kept, lost", [
+    # main's question, dropped with the branch's list kept whole (what the merge driver writes alone)
+    ("props: {open: [q0]}", "props: {open: [q0, ours]}", "props: {open: [q0, mains]}", "props: {open: [q0, ours]}",
+     "wi-e props.open: mains"),
+    ("", "props: {open: [ours]}", "props: {open: [mains]}", "props: {open: [ours]}", "wi-e props.open: mains"),
+    ("props: {cost: {est: 1}}", "props: {cost: {est: 1, real: 2}}", "props: {cost: {est: 1, main_est: 3}}",
+     "props: {cost: {est: 1, real: 2}}", "wi-e props.cost: main_est: 3"),
+    ("props: {cost: {est: 1, by: {a: 1}}}", "props: {cost: {est: 2, by: {a: 1, b: [x]}}}",
+     "props: {cost: {est: 1, by: {a: 5, b: [y]}}}", "props: {cost: {est: 2, by: {a: 1, b: [x]}}}",
+     "wi-e props.cost: by: a: 5; by: b: y"),
+    # the branch cleared the field, or both sides added it, or the result dropped it whole
+    ("props: {open: [q0]}", "", "props: {open: [q0, mains]}", "", "wi-e props.open: mains"),
+    ("props: {cost: {est: 1}}", "", "props: {cost: {est: 1, main_est: 3}}", "", "wi-e props.cost: main_est: 3"),
+    ("", "props: {cost: {real: 2}}", "props: {cost: {main_est: 3}}", "props: {cost: {real: 2}}",
+     "wi-e props.cost: main_est: 3"),
+    ("props: {cost: {est: 1}}", "props: {cost: {est: 1, real: 2}}", "props: {cost: {est: 5}}", "",
+     "wi-e props.cost: est: 5"),
+    # a side shows nothing of the node: the branch removed it, or a file that does not parse
+    ("status: todo", None, "status: doing", "status: todo", "wi-e status: doing"),
+    ("status: todo", '- {id: wi-e, type: WorkItem, title: "E\n', "status: doing", "status: todo", "wi-e status: doing"),
+    ("status: todo", "status: done", "status: doing", '- {id: wi-e, type: WorkItem, title: "E\n', "wi-e status: doing"),
+    ('- {id: wi-e, type: WorkItem, title: "E\n', "status: done", "status: doing", "status: done", "wi-e status: doing"),
+], ids=["entry", "both-added-a-list", "key", "nested", "list-cleared", "mapping-cleared", "both-added-a-mapping",
+        "mapping-dropped", "node-removed", "branch-unread", "result-unread", "base-unread"])
+def test_what_main_alone_added_inside_a_field_both_changed_is_lost(repo, make_repo, was, branch, mains, kept, lost):
+    r = _three(repo, make_repo, was, branch, mains, kept)
+    said = [x for x in mergecheck.only_lost(r) if x["text"].startswith("wi-e")]
+    why = mergecheck.UNREAD if lost.startswith("wi-e status") else mergecheck.ALONE
+    assert [x["text"] for x in said] == [lost + why] and mergecheck.loses(r)
+    assert said[0]["both"] and said[0]["mains"] and mergecheck.by_eye(r) == ""
+    assert not [x for x in mergecheck._lost(r) if "wi-e" in x]   # the push guard let it through: it still does
+
+
+@pytest.mark.parametrize("was, branch, mains, kept", [
+    ("props: {open: [q0]}", "props: {open: [q0, ours]}", "props: {open: [q0, mains]}",
+     "props: {open: [q0, ours, mains]}"),                                                         # both kept
+    ("props: {open: [q0]}", "props: {open: [q0, ours]}", "props: {open: []}", "props: {open: [q0, ours]}"),
+    ("props: {cost: {est: 1}}", "props: {cost: {est: 2, real: 2}}", "props: {cost: {est: 3}}",
+     "props: {cost: {est: 2, real: 2}}"),                                                         # the same key
+    ("props: {open: [q0]}", "props: {open: ours}", "props: {open: [q0, mains]}", "props: {open: ours}"),   # rewritten
+    ("props: {cost: {est: 1}}", "props: {cost: {est: 1, real: 2}}", "props: {cost: {est: 1, main_est: 3}}",
+     "props: {cost: {est: 1, real: 2, main_est: 3}}"),                                            # both keys kept
+    ("props: {cost: {est: 1, k: 1}}", "props: {cost: {est: 1, k: 2}}", "props: {cost: {est: 1, k: 3}}",
+     "props: {cost: {k: 2}}"),                                                                    # est: no side's
+    ("props: {open: [q0]}", "props: {open: []}", "props: {open: [q0, mains]}", "props: {open: [mains]}"),
+    ("props: {open: [q0]}", "props: {open: [q0, same, ours]}", "props: {open: [q0, same]}",
+     "props: {open: [q0, ours]}"),
+    (None, "status: done", "status: doing", "status: done"),                                      # both added the node
+], ids=["union", "main-removed-an-entry", "same-key", "another-type", "mapping-union", "key-of-the-base",
+        "entry-the-branch-removed", "entry-both-added", "node-both-added"])
+def test_a_list_or_a_mapping_that_keeps_what_main_added_is_by_eye(repo, make_repo, was, branch, mains, kept):
+    r = _three(repo, make_repo, was, branch, mains, kept)
+    assert not mergecheck.loses(r) and "both sides changed" in mergecheck.by_eye(r), r
+
+
+def test_a_lost_id_alone_fails_and_is_the_last_thing_said(repo, make_repo, capsys, monkeypatch):
+    _resolve(repo, make_repo, {**GOOD, NODES: A_BOTH + B})   # wi-c, main's new node, dropped
+    r = _check(repo)
+    assert r["lost"] == [] and [x["id"] for x in r["lost_ids"]] == ["wi-c"] and mergecheck.loses(r)
+    assert mergecheck.render(r)[-2] == f"  lost id  {NODES}: wi-c"
+    monkeypatch.setattr(mergecheck, "check", lambda *a, **k: r)
+    monkeypatch.chdir(repo)
+    assert cli.main(["merge-check", "--base", "main", "--no-fetch"]) == 1
+
+
 def test_a_field_the_branch_removed_and_main_changed_is_by_eye(repo, make_repo):
     run_git(repo, "checkout", "-q", "-b", "drops", "main")
     make_repo.commit(repo, {NODES: A + D + C}, msg="the branch removes wi-a's priority")

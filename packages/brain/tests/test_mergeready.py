@@ -1429,12 +1429,14 @@ def test_a_field_both_sides_changed_stops_no_merge_and_a_real_loss_still_does(pr
     run_git(pr.repo, "fetch", "-q", "origin")
     run_git(pr.repo, "merge", "-q", "--no-edit", "origin/main")
     make_repo.commit(pr.repo, {STORE: WI_A.format("done", "")}, msg="the branch closes wi-a")
-    pr.on_main({STORE: WI_A.format("doing", "priority: P1")})
+    wi_b = WI_A.format("todo", "").replace("wi-a", "wi-b")
+    pr.on_main({STORE: WI_A.format("doing", "priority: P1") + wi_b})
     run_git(pr.repo, "fetch", "-q", "origin")
     run_git(pr.repo, "merge", "-q", "--no-commit", "-s", "ours", "origin/main")
     said = []
-    for props in ("priority: P1", ""):   # main's priority kept, then dropped
-        pr.data["headRefOid"] = make_repo.commit(pr.repo, {STORE: WI_A.format("done", props)}, msg="resolved")
+    # main's two changes kept, then the field dropped, then the node
+    for props, new in (("priority: P1", wi_b), ("", wi_b), ("priority: P1", "")):
+        pr.data["headRefOid"] = make_repo.commit(pr.repo, {STORE: WI_A.format("done", props) + new}, msg="resolved")
         run_git(pr.repo, "push", "-q", "origin", "feat")
         review.stamp(pr.data["headRefOid"], 0, 0)
         g = _gate(pr)
@@ -1443,3 +1445,9 @@ def test_a_field_both_sides_changed_stops_no_merge_and_a_real_loss_still_does(pr
                               "(wi-a status)")
     assert said[1] == ({"merge-check"}, "1 line(s) or node change(s) and 0 node id(s) of the base lost; 1 field(s) "
                                         "both sides changed, to check by eye (wi-a status)")
+    assert said[2] == ({"merge-check"}, "0 line(s) or node change(s) and 1 node id(s) of the base lost; 1 field(s) "
+                                        "both sides changed, to check by eye (wi-a status)")
+    g = mergeready.Gate(7, "owner/lab", "a" * 40, "main")   # what the merger repeats in a merge's reason
+    assert mergeready.by_eye(g) == ""
+    g.add("merge-check", True, said[0][1])
+    assert mergeready.by_eye(g) == "; 1 field(s) both sides changed, to check by eye (wi-a status)"

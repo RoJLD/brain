@@ -193,11 +193,10 @@ that share no file but hot ones, rounds at the caps in force), the items carried
 shows the wave it was carried from (`↩`), its PR (`props.pr`) and the live session whose report names it. On both axes
 an open item then says what it waits on (`after wi-x`), its prerequisites read as `brain next` reads them
 ([docs/next-all.md](docs/next-all.md)); what could not be read is in the heading. `f` keeps the P0 and P1 items alone,
-each lot's and group's count of what it still
-holds. The dates are the last `brain forecast`'s
-(`<BRAIN_HOME>/forecast/<project>/latest.json`,
-re-read when it changes), never recomputed and UNCALIBRATED until judged; without one, « no forecast yet: brain forecast ». `←`/`→`
-fold, Enter opens an item's detail or a milestone's row in Trajectories, and the axis is kept with the tab's view. Its
+each lot's and group's count of what it still holds. The dates are the last `brain forecast`'s
+(`<BRAIN_HOME>/forecast/<project>/latest.json`, re-read when it changes), never recomputed and UNCALIBRATED until
+judged; without one, « no forecast yet: brain forecast ». `←`/`→` fold, Enter opens an item's detail or a milestone's
+row in Trajectories, and the axis is kept with the tab's view. Its
 third view, Trajectories, is the Gantt as bands (`brain.planbands`): one row per milestone, era and wave the same
 forecast dates, sorted by its median, `▒` from p10 to p80, `░` from p80 to p90 and `█` at the median, the band stopped
 at the 6-week horizon with `▸` where it goes on (no date beyond it: the order only); after it the gates (`◆` go/no-go,
@@ -1614,33 +1613,32 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   of its own at the tip, the writer, its PR opened and merged at its head, again from a moved tip; `brain ship --run`
   and the answers lane run it after their merges, and their own commits carry no view.
 - **`brain merge-check`**: after `git merge origin/main`, the base fetched again and nothing main brought since the
-  merge base lost: the lines main added to the journals, decision logs (and their fragments), edge files and
-  CHANGELOGs (as content, in any order), the fields main alone changed on the graph's nodes (one the branch changed too
-  is listed apart, to check by eye, and fails nothing), the nodes main has (a removal
-  by the branch passes; a node or an edge moved to another file of its store is followed there); exit 1
-  when the branch is behind or lost something. The push guard `merges:stale` runs it on each pushed branch whose merge
-  of main is not on the remote yet, against a fresh main, and refuses a file the merge resolved against a main that
-  has moved on it since (docs/merge-driver.md).
-- **`brain gate`** (brain.gate): the pre-push checks of a branch in one call, before `git push`: clean (nothing left
-  out of HEAD, untracked files included), `brain merge-check` against the base (`--base`, origin's default branch
-  by default; a remote one fetched again; a branch behind it is told to merge it only for a conflict, a file both
-  sides changed or the push guard's rule: merely behind, it passes and is told so), the review's stamp for HEAD with no
-  finding open (none for a change whose
-  every file config.json `merge.repos.<owner/name>.review_exempt` covers), a graph store's views regenerated and checked
-  (`brain refresh --offline`; a file it rewrote fails: commit it), `brain audit --diff` (0 NEW, 0 LEFT), the public check's stamp for a public repo's HEAD
-  (`brain check --public --history` when it has none), in the engine's repo the contract check its CI makes (`brain
-  contracts check` from the merge base: a changed contract with no `Contract:` line, in a commit or in the open pull
-  request's body, is told and fails nothing) and the targeted tests (`brain test --changed`, `--strict`).
-  Each step runs even when one before it failed (`--fail-fast` stops; `--skip STEP` skips one: INCOMPLETE, exit 1);
-  its log goes to `<temp>/brain-gate/<run>/<n>-<step>.log` (or `--logs DIR`; the newest 20 runs kept) and three lines
-  answer: what passed (and the logs' folder), what failed and why, then `to see:` what a passed step has to tell, the
-  next command. Exit 0 only when every step that
-  applies passes; `--python` runs the tests and `-n N` gives them xdist workers (the brain steps run with the engine
-  running the gate); `--json` for the report. On a branch of a repo with a graph store the views stay out of the
-  commits ([docs/views.md](docs/views.md), `wi-brain-lot-views-unstaged`): the clean step runs `brain views --unstage`
-  on the views `git add` staged and fails on one still staged, a view changed in the working tree only is no change
-  left out (nor one refresh rewrote), the views the branch committed since the base are named, and a branch that
-  has to merge its base is told `brain views --reset && git merge BASE`.
+  merge base lost: the lines main added to the journals, decision logs (and their fragments), edge files and CHANGELOGs
+  (as content, in any order), the fields main alone changed on the graph's nodes (one the branch changed too is listed
+  apart, to check by eye, and fails nothing, but for what main alone added or changed inside it), the nodes main has (a
+  removal by the branch passes; a node or an edge moved to another file of its store is followed there); exit 1 when the
+  branch is behind or lost something. The push guard `merges:stale` runs it on each pushed branch whose merge of main is
+  not on the remote yet, against a fresh main, and refuses a file the merge resolved against a main that has moved on it
+  since (docs/merge-driver.md).
+- **`brain gate`** (brain.gate): the pre-push checks of a branch in one call, before `git push`: clean (nothing left out
+  of HEAD, untracked files included), `brain merge-check` against the base (`--base`, origin's default branch by
+  default; a remote one fetched again; a branch behind it is told to merge it only for a conflict, a file both sides
+  changed or the push guard's rule: merely behind, it passes and is told so), the review's stamp for HEAD with no
+  finding open (none for a change whose every file config.json `merge.repos.<owner/name>.review_exempt` covers), a graph
+  store's views regenerated and checked (`brain refresh --offline`; a file it rewrote fails: commit it), `brain audit
+  --diff` (0 NEW, 0 LEFT), the public check's stamp for a public repo's HEAD (`brain check --public --history` when it
+  has none), in the engine's repo the contract check its CI makes (`brain contracts check` from the merge base: a
+  changed contract with no `Contract:` line, in a commit or in the open pull request's body, is told and fails nothing
+  here; the CI's check fails without it) and the targeted tests (`brain test --changed`, `--strict`). Each step runs
+  even when one before it failed (`--fail-fast` stops; `--skip STEP` skips one: INCOMPLETE, exit 1); its log goes to
+  `<temp>/brain-gate/<run>/<n>-<step>.log` (or `--logs DIR`; the newest 20 runs kept) and three lines answer: what
+  passed (and the logs' folder), what failed and why, then `to see:` what a passed step has to tell, the next command.
+  Exit 0 only when every step that applies passes; `--python` runs the tests and `-n N` gives them xdist workers (the
+  brain steps run with the engine running the gate); `--json` for the report. On a branch of a repo with a graph store
+  the views stay out of the commits ([docs/views.md](docs/views.md), `wi-brain-lot-views-unstaged`): the clean step runs
+  `brain views --unstage` on the views `git add` staged and fails on one still staged, a view changed in the working
+  tree only is no change left out (nor one refresh rewrote), the views the branch committed since the base are named,
+  and a branch that has to merge its base is told `brain views --reset && git merge BASE`.
 - **`brain merge-ready PR`**: the merge gate, before `gh pr merge`: the PR open and not a draft, main not moved under
   a file it touches since their merge base, `brain merge-check` on a head that merged main, every CI check green on
   the head (one failed blocks at once; one still running, nothing else blocking, is awaited for config.json
@@ -1703,11 +1701,10 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   commit on its tip, no uncommitted file written since) with no live session is hidden from all of it behind one
   count; `--stale` shows it again (`brain tidy --app` proposes the removals; `--json` lists them under `stale`).
 - **`brain brief ITEM [--class C] [--budget B] [--coordinator ID]`**: a sub-session's brief from the graph: the item
-  and its subgraph, its prerequisites still open or not released yet (read as `brain next` reads them), its
-  collisions, for a brainstorm (its title starts with the word, or its id ends with `-brainstorm`) its context
-  (`python -m brain.speccontext <item|words>`, which also runs alone: the lessons, the backlog's neighbours, the
-  features, the vision's parts and the decisions in force), the class's model and
-  effort (config.json `brief.classes`), the budget, the cost
+  and its subgraph, its prerequisites still open or not released yet (read as `brain next` reads them), for a brainstorm
+  (its title starts with the word, or its id ends with `-brainstorm`) its context (`python -m brain.speccontext
+  <item|words>`, which also runs alone: the lessons, the backlog's neighbours, the features, the vision's parts and the
+  decisions in force), its collisions, the class's model and effort (config.json `brief.classes`), the budget, the cost
   estimate, the model of each agent role (config.json `brief.agent_models`, default `verify` on `sonnet`), while `usage.guard.wave_quota` is set the streams that fit now for the coordinator (its live streams
   under `max_streams`, the streams at the item's estimate under `ask_over_pct` at the week's reset), the coordinator's
   id (`--coordinator`; else, for a lot that briefs its own task (the item on its task's first line, as when it

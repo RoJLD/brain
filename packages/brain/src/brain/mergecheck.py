@@ -14,9 +14,11 @@ HEAD while a merge is not committed yet) and their merge base, against the resul
   merge driver moved (a reordered edge, a CHANGELOG section) is not lost; in a curated node file, each field or prop
   main alone changed on a node whose value the result does not keep;
 - **both changed** (wi-brain-merge-check-both-changed): such a field the branch changed too. The resolution had to
-  choose, so it is a group of its own, « check it by eye », and fails nothing, whatever the result keeps, here, in
-  ``brain gate`` and in ``brain merge-ready`` (:func:`both_changed`, :func:`loses`); ``--json`` lists it with the lost
-  ones, its row marked ``both``;
+  choose, so it is a group of its own, « check it by eye », and fails nothing, here, in ``brain gate`` and in ``brain
+  merge-ready`` (:func:`both_changed`, :func:`loses`); ``--json`` lists it with the lost ones, its row marked ``both``.
+  What main alone added or changed inside it, a list's entry or a mapping's key, is lost when the result does not hold
+  it (its row marked ``mains`` too: :func:`_own`), and so is the field when a side shows nothing of the node (the
+  branch removed it, a file that does not parse);
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in ours).
 
@@ -30,8 +32,9 @@ behind or lost something, 2 on a git error.
 **At the push** (wi-brain-merge-stale-main-2: the lesson regressed after brain merge-check shipped, since nothing ran
 it): the guard ``merges:stale`` runs :func:`stale` on each branch a ``git push`` sends that carries a merge of the
 base. It fetches the base again (bounded), then refuses the push when the resolution lost what it merged (the check
-against the base as merged), when it lost what a fresh base holds, or when the base has moved since the merge on a
-watched file the branch changes too (a resolution made against a stale main: merge the fresh base again first).
+against the base as merged; a field both sides changed excepted, whatever its row is marked), when it lost what a fresh
+base holds, or when the base has moved since the merge on a watched file the branch changes too (a resolution made
+against a stale main: merge the fresh base again first).
 """
 
 from __future__ import annotations
@@ -566,13 +569,45 @@ def _check_edges(sides_: _Sides, path: str) -> list[dict]:
 
 
 def _node_losses(path: str, texts: list[str], ours: str, result: str) -> tuple[list[dict], list[dict]]:
-    """A node file's lost fields (``both``: the branch changed the field too, a « check it by eye ») and lost ids."""
+    """A node file's lost fields and lost ids. ``both``: the branch changed the field too, a « check it by eye »;
+    ``mains`` beside it: main alone changed what the row says, or a side shows nothing of the node, so it is lost."""
     changed, gone = lost_nodes(*texts, ours, result)
     ids = list(dict.fromkeys(nid for nid, _, _ in changed))   # nothing changed: nothing parsed again
-    o, m = (_fields(ours, ids), _fields(texts[1], ids)) if ids else ({}, {})
-    lost = [{"path": path, "line": 0, "text": f"{nid} {k}: {v}",
-             "both": o.get(nid, {}).get(k) != m.get(nid, {}).get(k)} for nid, k, v in changed]
+    o, m, r = [_fields(t, ids) for t in (ours, texts[1], result)] if ids else ({}, {}, {})
+    lost = []
+    for nid, k, v in changed:
+        lost.append({"path": path, "line": 0, "text": f"{nid} {k}: {v}", "both": o[nid].get(k) != m[nid].get(k)})
+        if not lost[-1]["both"]:
+            continue
+        # a side that shows nothing of the node (removed, a file that does not parse): no choice of the branch's is read
+        unread = not o[nid] or not r[nid] or (not m[nid] and nid in _ids(texts[1]))
+        own = [v] if unread else _own(m[nid].get(k), o[nid].get(k), v, r[nid].get(k))
+        if own:
+            why = UNREAD if unread else ALONE
+            lost[-1].update(text=f"{nid} {k}: {'; '.join(str(x) for x in own)}{why}", mains=True)
     return lost, [{"path": path, "id": nid} for nid in gone]
+
+
+ALONE = " (main alone, in a field both sides changed)"
+UNREAD = " (the node cannot be read on one side)"
+
+
+def _own(was, branch, mains, kept) -> list:
+    """What main alone added or changed inside a value both sides changed, and the result does not hold: a list's
+    entries (in neither the merge base nor the branch), a mapping's keys, read key by key. [] for any other value, or
+    one the branch wrote as another type: it was chosen whole."""
+    if isinstance(mains, list) and isinstance(branch, (list, type(None))):
+        held = [x for side in (was, branch, kept) if isinstance(side, list) for x in side]
+        return [x for x in mains if x not in held]
+    if not isinstance(mains, dict) or not isinstance(branch, (dict, type(None))):
+        return []
+    was, branch, kept = (side if isinstance(side, dict) else {} for side in (was, branch, kept))
+    out = []
+    for k, v in mains.items():
+        if v != was.get(k) and v != kept.get(k):
+            own = [v] if branch.get(k) == was.get(k) else _own(was.get(k), branch.get(k), v, kept.get(k))
+            out += [f"{k}: {x}" for x in own]
+    return out
 
 
 FETCH_TIMEOUT = 20   # seconds the push guard gives git fetch at most; past it, not refreshed: refused (stale)
@@ -677,8 +712,10 @@ def _changed(repo: Path, a: str, b: str) -> set[str]:
 
 def _lost(r: dict) -> list[str]:
     """What a check lost that the push guard refuses: a node id, a line of an append-only file, a node field only
-    main changed. A field both sides changed stays brain merge-check's « check it by eye »."""
-    return [x["id"] for x in r["lost_ids"]] + [f"{x['path']}: {str(x['text'])[:60]}" for x in only_lost(r)]
+    main changed. A field both sides changed stays brain merge-check's, one marked ``mains`` included: merge-check and
+    merge-ready fail on that, the guard refuses no push it let through."""
+    return [x["id"] for x in r["lost_ids"]] + [f"{x['path']}: {str(x['text'])[:60]}" for x in r["lost"]
+                                               if x["line"] or not x.get("both")]
 
 
 def stale(repo: Path, head: str, project: projects.Project | None = None, base: str = "",
@@ -736,21 +773,23 @@ def _stale_against(repo: Path, head: str, project: projects.Project | None, base
 
 
 def both_changed(r: dict) -> list[dict]:
-    """The node fields main and the branch both changed whose main value the result does not keep: the resolution chose,
+    """The node fields main and the branch both changed whose main value the result does not keep, less those marked
+    ``mains`` (what main alone added or changed inside one is lost: :func:`only_lost`): the resolution chose,
     or a later commit of the branch did, so it is checked by eye, never a loss. « The branch changed it » is read from
     its value before the newest merge: a field an earlier merge had dropped (its own check said it lost) reads so
     too once main changes it again, one more reason to look."""
-    return [x for x in r["lost"] if not x.get("line") and x.get("both")]
+    return [x for x in r["lost"] if not x.get("line") and x.get("both") and not x.get("mains")]
 
 
 def only_lost(r: dict) -> list[dict]:
-    """What the result lost for sure: a line of a file that only grows, an edge, a field main alone changed."""
-    return [x for x in r["lost"] if x.get("line") or not x.get("both")]
+    """What the result lost for sure: a line of a file that only grows, an edge, a field main alone changed, what
+    it alone added or changed inside one both changed."""
+    return [x for x in r["lost"] if x.get("line") or not x.get("both") or x.get("mains")]
 
 
 def loses(r: dict) -> bool:
     """What brain merge-check, brain gate and brain merge-ready fail on: behind, or something lost (a field both sides
-    changed is none)."""
+    changed is none, but for what main alone added or changed inside it)."""
     return r["behind"] or bool(only_lost(r)) or bool(r["lost_ids"])
 
 
