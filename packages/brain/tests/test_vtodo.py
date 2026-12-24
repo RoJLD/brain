@@ -485,7 +485,8 @@ def test_a_key_config_json_does_not_know_refuses_in_every_mode(brain, capsys, mo
     stores = '{"stores": {"graph": {"class": "confidential", "paths": ["notes/graph/**"], "to": ["devices"]}}}'
     _swap(brain / "lab" / "config.json", '"v": 1', f'"v": 1, "clases": {stores}')
     out_file = brain / "tasks.ics"
-    out_file.write_text(vtodo.render([{"id": "wi-old", "status": "todo", "title": "Old"}], STAMP), encoding="utf-8")
+    old = vtodo.render([{"id": "wi-old", "status": "todo", "title": "Old"}], STAMP)
+    out_file.write_bytes(old.encode())   # its own line ends: write_text would double their \r on Windows
     code, out, err = _run(capsys, "--ics", str(out_file), "--project", "lab")
     assert code == 1 and out == "" and "what is confidential cannot be told" in err
     assert f"{out_file} still holds the export before" in err
