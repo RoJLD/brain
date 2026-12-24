@@ -1508,7 +1508,7 @@ gives two values counts for both: give the write a name of its own, or a plain p
 one, with a program that writes, is refused on an internal error, out of time, and by `guard.sh` alone when no Python
 imports the engine (`proof_write`), as a commit or a push is.
 
-**Its cost.** Over 352,597 real calls, on a machine under full load, the median is 1.8 ms and the 95th centile 13 ms; loading the check adds
+**Its cost.** Over 352,597 real calls, on a machine under load, the median is 1.6 ms and the 95th centile 6.2 ms; loading the check adds
 about 15 ms to a hook that starts Python. `guard.sh` starts it for a call that names the home, its `cache/` or its `reviews/`,
 whatever its program is.
 
