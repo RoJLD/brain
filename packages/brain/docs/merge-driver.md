@@ -202,19 +202,24 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   reads the first parent's status the same way, never past an unreadable status of the head itself. A PR whose
   every file a glob of `merge.repos.<owner/name>.review_exempt` covers (records, docs, views: the review rule asks
   code PRs only) needs none: `n/a`, with the count of its files; one file no glob covers makes it a code PR;
-- **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head and the
-  stamp is still valid (the push guard's own question); n/a for another repo. A stamp is one machine's file: a PR
+- **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head, the
+  stamp is still valid (the push guard's own question) and the range it says it read holds every commit of the PR
+  beyond its base (wi-brain-public-stamp-says-its-range); n/a for another repo. The manual check reads the commits
+  beyond the remote's default branch, pushed or not, so its stamp answers for a PR to that branch and for one stacked
+  on another. A stamp that does not say its range (one written before it did, on a head already pushed, had read no
+  commit) never answers here, though the push guard takes it. A stamp is one machine's file: a PR
   checked on another machine has none on the merger's, and until this change such a head blocked `public` until
   someone ran the check on the merger by hand. The gate now runs it itself on the head (the owner's choice of
   2026-12-22, wi-brain-ship-stamps-across-machines): a scratch detached worktree of the head under the merger's
   scratch folder (no checkout hook, no LFS smudge, removed after; `brain ship --run`'s sweep removes one a gate killed
   hard left: the check renews its folder's time every minute, and the sweep removes one untouched for twice the check
   timeout, 30 min), its tracked files (a symlink scanned as its target's text, never followed), the history of its
-  commits beyond the base (`HEAD --not refs/remotes/<remote>/<base>`: a PR's commits are pushed already, so the manual
-  check's range would read none of them; the base is resolved once and recorded in the stamp, which answers only
-  while it is an ancestor of the PR's base: a PR stacked on another branch, then retargeted, is checked again), every
+  commits beyond the base (`HEAD --not refs/remotes/<remote>/<base>`, the base resolved once and recorded in the
+  stamp; a PR stacked on another branch, checked against it, then retargeted is checked again: `was stamped by a check
+  against another base (<sha>): 3 commit(s) beyond main were not read`), every
   patch read as text whatever the PR's `.gitattributes` say (but a merge commit's own combined patch: git leaves
-  `--text` out there, so a binary or `-diff` file a merge itself adds is read only where the head's tree holds it),
+  `--text` out there, so a binary or `-diff` file a merge itself adds is read only as the head's tree holds it, when
+  it is UTF-8 text of 1 MB at most: one that is not UTF-8, or is over 1 MB, is read nowhere, its name aside),
   gitleaks
   with the base's own `.gitleaks.toml` and `.gitleaksignore`, the PR's title and body as gh read them, under this
   machine's rules. Green, it writes the stamp `brain check --public --history` would (`checked here and stamped`, with
@@ -241,8 +246,8 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   however many commits share it, and once more when it holds such an attribute file. A file of the head is the
   owner's decision: on the merger the message names (a stamp is the
   merger's own file), the head checked out with its LFS content (`git lfs pull`), `brain check --public --history`
-  writes the stamp the gate reads; that stamp reads the head's text files under 1 MB, their LFS content included, but
-  none of the PR's commits, which are pushed already. An LFS object only in the history is read by no check (the
+  writes the stamp the gate reads; that stamp reads the head's text files under 1 MB, their LFS content included, and
+  the PR's commits as patches, where a pointer stands for its content. An LFS object only in the history is read by no check (the
   history is scanned as patches); commits added on top never clear it, so the PR's branch is rebuilt without the
   commits that add it (a new branch, a new PR), or the owner decides. A check whose scratch loses a file or its `.git`
   link before the stamp refuses too. About 25 s on the engine, once per head;
@@ -368,7 +373,8 @@ order (never a `running` one a live merger holds):
 3. the targeted tests, `brain test --changed <remote>/<base> --strict` on the scratch, its own sources first on
    PYTHONPATH: a selection the evidence cannot answer (no coverage map, a module never measured) runs the whole suite;
 4. a head merged with main is a new head, and it is gated like any other before its merge: for a repo of
-   `public.repos`, `brain check --public --history` stamps it in the scratch before its push; it is pushed to the
+   `public.repos`, `brain check --public --history` stamps it in the scratch before its push (every commit of the
+   branch beyond the remote's default branch read again, not the catch-up's merge commit alone); it is pushed to the
    PR's branch (never forced: a push made since refuses it); its CI is awaited (every check GitHub reports on it
    green: one failed fails the PR, and so does a check still running after an hour; none for a repo that declares no
    CI, whose local checks ran on this very tree); then the merge gate runs on it with nothing waived but a no-CI

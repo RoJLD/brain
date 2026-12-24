@@ -161,6 +161,8 @@ OWN = {
     "brain task add": lambda env: _task(env),   # brain.commands.task.run, before it reads the store
     "brain task done": lambda env: _task(env),
     "brain task defer": lambda env: _task(env),
+    "brain owner set": lambda env: _task(env),   # brain.commands.owner._gesture, before it reads the card
+    "brain owner pushback": lambda env: _task(env),
     "brain night run --apply": lambda env: nightqueue.refused(env),   # brain.commands.night._run, before the lock
 }
 

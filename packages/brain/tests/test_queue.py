@@ -283,6 +283,57 @@ def _two_projects(tmp_path, store, monkeypatch, names=("alpha", "beta")):
     return one, two
 
 
+def _phone(tmp_path, monkeypatch, root, notify_entry=None):
+    """The project ``demo`` at ``root``, its errors sent to a fake phone; the messages it got."""
+    from brain import notify
+    from test_notify import ENV, Fake
+    entry = {"root": root.as_posix(), **({"notify": notify_entry} if notify_entry else {})}
+    (tmp_path / "phone.yaml").write_text(yaml.safe_dump({"demo": entry}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "phone.yaml"))
+    monkeypatch.delenv("BRAIN_NOTIFY", raising=False)
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    fake = Fake()
+    monkeypatch.setattr(notify, "_post_json", fake.post)
+    return fake.posts
+
+
+NTFY = {"channels": {"ntfy": {"type": "ntfy", "server": "https://ntfy.sh", "topic_env": "T_TOPIC"}},
+        "levels": {"error": ["ntfy"]}}
+
+
+def test_queue_add_blocking_rings_once_queued(tmp_path, store, monkeypatch, capsys):
+    posts = _phone(tmp_path, monkeypatch, _root(store), NTFY)
+    add = ["--project", "demo", "queue", "add", "--at", AT, "--what", "by hand", "--title"]
+    assert cli.main([*add, "Plug the disk", "--kind", "action", "--blocking", "--dry-run"]) == 0
+    assert "notify demo error: dry run: nothing sent" in capsys.readouterr().out and posts == []
+    assert cli.main([*add, "Plug the disk", "--kind", "action", "--blocking"]) == 0
+    out = capsys.readouterr().out
+    assert "queued ddr-2026-11-01-demo-plug-the-disk (action" in out and "notify demo error: delivered" in out
+    assert posts[0][1]["title"] == "[demo error] Action needed: Plug the disk"
+    assert "brain queue done ddr-2026-11-01-demo-plug-the-disk" in posts[0][1]["message"]
+    assert cli.main([*add, "Allow the build", "--kind", "permission", "--blocking"]) == 0
+    assert posts[1][1]["title"] == "[demo error] Permission needed: Allow the build"
+    assert cli.main([*add, "Rotate the admin password", "--kind", "permission", "--blocking"]) == 0
+    assert posts[2][1]["title"] == "[demo error] Action needed: Rotate the admin password"   # as it was written
+    assert cli.main([*add, "Sweep the desk", "--kind", "action"]) == 0   # not blocking: read at the terminal
+    assert len(posts) == 3
+
+
+def test_queue_add_blocking_is_silent_without_a_channel_and_queued_when_the_send_breaks(tmp_path, store, monkeypatch,
+                                                                                       capsys):
+    from brain import notify
+    posts = _phone(tmp_path, monkeypatch, _root(store))
+    add = ["--project", "demo", "queue", "add", "--at", AT, "--what", "by hand", "--kind", "action", "--blocking",
+           "--title"]
+    assert cli.main([*add, "Plug the disk"]) == 0 and posts == []
+    assert "nothing to send (no channel at this level)" in capsys.readouterr().out
+    monkeypatch.setattr(notify, "config", lambda *a, **k: 1 / 0)
+    assert cli.main([*add, "Plug the cable"]) == 0
+    out = capsys.readouterr().out
+    assert "queued ddr-2026-11-01-demo-plug-the-cable" in out and "notify: not sent: ZeroDivisionError" in out
+
+
 def test_two_projects_asking_the_same_command_on_one_day_get_two_ids(tmp_path, store, monkeypatch, capsys):
     """wi-brain-guard-ddr-id-scope: two projects' « install.ps1 -Apply » asked on one day got one id, and
     the registry's check went red. The id brain queue add derives now carries the project: unique across the

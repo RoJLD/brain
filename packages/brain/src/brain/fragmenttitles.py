@@ -20,7 +20,7 @@ DDR) is refused as well, as it would be there; a fragment under ``public.allow``
 in ``python packages/brain/installer/changelog.py check`` (so in release_check.py, on every PR, and in ``brain release
 prepare``) and in ``brain check --public`` (so before every push to the public repo, by the push guard), where
 brain.public.scan_lines reads the worktrees' drafts in the fragments of the tree and, with ``--history``, of the
-commits to push (the store's ADRs being the ``graph`` check's already). With no records store reachable (no
+branch's commits (the store's ADRs being the ``graph`` check's already). With no records store reachable (no
 config.json, no public repo named, a registry with no ADR, the brain package missing or older than the check: a
 stranger's clone, CI) it checks nothing and says so in a note.
 """

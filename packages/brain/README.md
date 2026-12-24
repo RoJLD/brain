@@ -85,7 +85,9 @@ Before it, on a bare Linux machine (a server, an SSH host, a container): `sh pac
 stage 0 of a launch, needs only a shell. It lists what the machine lacks with the command for each (one root line for the system
 packages, PowerShell and `gh` in your home without sudo, each archive checked against a sha256 the script pins), prints
 your gestures in order (sudo, the GitHub login, the installer, git's identity, the seat, the alerts pass), and changes
-nothing; exit 0 when nothing required is missing ([`docs/launch.md`](docs/launch.md)).
+nothing; exit 0 when nothing required is missing ([`docs/launch.md`](docs/launch.md)). On a machine with no GitHub login
+yet, `sh packages/brain/installer/start.sh --repo OWNER/REPO` chains its home installs, the login, your brain's clone
+and the preflight: a plan, then `--apply` (« The first start » there).
 
 ### Uninstall
 
@@ -1047,6 +1049,10 @@ brain owner show [--reach everywhere|own|personal] [--section ID] | check | sect
                                                # everywhere) their dossier's sections by state, a confidential one's
                                                # lines never printed; check: both formats; sections: the frozen ids,
                                                # floors and reaches (docs/owner.md)
+brain owner set priority.now "open the second tea house"   # the owner's gesture: a field of the card, in place
+brain owner pushback snooze 3d                 # the owner's gesture, on this machine: on, off, snooze a while
+brain owner propose priority.now "hire a baker" --why "the lease is signed"   # what a session may do: ask, a
+                                               # decision in the owner's queue
 brain review-owed [--json]                     # the PRs merged without their review round, still to review
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```
@@ -1560,7 +1566,9 @@ from the default branch while the answer by hand waits on a branch; a capture of
 owner answered again since) is left for `--captured`. `--dry-run` there prints the DDR as it would be written (with
 `--batch`, each answer) after every check, and writes nothing: no DDR, no view, no ledger row.
 
-`--batch` is strict: a value is an option's exact label (any case, `(Recommandé)` ignored) or its number; a shortened
+`--batch` is strict: a value is an option's exact label (any case, `(Recommandé)` ignored in the answer and in the
+DDR's own labels) or its number, a JSON number (`2`, not `"2"`); two options that the marker alone tells apart are
+refused by their label, and take the number. A shortened
 label is refused with the label it shortens, and the owner's own text is marked as such, `{"other": "..."}`. Its file
 may start with a BOM (UTF-8, or UTF-16 from Windows PowerShell's `>`). In an agent's session (`CLAUDECODE`),
 `brain decision answer`, `--batch` and `brain record ddr` (an answer by `--id ID --answer/--other`, or one a `--file`
@@ -1673,8 +1681,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
   block only `brain ship`'s local checks answer), the review's stamp for the head (or its `brain/review` commit status) with no finding open (none for a PR
   whose every file `merge.repos.<owner/name>.review_exempt` covers: records, docs, views), the public check's stamp
-  for a public repo (none valid on this machine: the gate runs the check itself on the head's commits beyond the
-  base and stamps it), nothing private in the PR's title and body (a private repo's: no secret, names allowed), and,
+  for a public repo, whose range must hold every commit of the PR beyond its base (none such on this machine: the gate
+  runs the check itself on those commits and stamps the head), nothing private in the PR's title and body (a private repo's: no secret, names allowed), and,
   with claims on, no earlier open PR naming an item its changelog fragments name (`same-item`, « One item, one open
   PR »); exit 0, a stamp and the head to merge (`gh pr merge --match-head-commit`),
   else the list of what blocks
@@ -2218,7 +2226,8 @@ A project's `schedules:` entry in the registry declares the brain commands a mac
 {command, every, at, days, at_logon, machines, timeout, enabled, visible, floor}}`, with `days` the days `at` runs on
 (`days: [mon]` is weekly, none is every day), `visible: true` for a console window (hidden by default) and `floor` for
 a collector, whose data cannot be recovered: the slowest cadence its `every` may take (an engine before 0.5.1
-refuses these two keys: declare them once every machine runs 0.5.1); the alerts pass, say:
+refuses these two keys: declare them once every machine runs 0.5.1); the alerts pass, say (what it reads and leaves,
+for a tool that would take its place: [docs/alerts.md](docs/alerts.md)):
 
 ```yaml
 brain:
@@ -3177,7 +3186,7 @@ a records worktree, that ADR reaches the store only once the records PR merges, 
 then fails the check above. So a fragment's lines are also matched, with the same matcher, against the ADRs of the
 registered projects' decision logs in every worktree of their repos that the store does not hold yet: `brain check
 --public` refuses such a line as `graph` (`... (not in the store yet: written in <worktree>)`), in the tree and,
-with `--history`, in the commits to push, so the push guard refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
+with `--history`, in the branch's commits, so the push guard refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
 fragment line that repeats an ADR of the store or of a worktree, naming the ADR and asking for a rewording (and any
 other id the check above refuses). A scientific decision log is not read (the check refuses no SDR), nor the logs of
 a project with a store pushed with the public repo; a fragment under `public.allow` is read by neither check. With no
@@ -3207,8 +3216,18 @@ through (wi-brain-private-text-prepush): the lines the push's commits add that t
 machine's rules and notes, each passage named by file, line and source (never its text) in the session's context, so
 it is reworded in its PR rather than before the tag; nothing is refused, and a scan that fails lets the push go.
 
+**The commits the public check reads** (`wi-brain-public-stamp-says-its-range`). `brain check --public --history` reads
+every commit of HEAD beyond the remote's default branch as last fetched, those already pushed on the branch included
+(the whole history before a first push), and its stamp says that range. So a finding in a commit pushed earlier refuses
+the branch's next push too: a commit on top never clears it, the branch is made again without it. Two clones give no
+range, so nothing is stamped and the check exits 1. A shallow one, whose history is cut: `git fetch --unshallow`. One
+where the remote's default branch is unknown (a clone or a fetch of one branch): `git remote set-branches --add origin
+main && git fetch origin`; for a default branch that is not `main`, its name there, then `git remote set-head origin
+--auto`. After the remote renames its default branch, `origin/HEAD` still names the old one, so the check reads more
+commits than the branch's own, never fewer: `git fetch --prune origin && git remote set-head origin --auto`.
+
 **The text of a private repo, and every machine's name** (`wi-brain-public-check-host-and-private-text`,
-brain.privatecopy). `brain check --public --history` also compares what the commits to push add, their messages and the
+brain.privatecopy). `brain check --public --history` also compares what those commits add, their messages and the
 title and body of the branch's open PR (read by gh; `--pr-body FILE` reads them before the PR is opened) with the
 private repos of the registry that are on this machine, and refuses, as a `copied` finding, 8 words or more of one of
 their commit subjects and 12 or more of one of their documents (docs/guards.md, « Text copied from a private repo »).

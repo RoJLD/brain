@@ -750,6 +750,19 @@ def test_a_symlinked_settings_file_is_written_through_its_link(tmp_path):
     assert link.is_symlink() and real.read_text(encoding="utf-8") == "{}\n"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="permission bits")
+def test_a_kept_mode_wins_over_the_one_given_which_is_a_new_files(tmp_path):
+    f = tmp_path / "s.json"
+
+    def written(*args, **kw):
+        stateio.write_atomic(f, "a", *args, **kw)
+        return f.stat().st_mode & 0o777
+    assert written(0o600, keep_mode=True) == 0o600   # no file yet: nothing to keep
+    f.chmod(0o640)
+    assert written(0o600, keep_mode=True) == 0o640
+    assert written(0o600) == 0o600   # alone, the mode given is the file's
+
+
 # --- the log class ---
 
 NOV = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
