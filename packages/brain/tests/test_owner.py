@@ -58,8 +58,22 @@ def test_a_command_that_prints_any_document_refuses_the_owners_files(brain, caps
             code = cli.main(["--root", str(brain), "spec", "show", ref, *more])
             out, err = capsys.readouterr()
             assert (code, out) == (1, "") and "brain owner show" in err and "private matter" not in err, ref
-    assert owner.holds(brain / "Notes" / "Owner" / "Dossier" / "health.yaml")   # a system that tells no case apart
+    assert owner.holds(brain / "Notes" / "Owner" / "Dossier" / "health.yaml", brain)   # where no case is told apart
     assert cli.main(["--root", str(brain), "spec", "show", "docs/tea.md"]) == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+@pytest.mark.parametrize("linked", [owner.FOLDER, owner.DOSSIER, f"{owner.DOSSIER}/home.yaml", owner.CARD])
+def test_the_owners_files_kept_elsewhere_by_a_link_are_refused_too(brain, capsys, linked):
+    """The card, the dossier, its folder or one section is a link to another place of the repo."""
+    (brain / linked).rename(brain / "kept")
+    (brain / linked).symlink_to(brain / "kept")
+    name = owner.CARD if linked == owner.CARD else f"{owner.DOSSIER}/home.yaml"
+    real = (brain / name).resolve().relative_to(brain.resolve()).as_posix()
+    for ref in (name, f"doc:brain:{name}", real, f"doc:brain:{real}"):
+        code = cli.main(["--root", str(brain), "spec", "show", ref])
+        out, err = capsys.readouterr()
+        assert (code, out) == (1, "") and "brain owner show" in err, ref
 
 
 def _section(root, sid: str, text: str, name: str = "") -> owner.Entry:

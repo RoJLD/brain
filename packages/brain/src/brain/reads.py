@@ -425,7 +425,7 @@ def spec_show(root: Path, stores: list[Path], ref: str, sec: str = "", toc: bool
     ``toc`` its headings only."""
     from . import owner
     path, from_id = spec_file(root, stores, ref)
-    if owner.holds(path):
+    if owner.holds(path, root):
         raise ReadError(f"{ref}: the owner's card and dossier are no spec: brain owner show (docs/owner.md)")
     if not path.is_file():
         raise ReadError(f"{ref}: {path} is not on this machine")

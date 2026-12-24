@@ -192,11 +192,18 @@ class Entry:
 _HELD = re.compile(rf"(?i)(?:^|/){FOLDER}/(?:card\.|dossier/)")
 
 
-def holds(path: Path) -> bool:
-    """Whether ``path``, or the file its links lead to, is the card or a file of the dossier's folder, in any repo:
-    what a command that prints any document it is given (``brain spec show``) leaves to ``brain owner show``, which
-    knows the reaches and the classes."""
-    return any(_HELD.search(p.as_posix()) for p in (path, path.resolve()))
+def holds(path: Path, root: Path) -> bool:
+    """Whether ``path``, or the file its links lead to, is the card or a file of the dossier's folder: by its place, in
+    any repo, or because those of the repo ``root`` are links to it. What a command that prints any document it is
+    given (``brain spec show``) leaves to ``brain owner show``, which knows the reaches and the classes."""
+    real, base = path.resolve(), Path(root) / DOSSIER
+    if any(_HELD.search(p.as_posix()) for p in (path, real)) or real.is_relative_to(base.resolve()):
+        return True
+    try:
+        kept = [Path(root) / CARD, *(base.iterdir() if base.is_dir() else ())]
+    except OSError:   # a folder this user may not list: nothing says what is a link in it
+        return True
+    return any(real == f.resolve() for f in kept)
 
 
 # --- the vocabulary -----------------------------------------------------------------------------------------------
