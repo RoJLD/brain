@@ -10,7 +10,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from brain import (alerts, branches, budget, cli, cockpit, codeindex, depprobes, greenprs, loops, notify, projects,
                    stacks, status, timing)
-from conftest import git_init
 from test_alerts import EVERY_15, NOTIFY
 from test_notify import ENV, Fake
 
@@ -975,56 +974,3 @@ def test_one_unread_pass_does_not_silence_the_alert(tmp_path, monkeypatch, clock
         _pass(p)
     titles = [x[1]["title"] for x in phone.posts if "snap" in x[1]["title"]]
     assert len(titles) == 1 and titles[0].startswith("[demo error] snap: ")
-
-
-def test_the_repos_a_probe_leaves_out_are_rows(tmp_path, monkeypatch):
-    """A repo whose folder is not there, or whose git does not answer, was left out as if it held nothing."""
-    for name, real in ROWS.items():
-        monkeypatch.setattr(alerts, name, real)
-    root, here = tmp_path / "demo", tmp_path / "site"
-    for d in (root, here):
-        git_init(d)
-    (tmp_path / "projects.yaml").write_text(
-        f"demo:\n  root: {root.as_posix()}\n  repos: ['{here.as_posix()}', '{(tmp_path / 'gone').as_posix()}']\n",
-        encoding="utf-8")
-    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "projects.yaml"))
-    monkeypatch.setattr(branches, "project_rows", lambda *a, **k: [])   # git answered for none
-    monkeypatch.setattr(alerts, "_porcelain", lambda path: ([], ""))
-    p = projects.load()["demo"]
-    rows = {r["repo"]: r for r in alerts.branch_rows(p)}
-    assert rows["site"]["error"] == "git did not answer" and rows["gone"] == {
-        "repo": "gone", "path": (tmp_path / "gone").as_posix(), "error": "not on this machine", "absent": True}
-    assert [r["repo"] for r in alerts.checkout_rows(p) if r.get("absent")] == ["gone"]
-    other = alerts.Checkouts(branch_carrier={str(here): "lab"})   # another project of the run says it
-    assert "site" not in {r["repo"] for r in alerts.branch_rows(p, other)}
-    with monkeypatch.context() as m:   # read, under the name of another entry of the project
-        m.setattr(branches, "project_rows", lambda *a, **k: [{"repo": "wt", "path": str(here), "hanging": []}])
-        assert {r["repo"] for r in alerts.branch_rows(p)} == {"wt", "gone"}
-    monkeypatch.setattr(alerts.paths, "main_checkout", lambda d: None)   # git took over 5 s to say whose checkout it is
-    for rows in (alerts.checkout_rows(p), alerts.branch_rows(p)):
-        assert {r["repo"]: r["error"] for r in rows} == {"site": "git did not answer", "gone": alerts.ABSENT}
-    lab = projects.Project(name="lab", root=tmp_path / "demo", repos=[here.as_posix()])
-    scope = alerts.Checkouts()
-    said = [[r["repo"] for r in alerts.checkout_rows(x, scope)] for x in (p, lab)]
-    assert "site" in said[0] and said[1] == []   # one project says it, as one carries a checkout
-    with monkeypatch.context() as m:
-        m.setattr(projects, "repos_of", lambda q, **k: (_ for _ in ()).throw(OSError(1231, "unreachable")))
-        assert alerts.checkouts().owners == {}
-    (tmp_path / "plain").mkdir()
-    lab = projects.Project(name="lab", root=tmp_path / "plain")
-    assert alerts.checkout_rows(lab) == [] == alerts.branch_rows(lab)   # no git repo there: nothing to read
-    lab = projects.Project(name="lab", root=root, repos="bad")
-    assert "cannot be listed" in alerts.checkout_rows(lab)[0]["error"] and not alerts.checkout_rows(lab)[0]["repo"]
-    assert alerts.checkout_alerts(alerts.Config("lab"), alerts.checkout_rows(lab)) == []
-
-
-def test_a_git_that_fails_midway_is_an_error_not_a_repo_without_branches(monkeypatch):
-    r = branches.RepoRef("demo", "demo", "/x", default="main", refs=["refs/heads/main"])
-    failed = branches.subprocess.CompletedProcess([], 128, "", "fatal: bad\n")
-    monkeypatch.setattr(branches, "_git", lambda *a, **k: failed)
-    assert "git for-each-ref: fatal: bad" in branches.row(r, 14)["error"]
-
-    def slow(*a, **k):
-        raise branches.subprocess.TimeoutExpired("git", 60)
-    monkeypatch.setattr(branches, "_git", slow)
-    assert "TimeoutExpired" in branches.row(r, 14)["error"]

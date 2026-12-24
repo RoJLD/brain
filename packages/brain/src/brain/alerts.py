@@ -1376,25 +1376,26 @@ def ready_read(root: Path | None, now: datetime) -> tuple[dict[str, list[dict]],
             if carries_engine(part.project):
                 out.setdefault(name, []).append({"key": "ready:not-read", "subject": "ready", "message":
                                                  f"not read for the items free to start: {'; '.join(missing)}"[:400]})
-    # an id two stores hold is an error too, and hides no item
+    for nid, name, dep in _lost(b):
+        out.setdefault(name, []).append({"key": f"ready:{nid}", "subject": nid, "unknown":
+                                         f"waits on {dep}, in no store of this machine"})
+    return out, "; ".join(_hiding(b, missing))
+
+
+def _lost(b) -> list[tuple[str, str, str]]:
+    """(item, its project, prerequisite) of each item of the backlog ``b`` to do that waits on an id no store read
+    holds, when a project is not here (renamed, not mounted): whether it is free to start is not known."""
+    if not any(part.plan is None and part.note for part in b.parts.values()):
+        return []
+    return [(nid, b.home[nid], dep) for nid, deps in b.plan.deps.items()
+            if nid in b.home and b.plan.status(nid) == "todo" for dep in deps if dep not in b.plan.nodes]
+
+
+def _hiding(b, missing: list[str]) -> list[str]:
+    """Those of the backlog's errors ``missing`` that may hide an item free to start: a store or the engine's releases
+    not read (an id two stores hold hides none), and the projects whose root does not answer, read as not here."""
     unread = {*b.plan.gate.lines(), *(f"{name}: {part.note}" for name, part in b.parts.items() if part.note)}
-    if any(part.plan is None and part.note for part in b.parts.values()):   # one is not here: renamed, not mounted
-        for nid, name, dep in _lost(b.plan, b.home):
-            out.setdefault(name, []).append({"key": f"ready:{nid}", "subject": nid, "unknown":
-                                             f"waits on {dep}, in no store of this machine"})
-    return out, "; ".join([e for e in missing if e in unread] + _far(b))
-
-
-def _lost(plan, home: Mapping[str, str]) -> list[tuple[str, str, str]]:
-    """(item, its project, prerequisite) of each item to do that waits on an id no store read holds: whether it is free
-    to start is not known."""
-    return [(nid, home[nid], dep) for nid, deps in plan.deps.items() if nid in home and plan.status(nid) == "todo"
-            for dep in deps if dep not in plan.nodes][:1000]
-
-
-def _far(b) -> list[str]:
-    """The projects of the backlog ``b`` whose root does not answer, each with why: read as not on this machine."""
-    out = []
+    out = [e for e in missing if e in unread]
     for name, part in b.parts.items():
         try:
             _there(part.project.root)
@@ -1410,28 +1411,34 @@ def ready_alerts(cfg: Config, rows) -> list[Alert]:
             for r in rows or [] if isinstance(r, dict) and r.get("key") and not r.get("unknown")]
 
 
-def loop_alerts(cfg: Config, p: projects.Project, now: datetime, gaps: Gaps | None = None) -> list[Alert]:
-    """The macro loops of ``p``'s root two periods past their last run (brain.loops.missed): warn. The root's owner
-    only, as its records; a loops file that cannot be read is brain check's to say, and keeps its open alerts
-    (``gaps``)."""
-    if p.shares_root_with:
-        return []
+def _loops_of(root: Path, gaps: Gaps | None) -> list[dict]:
+    """The loops of ``root``'s loops file; ``gaps``: the file, or the entries, that could not be read."""
     from . import loops
     try:
-        if not _there(p.root / loops.FILE) or not loops.applies(p.root):
+        if not _there(root / loops.FILE) or not loops.applies(root):
             return []
     except OSError as exc:
         if gaps is not None:
             gaps.add("loop", f"{loops.FILE}: {type(exc).__name__}")
         return []
-    rep = loops.read(p.root, strict=False)
+    rep = loops.read(root, strict=False)
     why = (rep.errors or [w for w in rep.warnings if w.endswith(loops.LEFT_UNREAD)])[:1]
     if gaps is not None and why:   # every loop when none could be read, else the entries that cannot be judged
         odd = {clean_key(f"loop:{x.get('id')}") for x in rep.loops if not loops.period_seconds(x.get("period"))
                or not loops.last_run(x.get("last_run"))}
         gaps.add("loop", why[0], (lambda key, was: key in odd) if rep.loops else None, said=not rep.loops)
+    return rep.loops
+
+
+def loop_alerts(cfg: Config, p: projects.Project, now: datetime, gaps: Gaps | None = None) -> list[Alert]:
+    """The macro loops of ``p``'s root two periods past their last run (brain.loops.missed): warn. The root's owner
+    only, as its records; a loops file that cannot be read is brain check's to say, and keeps its open alerts
+    (``gaps``)."""
+    from . import loops
+    if p.shares_root_with:
+        return []
     return [Alert(cfg.project, r["key"], cfg.levels.get("loop") or "warn", "loop", r["subject"], r["message"])
-            for r in loops.missed(rep.loops, now)]
+            for r in loops.missed(_loops_of(p.root, gaps), now)]
 
 
 def sampler_alerts(cfg: Config, p: projects.Project, now: datetime, gaps: Gaps | None = None) -> list[Alert]:
