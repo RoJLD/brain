@@ -769,12 +769,32 @@ def personal(tree: Tree, name: str) -> bool:
     leaves the owner's terminal. A project whose place is unknown is taken for one (fail closed): its chain ends at a
     node nothing declares (scopes.yaml missing or not read, a parent mistyped) or turns in a cycle."""
     from .classes import RANK
-    chain = tree.chain(name)
-    top = tree.nodes.get(chain[-1]) if chain else None
-    if PERSONAL_SPHERE in (name, *chain) or (chain and (top is None or top.parent != GLOBAL)):
+    if PERSONAL_SPHERE in (name, *tree.chain(name)) or unplaced(tree, name):
         return True
     cls, _ = floor(tree, name)
     return bool(cls) and RANK.get(cls, 0) >= RANK[CONFIDENTIAL]
+
+
+def unplaced(tree: Tree, name: str) -> bool:
+    """Whether the place of ``name`` is unknown: its chain ends at a node nothing declares or turns in a cycle."""
+    chain = tree.chain(name)
+    top = tree.nodes.get(chain[-1]) if chain else None
+    return bool(chain) and (top is None or top.parent != GLOBAL)
+
+
+def in_personal(tree: Tree, name: str) -> bool:
+    """Whether ``name`` is under the declared sphere ``personal`` for certain, for a read that this grants:
+    :func:`personal` answers yes to a doubt, and to a confidential floor in any sphere, because it hides."""
+    return PERSONAL_SPHERE in tree.chain(name) and not tree.problems and not unplaced(tree, name)
+
+
+def withheld(tree: Tree, name: str) -> bool:
+    """Whether what ``name`` holds never leaves the brain in clear: a class floor of confidential or stricter anywhere
+    along its chain, a floor that is no class, a place that is unknown. A declaration of another shape is passed over
+    when the tree is read: a caller that writes asks :func:`check` first."""
+    from .classes import CLASSES, RANK
+    return unplaced(tree, name) or any(c not in CLASSES or RANK[c] >= RANK[CONFIDENTIAL]
+                                       for _, c in floors(tree, name))
 
 
 def known(tree: Tree | None, names) -> str:

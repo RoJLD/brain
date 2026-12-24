@@ -2712,9 +2712,10 @@ def _level_refusal(why: str) -> str:
 
 
 def _is_usage_allow(target) -> bool:
-    """Whether ``target`` is the usage governor's override file (brain.governor.allow_file)."""
+    """Whether ``target`` says what the usage governor lifts: its override file, or what this machine keeps of the
+    account's lift (brain.governor.owners_file)."""
     from . import governor
-    return os.path.normcase(os.path.abspath(str(target))) ==         os.path.normcase(os.path.abspath(str(governor.allow_file())))
+    return governor.owners_file(target)
 
 
 def _usage_override(cmds, shell: str) -> str | None:

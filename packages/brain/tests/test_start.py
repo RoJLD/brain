@@ -1,7 +1,7 @@
 """installer/start.sh: the first start on a bare machine (packages/brain/docs/launch.md, « The first start »).
 
 Run under a POSIX sh in a copy of the engine's layout, beside a preflight whose output the test chooses, with stubs for
-gh, sudo and curl that log their calls and a real git whose clone source is a local repo (url.<dir>.insteadOf).
+gh, claude, sudo and curl that log their calls and a real git whose clone source is a local repo (url.<dir>.insteadOf).
 """
 
 import os
@@ -39,6 +39,7 @@ class Bare:
         self.stub("curl")
         # logged in only once `gh auth login` ran
         self.stub("gh", f'case "$*" in "auth status"*) [ -e "{tmp}/in" ] ;; "auth login"*) : > "{tmp}/in" ;; esac')
+        self.stub("claude", f'case "$*" in "auth status") [ -e "{tmp}/cl" ] ;; "auth login") : > "{tmp}/cl" ;; esac')
         source = tmp / "github" / "ada" / "my-brain.git"
         self.repo(source, "config.json")
         self.git("config", "--global", f"url.{tmp}/github/.insteadOf", "https://github.com/")
@@ -64,9 +65,9 @@ class Bare:
         path.write_text(f'#!{SH}\necho "{name} $*" >> "{self.log}"\n{body}\n', encoding="utf-8")
         path.chmod(0o755)
 
-    def run(self, *args: str) -> subprocess.CompletedProcess:
+    def run(self, *args: str, **kw) -> subprocess.CompletedProcess:
         return subprocess.run([SH, str(self.installer / "start.sh"), *args], env=self.env, capture_output=True,
-                              text=True, timeout=60, cwd=self.tmp)
+                              text=True, timeout=60, cwd=self.tmp, **kw)
 
     def calls(self, name: str) -> list[str]:
         lines = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
@@ -78,7 +79,7 @@ def bare(tmp_path):
     return Bare(tmp_path)
 
 
-def test_the_plan_changes_nothing_and_starts_no_gh(bare):
+def test_the_plan_changes_nothing_and_starts_no_login(bare):
     bare.preflight(ROOT + HOME + END, 1)
     before = sorted(bare.home.rglob("*"))
     r = bare.run("--repo", "ada/my-brain")
@@ -86,7 +87,7 @@ def test_the_plan_changes_nothing_and_starts_no_gh(bare):
     assert "apt-get install -y cron" in r.stdout and ".local/installed" in r.stdout
     assert f"ada/my-brain into {bare.home}/my-brain" in r.stdout
     assert sorted(bare.home.rglob("*")) == before
-    assert not bare.calls("gh") and not bare.calls("sudo")
+    assert not bare.calls("gh") and not bare.calls("claude") and not bare.calls("sudo")
 
 
 def test_apply_installs_logs_in_clones_then_checks_again(bare):
@@ -95,6 +96,7 @@ def test_apply_installs_logs_in_clones_then_checks_again(bare):
     assert (bare.home / ".local" / "installed").exists()
     assert (bare.home / "my-brain" / "config.json").exists()
     assert [c.split(" --")[0] for c in bare.calls("gh")] == ["gh auth status", "gh auth login", "gh auth setup-git"]
+    assert bare.calls("claude") == ["claude auth status", "claude auth login"]
     assert bare.calls("preflight") == [f"preflight --personal {bare.home}/my-brain --machine box1"] * 2
     assert r.stdout.rstrip().endswith("the installer")
     assert not bare.calls("sudo")
@@ -107,6 +109,7 @@ def test_a_second_apply_logs_in_and_clones_nothing(bare):
     r = bare.run("--repo", "ada/my-brain", "--apply")
     assert r.returncode == 0, r.stderr
     assert len([c for c in bare.calls("gh") if "auth login" in c]) == 1
+    assert bare.calls("claude").count("claude auth login") == 1 and "Claude Code is logged in" in r.stdout
     assert (bare.home / "my-brain" / "mine.txt").read_text(encoding="utf-8") == "kept"
 
 
@@ -122,6 +125,54 @@ def test_a_refused_login_stops_before_the_clone(bare):
     r = bare.run("--repo", "ada/my-brain", "--apply")
     assert r.returncode == 1 and "login did not end" in r.stderr
     assert not (bare.home / "my-brain").exists()
+
+
+def test_a_claude_login_that_does_not_end_stops_nothing(bare):
+    bare.stub("claude", "exit 1")
+    bare.preflight(END, 0)
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert r.returncode == 0 and "the Claude login did not end" in r.stdout
+    assert len(bare.calls("preflight")) == 2
+
+
+def test_ctrl_c_at_the_claude_login_ends_that_login_alone(bare):
+    """It reaches the whole foreground group, claude and start.sh: the rest is still said."""
+    bare.stub("claude", 'case "$*" in "auth login") kill -INT 0; exit 130 ;; *) exit 1 ;; esac')
+    bare.preflight(END, 0)
+    r = bare.run("--repo", "ada/my-brain", "--apply", start_new_session=True)
+    assert r.returncode == 0 and "the Claude login did not end" in r.stdout
+    assert len(bare.calls("preflight")) == 2
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_claude_account_is_never_shown(bare, code):
+    """What `claude auth status` prints holds the account's address."""
+    bare.stub("claude", f'case "$*" in "auth status") echo me@example.org; echo me@example.org >&2; exit {code} ;; esac')
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert bare.calls("claude")[0] == "claude auth status" and "Claude" in r.stdout
+    assert "me@example.org" not in r.stdout + r.stderr
+
+
+def test_no_claude_code_is_said(bare):
+    (bare.bin / "claude").unlink()
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert "Claude Code is not here" in r.stdout and len(bare.calls("preflight")) == 2
+
+
+@pytest.mark.parametrize("copy, mode, lent", [
+    ("2.1.357", 0o755, True), ("2.1.345-0cb6427fc088/claude", 0o755, True),
+    ("2.1.357.download", 0o755, False), ("2.1.357-0cb6427fc088.download/claude", 0o755, False),   # one cut in the middle
+    ("2.1.357", 0o644, False), ("2.1.357/readme", 0o755, False), ("cache", 0o755, False),
+])
+def test_the_desktop_apps_copy_brings_its_own_login(bare, copy, mode, lent):
+    """A version's name and a program this user can run, as the preflight and brain launch take it."""
+    program = bare.home / ".claude" / "remote" / "ccd-cli" / copy
+    program.parent.mkdir(parents=True)
+    program.write_text("", encoding="utf-8")
+    program.chmod(mode)
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert ("with its own login" in r.stdout) == lent
+    assert ("claude auth login" in bare.calls("claude")) != lent
 
 
 def test_no_downloader_names_the_root_line(bare):

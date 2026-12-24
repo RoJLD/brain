@@ -332,7 +332,7 @@ class Trains:
             with contextlib.suppress(OSError):
                 mergeready.stamp(g, together)
         self._finished(e, "merged", f"in a train of {len(together['train'])}, proved once at "
-                                    f"{together['proved'][:8]}")
+                                    f"{together['proved'][:8]}{mergeready.by_eye(g)}")
         ship.update(e["repo"], e["pr"], head=car.head, merged=oid, train=together)
         rep.merged.append(car.pr)
         m._claims(e, top, oid)

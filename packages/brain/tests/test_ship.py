@@ -126,15 +126,16 @@ class Hub:
                 (r"symbolic-ref", ship.Result(0, "origin/main\n"))]
 
 
-def _gate(blocks=(), on_new=()):
+def _gate(blocks=(), on_new=(), by_eye=""):
     """A gate that reads the PR through the merger's view (gh through the runner), then answers ``blocks`` on the
-    PR's own head and ``on_new`` on the caught-up head."""
+    PR's own head and ``on_new`` on the caught-up head; ``by_eye``: what its merge-check adds on the PR's own head."""
     def gate(top, pr, slug, remote, view):
         data = view(pr, slug, top)
         g = mergeready.Gate(int(pr), slug, data["headRefOid"], data["baseRefName"])
         b = on_new if data["headRefOid"] == NEW else blocks
         for c in CHECKS:
-            g.add(c, c not in b, f"{c} detail")
+            said = c == "merge-check" and by_eye and data["headRefOid"] != NEW
+            g.add(c, c not in b, mergeready.KEPT + by_eye if said else f"{c} detail")
         return g
     return gate
 
@@ -332,6 +333,65 @@ def test_a_caught_up_head_is_pushed_its_ci_awaited_and_gated_again_before_its_me
     assert hub.pushes == ["feat-7"] and fake.ran(f"--match-head-commit {NEW}")
     assert seen == [HEAD, NEW]   # the gate ran on the caught-up head too
     assert mergeready.stamp_path("acme/lab", NEW).is_file() and "gated again" in rep.done[0]["reason"]
+
+
+def test_a_catch_up_that_chose_a_field_both_sides_changed_says_it_with_the_merge(tmp_path):
+    """wi-brain-mergeready-loses: the merge driver chose alone and nothing stops the merge, so its reason says where."""
+    from brain import mergecheck
+    rows = [{"path": "notes/graph/nodes/work.yaml", "line": 0, "text": f"wi-{i} props.priority: P0", "both": True}
+            for i in range(50)]
+    found = {"base": "origin/main", "base_sha": "c" * 40, "behind": False, "files": 1, "lost_ids": [], "lost": rows}
+    said = [ship.Result(0, "\n".join(mergecheck.render(found)), "")]
+    answer = (r"-m brain merge-check ", lambda cmd, cwd: said.pop() if said else ship.Result(0, mergecheck.OK, ""))
+    _, fake = _setup(tmp_path, 7, 8, rules=[BEHIND, answer])
+    rep = _merger(fake, _gate()).run()
+    assert rep.ok, rep.done
+    plain = "caught up with main, gated again and merged"
+    assert rep.done[0]["reason"] == plain + ("; 50 field(s) both sides changed, to check by eye (wi-0 props.priority, "
+                                             "wi-1 props.priority, wi-2 props.priority, ...)")
+    assert rep.done[1]["reason"] == plain   # the next PR's own answer
+
+
+def test_a_field_both_sides_changed_in_the_prs_own_merge_is_said_with_and_without_a_catch_up(tmp_path):
+    """The PR's own merge of main chose it: its gate says so, and a catch-up leaves it out of what is compared next."""
+    clause = "; 1 field(s) both sides changed, to check by eye (wi-a status)"
+    _, fake = _setup(tmp_path, 7)
+    rep = _merger(fake, _gate(by_eye=clause)).run()
+    assert rep.ok and rep.done[0]["reason"] == "checked and merged" + clause + " in its own merge of main"
+    _, fake = _setup(tmp_path, 8, rules=[BEHIND, (r"-m brain merge-check ", ship.Result(0, mergecheck_ok(), ""))])
+    rep = _merger(fake, _gate(by_eye=clause)).run()
+    # the catch-up's first: nobody chose it, and brain ship --list cuts a long reason
+    assert rep.ok and rep.done[0]["reason"] == ("caught up with main, gated again and merged; 2 field(s) both sides "
+                                                "changed" + clause + " in its own merge of main")
+    # a step that fails past the pushed catch-up: the PR queued again is no longer read against its own merge
+    _, fake = _setup(tmp_path, 9, rules=[BEHIND])
+    rep = _merger(fake, _gate(by_eye=clause, on_new=("review",))).run()
+    assert rep.done[0]["status"] == "failed" and rep.done[0]["reason"].endswith(clause + " in its own merge of main")
+
+
+def test_a_pr_with_no_catch_up_does_not_carry_the_fields_of_the_one_before(tmp_path):
+    from brain import mergecheck
+    behind = [ship.Result(1)]
+    said = ship.Result(0, mergecheck.OK + "; 1 field(s) both sides changed, to check by eye (wi-a status)", "")
+    _, fake = _setup(tmp_path, 7, 8, rules=[(BEHIND[0], lambda c, w: behind.pop() if behind else ship.Result(0)),
+                                            (r"-m brain merge-check ", said)])
+    rep = _merger(fake, _gate()).run()
+    assert rep.ok and rep.done[0]["reason"].endswith("(wi-a status)")
+    assert rep.done[1]["reason"] == "checked and merged"
+
+
+def mergecheck_ok():
+    from brain import mergecheck
+    return mergecheck.OK + "; 2 field(s) both sides changed"
+
+
+def test_a_catch_up_that_lost_something_of_main_stops_the_merge(tmp_path):
+    lost = ship.Result(1, "merge-check against origin/main\n  lost     n.yaml: wi-a props.priority: P0\nput each lost "
+                          "line or value back from origin/main", "")
+    hub, fake = _setup(tmp_path, 7, rules=[BEHIND, (r"-m brain merge-check ", lost)])
+    rep = _merger(fake, _gate()).run()
+    assert not rep.ok and rep.done[0]["status"] == "failed" and "wi-a props.priority: P0" in rep.done[0]["reason"]
+    assert hub.pushes == [] and not fake.ran("pr merge")
 
 
 def test_a_public_repos_caught_up_head_is_stamped_before_its_push(tmp_path):

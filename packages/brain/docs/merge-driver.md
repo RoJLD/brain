@@ -99,7 +99,16 @@ against the result. What main brought since the merge base must be in the result
 - **lost**: in the journals, the decision logs (and the fragments of a log kept as one file an entry, `notes/journal/`
   beside `notes/journal.md`), the graph's curated edge files and every `CHANGELOG*.md`, a line main added that the
   result lacks, compared as content (a reordered edge or a CHANGELOG section the merge driver moved is not lost); in
-  a curated node file, a field or prop main changed on a node that the result does not keep;
+  a curated node file, a field or prop main alone changed on a node that the result does not keep;
+- **both changed**: such a field the branch changed too. The resolution had to choose, so it is listed apart, « check it
+  by eye », and fails nothing (`--json`: its row in `lost`, marked `both`). What main alone added or changed inside it
+  is no choice of the branch's: a list's entry (a question in `props.open`) or a mapping's key that the result does not
+  hold is **lost** (its row marked `mains` too), as is the field when a side shows nothing of the node (the branch
+  removed it, a file that does not parse). `brain gate` and `brain merge-ready` say how many fields are to check by eye
+  and name the first ones, and stop on none; `brain ship` says it in the reason of each merge it makes, alone or in a
+  train. « The branch changed it » is read from its value before the newest merge, so a field an earlier merge had
+  dropped reads as changed by both once main changes it again: that earlier merge's own check is the one that says it
+  lost;
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in the branch).
 
@@ -150,7 +159,8 @@ takes this checkout's `FETCH_HEAD` only under four conditions:
 
 It never reads it in place of a fetch it can run, because a PR lands in seconds.
 
-A field both sides changed on a node stays `brain merge-check`'s « check it by eye », never a refusal. A merge that
+A field both sides changed on a node is no refusal of the guard's, even for what main alone added or changed inside it:
+that one stops `brain merge-check`, `brain gate` and `brain merge-ready`. A merge that
 resolved nothing, followed by the branch's own change to a file main moves, passes: GitHub's merge keeps both. The
 override is the owner's: `BRAIN_GUARD_ALLOW=merges:stale`.
 
@@ -175,7 +185,9 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   les-brain-stale-base-ci: a green CI on a stale base is not the merged tree; merge main, the CI runs again). A PR
   behind main on other files only is fresh;
 - **merge-check**: `brain merge-check` (above) on that head against the merge base: nothing main brought up to it is
-  lost, a head that merged an older main included; a no-op for a head that merged nothing;
+  lost, a head that merged an older main included; a no-op for a head that merged nothing. A field both sides changed
+  is said with the check's answer, to check by eye, and stops no merge, but for what main alone added or changed inside
+  it;
 - **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one failed blocks at
   once, and so does a head with no check at all. One still running, none failed and nothing else blocking, is awaited
   (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`
@@ -508,7 +520,11 @@ writes the brief a coordinator hands to a sub-session, so that it edits only wha
   when it is a lot whose live parent is not known on the machine), which also tells the sub-session to sign its
   reports with its own id, read by `brain sessions self`, and
   the shared notes folder (`--notes`, else the desktop app's folder for that session when it exists);
+- the item's prerequisites still open, or merged and not released yet, read as `brain next` reads them;
 - the item's subgraph (every edge in and out, the other node's type, status, title and anchor);
+- for a brainstorm (an item whose title starts with the word, or whose id ends with `-brainstorm`), its context
+  (`python -m brain.speccontext <item|words>`): the lessons, the backlog's neighbours, the features, the vision's parts
+  and the decisions in force;
 - its line of `brain collisions`;
 - how to start: each repo's checkout and default branch (a session card cannot carry a source branch, so the brief
   says how to start from one);
