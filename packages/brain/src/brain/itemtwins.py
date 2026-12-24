@@ -255,7 +255,8 @@ def _unmerged(store: Path, known: set[str]) -> tuple[list[Item], list[str]]:
             notes.append(f"origin did not answer ({why}): its branches are read as last fetched")
         base = _base(top)
         rows = [*(_on_base(top, base, place) if base else []), *_on_branches(top, base, place)]
-        blobs = _blobs(top, list(dict.fromkeys(f"{rev}:{f}" for ref, commit, f in rows for rev in (ref, commit) if rev)))
+        names = dict.fromkeys(f"{rev}:{f}" for ref, commit, f in rows for rev in (ref, commit) if rev)
+        blobs = _blobs(top, list(names))
     except (AuditError, OSError, ValueError) as exc:
         return [], [*notes, f"the other branches could not be read ({str(exc)[:160]}): their items are not compared"]
     out, seen = [], set(known)

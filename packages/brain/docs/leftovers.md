@@ -45,8 +45,9 @@ wins over it.
 
 The sections read are those of `brain leftovers check` (Left, Not done, Follow-up, For whoever continues), and « To file »,
 « Reste », « À déposer », « À classer » and the like in French; a heading, a bold line alone or `Left:` alone on its line,
-as a report sent by message has them. A nested list of ids under a line that names none is one point per id. A code block
-is never read: the plan says which point had one.
+as a report sent by message has them. A nested item is a point of its own when it gives a priority, or when the line above
+only introduces the list (« Two lows: »); else it is the detail of the point above. A code block or a comment is never
+read: the plan says which point had one.
 
 ## What waits, and why
 
@@ -58,7 +59,7 @@ The plan gives each point a state:
 | `waits` | may double something, or may be no item | `--take [NAME:]LINE`, `--take [NAME:]LINE=wi-another-id`, or `--skip` |
 | `named` | is about a node that exists; a closed one is said, since the point is then left nowhere | nothing |
 | `broken` | cannot be filed as written: two ids in one point, an id misspelt, no sentence, a prop of a node that is not there | change the note |
-| `unread` | is no point the command reads: an id no node holds inside another point or outside the sections, a priority given there, `Left: some text` on one line, a code block never closed | write it as an item of the list |
+| `unread` | is no point the command reads: an id no node holds inside another point or outside the sections, a priority given there, `Left: some text` on one line, a heading with nothing under it, a code block never closed | write it as an item of the list |
 
 A point waits when:
 

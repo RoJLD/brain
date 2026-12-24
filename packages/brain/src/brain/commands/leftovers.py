@@ -158,13 +158,31 @@ def _add(args, root: Path, p: followups.Point, given: dict) -> int:
     return item.run(add, root)
 
 
+def _write(args, root: Path, store: Path, new: list, given: dict) -> int:
+    """Each new item, in order; the first one refused stops the rest, and what is on the disk is said."""
+    for p in new:
+        try:
+            refused = _add(args, root, p, given)
+        except (graph.GraphError, OSError, ValueError, *graph.unreadable()) as exc:
+            print(f"brain leftovers file: {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
+            refused = 1
+        if refused:
+            held = leftovers.known_ids([store])   # read from the bytes: a file cut half-way is named, not parsed
+            print(f"brain leftovers file: stopped at {p.id} ({p.ref}); written: "
+                  f"{', '.join(o.id for o in new if o.id in held) or 'none'}; not written: "
+                  f"{', '.join(o.id for o in new if o.id not in held) or 'none'}", file=sys.stderr)
+            return 1
+    print(f"{len(new)} item(s) written, each a proposal; name in its note the id of a point that had none")
+    return 0
+
+
 def run(args, root: Path) -> int:
-    """``brain leftovers file``: the plan, then with --write each new item; the first one refused stops the rest."""
+    """``brain leftovers file``: the plan, then with --write each new item."""
     try:
         given, notes, store = _given(args.prop), _notes(args.notes), _store(args, root)
         registry = modules.registry(store, root)
-        plan = followups.plan(notes, itemtwins.load(store, root), None if registry is None else
-                              {str(m["id"]) for m in registry}, args.take or [], args.skip or [])
+        known = None if registry is None else {str(m["id"]) for m in registry}
+        plan = followups.plan(notes, itemtwins.load(store, root), known, args.take or [], args.skip or [])
     except (followups.FollowupError, OSError, *graph.unreadable()) as exc:
         print(f"brain leftovers file: {exc}", file=sys.stderr)
         return 2
@@ -172,21 +190,9 @@ def run(args, root: Path) -> int:
         print(f"note: {store} is in the main checkout: what --write leaves there, uncommitted, can block its next pull "
               "(a worktree on a branch of its own is the place)")
     print("\n".join(followups.lines(plan, args.write)))
-    new = plan.of("new") if args.write else []
-    for p in new:
-        try:
-            refused = _add(args, root, p, given)
-        except Exception as exc:  # noqa: BLE001 - whatever stops the writer, what it left on the disk is said
-            print(f"brain leftovers file: {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
-            refused = 1
-        if refused:
-            held = graph.node_index(store)
-            print(f"brain leftovers file: stopped at {p.id} ({p.ref}); written: "
-                  f"{', '.join(o.id for o in new if o.id in held) or 'none'}; not written: "
-                  f"{', '.join(o.id for o in new if o.id not in held) or 'none'}", file=sys.stderr)
-            return 1
-    if new:
-        print(f"{len(new)} item(s) written, each a proposal; name in its note the id of a point that had none")
+    new = plan.of("new")
+    if args.write and new and _write(args, root, store, new, given):
+        return 1
     return 1 if plan.left else 0
 
 

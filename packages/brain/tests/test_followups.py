@@ -666,3 +666,103 @@ def test_an_error_after_a_write_says_what_is_on_the_disk(lab, note, run, monkeyp
 def test_a_control_character_is_left_out(lab, note, run):
     assert run(note("## Left\n- wi-lab-retry-lost (P2, S): a cut\x7f upload is\x1b lost\n"), "--write")[0] == 0
     assert held(lab)["wi-lab-retry-lost"]["title"] == "a cut upload is lost"
+
+
+@pytest.mark.parametrize("text,ids", [
+    ("## Left\n- wi-lab-ui-page: what the review left\n  - the legend is cut on a phone (P3, S)\n  - the archive folder is "
+     "never swept (P2, S)\n", ["wi-archive-folder-never-swept", "wi-legend-cut-phone"]),
+    (CLEAN + "  - the legend is cut on a phone (P3, S)\n", ["wi-lab-retry-lost", "wi-legend-cut-phone"]),
+    ("## Follow-ups\n- The bench left two points:\n  - the legend is cut on a phone\n  - wi-lab-retry-lost (P2, S): a cut "
+     "upload is lost\n", ["wi-lab-retry-lost", "wi-legend-cut-phone"]),
+    ("## Follow-ups\n- The bench left two points:\n  - the legend is cut on a phone\n  - the archive folder is never swept\n",
+     ["wi-archive-folder-never-swept", "wi-legend-cut-phone"]),
+])
+def test_no_nested_point_is_swallowed_by_the_one_above(lab, note, run, text, ids):
+    assert run(note(text), "--write")[0] == 0 and sorted(held(lab)) == ids
+
+
+@pytest.mark.parametrize("text", [
+    "## Follow-ups filed\n### On the map\n- the legend is cut on a phone (P3, S)\n",
+    "## Follow-ups\n- There is nothing to file.\n", "## Follow-ups\n- All filed.\n", "## Follow-ups\n- N/A for this lot.\n",
+    "## À déposer\n- Pas de point à déposer.\n", "## À déposer\n- Il ne reste rien à déposer.\n",
+    "## Left\n- the legend of the map is now fixed (P3, S)\n", "## Left\n- the legend is cut (P3, S): resolved by acme/lab#12\n",
+    "## Left\n### Resolved in this lot\n- the legend is cut on a phone (P3, S)\n",
+    "## Left\n- the legend is cut, same cause as in ddr-lab-queue (P0, XL)\n",
+    "## Left\n- the legend is hidden by PR 12 (P0, XL)\n",
+    "## Left\n- wi-lab-retry-lost (P2, S): a cut upload is lost; wi-lab-legend-cut (P3, M): the legend is cut\n",
+    "## Left\n> - the legend is cut on a phone (P3, S)\n",
+])
+def test_what_is_not_clear_either_is_never_written(lab, note, run, text):
+    code, out, err = run(note(text), "--write")
+    assert code == 1 and not held(lab) and not err
+    assert "waits   lot-bench.md:" in out or "broken  lot-bench.md:" in out
+
+
+@pytest.mark.parametrize("text", [
+    "````\n```\n## Left\n- wi-lab-an-example (P2, S): an example of a point\n```\n````\n",
+    "## Left\nnone\n\n    - wi-lab-an-example (P2, S): an example of a point\n",
+])
+def test_an_example_in_code_is_never_written(lab, note, run, text):
+    run(note(text), "--write")
+    assert not held(lab)
+
+
+def test_the_marks_of_a_comment_in_code_hide_nothing(lab, note, run):
+    text = ("## Left\n- wi-lab-retry-lost (P2, S): the page drops `<!--` in a run\n- wi-lab-legend-cut (P3, S): the legend is cut "
+            "on a phone\n- wi-lab-archive-swept (P3, S): the archive keeps `-->` for ever\n")
+    assert run(note(text), "--write")[0] == 0
+    got = held(lab)
+    assert len(got) == 3 and got["wi-lab-retry-lost"]["title"] == "the page drops <!-- in a run"
+
+
+@pytest.mark.parametrize("text", [
+    "## Follow-ups\n### The legend is cut on a phone\n### The archive folder is never swept\n",
+    "**Follow-ups**\n\n**Queue**\n- a cut upload is lost\n", "## Left\n\n## Checks\n- the tests pass\n",
+    "Left: legend cut\n", "Left: none of the archive folders is ever swept\n", "**Left:** auto-retry, colour-scale\n",
+])
+def test_a_point_written_as_a_heading_or_on_one_line_is_listed(lab, note, run, text):
+    code, out, _ = run(note(text), "--write")
+    assert code == 1 and not held(lab) and "unread  lot-bench.md:" in out
+
+
+@pytest.mark.parametrize("line", ["Left: none", "Left: wi-lab-ui-page props.open, now (1)",
+                                  "Left: wi-lab-ui-page (the merge of #505, then its close)", "Left: none [2 unresolved]"])
+def test_the_first_line_of_a_report_is_no_point(lab, note, run, line):
+    assert run(note(line + "\n\n## Left\nnone\n"), "--write")[0] == 0
+
+
+@pytest.mark.parametrize("point,title", [
+    ("- **Left pane freezes on a phone**", "Left pane freezes on a phone"),
+    ("- the names `a~~b` and `c~~d` are swapped", "the names a~~b and c~~d are swapped"),
+    ("- the sweep takes ~~5 s, then ~~10 s on a phone", "the sweep takes ~~5 s, then ~~10 s on a phone"),
+])
+def test_no_word_of_a_point_is_lost(point, title):
+    [p] = followups.points(f"## Follow-ups\n{point}\n", None)
+    assert (p.title, p.files) == (title, True)
+
+
+@pytest.mark.parametrize("words", ["an alert resolved in that path's file is sent again", "a run closed by hand stays open",
+                                   "the fixed width of the page cuts the legend"])
+def test_a_word_like_done_in_the_defect_itself(lab, note, run, words):
+    """Only « closed by » makes it wait: said, never dropped."""
+    code, out, _ = run(note(f"## Left\n- wi-lab-retry-lost (P2, S): {words}\n"), "--write")
+    assert (code, len(held(lab))) == ((1, 0) if "closed by" in words else (0, 1))
+
+
+def test_levels_apart_from_a_reason_are_all_read():
+    [p] = followups.points("## Left\n- wi-lab-a-b (P2 — S — D7): the queue drops it\n", {"D7"})
+    assert (p.priority, p.size, p.module, p.priority_reason) == ("P2", "S", "D7", "")
+
+
+def test_a_file_cut_half_way_does_not_hide_what_is_written(lab, note, run, monkeypatch):
+    real = graph.add_item
+
+    def add(store, nid, *a, **kw):
+        if nid == "wi-lab-legend-cut":
+            (store / "nodes" / f"{nid}.yaml").write_text("- {id: wi-lab-legend-cut, title: \"the leg", encoding="utf-8")
+            raise OSError("no space left")
+        return real(store, nid, *a, **kw)
+    monkeypatch.setattr(graph, "add_item", add)
+    text = CLEAN + "- wi-lab-legend-cut (P3, S): the legend is cut on a phone\n"
+    code, _, err = run(note(text), "--write")
+    assert code == 1 and "stopped at wi-lab-legend-cut" in err and "written: wi-lab-retry-lost" in err
