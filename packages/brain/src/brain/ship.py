@@ -150,22 +150,24 @@ def run(cmd: list[str], cwd: Path | None = None, timeout: float = GIT_TIMEOUT, e
     """The default runner: ``cmd`` run in a process group of its own, with no credential prompt; at the timeout the
     whole tree is stopped (its grandchildren too: a test worker, a credential helper). 127 when it does not start,
     124 when it does not answer in time."""
-    from .formats import _kill_tree
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    from . import proctree
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                env={**(os.environ if env is None else env), **NO_PROMPT}, **group)
+        tree = proctree.Tree(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                             env={**(os.environ if env is None else env), **NO_PROMPT}, **group)
     except (OSError, ValueError) as exc:
         return Result(127, "", f"{cmd[0]}: {exc}")
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_tree(proc)
-        with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
-            proc.communicate(timeout=10)
-        return Result(124, "", f"{Path(str(cmd[0])).name}: no answer in {int(timeout)} s (its process tree stopped)")
-    return Result(proc.returncode, out or "", err or "")
+    with tree:
+        try:
+            out, err = tree.child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            tree.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                tree.child.communicate(timeout=10)
+            return Result(124, "", f"{Path(str(cmd[0])).name}: no answer in {int(timeout)} s (its process tree "
+                                   "stopped)")
+    return Result(tree.child.returncode, out or "", err or "")
 
 
 def _gh() -> str:

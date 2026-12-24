@@ -1,5 +1,6 @@
-"""A child stopped with every process it started (brain.proctree, wi-brain-kill-tree-job-object), and the four modules
-that start and stop theirs through it: brain.formats, brain.depprobes, brain.cbm and brain.nightqueue."""
+"""A child stopped with every process it started (brain.proctree, wi-brain-kill-tree-job-object), and the modules that
+start and stop theirs through it: brain.formats, brain.depprobes, brain.cbm, brain.nightqueue, brain.engineclone,
+brain.ship and brain.targeted (wi-brain-kill-tree-other-callers)."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
-from brain import cbm, depprobes, formats, proctree
+from brain import cbm, depprobes, engineclone, formats, proctree, ship, targeted
 from brain import nightqueue as nq
 from proc_tree import all_gone, holder
 
@@ -419,7 +420,7 @@ def test_on_linux_a_grandchild_that_left_the_group_is_stopped_too(tmp_path):
         assert _nothing_left(pidfile)
 
 
-# --- the four modules that start and stop a child through it ---
+# --- the modules that start and stop a child through it ---
 
 BOUND = 4   # seconds a child has before its module stops it: two Pythons started, on a loaded machine
 
@@ -446,21 +447,29 @@ def _stopped_by_cbm(argv, tmp_path, monkeypatch):
         cbm.Session(start_timeout=BOUND)
 
 
+def _stopped_by_engineclone(argv, tmp_path, monkeypatch):
+    with pytest.raises(subprocess.TimeoutExpired):
+        engineclone.bounded(argv, timeout=BOUND, stdin=subprocess.DEVNULL)
+
+
+def _stopped_by_ship(argv, tmp_path, monkeypatch):
+    r = ship.run(argv, tmp_path, BOUND)
+    assert r.rc == 124 and "its process tree stopped" in r.err
+
+
+def _stopped_by_targeted(argv, tmp_path, monkeypatch):
+    monkeypatch.setattr(targeted, "commands", lambda *a: [(tmp_path, argv)])
+    log = tmp_path / "pytest.log"
+    assert targeted.run_logged(tmp_path, ["tests/test_a.py"], log, BOUND) == (124, True)
+    assert "its process tree killed" in log.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("stopped_by", [_stopped_by_formats, _stopped_by_depprobes, _stopped_by_nightqueue,
-                                        _stopped_by_cbm], ids=lambda f: f.__name__.removeprefix("_stopped_by_"))
+                                        _stopped_by_cbm, _stopped_by_engineclone, _stopped_by_ship,
+                                        _stopped_by_targeted], ids=lambda f: f.__name__.removeprefix("_stopped_by_"))
 def test_a_module_that_stops_its_child_leaves_nothing_behind(tmp_path, monkeypatch, stopped_by):
     pidfile = tmp_path / "held.pid"
     stopped_by(_restarter(pidfile), tmp_path, monkeypatch)
     if not pidfile.exists():
         pytest.skip("the machine was too loaded for the child to start within its bound")
     assert _nothing_left(pidfile)
-
-
-def test_formats_keeps_the_kill_other_modules_call(tmp_path):
-    """brain.engineclone, brain.ship and brain.targeted start a plain Popen and call brain.formats._kill_tree(proc)."""
-    pidfile = tmp_path / "held.pid"
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    proc = subprocess.Popen([sys.executable, "-c", holder(pidfile)], stdin=subprocess.DEVNULL, **group)
-    _wait_for(pidfile)
-    formats._kill_tree(proc)
-    assert proc.wait(timeout=30) is not None and _nothing_left(pidfile)
