@@ -55,6 +55,15 @@ class HostedError(ValueError):
     """A project's backlog that cannot be resolved: a bad key, a host that is not loaded, a cycle, no store."""
 
 
+class NoStoreError(HostedError):
+    """A host whose ``store`` holds no schema here (not checked out on this machine, most often): the registry is right,
+    and nothing of the slice can be read."""
+
+    def __init__(self, project: str, host: str, store: Path):
+        super().__init__(f"project {project}: its host {host} has no graph store at {store.as_posix()}")
+        self.store = store
+
+
 @dataclass
 class Scope:
     """Where a project's backlog lives: ``store``, the items ``where`` keeps (None: every one), the ``host`` whose
@@ -276,9 +285,10 @@ def chain_errors(loaded: dict[str, projects.Project], root: Path | None = None) 
             continue
         try:
             scope_of(p, root)
+        except NoStoreError:
+            continue
         except HostedError as exc:
-            if "has no graph store" not in str(exc):
-                out.append(str(exc))
+            out.append(str(exc))
     return out
 
 
@@ -297,7 +307,7 @@ def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str])
     if entry is None:   # its own store, as before (a missing one too: the resolver everywhere refuses it later)
         store = projects.stores_of(p)[0]
         if len(seen) > 1 and not (store / "schema.yaml").is_file():
-            raise HostedError(f"project {seen[0]}: its host {p.name} has no graph store at {store.as_posix()}")
+            raise NoStoreError(seen[0], p.name, store)
         repos, unread = _repos(p)
         return Scope(p.name, store, None, "", seen, repos, p.root, p.lifecycle, unread)
     found = errors(f"project {p.name}", entry)
@@ -331,7 +341,7 @@ def _in_store(p: projects.Project, host: projects.Project, ref: str, where: dict
                           + ", ".join(projects._rel(s, host.root) for s in projects.stores_of(host)) + ")")
     store = stores[wanted]
     if not (store / "schema.yaml").is_file():
-        raise HostedError(f"project {p.name}: its host {host.name} has no graph store at {store.as_posix()}")
+        raise NoStoreError(p.name, host.name, store)
     (own, unread), (theirs, up) = _repos(p), _repos(host)
     return Scope(p.name, store, where, host.name, [*seen, host.name], _merged_repos(own, theirs), host.root,
                  host.lifecycle, [*unread, *up])

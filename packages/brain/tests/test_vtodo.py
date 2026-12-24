@@ -4,11 +4,12 @@ mapping, RFC 5545's rules on dates, folding and escaping, and what never leaves 
 import itertools
 import json
 import os
+import subprocess
 import sys
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
-from brain import agenda, cli, faults, tasks, vtodo
+from brain import agenda, cli, faults, projects, tasks, vtodo
 
 STAMP = datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)
 KEPT = "left out, their class keeps them in the brain (brain scopes, brain classes)"
@@ -530,6 +531,71 @@ def test_a_withheld_projects_items_in_another_store_are_left_out(brain, capsys, 
     code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
     assert code == 0 and "UID:wi-lab" in out and "2 task(s) left out" in err
     assert not any(word in out + err for word in ("roses", "bill", "purse", "garden"))
+
+
+HOST = ("purse: {root: ../purse,", "purse: {root: ../purse, backlog: {in: %s, where: {repo: purse}},")
+
+
+@pytest.mark.parametrize("strict", ["0", "1"])
+@pytest.mark.parametrize("session", [False, True])
+def test_a_host_that_is_not_on_this_machine_puts_nothing_in_doubt(brain, capsys, monkeypatch, strict, session):
+    registry = brain / "lab" / "projects.yaml"
+    _swap(registry, HOST[0], HOST[1] % "acme")
+    with registry.open("a", encoding="utf-8") as fh:
+        fh.write("acme: {root: ../acme, parent: pro}\n")
+    monkeypatch.setenv("BRAIN_STRICT", strict)
+    if session:
+        monkeypatch.setenv("CLAUDECODE", "1")
+    for scope in (["--project", "lab"], ["--all"]):
+        code, out, err = _run(capsys, "--ics", "-", *scope)
+        assert code == 0 and "UID:wi-lab" in out and "backlog" not in err
+    (brain / "acme" / "notes" / "graph" / "nodes").mkdir(parents=True)   # a graph with no schema: read all the same
+    code, out, err = _run(capsys, "--ics", "-", "--all")
+    assert code == 1 and out == "" and "a hosted project's backlog cannot be resolved" in err
+    assert ("(project purse: its host acme" in err) != session and ("purse" in err) != session
+
+
+@pytest.mark.parametrize("host", ["nowhere", "lab:other/graph", "purse"])
+def test_a_backlog_that_cannot_be_resolved_refuses_and_names_its_project_to_the_owner(brain, capsys, monkeypatch, host):
+    _swap(brain / "lab" / "projects.yaml", HOST[0], HOST[1] % host)
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 1 and out == "" and "(project purse: " in err and "what is confidential cannot be told" in err
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 1 and out == "" and "what is confidential cannot be told" in err and "purse" not in err
+    for view in ("--week", "--review"):   # the agenda reads nothing it cannot tell apart
+        code, out, err = _run(capsys, view, "--project", "lab")
+        assert code == 0 and agenda.UNRESOLVED in out and "wi-lab" not in out and "purse" not in out + err
+
+
+def test_hosted_items_stay_out_of_a_session_and_of_the_file_in_a_worktree_too(brain, capsys, monkeypatch):
+    lab = brain / "lab"
+    (lab / "notes" / "graph" / "nodes" / "work.yaml").write_text("".join(f"- {{{x}}}\n" for x in (
+        _task("wi-lab", "Order the glassware", "typology: life"),
+        _task("wi-bill", "Pay the invented bill", "typology: life, repo: purse, due: 2026-12-01"))), encoding="utf-8")
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
+    ada = ["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "-A"], [*ada, "commit", "-q", "-m", "one"],
+                 ["worktree", "add", "-q", str(brain / "trees" / "one"), "-b", "one"]):
+        subprocess.run(["git", "-C", str(lab), *args], check=True, capture_output=True, timeout=60)
+    for folder in (lab, brain / "trees" / "one"):
+        monkeypatch.delenv("CLAUDECODE", raising=False)
+        monkeypatch.chdir(folder)
+        code, out, err = _run(capsys, "--ics", "-")
+        assert code == 0 and "UID:wi-lab" in out and "bill" not in out + err and "1 task(s) left out" in err
+        assert "wi-bill" in _run(capsys, "--week")[1]   # the owner's own terminal shows it
+        monkeypatch.setenv("CLAUDECODE", "1")
+        for view in ("--week", "--review"):
+            code, out, err = _run(capsys, view)
+            assert code == 0 and "bill" not in out + err and "1 task(s) of the personal sphere left out" in out
+
+
+def test_a_notes_home_keeps_its_floor_at_the_registrys_folder(brain):
+    """``kind: knowledge`` takes the registry's folder as its root when it names none (brain.projects.knowledge)."""
+    with (brain / "lab" / "projects.yaml").open("a", encoding="utf-8") as fh:
+        fh.write("jotter: {kind: knowledge, parent: drawer}\nold: {status: archived}\nshelf: {access: read}\n")
+    found = projects.declared(brain / "lab")
+    assert found["jotter"].root.resolve() == (brain / "lab").resolve() and not {"old", "shelf"} & set(found)
 
 
 def test_a_project_that_is_not_here_stops_no_export(brain, capsys):

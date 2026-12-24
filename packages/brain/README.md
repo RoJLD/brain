@@ -1129,8 +1129,8 @@ brain agenda --review --all --json       # as data: each project's goals, waitin
 scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
 the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
-said (a project under such a class floor; every store it lists, wherever else it is listed; a store `config.json`
-classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
+said (a project under such a class floor; every store it lists, wherever else it is listed; the items it keeps in
+another project's store, by its `backlog:`; a store `config.json` classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
 written, for there is no task, a store does not parse (the file would be partial), or `BRAIN_STRICT=1 brain check --all`
 finds an error in `config.json`'s keys, its classes, the registry or the scope tree, and what is confidential cannot be
 told (any error refuses, one that touches no class too: the choice is not to guess which matters); an export before stays as it was, and the command says so. Keep FILE out of a git checkout,

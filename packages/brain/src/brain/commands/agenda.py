@@ -19,7 +19,7 @@ USAGE = """\
                  more than seven days, the icebox in the first week of a month
   brain agenda --ics FILE [--project P | --scope REF | --all]   the tasks as an iCalendar file (VTODO, docs/formats.md,
                  « Task fields ») for a calendar application to read; - prints it. What is confidential or stricter (a
-                 project's floor, a store's class) is left out
+                 project's floor, its items in another project's store, a store's class) is left out
 """
 
 

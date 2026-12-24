@@ -565,13 +565,14 @@ def stores_of(p: Project) -> list[Path]:
 def declared(root: Path | None = None) -> dict[str, Project]:
     """Every entry of the registry with its place and its stores, the ones :func:`load` skips included (read only, ended,
     a notes home, an invalid access, refused at a shared root), for a read that must know whose a folder is and never
-    walks into it. A tenant mount and a malformed entry have none (check() names the latter), nor has a skipped entry that
-    names no root (a valid read-only or ended one): the default root is the registry's own folder, never its place."""
+    walks into it. A tenant mount and a malformed entry have none (check() names the latter), nor has a read-only
+    or an ended one that names no root: the default root is the registry's own folder, never its place (it is a notes
+    home's)."""
     f, out = registry_file(root), {}
     for name, entry in raw(root).items():
         if f is None or is_mount(entry) or not (entry is None or isinstance(entry, dict)):
             continue
-        if _skipped(entry) and "root" not in entry:
+        if (is_read_only(entry) or is_tombstone(entry)) and "root" not in (entry or {}):
             continue
         try:
             out[str(name)] = _project(str(name), entry or {}, _resolve_root(str((entry or {}).get("root") or "."),

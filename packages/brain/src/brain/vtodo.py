@@ -45,7 +45,7 @@ from pathlib import Path
 
 import yaml
 
-from . import agenda, classes, config, faults, gestures, hosted, jsonld, paths, projects, schema, scopes, tasks
+from . import agenda, classes, config, faults, gestures, hosted, jsonld, projects, schema, scopes, tasks
 
 PRODID = "-//brain//brain agenda --ics//EN"
 FOLD = 75   # octets a line holds at most, its line break left out (3.1)
@@ -263,13 +263,14 @@ def _trusted(root: Path | None) -> config.Config:
     return cfg
 
 
-def _slices(reg: dict[str, projects.Project], names: Iterable[str], root: Path | None) -> list[hosted.Scope]:
+def _slices(names: Iterable[str], root: Path | None) -> list[hosted.Scope]:
     """The items the hosted projects among ``names`` keep in another project's store (brain.hosted): the host's own
     class says nothing of them. ClassError when one cannot be resolved."""
     try:
-        return [hosted.scope_of(reg[n], root) for n in sorted(names) if n in reg and reg[n].backlog is not None]
-    except hosted.HostedError:
-        raise classes.ClassError("a hosted project's backlog cannot be resolved: what is confidential cannot be told "
+        return agenda.slices(names, root)
+    except hosted.HostedError as exc:
+        why = "" if gestures.agent_session() else f" ({exc})"
+        raise classes.ClassError(f"a hosted project's backlog cannot be resolved{why}: what is confidential cannot be told "
                                  "(BRAIN_STRICT=1 brain check --all)") from None
 
 
@@ -292,7 +293,7 @@ def _may_leave(projs: list[projects.Project], root: Path | None) \
             out.append(p if mine == every else replace(p, stores=mine))
         if len(mine) < len(every):
             said.append(f"{len(every) - len(mine)} store(s) of {p.name}" if mine else p.name)
-    return out, said, _slices(reg, names | unseen, root)
+    return out, said, _slices(names | unseen, root)
 
 
 # --- the file ---------------------------------------------------------------------------------------------------------
@@ -300,12 +301,11 @@ def _may_leave(projs: list[projects.Project], root: Path | None) \
 def _part(read: agenda.Read, slices: list[hosted.Scope]) -> dict:
     """The tasks of a project the file holds: those whose status VTODO has a word for, but the ones a withheld project
     keeps in one of its stores (``slices``), counted."""
-    at = {projects._norm(x) for s in read.project.stores for x in (s.resolve(), paths.main_twin(s.resolve()))}
-    held = [s for s in slices if projects._norm(s.store.resolve()) in at]
-    found = [n for _, n in sorted(read.store.nodes.items()) if str(n.get("status")) in STATUS
-             and tasks.is_task(n, read.cat, read.project.lifecycle)]
-    mine = [n for n in found if not any(s.keep(n) for s in held)]
-    return {"tasks": mine, "tasks_kept": len(found) - len(mine)}
+    def ours(nodes: Iterable[dict]) -> list[dict]:
+        return [n for n in sorted(nodes, key=lambda n: str(n["id"])) if str(n.get("status")) in STATUS
+                and tasks.is_task(n, read.cat, read.project.lifecycle)]
+    st, held = agenda.split(read.project, read.store, slices)
+    return {"tasks": ours(st.nodes.values()), "tasks_kept": len(ours(held))}
 
 
 def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict:
@@ -315,7 +315,7 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None) -> dict
     ClassError when what is confidential cannot be told (:func:`_trusted`)."""
     may, kept, slices = _may_leave(list(projs), root)
     doc = agenda.collect(may, root, more=lambda read: _part(read, slices))
-    out: dict = {"tasks_kept": sum(p.get("tasks_kept", 0) for p in doc["projects"]),
+    out: dict = {"tasks_kept": sum(p.get("tasks_kept", 0) + p["tasks_left_out"] for p in doc["projects"]),
                  "tasks": [], "left_out": doc["left_out"], "kept": kept, "twice": [], "unread": [], "errors": {},
                  "stores_left_out": sum(p["left_out"] for p in doc["projects"]), "seen": len(doc["projects"]),
                  "broken": [p["project"] for p in doc["projects"] if p["error"] and p["error"] not in agenda.AWAY]}
