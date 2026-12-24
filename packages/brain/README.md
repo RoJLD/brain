@@ -42,7 +42,7 @@ What it does, every command reading files and git, never a model:
   logged, idempotent);
 - **the machine**: its profile (`brain profile`, alias `brain doctor`: Lite, Default, Recommended, Custom), what runs
   for the Brain costs (`brain resources`: CPU, memory, disk, network, the sessions' processes, the containers, the
-  stores, the tokens today and the quota), stacks started on demand (`brain up|down|health`), permissions rendered for
+  stores, the tokens today and the quota), stacks started on demand (`brain up|down|health`; their keys: [`docs/stacks.md`](docs/stacks.md)), permissions rendered for
   Claude Code (`brain permissions`);
 - **Claude Code**: the hooks and guards under `src/brain/adapters/claude/hooks/` (rules injection, capture, the
   PreToolUse guards: production checkouts, the owner's own actions, a session's Remote Control and permission mode,
@@ -2184,9 +2184,6 @@ Turned off, the session start reads the rules as before at once: `inject-rules.s
 the level hooks and the job are registered only while it is on.
 
 ## Schedules and the alerts pass
-
-To replace a part of the alerting by another tool: [docs/alerts.md](docs/alerts.md). What each key of a stack does:
-[docs/stacks.md](docs/stacks.md).
 
 A project's `schedules:` entry in the registry declares the brain commands a machine's scheduler runs, `{name:
 {command, every, at, days, at_logon, machines, timeout, enabled, visible, floor}}`, with `days` the days `at` runs on

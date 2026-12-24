@@ -15,15 +15,16 @@ acme:
 ```
 
 A name is lowercase letters, digits, `.`, `_` and `-`, unique across every project of the registry (`code-index` is
-reserved). `start` and one health check are required. **An unknown key refuses the whole registry of stacks**: `brain
-up`, `down` and `health` exit 2 until it is removed.
+reserved). `start` and one health check are required. **An unknown key of a stack, of its `health` or of its
+`placement` refuses the whole registry of stacks**: `brain up`, `down` and `health` exit 2 until it is removed. A
+mistake in the tier keys or under `index` does not: `brain check --all` and `brain index` say it.
 
 ## Running it
 
 | Key | Default | What it does |
 |---|---|---|
 | `start` | required | the command that starts it: a list of arguments, or a string split as a POSIX shell would (write a Windows path as a list). No shell runs it |
-| `health` | required | `urls` (one or a list) and `cmd`, at least one of them. Healthy means every URL answers below 400 (3 s each) and `cmd` exits 0 (15 s) |
+| `health` | required | `urls` (one or a list) and `cmd`, at least one of them. Healthy means every URL answers below 400 (3 s each) and `cmd` exits 0 (15 s). A session's start gives them less: 0.5 s and 1 s, 1.5 s for all the watched stacks |
 | `timeout` | `120` | the seconds `brain up` gives the start and the wait for health together; also the limit of `stop` |
 | `stop` | none | the command `brain down` runs; without it, `brain down` leaves the stack alone |
 | `logs` | none | a command run only when the stack is not healthy in time: its last line that looks like an error is added to the failure |
@@ -40,8 +41,8 @@ it is named with `--force`.
 
 | Key | Default | What it does |
 |---|---|---|
-| `watch` | `false` | `true`: `brain health` without a name checks it, a session's start says when it is down, and it raises an alert when `DOWN` or `STALE` ([alerts.md](alerts.md)) |
-| `open` | none | the page a person opens (`http://127.0.0.1`, `http://localhost` or `https://`, no user or password), listed by `brain modules --entries` ([modules.md](modules.md)). Never probed. A bad one does not stop the stack: `brain check --all` refuses it |
+| `watch` | `false` | `true`: `brain health` without a name checks it, a session's start says when it is down, and `brain alerts` raises an alert when it is `DOWN` or `STALE` |
+| `open` | none | the page a person opens (`http://127.0.0.1`, `http://localhost` or `https://`, no user or password). `brain modules --entries` gives it for a module whose `entry` names this stack ([modules.md](modules.md)). Never probed. A bad one does not stop the stack: `brain check --all` refuses it |
 
 ## Where it runs
 
@@ -54,14 +55,15 @@ it is named with `--force`.
 ## Its tier
 
 These keys place the stack in the profiles (`brain.tiers`, `brain profile`); they never change how it starts. Without
-them it runs in every profile, and `brain check --all` refuses it.
+them it runs in every profile, and `brain check --all` refuses it. `provides`, `requires` and `recommend_when` are
+**lists**: `requires: docker` without brackets is read as no requirement, and only `brain check --all` says so.
 
 | Key | What it does |
 |---|---|
-| `class` | `core`, `extra` or `service` (a resident process). A `core` stack cannot be turned off and has no fallback |
+| `class` | `core`, `extra` or `service` (a resident process). A `core` stack cannot be turned off, has no fallback, and its `profile` is `lite` |
 | `profile` | the profile that brings it in: `lite`, `default`, `recommended` or `custom` (only when the owner turns it on). One outside this machine's profile that is not up is `OFF`, never a failure |
 | `provides` | what it gives, in a few words: shown, not computed with |
-| `requires` | what the machine must have: a fact of `brain doctor` (`docker`, `node`, `gpu`) or `env:NAME`. One missing keeps it out of Recommended and shows its fallback |
+| `requires` | what the machine must have: a fact of `brain doctor` (`docker`, `node`, `gpu`) or `env:NAME`. One missing keeps it out of Recommended; `brain profile` then shows its fallback when the stack is on, `unavailable` when it is off |
 | `resources` | its estimated cost: `ram_mb`, `disk_mb`, `disk_gb`, `vram_gb` |
 | `fallback` | what replaces it, in words; required unless `core` |
 | `recommend_when` | for `profile: recommended` only, required there: clauses that must all hold (`docker`, `not wsl`, `memory_gb >= 7`); `[]` means always |
