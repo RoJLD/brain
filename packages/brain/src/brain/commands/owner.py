@@ -24,9 +24,10 @@ USAGE = """\
   brain owner show [--reach everywhere|own|personal] [--section ID] [--json]   {owner}'s card (notes/owner/card.yaml
                  of the personal brain) as a session at that reach receives it (default own: a session of {owner}'s
                  own projects; everywhere: an employer's too), the known fields left out named; then, at own and
-                 personal only, the push-back's state on this machine and the dossier's sections (notes/owner/dossier/
-                 at the repo's root: --project for another's) by state; --section: one section's lines, never a
-                 confidential one's; exit 1 on a file that breaks its format, 2 on --section at everywhere
+                 personal, the push-back's state on this machine and, at personal only, the dossier's sections
+                 (notes/owner/dossier/ at the repo's root: --project for another's) by state; --section: one
+                 section's lines, never a confidential one's; exit 1 on a file read at that reach that breaks its
+                 format, 2 on --section below personal
   brain owner check [--json]   the card and the dossier against their formats: an error (exit 1) on a schema, a
                  person members.yaml does not hold, an amount of money in a constraint, a class under its section's
                  floor, a confidential section tracked by git in clear, another file in the dossier's folder, a
@@ -57,10 +58,10 @@ def register(sub, ctx) -> None:
     s = sp.add_parser("show", help="the card as a session receives it, and the dossier's sections by state")
     s.add_argument("--reach", choices=owner.REACHES, default=owner.OWN,
                    help="where the session runs: everywhere (an employer's project included: the level and the way of "
-                        "working, no dossier), own (the default), personal (the personal sphere: the keys this engine "
-                        "does not know too)")
+                        "working), own (the default: the whole card), personal (the personal sphere: the dossier too, "
+                        "and the keys this engine does not know)")
     s.add_argument("--section", metavar="ID", help="one section of the dossier, its lines when its class allows it; "
-                                                   "refused at the reach everywhere")
+                                                   "refused below the reach personal")
     s.add_argument("--json", action="store_true")
     c = sp.add_parser("check", help="the card and the dossier against their formats (exit 1 on an error)")
     c.add_argument("--json", action="store_true")
@@ -214,9 +215,11 @@ def _section(args, root: Path) -> int:
 def _check(args, root: Path) -> int:
     from .. import owner
     card, entries, strays = owner.check(root, owner.today())
-    docs = [card, *(e.doc for e in entries)]
-    errors = list(dict.fromkeys(e for d in docs for e in d.errors)) + strays   # an unread folder: one for all
-    warnings = [w for d in docs for w in d.warnings]
+    # the card's in full; a section's without a quote of its file, this command taking no reach; an unread folder: one
+    # error for all
+    said = [x for e in entries for x in owner.unquoted(e.doc, e.doc.errors)]
+    errors = list(dict.fromkeys(card.errors + said)) + strays
+    warnings = card.warnings + [x for e in entries for x in owner.unquoted(e.doc, e.doc.warnings)]
     files = card.present + sum(map(owner.is_there, entries))
     if args.json:
         print(json.dumps({"files": files, "errors": errors, "warnings": warnings}, indent=2, ensure_ascii=False))

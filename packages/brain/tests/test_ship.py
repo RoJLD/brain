@@ -40,6 +40,8 @@ class Fake:
 
     def __init__(self, tmp: Path, rules=None):
         self.calls: list[list[str]] = []
+        self.cwds: list = []   # each call's folder
+        self.envs: list = []
         self.tmp = tmp
         self.rules = list(rules or [])
         self.at: dict[str, str] = {}   # scratch worktree -> the commit it was added at
@@ -47,6 +49,8 @@ class Fake:
     def __call__(self, cmd, cwd=None, timeout=0, env=None):
         cmd = [str(c) for c in cmd]
         self.calls.append(cmd)
+        self.cwds.append(cwd)
+        self.envs.append(env or {})
         line = " ".join(Path(cmd[0]).stem if i == 0 else c for i, c in enumerate(cmd))
         if "worktree add" in line:
             scratch, commit = cmd[-2], cmd[-1]
@@ -176,7 +180,8 @@ def _setup(tmp_path, *prs, rules=(), **kw):
 
 def _merger(fake, gate=None, batch=5, suite=None, **kw):
     kw = {"say": lambda line: None, "is_public": lambda repo: False, "sleep": lambda s: None, "ci_wait": 0,
-          "gate_wait": 0, "release": lambda top, merged_at, commit: [], **kw}   # the claim step: its own tests below
+          "gate_wait": 0, "workers": 1, "modules": lambda top: 4,   # the workers, the claim step: their own tests below
+          "release": lambda top, merged_at, commit: [], **kw}
     return ship.Merger(fake, gate or _gate(), suite or _suite_at(fake), batch, **kw)
 
 
@@ -305,12 +310,379 @@ def test_an_up_to_date_pr_is_checked_and_merged_at_the_head_the_gate_saw(tmp_pat
     assert rep.ok and [d["status"] for d in rep.done] == ["merged"], rep.done
     assert fake.ran("merge-base --is-ancestor origin/main HEAD") and not hub.pushes
     assert fake.ran(f"pr merge 7 --repo acme/lab --merge --match-head-commit {HEAD}")
-    assert fake.ran(r"-m brain test --changed origin/main --repo-dir .* --strict$") and not fake.ran("merge-check")
+    assert fake.ran(r"-m brain test --changed origin/main --repo-dir .* --strict --json$")
+    assert not fake.ran("merge-check")
     assert rep.suites and rep.suites[0]["prs"] == [7] and rep.suites[0]["result"] == "pass"   # the partial batch
     e = ship.entries()[0]
     assert e["status"] == "merged" and e["head"] == HEAD and e["merged"] == _sha(101)
     assert mergeready.stamp_path("acme/lab", HEAD).is_file()   # the gate's own stamp, for the head merged
     assert not any(Path(p).exists() for p in fake.at)   # the scratch worktrees removed
+
+
+SAID = {"head": HEAD, "suite_size": 4, "ran": 4, "rc": 0}   # brain test --json's answer after the whole suite
+
+
+@pytest.mark.parametrize("trees, runs", [({}, []), ({_sha(101): "f" * 40}, [_sha(101)])], ids=["same", "moved"])
+def test_a_pr_whose_checks_ran_the_whole_suite_has_no_second_one_on_the_same_tree(tmp_path, trees, runs):
+    """wi-brain-train-parallel-proof, one by one: the base moved between the checks and the merge, the suite runs."""
+    hub, fake = _setup(tmp_path, 7, rules=[
+        (r"brain test --changed", ship.Result(0, json.dumps(SAID))),
+        (r"rev-parse --verify HEAD", ship.Result(0, HEAD + "\n")),
+        (r"rev-parse --verify \w+\^\{tree\}", lambda c, w: ship.Result(
+            0, trees.get(c[-1].split("^")[0], "e" * 40) + "\n"))])
+    rep = _merger(fake).run()
+    assert rep.ok and rep.suites[0]["result"] == "pass"
+    assert [c[-1] for c in fake.calls if c[0] == "pytest-suite"] == runs
+    assert ("not run again" in rep.suites[0]["detail"]) is not runs
+
+
+@pytest.mark.parametrize("answer, whole", [
+    (ship.Result(0, json.dumps(SAID)), True),
+    (ship.Result(1, json.dumps(SAID)), False),                                    # brain test itself failed
+    (ship.Result(0, json.dumps({**SAID, "rc": 1})), False),
+    (ship.Result(0, json.dumps({**SAID, "ran": 3})), False),                      # a part of the suite
+    (ship.Result(0, json.dumps({**SAID, "head": NEW})), False),                   # another commit's
+    (ship.Result(0, json.dumps({**SAID, "suite_size": 0, "ran": 0})), False),     # no suite: nothing passed
+    (ship.Result(0, json.dumps({**SAID, "suite_size": True, "ran": True})), False),
+    (ship.Result(0, json.dumps({k: v for k, v in SAID.items() if k != "ran"})), False),
+    (ship.Result(0, ""), False), (ship.Result(0, "[]"), False), (ship.Result(0, "no json"), False)])
+def test_only_a_plain_answer_says_the_whole_suite_passed(answer, whole):
+    assert ship.ran_whole(answer, HEAD, 4) is whole
+
+
+@pytest.mark.parametrize("modules", [3, 5, 0])
+def test_an_answer_that_counts_the_suite_otherwise_than_the_merger_is_no_whole_suite(modules):
+    """In the engine's repo the answer comes from the PR's own code: one that leaves a module out would hide it."""
+    assert ship.ran_whole(ship.Result(0, json.dumps(SAID)), HEAD, modules) is False
+
+
+def test_the_merger_counts_the_suites_modules_itself(make_repo, tmp_path):
+    repo = make_repo("lab", {"pyproject.toml": "[project]\nname='p'\n", "tests/test_a.py": "", "tests/test_b.py": "",
+                             "tests/helper.py": ""})
+    assert ship.default_modules(repo) == 2 and ship.default_modules(tmp_path / "gone") == 0
+
+
+def test_an_unknown_head_never_has_a_whole_suite():
+    assert ship.ran_whole(ship.Result(0, json.dumps({**SAID, "head": ""})), "", 4) is False
+
+
+def test_two_trees_that_cannot_be_read_are_not_one_tree(tmp_path):
+    m = _merger(Fake(tmp_path, [(r"rev-parse", ship.Result(128, "", "bad object"))]))
+    m.whole.add(HEAD)
+    m.proved(tmp_path, _sha(101), HEAD)
+    assert m.known == {}
+
+
+def test_a_merger_that_lost_its_lock_answers_no_known_suite(tmp_path):
+    m = _merger(Fake(tmp_path))
+    m.known[_sha(101)] = HEAD
+    assert m.run_suite(tmp_path, _sha(101))[0] == "pass"
+    m.lock = type("Lost", (), {"lost": "taken"})()
+    with pytest.raises(filelock.LockError):
+        m.run_suite(tmp_path, _sha(101))
+
+
+def test_a_culprit_is_confirmed_on_its_parent_as_the_machine_is_now(tmp_path):
+    """A disk that filled up since the proof: every suite is red, the parent's too, though a proof had passed it."""
+    hub, fake = _setup(tmp_path, 1, 2)
+    m = _merger(fake, suite=_suite_at(fake, bad=lambda sha: True))
+    m.known[_sha(101)] = HEAD
+    rep = m.run()
+    assert rep.suites[0]["culprit"] is None and "red before #2's merge" in rep.suites[0]["detail"]
+    assert [c[-1] for c in fake.calls if c[0] == "pytest-suite"] == [_sha(102), _sha(102), _sha(101)]
+
+
+def test_brain_tests_own_json_says_a_whole_suite(make_repo, capsys):
+    """The real answer of brain test --strict --json, which :func:`brain.ship.ran_whole` reads: no map, so the whole
+    suite runs."""
+    repo = make_repo("lab", {"src/p/__init__.py": "", "src/p/a.py": "X = 1\n",
+                             "pyproject.toml": "[project]\nname='p'\n",
+                             "tests/test_a.py": "def test_a():\n    assert True\n"})
+    head = run_git(repo, "rev-parse", "HEAD").strip()
+    make_repo.write(repo, {"src/p/a.py": "X = 2\n"})
+    assert cli.main(["test", "--changed", "--repo-dir", str(repo), "--strict", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out)["complete"] is False and ship.ran_whole(ship.Result(0, out), head, 1)
+
+
+# --- the workers (wi-brain-train-parallel-proof) ---
+
+
+@pytest.fixture
+def pool(monkeypatch):
+    """A machine of 16 logical processors; ``pool(n)`` holds n of its test workers from outside."""
+    monkeypatch.setattr(ship.testpool, "logical", lambda: 16)
+    clock = [0.0]
+    monkeypatch.setattr(ship.testpool.take, "__kwdefaults__", {
+        **ship.testpool.take.__kwdefaults__, "clock": lambda: clock[0],
+        "sleep": lambda s: clock.__setitem__(0, clock[0] + max(s, 0.01))})
+
+    def hold(n: int) -> None:
+        ship.testpool.take(n, 16, what="another session's suite")
+    hold.clock = clock
+    return hold
+
+
+@pytest.mark.parametrize("processors, n", [(16, 8), (32, 8), (6, 3), (3, 1), (1, 1)])
+def test_a_merger_tests_on_half_the_processors_eight_at_most(tmp_path, monkeypatch, processors, n):
+    monkeypatch.setattr(ship.testpool, "logical", lambda: processors)
+    hub, fake = _setup(tmp_path, 7)
+    assert _merger(fake, workers=None).run().ok
+    end = rf" -n {n} --slot-wait 300$" if n > 1 else r" --strict --json$"
+    assert fake.ran(r"-m brain test --changed .*" + end)
+    assert fake.ran(rf"^pytest-suite {_sha(101)}" + (rf" -n {n}$" if n > 1 else "$"))
+    assert len(fake.ran("-c import xdist")) == (n > 1)   # asked once
+
+
+def test_without_xdist_the_tests_run_on_one_process_and_it_is_said_once(tmp_path):
+    hub, fake = _setup(tmp_path, 7, 8, rules=[(r"-c import xdist", ship.Result(1, "", "No module named 'xdist'"))])
+    said = []
+    assert _merger(fake, workers=8, batch=1, say=said.append).run().ok
+    assert not fake.ran(r" -n \d") and len([x for x in said if "pytest-xdist is not in" in x]) == 1
+    assert len(fake.ran("-c import xdist")) == 1
+
+
+def _said(rc: int, workers: int = 4, **more) -> ship.Result:
+    """brain test --json's answer after a run on ``workers``, pytest's report on stderr."""
+    out = json.dumps({**SAID, "rc": rc, "slot": {"workers": workers}, **more})
+    return ship.Result(rc, out, "1 failed" if rc else "")
+
+
+def _own_sources(m) -> None:
+    """The merger's environment of a test run names the checkout it is for (its sources come first)."""
+    m._env = lambda where: {"FOR": str(where)}
+
+
+def _folders(fake, pattern: str) -> list[tuple[str, bool]]:
+    """(the commit checked out there, whether the folder is a scratch worktree) of each call of ``pattern``, whose
+    environment is that folder's (:func:`_own_sources`)."""
+    at = [w for c, w in zip(fake.calls, fake.cwds, strict=True) if re.search(pattern, " ".join(c))]
+    assert at == [Path(e["FOR"]) for c, e in zip(fake.calls, fake.envs, strict=True) if re.search(
+        pattern, " ".join(c))]
+    return [(fake.at.get(str(Path(w)), "?"), Path(w).parent == ship.scratch_root()) for w in at]
+
+
+@pytest.mark.parametrize("alone, status", [(0, "merged"), (1, "failed"), (124, "failed"), (127, "failed")])
+def test_targeted_tests_red_on_several_workers_are_decided_by_one_process(tmp_path, alone, status):
+    hub, fake = _setup(tmp_path, 7, rules=[(r"brain test --changed .* -n 4 ", _said(1)),
+                                           (r"brain test --changed", ship.Result(alone, "", "alone"))])
+    said = []
+    m = _merger(fake, workers=4, say=said.append)
+    _own_sources(m)
+    rep = m.run()
+    assert rep.done[0]["status"] == status and len(fake.ran(r"brain test --changed")) == 2
+    assert [x for x in said if "red on 4 worker(s) (1 failed): once more on one process" in x]
+    # in a worktree of its own, at the commit under test, removed after
+    first, second = [w for c, w in zip(fake.calls, fake.cwds, strict=True) if "--changed" in c]
+    assert first != second and _folders(fake, "brain test --changed") == [(HEAD, True), (NEW, True)]
+    assert f"--repo-dir {second} " in fake.ran("--changed")[1] and not Path(second).exists()
+    reason = rep.done[0]["reason"]   # a run that did not answer leaves the red one's
+    assert status == "merged" or ("alone" if alone == 1 else "1 failed") in reason
+    assert len([x for x in said if "it stays red: alone" in x]) == (alone > 1)
+
+
+def test_a_whole_suite_red_beside_others_and_green_alone_is_the_whole_suite(tmp_path):
+    hub, fake = _setup(tmp_path, 7, rules=[(r"brain test --changed .* -n 4 ", _said(1, head=NEW)),
+                                           (r"brain test --changed", _said(0, 1, head=NEW))])
+    m = _merger(fake, workers=4)
+    assert m.run().ok and m.whole == {NEW}
+
+
+@pytest.mark.parametrize("asked, had, runs", [(1, 1, 1), (2, 1, 2), (2, 2, 2)])
+def test_a_red_run_under_xdist_is_decided_alone_even_on_the_one_worker_the_pool_left(tmp_path, asked, had, runs):
+    """brain test passes -n 1 then: a pytest that refuses -n, or a test that fails in a worker only, is no guilt."""
+    hub, fake = _setup(tmp_path, 7, rules=[(r"brain test --changed", _said(1, had))])
+    assert _merger(fake, workers=asked).run().done[0]["status"] == "failed"
+    assert len(fake.ran(r"brain test --changed")) == runs
+
+
+@pytest.mark.parametrize("status, whole", [(ship.Result(0, ""), True), (ship.Result(0, "!! notes/view.md\n"), False),
+                                           (ship.Result(128, "", "not a git repository"), False)])
+def test_a_scratch_with_a_file_its_commit_has_not_proves_no_whole_suite(tmp_path, status, whole):
+    """A store that ignores its generated views: the proof saw one that a clean checkout lacks."""
+    hub, fake = _setup(tmp_path, 7, rules=[(r"^git status --porcelain --ignored$", status),
+                                           (r"brain test --changed", _said(0, 1, head=NEW))])
+    counted = []
+    m = _merger(fake, modules=lambda top: counted.append(top) or 4)
+    assert m.run().ok and (m.whole == {NEW}) is whole
+    assert [str(c) in fake.at for c in counted] == [True] * whole   # its own scratch's
+
+
+def test_targeted_tests_that_found_no_workers_run_on_one(tmp_path):
+    """brain test's answer when its slot never came: nothing ran, and one worker is asked for as before."""
+    none = ship.Result(124, json.dumps({**SAID, "ran": 0, "rc": 124, "slot": None, "error": "no test slot"}), "waiting")
+    hub, fake = _setup(tmp_path, 7, rules=[(r"brain test --changed .* -n 4 ", none),
+                                           (r"brain test --changed", _said(1, 1))])
+    rep = _merger(fake, workers=4).run()
+    assert [c.endswith("--json") for c in fake.ran("brain test --changed")] == [False, True]
+    assert rep.done[0]["status"] == "failed" and "1 failed" in rep.done[0]["reason"]   # red on one: decided
+
+
+@pytest.mark.parametrize("r, n", [
+    (_said(0, 5), 5), (_said(1, 5), 5), (ship.Result(1, "no json"), 8), (ship.Result(1, "[]"), 8),
+    (ship.Result(124, "", "no answer in 3600 s"), 8), (_said(0, 0), 8), (ship.Result(1, json.dumps(SAID)), 8),
+    (ship.Result(124, json.dumps({"rc": 124, "slot": None, "error": "waited"})), 0)])
+def test_the_workers_brain_test_ran_on_are_read_from_its_answer(r, n):
+    assert ship.slot_of(r, 8) == n
+
+
+@pytest.mark.parametrize("rc, alone, result", [(1, 0, "pass"), (1, 1, "fail"), (2, 0, "pass"), (3, 0, "pass"),
+                                               (4, 0, "pass"), (-9, 0, "pass"), (1, 124, "fail"), (1, 127, "fail")])
+def test_a_full_suite_red_on_several_workers_is_decided_by_one_process(tmp_path, pool, rc, alone, result):
+    """4: a pytest-xdist that is there but refuses -n. The pool holds one worker for the run on one process."""
+    held = []
+
+    def suite(cmd, cwd):
+        held.append(ship.testpool.held(ship.testpool.holders()))
+        return ship.Result(rc if "-n" in cmd else alone, "1 failed")
+    hub, fake = _setup(tmp_path, 7, rules=[(r"^pytest-suite", suite)])
+    m = _merger(fake, workers=4, suite=lambda top, py: [(top, ["pytest-suite", "x"])])
+    _own_sources(m)
+    rep = m.run()
+    assert rep.suites[0]["result"] == result
+    assert fake.ran("^pytest-suite")[:2] == ["pytest-suite x -n 4", "pytest-suite x"] and held[:2] == [4, 1]
+    first, second = [w for c, w in zip(fake.calls, fake.cwds, strict=True) if c[0] == "pytest-suite"][:2]
+    assert first != second and _folders(fake, "^pytest-suite")[:2] == [(_sha(101), True)] * 2
+
+
+@pytest.mark.parametrize("rc, result", [(124, "error"), (127, "error"), (5, "pass"), (0, "pass")])
+def test_a_run_that_did_not_answer_or_is_green_is_not_run_again_on_one_process(tmp_path, rc, result):
+    hub, fake = _setup(tmp_path, 7, rules=[(r"^pytest-suite", ship.Result(rc, "", "no answer"))])
+    rep = _merger(fake, workers=4, suite=lambda top, py: [(top, ["pytest-suite", "x"])]).run()
+    assert rep.suites[0]["result"] == result and len(fake.ran("^pytest-suite")) == 1
+
+
+def test_the_run_that_decides_starts_from_the_commits_own_files(make_repo):
+    """A test that writes the golden file it lacks (and may commit it) fails once, then passes: a red commit would be
+    merged as green. The first run's folder, and the repo, stay as they were."""
+    repo = make_repo("lab", {"a.txt": "a\n", ".gitignore": "*.cache\n"})
+    sha = run_git(repo, "rev-parse", "HEAD").strip()
+    seen = []
+
+    def go(n, where):
+        seen.append((n, sorted(p.name for p in where.iterdir() if p.name != ".git"), (where / "a.txt").read_text()))
+        lacks = not (where / "golden.txt").exists() and not (where / "x.cache").exists()
+        for name in ("golden.txt", "x.cache", "a.txt"):
+            (where / name).write_text("changed\n")
+        run_git(where, "add", "golden.txt")
+        run_git(where, "commit", "-q", "-m", "golden")
+        return ship.Result(1 if lacks else 0, "1 failed"), f"{n}"
+    m = ship.Merger(say=lambda line: None, workers=4, python="python-with-xdist",
+                    runner=lambda cmd, *a, **k: ship.Result(0) if "import xdist" in cmd else ship.run(cmd, *a, **k))
+    scratch = m._worktree(repo, sha)
+    assert m._decided("the suite", scratch, sha, go).rc == 1
+    assert seen == [(4, [".gitignore", "a.txt"], "a\n"), (1, [".gitignore", "a.txt"], "a\n")]
+    assert (repo / "a.txt").read_text() == "a\n" and list(ship.scratch_root().glob("wt-*")) == [scratch]
+    m._remove(repo, scratch)
+
+
+def test_a_second_worktree_that_cannot_be_made_keeps_the_red_answer(tmp_path):
+    fake, said = Fake(tmp_path, [(r"worktree add", ship.Result(128, "", "disk full"))]), []
+    m = _merger(fake, say=said.append, workers=4)
+    assert m._decided("the suite", tmp_path, HEAD, lambda n, w: (ship.Result(1, "1 failed"), f"{n} workers")).rc == 1
+    assert len(said) == 2 and "it stays red" in said[1] and "disk full" in said[1]
+
+
+def test_a_run_that_decides_and_finds_no_slot_keeps_the_red_answer(tmp_path):
+    m = _merger(Fake(tmp_path), workers=4)
+
+    def go(n, where):
+        if n == 1:
+            raise ship.testpool.Timeout(1, 16, [], 1800)
+        return ship.Result(1, "1 failed"), f"{n}"
+    assert m._decided("the suite", tmp_path, HEAD, go).rc == 1
+
+
+@pytest.mark.parametrize("held, ran, waited", [(0, " -n 8", 0), (12, " -n 4", 0), (13, "", 300), (15, "", 300)])
+def test_a_busy_pool_slows_the_full_suite_and_marks_no_base_red(tmp_path, pool, held, ran, waited):
+    """Asking for 8 waited for 4 free: with 13 of 16 held for the whole wait, a green main was marked red."""
+    if held:
+        pool(held)
+    hub, fake = _setup(tmp_path, 7)
+    rep = _merger(fake, workers=8).run()
+    assert rep.ok and ship.red() == {} and fake.ran("^pytest-suite") == [f"pytest-suite {_sha(101)}{ran}"]
+    assert waited <= pool.clock[0] < waited + 5
+
+
+@pytest.mark.parametrize("workers, least", [(8, ship.POOL_WAIT + ship.SUITE_TIMEOUT / 2), (1, ship.SUITE_TIMEOUT / 2)])
+def test_a_pool_held_whole_says_the_suite_waited(tmp_path, pool, workers, least):
+    pool(16)
+    hub, fake = _setup(tmp_path, 7)
+    rep = _merger(fake, workers=workers).run()
+    assert rep.suites[0]["result"] == "error" and "waited for a test slot" in rep.suites[0]["detail"]
+    assert least <= pool.clock[0] < least + 5
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a pipe whose reader is gone, as POSIX says it")
+def test_a_reader_that_leaves_never_stops_the_merger(tmp_path, monkeypatch):
+    """`brain ship --run | head -1`: the merge was done, recorded failed, and its red suite never recorded."""
+    hub, fake = _setup(tmp_path, 7, 8)
+    m = _merger(fake, suite=_suite_at(fake, bad=lambda sha: True))
+
+    def merge_queue(batch, say, **kw):
+        m.say = say
+        return m.run()
+    monkeypatch.setattr(ship, "merge_queue", merge_queue)
+    read, write = os.pipe()
+    os.close(read)
+    with os.fdopen(write, "w") as out:
+        monkeypatch.setattr(sys, "stdout", out)
+        assert cli.main(["ship", "--run"]) == 1
+        print("said to nobody", flush=True)   # the pipe is the null device now
+    assert [e["status"] for e in ship.entries()] == ["merged", "merged"] and "acme/lab@main" in ship.red()
+
+
+def test_a_disk_full_for_a_moment_loses_one_line_and_stops_nothing(monkeypatch):
+    class Out:
+        text, full = "", True
+
+        def write(self, s):
+            self.text += s
+
+        def flush(self):
+            if self.full:
+                raise OSError(28, "No space left on device")
+    out, seen = Out(), []
+    monkeypatch.setattr("brain.commands.ship._to_nowhere", lambda o: pytest.fail("the disk may be free again"))
+
+    def merge_queue(batch, say, **kw):
+        say("the first")
+        out.full = False
+        say("the second")
+        seen.append(out.text)
+        return ship.Report(waiting=[{}])
+    monkeypatch.setattr(ship, "merge_queue", merge_queue)
+    monkeypatch.setattr(sys, "stdout", out)
+    assert cli.main(["ship", "--run"]) == 1 and "the second\n" in seen[0]
+
+
+def test_with_json_the_steps_go_to_stderr(monkeypatch, capsys):
+    monkeypatch.setattr(ship, "merge_queue", lambda batch, say, **kw: say("a step") or ship.Report())
+    assert cli.main(["ship", "--run", "--json"]) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["ok"] and out.err == "a step\n"
+
+
+def test_each_step_the_merger_says_is_flushed(monkeypatch):
+    """A run read through a file or a pipe showed nothing until it ended."""
+    class Out:
+        text, flushed = "", ""
+
+        def write(self, s):
+            self.text += s
+
+        def flush(self):
+            self.flushed = self.text
+    seen, out = [], Out()
+
+    def merge_queue(batch, say, **kw):
+        say("the proof: PASS")
+        seen.append(out.flushed)
+        return ship.Report(waiting=[{}])
+    monkeypatch.setattr(ship, "merge_queue", merge_queue)
+    monkeypatch.setattr(sys, "stdout", out)
+    cli.main(["ship", "--run"])
+    assert seen == ["the proof: PASS\n"]
 
 
 def test_a_caught_up_head_is_pushed_its_ci_awaited_and_gated_again_before_its_merge(tmp_path):

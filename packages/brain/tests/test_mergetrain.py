@@ -298,6 +298,83 @@ def test_the_real_proof_runs_the_targeted_tests_from_the_base_in_a_worktree_of_t
     assert any(c.endswith(_chain([1, 2])) for c in w.fake.ran(r"worktree add"))
 
 
+def _whole(world, ran=4, of=4, bad=()):
+    """``brain test --json``'s answer on the scratch it runs in: ``ran`` modules of a suite ``of`` so many, red when the
+    chain at its commit holds a car of ``bad``."""
+    def answer(cmd, cwd):
+        head = world.fake.at[str(Path(cwd))]
+        rc = 1 if set(world.chains[head]) & set(bad) else 0
+        out = json.dumps({"head": head, "suite_size": of, "ran": ran, "rc": rc})
+        return ship.Result(rc, out, "1 failed" if rc else "")
+    world.fake.rules.insert(0, (r"brain test --changed", answer))
+
+
+def _suites(world) -> list[str]:
+    return [c[-1] for c in world.fake.calls if c[0] == "pytest-suite"]
+
+
+def test_a_proof_that_ran_the_whole_suite_is_the_batchs_full_suite_on_the_same_tree(tmp_path):
+    """wi-brain-train-parallel-proof: every proof of the engine's trains widened to the whole suite, and the full suite
+    then ran the same modules on the same tree again, as long as the proof."""
+    w = World(tmp_path, [1, 2, 3])
+    _whole(w)
+    m, _ = w.run(real=True)
+    assert m.report.trains[0].detail == "the whole suite green"
+    assert m.verify(("acme/lab", "main")) and _suites(w) == []
+    s = m.report.suites[0]
+    assert (s["result"], s["prs"], s["sha"]) == ("pass", [1, 2, 3], _sha(103))
+    assert _chain([1, 2, 3])[:8] in s["detail"] and "not run again" in s["detail"]
+    # known of the train's last merge alone: the proof saw no other car's tree
+    assert m.known == {_sha(103): _chain([1, 2, 3])}
+
+
+@pytest.mark.parametrize("ran, of", [(3, 4), (0, 0)])
+def test_a_proof_of_a_part_of_the_suite_leaves_the_full_suite_to_run(tmp_path, ran, of):
+    w = World(tmp_path, [1, 2])
+    _whole(w, ran, of)
+    m, _ = w.run(real=True)
+    assert m.report.trains[0].detail == "the targeted tests green"
+    assert m.verify(("acme/lab", "main")) and _suites(w) == [_sha(102)]
+
+
+@pytest.mark.parametrize("got", ["f" * 40, ""], ids=["another", "unreadable"])
+def test_a_merge_whose_tree_is_not_the_proved_one_has_its_full_suite_run(tmp_path, got):
+    w = World(tmp_path, [1, 2])
+    _whole(w)
+    w.trees[_sha(102)] = got
+    m, _ = w.run(real=True)
+    assert "is not the proved tree" in m.report.trains[0].stopped and m.known == {}
+    assert m.verify(("acme/lab", "main")) and _suites(w) == [_sha(102)]
+
+
+def test_after_a_bisection_the_prefixs_own_proof_is_its_full_suite(tmp_path):
+    w = World(tmp_path, [1, 2, 3])
+    _whole(w, bad={3})
+    m, _ = w.run(real=True)
+    assert m.report.trains[0].culprit == 3 and m.report.trains[0].merged == [1, 2]
+    assert m.known == {_sha(101): _chain([1]), _sha(102): _chain([1, 2])}   # the bisection proved both
+    assert m.verify(("acme/lab", "main")) and _suites(w) == []
+
+
+def test_a_part_of_the_suite_after_a_whole_one_is_said_a_part(tmp_path):
+    """Two trains of one run: the second proof ran a part, though the first ran the whole."""
+    w = World(tmp_path, [1, 2])
+    _whole(w, 3, 4)
+    m = _merger(w.fake, train=1)
+    m.whole.add(_sha(7))
+    mergetrain.Trains(m, 1, integrate=w.integrate).run()
+    assert [t.detail for t in m.report.trains] == ["the targeted tests green"] * 2
+
+
+def test_a_merge_after_the_proved_one_has_the_full_suite_run(tmp_path):
+    w = World(tmp_path, [1, 2])
+    _whole(w)
+    m, _ = w.run(real=True)
+    key = ("acme/lab", "main")
+    m.batches[key].append(ship.Merged(m.batches[key][-1].entry, _sha(102), _sha(103)))   # one by one, after the train
+    assert m.verify(key) and _suites(w) == [_sha(103)]
+
+
 def test_the_real_proof_regenerates_a_graph_stores_views_and_puts_them_back(tmp_path):
     w = World(tmp_path, [1])
 
@@ -312,6 +389,7 @@ def test_the_real_proof_regenerates_a_graph_stores_views_and_puts_them_back(tmp_
     w.fake.rules.insert(0, (r"diff --name-only", ship.Result(0, "notes/graph/nodes/work.yaml\n")))
     w.run(real=True)
     assert w.fake.ran(r"refresh --offline --no-tidy") and w.fake.ran(r"reset --hard")
+    assert w.fake.ran(r"clean -ffdxq$")   # the views that git ignores too
     assert w.status() == {1: "merged"}
 
 

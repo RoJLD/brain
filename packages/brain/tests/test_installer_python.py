@@ -214,3 +214,47 @@ def test_the_guide_names_uv_and_takes_no_python_by_the_launchers_default():
     guide = GUIDE.read_text(encoding="utf-8")
     need = guide[guide.index("### 1. What you need"):guide.index("### 2. The brain command")]
     assert "uv python install" in need and "py -3 " not in guide
+
+
+# --- what the PowerShell scripts of this repo are written with ---
+
+def _powershell_faults(raw: bytes) -> list[str]:
+    """What Windows PowerShell 5.1 reads or does otherwise than the script says, by line: a character past ASCII in a
+    file with no byte order mark (read in the ANSI code page), a .NET file call on a relative path (it resolves
+    against the process's folder, not the shell's), a ConvertTo-Json with no -Depth (it cuts at 2, with a warning)."""
+    bom, text, out = raw.startswith(b"\xef\xbb\xbf"), raw.decode("utf-8-sig"), []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not bom and not line.isascii():
+            out.append(f"{n}: not ASCII, and the file has no byte order mark")
+        code = "" if line.lstrip().startswith("#") else line
+        if re.search(r"\[(?:System\.)?IO\.(?:File|Directory)\]::\w+\(\s*['\"](?![A-Za-z]:|[\\/$])", code, re.I):
+            out.append(f"{n}: a .NET file call on a relative path")
+        if any("-depth" not in call.lower() for call in re.findall(r"ConvertTo-Json[^|;)}]*", code, re.I)):
+            out.append(f"{n}: ConvertTo-Json without -Depth")
+    return out
+
+
+@pytest.mark.parametrize("line, fault", [
+    ("Write-Host 'd\u00e9j\u00e0'", "not ASCII"),   # what \\u00e9 in an edit becomes
+    ("$t = [IO.File]::ReadAllText('notes\\x.md')", "relative path"),
+    ('[System.IO.File]::WriteAllText("out.json", $t)', "relative path"),
+    ("$d | ConvertTo-Json | Set-Content $f", "without -Depth")])
+def test_a_powershell_fault_is_found(line, fault):
+    assert [fault in f for f in _powershell_faults(line.encode("utf-8"))] == [True]
+
+
+def test_a_sound_powershell_line_has_no_fault():
+    assert _powershell_faults("\ufeffWrite-Host 'd\u00e9j\u00e0'".encode("utf-8")) == []
+    for line in ("[IO.File]::ReadAllText($path)", "[IO.File]::ReadAllText('C:\\x.md')",
+                 '[IO.File]::ReadAllText("$root\\x.md")', "[IO.File]::Move((Join-Path $d 'a'), $b)",
+                 "$t = ($data | ConvertTo-Json -Depth 32)", "# ConvertTo-Json cuts what is deep"):
+        assert _powershell_faults(line.encode("utf-8")) == [], line
+
+
+def test_the_powershell_scripts_have_none_of_these_faults():
+    """Lessons les-brain-edit-unicode-escape-ps1, les-brain-dotnet-relative-path and
+    les-brain-convertto-json-depth-truncates: none of the three stops a script, so only its reader sees them."""
+    scripts = [f for f in ROOT.rglob("*.ps1") if not {".git", ".venv", "node_modules"} & set(f.parts)]
+    assert INSTALLER in scripts
+    found = {f.relative_to(ROOT).as_posix(): faults for f in scripts if (faults := _powershell_faults(f.read_bytes()))}
+    assert not found

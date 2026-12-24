@@ -761,7 +761,8 @@ below); each worktree the app removes with it (its app file's `worktreePath`, an
 `git-worktrees.json`, leases to it: a folder it merely ran in stays whatever it holds, and is judged only while that
 register cannot be read) is gone, or the top of a checkout (`git rev-parse
 --show-toplevel`: else git would read a parent repo that ignores it) where `git status --porcelain` shows nothing and
-git ignores nothing but caches (what `brain tidy` names before a removal: a `.env`, local data). git runs by its path,
+git ignores nothing but caches and environments, by their name alone (`brain tidy` also searches them before a
+removal: brain.keeps). git runs by its path,
 file-system monitor, untracked cache, hooks and submodule recursion off, no optional lock, none of the hook's `GIT_`
 variables, no system config and an empty global one (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`; the `core.autocrlf` and
 `core.eol` git reads otherwise are carried over, so that a clean CRLF checkout stays clean), 3 s per call (five per
@@ -1344,8 +1345,8 @@ fresh master and drains its own. It is never a refusal: no guard blocks start_se
 `memory_free_gb` (default 0: the percent) reads the committed memory in GB of commit left instead (Windows: the commit
 limit minus the commit charge; elsewhere MemAvailable plus SwapFree): a page file of a fixed size keeps the percent at
 91-94 % with 25 GB of RAM free, where 6 GB of commit left is a session's worth and a margin (`"memory_free_gb": 6`);
-with it set, `brain usage guard`, `brain status` and `brain lots` show it beside the percent (read to the hundredth:
-5.95 GB left is under 6).
+with it set, `brain usage guard`, `brain status` and `brain wave plan` show it beside the percent (read to the
+hundredth: 5.95 GB left is under 6).
 
 Every key is optional (the defaults above, except `brainstorms`: 2, and `memory_available_gb`: 0, no floor; 4 is the
 opt-in shown). `"enabled": false` turns the governor off. A

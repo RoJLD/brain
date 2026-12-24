@@ -439,9 +439,10 @@ def _unmarked(text) -> str:
 
 def _named(ddr: dict, text) -> list[str]:
     """The labels a text names, the marker ignored on both sides and in any case (labels that differ by their case
-    alone are one, the first): several when the marker alone tells them apart."""
+    alone are one, the first): several when the marker alone tells them apart. A blank text names none, and a label
+    that is the marker alone answers to a marker alone."""
     t = _unmarked(text).casefold()
-    hits = [o["label"] for o in ddr.get("options") or [] if _unmarked(o["label"]).casefold() == t]
+    hits = [o["label"] for o in ddr.get("options") or [] if _unmarked(o["label"]).casefold() == t and str(text).strip()]
     return list({lab.casefold(): lab for lab in reversed(hits)}.values())[::-1]
 
 
@@ -456,12 +457,16 @@ def _label(ddr: dict, text) -> str | None:
 
 
 def _split(ddr: dict, text: str) -> tuple[list[str], str]:
-    """A multi_select answer joined by ', ' (labels may hold ', ' themselves): the labels found, the rest as other."""
+    """A multi_select answer joined by ', ' (labels may hold ', ' themselves): the labels found, the rest as other;
+    :func:`_inexact` on a part that names several options, never read as smaller ones."""
     tokens = str(text).split(", ")
     picked, other, i = [], [], 0
     while i < len(tokens):
         for j in range(len(tokens), i, -1):
-            lab = _label(ddr, ", ".join(tokens[i:j]))
+            part = ", ".join(tokens[i:j])
+            if len(_named(ddr, part)) > 1:
+                raise _inexact(ddr, part)
+            lab = _label(ddr, part)
             if lab:
                 picked.append(lab)
                 i = j

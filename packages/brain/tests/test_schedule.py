@@ -425,7 +425,7 @@ def test_installer_step(tmp_path, monkeypatch, python):
     entry = f"{name}: {{command: alerts --all --notify, every: 15m}}" if python != "bad" else "x: {command: alerts}"
     _registry(tmp_path, monkeypatch, entry)
     old = tmp_path / "old.cmd"
-    old.write_text("@echo off\r\nexit /b 2\r\n", encoding="utf-8")
+    old.write_text("@echo off\r\nexit /b 2\r\n", encoding="utf-8", newline="")
     exe = {"venv": Path(sys.executable), "none": tmp_path / "absent.exe", "old": old, "bad": Path(sys.executable)}[
         python]
     script = tmp_path / "install.ps1"
