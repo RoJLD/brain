@@ -52,6 +52,8 @@ _SAID_DONE = re.compile(   # « Filed. », « now fixed », « is closed. », «
     rf"(?:^|[.:;(–—✅✔☑]\s*|\b(?:already|now|déjà)\s+){_DONE}\b|^\W*[✅✔☑]|"
     rf"\b(?:is|are|was|were|been|est|sont|été)\s+{_DONE}\s*(?:$|[.,;:(])|\b{_DONE}\s+(?:by|as|par)\b|"
     rf"\b{_DONE}\s+(?:in|with|en|dans|avec)\s+(?:\S*#\d|PR\b|this\b|cette\b)", re.IGNORECASE)
+# « once acme/lab#12 is merged »: a condition, not a state
+_ONCE = re.compile(r"\b(?:once|when|after|until|if|unless|une fois|quand|après|dès|si)\b[^.;]*", re.IGNORECASE)
 _NOTHING = re.compile(r"(?:nothing|none|rien|aucune?|néant|n/a)(?: left| else| more| à déposer| à signaler| de plus)?"
                       r"\.?", re.IGNORECASE)
 _NO = re.compile(rf"\b(?:nothing|none|no|n/a|not applicable|rien|aucune?|néant|pas d[e'’]|{_DONE})(?!\w)",
@@ -549,7 +551,7 @@ def _says(p: Point) -> Iterator[str]:
     for title in dict.fromkeys((p.above, p.section)):
         if _HANDLED.search(title):
             yield f"its heading says it is handled (« {title} »), and no node here says so"
-    if _SAID_DONE.search(p.text[len(p.id) if p.ids else 0:].lstrip(" :")):
+    if _SAID_DONE.search(_ONCE.sub("", p.text[len(p.id) if p.ids else 0:].lstrip(" :"))):
         yield "its own words say something is done or filed"
     if not p.ids and not p.given and _NO.search(p.title):
         yield "does it say that nothing is left?"

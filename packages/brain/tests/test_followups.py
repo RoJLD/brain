@@ -742,7 +742,9 @@ def test_no_word_of_a_point_is_lost(point, title):
 
 
 @pytest.mark.parametrize("words", ["an alert resolved in that path's file is sent again", "a run closed by hand stays open",
-                                   "the fixed width of the page cuts the legend"])
+                                   "the fixed width of the page cuts the legend",
+                                   "the queue drops a run. Lead: keep it, once acme/lab#12 is merged.",
+                                   "la file perd un envoi. Piste : le garder, une fois acme/lab#12 fusionnée."])
 def test_a_word_like_done_in_the_defect_itself(lab, note, run, words):
     """Only « closed by » makes it wait: said, never dropped."""
     code, out, _ = run(note(f"## Left\n- wi-lab-retry-lost (P2, S): {words}\n"), "--write")
