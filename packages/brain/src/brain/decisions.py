@@ -178,7 +178,12 @@ def answer(root: Path, ref: str, choices: list[str], *, other: str = "", notes: 
            via: str = "cli", at: str, again: bool = False, check=None, dry_run: bool = False) -> dict:
     """Record an answer to the DDR ``ref``, by ``by`` (config.json's owner by default); ``check(ddr_id, choices,
     other)`` returns a refusal ('' when it may be recorded: brain.answers.refusal). ``dry_run``: every check made,
-    the DDR as it would be written returned (validated), nothing written."""
+    the DDR as it would be written returned (validated), nothing written. Never in a night's session
+    (brain.nightmark), whoever calls."""
+    from . import nightmark
+    night = "" if dry_run else nightmark.refusal("the owner's answer to a decision")
+    if night:
+        raise QueueError(night)
     by = by or config.owner_of()
     _, ddr = find(root, ref)
     if ddr.get("status") != "pending" and not again:

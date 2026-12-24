@@ -241,6 +241,29 @@ def test_work_git_cannot_read_is_said_and_never_taken_for_none(tmp_path, monkeyp
     assert childwatch.git_work(str(wt)) == {}
 
 
+@pytest.mark.parametrize("where", [".", "wt"], ids=["the folder", "one above it"])
+def test_a_folder_that_cannot_be_entered_is_said_and_never_taken_for_no_work(tmp_path, where):
+    """git says nothing of it, and neither its .git nor the folder itself can be looked for from outside."""
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("a mode that shuts a folder to its owner")
+    folder = tmp_path / "wt" / "lot"
+    folder.mkdir(parents=True)
+    shut = folder if where == "." else tmp_path / "wt"
+    shut.chmod(0o000)
+    try:
+        assert childwatch.git_work(str(folder)) == {"error": f"{folder} cannot be entered: permission denied"}
+    finally:
+        shut.chmod(0o755)
+    assert childwatch.git_work(str(folder)) == {} == childwatch.git_work(str(tmp_path / "gone"))
+
+
+def test_a_folder_that_refuses_its_look_is_said_on_every_system(tmp_path, monkeypatch):
+    def refused(self, **_kw):
+        raise PermissionError(13, "Permission denied", str(self))
+    monkeypatch.setattr(childwatch.Path, "stat", refused)
+    assert "permission denied" in childwatch.git_work(str(tmp_path))["error"]
+
+
 def test_a_repo_whose_path_holds_a_space_is_read(tmp_path):
     (tmp_path / "my repos").mkdir()
     wt = _worktree(tmp_path / "my repos", dirty=True)

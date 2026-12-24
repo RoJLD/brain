@@ -41,8 +41,9 @@ digest; each run named by :func:`run_id`). For each ready lot, in order:
    morning to expand. An error, a timeout, an exit code other than 0, a turn with no result file or ``failed`` is a
    failure: the run stops. A turn that met the account's usage limit, or found the machine's login ended
    (:func:`no_more_turns`), is no failure of the lot: the run stops for the ``quota``, or ``blocked`` until the owner
-   logs in, and the lot stays queued. Each session starts with the ways to merge denied (:data:`NO_MERGE`), and what
-   its turn left running is stopped (:func:`default_runner`);
+   logs in, and the lot stays queued. Each session starts with the ways to merge denied (:data:`NO_MERGE`) and with the
+   night's marker, under which the engine's own merges refuse (brain.nightmark), and what its turn left running is
+   stopped (:func:`default_runner`);
 3. the merge gate (brain.nightgate), per PR of the result: held for the morning when its lot stopped checkpointed,
    when it is a draft or not open, when gh lists 100 files or more, when it touches a one-way door (a
    contract lock, a schema, a licence, a version, tag or pin PR, a ``Contract:`` line, the lot's own word,
@@ -80,7 +81,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import config, filelock, paths, proctree, stateio
+from . import config, filelock, nightmark, paths, proctree, stateio
 
 V = 1
 KINDS = ("lot", "coordinator")
@@ -105,23 +106,20 @@ QUEUE_LOCK, QUEUE_LOCK_TTL, QUEUE_LOCK_WAIT = "night-queue", 30, 30   # seconds;
 # can read a merge from a file; brain ship, which queues for the merger or is it, brain decision answer and brain views
 # --pr, which merge their own PR; a push to the main branch. A rule reads the command's whole text, a PR's body included: each
 # starts with the program and names its options, so that ordinary work is not refused for its words, and some spellings
-# get past (a quoted « main », git.exe, a variable, an alias, a script). wi-brain-night-session-marker closes them. The gate
-# flags a merged PR that the lot's result names
+# get past (a quoted « main », git.exe, a variable, an alias, a script). The engine's own commands refuse by themselves in a
+# night's session, however they are called (brain.nightmark): theirs are the plain spellings alone, told before the call. For
+# git and gh these rules are all there is. The gate flags a merged PR that the lot's result names
 _GH = [" pr merge*", " -R* pr merge*", " --repo* pr merge*", " pr -R* merge", " pr -R* merge *", " pr --repo* merge",
        " pr --repo* merge *", " api *pulls/*/merge*", " api */merges*", " api *git/refs/heads/main*",
        " api *git/refs/heads/master*", " api *graphql*"]
 _BRAIN = [" ship*", " decision answer*", " views --pr", " views --pr *"]
-_BRAIN_OF = [f" --project * {verb}" for verb in ("ship --run", "decision answer ddr-*", "views --pr")] + \
-    [f" --project * ship *{n}" for n in range(10)]   # its last word a PR's number: a text ends with its quote
+_PROGRAMS = ("brain", "brain.exe", "python -m brain", "python3 -m brain")
 _GIT = [f" push*{form}" for b in ("main", "master") for form in (f" {b}", f" {b} *", f":{b}*", f"+{b}*", f"heads/{b}*")]
 _GIT_C = [f" -C * push* origin {ref}" for b in ("main", "master") for ref in (f"{b}*", f"+{b}*", f"*:{b}", f"*heads/{b}")]
-_ALIKE = ((("git",), _GIT_C), (("brain",), _BRAIN_OF))
 _DENIED = {"Bash": ((("gh", "gh.exe", "/*/gh*"), _GH), (("git", "/*/git*"), _GIT),
-                    (("brain", "brain.exe", "/*/brain*", "python -m brain", "python3 -m brain", "*/python* -m brain"), _BRAIN),
-                    *_ALIKE),
+                    (("git",), _GIT_C), (_PROGRAMS, _BRAIN)),
            "PowerShell": ((("gh", "gh.exe", "& *gh.exe*"), _GH), (("git", "& *git.exe*"), _GIT),
-                          (("brain", "brain.exe", "& *brain.exe*", "python -m brain", "*python.exe* -m brain"), _BRAIN),
-                          *_ALIKE)}
+                          (("git",), _GIT_C), (_PROGRAMS, _BRAIN))}
 NO_MERGE = tuple(f"{shell}({program}{rest})" for shell, denied in _DENIED.items() for programs, rests in denied
                  for program in programs for rest in rests)
 
@@ -137,12 +135,13 @@ class Result:
     err: str = ""
     timed_out: bool = False
     left: list = field(default_factory=list)   # the programs it left running, stopped once it had ended
+    spared: list = field(default_factory=list)   # those left running that may be a stack's (brain.proctree.Tree.spared)
 
 
-Runner = Callable[[list, "Path | None", float], Result]
+Runner = Callable[..., Result]   # (argv, cwd, timeout, env=None) -> Result
 
 
-def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
+def default_runner(argv: list, cwd: Path | None, timeout: float, env: dict | None = None) -> Result:
     """Run ``argv`` with no shell and no stdin, bounded by ``timeout`` seconds; past it the whole process tree is
     stopped (brain.proctree), so a session's tools do not run on. One that ends by itself gets the same,
     :data:`LEFT_WAIT` seconds later: a tool left in the background would run on beside the next lot. A stack's own
@@ -152,7 +151,7 @@ def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
             tree = proctree.Tree([str(a) for a in argv], cwd=str(cwd) if cwd else None, stdout=out, stderr=err,
-                                 stdin=subprocess.DEVNULL, **group)
+                                 stdin=subprocess.DEVNULL, env=env, **group)
         except OSError as exc:
             return Result(127, "", str(exc))
         with tree:
@@ -160,14 +159,15 @@ def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
             try:
                 rc = _wait(tree.child, timeout)
                 said = _text(out), _text(err)   # before what it left is waited for: that may write there too
-                return Result(rc, *said, left=tree.sweep(LEFT_WAIT, stays))
+                return Result(rc, *said, left=tree.sweep(LEFT_WAIT, stays), spared=tree.spared())
             except subprocess.TimeoutExpired:
                 with _shielded():
                     tree.kill(KILL_WAIT, stays)
-                return Result(124, _text(out), _text(err), timed_out=True)
-            except BaseException:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on unbounded
+                return Result(124, _text(out), _text(err), timed_out=True, spared=tree.spared())
+            except BaseException as exc:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on
                 with _shielded():
                     tree.kill(KILL_WAIT, stays)
+                exc.spared = tree.spared()   # for the digest: nothing is returned
                 raise
 
 
@@ -614,6 +614,11 @@ def prs_of(res: dict) -> list[dict]:
     return out
 
 
+def spared_line(names: list[str]) -> str:
+    return (f"left running, not stopped (a stack's or not, their environment does not say): {', '.join(names)}"
+            if names else "")
+
+
 @dataclass
 class LotRun:
     id: str
@@ -634,9 +639,11 @@ class LotRun:
     one_way_door: bool = False
     note: str = ""
     left: list[str] = field(default_factory=list)   # the programs its turns left running, stopped after each
+    spared: list[str] = field(default_factory=list)   # those that may be a stack's, not stopped: said in its why
 
     def to_json(self) -> dict:
-        return {"id": self.id, "kind": self.kind, "state": self.state, "why": self.why, "sessions": self.sessions,
+        why = "; ".join(x for x in (self.why, spared_line(self.spared)) if x)
+        return {"id": self.id, "kind": self.kind, "state": self.state, "why": why, "sessions": self.sessions,
                 "turns": self.turns, "restarts": self.restarts, "cost_usd": round(self.cost_usd, 4),
                 "context": self.context, "prs": self.prs, "one_way_door": self.one_way_door, "note": self.note,
                 **({"left_running": self.left} if self.left else {})}
@@ -677,9 +684,10 @@ def _turn(argv: list, cwd: Path, timeout: float, runner: Runner, result_file: Pa
         result_file.unlink()
     except OSError:
         pass
-    r = runner(argv, cwd, timeout)
+    r = runner(argv, cwd, timeout, env=nightmark.environment())   # the session's alone: the gate's commands merge
     run.turns += 1
     run.left += [name for name in r.left if name not in run.left]
+    run.spared += [name for name in r.spared if name not in run.spared]
     if r.timed_out:
         run.state, run.why = "failed", f"the turn passed its bound of {timeout / 60:g} min"
         return None
@@ -904,7 +912,8 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
             live.clear()
             write_digest(d)
     except BaseException as exc:
-        d["stop"] = {"reason": "crash", "detail": _clean(f"{type(exc).__name__}: {exc}")}
+        said = [f"{type(exc).__name__}: {exc}", spared_line(getattr(exc, "spared", []))]
+        d["stop"] = {"reason": "crash", "detail": _clean("; ".join(x for x in said if x))}
         if live.get("lot"):
             d["lots"].append(_in_flight(live, d["stop"]["detail"]))
         raise
@@ -940,6 +949,9 @@ def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
     return read
 
 
+GATE_CUT = "its gate started and has said nothing yet: if this night has ended or was stopped, look whether it merged"
+
+
 def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
     """One lot's row of the digest: run when it may (the night's stop updated), out of the queue once it ran to its
     end, before its PRs are gated (a lot that pushed is never run again). ``live`` holds the lot in flight for a
@@ -959,7 +971,9 @@ def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
         tick("")   # its row on the disk before it leaves the queue: a run killed here loses neither
         _dequeue(d, [lot])
         for p in lr.prs:
-            rec["gate"].append(nightgate.gate_pr(p, lot, lr, st, runner))
+            rec["gate"].append({**p, "state": "held", "why": GATE_CUT})   # what a run stopped in this gate leaves
+            tick("")
+            rec["gate"][-1] = nightgate.gate_pr(p, lot, lr, st, runner)
     d["stop"] = _stop_after(lot, lr, rec["gate"]) or d["stop"]
     return rec
 

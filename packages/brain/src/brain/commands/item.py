@@ -354,29 +354,36 @@ def register(sub, ctx) -> None:
                                        "typologies (wi-brain-done-by-typology)")
     cs.add_argument("id")
     cs.add_argument("--json", action="store_true", help="stable keys")
-    add = it.add_parser("add")
-    add.add_argument("id")
-    add.add_argument("--title", required=True)
-    add.add_argument("--type", default="WorkItem")
-    add.add_argument("--status", default="todo")
-    add.add_argument("--priority")
+    add = it.add_parser("add", help="a new node and its edges; a WorkItem without a priority or a milestone gets the "
+                                    "one its signals suggest, as a proposal")
+    add.add_argument("id", help="the new node's id, frozen once written: refused when a node answers to it already")
+    add.add_argument("--title", required=True, help="the node's title, one line")
+    add.add_argument("--type", default="WorkItem", help="a node type of the store's schema.yaml (default: WorkItem)")
+    add.add_argument("--status", default="todo", help="a status the store's schema.yaml allows for the type (default: "
+                                                      "todo)")
+    add.add_argument("--priority", help="props.priority, e.g. P1")
     add.add_argument("--reason", help="props.priority_reason: why this priority")
     add.add_argument("--size", type=str.upper, choices=graph.SIZES,
                      help="props.size, the writing session's judgement: S under ~0.3 h of active time, M ~0.8 h, "
                           "L ~2 h, XL beyond (to split)")
     add.add_argument("--size-reason", help="props.size_reason: one line, why this size (required with --size)")
-    add.add_argument("--theme")
-    add.add_argument("--idea")
+    add.add_argument("--theme", help="props.theme: its theme, or several separated by commas (brain milestone suggest "
+                                     "and brain cost read it)")
+    add.add_argument("--idea", help="props.idea: where it comes from, in free text")
     add.add_argument("--spec", help="specified_by edge")
     add.add_argument("--after", action="append", help="depends_on edge (repeatable)")
     add.add_argument("--milestone", help="part_of edge")
     add.add_argument("--adr", help="decided_by edge")
     add.add_argument("--prop", action="append", help="key=value prop (repeatable)")
     add.add_argument("--anchor", default="", help="file#fragment the node points to")
-    add.add_argument("--file", default="nodes/work.yaml")
-    add.add_argument("--edges-file", default="edges/work.yaml")
-    st = it.add_parser("set")
-    st.add_argument("id")
+    add.add_argument("--file", default="nodes/work.yaml",
+                     help="the store's file the node is written to, nodes/<name>.yaml (default: nodes/work.yaml, or "
+                          "nodes/<id>.yaml in a store that keeps one file per item)")
+    add.add_argument("--edges-file", default="edges/work.yaml",
+                     help="the store's file its edges are written to, edges/<name>.yaml (default: edges/work.yaml, or "
+                          "edges/<id>.yaml for a node in its own file)")
+    st = it.add_parser("set", help="change a node in place: its status, title, anchor or type, any other key a prop")
+    st.add_argument("id", help="the node's id, or one of its aliases")
     st.add_argument("assign", nargs="+", help="status=doing, title=..., props.<k>=... or <k>=... (empty removes)")
     pr = it.add_parser("priority", help="the priorities proposed and not validated, for a batch validation "
                                         "(--accept, --set P), the recompute and the backfill's report "
@@ -411,14 +418,16 @@ def register(sub, ctx) -> None:
     ar = al.add_parser("rm", help="take a name away: refused while a node, an edge or a DDR still names it")
     ar.add_argument("id")
     ar.add_argument("name", metavar="NAME")
-    cl = it.add_parser("close")
-    cl.add_argument("id")
+    cl = it.add_parser("close", help="close a node as done or dropped, with what proves it: --pr or --evidence")
+    cl.add_argument("id", help="the node's id, or one of its aliases")
     cl.add_argument("--pr", help='e.g. "brain #13": required to close as done an item that takes a PR clause (brain '
                                  'item clauses)')
     cl.add_argument("--evidence", action="append", help="what proves it when not a PR: a render id, a document's "
                                                         "version, a DDR... (repeatable)")
     cl.add_argument("--outcome", help="one line: what was done and checked")
-    cl.add_argument("--status", default="done", choices=["done", "dropped"])
+    cl.add_argument("--status", default="done", choices=["done", "dropped"],
+                    help="done (the default): checked against its definition of done (brain item clauses); dropped: "
+                         "closed without being done")
 
 
 def cmd_alias(args, root: Path) -> int:

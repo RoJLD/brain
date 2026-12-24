@@ -412,11 +412,20 @@ def _url_slug(data: dict) -> str:
     return mergeready.slug_of_url(str(data.get("url") or ""))
 
 
+def _refuse_night(what: str) -> None:
+    """:class:`ShipError` in a night's session (brain.nightmark): the night's own gate merges, one PR at a time."""
+    from . import nightmark
+    why = nightmark.refusal(what)
+    if why:
+        raise ShipError(why)
+
+
 def queue_pr(pr_text: str, repo_dir: Path, slug: str = "", remote: str = "origin",
              runner: Runner = run) -> tuple[dict, bool, tuple[int, int], list[str]]:
     """``brain ship PR``: (the entry, added, its place, warnings). gh is read for the title and the branch; when it
     cannot be (down, slow, garbage), the PR is queued all the same and the merger reads it at its run. A PR of
     another repo than the checkout's remote is refused: the merger works in that checkout."""
+    _refuse_night("brain ship")
     url_slug, pr = parse_pr(pr_text)
     top, remote_slug = locate(runner, repo_dir, remote)
     _same_repo(pr, remote, remote_slug, slug, url_slug)
@@ -1240,6 +1249,7 @@ def merge_queue(batch: int = BATCH, runner: Runner = run, gate=default_gate, sui
                 say: Callable[[str], None] = print, force: bool = False, **kw) -> Report:
     """``brain ship --run``: the lock taken (:class:`filelock.Held` when another merger runs) and kept by a heartbeat,
     the scratch worktrees a killed merger left swept, the queue merged, the lock released whatever happens."""
+    _refuse_night("brain ship --run")
     m = Merger(runner, gate, suite, batch, say=say, force=force, **kw)
     lock = filelock.Lock(LOCK, LOCK_TTL, what="brain ship --run (the merger)")
     lock.acquire()
