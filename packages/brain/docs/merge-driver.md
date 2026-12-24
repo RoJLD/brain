@@ -401,12 +401,26 @@ order (never a `running` one a live merger holds):
 A step that fails, or raises, marks the PR `failed` with its reason, and the merger goes on with the next PR. Every
 `--batch N` PRs merged in a repo onto one base (5 by default), the full suite runs once on that base as it is after
 them; each other pending batch is tested before the run ends, a smaller one too, even when the run stops on a red
-one, and a batch that cannot be tested (the lock lost) is marked `untested` on its entries. When the full suite
-fails, a bisection over the batch's merges finds the first one the suite fails from, and confirms it: the suite fails
-again there and passes on its parent. Then that PR is marked `culprit`; a failure that does not come back is
+one, and a batch that cannot be tested (the lock lost) is marked `untested` on its entries. The suite is not run
+again when the batch's last merge has the very tree a proof of the same run passed the whole suite on (its targeted
+tests had widened to every module, wi-brain-train-parallel-proof): the batch is green by that proof, and the line says
+so (`the proof at 1a2b3c4d passed the whole suite on this very tree: not run again`). A bisection reads that answer
+too; the confirmation of a culprit never does, it runs the suite on both commits. A proof whose worktree held a file
+its commit has not (views that git ignores) never counts for it. When the full suite fails, a
+bisection over the batch's merges finds the first one the suite fails from, and confirms it: the suite fails again
+there and passes on its parent. Then that PR is marked `culprit`; a failure that does not come back is
 flaky, and one already there before the PR's merge is main's own: no culprit either way. A red suite (or one that
 cannot answer: pytest missing, no answer in time) marks the base red in the queue file and stops the run before the
 next PR. A red base's PRs wait, left queued, until `brain ship --run --force` ships them and a green suite clears it.
+
+The merger's test runs (the targeted tests, a train's proof, the full suite) go on several processes when its Python
+has pytest-xdist: half the machine's logical processors, 8 at most, taken from the machine's test pool
+([`tests-graph.md`](tests-graph.md)). Without pytest-xdist they run on one process, said once; `pip install
+pytest-xdist` in the brain's venv (`<BRAIN_HOME>/venv`) turns them on. On a busy machine a run waits five minutes for
+half of its workers, then goes on one process. A run red on several processes runs once more on one, in a worktree
+of its own, and that run decides: a test that fails only beside others stops no train and names no culprit. The red
+answer stands when that run finds no test slot for half an hour, or does not answer.
+
 The merger never reverts main: that is the owner's call. Batches count per repo and base: two repos never mix, nor
 two bases of one repo.
 

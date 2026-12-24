@@ -1732,7 +1732,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   it is git's own merge of main into the reviewed head). Then `gh pr merge --match-head-commit` and the PR read back,
   and, with claims on, the claims of the items its merge closed released (« The release on merge »).
   A PR that fails is marked with its reason and the next goes on; every `--batch N` PRs merged per repo and base (5),
-  the full suite runs once, a confirmed bisection names the culprit when it fails, and the base's PRs wait until
+  the full suite runs once (unless a proof of the run passed the whole of it on the same tree), a confirmed bisection
+  names the culprit when it fails, and the base's PRs wait until
   `brain ship --run --force`. `brain ship --list [--json]` shows the queue, `brain ship --run --dry-run` the plan.
   The merger is a command:
   starting it as a service is the owner's decision ([`docs/merge-driver.md`](docs/merge-driver.md), « The merge
