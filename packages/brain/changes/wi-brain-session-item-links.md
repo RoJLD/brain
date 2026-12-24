@@ -13,4 +13,5 @@ section: Added
     it, archived ones included. A session off the panel opens by its id or its name.
   - `sessions/<id>.report.json` gains optional keys, its `v` still 1: `roles` (an item's id to its role), `work` (what
     the roles come from) and, on a pull request the session opened, `items` (the ids it delivers). `items` stays a list
-    of ids; a report written by an earlier engine reads as before.
+    of ids; a report written by an earlier engine reads as before, but in the detail of a session whose own pull
+    request closed an item, as the graph says: that item is delivered there, and the report's others only mentioned.
