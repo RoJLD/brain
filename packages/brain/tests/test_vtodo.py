@@ -4,6 +4,7 @@ mapping, RFC 5545's rules on dates, folding and escaping, and what never leaves 
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -591,6 +592,18 @@ def test_a_host_whose_main_checkout_has_no_graph_keeps_its_slice_in_a_worktree(b
     _no_bill(capsys, monkeypatch)
 
 
+def test_a_named_store_that_is_absent_from_the_main_checkout_keeps_its_slice(brain, capsys, monkeypatch):
+    """``in: <host>:<store>``, the store on a branch only a linked worktree holds."""
+    lab, tree = brain / "lab", brain / "trees" / "one"
+    (lab / "notes" / "graph" / "nodes" / "work.yaml").write_text(f"- {{{BILL}}}\n", encoding="utf-8")
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % '"lab:notes/graph"')
+    _repo(lab, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+          ["worktree", "add", "-q", str(tree), "-b", "one"], ["rm", "-r", "-q", "notes"],
+          ["commit", "-q", "-m", "no graph here"])
+    monkeypatch.chdir(tree)
+    _no_bill(capsys, monkeypatch)
+
+
 def test_a_store_a_branch_moved_keeps_its_slice(brain, capsys, monkeypatch):
     """The registry already names the new place, which only the worktree's branch has."""
     lab, tree = brain / "lab", brain / "trees" / "one"
@@ -615,6 +628,35 @@ def test_a_host_whose_first_store_is_absent_keeps_its_slice_in_the_second(brain,
     _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
     _swap(lab / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, more/graph],")
     _no_bill(capsys, monkeypatch, "--project", "lab")
+
+
+@pytest.mark.parametrize("listed", ["../lab/notes/graph", "../lab/more/graph", "../trees/one/notes/graph",
+                                    "../trees/one/more/graph"])
+@pytest.mark.parametrize("backlog_in", ["lab", "lab:more/graph"])
+def test_a_third_project_that_lists_a_hosts_store_shows_no_hosted_item(brain, capsys, monkeypatch, listed, backlog_in):
+    """bench, visible and no host, lists one of lab's stores: the first, the second, or either in a linked worktree of
+    lab. purse's item is left out of bench's part by the place it is read from, never by the host's name."""
+    lab = brain / "lab"
+    shutil.copytree(lab / "notes" / "graph", lab / "more" / "graph")
+    for place in ("notes", "more"):
+        (lab / place / "graph" / "nodes" / "work.yaml").write_text(
+            f"- {{{BILL}}}\n- {{{_task('wi-bench', 'Oil the vice', 'typology: life, due: 2026-12-01')}}}\n",
+            encoding="utf-8")
+    _repo(lab, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+          ["worktree", "add", "-q", str(brain / "trees" / "one"), "-b", "one"])
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % f'"{backlog_in}"')
+    _swap(lab / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, more/graph],")
+    with (lab / "projects.yaml").open("a", encoding="utf-8") as fh:
+        fh.write(f"bench: {{root: ../bench, stores: [{listed}], parent: pro}}\n")
+    (brain / "bench").mkdir()
+    monkeypatch.setattr(vtodo, "_doubts", lambda cfg, root: [])   # what a shared store breaks elsewhere is not the point
+    code, out, err = _run(capsys, "--ics", "-", "--project", "bench")
+    assert code == 0 and "UID:wi-bench" in out and "bill" not in out + err and "1 task(s) left out" in err
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for view in ("--week", "--review"):
+        code, out, err = _run(capsys, view, "--project", "bench")
+        assert code == 0 and "wi-bench" in out and "bill" not in out + err
+        assert "1 task(s) of the personal sphere left out" in out
 
 
 def test_an_ended_project_whose_backlog_cannot_be_resolved_refuses(brain, capsys, monkeypatch):
