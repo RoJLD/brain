@@ -593,18 +593,32 @@ def _undo(st: Store, taken: list[Claim]) -> None:
     _cache_clear(st)
 
 
+def place(seat: str) -> str:
+    """``<machine>/<harness>`` of a seat, '' for what is not one: where its sessions run, whichever the account."""
+    return seat.rpartition("/")[0]
+
+
 def own(c: Claim, seat: str, session: str) -> bool:
-    """Whether ``c`` is this very session's: its session id, known, on the same machine and harness. The account of its
-    seat may have moved since it was taken (a seat given its Claude account, the app switched to another:
+    """Whether ``c`` is this very session's: its session id, known, at the same :func:`place`. The account of its seat
+    may have moved since it was taken (a seat given its Claude account, the app switched to another:
     brain.seat.session_login): the session is still the worker that took it."""
-    return bool(session) and c.session == session and c.seat.rpartition("/")[0] == seat.rpartition("/")[0]
+    return bool(session) and c.session == session and place(c.seat) == place(seat)
+
+
+def _elsewhere(c: Claim, seat: str) -> str:
+    """What releases a claim another place holds: from this machine, the line that takes its seat; else its lease."""
+    there, here = c.seat.split("/"), seat.split("/")
+    if len(there) == 3 and there[0] == here[0]:
+        return f"`BRAIN_SEAT={'/'.join(there[1:])} brain claim {c.item} --release` releases it from this machine"
+    return "brain claim --break, once its lease has run out"
 
 
 def _mine(st: Store, project: str, items: list[str] | None, seat: str, session: str = "") -> list[Claim]:
-    """The remote's claims of ``project`` that ``items`` name, each this seat's (a coordinator of the seat may
-    release a lot's claims by name) or this session's own; with ``items`` None, this session's own claims (:func:`own`:
-    two sessions of one seat are two workers, one never takes the other's down unnamed). ClaimError (1) for one held by
-    another seat or absent, or for no ITEM and no session id."""
+    """The remote's claims of ``project`` that ``items`` name, each held at this seat's :func:`place` (a coordinator
+    releases a lot's claims by name, a successor its predecessor's, the owner's terminal any of them, whichever of the
+    machine's accounts each is on); with ``items`` None, this session's own claims (:func:`own`: two sessions of one
+    seat are two workers, one never takes the other's down unnamed). ClaimError (1) for one held at another place or
+    absent, or for no ITEM and no session id."""
     if items is None and not session:
         raise ClaimError("no session id here (CLAUDE_CODE_SESSION_ID): name the items")
     claims = [c for c in read(st) if c.project == project]
@@ -615,9 +629,9 @@ def _mine(st: Store, project: str, items: list[str] | None, seat: str, session: 
         c = _find(claims, project, check_name("item", item))
         if c is None:
             raise ClaimError(f"{project}/{item} is not claimed")
-        if c.seat != seat and not own(c, seat, session):
+        if place(c.seat) != place(seat):
             raise ClaimError(f"{project}/{item} is claimed by {c.seat or 'an unknown seat'}, not by {seat}: "
-                             "brain claim --break, once its lease has run out")
+                             f"{_elsewhere(c, seat)}")
         out.append(c)
     return out
 

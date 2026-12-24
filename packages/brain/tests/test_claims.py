@@ -351,10 +351,29 @@ def test_a_session_keeps_its_claims_when_the_account_of_its_seat_moves(remote):
     assert (again.lease_until, again.seat) == ("2026-12-07T17:00:00Z", A)   # renewed, under the seat it was taken with
     assert claims.renew(a, "lab", None, seat=moved, session=SID_A, now=T0) and claims.renew(
         a, "lab", ["wi-a"], seat=moved, session=SID_A, now=T0)
-    for seat, session in ((moved, SID_B), (moved, ""), (B, SID_A)):   # another session, no id, another machine
-        with pytest.raises(claims.ClaimError):
-            claims.release(b, "lab", ["wi-a"], seat=seat, session=session)
-    assert claims.release(a, "lab", ["wi-a"], seat=moved, session=SID_A) and _remote_refs(bare) == {}
+    assert claims.release(a, "lab", None, seat=moved, session=SID_A) and _remote_refs(bare) == {}
+
+
+def test_a_claim_is_released_by_name_from_the_other_account_of_the_machine(remote):
+    """A successor (a hand-over, a fork, a /clear) or the owner's terminal may be on the machine's other account."""
+    a, _, bare = remote
+    moved = "box1/claude-code/second"
+    for session in (SID_B, ""):
+        claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+        with pytest.raises(claims.ClaimError):   # still another worker's: taken over by name, never by a claim
+            claims.take(a, "lab", ["wi-a"], seat=moved, session=SID_B, now=T0)
+        assert claims.renew(a, "lab", ["wi-a"], seat=moved, session=session, now=T0)[0].seat == A
+        assert claims.release(a, "lab", ["wi-a"], seat=moved, session=session) and _remote_refs(bare) == {}
+
+
+def test_a_release_refused_names_the_line_that_works(remote):
+    a, _, _ = remote
+    claims.take(a, "lab", ["wi-a"], seat="box1/cursor/ide", session=SID_A, now=T0)
+    with pytest.raises(claims.ClaimError, match="`BRAIN_SEAT=cursor/ide brain claim wi-a --release`"):
+        claims.release(a, "lab", ["wi-a"], seat=A)
+    with pytest.raises(claims.ClaimError, match="brain claim --break, once its lease has run out") as exc:
+        claims.release(a, "lab", ["wi-a"], seat=B)   # another machine
+    assert "BRAIN_SEAT" not in str(exc.value)
 
 
 def test_a_lot_is_all_or_none_whatever_fails_after_its_first_item(remote, monkeypatch):

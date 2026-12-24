@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 import sys
+from dataclasses import replace
 
 from .. import machine, seat
 
@@ -32,15 +33,14 @@ def _show(args) -> int:
     seats = seat.declared()
     mine, why = seat.current(os.environ, seats=seats)
     f = machine.machine_file().as_posix()
-    use = seat.in_use(os.environ, seats)
     if args.json:
         print(json.dumps({"machine": machine.name(), "file": f,
-                          "seats": [{"seat": str(s), **s.entry(), "default": s.default} for s in seats],
-                          "session": {"seat": str(mine) if mine else None, "from": why},
-                          # the Claude account in use: whose it is, the seat that keeps it (null: none does)
-                          "in_use": {"of": "session" if use.session else "cli", "seat": str(use.seat) if use.seat
-                                     else None} if use else None}, ensure_ascii=False, indent=1))
+                          "seats": [{"seat": str(s), **replace(s, login="").entry(), "default": s.default}
+                                    for s in seats],
+                          "session": {"seat": str(mine) if mine else None, "from": why}}, ensure_ascii=False,
+                         indent=1))
         return 0
+    use = seat.in_use(os.environ, seats)
     print(f"machine  {machine.name()} ({f})")
     for s in seats:
         facts = ", ".join(x for x in ("default" if s.default else "", s.provider, s.plan,
@@ -100,7 +100,7 @@ def early(args) -> int:
 def register(sub, ctx) -> None:
     st = sub.add_parser("seat", help="this machine's seats (machine, harness, account) and the session's; set: a "
                                      "plan of a change, --apply the owner's")
-    st.add_argument("--json", action="store_true", help="stable keys: machine, file, seats, session, in_use")
+    st.add_argument("--json", action="store_true", help="stable keys: machine, file, seats, session")
     ssub = st.add_subparsers(dest="seat_cmd")
     se = ssub.add_parser("set", help="the plan of adding, updating or removing one of this machine's seats; --apply "
                                      "writes machine.json (the owner's, outside an agent's shell)")

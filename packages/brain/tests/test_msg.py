@@ -407,6 +407,41 @@ def test_the_inbox_reaches_a_session_by_each_recipient_kind(fleet):
         assert sent["owner"] in {m.id for m, _ in msg.inbox(b, msg.me(), owner=True)}
 
 
+def test_the_answer_to_a_sessions_own_question_reaches_it_whatever_its_seat_became(fleet, monkeypatch):
+    """Its seat follows its Claude account (brain.seat): the answer went to the seat it asked under."""
+    from brain import seat
+    fleet.key("alpha")
+    fleet.key("beta")
+    with fleet.on("alpha", session="s-asks"):
+        asked = fleet.send(["seat:beta/claude-code/main"], subject="which port", kind="question")
+    with fleet.on("beta", session="s-beta"):
+        stream.fetch(fleet.store())
+        answer = fleet.send(["seat:alpha/claude-code/main"], subject="8080", kind="answer", reply_to=asked["id"])
+        fleet.send(["seat:alpha/claude-code/main"], subject="for the seat alone")
+    moved = seat.Seat("alpha", "claude-code", "second")
+    monkeypatch.setattr(seat, "current", lambda *a, **k: (moved, "account"))
+    for session, got in (("s-asks", [(answer["id"], "seat:alpha/claude-code/main")]), ("s-other", []), ("", [])):
+        with fleet.on("alpha", session=session):
+            st = fleet.store()
+            stream.fetch(st)
+            b = msg.board(st)
+            assert [(m.id, how) for m, how in msg.inbox(b, msg.me())] == got, session
+            msg.save_inbox(st, b, fleet.root)
+            assert msg.notice()[0].startswith("Messages: 1 open") is bool(got), session
+    with fleet.on("alpha", session="s-asks"):
+        rows = json.loads(msg.inbox_file().read_text(encoding="utf-8"))
+        cached = [m for e in rows["stores"].values() for m in e["messages"]]
+        # an engine up to 0.12.1 reads its keys by name, the ones it wrote; the one added is a header's own
+        assert rows["v"] == 1 and {k for m in cached for k in m} - {"reply_to", "thread_from"} == {
+            "id", "at", "from", "to", "kind", "subject", "thread", "state", "signature"}
+        for m in cached:
+            m.pop("reply_to", None)
+        msg.inbox_file().write_text(json.dumps(rows), encoding="utf-8")   # as an older engine leaves it
+        assert msg.notice() == ("", [])   # no error: the answer alone is not told
+        msg.save_inbox(st, b, fleet.root)   # derived: the next brain msg command makes it whole again
+        assert msg.notice()[0].startswith("Messages: 1 open")
+
+
 def test_a_line_on_a_machine_branch_that_names_another_machine_is_refused(fleet):
     fleet.key("alpha")
     fleet.key("beta")

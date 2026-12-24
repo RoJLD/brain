@@ -192,7 +192,10 @@ is read through a closed list of keys:
   e-mail address in most files) are never read and never reach a store: a test of the engine holds every reader to
   the list and scans what they write;
 - **the app's worktrees** (`git-worktrees.json`): each worktree's `path` and `leasedBy`;
-- **the notes a family of sessions shares** (`side-session-notes`): read whole by `brain resume` and the briefs.
+- **the notes a family of sessions shares** (`side-session-notes`): read whole by `brain resume` and the briefs;
+- **Claude Code's state file** (`~/.claude.json`, or `$CLAUDE_CONFIG_DIR`'s): `accountUuid` in `oauthAccount`, the
+  account of the CLI's login, to compare its digest with the one a seat keeps (`brain.seat`). The id is never kept,
+  printed nor logged, and the names, the address, the projects, the servers and the keys beside it are never looked at.
 
 ## The vault: the owner's steps, once per machine
 

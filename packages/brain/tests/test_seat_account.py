@@ -11,7 +11,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from brain import accountlift, capture, claims, cli, launch, machine, msg, provenance, quota, seat, stacks, tiers, usage
+from brain import (
+    accountlift,
+    capture,
+    claims,
+    classes,
+    cli,
+    launch,
+    machine,
+    msg,
+    planclaims,
+    provenance,
+    quota,
+    seat,
+    stacks,
+    tiers,
+    usage,
+)
 
 RAW = "4c4c4544-0000-1111-2222-b3c04f4e3233"        # an invented install id
 WORK = "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"       # three invented accounts
@@ -125,20 +141,49 @@ def test_an_account_that_cannot_be_known_is_not_guessed_from_the_login(box, env)
     assert picked(env) == ("work", "default") and seat.notice(env) == []
 
 
-def test_a_cli_started_inside_an_app_session_is_the_clis_account_not_the_inherited_one(box, tmp_path, monkeypatch):
-    """Observed on 2026-12-24: it inherits the app session's CLAUDE_CODE_ACCOUNT_UUID and entry point, and answers
-    with the CLI's own login."""
-    two(box)
+def test_a_session_the_apps_file_does_not_name_is_on_an_account_not_known(box, tmp_path, monkeypatch):
+    """Two sessions look the same there: a CLI started in the app session's shell, which inherits its variable but
+    answers with the CLI's login (observed on 2026-12-24), and the app's own session after a /clear, a new id its file
+    may not name yet. Neither account is guessed, unless both are the same one."""
+    seats(box, {"account": "lab", "default": True, "login": seat.mark(OTHER)}, {"account": "work", "login": seat.mark(WORK)},
+          {"account": "home", "login": seat.mark(HOME)})
     login(HOME)
     d = tmp_path / "appdata" / "Claude-Data" / "c" / "claude-code-sessions" / "a" / "o"
     d.mkdir(parents=True)
     (d / f"{HOST}.json").write_text(json.dumps({"sessionId": HOST, "cliSessionId": SID}), encoding="utf-8")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
     env = {**app(WORK), "CLAUDE_CODE_HOST_SESSION_ID": HOST}
-    assert picked({**env, "CLAUDE_CODE_SESSION_ID": SID}) == ("work", "account")      # the app's session itself
-    assert picked({**env, "CLAUDE_CODE_SESSION_ID": NESTED}) == ("home", "account")   # the one started in its shell
-    login()   # a CLI with no login: its account is unknown, never the inherited one
-    assert picked({**env, "CLAUDE_CODE_SESSION_ID": NESTED}) == ("work", "default")
+    assert picked({**env, "CLAUDE_CODE_SESSION_ID": SID}) == ("work", "account")
+    unnamed = {**env, "CLAUDE_CODE_SESSION_ID": NESTED}
+    assert picked(unnamed) == ("lab", "default") and seat.in_use(unnamed) is None
+    login(RAW)   # an account no seat keeps, in the CLI: no line is handed out for it, nor for the inherited one
+    assert picked(unnamed) == ("lab", "default") and seat.notice(unnamed) == []
+    login(WORK)
+    assert picked(unnamed) == ("work", "account")
+    login()
+    assert picked(unnamed) == ("lab", "default")
+
+
+def test_the_login_file_is_read_by_its_one_field(box, monkeypatch):
+    """brain.classes.SOURCES' closed list, held by the reader."""
+    login(HOME)
+    seen = set()
+
+    class Seen(dict):
+        def __init__(self, data, at=""):
+            super().__init__(data)
+            self.at = at
+
+        def get(self, key, default=None):
+            seen.add(self.at + key)
+            v = super().get(key, default)
+            return Seen(v, f"{key}.") if isinstance(v, dict) else v
+    real = json.loads
+    monkeypatch.setattr(seat.json, "loads", lambda text: Seen(real(text)))
+    assert seat.cli_login() == seat.mark(HOME) and seen == {"oauthAccount", "oauthAccount.accountUuid"}
+    assert classes.outside("claude-state", seen) == []
+    assert classes.outside("claude-state", {"oauthAccount.emailAddress", "primaryApiKey", "projects"}) == [
+        "oauthAccount.emailAddress", "primaryApiKey", "projects"]
 
 
 def test_the_account_is_claude_codes_no_other_harness_takes_it(box):
@@ -325,13 +370,29 @@ def test_brain_seat_says_the_default_is_not_the_account_in_use(box, capsys, monk
     assert cli.main(["seat", "--json"]) == 0
     got = json.loads(capsys.readouterr().out)
     assert got["session"] == {"seat": "box1/claude-code/work", "from": "default"}
-    assert got["in_use"] == {"of": "session", "seat": None}
+    assert sorted(got) == ["file", "machine", "seats", "session"]   # no stable key added: the field is the file's alone
+    assert sorted(got["seats"][0]) == ["account", "default", "harness", "seat"]
     monkeypatch.setenv("CLAUDE_CODE_ACCOUNT_UUID", HOME)
     assert cli.main(["seat", "--json"]) == 0
     text = capsys.readouterr().out
     assert json.loads(text)["session"] == {"seat": "box1/claude-code/home", "from": "account"}
-    assert json.loads(text)["in_use"] == {"of": "session", "seat": "box1/claude-code/home"}
     assert HOME not in text
+    assert cli.main(["seat", "set", "home", "--login", seat.mark(HOME), "--json"]) == 0
+    assert sorted(json.loads(capsys.readouterr().out)) == ["after", "applied", "before", "changed", "file", "what"]
+
+
+def test_brain_seat_is_not_contradicted(box, capsys, monkeypatch):
+    """The owner said which seat: no line that would give the account in use to another alias."""
+    two(box)
+    login(OTHER)
+    for env in (app(OTHER), app(HOME), {}):
+        assert seat.in_use({**env, "BRAIN_SEAT": "work"}) is None
+        assert tiers._seat_in_use({**env, "BRAIN_SEAT": "work"}) == []
+    for k, v in {**app(OTHER), "BRAIN_SEAT": "home"}.items():
+        monkeypatch.setenv(k, v)
+    assert cli.main(["seat"]) == 0
+    out = capsys.readouterr().out
+    assert "session  box1/claude-code/home (BRAIN_SEAT)" in out and "--login" not in out and "account  " not in out
 
 
 def test_with_no_seat_the_example_is_one_the_command_refuses(box, capsys):
@@ -343,7 +404,7 @@ def test_with_no_seat_the_example_is_one_the_command_refuses(box, capsys):
     assert cli.main(["seat", "set", "@ACCOUNT"]) == 1
 
 
-def test_the_doctor_and_the_launch_say_it_too(box):
+def test_the_doctor_and_the_launch_say_it_too(box, monkeypatch):
     def launched(env):
         cfg = type("C", (), {"data": {}})()
         c = launch.Ctx(box, cfg, launch.recipe({}, "box1"), None, env, "linux")
@@ -364,6 +425,12 @@ def test_the_doctor_and_the_launch_say_it_too(box):
         f"brain seat set @ACCOUNT --login {seat.mark(OTHER)}", f"brain seat set @ACCOUNT --login {seat.mark(OTHER)} --apply"]
     login(OTHER)
     assert "--login cli" in launched({}).commands[0]   # the owner's own terminal
+    monkeypatch.setattr(seat, "cli_login", lambda: pytest.fail("the login file read"))
+    seats(box, {"account": "work", "default": True}, {"account": "home"})
+    for env in (app(OTHER), TERMINAL, {}):   # no seat keeps an account: done, as before, and nothing more is read
+        step = launched(env)
+        assert (step.state, step.line, step.commands) == (launch.DONE, "box1/claude-code/work, box1/claude-code/home", [])
+        assert tiers._seat_in_use(env) == []
 
 
 # --- 5. what reads the seat follows it ---
@@ -403,6 +470,10 @@ def test_a_session_whose_seat_moves_keeps_its_own_claims():
                            ("box2/claude-code/work", SID), ("box1/cursor/work", SID)):
         assert not claims.own(c, seat_, session), (seat_, session)
     assert not claims.own(claims.Claim("app", "wi-1", "box1/claude-code/work"), "box1/claude-code/work", "")
+    c.lease_until = "2099-01-01T00:00:00Z"
+    view = planclaims.View(mode="on", seat="box1/claude-code/home", session=SID, rows=[c],
+                           now=datetime(2026, 12, 24, tzinfo=timezone.utc))
+    assert view.kind(c) == "mine" and planclaims.View(**{**vars(view), "session": NESTED}).kind(c) == "held"
 
 
 # --- the two engines ---

@@ -28,8 +28,11 @@ the session is (observed on 2026-12-24, Claude Code 2.1.293 and 2.1.355, Windows
                        The CLI's login on the same machine may be another account.
   a terminal's or      no such variable: the account of the CLI's login, one field of its state file (``.claude.json``;
   an editor's          its credentials are in another file, never opened).
-  a CLI started in     it inherits the app session's variable but answers with the CLI's login: when the app's own file
-  an app's session     of that session names another transcript (brain.sessions.host_for), the login decides.
+  one whose app file   not known, unless the variable and the CLI's login are the same account. When the app's file of
+  names another        a session names another transcript (brain.sessions.host_for), it is a CLI started in that session's
+  transcript           shell, which inherits the variable but answers with the CLI's login; or, for all this module can
+                       tell, the app's own session just after a ``/clear``, a new id its file does not name yet. No
+                       ``/clear`` was observed (none among the 155 app starts of one ledger): neither is guessed.
 
 Anything else (an API key, a token, another provider, an entry point this module does not know, no session at all) is
 an account not known, and reads as before: the default seat. Two cases cannot be told, and ``BRAIN_SEAT`` settles
@@ -38,10 +41,12 @@ environment; an ``apiKeyHelper``) reads as the login's account; a CLI started in
 are not read (over SSH, on macOS) reads as the app's.
 
 The usage guard's lift (brain.accountlift) does not follow: it is the machine's, under its default seat, as the quota
-the guard measures and the one allow.json are.
+the guard measures and the one allow.json are. A session whose seat moves keeps its claims (brain.claims.own) and the
+answers to its questions (brain.msg.answers).
 
 An account no seat keeps is taken for the default seat, as before, and said (:func:`notice`: once a day, by the
-SessionStart health hook) with the line that settles it. While no seat keeps a login, nothing more is read or said.
+SessionStart health hook) with the line that settles it. While no seat keeps a login, ``brain seat`` alone looks at the
+account in use, to print that line.
 """
 
 from __future__ import annotations
@@ -240,8 +245,9 @@ def cli_login() -> str:
     return mark(acct.get("accountUuid")) if isinstance(acct, dict) else ""
 
 
-def _nested(env: Mapping) -> bool:
-    """A CLI started in the shell of a desktop app's session, whose variables it inherits."""
+def _unnamed(env: Mapping) -> bool:
+    """The desktop app's file of ``env``'s session names another transcript: a CLI started in that session's shell,
+    whose variables it inherits, or the session itself just after a /clear."""
     from . import sessions
     return bool(sessions.here(env)["host_id"]) and not sessions.host_for(env=env)
 
@@ -252,11 +258,11 @@ def session_login(env: Mapping) -> str:
     if provenance.provider_from_env(env):
         return ""
     own = mark(env.get("CLAUDE_CODE_ACCOUNT_UUID"))
-    if own and not _nested(env):
-        return own
-    if not own and env.get("CLAUDE_CODE_ENTRYPOINT") not in CLI_ENTRIES:
+    if own:
+        return own if not _unnamed(env) or own == cli_login() else ""
+    if env.get("CLAUDE_CODE_ENTRYPOINT") not in CLI_ENTRIES or any(env.get(k) for k in OWN_CREDENTIALS):
         return ""
-    return "" if any(env.get(k) for k in OWN_CREDENTIALS) else cli_login()
+    return cli_login()
 
 
 def keeper(login: str, seats: list[Seat]) -> Seat | None:
@@ -307,12 +313,21 @@ class Use:
 
 
 def in_use(env: Mapping, seats: list[Seat] | None = None) -> Use | None:
-    """The Claude account in use here, None when it cannot be known."""
+    """The Claude account in use here, None when it cannot be known, or when ``BRAIN_SEAT`` is set: the owner said
+    which seat, and nothing contradicts it."""
     from . import gestures
+    if env.get(ENV):
+        return None
     seats = declared() if seats is None else seats
     session = any(env.get(k) for k in gestures.AGENT_ENV)
     login = session_login(env) if session else cli_login()
     return Use(login, session, keeper(login, seats), default(seats)) if login else None
+
+
+def beside_default(env: Mapping, seats: list[Seat] | None = None) -> Use | None:
+    """:func:`in_use` once a seat keeps a login: before, there is nothing to compare, and nothing more is read."""
+    seats = declared() if seats is None else seats
+    return in_use(env, seats) if any(s.login for s in seats) else None
 
 
 def notice(env: Mapping) -> list[str]:
@@ -320,10 +335,7 @@ def notice(env: Mapping) -> list[str]:
     a session that drops it does not bury it, and one that nobody reads (``claude -p``, a program's) does not count as
     told. No alias is in it, since it enters the context of any project's session;
     ``<BRAIN_HOME>/cache/seat-unkept.json`` (derived) dates it."""
-    seats = declared()
-    if env.get(ENV) or not any(s.login for s in seats):
-        return []
-    use = in_use(env, seats)
+    use = beside_default(env)
     if use is None or not use.session or not use.unkept:
         return []
     f, today = paths.brain_home() / "cache" / "seat-unkept.json", _now().strftime("%Y-%m-%d")
@@ -350,7 +362,7 @@ class Change:
 
     def as_dict(self) -> dict:
         return {"file": self.file.as_posix(), "what": self.what, "before": self.before, "after": self.after,
-                "changed": self.before != self.after, **({"login": self.login} if self.login else {})}
+                "changed": self.before != self.after}
 
     def line(self) -> str:
         if self.before == self.after:

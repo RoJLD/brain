@@ -675,7 +675,7 @@ def _seats(c: Ctx) -> list[Step]:
     for h in c.recipe.harnesses:
         mine = [s for s in have if s.harness == h]
         if mine:
-            out.append(_declared_seat(c, h, mine, seat.in_use(c.env, have) if h == CLAUDE else None))
+            out.append(_declared_seat(c, h, mine, seat.beside_default(c.env, have) if h == CLAUDE else None))
             continue
         words = ["brain", "seat", "set", seat.ANY_ACCOUNT, *([] if h == CLAUDE else ["--harness", h]),
                  *(["--default"] if first else [])]

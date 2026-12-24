@@ -617,11 +617,11 @@ def _temp_full() -> list[str]:
 
 
 def _seat_in_use(env) -> list[str]:
-    """The Claude account in use when it is not the default seat's (brain.seat.in_use), as doctor's warning; never
+    """The Claude account in use when it is not the default seat's (brain.seat.beside_default), as doctor's warning; never
     raised."""
     from . import seat
     try:
-        use = seat.in_use(env)
+        use = seat.beside_default(env)
         return [f"seat: {use.said()}"] if use and use.said() else []
     except Exception as exc:   # the doctor reports, it never breaks
         return [f"seat: the Claude account in use cannot be read ({type(exc).__name__})"]

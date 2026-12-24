@@ -158,7 +158,8 @@ def _plan_on(day: str, cfg_usage) -> str:
 def _fill(given: Mapping, model: str, day: str, cfg_usage, accts: list[dict], env: Mapping | None = None,
           seats: list | None = None) -> dict:
     """{provider, harness, account, plan, seat}, '' where unknown: what ``given`` holds (a snapshot's, a row's own
-    fields) first, then ``env``, the seat (``BRAIN_SEAT``'s in ``env``, else this machine's default: brain.seat),
+    fields) first, then ``env``, the seat (``BRAIN_SEAT``'s in ``env``, else that of the Claude account it runs on, else
+    this machine's default: brain.seat),
     the account in force, the model's id."""
     from . import seat
 
