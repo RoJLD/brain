@@ -251,6 +251,14 @@ def _valid(card) -> dict:
     return owner.received(card, owner.OWN)[0]
 
 
+def _card_or_none(doc) -> dict | None:
+    """:func:`_valid`, None when there is a card and the default it says cannot be read: it may say off."""
+    from .. import pushback
+    card = _valid(doc)
+    hidden = not doc.data or ("pushback" in doc.data and not pushback.legible(card.get("pushback")))
+    return None if doc.present and hidden else card
+
+
 def _switch_row(s) -> dict:
     return {"state": s.state, "until": s.until or None, "from": s.source, "note": s.note or None}
 
@@ -301,8 +309,7 @@ def _pushback(args, root: Path) -> int:
     from .. import owner, pushback
     if args.duration and args.state != "snooze":
         raise pushback.PushbackError(f"{args.state} takes no duration: it holds until the next brain owner pushback")
-    doc = owner.read_card(root)
-    card = None if owner.unsure(doc, "pushback") else _valid(doc)
+    card = _card_or_none(owner.read_card(root))
     now = pushback.switch(args.state, pushback.days_of(args.duration), card, owner.today())
     if args.json:
         print(json.dumps(_switch_row(now), indent=2, ensure_ascii=False))

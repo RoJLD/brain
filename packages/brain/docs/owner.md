@@ -241,11 +241,13 @@ own card, which `set`, `propose` and `brain check` read and change there, even w
 `$BRAIN_PERSONAL` or `$CLAUDE_BRAIN_DIR` names the main checkout. The same question is not asked twice while it
 waits; `propose priority.set today` asks for the day the owner accepts, so it is one question from one day to the next.
 
-**The line shown is the line pasted.** `propose` refuses, for a field or a section, a value that holds a character a
-terminal acts on or does not show, and names it (`U+202E (RIGHT-TO-LEFT OVERRIDE)`): a control character, a tab and a
-line break included, a mark that turns the text's direction, an invisible one. Two pass, which Persian and the emojis
-need: U+200C and U+200D. It refuses `--%` alone too, which PowerShell 7 drops even between quotes. `set`, which the
-owner types, takes a text of several lines.
+**Nothing hidden in the line.** `propose` refuses, for a field or a section, a value that holds a character a terminal
+acts on or does not show, and names it (`U+202E (RIGHT-TO-LEFT OVERRIDE)`): a control character, a tab and a line break
+included, a mark that turns the text's direction, one that Unicode calls ignorable (the zero-width ones, the fillers,
+the variation selectors, the tags). A joiner between two letters or emojis and an emoji's own selector pass, one at a
+time; an emoji made of tags (the flag of Scotland) does not. `--%` alone is refused too: PowerShell 7 drops it even
+between quotes. Spaces are not judged: a view of the queue may show several as one. `set`, which the owner types, takes
+a text of several lines.
 
 Named after a section of the dossier (`brain owner propose home "the shed leaks" --why ...`), it proposes a line for
 that section, in the repo that holds the dossier. **A confidential section is refused**, by its floor, by the class its
@@ -272,7 +274,8 @@ and the owner then chooses. The switch says whether it does, in two layers, the 
 | `brain owner pushback on` | clears the machine's state when the card's default is `on`; else, or when the card says no default that can be read, holds `on` here |
 
 A snooze says the state that follows it: the card's default on the day after its last one. When the card is there but
-is not read, or its `pushback` breaks the format, the command says so (`note` in JSON) instead of naming a default.
+is not read, or the state its `pushback` gives is not one, the command says so (`note` in JSON) instead of naming a
+default.
 
 A day ends at midnight in the machine's own time zone. `brain owner show` prints the state that holds and where it comes
 from (`--json`: `pushback`, with `state`, `until`, `from` and `note`; null at the reach `everywhere` and without a card).
@@ -281,7 +284,8 @@ A state file that cannot be read changes nothing: the card's default holds, and 
 **A stale priority.** A priority set more than 14 days ago is no ground to push back on: a session asks the owner to
 confirm it first. `brain check`, in the brain that holds the card, and `brain owner check` warn of it, by its age and
 never its words, until `brain owner set priority.set today` or a new `priority.now`. Both warn of a day to come, which
-would never grow old; a missing or invalid day is an error of `brain owner check`, and `brain check` warns of it.
+would never grow old (tomorrow passes: it may be that day already on a machine further east); a missing or invalid day
+is an error of `brain owner check`, and `brain check` warns of it.
 
 ## What never reaches a public repo
 

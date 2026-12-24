@@ -70,6 +70,11 @@ def _held(data: dict, today: date) -> tuple[str, str] | None:
     return (SNOOZED, data["until"]) if data["until"] >= today.isoformat() else None   # two ISO days compare as text
 
 
+def legible(field) -> bool:
+    """Whether ``field``, a card's ``pushback`` without what its schema refuses, says a state."""
+    return isinstance(field, dict) and "state" in field and not _shape(field)
+
+
 def card_default(card: dict, today: date) -> Switch:
     """The tracked default: what ``card`` (its data as read) says, ``on`` when it says nothing today."""
     field = card.get("pushback")

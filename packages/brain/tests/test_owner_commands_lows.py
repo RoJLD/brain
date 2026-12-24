@@ -1,10 +1,9 @@
-"""What the reviews of brain owner's commands left open (wi-brain-owner-commands-security, wi-brain-owner-commands-lows),
-a test each: a value the owner could not read as it is pasted, a card that changes under the command, a tab in it, a
-default that cannot be read, the day after a snooze, a confirmation asked once, a priority whose day is wrong, and the
-branches of the edit and of the switch that no test took."""
+"""What the reviews of brain owner's commands left open (wi-brain-owner-commands-security,
+wi-brain-owner-commands-lows), a test each: a value the owner could not read as it is pasted, a card that changes under
+the command, a tab in it, a default that cannot be read, the day after a snooze, a confirmation asked once, a priority
+whose day is wrong, and the branches of the edit and of the switch that no test took."""
 
 import json
-import unicodedata
 from datetime import date
 
 import pytest
@@ -64,8 +63,9 @@ def _accept(ddr: dict) -> str:
 # --- the line shown is the line pasted ---
 
 ODD = ["\x1b", "\x07", "\x00", "\x7f", "\x9b", "\t", "\n", "\r", "\x85", "\u2028", "\u2029", "\u061c", "\u200e",
-       "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069", "\u200b", "\u2060",
-       "\ufeff", "\u00ad", "\U000e0041"]
+       "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069", "\u200b",
+       "\u2060", "\ufeff", "\u00ad", "\U000e0041", "\ufe0f", "\ufe00", "\U000e0100", "\u3164", "\u115f", "\uffa0", "\u034f",
+       "\u17b4", "\u180b", "\u2065", "\ufff0", "\U000e0080", "\ufffe", "\u2800", "\u200c", "\u200d"]
 
 
 @pytest.mark.parametrize("field", ["goals.short", "home"])
@@ -77,7 +77,8 @@ def test_a_character_a_terminal_does_not_show_is_refused_and_named(ada, capsys, 
 
 
 @pytest.mark.parametrize("char, name", [("\u202e", "RIGHT-TO-LEFT OVERRIDE"), ("\n", "a line break"), ("\t", "a tab"),
-                                        ("\x1b", "a control character")])
+                                        ("\x1b", "a control character"), ("\udcff", "no character"),
+                                        ("\ufe0f", "VARIATION SELECTOR-16")])
 def test_the_character_refused_has_its_name(char, name):
     assert f"U+{ord(char):04X} ({name})" in owneredit._unshown(["fine", f"a{char}b"])
 
@@ -89,11 +90,25 @@ def test_a_character_is_refused_in_any_value_of_a_list(ada, capsys):
 
 @pytest.mark.parametrize("value", [
     "l\u2019atelier d\u2019\u00e9t\u00e9", "two\u00a0weeks\u00a0!", "\u0645\u06cc\u200c\u0631\u0648\u0645",
-    "\U0001f469\u200d\U0001f373 baking", "\u05e9\u05dc\u05d5\u05dd", "50 % of 1/2"])
+    "\U0001f469\u200d\U0001f373 baking", "\U0001f469\u200d\u2764\ufe0f\u200d\U0001f468",
+    "\u26a0\ufe0f 1\ufe0f\u20e3 rest",
+    "\u06dd \u0661", "\u05e9\u05dc\u05d5\u05dd", "50 % of 1/2"])
 def test_a_text_in_any_language_is_proposed(ada, capsys, value):
     assert _run(ada, capsys, "owner", "propose", "goals.short", value, "--why", "x")[0] == 0
     [(_, ddr)] = decisions.load(ada)
     assert value in _accept(ddr)
+
+
+@pytest.mark.parametrize("value", [
+    "\u0645\u200c\u200c\u0631", "\u0645\u200c\u200d\u0631", "\u0645\u200c", "\u200d\u0645", "a\u200db",
+    "\u26a0\ufe0f\ufe0f", "\u26a0\ufe0e\ufe0f", "\u0645\u200c rest", "1\ufe0f"])
+def test_a_joiner_or_a_selector_passes_only_alone_and_in_its_place(value):
+    assert owneredit._unshown([value]).startswith("U+")
+
+
+def test_a_refusal_repeats_neither_the_field_nor_the_value(ada, capsys):
+    code, out, err = _run(ada, capsys, "owner", "propose", "go\x1b[31mals", "a\x1bb", "--why", "x")
+    assert code == 2 and "\x1b" not in out + err
 
 
 def test_the_accept_line_ends_where_the_value_does(ada, capsys):
@@ -152,6 +167,15 @@ def test_a_card_removed_under_the_command_is_not_made_again(ada, capsys, monkeyp
     assert code == 2 and "cannot be written" in err and not f.exists()
 
 
+@pytest.mark.parametrize("now", [None, b"\xff\xfe"])
+def test_a_card_gone_or_damaged_between_its_two_reads_is_refused(ada, capsys, monkeypatch, now):
+    f, before = ada / owner.CARD, owner.read_card(ada)
+    f.unlink() if now is None else f.write_bytes(now)
+    monkeypatch.setattr(owner, "read_card", lambda root: before)
+    code, _, err = _run(ada, capsys, "owner", "set", "goals.short", "rest")
+    assert code == 2 and "changed since it was read" in err
+
+
 def test_a_card_that_changes_between_its_two_reads_is_refused(ada, monkeypatch):
     """The data say an empty goals, the text a mapping: no TypeError reaches the owner."""
     _card(ada, "goals:\n")
@@ -183,6 +207,7 @@ def test_a_card_with_a_tab_is_changed_like_another(ada, capsys, body, after):
 # --- the push-back's switch ---
 
 @pytest.mark.parametrize("broken", ["pushback: {state: maybe}\n", "pushback:\n", "pushback: {state: snoozed}\n",
+                                    "pushback: {state: snoozed, until: soon}\n",
                                     "pushback: [\n"])
 def test_on_holds_here_when_the_cards_default_cannot_be_read(ada, capsys, broken):
     _run(ada, capsys, "owner", "pushback", "off")
@@ -193,9 +218,12 @@ def test_on_holds_here_when_the_cards_default_cannot_be_read(ada, capsys, broken
     assert json.loads(_run(ada, capsys, "owner", "show", "--json")[1])["pushback"]["state"] == "on"
 
 
-@pytest.mark.parametrize("body", [PRIORITY, "pushback: {state: on}\ngoals: {short: 3}\n"])
-def test_on_still_clears_the_machines_state_when_the_default_is_known(ada, capsys, body):
-    """Another field that breaks its format says nothing against the push-back's."""
+@pytest.mark.parametrize("strict", ["0", "1"])
+@pytest.mark.parametrize("body", [PRIORITY, "pushback: {state: on}\ngoals: {short: 3}\n",
+                                  "pushback: {state: on, until: soon}\n", "pushback: {state: on, newer: 1}\n"])
+def test_on_still_clears_the_machines_state_when_the_default_is_known(ada, capsys, monkeypatch, body, strict):
+    """An error elsewhere, or beside a state that is one, says nothing against the default."""
+    monkeypatch.setenv("BRAIN_STRICT", strict)
     _card(ada, body)
     _run(ada, capsys, "owner", "pushback", "off")
     code, out, _ = _run(ada, capsys, "owner", "pushback", "on")
@@ -252,7 +280,8 @@ def test_show_says_the_last_day_and_why_a_state_is_not_read(ada, capsys):
     assert "push-back on this machine: snoozed until the end of 2026-01-16 (set on this machine)\n" in \
         _run(ada, capsys, "owner", "show")[1]
     _state("{off")
-    assert f"on (the default); {pushback.state_file()} is not read: is not JSON" in _run(ada, capsys, "owner", "show")[1]
+    said = _run(ada, capsys, "owner", "show")[1]
+    assert f"on (the default); {pushback.state_file()} is not read: is not JSON" in said
 
 
 # --- a confirmation asked once ---
@@ -277,11 +306,16 @@ def _warned(root, capsys) -> str:
 
 
 def test_a_priority_set_in_the_future_is_said_by_both_checks(ada, capsys):
-    _card(ada, PRIORITY.replace("2026-01-01", "2026-01-16"))
+    _card(ada, PRIORITY.replace("2026-01-01", "2026-01-17"))
     for said in (_warned(ada, capsys), _run(ada, capsys, "owner", "check")[1]):
-        assert "warning: notes/owner/card.yaml: the priority was set on 2026-01-16, in the future" in said
+        assert "warning: notes/owner/card.yaml: the priority was set on 2026-01-17, in the future" in said
         assert "tea house" not in said
-    _card(ada, PRIORITY.replace("2026-01-01", "2026-01-15"))
+
+
+def test_a_day_that_has_begun_on_a_machine_further_east_is_not_the_future(ada, capsys):
+    """Set just after midnight in Paris, checked on a server in UTC, the day before there."""
+    (ada / owner.CARD).write_text((HEAD + PRIORITY).replace("2026-01-01", "2026-01-16").replace(
+        "2026-01-02", "2026-01-16"), encoding="utf-8")
     assert _warned(ada, capsys) == "" and "0 warning(s)" in _run(ada, capsys, "owner", "check")[1]
 
 
@@ -293,6 +327,13 @@ def test_brain_check_says_a_priority_without_a_valid_day(ada, capsys, day):
     assert "soon" not in said and "tea house" not in said
     assert _run(ada, capsys, "owner", "check")[0] == 1   # an error there
     assert _run(ada, capsys, "owner", "set", "priority.set", "today")[0] == 0 and _warned(ada, capsys) == ""
+
+
+@pytest.mark.parametrize("body", ["priority: open tea\n", "priority:\n", "priority: []\n"])
+def test_a_priority_that_is_no_mapping_is_said_without_a_command_that_would_be_refused(ada, capsys, body):
+    _card(ada, body)
+    said = _warned(ada, capsys)
+    assert "no valid day it was set" in said and "brain owner check says" in said and "priority.set today" not in said
 
 
 def test_a_card_without_a_priority_is_not_warned_of(ada, capsys):
@@ -335,7 +376,3 @@ def test_a_value_given_twice_is_written_once(ada, add, after):
     _card(ada, "level: {masters: [kilns]}\n")
     done = owneredit.edit(ada, "level.masters", ["tea", "baking", "tea ", *(["kilns"] if add else [])], TODAY, add)
     assert done.text == TODAYS + f"level: {{masters: {after}}}\n"
-
-
-def test_every_character_refused_is_one_unicode_calls_a_control_a_format_or_a_line():
-    assert all(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in ODD)

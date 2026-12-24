@@ -444,12 +444,6 @@ def read_card(root: Path) -> Doc:
     return _load(card_file(root), CARD_KIND, CARD)
 
 
-def unsure(card: Doc, name: str) -> bool:
-    """Whether the card is there and what it says of the field ``name`` is not known: nothing of the file is read, or
-    the field breaks its schema."""
-    return card.present and (not card.data or any(card.about.get(e, ("",))[0] == name for e in card.errors))
-
-
 def read_text(f: Path, text: str) -> Doc:
     """The card ``f`` as if it held ``text``: what a change would make of it (brain.owneredit)."""
     return _load(f, CARD_KIND, CARD, text)
@@ -664,9 +658,14 @@ def stale_priority(data: dict, today: date) -> int | None:
     return age if age > STALE_DAYS else None
 
 
+def _ahead(day: date | None, today: date) -> bool:
+    """Whether ``day`` is to come on every machine: it is already tomorrow on one further east."""
+    return day is not None and (day - today).days > 1
+
+
 def _stale(data: dict, today: date) -> list[str]:
     age, day = stale_priority(data, today), _priority_day(data)
-    if age is None and (day is None or day <= today):
+    if age is None and not _ahead(day, today):
         return []
     when = f"set on {day}, in the future" if age is None else f"set {age} days ago (over {STALE_DAYS})"
     return [f"{CARD}: the priority was {when}: the owner confirms it (brain owner set priority.set today) or sets the "
@@ -680,8 +679,9 @@ def check_lines(root: Path, today: date) -> list[str]:
     if card.present and not card.data:
         return [f"{CARD}: not read, so nothing says how old its priority is (brain owner check says why)"]
     if "priority" in card.data and _priority_day(card.data) is None:
-        return [f"{CARD}: its priority has no valid day it was set, so nothing says how old it is (brain owner set "
-                "priority.set today; brain owner check says what is wrong)"]
+        mend = "brain owner set priority.set today; " if isinstance(card.data["priority"], dict) else ""
+        return [f"{CARD}: its priority has no valid day it was set, so nothing says how old it is ({mend}brain owner "
+                "check says what is wrong)"]
     return _stale(card.data, today)
 
 
@@ -694,7 +694,7 @@ def check_card(root: Path, today: date) -> Doc:
     doc.errors += _person(data.get("person"), root) + amounts(data.get("constraints"))
     doc.warnings += _stale(data, today)
     updated = _day(data.get("updated"))
-    if updated and updated > today:
+    if _ahead(updated, today):
         doc.warnings.append(f"{CARD}: updated {updated} is in the future")
     doc.warnings += _sources(data.get("sources"), updated, doc.file.parents[len(Path(CARD).parts) - 1])
     size = len(render(data))

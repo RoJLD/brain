@@ -119,8 +119,15 @@ def edit(root: Path, field: str, given: list[str], today: date, add: bool = Fals
     if field == "priority.now":
         changes.append((["priority", "set"], today.isoformat(), None))
     changes.append((["updated"], today.isoformat(), None))
-    seen = card.file.read_bytes()
-    return Edit(card.file, field, old, value, _changed(card, seen.decode("utf-8"), changes), seen)
+    try:
+        seen = card.file.read_bytes()
+        raw = seen.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:   # it was read a moment ago
+        raise EditError(_MOVED) from exc
+    return Edit(card.file, field, old, value, _changed(card, raw, changes), seen)
+
+
+_MOVED = f"{owner.CARD} changed since it was read: run the command again"
 
 
 def write(done: Edit) -> None:
@@ -128,7 +135,7 @@ def write(done: Edit) -> None:
     command wrote it): that change would be lost without a word."""
     try:
         if done.file.read_bytes() != done.seen:
-            raise EditError(f"{owner.CARD} changed since it was read: run the command again")
+            raise EditError(_MOVED)
         stateio.write_atomic(done.file, done.text, keep_mode=True)
     except OSError as exc:   # no permission, a full disk, the card gone: it is as it was
         raise EditError(f"{done.file} cannot be written ({exc.strerror or type(exc).__name__})") from exc
@@ -250,7 +257,7 @@ def propose(root: Path, field: str, given: list[str], today: date, add: bool = F
     not read as it is, or not paste, is refused (:func:`_unshown`)."""
     section, given = _section(root, field), [v.strip() for v in given]
     if odd := _unshown(given):
-        raise EditError(f"{field}: the value holds {odd}")
+        raise EditError(f"the value holds {odd}")
     if section:
         return _line(root, section, given)
     if field.split(".")[0] == "pushback":
@@ -271,22 +278,33 @@ def propose(root: Path, field: str, given: list[str], today: date, add: bool = F
                     f"owner-card-{field}")
 
 
-# The two format characters a text needs, in Persian or in an emoji (U+200C, U+200D); every other one is refused
-_JOINERS = "\u200c\u200d"
+# What a terminal acts on or does not show: the control characters, the line and paragraph separators, half a character
+# (an argument that is no UTF-8), the annotation marks, a blank, two code points that are no character, and what Unicode
+# calls default ignorable (the marks that turn a text's direction, the fillers, the variation selectors, the tags)
+_HIDDEN = ("\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff\\ufff9-\\ufffb\\u2800\\ufffe\\uffff"
+           "\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e"
+           "\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0"
+           "\\ufff0-\\ufff8\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a"
+           "\\U000e0000-\\U000e0fff")
+_LETTER = f"[^\\x00-\\x7f{_HIDDEN}]"
+# Those a text needs, one at a time: an emoji's selector after it, a joiner between two characters (Persian, an emoji of
+# several), the selector of a digit in its key. A run of them would carry a text of its own.
+_NEEDED = re.compile(f"(?<={_LETTER})[\ufe0e\ufe0f]?(?:[\u200c\u200d](?={_LETTER}))?|(?<=[0-9#*])\ufe0f(?=\u20e3)")
 _NAMED = {"\n": "a line break", "\r": "a line break", "\t": "a tab"}   # Unicode names no control character
 
 
 def _unshown(values: list[str]) -> str:
-    """What keeps ``values`` from being pasted as they are shown, '' when nothing: a control character, a line break, a
-    mark that turns the text's direction or that no terminal shows, or ``--%`` alone, which PowerShell 7 drops even
-    between quotes (and then splits the values after it)."""
+    """What keeps ``values`` from being pasted as they are shown, '' when nothing: a character of :data:`_HIDDEN`, or
+    ``--%`` alone, which PowerShell 7 drops even between quotes (and then splits the values after it)."""
     if "--%" in values:
         return "--% alone, which PowerShell does not pass on: put it in a longer text"
-    for c in "".join(values):
-        if unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") and c not in _JOINERS:
-            name = _NAMED.get(c) or unicodedata.name(c, "a control character")
-            return f"U+{ord(c):04X} ({name}): a line to paste would not be the one shown; take it out"
-    return ""
+    odd = next((m for v in values if (m := re.search(f"[{_HIDDEN}]", _NEEDED.sub("", v)))), None)
+    if not odd:
+        return ""
+    c = odd[0]
+    name = _NAMED.get(c) or unicodedata.name(c, "a control character" if unicodedata.category(c) == "Cc" else
+                                             "no character")
+    return f"U+{ord(c):04X} ({name}): a line to paste would not be the one shown; take it out"
 
 
 # What a shell reads as a quote: PowerShell takes the typographic ones too (l’atelier)
