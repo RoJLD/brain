@@ -19,7 +19,10 @@ USAGE = """\
                         (its PRs, head, items with their role: delivered, acted, assigned or only mentioned, DDRs,
                         what it waits on, what comes next); show: one session, by either
                         id (a prefix of 8 or more) or its short name, its items by role, its children's, and what a
-                        message would meet (live, idle, archived); --report: its last final message in full, read from its transcript; the options
+                        message would meet (live, idle, waiting, archived); a session whose turn ended with a
+                        background task running is waiting, not idle: « waits for » says the command (its programs
+                        only), agent, workflow or monitor, since when, its usual duration (--json: background, the
+                        state still idle); --report: its last final message in full, read from its transcript; the options
                         go before or after tree/show (only --json applies to self, before or after it)
   brain sessions self [--json] [--parent]   this session's own app id (local_..., from $CLAUDE_CODE_HOST_SESSION_ID
                         when the app's file of that id names this transcript), the one a report to a coordinator is
