@@ -494,7 +494,8 @@ def test_a_production_checkout_on_another_drive_hides_no_checkout_of_the_engine(
 def test_a_bad_repos_entry_beside_another_drive_stops_no_search(clones, tmp_path, monkeypatch):
     git(clones.clone, "remote", "set-url", "origin", "https://github.com/ada/engine.git")
     root = brain_with(tmp_path, monkeypatch, {"repo": "ada/engine", "pin": "v1.0.0"},
-                      f"lab: {{root: ., production: ../far, repos: [4]}}\ntools: {{root: '{clones.clone.as_posix()}'}}\n")
+                      "lab: {root: ., production: ../far, repos: [4]}\n"
+                      f"tools: {{root: '{clones.clone.as_posix()}'}}\n")
 
     def drives(path, *start):
         raise ValueError("path is on mount 'D:', start on mount 'C:'")

@@ -1,6 +1,7 @@
 """Append-only edits of a project's markdown logs: ``brain journal add`` (notes/journal.md) and ``brain adr new``
-(notes/decisions.md), and the text I/O that keeps a file's line endings, used by every brain edit; their dated
-sections read back for ``brain journal last`` and ``brain adr show`` (brain.reads).
+(notes/decisions.md), and the text I/O that keeps a file's line endings and replaces it in one step (:func:`write`),
+used by every brain edit; their dated sections read back for ``brain journal last`` and ``brain adr show``
+(brain.reads).
 
 A file keeps its line endings (a CRLF checkout stays CRLF) and only grows: each write checks that the old text, less
 its trailing blank lines, is a prefix of the new one. A line that matches a secret pattern is refused.
