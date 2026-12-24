@@ -17,6 +17,7 @@ from test_notify import ENV, Fake
 
 UTC = timezone.utc
 START = datetime(2026, 11, 3, 8, 0, tzinfo=UTC)
+ROWS = {name: getattr(alerts, name) for name in ("checkout_rows", "branch_rows")}   # the real ones: machine() has fakes
 
 
 class Clock:
@@ -435,6 +436,59 @@ def test_an_error_of_a_missing_file_closes_once_its_task_ran_well(tmp_path, monk
     assert "error:copy:7" in _resolved(_pass(p)[1])
 
 
+def test_what_the_last_pass_had_judged_closes_nothing_later(tmp_path, monkeypatch, clock, phone):
+    """A resolve, a good run or an aged line older than the last pass: the alert was open there all the same."""
+    own = _write(tmp_path / "own" / "watch.jsonl")
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']\ntasks:\n  cycle: {{every: 4w, ledger: cycle}}")
+    _stack(monkeypatch, "DOWN", "refused")
+    alerts.emit("demo", "aged:one", "warn", "x", at=START)
+    _pass(p)
+
+    def run(at, code):
+        return timing.make_event("cycle", at, at, 1, code, project="demo", version="x")
+
+    def error(at):
+        return {"v": 1, "kind": "error", "at": alerts._iso(at), "host": "pc", "project": "demo", "task": "copy",
+                "code": 7, "severity": "error"}
+    day = clock.set(2026, 12, 30)
+    minute = timedelta(minutes=1)
+    for key in ("stack:web", "raised:again"):   # typed while the stack is down; and raised again after it
+        alerts.emit("demo", key, "info", state="resolved", at=day - 5 * minute)
+    timing.write_event(timing.make_event("copy", day - 5 * minute, day - 5 * minute, 1, 0, project="demo", version="x"))
+    timing.write_event(run(day - 5 * minute, 0))
+    _write(own, error(day - 9 * minute), error(day - minute), run(day - minute, 3),
+           _event(alerts._iso(day - 9 * minute), key="raised:again"),
+           _event(alerts._iso(day - minute), key="raised:again"), _event(alerts._iso(day - minute), key="aged:one"))
+    held = {"stack:web", "raised:again", "error:copy:7", "task:cycle:result", "aged:one"}
+    doc, _ = _pass(p)
+    assert held == _keys(doc) == _open(p)
+    own.unlink()
+    monkeypatch.setattr(status, "_probes", lambda root, quick: (stacks.StackError("x"), (None, {}, {}, None)))
+    clock.now += minute
+    doc, lines = _pass(p)
+    assert held == _keys(doc) == _open(p) and _resolved(lines) == set() and "expired" not in " ".join(lines)
+    assert held <= _keys(alerts.run([p], quick=True)["projects"][0])
+    clock.set(2027, 1, 1)   # the ledger's first line of aged:one leaves the two months: that pass read it, and no other
+    lines = _pass(p)[1]
+    assert "demo: expired aged:one: " in " ".join(lines) and _open(p) == held - {"aged:one"}
+
+
+def test_a_resolve_closes_a_checkout_and_a_child_too(tmp_path, monkeypatch, phone):
+    p = _project(tmp_path, monkeypatch)
+    was = {"level": "warn", "message": "/x holds 1 file", "since": alerts._iso(START), "sent": "delivered"}
+    alerts._state_save({"demo": {"last_pass": alerts._iso(START), "open": {
+        "checkout:demo": {**was, "source": "checkout"}, "child:local_1": {**was, "source": "child"}}}})
+    slow = {"repo": "demo", "path": "/x", "error": "slow"}
+    monkeypatch.setattr(alerts, "checkout_rows", lambda p, scope=None: [slow])
+    monkeypatch.setattr(status, "_children", lambda p: None)
+    assert _open(p) == {"checkout:demo", "child:local_1"} == _keys(_pass(p)[0])
+    for key in ("checkout:demo", "child:local_1"):
+        alerts.emit("demo", key, "info", state="resolved", at=START + timedelta(minutes=5))
+    doc, lines = _pass(p)
+    assert _resolved(lines) == {"child:local_1"}
+    assert [(a["key"], a["level"]) for a in doc["alerts"]] == [("checkout:demo", "info")]   # git still does not answer
+
+
 def test_an_alert_whose_source_will_not_come_back_is_closed_by_hand(tmp_path, monkeypatch, phone):
     own = _write(tmp_path / "own" / "watch.jsonl", _event("2026-11-03T07:00:00Z"))
     p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']")
@@ -552,10 +606,15 @@ def test_a_loops_file_that_does_not_load_keeps_its_loops_alerts(tmp_path, monkey
         "2026-10-01", "2026-11-02"), encoding="utf-8")
     doc, lines = _pass(p)   # one entry no one can judge, beside one that ran
     assert _resolved(lines) == {"loop:daily"} and _open(p) == {"loop:weekly"} and "loop" in doc["unread"]
+    f.write_text(two.replace("id: weekly", "id: other").replace("last_run: 2026-10-01}\n  - {id: daily",
+                                                                "last_run: soon}\n  - {id: daily"), encoding="utf-8")
+    assert _resolved(_pass(p)[1]) == {"loop:weekly"}   # taken out of the file, another entry in error
+    f.write_text(two, encoding="utf-8")
+    _pass(p)
     f.write_text(GOOD_LOOPS.replace("v: 1", "v: 99"), encoding="utf-8")
     _kept(p, phone, "loop:weekly", "loop", loops.LEFT_UNREAD)
     f.write_text("v: 1\nloops: []\n", encoding="utf-8")
-    assert _resolved(_pass(p)[1]) == {"loop:weekly"}
+    assert _resolved(_pass(p)[1]) == {"loop:weekly", "loop:daily"}
 
 
 def test_the_brain_s_own_sources_keep_their_alerts_too(tmp_path, monkeypatch, phone):
@@ -666,6 +725,15 @@ def test_a_transcript_that_cannot_be_read_keeps_the_hook_s_kill(tmp_path, monkey
     with monkeypatch.context() as m:
         m.setattr(alerts.Path, "read_bytes", locked)
         _kept(p, phone, "hook-timeout:guard-edit", "engine", "a transcript")
+    rglob = alerts.Path.rglob
+
+    def unlisted(self, pattern, *a, **k):
+        if self == paths.projects_dir():
+            raise PermissionError("denied")
+        return rglob(self, pattern, *a, **k)
+    with monkeypatch.context() as m:
+        m.setattr(alerts.Path, "rglob", unlisted)
+        _kept(p, phone, "hook-timeout:guard-edit", "engine", "the transcripts")
 
 
 def test_the_engine_s_errors_and_the_sampler_s_schedule_unread(tmp_path, monkeypatch, phone):
@@ -726,6 +794,40 @@ def test_a_state_another_tool_left_in_another_shape_never_stops_a_view(tmp_path,
         assert status.alerts_of(p, {}, None, {}, {"demo": {"open": whole}})["alerts"] == []
 
 
+def test_a_pass_over_a_state_of_another_shape_closes_what_it_can_and_is_recorded(tmp_path, monkeypatch):
+    p = _project(tmp_path, monkeypatch)
+    alerts.emit("demo", "a:x", "warn", "x", at=START)
+    for whole in ({"a:x": "text", "b:x": None, "c:x": {"level": ["x"], "message": 5, "sent": {}}, "": {}}, [1], "text"):
+        f = alerts.state_dir() / "state.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"demo": {"open": whole}}), encoding="utf-8")
+        _pass(p)
+        assert _open(p) == {"a:x"} and alerts.state_load()["demo"]["last_pass"]
+
+
+def test_a_project_whose_reading_breaks_keeps_its_state_and_stops_no_other(tmp_path, monkeypatch, phone):
+    (tmp_path / "site").mkdir()
+    more = f"site:\n  root: {(tmp_path / 'site').as_posix()}\n  notify:\n" + "".join(
+        f"    {line}\n" for line in NOTIFY.splitlines() if "ntfy: {" not in line and line != "channels:")
+    demo = _project(tmp_path, monkeypatch, more=more)
+    reg = projects.load()
+    for name in reg:
+        alerts.emit(name, "k:x", "warn", "x", at=START)
+    alerts.notify_pass(alerts.run(list(reg.values())), reg, env=ENV)
+
+    def broken(p, **k):
+        if p.name == "demo":
+            raise OSError(1231, "the network location cannot be reached")
+        return {"counts": {}, "repos": 0, "unreadable": []}
+    monkeypatch.setattr(status, "audit_of", broken)
+    alerts.emit("site", "k:y", "warn", "y", at=START)
+    data = alerts.run(list(reg.values()))
+    lines = alerts.notify_pass(data, reg, env=ENV)
+    assert "OSError" in data["projects"][0]["error"] and "site: warn k:y: delivered" in lines
+    assert _open(demo) == {"k:x"} and _open(reg["site"]) == {"k:x", "k:y"} and _resolved(lines) == set()
+    assert "demo: alerts: error: not read (OSError" in "\n".join(alerts.render(data))
+
+
 def test_one_unread_pass_does_not_silence_the_alert(tmp_path, monkeypatch, clock, phone):
     """A pass every 15 minutes, a throttle of 60: the last message said resolved while the alert was open."""
     p = _project(tmp_path, monkeypatch, "scheduler: ['\\demo']")
@@ -740,7 +842,8 @@ def test_one_unread_pass_does_not_silence_the_alert(tmp_path, monkeypatch, clock
 
 def test_the_repos_a_probe_leaves_out_are_rows(tmp_path, monkeypatch):
     """A repo whose folder is not there, or whose git does not answer, was left out as if it held nothing."""
-    monkeypatch.undo()   # the real rows
+    for name, real in ROWS.items():
+        monkeypatch.setattr(alerts, name, real)
     root, here = tmp_path / "demo", tmp_path / "site"
     for d in (root, here):
         git_init(d)
@@ -758,6 +861,13 @@ def test_the_repos_a_probe_leaves_out_are_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(alerts.paths, "main_checkout", lambda d: None)   # git took over 5 s to say whose checkout it is
     for rows in (alerts.checkout_rows(p), alerts.branch_rows(p)):
         assert {r["repo"]: r["error"] for r in rows} == {"site": "git did not answer", "gone": alerts.ABSENT}
+    lab = projects.Project(name="lab", root=tmp_path / "demo", repos=[here.as_posix()])
+    scope = alerts.Checkouts()
+    said = [[r["repo"] for r in alerts.checkout_rows(x, scope)] for x in (p, lab)]
+    assert "site" in said[0] and said[1] == []   # one project says it, as one carries a checkout
+    with monkeypatch.context() as m:
+        m.setattr(projects, "repos_of", lambda q, **k: (_ for _ in ()).throw(OSError(1231, "unreachable")))
+        assert alerts.checkouts().owners == {}
     (tmp_path / "plain").mkdir()
     lab = projects.Project(name="lab", root=tmp_path / "plain")
     assert alerts.checkout_rows(lab) == [] == alerts.branch_rows(lab)   # no git repo there: nothing to read

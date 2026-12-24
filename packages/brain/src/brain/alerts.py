@@ -241,13 +241,11 @@ class Gaps:
         said only when it keeps an alert."""
         self.rows.append({"source": source, "why": why, "covers": covers, "said": said})
 
-    def kept(self, project: str, last_open: Mapping[str, dict], found: set[str], events: list[dict]) -> list[Alert]:
-        """The alerts of ``last_open`` (:func:`_open_of`) that this run neither found nor could tell closed. One that an
-        event read (``events``) resolved since is closed, whatever its source: ``brain alerts resolve KEY`` ends an
-        alert whose source will not come back."""
+    def kept(self, project: str, last_open: Mapping[str, dict], found: set[str]) -> list[Alert]:
+        """The alerts of ``last_open`` (:func:`_open_of`) that this run neither found nor could tell closed."""
         out = []
         for key, was in last_open.items():
-            if key in found or _told(events, key, was.get("since")):
+            if key in found:
                 continue
             rows = [r for r in self.rows if r["source"] == was.get("source")
                     and (r["covers"] is None or r["covers"](key, was))]
@@ -286,7 +284,7 @@ def _open_of(last_open: object) -> dict[str, dict]:
     """The open alerts of the last pass, by key, those another tool or an older engine wrote in another shape left out
     (their key closes as it did)."""
     return {key: was for key, was in last_open.items() if isinstance(was, dict)
-            and all(isinstance(was.get(k, ""), str) for k in ("level", "message", "source", "subject", "since"))
+            and all(isinstance(was.get(k, ""), str) for k in OPEN_TEXTS)
             and was.get("level") in RANK and was.get("message")} if isinstance(last_open, dict) else {}
 
 
@@ -641,25 +639,38 @@ def _of_error(key: str, was: dict) -> bool:
     return key.startswith(clean_key(f"error:{was.get('subject')}:"))
 
 
-def event_gaps(gaps: Gaps, cfg: Config, events: Events) -> None:
-    """What the event files that could not be read leave unknown: the alerts of the events read tell nothing of
-    (:meth:`Gaps.kept`), but one the ledger opened over two months ago, which aged out of it, and an error whose task
-    ran well since; and those of the tasks proven by the exec ledger that no run read has followed."""
+def _closed_after(events: list[dict], key: str, after: datetime | None) -> bool:
+    """Whether the last alert event read of ``key`` is a ``resolved`` newer than ``after``. An older one closed nothing:
+    the last pass had it, and the alert was still open there."""
+    last = next((ev for ev in reversed(events) if ev.get("kind") == "alert" and _event_key(ev) == key), None)
+    return last is not None and last.get("state") == "resolved" and (after is None or _ts(last["at"]) > after)
+
+
+def event_gaps(gaps: Gaps, cfg: Config, events: Events, judged: datetime | None = None) -> None:
+    """What the event files that could not be read leave unknown. What was read closes an alert only by what the last
+    pass (``judged``, None: the alert's ``since``) had not judged yet, since the alert was open there all the same: a
+    good run of the task, for an error and for a task proven by the exec ledger; the day of the error event that was
+    read; the ledger's two months, for an alert it opened and that pass still read."""
     if not events.unread:
         return
 
+    def ran(was: dict, runs: list[dict], good: bool) -> bool:
+        after = judged or _ts(was.get("since"))
+        return after is not None and any(_ts(ev["at"]) > after and (ev.get("exit") == 0 or not good) for ev in runs)
+
     def unknown(key: str, was: dict) -> bool:
-        since = _ts(was.get("since"))
         if _of_error(key, was):
-            return not (since and any(ev.get("kind", "exec") == "exec" and ev.get("exit") == 0 and _ts(ev["at"]) > since
-                                      and str(ev.get("task")) == was.get("subject") for ev in events.rows))
-        return not _told(events.aged, key, was.get("since"))
+            last = next((ev for ev in reversed(events.rows)
+                         if ev.get("kind") == "error" and _event_key(ev) == key), None)
+            day = last is not None and (judged is None or _ts(last["at"]) + timedelta(hours=ERROR_HOURS) >= judged)
+            return not (day or ran(was, [ev for ev in events.rows if ev.get("kind", "exec") == "exec"
+                                         and str(ev.get("task")) == was.get("subject")], good=True))
+        aged = [ev for ev in events.aged if judged is None or _iso(_ts(ev["at"]))[:7] in _months(judged)]
+        return not _told(aged, key, was.get("since"))
 
     def no_run_since(key: str, was: dict) -> bool:
         t = cfg.tasks.get(was.get("subject") or "")
-        since = _ts(was.get("since"))
-        return t is not None and bool(t.ledger) and not (
-            since and any(_start(ev) and _start(ev) >= since for ev in _runs(t, events.rows)))
+        return t is not None and bool(t.ledger) and not ran(was, _runs(t, events.rows), good=False)
 
     why = "; ".join(events.unread)
     gaps.add("events", why, unknown)
@@ -990,8 +1001,12 @@ def hook_timeout_alerts(cfg: Config, now: datetime, gaps: Gaps | None = None) ->
                     files.append(f)
             except OSError:   # gone since the listing
                 continue
-    except OSError:
+    except FileNotFoundError:   # no transcript here
         pass
+    except OSError as exc:
+        if gaps is not None:
+            gaps.add("engine", f"the transcripts: {type(exc).__name__}",
+                     lambda key, was: key.startswith("hook-timeout:"))
     for f in files:
         try:
             data = f.read_bytes()
@@ -1267,10 +1282,10 @@ def checkouts(root: Path | None = None) -> Checkouts:
     for q in projects.load(root).values():
         try:
             spans = {_ckey(r.path) for r in projects.repos_of(q)}
-        except projects.RepoError:
+            if q.root.is_dir() and _ckey(q.root) in spans:   # its root is one of its repos: it carries that checkout
+                owners.setdefault(_ckey(q.root), q.name)
+        except (projects.RepoError, OSError):   # its own turn says it (a share that does not answer, too)
             continue
-        if q.root.is_dir() and _ckey(q.root) in spans:   # its root is one of its repos: it carries that checkout
-            owners.setdefault(_ckey(q.root), q.name)
     return Checkouts(owners=owners)
 
 
@@ -1313,7 +1328,9 @@ def checkout_rows(p: projects.Project, scope: Checkouts | None = None) -> list[d
             continue
         main = paths.main_checkout(r.path)
         if main is None or not main.is_dir():
-            out += [row for row in [_unanswered(r)] if row]
+            here = _ckey(r.path)   # one project says it, as one carries a checkout
+            if scope.carrier.setdefault(here, scope.owners.get(here) or p.name) == p.name:
+                out += [row for row in [_unanswered(r)] if row]
             continue
         key = _ckey(main)
         if key in seen:
@@ -1495,10 +1512,10 @@ def loop_alerts(cfg: Config, p: projects.Project, now: datetime, gaps: Gaps | No
         return []
     rep = loops.read(p.root, strict=False)
     why = (rep.errors or [w for w in rep.warnings if w.endswith(loops.LEFT_UNREAD)])[:1]
-    if gaps is not None and why:   # the loops that could be judged are not in doubt
-        judged = {clean_key(f"loop:{x.get('id')}") for x in rep.loops if loops.period_seconds(x.get("period"))
-                  and loops.last_run(x.get("last_run"))}
-        gaps.add("loop", why[0], lambda key, was: key not in judged, said=not rep.loops)
+    if gaps is not None and why:   # every loop when none could be read, else the entries that cannot be judged
+        odd = {clean_key(f"loop:{x.get('id')}") for x in rep.loops if not loops.period_seconds(x.get("period"))
+               or not loops.last_run(x.get("last_run"))}
+        gaps.add("loop", why[0], (lambda key, was: key in odd) if rep.loops else None, said=not rep.loops)
     return [Alert(cfg.project, r["key"], cfg.levels.get("loop") or "warn", "loop", r["subject"], r["message"])
             for r in loops.missed(rep.loops, now)]
 
@@ -1539,19 +1556,23 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
 def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=None, sched: dict | None = None,
                  watched: set[str] | None = None, now: datetime | None = None, probe_rows=None, checkout_rows=None,
                  last_open: dict | None = None, branch_rows=None, premise_rows=None, child_rows=None, ready_rows=None,
-                 failed: Mapping[str, str] | None = None) -> tuple[list[Alert], dict[str, str]]:
+                 failed: Mapping[str, str] | None = None,
+                 last_pass: str | None = None) -> tuple[list[Alert], dict[str, str]]:
     """(the open alerts of ``p``, {source: why it was not read}) from what was measured (brain.status's stacks, code
     index, audit and main checkout rows; None when not probed), the scheduler's rows (read_scheduler; None or {} when
     not read) and, for the brain's own project, the dependency probes' rows (None: their last run,
     brain.depprobes.last). ``failed``: why a measured source has no rows, when it is an error. ``last_open``: the
-    project's open alerts of the last notify pass: those of a source that was not read, whatever the reason, are still
-    open as that pass left them (:class:`Gaps`). Raises AlertsError."""
+    project's open alerts of the last notify pass (``last_pass``, its time): those of a source that was not read,
+    whatever the reason, are still open as that pass left them (:class:`Gaps`), but one resolved by an event since:
+    ``brain alerts resolve KEY`` ends an alert whose source will not come back. Raises AlertsError."""
     now = now or _now()
     cfg = config(p)
-    gaps, failed, last_open = Gaps(), failed or {}, _open_of(last_open)
+    gaps, failed, judged = Gaps(), failed or {}, _ts(last_pass)
     read = _read_events(p.name, cfg.events, now)
     events, base = read.rows, audit_baseline(p.root) if audit else None
-    event_gaps(gaps, cfg, read)
+    last_open = {key: was for key, was in _open_of(last_open).items()
+                 if not _closed_after(events, key, judged or _ts(was.get("since")))}
+    event_gaps(gaps, cfg, read, judged)
     scheduler_gaps(gaps, cfg, sched or {})
     measured_gaps(gaps, stacks_rows, index_rows, failed)
     audit_gaps(gaps, audit, base, failed)
@@ -1589,7 +1610,7 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
         if not green:   # no reading here, or its cache lost
             gaps.add("green-pr")
         out += green_pr_alerts(cfg, green, now)
-    out += gaps.kept(cfg.project, last_open, {a.key for a in out}, events)
+    out += gaps.kept(cfg.project, last_open, {a.key for a in out})
     seen, unique = set(), []
     for a in _sorted(out):
         if a.key not in seen:
@@ -1612,8 +1633,9 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
     status's probes (stacks, code index, audit, main checkouts: brain.status.probed; none with ``quick``), the
     scheduler, this machine's dependency probes (brain.depprobes) and the green PRs that wait (brain.greenprs), both
     run and recorded when the brain's own project is in scope (their last run with ``quick``), read once for every
-    project."""
+    project. A project whose reading breaks has an ``error`` and keeps its state: it stops no other's."""
     from . import depprobes, greenprs, status  # here: brain.status imports this module
+    from .capture import _log_error
 
     if not quick and any(carries_engine(p) for p in projs):
         depprobes.run()   # recorded: the brain's own project's alerts below read these two runs
@@ -1625,12 +1647,17 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
     free, unread = ({}, "") if quick else ready_read(root, _now())   # every store of the registry read once
     out = []
     for p in projs:
-        d = {"project": p.name, "found": p.root.is_dir()}
-        if d["found"]:
-            measured = {} if quick else {"audit": status.audit_of(p), **status.probed(p, stack_reg, index, scope),
-                                         "premises": premise_rows(p), "ready": free.get(p.name) or [],
-                                         "failed": {"ready": unread}}
-            d.update(status.alerts_of(p, measured, stack_reg, sched, last))
+        d = {"project": p.name, "found": True}
+        try:
+            d["found"] = p.root.is_dir()
+            if d["found"]:
+                measured = {} if quick else {"audit": status.audit_of(p), **status.probed(p, stack_reg, index, scope),
+                                             "premises": premise_rows(p), "ready": free.get(p.name) or [],
+                                             "failed": {"ready": unread}}
+                d.update(status.alerts_of(p, measured, stack_reg, sched, last))
+        except Exception as exc:  # noqa: BLE001 - a disk that fails under one project's reading, say
+            _log_error(f"alerts {p.name}", exc)
+            d["error"] = f"not read ({type(exc).__name__}: {exc}); its open alerts are as the last pass left them"
         out.append(d)
     return {"projects": out, "quick": quick}
 
@@ -1707,6 +1734,7 @@ def state_dir() -> Path:
     return paths.brain_home() / "alerts"
 
 
+OPEN_TEXTS = ("level", "message", "source", "subject", "since", "sent")   # an open alert's fields
 STATE_V = 1   # truth-local (brain.stateio): v 1 stays unwritten, so that 0.2.5 reads every key as a project
 
 
@@ -1717,11 +1745,14 @@ def _state_shape(data: dict) -> str:
 
 def state(write: bool = False) -> stateio.State:
     """The alerts already sent and the last pass on this machine, under brain.stateio's policy (set aside only to
-    write)."""
+    write). Another tool may have written them, or an older engine: the keys are written as an alert's are, and what is
+    not an alert, or a field that is no text, is left out."""
     loaded = stateio.load(state_dir() / "state.json", known=STATE_V, check=_state_shape, aside=write)
-    for row in loaded.data.values():   # another tool's keys, or an older engine's: compared and recorded as an alert's are
-        if isinstance(row, dict) and isinstance(row.get("open"), dict):
-            row["open"] = {k: was for k, was in ((clean_key(key), was) for key, was in row["open"].items()) if k}
+    for name, row in loaded.data.items():
+        if name != "_pass" and "open" in row:
+            was = row["open"] if isinstance(row["open"], dict) else {}
+            row["open"] = {clean_key(key): {k: v for k, v in a.items() if k not in OPEN_TEXTS or isinstance(v, str)}
+                           for key, a in was.items() if isinstance(a, dict) and clean_key(key)}
     return loaded
 
 

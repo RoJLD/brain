@@ -59,8 +59,7 @@ the lower line of a file, and the project's own files after the ledger's. Its `s
 `resolved`. An older line is never rewritten. An alert that no file read still holds is closed too, and said
 « expired, never resolved », not resolved: a writer of the ledger raises again, at least once a month, one that must
 stay open. When a file could not be read, an alert the others tell nothing of stays open, an error event's too: its last
-event may be in that one. If the file will not come back, take its path out of `events:`, or close the alert with
-`brain alerts resolve KEY`.
+event may be in that one. If the file will not come back, `brain alerts resolve KEY` closes the alert.
 
 **The error events** open alerts too. A line of kind `error` (`task`, `code` and `severity` required), in
 `$BRAIN_HOME/ledger/error-<yyyy-mm>.jsonl` or under the same paths, opens the alert `error:TASK:CODE` at its severity,
@@ -103,7 +102,8 @@ and `levels`, or it is the name of a YAML file, relative to the project's root, 
   error, a timeout, a file that is not on this machine, a repo that is not (named only when it keeps an alert),
   `--quick` (which `quick` says). An empty list with an `unread` is not « all is well ».
 - `{"project": ..., "found": false}`: the project's folder is not on this machine. An `error` in place of the alerts: the
-  project's `alerts:` setting is wrong. Neither is « no alert ».
+  project's `alerts:` setting is wrong, or its reading broke. Neither is « no alert », and a pass leaves the state of
+  both as it was.
 - `--notify` adds `notify`, the lines the pass printed.
 - `--fail-on LEVEL`: exit 1 when an alert of that level or above is open. Exit 0 is not « all is well »: a project not
   found or in `error` counts as nothing, a source under `unread` counts for the alerts the last pass left open, and a
@@ -123,7 +123,8 @@ A pass compares the open alerts with the last pass and sends:
 
 An alert whose source was not read has not closed: it stays in the state as it was, sent again only if its last send
 did not go, and it closes at the first pass that reads its source and does not find it. `brain alerts resolve KEY`
-closes one whose source will not come back, whatever the source.
+closes one whose source will not come back, whatever the source (a checkout git still cannot read is then said at
+`info`). It holds for that one time: found again by its source, the alert is open again.
 
 What became of a send is the alert's `sent`: `delivered`; `failed` or `unset` (a channel's variable is not set), sent
 again by the next pass; `throttled` (the same key went at the same level less than `throttle` minutes ago, 60 by default),
