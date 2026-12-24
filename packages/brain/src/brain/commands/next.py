@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from .. import (ageing, deaditems, faults, hosted, lots, nextrelease, planclaims, priorities, projects, queue,
-                ready, releasedeps, reviewowed, waves)
+                ready, releasedeps, reviewowed, typologies, waves)
 from ._common import _kinds, _plan_scope, _project, _whole
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
@@ -192,8 +192,10 @@ def cmd_next(args, root: Path) -> int:
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
     owed = reviewowed.rows(mine)   # merged without their review round (wi-brain-post-merge-review-queue)
     named = set(merged[0].get("items") or {})  # « merged, to close », under the wave's head, says those already
-    done = [r for r in deaditems.delivered(mine, gate, lambda: _every_repo(args, root, scope)) if r["id"] not in named]
-    maybe = deaditems.look_at(mine, named | {r["id"] for r in done})
+    whose = kinds or typologies.Kinds(scope.lifecycle)   # kinds is None when no merge was read
+    done = [r for r in deaditems.delivered(mine, gate, lambda: _every_repo(args, root, scope), whose, pl.nodes)
+            if r["id"] not in named]
+    maybe = deaditems.look_at(mine, named | {r["id"] for r in done}, whose, pl.nodes)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,

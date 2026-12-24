@@ -144,9 +144,12 @@ def _run(args) -> int:
         print("brain ship: nothing queued")
     if rep.stopped:
         print(f"brain ship: {rep.stopped}", file=sys.stderr)
-    from .. import mergednear
-    for line in mergednear.lines(rep.done):   # the lock released, the report given: it slows and fails no train
-        say(line)
+    try:   # the lock released, the report given: it slows no train, and nothing here changes the run's answer
+        from .. import mergednear
+        for line in mergednear.lines(rep.done):
+            say(line)
+    except Exception:  # noqa: BLE001 - a hint after the merges, its import too (a run may update its own checkout)
+        pass
     return 0 if rep.ok else 1
 
 

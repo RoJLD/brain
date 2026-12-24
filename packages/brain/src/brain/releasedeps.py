@@ -75,6 +75,7 @@ class Gate:
     arrived: dict[int, str] = field(default_factory=dict)   # pull request -> the day its release was pinned
     known: frozenset = frozenset()     # the pull requests the tag's first-parent history names
     cut: str = ""                 # the tag's day
+    clone: str = ""               # the engine's clone it was read from
 
     @property
     def on(self) -> bool:
@@ -213,7 +214,7 @@ def read(root: Path | None = None, cfg=None) -> Gate:
     if clone is None:
         gate.error = f"no clone of {repo} on this machine"
         return gate
-    gate.names = frozenset({repo.lower(), gate.name.lower(), clone.name.lower()})
+    gate.names, gate.clone = frozenset({repo.lower(), gate.name.lower(), clone.name.lower()}), str(clone)
     try:
         held = _numbers(clone, pin)
         gate.pending = frozenset(_numbers(clone, f"{pin}..{closemerged._default_end(clone)}"))

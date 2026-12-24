@@ -1,8 +1,9 @@
 """After a run of the merger, the open items close to each merged pull request that it does not name
 (wi-brain-train-closes-items): work delivered under another item's name stays open when nobody looks for it.
 
-:func:`lines` is called once by ``brain ship --run``, when the run is over and its lock released: it slows no train, and
-whatever fails here is silent, the merges stand. For each pull request the run merged, read from the queue:
+:func:`lines` is called once by ``brain ship --run``, when the run is over and its lock released: it slows no train (the
+command itself ends a few seconds later), and whatever fails here is silent, the merges stand. For each pull request the
+run merged, read from the queue, but a revert, which delivers nothing:
 
 - **the store** is the planning store of the registered project whose repo it is, its host's for a hosted project
   (brain.hosted), the registering brain's for one that has no store; no such project or store on this machine, or a
@@ -56,7 +57,10 @@ def _named(e: dict, top: Path, ids: set[str]) -> list[str]:
 
 
 def of(e: dict, top: Path, nodes: dict[str, dict]) -> list[str]:
-    """The lines for one merged queue entry, [] when no open item is close to it."""
+    """The lines for one merged queue entry, [] when no open item is close to it, or when it reverts another: it
+    delivers nothing."""
+    if closemerged.REVERT.match(str(e.get("title") or "").strip()):
+        return []
     named = _named(e, top, set(nodes))
     said = " ".join([str(e.get("title") or ""), *(str(nodes[i].get("title") or "") for i in named)])
     found = neighbours.closest(nodes.values(), said, named)

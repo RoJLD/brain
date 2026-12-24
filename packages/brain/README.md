@@ -730,13 +730,15 @@ info (source `ready`).
 
 **Open items that look finished** (`brain.deaditems`): `brain next` names them, in a wave or in none, and closes none.
 *Delivered, to close* (`--json`: `delivered`): the item waits for a release (`props.external_blocker` says release, pin
-or tag) and the pinned one holds every engine pull request it records and its blocker names; or it waits on nothing and
-every pull request of its `props.pr` is merged, in the engine or in a registered project's repo. The item's own pull
-request is the one its `props.pr`, `props.merged` or `props.merged_<date>` records: one that the blocker alone names is
-what it waits for, not its delivery. An item with `props.left` (work left) or `props.open` (a question) is never named
-there. An install the blocker asks for on each machine is not read: check it, then `brain item close`. *To look at*
-(`look_at`), as often wrong as right: a brainstorm whose answers are recorded (`props.decided*`), a parent whose
-`props.lots` names items that are all closed.
+or tag) and the pinned one holds the engine pull requests it records and every one its blocker names; or it has no
+blocker, is not `blocked` and every pull request of its `props.pr` is merged, in the engine or in a registered
+project's repo. The item's own pull request is the one its `props.pr`, `props.merged` or `props.merged_<date>` records:
+one that the blocker alone names is what it waits for, not its delivery. One doubt keeps an item out: `props.left`
+(work left), `props.open` (a question), an open lot of its `props.lots`, a pull request reverted since or whose repo is
+not known here (a bare `#12`), a `props.pr` that says a part or a step, a later version in the blocker. An install the
+blocker asks for on each machine is not read: check it, then `brain item close`. *To look at* (`look_at`), as often
+wrong as right: a brainstorm whose answers are recorded (`props.decided*`), a parent whose `props.lots` lists items
+alone, all closed. An item only its owner closes (a life item) is in neither.
 
 **The closest open items at creation** (`brain.neighbours`): `brain item add`, and a lesson that becomes an item, print
 the three open work items whose titles share the rarest words with the new one's, so that a double is seen where it is

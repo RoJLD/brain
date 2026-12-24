@@ -1,6 +1,7 @@
 """After a run of the merger, the open items close to a merged pull request that it does not name (brain.mergednear,
 wi-brain-train-closes-items). Invented repos: the project lab plans in its own repo and builds in motor."""
 
+import sys
 from argparse import Namespace
 
 import pytest
@@ -76,3 +77,11 @@ def test_a_failure_is_silent_and_the_run_keeps_its_answer(world, monkeypatch, ca
     monkeypatch.setattr(graph, "node_index", broken)
     assert mergednear.lines(done(7)) == []
     assert command._run(args) == 0 and "wi-squeak" not in capsys.readouterr().out
+    monkeypatch.setitem(sys.modules, "brain.mergednear", None)   # its import refused
+    monkeypatch.delattr("brain.mergednear")
+    assert command._run(args) == 0
+
+
+def test_a_revert_delivers_nothing(world):
+    world[0]["title"] = "Revert \"fix(wi-squeak): the cart's wheel turns\""
+    assert mergednear.lines(done(7)) == []
