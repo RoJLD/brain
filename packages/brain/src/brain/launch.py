@@ -21,7 +21,9 @@ by the command that exists already, and **the checks** (the rules a session star
 **What it never does.** It runs on the machine it settles and reaches no other one. It runs no ``sudo``. The GitHub
 token is typed by the owner into ``gh auth login --with-token``: this module never reads, stores, prints or passes
 one. It reads the login's state from the headers GitHub answers ``gh api rate_limit`` with (its scopes: an account's
-login has some, a fine-grained token none; its expiry), and prints no other word of that answer. A credential written
+login has some, a fine-grained token none; its expiry), and prints no other word of that answer. The Claude login is
+Claude Code's own (``claude auth login``): this module reads two fields of ``claude auth status``, logged in or not and
+until when, and never the account, nor a key. A credential written
 in the registry's ``origin`` URL is another matter: the clones keep that URL (brain.projectclone; docs/launch.md). A notification topic
 is said set or not, never shown.
 Where a token is due (off the owner's own PCs) it also asks GitHub for the list of the private repos that token reads,
@@ -86,6 +88,7 @@ TYPE_TOKEN = ('(unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "st
 GH_TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")      # gh takes the first one set, before the login it holds
 NO_LOGIN = "no GitHub login here"
 SOON = timedelta(days=14)
+CLAUDE_SETUP = "https://code.claude.com/docs/en/setup"
 TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new"
 LINGER = Path("/var/lib/systemd/linger")      # systemd keeps a user's lingering as a file there
 SYSTEMD = Path("/run/systemd/system")         # there when systemd is the init
@@ -483,6 +486,47 @@ def _said_of_login(c: Ctx, scoped: bool, raw: str, want: str) -> str:
 def _now() -> datetime:
     from . import faults
     return faults.now()
+
+
+def _claude(c: Ctx) -> Step:
+    """Claude Code's own login on this machine. A machine the desktop app reaches over SSH holds the app's copy of the
+    CLI and no login: the app's sessions bring theirs, so none is asked for there."""
+    from . import probe
+    if CLAUDE not in c.recipe.harnesses:
+        return Step("claude", OWNER, SKIPPED, "Claude Code does not work on this machine (the recipe's harnesses)")
+    found = c.which("claude")
+    lent = probe._remote_claude() or (probe._desktop_claude() if c.windows else None)
+    if not found and not lent:
+        return Step("claude", OWNER, TODO, f"no claude CLI here: install Claude Code ({CLAUDE_SETUP}), then log in",
+                    ["claude auth login"])
+    state: dict = {}
+    # claude writes its state file at its first run: with none, it never ran here, and the plan does not start it
+    home = paths.projects_dir().parent
+    if found and any(f.is_file() for f in (home / ".claude.json", home.parent / ".claude.json",
+                                           home / ".credentials.json")):
+        _, out, _, why = c.ask([found, "auth", "status"])
+        if why:
+            return Step("claude", OWNER, UNKNOWN, why)
+        try:
+            state = json.loads(out)
+        except ValueError:
+            state = {}
+        if not isinstance(state, dict) or not isinstance(state.get("loggedIn"), bool):
+            return Step("claude", OWNER, UNKNOWN, "claude auth status did not say whether it is logged in")
+    if state.get("loggedIn") is not True:
+        if lent:
+            return Step("claude", OWNER, SKIPPED, "the desktop app's sessions bring their own login; claude auth login "
+                        "only for a terminal or a run of this machine's own")
+        return Step("claude", OWNER, TODO, "Claude Code is not logged in here", ["claude auth login"])
+    try:
+        until = datetime.fromisoformat(str(state.get("loginExpiresAt")).replace("Z", "+00:00"))
+        left = until - _now()
+    except (ValueError, TypeError):   # none (a key, an older claude), or a time of another shape
+        return Step("claude", OWNER, DONE, "Claude Code is logged in")
+    if left <= timedelta(0):
+        return Step("claude", OWNER, TODO, f"the Claude login ended on {until:%Y-%m-%d}", ["claude auth login"])
+    soon = f" ({left.days} day(s) left: claude auth login renews it)" if left < SOON else ""
+    return Step("claude", OWNER, DONE, f"Claude Code is logged in, until about {until:%Y-%m-%d}{soon}")
 
 
 def _installer(c: Ctx) -> list[str]:
@@ -891,7 +935,7 @@ def _doctor(c: Ctx) -> Step:
 
 # --- the reading, then the apply ---
 
-OWNERS = (_declared, _tools, _linger, _github, _engine, _hooks, _identity, _seats, _topic)
+OWNERS = (_declared, _tools, _linger, _github, _claude, _engine, _hooks, _identity, _seats, _topic)
 BRAINS = (_profile, _clones, _schedules, _installs)
 CHECKS = (_rules, _doctor)
 

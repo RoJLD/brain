@@ -40,10 +40,13 @@ sh ~/brain-engine/packages/brain/installer/start.sh --repo OWNER/REPO --apply
    of those keys passes, on a tag object that names the tag itself. Anything else stops it: another key, no signature, an
    OpenPGP or X.509 signature your keyring knows, another tag's object under this name. Several release tags on that
    commit are each checked. A check that cannot run (no `ssh-keygen`, no keys, not at a tag) is a `warn` line;
-5. the preflight again, with what is left to you: the root line, then the installer's plan and its `-Apply`.
+5. `claude auth login` in your browser, when Claude Code is there and not logged in. Without Claude Code, or if that
+   login does not end, it is a `warn` line: nothing else waits for it. Where the desktop app brings its own copy, no
+   login is asked for;
+6. the preflight again, with what is left to you: the root line, then the installer's plan and its `-Apply`.
 
-It never runs `sudo` nor the installer, and takes no secret: `gh` does the login. Run it again after a stop: what is
-done is skipped. The preflight itself still changes nothing.
+It never runs `sudo` nor the installer, and takes no secret: `gh` and `claude` do their own login. Run it again
+after a stop: what is done is skipped. The preflight itself still changes nothing.
 
 ## Get it and run it
 
@@ -235,6 +238,7 @@ all, not even its plan (`unknown`): the owner guard cannot see what a declared c
 | `tools` | yours | stage 0, run again from the engine's clone when there is one, misses nothing |
 | `linger` | yours, `sudo` | `loginctl` says lingering is on (or systemd's own file) and your user manager answers: it does not in a shell entered by `su` or `sudo -iu`, where the timers wait; a crontab needs none; nothing to do when nothing is scheduled here, on Windows and on macOS |
 | `github` | yours, a secret | GitHub answers the login `gh` holds, git uses it, and it is the kind due here; where a token is due, it has an expiry and reads no private repo but this machine's |
+| `claude` | yours, an account | `claude auth status` says it is logged in; nothing to do on a machine where the desktop app brings its own copy and login |
 | `engine` | yours | the engine is not behind the brain's pin |
 | `hooks` | yours, the installer's `-Apply` | Claude Code holds the core plugin with its hooks |
 | `git` | yours | `user.name` and `user.email` are set |
@@ -280,6 +284,10 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   through `gh` (`gh api -i rate_limit`) and reads two headers of the answer: an account's login has scopes, a
   fine-grained token none; a token with an expiry says its date, and the plan says so 14 days before. Where a token is
   due, it also asks for the list of the private repos the token reads (`gh api user/repos`).
+- **The Claude login.** `claude auth login` is Claude Code's own, in your browser: the step reads from `claude auth
+  status` whether it is logged in and until when, never the account, and says the date 14 days before. Where Claude
+  Code never ran, the plan does not start it. The login belongs to your account, not to the machine; `seat` says which
+  account that is, by an alias.
 - **A credential in the registry's `origin` URL** (a user and a token before the host) is another matter: `brain projects clone`
   builds each clone's URL from that one and keeps it, so it is on git's command line while a clone runs and in each new
   checkout's `.git/config`. What is printed and reported leaves it out. Take it out of the `origin` first

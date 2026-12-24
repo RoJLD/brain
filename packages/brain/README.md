@@ -86,8 +86,8 @@ stage 0 of a launch, needs only a shell. It lists what the machine lacks with th
 packages, PowerShell and `gh` in your home without sudo, each archive checked against a sha256 the script pins), prints
 your gestures in order (sudo, the GitHub login, the installer, git's identity, the seat, the alerts pass), and changes
 nothing; exit 0 when nothing required is missing ([`docs/launch.md`](docs/launch.md)). On a machine with no GitHub login
-yet, `sh packages/brain/installer/start.sh --repo OWNER/REPO` chains its home installs, the login, your brain's clone
-and the preflight: a plan, then `--apply` (« The first start » there).
+yet, `sh packages/brain/installer/start.sh --repo OWNER/REPO` chains its home installs, that login, your brain's
+clone, the Claude login and the preflight: a plan, then `--apply` (« The first start » there).
 
 ### Uninstall
 
@@ -2567,10 +2567,10 @@ there is left alone ([docs/partial-machine.md](docs/partial-machine.md)).
 **The machine settled** (`brain.launch`, wi-brain-launch-recipe): `brain launch` reads the machine's recipe, its entry
 in `config.json` `hosts` (`profile`, `projects`, `harnesses`, `schedules`, `github`, `item`, `install`, beside
 `repos_root`), then the machine, and says what is left: the owner's gestures with their exact commands (the lingering
-session, the GitHub token typed into `gh`, the plugin, git's identity, the seat, the notification topic), what `brain
-launch --apply`, the owner's, does (the profile, the clones, the schedules, the projects' own install commands) and
-the checks (the rules a session starts with, `brain doctor`). On a server, a GitHub login wider than the machine's
-repos, or a token with no expiry, is a gesture left. Nothing is remembered from one run to the next
+session, the GitHub token typed into `gh`, the Claude login, the plugin, git's identity, the seat, the notification
+topic), what `brain launch --apply`, the owner's, does (the profile, the clones, the schedules, the projects' own
+install commands) and the checks (the rules a session starts with, `brain doctor`). On a server, a GitHub login wider
+than the machine's repos, or a token with no expiry, is a gesture left. Nothing is remembered from one run to the next
 ([docs/launch.md](docs/launch.md), « Stage 2 »).
 
 **The seat** (`brain.seat`, wi-brain-seat-identity): where an agent works, `{machine, harness, account}`, written
