@@ -4,6 +4,7 @@ refuses a push to main or master and a non-fast-forward push outside refs/claims
 that came from no pull request."""
 
 import json
+import os
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -110,6 +111,22 @@ def test_install_plans_writes_and_never_overwrites_another_hook(tmp_path, capsys
     got = json.loads(capsys.readouterr().out)
     assert got[0]["state"] == "foreign" and hook.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"
     assert prepush.plan(tmp_path / "nowhere").state == "error"
+
+
+@pytest.mark.parametrize("body", [b"#!/bin/sh\n# caf\xe9\nexit 0\n", b"\x7fELF\x02\x01\xff\xfe\x00"])
+def test_a_hook_that_is_no_utf_8_text_is_another_s_and_is_kept(clone, body):
+    hook = clone / ".git" / "hooks" / "pre-push"
+    hook.write_bytes(body)
+    assert prepush.plan(clone).state == "foreign" and prepush.install([clone], do_apply=True) == 1
+    assert hook.read_bytes() == body
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no execute bit")
+def test_the_brain_s_hook_that_git_would_not_run_is_written_again(clone):
+    hook = clone / ".git" / "hooks" / "pre-push"
+    hook.chmod(0o644)
+    assert prepush.plan(clone).state == "update"
+    assert prepush.install([clone], do_apply=True) == 0 and os.access(hook, os.X_OK) and prepush.plan(clone).state == "ok"
 
 
 def test_install_honours_core_hookspath_and_reaches_worktrees(tmp_path):

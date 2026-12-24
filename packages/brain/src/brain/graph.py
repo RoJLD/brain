@@ -73,6 +73,12 @@ def load_yaml_file(path: Path):
     return yamlio.load(path)
 
 
+def unreadable() -> tuple[type[BaseException], ...]:
+    """What :func:`load_yaml_file` raises for a file that does not load: not there or locked, not UTF-8, not YAML, an
+    impossible date or a tag that does not hold (``!!bool x``), nested without end."""
+    return (OSError, ValueError, LookupError, TypeError, OverflowError, RecursionError, _yaml().YAMLError)
+
+
 def load_yaml_all(text: str) -> list:
     """The documents of a multi-document YAML text, through libyaml."""
     y = _yaml()

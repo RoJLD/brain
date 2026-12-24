@@ -3,7 +3,9 @@ dedup, the item proposal of a recurring lesson, the iron-rules index, the linter
 (brain retro ITEM | --wave)."""
 
 import json
+import re
 import shutil
+from pathlib import Path
 
 import pytest
 from conftest import git_init, run_git
@@ -622,3 +624,31 @@ def test_a_project_in_a_subfolder_is_not_read_as_the_repo_s_top(records, make_re
     rec = lessons._records_of(root / "sub" / "notes" / "graph", "sub")
     assert rec.holds("sub/notes/journal.md") and rec.holds("sub/notes/graph/nodes/x.yaml")
     assert not rec.holds("notes/graph/nodes/work.yaml") and not rec.holds("notes/journal.md")
+
+
+# --- the procedures' optional steps ---
+
+PROCEDURES = Path(lessons.__file__).parent / "procedures"
+
+
+def test_an_optional_step_of_a_procedure_says_it_never_stops_it():
+    """A procedure that stops at the first step it cannot complete (lesson les-brain-step-fails-safe): a step whose
+    failure is reported as « skipped (<why>) » says in its own paragraph that it never stops the close, and the opening
+    rule names the section it is in."""
+    optional = 0
+    for f in sorted(PROCEDURES.rglob("SKILL.md")):
+        text = f.read_text(encoding="utf-8")
+        opening, *sections = re.split(r"^## ", text, flags=re.M)
+        stops = "Stop at the first step you cannot complete" in " ".join(opening.split())
+        for section in sections:
+            if section.startswith("Report"):
+                continue   # the report repeats the steps' lines
+            for part in re.split(r"\n\s*\n", section):
+                part = " ".join(part.split())
+                if "skipped (<why>)" not in part:
+                    continue
+                optional += 1
+                assert "never stops the close" in part, f"{f.parent.name}: {part[:80]}"
+                step = section.split(".", 1)[0]
+                assert not stops or f"(step {step}) never stops the close" in " ".join(opening.split()), step
+    assert optional >= 2   # the retro and the cost review of close-item

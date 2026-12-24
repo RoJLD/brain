@@ -28,7 +28,8 @@ def test_the_rules_of_config_json_in_order(tmp_path):
     (tmp_path / "a.md").write_text('A "quoted"\trule \\ here\r\n', encoding="utf-8", newline="")
     (tmp_path / "b.md").write_text("B rule\n", encoding="utf-8")
     (tmp_path / "config.json").write_text(
-        '{"v": 1,\r\n "identity": {"owner": "Ada"},\r\n "rules": ["a.md", "missing.md", "b.md"]}\r\n', encoding="utf-8")
+        '{"v": 1,\r\n "identity": {"owner": "Ada"},\r\n "rules": ["a.md", "missing.md", "b.md"]}\r\n', encoding="utf-8",
+        newline="")
     out = _run({"BRAIN_CONFIG": str(tmp_path / "config.json")}, "SubagentStart")
     assert out == {"hookEventName": "SubagentStart", "additionalContext": 'A "quoted" rule \\ here\n\nB rule\n'}
 

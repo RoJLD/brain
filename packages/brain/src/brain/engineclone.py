@@ -60,20 +60,20 @@ def bounded(argv: list[str], *, timeout: float = TIMEOUT_S, **kw) -> subprocess.
     """subprocess.run's contract, its whole process tree stopped at the deadline (git's https or ssh helper holds the
     pipes after git itself is killed, on Windows): TimeoutExpired then. An interruption (Ctrl+C, which its own process
     group does not receive) stops the tree too."""
-    from .formats import _kill_tree
+    from . import proctree
     kw.pop("capture_output", None)
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **group, **kw)
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except (subprocess.TimeoutExpired, KeyboardInterrupt):
-        _kill_tree(proc)
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
+    with proctree.Tree(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **group, **kw) as tree:
         try:
-            proc.communicate(timeout=5)
-        except (subprocess.TimeoutExpired, OSError, ValueError):
-            pass
-        raise
-    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+            out, err = tree.child.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            tree.kill()
+            try:
+                tree.child.communicate(timeout=5)
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                pass
+            raise
+    return subprocess.CompletedProcess(argv, tree.child.returncode, out, err)
 
 
 def _git(repo: Path, args: list[str], runner: Runner) -> tuple[int, str]:

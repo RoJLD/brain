@@ -18,7 +18,9 @@ USAGE = """\
                  [--link URL] [--channel C]... [--force] [--dry-run] [--json]
                  through the project's route for that level (projects.yaml notify:): ntfy, Telegram, e-mail, the
                  first that delivers or every one; --channel: these channels only; --key: not again within the
-                 throttle (--force: anyway); --dry-run: print what would be sent; exit 1 when nothing delivered
+                 throttle (--force: anyway); --dry-run: print what would be sent; exit 1 when every channel failed
+                 or is not set up, 0 when one delivered or nothing was due (no route at that level, held by a quiet,
+                 within the throttle, off, --dry-run): --json's "delivered" says whether it left
   brain notify status [--all]     channels (their environment variables set or missing, never their values), routes,
                  the notifications waiting in the outbox (sent again by the alerts pass)
   brain notify setup ntfy|telegram|email|CHANNEL [--find-chat]   a channel's setup steps; --find-chat lists the
@@ -57,7 +59,8 @@ def cmd_notify(args, root: Path) -> int:
 def register(sub, ctx) -> None:
     no = sub.add_parser("notify", help="the notification channels: ntfy, Telegram, e-mail, per project and level "
                                        "(projects.yaml notify:)").add_subparsers(dest="notify_cmd", required=True)
-    ns = no.add_parser("send", help="send through the project's route for the level; exit 1 when nothing delivered")
+    ns = no.add_parser("send", help="send through the project's route for the level; exit 1 when every channel failed "
+                                    "or is not set up, 0 also when nothing was due (no route, held, throttled, off)")
     ns.add_argument("message", nargs="?", default="", help="the text ('-': stdin, @FILE: the file)")
     ns.add_argument("--level", required=True, choices=list(notify.LEVELS))
     ns.add_argument("--title", help="a short title (default: the message's first line)")
