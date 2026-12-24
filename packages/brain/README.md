@@ -1528,6 +1528,9 @@ never shown (wi-brain-msg-header-screen, wi-brain-msg-clear-headers-screen); the
 same. `brain msg ack ID` takes it out on every machine; `brain queue done` refuses it and names that command
 (wi-brain-msg-owner-queue).
 
+`brain queue add --blocking` says that it holds up work: it is sent through the notification channels at once
+(`brain notify`), as a blocking decision is.
+
 `brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
 the project's name, then the title's slug (`ddr-2026-12-07-beta-ada-s-alone-install-install-ps1-apply`), so that
 two projects putting the same command to the owner on one day (the guard's « Ada's alone (install): install.ps1
@@ -1946,7 +1949,9 @@ been silent 3 hours or more and at most 7 days, waits on no one (no question pen
 owner's queue shows those) and holds unfinished work: modified or untracked files in its folder (the app's worktree,
 else the folder its transcript last ran in, else its SessionStart's), commits on no remote branch (`git rev-list HEAD
 --not --remotes`), or a PR the app (or its last report) saw open. Warn when it stopped mid-turn, on an API error or a
-usage refusal (the client's `<synthetic>` message, which the cockpit reads as idle) or has no transcript here; info
+usage refusal (the client's `<synthetic>` message, which the cockpit reads as idle) or has no transcript here, and error
+when such a child holds work that is nowhere but in its folder (files not committed, commits pushed nowhere): the owner's
+phone gets it; info
 when its turn ended cleanly (it waits on a message: a merge, an answer); a project's `alerts: levels: {child: ...}`
 sets another level (declare it only once every machine and CI run the release that carries this source: an older engine refuses an
 unknown source).
@@ -1954,6 +1959,12 @@ On a host whose app runs on another machine (a remote session's host), the app's
 child whose `SessionEnd` the ledger holds counts as archived, since the archive stops its process and a crash or a
 hang leaves none (a later SessionStart reopens it). Zero token, no network, read only: it never writes the app's files
 and never resumes a session; the line says to message the child or take its work over.
+
+**A green PR no one merges** (`brain.greenprs`, source `green-pr`, one alert, key `green-prs`). The open PRs of the
+registry's repos that are green, reviewed and without conflict: warn once one has waited an hour, each with its wait and
+whose word it needs; info when none is known to wait and a repo could not be read. `brain alerts` asks gh (a repo that was
+read not again for half an hour); with `--quick`, and in the views, the last readings stand; a project's `levels:
+{green-pr: ...}` sets another level.
 
 ### The coordinators' hand-over
 
@@ -2111,8 +2122,25 @@ night never types, reads or stores a key, and refuses to start without a login).
   schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; not the merger machine) or merged
   alone: `brain merge-ready` for that PR, then `gh pr merge --match-head-commit` (never `brain ship --run`, which takes
   the whole queue). A PR merged already is checked first, by its head commit in the lot's worktree. The first failure (a session's error, a timeout that stops its process tree, no result, a merge the
-  merger did not do) stops the night; a lot that ran leaves the queue at once, and the digest is written after each
-  lot and on a crash.
+  merger did not do) stops the night; so do, as no failure of the lot, the account's usage limit (`quota`) and a login
+  that ended (`blocked`, until the owner logs in), the lot left in the queue unless it had said it was done. A lot that
+  ran leaves the queue at once, and the digest is written after each lot and on a crash. An edit of the queue, by a
+  session's `brain night add` or by the run, holds the lock `night-queue`, so neither loses the other's.
+- **A night's session merges nothing and answers nothing**, two ways. Claude Code is told to deny it `gh pr merge`, `gh
+  api` on a merge or on the main branch, a `git push` to the main branch and the plain spellings of the engine's own
+  merges: these rules read a command's text, and a variable, an alias, a script or `curl` gets past them, so for `git`,
+  `gh` and any other program they are a reminder, not a lock (a protected main branch is one). And the session carries
+  `BRAIN_AGENT_SESSION=night`, under which the engine refuses by itself, however it is called (`brain.nightmark`): `brain
+  ship PR`, `brain ship --run` with its trains, `brain views --pr` (but `--no-merge`), `brain decision answer` (an ID,
+  `--batch`, `--captured`; a `--dry-run` still says), `brain queue done`, an answer in `brain record ddr` and its `--import`, and `brain night
+  run --apply`. While the night runs, a session that cleared the variable is still known on Linux and Windows, by the run
+  above it; a program that left its parents and its environment both, or on macOS the environment alone, is not. A stack
+  the lot brings up is started without the variable; a terminal that kept it is told to open a new one.
+- **What a turn leaves running** is stopped: at the turn's bound, on an interrupt, and 630 seconds after it ended by
+  itself; the digest names it. On Linux each program that carries the turn's mark goes, with all below it and below the
+  session, one that cleared its environment included while the program that started it runs. A stack brought up by
+  `brain up` stays. One below the session whose environment cannot be read may be either: it is not stopped, and the
+  digest names it (« left running, not stopped »).
 - **`brain night digest [--date YYYY-MM-DD] [--json]`**: the morning digest, `<BRAIN_HOME>/night/digest-<run id>.json`
   (`v` 1, the run id its start in UTC) and its Markdown, its lines through the secret patterns: merged, merged by a
   lot itself, waiting on the owner (held PRs, a failed or stopped lot's PRs never gated, checkpointed or stopped

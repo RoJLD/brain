@@ -483,14 +483,18 @@ def _writes_as_program(rel: str, since: float) -> bool:
     return bool(found) and found.group(1).startswith(b"sdk")
 
 
-def _with_night(ids: set[str]) -> int:
-    """How many headless sessions ``ids`` and the night's run make: the run is one session, its lot in flight, whatever
-    its lots left."""
+def _night_sessions() -> set[str] | None:
+    """The sessions of the night's run in progress; None when none runs."""
     from . import shutdown
     if not (shutdown.locks_dir() / "night.lock").exists():   # the usual case, in a hook: nothing more is imported
-        return len(ids)
+        return None
     from . import nightqueue
-    night = nightqueue.running()
+    return nightqueue.running()
+
+
+def _with_night(ids: set[str], night: set[str] | None) -> int:
+    """How many headless sessions ``ids`` and the night's run (:func:`_night_sessions`) make: the run is one session, its
+    lot in flight, whatever its lots left."""
     return len(ids) if night is None else len(ids - night) + 1
 
 
@@ -504,7 +508,7 @@ def sessions_now(now: datetime, lim: dict) -> dict:
     title_re = re.compile(lim["brainstorm_title"], re.I)
     app = app_sessions(now, max(live, bs_horizon))
     running, brainstorms, titles = 0, 0, []
-    pending = _starts(now)
+    pending, night = _starts(now), _night_sessions()
     if app is not None:
         source = "app"
         shown = {s["cli"] for s in app}
@@ -526,6 +530,7 @@ def sessions_now(now: datetime, lim: dict) -> dict:
     else:
         source = "records"
         records = _records((now - max(live, bs_horizon)).timestamp())
+        records = [r for r in records if r[0] not in (night or ())]   # the night is said beside, never here too
         shown = {cli for cli, m in records if m >= (now - live).timestamp()}
         running = len(shown)
         for cli, m in records:
@@ -534,7 +539,7 @@ def sessions_now(now: datetime, lim: dict) -> dict:
                 titles.append(cli)
     brainstorms += len(pending)
     titles += [str(p.get("title") or "") for p in pending]
-    headless = _with_night(_headless(_open_sessions(now), (now - live).timestamp(), shown))
+    headless = _with_night(_headless(_open_sessions(now), (now - live).timestamp(), shown), night)
     return {"running": running, "headless": headless, "brainstorms": brainstorms, "source": source,
             "brainstorm_titles": titles}
 

@@ -410,8 +410,7 @@ def _start(s: Stack, deadline: float) -> str:
         return f"start command not found: {s.start[0]}"
     env = _open_secrets(s)
     held = bool(env)
-    if proctree.MARK in os.environ:   # a stack outlives the night's lot that brings it up: started without its mark
-        env = {**env, proctree.MARK: None}
+    env = {**env, **proctree.outlives(os.environ)}   # a stack outlives the night's lot that brings it up
     if s.detach:
         try:
             if env:

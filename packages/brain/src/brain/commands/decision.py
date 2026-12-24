@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import answerapply, answers, batch, config, decisions, defaults, graph, notes, notify, records, skew
+from .. import answerapply, answers, batch, config, decisions, defaults, graph, nightmark, notes, notify, records, skew
 from ._common import (
     _notify_project,
     _now,
@@ -342,6 +342,8 @@ def cmd_decision(args, root: Path) -> int:
                       f"{ddr['default']['after']} unless {config.name_of()} answers (brain decision defaulted)")
             if args.blocking and not args.no_notify:
                 print("\n".join(notify.decision(_notify_project(args, root), ddr)))
+        elif sub == "answer" and not args.dry_run and nightmark.refusal("brain decision answer"):
+            raise decisions.QueueError(nightmark.refusal("brain decision answer"))
         elif sub == "answer" and args.captured:
             return cmd_answer_captured(args, root)
         elif sub == "defaulted":
