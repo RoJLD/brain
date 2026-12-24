@@ -1,11 +1,11 @@
 """A command line read as the shell cuts it (brain.shellread), for the items a session wrote and the programs it waits for."""
 
 import random
-import shutil
 import subprocess
 import time
 
 import pytest
+from test_capture import _bash
 
 from brain import shellread
 from brain.shellread import INNER, read, runs
@@ -119,7 +119,7 @@ def test_a_long_or_odd_line_is_read_in_a_moment():
     assert time.perf_counter() - t0 < 20
 
 
-@pytest.mark.skipif(not shutil.which("bash"), reason="no bash here")
+@pytest.mark.skipif(not _bash(), reason="no bash here")
 def test_the_words_are_bashs_own():
     """Each word as bash itself hands it over, on lines made of quotes, escapes and comments."""
     rng = random.Random(3)
@@ -127,7 +127,7 @@ def test_the_words_are_bashs_own():
     lines = ["".join(rng.choice(bits) for _ in range(rng.randint(2, 12))) for _ in range(400)]
     lines = [x for x in lines if read(x)[1] and len(read("p " + x)[0]) == 1]
     script = "p() { printf '<%s>' \"$@\"; printf '\\n--\\n'; }\n" + "".join(f"p {x}\necho ==\n" for x in lines)
-    out = subprocess.run(["bash", "-s"], input=script.encode(), capture_output=True, timeout=60).stdout.decode()
+    out = subprocess.run([_bash(), "-s"], input=script.encode(), capture_output=True, timeout=60).stdout.decode()
     assert len(lines) > 100
     got = [part.split("\n--\n")[0].lstrip("\n") for part in out.split("==\n")[:len(lines)]]
     want = ["".join(f"<{w}>" for w in read("p " + x)[0][0][1:]) or "<>" for x in lines]
