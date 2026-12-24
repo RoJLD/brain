@@ -119,11 +119,17 @@ def _store(cp, p) -> resume.Store | None:
 
 
 def _flat(text) -> str:
-    return termtext.visible(" ".join(str(text or "").split()))
+    """``text`` on one line, as it was written: the owner's own words go to a record so."""
+    return " ".join(str(text or "").split())
+
+
+def _seen(text) -> str:
+    """``text`` on one line, to be read on a screen (brain.termtext)."""
+    return termtext.visible(_flat(text))
 
 
 def _detail(panel: str, ref: str, title: str) -> dict:
-    return {"panel": panel, "id": ref, "title": _flat(title), "sections": [], "links": [], "actions": [],
+    return {"panel": panel, "id": ref, "title": _seen(title), "sections": [], "links": [], "actions": [],
             "refused": ""}
 
 
@@ -225,7 +231,7 @@ def _queue_ddr(d: dict, e: dict, p, st, ddr: dict, head: list[str]) -> None:
     asked = ddr.get("asked") or {}
     head.append(f"asked {str(asked.get('at') or '')[:16].replace('T', ' ')} by {asked.get('by') or '?'}"
                 f" via {asked.get('via') or '?'}")
-    d["title"] = _flat(ddr.get("title")) or d["title"]
+    d["title"] = _seen(ddr.get("title")) or d["title"]
     _section(d, e["id"], head)
     _section(d, "Question" if decisions.kind_of(ddr) == "decision" else "What", [_flat(ddr.get("question"))])
     _section(d, "Context", [_flat(ddr.get("context"))])
@@ -239,7 +245,7 @@ def _queue_ddr(d: dict, e: dict, p, st, ddr: dict, head: list[str]) -> None:
 
 def option_text(o: dict, mark: str = "") -> str:
     """An option on one line: its label, ``mark``, its consequences."""
-    return termtext.visible(o["label"]) + mark + (f": {_flat(o['consequences'])}" if o.get("consequences") else "")
+    return termtext.visible(o["label"]) + mark + (f": {_seen(o['consequences'])}" if o.get("consequences") else "")
 
 
 def _queue_ddr_options(d: dict, ddr: dict) -> None:
@@ -351,8 +357,9 @@ def split(text: str) -> list[str]:
 
 
 def shown(words: list[str]) -> str:
-    """A command as the owner would type it: a word with a space or a quote quoted."""
-    return " ".join(f'"{w}"' if not w or re.search(r"[\s\"'`;&|<>]", w) else w for w in words)
+    """A command as the owner would type it, to be read: a word with a space or a quote quoted, a character a terminal
+    acts on written as its code."""
+    return termtext.visible(" ".join(f'"{w}"' if not w or re.search(r"[\s\"'`;&|<>]", w) else w for w in words))
 
 
 def _brain(root, *words: str) -> list[str]:

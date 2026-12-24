@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import config, decisions, notify, projects, queue, records, resume
+from .. import config, decisions, notify, projects, queue, records, resume, termtext
 from ._common import _notify_project, _now, _project, _queue_changed, _scope, _text
 
 ORDER = 100   # its place in brain --help's list of commands (brain.commands)
@@ -135,7 +135,7 @@ def _queue_apply(args, root: Path) -> int:
         print(f"brain: {why}", file=sys.stderr)
         return 1
     a = acts[0]
-    print(f"Apply {a.ref}: {ddr.get('title', '')}\nin {a.cwd}:")
+    print(f"Apply {a.ref}: {termtext.visible(ddr.get('title', ''))}\nin {a.cwd}:")
     print("\n".join(f"  $ {detail.shown(s)}" for s in a.steps))
     if a.preview:
         (plan,) = detail.run(detail.Action("plan", "Plan", a.project, a.ref, a.cwd), [a.preview])

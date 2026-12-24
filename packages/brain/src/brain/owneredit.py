@@ -123,6 +123,8 @@ def _read(root: Path) -> tuple[owner.Doc, str, bytes]:
     """The card, its text and its bytes, from one read: a file saved after it is not the one :func:`write` compares."""
     f = owner.card_file(root)
     try:
+        if not owner._there(f):   # a folder, a pipe: no card
+            raise FileNotFoundError
         seen = f.read_bytes()
         raw = seen.decode("utf-8")
         card = owner.read_text(f, raw.removeprefix("\ufeff"))
@@ -274,7 +276,7 @@ def propose(root: Path, field: str, given: list[str], today: date, add: bool = F
         raise EditError("run it in the brain that holds the card, or a git worktree of it (brain --root <the worktree> "
                         "owner propose ...): the decision quotes the card and is recorded beside it")
     done = edit(root, field, given, today, add)
-    now = "it is not set" if done.old is None else f"it reads {_quote(done.old)}"
+    now = "it is not set" if done.old is None else f"it reads {_quote(done.old)}" if said(done.old) else "it is empty"
     if add and done.old:
         asked = f"add {_quote([v for v in done.new if v not in done.old])}"
     elif fields()[field] == DAY and given == ["today"]:   # what the Accept line sets, and the same question every day

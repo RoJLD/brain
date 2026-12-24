@@ -256,8 +256,9 @@ lines.
 
 Any session may write any text with `brain decision ask`, and the question quotes the card's present value, so
 `brain decision view`, `pending` and `batch`, the questions `batch` gives the question tool and the cockpit's details
-write each of these characters as its code, `[U+001B]` (`brain/termtext.py`), and send none to the terminal. The value and the line stand in Markdown code spans: a rendered page
-hides no tag nor comment of them.
+write each of these characters as its code, `[U+001B]` (`brain/termtext.py`), and send none to the terminal. The
+record keeps what was written, the owner's own words included. The value and the line stand in Markdown code spans: a
+rendered page hides no tag nor comment of them.
 
 Named after a section of the dossier (`brain owner propose home "the shed leaks" --why ...`), it proposes a line for
 that section, in the repo that holds the dossier. **A confidential section is refused**, by its floor, by the class its

@@ -291,7 +291,7 @@ def _gesture(args, root: Path) -> int:
 
 
 def _set(args, root: Path) -> int:
-    from .. import owner, owneredit
+    from .. import owner, owneredit, termtext
     done = owneredit.edit(root, args.field, args.value, owner.today(), args.add)
     if not args.dry_run:
         owneredit.write(done)
@@ -299,7 +299,7 @@ def _set(args, root: Path) -> int:
         print(json.dumps({"field": done.field, "old": done.old, "new": done.new, "file": str(done.file),
                           "written": not args.dry_run}, indent=2, ensure_ascii=False))
         return 0
-    was = f" (it was: {owneredit.said(done.old)})" if done.old not in (None, done.new) else ""
+    was = f" (it was: {termtext.visible(owneredit.said(done.old))})" if done.old not in (None, done.new) else ""
     print(f"{done.field}: {owneredit.said(done.new)}{was}")
     print("dry run: nothing written" if args.dry_run else f"written in {done.file}: commit it")
     return 0
@@ -326,6 +326,7 @@ def _propose(args, root: Path) -> int:
     from ._common import _now, _project, _queue_changed, _text
     try:
         asked, why = owneredit.propose(root, args.field, args.value, owner.today(), args.add), _text(args.why)
+        why = why.removeprefix("\ufeff")   # a file that Windows PowerShell or an editor wrote starts with a BOM
         owneredit.beside("--why", why, termtext.LAYOUT)
         for item in args.item or []:
             owneredit.beside("--item", item)
@@ -342,7 +343,7 @@ def _propose(args, root: Path) -> int:
         print(f"brain owner: {exc}; nothing written", file=sys.stderr)
         return 2
     if out is None:
-        print(records._dump_yaml(ddr), end="")
+        print(termtext.visible(records._dump_yaml(ddr)), end="")
         return 0
     print(f"asked {ddr['id']} ({out.relative_to(root).as_posix()}): {config.name_of()} accepts, edits or rejects it "
           f"(brain decision answer {ddr['id']} <option>); the card is not touched")

@@ -161,10 +161,11 @@ def find(root: Path, ref: str, exact: bool = False) -> tuple[Path, dict]:
 
 
 def _choice(ddr: dict, text: str) -> str:
-    """An option label from its label (any case), its number (1-based) or the start of its label."""
+    """An option label from its label (any case, or as the views write it), its number (1-based) or the start of its
+    label."""
     labels = [o["label"] for o in ddr.get("options", [])]
     for lab in labels:
-        if text == lab or text.lower() == lab.lower():
+        if text.lower() in (lab.lower(), termtext.visible(lab).lower()):
             return lab
     if text.isdigit() and 1 <= int(text) <= len(labels):
         return labels[int(text) - 1]
