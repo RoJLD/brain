@@ -451,13 +451,17 @@ def test_what_the_last_pass_had_judged_closes_nothing_later(tmp_path, monkeypatc
     def error(at):
         return {"v": 1, "kind": "error", "at": alerts._iso(at), "host": "pc", "project": "demo", "task": "copy",
                 "code": 7, "severity": "error"}
-    day = clock.set(2026, 12, 30)
-    minute = timedelta(minutes=1)
+    day, minute = datetime(2026, 12, 30, tzinfo=UTC), timedelta(minutes=1)
+    clock.now = day - 7 * minute
+    timing.write_event(error(day - timedelta(days=3)))   # in the ledger, its day long over
+    _write(own, error(day - 9 * minute), run(day - 9 * minute, 3))   # open since before the good runs below
+    _pass(p)
+    clock.now = day
     for key in ("stack:web", "raised:again"):   # typed while the stack is down; and raised again after it
         alerts.emit("demo", key, "info", state="resolved", at=day - 5 * minute)
     timing.write_event(timing.make_event("copy", day - 5 * minute, day - 5 * minute, 1, 0, project="demo", version="x"))
     timing.write_event(run(day - 5 * minute, 0))
-    _write(own, error(day - 9 * minute), error(day - minute), run(day - minute, 3),
+    _write(own, error(day - 9 * minute), run(day - 9 * minute, 3), error(day - minute), run(day - minute, 3),
            _event(alerts._iso(day - 9 * minute), key="raised:again"),
            _event(alerts._iso(day - minute), key="raised:again"), _event(alerts._iso(day - minute), key="aged:one"))
     held = {"stack:web", "raised:again", "error:copy:7", "task:cycle:result", "aged:one"}
@@ -515,6 +519,28 @@ def test_a_newer_brain_s_state_is_refused_never_a_crash(tmp_path, monkeypatch):
     assert alerts.state_load()["written_by"] == 2 and schedule.last_pass()
     (line,) = alerts.notify_pass({"projects": [], "quick": True}, {"demo": p}, env=ENV)
     assert line.startswith("nothing sent: ")
+
+
+def test_an_old_ledger_line_the_last_pass_no_longer_read_expires_nothing(tmp_path, monkeypatch, clock, phone):
+    own = _write(tmp_path / "own" / "watch.jsonl")
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']")
+    alerts.emit("demo", "k:x", "warn", "x", at=START)
+    _pass(p)
+    _write(own, _event("2026-12-31T07:00:00Z", key="k:x"))   # raised again, in the project's own file
+    clock.set(2027, 1, 1)
+    _pass(p)
+    own.unlink()
+    clock.set(2027, 1, 2)
+    _kept(p, phone, "k:x", "events", "watch.jsonl not found")
+
+
+def test_a_later_run_that_was_read_closes_the_one_before_even_when_it_failed(tmp_path, monkeypatch, phone):
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  cycle: {every: 4w, ledger: cycle}")
+    for minutes, code in ((-1, 130), (1, 3)):
+        at = START + timedelta(minutes=minutes)
+        timing.write_event(timing.make_event("cycle", at, at, 1, code, project="demo", version="x"))
+        _, lines = _pass(p)
+    assert _resolved(lines) == {"task:cycle:killed"} and _open(p) == {"task:cycle:result"}
 
 
 def test_a_resolve_closes_a_checkout_and_a_child_too(tmp_path, monkeypatch, phone):
@@ -845,7 +871,8 @@ def test_a_state_another_tool_left_in_another_shape_never_stops_a_view(tmp_path,
 def test_a_pass_over_a_state_of_another_shape_closes_what_it_can_and_is_recorded(tmp_path, monkeypatch):
     p = _project(tmp_path, monkeypatch)
     alerts.emit("demo", "a:x", "warn", "x", at=START)
-    for whole in ({"a:x": "text", "b:x": None, "c:x": {"level": ["x"], "message": 5, "sent": {}}, "": {}}, [1], "text"):
+    for whole in ({"a:x": "text", "b:x": None, "c:x": {"level": ["x"], "message": 5, "sent": {}}, "": {}},
+                  {"a:x": {"level": ["x"], "message": 5, "since": 3}}, [1], "text"):
         f = alerts.state_dir() / "state.json"
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"demo": {"open": whole}}), encoding="utf-8")

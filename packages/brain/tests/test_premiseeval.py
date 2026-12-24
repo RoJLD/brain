@@ -423,6 +423,19 @@ def test_the_alerts_pass_shows_what_a_sync_would_write(lab):
     assert alerts.of_project(p, premise_rows=None) == [a for a in found if a.source != "premise"]
 
 
+def test_a_check_the_pass_cannot_evaluate_is_unknown_and_raises_nothing(lab):
+    """Offline, no one can say whether a repo is public: the alert it had, if any, is not closed (brain.alerts.Gaps)."""
+    root, store = lab
+    nid = assume(store, "repo-public", "v1:visibility acme/lab == public")
+    premises.add(store, CUPS, premises.REVISIT, nid, {"when": "above:3"})
+    p = projects.load()["lab"]
+    rows = alerts.premise_rows(p)
+    assert {r["subject"] for r in rows if r["unknown"]} == {nid, CUPS} and not any("message" in r for r in rows)
+    assert not [a for a in alerts.of_project(p, premise_rows=rows) if a.source == "premise"]
+    was = {rows[0]["key"]: {"level": "info", "message": "m", "source": "premise"}}
+    assert [a.key for a in alerts.of_project(p, premise_rows=rows, last_open=was)] == [rows[0]["key"]]
+
+
 def test_a_store_that_cannot_be_read_is_an_alert_not_a_crash(lab):
     root, store = lab
     (store / "nodes" / "work.yaml").write_text("- {id: wi-now, type: [unclosed\n", encoding="utf-8")
