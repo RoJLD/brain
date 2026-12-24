@@ -202,7 +202,7 @@ class _Reader:
                 continue
             self.open_tools.discard(tid)
             if self.pending and self.pending.get("tool_use_id") == tid:
-                self._set(None)
+                self.pending = None   # and settled as before: a closing question dropped since may be what waits
 
     def _prompt(self, rec: dict) -> None:
         """A prompt ends the turn before it; the owner's own clears the question."""

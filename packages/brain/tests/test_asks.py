@@ -361,6 +361,34 @@ def test_a_tail_of_program_prompts_does_not_hide_a_closing_question(projects, mo
         assert (asks.pending(f) or {}).get("text") == "Shall I?", more
 
 
+def test_a_tail_that_settles_answers_as_the_whole_file(projects):
+    """Every cut of thousands of transcripts that programs mostly drive, the records fed as they are."""
+    import random
+    rng, sdk = random.Random(11), notice(origin="sdk", text="run")
+    kinds = [*[sdk, question("q1"), answer("q1"), said("Shall I?")] * 3, notice(), peer(), said("Done."), wrap(),
+             queued("human", "oui"), wrap("Go?"), owner("yes")]
+    settled = 0
+    for _ in range(4000):
+        recs = [owner("x") if rng.random() < .6 else sdk, *rng.choices(kinds, k=rng.randint(2, 12))]
+        want = asks.read(recs)
+        for i in range(1, len(recs)):
+            r = asks._read(recs[i:])
+            out = r.end()
+            assert not r.settled or out == want, (recs[:i], recs[i:])
+            settled += r.settled
+    assert settled > 5000
+
+
+def test_the_answer_to_an_older_question_does_not_settle_what_was_asked_since(projects, monkeypatch):
+    """A question tool, then a closing question that the tail drops, then the first one's answer: the second waits."""
+    sdk = notice(origin="sdk", text="run")
+    program = [sdk, question("q1"), said("Shall I?"), sdk, answer("q1"), sdk]
+    size = write(projects / "s1.jsonl", program).stat().st_size
+    assert asks.pending(projects / "s1.jsonl") is None   # a program's alone: nobody reads its closing question
+    monkeypatch.setattr(asks, "TAILS", (size + 20,))   # the program's part, and the end of the record before it
+    assert asks.pending(write(projects / "s2.jsonl", [owner("x"), notice(), *program]))["text"] == "Shall I?"
+
+
 def test_a_tail_that_decides_is_all_that_is_read(projects, monkeypatch):
     """From its first whole record on, never the start of the file nor the end of the record the cut fell in."""
     seen, real = [], asks._parsed
