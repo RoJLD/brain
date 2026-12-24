@@ -53,7 +53,7 @@ def test_a_clean_repo_is_green_and_stamped_with_its_history(pub, capsys):
     assert not public.stamped("acme/engine", head)
     assert cli.main(["check", "--public", "--repo", str(pub), "--history"]) == 0
     out = capsys.readouterr().out
-    assert "1 commit(s) not on origin" in out and "green: stamped" in out
+    assert "1 commit(s), the whole history" in out and "green: stamped" in out
     assert public.stamped("acme/engine", head) and public.stamped("ACME/Engine", head)
     stamp = json.loads(public.stamp_path("acme/engine", head).read_text(encoding="utf-8"))
     assert stamp["commits"] == 1 and stamp["remote"] == "origin"
@@ -110,6 +110,61 @@ def test_history_stops_at_what_the_remote_has(pub, make_repo):
     make_repo.commit(pub, {"src/engine/core.py": "def run():\n    return 2\n"})
     run_git(pub, "update-ref", "refs/remotes/origin/main", head)  # the remote has the first commit
     assert public.check(pub, history=True)["commits"] == 1
+
+
+def _stamp_of(repo):
+    head = run_git(repo, "rev-parse", "HEAD").strip()
+    return json.loads(public.stamp_path("acme/engine", head).read_text(encoding="utf-8"))
+
+
+def _track(repo, ref, rev="HEAD"):
+    """The remote holds ``rev`` at ``ref``, as a push or a fetch leaves it here."""
+    run_git(repo, "update-ref", f"refs/remotes/origin/{ref}", rev)
+
+
+def test_a_pushed_heads_commits_are_read_beyond_the_default_branch(pub, make_repo, capsys):
+    """wi-brain-public-stamp-says-its-range: a branch already pushed has no commit its remote lacks; the check reads
+    its commits beyond the remote's default branch all the same, and refuses what one of them held."""
+    _track(pub, "main")
+    make_repo.commit(pub, {"src/engine/core.py": "def run():\n    return 1  # box1\n"})
+    make_repo.commit(pub, {"src/engine/core.py": "def run():\n    return 1\n"})
+    _track(pub, "feat")
+    assert cli.main(["check", "--public", "--repo", str(pub), "--history"]) == 1
+    out = capsys.readouterr().out
+    assert "2 commit(s) beyond origin/main" in out and "src/engine/core.py:2: denied: hosts term 'box1'" in out
+    assert not public.stamped("acme/engine", run_git(pub, "rev-parse", "HEAD").strip())
+
+
+def test_a_stamp_says_the_base_its_commits_were_read_beyond(pub, make_repo):
+    base = run_git(pub, "rev-parse", "HEAD").strip()
+    assert cli.main(["check", "--public", "--repo", str(pub), "--history"]) == 0
+    assert _stamp_of(pub)["base"] == ""   # nothing on the remote yet: the whole history was read
+    _track(pub, "main")
+    make_repo.commit(pub, {"src/engine/core.py": "def run():\n    return 2\n"})
+    _track(pub, "feat")
+    assert cli.main(["check", "--public", "--repo", str(pub), "--history"]) == 0
+    assert (_stamp_of(pub)["base"], _stamp_of(pub)["commits"]) == (base, 1)
+
+
+def test_the_remotes_own_default_branch_is_the_base(pub, make_repo):
+    base = run_git(pub, "rev-parse", "HEAD").strip()
+    _track(pub, "develop")
+    make_repo.commit(pub, {"src/engine/core.py": "def run():\n    return 2\n"})
+    _track(pub, "main")   # a branch of that name which is not the default one
+    run_git(pub, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+    data = public.check(pub, history=True)
+    assert (data["base"], data["base_name"], data["commits"]) == (base, "origin/develop", 1)
+
+
+def test_a_remote_whose_default_branch_is_unknown_here_stamps_nothing(pub, make_repo, capsys):
+    """Its other branches hold commits of HEAD and none says which are the pull request's: no range to state."""
+    make_repo.commit(pub, {"src/engine/core.py": "def run():\n    return 2\n"})
+    _track(pub, "feat")
+    assert cli.main(["check", "--public", "--repo", str(pub), "--history"]) == 1
+    out = capsys.readouterr().out
+    assert "the default branch of origin is unknown here" in out and "git remote set-head origin --auto" in out
+    assert "refused: " in out and "green" not in out
+    assert not public.stamped("acme/engine", run_git(pub, "rev-parse", "HEAD").strip())
 
 
 def test_history_reads_the_messages_and_the_authors_addresses(pub, make_repo):
