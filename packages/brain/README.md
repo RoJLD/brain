@@ -2608,8 +2608,9 @@ owner's own terminal. A session record carries the seat (`seat`, with its `accou
 
 **The seat follows the Claude account in use** (wi-brain-seat-account-detect). A seat may keep its account's `login`, a
 sha256 of the account's id, never the id: comparing is all it is for. A session then takes the seat whose `login` is
-the account it runs on, before the default, and its records, quota readings, claims, messages and the usage guard's
-lift follow. The desktop app says a session's account in its environment, over SSH too; a session of the `claude` CLI
+the account it runs on, before the default, and its records, quota readings, claims and messages follow (not the usage
+guard's lift, which is the machine's, under its default seat). A session whose seat moves keeps its own claims. The
+desktop app says a session's account in its environment, over SSH too; a session of the `claude` CLI
 or of an editor is on the CLI's login, which on the same machine may be another account.
 
 1. In a session of the app, `brain seat` prints the owner's line: `brain seat set '@ACCOUNT' --login <digest> --apply`.
@@ -2621,8 +2622,9 @@ or of an editor is on the CLI's login, which on the same machine may be another 
 the seat has. A seat with no `login` reads as before. Beside a default seat that keeps one, a session on an account no
 seat keeps still counts as the default seat's and is refused nothing, but the SessionStart health hook says so, once a
 day for each account, with the line that settles it; `brain seat`, `brain doctor` and the seat step of `brain launch`
-say it too, and say when the account in use is another seat's than the default. What cannot be told (an API key, a
-token in `CLAUDE_CODE_OAUTH_TOKEN`, a `claude` started inside an app's session over SSH) is `BRAIN_SEAT`'s to say.
+say it too, and say when the account in use is another seat's than the default. What cannot be told (a token in
+`CLAUDE_CODE_OAUTH_TOKEN`, an `apiKeyHelper`, a `claude` started inside an app's session over SSH) is `BRAIN_SEAT`'s
+to say.
 
 ```json
 {"v": 1, "name": "box1", "anchor": "...", "local_id": "...", "since": "...",

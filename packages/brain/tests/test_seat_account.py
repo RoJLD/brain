@@ -147,6 +147,22 @@ def test_the_account_is_claude_codes_no_other_harness_takes_it(box):
     assert seat.current(app(HOME), "cursor")[0].account == "ide"
 
 
+def test_a_login_file_caught_while_the_cli_rewrites_it_is_read_again(box, monkeypatch):
+    two(box)
+    f = login(HOME)
+    whole = f.read_bytes()
+    f.write_bytes(whole[:40])
+    waits = []
+
+    def wait(s):
+        waits.append(s)
+        f.write_bytes(whole)
+    monkeypatch.setattr(seat.time, "sleep", wait)
+    assert picked(TERMINAL) == ("home", "account") and waits == [seat.LOGIN_WAIT]
+    f.unlink()   # no login: said at once
+    assert picked(TERMINAL) == ("work", "default") and len(waits) == 1
+
+
 @pytest.mark.parametrize("text", ["", "{", "[]", '{"oauthAccount": []}', '{"oauthAccount": {"accountUuid": 7}}'])
 def test_a_login_file_that_says_no_account_is_no_account(box, text):
     two(box)
@@ -171,6 +187,14 @@ def test_an_account_no_seat_keeps_is_said_once_a_day_with_its_line_and_blocks_no
     assert len(seat.notice(env)) == 1                   # still not settled the day after
     assert picked(env) == ("work", "default")           # taken for the default seat as before, no longer in silence
     assert claims.my_seat(env) == "box1/claude-code/work" == msg.me(env).seat
+
+
+def test_a_run_nobody_reads_does_not_use_up_the_days_notice(box):
+    two(box)
+    login(OTHER)
+    for _ in range(2):
+        assert len(seat.notice({**TERMINAL, "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})) == 1
+    assert len(seat.notice(TERMINAL)) == 1 and seat.notice(TERMINAL) == []
 
 
 def test_nothing_is_said_for_a_known_account_nor_without_a_default_that_keeps_one(box):
@@ -362,14 +386,23 @@ def test_records_readings_claims_and_messages_follow_the_account(fixture_transcr
     assert provenance.resolve("claude-opus-5-5", "2026-12-07", env=None)["account"] == "work"   # an old row: as before
 
 
-def test_the_lift_of_the_usage_guard_is_the_sessions_accounts(box, monkeypatch):
+def test_the_lift_of_the_usage_guard_stays_the_machines(box, monkeypatch):
+    """The guard measures one quota for the machine and allow.json holds one lift, typed under the default seat: a
+    session of another account that no longer took it would be refused, and the allow its refusal names not lift it."""
     two(box)
-    assert accountlift._alias() == "work"   # the owner's terminal, where brain usage allow is typed: the default
     for k, v in app(HOME).items():
         monkeypatch.setenv(k, v)
-    assert accountlift._alias() == "home"
-    monkeypatch.setenv("BRAIN_SEAT", "nope")
-    assert accountlift._alias() == "work"   # no seat picked: the default as before, never « any account »
+    assert accountlift._alias() == "work" and picked(app(HOME))[0] == "home"
+
+
+def test_a_session_whose_seat_moves_keeps_its_own_claims():
+    """Its logins declared, or the app switched, while it holds one: it is still the worker that took it."""
+    c = claims.Claim("app", "wi-1", "box1/claude-code/work", session=SID)
+    assert claims.own(c, "box1/claude-code/work", SID) and claims.own(c, "box1/claude-code/home", SID)
+    for seat_, session in (("box1/claude-code/work", NESTED), ("box1/claude-code/work", ""),
+                           ("box2/claude-code/work", SID), ("box1/cursor/work", SID)):
+        assert not claims.own(c, seat_, session), (seat_, session)
+    assert not claims.own(claims.Claim("app", "wi-1", "box1/claude-code/work"), "box1/claude-code/work", "")
 
 
 # --- the two engines ---

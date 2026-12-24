@@ -566,8 +566,8 @@ def _take_one(st: Store, project: str, item: str, *, seat: str, lot: str, sessio
     if holder is None:
         raise ClaimError(f"the remote {st.remote} refused {c.ref} ({why}) and holds no claim of it: claims fail "
                          "closed", 2)
-    if session and holder.seat == seat and holder.session == session:   # this session's already: the lot named
-        return renew(st, project, [item], seat=seat, lease=lease, now=now, lot=lot or None)[0], False
+    if own(holder, seat, session):   # this session's already: the lot named
+        return renew(st, project, [item], seat=seat, lease=lease, now=now, session=session, lot=lot or None)[0], False
     raise ClaimError(f"{project}/{item} is claimed by {_who(holder, now)}: nothing claimed")
 
 
@@ -593,22 +593,29 @@ def _undo(st: Store, taken: list[Claim]) -> None:
     _cache_clear(st)
 
 
+def own(c: Claim, seat: str, session: str) -> bool:
+    """Whether ``c`` is this very session's: its session id, known, on the same machine and harness. The account of its
+    seat may have moved since it was taken (a seat given its Claude account, the app switched to another:
+    brain.seat.session_login): the session is still the worker that took it."""
+    return bool(session) and c.session == session and c.seat.rpartition("/")[0] == seat.rpartition("/")[0]
+
+
 def _mine(st: Store, project: str, items: list[str] | None, seat: str, session: str = "") -> list[Claim]:
     """The remote's claims of ``project`` that ``items`` name, each this seat's (a coordinator of the seat may
-    release a lot's claims by name); with ``items`` None, this session's own claims (the seat and a known session
-    id: two sessions of one seat are two workers, one never takes the other's down unnamed). ClaimError (1) for one
-    held by another seat or absent, or for no ITEM and no session id."""
+    release a lot's claims by name) or this session's own; with ``items`` None, this session's own claims (:func:`own`:
+    two sessions of one seat are two workers, one never takes the other's down unnamed). ClaimError (1) for one held by
+    another seat or absent, or for no ITEM and no session id."""
     if items is None and not session:
         raise ClaimError("no session id here (CLAUDE_CODE_SESSION_ID): name the items")
     claims = [c for c in read(st) if c.project == project]
     if items is None:
-        return [c for c in claims if c.seat == seat and c.session == session]
+        return [c for c in claims if own(c, seat, session)]
     out = []
     for item in items:
         c = _find(claims, project, check_name("item", item))
         if c is None:
             raise ClaimError(f"{project}/{item} is not claimed")
-        if c.seat != seat:
+        if c.seat != seat and not own(c, seat, session):
             raise ClaimError(f"{project}/{item} is claimed by {c.seat or 'an unknown seat'}, not by {seat}: "
                              "brain claim --break, once its lease has run out")
         out.append(c)

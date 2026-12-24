@@ -1311,8 +1311,8 @@ fresh master and drains its own. It is never a refusal: no guard blocks start_se
 `memory_free_gb` (default 0: the percent) reads the committed memory in GB of commit left instead (Windows: the commit
 limit minus the commit charge; elsewhere MemAvailable plus SwapFree): a page file of a fixed size keeps the percent at
 91-94 % with 25 GB of RAM free, where 6 GB of commit left is a session's worth and a margin (`"memory_free_gb": 6`);
-with it set, `brain usage guard`, `brain status` and `brain lots` show it beside the percent (read to the hundredth:
-5.95 GB left is under 6).
+with it set, `brain usage guard`, `brain status` and `brain wave plan` show it beside the percent (read to the
+hundredth: 5.95 GB left is under 6).
 
 Every key is optional (the defaults above, except `brainstorms`: 2, and `memory_available_gb`: 0, no floor; 4 is the
 opt-in shown). `"enabled": false` turns the governor off. A
@@ -1390,11 +1390,10 @@ owner types the lift on each machine. With `account`, one `brain usage allow` ho
   nor `brainstorms`, which measure one machine, nor `streams`, which counts one master's children on it: an allow of
   these alone sends nothing.
 - **Whose account**: the line names the alias of the default seat of the machine it was typed on (`brain seat`,
-  `machine.json`), and a session whose seat names another account ignores it, an end too: its seat is the one that
-  keeps the Claude account it runs on, else the machine's default one. A machine that
+  `machine.json`), and a machine whose default seat names another account ignores it, an end too. A machine that
   declares no seat cannot tell: it takes every line, and every machine takes its lines. So a brain whose machines are
   on several Claude accounts declares their seats before it sets `account`. This machine's `allow.json` says its account
-  too: where the seat names another one, the quota checks it lifts are ignored, and never sent on.
+  too: once the default seat names another one, the quota checks it lifts are ignored, and never sent on.
 - **The end**: each check has its own, the same on every machine, 24 hours after it was allowed at most (on the machine
   it was typed on too, once sent). An allow adds to the lift in force, the other machines' too, never lengthens a check
   it does not name (`--check critical --hours 2`, then `--check wave_quota --hours 5`, still ends `critical` after 2

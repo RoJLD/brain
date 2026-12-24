@@ -33,8 +33,12 @@ the session is (observed on 2026-12-24, Claude Code 2.1.293 and 2.1.355, Windows
 
 Anything else (an API key, a token, another provider, an entry point this module does not know, no session at all) is
 an account not known, and reads as before: the default seat. Two cases cannot be told, and ``BRAIN_SEAT`` settles
-them: a CLI run with ``CLAUDE_CODE_OAUTH_TOKEN``, which Claude Code takes out of its hooks' environment, reads as the
-login's account; a CLI started in an app's session over SSH, where the app's files are not, reads as the app's.
+them: a CLI run on credentials its hooks do not see (``CLAUDE_CODE_OAUTH_TOKEN``, which Claude Code takes out of their
+environment; an ``apiKeyHelper``) reads as the login's account; a CLI started in an app's session where the app's files
+are not read (over SSH, on macOS) reads as the app's.
+
+The usage guard's lift (brain.accountlift) does not follow: it is the machine's, under its default seat, as the quota
+the guard measures and the one allow.json are.
 
 An account no seat keeps is taken for the default seat, as before, and said (:func:`notice`: once a day, by the
 SessionStart health hook) with the line that settles it. While no seat keeps a login, nothing more is read or said.
@@ -47,6 +51,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -58,7 +63,12 @@ FIELDS = ("account", "harness", "provider", "plan", "default", "login")   # a ma
 LOGIN_RE = re.compile(r"[0-9a-f]{64}")                # a seat's login: mark()'s digest
 ACCOUNT_ID_RE = re.compile(provenance._UUID)          # an account's id, as Claude Code writes it
 CLI_ENTRIES = ("cli", "sdk-cli", "claude-vscode")     # CLAUDE_CODE_ENTRYPOINT of what runs on the CLI's own login
-OWN_CREDENTIALS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")   # set: not the login's
+# one of these set: the CLI answers with something else than its login, so its account is not known
+OWN_CREDENTIALS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "CLAUDE_CODE_OAUTH_TOKEN",
+                   "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+                   "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_GATEWAY")
+LOGIN_TRIES = 4          # reads of the CLI's state file, which it rewrites while it runs
+LOGIN_WAIT = 0.02        # seconds between two
 CLI_LOGIN = "cli"                                     # --login cli: the claude CLI's login on this machine
 ANY_ACCOUNT = "@ACCOUNT"      # an example's alias: none holds an @, so brain seat refuses it as it is printed
 # <machine>/<harness>/<account>, matched whole (sr.schema.json seat): the account an alias (provenance.ALIAS_RE)
@@ -215,10 +225,17 @@ def cli_login() -> str:
     """The account of the claude CLI's login on this machine (:func:`mark`), '' without one: ``accountUuid`` in its
     state file, the one field looked at."""
     own = os.environ.get("CLAUDE_CONFIG_DIR")
-    try:
-        data = json.loads(((Path(own) if own else Path.home()) / ".claude.json").read_bytes())
-    except (OSError, ValueError, RuntimeError):   # RuntimeError: no home folder
-        return ""
+    data = None
+    for n in range(LOGIN_TRIES):
+        if n:
+            time.sleep(LOGIN_WAIT)
+        try:
+            data = json.loads(((Path(own) if own else Path.home()) / ".claude.json").read_bytes())
+            break
+        except (FileNotFoundError, RuntimeError):   # RuntimeError: no home folder
+            break
+        except (OSError, ValueError):   # being rewritten: half of it, or held by its writer (Windows)
+            continue
     acct = data.get("oauthAccount") if isinstance(data, dict) else None
     return mark(acct.get("accountUuid")) if isinstance(acct, dict) else ""
 
@@ -300,7 +317,8 @@ def in_use(env: Mapping, seats: list[Seat] | None = None) -> Use | None:
 
 def notice(env: Mapping) -> list[str]:
     """The SessionStart line of a session on an account no seat keeps ([] otherwise), once a UTC day for each account:
-    a session that drops it does not bury it. No alias is in it, since it enters the context of any project's session;
+    a session that drops it does not bury it, and one that nobody reads (``claude -p``, a program's) does not count as
+    told. No alias is in it, since it enters the context of any project's session;
     ``<BRAIN_HOME>/cache/seat-unkept.json`` (derived) dates it."""
     seats = declared()
     if env.get(ENV) or not any(s.login for s in seats):
@@ -312,6 +330,8 @@ def notice(env: Mapping) -> list[str]:
     said = {k: v for k, v in _load(f).items() if v == today}
     if use.login in said:
         return []
+    if str(env.get("CLAUDE_CODE_ENTRYPOINT")).startswith("sdk-"):
+        return [use.said()]
     from . import stateio
     with contextlib.suppress(OSError):   # not remembered: the next session says it again
         stateio.write_atomic(f, json.dumps({**said, use.login: today}) + "\n")

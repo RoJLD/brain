@@ -342,6 +342,21 @@ def test_a_release_with_no_item_takes_down_this_sessions_claims_only(remote):
     assert claims.release(b, "lab", ["wi-a"], seat=A)   # named, by the seat (a coordinator's release)
 
 
+def test_a_session_keeps_its_claims_when_the_account_of_its_seat_moves(remote):
+    """Its Claude account given to another seat of the machine while it works (brain.seat): the same worker."""
+    a, b, bare = remote
+    moved = "box1/claude-code/second"
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+    [again] = claims.take(a, "lab", ["wi-a"], seat=moved, session=SID_A, now=T0 + timedelta(hours=1))
+    assert (again.lease_until, again.seat) == ("2026-12-07T17:00:00Z", A)   # renewed, under the seat it was taken with
+    assert claims.renew(a, "lab", None, seat=moved, session=SID_A, now=T0) and claims.renew(
+        a, "lab", ["wi-a"], seat=moved, session=SID_A, now=T0)
+    for seat, session in ((moved, SID_B), (moved, ""), (B, SID_A)):   # another session, no id, another machine
+        with pytest.raises(claims.ClaimError):
+            claims.release(b, "lab", ["wi-a"], seat=seat, session=session)
+    assert claims.release(a, "lab", ["wi-a"], seat=moved, session=SID_A) and _remote_refs(bare) == {}
+
+
 def test_a_lot_is_all_or_none_whatever_fails_after_its_first_item(remote, monkeypatch):
     a, _, bare = remote
     claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, now=T0)
