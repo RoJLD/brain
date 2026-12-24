@@ -32,8 +32,9 @@ one); a log kept 6 months (brain.stateio.LOG_RETENTION's ``notify``: the older m
 A failure is reported by its HTTP or SMTP status or its exception class, with every configured secret masked.
 ``--dry-run`` prints what would be sent and sends nothing; ``$BRAIN_NOTIFY=off`` sends nothing at all (the tests run
 so), ``dry-run`` turns every send into a dry run. Exit code 0 when a channel delivered or nothing was due (no route,
-held back by the throttle, off, dry run); 1 when every channel of the route failed or is not set up; 2 for a
-configuration error. The transports use the standard library only (urllib, smtplib), imported when they send.
+held by a quiet, held back by the throttle, off, dry run): 0 alone does not say the message left, ``delivered`` in
+``--json`` does; 1 when every channel of the route failed or is not set up; 2 for a configuration error. The
+transports use the standard library only (urllib, smtplib), imported when they send.
 
 The watchdog's interface (a project's own watchdog item, then ``wi-brain-project-alerts``) is ``brain notify
 send --project P --level L --source watchdog --key ALERT-ID``, or ``notify()`` from Python: the key holds back a
@@ -167,6 +168,8 @@ class Result:
 
     @property
     def code(self) -> int:
+        """``brain notify send``'s exit code: 1 when every channel failed, 0 also when nothing left because nothing
+        was due (no route, held, throttled, off, a dry run)."""
         return 1 if self.status == "failed" else 0
 
     def lines(self) -> list[str]:
@@ -199,9 +202,12 @@ def _entry(p: projects.Project) -> dict:
         return {}
     if isinstance(raw, str):
         f = p.root / raw
-        if not f.is_file():
-            raise NotifyError(f"{p.name}: notify file {raw} not found under {p.root}")
-        raw = graph.load_yaml_file(f) or {}
+        try:
+            if not f.is_file():
+                raise NotifyError(f"{p.name}: notify file {raw} not found under {p.root}")
+            raw = graph.load_yaml_file(f) or {}
+        except graph.unreadable() as exc:
+            raise NotifyError(f"{p.name}: notify file {raw} does not load: {' '.join(str(exc).split())}") from None
     if not isinstance(raw, dict):
         raise NotifyError(f"{p.name}: notify: must be a mapping or a YAML file")
     unknown = set(raw) - TOP_KEYS
@@ -273,23 +279,40 @@ def _route(project: str, level: str, value, channels: dict[str, Channel]) -> Rou
     return Route([str(n) for n in names], mode)
 
 
-def channels(registry: Mapping[str, projects.Project]) -> dict[str, Channel]:
-    """Every project's channels; a name declared twice is an error."""
+def channels(registry: Mapping[str, projects.Project], mine: str = "") -> dict[str, Channel]:
+    """Every project's channels; a name declared twice is an error. With ``mine``, whose routes are read, another
+    project whose ``notify:`` is wrong declares none: its own sends and ``brain notify status`` say it, ``mine``'s go
+    on."""
     out: dict[str, Channel] = {}
     for p in registry.values():
-        for name, conf in (_entry(p).get("channels") or {}).items():
+        try:
+            own = {name: _channel(p.name, name, conf) for name, conf in (_entry(p).get("channels") or {}).items()}
+        except Exception:  # noqa: BLE001 - what a hand-written file may hold: said where it is read as its own
+            if p.name == mine or not mine:
+                raise
+            continue
+        for name, ch in own.items():
             if name in out:
                 raise NotifyError(f"notify channel {name!r} is declared by {out[name].project} and {p.name}")
-            out[name] = _channel(p.name, name, conf)
+            out[name] = ch
     return out
 
 
 def config(project: projects.Project, registry: Mapping[str, projects.Project] | None = None) -> Config:
     """The project's routes, over the channels of every registered project (``project`` replaces its own entry, so a
-    worktree's projects.yaml is read at that root)."""
+    worktree's projects.yaml is read at that root). Raises NotifyError, whatever its ``notify:`` holds."""
+    try:
+        return _config(project, registry)
+    except NotifyError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a list where a mapping goes, and the like
+        raise NotifyError(f"{project.name}: notify: {type(exc).__name__}: {exc}") from exc
+
+
+def _config(project: projects.Project, registry: Mapping[str, projects.Project] | None) -> Config:
     reg = dict(projects.load(project.root) if registry is None else registry)
     reg[project.name] = project
-    chans = channels(reg)
+    chans = channels(reg, project.name)
     e = _entry(project)
     levels = {str(lvl): _route(project.name, str(lvl), v, chans) for lvl, v in (e.get("levels") or {}).items()}
     decisions = e.get("decisions", "error")

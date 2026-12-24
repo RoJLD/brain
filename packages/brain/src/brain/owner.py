@@ -11,10 +11,11 @@ repos.
   the schema does not know has no known reach: it is kept in the file and shown at ``personal`` only, and an error
   told below ``personal`` quotes no value (:func:`errors_at`).
 - **The dossier**, ``notes/owner/dossier/<section>.yaml`` (``schemas/owner-dossier.schema.json``, v 1), one file per
-  section, read on demand, never injected, its reach ``own`` (:data:`DOSSIER_REACH`). :data:`SECTIONS` is the frozen
-  list: each section's id (one may be added, none renamed), its floor class and the Anthropos extension it maps to. One
-  file per section, so that each takes its own data class and a confidential one is sealed alone
-  (``<section>.yaml.age``). A section without a file is empty.
+  section, read on demand, never injected, its reach ``personal`` (:data:`DOSSIER_REACH`): the sessions of the
+  personal sphere only. ``brain owner check`` takes no reach, so it gives a section's errors without a quote of the
+  file (:func:`unquoted`). :data:`SECTIONS` is the frozen list: each section's id (one may be added, none renamed),
+  its floor class and the Anthropos extension it maps to. One file per section, so that each takes its own data class
+  and a confidential one is sealed alone (``<section>.yaml.age``). A section without a file is empty.
 
 A section's class is its floor or the stricter one its file declares (:func:`class_of`), its ``section`` key counting
 like its name (:func:`_class_in`); a section this engine does not know, a class it cannot read or a file it cannot read
@@ -77,7 +78,7 @@ FIELDS = {
     "sources": ("private", OWN),
 }
 ENVELOPE = ("v", "person", "updated")
-DOSSIER_REACH = OWN   # the dossier's, whole: nothing but the card's wider fields reaches a session elsewhere
+DOSSIER_REACH = PERSONAL   # the dossier's, whole: a session of the owner's other projects has the card alone
 HOMES = ("local", "anthropos")   # where a section is kept
 
 
@@ -147,9 +148,9 @@ _DROP = object()   # _fit's: a value left out
 @dataclass
 class Doc:
     """A file of the card or the dossier as read: its data ({} when it cannot be trusted), whether it is there, what
-    it breaks and what it only warns of. ``about``: for an error that quotes the file, the card's field it concerns
-    ('' for the file) and the same error without the quote (:func:`errors_at`). ``aside``: whether its text may say
-    more than its data (:data:`_ASIDE`)."""
+    it breaks and what it only warns of. ``about``: for an error or a warning that quotes the file, the card's field it
+    concerns ('' for the file) and the same without the quote (:func:`errors_at`, :func:`unquoted`).
+    ``aside``: whether its text may say more than its data (:data:`_ASIDE`)."""
     file: Path
     present: bool = False
     data: dict = field(default_factory=dict)
@@ -186,6 +187,44 @@ class Entry:
         """The day the file gives; None for any other value, which is never printed."""
         day = self.doc.data.get("updated")
         return day if is_day(day) else None
+
+
+_HELD = re.compile(rf"(?i)(?:^|/){FOLDER}/(?:card\.|dossier/)")
+
+
+def named(path) -> bool:
+    """Whether ``path``, as it is written, is the card or in the dossier's folder, in any repo and in any case."""
+    return bool(_HELD.search(os.path.normpath(str(path)).replace("\\", "/")))
+
+
+def holds(path: Path, root: Path) -> bool:
+    """Whether ``path`` is the card or a file of the dossier's folder: by its name (:func:`named`), or because a link
+    leads from one to the other in the repo ``root``. What a command that prints any document it is given (``brain spec
+    show``) leaves to ``brain owner show``, which knows the reaches and the classes. Files are compared by what the
+    system says they are, not by their names. A folder this user may not list holds back nothing but what its name says;
+    a dossier linked from another repo is not known here."""
+    try:
+        real = path.resolve()
+    except (OSError, RuntimeError):   # RuntimeError: a link that loops, before Python 3.13
+        real = path
+    if named(path) or named(real):
+        return True
+    base = Path(root) / DOSSIER
+    try:
+        kept = [card_file(root), Path(root) / CARD, base, *base.rglob("*")]
+    except OSError:
+        kept = [card_file(root), Path(root) / CARD, base]
+    ids = {i for f in kept if (i := _file_id(f))}
+    return any(_file_id(p) in ids for p in (real, *real.parents))
+
+
+def _file_id(f: Path) -> tuple[int, int] | None:
+    """What tells a file or a folder from every other on this machine, its links followed; None when it is not there."""
+    try:
+        st = os.stat(f)
+    except (OSError, ValueError):
+        return None
+    return st.st_dev, st.st_ino
 
 
 # --- the vocabulary -----------------------------------------------------------------------------------------------
@@ -392,11 +431,13 @@ def _top(path: str) -> str:
 def _say(doc: Doc, name: str, at: str, said: str, placed: str, tolerated: bool = False) -> None:
     """One error of ``doc`` on the card's field ``at``, with ``placed``, the same without a quote of the file.
     ``tolerated``: a note in read mode, an error in strict mode (schema.tolerate)."""
-    message = f"{name}: {said}"
+    message, noted = f"{name}: {said}", len(doc.warnings)
     for e in schema.tolerate(message, notes=doc.warnings) if tolerated else [message]:
         if e not in doc.errors:
             doc.errors.append(e)
         doc.about[e] = (at, f"{name}: {placed}")
+    for note in doc.warnings[noted:]:
+        doc.about[note] = (at, f"{name}: {placed}{note.removeprefix(message)}")
 
 
 def read_card(root: Path) -> Doc:
@@ -522,11 +563,14 @@ def reaches(field_reach: str, reach: str) -> bool:
 
 
 def content(entry: Entry, reach: str) -> list[dict]:
-    """The lines of a section as a session at ``reach`` receives them: none when its class or the reach keeps them,
-    and below ``personal`` without the keys and the values the schema does not know."""
-    if not printable(entry.cls) or not reaches(DOSSIER_REACH, reach):
-        return []
-    return entry.lines if reach == PERSONAL else _fit(entry.lines, schema.load(DOSSIER_KIND)["properties"]["lines"])
+    """The lines of a section as a session at ``reach`` receives them: none when its class or the reach keeps them."""
+    return entry.lines if printable(entry.cls) and reaches(DOSSIER_REACH, reach) else []
+
+
+def unquoted(doc: Doc, said: list[str]) -> list[str]:
+    """The errors or the warnings ``said`` of ``doc`` without a quote of its file: what ``brain owner check`` tells of a
+    section, to a session of any reach."""
+    return list(dict.fromkeys(doc.about.get(e, ("", e))[1] for e in said))
 
 
 def errors_at(doc: Doc, reach: str) -> list[str]:

@@ -1715,6 +1715,8 @@ def alert_lines(panel: dict | None, width: int = WIDTH) -> list[str]:
     for g in groups:
         if "error" in g:
             lines.append(_line("  ", f"{g['project']}: error: {g['error']}", width))
+        lines += [_line("  ", f"{g['project']}: not read {src}: {why}", width) for src, why in
+                  (g.get("unread") or {}).items()]
         for a in g.get("alerts") or []:
             lines.append(_line(f"  {a['level'].upper():<8} {g['project'][:10]:<10} ", f"{a['key']}: {a['message']}",
                                width))

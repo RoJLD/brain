@@ -793,9 +793,10 @@ code; `brain loops` lists them, `brain check` refuses one without a stop conditi
 
 What a session knows of its owner is data too ([`docs/owner.md`](docs/owner.md)): a short card in the personal brain,
 `notes/owner/card.yaml`, each field with the reach that says which sessions receive it (an employer's project gets the
-level and the way of working, never the goals), and a dossier of 14 sections, one file each, read on demand.
-`brain owner show` prints them, `brain owner check` refuses what breaks their formats, and no command prints a
-confidential section's lines. The engine holds the formats and the section ids; the values stay in the owner's repos.
+level and the way of working, never the goals), and a dossier of 14 sections, one file each, read on demand by the
+sessions of their personal sphere only. `brain owner show` prints the card, and with `--reach personal` the dossier's
+sections, `brain owner check` refuses what breaks their formats, and no command that reads
+the dossier prints a confidential section's lines. The engine holds the formats and the section ids; the values stay in the owner's repos.
 
 `brain forecast --critical [<milestone>]` prints the critical chains its futures found: for each group (the backlog,
 each milestone, era and wave), the chain of items whose ends set its finish in the most futures, each item with its
@@ -897,8 +898,8 @@ parted still share that code file and may run in one round, an accepted and visi
 lots' order (an ordering edge would turn a cluster of 20 items into 20 rounds; its cure is the monolith
 candidate's split item). Each lot says its
 points and the budget its brief starts under (400k up to 2 points, 600k up to 4, 800k up to 8, else 1M); `brain wave
-propose` and `brain plan views` cut under the same ceiling. A code file 4 items or more say they edit is a **monolith
-candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
+propose` and the cockpit's plan views cut under the same ceiling. A code file 4 items or more say they edit is a
+**monolith candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
 **Carry-with**: a startable item of size S created over 14 days ago, in no wave or a later one, whose strong code
 entries all lie inside what the lot's items say they edit (their strong entries) is carried with the first lot it fits within the ceiling (« carried with », the
 command that moves it into the wave). Beside the quick-win slot, a **starvation slot** keeps `wave_plan.starvation_share`
@@ -1065,8 +1066,8 @@ brain next --all | --scope REF [--top N] [--explain] [--json]   # every project'
                                                # whole backlog by size and effect, the small ones first
                                                # (docs/next-all.md)
 brain owner show [--reach everywhere|own|personal] [--section ID] | check | sections [--json]
-                                               # the owner's card as a session at that reach receives it, then (not at
-                                               # everywhere) their dossier's sections by state, a confidential one's
+                                               # the owner's card as a session at that reach receives it, then (at
+                                               # personal only) their dossier's sections by state, a confidential one's
                                                # lines never printed; check: both formats; sections: the frozen ids,
                                                # floors and reaches (docs/owner.md)
 brain owner set priority.now "open the second tea house"   # the owner's gesture: a field of the card, in place
@@ -1172,8 +1173,8 @@ Once its PR is merged, `brain close ID --pr "repo #N" [--write]` walks the rest 
 token (brain.closing): from the PR as `gh pr view` gives it, the item closed done with the PR (after the refs its
 `props.pr` holds) and its merge's date, the PR's title as the outcome unless `--outcome`; the journal's line at the
 end of today's entry (a new one titled `--journal-title`, default `<ID> closed`, when today has none); the features
-the PR's title or body names with a status (`feat-x: have`, or a feature's `public_id`) set as `brain features
-sync-prs` sets them, a feature whose `status_merged` is that merge or later left as it is; the changelog fragment
+the PR's title or body names with a status (`feat-x: have`, or a feature's `public_id`) set as `brain sync`
+sets them, a feature whose `status_merged` is that merge or later left as it is; the changelog fragment
 checked (a fragment of the PR named after the item, `<ID>.md` or `<ID>-<section>.md`: none is said, never refused);
 each milestone the item is `part_of` that it leaves with no open member, listed with its trigger (reaching it stays a
 judgement: `brain item set MS status=reached`); the item's claim released when claims are on (« The release on
@@ -1182,8 +1183,8 @@ and the worktrees on it, where the PR's merge stands for tidy's 24-hour idle rul
 add` that no session of the desktop app knows goes at once, and the head branch counts as merged when its tip is on
 the head commit the PR merged (`headRefOid`: a squash or rebase merge leaves no ancestry). Never an unmerged branch or
 a tip with commits the PR did not merge, a dirty or locked worktree, one an open session holds, one holding files git
-ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; caches and virtual
-environments aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
+ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; what a command rebuilds
+aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
 same command removes it; `--no-tidy` leaves them. Once a worktree goes, the temp folders of its Claude Code sessions
 (`<temp root>/<slug>/<session id>`) go too, with no idle rule, unless a process holds them (« The temp folders »
 below). Its lot's copy under `~/.cache/brain-tmp` (the head branch's last part, without the app's `-<hex>` and a
@@ -1733,7 +1734,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   it is git's own merge of main into the reviewed head). Then `gh pr merge --match-head-commit` and the PR read back,
   and, with claims on, the claims of the items its merge closed released (« The release on merge »).
   A PR that fails is marked with its reason and the next goes on; every `--batch N` PRs merged per repo and base (5),
-  the full suite runs once, a confirmed bisection names the culprit when it fails, and the base's PRs wait until
+  the full suite runs once (unless a proof of the run passed the whole of it on the same tree), a confirmed bisection
+  names the culprit when it fails, and the base's PRs wait until
   `brain ship --run --force`. `brain ship --list [--json]` shows the queue, `brain ship --run --dry-run` the plan.
   The merger is a command:
   starting it as a service is the owner's decision ([`docs/merge-driver.md`](docs/merge-driver.md), « The merge
@@ -1763,7 +1765,7 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   crossed with each startable item's predicted surface (its features' CodeRefs, its module, the files it names): the
   items that can start now, and those that wait on a branch and its session. A branch or worktree idle 7 days (no
   commit on its tip, no uncommitted file written since) with no live session is hidden from all of it behind one
-  count; `--stale` shows it again (`brain tidy --app` proposes the removals; `--json` lists them under `stale`).
+  count; `--stale` shows it again (`brain tidy` proposes the removals; `--json` lists them under `stale`).
 - **`brain brief ITEM [--class C] [--budget B] [--coordinator ID]`**: a sub-session's brief from the graph: the item
   and its subgraph, its prerequisites still open or not released yet (read as `brain next` reads them), for a brainstorm
   (its title starts with the word, or its id ends with `-brainstorm`) its context (`python -m brain.speccontext
@@ -2384,7 +2386,10 @@ there are `checkout:<repo>` at warn (a project's `levels: {checkout: ...}` chang
 last session whose working folder it was (the ledger's SessionStart events), since sessions write in worktrees and a
 file left in a main checkout trips the next pull or merge there. Ignored files and `.claude/worktrees/` (the worktrees
 Claude Code makes inside a main checkout) do not count. A checkout git cannot read is the same key at info, or keeps
-its last known alert when it was dirty, so a slow pass neither resolves it nor raises it again. One checkout spanned
+its last known alert when it was dirty, so a slow pass neither resolves it nor raises it again. So it goes for every
+source: one that was not read (the scheduler that does not answer, a stacks file gone, an audit that fails, a declared
+event path that is not mounted, `--quick`) keeps its alerts as the last pass left them, and an error is named (`not read
+stack: ...`, `unread` in the JSON); one that was read and holds nothing closes them. One checkout spanned
 by several projects is read once and alerts once, in the project whose root it is, else the first project that lists
 it. Zero token: git only.
 
@@ -2433,11 +2438,48 @@ lots filled it and froze them. `brain tidy` lists both kinds (`brain.tempsweep`)
 them, at zero token: a folder goes when no process holds it (its command line or its environment's
 `CLAUDE_CODE_SESSION_ID` names it or its session id, so an open session stays however long it has been idle; its
 working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept), the desktop
-app does not say its session is open, and nothing in it was written in the last 48 h, unless its session's folder is
-gone (the `cwd` its transcript names: the worktree removed). Never a symbolic link followed, never a folder that is not
-named by a session id. `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders
-with no idle rule, its lot's copy by the idle rule. No scheduled pass runs it:
-that is the owner's to decide; the command is ready for one.
+app does not say its session is open, and nothing in it was written in the last 48 h, its session's worktree removed or
+not (`brain close` alone drops that rule, for the PR's own). A plain `claude` with no child process is known by Claude
+Code's own record of it (`~/.claude/sessions/<pid>.json`, read only); one without a record keeps every session folder
+of the folder it was started in (`wi-brain-tidy-live-scratchpad`). Where there is no `/proc`, those records still keep the worktree a live session was
+started in.
+
+Which folders go: under the Claude Code temp folder, only one named by a session id; under `~/.cache/brain-tmp`, any
+folder, whatever its name (it is the lots' and the reviews' own place: keep nothing else there), `pytest` aside, whose
+runs are judged one by one (below). Never a symbolic link followed. Either stays, and the plan names it, when it holds
+(`brain.keeps`):
+
+- what nothing rebuilds: a `.env` (`prod.env`, `.env.local`; a published example aside), a key (`*.pem`, `*.key`,
+  `id_ed25519`, `credentials*.json`...), a database (`*.db`, `*.sqlite`, a folder of that name too), a folder that cannot
+  be read or lies on another filesystem;
+- a git worktree, one whose folder or repo moved included;
+- a git repository with changes, commits or a stash its remotes do not have, its submodules' included. One with no remote at all is scratch, as the
+  files beside it (the tests' own repositories): give one worth keeping a remote, or another place;
+- only dates in the future.
+
+The folders are judged before any worktree goes, and `--apply` removes no other; it looks again just before each removal,
+at who holds the folder, at what it holds and at what was written since. `brain tidy --json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp
+folders"`, a step per folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none).
+
+`brain close --write` sweeps the PR's own (above): its removed worktrees' session folders with no idle rule, its
+lot's copy by the idle rule. `brain review stamp --pr N` sweeps the review's, `~/.cache/brain-tmp/review-<N>/<owner>-<repo>`, at once
+([docs/review.md](docs/review.md), « Copies and mutants »).
+
+**Each hour, by itself** (`wi-brain-tidy-scheduled`). The brain's entry in its registry (`projects.yaml`):
+
+```yaml
+brain:
+  schedules:
+    tidy-hourly: {command: tidy --all --apply, every: 1h, timeout: 30m}
+```
+
+`brain schedule install` prints its plan and the owner's `--apply` arms it (« Schedules and the alerts pass » above).
+It asks for neither `--remote` nor `--include-ignored`, so it removes no remote branch and no worktree that holds what
+nothing rebuilds. Each `brain tidy --apply`, by hand or by the task, writes what it removed, kept at its last look or
+failed to remove in `<BRAIN_HOME>/ledger/tidy.log`, a dated line each as it happens, so a pass that is stopped leaves
+what it did; « nothing to remove » when it had nothing to do: it ran. Three months are kept. A repo it could not plan is
+a `failed` line, and the exit code is 1. On Linux the whole output is in the journal too: `journalctl --user -u
+brain-tidy-hourly`.
 
 pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its last three runs in
 `/tmp/pytest-of-<user>/pytest-<n>`, but a killed run keeps its `.lock` and stays for days: one held some 300 000
@@ -2457,8 +2499,40 @@ hand-placed one under `.claude/` (plans, commands, `.claude/worktrees/`) include
 `<folder>` the app cut on it stays (its session may have switched to a branch of its own), and a worktree a process
 works in stays whatever the app's files say (on Linux the app writes none tidy reads).
 
-`brain doctor` warns when a temp root's filesystem passes 70 % of its space or inodes, or when 95 % of the swap is in
-use.
+What git ignores no longer keeps a finished worktree when a command rebuilds all of it
+(`wi-brain-worktree-rebuildable-ignored`; one list for `brain tidy`, `brain refresh` and `brain close`):
+
+| Goes with the worktree | Unless it holds |
+|---|---|
+| a tool's cache: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `htmlcov`, `.coverage`, `.ipynb_checkpoints`, `.eslintcache`, `.parcel-cache`, `.turbo`, `.gradle`, `.nyc_output`, `.pytype`, `*.pyc`, `*.egg-info`, `.DS_Store`, `Thumbs.db` | (not searched) |
+| a virtual environment, whatever its name: a folder with a `pyvenv.cfg` | anything at its top that `venv` does not put there; below, a `.env`, a key, a database, a repository's `.git` |
+| a tool's own folder: `node_modules`, `.tox`, `.nox` | a `.env`, a key, a database, a repository's `.git` |
+
+Any other ignored path keeps the worktree, and the plan names it (a folder of another name goes only when all it holds
+is on the list, as a moved package's folder where a `__pycache__` is left). A build folder (`build`, `dist`, `target`) is
+not on it: archives, results and notes are left there by hand, and no rule tells them from the tool's files. The archive guard ([docs/guards.md](docs/guards.md)) still reads names alone.
+
+A clean `git status` leaves things out, so a worktree also stays with a file git is told not to look at
+(`skip-worktree`, `assume-unchanged`), a rebase, a merge, a cherry-pick or a bisect in progress, submodules (git would refuse), or,
+detached, with a commit made in it that no branch holds. A commit amended or rebased away on a branch is not looked for.
+When git does not answer one of these questions, the worktree stays. git forgets a worktree whose folder is gone only
+when the folder above holds something else (an empty one may be the mount point of a disk that is away) and a branch
+holds its commit.
+
+A review's worktree, detached on a PR's head that no branch holds any more, goes too once that PR is merged or closed
+(`wi-brain-review-scratch-swept`): GitHub keeps the commit. `brain tidy` asks `gh pr list` once per repo, and only when
+such a worktree is there, clean, idle for 24 h and held by nothing; without an answer, or while an open PR holds the
+commit, it stays. `brain refresh` and the checks never ask. Just before each removal, a worktree whose HEAD moved or
+that a process entered since the plan stays.
+
+`brain doctor` warns when the filesystem of a temp root or of the home folder passes 70 % of its space or inodes, or
+when 95 % of the swap is in use. A session hears the first by itself (`wi-brain-temp-full-alert`): one line at its start
+or resume, for `/tmp` and the home disk, and one after a tool call when it happens meanwhile, once per session (calls
+made at the same moment may each say it), then again as 85 % and 95 % are passed; past 95 %, a disk too full to remember it repeats it. The shares are `df`'s: what root keeps
+for itself counts as used. The look is a stat per filesystem, made when the budget watch's hook runs: every ten
+minutes at the latest while tools are called (it costs one Python start then; `BRAIN_BUDGET_WATCH=0` turns the looks
+after a tool call off, not the one at the start). A subagent is not told: the main thread's next call is. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
+the hooks' own file.
 
 ## Branches: health, delete at merge, archive
 
@@ -3674,7 +3748,8 @@ backfill` completes it from a checkout that has the commit, unless `brain record
 it could not name, the backfill finds in the transcript when its message is in the command. A tag, or a push git
 printed nothing for, is in no transcript: check that it was made, then record it by hand (`brain record ar --kind
 tag|push --repo OWNER/NAME ...`). The backfill gives git longer; its report counts what git is still too slow for
-(`git too slow: ...`) and leaves it to the next run.
+(`git too slow: ...`) and leaves it to the next run. A registered repo that never answers holds back no other repo's
+commit, as long as its own files name it.
 
 **The engine times itself** (`brain.selftime`, local only, zero token). Every `brain` command and every hook writes
 one exec event (task `brain <command> [<subcommand>]` or `hook <name>`, a bash-only run marked `[bash]`, the engine's
