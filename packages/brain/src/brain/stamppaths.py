@@ -118,9 +118,9 @@ def asked(path: str) -> bool:
 
 def absolute(word: str, d: str) -> str:
     """``word`` as an absolute path from the folder ``d`` (guards._path). « v:refname » is a path of the drive V: to Windows,
-    which asks that drive for its folder: a word of another drive than the home's stays a name of ``d``."""
-    if os.name == "nt" and re.match(r"[A-Za-z]:(?![\\/])", word) and word[0].lower() != os.path.abspath(str(paths.brain_home()))[0].lower():
-        word = word[2:].lstrip(".") or "."
+    which asks that drive for its folder: a word of a drive that is no local disk stays a name of ``d``."""
+    if os.name == "nt" and re.match(r"[A-Za-z]:(?![\\/])", word) and not asked(word):
+        word = "./" + word[2:]
     return g._path(word, d)
 
 

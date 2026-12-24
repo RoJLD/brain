@@ -124,7 +124,7 @@ class Cmdlet:
         self.call, self.name, self.before, self.d = call, name, before, d
         opened = [k for k, c in enumerate(before) if c == "{" and before.count("{", k) > before.count("}", k)]
         self.piped = before[:opened[-1]] if opened else before   # what gives the block, or the cmdlet, its $_
-        if re.search(r"(?i)\b(?:process|(?:function|filter)\s+[\w:-]+(?:\s*\([^)]*\))?)\s*$", self.piped):
+        if re.search(r"(?i)\b(?:process|(?:function|filter)\s+[\w:-]+(?:\s*\([^)]*\))?)\s*$", "\n".join(before[:k] for k in opened), re.M):
             self.piped = call.text   # a function's: whatever the call gives it
         self.cmdlet = _ALIASES.get(name, name)
         self.named: dict[str, str] = {}   # a parameter: its value
