@@ -118,6 +118,50 @@ def test_cli_imports_the_ledger(store, brain_home):
     assert [json.loads(x)["id"] for x in lines] == [ar["id"]]
 
 
+def _tree(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in (root / "records").rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("kind", ["ddr", "ar"])
+def test_an_import_run_dry_counts_and_writes_nothing(store, brain_home, capsys, kind):
+    """What it says it would import is what the import then writes: a record held already and a line said twice are not
+    counted twice."""
+    root = _root(store)
+    ledger = brain_home / "ledger"
+    ledger.mkdir(parents=True, exist_ok=True)
+    ar = {"v": 1, "id": "ar-2026-10-30-push-demo-a", "kind": "push", "at": "2026-10-30T10:00:00Z", "repo": "ada/demo",
+          "branch": "a", "session": {"id": "s-1", "tool": "claude-code"}, "source": "hook"}
+    first = {"ddr": DDR, "ar": ar}[kind]
+    second, third = ({**first, "id": f"{first['id']}-{n}"} for n in ("two", "three"))
+    records.write(root, kind, first)
+    (ledger / f"{kind}-2026-10.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in (first, second, third, second)), encoding="utf-8")
+    before, argv = _tree(root), ["--root", str(root), "record", kind, "--import"]
+    capsys.readouterr()
+    assert cli.main([*argv, "--dry-run"]) == 0
+    assert _tree(root) == before
+    assert capsys.readouterr().out.startswith(f"dry run: would import 2 {kind.upper()}(s) from ")
+    assert cli.main(argv) == 0 and capsys.readouterr().out.startswith(f"imported 2 {kind.upper()}(s) from ")
+    assert len(records.load(root)[kind]) == 3
+    assert cli.main([*argv, "--dry-run"]) == 0 and "would import 0 " in capsys.readouterr().out
+
+
+def test_a_dry_import_of_an_empty_store_makes_no_folder(tmp_path, brain_home):
+    ledger = brain_home / "ledger"
+    ledger.mkdir(parents=True, exist_ok=True)
+    (ledger / "ddr-2026-10.jsonl").write_text(json.dumps(DDR) + "\n", encoding="utf-8")
+    assert records.import_ledger(tmp_path / "new", ("ddr", "ar"), dry_run=True) == {"ddr": 1, "ar": 0}
+    assert not (tmp_path / "new").exists()
+
+
+def test_a_stamp_run_dry_leaves_the_record(store, capsys):
+    root = _root(store)
+    records.write(root, "ddr", DDR)
+    before = _tree(root)
+    assert cli.main(["--root", str(root), "record", "ddr", "--id", DDR["id"], "--read", "--dry-run"]) == 0
+    assert _tree(root) == before and "would be pending, nothing written" in capsys.readouterr().out
+
+
 def test_cli_item_commands(store):
     root = _root(store)
     assert cli.main(["--root", str(root), "item", "add", "wi-new", "--title", "New", "--priority", "P1",
