@@ -1167,5 +1167,7 @@ its fault in `stranger_test.FAULTS` and its rerun here.
 
 `tests/test_ci_workflows.py` checks the engine's own workflows: a step that writes a command substitution to
 `GITHUB_OUTPUT` (`>>` or `tee -a`, in bash or pwsh; directly, or through a variable assigned one) must test first that it is not empty (`test -n`, or
-`${var:?}`): an empty output is no error to the shell, and compat-prev once went on green with no tag. It reads only
-this repository's `.github/workflows`, so no user repository is newly refused.
+`${var:?}`): an empty output is no error to the shell, and compat-prev once went on green with no tag. It also holds
+`ci.yml`'s `concurrency` block: a push to a pull request cancels the run of the head it replaced, and no run of main or
+of a tag shares a group with another. It reads only this repository's `.github/workflows`, so no user repository is
+newly refused.

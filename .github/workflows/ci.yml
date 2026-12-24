@@ -11,6 +11,14 @@ on:
 permissions:
   contents: read
 
+# wi-brain-ci-cancel-superseded: a push to a pull request cancels the run of the head it replaced, so that it no longer
+# holds the queue. One group per pull request; every other run (main, a tag) has a group of its own, its run id, since a
+# shared group cancels a run still queued even with cancel-in-progress off. Only a push cancels: a pull request reopened
+# on the same head waits for the run already going, whose cancelled checks would stay on that head and read red.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
