@@ -669,8 +669,8 @@ def event_alerts(cfg: Config, events: list[dict], now: datetime) -> list[Alert]:
     last: dict[str, dict] = {}
     first: dict[str, str] = {}
     for ev in events:
-        if ev.get("kind") == "alert" and ev.get("key"):
-            k = str(ev["key"])
+        k = clean_key(str(ev.get("key") or "")) if ev.get("kind") == "alert" else ""   # read, never validated: folded as kept
+        if k:
             if ev.get("state") == "resolved":
                 first.pop(k, None)
             else:

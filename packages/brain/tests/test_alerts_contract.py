@@ -148,6 +148,14 @@ def test_a_task_with_a_space_gives_a_key_the_history_takes_and_a_second_pass_sen
     assert len(sent) == 1 and list(alerts.state_load()["lab"]["open"]) == ["error:cycle-L4:7"]
 
 
+def test_an_event_s_key_is_folded_as_it_is_kept_and_a_blank_one_is_skipped():
+    """A project's own file is not validated when it is read: a key with spaces there would stop the pass too."""
+    opened, resolved = _events()
+    assert alerts.event_alerts(LAB, [{**opened, "key": "two  words"}, {**resolved, "key": "two words"}], NOW) == []
+    assert [a.key for a in alerts.event_alerts(LAB, [{**opened, "key": " two words"}], NOW)] == ["two-words"]
+    assert alerts.event_alerts(LAB, [{**opened, "key": "  "}, {**opened, "key": ""}], NOW) == []
+
+
 def test_a_key_is_never_longer_than_the_schema_takes():
     a = alerts.Alert("lab", "error:" + "x" * 300, "error", "events", "x", "x")
     assert len(a.key) == schema.load("event")["properties"]["key"]["maxLength"]
