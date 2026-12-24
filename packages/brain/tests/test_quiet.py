@@ -1,4 +1,5 @@
 """Quiet mode (wi-brain-quiet-mode): held, summed up, critical through, nothing paused."""
+import json
 import pytest
 from datetime import datetime, timedelta, timezone
 
@@ -50,6 +51,66 @@ def test_a_failed_summary_stays_held(tmp_path, monkeypatch, fake):
     fake.fail = {"ntfy", "telegram", "email"}
     out = quiet.release(projects.load(), now=NOW + timedelta(hours=1), env=ENV)
     assert out == ["quiet: demo: summary of 1 held: failed"] and len(quiet.held()) == 1
+
+
+def test_a_pointer_leaves_an_ended_quiet_in_a_sum_up_of_its_own(tmp_path, monkeypatch, fake):
+    """wi-brain-pointer-message-never-sent: a blocking question about a rule or a note names no project, and no sum-up
+    took it. Its own names none either: told among the project's, it would say whose it is."""
+    cfg = _cfg(tmp_path, monkeypatch, LEVELS)
+    reg = projects.load()
+    ddr = {"id": "ddr-2026-01-02-demo-diary", "kind": "action", "title": "Read the diary", "question": "page 12",
+           "links": {"notes": ["note-diary"]}}
+    quiet.start(timedelta(hours=2))
+    assert "held until the quiet ends" in notify.queued(projects.get("demo"), ddr)[0]
+    notify.send(cfg, _msg("error", key="k1", body="alert 1"))
+    later = datetime.now(timezone.utc) + timedelta(hours=3)
+    quiet.release({"other": reg["other"]}, now=later, env=ENV)
+    assert fake.posts == [] and len(quiet.held()) == 2   # another project's pass leaves both
+    out = quiet.release(reg, now=later, env=ENV)
+    assert len(out) == 2 and all(ln.endswith(": summary of 1 held: delivered") for ln in out) and quiet.held() == []
+    pointer, own = [json.dumps(x[1]) for x in fake.posts]
+    assert "waits for you" in pointer and "brain queue" in pointer
+    assert not any(x in pointer.lower() for x in ("diary", "page 12", "demo"))
+    assert "—" not in fake.posts[0][1]["message"] and "—" in fake.posts[1][1]["message"]   # nor the host, nor a source
+    assert "alert 1" in own and "[demo error]" in own and "waits for you" not in own
+
+
+def test_a_pointer_held_before_its_project_was_kept_leaves_the_quiet_too(tmp_path, monkeypatch, fake):
+    _cfg(tmp_path, monkeypatch, LEVELS)
+    quiet.hold(notify.Message("", "error", notify.POINTER[1], notify.POINTER[0], "", "ddr-1", host=""), NOW)
+    (line,) = quiet.release(projects.load(), now=NOW, env=ENV)
+    assert line.endswith(": summary of 1 held: delivered") and quiet.held() == []
+    assert fake.posts[0][1]["title"] == "[error] 1 held during the quiet"
+
+
+def test_a_pointer_waits_for_the_end_of_the_asking_project_s_quiet_hours(tmp_path, monkeypatch, fake):
+    """Another project of the pass has a route and no quiet: it does not send it during demo's."""
+    window = _local_window(datetime.now(timezone.utc))
+    _cfg(tmp_path, monkeypatch, LEVELS, f'    quiet_hours: "{window}"\n', "  notify: {levels: {error: [telegram]}}\n")
+    reg = projects.load()
+    notify.decision(reg["demo"], {"id": "ddr-1", "title": "t", "question": "q", "links": {"rules": ["r"]}})
+    assert len(quiet.held()) == 1
+    assert quiet.release({"other": reg["other"], "demo": reg["demo"]}, env=ENV) == []
+    assert fake.posts == [] and len(quiet.held()) == 1
+
+
+@pytest.mark.parametrize("switch", ["off", "dry-run"])
+def test_a_sum_up_switched_off_stays_held(tmp_path, monkeypatch, fake, switch):
+    """As the outbox's entries do: a pass run with $BRAIN_NOTIFY off dropped what was held, a blocking question too."""
+    _cfg(tmp_path, monkeypatch, LEVELS)
+    quiet.hold(_msg("error", key="k", body="alert 1"), NOW)
+    assert quiet.release(projects.load(), now=NOW, env={**ENV, "BRAIN_NOTIFY": switch}) == [
+        f"quiet: demo: summary of 1 held: {switch}"]
+    assert fake.posts == [] and len(quiet.held()) == 1
+
+
+def test_a_pass_of_one_project_sends_its_sum_up_through_another_s_channel(tmp_path, monkeypatch, fake):
+    """The channels are global: `brain alerts --project other --notify` kept the sum-up, its channel being demo's."""
+    _cfg(tmp_path, monkeypatch, LEVELS, other="  notify: {levels: {error: [ntfy]}}\n")
+    other = projects.get("other")
+    quiet.hold(notify.Message("other", "error", "alert 1", key="k"), NOW)
+    assert quiet.release({"other": other}, now=NOW, env=ENV) == ["quiet: other: summary of 1 held: delivered"]
+    assert quiet.held() == [] and len(fake.posts) == 1
 
 
 def test_off_ends_the_manual_quiet(tmp_path, monkeypatch, fake):

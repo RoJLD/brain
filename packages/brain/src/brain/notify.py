@@ -134,6 +134,7 @@ class Message:
     key: str = ""
     link: str = ""
     host: str = field(default_factory=socket.gethostname)
+    via: str = ""   # the project whose routes carry a message that names none (a pointer): kept here, never sent
 
     def heading(self) -> str:
         title = self.title or (self.body.strip().splitlines() or [""])[0]
@@ -582,7 +583,8 @@ def _outbox(res: Result, msg: Message, only: list[str] | None, force: bool, queu
     fields = _fields(msg, only, force)
     key = outbox.key_of("notify", *fields.values())
     if msg.key:
-        outbox.supersede(lambda p: (p.get("project"), p.get("key")) == (msg.project, msg.key), keep=key)
+        outbox.supersede(lambda p: (p.get("project"), p.get("via") or "", p.get("key")) ==
+                         (msg.project, msg.via, msg.key), keep=key)
     if res.status == "delivered":
         outbox.drop(key)
     elif queue and any(a.again for a in res.attempts):
@@ -594,7 +596,23 @@ def _outbox(res: Result, msg: Message, only: list[str] | None, force: bool, queu
 def _fields(msg: Message, only: list[str] | None, force: bool = False) -> dict:
     """The message as the outbox keeps it (its idempotency key is made of these)."""
     return {"project": msg.project, "level": msg.level, "body": msg.body, "title": msg.title, "source": msg.source,
-            "key": msg.key, "link": msg.link, "host": msg.host, "only": list(only or []), "force": bool(force)}
+            "key": msg.key, "link": msg.link, "host": msg.host, "only": list(only or []), "force": bool(force),
+            **({"via": msg.via} if msg.via else {})}
+
+
+def carrier(registry: Mapping[str, projects.Project], name: str, level: str) -> projects.Project | None:
+    """The project of this pass that sends a message that waited (the outbox's, a quiet's): the one it names, its
+    ``via`` before its ``project``. One that names neither (a pointer kept before ``via`` was) goes through the first
+    project with a channel at its level. None: no project of this pass, another pass sends it."""
+    if name:
+        return registry.get(name)
+    for p in registry.values():
+        try:
+            if (config(p).levels.get(level) or Route()).channels:
+                return p
+        except NotifyError:   # brain check says it
+            continue
+    return None
 
 
 def replay(registry: Mapping[str, projects.Project], *, now: datetime | None = None, dry_run: bool = False,
@@ -603,12 +621,13 @@ def replay(registry: Mapping[str, projects.Project], *, now: datetime | None = N
     now; the lines to print. Called by every alerts pass. Throttled or held by a quiet counts as done; a project
     outside the pass's scope, or sends switched off ($BRAIN_NOTIFY=off or dry-run), leave the entry as it is."""
     def again(p: dict) -> str:
-        project = registry.get(str(p.get("project")))
+        via = str(p.get("via") or "")
+        project = carrier(registry, via or str(p.get("project") or ""), str(p.get("level")))
         if project is None:   # another project's: its own pass sends it
             raise outbox.Later()
         msg = Message(str(p["project"]), str(p["level"]), str(p.get("body") or ""), str(p.get("title") or ""),
                       str(p.get("source") or ""), str(p.get("key") or ""), str(p.get("link") or ""),
-                      str(p.get("host") or ""))
+                      str(p.get("host") or ""), via)
         res = send(config(project), msg, only=list(p.get("only") or []) or None, env=env, now=now,
                    force=bool(p.get("force")), queue=False)   # config: every project's channels, as a send's
         if res.status in ("off", "dry-run"):
@@ -704,7 +723,7 @@ def _blocking(project: projects.Project, ddr: dict, message, source: str, dry_ru
         cfg = config(project, registry)
         title, body = message(project.name, ddr)
         if private_subject(ddr):   # the pointer alone: no project, source nor host goes with it
-            msg = Message("", cfg.decisions, body, title, "", str(ddr.get("id", "")), host="")
+            msg = Message("", cfg.decisions, body, title, "", str(ddr.get("id", "")), host="", via=project.name)
         else:
             msg = Message(project.name, cfg.decisions, body, title, source, str(ddr.get("id", "")))
         return send(cfg, msg, dry_run=dry_run, env=env).lines()
