@@ -193,7 +193,11 @@ def _delivers(app, recs, state="MERGED", **kw):  # noqa: F811
     "gh pr create --title 'Fix, spec-compliant, the wi-brain-session-* items (wi-aa)'",
     "gh pr create --body \"left: gh pr create --title 'Later (wi-follow)'\" --title 'Fix (wi-aa)'",
     "gh pr create -t 'Fix (wi-aa)' && gh issue create --title 'Still to do (wi-later)'",
-    'gh -R ada/lab pr create --title="Fix (wi-aa)"', "gh pr create `\n  --title 'Fix (wi-aa)'"])
+    'gh -R ada/lab pr create --title="Fix (wi-aa)"', "gh pr create `\n  --title 'Fix (wi-aa)'",
+    "cat > b.md <<'EOF'\nIt's left: --title 'Later (wi-follow)'\nEOF\ngh pr create --title 'Fix (wi-aa)' --body-file b.md",
+    "gh pr create --body \"$(cat <<'EOF'\nLeft: \"wi-follow\" (wi-follow)\nEOF\n)\" --title 'Fix (wi-aa)'",
+    "$b = @'\nLeft (wi-follow)\n'@\ngh pr create --body $b --title 'Fix (wi-aa)'",
+    "# not: gh pr create --title 'Later (wi-follow)'\ngh pr create --title 'Fix (wi-aa)'"])
 def test_a_pull_request_delivers_its_own_items_only(app, brain_home, command):  # noqa: F811
     """An item the text files for later, another command's title, a word that looks like an id or a glob: none is
     delivered. (The review of this change: 219 of 405 items named only in a pull request's text were left to do.)"""
@@ -217,7 +221,8 @@ def test_a_pull_requests_text_delivers_nothing(app, brain_home):  # noqa: F811
     ('brain item close wi-aa --status dropped --pr "lab #7"', "dropped", []),
     ('brain item close wi-aa; echo --pr "lab #7"', "done", []),
     ("brain item close wi-aa --pr '#7'", "done", ["wi-aa"]), ("brain item close wi-aa --pr '#17'", "done", []),
-    ("brain item close wi-aa --pr 'lab #6, #7'", "done", ["wi-aa"])])
+    ("brain item close wi-aa --pr 'lab #6, #7'", "done", []), ("brain item close wi-aa --pr lab#7 | cat", "done", ["wi-aa"]),
+    ("brain item close wi-aa --evidence 'by hand'; git commit -m 'was: brain item close wi-aa --pr lab#7'", "done", [])])
 def test_the_pr_a_close_names(app, brain_home, command, status, got):  # noqa: F811
     recs = [_call(1, command), _result(1, _wrote("close", "wi-aa", status))]
     assert _delivers(app, recs) == got
@@ -269,6 +274,25 @@ def test_a_pull_request_closed_unmerged_delivers_nothing_and_its_last_title_coun
     commented = [*create, *_opened(2, "gh pr edit 7 --add-label x", 7, action="edited"),
                  *_opened(3, "gh pr comment 7 --title '(wi-cc)'", 7, action="commented")]
     assert _delivers(app, commented) == ["wi-aa"]
+
+
+@pytest.mark.parametrize("command", [
+    "gh pr edit 7 --title \"$T\"", "gh -R \"ada/lab\" pr edit 7 --title 'First half'", "gh pr edit 7 -t'First half'",
+    "gh pr edit 7 --title 'First half' --body-file b.md", "gh pr edit 7 --title 'A (wi-aa)'; gh pr edit 8 --title B"])
+def test_a_new_title_ends_the_old_one_even_when_it_is_not_read(app, brain_home, command):  # noqa: F811
+    recs = [*_opened(1, "gh pr create -t 'Fix (wi-aa)'", 7), *_opened(2, command, 7, action="edited")]
+    assert _delivers(app, recs) == []
+
+
+@pytest.mark.parametrize("command, said", [
+    ("(brain item set wi-aa status=todo; brain sync) | tail -1", "sync: nothing to write"),
+    ("brain item close wi-aa --status dropped --evidence x | tail -1", "journal line (brain journal add): x"),
+    ("bash reopen.sh && brain sync && brain check", _wrote("set", "wi-aa", "todo"))])
+def test_a_write_whose_proof_is_cut_or_a_scripts_blocks_a_delivery(app, brain_home, command, said):  # noqa: F811
+    """In doubt never delivered: what the write left is not known, until a later one shows it."""
+    recs = [*_opened(1, "gh pr create -t 'Fix (wi-aa)'", 7), _call(2, command), _result(2, said)]
+    assert _delivers(app, recs) == []
+    assert _delivers(app, [*recs, _call(3, "brain item set wi-aa status=done"), _result(3, _wrote("set", "wi-aa", "done"))]) == ["wi-aa"]
 
 
 @pytest.mark.parametrize("title", ['Revert "The new cache (wi-aa)"', "wi-aa: part 1; wi-bb stays to do", "Failing test for wi-aa",
@@ -504,7 +528,8 @@ def test_a_title_delivers_nothing_the_session_left_to_do(app, brain_home):  # no
 
 
 def test_the_graph_proves_what_no_transcript_says():
-    nodes = {"wi-aa": {"type": "WorkItem", "status": "done", "props": {"pr": "lab #6, #7"}},
+    nodes = {"wi-aa": {"type": "WorkItem", "status": "done", "props": {"pr": "Ada/lab #7"}},
+             "wi-ee": {"type": "WorkItem", "status": "done", "props": {"pr": "lab #6, #7"}},   # half of it another's
              "wi-bb": {"type": "WorkItem", "status": "todo", "props": {"pr": "lab #7"}},
              "wi-cc": {"type": "WorkItem", "status": "done", "props": {"pr": "lab #8"}}, "adr-x": {"type": "ADR"}}
     rep = {"items": ["wi-cc", "wi-dd"], "roles": {"wi-cc": "acted", "wi-dd": "mentioned"}}
