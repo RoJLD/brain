@@ -86,10 +86,18 @@ class Python:
             self.gives.setdefault(target.id, []).append(value)
 
     def _parameters(self) -> None:
-        """A function's parameters: what the code's own calls of it give them, else no one knows."""
+        """A function's parameters: what the code's own calls of it and their defaults give them, else no one knows."""
         calls = [n for n in self.nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+        called = {id(c.func) for c in calls}
         for f in (n for n in self.nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
-            names = [a.arg for a in (*f.args.posonlyargs, *f.args.args, *f.args.kwonlyargs)]
+            plain = [a.arg for a in (*f.args.posonlyargs, *f.args.args)]
+            names = [*plain, *(a.arg for a in f.args.kwonlyargs)]
+            given = [*zip(reversed(plain), reversed(f.args.defaults), strict=False),
+                     *((a.arg, v) for a, v in zip(f.args.kwonlyargs, f.args.kw_defaults, strict=True) if v is not None)]
+            if any(isinstance(n, ast.Name) and n.id == f.name and id(n) not in called for n in self.nodes):   # map(f, x)
+                given += [(name, ast.Constant(UNKNOWN)) for name in names]
+            for name, value in given:
+                self.gives.setdefault(name, []).append(value)
             for call in (c for c in calls if c.func.id == f.name):
                 for name, value in [*zip(names, call.args, strict=False), *((k.arg, k.value) for k in call.keywords)]:
                     if name in names:
@@ -211,7 +219,13 @@ class Python:
         """The module, or the function, a chain of names stands for: « o.path » os.path after « import os as o »,
         « import_module('brain.review') » brain.review; '' for a value."""
         if isinstance(node, ast.Name):
-            return self.modules.get(node.id, "")
+            if node.id in self.modules or node.id in self.asking:
+                return self.modules.get(node.id, "")
+            self.asking.add(node.id)   # s = shutil; s.copy(...)
+            try:
+                return next(filter(None, map(self._dotted, self.gives.get(node.id, []))), "")
+            finally:
+                self.asking.discard(node.id)
         if isinstance(node, ast.Attribute):
             base = self._dotted(node.value)
             return f"{base}.{node.attr}" if base else ""
@@ -296,13 +310,15 @@ class Python:
             return node.args[:1] if re.search(r"O_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)", ast.dump(node)) else []
         mode = next((k.value for k in node.keywords if k.arg == "mode"), None) or next(iter(node.args[0 if held is not None else 1:][:1]), None)
         writes = mode is not None and any(UNKNOWN in v or re.search(r"[wax+]", v) for v in self.values(mode) or [UNKNOWN])
-        return ([held] if held is not None else node.args[:1]) if writes else []
+        named = [k.value for k in node.keywords if k.arg in ("file", "filename", "name", "path")]
+        return ([held] if held is not None else node.args[:1] or named or [node]) if writes else []
 
     def _spawns(self, node: ast.Call, name: str) -> str:
         """What a command the code runs does, read as the shell's: a list's words, or a text; in the folder it names."""
-        if not node.args:
+        given = node.args or [k.value for k in node.keywords if k.arg in ("args", "command", "cmd")]
+        if not given:
             return ""
-        first = node.args[-1 if name.startswith(("exec", "spawn", "posix_spawn")) else 0]
+        first = given[-1 if name.startswith(("exec", "spawn", "posix_spawn")) else 0]
         texts = [" ".join(map(self._word, first.elts))] if isinstance(first, (ast.List, ast.Tuple)) else self.values(first)
         folder = next((self._word(k.value) for k in node.keywords if k.arg == "cwd"), "")
         return next((what for t in texts if (what := self.command(f"cd {folder} && {t}" if folder else t))), "")

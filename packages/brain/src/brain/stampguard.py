@@ -129,6 +129,7 @@ READERS = tokenguard.METADATA | tokenguard.SEARCHERS | frozenset("""
 """.split())
 PS_READS = re.compile(r"^(?:get|test|select|measure|resolve|split|join|where|foreach|sort|group|format|compare|write|convert\w*|show|read|import)-")
 SCRIPT = re.compile(r"(?i)(?:^\.{1,2}[\\/][^\\/]|\.(?:sh|bash|py|js|mjs|ts|rb|ps1|pl)$)")   # a script of its own, as python x.py
+_OUTPUT = re.compile(r"(?i)-o|--out\w*|-fprint\w*|-fls|--trace\S*|--stderr|--libcurl|-redirectstandard\w*|--report-path")
 LANDING = {"curl", "wget", "scp", "patch"}   # they write into a folder they are given, or the one they run in
 RENAMERS = {"rename-item", "rni", "ren", "rename"}
 # What takes, lands or links a whole folder: a folder over the home counts for it (rm -rf ~, cp -r x ~).
@@ -225,7 +226,7 @@ class Call:
     def _var(self, name: str) -> int:
         """What a variable of the call may name: UNREAD when a text that gives it its value names a proof, or when the
         guard knows none (a read, a function's parameter) and the call has to do with one."""
-        if name in self.asking or name.lower() in SHELL_SETS or name in SHELL_SETS:
+        if name in self.asking:
             return OUT
         if name.isdigit() or name in "@*":
             return UNREAD if self.given else OUT
@@ -234,6 +235,8 @@ class Call:
             sources = self._sources(name)
             if sources or name in os.environ:
                 return UNREAD if any(self.holds(s, self.cwd) for s in sources) else OUT
+            if name in SHELL_SETS or name.lower() in SHELL_SETS:
+                return OUT
             if self.over and self.over._sources(name):
                 return self.over._var(name)
             return UNREAD if self.given or self.holds(self.command, self.cwd) else OUT
@@ -350,9 +353,17 @@ class Call:
         if sh == "ps" and (prog in g.PS_WRITERS or prog in g.PS_ALIASES and not words[0].lower().endswith(".exe")):
             return self._links(prog, args, d) or self._writes(prog, words, d, sh)   # what no text says plainly: stamppwsh.writes
         lang = self.fp._lang(prog)
-        return self._links(prog, args, d) or self._takes(prog, words, d) or self._writes(prog, words, d, sh) or (
+        return self._output(prog, args, d) or self._links(prog, args, d) or self._takes(prog, words, d) or self._writes(prog, words, d, sh) or (
             self._code(lang, prog, args, d) if lang else self._git(words, d) if prog == "git" else self._find(args, d, sh) if prog == "find" else
             self._other(prog, words, d))
+
+    def _output(self, prog: str, args: list[str], d: str) -> str:
+        """The file an option of a program that only reads writes (diff --output, find -fprint, curl --trace)."""
+        for a, b in zip(args, [*args[1:], ""], strict=False) if prog not in tokenguard.SEARCHERS and prog != "ls" else ():
+            name, eq, value = a.partition("=")
+            if _OUTPUT.fullmatch(name) and self.kind(value if eq else b, d) >= UNREAD:
+                return f"{prog} {name} {value if eq else b}"
+        return ""
 
     def _links(self, prog: str, args: list[str], d: str) -> str:
         """A link or a drive that gives a proof, or a folder that holds one, another name."""

@@ -302,6 +302,15 @@ BASH_REFUSED += [
     "builtin read p <<< {s}; rm \"$p\"", "command read -r p <<< {s}; rm \"$p\"", "time read p <<< {s}; echo x > \"$p\"",
     "printf -v p %s {s}; echo x > \"$p\"", "p=/tmp/a; {{ read p; }} <<< {s}; rm \"$p\"", "coproc ls {home}/public-check; read -u ${{COPROC[0]}} p; rm \"$p\"",
 ]
+BASH_REFUSED += [
+    # what a review of the split found: an argument given by its name, a module by another, a default, a reader's output option
+    "python -c \"open(file='{s}', mode='w')\"", "python -c \"import subprocess; subprocess.run(args=['cp', 'good', '{s}'])\"",
+    "python -c \"import shutil; s = shutil; s.copy('good', '{s}')\"",
+    "python - <<'EOF'\nfrom pathlib import Path\ndef put(p='{s}'):\n    Path(p).write_text('x')\nput('a'); put()\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\ndef put(p):\n    Path(p).write_text('x')\nput('a')\nlist(map(put, Path('{home}/reviews/stamps').glob('*')))\nEOF",
+    "diff --output={s} a b", "find . -name good -fprint {s}", "curl -s http://127.0.0.1/x --trace {s}", "tree -o {s} .",
+    "pid={home}/public-check/a; echo x > $pid", "UID_=1; pid=$(ls -d {home}/public-check/*); rm \"$pid\"",
+]
 BASH_PASSES += [
     "python - <<'EOF'\nimport os\nhome = os.path.expanduser('{home}')\nd = 'handover'\nopen(os.path.join(home, d, 'x.md'), 'w').write('x')\nEOF",
     "python - <<'EOF'\nimport os\nout = 'counts.json'\nrows = [(os.path.join('{home}', 'public-check'), out)]\nopen(out, 'w').write(str(rows))\nEOF",
@@ -314,6 +323,14 @@ BASH_PASSES += [
 PS_REFUSED += [
     "$n = Get-Date -Format x; Set-Content ([IO.Path]::Combine('{home}', $n, 'x')) x", "Set-Content (Join-Path '{home}' $n) x",
     "$n = Get-Date -Format x; [IO.File]::WriteAllText([IO.Path]::Combine('{home}', 'cache', $n), 'x')",
+]
+PS_REFUSED += [
+    # plain PowerShell the split reads another way: a continued line, a .NET member on or towards one, cmd's own copy
+    "Set-Content `\n  -Path {s} `\n  -Value x", "(Get-Item forged).CopyTo('{s}', $true)", "[IO.Directory]::Delete('{home}/cache', $true)",
+    "[IO.Compression.ZipFile]::ExtractToDirectory('a.zip', '{home}')", "Start-Process whoami -RedirectStandardOutput {s}",
+    "[IO.File]::WriteAllText('{home}' + '/cache/never.json', '{{}}')", "cd {home}; cd cache; Set-Content never.json x",
+    "xcopy forged {home} /e /y", "cmd /c \"copy never.json {bh}\\cache /y\"", "New-Item {home}/cache -Name never.json",
+    "Copy-Item a {home}/public-check/ -PassThru", "$r = Move-Item a {home}/public-check/ -PassThru", "iex \"Set-Content {s} x\"",
 ]
 PS_PASSES += ["[IO.File]::WriteAllText([IO.Path]::Combine('{home}', 'handover', 'n.md'), 'x')"]
 
