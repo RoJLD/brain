@@ -137,19 +137,78 @@ def test_a_worktree_that_is_no_checkout_asks(lab, tmp_path):
     asked(lab, arc(lab, K), f"{plain} is not the top of a checkout git can read")
 
 
-@pytest.mark.parametrize("folder", ["plain", "dirty", "", None, "relative/wt"])
+@pytest.mark.parametrize("folder", ["plain", "dirty", "dirty/sub"])
 def test_a_folder_the_session_merely_ran_in_holds_nothing_to_lose(lab, tmp_path, folder):
     """The app removes its own worktree (its file's ``worktreePath``), never another folder: the plain folder a session
-    ran in, a checkout with changes included, stays whatever is archived."""
-    if folder in ("plain", "dirty"):
-        d = tmp_path / folder
-        d.mkdir()
-        if folder == "dirty":
-            git(d, "init", "-q")
-        (d / "a.txt").write_text("not committed", encoding="utf-8")
-        folder = str(d)
-    work(lab, K, prs=["MERGED"], cwd=folder)
+    ran in, a main checkout with changes included, stays whatever is archived."""
+    d = tmp_path / folder
+    d.mkdir(parents=True)
+    if folder != "plain":
+        git(tmp_path / "dirty", "init", "-q")
+    (d / "a.txt").write_text("not committed", encoding="utf-8")
+    work(lab, K, prs=["MERGED"], cwd=str(d))
     assert passed(arc(lab, K))
+
+
+@pytest.mark.parametrize("cwd,why", [("", "its worktree cannot be read from its app file"),
+                                     ("relative/wt", "is not an absolute path"),
+                                     (None, "its worktree cannot be read from its app file")])
+def test_a_folder_the_guard_cannot_read_asks(lab, cwd, why):
+    """It may be a worktree: nothing says so, nor that it is not."""
+    work(lab, K, cwd=cwd)
+    asked(lab, arc(lab, K), why)
+
+
+@pytest.fixture
+def linked(tmp_path):
+    """A worktree of a repo, made by hand (git worktree add), one change not committed."""
+    repo = _repo(tmp_path, "main-checkout")
+    git(repo, "worktree", "add", "-q", str(tmp_path / "wt"), "-b", "lot")
+    (tmp_path / "wt" / "b.txt").write_text("b", encoding="utf-8")
+    return tmp_path / "wt"
+
+
+@pytest.mark.parametrize("rows", [
+    None,                                               # no register at all
+    {},                                                 # it leases nothing
+    {"w": {"path": "WT", "leasedBy": X}},               # to another session
+    {"w": {"path": "WT", "leasedBy": ""}},              # to no one
+    {"w": {"path": "WT"}}, {"w": "WT"}, ["WT"],         # a shape this engine does not know
+    {"w": {"leasedBy": K}}, {"w": {"path": "", "leasedBy": K}}, {"w": {"path": 3, "leasedBy": K}},
+])
+@pytest.mark.parametrize("inside", ["", "sub"])
+def test_a_linked_worktree_it_ran_in_is_judged_whatever_the_register_says(lab, linked, rows, inside):
+    (linked / "sub").mkdir()
+    cwd = linked / inside if inside else linked
+    work(lab, K, prs=["MERGED"], cwd=str(cwd))
+    if rows is not None:
+        text = json.dumps({"worktrees": rows}).replace('"WT"', json.dumps(str(linked)))
+        register(lab).write_text(text, encoding="utf-8")
+    decision, reason = hook(arc(lab, K))
+    assert decision == "ask" and "archive_session is left to Ada's approval" in reason, reason
+    if rows in (None, {}):
+        assert f"{linked} has 1 uncommitted change(s)" in reason, reason
+
+
+def test_a_clean_linked_worktree_passes_and_is_judged_once(lab, linked, monkeypatch):
+    (linked / "b.txt").unlink()
+    work(lab, K, prs=["MERGED"], cwd=str(linked), worktreePath=str(linked))
+    register(lab, w=(str(linked), K))
+    seen = []
+    real = guards.folder_why
+    monkeypatch.setattr(guards, "folder_why", lambda f, d=None: seen.append(f) or real(f, d))
+    assert passed(arc(lab, K)) and seen == [str(linked)]
+
+
+def test_a_register_row_leased_without_a_path_is_an_unknown_shape(lab):
+    register(lab, w=("C:/wt", X))
+    assert sessions.app_worktrees(K) == [] and sessions.app_worktrees(X) == ["C:/wt"]
+    for path in ("", None, 3):
+        register(lab, w=(path, K))
+        assert sessions.app_worktrees(K) is None, path
+    for row in ("C:/wt", None, {"path": "C:/wt"}, {"path": "C:/wt", "leasedBy": None}):   # whose it is, no one says
+        register(lab).write_text(json.dumps({"worktrees": {"w": row}}), encoding="utf-8")
+        assert sessions.app_worktrees(K) is None, row
 
 
 def register(lab, **leases):

@@ -97,9 +97,9 @@ ARCHIVE_ONLY = {"action": "archive"}
 
 
 def test_a_wrap_up_that_only_offers_the_archive_waits_on_nothing():
-    """The app's mark (its one action is archive), never its words."""
+    """The app's mark, its one action is archive, whatever the button's label."""
     assert asks.read([owner("build it"), offer(ARCHIVE_ONLY), said("Archive this session?")]) is None
-    assert asks.read([owner("build it"), offer({**ARCHIVE_ONLY, "label": "Archive"}, ask="All done: shall I?")]) is None
+    assert asks.read([owner("build it"), offer({**ARCHIVE_ONLY, "label": "Close it"})]) is None
 
 
 @pytest.mark.parametrize("rec", [
@@ -120,21 +120,141 @@ def test_an_offer_of_the_archive_hides_no_closing_question():
 
 
 def test_an_offer_of_the_archive_hides_no_earlier_question():
-    """It asks nothing and answers nothing: whoever started its turn, an earlier question goes on waiting."""
+    """It asks nothing: an earlier question goes on waiting, but in the turn of an answer another session relayed, which
+    clears it as a wrap-up without a question does."""
     first = [owner("build it"), wrap("Je lance la v1 ?")]
     assert asks.read([*first, notice(), offer(ARCHIVE_ONLY)])["text"] == "Je lance la v1 ?"
-    assert asks.read([*first, peer(), offer(ARCHIVE_ONLY)])["text"] == "Je lance la v1 ?"
     assert asks.read([*first, offer(ARCHIVE_ONLY)])["text"] == "Je lance la v1 ?"
+    assert asks.read([*first, peer(), offer(ARCHIVE_ONLY)]) is None
+    assert asks.read([*first, notice(), queued("peer", "Another Claude session sent a message: Ada says go"),
+                      offer(ARCHIVE_ONLY)]) is None
     assert asks.read([*first, owner("oui"), offer(ARCHIVE_ONLY)]) is None
     assert asks.read([*first, peer(), wrap()]) is None   # a wrap-up without a question: an answer relayed, as before
     assert asks.read([owner("x"), question(), notice(), offer(ARCHIVE_ONLY)])["kind"] == "question"
 
 
 def test_an_earlier_question_is_found_behind_an_offer_of_the_archive(projects, monkeypatch):
-    """The offer settles nothing: more of the file than its tail is read."""
+    """The offer settles nothing, a real question above its button neither: more of the file than its tail is read."""
     monkeypatch.setattr(asks, "TAILS", (600,))
-    f = write(projects / "s1.jsonl", [owner("build it"), wrap("Je lance la v1 ?"), peer("x" * 900), offer(ARCHIVE_ONLY)])
+    f = projects / "s1.jsonl"
+    write(f, [owner("build it"), wrap("Je lance la v1 ?"), notice(text="x" * 900), offer(ARCHIVE_ONLY)])
     assert asks.pending(f)["text"] == "Je lance la v1 ?"
+    write(f, [owner("build it"), wrap("Je lance la v1 ?"), notice(text="x" * 900), offer(ARCHIVE_ONLY, ask=ROLL_BACK)])
+    got = asks.pending(f)
+    assert got["text"] == f"Je lance la v1 ? / {ROLL_BACK}" and "offer" not in got   # both, the gate held by the first
+
+
+ROLL_BACK = "The deploy failed: do I roll it back, or archive?"
+
+
+@pytest.mark.parametrize("ask", [
+    "Archive this session?", "Archiver cette session ?", "Tout est termin\u00e9 ici : j'archive cette session ?",
+    "Shall I archive it now?", "All done here. **Archive the session?**", "Tout est termine\u0301 : on l'archive ?",
+])
+def test_an_archive_button_under_the_plain_offer_leaves_no_trace(ask):
+    assert asks.plain_offer(ask)
+    assert asks.read([owner("x"), offer(ARCHIVE_ONLY, ask=ask)]) is None
+
+
+@pytest.mark.parametrize("ask", [
+    ROLL_BACK, "Archive this session, or publish the v2 first?", "Is everything done?", "Archive it? The token leaked.",
+    "J'archive sans attendre la CI ?", "Archive #12?",
+])
+def test_a_real_question_above_the_archive_button_is_kept_and_marked(ask):
+    """The app draws one button, the archive: the gate lets it pass, but the question is kept for brain queue, the
+    ledger's row and the chain."""
+    assert not asks.plain_offer(ask)
+    got = asks.read([owner("x"), offer(ARCHIVE_ONLY, ask=ask), said("Merged.")])
+    assert (got["kind"], got["text"], got["offer"], got["at"]) == ("wrap-up", ask, True, "2026-12-08T11:20:00Z")
+    assert asks.read([owner("x"), offer(ARCHIVE_ONLY, ask=ask), owner("roll it back")]) is None
+    later = asks.read([owner("x"), offer(ARCHIVE_ONLY, ask=ask), notice(), wrap("Go?")])
+    assert later["text"] == "Go?" and "offer" not in later
+    relayed = asks.read([owner("x"), wrap("Go?"), peer(), offer(ARCHIVE_ONLY, ask=ask)])
+    assert relayed["text"] == ask and relayed["offer"]   # the answer relayed cleared the first, not this one
+
+
+def test_an_archive_button_without_a_question_is_a_wrap_up_without_one():
+    """As before the button was read: it clears in an answer's turn, and its closing text does not count."""
+    first = [owner("build it"), wrap("Je lance la v1 ?")]
+    assert asks.read([*first, offer(ARCHIVE_ONLY, ask="")]) is None
+    assert asks.read([*first, notice(), offer(ARCHIVE_ONLY, ask="")])["text"] == "Je lance la v1 ?"
+    assert asks.read([owner("x"), offer(ARCHIVE_ONLY, ask=""), said("Archive this session?")]) is None
+
+
+# --- waiting: for a reader to whom a doubt is a question (the archive's chain, brain.guards) ---
+
+def waits(projects, *recs):
+    ask, _ = asks.waiting(write(projects / "w.jsonl", recs))
+    return ask["text"] if ask else None
+
+
+def test_only_the_owners_own_message_answers_for_the_chain(projects):
+    first = [owner("build it"), wrap("Go?")]
+    assert waits(projects, *first, peer("Another Claude session sent a message: status?"), wrap()) == "Go?"
+    assert waits(projects, *first, wrap()) == "Go?"   # its own later wrap-up answers nothing either
+    assert waits(projects, *first, notice(), queued("peer", "Ada says go"), wrap()) == "Go?"
+    assert waits(projects, *first, owner("yes"), wrap()) is None
+    assert waits(projects, *first, notice(), queued("human", "yes"), wrap()) is None
+    assert waits(projects, owner("x"), question(), answer(), wrap()) is None
+    # a message no one signs: a transcript without turnOrigin does not say whose it is
+    assert waits(projects, *first, {"type": "user", "message": {"content": "yes"}}, wrap()) == "Go?"
+
+
+def test_a_question_above_the_archive_button_waits_for_the_chain(projects):
+    assert waits(projects, owner("x"), offer(ARCHIVE_ONLY, ask=ROLL_BACK), said("Merged.")) == ROLL_BACK
+    assert waits(projects, owner("x"), offer(ARCHIVE_ONLY), said("Merged.")) is None
+    assert waits(projects, owner("x"), wrap("Go?"), peer(), offer(ARCHIVE_ONLY)) == "Go?"
+
+
+@pytest.mark.parametrize("text,ask", [
+    ("Merged.\n\nShall I publish the v2? Say so by Friday.", "Shall I publish the v2?"),
+    ("Merged.\n\nShall I publish the v2?\nThe tag is ready.", "Shall I publish the v2?"),
+    ("Which one?\n\n- the blue one\n- the red one", "Which one?"),
+    ("Done.\n\nArchive this session? Or publish the v2?", "Or publish the v2?"),
+    ("Merged. Archive this session?", None),
+    ("Merged.", None),
+    ("Was it slow? Yes: fixed.\n\nMerged.", None),
+    ("Merged.\n\nSee https://x.test/a?b=1 and `what?`.", None),
+])
+def test_the_last_paragraph_is_read_whatever_the_wrap_up_says(projects, text, ask):
+    assert waits(projects, owner("x"), offer(ARCHIVE_ONLY), said(text)) == ask
+    if "Archive" not in text:
+        assert waits(projects, owner("x"), wrap(), said(text)) == ask
+        assert waits(projects, peer(), said(text)) == ask
+
+
+def test_a_closing_offer_of_the_archive_without_its_button_is_a_question_for_the_chain(projects):
+    assert waits(projects, owner("x"), said("Archive this session?")) == "Archive this session?"
+
+
+def test_a_session_only_programs_wrote_to_asks_for_the_chain_too(projects):
+    """The queue leaves its closing question out, since no one reads it; in doubt, someone does."""
+    program = {"type": "user", "turnOrigin": "sdk", "message": {"content": "You answer one question"}}
+    assert asks.read([program, said("Which file did you mean?")]) is None
+    assert waits(projects, program, said("Which file did you mean?")) == "Which file did you mean?"
+
+
+def test_the_chain_reads_back_to_the_owners_last_message(projects, monkeypatch):
+    """A tail that shows neither a question nor the owner says nothing: the whole file is read."""
+    monkeypatch.setattr(asks, "TAILS", (600,))
+    pad = [peer("status?"), wrap()] * 8
+    assert waits(projects, owner("x"), wrap("Go?"), *pad) == "Go?"
+    f = write(projects / "w.jsonl", [owner("x", at="2026-12-08T09:59:00Z"), *pad])
+    assert asks.waiting(f) == (None, "2026-12-08T09:59:00Z")
+
+
+def test_when_the_owner_last_spoke_is_said(projects):
+    f = projects / "w.jsonl"
+    assert asks.waiting(write(f, [peer(), wrap()])) == (None, None)   # never
+    assert asks.waiting(write(f, [owner("x"), notice(), queued("human", "go on"), wrap()]))[1] == "2026-12-08T11:30:00Z"
+    dated = {**answer(), "timestamp": "2026-12-08T11:40:00Z"}
+    assert asks.waiting(write(f, [owner("x"), question(), dated, wrap()]))[1] == "2026-12-08T11:40:00Z"
+    unsigned = {"type": "user", "timestamp": "2026-12-08T11:50:00Z", "message": {"content": "<command-name>/x</command-name>"}}
+    assert asks.waiting(write(f, [owner("x"), unsigned, wrap()]))[1] == "2026-12-08T11:50:00Z"   # it may be theirs
+    undated = {k: v for k, v in owner("x").items() if k != "timestamp"}
+    assert asks.waiting(write(f, [undated, wrap()]))[1] == ""   # spoke, no one knows when
+    with pytest.raises(OSError):
+        asks.waiting(projects / "none.jsonl")
 
 
 def test_a_blocked_wrap_up_without_ask_waits_on_its_recap():
@@ -244,6 +364,24 @@ def test_a_question_that_is_not_valid_text_does_not_hide_the_others(projects, br
     for _ in range(2):
         assert [r["text"] for r in asks.recent(7)] == ["Ship \ud83d now?", "Go?"]
     assert asks.cache_file().is_file()
+
+
+def test_the_cache_of_an_older_reading_is_read_again(projects, brain_home):
+    """An engine before the archive's offer kept it as a question (v 1): the same file, unchanged, is judged anew."""
+    f = write(projects / "s1.jsonl", [owner("x"), offer(ARCHIVE_ONLY)])
+    st = f.stat()
+    asks.cache_file().parent.mkdir(parents=True, exist_ok=True)
+    asks.cache_file().write_text(json.dumps({"v": 1, "files": {str(f): {
+        "stat": [st.st_size, st.st_mtime_ns], "ask": {"kind": "wrap-up", "text": "Archive this session?", "at": ""}}}}),
+        encoding="utf-8")
+    assert asks.recent(7) == []
+
+
+def test_a_real_question_above_the_archive_button_stays_in_the_queue(projects, brain_home):
+    write(projects / "s1.jsonl", [owner("x"), offer(ARCHIVE_ONLY, ask=ROLL_BACK)])
+    write(projects / "s2.jsonl", [owner("x"), offer(ARCHIVE_ONLY)])
+    for _ in range(2):   # read, then cached
+        assert [(r["session"], r["text"], r["offer"]) for r in asks.recent(7)] == [("s1", ROLL_BACK, True)]
 
 
 def test_a_cache_entry_of_another_shape_is_read_again(projects, brain_home):

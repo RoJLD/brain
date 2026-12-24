@@ -155,9 +155,7 @@ session at every level, as before (the owner guard, brain.gestures); its level i
 (spec § 3.1). **The harness's** (`merge-go`, `workflow-launch`) are its own confirmations. **The floor** stays refused
 at every level.
 
-## The gestures
-
-### The archive's scope
+## The archive's scope
 
 `automation.archive_scope`, beside `levels`, says whose finished sessions a coordinator archives:
 
@@ -173,7 +171,7 @@ names never widens it, the machine file only narrows it (`{"v": 1, "archive_scop
 cannot be read, or a value this engine does not know, reads `children`. `brain automation explain session-archive`,
 `brain config --keys` and the cockpit's settings (Permissions) show it.
 
-### The gestures
+## The gestures
 
 The Commands column is each gesture's `commands`, the engine's commands that run it; a gesture the app runs (an
 archive, Remote Control, a merge, a workflow) or the owner does outside the engine has none. Its conditions are in

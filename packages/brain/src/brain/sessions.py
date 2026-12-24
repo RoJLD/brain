@@ -178,7 +178,7 @@ def pick(data: dict) -> dict:
     if isinstance(prs, list):
         out["prs"] = len(prs)
     out["archived"] = bool(out.get("archived"))
-    out.update({k: bool(out[k]) for k in ("exempt", "fork") if k in out})   # a mark, whatever its shape
+    out.update({k: out[k] is not False for k in ("exempt", "fork") if k in out})   # a mark, whatever its shape
     return {k: v for k, v in out.items() if isinstance(v, (str, int, float, bool))}
 
 
@@ -230,7 +230,7 @@ def app_work(host_id: str) -> dict | None:
 def app_worktrees(host_id: str) -> list[str] | None:
     """The worktrees the desktop app's own registers (``git-worktrees.json``, one per account folder) lease to a
     session: what its archive may remove beside its app file's ``worktreePath``; None when a register is there and
-    cannot be read."""
+    cannot be read, or a row of it has a shape this engine does not know."""
     base = os.environ.get("LOCALAPPDATA")
     out = []
     for f in sorted(Path(base).glob(APP_WORKTREES)) if base else []:
@@ -238,7 +238,13 @@ def app_worktrees(host_id: str) -> list[str] | None:
         rows = data.get("worktrees") if isinstance(data, dict) else None
         if not isinstance(rows, dict):
             return None
-        out += [str(w.get("path") or "") for w in rows.values() if isinstance(w, dict) and w.get("leasedBy") == host_id]
+        for w in rows.values():
+            if not isinstance(w, dict) or not isinstance(w.get("leasedBy"), str):
+                return None
+            if w["leasedBy"] == host_id:
+                if not isinstance(w.get("path"), str) or not w["path"].strip():
+                    return None
+                out.append(w["path"])
     return out
 
 
@@ -284,10 +290,11 @@ def app_cache() -> Path:
     return paths.brain_home() / "cache" / "sessions-app.json"
 
 
-def app_index(cached: bool = True) -> dict[str, dict] | None:
+def app_index(cached: bool = True, unread: list[str] | None = None) -> dict[str, dict] | None:
     """{host_id: picked keys} of every session the app has on this machine; None when the app is not here. A file is
     parsed again only when its size or mtime changed (:func:`app_cache`); ``cached=False`` (the guards) parses every
-    file and neither reads nor writes the cache."""
+    file and neither reads nor writes the cache. ``unread`` takes the name of each file that does not parse, or that is
+    not of the session it is named after: the index may miss a session."""
     dirs = app_dirs()
     if not dirs:
         return None
@@ -301,6 +308,8 @@ def app_index(cached: bool = True) -> dict[str, dict] | None:
         hit = _picked(f, st, cache) if st else None
         if hit:
             fresh[str(f)] = hit
+        if unread is not None and not (hit and hit["meta"].get("host_id") == f.stem):
+            unread.append(f.name)
     if cached and fresh != cache:
         _write_json(cache_f, fresh)
     return {h["meta"]["host_id"]: h["meta"] for h in fresh.values() if h["meta"].get("host_id")}

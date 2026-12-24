@@ -71,11 +71,12 @@ _PR = re.compile(r"(?<![\w./-])([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)#(\d+
 # with what GitHub's address may add to it, and nothing else that is glued to it
 _PR_END = re.compile(_PR.pattern + r"(?:/(?:files|commits|checks)\b)?(?:#(?:issuecomment-|discussion_r|"
                                    r"pullrequestreview-)\d+)?")
-# the words that only say where a pull request stands, in English and in French: any other word is something left
-_PR_WORDS = frozenset("""pr prs pull request requests draft open opened ready review reviews reviewed merge merges merged
-    merging close closed to be is are its it the for of on and or a wait waits waiting awaits pending not yet still green
-    ci checks queue queued ouvert ouverte ouvertes à fusionner fusion fusionné fusionnée fusionnées fermé fermée relire
-    relecture revue attend attendent attente en la le les sa son et ou est sont de du pas encore""".split())
+# the words that only say where a pull request stands, in English and in French: any other word is something left, a
+# review first of all, which a merge does not make
+_PR_WORDS = frozenset("""pr prs pull request requests draft open opened ready merge merges merged merging close closed to
+    be is are its it the for of on and or a wait waits waiting awaits pending not yet still green ci checks queue queued
+    ouvert ouverte ouvertes à fusionner fusionné fusionnée fusionnées fermé fermée attend attendent attente en la le les
+    sa son et ou est sont de du pas encore""".split())
 _NOW = re.compile(r"^now\b[ \t]*(?:[:—–-]|$|\()", re.IGNORECASE)
 _NONE = re.compile(r"^none\.?$", re.IGNORECASE)
 # a node's id in a store's YAML: block (``- id: x``, ``  id: x``) or flow (``{id: x, ...}``), quoted or not
@@ -102,7 +103,7 @@ class Point:
     shape: str = ""   # a Left point not in the v1 shape (its id, now or none first): advice, never an error
     # the pull requests it names, (repo, number) each once; no annotation, so no field: leftovers/v1's JSON is unchanged
     prs = ()
-    only_prs = False   # it says nothing beside them but where they stand
+    only_prs = False   # it says nothing beside them but where they stand, nor does its section around it
 
 
 @dataclass
@@ -199,18 +200,27 @@ def is_left_heading(title: str) -> bool:
     return any(re.match(re.escape(s) + r"(?![a-z])", t) for s in SECTIONS)
 
 
-def _points(lines: list[str]) -> list[tuple[str, int, str, bool]]:
-    """(section, line, text, ticked) of every point of the note's left sections: each top-level list item (its bullet
-    at the margin) with its continuation and nested lines, or each paragraph outside a list; a fenced block is
-    skipped; a sub-heading starts a new point of the same section."""
-    out: list[tuple[str, int, str, bool]] = []
+def _past_its_name(title: str) -> str:
+    """What a left section's heading says past the words that make it one (:data:`SECTIONS`)."""
+    t = re.sub(r"[*_`]", "", title).strip().lower()
+    return t[max((len(s) for s in SECTIONS if t.startswith(s)), default=0):]
+
+
+def _points(lines: list[str]) -> list[tuple[str, int, str, bool, list[str]]]:
+    """(section, line, text, ticked, beside) of every point of the note's left sections: each top-level list item (its
+    bullet at the margin) with its continuation and nested lines, or each paragraph outside a list; a fenced block is
+    skipped; a sub-heading starts a new point of the same section. ``beside``: what the section says outside its points
+    (its heading past the words of :data:`SECTIONS`, its sub-headings, its fenced blocks), one list for them all."""
+    out: list[tuple[str, int, str, bool, list[str]]] = []
     section, level, fence, blank = "", 0, "", False
+    beside: list[str] = []
     cur: dict | None = None
 
     def flush():
         nonlocal cur
         if cur is not None:
-            out.append((section, cur["line"], " ".join(x.strip() for x in cur["parts"] if x.strip()), cur["ticked"]))
+            out.append((section, cur["line"], " ".join(x.strip() for x in cur["parts"] if x.strip()), cur["ticked"],
+                        beside))
         cur = None
 
     for i, raw in enumerate(lines, 1):
@@ -219,6 +229,8 @@ def _points(lines: list[str]) -> list[tuple[str, int, str, bool]]:
         if fence:
             if f and f.group(1) == fence:
                 fence = ""
+            else:
+                beside.append(line)
             continue
         if f:
             fence = f.group(1)
@@ -228,8 +240,10 @@ def _points(lines: list[str]) -> list[tuple[str, int, str, bool]]:
             flush()
             n = len(h.group(1))
             if section and n > level:   # a sub-heading inside a left section: the same section goes on
+                beside.append(h.group(2))
                 continue
             section, level = (h.group(2).strip(), n) if is_left_heading(h.group(2)) else ("", 0)
+            beside = [_past_its_name(section)]
             continue
         if not section:
             continue
@@ -261,12 +275,16 @@ def _clean(text: str) -> str:
     return re.sub(r"[*`]", "", text).strip()
 
 
-def classify(section: str, line: int, text: str, ticked: bool, known: Known) -> Point:
+def _only_prs(text: str) -> bool:
+    """Whether ``text`` says nothing but pull requests and where they stand (:data:`_PR_WORDS`)."""
+    return all(w in _PR_WORDS for w in re.findall(r"[^\W_]+|#", _PR_END.sub(" ", text).lower()))
+
+
+def classify(section: str, line: int, text: str, ticked: bool, known: Known, beside=()) -> Point:
     words = _clean(text)
     p = Point(section, line, words[:300])
     p.prs = tuple(sorted({(a or c, b or d) for a, b, c, d in _PR.findall(text)}))
-    rest = re.findall(r"[^\W_]+|#", _PR_END.sub(" ", text).lower())
-    p.only_prs = bool(p.prs) and all(w in _PR_WORDS for w in rest)
+    p.only_prs = bool(p.prs) and _only_prs(text) and all(map(_only_prs, beside))
     head = words.lstrip("~ ").strip()
     if _NONE.match(head):
         p.kind = "none"
@@ -301,18 +319,18 @@ def classify(section: str, line: int, text: str, ticked: bool, known: Known) -> 
 
 def names_only_prs(p: Point) -> bool:
     """Whether an unresolved point is about pull requests alone: no word beside them but where they stand
-    (:data:`_PR_WORDS`), so no node, known or not. Once each is merged or closed nothing is left of it (the archive
-    gate, brain.guards.leftovers_of, asks GitHub)."""
+    (:data:`_PR_WORDS`), so no node, known or not, nor in its section outside its points (a sub-heading, a fenced block).
+    Once each is merged or closed nothing is left of it (the archive gate, brain.guards.leftovers_of, asks GitHub)."""
     return p.kind == "unresolved" and p.only_prs
 
 
 def parse(text: str, known: Known, path: str = "") -> Note:
     lines = text.splitlines()
     note = Note(path)
-    for section, line, words, ticked in _points(lines):
+    for section, line, words, ticked, beside in _points(lines):
         if section not in note.sections:
             note.sections.append(section)
-        note.points.append(classify(section, line, words, ticked, known))
+        note.points.append(classify(section, line, words, ticked, known, beside))
     return note
 
 

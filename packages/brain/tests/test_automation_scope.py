@@ -124,3 +124,32 @@ def test_the_settings_view_shows_it(tmp_path, monkeypatch):
     [row] = [s for s in settings.permission_settings() if s.key == "automation.archive_scope"]
     assert row.value.startswith("chain") and "config.json" in row.source and "brain automation explain" in row.change
     assert row.edit == "" and row.default == "children"
+
+
+def test_the_settings_view_reads_what_the_guard_reads_and_names_its_file(tmp_path, monkeypatch):
+    """Not the config.json of the repo acted on, and the very file that set the value: config.json, the one found
+    without BRAIN_CONFIG that holds it back, or the machine file."""
+    def row():
+        [r] = [s for s in settings.permission_settings(other) if s.key == "automation.archive_scope"]
+        return r
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "config.json").write_text(json.dumps({"v": 1, "automation": section("chain")}), encoding="utf-8")
+    with monkeypatch.context() as m:   # no BRAIN_CONFIG: config.json is found from the folder, or the repo acted on
+        for name in ("BRAIN_CONFIG", "BRAIN_PERSONAL"):
+            m.delenv(name, raising=False)
+        m.chdir(tmp_path)
+        assert config.load(other).file == other / "config.json"
+        assert row().value.startswith("children") and automation.archive_scope() == "children"
+    monkeypatch.setattr(automation, "anchor_config", lambda cfg: None)
+    wide = write_config(tmp_path, monkeypatch, section("chain"), name="wide.json")
+    assert row().value.startswith("chain") and str(wide.file) in row().source
+    narrow = machine(tmp_path, section("children"))
+    monkeypatch.setattr(automation, "machine_layer", lambda f=None: narrow)
+    assert row().value.startswith("children") and row().source == str(tmp_path / "automation.json")
+    monkeypatch.setattr(automation, "machine_layer", lambda f=None: NO_MACHINE)
+    base = write_config(tmp_path, monkeypatch, section("children"), name="base.json")
+    write_config(tmp_path, monkeypatch, section("chain"), name="wide.json")
+    monkeypatch.setattr(automation, "anchor_config", lambda cfg: base)
+    assert row().value.startswith("children") and str(base.file) in row().source
+    assert str(wide.file) not in row().source

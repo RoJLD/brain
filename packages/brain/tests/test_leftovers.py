@@ -431,6 +431,8 @@ def test_a_point_that_names_only_a_pull_request_is_settled_once_it_is_done(lab, 
     "acme/x#12/revoke-the-token",                     # nothing glued to it is dropped unread
     "https://github.com/acme/x/pull/12#then-the-docs",
     "the map's republish",
+    "acme/x#12, still to be reviewed", "acme/x#12: à relire", "acme/x#12 waits for its review",   # a merge reads nothing
+    "acme/x#12, ready for a last relecture",
 ])
 def test_a_merged_pull_request_settles_nothing_else(lab, notes, gate, states, point):
     (notes / "lot.md").write_text(f"## Left\n- {point}\n", encoding="utf-8")
@@ -441,7 +443,7 @@ def test_a_merged_pull_request_settles_nothing_else(lab, notes, gate, states, po
 
 
 @pytest.mark.parametrize("point", [
-    "acme/x#12", "acme/x#12: open, waits for its review", "PR acme/x#12 to merge", "acme/x#12, à fusionner",
+    "acme/x#12", "acme/x#12: open, waits for its merge", "PR acme/x#12 to merge", "acme/x#12, à fusionner",
     "https://github.com/acme/x/pull/12/files, not merged yet", "https://github.com/acme/x/pull/12#issuecomment-7", "[acme/x#12](https://github.com/acme/x/pull/12)",
 ])
 def test_a_point_may_say_where_its_pull_request_stands(lab, notes, gate, states, point):
@@ -463,3 +465,26 @@ def test_a_points_pull_request_is_asked_within_the_gates_one_deadline(lab, notes
     work(lab, K, prs=["OPEN"])   # acme/x#10, which the archive case asks too
     assert hook(arc(lab, K))[0] == "ask"
     assert sorted(asked_) == [("acme/x", "10"), ("acme/x", "12")] and len(ends) == 1
+
+
+@pytest.mark.parametrize("text,settled", [
+    ("## Left\n### Republish the map once merged\n- acme/x#12\n", False),
+    ("## Left\n- acme/x#12\n### Then republish the map\n", False),
+    ("## Left\n- acme/x#12\n\n```bash\nbrain migrate --apply\n```\n", False),
+    ("## Left\n- acme/x#12\n  ~~~\n  revoke the token\n  ~~~\n", False),
+    ("## Left\n```\nrevoke the token\n```\n- acme/x#12\n", False),
+    ("## Left: the map to republish\n- acme/x#12\n", False),
+    ("## Left\n### Pull requests, not merged yet\n- acme/x#12\n", True),
+    ("## Left\n```\n```\n- acme/x#12\n", True),
+    ("## Left\n- acme/x#12\n## How it works\n```\nbrain migrate --apply\n```\n", True),
+    ("## How it works\n```\nbrain migrate --apply\n```\n## Left\n- acme/x#12\n", True),
+])
+def test_what_stands_beside_a_pull_request_in_its_section_is_left_too(lab, notes, gate, states, text, settled):
+    """A sub-heading, a fenced block and the heading's own words are no point: a pull request merged settles its point
+    only when the section says nothing else."""
+    (notes / "lot.md").write_text(text, encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states[("acme/x", "12")] = "MERGED"
+    decision, reason = hook(arc(lab, K))
+    assert (decision == "deny") is not settled, reason

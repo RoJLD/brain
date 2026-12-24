@@ -10,7 +10,7 @@ import shutil
 import time
 
 import pytest
-from brain import automation, guards
+from brain import automation, guards, sessions, standing
 from conftest import BRAIN
 from test_guards_archive import arc, asked, git, hook, work
 from test_guards_archive_waits import transcript, wrap
@@ -84,6 +84,14 @@ def test_the_predecessors_finished_session_passes_and_is_logged(chain):
                                          "blocking, its PRs merged or closed, its worktree clean or gone")
 
 
+def test_the_card_says_whose_sessions_pass(chain, scope):
+    chain.put(K, parent=F, name="coordinator-k", detached=True)
+    assert guards.CHAIN_BOUND in asked(chain, arc(chain, K, caller=G), f"{K} is a coordinator")
+    scope("children")
+    reason = asked(chain, arc(chain, K, caller=G), "Without a card it passes only for")
+    assert guards.ARCHIVE_BOUND in reason and guards.CHAIN_BOUND not in reason
+
+
 def test_a_session_two_hand_overs_up_passes(chain):
     allowed(chain, X)
 
@@ -145,6 +153,19 @@ def test_a_second_coordinator_of_the_same_starter_makes_the_link_unsure(chain):
         chain.put(H, parent=F, name=name, title=title, detached=True, archived=True)
         asked(chain, arc(chain, K, caller=G), f"{F} started another coordinator than {G}")
     raw(chain, H, spawn={"userFork": True})   # the owner's copy of one: F started no other
+    allowed(chain, K)
+
+
+@pytest.mark.parametrize("name,title", [
+    ("vcc-coordinator", "x"), ("s05-coordinator", "x"), ("vcc-k5", "VCC — coordinateur k5"),
+    ("lot-h", "L'atelier de la coordinatrice"),
+])
+def test_a_detached_sibling_whose_words_name_a_coordinator_makes_the_link_unsure(chain, name, title):
+    """Another area's coordinator, whatever the shape of its name: the sessions F left may be its own."""
+    chain.put(H, parent=F, name=name, title=title, detached=True, archived=True)
+    asked(chain, arc(chain, K, caller=G), f"{F} started another coordinator than {G}")
+    assert rc_off(chain, K)[0] == "deny"
+    chain.put(H, parent=F, name=name, title=title, archived=True)   # a child F kept: a lot about coordinators
     allowed(chain, K)
 
 
@@ -218,6 +239,8 @@ def test_a_lot_of_the_chain_archives_none_of_its_siblings(chain):
     lambda lab: lab.put(K, name="rc-guard"),                       # no parent: the owner started it
     lambda lab: raw(lab, K, spawn={"userFork": True, "btw": True}),   # the owner forked it from a session of the chain
     lambda lab: raw(lab, K, spawn={"userFork": {"at": 1}}),         # a mark, whatever its shape
+    lambda lab: raw(lab, K, spawn={"userFork": {}}),
+    lambda lab: raw(lab, K, autoArchiveExempt={}),
     lambda lab: raw(lab, K, autoArchiveExempt=True),               # the owner keeps it from the app's own archive
     lambda lab: raw(lab, G, spawn={"userFork": True}),             # the caller is the owner's fork, no successor
 ])
@@ -311,7 +334,7 @@ def test_a_transcript_a_note_list_or_a_ddr_it_cannot_read_is_no_pass(chain, monk
     def locked(*a, **kw):
         raise PermissionError("in use")
     with monkeypatch.context() as m:
-        m.setattr(asks, "_scan", lambda path, limit: (None, False))
+        m.setattr(asks, "_scan", lambda *a, **kw: (None, False))
         asked(chain, arc(chain, K, caller=G), "could not be read")
     with monkeypatch.context() as m:
         m.setattr(leftovers.mmap, "mmap", locked)
@@ -354,3 +377,160 @@ def test_remote_control_off_passes_in_the_same_scope(chain):
 def test_remote_control_on_stays_refused_in_the_chain(chain):
     decision, reason = hook(call(chain, K, True, caller=G))
     assert decision == "deny" and f"{K} was not started by this session)" in reason, reason
+
+
+# --- a doubt gives the card ---
+
+def says(origin, text, at="2026-12-08T10:30:00Z", **more):
+    return {"type": "user", "turnOrigin": origin, "timestamp": at, "message": {"content": text}, **more}
+
+
+def held(lab, why, target=K):
+    """The card for the archive, a refusal for Remote Control off, both saying ``why``."""
+    asked(lab, arc(lab, target, caller=G), why)
+    decision, reason = rc_off(lab, target)
+    assert decision == "deny" and why in reason, reason
+
+
+def test_only_the_owners_own_message_answers_in_the_chain(chain):
+    peer = says("peer", "Another Claude session sent a message: status?", isMeta=True)
+    transcript(chain, K, wrap("Je lance la v1 ?"), peer, wrap())
+    assert guards.waits_of(K) == []   # the gate's reading, as before
+    held(chain, "« Je lance la v1 ? »")
+    transcript(chain, K, wrap("Je lance la v1 ?"), says("human", "oui"), wrap())
+    allowed(chain, K)
+
+
+def test_a_question_above_the_archive_button_holds_in_the_chain(chain):
+    ask = wrap("The deploy failed: do I roll it back, or archive?")
+    ask["message"]["content"][0]["input"]["actions"] = [{"action": "archive"}]
+    transcript(chain, K, ask)
+    held(chain, "do I roll it back, or archive?")
+    ask["message"]["content"][0]["input"]["ask"] = "Archive this session?"
+    transcript(chain, K, ask)
+    allowed(chain, K)
+
+
+def test_the_last_paragraphs_question_holds_whatever_the_wrap_up_says(chain):
+    last = {"type": "assistant", "timestamp": "2026-12-08T11:05:00Z", "message": {
+        "id": "m9", "stop_reason": "end_turn",
+        "content": [{"type": "text", "text": "Merged.\n\nShall I publish the v2? The tag is ready."}]}}
+    transcript(chain, K, wrap(), last)
+    f = chain.cwd / "claude-config" / "projects" / "E--lab" / f"{CLI[K]}.jsonl"
+    f.write_text("".join(f.read_text(encoding="utf-8").splitlines(keepends=True)[:-1]), encoding="utf-8")
+    held(chain, "« Shall I publish the v2? »")
+
+
+@pytest.mark.parametrize("age_s,holds", [(60, True), (3540, True), (3660, False), (-600, True), (None, True)])
+def test_the_owners_last_message_under_an_hour_old_holds(chain, age_s, holds):
+    """They may be reading the answer, or about to write again."""
+    at = "" if age_s is None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - age_s))
+    transcript(chain, K, says("human", "one more thing", at=at))
+    if holds:
+        held(chain, "wrote to it less than 1 h ago")
+    else:
+        allowed(chain, K)
+        assert rc_off(chain, K)[0] == "allow"
+
+
+def test_a_message_the_owner_queued_counts_and_another_sessions_does_not(chain):
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+    transcript(chain, K, says("peer", "Another Claude session sent a message: done?", at=at, isMeta=True))
+    allowed(chain, K)
+    transcript(chain, K, {"type": "attachment", "timestamp": at, "attachment": {
+        "type": "queued_command", "prompt": "go on", "origin": {"kind": "human"}}})
+    held(chain, "wrote to it less than 1 h ago")
+
+
+def tool(name, text, tid="p1", age_s=60.0, res=None, **inp):
+    """A tool's call ``age_s`` ago, and its result."""
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - age_s))
+    return ({"type": "assistant", "timestamp": at, "message": {"id": "m5", "content": [
+                {"type": "tool_use", "id": tid, "name": name, "input": inp}]}},
+            {"type": "user", "timestamp": at, "toolUseResult": res, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": tid, "content": text}]}})
+
+
+@pytest.mark.parametrize("recs,why", [
+    (tool("mcp__ccd_session__start_session", 'Proposed "The next lot" (task_id: task_1a2b).',
+          initiation="own_initiative", title="The next lot"), "the proposal card « The next lot » (task_1a2b)"),
+    (tool("ScheduleWakeup", "Next wakeup scheduled", delaySeconds=1200, prompt="go on"), "a wakeup it set for"),
+    (tool("CronCreate", "Scheduled recurring job e93e4f9a (Every day at 10:41 AM).", cron="41 10 * * *"),
+     "its cron e93e4f9a"),
+])
+def test_what_it_still_has_standing_holds(chain, recs, why):
+    transcript(chain, K, *recs)
+    held(chain, why)
+
+
+def test_what_stands_and_cannot_be_read_holds(chain, monkeypatch):
+    def locked(*a, **kw):
+        raise PermissionError("in use")
+    monkeypatch.setattr(standing, "of", locked)
+    asked(chain, arc(chain, K, caller=G), "could not be read")
+    assert rc_off(chain, K)[0] == "deny"
+
+
+@pytest.mark.parametrize("text", [
+    "{", "[]", "{}", json.dumps({"sessionId": ""}), json.dumps({"cliSessionId": "x"}),
+    json.dumps({"sessionId": "local_44444444-0000-4000-8000-444444444444"}),   # another's, under this one's name
+])
+def test_an_app_file_that_cannot_be_read_holds_the_chain_alone(chain, text):
+    """It may be the coordinator, or the child, that the walk does not see."""
+    bad = next((chain.cwd / "appdata").rglob(f"{K}.json")).with_name(f"{M}.json")
+    bad.write_text(text, encoding="utf-8")
+    held(chain, f"{M}.json cannot be read")
+    chain.put(L, parent=G, name="lot-l")
+    chain.turn(L, "idle")
+    work(chain, L)
+    allowed(chain, L, case="child")
+    index = sessions.app_index(cached=False)
+    assert M not in index and K in index
+
+
+def _grow(lab, host):
+    f = lab.cwd / "claude-config" / "projects" / "E--lab" / f"{CLI[host]}.jsonl"
+    with f.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(wrap("Et la v2 ?")) + "\n")
+
+
+@pytest.mark.parametrize("when", ["_archive_left", "waits_of", "leftovers_of"])
+def test_a_transcript_written_while_it_is_judged_holds(chain, monkeypatch, when):
+    """Each condition is read once: what the session wrote since the first look would not be seen."""
+    real = getattr(guards, when)
+
+    def late(*a, **kw):
+        got = real(*a, **kw)
+        _grow(chain, K)
+        return got
+    monkeypatch.setattr(guards, when, late)
+    why = "was written to while it was judged" if when == "leftovers_of" else "Et la v2 ?"   # read at once, before
+    transcript(chain, K, wrap())
+    asked(chain, arc(chain, K, caller=G), why)
+    transcript(chain, K, wrap())
+    decision, reason = rc_off(chain, K)
+    assert decision == "deny" and why in reason, reason
+
+
+def test_a_transcript_written_since_the_gates_reading_holds(chain, monkeypatch):
+    """The gate's answer serves the chain case: the first look is the gate's."""
+    transcript(chain, K, wrap())
+    monkeypatch.setattr(guards, "archive_waits_on", lambda cfg=None: True)
+    real = guards._leftovers_gate
+
+    def between(*a, **kw):
+        f = chain.cwd / "claude-config" / "projects" / "E--lab" / f"{CLI[K]}.jsonl"
+        with f.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "system", "subtype": "notice"}) + "\n")
+        return real(*a, **kw)
+    monkeypatch.setattr(guards, "_leftovers_gate", between)
+    asked(chain, arc(chain, K, caller=G), "was written to while it was judged")
+
+
+def test_an_old_hand_over_note_holds_with_the_leftovers_gate_on(chain, monkeypatch):
+    """The gate reads a note 6 h old at most and lets the call go on: the chain case reads it whatever its age."""
+    monkeypatch.setattr(guards, "archive_leftovers_mode", lambda cfg=None: "refuse")
+    chain.note(host=K, age_s=48 * 3600, text=f"From {K}\n## Left\n- the map's republish\n")
+    asked(chain, arc(chain, K, caller=G), "« the map's republish » (names no item")
+    chain.note(host=K, age_s=48 * 3600, text=f"From {K}\n## Left\nnone\n")
+    allowed(chain, K)

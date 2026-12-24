@@ -64,11 +64,12 @@ class Layer:
 @dataclass(frozen=True)
 class Resolved:
     """A gesture's level: ``level`` what it runs at, ``source`` the layer that set it (:data:`SOURCES`), ``steps`` why,
-    one line per layer, in order."""
+    one line per layer, in order; ``where`` the file of the layer that set it (the scope's only, '' when none)."""
     id: str
     level: str
     source: str
     steps: tuple[str, ...]
+    where: str = ""
 
 
 def _rank(level: str) -> int:
@@ -260,9 +261,9 @@ def resolve(cfg=None, anchor=None, machine: Layer | None = None) -> dict[str, Re
 def resolve_scope(config: Layer, anchor: Layer | None, machine: Layer) -> Resolved:
     """The archive's scope through the three layers (:func:`layers`), its ``level`` one of :data:`SCOPES`: config.json's,
     never wider than the anchor's nor the machine file's; a layer that cannot be read reads the narrowest."""
-    scope, source, steps = SCOPES[0], "default", [f"the engine's default: {SCOPES[0]}"]
+    scope, source, where, steps = SCOPES[0], "default", "", [f"the engine's default: {SCOPES[0]}"]
     if config.error or config.scope is not None:
-        scope, source = SCOPES[0] if config.error else config.scope, "config"
+        scope, source, where = SCOPES[0] if config.error else config.scope, "config", config.where
         steps.append(f"config.json ({config.where}): " + (f"cannot be read, {scope}" if config.error else scope))
     for layer, name, src in ((anchor, "the config.json found without BRAIN_CONFIG", "config"),
                              (machine, "the machine file", "machine")):
@@ -270,12 +271,12 @@ def resolve_scope(config: Layer, anchor: Layer | None, machine: Layer) -> Resolv
             continue
         held = SCOPES[0] if layer.error or (layer is anchor and layer.scope is None) else layer.scope
         if held is not None and SCOPES.index(held) < SCOPES.index(scope):
-            scope, source = held, src
+            scope, source, where = held, src, layer.where
             steps.append(f"{name} ({layer.where or 'none'}): " + ("cannot be read, " if layer.error else "") +
                          f"{held}, narrows it")
         elif held is not None and SCOPES.index(held) > SCOPES.index(scope):
             steps.append(f"{name} ({layer.where}): {held}, wider than {scope}: ignored (it may only narrow)")
-    return Resolved(SCOPE_KEY, scope, source, tuple(steps))
+    return Resolved(SCOPE_KEY, scope, source, tuple(steps), where)
 
 
 def archive_scope(cfg=None) -> str:

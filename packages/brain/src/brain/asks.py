@@ -11,9 +11,11 @@ waits on:
   notice started (a child's report, a background task's end, the app's reminder) leaves the question pending, since a
   session rarely asks again what it asked before (a coordinator's question was seen to stay unanswered over three
   such turns);
-- a wrap-up whose question only offers the session's own archive (the app's mark: its one action is ``archive``, and
-  it is not ``blocked``; never its words) changes nothing: it waits on nothing, and an earlier question goes on waiting,
-  as does a question that ends the turn's last message, unless it is that same question again;
+- a wrap-up whose one action is the session's own archive (the app's mark, never its words; and not ``blocked``) asks
+  nothing: an earlier question goes on waiting, but in a turn another session's message started, as above, and so does a
+  question that ends the turn's last message, unless it is that same question again. Its own question is dropped only
+  when its words offer the archive and nothing else (:func:`plain_offer`); any other (« do I roll it back, or
+  archive? ») is kept with ``offer``: ``brain queue`` lists it, the archive gate lets it pass and says so;
 - a question tool's call sets it, its answer (the tool's result) clears it;
 - a turn with no wrap-up whose last line is a question sets it (``closing``), in an interactive session only: a
   session every prompt of which a program wrote (``turnOrigin`` ``sdk``) asks no one;
@@ -25,6 +27,11 @@ waits on:
   (its ``origin.kind``): the owner's answers too, another session's makes the turn a relayed answer's.
   Transcripts written before ``turnOrigin`` existed fall back on the text: a prompt that does not start with ``<`` or
   ``[`` and is not « Another Claude session ... ».
+
+:func:`waiting` reads the same transcript for a reader to whom a doubt is a question (the archive's chain,
+brain.guards): only the owner's own message, signed as theirs, answers; another session's never does, nor a later
+wrap-up; a question above the archive button waits; and the last message's last paragraph is read whatever the wrap-up
+says (:func:`last_paragraph_question`). It says when the owner last spoke too.
 
 The format is not a public API (brain.transcript): every field is read with a default, an unknown record skipped.
 
@@ -45,6 +52,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 from . import paths
@@ -58,7 +66,11 @@ PROGRAM_ORIGINS = ("sdk",)   # a prompt a program wrote (claude -p, an SDK run):
 COMPACT = "This session is being continued from a previous conversation"
 TAILS = (256 * 1024, 4 * 1024 * 1024, 64 * 1024 * 1024)   # the tails read before the whole file, in bytes
 TEXT_MAX = 600   # a question kept, at most (characters)
-CACHE_V = 2   # 2: a wrap-up that only offers the archive is no question
+CACHE_V = 2   # 2: a wrap-up that only offers the archive is no question; one that asks more is marked offer
+# the words that offer the archive and ask nothing else, in English and in French: any other word may be a question
+_OFFER_WORDS = frozenset("""archive archiver archived archivée this the session it i shall should can may do you want me
+    to now all everything is done finished here cette la l on j je peut puis dois maintenant tout est terminé terminée fini
+    finie ici""".split())
 _REMINDER_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
 _QUESTION_END = ("?", "？")
 _MARKS = tuple(m.encode() for m in (WRAP_UP, *ASK_TOOLS))   # the tools whose call the reader follows
@@ -70,6 +82,9 @@ _RESULT_RE = re.compile(rb'"message"\s*:\s*\{\s*(?:"role"\s*:\s*"user"\s*,\s*)?"
 _MESSAGE_RE = re.compile(rb'"message"\s*:\s*\{')
 # a name the reader compares, spelled with an escape: a letter as \uXXXX, a lone surrogate, a quote
 _ESCAPED_RE = re.compile(rb'"(?:type|name|tool_use_id)"\s*:\s*"[^"\\]*\\')
+_QUOTED_RE = re.compile(r"`[^`]*`|https?://\S+")   # a mark in there asks nothing
+_SENTENCE_RE = re.compile(r"(?<=[?？])|(?<=[.!])\s+|\n")
+_BULLET_RE = re.compile(r"[-*+]\s|\d{1,3}[.)]\s")
 
 
 def _content(rec: dict):
@@ -140,43 +155,74 @@ def _same_words(a: str, b: str) -> bool:
     return a == b
 
 
+def plain_offer(text: str) -> bool:
+    """Whether a question's words offer the session's archive and nothing else (:data:`_OFFER_WORDS`)."""
+    words = re.findall(r"[^\W_]+", unicodedata.normalize("NFC", text).casefold())
+    return any(w.startswith("archiv") for w in words) and all(w in _OFFER_WORDS for w in words)
+
+
+def last_paragraph_question(text: str, archive: bool = False) -> str:
+    """What the last paragraph of a final message asks, '' when nothing: each of its sentences that holds a question
+    mark, wherever it stands (a list's paragraph is read with the one above it, which may ask for a choice);
+    ``archive``: its wrap-up drew the archive button, so the plain offer of it asks nothing."""
+    parts = [p for p in re.split(r"\n[ \t]*\n", str(text or "").strip()) if p.strip()]
+    last = "\n".join(parts[-2:] if parts and _BULLET_RE.match(parts[-1].lstrip()) else parts[-1:])
+    said = [x.strip(" *_") for x in _SENTENCE_RE.split(_QUOTED_RE.sub(" ", last))]
+    return " ".join(x for x in said if any(m in x for m in _QUESTION_END) and not (archive and plain_offer(x)))
+
+
 def offers_archive(inp: dict) -> bool:
-    """Whether a wrap-up's question only offers the session's own archive: its one action is the app's ``archive`` (a
-    second button, or a reply, is a question to answer), and the session does not say it is blocked."""
+    """Whether a wrap-up draws the session's own archive alone: its one action is the app's ``archive`` (a second
+    button, or a reply, is a question to answer), and the session does not say it is blocked."""
     actions = inp.get("actions")
     return isinstance(actions, list) and len(actions) == 1 and isinstance(actions[0], dict) and \
         actions[0].get("action") == "archive" and not inp.get("blocked")
 
 
 class _Reader:
-    """The pending question along the records, oldest first (the module docstring)."""
+    """The pending question along the records, oldest first (the module docstring); ``owner_only``: as
+    :func:`waiting` reads it."""
 
-    def __init__(self) -> None:
+    def __init__(self, owner_only: bool = False) -> None:
+        self.owner_only = owner_only
+        self.owner_at: str | None = None   # when the owner last spoke, or may have; '' undated, None never
         self.pending: dict | None = None
+        self.offer: dict | None = None     # a real question above the archive button: it holds no gate
         # what is pending is the same whatever came before the first record read (a tail's cut): a record that decides
         # was seen after the first prompt, and no closing question since that only an interactive session asks
         self.settled = False
-        self.interactive = False
+        self.interactive = owner_only   # in doubt, someone reads it
         self.started = False          # a prompt was seen: what came before it in a tail is a cut turn
         self.turn_wrap = False
-        self.turn_offer = ""          # the question of its offer of the archive
+        self.turn_archive = False     # its last wrap-up draws the archive alone
+        self.turn_offer = ""          # and asks this above it
         self.turn_text = ""
         self.turn_at = ""
         self.turn_origin = ""
         self.open_tools: set[str] = set()
 
     def _set(self, pending: dict | None) -> None:
-        self.pending, self.settled = pending, True
+        self.pending, self.offer, self.settled = pending, None, True
+
+    def _spoke(self, at) -> None:
+        """The owner's own message: it answers whatever waits."""
+        self.owner_at = str(at or "")
+        self._set(None)
+
+    def _closing(self) -> str:
+        """The question the turn's last message ends on, '' when none (or when what waits is known already)."""
+        if self.owner_only:
+            return "" if self.pending else last_paragraph_question(self.turn_text, self.turn_archive)
+        q = closing_question(self.turn_text) if not self.turn_wrap else ""
+        return "" if self.turn_offer and _same_words(q, self.turn_offer) else q   # the offer of the archive, said again
 
     def _close_turn(self) -> None:
-        q = closing_question(self.turn_text) if self.started and not self.turn_wrap else ""
-        if q and self.turn_offer and _same_words(q, self.turn_offer):   # the offer of the archive, said again
-            q = ""
+        q = self._closing() if self.started else ""
         if q and self.interactive:
             self._set({"kind": "closing", "text": cut(q), "at": self.turn_at, "blocked": False})
         elif q:
             self.settled = False
-        self.turn_wrap, self.turn_offer, self.turn_text, self.turn_at = False, "", "", ""
+        self.turn_wrap, self.turn_archive, self.turn_offer, self.turn_text, self.turn_at = False, False, "", "", ""
 
     def take(self, rec) -> None:
         """:meth:`feed`, a record of an unexpected shape skipped."""
@@ -191,7 +237,7 @@ class _Reader:
         if kind == "user":
             (self._prompt if is_prompt(rec) else self._results)(rec)
         elif kind == "attachment":
-            self._queued(rec.get("attachment"))
+            self._queued(rec.get("attachment"), rec.get("timestamp"))
         elif kind == "assistant" and self.started:
             at = str(rec.get("timestamp") or "")
             for b in _blocks(rec):
@@ -200,7 +246,7 @@ class _Reader:
                 elif b.get("type") == "text" and str(b.get("text") or "").strip():
                     self.turn_text, self.turn_at = str(b.get("text")), at
 
-    def _queued(self, att) -> None:
+    def _queued(self, att, at) -> None:
         """A message delivered while the session worked (an ``attachment`` record of type ``queued_command``, never a
         user record): the owner's own (``origin.kind`` human) answers the question; another session's makes the turn
         a relayed answer's."""
@@ -209,17 +255,18 @@ class _Reader:
         origin = att.get("origin").get("kind") if isinstance(att.get("origin"), dict) else ""
         text = _REMINDER_RE.sub("", str(att.get("prompt") or "")).strip()
         if origin in OWNER_ORIGINS and text and not text.startswith(COMPACT):
-            self._set(None)
+            self._spoke(at)
         elif origin in PEER_ORIGINS:
             self.turn_origin = "peer"
 
     def _results(self, rec: dict) -> None:
-        """A question tool's answer clears its question."""
+        """A question tool's answer, the owner's own, clears its question."""
         for b in _blocks(rec):
             tid = str(b.get("tool_use_id") or "")
             if b.get("type") != "tool_result" or tid not in self.open_tools:
                 continue
             self.open_tools.discard(tid)
+            self.owner_at = str(rec.get("timestamp") or "")
             if self.pending and self.pending.get("tool_use_id") == tid:
                 self.pending = None   # and settled as before: a closing question dropped since may be what waits
 
@@ -234,21 +281,31 @@ class _Reader:
         self.started = True
         self.turn_origin = "peer" if peer_ else origin
         self.interactive = self.interactive or origin not in PROGRAM_ORIGINS
-        if owner_message(rec):
-            self._set(None)
+        if owner_message(rec) and (origin or not self.owner_only):
+            self._spoke(rec.get("timestamp"))
+        elif not origin and not peer_ and not rec.get("isCompactSummary"):   # unsigned: it may be the owner's
+            self.owner_at = str(rec.get("timestamp") or "")
 
     def _wrap(self, inp: dict, at: str) -> None:
-        """A wrap-up: its question (or its blocked recap) waits; without one, it clears only a relayed answer's turn; an
-        offer of the archive changes nothing, whoever started the turn: it asks nothing, and answers nothing."""
-        if offers_archive(inp):
-            self.turn_offer = str(inp.get("ask") or "")
+        """A wrap-up: its question (or its blocked recap) waits; without one, it clears only a relayed answer's turn, as
+        an offer of the archive does. ``owner_only``: none clears, and a question above the archive button waits."""
+        ask, blocked, recap = str(inp.get("ask") or ""), bool(inp.get("blocked")), str(inp.get("recap") or "")
+        self.turn_archive = offers_archive(inp)
+        q = {"kind": "wrap-up", "text": cut(ask or recap), "at": at, "blocked": blocked, "recap": cut(recap, 300)}
+        clears = () if self.owner_only else CLEARING_ORIGINS
+        if self.turn_archive and ask:
+            self.turn_offer, plain = ask, plain_offer(ask)
+            if self.owner_only and not plain:
+                self._set(q)
+            elif self.turn_origin in PEER_ORIGINS and clears:
+                self._set(None)
+            if not plain and not self.owner_only:
+                self.offer = {**q, "offer": True}
             return
         self.turn_wrap = True
-        ask, blocked, recap = str(inp.get("ask") or ""), bool(inp.get("blocked")), str(inp.get("recap") or "")
         if ask or blocked:
-            self._set({"kind": "wrap-up", "text": cut(ask or recap), "at": at, "blocked": blocked,
-                       "recap": cut(recap, 300)})
-        elif self.turn_origin in CLEARING_ORIGINS:
+            self._set(q)
+        elif self.turn_origin in clears:
             self._set(None)
 
     def _tool(self, b: dict, at: str) -> None:
@@ -266,7 +323,9 @@ class _Reader:
     def end(self) -> dict | None:
         if self.started:
             self._close_turn()
-        p = self.pending
+        p = self.pending or self.offer
+        if self.pending and self.offer:   # both wait: the first holds the gate, the queue shows the two
+            p = {**p, "text": cut(f"{p['text']} / {self.offer['text']}")}
         return {k: v for k, v in p.items() if k != "tool_use_id"} if p else None
 
 
@@ -290,10 +349,10 @@ def _counts(raw: bytes, open_tools: set[str]) -> bool:
     return True
 
 
-def _scan(path: Path, max_bytes: int | None) -> tuple[_Reader | None, bool]:
+def _scan(path: Path, max_bytes: int | None, owner_only: bool = False) -> tuple[_Reader | None, bool]:
     """(the reader fed with the complete records of a transcript's last ``max_bytes``, oldest first: the whole file
     for None; whether the file holds more), (None, False) when it cannot be read. One record in memory at a time."""
-    r = _Reader()
+    r = _Reader(owner_only)
     try:
         size = path.stat().st_size
         with open(path, "rb") as fh:
@@ -330,20 +389,33 @@ def _read(records) -> _Reader:
     return r
 
 
-def pending(path: Path, strict: bool = False) -> dict | None:
-    """The question ``path`` (a transcript) still waits on: {kind, text, at, blocked, recap?}, None when none, or when
-    it cannot be read (``strict``: an OSError then, for a reader to whom « none » lets something through). Its
+def pending(path: Path) -> dict | None:
+    """The question ``path`` (a transcript) still waits on: {kind, text, at, blocked, recap?, offer?}, None when none,
+    or when it cannot be read (:func:`waiting` raises then, for a reader to whom « none » lets something through). Its
     tail first (:data:`TAILS`), then the whole file when no tail settles it: the answer is the whole file's."""
     for limit in (*TAILS, None):
         r, cut = _scan(path, limit)
         if r is None:
-            if strict:
-                raise OSError(f"{path.name} cannot be read")
             return None
         out = r.end()
         if not cut or r.settled:
             return out
     return None
+
+
+def waiting(path: Path) -> tuple[dict | None, str | None]:
+    """(the question ``path`` waits on when only the owner's own message answers one, None when none; when the owner
+    last spoke in it: '' when it is not dated, None when they never did), for a reader to whom a doubt is a question
+    (the module docstring). An OSError when it cannot be read. Its tail first, as :func:`pending`: a tail settles it
+    once it holds what waits or the owner's own message."""
+    for limit in (*TAILS, None):
+        r, cut = _scan(path, limit, owner_only=True)
+        if r is None:
+            raise OSError(f"{path.name} cannot be read")
+        out = r.end()
+        if not cut or r.settled:
+            break
+    return out, r.owner_at
 
 
 def of_host(host_id: str) -> tuple[str, Path | None]:
