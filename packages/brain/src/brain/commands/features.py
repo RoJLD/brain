@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import config, features, graph, skew
+from .. import config, features, graph, projects, skew
 from ._common import _kv, _on_main, _project, _repos, _root_repo, _store, _whole
 
 ORDER = 40   # its place in brain --help's list of commands (brain.commands)
@@ -26,7 +26,8 @@ USAGE = """\
                  public.repos), the public render: props public_title and public_id, the repo's own code, tests and
                  docs, no spec, ADR or item (its check accepts the full render too unless config.json
                  features.public_strict); sync [--offline]: statuses named by merged PRs
-                 ("feat-brain-x: have"), then FEATURES.md
+                 ("feat-brain-x: have"; on the default branch only, brain views --pr writes them there), then
+                 FEATURES.md
 """
 
 
@@ -84,11 +85,31 @@ def _features_view(args, root: Path, store: Path, write: bool, repo: str = "", o
 
 
 def _features_sync(args, root: Path, store: Path) -> int:
-    """brain sync's feature step: the merged PRs' statuses (unless --offline), then FEATURES.md."""
-    if not getattr(args, "offline", False):
+    """brain sync's feature step: the merged PRs' statuses (unless --offline, or on a branch: features.stamps_held),
+    then FEATURES.md."""
+    held = "" if getattr(args, "offline", False) else features.stamps_held(store)
+    if held:
+        print(held)
+    elif not getattr(args, "offline", False):
         features.sync_prs(store, [(c.name, c.path) for c in _repos(args, root) if c.path.is_dir()],
                           default_repo=_root_repo(args, root))
     return _features_view(args, root, store, write=True)
+
+
+def _checkouts(args, root: Path) -> list[tuple[str, Path]]:
+    """(name, folder) of the project's repos that are here; none when they cannot be resolved (one on another drive)."""
+    try:
+        return [(c.name, c.path) for c in _repos(args, root) if c.path.is_dir()]
+    except ValueError:
+        return []
+
+
+def _listing_repo(args, root: Path) -> str:
+    """The root's repo, by its folder when the project's repos cannot be resolved."""
+    try:
+        return _root_repo(args, root)
+    except ValueError:
+        return projects._repo_folder(root).lower()
 
 
 def _organ(root: Path, store: Path, fid: str) -> tuple[dict | None, str]:
@@ -139,11 +160,16 @@ def cmd_features(args, root: Path) -> int:
             links = {"code": args.code or [], "tests": args.test or [], "docs": args.doc or [],
                      "specs": args.spec or [], "adrs": args.adr or [], "parent": args.parent or "",
                      "items": args.item or []}
+            if any(not ref.startswith("code:") for ref in links["code"]):   # else no checkout is looked at
+                links["code"], said = features.place_code(store, args.id, links["code"], _checkouts(args, root),
+                                                          getattr(args, "repo", None) or _listing_repo(args, root))
+                for line in said:
+                    print(f"brain: warning: {line}", file=sys.stderr)
             if sub == "link":
                 new = features.link(store, args.id, **links)
                 print(f"link: {args.id}: {len(new)} edge(s) added; then brain sync")
                 return 0
-            node = features.add(store, args.id, args.title, args.domain, args.repo or _root_repo(args, root),
+            node = features.add(store, args.id, args.title, args.domain, args.repo or _listing_repo(args, root),
                                 status=args.status, value=args.value, module=args.module or "",
                                 props=_kv(args.prop), **links)
     except (features.FeatureError, graph.GraphError, ValueError) as exc:
@@ -164,7 +190,9 @@ def register(sub, ctx) -> None:
     fl.add_argument("--module", help="a module of the owner's platform (props.module)")
     fl.add_argument("--value", choices=list(features.VALUES))
     fl.add_argument("--json", action="store_true")
-    fs = fe.add_parser("search", help="full-text search: every word (a prefix each), best first")
+    fs = fe.add_parser("search", help="full-text search: any word (a prefix each, accents folded), best first: "
+                                      "the id or title named, those with every word, then by "
+                                      "rank")
     fs.add_argument("text", nargs="+")
     fs.add_argument("--limit", type=_whole, default=20)
     fs.add_argument("--json", action="store_true")
@@ -178,7 +206,8 @@ def register(sub, ctx) -> None:
                                   "repo of config.json public.repos gets the public render)")
     fr.add_argument("--force", action="store_true", help="--write even when the running engine is not config.json "
                                                          "engine.pin (refused under views.strict)")
-    fy = fe.add_parser("sync", help=f"the statuses named by merged PRs (feat-brain-x: have), then {features.VIEW}")
+    fy = fe.add_parser("sync", help="the statuses named by merged PRs (feat-brain-x: have), on the default "
+                                      f"branch only, then {features.VIEW}")
     fy.add_argument("--offline", action="store_true", help="no gh call: only the render")
     for name in ("add", "link"):
         fp = fe.add_parser(name, help="a new feature and its edges" if name == "add" else
@@ -192,8 +221,9 @@ def register(sub, ctx) -> None:
             fp.add_argument("--repo", help="the owner repo (default: the root's)")
             fp.add_argument("--module", help="the platform's module, when known")
             fp.add_argument("--prop", action="append", help="key=value prop (repeatable)")
-        fp.add_argument("--code", action="append", help="implemented_by: <path>[::<symbol>] in the feature's repo, "
-                                                        "or code:<repo>:<path>[::<symbol>] (CodeRef made if missing)")
+        fp.add_argument("--code", action="append", help="implemented_by: <path>[::<symbol>] in the repo that has the "
+                                                        "file (the one of the feature's code first), or "
+                                                        "code:<repo>:<path>[::<symbol>] (CodeRef made if missing)")
         fp.add_argument("--test", action="append", help="tested_by: a Test node")
         fp.add_argument("--doc", action="append", help="documented_in: a Doc node")
         fp.add_argument("--spec", action="append", help="specified_by: a Spec node")

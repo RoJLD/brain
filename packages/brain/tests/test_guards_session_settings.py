@@ -100,6 +100,19 @@ def test_the_usage_override_is_refused_to_a_session(work, brain_home):
     assert bash(work, "brain usage guard") is None and bash(work, "brain usage quota --observe 41") is None
 
 
+def test_what_this_machine_keeps_of_the_accounts_lift_is_refused_to_a_session(work, brain_home):
+    """wi-brain-usage-allow-across-machines: a signed line put back or an end taken out would lift too."""
+    for kept in ("usage/allow-ended.jsonl", "stream/0123456789abcdef/allow.json",
+                 "stream/0123456789abcdef/repo.git/refs/brain-stream/beta"):
+        f = (brain_home / kept).as_posix()
+        assert "lifts the usage guard" in decide(payload("Write", work, file_path=f, content="{}")), kept
+        for command in (f"echo '{{}}' > {f}", f"rm {f}", f"cp x {f}"):
+            assert "lifts the usage guard" in bash(work, command), command
+    for free in (brain_home / "stream" / "0123456789abcdef" / "allow-notes.md", brain_home / "usage" / "x.json",
+                 work / "stream" / "a" / "allow.json"):
+        assert decide(payload("Write", work, file_path=free.as_posix(), content="{}")) is None, free
+
+
 def test_the_prefilter_starts_python_for_the_usage_override():
     from test_guards import _needs_python
     assert _needs_python(["brain usage allow --hours 2", "python -m brain usage  allow", "brain usage guard"]) == [

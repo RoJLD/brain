@@ -5,3 +5,5 @@ CHANGELOG.md merge=brain
 packages/brain/CHANGELOG.md merge=brain
 # docs/reference/ is brain reference's public render: a view, one side kept, then rendered again.
 docs/reference/**/*.md merge=brain
+# the objects of a real release tag, byte for byte (their git ids are checked): never normalized
+packages/brain/tests/fixtures/release-tags/** -text -whitespace

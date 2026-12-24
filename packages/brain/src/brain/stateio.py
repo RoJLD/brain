@@ -388,9 +388,11 @@ def _unlink(path: Path, tries: int = 20, pause: float = 0.05) -> None:
             time.sleep(pause)
 
 
-def write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str, mode: int | None = None, *, keep_mode: bool = False) -> None:
     """``text`` into ``path`` through a temporary file beside it, synced, then moved over it. A symbolic link is
-    written through (the file it points to, a temporary file beside that one): the link stays a link. Under
+    written through (the file it points to, a temporary file beside that one): the link stays a link. ``keep_mode``:
+    with the permissions of the file it replaces (an owner's file kept at 0600), never on Windows. ``mode``: with these
+    ones, where ``keep_mode`` keeps none (both given: a new file's). The umask's otherwise. Under
     ``BRAIN_FAULT`` write:disk-full or write:killed (brain.faults), the write fails or the process ends before the
     move: the file is left as it was."""
     path = Path(path)
@@ -402,6 +404,12 @@ def write_atomic(path: Path, text: str) -> None:
     try:
         with shutdown.critical():   # a signal waits for the file to be replaced (brain.shutdown)
             with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+                # before a word of it is written; Windows' only bit is read-only, which would keep the copy from being
+                # removed when the move is refused
+                if keep_mode and os.name != "nt" and path.exists():
+                    os.chmod(tmp, path.stat().st_mode & 0o777)
+                elif mode is not None:
+                    os.chmod(tmp, mode)
                 if fault == "disk-full":   # half of it written, then no room left
                     fh.write(text[: len(text) // 2])
                     fh.flush()
@@ -416,6 +424,8 @@ def write_atomic(path: Path, text: str) -> None:
     finally:
         if tmp.exists():
             try:
+                if mode is not None:   # Windows removes no read-only file
+                    os.chmod(tmp, 0o600)
                 tmp.unlink()
             except OSError:
                 pass

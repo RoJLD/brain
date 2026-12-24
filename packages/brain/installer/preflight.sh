@@ -259,15 +259,14 @@ fetch_line() {
     else printf 'curl -fsSLo %s %s' "$(shq "$1")" "$(shq "$2")"; fi
 }
 
-# home_install NAME DIR URL FILE SHA256 BIN_IN_DIR: the commands, chained, that stop at the first failure
+# home_install NAME DIR URL FILE SHA256 BIN_IN_DIR: the commands, chained, that stop at the first failure; one line,
+# which a phone pastes whole
 home_install() {
     _dir=$2; _file="$cache/$4"
     home_names="${home_names:+$home_names, }$1"
-    add_home "mkdir -p $(shq "$_dir") $(shq "$local_bin") $(shq "$cache") && \\"
-    add_home "  $(fetch_line "$_file" "$3") && \\"
-    add_home "  printf '%s  %s\\n' $5 $(shq "$_file") | sha256sum -c - && \\"
-    add_home "  tar -xzf $(shq "$_file") -C $(shq "$_dir") && \\"
-    add_home "  chmod +x $(shq "$_dir/$6") && ln -sf $(shq "$_dir/$6") $(shq "$local_bin/${6##*/}")"
+    _do="mkdir -p $(shq "$_dir") $(shq "$local_bin") $(shq "$cache") && $(fetch_line "$_file" "$3")"
+    _do="$_do && printf '%s  %s\\n' $5 $(shq "$_file") | sha256sum -c - && tar -xzf $(shq "$_file") -C $(shq "$_dir")"
+    add_home "$_do && chmod +x $(shq "$_dir/$6") && ln -sf $(shq "$_dir/$6") $(shq "$local_bin/${6##*/}")"
 }
 
 pwsh_arch=''; gh_arch=''; pwsh_sum=''; gh_sum=''
@@ -377,7 +376,10 @@ fi
 
 case ":$PATH:" in
     *":$local_bin:"*) ;;
-    *) line warn "$local_bin is not on the PATH: most distributions' ~/.profile adds it at the next login once it exists" ;;
+    *) line warn "$local_bin is not on the PATH: most distributions' ~/.profile adds it at the next login once it exists"
+       # the gestures below start pwsh and gh from there, in this shell (start.sh prints the same line)
+       # shellcheck disable=SC2016  # printed as it is typed
+       [ -z "$home_steps" ] || add_home 'export PATH="$HOME/.local/bin:$PATH"' ;;
 esac
 
 # the alerts pass's scheduler: a systemd user timer kept running by lingering, else the crontab
@@ -425,7 +427,8 @@ if [ -n "$root_pkgs" ] || [ -n "$root_extra" ]; then
     if [ -z "$_install" ] && [ -n "$root_pkgs" ] && [ "$pm" != brew ]; then
         echo
         echo "== 1. As root: no package manager known here =="
-        echo "install these packages with your distribution's package manager: $root_pkgs"
+        # start.sh reads this line, and it may be pasted by mistake: no quote in it
+        echo "install these packages with the package manager of your distribution: $root_pkgs"
     fi
     _cmd=$_install
     [ -n "$root_extra" ] && _cmd="${_cmd:+$_cmd && }$root_extra"
@@ -459,6 +462,16 @@ say() { printf '   %s\n' "$1"; }
 echo
 echo "== The owner's gestures, in order (yours: a password, a secret, an account or a change of ~/.claude) =="
 
+# nothing to install, and yet what the lines below start is off this shell's PATH
+case ":$PATH:$home_steps" in
+    *":$local_bin:"*) ;;
+    *:) case "$gh_found:$pwsh_found" in *"$local_bin"/*)
+            echo "first, in this shell:"
+            # shellcheck disable=SC2016  # printed as it is typed
+            echo 'export PATH="$HOME/.local/bin:$PATH"' ;;
+        esac ;;
+esac
+
 if [ -n "$root_pkgs$root_extra" ] && [ "$pm" != brew ]; then
     gesture '[todo]' "sudo: the root line above, once (system packages${root_extra:+, then the lingering of the alerts pass})"
 else
@@ -475,8 +488,12 @@ gesture "$(mark $gh_ok)" "the GitHub login (a secret: typed by you, never stored
 if [ "$gh_ok" = no ]; then
     say "on your own PC:             gh auth login && gh auth setup-git"
     say "on a server or a container: a fine-grained token limited to this machine's repos, with an expiry, created by you"
-    say "                            on github.com; then, in bash, the line below: it waits, showing nothing; paste the token, Enter"
-    say "read -rs T && printf %s \"\$T\" | gh auth login --with-token && gh auth setup-git; unset T"
+    say "                            on github.com; then, in bash, the line below: paste the token when it asks (nothing shows),"
+    say "                            Enter; it asks again until it gets such a token, then says which login is in place"
+    # the same line as brain launch's (launch.py TYPE_TOKEN, which says why; a test compares them)
+    cat <<'EOF'
+   (unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "stty echo" EXIT; trap "" TSTP; stty -echo; while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; case $(gh api -i user) in *X-Oauth-Scopes*) echo "login: the WHOLE account";; HTTP/?.?" 200"*) echo "login: a fine-grained token";; *) echo "login: not known";; esac)
+EOF
 fi
 
 installed=no
@@ -489,7 +506,8 @@ if [ -n "${BRAIN_MACHINE:-}" ]; then
     say "BRAIN_MACHINE is set: the ledgers carry it"
 elif [ -n "$machine" ]; then
     say "first, name the machine before its first ledger line, in $login_name (what a login shell reads):"
-    say "printf '%s\\n' $(shq "export BRAIN_MACHINE=$machine") >> $(shq "$login_file") && . $(shq "$login_file")"
+    # a new line first: the file's last one may not end with one
+    say "printf '\\n%s\\n' $(shq "export BRAIN_MACHINE=$machine") >> $(shq "$login_file") && . $(shq "$login_file")"
 else
     say "first, name the machine before its first ledger line: the host name is not a plain name here;"
     say "run this again with --machine and the name you choose (letters, digits, '.', '_', '-')"
@@ -499,7 +517,9 @@ if [ -n "$personal" ] && [ ! -d "$personal" ]; then
 fi
 if [ ! -f "$engine_dir/packages/brain/installer/install.ps1" ]; then
     say "the engine at its tag (docs/install.md, Linux 2):"
-    say "git clone --branch $(shq "$tag") $engine_repo $(shq "$engine_dir")"
+    # not clone --branch: of a signed tag, git then warns that it « is not a commit », just before the tag is proven
+    # and a clone already there is kept: after a tag mistyped, the same line with the right one ends the job
+    say "{ [ -d $(shq "$engine_dir/.git") ] || git clone -n $engine_repo $(shq "$engine_dir"); } && git -C $(shq "$engine_dir") checkout -q $(shq "$tag")"
 fi
 if [ -n "$personal" ]; then
     say "its tag verified against your brain's keys:"
@@ -517,25 +537,29 @@ if have git && [ -n "$(git config --global user.name 2>/dev/null)" ] && [ -n "$(
 fi
 gesture "$(mark $git_ok)" "git's identity (your name on the commits)"
 if [ "$git_ok" = no ]; then
-    say 'git config --global user.name "Your Name"'
-    say 'git config --global user.email "you@example.com"'
+    say "one line, in bash, which asks for both:"
+    # the same line as brain launch's (launch.py TYPE_NAME; a test compares them)
+    cat <<'EOF'
+   (printf "Your name on the commits (Enter keeps the one set): "; read -r N; printf "Your e-mail on them (the same): "; read -r E; printf "Write [%s] [%s]? y, then Enter: " "$N" "$E"; read -r Y; if [ "$Y" = y ]; then [ -z "$N" ] || git config --global user.name "$N"; [ -z "$E" ] || git config --global user.email "$E"; fi; echo; git config --global user.name && git config --global user.email || echo "not done: git needs both")
+EOF
 fi
 
 gesture '[todo]' "the seat: this machine, its harness and the account it works on (brain seat says whether one is declared)"
-say "the plan, then the same with --apply in your own terminal (ACCOUNT: the account's alias, never an e-mail):"
-say "brain seat set ACCOUNT --default"
-say "brain seat set ACCOUNT --default --apply"
+say "the plan, then the same with --apply in your own terminal; an alias of yours for the"
+say "account in place of @ACCOUNT, the @ included (never an e-mail; as printed, it is refused):"
+say "brain seat set @ACCOUNT --default"
+say "brain seat set @ACCOUNT --default --apply"
 
 topic=no
 if [ -n "${BRAIN_NTFY_TOPIC:-}" ]; then topic=yes
-elif [ -r "$login_file" ] && grep -q '^[[:space:]]*export[[:space:]]\{1,\}BRAIN_NTFY_TOPIC=' "$login_file"; then topic=yes; fi
+elif [ -r "$login_file" ] && grep -q '^[[:space:]]*export[[:space:]]\{1,\}BRAIN_NTFY_TOPIC=.' "$login_file"; then topic=yes; fi
 armed=no
 [ "$topic" = yes ] && [ "$scheduler" = yes ] && armed=yes
 gesture "$(mark $armed)" "arming the alerts pass (the one schedule every machine gets)"
 if [ "$linger" = no ]; then say "lingering: in the root line of gesture 1"
 elif [ "$scheduler" = no ] && [ "$kernel" != Darwin ]; then say "a scheduler: the crontab, in the root line of gesture 1"; fi
 if [ "$topic" = no ]; then
-    say "the notification topic, a key: add the line export BRAIN_NTFY_TOPIC=<your topic> to $login_name yourself"
+    say "the notification topic, a key: add the line export BRAIN_NTFY_TOPIC= to $login_name yourself, your topic after the ="
 fi
 say "then the installer's -Apply again installs the schedule; brain schedule list shows it"
 

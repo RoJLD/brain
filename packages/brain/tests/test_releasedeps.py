@@ -6,7 +6,7 @@ import shutil
 
 import pytest
 
-from brain import config, engineclone, releasedeps
+from brain import closemerged, config, engineclone, releasedeps
 
 needs_git = pytest.mark.skipif(not shutil.which("git"), reason="git missing")
 
@@ -135,6 +135,24 @@ def test_what_cannot_be_read_holds_nothing_and_says_why(engine, monkeypatch):
     monkeypatch.setattr(engineclone, "find", lambda *a: (None, ""))
     gate = said(conf("v0.2.0"))
     assert gate.state == "off" and "no clone of acme/motor" in gate.error and "not checked" in gate.lines()[0]
+
+
+@needs_git
+def test_a_pin_git_would_read_as_an_option_never_reaches_it(engine, make_repo, tmp_path):
+    """A pin that looks like an option, now or in the file's history, is not passed to git: the gate says so instead."""
+    brain, _, conf = engine
+    asked = tmp_path / "asked"
+    (brain / config.FILE).write_text(conf(f"--output={asked.as_posix()}"), encoding="utf-8")
+    gate = releasedeps.read(brain)
+    assert gate.state == "unreadable" and "not a tag" in gate.error and "not checked" in gate.lines()[0]
+    assert not gate.holds(done("motor #4"), item())
+    make_repo.commit(brain, {config.FILE: conf(f"--output={asked.as_posix()}")}, "2026-11-10T12:00:00Z", "a bad pin")
+    make_repo.commit(brain, {config.FILE: conf("v0.2.0")}, "2026-11-11T12:00:00Z", "the pin back")
+    assert releasedeps.read(brain).state == "read"
+    assert not list(tmp_path.glob("asked*"))   # neither the pin's option nor the history's took effect
+    with pytest.raises(closemerged.CloseError, match="is not a tag"):   # each read by itself, whatever ran before it
+        releasedeps._numbers(engine[1], "-x")
+    assert releasedeps._arrived(engine[1], None, "-x") == {}
 
 
 @needs_git

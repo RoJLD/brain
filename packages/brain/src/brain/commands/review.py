@@ -26,13 +26,16 @@ USAGE = """\
                  finding lines: findings, fixed, contested, refuted, a refuted one never open), the note's finding
                  lines, its place, its high findings (--high, else the note's high lines). Refused while the worktree
                  holds a change HEAD lacks, and with --pr (a GitHub remote) unless the head is the PR's pushed head;
-                 the same note stamped on the PR's next head is a re-stamp of its round, not a new round
+                 the same note stamped on the PR's next head is a re-stamp of its round, not a new round. With --pr
+                 in a GitHub repo, also posted on the head as the commit status brain/review (its counts only),
+                 which the merge gate of another machine reads (exit 1 when gh cannot post it)
   brain review rounds PR [--rounds N] [--json]   the review rounds of a PR from its stamps (one per head: findings,
                  high, fixed, contested, open) and the stop rule: not converging when the high findings have not halved
                  over the last N rounds (default 3): ask the owner a structural decision instead of another round; it
                  says, never refuses (exit 0)
   brain review check HEAD [--pr N | --body FILE] [--base REF]   exit 0 when that head was reviewed, 1 when not (the
-                 merge gate's question); with the PR body, 1 also while a pinned decision the change touches (brain
+                 merge gate's question, of this machine's stamps: the brain/review status is the gate's alone); with
+                 the PR body, 1 also while a pinned decision the change touches (brain
                  adr pin, docs/pins.md) has no Keeps <ID or alias> line in it (a decision in force) or Overrides <ID
                  or alias>: why (one a later ADR supersedes; in a public repo's PR, its alias: brain adr pin --alias,
                  else pin-<8 hex>); without one, the pins touched are listed with their aliases and the stamp alone
@@ -128,6 +131,24 @@ def _stamp(args, repo: Path) -> int:
                      item=args.item or "", stream=args.stream or "", wave=wave, wave_id=wave_id, project=project,
                      repo_slug=_slug(repo) if args.pr else "", high=args.high, refuted=c["refuted"])
     _said(args, c, f, wave, note)
+    return _posted(args, repo, head, f)
+
+
+def _posted(args, repo: Path, head: str, f: Path) -> int:
+    """With --pr in a GitHub repo, the stamp posted on the PR's head as the commit status brain/review (the counts
+    only), so that a merger on another machine reads it (wi-brain-ship-stamps-across-machines); 1 when gh cannot:
+    the stamp stays this machine's."""
+    if not args.pr or not _github(repo):
+        return 0
+    slug = _slug(repo)
+    try:
+        review.post_status(slug, head, json.loads(f.read_text(encoding="utf-8")), repo)
+    except (review.ReviewError, OSError, ValueError) as exc:
+        print(f"brain review: the stamp is written here but not on GitHub ({exc}): a merger on another machine "
+              "does not see it (an earlier brain/review status of this head, if any, still says the earlier review); "
+              "run brain review stamp again once gh can post", file=sys.stderr)
+        return 1
+    print(f"review: posted on {slug}@{head[:12]} as the status {review.STATUS_CONTEXT}")
     return 0
 
 
@@ -266,7 +287,8 @@ def register(sub, ctx) -> None:
     pr.add_argument("--item", help="the item the PR delivers: its brief's « Invariants and failure modes to test » "
                                    "join the diff's in the packet")
     pr.add_argument("--json", action="store_true")
-    st = rv.add_parser("stamp", help="the review of HEAD ran: its counts (given, or the note's finding lines)")
+    st = rv.add_parser("stamp", help="the review of HEAD ran: its counts (given, or the note's finding lines); with "
+                                     "--pr in a GitHub repo, also posted on the head as the status brain/review")
     st.add_argument("head")
     st.add_argument("--findings", type=int, help="the confirmed findings (a refuted one is none); with --fixed, "
                                                  "else the note's finding lines count them")
@@ -276,7 +298,9 @@ def register(sub, ctx) -> None:
                                    "(« - high correctness A.b fixed: ... ») are the error score's rows and, without "
                                    "--findings and --fixed, the counts: findings, fixed, contested, refuted (never "
                                    "open); the same note on the PR's next head is a re-stamp, not a new round")
-    st.add_argument("--pr", help="the PR's number: a PR stamped on several heads counts once, its latest")
+    st.add_argument("--pr", help="the PR's number: a PR stamped on several heads counts once, its latest; in a "
+                                 "GitHub repo the stamp is posted on its head as the commit status brain/review "
+                                 "(its counts only; exit 1 when gh cannot post it)")
     st.add_argument("--item", help="the item the PR delivers: its wave (brain.waves) places the stamp")
     st.add_argument("--wave", help="the wave, when no item says it (X.Y.Z)")
     st.add_argument("--stream", help="the stream or lot the PR belongs to")

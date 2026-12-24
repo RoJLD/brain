@@ -37,14 +37,17 @@ USAGE = """\
                  the DDR as it would be written and writes nothing (--batch too)
   brain decision answer --batch @FILE|-|JSON [--via ask-tool --by {owner}]   a morning session's answers in one call:
                  {"<DDR id or question>": "<label>" | ["<label>"...] | {"choices", "other", "notes"}}; exact labels
-                 ("(Recommandé)" ignored, a multi_select's labels joined by ", "), {owner}'s own text only as
+                 ("(Recommandé)" ignored, a multi_select's labels joined by ", ") or an option's number (2, not "2"),
+                 the only way to name one of two that "(Recommandé)" alone tells apart; {owner}'s own text only as
                  {"other": "..."}; a BOM is fine; every key is checked before any DDR is written
   brain decision answer --captured [--session ID] [--no-merge] [--retries 3] [--dry-run]   the answers this
                  session's question tool captured (each tied to the DDR brain decision batch printed), recorded in a
                  worktree, one PR, merged with its retries; an answer whose DDR only the asking session's branch
                  holds (asked there, not merged yet) is committed and pushed on that branch, whose PR carries it,
-                 both in one run (--dry-run says where each goes); in an agent's session an answer relayed by a
-                 message is never recorded (apply it, then ack)
+                 both in one run (--dry-run says where each goes); its commits hold the DDRs answered alone, never a
+                 file the refresh rewrote; refused with an engine other than engine.pin; an answer whose DDR the
+                 default branch removed or renamed cannot be recorded: said once with the answer (exit 1), retired;
+                 in an agent's session an answer relayed by a message is never recorded (apply it, then ack)
   brain decision defaulted [--all] [--apply] [--seen [ID...]] [--on-main] [--json]   the review list: the decisions
                  taken by default, the provisional ones, the reversed ones (reverse one: answer ID <option> --again);
                  --apply and --seen never write a main checkout on main unless --on-main
@@ -697,12 +700,14 @@ def register(sub, ctx) -> None:
     dw.add_argument("--batch", metavar="@FILE|-|JSON",
                     help="a session's answers, {id or question: label, labels or {choices, other, notes}}: @FILE, a "
                          "file path, - (stdin) or the JSON itself (brain decision batch prints the questions); "
-                         "exact labels, free text only as {\"other\": ...}; a BOM is fine")
+                         "exact labels or an option's number (2, not \"2\"), free text only as {\"other\": ...}; a "
+                         "BOM is fine")
     dw.add_argument("--at")
     # the answers' lane (wi-brain-answers-lane): the capture of the question tool, recorded in one PR
     dw.add_argument("--captured", action="store_true",
                     help="record the answers this session's question tool captured, in a worktree and one PR, "
-                         "merged with its retries")
+                         "merged with its retries; its commits hold the DDRs answered alone; refused with an engine "
+                         "other than engine.pin")
     dw.add_argument("--session", help="--captured: the asking session (default: this one, CLAUDE_CODE_SESSION_ID; "
                                       "in the owner's terminal, every session's)")
     dw.add_argument("--no-merge", action="store_true", help="--captured: open the PR, do not merge it")

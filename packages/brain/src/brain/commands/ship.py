@@ -25,7 +25,7 @@ USAGE = """\
                         (exit 1 and its holder when another merger holds it; a stale one broken), then each queued PR
                         in order: the merge gate (its fresh check answered by the catch-up, a no-CI repo's ci by the
                         local checks below; a CI check still running on the head, nothing else blocking, awaited for
-                        config.json merge.ci_wait_seconds at most, default 600, then refused naming it; --no-wait:
+                        config.json merge.ci_wait_seconds at most, default 2700, then refused naming it; --no-wait:
                         refused at once; a fork PR or a branch that is the base refused), main merged in, the
                         views regenerated once and brain check (then put back as main has them: the PR carries
                         none), merge-check, the targeted tests (--strict); a
@@ -45,7 +45,11 @@ USAGE = """\
                         goes one by one), proved once on the train's head (the views and the store, the targeted
                         tests --strict) and merged together at their own heads, no push and no CI run per PR, the tip
                         and each merged tree checked; a red proof bisects to the guilty PR (failed), the prefix before
-                        it merged, the rest the next train; then one by one what no train took
+                        it merged, the rest the next train; then one by one what no train took. The full suite is not
+                        run again on a tree whose proof ran the whole of it. Each test run goes on several
+                        processes when pytest-xdist is there (half the logical processors, 8 at most); a run
+                        red on several runs once more on one process, which decides (it stays red when that
+                        one finds no test slot or does not answer)
 """
 
 
@@ -83,6 +87,19 @@ def _list(args) -> int:
     return 0
 
 
+def _to_nowhere(out) -> None:
+    """``out``'s file descriptor pointed at the null device: what is said next, and Python's flush at its exit, no
+    longer meet the reader that left."""
+    import contextlib
+    import os
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(fd, out.fileno())
+        finally:
+            os.close(fd)
+
+
 def _run(args) -> int:
     from .. import filelock, ship
     if args.dry_run:
@@ -90,7 +107,18 @@ def _run(args) -> int:
         _out(args, {"dry_run": True, "plan": lines}, lines)
         return 0
     from .. import merger
-    say = (lambda line: print(line, file=sys.stderr)) if args.json else print
+
+    def say(line: str) -> None:
+        """A progress line, flushed: a run read through a file or a pipe shows each step as it ends. A reader that is
+        gone (``| head``) never stops the merger between a merge and its record, nor does a disk full for a moment (the
+        queue file holds the results)."""
+        out = sys.stderr if args.json else sys.stdout
+        try:
+            print(line, file=out, flush=True)
+        except (BrokenPipeError, ValueError):
+            _to_nowhere(out)
+        except OSError:
+            pass
     elsewhere = merger.merges_nothing()   # central mode (wi-brain-ship-lock-repo): the merger alone runs
     if elsewhere:
         return _fail(args, f"the merger does not run here: {elsewhere}")

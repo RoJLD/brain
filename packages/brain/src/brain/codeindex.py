@@ -334,6 +334,9 @@ def _entry(entries: list | None, ix: Indexer, name: str) -> dict | None:
     return next((e for e in entries or [] if isinstance(e, dict) and e.get("path") == ix.target(name)), None)
 
 
+UNLISTED = "GitNexus did not say whether it still lists it"   # brain.status, brain.alerts: it was asked
+
+
 def state(ix: Indexer, r: Repo, rec: dict | None, entries: list | None) -> State:
     """The state of ``r``'s index; GitNexus's registry is checked when ``entries`` is not None."""
     branch, sha, why = head(r)

@@ -26,9 +26,10 @@
                    -Extras tui adds the cockpit's Textual app (brain tui; without it brain tui draws its text view).
       verify       before the install, the pin's tag fetched alone into a temporary repo and checked with git
                    verify-tag against the personal brain's allowed_signers (brain identity allowed-signers --write:
-                   members.yaml's releaser keys); after pip, the commits it recorded are checked against the verified
-                   one (a tag moved meanwhile). Said either way, with whether this installer runs from the signed
-                   commit (its own folder's HEAD: a check inside the tag's code cannot vouch for that code, so a
+                   members.yaml's releaser keys; a brain that names no releaser of its own copies the one published at
+                   the engine repository's root, SECURITY.md); after pip, the commits it recorded are checked against
+                   the verified one (a tag moved meanwhile). Said either way, with whether this installer runs from the
+                   signed commit (its own folder's HEAD: a check inside the tag's code cannot vouch for that code, so a
                    brain's bootstrap that clones the engine verifies the clone before running it; docs/identity.md);
                    config.json engine.verify_tags: true refuses a tag unsigned, signed by another key or that cannot be
                    verified (docs/release.md). -Engine installs what it names, unchecked.
@@ -352,7 +353,7 @@ function Test-TagSignature([string]$url, [string]$tag, [string]$allowed) {
     $result = [pscustomobject]@{ status = 'unverifiable'; tag = $tag; signer = ''; commit = ''; why = '' }
     if (-not $allowed -or -not (Test-Path -LiteralPath $allowed)) {
         $result.status = 'no-signers'
-        $result.why = 'no allowed_signers beside config.json (brain identity allowed-signers --write)'
+        $result.why = 'no allowed_signers beside config.json (brain identity allowed-signers --write, or a copy of the one the engine publishes: SECURITY.md)'
         return $result
     }
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("brain-tag-" + [guid]::NewGuid().ToString('N').Substring(0, 12))

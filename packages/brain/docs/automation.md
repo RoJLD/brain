@@ -178,6 +178,7 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `queue-apply` | terminal | ask | ask | | `brain queue apply` |
 | `uninstall` | terminal | manual | manual | | `brain uninstall --apply` |
 | `task-owner` | terminal | manual | manual | | `brain task add`, `brain task done`, `brain task defer` (an agent proposes a task by a pull request, never ticks, moves or drops one) |
+| `owner-profile` | terminal | manual | manual | | `brain owner set`, `brain owner pushback` (an agent proposes a change of the card as a decision, `brain owner propose`, never the push-back's) |
 | `handover-root` | terminal | manual | manual | security-settings | `brain handover root` |
 | `remote-control` | harness | manual | manual | security-settings | |
 | `permission-mode` | harness | manual | manual | security-settings | |

@@ -52,6 +52,8 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain task add` | tasks | refuses | refuses (its own check: an agent proposes a task by a pull request) |
 | `brain task done` | tasks | refuses | refuses (its own check: an agent never ticks a task) |
 | `brain task defer` | tasks | refuses | refuses (its own check: an agent never moves a task's dates) |
+| `brain owner set` | profile | refuses | refuses (its own check: a session asks for a change of the card, `brain owner propose`) |
+| `brain owner pushback` | profile | refuses | refuses (its own check: a session never quiets what pushes back on it) |
 | `brain release tag` | release | refuses (never queued: it needs the owner's terminal) | refuses (its own check, after its plan; `--json` too) |
 | `install.ps1 -Apply` | installer | refuses when permissions.yaml declares `installer` | not the engine's |
 | `age -d` (or `--decrypt`; `rage` too) | keys | refuses, queued (it decrypts: T05) | not the engine's |
@@ -1017,7 +1019,7 @@ Override, the owner's: `BRAIN_GUARD_ALLOW=generated` (or `generated:views`).
 
 ## A public repo's commits, a chained push, heredocs
 
-Three guards the lessons registry asked for (`brain lessons --follow`), and an advice:
+Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
 
 - **The private text a push sends** (`public:private-text`, advice, never a refusal; wi-brain-private-text-prepush):
   a `git push` to a repo of `public.repos` that the guards let through is compared, by its added lines that the
@@ -1040,6 +1042,58 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   stages (untracked ones too, but not after `git add -u` or `-p`), each by its path in the repo, so `public.allow`
   matches from a subfolder. Override, the
   owner's: `BRAIN_GUARD_ALLOW=public:commit`.
+- **The text a session writes to a public repo** (`public:message`, `brain.publictext`, over `brain.calltext`'s
+  model of the call; wi-brain-owner-name-in-public):
+  **off by default**: the owner turns it on with `"message_guard": true` in config.json's `public`, once every machine
+  runs an engine that knows the key (an older one notes it, and refuses it in CI). It makes the same line checks on
+  what no file holds, in the call that writes it: the message of a `git commit`, `commit-tree`, `merge`, `tag` or
+  `notes` in such a checkout (one a `git rebase --exec` runs too), and the title, body, comment, notes, description or
+  home page of a `gh pr` (create or new, edit, comment, review, merge, close, reopen, revert), `gh issue` (create or
+  new, edit, comment, close, reopen), `gh release` (create or new, edit), `gh label` (create, edit: its new name too)
+  or `gh repo edit` on a repo of `public.repos`: the pull request's or issue's URL when one is given, else `-R`, else
+  `GH_REPO`, else the checkout's. Of `gh api`, it reads the fields `title`, `body`, `description`, `homepage`, `name`,
+  `message`, `commit_title` and `commit_message`, a nested one too (`comments[][body]`), and `--input`'s file whole, its
+  names included, for the repo its path names, and a GraphQL mutation. When the repo cannot be known (`-R "$(...)"`, a
+  mutation's), the text is held to the rules of each public repo it may be. `brain check
+  --public --history` reads a message only before the push, when changing it takes making the commit again, and `brain
+  merge-ready` a pull request's text only once it is published (the lesson les-brain-owner-name-in-public regressed
+  that way).
+  - Read: the option's value and the file it names (`-F`, `--body-file`), wherever the call takes them from: a variable
+    it set (an assignment, `read`, `printf -v`, PowerShell's `$body = ...`) or the environment holds, what `$(...)`,
+    backticks, `<(...)` or PowerShell's `(...)` prints, stdin (a pipe, a heredoc, a here-string, `<`, also through
+    `xargs`), bash's `${N:-x}`, `${N/A/B}`, an array's words and a `for` loop's, and a file as the call's
+    earlier commands leave it, whatever its spelling (`>`, `tee`, `cp`, `mv`, `ln`, `Set-Content`, `Add-Content`,
+    `Out-File`, `Copy-Item`), and what PowerShell's `ForEach-Object { ... }` makes of a pipe's text (what `Where-Object
+    { ... }` keeps of it is not known). A path may come from `pwd`, `dirname`, `basename`, `mktemp`, `Join-Path`, `git
+    rev-parse --show-toplevel`, `--git-dir` or `--git-path`. A literal text replaced by the call is replaced here too
+    (`s/A/B/` of `sed` and `perl -p`, `-replace`, `.Replace`), so a call that takes the name out, then writes the text,
+    passes. A literal `\n`, `\t` or `\r` (PowerShell's `` `n ``) counts as white space. A heredoc that feeds something
+    else is not read, nor the command itself, whose paths may name a private repo.
+  - When the source cannot be known, what it may be is read, and the refusal says « it may be »: for a program that
+    makes or changes the text (`tr`, `python3 - <<EOF`, a `sed` script of another kind), the texts the call gave it
+    and, when it changes a file (`sed -i`), that file as it was; for a part or another case of a variable (`${N:0:7}`,
+    `${N^^}`), the variable; for a file whose name is not known, the files the call wrote and its heredocs; for a
+    variable neither the call nor the environment sets, its heredocs. When that program takes the private term out, run
+    it first, in a call of its own. A count or a hash (`wc`, `grep -c`, `sha256sum`) holds no text.
+  - The texts of one call are read up to 4 million characters in all; past it (a variable that doubles) they cannot be
+    known either.
+  - A `gh` text may name the personal graph's ids, as `brain merge-ready` lets it: a `Contract:` line has to name its
+    ADR. The owner's name needs no entry in `public.deny`: `identity.owner` gives it, unless `public.derive` leaves
+    `people` out.
+  - Not read, and left to those two checks: a message typed in an editor, one taken from another commit (`-C`,
+    `--fixup`, `--fill`), `--template` and `--recover`; what a program prints or writes from a source outside the call
+    (`grep`, `awk`, `jq`, `cut`, `dd` or another `sed` script that prints a file the call did not write, a script,
+    `python3 -c`, .NET's `[IO.File]`), nor from a `<(...)` given to it as its file (`awk 1 <(...)`); options held in an
+    array (`gh pr create "${ARGS[@]}"`); a command run by a script, over ssh or by an alias of git's or gh's; a variable
+    an earlier branch of an `if` set, what a loop, an `if` or a function prints, a function's arguments, `exec`'s
+    redirections, PowerShell's loops, splatting and `Set-Variable`; a file that is no regular one (a FIFO, a device) or
+    holds more than a million characters; a repo `GIT_DIR` names, a commit in a folder or a worktree the same call makes
+    (`git worktree add ../wt && cd ../wt && git commit`); names (an author, a branch, a tag, a new label, a
+    milestone, a release's asset); and `gh gist`, `gh project`, `gh repo create`, `gh workflow run` and `gh variable`.
+    The guard is for what is written without a thought: a text disguised on purpose passes (a program's name built from
+    variables, look-alike letters, invisible characters).
+
+  Override, the owner's: `BRAIN_GUARD_ALLOW=public:message`.
 - **The boundary at the commit** (`public:boundary`; wi-brain-staged-boundary-check): in a checkout with a
   `boundary.yaml` at its top (a personal brain, a hub app: `brain boundary`), whatever its remote, a `git commit`
   is refused when what it records holds a file no rule of `boundary.yaml` classifies, an engine file that gains a
@@ -1056,14 +1110,15 @@ Three guards the lessons registry asked for (`brain lessons --follow`), and an a
   2026-11-04 REVERSAL of the internal-error policy, for these checks only). They refuse every `git commit` and
   `git push`, whatever the repo, while the configuration they read is unexpected, the reason naming the fix:
   `config.json` unreadable or not an object (fix it: `brain config --check`), `public` or one of its keys (`repos`, `deny`, `allow`,
-  `patterns`, `refuse`, `deny_from_tree`, `derive`, `public_names`) of another type (`brain config --keys`), with `public.deny_from_tree` on a
-  `scopes.yaml` or a `projects.yaml` that cannot be read (the generated deny list would miss terms), a registry
-  `public.derive` reads that raises (brain.denylist: the derived terms would be missing), a `v` that is not a whole number, or above the one the engine reads (`brain update`), `$BRAIN_CONFIG` naming no file, or no
-  `config.json` found although `$BRAIN_PERSONAL` or `<BRAIN_HOME>/personal.json` names a personal brain (a renamed or
-  moved folder: point the pointer at the main checkout, `install.ps1 -Apply`). An unknown key never refuses (a newer
-  brain's, kept). `guard.sh` refuses them as well when it finds no Python, or the one it finds cannot import brain (a
-  missing or broken venv): « the guards cannot run ... brain update ». The SessionStart health says both: « The
-  public and secrets guards refuse every git commit and git push: ... » and « The brain guards cannot run ».
+  `patterns`, `refuse`, `deny_from_tree`, `message_guard`, `derive`, `public_names`) of another type (`brain config
+  --keys`), with `public.deny_from_tree` on a `scopes.yaml` or a `projects.yaml` that cannot be read (the generated deny
+  list would miss terms), a registry `public.derive` reads that raises (brain.denylist: the derived terms would be
+  missing), a `v` that is not a whole number, or above the one the engine reads (`brain update`), `$BRAIN_CONFIG` naming
+  no file, or no `config.json` found although `$BRAIN_PERSONAL` or `<BRAIN_HOME>/personal.json` names a personal brain
+  (a renamed or moved folder: point the pointer at the main checkout, `install.ps1 -Apply`). An unknown key never
+  refuses (a newer brain's, kept). `guard.sh` refuses them as well when it finds no Python, or the one it finds cannot
+  import brain (a missing or broken venv): « the guards cannot run ... brain update ». The SessionStart health says
+  both: « The public and secrets guards refuse every git commit and git push: ... » and « The brain guards cannot run ».
   Override, the owner's: `BRAIN_GUARD_ALLOW=public:config` (not for guard.sh's refusal, which runs without Python).
 - **An internal error fails closed on what is protected** (threat T29, wi-brain-guard-error-fail-closed). A check
   that raises, or the guard itself, goes to `ledger/errors.log` and refuses what the floor and the owner-only registry
@@ -1280,6 +1335,9 @@ optional):
   and `sessions`, less the coordinator's own session, and by `app_starts_per_message`. When the app changes its limits,
   the owner changes these two.
 
+`allow_scope` (`machine`, the default, or `account`) says where `brain usage allow` holds (« One lift for the
+account's machines », below).
+
 ### Reading it
 
 ```bash
@@ -1309,9 +1367,94 @@ owner wrote meanwhile is kept), is a line of the guards ledger (`"guard": "usage
 and each call it lets through one more (`"decision": "overridden"`, `"by": "allow"`). An `allow.json` written by
 0.5.0 (no `checks`) lifts every check but `stale` until it ends.
 
-The guards refuse `brain usage allow` to a session, and any write of its file (`<BRAIN_HOME>/usage/allow.json`).
+The guards refuse `brain usage allow` to a session, and a write that names its file (`<BRAIN_HOME>/usage/allow.json`):
+by an edit tool, or by a shell command the guards read as a write (a redirection, `cp`, `mv`, `rm`...) with the file's
+own path. A command that reaches it another way passes: its folder (`rm -rf <usage>`, `cp allow.json <usage>/`), a glob
+(`rm <usage>/allow*`), a link to the folder.
+They refuse `brain owner pushback` too, a write of its file (`<BRAIN_HOME>/owner/pushback.json`) and a move or a removal
+of its folder, category `profile`: not on a floor-only machine, since the switch lifts no guard.
 `BRAIN_GUARD_ALLOW=usage` in Claude Code's environment lifts every check, for every session started with it;
 `BRAIN_GUARD_ALLOW=usage:CHECK` that one only.
+
+### One lift for the account's machines (`usage.guard.allow_scope`)
+
+The quota is the account's, while `allow.json` is one machine's: with the default, `"allow_scope": "machine"`, the
+owner types the lift on each machine. With `account`, one `brain usage allow` holds on every machine of the brain:
+
+```json
+{"usage": {"guard": {"allow_scope": "account"}}}
+```
+
+- **What carries**: the checks that measure the account's quota: `critical`, `warn` (the windows' percent) and
+  `wave_quota` (the week's forecast at its reset, the same week whichever machine asks). Never `memory`, `sessions`
+  nor `brainstorms`, which measure one machine, nor `streams`, which counts one master's children on it: an allow of
+  these alone sends nothing.
+- **Whose account**: the line names the alias of the default seat of the machine it was typed on (`brain seat`,
+  `machine.json`), and a machine whose default seat names another account ignores it, an end too. A machine that
+  declares no seat cannot tell: it takes every line, and every machine takes its lines. So a brain whose machines are
+  on several Claude accounts declares their seats before it sets `account`. This machine's `allow.json` says its account
+  too: once the default seat names another one, the quota checks it lifts are ignored, and never sent on.
+- **The end**: each check has its own, the same on every machine, 24 hours after it was allowed at most (on the machine
+  it was typed on too, once sent). An allow adds to the lift in force, the other machines' too, never lengthens a check
+  it does not name (`--check critical --hours 2`, then `--check wave_quota --hours 5`, still ends `critical` after 2
+  hours) and never shortens one it names. One exception: an allow typed while the other machines' lifts cannot be read
+  (the fetch failed, the push passed) replaces them, and the command says so. An allow that could not be sent keeps in
+  this machine's `allow.json` what it says is lifted, the other machines' part too, as long as that file lasts (with
+  checks of this machine's own in it, until theirs). The machine's own checks share that file's one end: `memory`
+  allowed for an hour while the file lifts `critical` for twelve lasts twelve hours, and the command says that end. With
+  `allow_scope` put back to `machine`, the quota checks the file names, another machine's too, are lifted here until
+  that end as well: `brain usage allow --hours 0` on the machine ends them.
+- **Ending it**: `brain usage allow --hours 0` ends the account's lift everywhere, whichever machine it is typed on; on
+  the others, an allow of their own checks stays. The newest word decides, by its time. An end that a machine has read
+  or that was typed on it is kept there for good (`<BRAIN_HOME>/usage/allow-ended.jsonl`), one dated ahead as soon as
+  it is read (the hook: the 20 newest at each reading), to count at its hour: nothing allowed before it holds on it
+  again, whether the lift arrives late, a machine that has not read the end sends it again with an allow of another
+  check (the line says when each check was allowed), or the end's line, key or branch goes away. So an end that could
+  not be sent holds on its machine, and on the others once a later push carries it; until then an allow typed elsewhere
+  may say a check is lifted that the machine of the end refuses.
+- **How it travels**: the command writes `allow.json` first (or, for an end, notes the end and removes it), then a
+  signed line on this machine's branch of the seat stream (`brain.allow/v1`, [formats.md](formats.md),
+  [messages.md](messages.md#the-stream)), and pushes it. It says which machines will see it and until when each check
+  is lifted, or why it could not be sent and that the lift holds on this machine only. It needs what `brain msg`
+  needs: a remote and each machine's signing key declared in `coordination.stream.keys`.
+- **How it is read**: the governor's hook reads what is on disk, and only when a quota check holds. When the last fetch
+  is a minute old it starts one in the background, at most once a minute: a call about to be stopped waits 3 seconds for
+  it at most (calls made meanwhile wait for the same one), a call let through does not wait. So **after an end typed
+  elsewhere, the first call that looks may still go through**, however old the end is: it starts the fetch, and the
+  calls made once it is read are refused. The whole look, git and that wait included, gets 5 seconds. A ledger that
+  another process holds locked comes on top: half a second to note an end read for the first time, and up to 5 seconds
+  for each line of the guards ledger, as in any decision that writes one.
+- **What counts for nothing**: a line that is unsigned, badly signed, of a machine with no declared key, malformed, of a
+  later version, dated more than 5 minutes ahead, or that ends before it starts; each is judged alone. After 20
+  signatures that do not verify on a machine's branch, a lift older than them is not believed. With no network, no
+  stream or no key, or on any error, this machine's `allow.json` and the ends it knows decide alone, as with `machine`.
+- **Clocks**: the machines' clocks must agree to 5 minutes. Past that, `--hours 0` still ends the lifts of a machine
+  whose clock is ahead (it sends one more line for each, dated as that lift, for the 20 newest; typed again, for
+  the next 20), a machine whose clock is behind waits for the hour of a line (less 5 minutes) before it counts, and the
+  command names the machine and the gap. An end dated ahead ends at its hour whatever was allowed before that hour, an
+  allow typed after the end too: such an allow says until when it holds at most, and by whose clock; typed again then,
+  it holds. An end typed while the other machines' lifts cannot be read says so, sent or not: a lift dated ahead that it
+  has not read may still hold.
+- **What says it**: a refusal or a question of a quota check names the other machine's lift that does not cover it, or
+  its end; `brain usage guard` has an `account` line, with each check's own end, and leaves these checks out of its
+  `override` line; the guards ledger has a line when another machine's lift or its end is first read (`"check":
+  "allow"`, `from`, `until`, `reason`; one for each call that reads it at the same moment; none for a lift already
+  over), and each call it lets through carries `lift` (`from`, `since`, `until`, `reason`). The reason travels in clear
+  on the stream's remote, screened as a message's subject is, at both ends.
+- **What it costs**: nothing while no quota check holds; when one does, about 0.2 s more for that call (the stream's
+  modules loaded, a signature checked), and the wait above.
+
+**What the signature proves, and what it does not.** An agent's session can use its machine's stream key (that is how it
+writes a message), so the signature proves the machine, not the owner. What protects a carried lift is what protects
+`allow.json`: the guards refuse `brain usage allow` to a session, and a write that names one of the files that say what
+is lifted here (`allow.json`, `allow-ended.jsonl`, and in `<BRAIN_HOME>/stream/<key>/` the derived `allow.json` and what
+is in `repo.git`), within the limits said above for `allow.json`: a write by the folder, a glob or a link passes, and so
+does git run on `repo.git` itself; no other command writes such a line (`brain msg` and `brain stream` write other
+files, under another signature), and `brain usage allow` sends nothing from an agent's session. It holds against a
+mistake, not against a script that calls the engine or signs a line itself; such a script would now reach the other
+machines too. So what a carried lift can do is bounded: the quota checks only, 24 hours at most whatever the line
+claims, only from the machines config.json names, and only for a brain that opted in.
+Before setting it, install this engine on every machine: an older one knows neither the key nor the line.
 
 ### Not applied here
 
@@ -1340,7 +1483,8 @@ U+0085), `~` alone or before a `/` as the user's folder (`~x/y` and `~\y` are na
 variable expanded, and on Windows Git Bash's `/c/x` as `C:/x` (a lone `/c` is `\c`), the call's working folder too
 (`brain.guards.tool_path`).
 Every guard that judges an edit's path reads it so: the production checkouts, the owner guard's override files (the
-usage allow file, the chain roots, the desktop app's session files) and the locked floor's config.json.
+usage allow file, the chain roots, the desktop app's session files), the push-back's switch and the locked floor's
+config.json.
 
 The refusal names the owner and the key; `BRAIN_GUARD_ALLOW=owner` (or `owner:token`) lifts it for the owner. Nothing
 is queued: the owner reads their own token in their own terminal.
@@ -1389,8 +1533,8 @@ of the token's folder is refused even when it only counts (`ls ~/.brain/ipc | wc
 ## Text copied from a private repo
 
 `brain check --public --history` (`brain.privatecopy`, `wi-brain-public-check-host-and-private-text`), whose stamp the
-push guard asks, refuses a passage of a private repo in what leaves for a public one: the lines the commits to push
-add, their messages, and the PR's title and body (the branch's open PR, or `--pr-body FILE` before it is opened).
+push guard asks, refuses a passage of a private repo in what leaves for a public one: the lines the branch's commits
+(beyond the remote's default branch, pushed or not) add, their messages, and the PR's title and body (the branch's open PR, or `--pr-body FILE` before it is opened).
 
 - **Compared with** the repos of the registry's projects that are on this machine (an entry brain skips, read only or
   with a typo, included), but the public repo itself, the repos whose `origin` is in `public.repos`, those named in

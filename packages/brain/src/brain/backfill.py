@@ -12,7 +12,17 @@ For each main transcript under the projects folder (``paths.projects_dir``) whos
   ``update``, one whose transcript grew since is rewritten, keeping its summary when it differs from its title and
   every id it listed.
 Every record is secret-scanned and validated before it is written; a second run on the same transcripts writes
-nothing.
+nothing but what git was too slow for the first time.
+
+On a loaded machine a git lookup may not end in its time (``actions.GitTimeout``): the action it would have confirmed
+is left out whole and counted (``ar-late``), and its session's SR waits for a later run too (``sr-late``), so that it
+is not closed without what the next run finds; a session quiet for ``LATE_DAYS`` waits no more (a repo that never
+answers would hold it for good), and an action found for it afterwards joins its SR. The report says how many, and
+which lookups. A commit the live hook recorded without items is completed on its way to the records
+(``actions.completed``): git may have been too slow for it then. It waits as long as git is too slow for a checkout that
+may hold it; one that git does not name in time is that of the repo its own files name (``actions.name_in_files``), so a
+registered repo that never answers holds no other repo's commit. One that ``brain record ar --import`` took to the
+records before stays without: an AR written is never changed.
 """
 
 from __future__ import annotations
@@ -27,6 +37,8 @@ from pathlib import Path
 from . import actions, paths, projects, provenance, records, transcript
 
 QUIET_HOURS = 12
+LATE_SHOWN = 3  # the late git lookups the report names
+LATE_DAYS = 7  # a session quiet for longer is closed though an action of its still waits for git
 _ITEM_RE = re.compile(r"^(wi|ms|spec)-[a-z0-9-]+$")
 _TS_TYPES = ("user", "assistant", "attachment", "system")  # the records SessionStats takes its times from
 
@@ -61,7 +73,10 @@ def known_repos(root: Path) -> list[Path]:
             if rel:
                 folders.append(Path(os.path.normpath(p.root / str(rel))))
         for d in folders:
-            top = actions.git(d, "rev-parse", "--show-toplevel") if d.is_dir() else ""
+            try:
+                top = actions.git(d, "rev-parse", "--show-toplevel") if d.is_dir() else ""
+            except actions.GitTimeout:
+                top = str(d)   # too slow to say: the folder itself, whose history is read (or late) in its turn
             if top and Path(top) not in out:
                 out.append(Path(top))
     return out
@@ -126,11 +141,19 @@ def _put_after(rec: dict, key: str, value) -> dict:
     return out
 
 
+class Report(dict):
+    """The counts per month, and ``late``: the git lookups that did not end in time."""
+
+    def __init__(self, counts: dict[str, Counter], late: list[str]) -> None:
+        super().__init__(counts)
+        self.late = late
+
+
 def run(root: Path, since: str = "", until: str = "", quiet_hours: float = QUIET_HOURS, subagents: bool = True,
         ledger: bool = True, update: bool = False, dry_run: bool = False,
-        now: datetime | None = None) -> dict[str, Counter]:
+        now: datetime | None = None) -> Report:
     """Backfill; the counts per month (of the SR's start, of the AR's time): sr, sr-kept, sr-live, sr-stale,
-    sr-updated, ar-<kind>, ar-known, ar-unpublished."""
+    sr-updated, sr-late, ar-<kind>, ar-known, ar-unpublished, ar-late."""
     b = _Backfill(root, update=update, dry_run=dry_run)
     sessions, stats_of = _sessions(main_transcripts(since, until), subagents)
     # ARs: the ledger first (live capture, richer), then each transcript and its subagents
@@ -147,8 +170,13 @@ def run(root: Path, since: str = "", until: str = "", quiet_hours: float = QUIET
         if quiet and (now - quiet).total_seconds() < quiet_hours * 3600:
             b.report[(main.first_ts or "")[:7]]["sr-live"] += 1
             continue
+        long_quiet = bool(quiet) and (now - quiet).days >= LATE_DAYS
+        if long_quiet:
+            b.late_sessions.discard(sid)
+            if b.joined(sid, main):
+                continue
         b.session(sid, path, stats_of[sid], ddrs_by.get(sid), reasons.get(sid, ""))
-    return dict(b.report)
+    return Report(b.report, list(dict.fromkeys(b.late)))
 
 
 def _sessions(found: list[tuple[str, Path]], subagents: bool) -> tuple[dict[str, Path], dict[str, tuple]]:
@@ -205,22 +233,74 @@ class _Backfill:
             self.by_session[a["session"]["id"]].append(a)
         self.srs = {sr.get("session_id"): (f, sr) for f, sr in recs["sr"]}
         self.published: set[str] = set()
+        self.unnamed: list[Path] = []   # the known repos git did not name in time: no AR can be called unpublished
+        self.late: list[str] = []
+        self.late_sessions: set[str] = set()
+        self.fresh: dict[str, list[dict]] = defaultdict(list)   # session -> the ARs this run writes
 
     def publish(self, found_ars: list[list[dict]], sessions: dict[str, Path], subagents: bool) -> None:
         """Each session's transcript ARs (and its subagents') into ``found_ars``, the commits read against the known
         repos' history; then the published repos: a registered one, or one with a pull request (a scratch or test
-        repo's commits are left out)."""
-        repos = known_repos(self.root)
-        history = actions.History(repos, recorded=_commit_shas([*self.by_session.values(), *found_ars]))
-        for path in sessions.values():
-            ars = actions.from_transcript(path, history=history)
-            if subagents:
-                for f in transcript.subagent_files(path):
-                    ars += actions.from_transcript(f, agent=transcript.agent_type(f), history=history)
-            found_ars.append(ars)
+        repo's commits are left out). The sessions with an action git was too slow to confirm are noted."""
+        with actions.waiting(each=actions.REPLAY_S):
+            repos = known_repos(self.root)
+            history = actions.History(repos, recorded=_commit_shas([*self.by_session.values(), *found_ars]))
+            for sid, path in sessions.items():
+                known_late = len(history.late)
+                ars = actions.from_transcript(path, history=history)
+                if subagents:
+                    for f in transcript.subagent_files(path):
+                        ars += actions.from_transcript(f, agent=transcript.agent_type(f), history=history)
+                found_ars.append(ars)
+                if len(history.late) > known_late:
+                    self.late_sessions.add(sid)
+            named: dict[str, list[Path]] = defaultdict(list)
+            for r in repos:
+                try:
+                    named[history.name(r)].append(r)
+                except actions.GitTimeout as exc:
+                    self.unnamed.append(r)
+                    self.late.append(str(exc))
+            self.published |= set(named)
+            self._complete(found_ars, named, history)
+        for late in history.late:
+            self.report[late.at[:7]]["ar-late"] += 1
+            self.late.append(late.why)
         candidates = [a for ars in [*self.by_session.values(), *found_ars] for a in ars]
-        self.published = {history.name(r) for r in repos} | {a["repo"] for a in candidates
-                                                               if a["kind"] == "pr" and a.get("repo")}
+        self.published |= {a["repo"] for a in candidates if a["kind"] == "pr" and a.get("repo")}
+
+    def _complete(self, found_ars: list[list[dict]], named: dict[str, list[Path]], history: actions.History) -> None:
+        """The commits the hook recorded without items, not in the records yet, completed in place from their repo: a
+        known one (``named``), else one a command of the transcripts ran in. One git is still too slow for, or whose
+        repo may be the one it did not name in time (its own files do not say either), is left to a later run. A
+        checkout named by its files alone is asked first, once for all its commits, whether git answers there."""
+        bare = [(ars, a) for ars in found_ars for a in ars if a["kind"] == "commit" and a.get("source") == "hook"
+                and a.get("sha") and not a.get("items") and a["id"] not in self.have_ids and a.get("repo")]
+        tops, late = history.tops() if bare else ([], [])
+        late, sure = [*late, *self.unnamed] if bare else [], True
+        for top in tops:
+            try:
+                named[history.name(top)].append(top)
+            except actions.GitTimeout:
+                late.append(top)
+        silent = set()
+        for d in dict.fromkeys(late):
+            name = actions.name_in_files(d)
+            sure = sure and bool(name)
+            if name in {a["repo"] for _, a in bare}:
+                try:
+                    actions.git(d, "rev-parse", "--verify", "-q", "HEAD")
+                    named[name].append(d)
+                except actions.GitTimeout:
+                    silent.add(name)
+        for ars, a in bare:
+            i = ars.index(a)
+            try:
+                ars[i:i + 1] = actions.completed(a, named.get(a["repo"], []), sure and a["repo"] not in silent)
+            except actions.GitTimeout as exc:
+                del ars[i]
+                history.late.append(actions.Late(a["at"], "commit", str(exc)))
+                self.late_sessions.add(a["session"]["id"])
 
     def add(self, ars: list[dict]) -> None:
         """The ARs not recorded yet, of published repos, written (counted only, in a dry run)."""
@@ -229,6 +309,8 @@ class _Backfill:
             skip = self._skip(a)
             if skip:
                 self.report[a["at"][:7]][skip] += 1
+                if skip == "ar-late":
+                    self.late_sessions.add(a["session"]["id"])
                 continue
             fresh.append(a)
             self.have_ids.add(a["id"])
@@ -239,22 +321,43 @@ class _Backfill:
         for a in written:
             self.report[a["at"][:7]][f"ar-{a['kind']}"] += 1
             self.by_session[a["session"]["id"]].append(a)
+            self.fresh[a["session"]["id"]].append(a)
+
+    def joined(self, sid: str, main: transcript.SessionStats) -> bool:
+        """The actions this run found for a session whose SR stands, and their items, added to it: it was closed while
+        git was too slow for them. False when there is none."""
+        f, sr = self.srs.get(sid) or (None, {})
+        ars = [a for a in self.fresh.get(sid, []) if a["id"] not in (sr.get("actions") or [])]
+        if f is None or not ars or (self.update and (sr.get("end") or "") < main.last_ts):   # rewritten whole
+            return False
+        items = [i for a in ars for i in a.get("items", []) if _ITEM_RE.match(i)]
+        more = {"actions": [a["id"] for a in ars], **({"items": items} if items else {})}
+        self._write_sr({**sr, **more}, (f, sr))   # _merge keeps every id the SR had
+        self.report[(main.first_ts or "")[:7]]["sr-updated"] += 1
+        return True
 
     def _skip(self, a: dict) -> str:
-        """Why an AR is not written ('' when it is): an unpublished repo's, or one already recorded."""
-        if a.get("repo") and a["repo"] not in self.published:
-            return "ar-unpublished"
+        """Why an AR is not written ('' when it is): one already recorded, or an unpublished repo's (left to a later run
+        while a known repo's name did not come in time: it may be that one)."""
         fp = _fingerprint(a)
-        return "ar-known" if a["id"] in self.have_ids or (fp and fp in self.have_fp) else ""
+        if a["id"] in self.have_ids or (fp and fp in self.have_fp):
+            return "ar-known"
+        if a.get("repo") and a["repo"] not in self.published:
+            return "ar-late" if self.unnamed else "ar-unpublished"
+        return ""
 
     def session(self, sid: str, path: Path, stats: tuple, ddrs: list[str] | None, end_reason: str) -> None:
-        """A quiet session's SR: written when new, rewritten when ``update`` and its transcript grew, else kept."""
+        """A quiet session's SR: written when new, rewritten when ``update`` and its transcript grew, else kept; left
+        to a later run when an action of its waits for one."""
         main = stats[0]
         month = (main.first_ts or "")[:7]
         old = self.srs.get(sid)
         stale = old is not None and (old[1].get("end") or "") < main.last_ts
         if old and not (self.update and stale):
             self.report[month]["sr-stale" if stale else "sr-kept"] += 1
+            return
+        if sid in self.late_sessions:
+            self.report[month]["sr-late"] += 1
             return
         sr = self._record(sid, path, stats, ddrs, end_reason)
         if not old and records.record_path(self.root, "sr", sr) in self.refused_files:
@@ -285,7 +388,13 @@ class _Backfill:
 
 
 def _written(c: Counter) -> dict[str, int]:
-    return {k[3:]: n for k, n in sorted(c.items()) if k.startswith("ar-") and k not in ("ar-known", "ar-unpublished")}
+    return {k[3:]: n for k, n in sorted(c.items()) if k.startswith("ar-")
+            and k not in ("ar-known", "ar-unpublished", "ar-late")}
+
+
+def _left(c: Counter) -> str:
+    """What a run left to the next one because git was too slow: "2 action(s) and 1 session(s)", '' when nothing."""
+    return " and ".join(f"{c[k]} {what}" for k, what in (("ar-late", "action(s)"), ("sr-late", "session(s)")) if c[k])
 
 
 def format_report(report: dict[str, Counter], dry_run: bool = False) -> str:
@@ -298,10 +407,17 @@ def format_report(report: dict[str, Counter], dry_run: bool = False) -> str:
         lines.append(f"{month}: {c['sr']} SR written, {c['sr-updated']} updated, {c['sr-kept']} kept, "
                      f"{c['sr-stale']} stale, {c['sr-live']} live; {sum(_written(c).values())} AR written"
                      + (f" ({kinds})" if kinds else "") + f", {c['ar-known']} already recorded"
-                     + (f", {c['ar-unpublished']} of unpublished repos left out" if c["ar-unpublished"] else ""))
+                     + (f", {c['ar-unpublished']} of unpublished repos left out" if c["ar-unpublished"] else "")
+                     + (f", {_left(c)} left to the next run" if _left(c) else ""))
     n_ar = sum(_written(total).values())
     lines.append(("dry run: would write " if dry_run else "backfill: ")
                  + f"{total['sr'] + total['sr-updated']} SR, {n_ar} AR"
                  + (f"; {total['sr-stale']} SR older than their transcript (--update rewrites them)"
                     if total["sr-stale"] else ""))
+    late = getattr(report, "late", [])
+    if _left(total) or late:
+        lines.append((f"git too slow: {_left(total)} left to the next run (run it again): " if _left(total) else
+                      "git too slow, nothing left out: ")
+                     + "; ".join(late[:LATE_SHOWN]) + (f"; and {len(late) - LATE_SHOWN} more"
+                                                       if len(late) > LATE_SHOWN else ""))
     return "\n".join(lines)

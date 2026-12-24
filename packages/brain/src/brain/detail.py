@@ -8,9 +8,12 @@
               waits on it; an action's or a permission's ask; an item prop's text; a denied call's occurrences; the
               items and milestones it unblocks; how to answer it;
   frontier    an item (``item``): its full title, status and props, its spec sections (documented_in, specified_by),
-              its ADRs (decided_by), its PR, its code and tests, what it waits on and what waits on it;
+              its ADRs (decided_by), its PR, its code and tests, what it waits on, what waits on it and the sessions
+              that worked on it;
+  agenda      a task's item, as the frontier's, or its milestone (brain.agenda);
   milestones  a milestone's trigger and its items by status;
-  sessions    a session's plan step by step, folder, branch, model, context and budget, cost, transcript;
+  sessions    a session's plan step by step, folder, branch, model, context and budget, cost, transcript; the items it
+              worked on with their state and PR, and those of the sessions it started, by wave (brain.sessionwork);
   alerts      an alert's level, source, subject, since and full message, and the command for more;
   graphs      a graph layer's or an external graph's counts, freshness, the commands that write and regenerate it,
               and what reads it (brain.graphtab).
@@ -53,8 +56,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (cockpit, config, decisions, graph, graphtab, paths, plan, queue, resume, secretscan, status, timing,
-               transcript, update)
+from . import (cockpit, config, decisions, graph, graphtab, paths, plan, queue, resume, secretscan, sessions,
+               sessionwork, status, timing, transcript, update)
 
 LOG = "cockpit"  # <BRAIN_HOME>/ledger/cockpit-<month>.jsonl
 OUTPUT_MAX = 4000  # the end of a command's output kept in the log
@@ -139,10 +142,12 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
         d = _queue(r, p, st)
     elif name == "frontier":
         d = item(r["id"], p, st, row=r)
+    elif name == "agenda":   # a task: its item, or its milestone, as the frontier and the milestones show them
+        d = milestone(r["id"], p, st) if r.get("type") == "Milestone" else item(r["id"], p, st)
     elif name == "milestones":
         d = milestone(r["id"], p, st, row=r)
     elif name == "sessions":
-        d = session(r)
+        d = session(r, p, st, cp)
     elif name == "alerts":
         d = alert(r)
     elif name in cockpit.PLUGGED:
@@ -158,7 +163,7 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
 def find(panels: dict, ref: str) -> tuple[str, dict] | None:
     """The row ``ref`` names in the panels (an id, a session id or its start, an alert's key, or ``<project>/<id>``,
     which names one row when several projects hold the same id: a graph's ``notes/graph#work``): (panel, row)."""
-    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "graphs", *cockpit.PLUGGED):
+    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "agenda", "graphs", *cockpit.PLUGGED):
         for r in cockpit.entries(name, panels.get(name)):
             if (ref in (r.get("id"), r.get("key")) or (name == "sessions" and r["session_id"].startswith(ref))
                     or (name != "sessions" and ref == cockpit.row_key(name, r))):
@@ -542,6 +547,7 @@ def item(nid: str, p, st, row: dict | None = None) -> dict:
                                                        + _edges(st, nid, "gated_by")))
     down = sorted(cockpit.downstream(st).get(nid, ())) if st else []
     _section(d, "Waiting on it", _titled(st, [x for x in down if x not in ms]))
+    _section(d, "Sessions", sessionwork.item_lines(nid))
     for s in specs:
         d["links"] += _spec_links(s, p, st)
     for x in docs + others:
@@ -575,9 +581,52 @@ def milestone(mid: str, p, st, row: dict | None = None) -> dict:
             _section(d, f"{s} ({len(by[s])})", _titled(st, by.pop(s)))
     for s, ids in by.items():
         _section(d, f"{s} ({len(ids)})", _titled(st, ids))
-    d["links"] += [{"label": f"the item {i}", "kind": "item", "id": i, "project": (row or {}).get("project", "")}
+    project = (row or {}).get("project") or (p.name if p is not None else "")
+    d["links"] += [{"label": f"the item {i}", "kind": "item", "id": i, "project": project}
                    for i in items if st.status(i) in resume.WORK_OPEN][:12]
     return d
+
+
+def _item_home(nid: str, p, st, cp) -> tuple[str, resume.Store | None]:
+    """(the project, its graph) that holds an item: the row's own, else one the cockpit has read; ('', None)."""
+    if st is not None and nid in st.nodes:
+        return (p.name if p is not None else ""), st
+    return next(((name, s) for name, s in (getattr(cp, "stores", None) or {}).items() if nid in s.nodes), ("", None))
+
+
+def _item_line(nid: str, st) -> str:
+    """An item as a session's detail shows it: its id, status, priority, title and what closed it."""
+    n = (st.nodes.get(nid) if st else None) or {}
+    if not n:
+        return f"{nid} (not in a graph read here)"
+    proof = graph.proof(n.get("props"))
+    return _titled(st, [nid])[0] + (f"; {proof}" if proof else "")
+
+
+def _session_items(d: dict, r: dict, p, st, cp) -> None:
+    """The items the session worked on, by role, the DDRs its report names; for a session that started others, the items
+    they worked on, by wave; a link to each item's own detail."""
+    rep = sessionwork.current(sessions.read_report(r["session_id"]), str(r.get("host_id") or ""))
+    for s in {id(s): s for s in (st, *(getattr(cp, "stores", None) or {}).values()) if s is not None}.values():
+        rep = sessionwork.with_graph(rep, sessions.snapshot(r["session_id"]), s.nodes)
+    homes = {i: _item_home(i, p, st, cp) for i in rep.get("items") or []}
+    own = sessionwork.worked(rep)
+    _section(d, f"Items worked on ({len(own)})", [f"{role}: {_item_line(i, homes[i][1])}" for i, role in own])
+    left = [i for i in rep.get("items") or [] if i not in dict(own)]
+    if isinstance(rep.get("roles"), dict):
+        _section(d, "Items only mentioned", [f"{len(left)}, named by brain sessions show {r['session_id']} --json"]
+                 if left else [])
+    else:   # an older engine's report, which keeps no role
+        _section(d, "Items named", [_item_line(i, homes[i][1]) for i in left])
+    _section(d, "DDRs", rep.get("ddrs") or [])
+    kids = sessionwork.family_of(r["session_id"]) if r.get("kids") else []
+    homes.update({k["item"]: _item_home(k["item"], p, st, cp) for k in kids})
+    for wave, rows in sessionwork.by_wave(kids, homes):
+        _section(d, f"Its sessions' items, {wave}",
+                 [f"{x['name']}, {x['role']}: {_item_line(x['item'], homes[x['item']][1])}" for x in rows])
+    ids = dict.fromkeys([*(i for i, _ in own), *(k["item"] for k in kids)])
+    d["links"] += [{"label": f"the item {i}", "kind": "item", "id": i, "project": homes[i][0]}
+                   for i in ids if homes[i][1] is not None]
 
 
 def _transcript(sid: str) -> Path | None:
@@ -585,7 +634,8 @@ def _transcript(sid: str) -> Path | None:
     return next(iter(sorted(root.glob(f"*/{sid}.jsonl"))), None) if root.is_dir() else None
 
 
-def session(r: dict) -> dict:
+def session(r: dict, p=None, st=None, cp=None) -> dict:
+    """A session's detail; the items it worked on read in ``st``, else in a graph the cockpit ``cp`` has read."""
     d = _detail("sessions", r["session_id"], r.get("title") or r.get("branch") or r["session_id"])
     _section(d, r["session_id"], [f"{r['state']}, {r['project']}, last write {cockpit.ago(r.get('age_s', 0))} ago"
                                   f" ({r.get('last_write') or '-'})"])
@@ -606,6 +656,7 @@ def session(r: dict) -> dict:
     mark = {"completed": "[x]", "in_progress": "[>]", "pending": "[ ]"}
     _section(d, f"Plan ({plan.label(steps) or 'none'}; from {'the hook' if hook else 'the transcript'})",
              [f"{mark.get(s['status'], '[ ]')} {i}. {s['content']}" for i, s in enumerate(steps, 1)])
+    _session_items(d, r, p, st, cp)
     _section(d, "Transcript", [str(f) if f else "not on this machine"])
     if r.get("folder") and Path(r["folder"]).is_dir():
         d["links"].append({"label": "the session's folder", "kind": "file", "path": r["folder"], "line": None})
@@ -646,7 +697,8 @@ def alert(r: dict) -> dict:
 
 def lookup(cp, ref: str) -> dict | None:
     """``brain tui --detail ID``: the row of the panels ``ref`` names, else a DDR or a graph node of a project in
-    scope (an item or a milestone off the frontier, an answered DDR); None when nothing has that id."""
+    scope (an item or a milestone off the frontier, an answered DDR), else a session off the panel, an archived one
+    included; None when nothing has that id."""
     found = find(cp.snapshot()["panels"], ref)
     if found is not None:
         return of(*found, cp)
@@ -660,7 +712,26 @@ def lookup(cp, ref: str) -> dict | None:
             return milestone(ref, p, st)
         if n:
             return item(ref, p, st)
-    return None
+    return _off_panel(cp, ref)
+
+
+def _off_panel(cp, ref: str) -> dict | None:
+    """The detail of a session by its app id or its name: its row of the panel, else (archived, or older than the
+    panel's window) read from its own files; None when it names none, or several."""
+    tree = sessions.load(briefs=False)
+    hits = tree.resolve(ref)
+    r = sessions.row(tree, hits[0]) if len(hits) == 1 else {}
+    if not r.get("session"):
+        return None
+    listed = find(cp.snapshot()["panels"], r["session"])
+    if listed is not None:
+        return of(*listed, cp)
+    last = sessions.last_seen(tree.nodes[hits[0]]) / 1000
+    d = session({**r, "session_id": r["session"], "project": "off the panel", "age_s": max(0.0, time.time() - last),
+                 "last_write": transcript.iso(datetime.fromtimestamp(last, timezone.utc)),
+                 "folder": sessions.snapshot(r["session"]).get("folder")}, cp=cp)
+    d["refused"] = refused()
+    return d
 
 
 def as_json(d: dict) -> str:

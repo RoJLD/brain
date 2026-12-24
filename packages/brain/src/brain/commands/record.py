@@ -18,7 +18,8 @@ USAGE = """\
                     (an answer, by --id or in a --file: in an agent's session only one its question tool captured)
   brain record backfill [--since DATE] [--until DATE] [--quiet-hours N] [--update] [--no-subagents] [--no-ledger]
                     [--dry-run]   the SRs and ARs of every transcript on this machine (pushes, PRs, the commits
-                    the repos' history confirms, the ledger's live captures); a rerun writes nothing new
+                    the repos' history confirms, the ledger's live captures); a rerun writes nothing new, but what git
+                    was too slow for the time before, which the report counts
   brain record check | sync
 """
 
@@ -263,7 +264,8 @@ def register(sub, ctx) -> None:
     dd.add_argument("--replace", action="store_true")
     dd.add_argument("--dry-run", action="store_true")
 
-    bf = rec.add_parser("backfill", help="SRs and ARs from every transcript on this machine (idempotent)")
+    bf = rec.add_parser("backfill", help="SRs and ARs from every transcript on this machine (idempotent; what git "
+                                         "was too slow for is said and left to the next run)")
     bf.add_argument("--since", help="sessions started from this ISO date or time")
     bf.add_argument("--until", help="sessions started before this ISO date or time (a month: --since 2026-10-01 "
                                     "--until 2026-11-01)")

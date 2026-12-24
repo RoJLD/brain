@@ -108,6 +108,9 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   runs brain.public's line checks (the denied terms outside public.allow, e-mail addresses and home folders,
   public.patterns) on what a git commit records in a checkout whose remote is a public repo, so the owner's name in a
   test's data is refused at the commit, not at the push (the lesson les-brain-owner-name-in-fixtures). Its
+  ``message`` check (brain.publictext, wi-brain-owner-name-in-public) runs them on the text a git commit, merge, tag or
+  notes and a gh pr, issue, release, label or repo edit command writes to such a repo: its message, title, body and
+  notes, wherever the call takes them from (a variable, a pipe, a file it wrote). Its
   ``boundary`` check (wi-brain-staged-boundary-check) refuses, in a checkout with a boundary.yaml, a git commit that
   records a file no rule classifies or an engine file gaining a denied term (brain.boundary's staged report). Its ``config``
   check makes the public and secrets checks fail closed (COMPAT-4, wi-brain-guards-fail-closed): every git commit and
@@ -156,7 +159,7 @@ guard:check pair (owner:installer, power:cluster) or ``all``, in Claude Code's o
 cannot set; the call passes and the ledger records it. Refusals and overrides go to
 ``<BRAIN_HOME>/ledger/guards-<month>.jsonl`` when the ledger exists (a request for the owner creates it), with the
 check that refused (edit, git, shell-write, an owner category, machine, node, wake, cluster, bot, download, plugin,
-skills, attribution, secrets, markers, views, public, commit, boundary, config, name, stale, merger, same-item, content,
+skills, attribution, secrets, markers, views, public, commit, message, boundary, config, name, stale, merger, same-item, content,
 repo; backslash for the heredoc warning).
 
 An internal error (T29, wi-brain-guard-error-fail-closed) goes to ``ledger/errors.log`` and refuses what the floor and
@@ -202,6 +205,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2708,9 +2712,10 @@ def _level_refusal(why: str) -> str:
 
 
 def _is_usage_allow(target) -> bool:
-    """Whether ``target`` is the usage governor's override file (brain.governor.allow_file)."""
+    """Whether ``target`` says what the usage governor lifts: its override file, or what this machine keeps of the
+    account's lift (brain.governor.owners_file)."""
     from . import governor
-    return os.path.normcase(os.path.abspath(str(target))) ==         os.path.normcase(os.path.abspath(str(governor.allow_file())))
+    return governor.owners_file(target)
 
 
 def _usage_override(cmds, shell: str) -> str | None:
@@ -2735,6 +2740,24 @@ def _is_roots(target) -> bool:
     """Whether ``target`` is the file of the chain roots the owner marked (roots_file), or the folder that holds it (a
     copy, move, link or removal into or of it): any spelling the file system resolves to them (review of the PR)."""
     return _real(target) in (_real(roots_file()), _real(roots_file().parent))
+
+
+def _is_pushback(target) -> bool:
+    """Whether ``target`` is this machine's switch of the push-back (brain.pushback.state_file), or the folder that
+    holds it, by any spelling, as :func:`_is_roots` reads the chain roots."""
+    f = paths.pushback_file()   # not brain.pushback, which imports the card's reader: this runs on every tool call
+    return _real(target) in (_real(f), _real(f.parent))
+
+
+def _pushback_write(cmds, shell: str) -> str | None:
+    """A shell write into the push-back's switch or its folder (brain owner pushback itself is a gesture of
+    brain.gestures, judged before)."""
+    return next((f"{what} into {target}" for what, target in shell_writes(cmds, shell) if _is_pushback(target)), None)
+
+
+def _pushback_refusal(what: str):
+    return ("profile", f"{what} refused: it is this machine's switch of the push-back; brain owner pushback is "
+                       f"{config.owner_of()}'s, in their own terminal", None)
 
 
 APP_FILES_TEXT = re.compile(r"(?i)(?:^|[\\/])claude-code-sessions(?:[\\/]|$)|(?:^|[\\/])sessions-app\.json$|"
@@ -2944,7 +2967,7 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
     """(category, reason, request) for a call that does what only the owner does, else None: a command of a
     never-grantable category, a file that starts something on its own (scheduled), the scheduled-tasks tools, or the
     guards' override set for later sessions, the usage allow file, the chain roots and the desktop app's session files
-    (check override). The reasons name the owner (config.owner_of)."""
+    (check override), this machine's switch of the push-back (check profile). The reasons name the owner (config.owner_of)."""
     shell = "powershell" if powershell else "bash"
     if tool in EDIT_TOOLS:
         target = _edit_target(inp, tool, cwd)
@@ -2969,6 +2992,8 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
         if target and (_is_roots(target) or _is_roots(raw)):
             return ("override", f"{tool} refused: {target} marks the coordinators' chain roots; brain handover root "
                                 f"is {config.owner_of()}'s, in their own terminal", None)
+        if target and (_is_pushback(target) or _is_pushback(raw)):
+            return _pushback_refusal(f"{tool} {target}")
         if target and (app_files(target) or app_files(raw)):
             return ("override", f"{tool} refused: {target} is the desktop app's session files (or the guards' index of "
                                 "them), which the guards read to let Remote Control and archive_session through; the "
@@ -3030,6 +3055,9 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
     if what:
         return ("override", f"{what} refused: the desktop app writes its session files, which the guards read to let "
                             f"Remote Control and archive_session through; a session writes none", None)
+    what = _pushback_write(cmds, sub)
+    if what:
+        return _pushback_refusal(what)
 
     def refusal(cat, what, top, remote=""):
         why = cats[cat].get("why") or f"{cat} is in the never-grantable list"
@@ -3971,13 +3999,16 @@ def _fed_download(text: str, shell: str = "bash", depth: int = 0) -> str | None:
 # --- AI attribution ----------------------------------------------------------------------------------------------
 
 def _read_file(name: str, cwd: str) -> str:
+    """The text of a regular file of at most MAX_FILE characters, '' for any other: a FIFO or a device has no size, and
+    reading one would block or never end, then the guards' deadline would let the call through."""
     if not name or name == "-":
         return ""
     p = _path(name, cwd)
     try:
-        if os.path.getsize(p) <= MAX_FILE:
+        if stat.S_ISREG(os.stat(p).st_mode):
             with open(p, encoding="utf-8", errors="replace") as fh:
-                return fh.read()
+                text = fh.read(MAX_FILE + 1)
+            return text if len(text) <= MAX_FILE else ""
     except OSError:
         pass
     return ""
@@ -4287,8 +4318,10 @@ def _added_markers(repo: str, cached: bool, specs: list[str]) -> list[str]:
 
 def _file_markers(name: str, repo: str) -> list[str]:
     """The markers of the untracked file ``name`` (from ``repo``), read as it goes whatever its size; a binary file
-    (a NUL in its first 8000 bytes) has none, as in a diff."""
+    (a NUL in its first 8000 bytes) has none, as in a diff, nor has a link to no regular file (a FIFO would block)."""
     p = _path(name, repo)
+    if not os.path.isfile(p):
+        return []
     try:
         with open(p, "rb") as fh:
             if b"\0" in fh.read(8000):
@@ -4613,6 +4646,18 @@ def check_public_commit(cmds: list[tuple[list[str], str]]) -> str | None:
             return (f"{what} refused: {hits[0]}{more}; {slug} is a public repo (config.json public.repos): take it "
                     "out (a test names invented people and repos), or except the file in config.json public.allow")
     return None
+
+
+def check_public_text(cmds: list[tuple[list[str], str]], powershell: bool = False, command: str = "",
+                      cwd: str = "") -> str | None:
+    """The public text guard (brain.publictext, wi-brain-owner-name-in-public): a commit's message or a pull request's
+    text that holds a private term, for a repo of config.json public.repos, once public.message_guard is on. ``cwd``:
+    the folder the call starts in."""
+    bare = re.sub(r"[\\\"'`^\r\n]", "", command.lower())   # g\it, "g"it: the shell runs git
+    if "git" not in bare and "gh" not in bare:
+        return None   # the cheap test first: the module only for a call that may run git or gh
+    from . import publictext   # it imports this module
+    return publictext.check(cmds, powershell, command, cwd=cwd)
 
 
 # --- the boundary of what a commit records (wi-brain-staged-boundary-check) ---------------------------------------
@@ -5648,6 +5693,7 @@ def refusals(payload: dict, strict: bool = False):
                ("generated", "views", lambda: check_generated(cmds, cfg)),
                ("public", "public", lambda: check_public(cmds)),
                ("public", "commit", lambda: check_public_commit(cmds)),
+               ("public", "message", lambda: check_public_text(cmds, powershell, command, cwd)),
                ("public", "boundary", lambda: check_boundary(cmds)),
                ("branches", "name", lambda: check_branches(cmds)),
                ("merges", "stale", lambda: check_merge_stale(cmds, powershell, command)),
@@ -5774,7 +5820,7 @@ def check_override(cmds, powershell: bool = False, command: str = ""):
     if what:
         return ("override", f"{what} refused: the desktop app writes its session files, which the guards read to let "
                             f"Remote Control and archive_session through; a session writes none", None)
-    return None
+    return None   # the push-back's switch lifts no guard: check_owner's alone, like its command (category profile)
 
 
 def floor_settings(cfg) -> dict:

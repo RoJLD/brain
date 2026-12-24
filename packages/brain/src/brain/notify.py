@@ -15,7 +15,8 @@ global, like stack names: a project may route to a channel another project decla
       levels:                     # info, warn, error, critical: the channels to try, in order
         critical: {channels: [ntfy, telegram, email], mode: all}   # all: every one of them
         error: [ntfy, telegram, email]                             # a list: the first that delivers (a fallback)
-      decisions: error            # the level a blocking DDR is sent at (brain decision ask --blocking; default error)
+      decisions: error            # the level a blocking DDR is sent at (brain decision ask --blocking, brain queue
+                                  # add --blocking; default error)
       quiet_hours: "22:00-07:00"  # local time: nothing below critical is sent, one sum-up after (brain.quiet)
       throttle: 60                # minutes before the same --key is sent again at its level (0: never held back)
   acme:
@@ -31,8 +32,9 @@ one); a log kept 6 months (brain.stateio.LOG_RETENTION's ``notify``: the older m
 A failure is reported by its HTTP or SMTP status or its exception class, with every configured secret masked.
 ``--dry-run`` prints what would be sent and sends nothing; ``$BRAIN_NOTIFY=off`` sends nothing at all (the tests run
 so), ``dry-run`` turns every send into a dry run. Exit code 0 when a channel delivered or nothing was due (no route,
-held back by the throttle, off, dry run); 1 when every channel of the route failed or is not set up; 2 for a
-configuration error. The transports use the standard library only (urllib, smtplib), imported when they send.
+held by a quiet, held back by the throttle, off, dry run): 0 alone does not say the message left, ``delivered`` in
+``--json`` does; 1 when every channel of the route failed or is not set up; 2 for a configuration error. The
+transports use the standard library only (urllib, smtplib), imported when they send.
 
 The watchdog's interface (a project's own watchdog item, then ``wi-brain-project-alerts``) is ``brain notify
 send --project P --level L --source watchdog --key ALERT-ID``, or ``notify()`` from Python: the key holds back a
@@ -133,6 +135,7 @@ class Message:
     key: str = ""
     link: str = ""
     host: str = field(default_factory=socket.gethostname)
+    via: str = ""   # the project whose routes carry a message that names none (a pointer): kept here, never sent
 
     def heading(self) -> str:
         title = self.title or (self.body.strip().splitlines() or [""])[0]
@@ -165,6 +168,8 @@ class Result:
 
     @property
     def code(self) -> int:
+        """``brain notify send``'s exit code: 1 when every channel failed, 0 also when nothing left because nothing
+        was due (no route, held, throttled, off, a dry run)."""
         return 1 if self.status == "failed" else 0
 
     def lines(self) -> list[str]:
@@ -197,9 +202,12 @@ def _entry(p: projects.Project) -> dict:
         return {}
     if isinstance(raw, str):
         f = p.root / raw
-        if not f.is_file():
-            raise NotifyError(f"{p.name}: notify file {raw} not found under {p.root}")
-        raw = graph.load_yaml_file(f) or {}
+        try:
+            if not f.is_file():
+                raise NotifyError(f"{p.name}: notify file {raw} not found under {p.root}")
+            raw = graph.load_yaml_file(f) or {}
+        except graph.unreadable() as exc:
+            raise NotifyError(f"{p.name}: notify file {raw} does not load: {' '.join(str(exc).split())}") from None
     if not isinstance(raw, dict):
         raise NotifyError(f"{p.name}: notify: must be a mapping or a YAML file")
     unknown = set(raw) - TOP_KEYS
@@ -271,23 +279,40 @@ def _route(project: str, level: str, value, channels: dict[str, Channel]) -> Rou
     return Route([str(n) for n in names], mode)
 
 
-def channels(registry: Mapping[str, projects.Project]) -> dict[str, Channel]:
-    """Every project's channels; a name declared twice is an error."""
+def channels(registry: Mapping[str, projects.Project], mine: str = "") -> dict[str, Channel]:
+    """Every project's channels; a name declared twice is an error. With ``mine``, whose routes are read, another
+    project whose ``notify:`` is wrong declares none: its own sends and ``brain notify status`` say it, ``mine``'s go
+    on."""
     out: dict[str, Channel] = {}
     for p in registry.values():
-        for name, conf in (_entry(p).get("channels") or {}).items():
+        try:
+            own = {name: _channel(p.name, name, conf) for name, conf in (_entry(p).get("channels") or {}).items()}
+        except Exception:  # noqa: BLE001 - what a hand-written file may hold: said where it is read as its own
+            if p.name == mine or not mine:
+                raise
+            continue
+        for name, ch in own.items():
             if name in out:
                 raise NotifyError(f"notify channel {name!r} is declared by {out[name].project} and {p.name}")
-            out[name] = _channel(p.name, name, conf)
+            out[name] = ch
     return out
 
 
 def config(project: projects.Project, registry: Mapping[str, projects.Project] | None = None) -> Config:
     """The project's routes, over the channels of every registered project (``project`` replaces its own entry, so a
-    worktree's projects.yaml is read at that root)."""
+    worktree's projects.yaml is read at that root). Raises NotifyError, whatever its ``notify:`` holds."""
+    try:
+        return _config(project, registry)
+    except NotifyError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a list where a mapping goes, and the like
+        raise NotifyError(f"{project.name}: notify: {type(exc).__name__}: {exc}") from exc
+
+
+def _config(project: projects.Project, registry: Mapping[str, projects.Project] | None) -> Config:
     reg = dict(projects.load(project.root) if registry is None else registry)
     reg[project.name] = project
-    chans = channels(reg)
+    chans = channels(reg, project.name)
     e = _entry(project)
     levels = {str(lvl): _route(project.name, str(lvl), v, chans) for lvl, v in (e.get("levels") or {}).items()}
     decisions = e.get("decisions", "error")
@@ -581,7 +606,8 @@ def _outbox(res: Result, msg: Message, only: list[str] | None, force: bool, queu
     fields = _fields(msg, only, force)
     key = outbox.key_of("notify", *fields.values())
     if msg.key:
-        outbox.supersede(lambda p: (p.get("project"), p.get("key")) == (msg.project, msg.key), keep=key)
+        outbox.supersede(lambda p: (p.get("project"), p.get("via") or "", p.get("key")) ==
+                         (msg.project, msg.via, msg.key), keep=key)
     if res.status == "delivered":
         outbox.drop(key)
     elif queue and any(a.again for a in res.attempts):
@@ -593,7 +619,23 @@ def _outbox(res: Result, msg: Message, only: list[str] | None, force: bool, queu
 def _fields(msg: Message, only: list[str] | None, force: bool = False) -> dict:
     """The message as the outbox keeps it (its idempotency key is made of these)."""
     return {"project": msg.project, "level": msg.level, "body": msg.body, "title": msg.title, "source": msg.source,
-            "key": msg.key, "link": msg.link, "host": msg.host, "only": list(only or []), "force": bool(force)}
+            "key": msg.key, "link": msg.link, "host": msg.host, "only": list(only or []), "force": bool(force),
+            **({"via": msg.via} if msg.via else {})}
+
+
+def carrier(registry: Mapping[str, projects.Project], name: str, level: str) -> projects.Project | None:
+    """The project of this pass that sends a message that waited (the outbox's, a quiet's): the one it names, its
+    ``via`` before its ``project``. One that names neither (a pointer kept before ``via`` was) goes through the first
+    project with a channel at its level. None: no project of this pass, another pass sends it."""
+    if name:
+        return registry.get(name)
+    for p in registry.values():
+        try:
+            if (config(p).levels.get(level) or Route()).channels:
+                return p
+        except NotifyError:   # brain check says it
+            continue
+    return None
 
 
 def replay(registry: Mapping[str, projects.Project], *, now: datetime | None = None, dry_run: bool = False,
@@ -602,12 +644,13 @@ def replay(registry: Mapping[str, projects.Project], *, now: datetime | None = N
     now; the lines to print. Called by every alerts pass. Throttled or held by a quiet counts as done; a project
     outside the pass's scope, or sends switched off ($BRAIN_NOTIFY=off or dry-run), leave the entry as it is."""
     def again(p: dict) -> str:
-        project = registry.get(str(p.get("project")))
+        via = str(p.get("via") or "")
+        project = carrier(registry, via or str(p.get("project") or ""), str(p.get("level")))
         if project is None:   # another project's: its own pass sends it
             raise outbox.Later()
         msg = Message(str(p["project"]), str(p["level"]), str(p.get("body") or ""), str(p.get("title") or ""),
                       str(p.get("source") or ""), str(p.get("key") or ""), str(p.get("link") or ""),
-                      str(p.get("host") or ""))
+                      str(p.get("host") or ""), via)
         res = send(config(project), msg, only=list(p.get("only") or []) or None, env=env, now=now,
                    force=bool(p.get("force")), queue=False)   # config: every project's channels, as a send's
         if res.status in ("off", "dry-run"):
@@ -647,6 +690,7 @@ def notify(project: str | projects.Project, level: str, body: str, *, title: str
 
 
 POINTER = ("Decision waiting", "A blocking decision waits for you: answer it at the terminal (brain decision batch).")
+QUEUE_POINTER = ("Action waiting", "A blocking action waits for you: read it at the terminal (brain queue).")
 
 
 def private_subject(ddr: dict) -> bool:
@@ -670,17 +714,41 @@ def decision_message(project: str, ddr: dict) -> tuple[str, str]:
     return _cut(f"Decision needed: {ddr.get('title', '')}", 150), "\n".join(lines)
 
 
+def queue_message(project: str, ddr: dict) -> tuple[str, str]:
+    """The title and text of a blocking action's or permission's notification: what the owner has to do or to grant,
+    the command that says it is done. One about a rule or a note (:func:`private_subject`) sends
+    :data:`QUEUE_POINTER` alone, as a decision does."""
+    if private_subject(ddr):
+        return QUEUE_POINTER
+    needed = "Permission needed" if ddr.get("kind") == "permission" else "Action needed"
+    return (_cut(f"{needed}: {ddr.get('title', '')}", 150),
+            "\n".join([_cut(" ".join(str(ddr.get("question", "")).split()), 400), "",
+                       f"brain queue done {ddr.get('id', '')}" +
+                       (f"  (--project {project})" if project and project != "brain" else "")]))
+
+
 def decision(project: projects.Project, ddr: dict, *, dry_run: bool = False,
              registry: Mapping[str, projects.Project] | None = None, env: Mapping[str, str] | None = None) -> list[str]:
     """``brain decision ask --blocking``: the DDR sent at the project's decisions level; the lines to print. Never
     raises: the question is asked even when the notification fails."""
+    return _blocking(project, ddr, decision_message, "decision", dry_run, registry, env)
+
+
+def queued(project: projects.Project, ddr: dict, *, dry_run: bool = False,
+           registry: Mapping[str, projects.Project] | None = None, env: Mapping[str, str] | None = None) -> list[str]:
+    """``brain queue add --blocking``: the action or the permission sent as :func:`decision` sends a decision."""
+    return _blocking(project, ddr, queue_message, "queue", dry_run, registry, env)
+
+
+def _blocking(project: projects.Project, ddr: dict, message, source: str, dry_run: bool,
+              registry: Mapping[str, projects.Project] | None, env: Mapping[str, str] | None) -> list[str]:
     try:
         cfg = config(project, registry)
-        title, body = decision_message(project.name, ddr)
+        title, body = message(project.name, ddr)
         if private_subject(ddr):   # the pointer alone: no project, source nor host goes with it
-            msg = Message("", cfg.decisions, body, title, "", str(ddr.get("id", "")), host="")
+            msg = Message("", cfg.decisions, body, title, "", str(ddr.get("id", "")), host="", via=project.name)
         else:
-            msg = Message(project.name, cfg.decisions, body, title, "decision", str(ddr.get("id", "")))
+            msg = Message(project.name, cfg.decisions, body, title, source, str(ddr.get("id", "")))
         return send(cfg, msg, dry_run=dry_run, env=env).lines()
     except NotifyError as exc:
         return [f"notify: not sent: {exc}"]

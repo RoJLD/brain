@@ -137,20 +137,25 @@ install (wi-brain-release-signing). The engine verifies; it never signs.
   signature no answer). It is **generated**, never edited by hand: `brain identity allowed-signers` prints it,
   `--write` writes it (or `--write FILE`). Commit it with `members.yaml`; `brain check` warns when it is no longer what
   `members.yaml` gives (a key added, rotated or revoked, a role taken away), and when `engine.verify_tags` is on with no
-  file written. Publishing it elsewhere later (in the public engine, for a pilot) is an export of this file, a
-  decision of its own, not a code change.
+  file written. **The published file**: the engine's releasing brain exports its file to the root of the public
+  engine's repository, copied as is (`allowed_signers`, an export decided apart from the code, not a code change), so
+  that a stranger verifies a tag; [`SECURITY.md`](../../../SECURITY.md) says how, and how a key change is announced.
+  When a release key is added, rotated or revoked, the owner copies the file there again by a pull request, with the
+  fingerprints `SECURITY.md` gives, in the order it says (« When a key changes »: a new key ships first in a release a
+  key already there signed). Never read the copy inside the clone you verify: a forged tag would carry a forged file.
 - **`brain update`** verifies the tag before installing it: the tag alone is fetched into a temporary repo
   (`git fetch --depth 1 --filter=tree:0`) and checked with `git verify-tag` against the releaser keys of
   `members.yaml` when it gives someone the `releaser` role (a key revoked there, `revoked: <date>`, stops verifying
   at once, before the file is written again: revoke a key that way rather than by taking the role away), else
   against `allowed_signers` (a brain that names no releaser of its own reads a file brought from elsewhere, such as
-  a published one). Its plan says `verify   vX.Y.Z: signed by <person>`, or why not. pip then
+  a copy of the engine's published one). Its plan says `verify   vX.Y.Z: signed by <person>`, or why not. pip then
   installs the tag as before (a release is read by its tag), and the commits pip recorded for brain and research-graph
   are compared with the one the signed tag names: one that differs means the tag moved between the check and the
   install, which is said with the repair (and refused under `verify_tags`, after the fact: the venv already holds that
   code, and the repair line says how to replace it).
 - **The engine's installer** (`installer/install.ps1`) does the same before `pip install`, with the personal brain's
-  `allowed_signers` (it runs before the brain command exists, so it reads the file only: write it). `-Engine` installs
+  `allowed_signers` (it runs before the brain command exists, so it reads the file only: write it, or copy the
+  published one there; its « not verified » line points at `SECURITY.md`). `-Engine` installs
   what it names, unchecked. **Its limit**: the installer that checks is the one of the tag being installed (a brain's
   own installer, such as one that clones the engine at the pin and runs that clone's `install.ps1`, runs the tag's
   code before any check). An older tag's installer has no check at all, so a rollback through it is not refused. A

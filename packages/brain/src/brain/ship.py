@@ -20,14 +20,16 @@ twice or more).
      merger's job, and ``ci`` on a repo that declares no CI (config.json ``merge.repos.<owner/name>.ci: false``,
      brain.mergeready.LOCAL): steps 2 and 3, the merger's own local checks, stand for it. A check still running on
      the PR's head, none failed and nothing else blocking, is awaited first (brain.mergeready.await_ci: config.json
-     ``merge.ci_wait_seconds`` at most, default 600, read again every ``merge.ci_poll_seconds``; ``--no-wait`` or 0:
+     ``merge.ci_wait_seconds`` at most, default 2700, read again every ``merge.ci_poll_seconds``; ``--no-wait`` or 0:
      refused at once); a head that changes meanwhile is refused. A PR from a fork, or whose branch is the base or the
      default branch, is refused: the merger pushes to the base repo's PR branch only;
   2. a scratch worktree of the PR's head (no checkout hook run); main merged into it when the head lacks it, with
      the repo's merge driver (a conflict it leaves fails the PR); in a repo with a graph store the views regenerated
      once and the store checked (``brain refresh --offline``, else ``brain check`` when nothing was merged), then the
      views put back as main has them before the catch-up commit (brain.views.take_base: the PR carries none of its
-     own); after a merge, ``brain merge-check`` (nothing of main lost);
+     own); after a merge, ``brain merge-check`` (nothing of main lost). The node fields both sides changed, to check by
+     eye, are said in the entry's reason: the catch-up's, where the driver chose alone, and those the gate found in the
+     PR's own merge of main;
   3. the targeted tests, ``brain test --changed <remote>/<base> --strict`` (a selection the evidence cannot answer
      runs the whole suite; its workers taken from the machine's test pool, brain.testpool);
   4. after a catch-up, the new head is gated like any head: for a public repo the public check stamps it before the
@@ -42,11 +44,13 @@ twice or more).
 
   A PR that fails a step, or whose step raises, is marked failed with its reason and the merger goes on with the
   next. Every ``--batch`` PRs merged in a repo onto one base (5 by default), the full suite runs once on that base
-  as it is then (one worker of the machine's test pool held while it runs, brain.testpool); when it fails, a bisection over the batch's merges finds the first one it fails from, confirmed
-  (it fails again there and passes on its parent): that PR is the culprit; a failure that does not reproduce is
-  flaky, one already there before the PR is main's own. Then the base is marked red and the run stops: main is
-  never reverted by the merger, that is its owner's call. Every other pending batch is tested before the run ends
-  (a smaller one too), and one that cannot be is marked ``untested``. Batches are counted per repo and base.
+  as it is then (its workers taken from the machine's test pool, brain.testpool), unless a proof of this run
+  passed the whole of it on that very tree (its targeted tests had widened to every module: :func:`ran_whole`,
+  wi-brain-train-parallel-proof); when it fails, a bisection over the batch's merges finds the first one it fails
+  from, confirmed (it fails again there and passes on its parent): that PR is the culprit; a failure that does not
+  reproduce is flaky, one already there before the PR is main's own. Then the base is marked red and the run stops:
+  main is never reverted by the merger, that is its owner's call. Every other pending batch is tested before the run
+  ends (a smaller one too), and one that cannot be is marked ``untested``. Batches are counted per repo and base.
 
   Then the views, once per repo with a graph store the run merged into (wi-brain-views-single-writer): ``brain views
   --pr --json`` from its main checkout (brain.views.land: a worktree at the default branch's tip, the one writer,
@@ -99,8 +103,11 @@ WAIVED = ("fresh",)         # the gate's checks the merger answers itself (by ca
 GIT_TIMEOUT = 300
 GH_TIMEOUT = 120
 CHECK_TIMEOUT = 900
+PUBLIC_SCRATCH_AGE = 2 * CHECK_TIMEOUT   # a gate's public scratch untouched this long: no live check renews it
 TEST_TIMEOUT = 3600
 SUITE_TIMEOUT = 3600
+WORKERS = 8                 # pytest-xdist workers of a merger's test run at most (auto_workers)
+POOL_WAIT = 300.0           # seconds it waits for them (half at least) before it asks for one
 VIEWS_TIMEOUT = 3600        # brain views --pr: its writer, its PR merged, up to three rounds
 CI_WAIT = 3600              # the caught-up head's CI awaited this long at most
 CI_POLL = 30
@@ -147,22 +154,24 @@ def run(cmd: list[str], cwd: Path | None = None, timeout: float = GIT_TIMEOUT, e
     """The default runner: ``cmd`` run in a process group of its own, with no credential prompt; at the timeout the
     whole tree is stopped (its grandchildren too: a test worker, a credential helper). 127 when it does not start,
     124 when it does not answer in time."""
-    from .formats import _kill_tree
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    from . import proctree
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     try:
-        proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                env={**(os.environ if env is None else env), **NO_PROMPT}, **group)
+        tree = proctree.Tree(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                             env={**(os.environ if env is None else env), **NO_PROMPT}, **group)
     except (OSError, ValueError) as exc:
         return Result(127, "", f"{cmd[0]}: {exc}")
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_tree(proc)
-        with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
-            proc.communicate(timeout=10)
-        return Result(124, "", f"{Path(str(cmd[0])).name}: no answer in {int(timeout)} s (its process tree stopped)")
-    return Result(proc.returncode, out or "", err or "")
+    with tree:
+        try:
+            out, err = tree.child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            tree.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                tree.child.communicate(timeout=10)
+            return Result(124, "", f"{Path(str(cmd[0])).name}: no answer in {int(timeout)} s (its process tree "
+                                   "stopped)")
+    return Result(tree.child.returncode, out or "", err or "")
 
 
 def _gh() -> str:
@@ -436,6 +445,44 @@ class StepFailed(Exception):
     pass
 
 
+def ran_whole(r: Result, sha: str, modules: int) -> bool:
+    """Whether ``brain test --json``'s answer ``r`` says that the repo's whole suite passed on ``sha``: every module of
+    the suite ran (a selection the evidence cannot answer widens to all of them), at that head, green, and they are as
+    many as the ``modules`` this merger counted itself (in the engine's own repo the answer is the PR's code's). What
+    it does not say plainly is no."""
+    try:
+        data = json.loads(r.out) if r.ok else None
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    size = data.get("suite_size")
+    return bool(sha) and data.get("head") == sha and data.get("rc") == 0 and type(size) is int and size > 0 \
+        and data.get("ran") == size == modules
+
+
+def auto_workers() -> int:
+    """The workers of a merger's test run: half the machine's logical processors, at most
+    :data:`WORKERS`, so that the sessions beside it keep theirs."""
+    return max(1, min(WORKERS, testpool.logical() // 2))
+
+
+def slot_of(r: Result, asked: int) -> int:
+    """The workers ``brain test --json`` ran on, by its answer ``r``: 0 when it waited for them in vain and ran nothing,
+    those ``asked`` when the answer does not say."""
+    try:
+        data = json.loads(r.out)
+    except ValueError:
+        return asked
+    if not isinstance(data, dict):
+        return asked
+    slot = data.get("slot")
+    if r.rc == 124 and slot is None:
+        return 0
+    n = slot.get("workers") if isinstance(slot, dict) else None
+    return n if type(n) is int and n > 0 else asked
+
+
 @dataclass
 class Merged:
     entry: dict
@@ -486,6 +533,15 @@ def default_suite(top: Path, python: str) -> list[tuple[Path, list[str]]]:
     return targeted.commands(top, suite, python, extra=["-q", "-p", "no:cacheprovider"]) if suite else []
 
 
+def default_modules(top: Path) -> int:
+    """How many test modules the whole suite of ``top`` has, by this merger's own code; 0 when it cannot say."""
+    from . import inventory, targeted
+    try:
+        return len(targeted.suite_of(inventory.work_tree(top)))
+    except Exception:   # noqa: BLE001 - an unreadable tree: no proof is then the whole suite's (ran_whole)
+        return 0
+
+
 def default_public(repo: str) -> bool:
     from . import config, public
     return public.is_public(repo, config.load())
@@ -506,14 +562,17 @@ class Merger:
                  python: str = "", say: Callable[[str], None] = print, force: bool = False,
                  is_public: Callable[[str], bool] = default_public, sleep: Callable[[float], None] = time.sleep,
                  ci_wait: float = CI_WAIT, release: Callable[[Path, str, str], list[str]] = default_release,
-                 train: int = 0, gate_wait: float | None = None, clock: Callable[[], float] = time.monotonic):
-        self.runner, self.gate, self.suite, self.release = runner, gate, suite, release
+                 train: int = 0, gate_wait: float | None = None, clock: Callable[[], float] = time.monotonic,
+                 workers: int | None = None, modules: Callable[[Path], int] = default_modules):
+        self.runner, self.gate, self.suite, self.release, self.modules = runner, gate, suite, release, modules
+        self.workers, self._n = workers, None   # None: auto_workers; _n: pytest_workers' answer
         self.train = max(0, int(train or 0))
         self.batch = max(1, int(batch))
         self.python = python or sys.executable
         self.say, self.force, self.is_public, self.sleep, self.ci_wait = say, force, is_public, sleep, ci_wait
         self.gate_wait, self.clock = gate_wait, clock   # None: config.json merge.ci_wait_seconds; 0: no wait
         self._gate_ci_wait = None
+        self._by_eye = ""   # the last catch-up's fields both sides changed (brain.mergecheck.by_eye)
         self.report = Report()
         self.batches: dict[tuple[str, str], list[Merged]] = {}
         self.lock: filelock.Lock | None = None
@@ -521,6 +580,8 @@ class Merger:
         self._merged_at: dict[tuple[str, int], str] = {}   # gh's mergedAt of each PR this run merged
         self._methods: dict[str, str] = {}
         self.merged_into: dict[str, Path] = {}   # each repo the run merged into: its main checkout
+        self.whole: set[str] = set()       # the commits whose whole suite a proof of this run passed (ran_whole)
+        self.known: dict[str, str] = {}    # a merge commit -> the commit of ``whole`` whose very tree it has
 
     # --- helpers ---
 
@@ -543,6 +604,80 @@ class Merger:
 
     def _brain(self, *args: str) -> list[str]:
         return [self.python, "-m", "brain", *args]
+
+    def tree(self, top: Path, commit: str) -> str:
+        """The tree of ``commit`` ('' when it cannot be read)."""
+        r = self._git(top, "rev-parse", "--verify", f"{commit}^{{tree}}")
+        sha = r.out.strip().splitlines()[-1] if r.ok and r.out.strip() else ""
+        return sha if SHA.fullmatch(sha) else ""
+
+    def pytest_workers(self) -> int:
+        """The pytest-xdist workers a test run asks the machine's pool for: ``workers``, else :func:`auto_workers`; 1,
+        said once, where the merger's Python has no pytest-xdist."""
+        if self._n is None:
+            n = auto_workers() if self.workers is None else max(1, int(self.workers))
+            if n > 1 and not self.runner([self.python, "-c", "import xdist"], None, GH_TIMEOUT).ok:
+                self._log(f"the tests on one process: pytest-xdist is not in {self.python} ({n} workers with it)")
+                n = 1
+            self._n = n
+        return self._n
+
+    def _decided(self, what: str, scratch: Path, sha: str, go: Callable[[int, Path], tuple[Result, str]]) -> Result:
+        """``go(n, folder)``, a test run asked on ``n`` workers in a checkout of ``sha``: its result, and the workers it
+        had in words ('' for pytest alone, without pytest-xdist). A red one on workers runs once more on one process,
+        which decides: a test that fails only beside others stops no train and names no culprit, as when every run had
+        one process. It runs in a worktree of its own: a test that writes the file it lacks would pass the second time
+        in ``scratch``. Where it cannot run, or does not answer, the red answer stands."""
+        r, had = go(self.pytest_workers(), scratch)
+        if not had or r.rc in (0, 5, 124, 127):
+            return r
+        self._log(f"{what}: red on {had} ({r.why()}): once more on one process, which decides")
+        try:
+            fresh = self._worktree(scratch, sha)
+        except StepFailed as exc:
+            self._log(f"{what}: it stays red: {exc}")
+            return r
+        try:
+            alone = go(1, fresh)[0]
+        except testpool.Timeout as exc:
+            alone = Result(124, "", str(exc))
+        finally:
+            self._remove(scratch, fresh)
+        if alone.rc in (124, 127):
+            self._log(f"{what}: it stays red: {alone.why()}")
+            return r
+        return alone
+
+    def tests(self, scratch: Path, base_ref: str, sha: str) -> Result:
+        """The targeted tests of the change from ``base_ref`` on ``scratch``, checked out at ``sha``; ``sha`` kept in
+        :attr:`whole` when they were the repo's whole suite, green. ``brain test`` takes its own workers from the
+        pool: several for :data:`POOL_WAIT` seconds at most, then one, so that a busy machine only slows the run. A
+        scratch that holds a file its commit has not (a graph store's views, which git may ignore) proves its tests, not
+        the suite of a clean checkout: the full suite then runs as before."""
+        left = self._git(scratch, "status", "--porcelain", "--ignored")   # before the tests write anything there
+        modules = self.modules(scratch) if left.ok and not left.out.strip() else 0
+
+        def go(n: int, where: Path) -> tuple[Result, str]:
+            cmd = self._brain("test", "--changed", base_ref, "--repo-dir", str(where), "--strict", "--json")
+            if n > 1:
+                r = self.runner([*cmd, "-n", str(n), "--slot-wait", str(int(POOL_WAIT))], where, TEST_TIMEOUT,
+                                env=self._env(where))
+                had = slot_of(r, n)
+                if had:   # one worker of several asked is still pytest-xdist's
+                    return r, f"{had} worker(s)"
+            return self.runner(cmd, where, TEST_TIMEOUT, env=self._env(where)), ""
+        r = self._decided(f"the targeted tests at {sha[:8]}", scratch, sha, go)
+        if ran_whole(r, sha, modules):
+            self.whole.add(sha)
+        return r
+
+    def proved(self, top: Path, after: str, sha: str) -> None:
+        """The merge commit ``after`` of a head proved at ``sha``: its suite is known green when the proof ran the
+        whole of it and both commits have one tree (:meth:`run_suite` then answers without running it again)."""
+        if after and sha in self.whole:
+            tree = self.tree(top, after)
+            if tree and tree == self.tree(top, sha):
+                self.known[after] = sha
 
     def _env(self, scratch: Path) -> dict:
         from .mergetogether import _src_path  # the scratch's own sources first: its tests test its code
@@ -584,11 +719,19 @@ class Merger:
 
     def sweep(self) -> None:
         """The scratch worktrees a killed merger left: their folders removed, each queued repo's worktrees pruned
-        (one merger per machine: under the lock, none is in use)."""
+        (one merger per machine: under the lock, none is in use). A ``public-`` one is the public check's of a gate
+        (brain.public.check_head), which a brain merge-ready may hold outside the lock: removed only once its folder's time is
+        older than :data:`PUBLIC_SCRATCH_AGE` (a live check renews it every brain.public.SCRATCH_BEAT s and removes
+        its own; one untouched that long was left by a gate killed hard)."""
         root = scratch_root()
+        now = time.time()
         for d in (root.iterdir() if root.is_dir() else ()):
-            if d.is_dir():
-                shutil.rmtree(d, ignore_errors=True)
+            try:
+                if not d.is_dir() or (d.name.startswith("public-") and now - d.stat().st_mtime < PUBLIC_SCRATCH_AGE):
+                    continue
+            except OSError:   # gone meanwhile: its gate removed it
+                continue
+            shutil.rmtree(d, ignore_errors=True)
         for top in sorted({str(e.get("dir")) for e in entries() if e.get("dir")}):
             if Path(top).is_dir():
                 self._git(Path(top), "worktree", "prune")
@@ -635,16 +778,18 @@ class Merger:
         return True
 
     def _checks(self, scratch: Path, base_ref: str, merged: bool) -> None:
+        self._by_eye = ""
         if not merged and (scratch / "notes" / "graph" / "schema.yaml").is_file():
             self._must("brain check", self.runner(self._brain("--root", str(scratch), "check"), scratch,
                                                   CHECK_TIMEOUT))
         if merged:
-            self._must("brain merge-check (nothing of main lost)", self.runner(
+            r = self._must("brain merge-check (nothing of main lost)", self.runner(
                 self._brain("merge-check", "--repo", str(scratch), "--base", base_ref, "--no-fetch"), scratch,
                 CHECK_TIMEOUT))
-        self._must("the targeted tests (brain test --changed --strict)", self.runner(
-            self._brain("test", "--changed", base_ref, "--repo-dir", str(scratch), "--strict"), scratch,
-            TEST_TIMEOUT, env=self._env(scratch)))
+            from .mergecheck import OK
+            self._by_eye = next((x[len(OK):] for x in r.out.splitlines() if x.startswith(OK)), "")
+        self._must("the targeted tests (brain test --changed --strict)",
+                   self.tests(scratch, base_ref, self._sha(scratch, "HEAD")))
 
     def _default_branch(self, top: Path, remote: str) -> str:
         r = self._git(top, "symbolic-ref", "--short", f"refs/remotes/{remote}/HEAD")
@@ -709,7 +854,7 @@ class Merger:
             except ShipError as exc:
                 last = str(exc)
             else:
-                rollup = data.get("statusCheckRollup") or []
+                rollup = mergeready.ci_checks(data.get("statusCheckRollup") or [])
                 if data.get("headRefOid") != head:
                     last = f"GitHub reads the head {str(data.get('headRefOid'))[:8]} still"
                 elif not checks:
@@ -805,6 +950,7 @@ class Merger:
         return merged, head, self._merge(top, repo, pr, head)
 
     def process(self, e: dict) -> str:
+        from .mergeready import by_eye
         repo, pr, remote = str(e["repo"]), int(e["pr"]), str(e.get("remote") or "origin")
         top = Path(str(e.get("dir") or ""))
         holder = self.lock.holder() if self.lock is not None else {}
@@ -828,19 +974,22 @@ class Merger:
             scratch = self._worktree(top, g.head)
         except StepFailed as exc:
             return self._done(e, "failed", str(exc))
+        own = by_eye(g)   # the fields the PR's own merge of main chose, to check by eye
+        own += " in its own merge of main" if own else ""
         try:
             merged, head, after = self._ship(e, top, scratch, g, remote, base_ref)
-        except StepFailed as exc:
-            return self._done(e, "failed", str(exc))
+        except StepFailed as exc:   # queued again, the caught-up head is no longer read against the PR's own merge
+            return self._done(e, "failed", f"{exc}{own}")
         except Stop as exc:
             self._done(e, "failed", f"{exc}")
             raise
         finally:
             self._remove(top, scratch)
-        self._done(e, "merged", ("caught up with main, gated again and merged" if merged else "checked and merged"),
-                   head=head, merged=after)
+        self._done(e, "merged", f"caught up with main, gated again and merged{self._by_eye}{own}" if merged else
+                   f"checked and merged{own}", head=head, merged=after)
         self._git(top, "fetch", "--quiet", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}")
         self._claims(e, top, after)
+        self.proved(top, after, head)
         self.batches.setdefault((repo.lower(), base), []).append(Merged(e, self._sha(top, f"{after}^1"), after))
         self.merged_into.setdefault(repo, top)
         return "merged"
@@ -858,11 +1007,15 @@ class Merger:
 
     # --- the batch's full suite, and the bisection ---
 
-    def run_suite(self, top: Path, sha: str) -> tuple[str, str]:
-        """('pass' | 'fail' | 'error', a detail): the full suite on ``sha`` in a scratch worktree."""
+    def run_suite(self, top: Path, sha: str, now: bool = False) -> tuple[str, str]:
+        """('pass' | 'fail' | 'error', a detail): the full suite on ``sha`` in a scratch worktree; not run again when a
+        proof of this run passed the whole of it on the same tree (:meth:`proved`), unless ``now`` asks what it says at
+        this moment."""
         self._renew()
         if not sha:
             return "error", "the commit is unknown"
+        if sha in self.known and not now:
+            return "pass", f"the proof at {self.known[sha][:8]} passed the whole suite on this very tree: not run again"
         try:
             scratch = self._worktree(top, sha)
         except StepFailed as exc:
@@ -874,18 +1027,32 @@ class Merger:
                 return "error", f"the suite could not be listed: {exc}"
             if not cmds:
                 return "pass", "no test suite"
-            try:   # one process, one worker of the machine's test pool (brain.testpool), held while it runs
-                slot = testpool.take(1, testpool.configured(str(top)), wait=SUITE_TIMEOUT / 2,
-                                     what=f"brain ship: the full suite at {sha[:8]}", say=self.say)
-            except testpool.Timeout as exc:
-                return "error", f"the full suite waited for a test slot: {exc}"
-            with slot:
+
+            def go(n: int, where: Path, cwd: Path, cmd: list[str]) -> tuple[Result, str]:
+                """One pytest run, its workers of the machine's test pool (brain.testpool) held while it runs: several
+                for POOL_WAIT seconds at most, then one."""
+                size, what = testpool.configured(str(top)), f"brain ship: the full suite at {sha[:8]}"
+                try:
+                    slot = testpool.take(n, size, wait=POOL_WAIT if n > 1 else SUITE_TIMEOUT / 2, what=what,
+                                         say=self.say)
+                except testpool.Timeout:
+                    if n == 1:
+                        raise
+                    slot = testpool.take(1, size, wait=SUITE_TIMEOUT / 2, what=what, say=self.say)
+                with slot:
+                    several = slot.workers > 1
+                    return self.runner([*cmd, *(["-n", str(slot.workers)] if several else [])], cwd, SUITE_TIMEOUT,
+                                       env=self._env(where)), f"{slot.workers} worker(s)" if several else ""
+            try:
                 for cwd, cmd in cmds:
-                    r = self.runner(cmd, cwd, SUITE_TIMEOUT, env=self._env(scratch))
+                    r = self._decided(f"the full suite at {sha[:8]}", scratch, sha, lambda n, where, cwd=cwd, cmd=cmd:
+                                      go(n, where, where / cwd.relative_to(scratch), cmd))
                     if r.rc in (124, 127):
                         return "error", r.why()
                     if r.rc not in (0, 5):
                         return "fail", r.why()
+            except testpool.Timeout as exc:
+                return "error", f"the full suite waited for a test slot: {exc}"
             return "pass", f"{len(cmds)} pytest run(s) green"
         finally:
             self._remove(top, scratch)
@@ -911,7 +1078,7 @@ class Merger:
             return f"flaky: the full suite passed again after #{m.entry['pr']}: no culprit"
         if res == "error":
             return f"the culprit cannot be confirmed ({det})"
-        res, det = self.run_suite(top, m.before)
+        res, det = self.run_suite(top, m.before, now=True)   # what the machine says now, not what a proof said earlier
         self._log(f"{name}: the full suite before #{m.entry['pr']}: {res.upper()}")
         if res == "fail":
             return f"main was red before #{m.entry['pr']}'s merge already: no culprit"

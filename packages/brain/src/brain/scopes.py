@@ -567,7 +567,7 @@ def resolve(tree: Tree, ref: str, here: str = "") -> str:
     ref = _alias(tree, ref)
     if ref not in tree.nodes:
         raise ScopeError(f"--scope {ref}: no node of that id (brain scopes shows the tree; known: "
-                         f"{', '.join(sorted(tree.nodes)) or 'none'})")
+                         f"{known(tree, sorted(tree.nodes))})")
     return ref
 
 
@@ -769,12 +769,42 @@ def personal(tree: Tree, name: str) -> bool:
     leaves the owner's terminal. A project whose place is unknown is taken for one (fail closed): its chain ends at a
     node nothing declares (scopes.yaml missing or not read, a parent mistyped) or turns in a cycle."""
     from .classes import RANK
-    chain = tree.chain(name)
-    top = tree.nodes.get(chain[-1]) if chain else None
-    if PERSONAL_SPHERE in (name, *chain) or (chain and (top is None or top.parent != GLOBAL)):
+    if PERSONAL_SPHERE in (name, *tree.chain(name)) or unplaced(tree, name):
         return True
     cls, _ = floor(tree, name)
     return bool(cls) and RANK.get(cls, 0) >= RANK[CONFIDENTIAL]
+
+
+def unplaced(tree: Tree, name: str) -> bool:
+    """Whether the place of ``name`` is unknown: its chain ends at a node nothing declares or turns in a cycle."""
+    chain = tree.chain(name)
+    top = tree.nodes.get(chain[-1]) if chain else None
+    return bool(chain) and (top is None or top.parent != GLOBAL)
+
+
+def in_personal(tree: Tree, name: str) -> bool:
+    """Whether ``name`` is under the declared sphere ``personal`` for certain, for a read that this grants:
+    :func:`personal` answers yes to a doubt, and to a confidential floor in any sphere, because it hides."""
+    return PERSONAL_SPHERE in tree.chain(name) and not tree.problems and not unplaced(tree, name)
+
+
+def withheld(tree: Tree, name: str) -> bool:
+    """Whether what ``name`` holds never leaves the brain in clear: a class floor of confidential or stricter anywhere
+    along its chain, a floor that is no class, a place that is unknown. A declaration of another shape is passed over
+    when the tree is read: a caller that writes asks :func:`check` first."""
+    from .classes import CLASSES, RANK
+    return unplaced(tree, name) or any(c not in CLASSES or RANK[c] >= RANK[CONFIDENTIAL]
+                                       for _, c in floors(tree, name))
+
+
+def known(tree: Tree | None, names) -> str:
+    """The ids an error lists for a name it does not find. In an agent's session those of the personal sphere are
+    counted, never named (LIFE-3); without a tree none is named there."""
+    from . import gestures
+    names = list(names)
+    told = names if not gestures.agent_session() else [n for n in names if tree and not personal(tree, n)]
+    rest = [f"{len(names) - len(told)} of the personal sphere"] if len(told) < len(names) else []
+    return ", ".join([*told, *rest]) or "none"
 
 
 def personal_ids(reg: dict, tree: Tree) -> set[str]:

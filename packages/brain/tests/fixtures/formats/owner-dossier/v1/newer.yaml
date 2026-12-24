@@ -1,0 +1,9 @@
+# The older section with a newer brain's additive keys under the same v, at the top and in a line.
+v: 1
+section: home
+home: local
+updated: 2026-01-12
+season: spring
+lines:
+  - {text: the kiln shed is shared with a neighbour, set: 2026-01-12, mood: calm}
+  - {ref: docs/tea-house.md}

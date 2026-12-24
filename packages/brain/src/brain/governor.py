@@ -33,7 +33,8 @@ The checks, in order; the first that holds decides:
   ``sessions`` and what the week's room pays for, ``(100 - pct) x $ per % / (wave_hours x session_hour_usd)`` minus
   the master (scale study gap 1). With ``session_hour_measured`` true (default false), the session-hour is the
   measured one (brain.quota's, its subagents and workflow agents included, in ``usage/quota.json``) when it is above
-  ``session_hour_usd``; by default the measured value is shown, never applied.
+  ``session_hour_usd``; by default the measured value is shown, never applied. The headless sessions running now
+  (``claude -p``, an SDK run, the lot of a night) are said beside that count and are not part of it;
 - ``brainstorms``: a new brainstorm while ``brainstorms`` are open on the machine (every project; SCALE-2/3): the cap
   is config.json's, which a project's ``usage: {brainstorms: N}`` in projects.yaml may lower for itself, never raise.
   A session is a brainstorm when its brief says ``Task class: brainstorm`` or carries ``#brainstorm`` (the session
@@ -50,14 +51,16 @@ The checks, in order; the first that holds decides:
 
 The thresholds and caps are config.json's ``usage.guard`` (:data:`DEFAULTS`), never rule text. A refusal names the
 reason and the allow that lifts it (wi-brain-governor-override-scope, RETRO-8): ``brain usage allow [--check NAME]
-[--hours H]`` in the owner's own terminal (the guards refuse it to a session, and any write of its file) lifts checks,
+[--hours H]`` in the owner's own terminal (refused to a session, as is a write that names its file) lifts checks,
 not the governor: by default the memory and session caps (:data:`DEFAULT_LIFT`), a quota threshold or a check of the
 wave quota gate (streams, wave_quota) only when named (critical lifts warn too), a stale reading never (reading it
 again is one call); a lifted check lets the next one decide. ``BRAIN_GUARD_ALLOW=usage`` in Claude Code's environment lifts every check, ``usage:CHECK`` one. Refusals,
 asks and overrides go to the guards ledger (``guard: usage``, the check that decided, ``by`` the allow or the
 variable), and so does each allow and its end (``check: allow``, ``decision`` allowed or ended: ended or expired);
-an allow adds to the one in force. Any error lets the call through and
-goes to ``ledger/errors.log``: the hook never breaks a session.
+an allow adds to the one in force. It holds on this machine; with ``allow_scope`` ``account`` (default ``machine``)
+its checks that measure the account's quota (:data:`ACCOUNT`) hold on the brain's other machines too
+(brain.accountlift, read only when one of them holds: ~0.2 s more, 5 s at most with a fetch, locked ledgers apart).
+Any error lets the call through and goes to ``ledger/errors.log``: the hook never breaks a session.
 
 Not applied here: ``CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS`` (the workflow agents running at once, ~8 from the
 scale study) is Claude Code's own setting, the owner's to apply through their installer, never a session's.
@@ -65,6 +68,7 @@ scale study) is Claude Code's own setting, the owner's to apply through their in
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -80,7 +84,7 @@ DEFAULTS = {"enabled": True, "warn": 80.0, "critical": 95.0, "sessions": 8, "bra
             "memory_available_gb": 0.0, "memory_free_gb": 0.0, "wave_hours": 4.0, "session_hour_usd": 14.0, "session_hour_measured": False,
             "fresh_minutes": 60, "live_minutes": 30,
             "brainstorm_hours": 12, "brainstorm_title": r"^\W*brainstorm\b", "wave_quota": None,
-            "test_workers": None, "app_working": 5, "app_starts_per_message": 10}
+            "test_workers": None, "app_working": 5, "app_starts_per_message": 10, "allow_scope": "machine"}
 WHOLE = ("test_workers", "app_working", "app_starts_per_message")   # read by brain test and brain wave plan only
 LOWER_ONLY = ("sessions", "brainstorms")   # what a project's usage: may lower for itself, never raise
 SESSION_TOOL = re.compile(r"^mcp__.+__start_session$")
@@ -97,6 +101,11 @@ ALLOW_HOURS = 2.0
 CHECKS = ("critical", "stale", "memory", "sessions", "brainstorms", "streams", "wave_quota", "warn")
 LIFTABLE = ("critical", "memory", "sessions", "brainstorms", "streams", "wave_quota", "warn")
 DEFAULT_LIFT = ("memory", "sessions", "brainstorms")
+SCOPES = ("machine", "account")   # where an allow holds (usage.guard.allow_scope)
+# the checks that measure the account's quota, whichever machine asks: the windows' percent (critical, warn) and the
+# week's forecast at its reset (wave_quota). memory, sessions and brainstorms count this machine; streams, one master's
+# children on it
+ACCOUNT = ("critical", "wave_quota", "warn")
 
 
 def kind(tool: str) -> str:
@@ -162,6 +171,12 @@ def limits_of(data: dict | None) -> tuple[dict, list[str]]:
             from . import wavegate
             out[key], errs = wavegate.config_of(value)
             errors += errs
+            continue
+        if key == "allow_scope":
+            if value in SCOPES:
+                out[key] = value
+            else:
+                errors.append(f"usage.guard.allow_scope: {' or '.join(SCOPES)}")
             continue
         if key in WHOLE:
             err = _whole(key, value)
@@ -405,9 +420,85 @@ def _starts(now: datetime) -> list[dict]:
     return out
 
 
+def _records(since: float) -> list[tuple[str, float]]:
+    """(session id, when it changed) of each session record written after ``since``."""
+    try:
+        entries = list(os.scandir(paths.sessions_dir()))
+    except OSError:
+        return []
+    out = []
+    for e in entries:
+        if e.name.endswith(".json") and e.name.count(".") == 1:
+            m = e.stat().st_mtime
+            if m >= since:
+                out.append((e.name[:-5], m))
+    return out
+
+
+EVENTS_TAIL = 131072    # bytes of a month's session events read back: some hundred starts and ends
+STARTED = timedelta(hours=24)   # a program's session started before that is not looked for: a lot's longest bound
+ENTRYPOINT = re.compile(rb'"entrypoint"\s*:\s*"([^"]+)"')
+
+
+def _open_sessions(now: datetime) -> dict[str, str]:
+    """{session: its transcript} of those started in the last :data:`STARTED` and not ended, from the ledger's session
+    events."""
+    begun: dict[str, str] = {}
+    for line in _tail_log(paths.ledger_dir() / "events.jsonl", EVENTS_TAIL):
+        try:
+            ev = json.loads(line) if '"session_' in line else None
+        except ValueError:
+            continue
+        sid = str(ev.get("session_id") or "") if isinstance(ev, dict) else ""
+        if sid and ev.get("event") == "session_start":
+            at = _dt(ev.get("at"))
+            if at and at >= now - STARTED:
+                begun[sid] = str(ev.get("transcript") or "")
+        elif sid and ev.get("event") == "session_end":
+            begun.pop(sid, None)
+    return begun
+
+
+def _headless(begun: dict[str, str], since: float, shown: set[str]) -> set[str]:
+    """The sessions a program runs now (``claude -p``, an SDK run) and that the app does not show (``shown``, its
+    ids): of those ``begun`` and not ended, the ones whose transcript was written after ``since`` (a killed one leaves
+    no end) and is a program's by the entrypoint Claude Code writes in it (``sdk-cli``, ``sdk-py``, ``sdk-ts``). Their
+    session record says nothing in time: it is written when a turn ends."""
+    return {sid for sid, rel in begun.items() if rel and sid not in shown and _writes_as_program(rel, since)}
+
+
+def _writes_as_program(rel: str, since: float) -> bool:
+    f = paths.projects_dir() / rel
+    st = _stat(f)
+    if not st or st[0] / 1e9 < since:
+        return False
+    try:
+        with open(f, "rb") as fh:   # each message carries it: the first ones, else the last (a long prompt first)
+            found = ENTRYPOINT.search(fh.read(65536))
+            if not found and st[1] > 65536:
+                fh.seek(max(0, st[1] - 65536))
+                found = ENTRYPOINT.search(fh.read())
+    except OSError:
+        return False
+    return bool(found) and found.group(1).startswith(b"sdk")
+
+
+def _with_night(ids: set[str]) -> int:
+    """How many headless sessions ``ids`` and the night's run make: the run is one session, its lot in flight, whatever
+    its lots left."""
+    from . import shutdown
+    if not (shutdown.locks_dir() / "night.lock").exists():   # the usual case, in a hook: nothing more is imported
+        return len(ids)
+    from . import nightqueue
+    night = nightqueue.running()
+    return len(ids) if night is None else len(ids - night) + 1
+
+
 def sessions_now(now: datetime, lim: dict) -> dict:
-    """{running, brainstorms, source, brainstorm_titles}: the sessions running in parallel and the open brainstorms,
-    from the app's session files (else the session records), plus the brainstorm starts not shown yet."""
+    """{running, headless, brainstorms, source, brainstorm_titles}: the sessions running in parallel and the open
+    brainstorms, from the app's session files (else the session records), plus the brainstorm starts not shown yet.
+    ``headless``: the ones no one of these shows, a program's running now (:func:`_headless`) and the night's lot in
+    flight; said, never counted in the cap."""
     live = timedelta(minutes=lim["live_minutes"])
     bs_horizon = timedelta(hours=lim["brainstorm_hours"])
     title_re = re.compile(lim["brainstorm_title"], re.I)
@@ -416,6 +507,7 @@ def sessions_now(now: datetime, lim: dict) -> dict:
     pending = _starts(now)
     if app is not None:
         source = "app"
+        shown = {s["cli"] for s in app}
         for s in app:
             if s["archived"]:
                 continue
@@ -433,23 +525,18 @@ def sessions_now(now: datetime, lim: dict) -> dict:
                 titles.append(s["title"])
     else:
         source = "records"
-        d = paths.sessions_dir()
-        try:
-            entries = list(os.scandir(d))
-        except OSError:
-            entries = []
-        for e in entries:
-            if not e.name.endswith(".json") or e.name.count(".") > 1:
-                continue
-            m = e.stat().st_mtime
-            if m >= (now - live).timestamp():
-                running += 1
-            if m >= (now - bs_horizon).timestamp() and _record_class(e.name[:-5]) == "brainstorm":
+        records = _records((now - max(live, bs_horizon)).timestamp())
+        shown = {cli for cli, m in records if m >= (now - live).timestamp()}
+        running = len(shown)
+        for cli, m in records:
+            if m >= (now - bs_horizon).timestamp() and _record_class(cli) == "brainstorm":
                 brainstorms += 1
-                titles.append(e.name[:-5])
+                titles.append(cli)
     brainstorms += len(pending)
     titles += [str(p.get("title") or "") for p in pending]
-    return {"running": running, "brainstorms": brainstorms, "source": source, "brainstorm_titles": titles}
+    headless = _with_night(_headless(_open_sessions(now), (now - live).timestamp(), shown))
+    return {"running": running, "headless": headless, "brainstorms": brainstorms, "source": source,
+            "brainstorm_titles": titles}
 
 
 def is_brainstorm(inp: dict, lim: dict) -> bool:
@@ -566,6 +653,22 @@ def allow_file() -> Path:
     return paths.brain_home() / "usage" / "allow.json"
 
 
+def ended_file() -> Path:
+    """The ends of the account's lift this machine knows (brain.accountlift)."""
+    return allow_file().with_name("allow-ended.jsonl")
+
+
+def owners_file(target) -> bool:
+    """Whether ``target`` says what is lifted here, so that a session's write that names it is refused (brain.guards):
+    the override, the ends of the account's lift, and in the seat stream's store its derived newest line and its repo.
+    The path as it is written: not a folder that holds them, a glob nor a link (docs/guards.md says what passes)."""
+    here = [os.path.normcase(os.path.abspath(str(p))) for p in (target, allow_file(), ended_file(), paths.brain_home())]
+    if here[0] in here[1:3]:
+        return True
+    parts = here[0].removeprefix(here[3].rstrip("\\/") + os.sep).split(os.sep)
+    return len(parts) >= 3 and parts[0] == "stream" and (parts[2:] == ["allow.json"] or parts[2] == "repo.git")
+
+
 def override_until(now: datetime) -> dict | None:
     """The owner's override (brain usage allow) while it holds: {until, reason, at, checks}, else None. One whose
     time has passed is ended (:func:`_expire`)."""
@@ -659,13 +762,26 @@ def _names(checks, hours: float) -> list[str]:
     return names
 
 
+def _write_allow(f: Path, rec: dict) -> None:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, f)   # whole or absent, never deleted first: a hook never reads half an override, nor none
+    finally:
+        _unlink(tmp)
+
+
 def allow(hours: float = ALLOW_HOURS, reason: str = "", now: datetime | None = None,
-          checks: list[str] | tuple[str, ...] | None = None) -> dict:
+          checks: list[str] | tuple[str, ...] | None = None, account=None) -> dict:
     """``brain usage allow``: lift ``checks`` (default :data:`DEFAULT_LIFT`, the memory and session caps; never
     ``stale``) for ``hours``; the owner's, in their own terminal (brain.guards refuses it to a session). An allow
     adds to the one in force (its checks kept, the later end kept), so following the hint of one refusal never undoes
     the allow of another; ``hours`` 0 ends the override, whatever it lifts. Each allow and each end are written to the
-    guards ledger (an end once: an override found past its time is ended as expired)."""
+    guards ledger (an end once: an override found past its time is ended as expired). ``account``, with the
+    ``account`` scope: the account's lift (brain.accountlift.Account), which leaves out of the override in force the
+    checks it says are over, and gives the record its ``account``, each of the account's checks with its own end, and
+    ``account_of``, the account they are for."""
     now = now or _now()
     names = _names(checks, hours)
     f = allow_file()
@@ -676,20 +792,19 @@ def allow(hours: float = ALLOW_HOURS, reason: str = "", now: datetime | None = N
             if old:
                 _ledger(_ended(old, "ended"))
         return {}
+    if account:
+        old = account.still(old)
     until = now + timedelta(hours=hours)
     kept = [c for c in lifted_checks(old) if c not in names] if old else []
     if old and (_dt(old.get("until")) or until) > until:
         until = _dt(old["until"])
     rec = {"v": 1, "at": _iso(now), "until": _iso(until), "reason": reason, "checks": names + kept}
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, f)   # whole or absent, never deleted first: a hook never reads half an override, nor none
-    finally:
-        _unlink(tmp)
+    part = {"account": account.part(names, now + timedelta(hours=hours)), "account_of": account.account} \
+        if account else {}
+    rec.update(part)
+    _write_allow(f, rec)
     _ledger({"check": "allow", "decision": "allowed", "checks": rec["checks"], "added": names, "since": rec["at"],
-             "until": rec["until"], "reason": reason})
+             "until": rec["until"], "reason": reason, **part})
     return rec
 
 
@@ -792,6 +907,11 @@ def _stale(s: dict, lim: dict, q: dict, what: str):
                 f"old (more than {lim['fresh_minutes']:g}); {_how_to_note()}, then start it again")
 
 
+def _beside(ss: dict) -> str:
+    """The headless sessions running beside those the cap counts, for a line of the guard; '' when none."""
+    return f" ({ss['headless']} headless one(s) run beside them, not counted in the cap)" if ss.get("headless") else ""
+
+
 def _session_caps(s: dict, lim: dict, q: dict, what: str):
     """A new session's caps, in order: the parallel sessions, the brainstorms, then the wave quota gate's."""
     ss = s["sessions"]
@@ -804,7 +924,7 @@ def _session_caps(s: dict, lim: dict, q: dict, what: str):
                                     + ", the master's share kept")
     if ss["running"] >= cap:
         yield ("deny", "sessions", f"{what} refused: {ss['running']} session(s) running in parallel, the cap is "
-                f"{cap} ({why}); finish or archive one first")
+                f"{cap} ({why}); finish or archive one first" + _beside(ss))
     if s["brainstorm"] and ss["brainstorms"] >= lim["brainstorms"]:
         names = ", ".join(t for t in ss["brainstorm_titles"][:4] if t)
         yield ("deny", "brainstorms", f"a new brainstorm refused: {ss['brainstorms']} brainstorm(s) open on this "
@@ -825,10 +945,30 @@ def override_hint(owner: str, check: str = "") -> str:
             f"to sessions), or BRAIN_GUARD_ALLOW=usage{':' + check if check else ''} in Claude Code's environment")
 
 
-def _record(payload: dict, check: str, decision: str, reason: str, by: str = "") -> None:
+def _record(payload: dict, check: str, decision: str, reason: str, **by) -> None:
+    """A decision's ledger line; ``by``: what lifted the check, and the other machine's ``lift`` it came from."""
     rec = {"check": check, "decision": decision, "reason": reason, "tool": payload.get("tool_name"),
            "session_id": payload.get("session_id"), "tool_use_id": payload.get("tool_use_id"), "cwd": payload.get("cwd")}
-    _ledger({**rec, "by": by} if by else rec)
+    _ledger({**rec, **by})
+
+
+def _account(s: dict, cwd: str):
+    """The account's lift as this machine reads it (brain.accountlift.Account), None with the ``machine`` scope."""
+    if s["caps"]["allow_scope"] != "account":
+        return None
+    from . import accountlift
+    return accountlift.Account(cwd, s["override"], _dt(s["now"]))
+
+
+def _lifted_by(s: dict, check: str, account) -> dict | None:
+    """What lifts ``check`` for the hook, as its ledger line says it: an allow, else BRAIN_GUARD_ALLOW, else None.
+    ``account``: gives the account's lift (:func:`_account`), asked for one of its checks only."""
+    env = _env_allowed(check)
+    if check in ACCOUNT and (shared := account()):
+        by = shared.lifted_by(check, wait=not env)
+    else:
+        by = {"by": "allow"} if check in lifted_checks(s["override"]) else None
+    return by or ({"by": "BRAIN_GUARD_ALLOW"} if env else None)
 
 
 def _note_start(payload: dict, s: dict, asked: bool = False) -> None:
@@ -870,10 +1010,10 @@ def decide(payload: dict, now: datetime | None = None) -> dict | None:
     if not kind(payload.get("tool_name") or ""):
         return None
     s = state(payload, now)
-    lifted, skip = lifted_checks(s["override"]), []
+    account, skip = functools.cache(lambda: _account(s, str(payload.get("cwd") or os.getcwd()))), []
     v = verdict(s)
-    while v and (v[1] in lifted or _env_allowed(v[1])):   # each lifted check written, then the next that holds
-        _record(payload, v[1], "overridden", v[2], by="allow" if v[1] in lifted else "BRAIN_GUARD_ALLOW")
+    while v and (by := _lifted_by(s, v[1], account)):   # each lifted check written, then the next that holds
+        _record(payload, v[1], "overridden", v[2], **by)
         skip.append(v[1])
         v = verdict(s, skip)
     if s["kind"] == "session":
@@ -888,6 +1028,8 @@ def decide(payload: dict, now: datetime | None = None) -> dict | None:
     text = f"{s['plugin']} usage guard: {reason}."
     if decision == "deny":
         text += f" {override_hint(s['owner'], check)}."
+    if check in ACCOUNT and (shared := account()):
+        text += shared.note()
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
                                    "permissionDecisionReason": text}}
 
@@ -944,7 +1086,11 @@ def report(cwd: str, now: datetime | None = None) -> dict:
     for tool, inp in (("mcp__ccd_session__start_session", {"title": "a session"}),
                       ("mcp__ccd_session__start_session", {"title": "Brainstorm"}), ("Agent", {}), ("Workflow", {})):
         s = state({"tool_name": tool, "tool_input": inp, "cwd": cwd, "session_id": master}, now)
-        v = verdict(s, lifted_checks(s["override"]))   # what the hook decides: the override's checks passed over
+        lifted, account = lifted_checks(s["override"]), _account(s, cwd)
+        if account:   # as the hook reads it, without a fetch
+            lifted = tuple(c for c in LIFTABLE if (account.lifted_by(c, fetch=False) if c in ACCOUNT else c in lifted))
+            s["account"] = {"lifted": lifted, "line": account.line()}
+        v = verdict(s, lifted)   # what the hook decides: the override's checks passed over
         name = "brainstorm" if inp.get("title") == "Brainstorm" else kind(tool)
         out[name] = {"decision": v[0] if v else "allow", "check": v[1] if v else "", "reason": v[2] if v else ""}
         out.setdefault("state", s)
@@ -961,6 +1107,7 @@ def _session_lines(s: dict, lim: dict, q: dict) -> list[str]:
     ss = s.get("sessions") or {}
     sessions = (f"  sessions  {ss.get('running', 0)} running, {ss.get('brainstorms', 0)} brainstorm(s) open "
                 f"(from {ss.get('source', '-')})"
+                + (f"; {ss['headless']} headless beside, not counted in the cap" if ss.get("headless") else "")
                 + (f"; the week's room pays for {s['quota_cap']} at ${s['session_hour_usd']:g} per session-hour"
                    + (" measured" if s.get("session_hour_applied") else "") if s.get("quota_cap") is not None else ""))
     measured = q.get("session_hour_usd")
@@ -989,10 +1136,15 @@ def render(rep: dict) -> list[str]:
     out += _session_lines(s, lim, q)
     out.append(f"  memory    {memory_text(s.get('memory'), s.get('ram_available_gb'), lim, s.get('commit_free_gb'))}")
     from . import wavegate
-    out.append(wavegate.guard_line(lim, rep.get("waves"), lifted_checks(s.get("override"))))
-    ov = s.get("override")
-    out.append(f"  override  {', '.join(lifted_checks(ov))} until {ov['until']}"
-               + (f" ({ov['reason']})" if ov.get("reason") else "") if ov else "  override  none")
+    shared = s.get("account")
+    out.append(wavegate.guard_line(lim, rep.get("waves"),
+                                   shared["lifted"] if shared else lifted_checks(s.get("override"))))
+    ov = s.get("override")   # the account's checks are on the account line, each with the end that is applied
+    held = [c for c in lifted_checks(ov) if not (shared and c in ACCOUNT)]
+    out.append(f"  override  {', '.join(held)} until {ov['until']}"
+               + (f" ({ov['reason']})" if ov.get("reason") else "") if ov and (held or not shared) else
+               "  override  none")
+    out += [f"  account   {shared['line']}"] if shared else []
     for name in ("session", "brainstorm", "agent", "workflow"):
         r = rep[name]
         out.append(f"  {name:<10} {r['decision']}" + (f" ({r['check']}): {r['reason']}" if r["check"] else ""))

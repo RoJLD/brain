@@ -178,7 +178,7 @@ class Declared:
         for folder, inside, held, counts in self._folder(f.parent):
             p = folder / f.name
             rel = "" if inside is None else f.name if inside == "." else f"{inside}/{f.name}"
-            s = classes.store_of(self.stores, rel) if rel and self.stores else None
+            s = classes.store_of(self.stores, rel, p.parents[rel.count("/")]) if rel and self.stores else None
             m = self.machine.get(p, held)   # a machine path that is the file itself is deeper than any folder's
             c = _strictest([s, m])
             if c is None and not counts:   # a twin outside the config's repo that no machine path holds

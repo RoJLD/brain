@@ -10,7 +10,7 @@ import sys
 import pytest
 from test_capture import PLUGIN, _bash
 
-from brain import brief, cli, decisions, notes, projects, readhint
+from brain import brief, cli, decisions, notes, projects, readhint, reads
 
 AT = "2026-11-01T10:00:00Z"
 LOG = ("# Decisions\n\n## 2026-10-30 — X\n\n**Context.** c\n\n**Decision.** d\n\n"
@@ -197,6 +197,66 @@ def test_spec_show_whole_a_section_or_its_headings(store, capsys):
     assert rc == 1 and "section '7': no such heading (spec-x, 1, 1.1, 2" in err
     data = json.loads(_run(capsys, root, "spec", "show", "spec-x", "--section", "2", "--json")[1])
     assert data["file"] == "docs/x.md" and data["section"] == "2" and data["title"] == "2. Second"
+
+
+def _link(folder, target):
+    """``folder``: a link to the folder ``target`` (a junction on Windows, which needs no right)."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(folder))
+    else:
+        folder.symlink_to(target, target_is_directory=True)
+
+
+def test_spec_show_reads_only_the_project_s_files_by_an_id(store, capsys):
+    """A Doc id and a node's anchor name a file of the project: one that leads out of its root (an absolute path, a
+    drive, a share, a .. part, a link) is not found, whether the file exists or not, and so is a relative path that goes
+    out by a link. A full path or one with a .. part, typed in a terminal, is read."""
+    root = _brain(store)
+    away = root.parent / "away"
+    away.mkdir()
+    (away / "o.md").write_text("# O\n\nnot the project's\n", encoding="utf-8")
+    _link(root / "docs" / "linked", away)
+    full = (away / "o.md").as_posix()
+    rooted = full.removeprefix(away.drive)
+    anchors = {"spec-up": "../away/o.md#top", "spec-full": full, "spec-rooted": rooted,
+               "spec-linked": "docs/linked/o.md"}
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        for nid, anchor in anchors.items():
+            f.write(f'- {{id: {nid}, type: Spec, status: active, title: "S", anchor: "{anchor}"}}\n')
+    there = [*anchors, *(f"doc:root:{p}" for p in ("../away/o.md", full, rooted, "docs/linked/o.md"))]
+    none = [f"doc:root:{p}" for p in ("../away/none.md", full + "x", rooted + "x", "docs/linked/none.md")]
+    for refs in (there + none, ["docs/linked/o.md", "docs/linked/none.md"]):   # by an id, then by a path
+        said = set()
+        for ref in refs:
+            rc, out, err = _run(capsys, root, "spec", "show", ref)
+            assert rc == 1 and out == "" and "no such file" in err, ref
+            said.add(err.replace(ref, "REF"))
+        assert len(said) == 1, said   # the same words for a file that is there and for one that is not
+    for typed in (full, "../away/o.md"):   # what a person types in a terminal is read, as before
+        rc, out, _ = _run(capsys, root, "spec", "show", typed)
+        assert rc == 0 and "not the project's" in out, typed
+
+
+def test_the_path_that_was_checked_is_the_one_opened(store, capsys):
+    """A link inside the project is followed once, at the check: what is opened holds no link to change after it. A root
+    that is itself reached by a link still names its files from the root."""
+    root = _brain(store)
+    _link(root / "docs" / "again", root / "docs")
+    path = reads.inside(root, "docs/again/x.md")
+    assert path == (root / "docs" / "x.md").resolve() and "again" not in path.parts
+    assert _run(capsys, root, "spec", "show", "doc:root:docs/again/x.md")[1].startswith("<!-- docs/x.md -->")
+    alias = root.parent / "alias"
+    _link(alias, root)
+    for ref in ("docs/x.md", str(alias / "docs" / "x.md")):   # by the root, then a full path typed through its link
+        assert reads.spec_show(alias, [], ref)["file"] == "docs/x.md", ref
+
+
+@pytest.mark.parametrize("rel", ["/x.md", "\\x.md", "C:x.md", "C:/x.md", "//host/share/x.md", "\\\\host\\share\\x.md"])
+def test_a_path_with_a_root_a_drive_or_a_share_is_refused_unread(tmp_path, monkeypatch, rel):
+    """On every system, by its text alone: a share is never asked for."""
+    monkeypatch.setattr(type(tmp_path), "resolve", lambda *a, **k: pytest.fail("the path was followed"))
+    assert reads.inside(tmp_path, rel) is None
 
 
 # --- brain journal last ---

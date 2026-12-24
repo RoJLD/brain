@@ -142,12 +142,29 @@ def test_a_tool_runs_brain_in_a_child_process_against_its_root(client):
 
 @pytest.mark.parametrize("ref", ["C:/Users/x/.ssh/id_ed25519", "c:\\x\\key", "/etc/passwd", "../x.md",
                                  "notes/../../x.md", "doc:brain:../../x.md::k", "doc:brain:C:/x.md", "~/x.md",
-                                 "notes\\x.md", "a/ ../b"])
+                                 "notes\\x.md", "a/ ../b", "doc:brain:/x.md", "doc:brain:/x.md::k",
+                                 "doc:brain://host/share/x.md", "doc:brain:C:x.md", "C:x.md", "1:/x.md"])
 def test_a_spec_ref_never_leaves_the_project_s_repos(client, monkeypatch, ref):
     seen = []
     monkeypatch.setattr(mcpserver.Server, "brain", lambda self, argv: (seen.append(argv), ("x", False))[1])
     r = client.tool("brain_spec_show", ref=ref)
     assert r["isError"] is True and "no .." in r["content"][0]["text"] and seen == []
+
+
+def test_a_client_reads_no_file_outside_the_served_root(client, tmp_path):
+    """The file is there, readable by the account, and stays unread: refused by its text before anything runs, or, by a
+    link inside the root, by the command the server runs; one of the root is read by the same tool."""
+    from test_reads import _link
+    away = tmp_path / "away"
+    away.mkdir()
+    (away / "outside.md").write_text("# Outside\n\nnot the project's\n", encoding="utf-8")
+    _link(client.server.root / "notes" / "linked", away)
+    rooted = (away / "outside.md").as_posix().removeprefix(tmp_path.drive)
+    for ref in (f"doc:brain:{rooted}", "doc:brain:notes/linked/outside.md", "notes/linked/outside.md"):
+        r = client.tool("brain_spec_show", ref=ref)
+        assert r["isError"] is True and "not the project's" not in r["content"][0]["text"], ref
+    r = client.tool("brain_spec_show", ref="doc:brain:notes/decisions.md")
+    assert r["isError"] is False and "First call" in r["content"][0]["text"]
 
 
 def test_a_spec_ref_inside_the_repos_passes():
