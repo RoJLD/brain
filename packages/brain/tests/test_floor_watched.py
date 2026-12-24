@@ -365,5 +365,9 @@ def test_git_merge_tree_passes_in_the_checkout_that_holds_config_json(tree):
     repo, _ = tree
     assert not refused(repo, "git merge-tree --write-tree main feat/x")
     for command in ("git merge feat/x", "git merge-file a b c", "git merge-index sh -a", "git mergetool",
-                    "git -c merge.x.driver=sh merge-tree --write-tree main feat/x", "git read-tree feat/x"):
+                    "git -c merge.x.driver=sh merge-tree --write-tree main feat/x", "git read-tree feat/x",
+                    "git --attr-source=feat/x merge-tree --write-tree main feat/x",
+                    "git merge-tree --write-tree main feat/x > config.json",
+                    "git read-tree $(git merge-tree --write-tree main feat/x)",
+                    "git update-ref refs/heads/main $(git merge-tree --write-tree main feat/x)"):
         assert refused(repo, command), command
