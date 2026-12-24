@@ -561,8 +561,11 @@ def _jsonl(p: Path) -> tuple[list[Path], list[str]]:
     if not folder:
         return [p], []
     unread: list[str] = []
-    found = [Path(d) / n for d, _, names in os.walk(p, onerror=lambda exc: unread.append(
-        f"{Path(exc.filename or p).as_posix()}: {type(exc).__name__}")) for n in names if fnmatch.fnmatch(n, "*.jsonl")]
+
+    def failed(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError):   # gone while it was listed
+            unread.append(f"{Path(exc.filename or p).as_posix()}: {type(exc).__name__}")
+    found = [Path(d) / n for d, _, names in os.walk(p, onerror=failed) for n in names if fnmatch.fnmatch(n, "*.jsonl")]
     return sorted(found), unread
 
 
@@ -994,19 +997,15 @@ def hook_timeout_alerts(cfg: Config, now: datetime, gaps: Gaps | None = None) ->
     root, mine = paths.projects_dir(), _engine_hooks()
     seen: dict[tuple[str, str], list] = {}
     files = []
-    try:
-        for f in root.rglob("*.jsonl"):
-            try:
-                if f.stat().st_mtime >= since.timestamp():
-                    files.append(f)
-            except OSError:   # gone since the listing
-                continue
-    except FileNotFoundError:   # no transcript here
-        pass
-    except OSError as exc:
-        if gaps is not None:
-            gaps.add("engine", f"the transcripts: {type(exc).__name__}",
-                     lambda key, was: key.startswith("hook-timeout:"))
+    listed, unread = _jsonl(root) if root.exists() else ([], [])
+    if unread and gaps is not None:
+        gaps.add("engine", f"the transcripts: {unread[0]}", lambda key, was: key.startswith("hook-timeout:"))
+    for f in listed:
+        try:
+            if f.stat().st_mtime >= since.timestamp():
+                files.append(f)
+        except OSError:   # gone since the listing
+            continue
     for f in files:
         try:
             data = f.read_bytes()
@@ -1481,7 +1480,10 @@ def ready_read(root: Path | None, now: datetime) -> tuple[dict[str, list[dict]],
     from . import backlog, ready
     if projects.registry_file(root) is None:
         return {}, ""
-    b = backlog.read(root or Path.cwd(), overlay=False)
+    try:
+        b = backlog.read(root or Path.cwd(), overlay=False)
+    except OSError as exc:   # a project's root on a share that does not answer
+        return {}, f"{type(exc).__name__}: {exc}"
     out = {name: ready.alert_rows(rows) for name, rows in b.ready_by_project(now.date()).items()}
     missing = [e for e in b.errors if b.plan.gate.state != "off" or e not in b.plan.gate.lines()]
     if missing:   # a machine with no engine clone is no fault: brain next says it, the pass does not
@@ -1640,7 +1642,10 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
     if not quick and any(carries_engine(p) for p in projs):
         depprobes.run()   # recorded: the brain's own project's alerts below read these two runs
         greenprs.run(root)
-    stack_reg, index = status._probes(root, quick)
+    try:
+        stack_reg, index = status._probes(root, quick)
+    except OSError as exc:   # one project's share: no stack nor index was read
+        stack_reg = index = exc
     sched = {} if quick else read_scheduler(status._alert_configs(projs))
     last = state_load()
     scope = None if quick else checkouts(root)   # each main checkout read once, carried by one project
@@ -1749,7 +1754,7 @@ def state(write: bool = False) -> stateio.State:
     not an alert, or a field that is no text, is left out."""
     loaded = stateio.load(state_dir() / "state.json", known=STATE_V, check=_state_shape, aside=write)
     for name, row in loaded.data.items():
-        if name != "_pass" and "open" in row:
+        if name != "_pass" and isinstance(row, dict) and "open" in row:   # a newer brain's file is not checked
             was = row["open"] if isinstance(row["open"], dict) else {}
             row["open"] = {clean_key(key): {k: v for k, v in a.items() if k not in OPEN_TEXTS or isinstance(v, str)}
                            for key, a in was.items() if isinstance(a, dict) and clean_key(key)}
@@ -1795,10 +1800,13 @@ def _expired(p: projects.Project | None, c: dict, now: datetime) -> bool:
 
 
 def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run: bool = False,
-                now: datetime | None = None, env: Mapping[str, str] | None = None) -> list[str]:
+                now: datetime | None = None, env: Mapping[str, str] | None = None,
+                read: datetime | None = None) -> list[str]:
     """Send the changes since the last pass through brain notify and record them (nothing written with
-    ``dry_run``); the lines to print. A project whose alerts could not be read keeps its state."""
+    ``dry_run``); the lines to print. A project whose alerts could not be read keeps its state. ``read``: when the
+    reading of ``data`` began, each project's ``last_pass``: an event written while it went on was not judged."""
     now = now or _now()
+    judged = _iso(read or now)
     loaded = state(write=not dry_run)
     if not dry_run and not loaded.writable:   # sent without a record, every pass would send them again
         return [f"nothing sent: {loaded.refusal()}"]
@@ -1806,6 +1814,8 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
     lines = quiet.release(registry, now=now, dry_run=dry_run, env=env)   # the sum-up of a quiet that has ended
     unset: set[str] = set()
     for d in data["projects"]:
+        if d.get("found") and "error" in d:
+            lines.append(f"{d['project']}: error: {d['error']}")
         if not d.get("found") or "error" in d:
             continue
         name = d["project"]
@@ -1852,7 +1862,7 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
                     timing.write_event(ev, state_dir())
                 except (ValueError, OSError) as exc:   # the sends are made: the state below must say so
                     lines.append(f"{name}: {ev['key']}: not in the history: {exc}")
-            st[name] = {"open": opened, "last_pass": _iso(now)}
+            st[name] = {"open": opened, "last_pass": judged}
         lines.append(f"{name}: {len(d['alerts'])} open, {len(send)} new, risen or retried, {len(closed) - aged} "
                      "resolved" + (f", {aged} expired" if aged else "")
                      + (" (dry run: nothing recorded)" if dry_run else ""))

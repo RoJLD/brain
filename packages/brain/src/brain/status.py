@@ -361,7 +361,7 @@ def _alert_configs(projs: list[projects.Project]) -> list:
     for p in projs:
         try:
             out.append(alerts.config(p))
-        except alerts.AlertsError:
+        except (alerts.AlertsError, OSError):
             pass  # reported in the project's alerts row
     return out
 

@@ -155,8 +155,8 @@ overwritten, and the pass sends nothing rather than send without a record):
  "_pass": {"at": "2026-12-20T08:30:00Z", "host": "workstation", "unset": [], "clock": {"boot": 1797750000, "awake": 5400}}}
 ```
 
-- one key per project, its open alerts by key and the time of its last pass; a run of spaces in an alert's key is
-  written `-`, and is read so in a state another tool left;
+- one key per project, its open alerts by key and `last_pass`, when that pass began to read: what was written before it
+  has been judged. A run of spaces in an alert's key is written `-`, and is read so in a state another tool left;
 - `_pass`: the machine's last pass: when, where, the notification variables that were not set, and the machine's clock:
   `boot`, when the machine started, in seconds since 1970; `awake`, how many seconds it has been awake since, sleep left
   out. The dead-man counts the awake time only, so a night asleep is not a silence; with `{}`, where the clock cannot be

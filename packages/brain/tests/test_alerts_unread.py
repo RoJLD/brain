@@ -9,14 +9,15 @@ import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from brain import (alerts, branches, budget, cockpit, codeindex, depprobes, greenprs, loops, notify, projects, stacks,
-                   status, timing)
+from brain import (alerts, branches, budget, cli, cockpit, codeindex, depprobes, greenprs, loops, notify, projects,
+                   stacks, status, timing)
 from conftest import git_init
 from test_alerts import EVERY_15, NOTIFY
 from test_notify import ENV, Fake
 
 UTC = timezone.utc
 START = datetime(2026, 11, 3, 8, 0, tzinfo=UTC)
+PROBES = status._probes
 ROWS = {name: getattr(alerts, name) for name in ("checkout_rows", "branch_rows")}   # the real ones: machine() has fakes
 
 
@@ -473,6 +474,49 @@ def test_what_the_last_pass_had_judged_closes_nothing_later(tmp_path, monkeypatc
     assert "demo: expired aged:one: " in " ".join(lines) and _open(p) == held - {"aged:one"}
 
 
+def test_an_event_written_while_a_pass_reads_is_judged_by_the_next_one(tmp_path, monkeypatch, clock, phone, capsys):
+    """The command, whose reading of every project may take a minute; a declared path that was never here."""
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']")
+    alerts.emit("demo", "k:x", "warn", "x", at=START - timedelta(minutes=1))
+    timing.write_event({"v": 1, "kind": "error", "at": alerts._iso(START - timedelta(minutes=1)), "host": "pc",
+                        "project": "demo", "task": "copy", "code": 7, "severity": "error"})
+    from brain import tidy
+    monkeypatch.setattr(tidy, "hygiene_refresh", lambda scope: [])
+    seconds, during = timedelta(seconds=1), []
+
+    def slow(p, **k):   # after the events of the project were read
+        for write in during:
+            write()
+        clock.now += 60 * seconds
+        return {"counts": {}, "repos": 0, "unreadable": []}
+
+    def one_pass():
+        for k, v in ENV.items():
+            monkeypatch.setenv(k, v)
+        assert cli.main(["alerts", "--project", "demo", "--notify"]) == 0
+        return capsys.readouterr().out
+    real = status.alerts_of
+    monkeypatch.setattr(status, "alerts_of", lambda *a, **k: (real(*a, **k), slow(None))[0])
+    clock.now = START + timedelta(hours=23, minutes=58, seconds=30)   # the error's day ends during this pass
+    during.append(lambda: alerts.emit("demo", "k:x", "info", state="resolved", at=clock.now + 10 * seconds))
+    one_pass()
+    assert _open(p) == {"k:x", "error:copy:7"}
+    during.clear()
+    out = one_pass()
+    assert "resolved k:x" in out and "resolved error:copy:7" in out and _open(p) == set()
+
+
+def test_a_newer_brain_s_state_is_refused_never_a_crash(tmp_path, monkeypatch):
+    from brain import schedule
+    p = _project(tmp_path, monkeypatch)
+    f = alerts.state_dir() / "state.json"
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps({"v": 2, "written_by": 2, "demo": {"open": {}}, "_pass": {"at": "x"}}), encoding="utf-8")
+    assert alerts.state_load()["written_by"] == 2 and schedule.last_pass()
+    (line,) = alerts.notify_pass({"projects": [], "quick": True}, {"demo": p}, env=ENV)
+    assert line.startswith("nothing sent: ")
+
+
 def test_a_resolve_closes_a_checkout_and_a_child_too(tmp_path, monkeypatch, phone):
     p = _project(tmp_path, monkeypatch)
     was = {"level": "warn", "message": "/x holds 1 file", "since": alerts._iso(START), "sent": "delivered"}
@@ -725,15 +769,19 @@ def test_a_transcript_that_cannot_be_read_keeps_the_hook_s_kill(tmp_path, monkey
     with monkeypatch.context() as m:
         m.setattr(alerts.Path, "read_bytes", locked)
         _kept(p, phone, "hook-timeout:guard-edit", "engine", "a transcript")
-    rglob = alerts.Path.rglob
+    scandir = os.scandir
 
-    def unlisted(self, pattern, *a, **k):
-        if self == paths.projects_dir():
-            raise PermissionError("denied")
-        return rglob(self, pattern, *a, **k)
+    def denied(path=".", exc=PermissionError):
+        if str(path).endswith("x"):
+            raise exc(13, "denied", str(path))
+        return scandir(path)
     with monkeypatch.context() as m:
-        m.setattr(alerts.Path, "rglob", unlisted)
-        _kept(p, phone, "hook-timeout:guard-edit", "engine", "the transcripts")
+        m.setattr(os, "scandir", denied)
+        _kept(p, phone, "hook-timeout:guard-edit", "engine", "the transcripts: ")
+    with monkeypatch.context() as m:   # a folder removed while the others were listed
+        m.setattr(os, "scandir", lambda path=".": denied(path, FileNotFoundError))
+        doc, lines = _pass(p)
+        assert "unread" not in doc and _resolved(lines) == {"hook-timeout:guard-edit"}
 
 
 def test_the_engine_s_errors_and_the_sampler_s_schedule_unread(tmp_path, monkeypatch, phone):
@@ -826,6 +874,28 @@ def test_a_project_whose_reading_breaks_keeps_its_state_and_stops_no_other(tmp_p
     assert "OSError" in data["projects"][0]["error"] and "site: warn k:y: delivered" in lines
     assert _open(demo) == {"k:x"} and _open(reg["site"]) == {"k:x", "k:y"} and _resolved(lines) == set()
     assert "demo: alerts: error: not read (OSError" in "\n".join(alerts.render(data))
+    assert any(ln.startswith("demo: error: not read (OSError") for ln in lines)
+
+
+def test_a_root_on_a_share_that_does_not_answer_stops_no_other_project(tmp_path, monkeypatch, phone):
+    (tmp_path / "far" / "notes" / "graph").mkdir(parents=True)
+    entry = f"far:\n  root: {(tmp_path / 'far').as_posix()}\n  stacks: stacks.yaml\n  alerts: alerts.yaml\n"
+    _project(tmp_path, monkeypatch, more=entry)
+    reg = projects.load()
+    alerts.emit("demo", "k:x", "warn", "x", at=START)
+    monkeypatch.setattr(status, "_probes", PROBES)
+    stat_ = alerts.Path.stat
+
+    def no_stat(self, *a, **k):
+        if "far" in self.parts:
+            raise OSError(1231, "the network location cannot be reached")
+        return stat_(self, *a, **k)
+    with monkeypatch.context() as m:
+        m.setattr(alerts.Path, "stat", no_stat)
+        data = alerts.run(list(reg.values()))
+    docs = {d["project"]: d for d in data["projects"]}
+    assert "OSError" in docs["far"]["error"] and "error" not in docs["demo"] and _keys(docs["demo"]) == {"k:x"}
+    assert all("cannot be reached" in docs["demo"]["unread"][source] for source in ("stack", "code-index", "ready"))
 
 
 def test_one_unread_pass_does_not_silence_the_alert(tmp_path, monkeypatch, clock, phone):
