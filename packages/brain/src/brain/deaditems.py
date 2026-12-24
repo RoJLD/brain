@@ -17,9 +17,8 @@ An item outlives its work when nothing reads again what it waited for. Two group
 
   **One doubt keeps an item out**, and free text is read by what is allowed in it, never by a list of what is not:
 
-  - its pull requests are said with references, dates, commits and « merged » alone (:data:`WHOLE`): any other word
-    (« 1 of 3 », « spec only ») may say a part. A ``merged`` prop beside ``props.pr`` is a log, in prose: it only has
-    to name no pull request that did not arrive, nor a part (:data:`PART`);
+  - each of these records, a ``merged`` prop beside ``props.pr`` too, says references, dates, commits and « merged »
+    alone (:data:`WHOLE`): any other word (« 1 of 3 », « then the docs ») may say that work is left;
   - its blocker is the way from a merge to an install, step by step (:func:`_steps`), and nothing else: one release
     awaited, its tag, its pin, the install. Any other step may be a gesture after the release. A version it names is
     the pin's or an earlier one (an earlier one after « after » or « next »), a day it names is not after the pinned
@@ -29,7 +28,7 @@ An item outlives its work when nothing reads again what it waited for. Two group
   - no pull request of it was taken out since (:func:`_undone`), nor is in a repo not known here (a bare ``#12``,
     another owner's);
   - what the plan knows (:func:`waiting`): a pending DDR, a prerequisite, another worker's claim, an open item that is
-    part of it;
+    part of it, a wait on the owner said in prose (brain.ownerwaits, as ``brain check`` warns of it);
 
 - **to look at** (:func:`look_at`), a weaker sign, as often wrong as right: a brainstorm whose answers are recorded
   (``props.decided*``) and a parent whose ``props.lots`` lists items alone, all closed. A question still open on it is
@@ -47,7 +46,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import closemerged, releasedeps, speccontext, targets, typologies, waves
+from . import closemerged, ownerwaits, releasedeps, speccontext, targets, typologies, waves
 
 FIRST = 20   # the items brain next's text names per group; --json holds them all
 SHOWN = 80   # a blocker's characters on its item's line
@@ -57,8 +56,6 @@ KEPT = ("needs", "waiting_for", "gate", "after_external", "external_note",   # i
         "every", "start", "scheduled",   # it comes back, or has a day of its own
         "done", "dropped")   # it was closed once and reopened on purpose
 WHOLE = frozenset("merged and et on at utc".split())   # what a whole delivery is said with, besides its references
-PART = re.compile(r"\b(?:parts?|partly|partial(?:ly)?|steps?|phases?|slices?|half|halves|rest|left|not|only|draft|wip"
-                  r"|\d+ of \d+|\d+/\d+)\b", re.I)
 URL = re.compile(r"https?://github\.com/", re.I)
 COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b")
 HOUR = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
@@ -90,7 +87,7 @@ def _undone(message: str) -> tuple[set[int], set[str]]:
         own = closemerged.SQUASH.match(line.strip()) if not k and not line.lower().startswith("revert") else None
         said = own.group("title") if own else line   # without its own number, at the end of its subject
         if UNDO.search(said):
-            numbers |= {int(n) for n in re.findall(r"#(\d+)", said)}
+            numbers |= {n for _, n in releasedeps.refs(said)}   # by number or by address
             commits |= set(COMMIT.findall(said))
     return numbers, commits
 
@@ -220,14 +217,11 @@ def _refs(value: object) -> list[tuple[str, int]] | None:
 
 
 def _own(props: dict) -> list[tuple[str, int]]:
-    """The pull requests an item records as its own: ``props.pr``'s with those its ``merged`` props name too, else
-    these alone; [] when one of them says more than that, or may (a ``pr_2``)."""
-    own, logs = _refs(props.get("pr")), [v for k, v in props.items() if MERGED.fullmatch(str(k)) and v]
-    if own is None or any(v and re.fullmatch(r"prs|pr_.*", str(k)) for k, v in props.items()):
+    """The pull requests an item records as its own, in ``props.pr`` and its ``merged`` props; [] when one of these says
+    more than that, or may (a ``pr_2``)."""
+    if any(v and re.fullmatch(r"prs|pr_.*", str(k)) for k, v in props.items()):
         return []
-    if own:
-        return [] if any(PART.search(str(v)) for v in logs) else own + [r for v in logs for r in releasedeps.refs(v)]
-    found = [_refs(v) for v in logs]
+    found = [_refs(v) for k, v in props.items() if k == "pr" or MERGED.fullmatch(str(k))]
     return [] if None in found else [r for refs in found for r in refs]
 
 
@@ -322,13 +316,18 @@ def _owners(kinds: typologies.Kinds | None) -> Callable[[dict], bool]:
 
 # --- the two groups --------------------------------------------------------------------------------------------------
 
-def waiting(plan: waves.Plan) -> set[str]:
-    """The items the plan itself knows unfinished: a pending DDR, a prerequisite not met, another worker's claim, or an
-    open item that is part of it."""
+def waiting(plan: waves.Plan, root: Path | None = None) -> set[str]:
+    """The items the plan itself knows unfinished: a pending DDR, a prerequisite not met, another worker's claim, an
+    open item that is part of it, or a wait on the owner (of the brain at ``root``) said in prose; every open item when
+    that prose cannot be read."""
+    try:
+        prose = {nid for nid, _, _ in ownerwaits.findings(plan, ownerwaits.names(root))}
+    except Exception:  # noqa: BLE001 - props of an odd shape: a doubt, and brain next never fails on them
+        return {nid for nid, _, _ in _open(plan.nodes)}
     parents = {str(e.get("to")) for e in plan.edges
                if e.get("type") == "part_of" and plan.status(str(e["from"])) in waves.OPEN}
     return {nid for nid, _, _ in _open(plan.nodes)
-            if nid in parents or plan.ddrs.get(nid) or plan.blockers(nid) or plan.held(nid)}
+            if nid in parents or nid in prose or plan.ddrs.get(nid) or plan.blockers(nid) or plan.held(nid)}
 
 
 def delivered(nodes: dict[str, dict], gate: releasedeps.Gate,

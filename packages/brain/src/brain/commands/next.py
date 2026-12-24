@@ -208,7 +208,7 @@ def cmd_next(args, root: Path) -> int:
     named = set(merged[0].get("items") or {})  # « merged, to close », under the wave's head, says those already
     whose = kinds or typologies.Kinds(scope.lifecycle)   # kinds is None when no merge was read
     done = deaditems.delivered(mine, gate, lambda: _every_repo(args, root, scope), whose, pl.nodes,
-                               named | deaditems.waiting(pl), rep["owner"])
+                               named | deaditems.waiting(pl, root), rep["owner"])
     maybe = deaditems.look_at(mine, named | {r["id"] for r in done} | {i for i in mine if pl.held(i)}, whose, pl.nodes)
     done, maybe = _may_show([done, maybe], mine, store, root)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)

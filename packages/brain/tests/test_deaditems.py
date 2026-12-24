@@ -9,7 +9,8 @@ import pytest
 from conftest import run_git
 from test_hosted_projects import reg  # noqa: F401 - a store and the projects it hosts, a fixture
 
-from brain import agenda, cli, closemerged, config, deaditems, graph, lots, releasedeps, scopes, typologies, waves
+from brain import (agenda, cli, closemerged, config, deaditems, graph, lots, ownerwaits, releasedeps, scopes,
+                   typologies, waves)
 
 NAMES = frozenset({"acme/motor", "motor"})
 GATE = releasedeps.Gate("read", "v0.2.0", "motor", NAMES, frozenset({4, 5}), 3, known=frozenset({1, 2, 3}),
@@ -32,7 +33,9 @@ def shown(node, gate=GATE, repos=tuple):
     {"pr": "motor #3", "external_blocker": "once v0.2.0 is pinned, the install on every machine"},
     {"pr": "motor #3", "external_blocker": "Ada: the tag of the engine release after 0.1.0, which carries motor #2 and "
      "motor #3, then its pin and install.ps1 -Apply on each machine"},
-    {"pr": "motor #3", "merged": "motor #3 (d7dbfefd), at noon, on Ada's word", "external_blocker": WAITS},
+    {"pr": "motor #3", "merged": "acme/motor #3 (d7dbfefd), 2026-12-08 09:10 UTC", "external_blocker": WAITS},
+    {"pr": "motor #3", "external_blocker": "motor #3 merged on 2026-12-10: the release that carries it"},
+    {"pr": "motor #3", "external_blocker": "motor #3 merged on 2026-12-11: the release that carries it"},
     {"pr": "motor #3", "external_blocker": "acme/motor#3 merged on 2026-12-08 (6f7bcc95): the engine release that "
      "carries it (Ada signs the tag), its pin PR, then install.ps1 -Apply by Ada on each machine"},
     {"pr": "https://github.com/acme/motor/pull/3",
@@ -80,6 +83,7 @@ def test_an_item_that_still_waits_or_holds_work_is_not_said_delivered(props):
     "Ada: the release, then her go to publish the repository", "Ada: pin the release, then arm the nightly task",
     "a week of use after the release", "Ada releases the money for the server", "the release, then Ada signs",
     "the release, then the install on each machine by 2027-01-15", "the release on each of the 3 machines",
+    "motor #3 merged on 2026-12-30: the release that carries it",   # a day after the pinned tag's
     "the release, then a PR", "not the release", "the release?", "the install on each machine", "Ada: PIN",
     "released; waits for Ada", "the release is out, it waits on Ada", "v0.2.0 is pinned, waiting for Ada",
     "the release, then Ada", "the release is held by Ada", "Ada holds the release", "wait for the pin from Ada",
@@ -106,6 +110,23 @@ def test_a_pin_that_is_no_version_is_compared_with_none():
     {"pr": "motor #3", "pr_2": "motor #9"}, {"pr": "motor #3", "prs": "motor #9"}, {"pr": "motor #3, ..."}])
 def test_every_record_of_a_delivery_is_read(props):
     assert shown(item(**props)) == [] and shown(item(**props, external_blocker=WAITS)) == []
+
+
+@pytest.mark.parametrize("log", [
+    "(first lot); the second lot still to do", "; the docs remain to write", ", reverted the same day",
+    ", waits for Bob", ", to be redone", ", but the tests fail", ", then the docs", ", at noon, on Ada's word"])
+def test_a_merge_log_beside_the_pull_request_is_read_as_strictly(log):
+    for props in ({"pr": "motor #3", "merged": f"motor #3 {log}"}, {"pr": "motor #3", "merged_2026_12_08": log}):
+        assert shown(item(**props)) == [] and shown(item(**props, external_blocker=WAITS)) == []
+
+
+def test_a_wait_on_the_owner_said_in_prose_keeps_an_item_out():
+    said = {"pr": "motor #3", "progress": "merged; waits on Ada's install of the binary"}
+    nodes = {n["id"]: n for n in (item("wi-prose", **said), item("wi-free", pr="motor #3"),
+                                  item("wi-seen", **said, owner_wait_checked="2026-12-10: installed since"))}
+    assert deaditems.waiting(waves.build(nodes, [])) == {"wi-prose"}
+    nodes["wi-odd"] = {**item("wi-odd"), "props": ["a list"]}   # its prose cannot be read: a doubt on all, no crash
+    assert deaditems.waiting(waves.build(nodes, [])) == set(nodes)
 
 
 @pytest.mark.parametrize("pr", [
@@ -207,6 +228,7 @@ SHELF = "Merge pull request #3 from acme/shelf\n\nfeat: the shelf"
     ("feat: the shelf (#3)", "chore: back out #3 (#4)"),
     ("feat: the shelf (#3)", "Rolled back #3 (#4)"),
     ("feat: the shelf (#3)", "Undo #3 (#4)"),
+    ("feat: the shelf (#3)", "Revert https://github.com/acme/shop/pull/3 (#4)"),
     ("feat: the shelf (#3)", "fix: x (#4)\n\nThis partially reverts commit {sha}."),
     ("feat: the shelf (#3)", "fix: take the shelf out again (#4)\n\n* fix: x\n\n  This PR reverts #3.")])
 def test_every_way_to_take_a_pull_request_out_again_is_read(make_repo, merge, undo):
@@ -318,6 +340,12 @@ def test_brain_next_shows_both_groups_and_writes_nothing(store, capsys, monkeypa
     assert (store / "nodes" / "work.yaml").read_bytes() == before
     graph.set_item(store, "wi-two", ["external_blocker="])
     assert _next(store, capsys)["delivered"] == [{"id": "wi-two", "prs": ["motor #3"], "why": "merged", "blocker": ""}]
+    names = []
+    monkeypatch.setattr(ownerwaits, "names", lambda root=None: names.append(root) or ["Ada"])
+    graph.set_item(store, "wi-two", ["progress=merged; waits on Ada's install"])
+    assert _next(store, capsys)["delivered"] == [] and names == [store.parents[1]]   # as brain check warns
+    graph.set_item(store, "wi-two", ["progress="])
+    assert _next(store, capsys)["delivered"]
     monkeypatch.setattr(waves, "_pending_ddrs", lambda root: {"wi-two": ["ddr-2026-12-20-colour"]})
     assert _next(store, capsys)["delivered"] == []                            # the plan's own waits are read
 

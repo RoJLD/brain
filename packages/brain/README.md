@@ -735,15 +735,16 @@ pinned one holds the engine pull requests it records and every one its blocker n
 item's own pull request is the one its `props.pr`, `props.merged` or `props.merged_<date>` records: one that the blocker
 alone names is what it waits for, not its delivery. One doubt keeps an item out:
 
-- a word in that record besides references, dates, commits and « merged » (« 1 of 3 », « spec only »), a `props.pr_2`, or
-  a `merged` prop beside `props.pr` that says a part or names a pull request that did not arrive;
+- a word in one of these records, a `merged` prop beside `props.pr` too, besides references, dates, commits and
+  « merged » (« 1 of 3 », « then the docs »), a pull request there that did not arrive, or a `props.pr_2`;
 - a step in the blocker besides those from a merge to an install: one release awaited (« the engine release that carries
   `<repo> #<n>` »), its tag, its pin PR, the install on each machine; a version later than the pin (the pin itself after
   « next » or « after »), a day after the pinned tag's;
 - `props.needs`, `waiting_for`, `gate`, `after_external`, `external_note`, `every`, `start` or `scheduled`, a key that
   starts with `left` or `open`, an open lot of `props.lots`, a standing debt item; `props.done` or `dropped` on an open
   item, which was reopened on purpose;
-- a pending DDR, a prerequisite not met, an open item that is part of it, a claim another worker holds;
+- a pending DDR, a prerequisite not met, an open item that is part of it, a claim another worker holds, a wait on the
+  owner said in prose only, as `brain check` warns of it;
 - a pull request taken out since (a line of a commit that says « revert », « back out » or « roll back » names it, its
   merge commit or a commit of its branch), or whose repo is not known here (a bare `#12`).
 

@@ -5,7 +5,7 @@ import json
 
 from test_lessons import lstore  # noqa: F401 - the lessons store, a fixture
 
-from brain import agenda, cli, graph, neighbours, projects, scopes
+from brain import agenda, cli, graph, hosted, neighbours, projects, scopes
 
 
 def item(nid, title, status="todo", kind="WorkItem"):
@@ -88,6 +88,10 @@ def test_an_agents_session_is_shown_no_title_of_the_personal_sphere(store, tmp_p
 
     def broken(*a, **k):
         raise ValueError("diary cannot be told")
+    with monkeypatch.context() as patch:   # a slice whose filter raises hides the item it was asked of
+        patch.setattr(hosted, "matches", broken)
+        assert neighbours.shown(store, root)({"id": "wi-x", "type": "WorkItem"}) is False
+        assert "close to it" not in said("wi-g")
     monkeypatch.setattr(agenda, "slices", broken)
     out = said("wi-d")
     assert "close to it" not in out and "diary" not in out                    # in doubt, nothing, and no name
