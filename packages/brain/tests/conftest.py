@@ -244,6 +244,18 @@ def views_strict(tmp_path, monkeypatch):
     return cfg
 
 
+# Git Bash looks for /tmp as it starts, before the script's first line; once in a while a Windows runner does not find
+# it, bash says so and runs the script as usual: not the hook's word
+NO_TMP = [f"{bash}: warning: could not find /tmp, please create!\n" for bash in ("bash.exe", "/usr/bin/bash")]
+
+
+def hook_stderr(out: subprocess.CompletedProcess) -> str:
+    """What a hook run by bash said on stderr: all of it, '' when it is nothing but Git Bash's one line about /tmp
+    (:data:`NO_TMP`); that line with anything else beside it is returned whole."""
+    said = out.stderr.decode("utf-8", "replace") if isinstance(out.stderr, bytes) else out.stderr
+    return "" if said in NO_TMP else said
+
+
 def run_git(cwd, *args):
     env = dict(os.environ, **GIT_ENV)
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True, env=env).stdout

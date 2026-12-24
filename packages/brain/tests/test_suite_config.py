@@ -150,6 +150,19 @@ def test_pytest_asks_brain_test_workers_before_xdist(pytestconfig, monkeypatch):
     assert ask(config=pytestconfig) == 5
 
 
+def test_only_git_bashs_own_line_about_tmp_is_not_the_hooks_word():
+    """conftest.hook_stderr: '' for nothing, or for that one line, in text or in bytes; anything else comes back
+    whole, that line included, so a hook that says a word still fails its test."""
+    def said(err):
+        return conftest.hook_stderr(SimpleNamespace(stderr=err))
+    tmp = "bash.exe: warning: could not find /tmp, please create!\n"
+    for quiet in ("", tmp, "/usr/bin/bash" + tmp[len("bash.exe"):]):
+        assert said(quiet) == said(quiet.encode()) == "", quiet
+    for word in ("a word\n", tmp + "a word\n", "a word\n" + tmp, tmp + tmp, tmp.strip() + " and more\n",
+                 "bash.exe: warning: setlocale: LC_ALL: cannot change locale\n", "zsh" + tmp[len("bash.exe"):]):
+        assert said(word) == said(word.encode()) == word, word
+
+
 def _translated_crlf(source: str) -> list[int]:
     """The lines of ``source`` that write a text holding a carriage return through write_text without ``newline``."""
     return [n.lineno for n in ast.walk(ast.parse(source))
