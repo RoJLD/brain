@@ -201,7 +201,7 @@ def _ps(tmp_path, settings, payload, code=0, apply=True, venv=True):
     """The step run alone, its brain command a .cmd that prints ``payload`` and exits ``code``."""
     fake = tmp_path / "python.cmd"
     fake.write_text("@echo off\r\n" + (f"echo {payload}\r\n" if payload else "") + f"exit /b {code}\r\n",
-                    encoding="utf-8")
+                    encoding="utf-8", newline="")
     script = tmp_path / "install.ps1"
     script.write_text("$ErrorActionPreference = 'Stop'\n"
                       f"$repo = '{tmp_path}'\n$settings_path = '{settings}'\n"

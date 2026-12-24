@@ -897,8 +897,8 @@ parted still share that code file and may run in one round, an accepted and visi
 lots' order (an ordering edge would turn a cluster of 20 items into 20 rounds; its cure is the monolith
 candidate's split item). Each lot says its
 points and the budget its brief starts under (400k up to 2 points, 600k up to 4, 800k up to 8, else 1M); `brain wave
-propose` and `brain plan views` cut under the same ceiling. A code file 4 items or more say they edit is a **monolith
-candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
+propose` and the cockpit's plan views cut under the same ceiling. A code file 4 items or more say they edit is a
+**monolith candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
 **Carry-with**: a startable item of size S created over 14 days ago, in no wave or a later one, whose strong code
 entries all lie inside what the lot's items say they edit (their strong entries) is carried with the first lot it fits within the ceiling (« carried with », the
 command that moves it into the wave). Beside the quick-win slot, a **starvation slot** keeps `wave_plan.starvation_share`
@@ -1171,8 +1171,8 @@ Once its PR is merged, `brain close ID --pr "repo #N" [--write]` walks the rest 
 token (brain.closing): from the PR as `gh pr view` gives it, the item closed done with the PR (after the refs its
 `props.pr` holds) and its merge's date, the PR's title as the outcome unless `--outcome`; the journal's line at the
 end of today's entry (a new one titled `--journal-title`, default `<ID> closed`, when today has none); the features
-the PR's title or body names with a status (`feat-x: have`, or a feature's `public_id`) set as `brain features
-sync-prs` sets them, a feature whose `status_merged` is that merge or later left as it is; the changelog fragment
+the PR's title or body names with a status (`feat-x: have`, or a feature's `public_id`) set as `brain sync`
+sets them, a feature whose `status_merged` is that merge or later left as it is; the changelog fragment
 checked (a fragment of the PR named after the item, `<ID>.md` or `<ID>-<section>.md`: none is said, never refused);
 each milestone the item is `part_of` that it leaves with no open member, listed with its trigger (reaching it stays a
 judgement: `brain item set MS status=reached`); the item's claim released when claims are on (« The release on
@@ -1762,7 +1762,7 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   crossed with each startable item's predicted surface (its features' CodeRefs, its module, the files it names): the
   items that can start now, and those that wait on a branch and its session. A branch or worktree idle 7 days (no
   commit on its tip, no uncommitted file written since) with no live session is hidden from all of it behind one
-  count; `--stale` shows it again (`brain tidy --app` proposes the removals; `--json` lists them under `stale`).
+  count; `--stale` shows it again (`brain tidy` proposes the removals; `--json` lists them under `stale`).
 - **`brain brief ITEM [--class C] [--budget B] [--coordinator ID]`**: a sub-session's brief from the graph: the item
   and its subgraph, its prerequisites still open or not released yet (read as `brain next` reads them), for a brainstorm
   (its title starts with the word, or its id ends with `-brainstorm`) its context (`python -m brain.speccontext
