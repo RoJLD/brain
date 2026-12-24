@@ -475,8 +475,12 @@ gesture "$(mark $gh_ok)" "the GitHub login (a secret: typed by you, never stored
 if [ "$gh_ok" = no ]; then
     say "on your own PC:             gh auth login && gh auth setup-git"
     say "on a server or a container: a fine-grained token limited to this machine's repos, with an expiry, created by you"
-    say "                            on github.com; then, in bash, the line below: it waits, showing nothing; paste the token, Enter"
-    say "read -rs T && printf %s \"\$T\" | gh auth login --with-token && gh auth setup-git; unset T"
+    say "                            on github.com; then, in bash, the line below: paste the token when it asks (nothing shows),"
+    say "                            Enter; it asks again until it gets such a token, then says which login is in place"
+    # the same line as brain launch's (launch.py TYPE_TOKEN, which says why; a test compares them)
+    cat <<'EOF'
+   (unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "stty echo" EXIT; trap "" TSTP; stty -echo; while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; case $(gh api -i user) in *X-Oauth-Scopes*) echo "login: the WHOLE account";; HTTP/?.?" 200"*) echo "login: a fine-grained token";; *) echo "login: not known";; esac)
+EOF
 fi
 
 installed=no

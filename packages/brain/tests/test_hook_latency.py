@@ -14,6 +14,7 @@ import brain
 import pytest
 import yaml
 from brain import graph, paths, projects
+from test_accountlift import NOW, fleet, two  # noqa: F401 - fixtures (the account's lift, in a fresh process)
 from test_capture import PLUGIN, _bash
 from test_governor import ada  # noqa: F401 - a fixture (the wave quota gate's latency)
 
@@ -202,6 +203,30 @@ def test_a_stream_start_with_the_wave_quota_gate_on_stays_fast(ada, tmp_path, br
                          env=dict(os.environ))
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
+
+
+def test_a_carried_lift_costs_a_fresh_process_a_fraction_of_a_second(two):  # noqa: F811
+    """wi-brain-usage-allow-across-machines: allow_scope account loads the stream's modules, in a process of its own
+    at each call (measured ~0.2 s on Linux; ~2 ms with the machine scope), only while a quota check holds."""
+    two.allow("alpha", 2, "critical")
+    two.fetch("beta")
+    assert two.hook("beta") is None   # builds the caches
+    code = ("import json, sys, time; from datetime import datetime; from brain import governor; "
+            "t = time.perf_counter(); out = governor.decide({'session_id': 's', 'cwd': sys.argv[1], 'tool_name': 'Agent', 'tool_input': {}}, "
+            "datetime.fromisoformat(sys.argv[2])); "
+            "print(json.dumps([out, time.perf_counter() - t, 'brain.accountlift' in sys.modules]))")
+
+    def decided(pct):
+        two.quota("beta", pct)
+        with two.on("beta"):
+            out = subprocess.run([sys.executable, "-c", code, str(two.root), NOW.isoformat()], capture_output=True,
+                                 text=True, timeout=60, env=dict(os.environ))
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout.strip().splitlines()[-1])
+    runs = [decided(97) for _ in range(3)]
+    assert all(out is None and looked for out, _, looked in runs)
+    assert min(took for _, took, _ in runs) < 1.5, runs
+    assert decided(50)[2] is False
 
 
 def _timed(fn):

@@ -586,7 +586,8 @@ def test_every_folders_git_calls_share_one_deadline(lab, tmp_path, monkeypatch):
     assert passed(arc(lab, K)) and len(seen) == 10 and len(set(seen)) == 1
     with pytest.raises(subprocess.TimeoutExpired):
         real(time.monotonic() - 1)
-    assert 0 < real(time.monotonic() + 1) <= 1 and real(None) == guards.GIT_S
+    # two clock readings: their difference may pass 1 by a rounding (1.0000000000000568 seen)
+    assert 0 < real(time.monotonic() + 1) <= 1 + 1e-6 and real(None) == guards.GIT_S
     monkeypatch.setattr(guards, "GIT_TOTAL_S", 0)
     monkeypatch.setattr(guards, "_git_timeout", real)
     asked(lab, arc(lab, K), "git cannot read the config of")

@@ -267,13 +267,13 @@ def append_lines(f: Path, recs) -> bool:
     return append_text(f, "".join(line(r) for r in recs))
 
 
-def append_text(f: Path, text: str) -> bool:
+def append_text(f: Path, text: str, timeout: float | None = None) -> bool:
     """Append ``text`` (whole lines, each ending with its newline) to ``f`` in one write under the lock of ``f``'s
     folder (``<folder>/exec.lock``, the folder made when missing): every append-only ledger of the brain goes through
     it (the exec ledger, the capture ledgers ar, ddr, events, the guards, queue, answers and cockpit ledgers, the quota
     readings, the governor's session starts, the notify audit and its held messages; wi-brain-ledger-append-lock), so that writers at once, sessions' hooks and commands,
     neither lose nor mix a line. A last line left without its newline is closed first. Whether the lock was had: a
-    writer that could not get it within LOCK_TIMEOUT writes anyway and says so in ledger/errors.log."""
+    writer that could not get it within ``timeout`` (LOCK_TIMEOUT) writes anyway and says so in ledger/errors.log."""
     if not text:
         return True
     d = f.parent
@@ -283,7 +283,7 @@ def append_text(f: Path, text: str) -> bool:
     try:
         # only the write is held: closing a written file can take ms (an antivirus scan); a signal waits for the
         # line to be whole (brain.shutdown.critical)
-        with shutdown.critical(), locked(d) as got:
+        with shutdown.critical(), locked(d, timeout) as got:
             size = os.fstat(fd).st_size
             if size:
                 os.lseek(fd, size - 1, os.SEEK_SET)
@@ -295,8 +295,8 @@ def append_text(f: Path, text: str) -> bool:
     finally:
         os.close(fd)
     if not got:
-        _log_error("timed", TimeoutError(f"{d / LOCK_NAME} not had in {LOCK_TIMEOUT:g} s; {f.name} written without "
-                                         "it"))
+        waited = LOCK_TIMEOUT if timeout is None else timeout
+        _log_error("timed", TimeoutError(f"{d / LOCK_NAME} not had in {waited:g} s; {f.name} written without it"))
     return got
 
 

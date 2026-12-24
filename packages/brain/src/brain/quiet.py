@@ -11,6 +11,7 @@ machine, like the alerts state).
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -152,7 +153,7 @@ def hold(msg, now: datetime) -> None:
     """Keep ``msg`` (a notify.Message) for the summary."""
     folder().mkdir(parents=True, exist_ok=True)
     row = {"at": _iso(now), "project": msg.project, "level": msg.level, "source": msg.source, "key": msg.key,
-           "title": msg.heading(), "body": msg.body.strip()[:600]}
+           "title": msg.heading(), "body": msg.body.strip()[:600], **({"via": msg.via} if msg.via else {})}
     timing.append(folder() / HELD, row)   # under the folder's lock: notify.send may run in several sessions
 
 
@@ -174,20 +175,24 @@ def summary_text(rows: list[dict]) -> tuple[str, str]:
 def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = False,
             env: Mapping[str, str] | None = None) -> list[str]:
     """Send the sum-up of what was held to each project whose quiet has ended; the lines to print. A summary that
-    failed to send stays held for the next call. Called by ``brain quiet --off`` and by every alerts pass."""
+    failed to send, or whose sends are switched off ($BRAIN_NOTIFY), stays held for the next call. The pointers (a blocking question about a rule or a note: their
+    ``project`` is empty) have a sum-up of their own, through the routes of the project that asked (``via``), which
+    names no project, source nor host either. Called by ``brain quiet --off`` and by every alerts pass."""
     from . import notify   # here: notify imports this module
     now = now or faults.now()
     rows = held()
     if not rows:
         return []
     keep, lines = [], []
-    by: dict[str, list[dict]] = {}
+    by: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
-        by.setdefault(str(r.get("project")), []).append(r)
-    for name, mine in by.items():
-        project = registry.get(name)
+        by.setdefault((str(r.get("project")), str(r.get("via") or "")), []).append(r)
+    for (named, via), mine in by.items():
+        level, body = summary_text(mine)
+        project = notify.carrier(registry, via or named, level)
+        name = named or f"{via or 'no project named'} (a pointer)"
         try:
-            cfg = notify.config(project, registry) if project is not None else None
+            cfg = notify.config(project) if project is not None else None   # every project's channels, as a send's
         except notify.NotifyError:
             cfg = None
         if cfg is None:
@@ -197,12 +202,13 @@ def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = F
         if active(cfg.quiet_hours, now):
             keep += mine
             continue
-        level, body = summary_text(mine)
-        res = notify.send(cfg, notify.Message(name, level, body, f"{len(mine)} held during the quiet",
-                                              source="quiet"), dry_run=dry_run, force=True, now=now, env=env,
+        msg = notify.Message(named, level, body, f"{len(mine)} held during the quiet", source="quiet")
+        if not named:
+            msg = dataclasses.replace(msg, source="", host="", via=via)
+        res = notify.send(cfg, msg, dry_run=dry_run, force=True, now=now, env=env,
                           queue=False)   # a summary that fails stays held: the next pass sends it again
         lines.append(f"quiet: {name}: summary of {len(mine)} held: {res.status}")
-        if dry_run or res.status == "failed":
+        if dry_run or res.status in ("failed", "off", "dry-run"):   # the last two: $BRAIN_NOTIFY
             keep += mine
     if not dry_run:
         _write_held(keep)

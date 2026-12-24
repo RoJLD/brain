@@ -1,12 +1,14 @@
 import http.server
 import io
 import json
+import re
 import socket
 import threading
+from pathlib import Path
 
 import pytest
 
-from brain import cli, stacks
+from brain import cli, codeindex, stacks
 
 REGISTRY = """\
 infra:
@@ -421,3 +423,10 @@ def test_health_sh_end_to_end_reports_a_watched_stack_down_and_is_silent_once_up
     assert "1 watched stack(s) down" in json.loads(down.stdout)["hookSpecificOutput"]["additionalContext"]
     up = run(0)
     assert up.returncode == 0 and up.stdout == ""
+
+
+def test_the_docs_page_names_every_key_of_a_stack():
+    page = (Path(__file__).resolve().parents[1] / "docs/stacks.md").read_text(encoding="utf-8")
+    rows = set(re.findall(r"^\| `([a-z_.]+)` \|", page, re.M))
+    keys = (stacks.KEYS - {"index"}) | stacks.TIER_KEYS | {f"index.{k}" for k in codeindex.INDEX_KEYS}
+    assert rows - {"placement.data"} == keys

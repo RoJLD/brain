@@ -376,8 +376,9 @@ def payload(rec: dict) -> bytes:
                       separators=(",", ":")).encode("utf-8")
 
 
-def sign(rec: dict, machine_name: str) -> dict:
-    """The ``sig`` of a line: an SSH signature (namespace brain-msg) with this machine's ed25519 seed, read from the
+def sign(rec: dict, machine_name: str, namespace: str = SIG_NAMESPACE) -> dict:
+    """The ``sig`` of a line: an SSH signature (namespace brain-msg; another kind of line its own, so that neither
+    verifies as the other) with this machine's ed25519 seed, read from the
     keystore and used in memory (brain.ed25519): never written to a file. MsgError without the key."""
     from . import ed25519
     value = read_keys(SIGN_KEY)[1][0]
@@ -386,7 +387,7 @@ def sign(rec: dict, machine_name: str) -> dict:
                        "is signed by its machine)", 2)
     try:
         seed = base64.b64decode(value, validate=True)
-        data = ed25519.sshsig_sign(seed, SIG_NAMESPACE, payload(rec))
+        data = ed25519.sshsig_sign(seed, namespace, payload(rec))
     except (ValueError, ed25519.SigError):
         raise MsgError("this machine's signing key in the keystore is not an ed25519 seed: brain msg key init "
                        "--rotate, in the owner's own terminal", 2) from None
@@ -398,12 +399,13 @@ def sign(rec: dict, machine_name: str) -> dict:
 SIG_STATES = ("verified", "unsigned", "bad", "unknown-key")
 
 
-def verify(rec: dict, machine_name: str, keys: dict[str, dict], cache: dict | None = None) -> tuple[str, str]:
+def verify(rec: dict, machine_name: str, keys: dict[str, dict], cache: dict | None = None,
+           namespace: str = SIG_NAMESPACE) -> tuple[str, str]:
     """(the state of a line's signature, why) for a line read on the branch of ``machine_name``: ``verified``,
     ``unsigned`` (no ``sig``), ``bad`` (a signature that does not verify, or one by another machine's key than its
     branch's) or ``unknown-key`` (no signing key declared for that machine here: flagged, never trusted). Checked in
     memory (brain.ed25519), the same SSH signature ``ssh-keygen -Y verify -n brain-msg`` checks. ``cache`` ({digest:
-    state}) keeps what was already checked."""
+    state}) keeps what was already checked, for one ``namespace`` (its digest does not hold it)."""
     from . import ed25519
     s = rec.get("sig")
     if not isinstance(s, dict) or not isinstance(s.get("data"), str):
@@ -426,7 +428,7 @@ def verify(rec: dict, machine_name: str, keys: dict[str, dict], cache: dict | No
             publics.append(ed25519.parse_public_line(line))
         except ed25519.SigError:
             continue
-    ok = ed25519.sshsig_verify(s["data"], SIG_NAMESPACE, body, publics)
+    ok = ed25519.sshsig_verify(s["data"], namespace, body, publics)
     state = "verified" if ok else "bad"
     if cache is not None:
         cache[digest] = state

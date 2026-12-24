@@ -316,6 +316,19 @@ def _owner_surface() -> dict:
             "sections": {s.id: [s.floor, s.anthropos or None] for s in owner.SECTIONS}}
 
 
+def _allow_v() -> int:
+    from . import accountlift
+    return accountlift.V
+
+
+def _allow_surface() -> dict:
+    """What another machine's reader of a brain.allow/v1 line keeps reading (brain.accountlift): its keys, the checks
+    it may name, the keys of each allow of a check, its signature's namespace."""
+    from . import accountlift, governor
+    return {"keys": list(accountlift.FIELDS), "kind": accountlift.KIND, "checks": list(governor.ACCOUNT),
+            "lift_keys": list(accountlift.LIFT_FIELDS), "namespace": accountlift.NAMESPACE}
+
+
 def _next_all_surface() -> dict:
     """What a reader of brain next --all --json keeps reading (brain.backlog): its keys by object, the states and the
     bands of what an item frees; the projects and the items are the stores' data."""
@@ -391,6 +404,8 @@ def _registry() -> tuple[Contract, ...]:
                          "(brain.sampletick)"),
         _schema_contract("msg", "format", "a message line, streams/msg/<writer>.jsonl on a machine's branch "
                          "machines/<machine> (brain.msg/v1)"),
+        Contract("allow-line", "format", "a line of the account's lift of the usage guard, streams/allow/owner.jsonl "
+                 "on a machine's branch machines/<machine> (brain.allow/v1)", _allow_v, _allow_surface),
         Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
                  _schema_surface("docgraph"), "schemas/docgraph.schema.json"),
         Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),
