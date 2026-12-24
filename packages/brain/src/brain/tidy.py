@@ -483,8 +483,9 @@ class RepoPlan:
         return [s for s in self.steps if s.kind == kind and (remove is None or s.remove == remove)]
 
 
-def _repos(p: projects.Project) -> list[tuple[str, Path, bool]]:
-    """(name, folder, production) of each git repository of ``p``, once each (by their common git folder)."""
+def _repos(p: projects.Project, silent: list | None = None) -> list[tuple[str, Path, bool]]:
+    """(name, folder, production) of each git repository of ``p``, once each (by their common git folder); one that
+    git does not answer for (a timeout, a broken config) goes to ``silent``, a folder in no repository nowhere."""
     try:
         repos = [(r.name, r.path, r.production) for r in projects.repos_of(p)]
     except projects.RepoError:
@@ -493,6 +494,8 @@ def _repos(p: projects.Project) -> list[tuple[str, Path, bool]]:
     out, seen = [], set()
     for name, path, prod in repos:
         common = _out(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip() if path.is_dir() else ""
+        if not common and silent is not None and any(os.path.lexists(d / ".git") for d in (path, *path.parents)):
+            silent.append((name, path, prod))
         if not common or _norm(common) in seen:
             continue
         seen.add(_norm(common))
@@ -522,6 +525,9 @@ def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: 
     rp = RepoPlan(project, name, str(paths.main_checkout(repo) or repo), production, keep_ignored=keep_ignored)
     rp.default, refs = default_branch(repo)
     if not refs:
+        names = {x.rsplit("/", 1)[-1] for x in _ask(repo, "for-each-ref", "--format=%(refname)").split()}
+        if names & {*KEEP, "HEAD"}:   # there is one, which a call that failed did not give
+            raise NoAnswer("its default branch cannot be read")
         rp.error = "no default branch (origin/HEAD, main or master)"
         return rp
     merged = merged_branches(repo, refs)
@@ -780,7 +786,10 @@ def plan(scope: list[projects.Project], *, remote: bool = False, keep_ignored: b
         if not p.root.is_dir():
             out.append(RepoPlan(p.name, p.name, str(p.root), False, error="its root is not on this machine"))
             continue
-        for name, path, prod in _repos(p):
+        silent: list = []
+        repos = _repos(p, silent)
+        out += [RepoPlan(p.name, name, str(path), prod, error=f"{NOT_PLANNED}: {SILENT}") for name, path, prod in silent]
+        for name, path, prod in repos:
             try:
                 out.append(plan_repo(p.name, name, path, prod, remote=remote, state=state, prod_roots=roots,
                                      keep_ignored=keep_ignored, prs=prs))
@@ -853,10 +862,17 @@ def _changed(s: Step, rp: RepoPlan) -> str:
 
 def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None,
                lines: list[str] | None = None) -> list[str]:
-    """Remove what the plan marks, in order: stale worktrees (their folder links first), the pruned ones, the merged
+    """Remove what the plan marks, in order: the records of folders gone, stale worktrees (their folder links first), the merged
     branches, then (--remote, outside a Claude Code session's shell) origin's merged branches. One line each."""
     lines = [] if lines is None else lines   # brain tidy's writes each one in its log as it comes
     gone: set[str] = set()
+    # first: the last worktree removed beside one leaves an empty folder, which reads as a disk that is away
+    for s in rp.of("prune", True):   # one by one: git worktree prune would forget those that stay too
+        if not keeps.surely_gone(s.target):
+            lines.append(f"kept {s.target}: its folder is back, or the one above it is empty")
+            continue
+        ok, msg = _run(rp.path, "worktree", "remove", s.target)
+        lines.append(f"pruned {s.target}, whose folder is gone" if ok else f"failed: git worktree remove {s.target}: {msg}")
     for s in rp.of("worktree", True):
         why = _changed(s, rp)
         if why:
@@ -872,12 +888,6 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None,
         lines.append(f"removed worktree {s.target}" if ok else f"failed: git worktree remove {s.target}: {msg}")
         if ok:
             gone.add(s.target)
-    for s in rp.of("prune", True):   # one by one: git worktree prune would forget those that stay too
-        if not keeps.surely_gone(s.target):
-            lines.append(f"kept {s.target}: its folder is back, or the one above it is empty")
-            continue
-        ok, msg = _run(rp.path, "worktree", "remove", s.target)
-        lines.append(f"pruned {s.target}, whose folder is gone" if ok else f"failed: git worktree remove {s.target}: {msg}")
     holders = default_branch(rp.path)[1] if rp.of("branch", True) else []
     for s in rp.of("branch", True):
         if s.after and s.after not in gone:

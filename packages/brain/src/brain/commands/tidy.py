@@ -21,7 +21,7 @@ USAGE = """\
                         against origin's default; never --force, -D, an unmerged branch or a dirty worktree; a
                         production checkout: those two only); a stale worktree holding files git ignores and would
                         delete with it (a .env, local data, outputs; what a command rebuilds aside: caches,
-                        environments, build folders) is kept and its files named, unless
+                        environments) is kept and its files named, unless
                         --include-ignored, which removes it with them (the plan names them);
                         --remote --apply deletes the remote ones (git push origin --delete) only outside a Claude Code
                         session, where it prints the brain queue add that puts the exact command to {owner}, each read

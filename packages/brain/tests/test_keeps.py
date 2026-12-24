@@ -522,3 +522,38 @@ def test_an_error_in_the_temp_folders_is_said_and_the_repos_plan_still_comes(rep
     assert tidy.main([demo()], apply=True) == 1
     log = (paths.ledger_dir() / "tidy.log").read_text(encoding="utf-8")
     assert "failed: the temp folders " in log and "nothing to remove" not in log
+
+
+@pytest.mark.parametrize("how", ["config", "first question", "default branch"])
+def test_a_repo_git_does_not_answer_for_is_said_logged_and_fails_the_apply(repo, tmp_path, monkeypatch,   # noqa: F811
+                                                                           capsys, how):
+    monkeypatch.setattr(tempsweep, "holds", none_held)
+    merged(repo, "feat/a")
+    if how == "config":
+        (repo / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+    else:
+        real, ask = tidy._git, "--git-common-dir" if how == "first question" else "rev-parse"
+
+        def git(repo_, *args, **kw):
+            if ask in args and (how == "first question" or "--verify" in args):
+                raise subprocess.TimeoutExpired("git", 60)
+            return real(repo_, *args, **kw)
+        monkeypatch.setattr(tidy, "_git", git)
+    assert tidy.main([demo()], as_json=True) == 0
+    assert json.loads(capsys.readouterr().out)[0]["error"].startswith("not planned: ")
+    assert tidy.main([demo()], apply=True) == 1
+    log = (paths.ledger_dir() / "tidy.log").read_text(encoding="utf-8")
+    assert "failed: not planned: " in log and "nothing to remove" not in log
+
+
+def test_a_project_in_no_repository_is_no_failure(repo, monkeypatch):   # noqa: F811
+    monkeypatch.setattr(tempsweep, "holds", none_held)
+    shutil.rmtree(repo / ".git")
+    assert tidy.plan([demo()]) == [] and tidy.main([demo()], apply=True) == 0
+
+
+def test_a_record_is_forgotten_before_the_last_worktree_beside_it_goes(repo, tmp_path):   # noqa: F811
+    gone, last = add_worktree(repo, tmp_path, "gone"), add_worktree(repo, tmp_path, "last")
+    app(tmp_path, sessions={"local_e": (last, True)})
+    shutil.rmtree(gone)
+    assert tidy.apply_repo(one()) == [f"pruned {gone}, whose folder is gone", f"removed worktree {last}"]
