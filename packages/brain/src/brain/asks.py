@@ -90,6 +90,7 @@ _ESCAPED_RE = re.compile(rb'"(?:type|name|tool_use_id)"\s*:\s*"[^"\\]*\\')
 _QUOTED_RE = re.compile(r"^ {0,3}(```|~~~)[^`\n]*\n(?:.*?\n)?? {0,3}\1|`[^`\n]*`|"
                         r"https?://[^\s)\]>]*[^\s)\]>?？.,;:!]", re.M | re.S)
 _SENTENCE_RE = re.compile(r"(?<=[?？])|(?<=[.!])\s+|\n")
+_OPTION_RE = re.compile(r"\s*(?:[-*+•|]|\**\(?(?:\d{1,3}|[A-Za-z])[.)])")   # a paragraph of options: a list, a table
 
 
 def _content(rec: dict):
@@ -169,10 +170,13 @@ def plain_offer(text: str) -> bool:
 
 def message_question(text: str, archive: bool = False) -> str:
     """What a final message asks, '' when nothing: each line that ends on a question mark, wherever it stands (its
-    options, a table or a recommendation may follow), and each question of the last paragraph; code and links left out.
-    ``archive``: its wrap-up drew the archive button, so the plain offer of it asks nothing."""
+    options, a table or a recommendation may follow), and each question of the last paragraph, read with the one above
+    the options it ends on; code and links left out. ``archive``: its wrap-up drew the archive button, so the plain
+    offer of it asks nothing."""
     said = _QUOTED_RE.sub(" ", str(text or "")).strip()
-    last = re.split(r"\n[ \t]*\n", said)[-1]
+    parts = re.split(r"\n[ \t]*\n", said)
+    first = next((i for i in range(len(parts) - 1, 0, -1) if not _OPTION_RE.match(parts[i])), 0)
+    last = "\n".join(parts[first:])
     ends = [ln for ln in said.splitlines() if ln.rstrip(" \t*_)»\"'").endswith(_QUESTION_END)]
     found = dict.fromkeys(x.strip(" *_") for ln in (*ends, last) for x in _SENTENCE_RE.split(ln))
     return " ".join(x for x in found if any(m in x for m in _QUESTION_END) and not (archive and plain_offer(x)))

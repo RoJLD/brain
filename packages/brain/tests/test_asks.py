@@ -225,6 +225,9 @@ def test_a_question_above_the_archive_button_waits_for_the_chain(projects):
     ("Do I roll it back?\n\nI recommend it: the errors go on.", "Do I roll it back?"),
     ("**Do I roll it back?**\n\n| a | b |\n|---|---|\n\nA) now\n\n```\ncode\n```", "Do I roll it back?"),
     ("```cmd```\n\nDo I roll it back?\n\nThe errors go on.", "Do I roll it back?"),
+    ("Do I roll it back? Choose one:\n\n- now\n\n- later", "Do I roll it back?"),
+    ("Do I roll it back? Choose one:\n\n**A.** now\n\nB) later\n\n| c | d |", "Do I roll it back?"),
+    ("Was it slow? Yes: fixed.\n\nMerged.\n\n- one\n- two", None),
     ("Do I merge https://github.com/o/r/pull/12?", "Do I merge ?"),
     ("Do I merge [#12](https://github.com/o/r/pull/12)?", "Do I merge [#12]( )?"),
 ])

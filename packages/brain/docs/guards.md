@@ -807,7 +807,7 @@ Control stays on). The case itself holds the conditions of the two gates below, 
   signed as theirs, and a question tool's also until its own answer, never an error's nor a dismissal's
   (`brain.asks.waiting`): another session's message answers nothing, nor does a later wrap-up. A question above the
   archive button waits; and the last message is read whatever the wrap-up says: each line that ends on a question mark,
-  each question of its last paragraph;
+  each question of its last paragraph, and of the one above when it ends on options;
 - the owner's last message to it, a picture alone or an answer to a question tool included, less than an hour old
   (`OWNER_RECENT_S`), or not dated;
 - what it still has standing (`brain.standing`, its transcript): a proposal card unanswered (7 days, the app's limit; one
