@@ -117,10 +117,9 @@ def test_a_full_disk_names_the_file_and_an_error_after_the_write_is_no_refusal(a
         m.setattr(stateio, "write_atomic", full)
         code, _, err = _run(ada, capsys, *argv)
     assert code == 2 and "No space left on device" in err and ".tmp" not in err and err.count("nothing written") == 1
-    monkeypatch.setattr("builtins.print", full)   # a closed pipe: the file is written, « nothing written » would lie
-    with pytest.raises(OSError):
+    with monkeypatch.context() as m, pytest.raises(OSError):
+        m.setattr("builtins.print", full)   # a closed pipe: the file is written, « nothing written » would lie
         cli.main(["--root", str(ada), *argv])
-    monkeypatch.undo()
 
 
 def test_a_newer_brains_state_is_refused_in_one_sentence(ada, capsys):
