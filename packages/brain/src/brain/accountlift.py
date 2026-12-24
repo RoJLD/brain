@@ -25,8 +25,9 @@ machine that has not read the end may still send that allow with a newer one. A 
 that was wrong) is kept as soon as it is read (the :data:`AHEAD` newest of a reading) and waits for its hour: an allow
 typed meanwhile stops then, and the command says so (:meth:`Account.stops`).
 
-**Beside this machine's allow.json** (brain.governor), whose ``account`` then says these checks as the line does. The
-account's newest word decides in its place when it is as new.
+**Beside this machine's allow.json** (brain.governor), whose ``account`` then says these checks as the line does, and
+``account_of`` whose they are: a machine whose default seat names another account since ignores them. The account's
+newest word decides in its place when it is as new.
 
 **The hook** (:class:`Account`) looks only when one of these checks holds, for :data:`LOOK` seconds, its git calls and
 its wait included. It reads the newest line from ``<BRAIN_HOME>/stream/<key>/allow.json`` (derived: rebuilt from the
@@ -65,8 +66,8 @@ MOST = timedelta(hours=24)           # a check never stays lifted longer than th
 SLACK = timedelta(minutes=5)         # two machines' clocks apart: a line dated further ahead makes no sense yet
 REASON_MAX = 200
 TRIES = 20                           # the signatures that may fail per machine at a rebuild, the newest lines first
-AHEAD = 20                           # the lifts dated ahead that one --hours 0 ends, the ends dated ahead that one
-                                     # reading keeps: the newest first
+AHEAD = 20                           # the lifts dated ahead that one --hours 0 ends, the ends that one reading keeps
+                                     # and, by the hook, those dated ahead: the newest first
 FETCH_EVERY = 60.0                   # seconds between two fetches the hook starts
 WAIT = 3.0                           # seconds the hook waits for one, when the call would be stopped
 LOOK = 5.0                           # seconds the hook gives the look, its git calls and that wait included
@@ -184,30 +185,33 @@ def _verified(rec: dict, keys: dict) -> bool:
         return False
 
 
-def _same_account(theirs: str, ours: str) -> bool:
+def _same_account(theirs: str | None, ours: str) -> bool:
     return not theirs or not ours or theirs == ours
 
 
-def _scan(st: stream.Store, keys: dict, account: str, now: datetime, known: datetime | None, every: bool) -> dict:
+def _scan(st: stream.Store, keys: dict, account: str, now: datetime, known: list[datetime], every: bool) -> dict:
     """The lines that decide, as they were written, each None without one: ``line``, the newest that counts and whose
-    signature verifies; ``end``, the newest end newer than ``known`` (the ends this machine has kept); ``ahead``, the
-    newest dated more than SLACK ahead. And ``ends``: {when each end dated ahead is dated: its machine}; with ``every``,
-    ``later``: when each lift dated ahead is dated, unless an end of the same time is there already, and ``clocks``: {a
-    time dated ahead: the machine whose clock gave it}, a lift's before that of the end that covers it."""
+    signature verifies; ``ahead``, the newest dated more than SLACK ahead. And {when an end is dated: its machine}, the
+    AHEAD newest of each: ``past`` (one of ``known``, the ends this machine has kept, is not checked again) and
+    ``ends``, those dated ahead (all of them with ``every``); with ``every``, ``later``: when each lift dated ahead is
+    dated, unless an end of the same time is there already, and ``clocks``: {a time dated ahead: the machine whose clock
+    gave it}, a lift's before that of the end that covers it."""
     found = [(w, rec) for m, _, rec in stream.records(st, KIND).lines
              if m in keys and (w := parse(rec)) and _signed(rec) and _same_account(w.account, account)]
     found.sort(key=lambda x: (x[0].at, not x[0].lifts, x[0].machine), reverse=True)
-    out: dict = {"line": None, "end": None, "ahead": None, "ends": {}, "later": [], "clocks": {}}
+    out: dict = {"line": None, "ahead": None, "past": {}, "ends": {}, "later": [], "clocks": {}}
     failed: Counter = Counter()
     over = set()     # the times dated ahead that are settled: an end is there, or one is to be sent
     hidden = False   # a newer line than this one could not be judged: only an end is believed from here
     for w, rec in found:
         ahead = w.at > now + SLACK
-        enough = (not every or len(out["later"]) >= AHEAD) if w.lifts else len(out["ends"]) >= AHEAD
+        enough = (not every or len(out["later"]) >= AHEAD) if w.lifts else not every and len(out["ends"]) >= AHEAD
         if ahead and out["ahead"] and enough or \
-                not ahead and out["line"] and (w.lifts or (known and w.at <= known)):
+                not ahead and out["line"] and (w.lifts or len(out["past"]) >= AHEAD):
             continue
-        if failed[w.machine, ahead] >= TRIES:
+        if not ahead and out["line"] and w.at in known:
+            out["past"][w.at] = w.machine
+        elif failed[w.machine, ahead] >= TRIES:
             hidden = hidden or not ahead
         elif hidden and w.lifts:
             continue
@@ -226,8 +230,7 @@ def _scan(st: stream.Store, keys: dict, account: str, now: datetime, known: date
         else:
             out["line"] = out["line"] or rec
             if not w.lifts:
-                out["end"] = rec
-                break
+                out["past"].setdefault(w.at, w.machine)
     return out
 
 
@@ -255,11 +258,11 @@ def ended(now: datetime) -> datetime | None:
     return max((t for t in _ended_times() if t <= now + SLACK), default=None)
 
 
-def typed(override: dict | None, now: datetime) -> list[Lift]:
-    """What allow.json lifts of the account's checks: its ``account``, else (written with the ``machine`` scope) its
-    checks under its own times. One allowed more than SLACK ahead of ``now``, or at no time, is older than any other
-    word."""
-    if not isinstance(override, dict):
+def typed(override: dict | None, now: datetime, account: str) -> list[Lift]:
+    """What allow.json lifts of the checks of ``account``, this machine's: its ``account``, nothing when that is for
+    another one (``account_of``), else (written with the ``machine`` scope) its checks under its own times. One allowed
+    more than SLACK ahead of ``now``, or at no time, is older than any other word."""
+    if not isinstance(override, dict) or not _same_account(override.get("account_of"), account):
         return []
     part = override.get("account")
     if not isinstance(part, dict):
@@ -383,10 +386,9 @@ class Account:
         """The derived file written again; a lift of another machine that still holds, or an end, read for the first
         time is a line of the guards ledger."""
         with self._time():
-            found = _scan(self.st, self.keys, self.account, self.now, ended(self.now), not self.hook)
+            found = _scan(self.st, self.keys, self.account, self.now, _ended_times(), not self.hook)
         self.later, self.clocks = found["later"], found["clocks"]
-        end = parse(found["end"])
-        self.remember({**found["ends"], **({end.at: end.machine} if end else {})})
+        self.remember({**found["ends"], **found["past"]})
         data = {"v": V, "key": key, "line": found["line"], "ahead": found["ahead"]}
         self._keep(f, data)
         w = parse(found["line"])
@@ -397,10 +399,11 @@ class Account:
         return data
 
     def remember(self, ends: dict[datetime, str]) -> bool:
-        """The time of each end ({when: its machine}) kept here for good (:func:`ended`), written at once: the file's
-        lock is waited for once. False when they cannot be written."""
-        mark, known = ended(self.now), _ended_times() if ends else []
-        new = [at for at in sorted(ends) if not (mark and at <= mark or at in known)]
+        """The time of each end ({when: its machine}) kept here for good (:func:`ended`), an older one than those known
+        too: the newest may be of a clock put right since. Written at once: the file's lock is waited for once. False
+        when they cannot be written."""
+        known = _ended_times() if ends else []
+        new = [at for at in sorted(ends) if at not in known]
         try:
             if new:
                 timing.append_text(governor.ended_file(), "".join(
@@ -434,7 +437,7 @@ class Account:
     def mine(self) -> list[Lift]:
         """What this machine's allow.json still lifts: not what the account's newest word or an end, as new as it,
         decides."""
-        return self._live(typed(self.override, self.now), self.word and self.word.at)
+        return self._live(typed(self.override, self.now, self.account), self.word and self.word.at)
 
     def carried(self) -> list[Lift]:
         """What the newest line still lifts."""
@@ -666,16 +669,17 @@ def _send(look: Account, said: dict, rec: dict, names: list, hours: float, reaso
     from . import vault
     vault.human_only("sending the account's lift")
     me = machine.name()
-    if me not in look.keys:
-        raise msg.MsgError(f"config.json declares no key for {me} (coordination.stream.keys): brain msg key init, then "
-                           "brain msg key add")
+    undeclared = "" if me in look.keys else (f"config.json declares no key for {me} (coordination.stream.keys): brain "
+                                             "msg key init, then brain msg key add")
     if look.st is None:
-        stream.open_store(look.root, look.cfg_data)   # a public remote says so itself
-        raise msg.MsgError("the stream does not sync: no remote, or coordination.stream.sync is off")
+        if not undeclared:
+            stream.open_store(look.root, look.cfg_data)   # a public remote says so itself
+        raise msg.MsgError(undeclared or "the stream does not sync: no remote, or coordination.stream.sync is off")
     try:
         said["read"] = stream.fetch(look.st, timeout=SEND_TIMEOUT).fetched
     except (stream.StreamError, OSError):
         said["read"] = False   # what this machine last read stands
+    said["read"] = said["read"] or not set(look.keys) - {me}   # with no other machine, no lift was missed
     look.read(fresh=True)
     if look.ahead and look.ahead.lifts and look.ahead.machine != me:
         gap = (look.ahead.at - look.now).total_seconds()
@@ -687,6 +691,8 @@ def _send(look: Account, said: dict, rec: dict, names: list, hours: float, reaso
     else:
         words = [(at, []) for at in look.end_times()]   # again: what the fetch brought may be newer
         said["kept"] = look.remember({at: me for at, _ in words}) and said["kept"]
+    if undeclared:   # said once what the fetch brought is ended here, or held beside this allow
+        raise msg.MsgError(undeclared)
     held = bool(msg.screen_text(reason, look.cfg_data))
     lines = []
     for at, lifts in words:
@@ -714,7 +720,8 @@ def _send(look: Account, said: dict, rec: dict, names: list, hours: float, reaso
 
 def _as_lifted(rec: dict, lifts: list[Lift]) -> None:
     """allow.json with ``lifts`` as its account part. It lasts until their last end, or, when it lifts checks of this
-    machine's own too, until theirs, which another machine's lift never lengthens."""
+    machine's own too, until theirs, which ``lifts`` do not lengthen here. (An allow of its own checks typed later does
+    keep the file's end when that is the later one, as any allow: brain.governor.allow.)"""
     own, ends = [c for c in rec["checks"] if c not in governor.ACCOUNT], _ends(lifts)
     _hold(rec, {"checks": own + list(ends), **({} if own else {"until": governor._iso(max(ends.values()))}),
                 "account": _data(lifts)})

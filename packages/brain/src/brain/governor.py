@@ -780,7 +780,8 @@ def allow(hours: float = ALLOW_HOURS, reason: str = "", now: datetime | None = N
     the allow of another; ``hours`` 0 ends the override, whatever it lifts. Each allow and each end are written to the
     guards ledger (an end once: an override found past its time is ended as expired). ``account``, with the
     ``account`` scope: the account's lift (brain.accountlift.Account), which leaves out of the override in force the
-    checks it says are over, and gives the record its ``account``: each of the account's checks with its own end."""
+    checks it says are over, and gives the record its ``account``, each of the account's checks with its own end, and
+    ``account_of``, the account they are for."""
     now = now or _now()
     names = _names(checks, hours)
     f = allow_file()
@@ -798,7 +799,8 @@ def allow(hours: float = ALLOW_HOURS, reason: str = "", now: datetime | None = N
     if old and (_dt(old.get("until")) or until) > until:
         until = _dt(old["until"])
     rec = {"v": 1, "at": _iso(now), "until": _iso(until), "reason": reason, "checks": names + kept}
-    part = {"account": account.part(names, now + timedelta(hours=hours))} if account else {}
+    part = {"account": account.part(names, now + timedelta(hours=hours)), "account_of": account.account} \
+        if account else {}
     rec.update(part)
     _write_allow(f, rec)
     _ledger({"check": "allow", "decision": "allowed", "checks": rec["checks"], "added": names, "since": rec["at"],

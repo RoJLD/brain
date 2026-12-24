@@ -36,6 +36,13 @@ def forget_the_fetch(fl, name):
                  encoding="utf-8")
 
 
+def seat(fl, name, account):
+    """The default seat ``name`` declares: ``account``'s, none with ''."""
+    with fl.on(name) as home:
+        (home / "machine.json").write_text(json.dumps({"v": 1, "name": name, "seats": [
+            {"account": account, "harness": "claude-code", "default": True}] if account else []}), encoding="utf-8")
+
+
 def raw(fl, name, data: bytes):
     """Bytes put as they are at the end of ``name``'s allow file, and pushed."""
     with fl.on(name):
@@ -365,11 +372,7 @@ def test_an_end_older_than_what_could_not_be_judged_is_believed(three):
 @pytest.mark.parametrize("moved", ["the keys", "the account"])
 def test_the_derived_file_is_built_again_when_what_judges_a_line_moves(two, moved):  # noqa: F811
     """With no fetch since: a line that counted for nothing counts at once."""
-    def seat(name, account):
-        with two.on(name) as home:
-            (home / "machine.json").write_text(json.dumps({"v": 1, "name": name, "seats": [
-                {"account": account, "harness": "claude-code", "default": True}]}), encoding="utf-8")
-    seat("alpha", "main")
+    seat(two, "alpha", "main")
     two.allow("alpha", 2, "critical")
     two.fetch("beta")
     declared = two.keys["alpha"]
@@ -377,13 +380,13 @@ def test_the_derived_file_is_built_again_when_what_judges_a_line_moves(two, move
         two.keys.pop("alpha")
         two.save()
     else:
-        seat("beta", "work")
+        seat(two, "beta", "work")
     assert two.hook("beta")[0] == "deny"
     if moved == "the keys":
         two.keys["alpha"] = declared
         two.save()
     else:
-        seat("beta", "main")
+        seat(two, "beta", "main")
     assert two.hook("beta") is None
 
 
@@ -421,6 +424,16 @@ def test_the_lifts_dated_ahead_that_one_end_ends_are_bounded(two, monkeypatch): 
         two.allow("alpha", 2, "critical", at=NOW + h(1) + m(i))
     two.allow("beta", 0, at=NOW)
     assert [r["at"][11:16] for r in two.lines("beta") if r["machine"] == "beta"] == ["09:00", "10:01", "10:02"]
+
+
+def test_an_end_typed_again_reaches_the_older_lifts_dated_ahead(two, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(accountlift, "AHEAD", 2)
+    for i in range(6):
+        two.allow("alpha", 2, "critical", at=NOW + h(1) + m(i))
+    for i in range(4):
+        two.allow("beta", 0, at=NOW + timedelta(seconds=i))
+    sent = [r["at"][11:16] for r in two.lines("beta") if r["machine"] == "beta"]
+    assert sent == ["09:00", "10:04", "10:05", "09:00", "10:02", "10:03", "09:00", "10:00", "10:01", "09:00"]
 
 
 def test_a_line_dated_far_ahead_keeps_no_lift_from_ending(two):  # noqa: F811
@@ -527,6 +540,46 @@ def test_an_allow_that_ends_before_an_end_dated_ahead_says_nothing_of_it(two):  
     assert "178 min ahead of this machine's clock: check the clocks" in told
 
 
+def test_an_allow_names_the_first_end_dated_ahead_that_stops_it(two):  # noqa: F811
+    for ahead in (m(90), m(65)):
+        two.write("alpha", line(at=NOW + ahead, until=NOW, checks=[]), "alpha")
+    assert "stops" not in two.allow("beta", 1, "critical")[1]   # over at 10:00, when the end of 10:05 starts to count
+    stops = two.allow("beta", 1, "critical", at=NOW + m(1))[1]["stops"]
+    assert stops == {"at": "2026-11-04T10:05:00.000Z", "until": "2026-11-04T10:00:00.000Z", "minutes": 64,
+                     "machine": "alpha"}
+
+
+def test_an_end_dated_ahead_by_this_machines_own_clock_names_no_other_machine(two):  # noqa: F811
+    two.allow("beta", 0, at=NOW + h(1))   # then its clock is put right
+    _, said = two.allow("beta", 2, "critical")
+    assert "60 min ahead of this machine's clock: check the clocks" in accountlift.told(said, 2)
+
+
+def test_an_end_is_noted_once_however_often_the_lines_are_read_again(two):  # noqa: F811
+    for at in (m(1), m(3), h(2), h(3)):
+        two.write("alpha", line(at=NOW + at, until=NOW, checks=[]), "alpha")
+    for i in range(3):
+        two.allow("alpha", 1, "warn", at=NOW + m(4 + i))   # the branch moves: the derived file is built again
+        two.fetch("beta")
+        two.hook("beta", NOW + m(5 + i))
+        noted = (two.tmp / "home-beta" / "usage" / "allow-ended.jsonl").read_text(encoding="utf-8").splitlines()
+        assert sorted(json.loads(ln)["at"][11:16] for ln in noted) == ["09:01", "09:03", "11:00", "12:00"]
+
+
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_lift_that_was_ended_stays_ended_when_its_machines_clock_is_put_right(three, apart):
+    three.allow("beta", 6, "critical", at=NOW + m(44))   # beta's clock is 44 min ahead
+    if apart:   # the end of 9:44 is read first, the one of 9:05 with a later fetch
+        three.write("gamma", line("gamma", at=NOW + m(44), until=NOW, checks=[]), "gamma")
+        three.fetch("beta")
+        assert three.hook("beta", NOW + m(48))[0] == "deny"
+    three.allow("alpha", 0, at=NOW + m(5))   # dated 9:05, and 9:44 for the lift dated ahead
+    three.fetch("beta")
+    assert three.hook("beta", NOW + m(50))[0] == "deny"
+    for later in (m(7), m(20), m(38), m(39), h(2)):   # its clock put right, and no fetch since
+        assert three.hook("beta", NOW + later)[0] == "deny", later
+
+
 def test_an_allow_typed_after_this_machines_clock_stepped_back_is_sent(two):  # noqa: F811
     kept = dict(two.keystores["alpha"])
     two.keystores["alpha"].clear()
@@ -618,15 +671,36 @@ def test_a_longer_lift_of_another_check_lengthens_no_critical_one(two):  # noqa:
         assert two.hook(name, NOW + m(119)) is None and two.hook(name, NOW + h(3))[0] == "deny"
 
 
+def test_a_later_allow_of_the_machines_own_checks_keeps_the_later_end(two, monkeypatch):  # noqa: F811
+    """As with one machine, and docs/guards.md says it: allow.json has one ``until`` for this machine's checks."""
+    two.allow("alpha", 12, "critical")
+    two.fetch("beta")
+    two.allow("beta", 1, "warn")
+    rec, _ = two.allow("beta", 1, "memory")
+    assert rec["until"] == "2026-11-04T21:00:00Z"
+
+
+def test_the_scope_put_back_to_machine_lifts_until_the_files_own_end(two):  # noqa: F811
+    """As docs/guards.md says: what allow.json names holds until its ``until``; --hours 0 ends it."""
+    two.allow("alpha", 1, "critical")
+    two.fetch("beta")
+    two.allow("beta", 72, "memory")
+    two.allow("beta", 1, "warn")
+    assert two.hook("beta", NOW + h(2))[0] == "deny"
+    del two.config["usage"]
+    two.save()
+    assert two.hook("beta", NOW + h(50)) is None
+    with two.on("beta"):
+        governor.allow(0, now=NOW + h(50))
+    assert two.hook("beta", NOW + h(50))[0] == "deny"
+
+
 # --- another account ---
 
 @pytest.mark.parametrize("theirs, lifted", [("main", True), ("work", False), ("", True)])
 def test_a_lift_holds_for_its_own_account_only(two, theirs, lifted):  # noqa: F811
-    for name, account in (("alpha", "main"), ("beta", theirs)):
-        with two.on(name) as home:
-            if account:
-                (home / "machine.json").write_text(json.dumps({"v": 1, "name": name, "seats": [
-                    {"account": account, "harness": "claude-code", "default": True}]}), encoding="utf-8")
+    seat(two, "alpha", "main")
+    seat(two, "beta", theirs)
     _, said = two.allow("alpha", 2, "critical")
     two.fetch("beta")
     assert (two.hook("beta") is None) is lifted
@@ -634,6 +708,37 @@ def test_a_lift_holds_for_its_own_account_only(two, theirs, lifted):  # noqa: F8
     two.allow("beta", 0, at=NOW + m(1))
     two.fetch("alpha")
     assert (two.hook("alpha", NOW + m(2)) is None) is not lifted   # an end of another account ends nothing here
+
+
+@pytest.mark.parametrize("sent", [True, False])
+def test_what_allow_json_keeps_of_a_lift_never_follows_the_machine_to_another_account(three, sent):
+    for name, account in (("alpha", "main"), ("beta", "main"), ("gamma", "work")):
+        seat(three, name, account)
+    three.allow("alpha", 6, "critical")
+    three.fetch("beta")
+    kept = dict(three.keystores["beta"])
+    if not sent:
+        three.keystores["beta"].clear()
+    _, said = three.allow("beta", 1, "warn", "memory", at=NOW + m(1))
+    assert said["sent"] is sent and three.hook("beta", NOW + m(2)) is None
+    seat(three, "beta", "work")
+    assert three.hook("beta", NOW + m(3))[0] == "deny"
+    three.keystores["beta"].update(kept)
+    rec, said = three.allow("beta", 1, "wave_quota", at=NOW + m(4))
+    assert said["sent"] and list(said["checks"]) == ["wave_quota"]
+    assert sorted(rec["checks"]) == ["memory", "wave_quota"]   # its own checks stay
+    three.fetch("gamma")
+    for name in ("beta", "gamma"):
+        assert three.hook(name, NOW + m(5))[0] == "deny"
+
+
+@pytest.mark.parametrize("before, after", [("main", "main"), ("main", ""), ("", "work")])
+def test_what_allow_json_keeps_holds_for_its_account_and_for_one_not_declared(two, before, after):  # noqa: F811
+    seat(two, "beta", before)
+    two.keystores["beta"].clear()
+    two.allow("beta", 2, "critical")
+    seat(two, "beta", after)
+    assert two.hook("beta", NOW + m(1)) is None
 
 
 # --- a git that never answers, a file that cannot be written ---
@@ -875,6 +980,26 @@ def test_an_end_typed_with_no_network_says_that_a_clock_ahead_may_still_lift(two
                          "machine's may still hold, type it again once the remote answers")
     two.keystores["beta"].clear()   # read, and not sent for another reason
     assert "could not be read" not in accountlift.told(two.allow("beta", 0, at=NOW + m(2))[1], 0)
+
+
+def test_an_end_typed_on_a_machine_with_no_declared_key_ends_a_lift_dated_ahead_here(two):  # noqa: F811
+    two.allow("alpha", 2, "critical", at=NOW + h(1))   # alpha's clock is an hour ahead; beta has not read it
+    two.keys.pop("beta")
+    two.save()
+    with unreachable(two):
+        told = accountlift.told(two.allow("beta", 0, at=NOW)[1], 0)
+    assert "declares no key for beta" in told and "the other machines' lifts could not be read first" in told
+    told = accountlift.told(two.allow("beta", 0, at=NOW + m(1))[1], 0)
+    assert "declares no key for beta" in told and "could not be read" not in told
+    two.fetch("beta")
+    assert two.hook("beta", NOW + m(58))[0] == "deny" and two.lines("beta")[-1]["machine"] == "alpha"
+
+
+def test_an_end_typed_on_the_only_machine_says_nothing_of_others(fleet):  # noqa: F811
+    fleet.key("alpha")
+    with unreachable(fleet):
+        told = accountlift.told(fleet.allow("alpha", 0)[1], 0)
+    assert "the end not sent, it holds on this machine only (" in told and "other machines" not in told
 
 
 def test_the_guard_says_when_there_is_no_stream_to_read(two, monkeypatch, capsys):  # noqa: F811

@@ -1388,22 +1388,26 @@ owner types the lift on each machine. With `account`, one `brain usage allow` ho
 - **Whose account**: the line names the alias of the default seat of the machine it was typed on (`brain seat`,
   `machine.json`), and a machine whose default seat names another account ignores it, an end too. A machine that
   declares no seat cannot tell: it takes every line, and every machine takes its lines. So a brain whose machines are
-  on several Claude accounts declares their seats before it sets `account`.
+  on several Claude accounts declares their seats before it sets `account`. This machine's `allow.json` says its account
+  too: once the default seat names another one, the quota checks it lifts are ignored, and never sent on.
 - **The end**: each check has its own, the same on every machine, 24 hours after it was allowed at most (on the machine
   it was typed on too, once sent). An allow adds to the lift in force, the other machines' too, never lengthens a check
   it does not name (`--check critical --hours 2`, then `--check wave_quota --hours 5`, still ends `critical` after 2
   hours) and never shortens one it names. One exception: an allow typed while the other machines' lifts cannot be read
   (the fetch failed, the push passed) replaces them, and the command says so. An allow that could not be sent keeps in
   this machine's `allow.json` what it says is lifted, the other machines' part too, as long as that file lasts (with
-  checks of this machine's own in it, until theirs).
+  checks of this machine's own in it, until theirs). The machine's own checks share that file's one end: `memory`
+  allowed for an hour while the file lifts `critical` for twelve lasts twelve hours, and the command says that end. With
+  `allow_scope` put back to `machine`, the quota checks the file names, another machine's too, are lifted here until
+  that end as well: `brain usage allow --hours 0` on the machine ends them.
 - **Ending it**: `brain usage allow --hours 0` ends the account's lift everywhere, whichever machine it is typed on; on
   the others, an allow of their own checks stays. The newest word decides, by its time. An end that a machine has read
   or that was typed on it is kept there for good (`<BRAIN_HOME>/usage/allow-ended.jsonl`), one dated ahead as soon as
-  it is read (the 20 newest at each reading), to count at its hour: nothing allowed before it holds on it again, whether
-  the lift arrives late, a machine that has not read the end sends it again with an allow of another check (the line
-  says when each check was allowed), or the end's line, key or branch goes away. So an end that could not be sent holds
-  on its machine, and on the others once a later push carries it; until then an allow typed elsewhere may say a check is
-  lifted that the machine of the end refuses.
+  it is read (the hook: the 20 newest at each reading), to count at its hour: nothing allowed before it holds on it
+  again, whether the lift arrives late, a machine that has not read the end sends it again with an allow of another
+  check (the line says when each check was allowed), or the end's line, key or branch goes away. So an end that could
+  not be sent holds on its machine, and on the others once a later push carries it; until then an allow typed elsewhere
+  may say a check is lifted that the machine of the end refuses.
 - **How it travels**: the command writes `allow.json` first (or, for an end, notes the end and removes it), then a
   signed line on this machine's branch of the seat stream (`brain.allow/v1`, [formats.md](formats.md),
   [messages.md](messages.md#the-stream)), and pushes it. It says which machines will see it and until when each check
@@ -1421,11 +1425,12 @@ owner types the lift on each machine. With `account`, one `brain usage allow` ho
   signatures that do not verify on a machine's branch, a lift older than them is not believed. With no network, no
   stream or no key, or on any error, this machine's `allow.json` and the ends it knows decide alone, as with `machine`.
 - **Clocks**: the machines' clocks must agree to 5 minutes. Past that, `--hours 0` still ends the lifts of a machine
-  whose clock is ahead (it sends one more line for each, dated as that lift, for the 20 newest), a machine whose clock
-  is behind waits for the hour of a line (less 5 minutes) before it counts, and the command names the machine and the
-  gap. An end dated ahead ends at its hour whatever was allowed before that hour, an allow typed after the end too: such
-  an allow says until when it holds at most, and by whose clock; typed again then, it holds. An end typed while the
-  other machines' lifts cannot be read says so, sent or not: a lift dated ahead that it has not read may still hold.
+  whose clock is ahead (it sends one more line for each, dated as that lift, for the 20 newest; typed again, for
+  the next 20), a machine whose clock is behind waits for the hour of a line (less 5 minutes) before it counts, and the
+  command names the machine and the gap. An end dated ahead ends at its hour whatever was allowed before that hour, an
+  allow typed after the end too: such an allow says until when it holds at most, and by whose clock; typed again then,
+  it holds. An end typed while the other machines' lifts cannot be read says so, sent or not: a lift dated ahead that it
+  has not read may still hold.
 - **What says it**: a refusal or a question of a quota check names the other machine's lift that does not cover it, or
   its end; `brain usage guard` has an `account` line, with each check's own end, and leaves these checks out of its
   `override` line; the guards ledger has a line when another machine's lift or its end is first read (`"check":
