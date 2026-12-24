@@ -1485,7 +1485,35 @@ def test_a_visible_project_that_names_a_folder_of_a_confidential_one_opens_nothi
     assert code == 0 and "UID:wi-lab" in out and "Owe" not in out and f"{KEPT}: 1 store(s) of lab\n" in err
 
 
-@pytest.mark.parametrize("repos", ["ledger", "[3, {name: x}, '']", "[., .]"])
+def test_a_registered_projects_own_items_are_shown_in_its_worktree_too(brain, capsys, monkeypatch):
+    """bench is no copy of the host: the registry names it, by its place in the main checkout."""
+    lab, tree = brain / "lab", brain / "trees" / "one"
+    _store(lab / "bench", _task("wi-mine", "Oil the vice", "every: daily, repo: purse"))
+    _store(brain / "acme", BILL)
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "acme")
+    _add(brain, "bench: {root: bench, parent: pro}", "acme: {root: ../acme, parent: pro}")
+    _repo(lab, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"], ["worktree", "add", "-q", str(tree), "-b",
+                                                                             "one"])
+    for folder in (lab / "bench", tree / "bench"):
+        code, out, err = _at(capsys, folder, "--ics", "-")
+        assert code == 0 and "UID:wi-mine" in out and err == ""
+
+
+def test_every_store_of_the_host_is_looked_at_where_its_worktree_puts_it(brain, capsys):
+    """lab lists ../side: from its worktree that is a folder beside the worktree, no place the registry gives."""
+    lab, tree = brain / "lab", brain / "trees" / "one"
+    for folder in (brain / "side", brain / "trees" / "side"):
+        _store(folder, BILL, _task("wi-side", "Sweep", "every: daily"))
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
+    _swap(lab / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, ../side/notes/graph],")
+    _repo(lab, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"], ["worktree", "add", "-q", str(tree), "-b",
+                                                                             "one"])
+    for folder in (lab, tree):
+        code, out, err = _at(capsys, folder, "--ics", "-")
+        assert code == 0 and "UID:wi-side" in out and "bill" not in out + err and "1 task(s) left out" in err
+
+
+@pytest.mark.parametrize("repos", ["ledger", "5", "[3, {name: x}, '']", "[., .]"])
 def test_a_malformed_repos_stops_no_agenda(brain, capsys, monkeypatch, repos):
     """The registry's check names it: a session reads the rest."""
     _swap(brain / "lab" / "projects.yaml", "purse: {root: ../purse,", f"purse: {{root: ../purse, repos: {repos},")
