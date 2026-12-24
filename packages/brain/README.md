@@ -85,7 +85,9 @@ Before it, on a bare Linux machine (a server, an SSH host, a container): `sh pac
 stage 0 of a launch, needs only a shell. It lists what the machine lacks with the command for each (one root line for the system
 packages, PowerShell and `gh` in your home without sudo, each archive checked against a sha256 the script pins), prints
 your gestures in order (sudo, the GitHub login, the installer, git's identity, the seat, the alerts pass), and changes
-nothing; exit 0 when nothing required is missing ([`docs/launch.md`](docs/launch.md)).
+nothing; exit 0 when nothing required is missing ([`docs/launch.md`](docs/launch.md)). On a machine with no GitHub login
+yet, `sh packages/brain/installer/start.sh --repo OWNER/REPO` chains its home installs, the login, your brain's clone
+and the preflight: a plan, then `--apply` (« The first start » there).
 
 ### Uninstall
 
