@@ -211,8 +211,8 @@ def test_a_git_file_that_leads_to_another_machine_is_not_followed(tmp_path, monk
     opened = []
     real = open
     monkeypatch.setattr("builtins.open", lambda f, *a, **k: opened.append(str(f)) or real(f, *a, **k))
-    seen = os.stat
-    monkeypatch.setattr(gittrust.os, "stat", lambda f, *a, **k: opened.append(str(f)) or seen(f, *a, **k))
+    seen = os.lstat
+    monkeypatch.setattr(gittrust.os, "lstat", lambda f, *a, **k: opened.append(str(f)) or seen(f, *a, **k))
     for to in ("//example.invalid/share/x", "\\\\example.invalid\\share\\x"):
         dot.write_text(f"gitdir: {to}\n", encoding="utf-8")
         assert keeps.registered(str(dot))
@@ -285,6 +285,35 @@ def test_a_gitlink_outside_its_repository_is_not_opened(clone, make_repo, monkey
         with pytest.raises(OSError):
             keeps._changes(str(c / ".git"), str(c), set())
     assert asked == []
+
+
+@LINKS
+def test_a_submodule_whose_own_path_goes_through_a_link_is_refused(clone, make_repo, monkeypatch):  # noqa: F811
+    lot, c = clone
+    submodule(c, make_repo)
+    (c / "lnk").symlink_to(".")
+    asked = []
+    real, trust = gittrust.ask, gittrust.distrust
+    monkeypatch.setattr(gittrust, "distrust", lambda g, **k: asked.append(g) or trust(g, **k))
+    monkeypatch.setattr(gittrust, "ask", lambda g, top, *a: (
+        f"160000 {'1' * 40} 0\tlnk/sub\0" if a[0] == "ls-files" else real(g, top, *a)))
+    with pytest.raises(OSError):
+        keeps._changes(str(c / ".git"), str(c), set())
+    assert asked == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="these names are not Windows'")
+def test_a_git_file_says_one_name_and_nothing_else(tmp_path):
+    for name in ("rec", " rec", "rec ", "rec\nevil"):   # each is there: none is refused for being away
+        (tmp_path / name).mkdir()
+    dot = tmp_path / ".git"
+    for text in ("gitdir: rec", "gitdir: rec\n", "gitdir: rec\r\n"):
+        dot.write_bytes(text.encode())
+        assert gittrust.gitdir_of(str(tmp_path)) == str(tmp_path / "rec")
+    for text in ("gitdir:  rec\n", "gitdir: rec \n", "gitdir: rec\nevil\n", "gitdir:rec\n", "rec\n"):
+        dot.write_bytes(text.encode())
+        with pytest.raises(OSError):
+            gittrust.gitdir_of(str(tmp_path))
 
 
 # --- files made to stop the pass ----------------------------------------------------------------------------------------

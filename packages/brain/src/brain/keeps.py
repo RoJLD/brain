@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import gittrust
 
@@ -140,8 +141,9 @@ def _changes(gitdir: str, top: str, asked: set[str]) -> str:
     subs: dict[str, str] = {}   # a submodule's path -> its repository
     for line in gittrust.ask(gitdir, top, "ls-files", "--stage", "-z").split("\0"):
         name = line.partition("\t")[2] if line.startswith("160000 ") else ""
-        if name and (os.path.isabs(name) or gittrust.elsewhere(name) or ".." in name.split("/")):
-            raise OSError("a submodule out of its repository: git writes no such index")
+        at = Path(name)
+        if name and (at.anchor or ".." in at.parts or gittrust.linked(top, name)):
+            raise OSError("a submodule out of its repository, or behind a link: git writes no such index")
         if not name or name in subs or not os.path.lexists(os.path.join(top, name, ".git")):
             continue   # no submodule, or one not checked out
         subs[name] = gittrust.gitdir_of(os.path.join(top, name))
