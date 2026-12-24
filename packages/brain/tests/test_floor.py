@@ -777,6 +777,16 @@ def test_ordinary_work_passes_under_the_floor(repo, tmp_path, monkeypatch, comma
     assert bash(repo, command) is None, command
 
 
+def test_the_documented_review_recipe_passes_under_the_floor(repo, tmp_path, monkeypatch):
+    """docs/review.md, « Copies and mutants »: reviews are run by sessions, on machines whose floor is locked."""
+    from pathlib import Path
+    config(tmp_path, monkeypatch, refuse=True)
+    text = (Path(__file__).resolve().parents[1] / "docs" / "review.md").read_text(encoding="utf-8")
+    recipe = text.split("**Copies and mutants**", 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+    assert "cp -r" in recipe and bash(repo, recipe) is None
+    assert [x for x in recipe.splitlines() if bash(repo, x)] == []
+
+
 def test_start_process_of_a_program_that_is_not_git_passes(repo, tmp_path, monkeypatch):
     config(tmp_path, monkeypatch, refuse=True)
     assert pwsh(repo, "Start-Process python -ArgumentList '-m','http.server'") is None
