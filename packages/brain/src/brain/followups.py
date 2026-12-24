@@ -82,6 +82,7 @@ class Point:
     section: str
     text: str            # its words, the markup out
     note: str = ""       # its note's name as the plan shows it
+    listed: bool = True  # an item of a list; False: a paragraph
     state: str = ""      # new, waits, named, broken, handled, skipped; '' until judged
     ids: list[str] = field(default_factory=list)   # the ids it starts with
     claims: bool = False   # « wi-x props.key »: a prop it says is set
@@ -108,9 +109,10 @@ class Point:
 
     @property
     def files(self) -> bool:
-        """Whether it is there to be filed: it gives a priority or a size, or its section says so (Follow-up, To file).
-        A Left section holds the steps of the work too."""
-        return self.given or bool(_FILES.match(self.section))
+        """Whether it is there to be filed: it gives a priority or a size, or its section says so (Follow-up, To file)
+        and it is an item of its list. A Left section holds the steps of the work too, a paragraph what is said of the
+        list."""
+        return self.given or bool(_FILES.match(self.section) and (self.listed or self.ids))
 
     def missing(self) -> list[str]:
         return [k for k, v in {"priority": self.priority, "size": self.size, "module": self.module}.items() if not v] + (
@@ -292,6 +294,8 @@ def _read(raw: str, ticked: bool, p: Point, modules: set[str] | None) -> Point:
     got, body = _fields(rest, modules)
     body = re.sub(r"^[\s:,.;—–-]+", "", body)
     p.title, p.detail = _sentence(body)
+    if len(re.findall(r"[^\W\d_]{2,}", re.sub(_GROUP, " ", p.title))) < 2:   # « (#12) », « see above » in brackets
+        p.title, p.detail = "", body
     p.detail = " ".join(filter(None, [f"({', '.join(got.extra)})" if got.extra else "", p.detail]))
     _keep(p, got, body, modules)
     return p
@@ -300,8 +304,10 @@ def _read(raw: str, ticked: bool, p: Point, modules: set[str] | None) -> Point:
 def points(text: str, modules: set[str] | None, note: str = "") -> list[Point]:
     """Every point of the note's left sections, read and not judged yet. ``modules``: the store's registry of modules,
     None when it has none."""
-    return [_read(raw, ticked, Point(line, section.removeprefix("Left: "), "", note), modules)
-            for section, line, raw, ticked in leftovers._points(_lines(text))]
+    rows = _lines(text)
+    return [_read(raw, ticked, Point(line, section.removeprefix("Left: "), "", note,
+                                     bool(leftovers._BULLET.match(rows[line - 1]))), modules)
+            for section, line, raw, ticked in leftovers._points(rows)]
 
 
 def slug(title: str) -> str:

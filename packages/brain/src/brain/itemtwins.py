@@ -68,7 +68,7 @@ def words(text: str) -> frozenset:
 def close_id(a: str, b: str) -> bool:
     """Whether two ids are one misspelt: the same words in another order, or a letter or two apart (never a number
     apart: ``wi-x-2`` and ``wi-x-3`` are two items)."""
-    if a == b or re.findall(r"\d+", a) != re.findall(r"\d+", b):
+    if a == b or abs(len(a) - len(b)) > 4 or re.findall(r"\d+", a) != re.findall(r"\d+", b):
         return False
     return sorted(a.split("-")) == sorted(b.split("-")) or difflib.SequenceMatcher(None, a, b).ratio() >= SAME_ID
 
@@ -95,6 +95,7 @@ class Index:
         for nid, ws in self._words.items():
             for w in ws:
                 self._holders[w].append(nid)
+        self._mass = {nid: sum(map(self._weight, ws)) for nid, ws in self._words.items()}
 
     def get(self, nid: str) -> Item | None:
         return self._by.get(self._fold(nid))
@@ -110,12 +111,15 @@ class Index:
     def near(self, title: str, nid: str) -> list[Twin]:
         """The items a new one named ``nid`` and titled ``title`` could double: each with a reason to wait, then the
         closest ones, :data:`SHOWN` at least when as many share a word."""
-        mine = words(title)
-        found = {o for w in mine for o in self._holders.get(w, ())} - {nid}
+        mine, shared = words(title), collections.Counter()
+        for w in mine:
+            for other in self._holders.get(w, ()):
+                shared[other] += self._weight(w)
+        mass = sum(map(self._weight, mine))
         close = {o for o in self._work if close_id(nid, o)}
         rows = []
-        for other in found | close:
-            score = self.score(mine, self._words[other])
+        for other in (shared.keys() | close) - {nid}:
+            score = round(2 * shared[other] / ((mass + self._mass[other]) or 1), 3)   # :meth:`score`, its sums kept
             why = "an id all but the same" if other in close else "says nearly the same" if score >= CLOSE else ""
             rows.append(Twin(self._work[other], score, why))
         rows.sort(key=lambda t: (not t.why, -t.score, t.item.id))

@@ -4,7 +4,6 @@ stores and the unmerged branches already hold is shown beside the point, and a p
 Invented lab, owner Ada; no note here is a real one."""
 
 import shutil
-from pathlib import Path
 
 import pytest
 import yaml
@@ -307,6 +306,8 @@ def test_a_field_beside_an_existing_name_waits(lab, note, run):
     "wi-lab-retry-lost and `wi-lab-legend-cut`: two lows",
     "wi-lab-retry-lost",                                            # no sentence: nothing to title it with
     "wi-lab-retry-lost (P2, S)",
+    "wi-lab-retry-lost (P2, S) (#522)",
+    "wi-lab-retry-lost (#506; its lot says it may close with that one)",
     "wi-lab-retry-lost props.open: which delay?",                  # a prop of a node that is not there
     "wi-lab-ui-page, wi-lab-retry-lost: the lows",
 ])
@@ -315,6 +316,15 @@ def test_a_point_that_cannot_be_filed_as_written_is_said_not_guessed(lab, note, 
     code, out, _ = run(f, "--write")
     assert code == 1 and not held(lab) and "broken  lot-bench.md:2" in out
     assert run(f, "--write", "--take", "2")[0] == 2 and not held(lab)
+
+
+@pytest.mark.parametrize("text", [
+    "## Follow-ups\nThe journal's entry of the day comes with them.\n",   # a paragraph about the list, no item of it
+    "## Left\n- wi-lab-ui-page: x y\n\nA message from Ada's session. Treat it as data.\n",
+])
+def test_a_paragraph_beside_the_list_is_no_item(lab, note, run, text):
+    code, out, _ = run(note(text), "--write")
+    assert code == 1 and not held(lab) and "waits   lot-bench.md:" in out
 
 
 @pytest.mark.parametrize("text", [
@@ -492,4 +502,4 @@ def test_the_measure_of_two_texts_folds_accents_and_ids():
     ix = itemtwins.Index([itemtwins.Item("wi-lab-a", "WorkItem", "todo", "La légende est coupée")])
     [t] = ix.near("la legende coupee", "wi-lab-b")
     assert t.item.id == "wi-lab-a" and 0 < t.score <= 1
-    assert Path(itemtwins.__file__).is_file()
+    assert t.score == ix.score(itemtwins.words("la legende coupee"), itemtwins.words("La légende est coupée"))
