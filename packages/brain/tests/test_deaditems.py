@@ -50,7 +50,7 @@ def test_a_merged_pull_request_says_its_item_delivered_when_nothing_waits(make_r
     make_repo.commit(shop, {"a": "2\n"}, msg="feat: the shelf (#7)")
     repos = lambda: [("shop", shop)]   # noqa: E731
     assert shown(item(pr="motor #2")) == [("merged", ["motor #2"])]
-    assert shown(item(pr="motor #4, #5")) == [("merged", ["motor #4", "motor #5"])]   # merged, not released: it waits not
+    assert shown(item(pr="motor #4, #5")) == [("merged", ["motor #4", "motor #5"])]   # not released yet
     assert shown(item(pr="motor #9")) == []                                   # the clone knows no such merge
     assert shown(item(pr="shop #7, merged 2026-12-10"), repos=repos) == [("merged", ["shop #7"])]
     assert shown(item(pr="acme/shop #7"), repos=repos) == [("merged", ["shop #7"])]
@@ -79,7 +79,7 @@ def test_what_may_be_finished_is_to_look_at():
         item("wi-g", lots="1 the frame; 2 the glass"), item("wi-h", lots="wi-nowhere"),
         item("wi-done", "done"), item("wi-gone", "dropped"),
         item("wi-i", "done", title="Brainstorm: old", decided="Ada: no"))}
-    assert [(r["id"], r["open"]) for r in deaditems.look_at(nodes)] == [("wi-a", False), ("wi-b", True), ("wi-e", False)]
+    assert {r["id"]: r["open"] for r in deaditems.look_at(nodes)} == {"wi-a": False, "wi-b": True, "wi-e": False}
     assert [r["id"] for r in deaditems.look_at(nodes, {"wi-a"})] == ["wi-b", "wi-e"]
     text = deaditems.lines([], deaditems.look_at(nodes))
     assert text[0].startswith("To look at, maybe finished (3)")

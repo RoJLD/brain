@@ -28,7 +28,8 @@ def _title(node: dict) -> str:
     return " ".join(str(node.get("title") or "").split())   # YAML reads « 2026 » as a number
 
 
-def closest(nodes: Iterable[dict], title: str, skip: Iterable[str] = (), first: int = FIRST) -> list[tuple[float, dict]]:
+def closest(nodes: Iterable[dict], title: str, skip: Iterable[str] = (),
+            first: int = FIRST) -> list[tuple[float, dict]]:
     """The ``first`` open work items of ``nodes`` closest to ``title`` (score, node), the closest first; those of
     ``skip`` are left out."""
     skip, said = set(skip), lint.words(title)
@@ -36,15 +37,14 @@ def closest(nodes: Iterable[dict], title: str, skip: Iterable[str] = (), first: 
             if n.get("type") == "WorkItem" and n.get("status") in waves.OPEN and n.get("id") not in skip]
     held = Counter(w for _, words in pool for w in words)
 
-    def weight(word: str) -> float:   # squared, as both vectors of the cosine carry it
-        return (math.log((len(pool) + 1) / (held[word] + 1)) + 0.1) ** 2
+    def weigh(words: frozenset) -> float:   # squared, as both vectors of the cosine carry each weight
+        return sum((math.log((len(pool) + 1) / (held[w] + 1)) + 0.1) ** 2 for w in sorted(words))
 
-    size = sum(map(weight, sorted(said)))
-    found = []
+    size, found = weigh(said), []
     for n, words in pool:
         both = said & words
         if len(both) >= MIN_SHARED:
-            found.append((round(sum(map(weight, sorted(both))) / math.sqrt(size * sum(map(weight, sorted(words)))), 3), n))
+            found.append((round(weigh(both) / math.sqrt(size * weigh(words)), 3), n))
     return sorted(found, key=lambda x: (-x[0], str(x[1]["id"])))[:first]
 
 

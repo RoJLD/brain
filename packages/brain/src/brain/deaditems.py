@@ -110,8 +110,8 @@ def look_at(nodes: dict[str, dict], skip: Iterable[str] = ()) -> list[dict]:
     for nid, n, p in _open(nodes):
         if nid in skip:
             continue
-        lots = [i for i in dict.fromkeys(m.group(1).rstrip(".") for m in targets._ID_RE.finditer(str(p.get(LOTS) or "")))
-                if i != nid and (nodes.get(i) or {}).get("type") == "WorkItem"]
+        ids = dict.fromkeys(m.group(1).rstrip(".") for m in targets._ID_RE.finditer(str(p.get(LOTS) or "")))
+        lots = [i for i in ids if i != nid and (nodes.get(i) or {}).get("type") == "WorkItem"]
         if speccontext.is_brainstorm(n) and any(str(k).startswith("decided") and v for k, v in p.items()):
             why = "a brainstorm, its answers recorded"
         elif lots and all(nodes[i].get("status") not in waves.OPEN for i in lots):

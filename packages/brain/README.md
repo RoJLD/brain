@@ -728,6 +728,20 @@ release the brain pins (`engine.pin`): until a tag that holds the pull request i
 or in none, whose last prerequisite was met in the last 3 days (`brain.ready`); the alerts pass carries them at level
 info (source `ready`).
 
+**Open items that look finished** (`brain.deaditems`): `brain next` names them, in a wave or in none, and closes none.
+*Delivered, to close* (`--json`: `delivered`): the item waits for a release (`props.external_blocker` says release, pin
+or tag) and the pinned one holds every engine pull request it records and its blocker names; or it waits on nothing and
+every pull request of its `props.pr` is merged, in the engine or in a registered project's repo. The item's own pull
+request is the one its `props.pr`, `props.merged` or `props.merged_<date>` records: one that the blocker alone names is
+what it waits for, not its delivery. An item with `props.left` (work left) or `props.open` (a question) is never named
+there. An install the blocker asks for on each machine is not read: check it, then `brain item close`. *To look at*
+(`look_at`), as often wrong as right: a brainstorm whose answers are recorded (`props.decided*`), a parent whose
+`props.lots` names items that are all closed.
+
+**The closest open items at creation** (`brain.neighbours`): `brain item add`, and a lesson that becomes an item, print
+the three open work items whose titles share the rarest words with the new one's, so that a double is seen where it is
+born. Nothing is refused nor linked: most often the neighbour is a parent, a sibling or the next step.
+
 **Ageing** (`brain.ageing`): in `brain next`, an open P2 or P3 item (its priority confirmed or proposed) climbs a
 quarter of a priority band for each full week of age beyond 14 days, one band at most (`GRACE_DAYS`, `PER_WEEK`,
 `CAP`). A P3 at the cap ranks among the P2s by its score; a P2 at the cap reaches the P1s' band and ranks after every

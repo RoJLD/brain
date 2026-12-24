@@ -49,7 +49,9 @@ USAGE = """\
                         run again on a tree whose proof ran the whole of it. Each test run goes on several
                         processes when pytest-xdist is there (half the logical processors, 8 at most); a run
                         red on several runs once more on one process, which decides (it stays red when that
-                        one finds no test slot or does not answer)
+                        one finds no test slot or does not answer). When the run is over, each merged PR's three
+                        closest open items that it does not name, from its project's planning store (delivered too? a
+                        reader says; nothing is closed: brain.mergednear), silent without one
 """
 
 
@@ -142,6 +144,9 @@ def _run(args) -> int:
         print("brain ship: nothing queued")
     if rep.stopped:
         print(f"brain ship: {rep.stopped}", file=sys.stderr)
+    from .. import mergednear
+    for line in mergednear.lines(rep.done):   # the lock released, the report given: it slows and fails no train
+        say(line)
     return 0 if rep.ok else 1
 
 
