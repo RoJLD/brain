@@ -85,7 +85,9 @@ ASSIGNMENT = re.compile(rf"(?i)\b{_WORD}['\"]?\s*[:=]\s*(?:(['\"]){_VALUE}\1|{_V
 _NAME_WORD = re.compile(r"[a-z]{2,14}|v\d{1,2}")
 _NAMED = re.compile(r"\s{0,80}(?:-\s{1,4})?(['\"]?)(?P<key>[A-Za-z][\w.\-]{0,60})\1\s{0,20}[:=]\s{0,20}"
                     r"(['\"]?)(?P<value>[A-Za-z0-9_\-/.]{1,80})\3\s{0,20},?\s{0,20}")
-_PASS_KEY = re.compile(r"(?i)pass|pwd|mdp|mot[._-]?de")
+# A password's word in a key; pw and pin only where a word ends (db_pw, wifiPin, not upward or spinner).
+_PASS_KEY = re.compile(r"(?i:pass|pwd|mdp|mot[._-]?de|psw|psk|wpa)|[Pp](?:w|in)s?(?![a-z])"
+                       r"|P(?:W|IN)S?(?![A-Z](?![a-z]))")
 _NOUNS = frozenset(("key", "keys", "token", "tokens", "secret", "secrets", "vapid", "topic", "password", "passwords",
                     "passphrase", "credential", "credentials", "cert", "certificate", "auth", "oauth", "webhook",
                     "signing", "keyring", "keystore", "hmac"))

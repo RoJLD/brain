@@ -209,6 +209,24 @@ def test_a_value_in_the_same_place_is_still_refused(line):
     assert secretscan.find_in_line(line), line
 
 
+@pytest.mark.parametrize("key", [x.replace("~", "") for x in (
+    "pw_s~ecret", "db-pw-t~oken", "psw_s~ecret", "pswd_t~oken", "wifi_psk_s~ecret", "WPA_S~ECRET", "wpa2_s~ecret_key",
+    "pin_t~oken", "s~ecret_pin", "s~ecret.pins", "dbPw_s~ecret", "wifiPSK_t~oken", "wifiPskS~ecret", "pinS~ecret",
+)])
+def test_a_short_form_of_a_password_in_the_key_keeps_every_value_refused(key):
+    for value in ("hub-notebook-vapid", "main-release-signing-key", "LAB_PHONE_NTFY_TOPIC"):
+        assert secretscan.find_in_line(f'{key}: "{value}"'), key
+        assert secretscan.find_in_line(f"{key}={value}"), key
+
+
+@pytest.mark.parametrize("key", [x.replace("~", "") for x in (
+    "spinner_t~oken_file", "upward_s~ecret_name", "shipping_a~pi_key_file", "mappingT~okenFile", "PINNED_T~OKEN_ENV",
+)])
+def test_a_word_that_only_holds_those_letters_is_not_a_password(key):
+    assert secretscan.find_in_line(f'{key}: "hub-notebook-vapid"') == []
+    assert secretscan.find_in_line(f'{key}: "hub4x9q2vapidk7m"'), key   # its value is still judged
+
+
 def test_the_ledgers_cleaning_still_drops_both():
     assert secretscan.clean_text('s' + 'ecret: "hub-notebook-vapid"')[1] == 1   # losing a line there is cheap
 
