@@ -61,7 +61,8 @@ def load_yaml(text: str, bad_dates_as_text: bool = False):
     _yaml()
     from research_graph import yamlio
 
-    return yamlio.loads(text, bad_dates_as_text)
+    # the argument only when asked: a research_graph older than the engine lacks it, and still loads
+    return yamlio.loads(text, True) if bad_dates_as_text else yamlio.loads(text)
 
 
 def load_yaml_file(path: Path):

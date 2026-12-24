@@ -98,8 +98,14 @@ def test_a_count_the_branch_moved_on_after_the_merge_is_its_own(check):
     ("props: {open: [a, b]}", "props: {open: [a]}", "props: {open: [a]}", "props: {open: [a, b, c]}"),
     ('props: {open: "q1, q2"}', "props: {open: [q1, q2]}", "props: {open: [q1, q2]}", "props: {open: [z]}"),
     ("props: {c: {a: 1, b: 1}}", "props: {c: {a: 1}}", "props: {c: {a: 1}}", "props: {c: {a: 1, b: 1, z: 1}}"),
+    ('props: {d: "Ada: a yes"}', 'props: {d: "Ada: a yes; Ada: b NO"}', 'props: {d: "Ada: a yes; Ada: b NO"}',
+     'props: {d: "Ada: a yes; Ada: c yes"}'),   # the form brain decision apply writes an answer in
+    ("props: {d: q1}", 'props: {d: "q1; q2"}', 'props: {d: "q1; q2"}', ""),
+    ("props: {d: q1}", 'props: {d: "q0; q1; q2"}', 'props: {d: "q0; q1; q2"}', 'props: {d: "q1; q2; q3"}'),
+    ("status: todo", "status: done", "status: done", 'title: "no end'),   # the node file no longer parses
 ], ids=["dropped-then-moved", "old-copy", "old-copy-absent", "entry-dropped-later", "key-dropped-later",
-        "entry-of-a-new-list-dropped-later", "removed-entry-back", "text-made-a-list-dropped", "removed-key-back"])
+        "entry-of-a-new-list-dropped-later", "removed-entry-back", "text-made-a-list-dropped", "removed-key-back",
+        "answer-in-a-text-dropped", "text-with-an-answer-cleared", "answer-before-dropped", "file-unread"])
 def test_main_s_work_gone_after_the_merge_is_still_lost(check, was, mains, kept, later):
     r = check(was, was, mains, kept, later)
     assert mergecheck.loses(r) and mergecheck._lost(r)
@@ -108,6 +114,12 @@ def test_main_s_work_gone_after_the_merge_is_still_lost(check, was, mains, kept,
 def test_a_field_main_changed_and_the_branch_cleared_after_the_merge_is_by_eye(check):
     r = check("props: {open: q1}", "props: {open: q1}", "props: {open: q2}", "props: {open: q2}", "")
     assert not mergecheck.loses(r) and mergecheck.by_eye(r).endswith("(wi-e props.open)")
+
+
+def test_a_text_that_still_names_what_main_added_is_by_eye(check):
+    r = check('props: {d: "Ada: a yes"}', 'props: {d: "Ada: a yes"}', 'props: {d: "Ada: a yes; Ada: b NO"}',
+              'props: {d: "Ada: a yes; Ada: b NO"}', 'props: {d: "Ada: a yes; Ada: c yes; Ada: b NO"}')
+    assert not mergecheck.loses(r) and mergecheck._lost(r) == [] and mergecheck.by_eye(r).endswith("(wi-e props.d)")
 
 
 def test_an_entry_added_beside_main_s_after_the_merge_loses_nothing(check):
@@ -176,10 +188,11 @@ def test_a_mapping_the_branch_wrote_as_another_type_was_chosen_whole(check, bran
     ("[q0, a]", "[q0 ours, a]", "[q0 mains, a, new]", "[q0 joined, a, new]", []),
     ("[q0, a]", "[q0, a, b]", "[q0 mains, a]", "[q0 other, a, b]", ["q0 mains"]),              # main alone reworded it
     ("[a]", "[a, b]", "[a, new]", "[a, b, other]", ["new"]),                                   # nothing was reworded
+    ("[a]", "[a, ours]", "[a, new]", "[a, ours2]", ["new"]),                                   # main only added
     ("[q0, a]", "[a]", "[q0 mains, a]", "[a, other]", ["q0 mains"]),                           # the branch removed it
     ("[q0, a]", "[q0 ours, a]", "[q0 mains, a]", "[q0 ours, a, z]", ["q0 mains"]),             # z joins nothing
 ], ids=["joined", "ours-kept", "joined-and-one-lost", "joined-and-one-kept", "main-alone", "no-rewording",
-        "branch-removed", "ours-kept-and-a-new-one"])
+        "main-only-added", "branch-removed", "ours-kept-and-a-new-one"])
 def test_an_entry_both_sides_reworded(check, was, branch, mains, kept, gone):
     r = check(*(f"props: {{open: {x}}}" for x in (was, branch, mains, kept)))
     assert lost(r) == ([f"wi-e props.open: {'; '.join(gone)}{mergecheck.ALONE}"] if gone else [])

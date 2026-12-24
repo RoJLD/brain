@@ -143,6 +143,16 @@ def test_a_reference_page_no_longer_rendered_loses_its_mark(kept):
     assert _brain(kept, "reference", "--write") == 0 and md.marked(kept) == []
 
 
+def test_a_reference_written_in_another_folder_clears_no_mark(kept, tmp_path):
+    md.clear(kept)
+    md.mark(REF, kept)
+    inside = kept / "site" / "docs" / "reference"
+    args = ("reference", "--write", "--out")
+    assert _brain(kept, *args, str(inside)) == 0 and (inside / "README.md").is_file()
+    assert md.marked(kept) == [REF]
+    assert _brain(kept, *args, str(kept / "docs" / "reference")) == 0 and md.marked(kept) == []
+
+
 # --- collisions ---
 
 def test_a_driver_s_file_with_an_accent_is_no_collision(project, tmp_path):

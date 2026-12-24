@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import asof, config, mergedriver, reference, skew
+from .. import actions, asof, config, mergedriver, reference, skew
 from ._common import _root_repo, _store, _store_label
 
 ORDER = 46   # its place in brain --help's list of commands (brain.commands)
@@ -116,9 +116,12 @@ def _asof(args, root: Path) -> int:
 
 
 def _written(base: Path, files: dict) -> tuple:
-    """reference.write's answer, the merge driver's marks of its pages cleared, one no longer rendered included."""
+    """reference.write's answer, the merge driver's marks of its pages cleared, one no longer rendered included,
+    when ``base`` is the docs/reference of its own repository (--out may name another folder)."""
     done = reference.write(base, files)
-    mergedriver.clear(base, {p for p in mergedriver.marked(base) if p.startswith(f"{reference.DIR}/")})
+    repo = actions.git(base, "rev-parse", "--show-toplevel")
+    if repo and (Path(repo) / reference.DIR).resolve() == base.resolve():
+        mergedriver.clear(base, {p for p in mergedriver.marked(base) if p.startswith(f"{reference.DIR}/")})
     return done
 
 

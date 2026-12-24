@@ -124,7 +124,7 @@ against the result. What main brought since the merge base must be in the result
 - **changed after the merge**: a field main alone changed, that the merge commit holds as main has it, and that a
   later commit of the branch moved on to a new value (a count main raised to 52, then the branch to 53) is in that
   same group: the merge lost nothing. Of a list or a mapping, the result must hold each of main's entries and keys as
-  main has them, and none main took out: a question of main's removed there, or a count moved on inside a mapping,
+  main has them, and none main took out; of a text main added to, the result must still name each part added: a question of main's removed there, or a count moved on inside a mapping,
   reads as lost. One that went back to its value before main's change is lost: an old copy written over main's work
   reads the same;
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
@@ -178,7 +178,8 @@ takes this checkout's `FETCH_HEAD` only under four conditions:
 It never reads it in place of a fetch it can run, because a PR lands in seconds.
 
 A field both sides changed on a node is no refusal of the guard's, even for what main alone added or changed inside it:
-that one stops `brain merge-check`, `brain gate` and `brain merge-ready`. A merge that
+that one stops `brain merge-check`, `brain gate` and `brain merge-ready`. A field to check by eye, one the branch moved
+on after the merge included, passes the push without a word: `brain merge-check` is what names it. A merge that
 resolved nothing, followed by the branch's own change to a file main moves, passes: GitHub's merge keeps both. The
 override is the owner's: `BRAIN_GUARD_ALLOW=merges:stale`.
 

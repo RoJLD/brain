@@ -657,13 +657,17 @@ def _moved_on(was, mains, then, now) -> bool:
 
 
 def _keeps(was, mains, now) -> bool:
-    """Whether a new value holds main's list or mapping whole, and nothing main took out of it; any other value, yes."""
+    """Whether a new value holds main's list or mapping whole, and nothing main took out of it, and names each part
+    main added around a text (« q1 » made « q1; q2 », as brain decision apply writes an answer); any other value, yes."""
     if isinstance(mains, list):
         return isinstance(now, list) and all(x in now for x in mains) \
             and not any(x in now for x in _entries(was) if x not in mains)
     if isinstance(mains, dict):
         return isinstance(now, dict) and all(k in now and now[k] == v for k, v in mains.items()) \
             and not (isinstance(was, dict) and any(k in now for k in was if k not in mains))
+    if isinstance(mains, str) and isinstance(was, str) and was and was in mains:
+        added = (x.strip(" ;,") for x in mains.split(was, 1))
+        return all(_names(now, x) for x in added if x)
     return True
 
 
