@@ -32,12 +32,12 @@ repo. It refuses, one finding per line, exit code 1:
   ``les-``, as a store of the registry holds it), an ADR's title on its first 8 words; in a changelog fragment
   (``packages/brain/changes/``, ``changes/``), also an ADR's title or id that a worktree of the records repo holds and
   the store not yet, a records PR still open (brain.fragmenttitles, wi-brain-fragment-adr-title-lint: Rules.drafts,
-  read by :func:`scan_lines` in the tree and, with ``--history``, in the commits to push), so that the engine PR is
+  read by :func:`scan_lines` in the tree and, with ``--history``, in the commits read), so that the engine PR is
   refused before the records merge and main fails this check.
 
 - ``copied``: with ``--history``, a passage of a private repo of this machine (brain.privatecopy,
   wi-brain-public-check-host-and-private-text): 8 words of one of its commit subjects, 12 of one of its documents, in
-  what the commits to push add, in their messages or in the PR's title and body, unless the remote's default branch
+  what the commits read add, in their messages or in the PR's title and body, unless the remote's default branch
   holds it already. A line that is exactly one the engine writes in every generated README.md or FEATURES.md
   (:func:`generated_lines`) is left out of this check only. The finding names the place and the repo, never the
   passage.
@@ -361,7 +361,7 @@ def _draft_findings(path: str, n: int, line: str, r: Rules, commit: str) -> list
 
 
 def with_drafts(r: Rules, cfg: config.Config, files: list[str], history: bool) -> None:
-    """``r.drafts`` read when the graph is checked and a fragment may be read: one tracked, or the commits to push."""
+    """``r.drafts`` read when the graph is checked and a fragment may be read: one tracked, or the history."""
     if r.graph is not None and (history or any(fragmenttitles.is_fragment(f) for f in files)):
         r.drafts = fragmenttitles.drafts(cfg, r.graph)
 
@@ -600,13 +600,20 @@ def history_base(repo: Path, remote: str) -> tuple[str | None, str]:
     return (None, "") if tracked else ("", "")
 
 
+def shallow(repo: Path) -> bool:
+    """Whether ``repo`` is a shallow clone (or git cannot say it is not): its history is cut, so neither what a check
+    read of it nor what two commits share can be told there."""
+    return _out(repo, "rev-parse", "--is-shallow-repository") != "false"
+
+
 def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False, remote: str = "",
           engine: bool = False, pr_body: str | None = None, since: str = "", slug: str = "") -> dict:
     """The findings of ``repo``, with what was read: {repo, slug, remote, head, files, unread, commits, gitleaks,
-    findings, counts, notes, base, base_name}. ``since`` (a commit's sha): the history read is ``HEAD --not since``
-    instead of the commits beyond the remote's default branch (:func:`check_head`: a PR's commits beyond its base);
-    ``slug``: the repo's owner/name when the remote's URL does not say it. ``base``: the sha whose commits the history
-    read left out, '' when it was read whole, None when no range can be stated (then nothing is stamped)."""
+    findings, counts, notes, base, base_name, no_range}. ``since`` (a commit's sha): the history read is
+    ``HEAD --not since`` instead of the commits beyond the remote's default branch (:func:`check_head`: a PR's
+    commits beyond its base); ``slug``: the repo's owner/name when the remote's URL does not say it. ``base``: the sha
+    whose commits the history read left out, '' when it was read whole, None when no range can be stated (then nothing is stamped, and
+    ``no_range`` says why: a shallow clone, a default branch unknown here)."""
     cfg = cfg or config.load()
     top = _out(repo, "rev-parse", "--show-toplevel")
     if not top:
@@ -637,17 +644,23 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     notes = list(r.errors) + notes
     if not config.deny_terms(cfg):
         notes.append("config.json has no public.deny: no private term is looked for")
-    with_drafts(r, cfg, files, history and not engine)   # the fragments, of the tree and of the commits to push
+    with_drafts(r, cfg, files, history and not engine)   # the fragments, of the tree and of the history
     found, unread = scan_tree(repo, files, r)
     commits, leaks, failed = 0, None, False
-    base, base_name = None, ""
+    base, base_name, no_range = None, "", ""
     if history and not engine and head:
         base, base_name = (since, since[:8]) if since else history_base(repo, name)
         rev_range = (["HEAD", "--not", f"--remotes={name}"] if base is None else ["HEAD", "--not", base] if base
                      else ["HEAD"])
-        if base is None:
-            notes.append(f"the default branch of {name} is unknown here: only the commits {name} lacks were read, not "
-                         f"those of the branch pushed already; run git remote set-head {name} --auto, then rerun")
+        if shallow(repo):   # first: the commits past its cut are read nowhere, whatever the base
+            base, no_range = None, "a shallow clone"
+            notes.append("a shallow clone: its history is cut, so the commits past the cut were not read; run git "
+                         "fetch --unshallow, then rerun")
+        elif base is None:
+            no_range = f"the default branch of {name} is unknown here"
+            notes.append(f"{no_range}: only the commits {name} lacks were read, not those of the branch pushed "
+                         f"already; run git remote set-branches --add {name} main && git fetch {name} (its default "
+                         f"branch, when it is not main, and then git remote set-head {name} --auto), then rerun")
         hist, commits = scan_history(repo, rev_range, r, text=bool(since))
         found += hist
         pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) or pr_body is not None else ([], "")
@@ -671,7 +684,7 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
     found = _dedupe(found)
     return {"repo": str(repo), "slug": slug, "remote": name, "head": head, "engine": engine, "history": history,
             "files": len(files), "unread": unread, "commits": commits, "gitleaks": leaks is not None,
-            "gitleaks_failed": failed, "base": base, "base_name": base_name,
+            "gitleaks_failed": failed, "base": base, "base_name": base_name, "no_range": no_range,
             "findings": [asdict(f) for f in found],
             "counts": {c: sum(1 for f in found if f.check == c) for c in CHECKS}, "notes": notes}
 
@@ -724,6 +737,8 @@ def base_refusal(repo: Path, slug: str, sha: str, base: str, remote: str = "") -
     name = _branch(base, remote)
     lost = f"has a stamp whose base {old[:8]} git cannot compare with {name} here"
     try:
+        if shallow(repo):   # a commit both hold past the cut would read as none
+            return f"{lost} (a shallow clone: git fetch --unshallow)"
         r = _git(repo, "merge-base", "--all", sha, old)
         if r.returncode not in (0, 1):
             return lost
@@ -1172,6 +1187,8 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
         if found:
             more = f" (and {len(found) - 3} more)" if len(found) > 3 else ""
             return f"{len(found)} finding(s): " + "; ".join(found[:3]) + more, ""
+        if data["no_range"]:
+            return f"{data['no_range']}: nothing stamped (git fetch --unshallow)", ""
         return ("gitleaks failed: nothing stamped" if data.get("gitleaks_failed") else "not stamped"), ""
     except (OSError, ValueError, RuntimeError, MemoryError, subprocess.SubprocessError, inventory.AuditError) as exc:
         raise PublicError(f"the public check of {head[:8]} could not run here: {exc}") from None
@@ -1186,17 +1203,17 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
 def _range_text(data: dict) -> str:
     """Which commits the history read holds, said after their count."""
     if data["base"] is None:
-        return f" not on {data['remote'] or 'a remote'}"
+        return " read, their range unknown"
     return f" beyond {data['base_name']} ({data['base'][:8]})" if data["base"] else ", the whole history"
 
 
-def unranged(data: dict, cfg: config.Config) -> bool:
-    """Whether the check of a public repo's history can state no range (:func:`history_base`): refused, no stamp."""
-    return bool(data["history"] and not data["engine"] and data["head"] and data["base"] is None
-                and is_public(data["slug"], cfg))
+def unranged(data: dict, cfg: config.Config) -> str:
+    """Why the check of a public repo's history can state no range ('' when it can, or for another repo, which is
+    never stamped): refused, no stamp."""
+    return data["no_range"] if is_public(data["slug"], cfg) else ""
 
 
-def render(data: dict, stamped_at: Path | None = None, no_range: bool = False) -> list[str]:
+def render(data: dict, stamped_at: Path | None = None, no_range: str = "") -> list[str]:
     what = "the engine side of " if data["engine"] else ""
     head = (data["head"] or "no commit")[:8]
     lines = [f"brain check --public: {what}{data['slug'] or Path(data['repo']).name} ({data['repo']}), HEAD {head}, "
@@ -1219,13 +1236,13 @@ def render(data: dict, stamped_at: Path | None = None, no_range: bool = False) -
     elif data.get("gitleaks_failed"):
         lines.append("refused: gitleaks failed, nothing is stamped (see the note)")
     elif no_range:
-        lines.append("refused: which commits are the branch's own is unknown, nothing is stamped (see the note)")
+        lines.append(f"refused: {no_range}, nothing is stamped (see the note)")
     elif stamped_at:
         lines.append(f"green: stamped {stamped_at.as_posix()} (the public guard lets git push send {head})")
     elif data["engine"]:
         lines.append("green: the engine side holds nothing private (a dry run: no stamp)")
     else:
-        lines.append("green" + ("" if data["history"] else ": the tree only; --history checks the commits to push "
+        lines.append("green" + ("" if data["history"] else ": the tree only; --history checks the branch's commits "
                                 "and stamps HEAD for the public guard"))
     return lines
 
@@ -1350,7 +1367,7 @@ def _refresh_one(repo: Path, slug: str, cfg: config.Config) -> tuple[bool, str]:
         return False, f"stamped  {slug} {repo}: HEAD {data['head'][:8]} ({where.as_posix()})"
     n = len(data["findings"])
     why = (f"{n} finding(s)" if n else "gitleaks failed" if data.get("gitleaks_failed") else
-           f"the default branch of {data['remote']} is unknown here" if unranged(data, cfg) else "not stamped")
+           unranged(data, cfg) or "not stamped")
     return True, f"refused  {slug} {repo}: {why}; brain check --public --history there names them"
 
 
@@ -1380,7 +1397,7 @@ def private_text(data: dict, cfg: config.Config) -> None:
 def _misused(history: bool, engine: bool, text: bool, pr_body: str | None) -> str:
     """Why these options do not go together, '' when they do."""
     if pr_body is not None and (engine or not history):
-        return "--pr-body goes with --history (the PR of the commits to push)"
+        return "--pr-body goes with --history (the PR of the branch's commits)"
     return "--private-text reads a public repo's own files, not the engine side (--engine)" if text and engine else ""
 
 
@@ -1401,8 +1418,8 @@ def main(repo: Path, *, history: bool = False, remote: str = "", engine: bool = 
         if as_json:
             print(json.dumps({**data, "stamp": None}, ensure_ascii=False, indent=1, sort_keys=True))
         else:
-            print("\n".join(render(data)))
-        return 1 if data["findings"] or data.get("gitleaks_failed") else 0
+            print("\n".join(render(data, None, unranged(data, cfg))))
+        return 1 if data["findings"] or data.get("gitleaks_failed") or unranged(data, cfg) else 0
     where = stamp(data, cfg) if is_public(data["slug"], cfg) else None
     if as_json:
         print(json.dumps({**data, "stamp": where.as_posix() if where else None}, ensure_ascii=False, indent=1,

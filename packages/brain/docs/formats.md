@@ -628,8 +628,12 @@ N2). It is a cache, so it carries every input it depends on:
 
 The merge gate takes a stamp only when no commit of the PR beyond its base is one `base` holds
 (wi-brain-public-stamp-says-its-range); one without `base` says no range, and the gate runs the check itself. The push
-guard does not read `base`. A remote that has branches here and no known default one gives no range: the check exits 1
-and stamps nothing (`git remote set-head <remote> --auto` names it).
+guard does not read `base`. The check states no range, exits 1 and stamps nothing in a shallow clone (its history is
+cut: `git fetch --unshallow`) and where the remote has branches and no known default one (a clone of one branch: `git
+remote set-branches --add origin main && git fetch origin`; for another default branch, its name there, then `git
+remote set-head origin --auto`). In a shallow clone the gate takes no stamp that names a base either. A default branch
+renamed on the remote leaves `origin/HEAD` on the old one: more commits are read, never fewer, until `git fetch
+--prune origin && git remote set-head origin --auto`.
 
 The guard computes the key now and refuses the push when the stamp's differs: another engine version, other rules,
 gitleaks then and not now or the other way round. A stamp without `v` 2 and a `key` (0.2.5's), an unreadable one,

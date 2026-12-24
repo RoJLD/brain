@@ -48,7 +48,7 @@ def test_a_clean_repo_is_green_and_stamped_with_its_history(pub, capsys):
     assert cli.main(["check", "--public", "--repo", str(pub)]) == 0
     out = capsys.readouterr().out
     assert "acme/engine" in out and "denied 0, secret 0, pattern 0, file 0, domain 0" in out
-    assert "green: the tree only; --history checks the commits" in out
+    assert "green: the tree only; --history checks the branch's commits" in out
     head = run_git(pub, "rev-parse", "HEAD").strip()
     assert not public.stamped("acme/engine", head)
     assert cli.main(["check", "--public", "--repo", str(pub), "--history"]) == 0
@@ -162,9 +162,81 @@ def test_a_remote_whose_default_branch_is_unknown_here_stamps_nothing(pub, make_
     _track(pub, "feat")
     assert cli.main(["check", "--public", "--repo", str(pub), "--history"]) == 1
     out = capsys.readouterr().out
-    assert "the default branch of origin is unknown here" in out and "git remote set-head origin --auto" in out
+    assert "the default branch of origin is unknown here" in out and "git remote set-branches --add origin main" in out
     assert "refused: " in out and "green" not in out
     assert not public.stamped("acme/engine", run_git(pub, "rev-parse", "HEAD").strip())
+    assert cli.main(["check", "--public", "--repo", str(pub), "--history", "--private-text"]) == 1
+    out = capsys.readouterr().out
+    assert "refused: " in out and "green" not in out
+    # a repo outside public.repos is never stamped anyway: checked, and green
+    run_git(pub, "remote", "set-url", "origin", "https://github.com/acme/other.git")
+    assert cli.main(["check", "--public", "--repo", str(pub), "--history"]) == 0
+
+
+@pytest.fixture
+def pushed(pub, make_repo, tmp_path):
+    """A real remote holding main and feat, whose first commit adds a private term and the second takes it out;
+    ``pushed(*options)``: a new clone of it, feat checked out, its origin's URL the public repo's afterwards."""
+    make_repo.commit(pub, {"src/engine/core.py": "x\n"})   # main has two commits: a clone of depth 1 cuts it
+    run_git(pub, "switch", "-q", "-c", "feat")
+    make_repo.commit(pub, {"src/engine/core.py": "x  # box1\n"})
+    make_repo.commit(pub, {"src/engine/core.py": "y\n"})
+    run_git(pub, "switch", "-q", "main")
+
+    def clone(*options):
+        to = tmp_path / f"clone-{len(list(tmp_path.glob('clone-*')))}"
+        run_git(tmp_path, "clone", "-q", *options, "-b", "feat", pub.as_uri(), str(to))
+        return to
+    return clone
+
+
+def _checked(repo):
+    data = public.check(repo, history=True, slug="acme/engine", pr_body="")
+    return data, public.stamp(data, config.load())
+
+
+def test_a_shallow_clone_states_no_range_and_is_never_stamped(pushed, monkeypatch, capsys):
+    """Its history is cut: the commit that added the private term is not there, and the one that is reads clean."""
+    repo = pushed("--depth", "1", "--no-single-branch")
+    data, stamped = _checked(repo)
+    assert data["findings"] == [] and data["base"] is None and stamped is None
+    assert any("a shallow clone" in n and "git fetch --unshallow" in n for n in data["notes"]), data["notes"]
+    url = run_git(repo, "remote", "get-url", "origin").strip()
+    run_git(repo, "remote", "set-url", "origin", "https://github.com/acme/engine.git")
+    assert cli.main(["check", "--public", "--repo", str(repo), "--history", "--pr-body", os.devnull]) == 1
+    out = capsys.readouterr().out
+    assert "refused: a shallow clone" in out and "green" not in out
+    run_git(repo, "remote", "set-url", "origin", url)
+    run_git(repo, "fetch", "-q", "--unshallow")   # the note's advice
+    data, _ = _checked(repo)
+    assert data["base"] and [f["check"] for f in data["findings"]] == ["denied"]
+
+
+def test_the_advice_for_an_unknown_default_branch_works_in_a_clone_of_one_branch(pushed):
+    repo = pushed("--single-branch")
+    data, stamped = _checked(repo)
+    assert data["base"] is None and stamped is None
+    (note,) = [n for n in data["notes"] if "is unknown here" in n]
+    advice = "git remote set-branches --add origin main && git fetch origin"
+    assert advice in note
+    for command in advice.split(" && "):
+        run_git(repo, *command.split()[1:])
+    data, _ = _checked(repo)
+    assert data["base_name"] == "origin/main" and [f["check"] for f in data["findings"]] == ["denied"]
+
+
+def test_a_default_branch_renamed_on_the_remote_reads_more_never_less(pub, make_repo):
+    """origin/HEAD still names the old branch: the commits beyond it are read, the new default's among them; pruned,
+    it names none and the check says so."""
+    _track(pub, "main")
+    run_git(pub, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    make_repo.commit(pub, {"src/engine/core.py": "def run():\n    return 2\n"})
+    _track(pub, "release/next")   # the new default branch, a commit further
+    make_repo.commit(pub, {"src/engine/core.py": "def run():\n    return 3\n"})
+    assert (_checked(pub)[0]["base_name"], _checked(pub)[0]["commits"]) == ("origin/main", 2)
+    run_git(pub, "update-ref", "-d", "--no-deref", "refs/remotes/origin/main")
+    data, stamped = _checked(pub)
+    assert data["base"] is None and stamped is None and "is unknown here" in " ".join(data["notes"])
 
 
 def test_history_reads_the_messages_and_the_authors_addresses(pub, make_repo):
@@ -427,6 +499,14 @@ def test_refresh_leaves_a_valid_stamp_and_redoes_one_of_another_engine(registry,
     assert cli.main(["check", "--public", "--refresh"]) == 0
     assert capsys.readouterr().out.count("stamped  acme/engine") == 1
     assert public.stamp_refusal("acme/engine", head, config.load()) == "" and not _push(registry["clean"])
+
+
+def test_refresh_names_a_checkout_whose_default_branch_is_unknown(registry):
+    _track(registry["clean"], "feat")
+    code, lines = public.refresh()
+    assert code == 1
+    assert any(ln.startswith(f"refused  acme/engine {registry['clean']}: the default branch of origin is unknown here")
+               for ln in lines), lines
 
 
 def test_refresh_without_public_repos_or_checkouts_says_so(pub, tmp_path, monkeypatch):

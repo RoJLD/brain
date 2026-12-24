@@ -633,6 +633,50 @@ def test_a_git_that_does_not_answer_on_the_stamps_base_is_a_refusal_never_a_trac
     assert "git cannot compare" in why and "TimeoutExpired" in why
 
 
+def test_a_base_git_cannot_count_from_or_a_stamp_nested_too_deep_refuses(pr):
+    head = _pushed_commits(pr, {"c.txt": "plain\n"})
+    f = _stamped(head, base=_sha(pr, BASE))
+    why = mergeready.public.base_refusal(pr.repo, "owner/lab", head, "refs/remotes/origin/gone")
+    assert "git cannot compare with gone here (PublicError)" in why   # merge-base answers, rev-list fails
+    f.write_text("[" * 200000 + "]" * 200000, encoding="utf-8")
+    assert "unreadable stamp (RecursionError)" in mergeready.public.base_refusal(pr.repo, "owner/lab", head, BASE)
+
+
+def test_every_merge_base_of_a_criss_cross_counts(pr):
+    """The head and the stamp's base each merged the same two branches: both are commits the check left out, and only
+    one of them is in the PR's base, whichever it is."""
+    root, tree = _sha(pr, BASE), _sha(pr, f"{BASE}^{{tree}}")
+
+    def commit(msg, *parents):
+        return run_git(pr.repo, "commit-tree", tree, "-m", msg, *(a for p in parents for a in ("-p", p))).strip()
+    x, y = commit("x", root), commit("y", root)
+    head, old = commit("the head", x, y), commit("the stamp's base", y, x)
+    assert set(run_git(pr.repo, "merge-base", "--all", head, old).split()) == {x, y}
+    _stamped(head, base=old)
+    for name, sha in (("x", x), ("y", y)):
+        run_git(pr.repo, "update-ref", f"refs/remotes/origin/{name}", sha)
+        why = mergeready.public.base_refusal(pr.repo, "owner/lab", head, f"refs/remotes/origin/{name}")
+        assert f"1 commit(s) beyond {name} were not read" in why, why
+
+
+def test_a_shallow_clone_neither_stamps_nor_takes_a_stamp_that_names_a_base(pr, tmp_path):
+    """Its history is cut, so what the head shares with a base cannot be told there: the gate refuses and says why."""
+    public = mergeready.public
+    _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None}, {"d.txt": "plain\n"})
+    head = _pushed_commits(pr, {"e.txt": "plain\n"})
+    url = Path(run_git(pr.repo, "remote", "get-url", "origin").strip()).as_uri()
+    shallow = tmp_path / "shallow"
+    run_git(tmp_path, "clone", "-q", "--depth", "1", "--no-single-branch", "-b", "feat", url, str(shallow))
+    _stamped(head, base=_sha(pr, "HEAD~1"))
+    assert "a shallow clone" in public.base_refusal(shallow, "owner/lab", head, BASE)
+    _stamped(head, base="")
+    assert public.base_refusal(shallow, "owner/lab", head, BASE) == ""   # the whole history: nothing to compare
+    public.stamp_path("owner/lab", head).unlink()
+    why, _ = public.check_head(shallow, "owner/lab", head, BASE, "", PUBLIC)
+    assert "a shallow clone" in why and "git fetch --unshallow" in why, why
+    assert public.stamp_refusal("owner/lab", head, PUBLIC)
+
+
 def test_a_stamp_that_does_not_say_its_range_never_answers_for_a_pushed_head(pr):
     """What brain check --public --history wrote on a head already pushed: it had read no commit."""
     head = _pushed_commits(pr, {"c.txt": "Zebulon wrote this\n"}, {"c.txt": None})

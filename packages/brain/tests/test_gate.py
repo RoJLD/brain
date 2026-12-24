@@ -593,6 +593,8 @@ def test_public_repo_runs_the_public_check_unless_the_head_is_stamped(repo):
              public=(True, "o/r")).run()
     p = by_name(r)["public"]
     assert not r.ok and p.ok is False and p.detail == "brain check --public: 1 finding(s)"
+    # the check reads every commit of the branch: a new commit clears none of their findings
+    assert "in a new commit" not in p.next and "make the branch again without it" in p.next
 
 
 def test_skip_and_fail_fast(repo):

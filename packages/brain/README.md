@@ -3140,7 +3140,7 @@ a records worktree, that ADR reaches the store only once the records PR merges, 
 then fails the check above. So a fragment's lines are also matched, with the same matcher, against the ADRs of the
 registered projects' decision logs in every worktree of their repos that the store does not hold yet: `brain check
 --public` refuses such a line as `graph` (`... (not in the store yet: written in <worktree>)`), in the tree and,
-with `--history`, in the commits to push, so the push guard refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
+with `--history`, in the branch's commits, so the push guard refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
 fragment line that repeats an ADR of the store or of a worktree, naming the ADR and asking for a rewording (and any
 other id the check above refuses). A scientific decision log is not read (the check refuses no SDR), nor the logs of
 a project with a store pushed with the public repo; a fragment under `public.allow` is read by neither check. With no
@@ -3173,8 +3173,12 @@ it is reworded in its PR rather than before the tag; nothing is refused, and a s
 **The commits the public check reads** (`wi-brain-public-stamp-says-its-range`). `brain check --public --history` reads
 every commit of HEAD beyond the remote's default branch as last fetched, those already pushed on the branch included
 (the whole history before a first push), and its stamp says that range. So a finding in a commit pushed earlier refuses
-the branch's next push too: a commit on top never clears it, the branch is made again without it. A remote whose
-default branch is unknown here gives no range: nothing is stamped until `git remote set-head <remote> --auto`.
+the branch's next push too: a commit on top never clears it, the branch is made again without it. Two clones give no
+range, so nothing is stamped and the check exits 1. A shallow one, whose history is cut: `git fetch --unshallow`. One
+where the remote's default branch is unknown (a clone or a fetch of one branch): `git remote set-branches --add origin
+main && git fetch origin`; for a default branch that is not `main`, its name there, then `git remote set-head origin
+--auto`. After the remote renames its default branch, `origin/HEAD` still names the old one, so the check reads more
+commits than the branch's own, never fewer: `git fetch --prune origin && git remote set-head origin --auto`.
 
 **The text of a private repo, and every machine's name** (`wi-brain-public-check-host-and-private-text`,
 brain.privatecopy). `brain check --public --history` also compares what those commits add, their messages and the

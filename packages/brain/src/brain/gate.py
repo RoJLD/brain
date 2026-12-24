@@ -483,8 +483,9 @@ class Gate:
         r, log = self._run("public", self._brain("check", "--public", "--history"), CHECK_TIMEOUT)
         if not r.ok:
             return Step("public", False, f"brain check --public: {verdict.last_line(r.out, r.err) or r.rc}",
-                        "brain check --public --history (read its findings), fix them in a new commit, then brain "
-                        "gate", log)
+                        "brain check --public --history (read its findings); a commit on top never clears one of a "
+                        "commit: make the branch again without it (a new branch once it is pushed), then brain gate",
+                        log)
         return Step("public", True, f"{slug}: HEAD stamped", log=log)
 
     def contract(self) -> Step:
