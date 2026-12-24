@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import re
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping
@@ -125,9 +125,12 @@ def holds(level: str, quiet_hours: str = "", now: datetime | None = None) -> boo
 
 def held() -> list[dict]:
     try:
-        text = (folder() / HELD).read_text(encoding="utf-8")
+        return _rows((folder() / HELD).read_text(encoding="utf-8"))
     except OSError:
         return []
+
+
+def _rows(text: str) -> list[dict]:
     out = []
     for line in text.splitlines():
         try:
@@ -139,14 +142,31 @@ def held() -> list[dict]:
     return out
 
 
-def _write_held(rows: list[dict]) -> None:
+def _take_off(sent: list[dict]) -> None:
+    """Take the rows ``sent`` off the held file as it is now, each as many times as it was sent: a message held since
+    they were read stays, an equal one too. Under the folder's lock, which :func:`hold` takes before it opens the
+    file: a writer that waits finds the new one. Raises OSError, the file as it was."""
     f = folder() / HELD
-    if not rows:
-        f.unlink(missing_ok=True)
-        return
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-    os.replace(tmp, f)
+    gone = Counter(_same(r) for r in sent)
+    with timing.locked(f.parent):
+        try:
+            rows = _rows(f.read_text(encoding="utf-8"))
+        except FileNotFoundError:   # another end of the quiet took them all
+            return
+        keep = []
+        for r in rows:
+            if gone[_same(r)]:
+                gone[_same(r)] -= 1
+            else:
+                keep.append(r)
+        if keep:
+            stateio.write_atomic(f, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
+        else:
+            f.unlink(missing_ok=True)
+
+
+def _same(row: dict) -> str:
+    return json.dumps(row, ensure_ascii=False, sort_keys=True)
 
 
 def hold(msg, now: datetime) -> None:
@@ -154,7 +174,8 @@ def hold(msg, now: datetime) -> None:
     folder().mkdir(parents=True, exist_ok=True)
     row = {"at": _iso(now), "project": msg.project, "level": msg.level, "source": msg.source, "key": msg.key,
            "title": msg.heading(), "body": msg.body.strip()[:600], **({"via": msg.via} if msg.via else {})}
-    timing.append(folder() / HELD, row)   # under the folder's lock: notify.send may run in several sessions
+    # under the folder's lock (notify.send may run in several sessions), the file opened under it: _take_off replaces it
+    timing.append_text(folder() / HELD, timing.line(row), replaced=True)
 
 
 def summary_text(rows: list[dict]) -> tuple[str, str]:
@@ -183,7 +204,7 @@ def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = F
     rows = held()
     if not rows:
         return []
-    keep, lines = [], []
+    sent, lines = [], []
     by: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
         by.setdefault((str(r.get("project")), str(r.get("via") or "")), []).append(r)
@@ -197,10 +218,8 @@ def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = F
             cfg = None
         if cfg is None:
             lines.append(f"quiet: {name}: {len(mine)} held, project not in the registry (kept)")
-            keep += mine
             continue
         if active(cfg.quiet_hours, now):
-            keep += mine
             continue
         msg = notify.Message(named, level, body, f"{len(mine)} held during the quiet", source="quiet")
         if not named:
@@ -208,10 +227,14 @@ def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = F
         res = notify.send(cfg, msg, dry_run=dry_run, force=True, now=now, env=env,
                           queue=False)   # a summary that fails stays held: the next pass sends it again
         lines.append(f"quiet: {name}: summary of {len(mine)} held: {res.status}")
-        if dry_run or res.status in ("failed", "off", "dry-run"):   # the last two: $BRAIN_NOTIFY
-            keep += mine
-    if not dry_run:
-        _write_held(keep)
+        if not dry_run and res.status not in ("failed", "off", "dry-run"):   # the last two: $BRAIN_NOTIFY
+            sent += mine
+    if sent:
+        try:
+            _take_off(sent)
+        except OSError as exc:   # the sum-up left: said, and the pass goes on
+            lines.append(f"quiet: {len(sent)} held could not be taken off ({type(exc).__name__}: {exc}): the next pass "
+                         "sums them up again")
     return lines
 
 
