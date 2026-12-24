@@ -12,7 +12,8 @@ waits on:
   session rarely asks again what it asked before (a coordinator's question was seen to stay unanswered over three
   such turns);
 - a wrap-up whose question only offers the session's own archive (the app's mark: its one action is ``archive``, and
-  it is not ``blocked``; never its words) is one without a question: it waits on nothing, and hides no earlier one;
+  it is not ``blocked``; never its words) changes nothing: it waits on nothing, and an earlier question goes on waiting,
+  as does a question that ends the turn's last message, unless it is that same question again;
 - a question tool's call sets it, its answer (the tool's result) clears it;
 - a turn with no wrap-up whose last line is a question sets it (``closing``), in an interactive session only: a
   session every prompt of which a program wrote (``turnOrigin`` ``sdk``) asks no one;
@@ -134,6 +135,11 @@ def closing_question(text: str) -> str:
     return lines[-1] if last.endswith(_QUESTION_END) else ""
 
 
+def _same_words(a: str, b: str) -> bool:
+    a, b = (" ".join(x.strip(" *_`").split()).casefold() for x in (a, b))
+    return a == b
+
+
 def offers_archive(inp: dict) -> bool:
     """Whether a wrap-up's question only offers the session's own archive: its one action is the app's ``archive`` (a
     second button, or a reply, is a question to answer), and the session does not say it is blocked."""
@@ -153,6 +159,7 @@ class _Reader:
         self.interactive = False
         self.started = False          # a prompt was seen: what came before it in a tail is a cut turn
         self.turn_wrap = False
+        self.turn_offer = ""          # the question of its offer of the archive
         self.turn_text = ""
         self.turn_at = ""
         self.turn_origin = ""
@@ -163,11 +170,13 @@ class _Reader:
 
     def _close_turn(self) -> None:
         q = closing_question(self.turn_text) if self.started and not self.turn_wrap else ""
+        if q and self.turn_offer and _same_words(q, self.turn_offer):   # the offer of the archive, said again
+            q = ""
         if q and self.interactive:
             self._set({"kind": "closing", "text": cut(q), "at": self.turn_at, "blocked": False})
         elif q:
             self.settled = False
-        self.turn_wrap, self.turn_text, self.turn_at = False, "", ""
+        self.turn_wrap, self.turn_offer, self.turn_text, self.turn_at = False, "", "", ""
 
     def take(self, rec) -> None:
         """:meth:`feed`, a record of an unexpected shape skipped."""
@@ -229,11 +238,13 @@ class _Reader:
             self._set(None)
 
     def _wrap(self, inp: dict, at: str) -> None:
-        """A wrap-up: its question (or its blocked recap) waits; without one, it clears only a relayed answer's turn."""
+        """A wrap-up: its question (or its blocked recap) waits; without one, it clears only a relayed answer's turn; an
+        offer of the archive changes nothing, whoever started the turn: it asks nothing, and answers nothing."""
+        if offers_archive(inp):
+            self.turn_offer = str(inp.get("ask") or "")
+            return
         self.turn_wrap = True
         ask, blocked, recap = str(inp.get("ask") or ""), bool(inp.get("blocked")), str(inp.get("recap") or "")
-        if offers_archive(inp):
-            ask = ""
         if ask or blocked:
             self._set({"kind": "wrap-up", "text": cut(ask or recap), "at": at, "blocked": blocked,
                        "recap": cut(recap, 300)})
@@ -319,12 +330,15 @@ def _read(records) -> _Reader:
     return r
 
 
-def pending(path: Path) -> dict | None:
-    """The question ``path`` (a transcript) still waits on: {kind, text, at, blocked, recap?}, None when none. Its
+def pending(path: Path, strict: bool = False) -> dict | None:
+    """The question ``path`` (a transcript) still waits on: {kind, text, at, blocked, recap?}, None when none, or when
+    it cannot be read (``strict``: an OSError then, for a reader to whom « none » lets something through). Its
     tail first (:data:`TAILS`), then the whole file when no tail settles it: the answer is the whole file's."""
     for limit in (*TAILS, None):
         r, cut = _scan(path, limit)
         if r is None:
+            if strict:
+                raise OSError(f"{path.name} cannot be read")
             return None
         out = r.end()
         if not cut or r.settled:

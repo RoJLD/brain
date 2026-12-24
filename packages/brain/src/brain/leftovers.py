@@ -68,6 +68,12 @@ _PROP = re.compile(r"(?<![\w-])([a-z][a-z0-9]*(?:-[a-z0-9]+)+)[ \t]+`?props\.([A
 # a pull request as a point names it: owner/repo#N, or its address on GitHub (read before a link's target is dropped)
 _PR = re.compile(r"(?<![\w./-])([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)#(\d+)\b|"
                  r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)/pull/(\d+)\b")
+_PR_END = re.compile(_PR.pattern + r"(?:[/?#][^\s)\]]*)?")   # with what follows in its address (/files, #issuecomment-1)
+# the words that only say where a pull request stands, in English and in French: any other word is something left
+_PR_WORDS = frozenset("""pr prs pull request requests draft open opened ready review reviews reviewed merge merges merged
+    merging close closed to be is are its it the for of on and or a wait waits waiting awaits pending not yet still green
+    ci checks queue queued ouvert ouverte ouvertes à fusionner fusion fusionné fusionnée fusionnées fermé fermée relire
+    relecture revue attend attendent attente en la le les sa son et ou est sont de du pas encore""".split())
 _NOW = re.compile(r"^now\b[ \t]*(?:[:—–-]|$|\()", re.IGNORECASE)
 _NONE = re.compile(r"^none\.?$", re.IGNORECASE)
 # a node's id in a store's YAML: block (``- id: x``, ``  id: x``) or flow (``{id: x, ...}``), quoted or not
@@ -94,6 +100,7 @@ class Point:
     shape: str = ""   # a Left point not in the v1 shape (its id, now or none first): advice, never an error
     # the pull requests it names, (repo, number) each once; no annotation, so no field: leftovers/v1's JSON is unchanged
     prs = ()
+    only_prs = False   # it says nothing beside them but where they stand
 
 
 @dataclass
@@ -256,6 +263,8 @@ def classify(section: str, line: int, text: str, ticked: bool, known: Known) -> 
     words = _clean(text)
     p = Point(section, line, words[:300])
     p.prs = tuple(sorted({(a or c, b or d) for a, b, c, d in _PR.findall(text)}))
+    rest = re.findall(r"[^\W_]+|#", _PR_END.sub(" ", text).lower())
+    p.only_prs = bool(p.prs) and all(w in _PR_WORDS for w in rest)
     head = words.lstrip("~ ").strip()
     if _NONE.match(head):
         p.kind = "none"
@@ -289,9 +298,10 @@ def classify(section: str, line: int, text: str, ticked: bool, known: Known) -> 
 
 
 def names_only_prs(p: Point) -> bool:
-    """Whether an unresolved point names nothing but pull requests: no node, no unknown id, no prop. Once each is
-    merged or closed nothing is left of it (the archive gate, brain.guards.leftovers_of, asks GitHub)."""
-    return p.kind == "unresolved" and bool(p.prs) and not (p.ids or p.unknown or p.props)
+    """Whether an unresolved point is about pull requests alone: no word beside them but where they stand
+    (:data:`_PR_WORDS`), so no node, known or not. Once each is merged or closed nothing is left of it (the archive
+    gate, brain.guards.leftovers_of, asks GitHub)."""
+    return p.kind == "unresolved" and p.only_prs
 
 
 def parse(text: str, known: Known, path: str = "") -> Note:
@@ -421,9 +431,10 @@ def _note_path(path: str) -> bool:
         return False
 
 
-def notes_in_transcript(transcript: Path) -> list[Path]:
+def notes_in_transcript(transcript: Path, strict: bool = False) -> list[Path]:
     """The notes a transcript's Write calls created (:data:`NOTE_DIRS`, ``<BRAIN_HOME>/handover``), each once, that
-    still exist. Only the lines that name a notes folder are parsed (mmap: a long transcript is not read as text)."""
+    still exist. Only the lines that name a notes folder are parsed (mmap: a long transcript is not read as text).
+    A transcript that cannot be read gives none (``strict``: its error)."""
     found: list[str] = []
     marks = [d.encode() for d in NOTE_DIRS] + [b"handover"]
     try:
@@ -446,6 +457,8 @@ def notes_in_transcript(transcript: Path) -> list[Path]:
                     if any(mm.find(w, s, e) != -1 for w in _WRITE_MARKS):   # parsed only when a Write call is there
                         found += _written(mm[s:e])
     except (OSError, ValueError):
+        if strict:
+            raise
         return []
     out = []
     for f in dict.fromkeys(found):
@@ -472,12 +485,12 @@ def _written(raw: bytes) -> list[str]:
     return out
 
 
-def notes_of_session(host_id: str) -> list[Path]:
+def notes_of_session(host_id: str, strict: bool = False) -> list[Path]:
     """The notes the desktop app's session ``host_id`` wrote (its transcript, found through its app file); [] when
     none or when its transcript is not on this machine."""
     from . import asks
     _, f = asks.of_host(host_id)
-    return notes_in_transcript(f) if f is not None else []
+    return notes_in_transcript(f, strict) if f is not None else []
 
 
 def group_folder(coordinator: str) -> Path | None:

@@ -60,6 +60,7 @@ from . import acks, paths, secretscan, stateio, transcript
 HOST_ENV = "CLAUDE_CODE_HOST_SESSION_ID"
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
 APP_GLOB = "Claude-Data/*/claude-code-sessions/*/*"
+APP_WORKTREES = "Claude-Data/*/git-worktrees.json"
 # The closed list of keys read from an app's session file (spec §3.1, §3.7): {our name: its key}; spawnedFrom's own
 # keys below. Every other key is never read, never copied.
 APP_KEYS = {"host_id": "sessionId", "session": "cliSessionId", "title": "title", "created": "createdAt",
@@ -177,6 +178,7 @@ def pick(data: dict) -> dict:
     if isinstance(prs, list):
         out["prs"] = len(prs)
     out["archived"] = bool(out.get("archived"))
+    out.update({k: bool(out[k]) for k in ("exempt", "fork") if k in out})   # a mark, whatever its shape
     return {k: v for k, v in out.items() if isinstance(v, (str, int, float, bool))}
 
 
@@ -223,6 +225,21 @@ def app_work(host_id: str) -> dict | None:
         folders.append(wt if isinstance(wt, str) else "")
     return {"prs": out, "cwd": folders[0], "folders": list(dict.fromkeys(folders)),
             "worktree": None if wt is None else folders[-1]}
+
+
+def app_worktrees(host_id: str) -> list[str] | None:
+    """The worktrees the desktop app's own registers (``git-worktrees.json``, one per account folder) lease to a
+    session: what its archive may remove beside its app file's ``worktreePath``; None when a register is there and
+    cannot be read."""
+    base = os.environ.get("LOCALAPPDATA")
+    out = []
+    for f in sorted(Path(base).glob(APP_WORKTREES)) if base else []:
+        data = _read_json(f)
+        rows = data.get("worktrees") if isinstance(data, dict) else None
+        if not isinstance(rows, dict):
+            return None
+        out += [str(w.get("path") or "") for w in rows.values() if isinstance(w, dict) and w.get("leasedBy") == host_id]
+    return out
 
 
 def _stat(f: Path) -> list | None:

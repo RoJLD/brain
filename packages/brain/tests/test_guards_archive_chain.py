@@ -123,23 +123,26 @@ def test_the_callers_own_sessions_and_its_predecessor_keep_their_cases(chain):
 
 # --- a link: a coordinator by name, detached, started by one that is relieved ---
 
-def test_a_predecessor_not_archived_yet_counts_once_finished_with_its_note(chain):
+def test_a_coordinator_still_live_is_relieved_by_no_one(chain):
+    """Idle is « between two turns »: F may still be at work, and a note that says otherwise is a file any session
+    writes, the caller included. F is archived first, by the predecessor case; then the sessions it left."""
     chain.put(F, parent=E, name="coordinator-f", detached=True)
-    chain.turn(F, "idle")
-    asked(chain, arc(chain, K, caller=G), f"no hand-over note of {F}")
-    chain.note(host=F, age_s=20 * 3600)   # a note counts whatever its age: a hand-over is not undone
-    allowed(chain, K)
-    allowed(chain, X)
-    chain.turn(F, "running")
-    asked(chain, arc(chain, K, caller=G), f"{F} is running, not relieved")
-    asked(chain, arc(chain, X, caller=G), f"{F} is running, not relieved")
+    chain.note(host=F)
+    for kind in ("idle", "running"):
+        chain.turn(F, kind)
+        for target in (K, X):
+            asked(chain, arc(chain, target, caller=G), f"{F} is not archived yet")
+    assert rc_off(chain, K)[0] == "deny"
 
 
-def test_a_note_that_opens_with_another_id_relieves_no_one(chain):
-    chain.put(F, parent=E, name="coordinator-f", detached=True)
-    chain.turn(F, "idle")
-    chain.note(host=G, text=f"From {G}\nMy predecessor is {F}\n")
-    asked(chain, arc(chain, K, caller=G), f"no hand-over note of {F}")
+def test_a_second_coordinator_of_the_same_starter_makes_the_link_unsure(chain):
+    """F started G to succeed it, and H for another area: no file of the app says which one relieved it."""
+    chain.put(H, parent=F, name="coordinator-h", detached=True)
+    chain.turn(H, "running")
+    for caller in (G, H):
+        asked(chain, arc(chain, K, caller=caller), f"{F} started another coordinator than {caller}")
+    chain.put(H, parent=F, name="coordinator-h", detached=True, archived=True)
+    asked(chain, arc(chain, K, caller=G), f"{F} started another coordinator than {G}")
 
 
 @pytest.mark.parametrize("broken,why", [
@@ -194,10 +197,7 @@ def test_a_parent_only_the_ledger_names_makes_no_link(chain):
 # --- what is not of the chain ---
 
 def test_another_chains_session_asks(chain):
-    """F started two successors, G and H: H's own lots are H's chain's."""
-    chain.put(H, parent=F, name="coordinator-h", detached=True)
-    chain.turn(H, "idle")
-    chain.note(host=H)
+    chain.put(H, parent=Z, name="coordinator-h", detached=True)
     chain.put(L, parent=H, name="lot-l", detached=True)
     chain.turn(L, "idle")
     work(chain, L)
@@ -214,7 +214,9 @@ def test_a_lot_of_the_chain_archives_none_of_its_siblings(chain):
 @pytest.mark.parametrize("change", [
     lambda lab: lab.put(K, name="rc-guard"),                       # no parent: the owner started it
     lambda lab: raw(lab, K, spawn={"userFork": True, "btw": True}),   # the owner forked it from a session of the chain
+    lambda lab: raw(lab, K, spawn={"userFork": {"at": 1}}),         # a mark, whatever its shape
     lambda lab: raw(lab, K, autoArchiveExempt=True),               # the owner keeps it from the app's own archive
+    lambda lab: raw(lab, G, spawn={"userFork": True}),             # the caller is the owner's fork, no successor
 ])
 def test_a_session_of_the_owners_own_asks(chain, change):
     change(chain)
@@ -227,6 +229,7 @@ def test_a_session_of_the_owners_own_asks(chain, change):
 @pytest.mark.parametrize("name,title", [
     ("coordinator-k", "x"), ("coordinateur-brain-k25-b", "x"), ("lot-k", "Coordination du Brain — K"),
     ("lot-k", "Coordinateur atelier — s05"), ("lot-k", "Brain coordinator K"), ("Coordinator_k", "x"),
+    ("vcc-coordinator", "x"), ("lot-k", "VCC — coordinateur k5"), ("lot-k", "Coordonnateur K"),
 ])
 def test_a_coordinator_of_the_chain_asks_whatever_marks_it(chain, name, title):
     chain.put(K, parent=F, name=name, title=title, detached=True)
@@ -276,6 +279,8 @@ def _note_left(lab, text="## Left\n- the map's republish\n"):
     (lambda lab: transcript(lab, K, wrap("Je lance la v1 ?")), "the question of its wrap-up, « Je lance la v1 ? »"),
     (_note_left, "lot.md:2 « the map's republish » (names no item"),
     (lambda lab: _note_left(lab, "x" * (2 * 1024 * 1024 + 1)), "not read"),
+    (lambda lab: lab.note(host=K, age_s=48 * 3600, text=f"From {K}\n## Left\n- the map's republish\n"),
+     "« the map's republish » (names no item"),   # its own hand-over note, whatever its age
 ])
 def test_what_it_leaves_or_waits_on_asks_though_both_gates_are_off(chain, change, why):
     """The chain case holds the two gates' conditions itself: a wait and a point left never pass without the card,
@@ -296,10 +301,38 @@ def test_a_wait_it_cannot_read_is_no_pass(chain, monkeypatch, reader):
     assert rc_off(chain, K)[0] == "deny"
 
 
+def test_a_transcript_a_note_list_or_a_ddr_it_cannot_read_is_no_pass(chain, monkeypatch):
+    """A reader that says « none » for what it could not read would let the archive through."""
+    from brain import asks, leftovers
+
+    def locked(*a, **kw):
+        raise PermissionError("in use")
+    with monkeypatch.context() as m:
+        m.setattr(asks, "_scan", lambda path, limit: (None, False))
+        asked(chain, arc(chain, K, caller=G), "could not be read")
+    with monkeypatch.context() as m:
+        m.setattr(leftovers.mmap, "mmap", locked)
+        asked(chain, arc(chain, K, caller=G), "could not be read")
+    repo = chain.cwd / "records-repo"
+    (repo / "records" / "ddr").mkdir(parents=True)
+    (repo / "records" / "ddr" / "ddr-x.yaml").write_text(f"id: ddr-x\nasked: {{host_id: {K}\n", encoding="utf-8")
+    reg = chain.cwd / "projects.yaml"
+    reg.write_text(f"proj: {{root: {repo.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    asked(chain, arc(chain, K, caller=G), "could not be read")
+
+
+def test_a_background_task_it_still_awaits_asks(chain, monkeypatch):
+    from brain import background
+    monkeypatch.setattr(background, "awaited", lambda sid, now=None: [{"task": "t1"}] if sid == CLI[K] else [])
+    asked(chain, arc(chain, K, caller=G), f"{K} waits on 1 background task(s) of its own")
+    allowed(chain, X)
+
+
 def test_the_gate_and_the_chain_case_read_the_waits_once(chain, monkeypatch):
     seen = []
     for name in ("_waits_read", "_leftovers_read"):
-        monkeypatch.setattr(guards, name, lambda t, name=name, real=getattr(guards, name): seen.append(name) or real(t))
+        monkeypatch.setattr(guards, name, lambda *a, name=name, real=getattr(guards, name): seen.append(name) or real(*a))
     monkeypatch.setattr(guards, "archive_waits_on", lambda cfg=None: True)
     monkeypatch.setattr(guards, "archive_leftovers_mode", lambda cfg=None: "refuse")
     allowed(chain, K)

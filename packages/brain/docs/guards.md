@@ -757,8 +757,9 @@ default, the guard asks, logged `asked`; at `auto` it allows, logged `allowed`; 
 and in each: the target is `idle` or `ended`, not archived; none of its children blocks (each archived or detached:
 the app archives a finished child with its parent and refuses a parent whose child works; `brain handover check`'s
 children line); every PR of its app file (`prs[].state`) is `MERGED` or `CLOSED`, by the file or by GitHub (see
-below); its worktree (its app file's `worktreePath`, the one folder the app removes with a session: one it merely ran
-in, its `cwd` with no `worktreePath`, stays whatever it holds, and is not judged) is gone, or the top of a checkout (`git rev-parse
+below); each worktree the app removes with it (its app file's `worktreePath`, and those the app's register,
+`git-worktrees.json`, leases to it: a folder it merely ran in stays whatever it holds, and is judged only while that
+register cannot be read) is gone, or the top of a checkout (`git rev-parse
 --show-toplevel`: else git would read a parent repo that ignores it) where `git status --porcelain` shows nothing and
 git ignores nothing but caches (what `brain tidy` names before a removal: a `.env`, local data). git runs by its path,
 file-system monitor, untracked cache, hooks and submodule recursion off, no optional lock, none of the hook's `GIT_`
@@ -780,18 +781,22 @@ imports brain) and the floor is off, it asks too, and refuses `set_remote_contro
 most finished sessions were started by a coordinator the present one relieved. With config.json
 `automation.archive_scope: "chain"` (default `"children"`: this case passes nothing;
 [automation.md](automation.md#the-archives-scope)), a coordinator archives them too, through any number of hand-overs
-(`brain.guards.relieved`). From the caller up, each link is read in the app's own files, at the call:
+(`brain.guards.relieved`). From the caller up, each link is read at the call, in the app's own files alone, never in a
+note, which a session writes:
 
-- the successor is a coordinator by name, detached, that a coordinator by name or a marked chain root started;
-- the one it relieved is archived; or it is finished (`idle`, `ended`) and its hand-over note is in
-  `<BRAIN_HOME>/handover/`, whatever its age. The note is a condition more, never a link: a session writes it.
+- the successor is a coordinator by name, detached, that a coordinator by name or a marked chain root started, and the
+  only coordinator it started: of two, one may be another area's, and no file says which one relieved it;
+- the one it relieved is archived: a live one may be at work between two turns. A successor archives its predecessor
+  first (the `predecessor` case), then the sessions it left.
 
-The walk stops at the first link that does not hold, and the card says which. What passes besides: nothing of another
-chain (a second successor's own sessions), no coordinator (its name or its title opens as one's, or it started one),
-no session the owner started (no parent in its file) or forked (`spawnedFrom.userFork`), none the app keeps from its
-automatic archive (`autoArchiveExempt`). The case itself holds the conditions of the two gates below, turned on or
-not: a question, a pull request or a DDR that waits, a point left to no item, a note it cannot read or an error gets
-the card. What a coordinator of the chain names a session is trusted, as in the other cases.
+The walk stops at the first link that does not hold, and the card says which. Never of the chain: another chain's
+session, a coordinator (its word anywhere in the session's name or title, or a coordinator it started: a lot about
+coordinators gets the card too), a session the owner started (no parent in its file) or forked
+(`spawnedFrom.userFork`), one kept from the app's automatic archive (`autoArchiveExempt`). The case itself holds the
+conditions of the two gates below, turned on or not: a question, a pull request or a DDR that waits, a point left to
+no item (its hand-over note read whatever its age), and a note, a transcript or a DDR it cannot read, get the card;
+so do an error and a background task of its own still awaited. What a coordinator of the chain names a session is
+trusted, as in the other cases.
 
 ### The archive gate
 
@@ -809,8 +814,9 @@ while its target waits on the owner (`brain.guards.archive_waits`):
 | a DDR it asked still pending | the registered projects' `records/ddr` (`asked.by` or `asked.host_id`, `status: pending`: what `brain queue` lists) |
 
 A wrap-up whose question only offers the session's own archive waits on nothing: the app marks it, its one action is
-`archive`. The guard reads that mark, never the words: a second button, a reply or a `blocked` wrap-up still waits,
-and an earlier question still unanswered stays (wi-brain-archivable-after-merge). Such a session leaves `brain queue`'s
+`archive`. The guard reads that mark, never the words (whatever such a wrap-up asks, its only answer is the archive):
+a second button, a reply or a `blocked` wrap-up still waits, and an earlier question still unanswered goes on waiting,
+whoever started the turn, as does another question that ends the last message (wi-brain-archivable-after-merge). Such a session leaves `brain queue`'s
 list of questions too.
 
 Only the owner's own message answers a question (`turnOrigin: human`, its text left once the app's
@@ -848,10 +854,11 @@ a note its target wrote leaves a point to no item (`brain.guards.archive_leftove
 
 A point passes when it names at least one node that exists and no `wi-`, `ddr-`, `les-`, `adr-`, `feat-`, `spec-`,
 `ms-`, `wave-` or `era-` word that does not, each prop it claims set; or when it is `none`, or a `now` point ticked
-`[x]` (the coordinator handled it); or when all it names is one or more pull requests (`owner/repo#N`, or their
-address on GitHub), each merged or closed: the guard asks GitHub, within the same `GH_TOTAL_S` as the target's own
-pull requests, and without an answer the point stays (`brain leftovers check` asks nobody and still lists it). A bare
-`#12` names no repo. Anything else is left to no item: the refusal (logged `denied`, or `asked` under
+`[x]` (the coordinator handled it); or when it is about pull requests alone (`owner/repo#N`, or their address on
+GitHub), each merged or closed: the guard asks GitHub, within the same `GH_TOTAL_S` as the target's own pull requests,
+and without an answer the point stays (`brain leftovers check` asks nobody and still lists it). Beside them it may only
+say where they stand (« waits for its review », « à fusionner »: a short list of words, `brain.leftovers`); any other
+word is something left, and so is a bare `#12`, which names no repo. Anything else is left to no item: the refusal (logged `denied`, or `asked` under
 `ask`; check `archive-leftovers`, case `leftovers`) names the first five, each by its note's name and line, and how to
 go on: file each one (`brain item add`, `brain lesson add`, `brain decision ask`) and name its id in the point, tick a
 `now` point once handled, or write `none`; `brain leftovers check --session <id>` lists them and `--draft` drafts

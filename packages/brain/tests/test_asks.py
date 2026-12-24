@@ -110,12 +110,31 @@ def test_any_other_wrap_up_question_still_waits(rec):
     assert asks.read([owner("build it"), rec, said("Done.")])["text"] == "Archive this session?"
 
 
+def test_an_offer_of_the_archive_hides_no_closing_question():
+    """The last line of the message still counts, but the offer said again, word for word."""
+    for again in ("Archive this session?", "Done.\n\n**archive  this session?**", "Done."):
+        assert asks.read([owner("build it"), offer(ARCHIVE_ONLY), said(again)]) is None
+    p = asks.read([owner("build it"), offer(ARCHIVE_ONLY), said("Merged.\nShall I publish the v2?")])
+    assert (p["kind"], p["text"]) == ("closing", "Shall I publish the v2?")
+    assert asks.read([owner("build it"), offer(ARCHIVE_ONLY), said("Archive it, or keep it until the CI is green?")])
+
+
 def test_an_offer_of_the_archive_hides_no_earlier_question():
-    """In a turn a notice started it leaves the earlier question waiting, as a wrap-up without a question does."""
+    """It asks nothing and answers nothing: whoever started its turn, an earlier question goes on waiting."""
     first = [owner("build it"), wrap("Je lance la v1 ?")]
     assert asks.read([*first, notice(), offer(ARCHIVE_ONLY)])["text"] == "Je lance la v1 ?"
-    assert asks.read([*first, peer(), offer(ARCHIVE_ONLY)]) is None   # an answer relayed, as before
+    assert asks.read([*first, peer(), offer(ARCHIVE_ONLY)])["text"] == "Je lance la v1 ?"
+    assert asks.read([*first, offer(ARCHIVE_ONLY)])["text"] == "Je lance la v1 ?"
+    assert asks.read([*first, owner("oui"), offer(ARCHIVE_ONLY)]) is None
+    assert asks.read([*first, peer(), wrap()]) is None   # a wrap-up without a question: an answer relayed, as before
     assert asks.read([owner("x"), question(), notice(), offer(ARCHIVE_ONLY)])["kind"] == "question"
+
+
+def test_an_earlier_question_is_found_behind_an_offer_of_the_archive(projects, monkeypatch):
+    """The offer settles nothing: more of the file than its tail is read."""
+    monkeypatch.setattr(asks, "TAILS", (600,))
+    f = write(projects / "s1.jsonl", [owner("build it"), wrap("Je lance la v1 ?"), peer("x" * 900), offer(ARCHIVE_ONLY)])
+    assert asks.pending(f)["text"] == "Je lance la v1 ?"
 
 
 def test_a_blocked_wrap_up_without_ask_waits_on_its_recap():

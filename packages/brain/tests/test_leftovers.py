@@ -413,6 +413,11 @@ def test_a_point_that_names_only_a_pull_request_is_settled_once_it_is_done(lab, 
     "acme/x#12, then wi-lab-no-such-item",            # an unknown id is an error, whatever it names beside
     "wi-lab-ui-page props.nowhere, see acme/x#12",    # a prop it claims and that is not set
     "now: merge acme/x#12",                           # a now point is ticked, never settled
+    "acme/x#12 merged; the map's republish by hand is still to do",
+    "acme/x#12: revoke the token it leaked",
+    "acme/x#12 merged, #13 still open",               # a bare number names no repo: nobody can ask for it
+    "acme/x#12 merged; https://github.com/acme/x/issues/77 to fix",
+    "[the page](https://github.com/acme/x/pull/12)",
     "the map's republish",
 ])
 def test_a_merged_pull_request_settles_nothing_else(lab, notes, gate, states, point):
@@ -423,13 +428,25 @@ def test_a_merged_pull_request_settles_nothing_else(lab, notes, gate, states, po
     assert hook(arc(lab, K))[0] == "deny"
 
 
+@pytest.mark.parametrize("point", [
+    "acme/x#12", "acme/x#12: open, waits for its review", "PR acme/x#12 to merge", "acme/x#12, à fusionner",
+    "https://github.com/acme/x/pull/12/files, not merged yet", "[acme/x#12](https://github.com/acme/x/pull/12)",
+])
+def test_a_point_may_say_where_its_pull_request_stands(lab, notes, gate, states, point):
+    (notes / "lot.md").write_text(f"## Left\n- {point}\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states[("acme/x", "12")] = "MERGED"
+    assert passed(arc(lab, K))
+
+
 def test_a_points_pull_request_is_asked_within_the_gates_one_deadline(lab, notes, gate, monkeypatch):
     """One answer per pull request and guard run, and the four seconds of the pull requests' check."""
     asked_, ends = [], set()
     monkeypatch.setattr(guards, "gh_exe", lambda: "fake-gh")
     monkeypatch.setattr(guards, "gh_pr_state", lambda exe, repo, number, deadline: (
         asked_.append((repo, number)), ends.add(deadline), "MERGED")[-1])
-    (notes / "lot.md").write_text("## Left\n- acme/x#10: a\n- acme/x#12: b\n- acme/x#12: c\n", encoding="utf-8")
+    (notes / "lot.md").write_text("## Left\n- acme/x#10\n- acme/x#12\n- acme/x#12: merged\n", encoding="utf-8")
     written(lab, K, notes / "lot.md")
     work(lab, K, prs=["OPEN"])   # acme/x#10, which the archive case asks too
     assert hook(arc(lab, K))[0] == "ask"

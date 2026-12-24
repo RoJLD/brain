@@ -152,6 +152,34 @@ def test_a_folder_the_session_merely_ran_in_holds_nothing_to_lose(lab, tmp_path,
     assert passed(arc(lab, K))
 
 
+def register(lab, **leases):
+    """The app's register of worktrees: {name: (path, the session leasing it)}."""
+    f = lab.cwd / "appdata" / "Claude-Data" / "claude_t" / "git-worktrees.json"
+    f.write_text(json.dumps({"worktrees": {n: {"path": p, "leasedBy": h} for n, (p, h) in leases.items()}}),
+                 encoding="utf-8")
+    return f
+
+
+def test_a_worktree_the_apps_register_leases_to_it_is_judged_too(lab, tmp_path):
+    repo = _repo(tmp_path, "extra")
+    (repo / "b.txt").write_text("b", encoding="utf-8")
+    work(lab, K)
+    register(lab, extra=(str(repo), X))
+    assert passed(arc(lab, K))   # another session's
+    register(lab, extra=(str(repo), K))
+    asked(lab, arc(lab, K), f"{repo} has 1 uncommitted change(s)")
+    work(lab, K, worktreePath=str(tmp_path / "gone"))
+    asked(lab, arc(lab, K), f"{repo} has 1 uncommitted change(s)")
+
+
+def test_a_register_it_cannot_read_judges_the_sessions_folder_as_before(lab, tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    work(lab, K, cwd=str(plain))
+    register(lab).write_text("{", encoding="utf-8")
+    asked(lab, arc(lab, K), f"{plain} is not the top of a checkout git can read")
+
+
 def test_a_child_with_a_blocking_child_asks(lab, monkeypatch):
     q = "local_34343434-0000-4000-8000-343434343434"
     monkeypatch.setitem(CLI, q, "34343434-cli0-4000-8000-000000000000")
