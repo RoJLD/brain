@@ -59,8 +59,8 @@ and can index on its own. Before every session the engine sets `ui_enabled`, `au
 `auto_index` to false (`codebase-memory-mcp config set`, kept in its store) and refuses to go on when one stays on;
 `brain health code-index` reads them back (`config list`) and says `UNSAFE` when one is on (a missing one counts as
 on: CBM's default). A session ends when the command ends: its input closed, the server ends with its daemon and
-index workers; a call past its deadline kills its process tree (`taskkill /T` on Windows), and every later call of
-that session fails at once, in one line. The server's last error lines are kept for that line.
+index workers; a call past its deadline kills its process tree (`brain.proctree`: a job object on Windows), and
+every later call of that session fails at once, in one line. The server's last error lines are kept for that line.
 
 ### Its store
 
