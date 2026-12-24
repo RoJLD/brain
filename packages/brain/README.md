@@ -793,9 +793,10 @@ code; `brain loops` lists them, `brain check` refuses one without a stop conditi
 
 What a session knows of its owner is data too ([`docs/owner.md`](docs/owner.md)): a short card in the personal brain,
 `notes/owner/card.yaml`, each field with the reach that says which sessions receive it (an employer's project gets the
-level and the way of working, never the goals), and a dossier of 14 sections, one file each, read on demand.
-`brain owner show` prints them, `brain owner check` refuses what breaks their formats, and no command prints a
-confidential section's lines. The engine holds the formats and the section ids; the values stay in the owner's repos.
+level and the way of working, never the goals), and a dossier of 14 sections, one file each, read on demand by the
+sessions of their personal sphere only. `brain owner show` prints the card, and with `--reach personal` the dossier's
+sections, `brain owner check` refuses what breaks their formats, and no command that reads
+the dossier prints a confidential section's lines. The engine holds the formats and the section ids; the values stay in the owner's repos.
 
 `brain forecast --critical [<milestone>]` prints the critical chains its futures found: for each group (the backlog,
 each milestone, era and wave), the chain of items whose ends set its finish in the most futures, each item with its
@@ -1065,8 +1066,8 @@ brain next --all | --scope REF [--top N] [--explain] [--json]   # every project'
                                                # whole backlog by size and effect, the small ones first
                                                # (docs/next-all.md)
 brain owner show [--reach everywhere|own|personal] [--section ID] | check | sections [--json]
-                                               # the owner's card as a session at that reach receives it, then (not at
-                                               # everywhere) their dossier's sections by state, a confidential one's
+                                               # the owner's card as a session at that reach receives it, then (at
+                                               # personal only) their dossier's sections by state, a confidential one's
                                                # lines never printed; check: both formats; sections: the frozen ids,
                                                # floors and reaches (docs/owner.md)
 brain owner set priority.now "open the second tea house"   # the owner's gesture: a field of the card, in place
