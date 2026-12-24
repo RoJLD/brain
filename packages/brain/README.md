@@ -1155,9 +1155,10 @@ brain agenda --review --all --json       # as data: each project's goals, waitin
 **The tasks in a calendar** (`wi-brain-tasks-interop`, `brain.vtodo`). `brain agenda --ics FILE` writes the tasks of the
 scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
-the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
-said (a project under such a class floor; every store it lists, wherever else it is listed; the items it keeps in
-another project's store, by its `backlog:`; a store `config.json` classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
+the titles in clear: a new one is readable by its owner alone (on Windows, by whoever may read its folder), and what is
+confidential or stricter is left out and said (a project under such a class floor; every store it lists, wherever else
+it is listed; the items it keeps in another project's store, by its `backlog:`; a store `config.json` classes so). FILE
+is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
 written, for there is no task, a store does not parse (the file would be partial), or `BRAIN_STRICT=1 brain check --all`
 finds an error in `config.json`'s keys, its classes, the registry or the scope tree, and what is confidential cannot be
 told (any error refuses, one that touches no class too: the choice is not to guess which matters); an export before stays as it was, and the command says so. Keep FILE out of a git checkout,
@@ -1838,11 +1839,11 @@ detail the graph's. The items worked on come first and are never cut.
   waits in the queue), idle (it starts a turn), waiting (it wakes the session before its background task does), archived
   (lost). `--report` prints its last final message in full, read from its transcript, never stored.
 - **`waiting`** (`brain.background`): the three commands above print it instead of `idle` for a session whose turn ended
-  with a background task still running, then « waits for » and the task: a command, an agent, a workflow or a monitor,
-  since when, and how long the same one took before in that session. Of a command only the programs, their subcommands
-  and the script files the Brain knows are shown (`python -m pytest tests`, `run.sh`): any other word may be a secret. `--json`
-  keeps `state` at `idle` and adds `background` (`task`, `kind`, `what`, `since`, `for_s`, and `usual_s`, `range_s`,
-  `runs` when a time is known). A server left running reads as a wait too.
+  with a background task still running; `tree` and `show` add « waits for » and the task: a command, an agent, a
+  workflow or a monitor, since when, and how long the same one took before in that session. Of a command only the
+  programs, their subcommands and the script files the Brain knows are shown (`python -m pytest tests`, `run.sh`): any
+  other word may be a secret. `--json` keeps `state` at `idle` and adds `background` (`task`, `kind`, `what`, `since`,
+  `for_s`, and `usual_s`, `range_s`, `runs` when a time is known). A server left running reads as a wait too.
 - **`brain sessions self [--json]`**: this session's own app id (`local_...`, from `$CLAUDE_CODE_HOST_SESSION_ID`,
   read as the stamps read it: only when the app's file of that id names this transcript), the one a report to its
   coordinator is signed with, never the coordinator's nor the shared notes folder's (`brain brief` says so). Exit 1
@@ -1907,11 +1908,12 @@ coordinator's own `brain resume` (its last section: « Stalled children ») name
 been silent 3 hours or more and at most 7 days, waits on no one (no question pending, no wrap-up marked blocked: the
 owner's queue shows those) and holds unfinished work: modified or untracked files in its folder (the app's worktree,
 else the folder its transcript last ran in, else its SessionStart's), commits on no remote branch (`git rev-list HEAD
---not --remotes`), or a PR the app (or its last report) saw open. Warn when it stopped mid-turn, on an API error or a
-usage refusal (the client's `<synthetic>` message, which the cockpit reads as idle) or has no transcript here; info
-when its turn ended cleanly (it waits on a message: a merge, an answer); a project's `alerts: levels: {child: ...}`
-sets another level (declare it only once every machine and CI run the release that carries this source: an older engine refuses an
-unknown source).
+--not --remotes`), or a PR the app (or its last report) saw open. When it stopped mid-turn, on an API error or a usage
+refusal (the client's `<synthetic>` message, which the cockpit reads as idle) or has no transcript here: error with
+commits or files that are nowhere but in its folder, warn with its work pushed and a PR open. Info when its turn ended
+cleanly (it waits on a message: a merge, an answer). `alerts: levels: {child: ...}` of the brain's own project sets one
+level for all of them (declare it only once every machine and CI run the release that carries this source: an older
+engine refuses an unknown source).
 On a host whose app runs on another machine (a remote session's host), the app's archive flag is not on disk: a
 child whose `SessionEnd` the ledger holds counts as archived, since the archive stops its process and a crash or a
 hang leaves none (a later SessionStart reopens it). Zero token, no network, read only: it never writes the app's files

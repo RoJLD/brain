@@ -14,4 +14,5 @@ section: Added
   and a secret (nothing of a file that holds one is read); a file whose `section` key names another section is held to
   the stricter floor of the two; `brain owner sections --json` gives the ids, floors and reaches, the dossier's
   included, to a program (contract `owner-sections`). The capability `owner` is core, in every profile. Nothing is
-  injected into a session, and no command writes either file yet. An older engine does not read them.
+  injected into a session, and no command writes the dossier yet (`brain owner set` changes the card). An older engine
+  reads neither file.
