@@ -19,6 +19,8 @@ from typing import Callable, Mapping
 from .alerts import (NOT_COUNTED, OPEN_TEXTS, RANK, Alert, Config, Events, _event_key, _iso, _of_error, _runs, _told,
                      _ts, clean_key)   # brain.alerts imports this module when it reads
 
+BY_ABSENCE = ("missed", "unproven", "unmeasured")   # a task's alerts that say a run, or a recent one, is not there
+
 
 class Gaps:
     """What one project's run could not read, by source, and which of the last pass's open alerts that leaves unknown:
@@ -147,7 +149,10 @@ def event_gaps(gaps: Gaps, cfg: Config, events: Events) -> None:
 
     def no_run_since(key: str, was: dict) -> bool:
         t = cfg.tasks.get(was.get("subject") or "")
-        return t is not None and bool(t.ledger) and not ran(was, _runs(t, events.rows), good=False)
+        runs = _runs(t, events.rows) if t is not None and t.ledger else None
+        if runs and key.rpartition(":")[2] in BY_ABSENCE:   # judged on them: more runs would only take it away
+            return False
+        return runs is not None and not ran(was, runs, good=False)
 
     why = "; ".join(events.unread)
     gaps.add("events", why, unknown)

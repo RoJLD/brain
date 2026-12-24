@@ -81,6 +81,14 @@ def test_a_rise_held_back_that_falls_or_closes_first_is_not_sent(at):
     assert at(150, "error") == [] and at(155, "") == [RESOLVED]   # its warn had left
 
 
+def test_a_state_another_tool_left_without_a_level_stops_no_pass(at):
+    at(0, "error"), at(5, ""), at(10, "warn")
+    st = alerts.state_load()
+    del st["demo"]["open"][KEY]["level"]
+    alerts._state_save(st)
+    assert at(20, "error") == [] and at(75, "error") == ["error"]
+
+
 def test_a_level_that_falls_while_nothing_was_told_is_sent_at_the_one_it_has(at):
     at(0, "error"), at(5, "")
     assert at(10, "error") == [] and at(20, "warn") == ["warn"]

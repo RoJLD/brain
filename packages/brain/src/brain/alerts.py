@@ -73,7 +73,8 @@ through the notification channels (brain.notify) per level. Every source is read
 A source that was not read (an error, a timeout, a file or a repo that is not on this machine, ``--quick``, a view that
 does not measure it) says nothing of its alerts: those the last pass left open stay open as it left them, in every view,
 neither resolved nor rung again (brain.alertgaps), and an error names its source (``unread``). A source that was read
-and no longer holds an alert closes it.
+and no longer holds an alert closes it. While an event file or path is not read, an alert the passes have closed since
+its last opening is not rung again, nor a task whose proofs may all be there (brain.alertdoubt).
 
 A task alerts after MISSED (2) missed passes (the owner, 2026-10-30: a 15-minute task after 30 minutes), its own
 ``missed:`` otherwise: a pass is missed when no run started within the cadence plus a grace (a tenth of it, 1 to 15
@@ -1488,7 +1489,7 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
     project's open alerts of the last notify pass: those of a source that was not read, whatever the reason, are still
     open as that pass left them (brain.alertgaps), but one an event resolved since it opened: ``brain alerts resolve
     KEY`` ends an alert whose source will not come back. Raises AlertsError."""
-    from . import alertgaps
+    from . import alertdoubt, alertgaps
     now = now or _now()
     cfg, recorded = config(p), last_open
     read = _read_events(p.name, cfg.events, now)
@@ -1512,6 +1513,7 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
     out += sampler_alerts(cfg, p, now, gaps)
     if carries_engine(p):
         out += child_alerts(cfg, child_rows, last_open) + _engine_side(cfg, now, gaps, probe_rows)
+    out = alertdoubt.rung(out, cfg, read, recorded, gaps)
     alertgaps.overruled(out, recorded, events, now)
     out += gaps.kept(cfg.project, last_open, {a.key for a in out})
     seen, unique = set(), []
@@ -1657,6 +1659,7 @@ def state_dir() -> Path:
 
 
 OPEN_TEXTS = ("level", "message", "source", "subject", "since", "sent")   # an open alert's fields
+EXPIRED = "expired, never resolved: "   # how the message of an alert that aged out starts
 RETRIED = ("failed", "unset", "throttled")   # the sends that did not leave and are due: tried again by each pass
 STATE_V = 1   # truth-local (brain.stateio): v 1 stays unwritten, so that 0.2.5 reads every key as a project
 
@@ -1781,7 +1784,7 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
             unset.update(missing)
             word, said = "resolved", c.get("message") or ""
             if _expired(registry.get(name), c, now):   # the history's schema has two states: its message says which
-                word, said, aged = "expired", f"expired, never resolved: {said}", aged + 1
+                word, said, aged = "expired", f"{EXPIRED}{said}", aged + 1
             outcome = ("unset" if missing else _send(cfg, why, name, "info", said if word == "expired" else
                                                      f"resolved: {said}", c["key"], dry_run, now, env, force=True)
                        if c.get("sent") == "delivered" else "not sent (its alert was not delivered)")

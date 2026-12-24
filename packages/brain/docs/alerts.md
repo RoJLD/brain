@@ -126,7 +126,12 @@ A pass compares the open alerts with the last pass and sends:
   that can.
 
 An alert whose source was not read has not closed: it stays in the state as it was, sent again only if its last send
-did not go, and it closes at the first pass that reads its source and does not find it. `brain alerts resolve KEY`
+did not go, and it closes at the first pass that reads its source and does not find it. Nor is one rung again because
+the file that closed it is not read: while an event file or a declared path is missing, an alert that the history below
+says resolved since its last `open` line, or since its failed run, is not found again, and a task whose `ledger:` names
+its proof is not `unproven`, nor `silent`, when no run of it was read (`unread` says so under `ledger`). A line written
+since rings, and so does a task whose last run read is too old: a path that is missing for good silences nothing that
+stops. `brain alerts resolve KEY`
 closes one whose source will not come back, whatever the source (a checkout git still cannot read is then said at
 `info`). It holds for that one time: found again by its source, the alert is open again.
 
@@ -176,8 +181,8 @@ overwritten, and the pass sends nothing rather than send without a record):
 
 **`$BRAIN_HOME/alerts/alert-<yyyy-mm>.jsonl`**: the history, one event of the schema above for each alert sent or tried
 again, and for each one closed (an expired one too, `resolved` with a message that says it). It is there for a person or
-a tool of yours: no command of the brain reads it. A change it cannot take is said in the pass's lines, and the state is
-written all the same.
+a tool of yours, and `brain alerts` reads it for one thing: what the passes have closed, while an event file is not read
+(`brain.alertdoubt`). A change it cannot take is said in the pass's lines, and the state is written all the same.
 
 ## 5. Who reads what
 
@@ -185,6 +190,7 @@ written all the same.
 |---|---|---|
 | `brain schedule list`, `brain status`, the SessionStart health hook (`brain.schedule.last_pass`) | `_pass` | the dead-man says the pass is SILENT after two cadences |
 | `brain alerts`, `brain status`, the cockpit (`brain.status.alerts_of`) | a project's `last_pass` and `open` | the last pass is unknown; a source that cannot be read loses its last known alerts (each alert's `source` says whose it is) |
+| `brain alerts`, `brain status`, the cockpit, while an event file or path is not read (`brain.alertdoubt`) | the history | an alert closed on a line of that file is rung once more |
 | `brain migrate` (`brain.migrations`) | the file's `v` | nothing to migrate |
 
 `brain status` and the cockpit compute the open alerts themselves, through `brain.alerts`, on each display: they do not
