@@ -47,7 +47,7 @@ def put(wt, *files) -> None:
 
 
 REBUILT = (".venv/pyvenv.cfg", ".venv/lib/certifi/cacert.pem", ".venv-3.13/pyvenv.cfg", ".venv-3.13/lib/a.py",
-           "node_modules/a/index.js", "node_modules/a/.env.example", "build/lib/a.py", "dist/a-1.0.whl",
+           "node_modules/a/index.js", "node_modules/a/.env.example",
            ".mypy_cache/3.13/cache.db", ".turbo/x", ".coverage", ".coverage.host.1", "pkg/__pycache__/a.pyc")
 
 
@@ -68,11 +68,11 @@ def test_a_finished_worktree_whose_ignored_files_can_all_be_rebuilt_goes(repo, f
     (".venv/src/dep/.git/HEAD", ".venv/src/"),   # an editable install's own repository
     (".venv/my_script.py", ".venv/my_script.py"), ("node_modules/a/prod.env", "node_modules/a/prod.env"),
     ("venv/notes.py", "venv/"),   # the name alone, with no pyvenv.cfg, says nothing
-    ("build/lib/results.csv", "build/lib/results.csv"), ("dist/video.mp4", "dist/video.mp4"),
-    ("build/report.docx", "build/report.docx"), ("build/signing.key", "build/signing.key"),   # beside the tool's
-    ("tools/build/a.o", "tools/"),   # a folder no list names, and no manifest beside the build folder in it
+    (".venv/lib/dep/.git/HEAD", ".venv/lib/dep/.git"), ("node_modules/a/.git/HEAD", "node_modules/a/.git"),
+    ("build/lib/a.py", "build/"), ("dist/customer-data.tar.gz", "dist/"),   # a build folder: hand-made files go there
+    ("tools/build/a.o", "tools/"),   # a folder no list names
     ("moved/__pycache__/../notes.log", "moved/"),   # a cache's folder that holds something else too
-    ("sub/target/a.o", "sub/target/"),   # a build folder's name with no manifest beside it
+    ("sub/target/a.o", "sub/target/"),
 ])
 def test_an_ignored_file_nothing_rebuilds_keeps_the_worktree_and_is_named(repo, finished, rel, named):   # noqa: F811
     put(finished, *REBUILT, rel)

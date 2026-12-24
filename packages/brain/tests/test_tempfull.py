@@ -21,6 +21,13 @@ class Disk:
         return max(0, self.f_bfree - self.root)
 
 
+def told(sid: str, *, start: bool = False) -> str:
+    """The notice as a hook gives it: printed, then remembered."""
+    text, printed = tempfull.notice(sid, start=start)
+    printed()
+    return text
+
+
 @pytest.fixture
 def disk(tmp_path, monkeypatch, brain_home):
     """A filesystem whose use a test sets, the hooks' only root."""
@@ -31,53 +38,55 @@ def disk(tmp_path, monkeypatch, brain_home):
 
 
 def test_a_session_hears_it_once_and_again_when_its_level_rises(tmp_path, disk):
-    assert tempfull.notice("s-1") == ""
+    assert told("s-1") == ""
     disk.f_ffree = 280   # 72 % of its inodes, its space free: the outage of 2026-12-23
-    said = tempfull.notice("s-1")
+    said = told("s-1")
     assert f"{tmp_path.as_posix()}'s filesystem uses 72 % of its inodes" in said and "brain tidy" in said
     assert "of its space" not in said
-    assert tempfull.notice("s-1") == "" and tempfull.notice("s-2") == said   # once per session
+    assert told("s-1") == "" and told("s-2") == said   # once per session
     disk.f_ffree = 200
-    assert tempfull.notice("s-1") == ""   # 80 %: the same level
+    assert told("s-1") == ""   # 80 %: the same level
     disk.f_ffree = 140
-    assert "86 % of its inodes" in tempfull.notice("s-1")
+    assert "86 % of its inodes" in told("s-1")
     disk.f_bfree = 4
-    assert "96 % of its space and 86 % of its inodes" in tempfull.notice("s-1")
-    assert tempfull.notice("s-1") == ""
+    assert "96 % of its space and 86 % of its inodes" in told("s-1")
+    assert told("s-1") == ""
 
 
 def test_a_level_left_is_forgotten_only_once_well_below_it(disk):
     disk.f_bfree = 29
-    assert tempfull.notice("s-1")
+    assert told("s-1")
     for free in (31, 29, 34, 28):   # around the threshold: said once
         disk.f_bfree = free
-        assert tempfull.notice("s-1") == ""
+        assert told("s-1") == ""
     disk.f_bfree = 60   # emptied
-    assert tempfull.notice("s-1") == ""
+    assert told("s-1") == ""
     disk.f_bfree = 20
-    assert "80 % of its space" in tempfull.notice("s-1")   # it fills again: said again
+    assert "80 % of its space" in told("s-1")   # it fills again: said again
 
 
 def test_the_notice_never_raises_and_a_tool_call_never_repeats_what_it_cannot_remember(tmp_path, disk, brain_home,
                                                                                        monkeypatch):
     disk.f_bfree = 10
-    assert tempfull.notice("") == "" and tempfull.notice("../x") == ""   # no session to remember it for
-    assert "90 % of its space" in tempfull.notice("", start=True)   # a start is one moment: said
+    assert told("") == "" and told("../x") == ""   # no session to remember it for
+    assert "90 % of its space" in told("", start=True)   # a start is one moment: said
     brain_home.mkdir(exist_ok=True)
     midsession.state_dir().write_text("a file, not a folder", encoding="utf-8")
-    assert tempfull.notice("s-1") == "" and "90 %" in tempfull.notice("s-1", start=True)
+    assert told("s-1") == "" and "90 %" in told("s-1", start=True)
 
     def gone(p):
         raise OSError("gone")
     monkeypatch.setattr(os, "statvfs", gone, raising=False)
-    assert tempfull.notice("s-3", start=True) == ""
+    assert told("s-3", start=True) == ""
 
 
-def test_the_hooks_look_at_tmp_and_the_home_disk(monkeypatch):
+def test_the_hooks_look_at_tmp_and_the_home_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfull, "HOOK_ROOTS", None)
     assert tempfull.hook_roots() == []   # under pytest: the machine's own disks never reach a test
     monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
     got = tempfull.hook_roots()
+    assert tmp_path in got
     assert Path.home() in got and (os.name == "nt" or Path("/tmp") in got)
 
 
@@ -116,7 +125,7 @@ def test_the_tool_hook_looks_again_within_ten_minutes_even_with_nothing_left_to_
 
 def test_an_old_sessions_level_is_pruned(disk, brain_home):
     disk.f_bfree = 10
-    assert tempfull.notice("s-1")
+    assert told("s-1")
     (f,) = midsession.state_dir().glob("s-1.*")
     old = time.time() - (midsession.KEEP_DAYS + 1) * 86400
     os.utime(f, (old, old))
@@ -128,7 +137,7 @@ def test_a_full_disk_reads_full_though_blocks_are_kept_for_root(tmp_path, disk):
     """ext4 keeps 5 % for root: a user's writes fail while those are free, and df says 100 %."""
     disk.root, disk.f_bfree = 5, 5
     assert tempfull.used(tmp_path)[0] == 100
-    assert "100 % of its space" in tempfull.notice("s-1")
+    assert "100 % of its space" in told("s-1")
 
 
 def test_a_subagents_call_leaves_the_line_to_the_main_threads_next_one(tmp_path, disk, capsys):
@@ -155,17 +164,16 @@ def test_the_watch_off_says_nothing_of_the_disks_after_a_tool_call(tmp_path, dis
 
 
 def test_the_disk_that_holds_the_memory_is_full_said_anyway_and_what_was_said_kept(disk, brain_home, monkeypatch):
-    from brain import stateio
     disk.f_bfree = 25
-    assert tempfull.notice("s-1")
+    assert told("s-1")
 
     def full(*a, **kw):
         raise OSError(28, "No space left on device")
-    monkeypatch.setattr(stateio, "write_atomic", full)
+    monkeypatch.setattr(Path, "write_text", full)
     disk.f_bfree = 10
-    assert tempfull.notice("s-1") == ""   # 90 %: not at each look
+    assert told("s-1") == ""   # 90 %: not at each look
     disk.f_bfree = 1
-    assert "99 % of its space" in tempfull.notice("s-1")
+    assert "99 % of its space" in told("s-1")
     assert list(json.loads((midsession.state_dir() / "s-1.temp").read_text(encoding="utf-8")).values()) == [70]
 
 
@@ -179,3 +187,63 @@ def test_doctor_warns_of_the_home_disk_too(tmp_path, disk):
     assert tempsweep.warnings(meminfo=str(tmp_path / "none")) == []
     disk.f_bfree = 20
     assert any("80 % of its space" in w for w in tempsweep.warnings(meminfo=str(tmp_path / "none")))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no /tmp to fall back on")
+def test_a_disk_so_full_that_no_temp_folder_takes_a_file_is_still_looked_at(monkeypatch):
+    """/tmp, /var/tmp and home on one full disk: gettempdir writes a probe, and raises."""
+    import tempfile
+
+    def none():
+        raise FileNotFoundError("No usable temporary directory found")
+    monkeypatch.setattr(tempfile, "gettempdir", none)
+    monkeypatch.setattr(tempfull, "HOOK_ROOTS", None)
+    for v in ("PYTEST_CURRENT_TEST", "TMPDIR", "TEMP", "TMP", "CLAUDE_CODE_TMPDIR"):
+        monkeypatch.delenv(v, raising=False)
+    assert tempfull.hook_roots() == [Path("/tmp"), Path("/tmp"), Path.home()]
+    assert isinstance(tempsweep.temp_roots(), list) and isinstance(tempsweep.warnings(), list)
+
+
+def test_a_hook_killed_before_it_prints_says_it_at_its_next_look(tmp_path, disk, monkeypatch, capsys):
+    disk.f_bfree = 20
+    t = tmp_path / "s-1.jsonl"
+    t.write_text("", encoding="utf-8")
+    payload = json.dumps({"session_id": "s-1", "transcript_path": str(t), "cwd": str(tmp_path)})
+
+    def killed(*a, **kw):
+        raise KeyboardInterrupt
+    for mod, name, event in ((stacks, "load", "SessionStart"), (budget, "print", "PostToolUse")):
+        with monkeypatch.context() as m:
+            m.setattr(mod, name, killed, raising=False)
+            assert mod.hook_main([event], io.StringIO(payload)) == 0
+        assert capsys.readouterr().out == ""
+    assert stacks.hook_main(["SessionStart"], io.StringIO(payload)) == 0
+    assert "80 % of its space" in _context(capsys.readouterr().out) and told("s-1") == ""
+
+
+def test_a_filesystem_without_inodes_is_judged_by_its_space(tmp_path, disk):
+    """btrfs reports none."""
+    disk.f_files = disk.f_ffree = 0
+    disk.f_bfree = 20
+    assert tempfull.used(tmp_path) == (80, 0.0) and "80 % of its space:" in told("s-1")
+
+
+def test_two_folders_of_one_filesystem_are_said_once(tmp_path, disk, monkeypatch):
+    (tmp_path / "b").mkdir()
+    monkeypatch.setattr(tempfull, "HOOK_ROOTS", (str(tmp_path), str(tmp_path / "b"), str(tmp_path / "none")))
+    disk.f_bfree = 20
+    assert told("s-1").count("filesystem uses") == 1
+
+
+def test_a_look_that_fails_never_drops_what_else_a_hook_says(tmp_path, disk, monkeypatch, capsys, brain_home):
+    def broken(sid):
+        raise RuntimeError("no look")
+    monkeypatch.setattr(tempfull, "_judge", broken)
+    monkeypatch.setattr(budget, "check", lambda data: "the budget's notice")
+    monkeypatch.setattr(stacks, "hook_contract_notes", lambda: ["a contract's note"])
+    payload = json.dumps({"session_id": "s-1", "transcript_path": "t", "cwd": str(tmp_path)})
+    assert budget.hook_main(["PostToolUse"], io.StringIO(payload)) == 0
+    assert _context(capsys.readouterr().out) == "the budget's notice"
+    assert stacks.hook_main(["SessionStart"], io.StringIO(payload)) == 0
+    assert "a contract's note" in _context(capsys.readouterr().out)
+    assert "temp-full: RuntimeError" in (brain_home / "ledger" / "errors.log").read_text(encoding="utf-8")

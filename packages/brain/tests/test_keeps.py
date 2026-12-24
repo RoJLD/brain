@@ -144,13 +144,16 @@ def test_a_folder_dated_only_in_the_future_is_not_idle_for_long(tmp_path):
     assert not sw.remove and sw.why.startswith("no date in it can be trusted") and s.is_dir()
 
 
-def test_a_start_folder_that_cannot_be_reached_is_not_gone(tmp_path):
-    """Its disk not mounted: the folder above is missing too. The 48 h then hold."""
-    folder(root(tmp_path) / "-a" / SID)
-    transcript(tmp_path, "-a", SID, str(tmp_path / "disk" / "project"))
-    assert judged().why.startswith("written ")
-    (tmp_path / "disk").mkdir()
-    assert judged().why.startswith("its session's folder is gone")
+def test_a_folder_is_surely_gone_only_beside_something(tmp_path):
+    """A mount point stays, empty, when its disk is away."""
+    wt = tmp_path / "disk" / "wt"
+    assert not keeps.surely_gone(str(wt))   # the one above it missing too
+    wt.parent.mkdir()
+    assert not keeps.surely_gone(str(wt))
+    (wt.parent / "other").mkdir()
+    assert keeps.surely_gone(str(wt))
+    wt.mkdir()
+    assert not keeps.surely_gone(str(wt))
 
 
 def test_the_close_keeps_the_fresh_folder_of_a_session_whose_slug_is_the_same(tmp_path):
@@ -234,10 +237,38 @@ def test_a_file_git_is_told_not_to_look_at_keeps_the_worktree(done, flag):
     assert why() == "git is told not to look at 1 file(s) in it: a.txt"
 
 
-def test_an_operation_in_progress_keeps_the_worktree(done):
+@pytest.mark.parametrize("name", ["rebase-merge", "rebase-apply", "MERGE_HEAD", "BISECT_LOG", "CHERRY_PICK_HEAD",
+                                  "REVERT_HEAD", "sequencer"])
+def test_an_operation_in_progress_keeps_the_worktree(done, name):
+    """A rebase paused at a break, its autostash in there: git status reads clean."""
     gitdir = Path(run_git(done, "rev-parse", "--absolute-git-dir").strip())
-    (gitdir / "rebase-merge").mkdir()   # paused at a break, its autostash in there: git status reads clean
-    assert why() == "a rebase is in progress"
+    (gitdir / name).mkdir()
+    assert why() == f"{tidy.BUSY[name]} is in progress"
+    assert set(tidy.BUSY) == {"rebase-merge", "rebase-apply", "MERGE_HEAD", "BISECT_LOG", "CHERRY_PICK_HEAD",
+                              "REVERT_HEAD", "sequencer"}
+
+
+@pytest.mark.parametrize("call", [("ls-files", "-v"), ("ls-files", "-s"), ("rev-parse", "--absolute-git-dir"),
+                                  ("log", "-g"), ("rev-list", "--branches")])
+@pytest.mark.parametrize("how", ["timeout", "failure"])
+def test_git_that_does_not_answer_keeps_the_worktree(done, monkeypatch, call, how):
+    real = tidy._git
+
+    def git(repo_, *args, **kw):
+        if args[:2] == call:
+            if how == "timeout":
+                raise subprocess.TimeoutExpired("git", 60)
+            return subprocess.CompletedProcess(args, 128, "", "fatal: no")
+        return real(repo_, *args, **kw)
+    monkeypatch.setattr(tidy, "_git", git)
+    assert why() == "git did not answer"
+
+
+def test_a_worktree_whose_last_activity_cannot_be_told_stays(repo, tmp_path, monkeypatch):   # noqa: F811
+    monkeypatch.setattr(tempsweep, "holds", none_held)
+    add_worktree(repo, tmp_path, "rev")
+    monkeypatch.setattr(tidy, "last_activity", lambda path: 0.0)
+    assert "its last activity cannot be told" in why()
 
 
 def test_a_commit_left_behind_by_a_checkout_keeps_the_worktree(done):
@@ -278,13 +309,15 @@ def test_without_a_process_table_a_live_sessions_record_keeps_its_worktree(repo,
 
 def test_git_forgets_only_a_worktree_that_lost_nothing(repo, tmp_path, capsys):   # noqa: F811
     paths_ = {n: add_worktree(repo, tmp_path / n, "wt-" + n) for n in ("plain", "disk", "commit", "locked")}
+    for n in ("plain", "commit"):
+        (paths_[n].parent / "other").mkdir()
     commit(paths_["commit"], "late.txt")
     run_git(repo, "worktree", "lock", str(paths_["locked"]))
     for n, p in paths_.items():
         shutil.rmtree(p.parent.parent if n == "disk" else p)
     got = {Path(s.target).name: (s.remove, s.why) for s in one().of("prune")}
     assert got == {"wt-plain": (True, "its folder is gone"), "wt-locked": (False, "its folder is gone, locked"),
-                   "wt-disk": (False, "its folder is gone and so is the one above it: a disk not mounted, maybe"),
+                   "wt-disk": (False, "its folder is gone, the one above it missing or empty: a disk not mounted, maybe"),
                    "wt-commit": (False, "its folder is gone, and no branch holds its commit")}
     assert tidy.main([demo()], apply=True) == 0
     assert f"pruned {paths_['plain']}, whose folder is gone" in capsys.readouterr().out
@@ -303,17 +336,18 @@ def test_one_repos_error_never_stops_the_pass_nor_its_log(repo, tmp_path, monkey
     def slow(*a, **kw):
         raise subprocess.TimeoutExpired("git", 60)
     monkeypatch.setattr(tidy, where, slow)
-    tidy.main([demo()], apply=True)
+    assert tidy.main([demo()], apply=True) == 1
     assert not old.exists() and "TimeoutExpired" in capsys.readouterr().out and "feat/a" in branches(repo)
-    assert "removed session temp folder" in (paths.ledger_dir() / "tidy.log").read_text(encoding="utf-8")
+    log = (paths.ledger_dir() / "tidy.log").read_text(encoding="utf-8")
+    assert "removed session temp folder" in log and "main: failed: " in log and "nothing to remove" not in log
 
 
 def test_the_log_takes_a_name_that_is_no_text_and_rotates(brain_home, monkeypatch):
-    tidy._log_applied(["removed worktree /w/caf\udce9"])
+    tidy._log("removed worktree /w/caf\udce9")
     f = paths.ledger_dir() / "tidy.log"
     assert "caf\\udce9" in f.read_text(encoding="utf-8")
     os.utime(f, (OLD - 40 * 86400,) * 2)
-    tidy._log_applied([])
+    tidy._log("nothing to remove")
     assert len(list(f.parent.glob("tidy-*.log"))) == 1 and "nothing to remove" in f.read_text(encoding="utf-8")
 
 
@@ -350,11 +384,141 @@ def test_an_ignored_folder_that_cannot_be_read_is_lost(tmp_path):
             (tmp_path / rel).chmod(0o700)
 
 
-def test_a_tagged_cache_goes_whatever_its_name_a_forged_tag_does_not(tmp_path):
+def test_a_folder_tagged_as_a_cache_stays_for_what_lies_in_it(tmp_path):
+    """cargo's target/: benchmarks and notes are left there, and no rule tells them from cargo's files."""
     t = tmp_path / "target"
     t.mkdir()
-    (t / "a.o").write_text("x", encoding="utf-8")
-    (t / "CACHEDIR.TAG").write_bytes(keeps.CACHE_TAG + b"\n")
-    assert keeps.lost(str(tmp_path), "target/") == []
-    (t / "CACHEDIR.TAG").write_text("mine\n", encoding="utf-8")
+    (t / "bench-results.csv").write_text("x", encoding="utf-8")
+    (t / "CACHEDIR.TAG").write_bytes(b"Signature: 8a477f597d28d172789f06886806bc55\n")
     assert keeps.lost(str(tmp_path), "target/") == ["target/"]
+
+
+# --- the coordinator's review -----------------------------------------------------------------------------------------
+
+def test_a_submodules_commit_never_pushed_keeps_the_clone(clone, make_repo):
+    lot, c = clone
+    dep = make_repo("dep", {"d.txt": "d\n"})
+    sub = c / ".git" / "modules" / "libs" / "dep"
+    sub.parent.mkdir(parents=True)
+    run_git(dep, "clone", "-q", "--bare", str(dep), str(sub))
+    run_git(sub, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    run_git(sub, "fetch", "-q", "origin")
+    age(lot)
+    assert judged().remove   # pushed
+    tree = run_git(sub, "rev-parse", "main^{tree}").strip()
+    late = run_git(sub, "commit-tree", tree, "-p", "main", "-m", "never pushed").strip()
+    run_git(sub, "update-ref", "refs/heads/main", late)
+    age(lot)
+    assert judged().why == ("a git repository in it holds commits or a stash its remotes do not have (its submodule "
+                            "libs/dep): c")
+
+
+def test_a_worktree_inside_a_bare_clone_is_seen(tmp_path, make_repo):
+    src = make_repo("eng", {"a.txt": "a\n"})
+    lot = folder(lots(tmp_path) / "lot-a")
+    run_git(src, "clone", "-q", "--bare", str(src), str(lot / "proj"))
+    run_git(lot / "proj", "remote", "remove", "origin")
+    run_git(lot / "proj", "worktree", "add", "-q", "--detach", str(lot / "proj" / "wt"), "main")
+    age(lot)
+    assert judged().why == "a git worktree is in it: proj/wt"
+    (lot / "proj" / "wt" / ".env").write_text("K=1\n", encoding="utf-8")
+    (lot / "proj" / "hooks" / "x.key").write_text("git's own folder\n", encoding="utf-8")
+    age(lot)
+    assert judged().why == "it holds data nothing rebuilds: proj/wt/.env"
+
+
+def test_a_lots_folder_that_is_itself_a_mount_is_never_entered(tmp_path, monkeypatch):
+    lot = folder(lots(tmp_path) / "lot-m", OLD)
+    real = os.lstat
+
+    def lstat(p, **kw):
+        st = real(p, **kw)
+        return os.stat_result([*st[:2], st.st_dev + 1, *st[3:]]) if str(p).startswith(str(lot)) else st
+    monkeypatch.setattr(keeps.os, "lstat", lstat)
+    sw = judged()
+    assert not sw.remove and "another filesystem" not in str(sw.bytes) and lot.is_dir()
+
+
+def test_a_folder_that_came_back_since_the_plan_is_not_pruned(repo, tmp_path):   # noqa: F811
+    wt = add_worktree(repo, tmp_path, "back")
+    (wt.parent / "other").mkdir()
+    away = wt.rename(tmp_path / "away")
+    rp = one()
+    assert [s.remove for s in rp.of("prune")] == [True]
+    away.rename(wt)
+    (wt / ".env").write_text("K=1\n", encoding="utf-8")
+    assert tidy.apply_repo(rp) == [f"kept {wt}: its folder is back, or the one above it is empty"]
+    assert (wt / ".env").is_file() and str(wt) in run_git(repo, "worktree", "list")
+
+
+def test_the_branch_of_a_record_that_stays_is_not_planned(repo, tmp_path, capsys):   # noqa: F811
+    """git refuses to delete it: the hourly pass failed for ever."""
+    merged(repo, "claude/lk")
+    wt = add_worktree(repo, tmp_path, "lk", base="claude/lk")
+    run_git(wt, "checkout", "-q", "claude/lk")
+    run_git(repo, "worktree", "lock", str(wt))
+    shutil.rmtree(wt)
+    (s,) = one().of("branch")
+    assert not s.remove and s.why == f"checked out in {wt}"
+    assert tidy.main([demo()], apply=True) == 0 and "claude/lk" in branches(repo)
+
+
+def test_a_pass_never_takes_the_fresh_notes_of_the_worktree_it_removes(repo, tmp_path, monkeypatch, capsys):   # noqa: F811
+    """The worktree idle for days, its session's scratchpad written this evening: kept by this pass and by the next,
+    and --json says what the apply does."""
+    monkeypatch.setattr(tempsweep, "holds", none_held)
+    wt = add_worktree(repo, tmp_path, "rev")
+    app(tmp_path, sessions={"local_e": (wt, True)})
+    notes = folder(root(tmp_path) / tempsweep.slug(wt) / SID)
+    transcript(tmp_path, tempsweep.slug(wt), SID, str(wt))
+    assert tidy.main([demo()], as_json=True) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert [s["remove"] for s in plan[-1]["steps"]] == [False]
+    for _ in range(2):
+        assert tidy.main([demo()], apply=True) == 0
+    assert not wt.exists() and (notes / "scratchpad" / "out.txt").is_file()
+
+
+def test_the_temp_folders_are_judged_before_a_worktree_goes(repo, tmp_path, monkeypatch):   # noqa: F811
+    monkeypatch.setattr(tempsweep, "holds", none_held)
+    wt = add_worktree(repo, tmp_path, "rev")
+    app(tmp_path, sessions={"local_e": (wt, True)})
+    seen = []
+    real = tempsweep.plan
+    monkeypatch.setattr(tempsweep, "plan", lambda **kw: seen.append(wt.exists()) or real(**kw))
+    assert tidy.main([demo()], apply=True) == 0 and seen == [True] and not wt.exists()
+
+
+def test_a_pass_that_is_stopped_leaves_what_it_did_in_its_log(repo, tmp_path, monkeypatch):   # noqa: F811
+    monkeypatch.setattr(tempsweep, "holds", none_held)
+    merged(repo, "feat/a")
+    a, b = (folder(root(tmp_path) / "-a" / s, OLD) for s in (SID, SID2))
+    real = shutil.rmtree
+
+    def stopped(path, *args, **kw):
+        if str(path) == str(b):
+            raise KeyboardInterrupt
+        return real(path, *args, **kw)
+    monkeypatch.setattr(tempsweep.shutil, "rmtree", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        tidy.main([demo()], apply=True)
+    log = (paths.ledger_dir() / "tidy.log").read_text(encoding="utf-8")
+    assert "main: deleted branch feat/a" in log and f"removed session temp folder {a}" in log and b.is_dir()
+
+
+@pytest.mark.parametrize("where", ["plan", "apply"])
+def test_an_error_in_the_temp_folders_is_said_and_the_repos_plan_still_comes(repo, monkeypatch, capsys,   # noqa: F811
+                                                                              tmp_path, where):
+    monkeypatch.setattr(tempsweep, "holds", none_held)
+    folder(root(tmp_path) / "-a" / SID, OLD)
+
+    def broken(*a, **kw):
+        raise FileNotFoundError("No usable temporary directory found")
+    monkeypatch.setattr(tempsweep, where, broken)
+    assert tidy.main([demo()], as_json=True) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan[0]["name"] == "main" and plan[1]["name"] == "temp folders"
+    assert plan[1]["error"].startswith("not planned: FileNotFoundError") is (where == "plan")
+    assert tidy.main([demo()], apply=True) == 1
+    log = (paths.ledger_dir() / "tidy.log").read_text(encoding="utf-8")
+    assert "failed: the temp folders " in log and "nothing to remove" not in log

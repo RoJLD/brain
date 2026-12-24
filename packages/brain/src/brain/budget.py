@@ -606,17 +606,18 @@ def read_payload(stdin=None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _disks(sid: str, agent: bool) -> str | None:
-    """The line of a filling disk (brain.tempfull.notice), '' when none; None when one is due and a subagent calls."""
+def _disks(sid: str, agent: bool) -> tuple[str | None, object]:
+    """(the line of a filling disk, '' when none, None when one is due and a subagent calls; what to call once it is
+    printed): brain.tempfull.notice."""
     try:
         from . import tempfull
         if agent:
-            return None if tempfull.due(sid) else ""
+            return (None if tempfull.due(sid) else ""), None
         return tempfull.notice(sid)
     except Exception as exc:   # noqa: BLE001 - the watch's notices and the claim's outcome still go out
         from .capture import _log_error
         _log_error("temp-full", exc)
-        return ""
+        return "", None
 
 
 def hook_main(argv: list[str], stdin=None) -> int:
@@ -640,14 +641,14 @@ def hook_main(argv: list[str], stdin=None) -> int:
         if not data.get("agent_id"):
             from . import midsession
             said = midsession.claim_outcome(sid)
-        out = full = ""
+        out, full, printed = "", "", None
         if os.environ.get("BRAIN_BUDGET_WATCH", "1") != "0":
-            full = _disks(sid, bool(data.get("agent_id")))
             try:
                 out = check(data)
             except Exception as exc:   # noqa: BLE001 - the watch's error never keeps the outcome unsaid
                 _log_error("budget-watch", exc)
-            if full is None:   # a subagent's call is not told: the mark check() set must not hide it from the main thread
+            full, printed = _disks(sid, bool(data.get("agent_id")))   # after the budget: a slow disk never keeps it
+            if full is None:   # a subagent is not told: check()'s mark must not hide it from the main thread
                 expire(sid)
         text = "\n".join(x for x in (said, full, out) if x)
         if text:
@@ -655,6 +656,8 @@ def hook_main(argv: list[str], stdin=None) -> int:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},
                              ensure_ascii=True))
             sys.stdout.flush()
+        if full and printed:
+            printed()
         if said:   # said: never before, so an error above leaves it for the next call
             midsession.drop_claim_outcome(sid)
     except BaseException as exc:  # noqa: BLE001 - a hook never blocks a tool call, SystemExit included

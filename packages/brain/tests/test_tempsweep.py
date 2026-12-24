@@ -111,12 +111,16 @@ def test_a_file_dated_in_the_future_never_keeps_its_folder(tmp_path):
     assert not sw.remove and sw.why.startswith("written ")
 
 
-def test_a_session_whose_worktree_is_gone_goes_without_waiting(tmp_path):
+def test_a_session_whose_worktree_is_gone_waits_as_any_other(tmp_path):
+    """brain tidy may have removed that worktree an hour ago, and the session's notes be of this evening."""
     r = root(tmp_path)
     s = folder(r / "-wt" / SID)   # written just now
     transcript(tmp_path, "-wt", SID, str(tmp_path / "removed-worktree"))
     (sw,) = tempsweep.plan(h=none_held())
-    assert sw.remove and sw.why.startswith("its session's folder is gone")
+    assert not sw.remove and sw.why.startswith("written ")
+    folder(s, OLD)
+    (sw,) = tempsweep.plan(h=none_held())
+    assert sw.remove and sw.why == "idle 3 days, no process holds it"
     assert tempsweep.apply([sw], none_held()) and not s.exists()
     assert not (r / "-wt").exists()   # the emptied slug folder goes too
 

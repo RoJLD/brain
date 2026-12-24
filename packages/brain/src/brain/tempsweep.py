@@ -16,8 +16,8 @@ A folder stays while a process holds it (:func:`holds`: its command line names i
 starts a session's process with ``--session-id=<id>``, whether idle or not; its environment names its session id
 (``CLAUDE_CODE_SESSION_ID``: an open session's processes, its MCP servers, however long it has been idle); its working
 folder, an open file or its TMPDIR lies in it), while the desktop app says its session is open, or while it is
-recent: something in it was written in the last IDLE_HOURS, unless its session's folder is gone (the worktree
-removed: the transcript's ``cwd``). Without a process table (no ``/proc``) nothing is swept: who holds a folder
+recent: something in it was written in the last IDLE_HOURS, its session's worktree gone or not (brain tidy may have
+removed it an hour ago; brain close alone drops the rule, for the PR's own). Without a process table (no ``/proc``) nothing is swept: who holds a folder
 cannot be told. Never a symbolic link followed, never a folder outside the three roots.
 
 A live session with no child process (a plain ``claude``) is known by Claude Code's own record of its running
@@ -79,7 +79,7 @@ def temp_roots() -> list[Path]:
     uid = f"claude-{os.getuid()}" if hasattr(os, "getuid") else "claude"
     env = os.environ.get("CLAUDE_CODE_TMPDIR")
     # never the variable's folder itself: it is often a shared /tmp, whose other folders are not Claude Code's
-    cands = [Path(env) / uid] if env else [Path(tempfile.gettempdir()) / uid, Path("/tmp") / uid]
+    cands = [Path(env) / uid] if env else [tempfull.temp_dir() / uid, Path("/tmp") / uid]
     out, seen = [], set()
     for c in cands:
         key = os.path.normcase(os.path.realpath(c))
@@ -141,7 +141,7 @@ def pytest_roots() -> list[Path]:
     elif os.environ.get("PYTEST_CURRENT_TEST"):   # a test (or its child brain tidy) never sweeps the machine's runs
         temps = ()
     else:
-        temps = (tempfile.gettempdir(), "/tmp")
+        temps = (str(tempfull.temp_dir()), "/tmp")
     lots = os.path.normcase(os.path.realpath(lot_root()))
     own = os.path.normcase(os.path.realpath(lot_root() / PYTEST_LOT / f"pytest-of-{user}"))
     out, seen = [], set()
@@ -352,18 +352,6 @@ def _ago(seconds: float) -> str:
     return f"{h:.0f} h" if h < 48 else f"{h / 24:.0f} days"
 
 
-def _gone(cwd: str) -> str:
-    """``cwd`` when that folder was removed, '' when it is there or cannot be told: a folder above it that is missing
-    too, or that cannot be read, may be a disk not mounted."""
-    try:
-        os.stat(cwd)
-    except FileNotFoundError:
-        return cwd if os.path.isdir(os.path.dirname(cwd.rstrip("\\/"))) else ""
-    except OSError:
-        pass
-    return ""
-
-
 def _in_use(path: str, h: Holds, live: str) -> str:
     """Why no one may look further: a link, a folder a process or an open session holds, or none can tell."""
     if os.path.islink(path):
@@ -376,7 +364,7 @@ def _in_use(path: str, h: Holds, live: str) -> str:
     return f"session {live} is open" if live else ""
 
 
-def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, gone: str = "", live: str = "") -> Sweep:
+def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, live: str = "") -> Sweep:
     used = _in_use(path, h, live)
     if used:
         return Sweep(kind, path, False, used)
@@ -385,21 +373,19 @@ def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, gone: str = "
     later = f" ({seen.future} time(s) dated in the future ignored)" if seen.future else ""
     if not newest:   # when it was last written cannot be told
         return Sweep(kind, path, False, f"no date in it can be trusted{later}", named=True)
-    if not gone and idle and now - newest < IDLE_HOURS * 3600:
+    if idle and now - newest < IDLE_HOURS * 3600:
         return Sweep(kind, path, False, f"written {_ago(now - newest)} ago{later}")
     held = keeps.why_kept(seen, path) if kind != "pytest" else ""
     if held:
         return Sweep(kind, path, False, held, named=True)
-    why = (f"its session's folder is gone ({gone})" if gone else f"idle {_ago(now - newest)}" if idle
+    why = (f"idle {_ago(now - newest)}" if idle
            else "its review is stamped" if kind == "review" else "its PR merged")
     return Sweep(kind, path, True, f"{why}, no process holds it{later}", seen.bytes, newest)
 
 
 def _session_sweep(slug_name: str, sid: str, path: str, h: Holds, now: float, idle: bool, state) -> Sweep:
-    cwd = session_cwd(slug_name, sid)
-    gone = _gone(cwd) if cwd else ""
-    # two folders may share a slug (wt-1, wt.1): a session whose own folder is there keeps the idle rule
-    return _judge("session", path, h, now, idle or bool(cwd and not gone), gone, _app_live(sid, state))
+    # two folders may share a slug (wt-1, wt.1): at a close, a session whose own folder is there keeps the idle rule
+    return _judge("session", path, h, now, idle or os.path.isdir(session_cwd(slug_name, sid)), _app_live(sid, state))
 
 
 def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs: set[str] | None = None,
@@ -468,10 +454,10 @@ def _since(s: Sweep) -> str:
     return held or ("written since the plan" if seen.newest > s.newest else "")
 
 
-def apply(sweeps: list[Sweep], h: Holds | None = None) -> list[str]:
+def apply(sweeps: list[Sweep], h: Holds | None = None, lines: list[str] | None = None) -> list[str]:
     """Remove each folder the plan marks, after checking again that no process holds it, that it holds nothing to keep
     and that nothing was written in it since. One line each; an emptied slug folder goes too."""
-    lines: list[str] = []
+    lines = [] if lines is None else lines   # brain tidy's writes each one in its log as it comes
     given = h
     for s in sweeps:
         if not s.remove:
@@ -586,7 +572,7 @@ def warnings(roots: list[Path] | None = None, meminfo: str = "/proc/meminfo") ->
     """brain doctor's warnings: a temp root's filesystem, or the home disk's, past 70 % of its space or inodes (the
     temp folders of a day of lots filled a 23 GB tmpfs and froze them), a swap past SWAP_FULL_PCT. Never raises."""
     if roots is None:
-        roots = [*(temp_roots() or [Path(tempfile.gettempdir())]), *tempfull.hook_roots()]
+        roots = [*(temp_roots() or [tempfull.temp_dir()]), *tempfull.hook_roots()]
     out = [f"temp: {tempfull.says(root, space, inodes)}: brain tidy lists the idle session folders, lot copies and "
            "pytest runs, --apply removes them" for root, space, inodes in tempfull.filesystems(roots)
            if max(space, inodes) > tempfull.FULL_PCT]

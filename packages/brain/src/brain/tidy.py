@@ -20,7 +20,8 @@ For each repo of the project (its ``repos:``, root and production checkouts, eac
   <sha>`` once origin/<default> or the local <default> holds ``<sha>``: in a clone whose main lags, -d refused every
   branch merged since; wi-brain-tidy-branch-delete), never -D, never a symbolic branch, unless a worktree that stays
   has it checked out;
-- a worktree whose folder is gone is pruned (``git worktree prune``) outside production checkouts, which tidy touches
+- a worktree whose folder is surely gone (brain.keeps.surely_gone) is forgotten, one by one, outside production
+  checkouts, which tidy touches
   with ``git worktree remove`` and the branch's compare-and-delete only (it is listed there);
 - with --remote, origin's branches (``git ls-remote --heads``, read only) whose commit origin/<default> holds, other
   than the default, main, master and the head of an open PR (gh, when it answers). Deleting them (``git push origin
@@ -52,7 +53,7 @@ What the app owns does not keep a worktree (wi-brain-auto-cleanup-on-merge): its
 the app writes no session files tidy reads on Linux), and a merged ``claude/<folder>`` branch stays while the linked
 worktree ``<folder>`` the app cut on it stays. brain tidy then lists the machine's session temp folders, lot copies
 and pytest runs left in /tmp (brain.tempsweep) and --apply removes those no one uses; --json has them as its last
-entry. An apply appends what it did to ``<BRAIN_HOME>/ledger/tidy.log`` (:func:`_log_applied`): the owner's hourly
+entry. An apply appends what it did to ``<BRAIN_HOME>/ledger/tidy.log`` (:class:`Trail`): the owner's hourly
 schedule (README.md, « The temp folders ») leaves its trace there.
 """
 
@@ -96,6 +97,23 @@ def _out(repo, *args: str) -> str:
     except (OSError, subprocess.SubprocessError):
         return ""
     return r.stdout if r.returncode == 0 else ""
+
+
+class NoAnswer(OSError):
+    """git failed or timed out where its answer decides a removal: never read as « nothing »."""
+
+
+SILENT = "git did not answer"
+
+
+def _ask(repo, *args: str) -> str:
+    try:
+        r = _git(repo, *args)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise NoAnswer(str(exc)) from None
+    if r.returncode:
+        raise NoAnswer(r.stderr.strip()[-200:])
+    return r.stdout
 
 
 def _norm(path) -> str:
@@ -184,17 +202,20 @@ def clean(path: str) -> tuple[bool, str]:
 
 # git's own files of an operation begun and not ended, whose changes or stash go with the worktree
 BUSY = {"rebase-merge": "a rebase", "rebase-apply": "a rebase", "MERGE_HEAD": "a merge", "BISECT_LOG": "a bisect",
-        "CHERRY_PICK_HEAD": "a cherry-pick", "REVERT_HEAD": "a revert"}
+        "CHERRY_PICK_HEAD": "a cherry-pick", "REVERT_HEAD": "a revert", "sequencer": "a cherry-pick or a revert"}
 
 
 def _unsaid(path: str) -> str:
     """What a clean ``git status`` leaves out, '' when nothing: an operation in progress, a file git was told not to
-    look at (skip-worktree, assume-unchanged) that is there, so may hold changes."""
-    gitdir = _out(path, "rev-parse", "--absolute-git-dir").strip()
-    busy = next((what for name, what in BUSY.items() if gitdir and os.path.exists(os.path.join(gitdir, name))), "")
+    look at (skip-worktree, assume-unchanged) that is there, so may hold changes; or that git did not answer."""
+    try:
+        gitdir, listed = _ask(path, "rev-parse", "--absolute-git-dir").strip(), _ask(path, "ls-files", "-v", "-z")
+    except NoAnswer:
+        return SILENT
+    busy = next((what for name, what in BUSY.items() if os.path.exists(os.path.join(gitdir, name))), "")
     if busy:
         return f"{busy} is in progress"
-    hidden = [x[2:] for x in _out(path, "ls-files", "-v", "-z").split("\0")
+    hidden = [x[2:] for x in listed.split("\0")
               if x and (x[0] == "S" or x[0].islower()) and os.path.lexists(os.path.join(path, x[2:]))]
     return f"git is told not to look at {len(hidden)} file(s) in it: {_few(hidden)}" if hidden else ""
 
@@ -202,21 +223,26 @@ def _unsaid(path: str) -> str:
 def _stuck(path: str) -> str:
     """Why ``git worktree remove`` would refuse the worktree ``path`` whatever its state, '' when it would not: asked
     before its links go."""
-    gitdir = _out(path, "rev-parse", "--absolute-git-dir").strip()
-    if gitdir and os.path.exists(os.path.join(gitdir, "locked")):
+    try:
+        gitdir, listed = _ask(path, "rev-parse", "--absolute-git-dir").strip(), _ask(path, "ls-files", "-s")
+    except NoAnswer:
+        return SILENT
+    if os.path.exists(os.path.join(gitdir, "locked")):
         return "locked"
-    if any(x.startswith("160000 ") for x in _out(path, "ls-files", "-s").splitlines()):
+    if any(x.startswith("160000 ") for x in listed.splitlines()):
         return "it has submodules, which git removes only by --force"
     return ""
 
 
-def _left_behind(repo, wt: Worktree) -> int:
-    """How many commits a detached worktree's own HEAD was on that no branch, tag nor its HEAD holds: made there, then
-    left by a checkout, they go with its reflog."""
-    was = set(_out(wt.path, "log", "-g", "--format=%H", "HEAD").split())
-    if len(was) < 2:
-        return 0
-    return len(was - set(_out(repo, "rev-list", "--branches", "--remotes", "--tags", wt.head).split()))
+def _left_behind(repo, wt: Worktree) -> str:
+    """Why a detached worktree stays for commits its own HEAD was on that no branch, tag nor its HEAD holds: made there,
+    then left by a checkout, they go with its reflog; '' when none."""
+    try:
+        was = set(_ask(wt.path, "log", "-g", "--format=%H", "HEAD").split())
+        n = len(was - set(_ask(repo, "rev-list", "--branches", "--remotes", "--tags", wt.head).split())) if was else 0
+    except NoAnswer:
+        return SILENT
+    return f"{n} commit(s) made in it that no branch holds" if n else ""
 
 
 def _regenerable(rel: str) -> bool:
@@ -521,6 +547,8 @@ def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: 
         if wt.prunable or not os.path.isdir(wt.path):
             why = _gone_stays(wt, repo, production)
             rp.steps.append(Step("prune", wt.path, not why, "its folder is gone" + why))
+            if why and wt.branch:   # git refuses to delete the branch of a record that stays
+                staying[wt.branch] = wt.path
             continue
         why, remove = _stale(wt, repo, merged, state, now, cwd, recent, on_pr)
         if not remove and wt.branch in beyond and why.endswith("is not merged"):
@@ -567,8 +595,8 @@ def _gone_stays(wt: Worktree, repo: Path, production: bool) -> str:
         return "; a production checkout's: git worktree prune is the owner's"
     if wt.locked:
         return ", locked"
-    if not os.path.isdir(os.path.dirname(wt.path)):
-        return " and so is the one above it: a disk not mounted, maybe"
+    if not keeps.surely_gone(wt.path):
+        return ", the one above it missing or empty: a disk not mounted, maybe"
     if not wt.branch and not held(repo, wt.head):
         return ", and no branch holds its commit"
     return ""
@@ -610,14 +638,15 @@ def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: 
         idle = "no session known, its PR merged"
     else:
         last = last_activity(wt.path)
-        if last and now - last < RECENT_HOURS * 3600:
+        if not last:
+            return f"no session known, and {SILENT}: its last activity cannot be told", False
+        if now - last < RECENT_HOURS * 3600:
             return f"no session known, active {_ago(last, now)} ago", False
-        idle = f"no session known, idle {_ago(last, now) if last else 'for long'}"
+        idle = f"no session known, idle {_ago(last, now)}"
     ok, why = clean(wt.path)
     why = why or _stuck(wt.path)
     if not why and not wt.branch:
-        n = _left_behind(repo, wt)
-        why = f"{n} commit(s) made in it that no branch holds" if n else ""
+        why = _left_behind(repo, wt)
     if why:
         return why, False
     where = f"on {wt.branch} (merged)" if wt.branch else "detached"
@@ -756,7 +785,7 @@ def plan(scope: list[projects.Project], *, remote: bool = False, keep_ignored: b
                 out.append(plan_repo(p.name, name, path, prod, remote=remote, state=state, prod_roots=roots,
                                      keep_ignored=keep_ignored, prs=prs))
             except (OSError, ValueError, subprocess.SubprocessError) as exc:   # the other repos are still tidied
-                out.append(RepoPlan(p.name, name, str(path), prod, error=f"not planned: {_one_line(exc)}"))
+                out.append(RepoPlan(p.name, name, str(path), prod, error=f"{NOT_PLANNED}: {_one_line(exc)}"))
     return out
 
 
@@ -822,10 +851,11 @@ def _changed(s: Step, rp: RepoPlan) -> str:
     return why or (ignored_refusal(s.target) if rp.keep_ignored else "")
 
 
-def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None) -> list[str]:
+def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None,
+               lines: list[str] | None = None) -> list[str]:
     """Remove what the plan marks, in order: stale worktrees (their folder links first), the pruned ones, the merged
     branches, then (--remote, outside a Claude Code session's shell) origin's merged branches. One line each."""
-    lines: list[str] = []
+    lines = [] if lines is None else lines   # brain tidy's writes each one in its log as it comes
     gone: set[str] = set()
     for s in rp.of("worktree", True):
         why = _changed(s, rp)
@@ -843,8 +873,8 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None) -
         if ok:
             gone.add(s.target)
     for s in rp.of("prune", True):   # one by one: git worktree prune would forget those that stay too
-        if os.path.lexists(s.target) or not os.path.isdir(os.path.dirname(s.target)):
-            lines.append(f"kept {s.target}: its folder is back, or the one above it went")
+        if not keeps.surely_gone(s.target):
+            lines.append(f"kept {s.target}: its folder is back, or the one above it is empty")
             continue
         ok, msg = _run(rp.path, "worktree", "remove", s.target)
         lines.append(f"pruned {s.target}, whose folder is gone" if ok else f"failed: git worktree remove {s.target}: {msg}")
@@ -857,7 +887,8 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None) -
                                                               else []))
         lines.append(f"deleted branch {s.target}" if ok else f"failed: delete {s.target}: {msg}")
     if remote and rp.remote:
-        lines += apply_remote(rp, env)
+        for x in apply_remote(rp, env):
+            lines.append(x)
     return lines
 
 
@@ -936,32 +967,34 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
     delete without asking) stays unless ``include_ignored`` (--include-ignored), which removes it with them, named in
     the plan."""
     plans = plan(scope, remote=remote, keep_ignored=not include_ignored, prs=True)
+    # judged before any worktree goes, and that plan alone applied: what --json and the dry run name
+    sweeps, unplanned = _temp_sweeps()
     if as_json and not apply:
         if not include_ignored:
             hygiene_after(scope, plans, set())
-        print(json.dumps([asdict(rp) for rp in [*plans, *_temp_plan()]], ensure_ascii=False, indent=1))
+        print(json.dumps([asdict(rp) for rp in [*plans, *_temp_plan(sweeps, unplanned)]], ensure_ascii=False, indent=1))
         return 0
     failed, failed_in, left = False, set(), []
-    done: list[str] = []   # what the log says of an apply
+    done = 0   # the lines logged
     for rp in plans:
         print("\n".join(render(rp, remote=remote)))
-        if apply and not rp.error:
+        if apply and (not rp.error or rp.error.startswith(NOT_PLANNED)):
             lines = _applied(rp, remote, env)
             if any(ln.startswith("failed") for ln in lines):
                 failed = True
             if not _all_done(lines):
                 failed_in.add(rp.project)
             print("\n".join(f"  {ln}" for ln in lines) or "  nothing to remove")
-            done += [f"{rp.name}: {ln}" for ln in lines]
+            done += len(lines)
             left.append(replace(rp, steps=[s for s in rp.steps if not s.remove]))
         else:
             left.append(rp)
     if not include_ignored:   # the plan brain check's line counts (with --include-ignored, another plan)
         hygiene_after(scope, left, failed_in)
-    swept = _sweep(apply)
+    swept = _sweep(sweeps, unplanned, apply)
     failed = any(ln.startswith("failed") for ln in swept) or failed
-    if apply:
-        _log_applied(done + swept)
+    if apply and not done + len(swept):
+        _log("nothing to remove")   # it ran
     n = counts(plans)
     total = (f"{n['worktrees']} stale worktree(s), {n['branches']} merged branch(es)"
              + (f", {n['pruned']} worktree(s) to prune" if n["pruned"] else "")
@@ -978,57 +1011,90 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
     return 1 if failed else 0
 
 
+NOT_PLANNED = "not planned"   # a repo, or the temp folders, an error kept from the plan
+
+
+class Trail(list):
+    """An apply's lines, each written in ``<BRAIN_HOME>/ledger/tidy.log`` as it comes: a pass that is stopped leaves what
+    it did. ``where`` says the repo."""
+
+    def __init__(self, where: str = ""):
+        super().__init__()
+        self.where = f"{where}: " if where else ""
+
+    def append(self, line: str) -> None:
+        super().append(line)
+        _log(self.where + line)
+
+
 def _one_line(exc: BaseException) -> str:
     return " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
 
 
 def _applied(rp: RepoPlan, remote: bool, env: dict | None) -> list[str]:
-    try:
-        return apply_repo(rp, remote=remote, env=env)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:   # the other repos and the log still come
-        return [f"failed: {rp.name} left part-way: {_one_line(exc)}"]
+    """The repo's plan applied and logged; an error, there or in its plan, is a line: the other repos still come."""
+    lines = Trail(rp.name)
+    if rp.error.startswith(NOT_PLANNED):
+        lines.append(f"failed: {rp.error}")
+    if not rp.error:
+        try:
+            apply_repo(rp, remote=remote, env=env, lines=lines)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            lines.append(f"failed: left part-way: {_one_line(exc)}")
+    return lines
 
 
-def _sweep(apply: bool) -> list[str]:
-    """The machine's session temp folders, lot copies and pytest runs no one uses (brain.tempsweep), listed, removed with
-    --apply; the apply's lines."""
+def _sweep(sweeps: list, error: str, apply: bool) -> list[str]:
+    """The machine's session temp folders, lot copies and pytest runs no one uses (brain.tempsweep), as planned before
+    any worktree went, listed, removed with --apply; the apply's lines."""
+    from . import tempsweep
+    lines = Trail() if apply else []
+    if sweeps:
+        print("\n".join(tempsweep.render(sweeps)))
+    if error:
+        lines.append(f"failed: the {TEMP_FOLDERS} {error}")
+    elif apply:
+        try:
+            tempsweep.apply(sweeps, lines=lines)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            lines.append(f"failed: the {TEMP_FOLDERS} left part-way: {_one_line(exc)}")
+    if lines:
+        print("\n".join(f"  {x}" for x in lines))
+    return lines
+
+
+def _temp_sweeps() -> tuple[list, str]:
+    """(brain.tempsweep's plan, why there is none)."""
     from . import tempsweep
     try:
-        sweeps = tempsweep.plan(state=app_state())
-        if not sweeps:
-            return []
-        print("\n".join(tempsweep.render(sweeps)))
-        lines = tempsweep.apply(sweeps) if apply else []
+        return tempsweep.plan(state=app_state()), ""
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        lines = [f"failed: the temp folders left part-way: {_one_line(exc)}"]
-    if lines:
-        print("\n".join(f"  {ln}" for ln in lines))
-    return lines
+        return [], f"{NOT_PLANNED}: {_one_line(exc)}"
 
 
 TEMP_FOLDERS = "temp folders"   # the name of --json's last entry
 
 
-def _temp_plan() -> list[RepoPlan]:
+def _temp_plan(sweeps: list, error: str) -> list[RepoPlan]:
     """What --apply would do to the machine's temp folders, for --json: one more entry of the plan's list, in the repos'
     own shape (no project, a step per folder, its kind session, lot or pytest); none when there is no such folder."""
     from . import tempsweep
-    steps = [Step(s.kind, s.target, s.remove, s.why) for s in tempsweep.plan(state=app_state())]
-    return [RepoPlan("", TEMP_FOLDERS, str(tempsweep.lot_root()), False, steps=steps)] if steps else []
+    steps = [Step(s.kind, s.target, s.remove, s.why) for s in sweeps]
+    return [RepoPlan("", TEMP_FOLDERS, str(tempsweep.lot_root()), False, error=error, steps=steps)] \
+        if steps or error else []
 
 
-def _log_applied(lines: list[str]) -> None:
-    """What an apply removed, kept at its re-check or failed to remove, in ``<BRAIN_HOME>/ledger/tidy.log``: the hourly
-    pass has no other trace on Windows, where its task has no console. One line when it had nothing to do, which says
-    it ran. A log that cannot be written never fails the apply."""
+def _log(line: str) -> None:
+    """One line of an apply (removed, kept at its last look, failed), dated, in ``<BRAIN_HOME>/ledger/tidy.log``: the
+    hourly pass has no other trace on Windows, where its task has no console. A log that cannot be written never fails
+    the apply."""
     from . import stateio
-    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     f = paths.ledger_dir() / "tidy.log"
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
         stateio.rotate_log(f, keep=stateio.LOG_RETENTION["tidy"])
         with open(f, "a", encoding="utf-8", errors="backslashreplace") as fh:   # a folder's name may be no text
-            fh.write("".join(f"{at} {ln}\n" for ln in lines or ["nothing to remove"]))
+            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {line}\n")
     except OSError as exc:
         print(f"tidy: warning: {f} not written: {exc}")
 

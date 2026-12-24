@@ -34,17 +34,12 @@ TOOL_CACHES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_c
                          ".pytype"})
 CACHE_FILES = frozenset({".DS_Store", "Thumbs.db", ".eslintcache", ".coverage"})
 CACHE_ENDS = (".pyc", ".pyo")
-# folders a tool makes whole, by their name: searched for data
-TOOL_FOLDERS = frozenset({"node_modules", ".tox", ".nox", ".next", ".nuxt", ".svelte-kit", ".angular"})
+# folders a tool makes whole, by their name: searched for data. No build folder is one (build, dist, target): hand-made
+# files and results lie in those, and no rule tells them from the tool's
+TOOL_FOLDERS = frozenset({"node_modules", ".tox", ".nox"})
 # what a virtual environment holds at its top: anything else there was put by hand
 ENV_TOP = frozenset({"bin", "scripts", "lib", "lib64", "include", "share", "etc", "man", "pyvenv.cfg", ".gitignore",
                      "cachedir.tag", ".lock", "pip-selfcheck.json"})
-CACHE_TAG = b"Signature: 8a477f597d28d172789f06886806bc55"   # CACHEDIR.TAG's (cargo's target, uv's folders)
-PY_MANIFESTS = ("pyproject.toml", "setup.py", "setup.cfg")
-PY_BUILD = re.compile(r"^(?:lib|lib\..+|bdist\..+|temp\..+|scripts-.+)$")   # setuptools' folders in build/
-PY_DIST = (".whl", ".tar.gz", ".gitignore")
-BUILD_DATA = (".csv", ".tsv", ".parquet", ".feather", ".arrow", ".jsonl", ".npy", ".npz", ".h5", ".hdf5", ".pkl",
-              ".pickle", ".joblib", ".pt", ".pth", ".ckpt", ".safetensors", ".onnx", ".gguf", ".ipynb", ".xlsx")
 
 
 def is_data(name: str) -> bool:
@@ -60,7 +55,27 @@ def few(names: list[str], n: int = 3) -> str:
     return ", ".join(names[:n]) + (f" and {len(names) - n} more" if len(names) > n else "")
 
 
+def surely_gone(path: str) -> bool:
+    """Whether the folder ``path`` was removed: it is missing and the one above it holds something. One that is missing
+    too, or empty as a mount point is once its disk is away, leaves a doubt: False."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        try:
+            return bool(os.listdir(os.path.dirname(path.rstrip("\\/"))))
+        except OSError:
+            return False
+    except OSError:
+        pass
+    return False
+
+
 # --- git in a folder ------------------------------------------------------------------------------------------------
+
+BARE = {"HEAD", "objects", "refs"}   # what every repository holds at its top
+# git's own folders there: what else lies in a bare repository is searched (a worktree is often made in it)
+GIT_OWN = frozenset({"objects", "refs", "hooks", "logs", "info", "worktrees", "modules", "branches", "lfs"})
+
 
 def registered(dotgit: str) -> bool:
     """Whether ``dotgit``, a ``.git`` file, is a git worktree's own: False only for one that says so, a copy (its
@@ -91,6 +106,10 @@ def repo_holds(gitdir: str, top: str = "") -> str:
     beside it (the tests' own repositories, by the dozen). In doubt, that it cannot be read."""
     if not os.path.isdir(os.path.join(gitdir, "objects")):
         return ""   # a folder named .git, no repository
+    for sub in _submodules(gitdir):   # a forgotten push of one shows nowhere in its parent
+        why = repo_holds(sub)
+        if why:
+            return f"{why} (its submodule {_rel(sub, os.path.join(gitdir, 'modules'))})"
 
     def git(*args: str) -> str:
         # no lock and no index refresh (a look must not write in what it looks at), none of the repo's hooks
@@ -111,6 +130,23 @@ def repo_holds(gitdir: str, top: str = "") -> str:
     except (OSError, subprocess.SubprocessError):
         return "what git cannot read"
     return ""
+
+
+def _submodules(gitdir: str) -> list[str]:
+    """The repositories of ``gitdir``'s submodules, at ``modules/<name>`` whose name may hold a slash; each one's own
+    submodules are its to ask."""
+    out, stack = [], [os.path.join(gitdir, "modules")]
+    while stack:
+        d = stack.pop()
+        try:
+            entries = {e.name: e for e in os.scandir(d)}
+        except OSError:
+            continue
+        if BARE <= set(entries):
+            out.append(d)
+        else:
+            stack += [e.path for e in entries.values() if _dir(e)]
+    return sorted(out)
 
 
 # --- one walk of a folder ---------------------------------------------------------------------------------------------
@@ -141,7 +177,11 @@ def look(path: str, now: float) -> Seen:
     that jumped) would otherwise keep its folder « written 0 h ago » for ever. A tool's cache, pytest's runs (their
     tests' own files) and a repository's insides are not searched. A folder that cannot be read, or on another
     filesystem (a mount, never entered), counts as data."""
-    out, stack, dev = Seen(), [(path, False)], None
+    out, stack = Seen(), [(path, False)]
+    try:   # the folder itself may be a mount: the one above it says so
+        dev = os.lstat(os.path.dirname(os.path.abspath(path))).st_dev
+    except OSError:
+        dev = None
     while stack:
         d, quiet = stack.pop()
         try:
@@ -158,10 +198,13 @@ def look(path: str, now: float) -> Seen:
             if not quiet:
                 out.data.append(f"{_rel(d, path)} (cannot be read)")
             continue
-        if not quiet and os.path.basename(d) != ".git" and {"HEAD", "objects", "refs"} <= {e.name for e in entries}:
-            out.repos.append((d, ""))   # a bare repository
-            quiet = True
-        stack += [(e.path, q) for e in entries for q in [_entry(e, d, path, quiet, now, out)] if q is not None]
+        bare = not quiet and os.path.basename(d) != ".git" and BARE <= {e.name for e in entries}
+        if bare:
+            out.repos.append((d, ""))
+        for e in entries:
+            q = _entry(e, d, path, quiet or bare and e.name in GIT_OWN, now, out)
+            if q is not None:
+                stack.append((e.path, q))
     out.data.sort()
     out.trees.sort()
     return out
@@ -234,25 +277,13 @@ def _lost_in(path: str, rel: str, full: str, name: str) -> list[str]:
         entries = sorted(os.scandir(full), key=lambda e: e.name)
     except OSError:
         return [rel]
-    own = _own(full, name)
-    if own is None:
-        held = any(not folder_link(e.path) and lost(path, _named(rel, e)) for e in entries)
-        return [rel] if held else []
-    foreign = [_named(rel, e) for e in entries if not own(e)]
-    return foreign or data_in(full, rel, BUILD_DATA if name == "build" else ())
-
-
-def _own(full: str, name: str):
-    """Which entries at the top of the folder ``full`` its tool puts there, as a test of one; None for a folder no tool
-    is known for."""
     if _is_env(full):
-        return lambda e: e.name.lower() in ENV_TOP
-    if any(os.path.isfile(os.path.join(os.path.dirname(full), m)) for m in PY_MANIFESTS):
-        if name == "build":
-            return lambda e: bool(PY_BUILD.match(e.name)) and _dir(e)
-        if name == "dist":
-            return lambda e: not _dir(e) and e.name.endswith(PY_DIST)
-    return (lambda e: True) if name in TOOL_FOLDERS or _tagged(full) else None
+        foreign = [_named(rel, e) for e in entries if e.name.lower() not in ENV_TOP]
+        return foreign or data_in(full, rel)
+    if name in TOOL_FOLDERS:
+        return data_in(full, rel)
+    held = any(not folder_link(e.path) and lost(path, _named(rel, e)) for e in entries)
+    return [rel] if held else []
 
 
 def _dir(e: os.DirEntry) -> bool:
@@ -263,19 +294,9 @@ def _named(rel: str, e: os.DirEntry) -> str:
     return rel + e.name + ("/" if _dir(e) else "")
 
 
-def _tagged(full: str) -> bool:
-    """Whether the folder holds the standard tag of a cache (CACHEDIR.TAG, its signature read)."""
-    try:
-        with open(os.path.join(full, "CACHEDIR.TAG"), "rb") as f:
-            return f.read(len(CACHE_TAG)) == CACHE_TAG
-    except OSError:
-        return False
-
-
-def data_in(full: str, rel: str, ends: tuple[str, ...] = ()) -> list[str]:
-    """The paths under the folder ``full`` (``rel`` in its worktree) that nothing rebuilds (:func:`is_data`, or a name
-    ending with one of ``ends``), a repository's ``.git``, a folder that cannot be read or lies on another filesystem
-    among them; a tool's cache is not entered, a link not followed."""
+def data_in(full: str, rel: str) -> list[str]:
+    """The paths under the folder ``full`` (``rel`` in its worktree) that nothing rebuilds (:func:`is_data`), a
+    repository's ``.git``, a folder that cannot be read or lies on another filesystem among them; a tool's cache is not entered, a link not followed."""
     out, stack, dev = [], [full], None
     while stack:
         d = stack.pop()
@@ -289,7 +310,7 @@ def data_in(full: str, rel: str, ends: tuple[str, ...] = ()) -> list[str]:
             continue
         dev = at
         for e in entries:
-            if e.name == ".git" or is_data(e.name) or ends and e.name.lower().endswith(ends):
+            if e.name == ".git" or is_data(e.name):
                 out.append(e.path)
             elif _dir(e) and e.name not in TOOL_CACHES:
                 stack.append(e.path)

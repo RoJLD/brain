@@ -58,11 +58,10 @@ def test_a_folder_that_cannot_be_read_keeps_the_one_it_is_in(tmp_path):
         shut.chmod(0o700)
 
 
-def test_data_keeps_the_folder_of_a_session_whose_worktree_is_gone_too(tmp_path):
+def test_data_keeps_a_folder_at_a_close_too(tmp_path):
     s = folder(root(tmp_path) / "-wt" / SID)
     (s / ".env").write_text("K=1\n", encoding="utf-8")
-    transcript(tmp_path, "-wt", SID, str(tmp_path / "removed-worktree"))
-    (sw,) = tempsweep.plan(h=none_held())
+    (sw,) = tempsweep.plan(h=none_held(), slugs={"-wt"}, lots=set(), idle=False)
     assert not sw.remove and sw.why == "it holds data nothing rebuilds: .env"
 
 

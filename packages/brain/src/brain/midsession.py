@@ -140,7 +140,7 @@ def _prune(keep_days: int = KEEP_DAYS) -> None:
     try:
         with os.scandir(state_dir()) as it:
             for e in it:
-                if e.name.endswith((".json", ".mark", TEMP_SAID, CLAIM_CHECKED, CLAIM_OUTCOME,
+                if e.name.endswith((".json", ".mark", TEMP_SAID, f"{TEMP_SAID}.tmp", CLAIM_CHECKED, CLAIM_OUTCOME,
                                     f"{CLAIM_OUTCOME}.tmp")) \
                         and e.stat().st_mtime < limit:
                     os.remove(e.path)

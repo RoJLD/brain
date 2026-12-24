@@ -16,6 +16,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Callable
 
 LEVELS = (70, 85, 95)   # %: a session is told at the first, and again as each next one is passed
 FULL_PCT = LEVELS[0]    # brain doctor warns past it too (brain.tempsweep.warnings)
@@ -60,6 +61,18 @@ def says(root: str, space: float, inodes: float) -> str:
     return f"{root}'s filesystem uses {' and '.join(x for x in full if x)}"
 
 
+def temp_dir() -> Path:
+    """The system's temp folder, by its variable, else /tmp: ``tempfile.gettempdir`` writes a file to choose one, and
+    raises on the full disk this module is for."""
+    named = next((os.environ[v] for v in ("TMPDIR", "TEMP", "TMP") if os.path.isdir(os.environ.get(v) or "")), "")
+    if named or os.name != "nt":
+        return Path(named or "/tmp")
+    try:
+        return Path(tempfile.gettempdir())
+    except OSError:
+        return Path(os.environ.get("SystemRoot") or "C:\\") / "Temp"
+
+
 def hook_roots() -> list[Path]:
     """/tmp, the system's temp folder, the home folder. None under pytest, whose tests set HOOK_ROOTS: the machine's own
     disks never reach a test."""
@@ -68,7 +81,7 @@ def hook_roots() -> list[Path]:
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return []
     out = [Path("/tmp")] if os.name != "nt" else []
-    out.append(Path(tempfile.gettempdir()))
+    out.append(temp_dir())
     try:
         out.append(Path.home())
     except RuntimeError:   # no home folder known
@@ -98,13 +111,25 @@ def due(sid: str) -> bool:
     return bool(_judge(sid)[0])
 
 
-def notice(sid: str, *, start: bool = False) -> str:
-    """The lines for the session, '' when none. What cannot be remembered is said at a start (one moment) and at the
-    last of LEVELS (the disk that holds the memory may be the full one); else not, or each call would say it."""
+def notice(sid: str, *, start: bool = False) -> tuple[str, Callable[[], None]]:
+    """(the lines for the session, '' when none; what to call once they are printed, which remembers them): a hook
+    killed in between says them again at its next look. The memory is written aside first: when it cannot be, the lines
+    are said at a start (one moment) and at the last of LEVELS (the disk that holds the memory may be the full one,
+    and each look then says it); else not, or each look would."""
     lines, known, told = _judge(sid)
-    if told != known and not _remember(sid, told) and not start and max(told.values()) < LEVELS[-1]:
-        return ""
-    return "\n".join(lines)
+    if told == known:
+        return "", _nothing
+    aside = _write_aside(sid, told)
+    if aside is None:
+        return ("\n".join(lines) if start or max(told.values()) >= LEVELS[-1] else ""), _nothing
+    if not lines:   # a level left: nothing to print first
+        _settle(aside)
+        return "", _nothing
+    return "\n".join(lines), lambda: _settle(aside)
+
+
+def _nothing() -> None:
+    pass
 
 
 def _file(sid: str) -> Path | None:
@@ -122,15 +147,23 @@ def _said(sid: str) -> dict[str, int]:
     return {k: v for k, v in data.items() if type(v) is int} if isinstance(data, dict) else {}
 
 
-def _remember(sid: str, told: dict[str, int]) -> bool:
-    """Written whole or not at all: a disk that fills keeps what was said before."""
-    from .stateio import write_atomic
+def _write_aside(sid: str, told: dict[str, int]) -> Path | None:
+    """The memory in a file beside its own, None when it cannot be written: what was said before stays as it is."""
     f = _file(sid)
     if f is None:
-        return False
+        return None
+    aside = f.with_name(f"{f.name}.tmp")
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
-        write_atomic(f, json.dumps(told, sort_keys=True) + "\n")
+        aside.write_text(json.dumps(told, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     except OSError:
-        return False
-    return True
+        return None
+    return aside
+
+
+def _settle(aside: Path) -> None:
+    from .stateio import _replace   # tried again while Windows refuses the move
+    try:
+        _replace(aside, aside.with_suffix(""))
+    except OSError:   # another hook of the session settled it
+        pass

@@ -664,16 +664,17 @@ def hook_contract_notes() -> list[str]:
     return out
 
 
-def _filling(sid: str) -> list[str]:
-    """/tmp or the home disk filling (brain.tempfull, wi-brain-temp-full-alert): a stat per filesystem."""
+def _filling(sid: str) -> tuple[list[str], object]:
+    """(/tmp or the home disk filling, what to call once it is printed): brain.tempfull (wi-brain-temp-full-alert), a
+    stat per filesystem."""
     try:
         from . import tempfull
-        full = tempfull.notice(sid, start=True)
-        return [full] if full else []
+        full, printed = tempfull.notice(sid, start=True)
+        return ([full] if full else []), printed
     except Exception as exc:  # noqa: BLE001 - one report's error never drops the others
         from .capture import _log_error
         _log_error("temp-full", exc)
-        return []
+        return [], None
 
 
 def hook_main(argv: list[str], stdin=None) -> int:
@@ -687,7 +688,7 @@ def hook_main(argv: list[str], stdin=None) -> int:
         except ValueError:   # not JSON: the hook's own folder
             payload = {}
         cwd = str(payload.get("cwd") or ".")
-        parts, told = _filling(str(payload.get("session_id") or "")), _told(cwd)
+        (parts, printed), told = _filling(str(payload.get("session_id") or "")), _told(cwd)
         try:
             parts.extend(_down_report(watched_down(load(), HOOK_BUDGET, told)))
         except Exception as exc:  # noqa: BLE001 - one report's error never drops the other
@@ -719,6 +720,9 @@ def hook_main(argv: list[str], stdin=None) -> int:
             event = argv[0] if argv else "SessionStart"
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},
                              ensure_ascii=True))
+            sys.stdout.flush()
+            if printed:   # remembered once out: a hook killed before says it again at the next look
+                printed()
     except BaseException as exc:  # noqa: BLE001 - a hook never breaks a session start, SystemExit included
         from .capture import _log_error
         _log_error("stacks-health", exc)
