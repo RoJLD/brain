@@ -17,12 +17,11 @@ from __future__ import annotations
 import copy
 import re
 import shlex
-import unicodedata
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import graph, owner, pushback, schema, secretscan, stateio
+from . import graph, owner, pushback, schema, secretscan, stateio, termtext
 
 TEXT, DAY, LIST, STATE = "text", "day", "list", "state"
 DEFAULT_STATE = "pushback.state"   # the tracked default: set by the owner, never proposed
@@ -100,9 +99,7 @@ def edit(root: Path, field: str, given: list[str], today: date, add: bool = Fals
         raise EditError(f"{field!r} is no field to set: one of {', '.join(fields())}")
     if add and kind != LIST:
         raise EditError(f"--add: {field} is no list")
-    card = owner.read_card(root)
-    if not card.data:
-        raise EditError("; ".join(card.errors) or f"no card: {owner.CARD} is not in this brain (docs/owner.md)")
+    card, raw, seen = _read(root)
     keys, old = field.split("."), _get(card.data, field.split("."))
     value = _value(field, kind, given, today)
     fresh = None
@@ -119,12 +116,23 @@ def edit(root: Path, field: str, given: list[str], today: date, add: bool = Fals
     if field == "priority.now":
         changes.append((["priority", "set"], today.isoformat(), None))
     changes.append((["updated"], today.isoformat(), None))
-    try:
-        seen = card.file.read_bytes()
-        raw = seen.decode("utf-8")
-    except (OSError, UnicodeDecodeError) as exc:   # it was read a moment ago
-        raise EditError(_MOVED) from exc
     return Edit(card.file, field, old, value, _changed(card, raw, changes), seen)
+
+
+def _read(root: Path) -> tuple[owner.Doc, str, bytes]:
+    """The card, its text and its bytes, from one read: a file saved after it is not the one :func:`write` compares."""
+    f = owner.card_file(root)
+    try:
+        seen = f.read_bytes()
+        raw = seen.decode("utf-8")
+        card = owner.read_text(f, raw.removeprefix("\ufeff"))
+    except (OSError, UnicodeDecodeError):   # not there, or not readable: its own read says which
+        card, raw, seen = owner.read_card(root), "", b""
+        if card.data:   # there again since
+            raise EditError(_MOVED) from None
+    if not card.data:
+        raise EditError("; ".join(card.errors) or f"no card: {owner.CARD} is not in this brain (docs/owner.md)")
+    return card, raw, seen
 
 
 _MOVED = f"{owner.CARD} changed since it was read: run the command again"
@@ -266,64 +274,66 @@ def propose(root: Path, field: str, given: list[str], today: date, add: bool = F
         raise EditError("run it in the brain that holds the card, or a git worktree of it (brain --root <the worktree> "
                         "owner propose ...): the decision quotes the card and is recorded beside it")
     done = edit(root, field, given, today, add)
-    now = "it is not set" if done.old is None else f"it reads « {said(done.old)} »"
+    now = "it is not set" if done.old is None else f"it reads {_quote(done.old)}"
     if add and done.old:
-        asked = f"add « {said([v for v in done.new if v not in done.old])} »"
+        asked = f"add {_quote([v for v in done.new if v not in done.old])}"
     elif fields()[field] == DAY and given == ["today"]:   # what the Accept line sets, and the same question every day
         asked = "set it to the day the owner accepts"
     else:
-        asked = f"set it to « {said(done.new)} »"
+        asked = f"set it to {_quote(done.new)}"
     return Proposal(f"The owner's card: {field}", f"{field} of the owner's card: {asked}? Today {now}.",
-                    [f"Accept::the owner runs it in their own terminal: {_command(field, given, add)}", *_OTHERS],
+                    [f"Accept::the owner runs it in their own terminal{_to_paste(field, given, add)}", *_OTHERS],
                     f"owner-card-{field}")
 
 
-# What a terminal acts on or does not show: the control characters, the line and paragraph separators, half a character
-# (an argument that is no UTF-8), the annotation marks, the hieroglyphs' controls, a blank, the code points that are no
-# character, and what Unicode calls default ignorable (the marks that turn a text's direction, the fillers, the
-# variation selectors, the tags)
-_HIDDEN = ("\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff\\ufff9-\\ufffb\\U00013430-\\U0001343f\\u2800"
-           "\\ufdd0-\\ufdef" + "".join(f"\\U{plane:04x}fffe\\U{plane:04x}ffff" for plane in range(17)) +
-           "\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e"
-           "\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0"
-           "\\ufff0-\\ufff8\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a\\U000e0000-\\U000e0fff")
-_LETTER = f"[^\\x00-\\x7f{_HIDDEN}]"
-# Those a text needs, never two of a kind in a row: an emoji's selector after it, a joiner beside a character outside
-# ASCII (Persian, an emoji of several), the selector of a digit in its key
-_NEEDED = re.compile(f"(?<={_LETTER})[\ufe0e\ufe0f]?[\u200c\u200d]?|"
-                     f"(?<![{_HIDDEN}])[\u200c\u200d](?={_LETTER})|(?<=[0-9#*])\ufe0f(?=\u20e3)")
-_NAMED = {"\n": "a line break", "\r": "a line break", "\t": "a tab"}   # Unicode names no control character
+def _quote(value) -> str:
+    """A value as a question quotes it: a view that renders Markdown must hide nothing of it."""
+    return f"« {termtext.span(said(value))} »"
+
+
+_PASTED = "a line to paste would not be the one shown; take it out"
 
 
 def _unshown(values: list[str]) -> str:
-    """What keeps ``values`` from being pasted as they are shown, '' when nothing: a character of :data:`_HIDDEN`, or
-    ``--%`` alone, which PowerShell 7 drops even between quotes (and then splits the values after it)."""
+    """What keeps ``values`` from being pasted as they are shown, '' when nothing: a character a terminal acts on or
+    does not show (brain.termtext), or ``--%`` alone, which PowerShell 7 drops even between quotes (and then splits the
+    values after it)."""
     if "--%" in values:
         return "--% alone, which PowerShell does not pass on: put it in a longer text"
-    odd = next((m for v in values if (m := re.search(f"[{_HIDDEN}]", _NEEDED.sub("", v)))), None)
-    if not odd:
-        return ""
-    c = odd[0]
-    name = _NAMED.get(c) or unicodedata.name(c, "a control character" if unicodedata.category(c) == "Cc" else
-                                             "no character")
-    return f"U+{ord(c):04X} ({name}): a line to paste would not be the one shown; take it out"
+    named = next(filter(None, map(termtext.odd, values)), "")
+    return f"{named}: {_PASTED}" if named else ""
+
+
+def beside(name: str, text: str, allowed: str = "") -> None:
+    """Refuse ``text``, which a view prints beside the line to paste (``--why``, ``--item``), when it holds such a
+    character: an escape sequence there rewrites that line on the screen."""
+    if named := termtext.odd(text, allowed):
+        raise EditError(f"{name} holds {named}: {_PASTED}")
 
 
 # What a shell reads as a quote: PowerShell takes the typographic ones too (l’atelier)
 _SINGLE, _DOUBLE = "'\u2018\u2019\u201a\u201b", '"\u201c\u201d\u201e'
 
 
-def _command(field: str, given: list[str], add: bool) -> str:
-    """The ``brain owner set`` line that makes the change, to paste in a terminal: one line that bash and PowerShell
-    read alike, else one for each."""
+def _to_paste(field: str, given: list[str], add: bool) -> str:
+    """The end of the Accept option: the line to paste, or the one of each shell."""
+    lines = _command(field, given, add)
+    if "" in lines:
+        return f": {termtext.span(lines[''])}"
+    return ", " + " ; ".join(f"in {shell}: {termtext.span(line)}" for shell, line in lines.items())
+
+
+def _command(field: str, given: list[str], add: bool) -> dict[str, str]:
+    """The ``brain owner set`` line that makes the change, to paste in a terminal: one that bash and PowerShell read
+    alike (its key ''), else one for each. PowerShell's first: pasted in bash it runs nothing else, when bash's may run
+    a part of the value in PowerShell, where a typographic quote ends the text."""
     head = " ".join(["brain owner set", *(["--add"] if add else []), field,
                      *(["--"] if any(v.startswith("-") for v in given) else [])])
     both = [_quoted(v) for v in given]
     if all(both):
-        return " ".join([head, *both])
+        return {"": " ".join([head, *both])}
     doubled = [re.sub(f"[{_SINGLE}]", lambda m: m[0] * 2, v) for v in given]
-    return (f"in bash, {head} {shlex.join(given)} ; in PowerShell 7, {head} "
-            + " ".join(f"'{v}'" for v in doubled))
+    return {"PowerShell 7": " ".join([head, *(f"'{v}'" for v in doubled)]), "bash": f"{head} {shlex.join(given)}"}
 
 
 def _quoted(value: str) -> str:
@@ -362,7 +372,7 @@ def _line(root: Path, section: str, given: list[str]) -> Proposal:
     if secretscan.scan_lines(text):
         raise EditError(f"{section}: the line looks like a secret: it goes to a keystore")
     return Proposal(f"The owner's dossier: {section}", f"The section {section} of the owner's dossier: add the line "
-                    f"« {said(text)} »?",
+                    f"{_quote(text)}?",
                     [f"Accept::the line is written in {owner.DOSSIER}/{section}.yaml", *_OTHERS],
                     f"owner-dossier-{section}")
 

@@ -48,8 +48,8 @@ USAGE = """\
   brain owner propose FIELD|SECTION VALUE... --why W [--add] [--item ID]... [--dry-run]   the same change of the card,
                  or a line for a section of the dossier, asked as a decision in {owner}'s queue (accept, edit,
                  reject: brain decision); the card is not touched; refused for a confidential section, for the
-                 push-back's switch, for a change set would refuse and for a value with a character a terminal does not
-                 show (a control character, a line break, a bidirectional mark)
+                 push-back's switch, for a change set would refuse and for a value, a W or an ID with a character a
+                 terminal does not show (a control character, a bidirectional mark; a line break but in W)
 """
 
 
@@ -322,10 +322,13 @@ def _pushback(args, root: Path) -> int:
 
 def _propose(args, root: Path) -> int:
     """The change asked as a pending decision, beside the card or the dossier it is about. Exit 2 on a refusal."""
-    from .. import config, decisions, owner, owneredit, records
+    from .. import config, decisions, owner, owneredit, records, termtext
     from ._common import _now, _project, _queue_changed, _text
     try:
-        asked = owneredit.propose(root, args.field, args.value, owner.today(), args.add)
+        asked, why = owneredit.propose(root, args.field, args.value, owner.today(), args.add), _text(args.why)
+        owneredit.beside("--why", why, termtext.LAYOUT)
+        for item in args.item or []:
+            owneredit.beside("--item", item)
         known = [d for _, d in decisions.load(root)]
         waits = next((d["id"] for d in known if d.get("status") == "pending" and d.get("question") == asked.question),
                      "")
@@ -333,7 +336,7 @@ def _propose(args, root: Path) -> int:
             raise owneredit.EditError(f"already asked: {waits} waits for {config.name_of()}'s answer")
         now = _now()
         ddr, out = decisions.ask(root, title=asked.title, question=asked.question, options=asked.options,
-                                 why=_text(args.why), at=now, items=args.item, project=_project(args, root).name,
+                                 why=why, at=now, items=args.item, project=_project(args, root).name,
                                  slug=_free({d.get("id") for d in known}, asked.slug, now[:10]), dry_run=args.dry_run)
     except (owneredit.EditError, decisions.QueueError) as exc:
         print(f"brain owner: {exc}; nothing written", file=sys.stderr)

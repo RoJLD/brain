@@ -42,7 +42,7 @@ import re
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import config, decisions, defaults, queue
+from . import config, decisions, defaults, queue, termtext
 
 SIZE = 4  # the question tool's maximum per call
 HEADER = 12  # the question tool's chip
@@ -160,12 +160,12 @@ def question(ddr: dict) -> dict:
             label = f"{label} {RECOMMENDED}"
             if rec.get("why"):
                 desc = f"{desc} {WHY}{' '.join(str(rec['why']).split())}".strip()
-        opts.append({"label": label, "description": desc or "-"})
+        opts.append({"label": termtext.visible(label), "description": termtext.visible(desc) or "-"})
     text = " ".join(str(ddr.get("question") or ddr.get("title") or "").split())
     if ddr.get("blocking"):
         text = f"{BLOCKING} {text}"
-    return {"question": text, "header": header(ddr.get("title", "")), "options": opts,
-            "multiSelect": bool(ddr.get("multi_select"))}
+    return {"question": termtext.visible(text), "header": header(termtext.visible(ddr.get("title", ""))),
+            "options": opts, "multiSelect": bool(ddr.get("multi_select"))}
 
 
 def check_questions(questions: list[dict]) -> list[str]:
@@ -322,7 +322,7 @@ def render(data: dict, width: int = WIDTH) -> list[str]:
             rec = f" -> recommended: {e['recommended']}" if e.get("recommended") else ""
             lines.append(_cut(f"    {e['header']:<12} {e['unblocks']:>3}  {e['id']}: {e['title']}{rec}", width))
     lines += _footer(data)
-    return lines
+    return [termtext.visible(x) for x in lines]
 
 
 def _footer(data: dict) -> list[str]:
@@ -377,7 +377,7 @@ def zen(data: dict, minutes: int = MINUTES, width: int = WIDTH) -> list[str]:
                               f"{x['title']} · unblocks {x['unblocks']}: "
                               + ", ".join(e["header"] for e in x["entries"]), width))
     lines += _footer(data)
-    return lines
+    return [termtext.visible(x) for x in lines]
 
 
 # --- the session's answers, in one call ---
@@ -411,7 +411,8 @@ def decode(data: bytes) -> str:
 
 
 def _norm(text) -> str:
-    return " ".join(_FLAG_RE.sub("", str(text or "")).split()).casefold()
+    """A question's text as it is compared: the tool gives back the one it was shown (:func:`question`)."""
+    return termtext.visible(" ".join(_FLAG_RE.sub("", str(text or "")).split())).casefold()
 
 
 def _ddr_for(entries: list[dict], key: str) -> dict:
@@ -434,7 +435,7 @@ def _ddr_for(entries: list[dict], key: str) -> dict:
 
 def _unmarked(text) -> str:
     """A label without its ``(Recommandé)`` marker: the tool's text and the DDR's own labels are compared so."""
-    return _MARK_RE.sub("", str(text)).strip()
+    return _MARK_RE.sub("", termtext.visible(str(text))).strip()
 
 
 def _named(ddr: dict, text) -> list[str]:

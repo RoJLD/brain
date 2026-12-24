@@ -26,7 +26,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import actions, config, defaults, graph, midsession, records, selftime, sessions
+from . import actions, config, defaults, graph, midsession, records, selftime, sessions, termtext
 
 KINDS = ("decision", "action", "permission")
 VIEW = "notes/decision_queue.md"
@@ -333,7 +333,7 @@ def render_pending(data: dict, width: int = 118) -> list[str]:
             [f"{b['id']}: {b['external_blocker']}" for b in s["blocked_on_owner"]])
         add(f"specs still proposed{tag}", [f"{p['id']} ({p['age_days']} d): {p['title']}" for p in
                                            s["proposed_specs"]])
-    return lines
+    return [termtext.visible(x) for x in lines]
 
 
 # --- generated view ---
@@ -390,7 +390,7 @@ def view(root: Path, name: str) -> str:
                 f"{_cell(', '.join(d['applied'].get('in', [])))} | {_day(d.get('archived'))} |"
                 for d in reversed(by["archived"])]
         out.append("")
-    return "\n".join(out).rstrip() + "\n"
+    return termtext.visible("\n".join(out)).rstrip() + "\n"   # an escape sequence of one text would rewrite another
 
 
 def _sign(d: dict, signs: dict[str, str]) -> str:

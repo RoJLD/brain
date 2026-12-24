@@ -57,7 +57,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import (cockpit, config, decisions, graph, graphtab, paths, plan, queue, resume, secretscan, sessions,
-               sessionwork, status, timing, transcript, update)
+               sessionwork, status, termtext, timing, transcript, update)
 
 LOG = "cockpit"  # <BRAIN_HOME>/ledger/cockpit-<month>.jsonl
 OUTPUT_MAX = 4000  # the end of a command's output kept in the log
@@ -119,7 +119,7 @@ def _store(cp, p) -> resume.Store | None:
 
 
 def _flat(text) -> str:
-    return " ".join(str(text or "").split())
+    return termtext.visible(" ".join(str(text or "").split()))
 
 
 def _detail(panel: str, ref: str, title: str) -> dict:
@@ -128,7 +128,7 @@ def _detail(panel: str, ref: str, title: str) -> dict:
 
 
 def _section(d: dict, heading: str, lines) -> None:
-    lines = [str(x) for x in lines if x not in (None, "")]
+    lines = [termtext.visible(str(x)) for x in lines if x not in (None, "")]
     if lines:
         d["sections"].append((heading, lines))
 
@@ -237,11 +237,15 @@ def _queue_ddr(d: dict, e: dict, p, st, ddr: dict, head: list[str]) -> None:
     _queue_ddr_links(d, e, p, st, ddr)
 
 
+def option_text(o: dict, mark: str = "") -> str:
+    """An option on one line: its label, ``mark``, its consequences."""
+    return termtext.visible(o["label"]) + mark + (f": {_flat(o['consequences'])}" if o.get("consequences") else "")
+
+
 def _queue_ddr_options(d: dict, ddr: dict) -> None:
     """A decision's options, numbered, the recommended one marked, each with its consequences, then why."""
     rec = (ddr.get("recommendation") or {}).get("option")
-    opts = [f"{i}. {o['label']}" + (" (recommended)" if o["label"] == rec else "")
-            + (f": {_flat(o['consequences'])}" if o.get("consequences") else "")
+    opts = [f"{i}. {option_text(o, ' (recommended)' if o['label'] == rec else '')}"
             for i, o in enumerate(ddr.get("options") or [], 1)]
     opts.append("Other: free text" + ("; several choices possible" if ddr.get("multi_select") else ""))
     _section(d, "Options", opts)

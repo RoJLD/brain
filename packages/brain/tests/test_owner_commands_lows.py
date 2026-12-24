@@ -8,7 +8,7 @@ from datetime import date
 
 import pytest
 import yaml
-from brain import cli, decisions, gestures, owner, owneredit, pushback
+from brain import cli, decisions, gestures, owner, owneredit, pushback, termtext
 
 TODAY = date(2026, 1, 15)
 HEAD = "v: 1\nperson: ada\nupdated: 2026-01-02\n"
@@ -82,6 +82,7 @@ def test_a_character_a_terminal_does_not_show_is_refused_and_named(ada, capsys, 
                                         ("\ufe0f", "VARIATION SELECTOR-16")])
 def test_the_character_refused_has_its_name(char, name):
     assert f"U+{ord(char):04X} ({name})" in owneredit._unshown(["fine", f"a{char}b"])
+    assert termtext.visible(f"a{char}b") == (f"a{char}b" if char in "\n\t" else f"a[U+{ord(char):04X}]b")
 
 
 def test_a_character_is_refused_in_any_value_of_a_list(ada, capsys):
@@ -117,7 +118,7 @@ def test_the_accept_line_ends_where_the_value_does(ada, capsys):
     """A value read from a file ends with a line break: it is taken off the line too, as off the value set."""
     assert _run(ada, capsys, "owner", "propose", "goals.short", " rest more\r\n", "--why", "x")[0] == 0
     [(_, ddr)] = decisions.load(ada)
-    assert _accept(ddr).endswith("brain owner set goals.short 'rest more'")
+    assert _accept(ddr).endswith("`brain owner set goals.short 'rest more'`")
 
 
 def test_what_powershell_drops_between_quotes_is_not_proposed(ada, capsys):
@@ -169,23 +170,46 @@ def test_a_card_removed_under_the_command_is_not_made_again(ada, capsys, monkeyp
     assert code == 2 and "cannot be written" in err and not f.exists()
 
 
-@pytest.mark.parametrize("now", [None, b"\xff\xfe"])
-def test_a_card_gone_or_damaged_between_its_two_reads_is_refused(ada, capsys, monkeypatch, now):
-    f, before = ada / owner.CARD, owner.read_card(ada)
-    f.unlink() if now is None else f.write_bytes(now)
-    monkeypatch.setattr(owner, "read_card", lambda root: before)
-    code, _, err = _run(ada, capsys, "owner", "set", "goals.short", "rest")
-    assert code == 2 and "changed since it was read" in err
+@pytest.mark.parametrize("saved", [
+    "goals:\n  short: her own new goal\n", "goals:\n  short: open\nconstraints:\n- no call\n",
+    "goals:\n  short: open   # soon\n", "goals:\n"])
+def test_a_save_while_the_card_is_judged_is_seen(ada, capsys, monkeypatch, saved):
+    """The card is read once: a save after that read is not the text that is compared, whatever it changes."""
+    f, load = _card(ada, "goals:\n  short: open\n"), owner._load
+    seen = []
+
+    def slow(*args, **kwargs):
+        doc = load(*args, **kwargs)
+        if not seen:
+            seen.append(f.write_text(HEAD + saved, encoding="utf-8", newline="\n"))
+        return doc
+    monkeypatch.setattr(owner, "_load", slow)
+    code, out, err = _run(ada, capsys, "owner", "set", "goals.short", "rest")
+    assert code == 2 and out == "" and "changed since it was read: run the command again" in err
+    assert f.read_text(encoding="utf-8") == HEAD + saved
 
 
-def test_a_card_that_changes_between_its_two_reads_is_refused(ada, monkeypatch):
-    """The data say an empty goals, the text a mapping: no TypeError reaches the owner."""
-    _card(ada, "goals:\n")
+def test_a_card_that_is_there_again_after_its_read_failed_is_to_be_read_again(ada, monkeypatch):
     before = owner.read_card(ada)
-    _card(ada, "goals:\n  mid: two apprentices\n")
+    (ada / owner.CARD).unlink()
     monkeypatch.setattr(owner, "read_card", lambda root: before)
-    with pytest.raises(owneredit.EditError, match="by hand"):
+    with pytest.raises(owneredit.EditError, match="changed since it was read"):
         owneredit.edit(ada, "goals.short", ["rest"], TODAY)
+
+
+def test_a_card_that_is_not_utf_8_is_said_and_left_as_it_is(ada, capsys):
+    f = ada / owner.CARD
+    f.write_bytes(HEAD.encode() + b"way_of_working: caf\xe9\n")
+    code, _, err = _run(ada, capsys, "owner", "set", "goals.short", "rest")
+    assert code == 2 and "not readable YAML (UnicodeDecodeError)" in err and b"caf\xe9" in f.read_bytes()
+
+
+def test_data_that_do_not_fit_the_text_are_refused(ada):
+    """No TypeError reaches the owner, whatever the two readers of a card make of it."""
+    _card(ada, "goals:\n")
+    with pytest.raises(owneredit.EditError, match="by hand"):
+        owneredit._changed(owner.read_card(ada), HEAD + "goals:\n  mid: two apprentices\n",
+                           [(["goals", "short"], "rest", None)])
 
 
 # --- a tab in the card ---
@@ -293,12 +317,12 @@ def test_a_confirmation_of_the_priority_is_one_question_from_a_day_to_the_next(a
     assert _run(ada, capsys, *ask)[0] == 0
     [(_, ddr)] = decisions.load(ada)
     assert "set it to the day the owner accepts?" in ddr["question"] and "2026-01-15" not in ddr["question"]
-    assert "« 2026-01-01 »" in ddr["question"] and _accept(ddr).endswith("brain owner set priority.set today")
+    assert "« `2026-01-01` »" in ddr["question"] and _accept(ddr).endswith("`brain owner set priority.set today`")
     _on(monkeypatch, 16)
     code, _, err = _run(ada, capsys, *ask)
     assert code == 2 and "already asked" in err and len(decisions.load(ada)) == 1
     assert _run(ada, capsys, "owner", "propose", "priority.set", "2026-01-10", "--why", "x")[0] == 0   # a given day
-    assert any("« 2026-01-10 »" in d["question"] for _, d in decisions.load(ada))
+    assert any("« `2026-01-10` »" in d["question"] for _, d in decisions.load(ada))
 
 
 # --- a priority whose day is wrong ---

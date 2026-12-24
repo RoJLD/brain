@@ -437,8 +437,7 @@ class AnswerScreen(ModalScreen):
         with VerticalScroll(id="answer"):
             yield Label(Text(self.title_text, style="bold"))
             yield Label("Pick one or more options" if self.a.multi else "Pick one option", classes="field")
-            labels = [Text(f"{o['label']}" + (f": {' '.join(o['consequences'].split())}" if o.get("consequences")
-                                              else "")) for o in self.a.options]
+            labels = [Text(detail.option_text(o)) for o in self.a.options]
             if self.a.multi:
                 for i, label in enumerate(labels):
                     yield Checkbox(label, id=f"opt-{i}")

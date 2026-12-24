@@ -231,7 +231,7 @@ would, and records a pending decision in the brain that holds the card (`brain d
 
 | Option | What follows |
 |---|---|
-| Accept | for a field, the owner runs the `brain owner set` line the option gives, one that bash and PowerShell read alike, else one for each; for a section, no command writes it: the owner writes the line in the section's file, or a session does by a pull request |
+| Accept | for a field, the owner runs the `brain owner set` line the option gives, one that bash and PowerShell 7 read alike, else one for each, PowerShell's first; for a section, no command writes it: the owner writes the line in the section's file, or a session does by a pull request |
 | Edit | the answer's free text gives the value to write instead |
 | Reject | nothing changes |
 
@@ -241,14 +241,23 @@ own card, which `set`, `propose` and `brain check` read and change there, even w
 `$BRAIN_PERSONAL` or `$CLAUDE_BRAIN_DIR` names the main checkout. The same question is not asked twice while it
 waits; `propose priority.set today` asks for the day the owner accepts, so it is one question from one day to the next.
 
+**Copy the line from `brain decision view`** (or the queue's page, `notes/decision_queue.md`), without the backquotes
+around it, never from the record's own file: YAML doubles the quotes of a text there and folds a long line.
+
 **Nothing hidden in the line.** `propose` refuses, for a field or a section, a value that holds a character a terminal
 acts on or does not show, and names it (`U+202E (RIGHT-TO-LEFT OVERRIDE)`): a control character, a tab and a line break
 included, a mark that turns the text's direction, one that Unicode calls ignorable (the zero-width ones, the fillers,
 the variation selectors, the tags). One joiner (U+200C, U+200D) or one selector (U+FE0E, U+FE0F) beside a character
 outside ASCII passes, since Persian and the emojis need them; an emoji made of tags (the flag of Scotland) does not.
-`--%` alone is refused too: PowerShell 7 drops it even
-between quotes. Spaces are not judged: a view of the queue may show several as one. `set`, which the owner types, takes
-a text of several lines.
+`--%` alone is refused too: PowerShell 7 drops it even between quotes. Spaces are not judged: a view of the queue may
+show several as one. `--why` and `--item` are refused in the same way, since an escape sequence there rewrites the line
+above it on the screen; the why keeps its line breaks and tabs. `set`, which the owner types, takes a text of several
+lines.
+
+Any session may write any text with `brain decision ask`, and the question quotes the card's present value, so
+`brain decision view`, `pending` and `batch`, the questions `batch` gives the question tool and the cockpit's details
+write each of these characters as its code, `[U+001B]` (`brain/termtext.py`), and send none to the terminal. The value and the line stand in Markdown code spans: a rendered page
+hides no tag nor comment of them.
 
 Named after a section of the dossier (`brain owner propose home "the shed leaks" --why ...`), it proposes a line for
 that section, in the repo that holds the dossier. **A confidential section is refused**, by its floor, by the class its
