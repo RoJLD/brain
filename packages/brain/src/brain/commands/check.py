@@ -26,7 +26,8 @@ USAGE = """\
                         docs/views.md), members.yaml and the owner-decides answers' signatures (brain identity:
                         warnings, errors under config.json identity.require_signed; nothing without members.yaml,
                         docs/identity.md), a text of the brain restating another (config.json overlap: a warning,
-                        docs/overlap.md), then research_graph check (given
+                        docs/overlap.md), a priority of the owner's card set more than 14 days ago, in the brain that
+                        holds the card (a warning, docs/owner.md), then research_graph check (given
                         the project's other repos' checkouts, where the anchors of their Doc, Test and Workflow nodes are read); --all: every
                         project's, then the registry
                         (its keys, repos, stacks, code_index), the tier registry (every capability and stack declares
@@ -93,6 +94,10 @@ def _cmd_check(args, root: Path) -> int:
                 print(f"warning: {line}")
     if neutral.applies(root):   # a text of the brain restated in another, whatever the branch (wi-brain-rule-overlap)
         for line in overlap.check_lines(root):
+            print(f"warning: {line}")
+    from .. import owner
+    if owner.is_home(root):   # the owner's priority of the moment, too old to push back on (wi-brain-owner-commands)
+        for line in owner.check_lines(root, owner.today()):
             print(f"warning: {line}")
     return rc
 
