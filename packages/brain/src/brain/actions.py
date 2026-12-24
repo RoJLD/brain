@@ -48,7 +48,9 @@ COMMIT_MAX_AGE_S = 900
 HOOK_S = 20.0  # the live hook's lookups, all together (_Waits.share): under the 30 s its harness gives it
 PART_S = 4.0  # an operation's part of them at a second try, at least: two lookups of a slow git, which a tag needs
 REPLAY_S = 120.0  # one lookup for a transcript read afterwards: a loaded machine took over 5 s, no session waits
-TOP = ":(top)"  # a path read from the top of the checkout, whatever the folder git runs in
+# a path read from the top of the checkout, whatever the folder git runs in; a decision log is looked for in that folder
+# too, since a project may sit in a folder of its repo
+TOP = ":(top)"
 LATE_MAX = 3  # late lookups in a row in one folder: its next ones get their usual time (a disk gone, not slow)
 LATE_TOTAL_S = 900.0  # what the late lookups of a run may cost in all: past it, every one gets its usual time
 _SEP_RE = re.compile(r"&&|\|\||;|\||\n")
@@ -319,7 +321,7 @@ def added_adrs(d: str | Path, sha: str) -> list[dict]:
     from research_graph import fragments as frags
     out = []
     for fname, kind in (("notes/decisions.md", "adr"), ("notes/scientific_decisions.md", "sdr")):
-        diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", TOP + fname))
+        diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", TOP + fname, fname))
         for line in diffs.lines(diffs.parse(diff), "+"):
             m = _ADR_HEAD_RE.match(line)
             if m:
@@ -327,7 +329,7 @@ def added_adrs(d: str | Path, sha: str) -> list[dict]:
                 out.append({"id": f"{kind}-{date}-{slug(title) if title else 'entry'}", "title": title[:120],
                             "file": fname})
         folder = fname[:-3] + "/"
-        added = git(d, "show", "--format=", "--name-only", "--diff-filter=A", sha, "--", TOP + folder)
+        added = git(d, "show", "--format=", "--name-only", "--diff-filter=A", sha, "--", TOP + folder, folder)
         for rel in (x.strip() for x in (added or "").splitlines()):
             frag = frags.from_text(Path(rel), git(d, "show", f"{sha}:{rel}") or "") if rel.endswith(".md") else None
             if frag is not None and frag.heading:
@@ -497,8 +499,9 @@ def completed(ar: dict, dirs: list[Path], sure: bool = True) -> list[dict]:
     d = next((d for d in dirs if git(d, "rev-parse", "--verify", "-q", f"{ar['sha']}^{{commit}}")), None)
     if d is None and not sure:
         raise GitTimeout(f"commit {ar['sha'][:10]}: the checkouts of {ar['repo']} not all named in time")
-    if d is None or not git(d, "show", "--format=", "--name-only", ar["sha"], "--", f"{TOP}*nodes/*.yaml",
-                            f"{TOP}notes/decisions*", f"{TOP}notes/scientific_decisions*"):
+    logs = ("notes/decisions*", "notes/scientific_decisions*")
+    if d is None or not git(d, "show", "--format=", "--name-only", ar["sha"], "--", f"{TOP}*nodes/*.yaml", *logs,
+                            *(TOP + log for log in logs)):
         return [ar]
     meta = {**ar["session"], "session_id": ar["session"]["id"]}
     return _commit_ars(d, ar["sha"], parse_ts(ar["at"]), ar.get("subject", ""), ar.get("branch", ""), meta,
@@ -745,15 +748,15 @@ def _in_time(op: dict, ars_of, history: History | None, replay: bool) -> tuple[l
 
 def _in_turn(ops: list[dict], look, waits: _Waits) -> list[tuple[list[dict], GitTimeout | None]]:
     """``look(op)`` for each operation, in their order. When they share their time (the live hook), one that is late
-    puts off those of its kind in its folder, which would be late too in so short a part, and every commit after it,
-    which could spend all the time on its items. All of them are then looked up once more in the time left, with parts
-    long enough for a tag: after the others, a commit that is recorded already, whose items the backfill gives, and
-    what is in a folder late again."""
+    puts off, in its folder, those of its kind, which would be late too in so short a part, and the commits, which could
+    spend all the time on their items. All of them are then looked up once more in the time left, with parts long enough
+    for a tag: after the others, a commit that is recorded already, whose items the backfill gives, and what is in a
+    folder late again."""
     got: list = [None] * len(ops)
     late: set[tuple] = set()
     for i, op in enumerate(ops):
         waits.share(len(ops) - i)
-        if (op["op"], op["dir"]) not in late and not (late and op["op"] == "commit"):
+        if (op["op"], op["dir"]) not in late and not (op["op"] == "commit" and op["dir"] in (d for _, d in late)):
             got[i] = look(op)
             if got[i][1] and waits.end is not None:
                 late.add((op["op"], op["dir"]))

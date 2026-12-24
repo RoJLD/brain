@@ -617,6 +617,27 @@ def test_a_commit_made_in_a_folder_of_the_repo_has_its_items_and_its_adr(git_rep
     assert [a["kind"] for a in actions.completed(bare, [git_repo / "src"])] == ["commit", "adr"]
 
 
+@pytest.mark.parametrize("ran", [".", "src", "apps/one"])
+@pytest.mark.parametrize("log", ["notes/decisions.md", "apps/one/notes/decisions.md", "notes/decisions/adr-x.md",
+                                 "apps/one/notes/decisions/adr-x.md"])
+def test_an_adr_is_found_in_the_repos_log_and_in_the_log_of_the_folder_git_ran_in(git_repo, ran, log):
+    """A project may sit in a folder of its repo, with a decision log of its own; the commit touches the log alone."""
+    f = git_repo / log
+    for d in (f.parent, git_repo / "src", git_repo / "apps" / "one"):
+        d.mkdir(parents=True, exist_ok=True)
+    head = "---\nformat: 1\nkind: adr\nat: 2026-10-30T10:00:00Z\n---\n" if f.name == "adr-x.md" else ""   # a fragment
+    f.write_text((f.read_text(encoding="utf-8") if f.is_file() else head)
+                 + "\n## 2026-10-30 — Decide it (ADR)\n\nBody.\n", encoding="utf-8")
+    run_git(git_repo, "add", "-A")
+    run_git(git_repo, "commit", "-qm", "Decide it")
+    here, found = git_repo / ran, log.startswith("notes/") or ran == "apps/one"
+    live = actions.from_tool_call("git commit -qm 'Decide it'", here, {}, META)
+    assert [a["kind"] for a in live] == ["commit", *["adr"] * found]
+    later = actions.completed(live[0], [here.resolve()])   # the hook's AR, when it had no time for the rest
+    assert [a["kind"] for a in later] == ["commit", *["adr"] * found]
+    assert all(a["adr"]["title"] == "Decide it (ADR)" for a in [*live[1:], *later[1:]])
+
+
 def test_a_name_git_failed_to_give_is_asked_again(git_repo, monkeypatch, brain_home):
     """An error, not a lateness: the folder's name stands for one operation, not for the call."""
     _commit_tag_push(git_repo)
@@ -742,6 +763,15 @@ def _timed_by_folder(monkeypatch, dead, healthy):
     spent = timed_git(monkeypatch, lambda what, n: cost["now"])
     monkeypatch.setattr(actions, "git", git)
     return spent
+
+
+def test_a_commit_does_not_wait_for_another_folder(git_repo, tmp_path, monkeypatch, brain_home):
+    """Four folders hang and spend their parts; the commit that follows has its own, in a folder with nothing late."""
+    _commit_tag_push(git_repo)
+    dead = [git_init(tmp_path / f"dead{i}") for i in range(4)]
+    _timed_by_folder(monkeypatch, dead, [0.1])
+    ars = _live(git_repo, " && ".join([*(f"git -C '{d.as_posix()}' tag x" for d in dead), "git commit -qF m.txt"]))
+    assert [a["kind"] for a in ars] == ["commit"] and ars[0]["items"] == ["wi-a"]
 
 
 def test_a_folder_that_hangs_twice_goes_after_the_others(git_repo, tmp_path, monkeypatch, brain_home):

@@ -598,6 +598,37 @@ def test_a_commit_is_read_from_the_top_of_its_checkout(store, machine, git_repo,
     assert _items(root) == [["wi-a"]]
 
 
+def test_a_silent_checkout_is_asked_once_for_all_its_commits(store, machine, git_repo, monkeypatch, tmp_path,
+                                                              brain_home):
+    """Each of them could wait for it in vain: 5 s and more apiece."""
+    root = _root(store)
+    other = _two_registered(git_repo, tmp_path, monkeypatch, "https://github.com/RoJLD/demo.git")
+    _quiet_session(machine)
+    for i in range(8):
+        _bare(root, git_repo, brain_home, session=QUIET, sha=f"{i}" * 40)
+    _bare(root, git_repo, brain_home, session=QUIET)   # and one that the other checkout holds
+    late = _late_in(monkeypatch, (other, "remote"), (other, "rev-parse"))
+    asked, git = [], actions.git
+    monkeypatch.setattr(actions, "git", lambda d, *a, **k: (asked.append((Path(d), *a)), git(d, *a, **k))[1])
+    report = backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a", "wi-b"]] and report["2026-10"]["ar-late"] == 9   # with the scratch repo's
+    assert len([x for x in asked if x[:2] == (other, "rev-parse") and "--verify" in x]) == 1
+    late.clear()
+    backfill.run(root, now=NOW)
+    assert len(_items(root)) == 9
+
+
+def test_a_run_that_leaves_nothing_does_not_ask_for_another(store, machine, git_repo, monkeypatch, tmp_path):
+    root = _root(store)
+    other = _two_registered(git_repo, tmp_path, monkeypatch, "https://github.com/RoJLD/other.git")
+    _late_in(monkeypatch, (other, "remote"))
+    report = backfill.run(root, now=NOW)
+    report["2026-10"].pop("ar-late", None)
+    report["2026-10"].pop("sr-late", None)
+    text = backfill.format_report(report)
+    assert "git too slow, nothing left out: git remote in " in text and "run it again" not in text
+
+
 def test_an_action_already_recorded_is_not_left_to_the_next_run(store, machine, git_repo, monkeypatch, tmp_path,
                                                                 brain_home):
     root = _root(store)

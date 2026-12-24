@@ -272,7 +272,8 @@ class _Backfill:
     def _complete(self, found_ars: list[list[dict]], named: dict[str, list[Path]], history: actions.History) -> None:
         """The commits the hook recorded without items, not in the records yet, completed in place from their repo: a
         known one (``named``), else one a command of the transcripts ran in. One git is still too slow for, or whose
-        repo may be the one it did not name in time (its own files do not say either), is left to a later run."""
+        repo may be the one it did not name in time (its own files do not say either), is left to a later run. A
+        checkout named by its files alone is asked first, once for all its commits, whether git answers there."""
         bare = [(ars, a) for ars in found_ars for a in ars if a["kind"] == "commit" and a.get("source") == "hook"
                 and a.get("sha") and not a.get("items") and a["id"] not in self.have_ids and a.get("repo")]
         tops, late = history.tops() if bare else ([], [])
@@ -282,15 +283,20 @@ class _Backfill:
                 named[history.name(top)].append(top)
             except actions.GitTimeout:
                 late.append(top)
+        silent = set()
         for d in dict.fromkeys(late):
             name = actions.name_in_files(d)
             sure = sure and bool(name)
-            if name:
-                named[name].append(d)
+            if name in {a["repo"] for _, a in bare}:
+                try:
+                    actions.git(d, "rev-parse", "--verify", "-q", "HEAD")
+                    named[name].append(d)
+                except actions.GitTimeout:
+                    silent.add(name)
         for ars, a in bare:
             i = ars.index(a)
             try:
-                ars[i:i + 1] = actions.completed(a, named.get(a["repo"], []), sure)
+                ars[i:i + 1] = actions.completed(a, named.get(a["repo"], []), sure and a["repo"] not in silent)
             except actions.GitTimeout as exc:
                 del ars[i]
                 history.late.append(actions.Late(a["at"], "commit", str(exc)))
@@ -410,7 +416,8 @@ def format_report(report: dict[str, Counter], dry_run: bool = False) -> str:
                     if total["sr-stale"] else ""))
     late = getattr(report, "late", [])
     if _left(total) or late:
-        lines.append(f"git too slow: {_left(total) or 'nothing'} left to the next run (run it again): "
+        lines.append((f"git too slow: {_left(total)} left to the next run (run it again): " if _left(total) else
+                      "git too slow, nothing left out: ")
                      + "; ".join(late[:LATE_SHOWN]) + (f"; and {len(late) - LATE_SHOWN} more"
                                                        if len(late) > LATE_SHOWN else ""))
     return "\n".join(lines)
