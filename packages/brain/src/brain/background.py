@@ -297,12 +297,13 @@ def read(session_id: str) -> list[dict]:
 _LAUNCH = (b"ackgroundTaskId", b"async_launched", b'"agentId"', b'"Monitor"')   # a result that names a task
 _MARKS = (*_LAUNCH, b"<task-notification>", b'"TaskStop"', b'"KillShell"', b'"SendMessage"', b'"SessionStart"')
 _CD_RE = re.compile(r"^\s*cd\s+(?:\"[^\"]*\"|'[^']*'|\S+)\s*(?:&&|;)\s*")
-_QUOTED_RE = re.compile(r"<(summary|event|result)>.*?</\1>", re.S)   # what a notification quotes: never read
+_QUOTED_RE = re.compile(r"<(summary|event|result)>.*?(?:</\1>|\Z)", re.S)   # what a notification quotes: never read
 # a notification's own head: its task, then its status, never what its result or its event quotes
 _NOTE_RE = re.compile(r"<task-notification>\s*<task-id>([^<]+)</task-id>(?:\s*<(?!status>|summary>|event>|result>)[a-z-]+>"
                       r"[^<]*</[a-z-]+>)*\s*<status>(\w+)</status>")
-_SECRET_NAME_RE = re.compile(r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api.?key|credential|bearer|basic)s?[\"']?\s*[=: ]\s*\S*\d"
-                             r"|://[^/\s]*@", re.I)   # « password: x1 », « token x9 »
+# a secret's name in a description, or a word shaped like one: what stands beside it may be its value
+_SECRET_NAME_RE = re.compile(r"\b(?:password|passwd|passphrase|passcode|pwd|mdp|mots? de passe|secrets?|token|tokens(?=\s*[=:])|api[ _-]?keys?|"
+                             r"keys?|cl[ée]s?|credentials?|bearer)\b|://[^/\s]*@|\b(?=\w*\d)(?=\w*[a-z])\w{16,}", re.I)
 CLOCK_S = 300.0         # a task launched this little before the machine's start may be after it: its clock was set
 NOTES_MAX = 64 * 1024   # a notification's characters read: its head comes first
 SPREAD = 3   # the earlier runs of a kind whose longest took this many times the shortest: a range is said, no usual time
@@ -324,6 +325,7 @@ SUBCOMMANDS = frozenset("""add all api apply audit bench build cache check check
     issue item lint list log logs login logout merge night plan pr preview pull push rebase refresh release render rerun restore
     review run scan serve sessions ship show src start status stop submodule sync tag test tests train typecheck unit up update
     usage vet view views watch workflow worktree""".split())
+INTERPRETERS = frozenset("bash bun deno node perl powershell pwsh py python python3 ruby sh tsx uv zsh".split())   # they run a file
 A_COMMAND = "a command"        # one of which nothing may be shown
 _SCRIPT_RE = re.compile(r"[\w][\w.-]{0,40}\.(?:py|sh|ps1|js|mjs|cjs|ts|cmd|bat)")
 _NUMBER_RE = re.compile(r"[\d.]+[smhd]?")
@@ -357,7 +359,7 @@ def _shown(command: str) -> str:
             else:
                 said.append([low])
             follows = low not in FILTERS
-        elif _SCRIPT_RE.fullmatch(name):
+        elif _SCRIPT_RE.fullmatch(name) and (follows and said[-1][0] in INTERPRETERS or word.startswith(("./", "../"))):
             said, follows = (said[:-1] + [[*said[-1], name]] if follows and said else [*said, [name]]), False
         elif follows and (low in SUBCOMMANDS and "/" not in word or word == "-m" and said[-1][-1].startswith("py")):
             said[-1].append(low)
@@ -501,7 +503,7 @@ def _lost(rec: dict) -> bool:
     """A recorded process that is gone: another boot's, not alive, or its pid another process's since. A start that
     cannot be read says nothing."""
     pid, boot = rec.get("pid"), boot_id()
-    if sys.platform == "win32" or not isinstance(pid, int) or pid <= 1:   # no pid is recorded there
+    if sys.platform == "win32" or not isinstance(pid, int) or not 1 < pid < 2 ** 31:   # no pid is recorded there
         return False
     if rec.get("boot") and boot and rec["boot"] != boot or not alive(pid):
         return True

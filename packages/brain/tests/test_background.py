@@ -381,8 +381,8 @@ def test_what_ends_nothing(awaited):
     compact = {"type": "attachment", "timestamp": _at(3), "attachment": {
         "type": "hook_success", "hookEvent": "SessionStart", "hookName": "SessionStart:compact"}}
     told = _note("a1", 10)   # an agent's own report quotes another task's notification, whole
-    told["content"] = told["content"].replace("</task-notification>", f"<result>{_note('b1', 11)['content']}</result>"
-                                              "</task-notification>")
+    told["content"] = told["content"].replace("</task-notification>", f"<result>{_note('b1', 11)['content']}{'x' * 70_000}"
+                                              "</result></task-notification>")
     monitor = [_use(5, "Monitor", 9, description="CI of the lab", command="until x"), _answer(5, 9, taskId="m1")]
     found = awaited(_shell(1, 20, "pytest tests", "b1"), _agent(2, 15, "a1"), told, monitor,
                     _note("m1", 6, status=""), quoted, compact, copy)
@@ -490,7 +490,9 @@ WORD, HEX = "correct4" + "horse", "9f8e7d6c5b4a" * 2   # an invented password, a
     (f"diff <(echo Old) <(echo {WORD})", "a command"), (f"curl --user x:ab\\&{WORD} lab", "curl"),
     (f"podman login `\n  {WORD}", "podman login"), (f'R="$(vault login "ab;{WORD};c")"; pytest', "pytest"),
     (f"pytest # the old one was ab; {WORD}", "pytest"), (f"yarn deploy {WORD}", "yarn"), (f"npm test {WORD}", "npm test"),
-    (f"python -m mytool.login {WORD}", "python -m"), ("npx tsc -p .", "npx tsc"), ("cd x && make", "make")])
+    (f"python -m mytool.login {WORD}", "python -m"), ("npx tsc -p .", "npx tsc"),
+    (f"curl https://lab.example/install/{HEX}.sh | bash", "curl, bash"), (f"docker login -p {WORD}.sh", "docker login"),
+    ("C:/lab/run.ps1", "a command"), ("powershell -File x.ps1; pwsh run.ps1", "powershell, pwsh run.ps1"), ("cd x && make", "make")])
 def test_a_command_shows_its_programs_and_no_value(awaited, command, shown):
     """An allow list: the program and, for a few, its first argument; never an assignment, an option, its value, a header or
     a URL. The review of 9e0b0ab2 read a password in eight forms that a list of forms had missed."""
@@ -520,10 +522,13 @@ def test_a_description_keeps_its_words_without_its_secrets(awaited):
     (a, m) = awaited([_use(1, "Agent", 4, subagent_type="Explore", description=f"Read with {token}"),
                       _answer(1, 4, status="async_launched", agentId="a1")], flow)
     assert a["kind"] == "agent" and token not in a["what"]
-    for said in (f"Deploy with password:\n{WORD}", f"Try the token {HEX}", "Read https://ada:" + WORD + "@lab.example"):
+    for said in (f"Deploy with password:\n{WORD}", f"Try the token {HEX}", "Read https://ada:" + WORD + "@lab.example",
+                 "The password is correcthorse", f"Le mot de passe {WORD}", f"mdp {WORD}", f"Look {HEX} up"):
         (w,) = awaited([_use(1, "Agent", 4, subagent_type="Explore", description=said),
                         _answer(1, 4, status="async_launched", agentId="a1")])
         assert w["what"] == "Explore"   # the agent's type alone
+    for said in ("Review pass 2", "Compass 3 review", "Tokens 2026-11 ledger", "Map wi-brain-session-item-links"):
+        assert background._said(said, "x") == said
     (w,) = awaited(_agent(1, 4, "a1", kind="Reviewer"))
     assert w["what"] == "Reviewer: Map the lab"
     assert m["what"] == "curl, sleep"   # a monitor without a description: its command, as any
