@@ -12,7 +12,8 @@ section: Fixes
 - The capture hook, on a slow machine, records more of the tags and pushes of a call that has many. One that is late
   puts off those like it in the same folder; they are then looked up with four seconds each at least while time
   remains, and git is asked for a repo's name once. Of twelve tags at two seconds a lookup, none was recorded; eight
-  are now.
+  are now. A commit made in a folder of the repo is captured with its items and its ADRs, which were looked for under
+  that folder only.
 - When git is too slow to name a repo, the capture hook applies the `insteadOf` of the user's git configuration (and of
   the files it includes) to what the repo's own files say, and gives no name when it may be another one.
 - `brain decision answer --batch`: a blank answer no longer names an option whose label is the marker alone, and two

@@ -603,6 +603,34 @@ def test_a_configuration_only_git_can_read_gives_no_name(git_repo, user_git, tex
     assert actions.name_in_files(git_repo) == ""
 
 
+def test_a_commit_made_in_a_folder_of_the_repo_has_its_items_and_its_adr(git_repo):
+    work, log = git_repo / "notes" / "graph" / "nodes" / "work.yaml", git_repo / "notes" / "decisions.md"
+    work.write_text(work.read_text(encoding="utf-8").replace("priority: P1", "priority: P0"), encoding="utf-8")
+    log.write_text((log.read_text(encoding="utf-8") if log.is_file() else "# Decisions\n")
+                   + "\n## 2026-10-30 — Raise it (ADR)\n\nBody.\n", encoding="utf-8")
+    (git_repo / "src").mkdir()
+    run_git(git_repo, "add", "-A")
+    run_git(git_repo, "commit", "-qm", "Raise it")
+    commit, adr = actions.from_tool_call("git commit -qm 'Raise it'", git_repo / "src", {}, META)
+    assert commit["items"] == ["wi-a"] and adr["adr"]["title"] == "Raise it (ADR)"
+    bare = {k: v for k, v in commit.items() if k != "items"}
+    assert [a["kind"] for a in actions.completed(bare, [git_repo / "src"])] == ["commit", "adr"]
+
+
+def test_a_name_git_failed_to_give_is_asked_again(git_repo, monkeypatch, brain_home):
+    """An error, not a lateness: the folder's name stands for one operation, not for the call."""
+    _commit_tag_push(git_repo)
+    real, asked = actions.git, []
+
+    def git(d, *args, **kw):
+        if args[0] == "remote" and not asked:
+            return asked.append(d) or ""
+        return real(d, *args, **kw)
+    monkeypatch.setattr(actions, "git", git)
+    ars = _live(git_repo, "git tag t0 && git tag t1 && git tag t2", "t0", "t1", "t2")
+    assert [a["repo"] for a in ars] == ["repo", "RoJLD/demo", "RoJLD/demo"]
+
+
 def test_a_folder_that_cannot_be_looked_at_costs_its_own_action_alone(git_repo, monkeypatch, brain_home):
     command = _commit_tag_push(git_repo)
     slow_git(monkeypatch, {"remote": 500})

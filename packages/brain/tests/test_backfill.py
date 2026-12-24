@@ -466,11 +466,11 @@ def test_an_update_rewrites_a_grown_session_whole_rather_than_joining_it(store, 
 # --- the reviews' last findings (wi-brain-writers-review-lows)
 
 def _late_in(monkeypatch, *late):
-    """git's lookups of these (folder, command)s do not end in time; the list may be changed."""
+    """git's lookups that start as these (folder, command...)s do not end in time; the list may be changed."""
     real, late = actions.git, list(late)
 
     def git(d, *args, **kw):
-        if (Path(d), args[0]) in late:
+        if any((Path(d), *args)[:len(x)] == x for x in late):
             raise actions.GitTimeout(f"git {args[0]} in {d}: no answer in 120 s")
         return real(d, *args, **kw)
     monkeypatch.setattr(actions, "git", git)
@@ -569,6 +569,33 @@ def test_one_slow_run_costs_an_old_commit_nothing(store, machine, git_repo, monk
     late.clear()
     report = backfill.run(root, now=later)
     assert _items(root) == [["wi-a"]] and report["2026-10"]["ar-adr"] == 1 and report.late == []
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_a_commit_is_read_from_the_top_of_its_checkout(store, machine, git_repo, monkeypatch, tmp_path, brain_home,
+                                                       registered):
+    """A command ran in a folder of the repo, which git is once too slow to place: its files name the repo, and the
+    commit's items are not looked for under that folder."""
+    root = _root(store)
+    if registered:
+        _registered(monkeypatch, tmp_path, git_repo)
+    else:
+        run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    (git_repo / "src").mkdir()
+    work = git_repo / "notes" / "graph" / "nodes" / "work.yaml"   # the graph alone: no decision log
+    work.write_text(work.read_text(encoding="utf-8").replace("priority: P1", "priority: P0"), encoding="utf-8")
+    run_git(git_repo, "commit", "-qam", "Raise it")
+    t = machine / f"{QUIET}.jsonl"
+    t.write_text(_call(QUIET, "toolu_q1", "gh pr create --fill", str(git_repo / "src"), "2026-10-30T10:00:00Z",
+                       "2026-10-30T10:00:10Z", "https://github.com/RoJLD/demo/pull/3\n"), encoding="utf-8")
+    _old(t)
+    _in_ledger(brain_home, git_repo, "commit")
+    late = _late_in(monkeypatch, (git_repo / "src", "rev-parse", "--show-toplevel"), (git_repo, "remote"))
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a"]]
+    late.clear()
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a"]]
 
 
 def test_an_action_already_recorded_is_not_left_to_the_next_run(store, machine, git_repo, monkeypatch, tmp_path,

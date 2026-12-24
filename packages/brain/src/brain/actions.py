@@ -48,6 +48,7 @@ COMMIT_MAX_AGE_S = 900
 HOOK_S = 20.0  # the live hook's lookups, all together (_Waits.share): under the 30 s its harness gives it
 PART_S = 4.0  # an operation's part of them at a second try, at least: two lookups of a slow git, which a tag needs
 REPLAY_S = 120.0  # one lookup for a transcript read afterwards: a loaded machine took over 5 s, no session waits
+TOP = ":(top)"  # a path read from the top of the checkout, whatever the folder git runs in
 LATE_MAX = 3  # late lookups in a row in one folder: its next ones get their usual time (a disk gone, not slow)
 LATE_TOTAL_S = 900.0  # what the late lookups of a run may cost in all: past it, every one gets its usual time
 _SEP_RE = re.compile(r"&&|\|\||;|\||\n")
@@ -287,7 +288,7 @@ def make_ar(kind: str, key: str, at: str, meta: dict, source: str, tool_use_id: 
 
 def changed_items(d: str | Path, sha: str) -> list[str]:
     """WorkItem, Milestone and Spec ids whose node blocks a commit changed in any notes/graph/nodes/*.yaml."""
-    diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", "*nodes/*.yaml"))
+    diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", f"{TOP}*nodes/*.yaml"))
     items: list[str] = []
     lines_by_file: dict[str, list[int]] = {}
     for f in diffs.parse(diff):   # brain.diffs: the engine's one reader (a merge's combined diff included)
@@ -318,7 +319,7 @@ def added_adrs(d: str | Path, sha: str) -> list[dict]:
     from research_graph import fragments as frags
     out = []
     for fname, kind in (("notes/decisions.md", "adr"), ("notes/scientific_decisions.md", "sdr")):
-        diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", fname))
+        diff = git(d, *diffs.argv("show", "--format=", "-U0", sha, "--", TOP + fname))
         for line in diffs.lines(diffs.parse(diff), "+"):
             m = _ADR_HEAD_RE.match(line)
             if m:
@@ -326,7 +327,7 @@ def added_adrs(d: str | Path, sha: str) -> list[dict]:
                 out.append({"id": f"{kind}-{date}-{slug(title) if title else 'entry'}", "title": title[:120],
                             "file": fname})
         folder = fname[:-3] + "/"
-        added = git(d, "show", "--format=", "--name-only", "--diff-filter=A", sha, "--", folder)
+        added = git(d, "show", "--format=", "--name-only", "--diff-filter=A", sha, "--", TOP + folder)
         for rel in (x.strip() for x in (added or "").splitlines()):
             frag = frags.from_text(Path(rel), git(d, "show", f"{sha}:{rel}") or "") if rel.endswith(".md") else None
             if frag is not None and frag.heading:
@@ -418,15 +419,17 @@ def _named(d: Path) -> str:
     the :class:`GitTimeout` when they do not say it either."""
     waits = _WAITS.get()
     known = waits.names if waits else {}
-    if str(d) not in known:
-        try:
-            known[str(d)] = repo_name(d)
-        except GitTimeout:
-            name = name_in_files(d)
-            if not name:
-                raise
-            known[str(d)] = name
-    return known[str(d)]
+    if str(d) in known:
+        return known[str(d)]
+    try:
+        name = repo_name(d)
+    except GitTimeout:
+        name = name_in_files(d)
+        if not name:
+            raise
+    if "/" in name:   # a folder's name may stand for a git that failed: asked again
+        known[str(d)] = name
+    return name
 
 
 def _ref(folder: Path, name: str) -> str:
@@ -494,8 +497,8 @@ def completed(ar: dict, dirs: list[Path], sure: bool = True) -> list[dict]:
     d = next((d for d in dirs if git(d, "rev-parse", "--verify", "-q", f"{ar['sha']}^{{commit}}")), None)
     if d is None and not sure:
         raise GitTimeout(f"commit {ar['sha'][:10]}: the checkouts of {ar['repo']} not all named in time")
-    if d is None or not git(d, "show", "--format=", "--name-only", ar["sha"], "--", "*nodes/*.yaml", "notes/decisions*",
-               "notes/scientific_decisions*"):
+    if d is None or not git(d, "show", "--format=", "--name-only", ar["sha"], "--", f"{TOP}*nodes/*.yaml",
+                            f"{TOP}notes/decisions*", f"{TOP}notes/scientific_decisions*"):
         return [ar]
     meta = {**ar["session"], "session_id": ar["session"]["id"]}
     return _commit_ars(d, ar["sha"], parse_ts(ar["at"]), ar.get("subject", ""), ar.get("branch", ""), meta,
