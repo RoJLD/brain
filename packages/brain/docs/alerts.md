@@ -95,8 +95,8 @@ and `levels`, or it is the name of a YAML file, relative to the project's root, 
   project's `alerts:` setting is wrong. Neither is « no alert ».
 - `--notify` adds `notify`, the lines the pass printed.
 - `--fail-on LEVEL`: exit 1 when an alert of that level or above is open. Exit 0 is not « all is well »: a project not
-  found or in `error` counts as nothing, and a `--notify` pass that finds another one running is skipped, prints nothing
-  and exits 0.
+  found or in `error` counts as nothing, and a `--notify` pass that finds another one running is skipped: it says so on
+  stderr, prints nothing on stdout, not even the JSON, and exits 0.
 
 This document is the engine's own and carries no version: a program that must survive an upgrade reads the events and
 the state below, which do.
@@ -134,7 +134,8 @@ overwritten, and the pass sends nothing rather than send without a record):
  "_pass": {"at": "2026-12-20T08:30:00Z", "host": "workstation", "unset": [], "clock": {"boot": 1797750000, "awake": 5400}}}
 ```
 
-- one key per project, its open alerts by key and the time of its last pass;
+- one key per project, its open alerts by key and the time of its last pass; a run of spaces in an alert's key is
+  written `-`, and is read so in a state another tool left;
 - `_pass`: the machine's last pass: when, where, the notification variables that were not set, and the machine's clock:
   `boot`, when the machine started, in seconds since 1970; `awake`, how many seconds it has been awake since, sleep left
   out. The dead-man counts the awake time only, so a night asleep is not a silence; with `{}`, where the clock cannot be

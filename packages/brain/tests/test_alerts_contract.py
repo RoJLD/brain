@@ -214,6 +214,29 @@ def test_a_state_left_by_another_tool_is_read(home):
     assert alerts.state_load()["lab"]["last_pass"] == "2026-12-20T08:30:00Z"
 
 
+def test_a_state_whose_keys_hold_spaces_is_read_with_clean_ones(home, tmp_path, monkeypatch):
+    """Another tool's, or an engine's before the keys were cleaned: the alert is the same one, and closing it is written."""
+    was = {"level": "error", "since": "2026-12-20T08:00:00Z", "message": "cycle L4: error 7", "source": "events",
+           "subject": "cycle L4", "sent": "delivered"}
+    (home / "alerts").mkdir(parents=True)
+    (home / "alerts" / "state.json").write_text(json.dumps({"lab": {"open": {"error:cycle L4:7": was, "  ": was}}}),
+                                                encoding="utf-8")
+    sent = []
+    monkeypatch.setattr(alerts, "_send", lambda *a, **k: sent.append(a[4]) or "delivered")
+    a = alerts.Alert("lab", "error:cycle L4:7", "error", "events", "cycle L4", "cycle L4: error 7").to_json()
+    reg = {"lab": projects.Project(name="lab", root=tmp_path)}
+    alerts.notify_pass({"projects": [{"project": "lab", "found": True, "alerts": [a]}], "quick": False}, reg, now=NOW)
+    assert sent == [] and list(alerts.state_load()["lab"]["open"]) == ["error:cycle-L4:7"]
+    alerts.notify_pass({"projects": [{"project": "lab", "found": True, "alerts": []}], "quick": False}, reg, now=NOW)
+    assert sent == ["resolved: cycle L4: error 7"] and alerts.state_load()["lab"]["open"] == {}
+
+
+def test_a_checkout_that_cannot_be_read_keeps_its_alert_when_its_name_holds_a_space():
+    was = {"checkout:My-Repo": {"level": "warn", "message": "2 modified files", "since": "2026-12-20T08:00:00Z"}}
+    (a,) = alerts.checkout_alerts(LAB, [{"repo": "My Repo", "path": "x", "error": "slow"}], {}, was)
+    assert (a.key, a.level, a.message) == ("checkout:My-Repo", "warn", "2 modified files")
+
+
 # --- section 6: the replacement ---
 
 def _schedule(tmp_path, command: str) -> schedule.Schedule:
@@ -240,9 +263,9 @@ def test_the_dead_man_knows_the_pass_by_its_command_alone(tmp_path):
 
 def test_the_page_s_call_for_the_outbox_runs_as_written(home, monkeypatch, capsys):
     (call,) = re.findall(r"```python\n(.+?)```", DOC.read_text(encoding="utf-8"), re.S)
-    monkeypatch.setattr(projects, "load", lambda root=None: {})
-    monkeypatch.setattr(alerts.notify, "replay", lambda registry: [f"outbox: {len(registry)} project(s)"])
-    exec(textwrap.dedent(call), {})
+    with monkeypatch.context() as m:
+        m.setattr(projects, "load", lambda root=None: {})
+        m.setattr(alerts.notify, "replay", lambda registry: [f"outbox: {len(registry)} project(s)"])
+        exec(textwrap.dedent(call), {})
     assert capsys.readouterr().out == "outbox: 0 project(s)\n"
-    monkeypatch.undo()
     inspect.signature(alerts.notify.replay).bind({})   # the real one takes the registry alone

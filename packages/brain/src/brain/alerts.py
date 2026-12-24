@@ -1375,7 +1375,11 @@ def _state_shape(data: dict) -> str:
 def state(write: bool = False) -> stateio.State:
     """The alerts already sent and the last pass on this machine, under brain.stateio's policy (set aside only to
     write)."""
-    return stateio.load(state_dir() / "state.json", known=STATE_V, check=_state_shape, aside=write)
+    loaded = stateio.load(state_dir() / "state.json", known=STATE_V, check=_state_shape, aside=write)
+    for row in loaded.data.values():   # another tool's keys, or an older engine's: compared and recorded as an alert's are
+        if isinstance(row, dict) and isinstance(row.get("open"), dict):
+            row["open"] = {k: was for k, was in ((clean_key(key), was) for key, was in row["open"].items()) if k}
+    return loaded
 
 
 def state_load() -> dict:
