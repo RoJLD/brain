@@ -6,9 +6,7 @@ through the notification channels (brain.notify) per level. Every source is read
              missed passes against the task's cadence, killed, failed, disabled, a permanent task not running, and a
              task that ran without leaving its proof in the exec ledger (silent);
   ledger     the exec events of ``brain timed`` (brain.timing) as the proof of a task's runs, for a task the
-             scheduler does not run (``tasks: {name: {every, ledger}}``); a task whose schedule of the same name
-             (the project's ``schedules:``, brain.schedule) is declared for other machines alone is left to those,
-             unless its runs there are read here (:func:`tasks_here`);
+             scheduler does not run (``tasks: {name: {every, ledger}}``);
   stack      a watched stack (``watch: true``) or a stack the project names under ``alerts: stacks:`` DOWN or STALE;
   code-index a repo of the project's code index STALE, NOT INDEXED, MISSING or unreadable;
   audit      the audit debt above the counts of the project's written audit view (notes/audit.md);
@@ -92,6 +90,8 @@ Nothing leaves the machine without a ``notify:`` route (none until the owner has
 at the first pass that finds the variable set. Each pass also records itself (``_pass`` in the state: when, where,
 the unset variables): the dead-man of brain.schedule reads it, since a silent pass cannot report its own silence.
 The Task Scheduler is read on Windows only: elsewhere its folders are skipped, as with ``--quick``.
+A declared task whose schedule of the same name (the project's ``schedules:``, brain.schedule) names other machines is
+left to those, unless its runs there are read here (:func:`tasks_here`).
 
 The registry (projects.yaml), inline or a YAML file relative to the project's root::
 
