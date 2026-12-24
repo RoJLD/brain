@@ -2643,7 +2643,8 @@ out, ends the claim then.
 **Messages between agents and seats** (`brain msg`, `brain stream`; `brain.msg`, `brain.stream`; wi-brain-agent-threads,
 wi-brain-seat-stream, wi-brain-cross-account-channel; [docs/messages.md](docs/messages.md)). Each machine writes one
 branch of the planning repo's remote, `machines/<machine>`, and reads the others' by a fetch: one append-only JSONL file
-per writer and kind (`streams/msg/<writer>.jsonl`, `streams/beat/<writer>.jsonl`), kept here in a private bare repo
+per writer and kind (`streams/msg/<writer>.jsonl`, `streams/beat/<writer>.jsonl`, and `streams/allow/owner.jsonl`, the
+owner's lift of the usage guard for the account, written by `brain usage allow` alone), kept here in a private bare repo
 (`<BRAIN_HOME>/stream/<key>/repo.git`), pushed as a fast-forward (a branch moved on the remote is merged in, each file
 the union of both sides' lines). A message is a `brain.msg/v1` line: its headers in clear (`from`, stamped from the
 session's seat; `to`; `kind`; `subject`, `thread`, `item`; `at`), its body sealed with age to the message keys of the
@@ -3461,10 +3462,14 @@ Two of the PreToolUse hooks keep the owner's say over how sessions run (the runb
   `brain usage allow [--check NAME] [--hours H]` in the owner's own terminal (the guards refuse it to a session),
   which lifts the memory and session caps by default, a quota threshold or the wave quota gate's checks
   (`streams`, `wave_quota`) only by `--check`, a stale reading never; each allow and its end go to the guards ledger; or
-  `BRAIN_GUARD_ALLOW=usage` (`usage:CHECK` for one). Its decision takes under 50 ms for `Agent`, `Task` and
-  `Workflow`, and for `start_session` with the wave quota gate off; with it on, a `start_session` also reads the app's
-  sessions, the transcript folders once and the children's tails: ~40-70 ms measured on a machine of 204 app sessions
-  and a master of 5 children, bounded at 2 s.
+  `BRAIN_GUARD_ALLOW=usage` (`usage:CHECK` for one). An allow holds on the machine it is typed on; with
+  `usage.guard.allow_scope` `"account"`, its quota checks (`critical`, `warn`, `wave_quota`) and `--hours 0` hold on
+  the brain's other machines of the same account too, sent through the seat stream, signed, for 24 hours at most
+  ([`docs/guards.md`](docs/guards.md), « One lift for the account's machines »). Its decision takes under 50 ms for
+  `Agent`, `Task` and `Workflow`, and for `start_session` with the wave quota gate off (with `allow_scope` `"account"`
+  and only while a quota check holds, about 0.2 s more, and up to 3 s when it waits for a fetch, 5 s in all, a locked
+  ledger apart); with that gate on, a `start_session` also reads the app's sessions, the transcript folders once and the
+  children's tails: ~40-70 ms measured on a machine of 204 app sessions and a master of 5 children, bounded at 2 s.
 
 The quota conversion (`brain usage quota`) is per plan: only the readings of the plan in force (config.json
 `usage.plans`) count, and until the plan has 3 converted readings it says "uncalibrated", does not convert the week and

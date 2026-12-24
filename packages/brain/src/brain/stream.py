@@ -8,9 +8,10 @@ Its tree holds the streams, one append-only JSONL file per writer and kind::
   streams/<kind>/<writer>.jsonl
 
 ``<kind>`` is ``msg`` (the messages between agents, ``brain.msg/v1``: brain.msg) or ``beat`` (the heartbeats,
-``brain.beat/v1``: a seat, its session, its item, when it was last seen); ``quota`` and ``cost`` are kept for the
-quota readings and the cost buckets of the pools (wi-brain-quota-pools): a reader skips a kind it does not know. A
-``<writer>`` is the session that writes (its id), else ``<harness>-<account>`` of its seat: one writer per file. Every
+``brain.beat/v1``: a seat, its session, its item, when it was last seen) or ``allow`` (the account's lift of the usage
+guard, ``brain.allow/v1``: brain.accountlift, written by ``brain usage allow`` alone); ``quota`` and ``cost`` are kept
+for the quota readings and the cost buckets of the pools (wi-brain-quota-pools): a reader skips a kind it does not
+know. A ``<writer>`` is the session that writes (its id), else ``<harness>-<account>`` of its seat: one writer per file. Every
 line is a JSON object with its own ``v``; a line of a newer ``v``, or one this engine cannot parse, is skipped and
 counted, never rewritten. The lifecycle reports of LC-5 (``wi-brain-fleet-report-branch``) live beside, under
 ``reports/``: this module never touches another top folder.
@@ -37,18 +38,23 @@ them.
 
 **Reading.** :func:`fetch` reads every ``refs/heads/machines/*`` into ``refs/brain-stream/<machine>`` (pruned); the
 readers (:func:`records`) read this machine's local branch and every other machine's mirror. A line found on the
-branch of machine ``M`` whose ``seat`` (or ``from.seat``) names another machine is refused (:attr:`Read.refused`):
+branch of machine ``M`` whose ``seat`` (or ``from.seat``; an ``allow`` line's ``machine``) names another machine is
+refused (:attr:`Read.refused`):
 only ``M`` writes there, so the branch authenticates the machine part of the seat (spec § 3.6).
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
 import re
 import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -56,7 +62,7 @@ from pathlib import Path
 PREFIX = "machines"                    # the branch of a machine: refs/heads/machines/<machine>
 MIRROR = "refs/brain-stream"           # the local mirror of the remote's machine branches
 TOP = "streams"                        # the tree's folder of the streams (reports/ is LC-5's)
-KINDS = ("msg", "beat")                # the kinds this engine writes; quota and cost are the pools'
+KINDS = ("msg", "beat", "allow")       # the kinds this engine writes; quota and cost are the pools'
 RESERVED = ("quota", "cost")
 BEAT_V = 1
 GIT_TIMEOUT = 30
@@ -120,6 +126,31 @@ def fetch_minutes(cfg_data: dict | None = None) -> int:
 
 # --- git ---
 
+_UNTIL: contextvars.ContextVar[float | None] = contextvars.ContextVar("stream_until", default=None)
+
+
+@contextlib.contextmanager
+def within(seconds: float | None):
+    """Every git call of the block shares ``seconds``: each gets what is left of them, StreamError once they are spent
+    (a hook must answer whatever git does). None: each call has its own timeout."""
+    token = _UNTIL.set(None if seconds is None else time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _UNTIL.reset(token)
+
+
+def _left(timeout: float) -> float:
+    """``timeout``, or what is left of the block's time (:func:`within`) when that is less."""
+    until = _UNTIL.get()
+    if until is None:
+        return timeout
+    left = until - time.monotonic()
+    if left <= 0:
+        raise StreamError("git has no time left")
+    return min(timeout, left)
+
+
 def _env() -> dict:
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
@@ -130,7 +161,7 @@ def git(repo: Path, *args: str, data: bytes | str | None = None, env: dict | Non
         timeout: float = GIT_TIMEOUT, raw: bool = False) -> subprocess.CompletedProcess:
     """git in ``repo`` (a bare repo: ``--git-dir``), never a prompt nor a console window; bytes in and out (no
     newline translated), stdout decoded unless ``raw``. StreamError when git cannot run or does not answer in time."""
-    payload = data.encode("utf-8") if isinstance(data, str) else data
+    payload, timeout = data.encode("utf-8") if isinstance(data, str) else data, _left(timeout)
     try:
         r = subprocess.run(["git", f"--git-dir={repo}", *args], input=payload, capture_output=True, timeout=timeout,
                            env={**_env(), **(env or {})}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -197,36 +228,40 @@ def remote_url(root: Path | None, cfg_data: dict) -> str:
     if root is None:
         return ""
     try:
-        r = subprocess.run(["git", "-C", str(root), "remote", "get-url", name], capture_output=True, timeout=10,
-                           env=_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
+        r = subprocess.run(["git", "-C", str(root), "remote", "get-url", name], capture_output=True,
+                           timeout=_left(10), env=_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError, StreamError):
         return ""
     return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else ""
 
 
 def _public(url: str, cfg_data: dict) -> bool:
     """Whether ``url`` is one of the brain's public repos (config.json ``public.repos``, read from ``cfg_data``)."""
-    from . import public
-    slug = public.repo_slug(url).lower()
     pub = cfg_data.get("public") if isinstance(cfg_data, dict) else None
     repos = pub.get("repos") if isinstance(pub, dict) else None
-    return bool(slug) and slug in {r.lower() for r in repos or [] if isinstance(r, str)}
+    if not repos:   # a hook opens the store too: brain.public is imported only for a brain that has public repos
+        return False
+    from . import public
+    slug = public.repo_slug(url).lower()
+    return bool(slug) and slug in {r.lower() for r in repos if isinstance(r, str)}
 
 
-def open_store(root: Path | None = None, cfg_data: dict | None = None, machine_name: str = "") -> Store:
+def open_store(root: Path | None = None, cfg_data: dict | None = None, machine_name: str = "", *,
+               url: str | None = None, create: bool = True) -> Store:
     """This machine's store for the brain at ``root`` (its config.json's ``coordination.stream``): the bare repo
-    created on first use. StreamError for a public remote."""
+    created on first use, unless ``create`` is false. ``url``: the remote's, when the caller has it. StreamError for a
+    public remote."""
     from . import config, machine, paths
     if cfg_data is None:
         cfg_data = config.load(root).data
-    url = remote_url(root, cfg_data)
+    url = remote_url(root, cfg_data) if url is None else url
     if url and _public(url, cfg_data):
         raise StreamError("the stream's remote is a public repo: a stream names its machine, its seats and its "
                           "sessions, it lives on a private planning repo's remote (coordination.stream.remote)")
     sync = settings(cfg_data).get("sync")
     st = Store(paths.brain_home() / "stream" / key_of(url), url, machine_name or machine.name(),
                bool(url) and sync != "off")
-    if not (st.repo / "HEAD").is_file():
+    if create and not (st.repo / "HEAD").is_file():
         st.home.mkdir(parents=True, exist_ok=True)
         _ok(git(st.repo, "init", "--bare", "--quiet", str(st.repo)), "git init --bare (the stream's repo)")
     return st
@@ -347,14 +382,28 @@ def state(st: Store) -> dict:
 
 
 def _note(st: Store, **kw) -> None:
+    """The time of a push or a fetch in state.json, through a temporary file of this writer's own (several fetches may
+    end at once). The file is derived: one that cannot be written (held by another process on Windows, a full disk) is
+    tried again for a moment, then goes to errors.log; it never fails the push or the fetch that is done."""
     data = {**state(st), "v": 1, **kw}
     f = _state_file(st)
-    tmp = f.with_name(f.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, f)
+    tmp = f.with_name(f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    for left in (4, 3, 2, 1, 0):
+        try:
+            tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+            os.replace(tmp, f)
+            return
+        except OSError as exc:
+            if left:
+                time.sleep(0.02)
+                continue
+            from .capture import _log_error
+            _log_error("stream state", exc)
+    with contextlib.suppress(OSError):
+        tmp.unlink()
 
 
-def push(st: Store) -> Sync:
+def push(st: Store, timeout: float = 60) -> Sync:
     """This machine's branch pushed as a fast-forward (never a force). A refusal because the remote's branch moved
     merges it in (each file the union of both sides' lines) and pushes again, once. An unreachable remote is no
     error: :attr:`Sync.error` says why and the lines wait here."""
@@ -367,7 +416,7 @@ def push(st: Store) -> Sync:
         out.skipped = "nothing written on this machine yet"
         return out
     for attempt in (1, 2):
-        r = git(st.repo, "push", "--quiet", st.url, f"{st.branch}:{st.branch}", timeout=60)
+        r = git(st.repo, "push", "--quiet", st.url, f"{st.branch}:{st.branch}", timeout=timeout)
         if r.returncode == 0:
             out.pushed = True
             _note(st, pushed=iso(), pushed_sha=tip(st))
@@ -423,7 +472,7 @@ def _paths(st: Store, commit: str, kind: str = "") -> list[str]:
     return [p for p in r.stdout.splitlines() if p.endswith(".jsonl")] if r.returncode == 0 else []
 
 
-def fetch(st: Store) -> Sync:
+def fetch(st: Store, timeout: float = 60) -> Sync:
     """Every machine's branch of the remote into the local mirror (pruned), its time noted. An unreachable remote
     is no error: :attr:`Sync.error` says why, the mirror stays as the last fetch left it."""
     out = Sync()
@@ -431,7 +480,7 @@ def fetch(st: Store) -> Sync:
         out.skipped = "sync off (no remote, or coordination.stream.sync is off)"
         return out
     r = git(st.repo, "fetch", "--no-tags", "--prune", "--quiet", "--no-write-fetch-head", st.url,
-            f"+refs/heads/{PREFIX}/*:{MIRROR}/*", timeout=60)
+            f"+refs/heads/{PREFIX}/*:{MIRROR}/*", timeout=timeout)
     if r.returncode != 0:
         out.error = f"the remote could not be read ({_last(r.stderr) or 'git fetch'}): the last fetch stands"
         return out
@@ -470,7 +519,9 @@ class Read:
     refused: list[str] = field(default_factory=list)   # a line that names another machine's seat
 
 
-def _seat_machine(record: dict) -> str:
+def _seat_machine(record: dict, kind: str) -> str:
+    if kind == "allow":   # from the owner's terminal, no seat: it names its machine
+        return m if isinstance(m := record.get("machine"), str) else ""
     frm = record.get("from")
     s = frm.get("seat") if isinstance(frm, dict) else record.get("seat")
     return s.split("/", 1)[0] if isinstance(s, str) and "/" in s else ""
@@ -496,15 +547,16 @@ def records(st: Store, kind: str, newest: int = 0) -> Read:
                     continue
                 try:
                     rec = json.loads(raw.decode("utf-8"))
-                except (UnicodeDecodeError, ValueError):
+                except (UnicodeDecodeError, ValueError, RecursionError):   # RecursionError: nested past any use
                     out.skipped += 1
                     continue
                 if not isinstance(rec, dict) or not isinstance(rec.get("v"), int) or rec["v"] > 1:
                     out.skipped += 1
                     continue
-                sm = _seat_machine(rec)
+                sm = _seat_machine(rec, kind)
                 if sm != m:
-                    out.refused.append(f"{m}/{writer}: a line {rec.get('id') or ''} that names the seat of "
+                    rid = rec["id"] if isinstance(rec.get("id"), str) else ""
+                    out.refused.append(f"{m}/{writer}: a line {rid} that names the seat of "
                                        f"{sm or 'no machine'} on the branch of {m}: refused")
                     continue
                 out.lines.append((m, writer, rec))

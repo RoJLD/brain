@@ -1333,6 +1333,9 @@ optional):
   and `sessions`, less the coordinator's own session, and by `app_starts_per_message`. When the app changes its limits,
   the owner changes these two.
 
+`allow_scope` (`machine`, the default, or `account`) says where `brain usage allow` holds (« One lift for the
+account's machines », below).
+
 ### Reading it
 
 ```bash
@@ -1362,9 +1365,87 @@ owner wrote meanwhile is kept), is a line of the guards ledger (`"guard": "usage
 and each call it lets through one more (`"decision": "overridden"`, `"by": "allow"`). An `allow.json` written by
 0.5.0 (no `checks`) lifts every check but `stale` until it ends.
 
-The guards refuse `brain usage allow` to a session, and any write of its file (`<BRAIN_HOME>/usage/allow.json`).
+The guards refuse `brain usage allow` to a session, and a write that names its file (`<BRAIN_HOME>/usage/allow.json`):
+by an edit tool, or by a shell command the guards read as a write (a redirection, `cp`, `mv`, `rm`...) with the file's
+own path. A command that reaches it another way passes: its folder (`rm -rf <usage>`, `cp allow.json <usage>/`), a glob
+(`rm <usage>/allow*`), a link to the folder.
 `BRAIN_GUARD_ALLOW=usage` in Claude Code's environment lifts every check, for every session started with it;
 `BRAIN_GUARD_ALLOW=usage:CHECK` that one only.
+
+### One lift for the account's machines (`usage.guard.allow_scope`)
+
+The quota is the account's, while `allow.json` is one machine's: with the default, `"allow_scope": "machine"`, the
+owner types the lift on each machine. With `account`, one `brain usage allow` holds on every machine of the brain:
+
+```json
+{"usage": {"guard": {"allow_scope": "account"}}}
+```
+
+- **What carries**: the checks that measure the account's quota: `critical`, `warn` (the windows' percent) and
+  `wave_quota` (the week's forecast at its reset, the same week whichever machine asks). Never `memory`, `sessions`
+  nor `brainstorms`, which measure one machine, nor `streams`, which counts one master's children on it: an allow of
+  these alone sends nothing.
+- **Whose account**: the line names the alias of the default seat of the machine it was typed on (`brain seat`,
+  `machine.json`), and a machine whose default seat names another account ignores it, an end too. A machine that
+  declares no seat cannot tell: it takes every line, and every machine takes its lines. So a brain whose machines are
+  on several Claude accounts declares their seats before it sets `account`.
+- **The end**: each check has its own, the same on every machine, 24 hours after it was allowed at most (on the machine
+  it was typed on too, once sent). An allow adds to the lift in force, the other machines' too, never lengthens a check
+  it does not name (`--check critical --hours 2`, then `--check wave_quota --hours 5`, still ends `critical` after 2
+  hours) and never shortens one it names. One exception: an allow typed while the other machines' lifts cannot be read
+  (the fetch failed, the push passed) replaces them, and the command says so. An allow that could not be sent keeps in
+  this machine's `allow.json` what it says is lifted, the other machines' part too, as long as that file lasts (with
+  checks of this machine's own in it, until theirs).
+- **Ending it**: `brain usage allow --hours 0` ends the account's lift everywhere, whichever machine it is typed on; on
+  the others, an allow of their own checks stays. The newest word decides, by its time. An end that a machine has read
+  or that was typed on it is kept there for good (`<BRAIN_HOME>/usage/allow-ended.jsonl`), one dated ahead as soon as
+  it is read (the 20 newest at each reading), to count at its hour: nothing allowed before it holds on it again, whether
+  the lift arrives late, a machine that has not read the end sends it again with an allow of another check (the line
+  says when each check was allowed), or the end's line, key or branch goes away. So an end that could not be sent holds
+  on its machine, and on the others once a later push carries it; until then an allow typed elsewhere may say a check is
+  lifted that the machine of the end refuses.
+- **How it travels**: the command writes `allow.json` first (or, for an end, notes the end and removes it), then a
+  signed line on this machine's branch of the seat stream (`brain.allow/v1`, [formats.md](formats.md),
+  [messages.md](messages.md#the-stream)), and pushes it. It says which machines will see it and until when each check
+  is lifted, or why it could not be sent and that the lift holds on this machine only. It needs what `brain msg`
+  needs: a remote and each machine's signing key declared in `coordination.stream.keys`.
+- **How it is read**: the governor's hook reads what is on disk, and only when a quota check holds. When the last fetch
+  is a minute old it starts one in the background, at most once a minute: a call about to be stopped waits 3 seconds for
+  it at most (calls made meanwhile wait for the same one), a call let through does not wait. So **after an end typed
+  elsewhere, the first call that looks may still go through**, however old the end is: it starts the fetch, and the
+  calls made once it is read are refused. The whole look, git and that wait included, gets 5 seconds. A ledger that
+  another process holds locked comes on top: half a second to note an end read for the first time, and up to 5 seconds
+  for each line of the guards ledger, as in any decision that writes one.
+- **What counts for nothing**: a line that is unsigned, badly signed, of a machine with no declared key, malformed, of a
+  later version, dated more than 5 minutes ahead, or that ends before it starts; each is judged alone. After 20
+  signatures that do not verify on a machine's branch, a lift older than them is not believed. With no network, no
+  stream or no key, or on any error, this machine's `allow.json` and the ends it knows decide alone, as with `machine`.
+- **Clocks**: the machines' clocks must agree to 5 minutes. Past that, `--hours 0` still ends the lifts of a machine
+  whose clock is ahead (it sends one more line for each, dated as that lift, for the 20 newest), a machine whose clock
+  is behind waits for the hour of a line (less 5 minutes) before it counts, and the command names the machine and the
+  gap. An end dated ahead ends at its hour whatever was allowed before that hour, an allow typed after the end too: such
+  an allow says until when it holds at most, and by whose clock; typed again then, it holds. An end typed while the
+  other machines' lifts cannot be read says so, sent or not: a lift dated ahead that it has not read may still hold.
+- **What says it**: a refusal or a question of a quota check names the other machine's lift that does not cover it, or
+  its end; `brain usage guard` has an `account` line, with each check's own end, and leaves these checks out of its
+  `override` line; the guards ledger has a line when another machine's lift or its end is first read (`"check":
+  "allow"`, `from`, `until`, `reason`; one for each call that reads it at the same moment; none for a lift already
+  over), and each call it lets through carries `lift` (`from`, `since`, `until`, `reason`). The reason travels in clear
+  on the stream's remote, screened as a message's subject is, at both ends.
+- **What it costs**: nothing while no quota check holds; when one does, about 0.2 s more for that call (the stream's
+  modules loaded, a signature checked), and the wait above.
+
+**What the signature proves, and what it does not.** An agent's session can use its machine's stream key (that is how it
+writes a message), so the signature proves the machine, not the owner. What protects a carried lift is what protects
+`allow.json`: the guards refuse `brain usage allow` to a session, and a write that names one of the files that say what
+is lifted here (`allow.json`, `allow-ended.jsonl`, and in `<BRAIN_HOME>/stream/<key>/` the derived `allow.json` and what
+is in `repo.git`), within the limits said above for `allow.json`: a write by the folder, a glob or a link passes, and so
+does git run on `repo.git` itself; no other command writes such a line (`brain msg` and `brain stream` write other
+files, under another signature), and `brain usage allow` sends nothing from an agent's session. It holds against a
+mistake, not against a script that calls the engine or signs a line itself; such a script would now reach the other
+machines too. So what a carried lift can do is bounded: the quota checks only, 24 hours at most whatever the line
+claims, only from the machines config.json names, and only for a brain that opted in.
+Before setting it, install this engine on every machine: an older one knows neither the key nor the line.
 
 ### Not applied here
 
