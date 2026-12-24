@@ -185,7 +185,7 @@ by the command itself, exit 2, before it reads a file ([guards.md](guards.md), `
 | `brain owner check` | |
 |---|---|
 | Error | a file that is no document of its format, a secret included; a schema not kept; a person that `members.yaml` does not hold (when there is one); an amount of money in a constraint; a class under its section's floor, or a `class` or `section` key in another spelling; a section file named otherwise than its `section`; a line with neither text nor ref; a confidential section that is not empty (a comment counts) and that git tracks in clear, its clear file still in git once it is sealed included; another file in the dossier's folder; a folder that cannot be read |
-| Warning | a priority set more than 14 days ago; a source read after the card's `updated`, or changed on this machine since it was read; an `updated` in the future; a card over 40 lines once rendered |
+| Warning | a priority set more than 14 days ago, or on a day to come; a source read after the card's `updated`, or changed on this machine since it was read; an `updated` in the future; a card over 40 lines once rendered |
 
 An amount of money is digits beside a common currency, its sign, code or name, before or after them (`EUR 500`, `2M€`,
 `euros 500`, `500 Swiss francs`). The check reads no meaning, so it has limits both ways:
@@ -216,11 +216,17 @@ a list that is replaced (`--add` keeps them). A comment that ends the changed li
 card is not there or cannot be read, when the change would break the format or bring a secret or, in a
 constraint, an amount of money, or
 when the new text does not read back as the same card with that one change (an alias, for instance: edit it by hand).
-Then commit the card: the command does not.
+The file is compared again just before the write: when an editor or another command changed it meanwhile, nothing is
+written and the command is to be run again. Then commit the card: the command does not.
 
 ### Propose a change
 
-A session never writes the card. It asks: `brain owner propose` takes the same field and value, judges them as `set`
+A session never writes the card. That is a rule, not a lock: `brain owner set` is refused to a session, but nothing
+refuses an edit of the file itself, by an editing tool or a shell, and the engine reads the card as it stands on the
+disk. A session's change of the card goes through a pull request the owner merges: read one of `notes/owner/card.yaml`
+as a proposal.
+
+A session asks instead: `brain owner propose` takes the same field and value, judges them as `set`
 would, and records a pending decision in the brain that holds the card (`brain decision pending`), with three options:
 
 | Option | What follows |
@@ -233,7 +239,13 @@ would, and records a pending decision in the brain that holds the card (`brain d
 run it in that brain or in a git worktree of it (`brain --root <the worktree> owner propose ...`). A worktree has its
 own card, which `set`, `propose` and `brain check` read and change there, even where `$BRAIN_CONFIG`,
 `$BRAIN_PERSONAL` or `$CLAUDE_BRAIN_DIR` names the main checkout. The same question is not asked twice while it
-waits.
+waits; `propose priority.set today` asks for the day the owner accepts, so it is one question from one day to the next.
+
+**The line shown is the line pasted.** `propose` refuses, for a field or a section, a value that holds a character a
+terminal acts on or does not show, and names it (`U+202E (RIGHT-TO-LEFT OVERRIDE)`): a control character, a tab and a
+line break included, a mark that turns the text's direction, an invisible one. Two pass, which Persian and the emojis
+need: U+200C and U+200D. It refuses `--%` alone too, which PowerShell 7 drops even between quotes. `set`, which the
+owner types, takes a text of several lines.
 
 Named after a section of the dossier (`brain owner propose home "the shed leaks" --why ...`), it proposes a line for
 that section, in the repo that holds the dossier. **A confidential section is refused**, by its floor, by the class its
@@ -257,7 +269,10 @@ and the owner then chooses. The switch says whether it does, in two layers, the 
 |---|---|
 | `brain owner pushback snooze` | quiet today; `3d`, `3 days`, `2w` or `2 weeks`: that many days, today counted, 365 at most. Then the card's default is back |
 | `brain owner pushback off` | quiet until `on` |
-| `brain owner pushback on` | clears the machine's state when the card's default is `on`; else holds `on` here |
+| `brain owner pushback on` | clears the machine's state when the card's default is `on`; else, or when the card says no default that can be read, holds `on` here |
+
+A snooze says the state that follows it: the card's default on the day after its last one. When the card is there but
+is not read, or its `pushback` breaks the format, the command says so (`note` in JSON) instead of naming a default.
 
 A day ends at midnight in the machine's own time zone. `brain owner show` prints the state that holds and where it comes
 from (`--json`: `pushback`, with `state`, `until`, `from` and `note`; null at the reach `everywhere` and without a card).
@@ -265,7 +280,8 @@ A state file that cannot be read changes nothing: the card's default holds, and 
 
 **A stale priority.** A priority set more than 14 days ago is no ground to push back on: a session asks the owner to
 confirm it first. `brain check`, in the brain that holds the card, and `brain owner check` warn of it, by its age and
-never its words, until `brain owner set priority.set today` or a new `priority.now`.
+never its words, until `brain owner set priority.set today` or a new `priority.now`. Both warn of a day to come, which
+would never grow old; a missing or invalid day is an error of `brain owner check`, and `brain check` warns of it.
 
 ## What never reaches a public repo
 

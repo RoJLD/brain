@@ -31,7 +31,8 @@ USAGE = """\
   brain owner check [--json]   the card and the dossier against their formats: an error (exit 1) on a schema, a
                  person members.yaml does not hold, an amount of money in a constraint, a class under its section's
                  floor, a confidential section tracked by git in clear, another file in the dossier's folder, a
-                 secret; a warning on a priority older than 14 days or a source that changed since it was read
+                 secret; a warning on a priority older than 14 days or set in the future, or a source that changed since
+                 it was read
   brain owner sections [--json]   the dossier's 14 frozen section ids, each with its floor class and its Anthropos
                  extension, the card's fields with their class and reach, and the dossier's reach (docs/owner.md); no
                  personal data
@@ -47,7 +48,8 @@ USAGE = """\
   brain owner propose FIELD|SECTION VALUE... --why W [--add] [--item ID]... [--dry-run]   the same change of the card,
                  or a line for a section of the dossier, asked as a decision in {owner}'s queue (accept, edit,
                  reject: brain decision); the card is not touched; refused for a confidential section, for the
-                 push-back's switch and for a change set would refuse
+                 push-back's switch, for a change set would refuse and for a value with a character a terminal does not
+                 show (a control character, a line break, a bidirectional mark)
 """
 
 
@@ -255,8 +257,11 @@ def _switch_row(s) -> dict:
 
 def _switch_said(s) -> str:
     origin = {"machine": "set on this machine", "card": "the card's default", "default": "the default"}[s.source]
-    return (s.state + (f" until the end of {s.until}" if s.until else "") + f" ({origin})"
-            + (f"; {s.note}" if s.note else ""))
+    return f"{_state_said(s)} ({origin})" + (f"; {s.note}" if s.note else "")
+
+
+def _state_said(s) -> str:
+    return s.state + (f" until the end of {s.until}" if s.until else "")
 
 
 # --- what writes --------------------------------------------------------------------------------------------------
@@ -278,13 +283,10 @@ def _gesture(args, root: Path) -> int:
 
 
 def _set(args, root: Path) -> int:
-    from .. import owner, owneredit, stateio
+    from .. import owner, owneredit
     done = owneredit.edit(root, args.field, args.value, owner.today(), args.add)
     if not args.dry_run:
-        try:
-            stateio.write_atomic(done.file, done.text, keep_mode=True)
-        except OSError as exc:   # no permission, a full disk: the card is as it was
-            raise owneredit.EditError(f"{done.file} cannot be written ({exc.strerror or type(exc).__name__})") from exc
+        owneredit.write(done)
     if args.json:
         print(json.dumps({"field": done.field, "old": done.old, "new": done.new, "file": str(done.file),
                           "written": not args.dry_run}, indent=2, ensure_ascii=False))
@@ -299,13 +301,15 @@ def _pushback(args, root: Path) -> int:
     from .. import owner, pushback
     if args.duration and args.state != "snooze":
         raise pushback.PushbackError(f"{args.state} takes no duration: it holds until the next brain owner pushback")
-    card = _valid(owner.read_card(root))
+    doc = owner.read_card(root)
+    card = None if owner.unsure(doc, "pushback") else _valid(doc)
     now = pushback.switch(args.state, pushback.days_of(args.duration), card, owner.today())
     if args.json:
         print(json.dumps(_switch_row(now), indent=2, ensure_ascii=False))
         return 0
-    after = f"; then {pushback.card_default(card, owner.today()).state}, the default" if now.until else ""
-    print(f"push-back on this machine: {_switch_said(now)}{after}")
+    then = pushback.after(card, now) if card is not None else None   # None: now's note says the default is not known
+    print(f"push-back on this machine: {_switch_said(now)}"
+          + (f"; then {_state_said(then)}, the default" if then else ""))
     return 0
 
 

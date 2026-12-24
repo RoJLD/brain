@@ -19,7 +19,7 @@ the guards refuse a session's write into the file, and a move or a removal of it
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -40,7 +40,8 @@ class PushbackError(ValueError):
 @dataclass(frozen=True)
 class Switch:
     """The push-back's state: one of :data:`STATES`, the last day of a snooze ('' otherwise), where it comes from
-    (``machine``, ``card``, or ``default`` when neither says), and why the machine's file was not read ('' else)."""
+    (``machine``, ``card``, or ``default`` when neither says), and why the machine's file or, for :func:`switch`, the
+    card's default was not read ('' else)."""
     state: str
     until: str = ""
     source: str = "default"
@@ -99,16 +100,22 @@ def days_of(words: list[str]) -> int:
     return n
 
 
-def switch(word: str, days: int, card: dict, today: date) -> Switch:
+def after(card: dict, now: Switch) -> Switch | None:
+    """The card's default on the day that follows the snooze ``now``; None when ``now`` is no snooze."""
+    return card_default(card, date.fromisoformat(now.until) + timedelta(days=1)) if now.until else None
+
+
+def switch(word: str, days: int, card: dict | None, today: date) -> Switch:
     """Write this machine's state and return the one that holds: ``off``; ``snooze`` for ``days`` days, today the
-    first; ``on``, which only clears the machine's state when the card's default is ``on`` already. Refused in an
-    agent's session, whatever calls it (inline Python, a script)."""
+    first; ``on``, which only clears the machine's state when the card's default is ``on`` already. ``card`` None: a
+    card whose default cannot be read (it may say off), so ``on`` is held here and the state's note says why. Refused in
+    an agent's session, whatever calls it (inline Python, a script)."""
     marker = gestures.agent_session()
     if marker:
         raise PushbackError(f"the push-back's switch is the owner's: refused in an agent's session ({marker} is set)")
     if word == "snooze":
         new = {"state": SNOOZED, "until": (today + timedelta(days=days - 1)).isoformat()}
-    elif word == ON and card_default(card, today).state == ON:
+    elif word == ON and card is not None and card_default(card, today).state == ON:
         new = {}
     else:
         new = {"state": word}
@@ -120,4 +127,6 @@ def switch(word: str, days: int, card: dict, today: date) -> Switch:
         raise PushbackError(re.sub(r"[;:] nothing written$", "", str(exc))) from exc
     except OSError as exc:   # no permission, a full disk: the state is as it was
         raise PushbackError(f"{st.path} cannot be written ({exc.strerror or type(exc).__name__})") from exc
+    if card is None:
+        return replace(current({}, today), note=f"{owner.CARD} says no default that can be read (brain owner check)")
     return current(card, today)
