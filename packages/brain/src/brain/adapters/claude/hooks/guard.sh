@@ -31,7 +31,16 @@
 # Python whatever its program is, and proof_write reads them when no Python can.
 proof_names='[\\/"'"'"'](public-check|merge-ready)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_.-])(public-check|merge-ready)[\\/"'"'"']|reviews[\\/]+stamps([^A-Za-z0-9_-]|$)|cache[\\/]+(never\.json|node-clis\.txt|private-text\.json|governor(-app)?\.json|sessions-app\.json)|\.brain[\\/]+cache[\\/]+(yaml|index)([^A-Za-z0-9_-]|$)'
 
-proof_home='(\.brain|brain_home[}"'"'"']*)([^a-z0-9_.\\/-]|\\[nrt"]|$|[\\/]+([^a-z0-9_.\\/-]|$|(cache|reviews)([^a-z0-9_.-]|$)))'
+proof_after='([^a-z0-9_.\\/-]|\\[nrt"]|$|[\\/]+([^a-z0-9_.\\/-]|$|(cache|reviews)([^a-z0-9_.-]|$)))'
+proof_home='(\.brain|brain_home[}"'"'"']*)'"$proof_after"
+
+# proof_near TEXT: whether a text in lower case names a proof, or a folder that holds one: the home itself, its cache/ or its
+# reviews/, by « .brain », BRAIN_HOME or the folder's own name (what the call then writes by a relative name lands there).
+proof_near() {
+  local own=${BRAIN_HOME:-}
+  own=${own%[\\/]}; own=${own##*[\\/]}; own=${own,,}
+  [[ $1 =~ $proof_names || $1 =~ $proof_home ]] || [[ -n $own && $1 =~ [\\/]"$own"$proof_after ]]
+}
 
 needs_python() {
   [ "$1" = "shell" ] || return 0
@@ -47,12 +56,7 @@ needs_python() {
   done
   case "$rest" in *git*) return 0 ;; esac
   [[ -n $reads && $rest =~ --output|--open-files-in-pager|[[:space:]]-O ]] && return 0
-  # a call that names a proof, the home itself, its cache/ or its reviews/, its folder too (a program that writes there by a
-  # relative name): Python, whatever its program is
-  local json=${2,,} own=${BRAIN_HOME:-}
-  own=${own%[\\/]}; own=${own##*[\\/]}; own=${own,,}
-  [[ $json =~ $proof_names || $json =~ $proof_home ]] && return 0
-  [[ -n $own && ( $json == *[\\/]"$own"[\\/]* || $json == *[\\/]"$own"[^a-z0-9_.-]* ) ]] && return 0
+  proof_near "${2,,}" && return 0   # its folder (cwd) is read too: Python, whatever its program is
   redirect=${text//[0-9*]>&[0-9]/}
   redirect=${redirect//>&[0-9]/}
   for discard in '/dev/null' ' /dev/null' '$null' ' $null'; do redirect=${redirect//">$discard"/}; done
@@ -142,8 +146,8 @@ commits_or_pushes() {
 }
 
 # proof_write KIND JSON: whether the call writes a proof of the brain's home (a green public check's stamp, a review's, a
-# merge check's, a cache a guard answers from): an edit whose path names one, or a shell command that names one and a
-# program that writes, or a > that is no discard. Refused when the guards cannot judge it (no Python that imports brain,
+# merge check's, a cache a guard answers from): an edit whose path names one, or a shell command that names one, or a
+# folder that holds some (proof_near), and a program that writes, or a > that is no discard. Refused when the guards cannot judge it (no Python that imports brain,
 # out of time), as brain/stampguard.py's named; wider than the guards on purpose.
 proof_write() {
   local field=command text found=1 discard
@@ -153,8 +157,8 @@ proof_write() {
   [[ $2 =~ $value ]] || return 1
   if [ "$1" = "edit" ]; then text=${BASH_REMATCH[2]}; else text=${BASH_REMATCH[1]}; fi
   text=${text,,}
-  [[ $text =~ $proof_names ]] || return 1
-  [ "$1" = "edit" ] && return 0
+  [ "$1" = "edit" ] && { [[ $text =~ $proof_names ]]; return; }
+  proof_near "$text" || return 1
   text=${text//[0-9]>&[0-9]/}
   for discard in '/dev/null' ' /dev/null' '$null' ' $null'; do text=${text//">$discard"/}; done
   local writers='>|(^|[^a-z0-9_.-]|\\[nrt])(rm|rmdir|unlink|shred|tee|touch|mkdir|truncate|mv|cp|ln|install|rsync|scp|chmod|chown|sed|perl|ruby|php|node|python[0-9.]*|py|awk|gawk|dd|tar|bsdtar|unzip|7za?|patch|curl|wget|find|xargs|git|bash|sh|zsh|pwsh|powershell|cmd|mklink|subst|robocopy|xcopy|copy|move|del|erase|rd|ri|md|ni|sc|ac|clc|cpi|mi|rni|ren|(set|add|clear)-content|out-file|tee-object|export-[a-z]+|(new|remove|rename|copy|move)-item|expand-archive|new-psdrive)([^a-z0-9_-]|$)|\[(system\.)?io\.|\.(moveto|copyto|replace|delete)[[:space:]]*\('

@@ -21,6 +21,7 @@ STAMP = "public-check/ada/engine/" + "a" * 40
 def work(tmp_path, monkeypatch):
     monkeypatch.delenv(guards.ALLOW_ENV, raising=False)
     monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "no-projects.yaml"))
+    monkeypatch.setenv("LAB_OUT", "out")   # a variable the session's environment gives
     w = tmp_path / "work"
     w.mkdir()
     return w
@@ -282,6 +283,45 @@ PS_PASSES += [
 ]
 
 
+# What an automated review of the check found open after its false refusals were fixed: a text it had learned to skip (an
+# argument after a comma, a string, a comment) or a statement it did not read hid the write. Each with its harmless neighbour.
+BASH_REFUSED += [
+    # a path joined with a name no one knows
+    "python - <<'EOF'\nimport os\nhome = os.path.expanduser('{home}')\nfor name in os.listdir('good'):\n    open(os.path.join(home, name, 'x'), 'w').write('x')\nEOF",
+    "python - <<'EOF'\nimport os\nfor n in os.listdir('good'):\n    open(os.path.join('{home}', 'cache', n), 'w').write('x')\nEOF",
+    "python - <<'EOF'\nimport os\nfrom pathlib import Path\nfor n in os.listdir('good'):\n    Path(os.environ['BRAIN_HOME'], n, 'x').write_text('x')\nEOF",
+    "node -e \"for (const n of fs.readdirSync('good')) fs.writeFileSync(path.join(process.env.BRAIN_HOME, n, 'x'), 'x')\"",
+    # the engine's writer by its module's name, in a string that is run, by another name
+    "python -c \"import importlib; importlib.import_module('brain.review').stamp('a', 0, 0)\"",
+    "python -c \"exec('from brain.review import stamp; stamp(1, 0, 0)')\"", "python -c \"from brain.review import stamp as s; s('a', 0, 0)\"",
+    "python -c \"from brain import public; getattr(public, 'stamp')({{}})\"",
+    # a call in an f-string, in a template literal, after a # that is no comment, after a quote in a regular expression
+    "python - <<'EOF'\nfrom brain import review\nprint(f\"{{review.stamp('a', 0, 0)}}\")\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nprint(f\"{{Path('{s}').write_text('x')}}\")\nEOF",
+    "node - <<'EOF'\nconst fs = require('fs')\nconsole.log(`${{fs.writeFileSync('{s}', 'x')}}`)\nEOF",
+    "node - <<'EOF'\nconst fs = require('fs')\nclass A {{ #n = fs.writeFileSync('{s}', 'x') }}\nnew A()\nEOF",
+    "node - <<'EOF'\nconst fs = require('fs')\nconst t = 'a'.replace(/'/g, ''); fs.writeFileSync('{s}', t + 'x')\nEOF",
+    # a value read by a statement the check did not see
+    "find {home}/public-check -type f | {{ read p; rm \"$p\"; }}", "if false; then :; else read p <<< {s}; rm \"$p\"; fi",
+    "builtin read p <<< {s}; rm \"$p\"", "command read -r p <<< {s}; rm \"$p\"", "time read p <<< {s}; echo x > \"$p\"",
+    "printf -v p %s {s}; echo x > \"$p\"", "p=/tmp/a; {{ read p; }} <<< {s}; rm \"$p\"", "coproc ls {home}/public-check; read -u ${{COPROC[0]}} p; rm \"$p\"",
+]
+BASH_PASSES += [
+    "python - <<'EOF'\nimport os\nhome = os.path.expanduser('{home}')\nd = 'handover'\nopen(os.path.join(home, d, 'x.md'), 'w').write('x')\nEOF",
+    "python - <<'EOF'\nimport os\nout = 'counts.json'\nrows = [(os.path.join('{home}', 'public-check'), out)]\nopen(out, 'w').write(str(rows))\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\np = Path('docs/review.md')\np.write_text(p.read_text().replace('brain review stamp (once)', 'brain review stamp (twice)'))\nEOF",
+    "python - <<'EOF'\nfrom brain import review\nprint(f'{{len(review.stamps())}} stamps')  # not review.stamp(x)\nEOF",
+    "node - <<'EOF'\nconst fs = require('fs')\nconst n = JSON.parse(fs.readFileSync('{s}', 'utf8')) // don't write\nfs.writeFileSync('out.json', `${{n.key}}`)\nEOF",
+    "ls {home}/public-check; read -r x < a.txt; echo \"$x\"", "find {home}/public-check -type f | {{ read -r p; cat \"$p\"; }}",
+    "cat {s}; echo x > $LAB_OUT/a.log", "ls {home}/public-check; for f in a b; do echo \"read $f\"; rm \"$f\"; done",
+]
+PS_REFUSED += [
+    "$n = Get-Date -Format x; Set-Content ([IO.Path]::Combine('{home}', $n, 'x')) x", "Set-Content (Join-Path '{home}' $n) x",
+    "$n = Get-Date -Format x; [IO.File]::WriteAllText([IO.Path]::Combine('{home}', 'cache', $n), 'x')",
+]
+PS_PASSES += ["[IO.File]::WriteAllText([IO.Path]::Combine('{home}', 'handover', 'n.md'), 'x')"]
+
+
 @pytest.mark.parametrize("n", range(len(BASH_REFUSED)))
 def test_a_shell_write_into_a_proof_is_refused(work, home, n):
     command = _cases(home, BASH_REFUSED)[n]
@@ -402,6 +442,12 @@ def _guard_sh(tmp_path, p, kind, **env) -> dict | None:
     ("Bash", "echo x > {home}/" + STAMP, True), ("Bash", "rm -rf {home}/public-check", True),
     ("PowerShell", "Set-Content {home}/merge-ready/a/b/c x", True), ("Bash", "cp f {home}/cache/node-clis.txt", True),
     ("Bash", "cat {home}/" + STAMP, False), ("Bash", "echo x > notes.md", False), ("Bash", "ls {home}/public-check", False),
+    # a folder of the home that holds a proof, by its path, « ~/.brain » or BRAIN_HOME's own name
+    ("Bash", "cd {home}/cache && echo x > never.json", True), ("Bash", "cp -r stamps {home}/reviews", True),
+    ("Bash", "cd ~/.brain/cache && echo x > never.json", True), ("Bash", "cp -r stamps ~/.brain/reviews", True),
+    ("Bash", "cd \"$BRAIN_HOME\" && echo x > public-check/a", True), ("PowerShell", "Copy-Item stamps {home}/reviews -Recurse", True),
+    ("Bash", "ls {home}/cache && ls ~/.brain/cache", False), ("Bash", "echo x > {home}/handover/n.md", False),
+    ("Bash", "cp n.md ~/.brain/handover/", False), ("Bash", "grep -rn .brain docs 2>/dev/null", False),
 ])
 def test_guard_sh_without_a_python_refuses_a_write_into_the_proofs(tmp_path, work, home, tool, text, denied):
     text = text.format(home=home)

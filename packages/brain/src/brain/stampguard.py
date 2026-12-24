@@ -58,13 +58,16 @@ def _home_rx() -> re.Pattern:
 
 _PART = r"[^\\/'\"`,+()\[\]{}\s;|&<>]+"
 # what follows the home in a text: a separator in the same string, or a join of the next (« '.brain' / 'cache' »)
-_NEXT = re.compile(rf"(?P<same>[}}]?[\"']?[\\/]+)(?!\s*[rfb]?[\"'])(?P<a>{_PART})?|(?P<join>[\"'`)\]}}]*\s*(?:/|,|\+)\s*)"
+_NEXT = re.compile(rf"(?P<same>[}}]?[\"']?[\\/]+)(?!\s*[rfb]?[\"'])(?P<a>{_PART})?|(?P<join>[\"'`)\]}}]*\s*(?:/|,|\+)\s*\(*)"
                    rf"(?P<q>[rfb]?[\"'][\\/]*)?(?P<b>{_PART})?")
 NAMED = re.compile(r"(?<![\w.-])(?:public-check|merge-ready|reviews[\\/]+stamps)(?![\w-]|\.\w)|"
                    r"(?<![\w.-])(?:never\.json|node-clis\.txt|private-text\.json|governor(?:-app)?\.json|sessions-app\.json)", re.I)
-# The engine's own writers of a stamp and its names for a stamp's path, in inline code instead of the command that earns it
-ENGINE = re.compile(r"\b(?:stamp_path|stamp_file)\s*\(|\bbrain\b(?=[\s\S]*\bstamps?\s*\()(?=[\s\S]*\b(?:public|mergeready|review|"
-                    r"mergetogether)\b)")
+# The engine's own writers of a stamp and its names for a stamp's path, in inline code instead of the command that earns it:
+# its module's name wherever it stands (import_module('brain.review')), then the call, outside the strings or in one that is run
+ENGINE = re.compile(r"\b(?:stamp_path|stamp_file)\s*\(|\bbrain\b(?=[\s\S]*\b(?:public|mergeready|review|mergetogether)\b)"
+                    r"(?=[\s\S]*(?:\bstamps?(?:\s*\(|['\"]\s*\))|\bimport\b[^\n;]*\bstamp\b))")
+ENGINE_CALLED = re.compile(r"\bstamp\s*\(|\bimport\b[^\n;]*\bstamp\b|\bmergetogether\b[\s\S]*\bstamps\s*\(|"
+                           r"\bstamp_(?:path|file)\s*\([^\n]*\)\s*\.\s*(?!read|exists|is_file)|(?<![\w.])(?:exec|eval|getattr)\s*\(")
 
 
 def _text_kind(text: str, last: bool = False) -> int:
@@ -74,9 +77,10 @@ def _text_kind(text: str, last: bool = False) -> int:
     for i, m in enumerate(homes):
         parts, pos = [], m.end()
         while len(parts) < 2 and (n := _NEXT.match(text, pos)):
-            part = n["a"] or n["b"]
-            if n["join"] and re.match(r"[A-Za-z]:$|~", part or "") or part is None and (
-                    n["join"] and "," in n["join"] or not text[n.end():].strip(" \t\"')")) or n["join"] and "," in n["join"] and not n["q"]:
+            part, comma = n["a"] or n["b"], (n["join"] or "").find(",")
+            another = comma >= 0 and not _joins(text, n.start("join") + comma)
+            if n["join"] and re.match(r"[A-Za-z]:$|~", part or "") or another and not n["q"] or part is None and (
+                    another or not text[n.end():].strip(" \t\"')")):
                 break   # « Move('<home>/cache', 'C:/x') », « f(home(), x) »: another path, another argument; « .brain/ »
             if part is None or (n["join"] and not n["q"]) or re.match(r"[$%*?@]", part):
                 parts.append("")   # a name in code, a variable, a glob: no one knows
@@ -87,6 +91,21 @@ def _text_kind(text: str, last: bool = False) -> int:
         if found != HOLDER or i == len(homes) - 1 or not last:   # « get('BRAIN_HOME') or ... '.brain' » / 'handover'
             kind = max(kind, found)
     return kind
+
+
+def _joins(text: str, at: int) -> bool:
+    """Whether the comma at ``at`` parts the pieces of one path: the call that holds it joins its arguments (os.path.join,
+    Path, [IO.Path]::Combine), or it is in a list that is joined."""
+    depth = 0
+    for k in range(at - 1, max(-1, at - 800), -1):
+        if text[k] in ")]}":
+            depth += 1
+        elif text[k] in "([{":
+            if not depth:
+                return bool(re.search(r"(?i)\b(?:join|joinpath|combine|resolve|\w*path)\s*\(?$", text[max(0, k - 24):k])) or \
+                    text[k] == "[" and bool(re.match(r"[^\[\]]*\]\s*\.\s*join\b", text[at:]))
+            depth -= 1
+    return False
 
 
 def _parts_kind(parts: list[str]) -> int:
@@ -321,6 +340,8 @@ def _written_out(command: str, shell: str) -> str:
     text = re.sub(r"(^|[\s;&|(])(\w+)=\([^()\n]*\)", r"\1:", text)   # an array's values: _sources reads the command itself
     text = re.sub(r"\$\{(\w+)\[[^\]]*\]\}", r"$\1", text)   # an array's element, or all of them: what the array holds
     text = re.sub(r"(?<![\w$])([A-Za-z_]\w*)\+=(?!\()", r"\1=$\1", text)
+    for m in _READ.finditer(text):   # what a read gives a variable, whatever it held before: no one knows
+        text = re.sub(rf"\$(?:{m[1]}\b|\{{{m[1]}\}})", "$__read", text)
     for _ in range(3):
         text = re.sub(rf"(^|[;&|\n(]\s*|\b(?:then|do|else)\s+){_LED}\s+(?=(?:cd|pushd|{_LED})\s|[A-Za-z_]\w*\+?=)", r"\1", text)
     inner = re.findall(r"[<>]\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)", text)
@@ -330,6 +351,9 @@ def _written_out(command: str, shell: str) -> str:
         from . import floorpwsh
         text = floorpwsh.BRACE_WORD.sub(lambda m: " ".join(reversed(floorpwsh._braces(m.group(0)))), text)
     return text
+
+
+_READ = re.compile(r"(?<![\w.$/-])(?:read|mapfile|readarray)(?:\s+-\w+(?:\s+(?:'[^']*'|\d+))?)*\s+([A-Za-z_]\w*)")
 
 
 def _default(m: re.Match) -> str:
@@ -408,6 +432,9 @@ WRITING = {
     "fsutil": r"(?i)create\w*|delete\w*|set\w*", "prettier": r"-w|--write", "eslint": r"--fix|-o|--output-file.*",
     "start-process": r"(?i)-redirectstandard\w*", "saps": r"(?i)-redirectstandard\w*", "git": r"$^",
 }
+# The variables a shell sets by itself, none of them a path of the call's
+SHELL_SETS = frozenset("""RANDOM SECONDS LINENO HOSTNAME HOSTTYPE MACHTYPE OSTYPE UID EUID PPID BASHPID SHLVL IFS PIPESTATUS EPOCHSECONDS
+    EPOCHREALTIME BASH BASH_VERSION""".split())
 SECOND = {"uniq", "xxd", "split", "csplit"}   # their second operand is written
 EDITORS = {"ex", "ed", "vi", "vim", "nvim", "view", "vimdiff", "emacs", "tclsh", "nano"}   # driven by a command, else a person's
 # What writes files into the folder it is given: a holder counts for it.
@@ -649,26 +676,28 @@ class _Call:
         rx = rf"(?i)\$(?:\w+:)?{n}\b\s*([+]?)=(?!=)\s*(@\{{[^}}]*\}}|[^;\n]*)|\$(?:\w+:)?{n}\s*,[^;\n=]*()=\s*([^;\n]*)|" \
             rf"\bSet-Variable\s+(?:-Name\s+)?{n}()\s+([^;\n]*)|\bforeach\s*\(\s*\${n}\s+()in\s+([^;\n{{]*)" if self.shell == "ps" else \
             rf"(?:^|[;&|\s({{]){n}(?:\[[^\]]*\])?(\+?)={value}|\bfor\s+{n}()\s+in\s+([^;\n]*)|\$\{{{n}:?()=([^}}]*)\}}"
-        values, kind = [], OUT
-        for t in (self.plain,):
-            for m in re.finditer(rx, t):
-                got = [x for x in m.groups() if x is not None]
-                more, given = got[0] == "+", re.sub(r"^\[[\w.\[\]]+\]\s*", "", got[1].strip())
-                bare = given.strip("'\"")
-                if more and values:
-                    values.append(values[-1] + bare)
-                elif self.shell == "ps" and re.search(r"['\"]\s*,|^@\{", given):
-                    values += [i.strip("'\"") for i in re.findall(rf"{_LIT}|[^\s'\",=()@{{}};]+", given)]
-                elif not re.search(r"[\s()]", bare) or re.fullmatch(_LIT, given):
-                    values.append(bare)
-                else:   # a list, a command's output, an expression: its words, or no one knows
-                    items = re.findall(rf"{_LIT}|[^\s'\",()@{{}}]+", given)
-                    values += [i.strip("'\"") for i in items if len(items) < 40] if re.match(r"@?\(|'|\"|[^$(]*$", given) else []
-                    kind = max(kind, UNREAD if (re.search(r"\$\(|`|^[A-Za-z]+-?[A-Za-z]*\s|[{}]|-f\s|-replace", given) or self.shell == "ps")
-                               and self._holds(given, d) else OUT)
-        reads = rf"(?:^|[;&|(\n]|\b(?:while|until|if|do|then|!)\s)\s*(?:\w+=\S*\s+)*(?:read|mapfile|readarray|printf\s+-v)\b[^;|&\n]*\b{n}\b|\bfor\s+{n}\s*(?:;|\n|\bdo\b)" if self.shell != "ps" else \
-            rf"(?i)-(?:OutVariable|ov|PipelineVariable|pv)\s+{n}\b|\b(?:param|function\s+[\w-]+)\s*\([^)]*\${n}\b"
-        if re.search(reads, self.plain) and (self._holds(self.command, d) or self.given):
+        values, kind, given = [], OUT, None
+        for m in re.finditer(rx, self.plain):
+            got = [x for x in m.groups() if x is not None]
+            more, given = got[0] == "+", re.sub(r"^\[[\w.\[\]]+\]\s*", "", got[1].strip())
+            bare = given.strip("'\"")
+            if more and values:
+                values.append(values[-1] + bare)
+            elif self.shell == "ps" and re.search(r"['\"]\s*,|^@\{", given):
+                values += [i.strip("'\"") for i in re.findall(rf"{_LIT}|[^\s'\",=()@{{}};]+", given)]
+            elif not re.search(r"[\s()]", bare) or re.fullmatch(_LIT, given):
+                values.append(bare)
+            else:   # a list, a command's output, an expression: its words, or no one knows
+                items = re.findall(rf"{_LIT}|[^\s'\",()@{{}}]+", given)
+                listed = r"@?\(?\s*(?:['\"]|\d+\.\.)" if self.shell == "ps" else r"\(|'|\"|[^$(]*$"
+                values += [i.strip("'\"") for i in items if len(items) < 40] if re.match(listed, given) else []
+                kind = max(kind, UNREAD if (re.search(r"\$\(|`|^[A-Za-z]+-?[A-Za-z]*\s|[{}]|-f\s|-replace", given) or self.shell == "ps")
+                           and self._holds(given, d) else OUT)
+        if self.shell == "ps":
+            unknown = re.search(rf"(?i)-(?:OutVariable|ov|PipelineVariable|pv)\s+{n}\b|\b(?:param|function\s+[\w-]+)\s*\([^)]*\${n}\b", self.plain)
+        else:   # neither the call, nor the shell, nor the environment gives it: a read's, a function's, a loop's over "$@"
+            unknown = given is None and name not in os.environ and name not in SHELL_SETS
+        if unknown and (self.given or self._holds(self.command, d)):
             kind = UNREAD
         return list(dict.fromkeys(values)), kind
 
@@ -1055,7 +1084,7 @@ class _Call:
 
     def _code_writes(self, lang: str, code: str, argv: list[str], d: str) -> str:
         """The writing call of ``code`` that may reach a proof, else ''."""
-        if ENGINE.search(said := _strings_out(code)) and re.search(r"\bstamps?\s*\(|\bstamp_(?:path|file)\s*\([^\n]*\)\s*\.\s*(?!read|exists|is_file)", said):
+        if ENGINE.search(code) and ENGINE_CALLED.search(_strings_out(code, lang)):
             return "it calls the engine's writer of a stamp"
         given = any(self.kind(a, d) >= HOLDER for a in argv) or bool(
             re.search(r"environ|getenv|\bENV\b|process\.env", code) and any(self.kind(m[1].strip("'\""), d) >= HOLDER for m in re.finditer(
@@ -1083,14 +1112,14 @@ class _Call:
                 if here >= HOLDER and (self.kind(lit[1], d if not moves else self.home.path) >= UNREAD or here >= UNREAD and
                                        not os.path.isabs(lit[1]) if lit else not re.match(r"\W*(?:\w+\s*\(\s*)*['\"](?:[\\/~]|[A-Za-z]:)", spelled)):
                     return f"{name.strip('.( ')} of {' '.join(expr.split())[:60]} in a folder of the home"
-        return self._unknown_call(code, d)
+        return self._unknown_call(lang, code, d)
 
-    def _unknown_call(self, code: str, d: str) -> str:
+    def _unknown_call(self, lang: str, code: str, d: str) -> str:
         """A call of ``code`` given a proof's path that is not one the guard knows to only read it (an alias of a writer, a
         library's own), nor a function the code defines."""
         own = set(re.findall(r"\b(?:def|function)\s+(\w+)|\bclass\s+(\w+)", code)) and {
             x for pair in re.findall(r"\b(?:def|function|class)\s+(\w+)()", code) for x in pair}
-        bare = _strings_out(code)
+        bare = _strings_out(code, lang)
         if re.search(r"(?<![\w.])(?:exec|eval)\s*\(|\bnew\s+Function\b", bare) and _text_kind(code) >= HOLDER:
             return "code it evaluates"
         for n, m in enumerate(_CALLED.finditer(bare)):
@@ -1116,7 +1145,7 @@ class _Call:
 
     def _calls(self, lang: str, code: str):
         """(the call's name, its (target, place) expressions, whether it takes or lands a folder) for each writing call."""
-        bare = _strings_out(code)
+        bare = _strings_out(code, lang)
         for call, where, mode in g.INLINE[lang][2]:
             for m in re.finditer(call, bare):
                 args = g._args(code, m.end() - 1)
@@ -1421,10 +1450,22 @@ def _known(word: str) -> str:
     return _KNOWN.sub(value, word) if "$" in word else word
 
 
-def _strings_out(code: str) -> str:
-    """``code`` with the text of its strings and comments blanked, place for place: a call spelled in one is no call."""
-    rx = r"(?:'{3}[\s\S]*?'{3}|\"{3}[\s\S]*?\"{3}|'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"|`(?:[^`\\]|\\.)*`|(?<![\w$])#[^\n]*)"
-    return re.sub(rx, lambda m: m[0][0] + "\0" * (len(m[0]) - 2) + m[0][-1] if len(m[0]) > 1 else m[0], code)
+_QUOTED = r"'(?:[^'\\\n]|\\[\s\S])*'|\"(?:[^\"\\\n]|\\[\s\S])*\""
+_TEXTS = {   # each language's strings and comments; « run » is a text whose {...} or ${...} is code: left as it is
+    "python": re.compile(rf"(?P<run>\b(?i:f|t|rf|fr|rt|tr)(?:'{{3}}[\s\S]*?'{{3}}|\"{{3}}[\s\S]*?\"{{3}}|{_QUOTED}))|"
+                         rf"'{{3}}[\s\S]*?'{{3}}|\"{{3}}[\s\S]*?\"{{3}}|{_QUOTED}|#[^\n]*"),
+    "node": re.compile(rf"(?P<run>`(?:[^`\\]|\\[\s\S])*`)|{_QUOTED}|//[^\n]*|/\*[\s\S]*?\*/|"
+                       r"(?:(?<=[(,=:\[!&|?{};+\n])|(?<=\breturn))[ \t]*/(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/"),
+}
+
+
+def _strings_out(code: str, lang: str) -> str:
+    """``code`` with the text of its strings and comments blanked, place for place: a call spelled in one is no call. An
+    f-string or a template literal that runs something stays whole, as does a language this module has no table for."""
+    def blank(m: re.Match) -> str:
+        runs = m["run"] and ("${" if m[0][0] == "`" else "{") in m[0]
+        return m[0] if runs or len(m[0]) < 2 else m[0][0] + "\0" * (len(m[0]) - 2) + m[0][-1]
+    return _TEXTS[lang].sub(blank, code) if lang in _TEXTS else code
 
 
 def _parameter(name: str, code: str) -> bool:
