@@ -1762,8 +1762,8 @@ cockpit's detail the graph's. The items worked on come first and are never cut.
   (lost). `--report` prints its last final message in full, read from its transcript, never stored.
 - **`waiting`** (`brain.background`): the three commands above print it instead of `idle` for a session whose turn ended
   with a background task still running, then « waits for » and the task: a command, an agent, a workflow or a monitor,
-  since when, and how long the same one took before in that session. Of a command only its programs are shown, and for a
-  few of them the first argument (`python -m pytest tests`), never an option, a value, an assignment or a URL. `--json`
+  since when, and how long the same one took before in that session. Of a command only the programs, their subcommands
+  and the script files the Brain knows are shown (`python -m pytest tests`, `run.sh`): any other word may be a secret. `--json`
   keeps `state` at `idle` and adds `background` (`task`, `kind`, `what`, `since`, `for_s`, and `usual_s`, `range_s`,
   `runs` when a time is known). A server left running reads as a wait too.
 - **`brain sessions self [--json]`**: this session's own app id (`local_...`, from `$CLAUDE_CODE_HOST_SESSION_ID`,

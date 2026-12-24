@@ -36,7 +36,8 @@ is not awaited: the session ended or started again since (its SessionStart hook,
 reaper stopped the task, or its recorded process is gone. On Windows, where no process is recorded, a session that crashed
 says nothing of it: its tasks read as awaited until it starts again, or a day has gone.
 
-What is shown of a command is an allow list (:func:`_shown`): its programs, and for a few of them the first argument.
+What is shown of a command are words of a closed vocabulary (:func:`_shown`): its programs, their subcommands, and the
+names of the script files it runs.
 """
 
 from __future__ import annotations
@@ -300,100 +301,78 @@ _QUOTED_RE = re.compile(r"<(summary|event|result)>.*?</\1>", re.S)   # what a no
 # a notification's own head: its task, then its status, never what its result or its event quotes
 _NOTE_RE = re.compile(r"<task-notification>\s*<task-id>([^<]+)</task-id>(?:\s*<(?!status>|summary>|event>|result>)[a-z-]+>"
                       r"[^<]*</[a-z-]+>)*\s*<status>(\w+)</status>")
+_SECRET_NAME_RE = re.compile(r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api.?key|credential|bearer|basic)s?[\"']?\s*[=: ]\s*\S*\d"
+                             r"|://[^/\s]*@", re.I)   # « password: x1 », « token x9 »
+CLOCK_S = 300.0         # a task launched this little before the machine's start may be after it: its clock was set
+NOTES_MAX = 64 * 1024   # a notification's characters read: its head comes first
 SPREAD = 3   # the earlier runs of a kind whose longest took this many times the shortest: a range is said, no usual time
 _NEW_PROCESS = ("startup", "resume", "fork")   # a SessionStart that is another process; a compaction or a /clear is not
 
 
-# What an awaited command shows is an allow list: its programs, and the first argument of the ones it says what they run
-# for. Never an assignment, an option or its value, a header, a URL: a list of the forms a password takes misses one.
-RUNS = {"pytest": 1, "python": 1, "python3": 1, "py": 1, "bash": 1, "sh": 1, "zsh": 1, "pwsh": 1, "powershell": 1, "node": 1,
-        "npx": 1, "make": 1, "ruff": 1, "mypy": 1, "tsc": 1, "tox": 1, "nox": 1, "git": 1, "go": 2, "cargo": 1, "npm": 2,
-        "pnpm": 2, "yarn": 2, "uv": 2, "gh": 2, "docker": 1, "brain": 2}   # how many of its first arguments
-INTERPRETERS = frozenset({"python", "python3", "py", "bash", "sh", "zsh", "pwsh", "powershell", "node"})   # they run a file
-BEFORE = frozenset({"sudo", "nice", "timeout", "time", "env", "nohup", "command", "exec", "stdbuf", "if", "while", "until",
-                    "then", "do", "else", "!", "{"})   # what may come before a program, with its own options and numbers
-SILENT = frozenset({"cd", "pushd", "popd", "echo", "printf", "export", "set", "unset", "local", "read", "source", ".", ":",
-                    "true", "false", "test", "[", "for", "case", "done", "fi", "esac", "}"})   # says nothing of the wait
-FILTERS = frozenset({"tail", "head", "grep", "cut", "sort", "uniq", "wc", "tee", "sed", "awk", "tr", "cat"})
+# What an awaited command shows is words of a closed vocabulary (the programs, their subcommands) and script files' names,
+# whatever the shell makes of the line: a word that is not one of them is never printed, so no way of writing a password,
+# a token, a header or a URL can show it.
+PROGRAMS = frozenset("""ansible aws az bash biome black brain bun cargo claude cmake conda copy cp ctest curl deno docker
+    dotnet du duckdb eslint ffmpeg find gcloud gh git go gradle gunzip gzip helm hugo java jest jq just kubectl lsof make mv mvn
+    mypy mysql mysqldump next node nox npm npx openssl perl pg_dump pip playwright pnpm podman poetry powershell pre-commit
+    prettier psql pwsh py pyright pytest python python3 rclone redis-cli restic robocopy rsync ruby ruff rustc scp sh sleep sops
+    sqlite3 ssh sshpass start-sleep tar terraform tesseract tox tsc tsx unzip uv uvicorn uvx vault vite vitest wget xargs yarn
+    zip zsh""".split())
+FILTERS = frozenset("awk cat cut findstr grep head less ls rg sed select-string sort tail tee tr uniq wc".split())
+SUBCOMMANDS = frozenset("""add all api apply audit bench build cache check checks ci claim clean clone close comment commit
+    compose create dev digest docs down e2e exec export fetch fmt format gate get health import index init install integration
+    issue item lint list log logs login logout merge night plan pr preview pull push rebase refresh release render rerun restore
+    review run scan serve sessions ship show src start status stop submodule sync tag test tests train typecheck unit up update
+    usage vet view views watch workflow worktree""".split())
 A_COMMAND = "a command"        # one of which nothing may be shown
-_PROGRAM_RE = re.compile(r"[A-Za-z][\w.+-]{0,30}")
-_PLAIN_RE = re.compile(r"(?!-)(?:[A-Za-z]:[\\/])?[\w.-]*[A-Za-z][\w./\\-]{0,60}")   # a word or a path, no option
-_ESCAPED_RE = re.compile(r"\\[\s\"'`$]")   # an escaped space or quote: where a word ends is no longer sure
+_SCRIPT_RE = re.compile(r"[\w][\w.-]{0,40}\.(?:py|sh|ps1|js|mjs|cjs|ts|cmd|bat)")
 _NUMBER_RE = re.compile(r"[\d.]+[smhd]?")
-_ASSIGNS_RE = re.compile(r"[A-Za-z_]\w*\+?=")
+_OPERATORS = ";<>|&()\n"
 
 
-def _tokens(command: str) -> list[str]:
-    """A command's words, a quoted one whole, and its operators (a line's end is one); a here-document's body is not
-    read. [] when its quotes do not close or a space is escaped: nothing is sure of where its words end."""
-    text = str(command)[:SCAN_MAX].replace("\\\n", " ").split("<<")[0]
-    if _ESCAPED_RE.search(text):
-        return []
-    lex = shlex.shlex(text.replace("\\", "\\\\"), posix=True, punctuation_chars=";<>|&()\n")
+def _words(command: str) -> list[str]:
+    """A command's words and operators as a shell cuts them, near enough to say what it runs; at the blanks when its
+    quotes do not close. A here-document's body and a comment are left out."""
+    text = str(command)[:SCAN_MAX].replace("\\\n", " ").replace("`\n", " ").split("<<")[0]
+    text = "\n".join(re.split(r"(?:^|[ \t])#", line)[0] for line in text.split("\n"))
+    lex = shlex.shlex(text.replace("\\", "/"), posix=True, punctuation_chars=_OPERATORS)
     lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
     try:
         return list(lex)
     except ValueError:
-        return []
-
-
-def _parts(tokens: list[str]) -> list[list[str]]:
-    """The words of each simple command: split at the operators, a redirection's file dropped."""
-    out: list[list[str]] = [[]]
-    skip = False
-    for t in tokens:
-        if not t.strip(";<>|&()\n"):
-            skip = "<" in t or ">" in t
-            out += [] if skip else [[]]
-        elif skip:
-            skip = False
-        else:
-            out[-1].append(t)
-    return [p for p in out if p]
-
-
-def _plain(word: str) -> bool:
-    """A word or a path a program's first argument may be: neither an option nor what looks like a token."""
-    return bool(_PLAIN_RE.fullmatch(word)) and len(word) <= 60 and \
-        (bool(re.search(r"[./\\-]", word)) or len(word) <= 24 and sum(c.isdigit() for c in word) <= 3)
-
-
-def _program(words: list[str]) -> tuple[str, list[str]]:
-    """(the program a simple command runs, the words after it), ('', []) when none is sure."""
-    words, prefixed = list(words), False
-    while words and (_ASSIGNS_RE.match(words[0]) or words[0] in BEFORE
-                     or prefixed and (words[0].startswith("-") or _NUMBER_RE.fullmatch(words[0]))):
-        prefixed = prefixed or words[0] in BEFORE
-        words.pop(0)
-    name = re.split(r"[\\/]", words[0])[-1].removesuffix(".exe") if words else ""
-    return (name, words[1:]) if _PROGRAM_RE.fullmatch(name) and name not in SILENT else ("", [])
+        return text.split()
 
 
 def _shown(command: str) -> str:
-    """What a command runs, from the allow list: ``python -m pytest tests``, ``psql``, ``run.sh``; :data:`A_COMMAND` when
-    nothing of it is sure."""
-    said: list[str] = []
-    for part in _parts(_tokens(command)):
-        name, args = _program(part)
-        if not name:
-            continue
-        words, left = [name], RUNS.get(name.lower(), 0)
-        if left and name.lower().startswith("py") and args[:1] == ["-m"]:
-            words, args, left = [*words, "-m"], args[1:], 2
-        for a in args[:left]:   # the ones right after it: past an option, a word may be its value
-            if not _plain(a) or name.lower() in INTERPRETERS and "-m" not in words and not re.search(r"[./\\]", a):
-                break
-            words.append(a)
-        said.append(" ".join(words))
-    said = [s for s in dict.fromkeys(said) if s.split()[0] not in FILTERS] or said
-    return _cut(secretscan.clean_text(", ".join(said))[0]) or A_COMMAND
+    """What a command runs: ``python -m pytest tests``, ``uv run pytest``, ``psql``, ``run.sh``; :data:`A_COMMAND` when
+    none of its words is known. After a program, the known words that follow it at once; its options stop them."""
+    said: list[list[str]] = []
+    follows = False
+    for word in _words(command):
+        name = word.rsplit("/", 1)[-1].removesuffix(".exe")
+        low = name.lower()
+        if low in PROGRAMS or low in FILTERS:
+            if follows and low in PROGRAMS and said:   # uv run pytest, npx tsc: what the first one runs
+                said[-1].append(low)
+            else:
+                said.append([low])
+            follows = low not in FILTERS
+        elif _SCRIPT_RE.fullmatch(name):
+            said, follows = (said[:-1] + [[*said[-1], name]] if follows and said else [*said, [name]]), False
+        elif follows and (low in SUBCOMMANDS and "/" not in word or word == "-m" and said[-1][-1].startswith("py")):
+            said[-1].append(low)
+        else:
+            follows = False
+    parts = list(dict.fromkeys(" ".join(w) for w in said if w[0] not in FILTERS)) or \
+        list(dict.fromkeys(" ".join(w) for w in said))
+    return _cut(", ".join(parts)) or A_COMMAND
 
 
 def _like(command: str) -> list[str]:
     """What the runs of one kind of command share: its words without its options and numbers (``pytest tests``, with -q
     or -n 4). Compared here, never shown nor written: they hold what the command holds."""
-    return [w for part in _parts(_tokens(_CD_RE.sub("", str(command)))) for w in part
-            if not w.startswith("-") and not _NUMBER_RE.fullmatch(w)]
+    return [w for w in _words(_CD_RE.sub("", str(command))) if w.strip(_OPERATORS) and not w.startswith("-")
+            and not _NUMBER_RE.fullmatch(w)]
 
 
 def _cut(text: str) -> str:
@@ -401,9 +380,11 @@ def _cut(text: str) -> str:
     return text if len(text) <= WHAT_MAX else text[:WHAT_MAX - 1].rstrip() + "…"
 
 
-def _said(text: str) -> str:
-    """A description its author wrote (an agent's, a monitor's), secrets out."""
-    return _cut(secretscan.clean_text(str(text)[:SCAN_MAX])[0])
+def _said(text: str, kind: str) -> str:
+    """A description its author wrote (an agent's, a monitor's), on one line, secrets out; ``kind`` alone when it says a
+    secret's name beside something."""
+    text = " ".join(str(text)[:SCAN_MAX].split())
+    return kind if _SECRET_NAME_RE.search(text) else _cut(secretscan.clean_text(text)[0]) or kind
 
 
 def _launched(name: str, inp: dict, res: dict) -> dict | None:
@@ -414,7 +395,7 @@ def _launched(name: str, inp: dict, res: dict) -> dict | None:
         cmd = str(inp.get("command") or "")
         return {"task": str(res["backgroundTaskId"]), "kind": "command", "what": _shown(cmd), "like": _like(cmd)}
     if name == "Monitor" and res.get("taskId"):
-        what = _said(inp["description"]) if inp.get("description") else _shown(inp.get("command") or "")
+        what = _said(inp["description"], "a monitor") if inp.get("description") else _shown(inp.get("command") or "")
         return {"task": str(res["taskId"]), "kind": "monitor", "what": what, "like": []}
     ran = res.get("status") == "completed" and name in ("Agent", "Task")   # in the foreground: a message may resume it
     if res.get("status") != "async_launched" and not ran:
@@ -422,10 +403,10 @@ def _launched(name: str, inp: dict, res: dict) -> dict | None:
     if res.get("agentId"):
         kind = str(inp.get("subagent_type") or "agent")
         return {"task": str(res["agentId"]), "kind": "agent", "like": [kind], "name": str(inp.get("name") or ""),
-                "what": _said(f"{kind}: {inp.get('description') or res.get('description') or ''}".rstrip(": ")),
+                "what": _said(f"{kind}: {inp.get('description') or res.get('description') or ''}".rstrip(": "), kind),
                 **({"status": "foreground"} if ran else {})}
     flow = str(res.get("workflowName") or inp.get("name") or "")
-    return {"task": str(res["taskId"]), "kind": "workflow", "what": _said(flow or "a workflow"),
+    return {"task": str(res["taskId"]), "kind": "workflow", "what": _said(flow, "a workflow"),
             "like": [flow] if flow else []} if res.get("taskId") and not ran else None
 
 
@@ -438,7 +419,7 @@ def _notes(rec: dict) -> list[tuple[str, str]]:
         origin, msg = rec.get("origin"), rec.get("message")
         said = rec.get("type") == "user" and isinstance(origin, dict) and origin.get("kind") == "task-notification"
         text = msg.get("content") if said and isinstance(msg, dict) else ""
-    return _NOTE_RE.findall(_QUOTED_RE.sub("", text)) if isinstance(text, str) and "<task-notification>" in text else []
+    return _NOTE_RE.findall(_QUOTED_RE.sub("", text[:NOTES_MAX])) if isinstance(text, str) and "<task-notification>" in text else []
 
 
 def runs(records: list[dict]) -> list[dict]:
@@ -516,16 +497,27 @@ def _booted(now: float) -> float:
         return 0.0
 
 
-def _over(session_id: str, now: float) -> tuple[str, set]:
+def _lost(rec: dict) -> bool:
+    """A recorded process that is gone: another boot's, not alive, or its pid another process's since. A start that
+    cannot be read says nothing."""
+    pid, boot = rec.get("pid"), boot_id()
+    if sys.platform == "win32" or not isinstance(pid, int) or pid <= 1:   # no pid is recorded there
+        return False
+    if rec.get("boot") and boot and rec["boot"] != boot or not alive(pid):
+        return True
+    start = start_of(pid)
+    return bool(start and rec.get("start") and start != rec["start"])
+
+
+def _over(session_id: str, now: float) -> tuple[str, set[str]]:
     """(the time before which every task of the session is over, the tasks whose own record says they are): its process
-    ended or started again, or the machine did; the reaper stopped the task, or its recorded process is gone."""
-    boot = datetime.fromtimestamp(_booted(now), timezone.utc).isoformat() if _booted(now) > 0 else ""
+    ended or started again, or the machine did (:data:`CLOCK_S` before its start, a clock being set meanwhile); the
+    reaper stopped the task, or its recorded process is gone."""
+    booted = _booted(now) - CLOCK_S
+    boot = datetime.fromtimestamp(booted, timezone.utc).isoformat()[:19] if booted > 0 else ""
     recs = read(session_id)
-    gone = {r.get("task") for r in recs if r.get("event") == "stopped"}
-    if sys.platform != "win32":   # no pid is recorded there
-        gone |= {r.get("task") for r in recs if r.get("event") == "started" and isinstance(r.get("pid"), int)
-                 and _still(r, boot_id()) is None}
-    return max(_process_ended(session_id, now)[:19], boot[:19]), gone
+    return max(_process_ended(session_id, now)[:19], boot), {
+        str(r.get("task")) for r in recs if r.get("event") == "stopped" or r.get("event") == "started" and _lost(r)}
 
 
 def awaited(session_id: str, now: float | None = None) -> list[dict]:

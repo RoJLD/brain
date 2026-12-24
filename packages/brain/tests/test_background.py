@@ -5,6 +5,7 @@ group, a child that left it, never another session's or a pid reused since) and 
 import io
 import json
 import os
+import random
 import subprocess
 import sys
 import time
@@ -432,8 +433,14 @@ def test_what_the_machine_or_the_reaper_ended_is_not_awaited(awaited, monkeypatc
     assert sorted(left()) == ["a1", "b1"]   # recorded in another boot: gone; with no pid, nothing is known of it
     monkeypatch.setattr(background, "boot_id", lambda: "another")
     assert sorted(left()) == ["a1", "b1", "b2"]
+    monkeypatch.setattr(background, "start_of", lambda pid: "2")   # its pid is another process's since
+    assert sorted(left()) == ["a1", "b1"]
+    monkeypatch.setattr(background, "start_of", lambda pid: "")   # ps did not answer: nothing is known
+    assert sorted(left()) == ["a1", "b1", "b2"]
     monkeypatch.setattr(background, "alive", lambda pid: False)   # it crashed: no notification ever comes
     assert sorted(left()) == ["a1", "b1"]
+    recorded({"event": "stopped", "task": ["b1"]}, {"event": "started", "task": {"x": 1}, "pid": 4242})   # odd lines
+    assert sorted(left()) == ["a1", "b1", "b2"]
     recorded()
     monkeypatch.setattr(background, "_booted", lambda now: now - 15 * 60)   # the machine started again since
     assert left() == ["b2"]
@@ -464,18 +471,26 @@ WORD, HEX = "correct4" + "horse", "9f8e7d6c5b4a" * 2   # an invented password, a
 
 @pytest.mark.parametrize("command, shown", [
     (f"PGPASSWORD={WORD} psql -h db lab", "psql"), (f"DB_PASSWORD='a {WORD} b' ./run.sh", "run.sh"),
-    (f"RESTIC_PASSWORD={WORD} restic backup", "restic"), (f"tool --token {HEX}", "tool"), (f"./deploy.sh --api-key {HEX}", "deploy.sh"),
-    (f"tool --client-secret {WORD}", "tool"), (f"curl -H 'Authorization: Basic {HEX}' https://lab.example", "curl"),
+    (f"RESTIC_PASSWORD={WORD} restic backup", "restic"), (f"tool --token {HEX}", "a command"), (f"./deploy.sh --api-key {HEX}", "deploy.sh"),
+    (f"vault --client-secret {WORD}", "vault"), (f"curl -H 'Authorization: Basic {HEX}' https://lab.example", "curl"),
     (f"curl https://lab.example/?key={HEX}", "curl"), (f"redis-cli -a {WORD} ping", "redis-cli"), (f"./login.sh {WORD}", "login.sh"),
     ("curl -u ada:" + WORD + " lab", "curl"),   # gitleaks:allow (invented)
     ("git clone https://ada:" + WORD + "@lab.example/x", "git clone"), (f"echo {WORD} | docker login -u ada", "docker login"),
-    (f"login <<< {WORD}", "login"), (f"# it is {WORD}\nmake docs", "make docs"), (f"python -c \"login('{WORD}')\"", "python"),
-    (f"env TOKEN={HEX} python run.py", "python run.py"), (f"timeout 60 tool {WORD}", "tool"), (f"tool \\\n  --token {HEX}", "tool"),
-    (f"$env:PGPASSWORD='{WORD} x'; psql lab", "psql"), (f"PW=a\\ {WORD} ./run.sh", "a command"), (f"tool '{WORD}", "a command"),
+    (f"psql <<< {WORD}", "psql"), (f"# it is {WORD}\nmake docs", "make docs"), (f"python -c \"login('{WORD}')\"", "python"),
+    (f"env TOKEN={HEX} python run.py", "python run.py"), (f"timeout 60 ./tool.sh {WORD}", "tool.sh"), (f"restic \\\n  --token {HEX}", "restic"),
+    (f"$env:PGPASSWORD='{WORD} x'; psql lab", "psql"), (f"PW=a\\ {WORD} ./run.sh", "run.sh"), (f"restic '{WORD}", "restic"),
     (f"cd /lab && nice -n 10 ../.venv/bin/python -m pytest tests -q --pw {WORD} 2>&1 | tail -5", "python -m pytest tests"),
-    ("cd C:/lab && uv run pytest tests/test_a.py", "uv run pytest"), ("C:/x/python.exe C:/lab/train.py", "python C:/lab/train.py"),
+    ("cd C:/lab && uv run pytest tests/test_a.py", "uv run pytest test_a.py"), ("C:/x/python.exe C:/lab/train.py", "python train.py"),
     ("until grep -q done x.log; do sleep 5; done", "sleep"), ("make " + "x" * 9_000, "make"), (f"make {HEX}", "make"),
-    (f"bash {WORD}", "bash"), ("grep -r x docs", "grep")])
+    (f"bash {WORD}", "bash"), ("grep -r x docs", "grep"),
+    # the second look at the first allow list: a word where a program is expected, or cut where no shell cuts it
+    (f'"{WORD}" | docker login -u bob --password-stdin lab.example', "docker login"),
+    (f'$hook="https://lab.example/T00/{WORD}"; Invoke-RestMethod $hook', "a command"),
+    (f"$env:AWS_SECRET_ACCESS_KEY='abc1/K7MD/{WORD}'; aws s3 ls", "aws"), (f"TOKENS=({WORD} Other); pytest", "pytest"),
+    (f"diff <(echo Old) <(echo {WORD})", "a command"), (f"curl --user x:ab\\&{WORD} lab", "curl"),
+    (f"podman login `\n  {WORD}", "podman login"), (f'R="$(vault login "ab;{WORD};c")"; pytest', "pytest"),
+    (f"pytest # the old one was ab; {WORD}", "pytest"), (f"yarn deploy {WORD}", "yarn"), (f"npm test {WORD}", "npm test"),
+    (f"python -m mytool.login {WORD}", "python -m"), ("npx tsc -p .", "npx tsc"), ("cd x && make", "make")])
 def test_a_command_shows_its_programs_and_no_value(awaited, command, shown):
     """An allow list: the program and, for a few, its first argument; never an assignment, an option, its value, a header or
     a URL. The review of 9e0b0ab2 read a password in eight forms that a list of forms had missed."""
@@ -484,12 +499,33 @@ def test_a_command_shows_its_programs_and_no_value(awaited, command, shown):
     assert not any(x in json.dumps(w) + background.wait_text(w) for x in (WORD, HEX, "horse"))
 
 
+def test_whatever_the_line_only_known_words_are_shown():
+    """The property itself, on lines no shell would take: each word shown is of the vocabulary, or a script file's name."""
+    rng = random.Random(7)
+    bits = [WORD, HEX, "pytest", "python", "-m", "docker", "login", "./run.sh", "npm", "test", " ", " ", " ", "\n", ";", "|", "&&", "<<", "<(",
+            ")", "$(", "'", '"', "\\", "`", "#", "=", "--pw", "-u", "://", "@", "/", "A=", "$'", "(", "é"]
+    known = background.PROGRAMS | background.FILTERS | background.SUBCOMMANDS | {"-m"}
+    for _ in range(3_000):
+        line = "".join(rng.choice(bits) for _ in range(rng.randint(1, 14)))
+        shown = background._shown(line)
+        words = shown.removesuffix("…").replace(",", "").split()
+        whole = words[:-1] if shown.endswith("…") else words   # the last one may be cut
+        assert shown == background.A_COMMAND or all(w in known or w == "run.sh" for w in whole), line
+        assert WORD not in shown and HEX not in shown, line
+
+
 def test_a_description_keeps_its_words_without_its_secrets(awaited):
     token = "ghp_" + "a1B2" * 9
     flow = [_use(2, "Monitor", 3, command=f"until curl -H 'X: {HEX}' lab; do sleep 5; done"), _answer(2, 3, taskId="m1")]
     (a, m) = awaited([_use(1, "Agent", 4, subagent_type="Explore", description=f"Read with {token}"),
                       _answer(1, 4, status="async_launched", agentId="a1")], flow)
     assert a["kind"] == "agent" and token not in a["what"]
+    for said in (f"Deploy with password:\n{WORD}", f"Try the token {HEX}", "Read https://ada:" + WORD + "@lab.example"):
+        (w,) = awaited([_use(1, "Agent", 4, subagent_type="Explore", description=said),
+                        _answer(1, 4, status="async_launched", agentId="a1")])
+        assert w["what"] == "Explore"   # the agent's type alone
+    (w,) = awaited(_agent(1, 4, "a1", kind="Reviewer"))
+    assert w["what"] == "Reviewer: Map the lab"
     assert m["what"] == "curl, sleep"   # a monitor without a description: its command, as any
 
 
