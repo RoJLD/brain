@@ -1730,9 +1730,11 @@ def _expired(p: projects.Project | None, c: dict, now: datetime) -> bool:
 
 
 def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run: bool = False,
-                now: datetime | None = None, env: Mapping[str, str] | None = None) -> list[str]:
+                now: datetime | None = None, env: Mapping[str, str] | None = None,
+                root: Path | None = None) -> list[str]:
     """Send the changes since the last pass through brain notify and record them (nothing written with
-    ``dry_run``); the lines to print. A project whose alerts could not be read keeps its state."""
+    ``dry_run``); the lines to print. A project whose alerts could not be read keeps its state. ``registry``: the
+    projects of this pass, of the registry read at ``root``."""
     from . import alertthrottle
     now = now or _now()
     loaded = state(write=not dry_run)
@@ -1799,7 +1801,7 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
                      f"{len(closed) - aged - waiting} resolved" + (f", {aged} expired" if aged else "")
                      + (f", {waiting} waiting" if waiting else "")
                      + (" (dry run: nothing recorded)" if dry_run else ""))
-    lines += notify.replay(registry, now=now, dry_run=dry_run, env=env)   # the outbox, after this pass's sends
+    lines += notify.replay(registry, now=now, dry_run=dry_run, env=env, root=root)   # the outbox, after these sends
     if unset:
         lines.append(f"nothing sent: ${', $'.join(sorted(unset))} not set (brain notify setup ntfy); the alerts wait "
                      "for the first pass that finds it")

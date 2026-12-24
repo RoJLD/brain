@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping
 
-from . import graph, net, outbox, paths, projects, quiet, scrub, secretscan, stateio, timing
+from . import graph, net, outbox, paths, projectids, projects, quiet, scrub, secretscan, stateio, timing
 from .config import owner_of  # brain.config's: this module's own config() reads the notify configuration
 
 LEVELS = ("info", "warn", "error", "critical")
@@ -638,17 +638,41 @@ def carrier(registry: Mapping[str, projects.Project], name: str, level: str) -> 
     return None
 
 
+def _heir(name: str, level: str, root: Path | None) -> str:
+    """The registered project whose pass sends a message of ``name`` that no project of this pass carries: ``name``
+    itself, or the id it goes by now (an alias, a merge: brain.projectids). Raises DeliveryError when the registry
+    (``root``'s) holds none, nor a channel at ``level`` for a message that names nobody: no pass can send it, so a try
+    is counted and the outbox gives it up in the end. A registry that does not load or is empty says nothing: Later."""
+    try:
+        whole = projects.load(root)
+        heir = projectids.canonical(name, root, quiet=True) or ""
+    except Exception as exc:  # noqa: BLE001 - whatever a hand-written registry holds: the message waits
+        raise outbox.Later() from exc
+    if not whole or not name and carrier(whole, "", level) is not None:
+        raise outbox.Later()
+    if name and heir in whole:
+        return heir
+    raise DeliveryError(f"no project {name!r} is loaded from the registry" if name else
+                        f"no project of the registry has a channel at level {level}")
+
+
 def replay(registry: Mapping[str, projects.Project], *, now: datetime | None = None, dry_run: bool = False,
-           env: Mapping[str, str] | None = None) -> list[str]:
+           env: Mapping[str, str] | None = None, root: Path | None = None) -> list[str]:
     """Send again the notifications the outbox keeps (brain.outbox), each through its project's routes as they are
     now; the lines to print. Called by every alerts pass. Throttled or held by a quiet counts as done; a project
-    outside the pass's scope, or sends switched off ($BRAIN_NOTIFY=off or dry-run), leave the entry as it is."""
+    outside the pass's scope, or sends switched off ($BRAIN_NOTIFY=off or dry-run), leave the entry as it is. One that
+    left the registry (``root``'s, read only then) counts a try, and its message is given up as any other
+    (:func:`_heir`)."""
     def again(p: dict) -> str:
-        via = str(p.get("via") or "")
-        project = carrier(registry, via or str(p.get("project") or ""), str(p.get("level")))
-        if project is None:   # another project's: its own pass sends it
-            raise outbox.Later()
-        msg = Message(str(p["project"]), str(p["level"]), str(p.get("body") or ""), str(p.get("title") or ""),
+        via, named = str(p.get("via") or ""), str(p["project"])
+        project = carrier(registry, via or named, str(p.get("level")))
+        if project is None:
+            heir = _heir(via or named, str(p.get("level")), root)
+            project = registry.get(heir)
+            if project is None:   # another project's: its own pass sends it
+                raise outbox.Later()
+            via, named = (heir, named) if via else ("", heir)
+        msg = Message(named, str(p["level"]), str(p.get("body") or ""), str(p.get("title") or ""),
                       str(p.get("source") or ""), str(p.get("key") or ""), str(p.get("link") or ""),
                       str(p.get("host") or ""), via)
         res = send(config(project), msg, only=list(p.get("only") or []) or None, env=env, now=now,

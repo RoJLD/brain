@@ -145,7 +145,9 @@ A pass is also what sends the messages that wait, whoever sent them first:
 - **the outbox** (`brain.outbox`): a message of `brain notify` that surely did not leave (the connection refused, an
   unknown host, HTTP 429 or 503). A pass tries it again once its wait is over (`brain.notify.replay`), and nothing else
   does; the wait doubles up to 6 hours, and after 12 tries or 7 days the pass gives the message up and says so. After a
-  timeout or another error the message may have gone: it is not kept;
+  timeout or another error the message may have gone: it is not kept. A message whose project has another id now (an
+  alias, a merge) leaves under that one; one whose project left the registry counts its tries, says why, and is given up
+  like the others;
 - **the sum-up of a quiet** (`brain quiet`): what was held is sent once the quiet has ended (`brain.quiet.release`), by a
   pass or by `brain quiet`, alone or with `--off`.
 
