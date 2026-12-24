@@ -1,0 +1,213 @@
+"""What a path, or a text that names one, is to the proofs of the brain's home: the part of brain.stampguard that reads no
+command (wi-brain-guard-brain-home-stamps; docs/guards.md, « The proofs of the brain's home »)."""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+import stat
+
+from . import guards as g
+from . import paths
+
+# Read whole as a proof: each folder, then in cache/ each entry (a name, or a folder of it)
+FOLDERS = ("public-check", "merge-ready", "reviews/stamps")
+CACHE = ("never.json", "node-clis.txt", "private-text.json", "governor.json", "governor-app.json", "sessions-app.json",
+         "yaml", "index")
+KEPT = (*FOLDERS, *(f"cache/{name}" for name in CACHE))
+REBUILT = ("cache/yaml", "cache/index")   # their removal only makes the next command compute them again: it passes
+
+# What a path is to the check, the worst last: outside, a folder over the home, a folder of the home that holds a proof (the
+# home, cache/, reviews/), a path the guard cannot read which may be a proof, a proof.
+OUT, OVER, HOLDER, UNREAD, PROOF = range(5)
+UNKNOWN = "$__unknown"   # what a call computes, as a word: a variable the check finds no value for
+# The engine's own writer of a stamp, in inline code instead of the command that earns it
+ENGINE = re.compile(r"\bbrain\b(?=[\s\S]*\b(?:public|mergeready|review|mergetogether)\b)(?=[\s\S]*\bstamp)")
+
+# --- a proof in a text (code, a substitution, a call no one could judge) -------------------------------------------------
+
+_HOMES: dict[str, re.Pattern] = {}
+
+
+def home_rx() -> re.Pattern:
+    """The home as a text names it: BRAIN_HOME, brain_home(), .brain, or its own path."""
+    home = str(paths.brain_home())
+    if home not in _HOMES:
+        parts = [re.escape(p) for p in re.split(r"[\\/]+", os.path.splitdrive(os.path.abspath(home))[1]) if p]
+        _HOMES[home] = re.compile(r"(?i)\bbrain_home\b(?!\s*=)(?:\s*\(\s*\))?|(?<![\w-])\.brain(?![\w-])|[\\/]"
+                                  + r"[\\/]+".join(parts) + r"(?![\w-])")
+    return _HOMES[home]
+
+
+_PART = r"[^\\/'\"`,+()\[\]{}\s;|&<>]+"
+# what follows the home in a text: a separator in the same string, or a join of the next (« '.brain' / 'cache' »)
+_NEXT = re.compile(rf"(?P<same>[}}]?[\"']?[\\/]+)(?!\s*[rfb]?[\"'])(?P<a>{_PART})?|"
+                   rf"(?P<join>[\"'`)\]}}]*\s*(?:/|,|\+)\s*)(?P<q>[rfb]?[\"'][\\/]*)?(?P<b>{_PART})?")
+
+
+def text_kind(text: str) -> int:
+    """What the homes a text names lead to, the worst of them: « $HOME/.brain/$d » UNREAD, « Path.home() / '.brain' »
+    HOLDER, « .brain/public-check/x » PROOF, « .brain/handover » and a text that names no home OUT."""
+    return max((_parts_kind(_parts(text, m.end())) for m in home_rx().finditer(text)), default=OUT)
+
+
+def _parts(text: str, pos: int) -> list[str]:
+    """The next two parts of the path a home at ``pos`` opens, '' for one no one can read (a name in code, a variable)."""
+    parts: list[str] = []
+    while len(parts) < 2 and (n := _NEXT.match(text, pos)):
+        part, comma = n["a"] or n["b"], "," in (n["join"] or "")
+        if n["join"] and re.match(r"[A-Za-z]:$|~", part or "") or comma and not n["q"]:
+            break   # « Move('<home>/cache', 'C:/x') », « f(home(), x) »: another path, another argument
+        if part is None and (comma or not text[n.end():].strip(" \t\"')")):
+            break   # « .brain/ »
+        if part is None or n["join"] and not n["q"] or re.match(r"[$%*?@]", part):
+            return [*parts, ""]
+        parts.append(part.lower())
+        pos = n.end()
+    return parts
+
+
+def _parts_kind(parts: list[str]) -> int:
+    """What the first parts of a path in the home are."""
+    if not parts:
+        return HOLDER
+    first, second = parts[0], parts[1] if len(parts) > 1 else None
+    if first in ("public-check", "merge-ready"):
+        return PROOF
+    if first not in ("cache", "reviews"):
+        return OUT if first else UNREAD
+    if second is None:
+        return HOLDER
+    if second == "" or re.search(r"[*?$\[]", second):
+        return UNREAD
+    names = CACHE if first == "cache" else ("stamps",)
+    return PROOF if any(second == n or second.startswith(n + ".") for n in names) else OUT
+
+
+# --- a path ----------------------------------------------------------------------------------------------------------------
+
+_DRIVES: dict[str, bool] = {}
+DEVICE = re.compile(r"^[\\/]{2}[?.][\\/](?=[A-Za-z]:)")   # \\?\C:\x
+
+
+def asked(path: str) -> bool:
+    """Whether the file system may be asked about ``path``: not a network path, nor a drive letter mapped to a share (one
+    that is down answers after 20 s, and a word like N:.metadata.name reads as one). Such a path is judged as written."""
+    if os.name != "nt":
+        return True
+    drive = path[:2].lower()
+    if drive[1:] != ":":
+        return False
+    if drive not in _DRIVES:
+        own = os.path.abspath(str(paths.brain_home()))[:2].lower()
+        _DRIVES[drive] = drive == own or _local_disk(drive)
+    return _DRIVES[drive]
+
+
+def _local_disk(drive: str) -> bool:
+    import ctypes  # here: a call that names another drive only
+    return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") in (2, 3, 5, 6)
+
+
+def _lstat(path: str) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _is_link(st: os.stat_result | None) -> bool:
+    """Whether what ``st`` tells of is a link or a junction."""
+    return st is not None and (stat.S_ISLNK(st.st_mode) or
+                               getattr(st, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 1))
+
+
+class Home:
+    """The proofs of this machine's home, and what a path is to them, told with few system calls: a word of every call of
+    a session comes here, and resolving a path costs about 0.5 ms on Windows, an lstat 0.02. A path is resolved only when
+    it may lead elsewhere than it says: a part of it is a link, a junction or an 8.3 name."""
+
+    def __init__(self):
+        self.path = os.path.normcase(os.path.abspath(paths.brain_home()))
+        try:
+            st = os.stat(self.path)
+            self.id = (st.st_dev, st.st_ino)
+        except (OSError, ValueError):
+            self.id = None
+        self.states: dict[str, str] = {}
+        self.kinds: dict[str, int] = {}
+        self.real, self._kept = "", []
+
+    def kept(self) -> list[str]:
+        """The proofs as the file system resolves them, each by its own name and through the home's."""
+        if not self._kept:
+            self.real, out = g._real(self.path), set()
+            for k in KEPT:
+                path, links = self.real, False
+                for part in k.split("/"):
+                    path = os.path.join(path, part)
+                    links = links or _is_link(_lstat(path))
+                out |= {os.path.normcase(path)} | ({g._real(path)} if links else set())
+            self._kept = sorted(out)
+        return self._kept
+
+    def _state(self, path: str) -> str:
+        """« home » when ``path`` or a folder over it is the home, « link » when a part of it is another place's name, else
+        '' (each folder asked once per call)."""
+        chain, out = [], ""
+        while len(chain) < 200:
+            if path in self.states:
+                out = self.states[path]
+                break
+            chain.append(path)
+            st, over = _lstat(path), os.path.dirname(path)
+            if st is not None and (st.st_dev, st.st_ino) == self.id:
+                out = "home"
+            elif re.search(r"~\d", os.path.basename(path)) or _is_link(st):
+                out = "link"
+            if out or over == path:
+                break
+            path = over
+        self.states.update(dict.fromkeys(chain, out))
+        return out
+
+    def kind(self, path: str) -> int:
+        """What ``path`` (absolute, as a program opens it) is to the proofs."""
+        path = os.path.abspath(DEVICE.sub("", path))
+        low = os.path.normcase(path)
+        if low not in self.kinds:
+            self.kinds[low] = self._kind(path, low)
+        return self.kinds[low]
+
+    def _kind(self, path: str, low: str) -> int:
+        inside, over = g._under(low, self.path), g._under(self.path, low)
+        if not asked(low):
+            return self._place(low) if inside or over else OUT
+        if not (inside or over or self._state(low)):
+            return OUT
+        return self._place(g._real(path))
+
+    def _place(self, real: str) -> int:
+        kept = self.kept()
+        if any(g._under(real, k) or (os.path.splitext(k)[1] and real.startswith(k + ".")) for k in kept):
+            return PROOF   # NAME.tmp beside a file too: written there to replace it
+        if any(g._under(k, real) for k in kept):
+            return HOLDER if g._under(real, self.real) else OVER
+        return OVER if g._under(self.real, real) else OUT
+
+    def rebuilt(self, path: str) -> bool:
+        """Whether ``path`` is one of the caches (or in one) whose removal costs a computation and lifts nothing."""
+        self.kept()
+        real = g._real(path)
+        return any(g._under(real, os.path.normcase(os.path.join(self.real, *k.split("/")))) for k in REBUILT)
+
+    def globbed(self, path: str) -> int:
+        """What a glob may name: compared with each proof part by part, then with the folders over it."""
+        parts, best = re.split(r"[\\/]+", os.path.normcase(os.path.abspath(path))), OUT
+        for k in self.kept():
+            own = re.split(r"[\\/]+", k)
+            if all(fnmatch.fnmatchcase(a, b) for a, b in zip(own, parts, strict=False)):
+                deep = len(re.split(r"[\\/]+", self.real))
+                best = max(best, PROOF if len(own) <= len(parts) else HOLDER if len(parts) >= deep else OVER)
+        return best
