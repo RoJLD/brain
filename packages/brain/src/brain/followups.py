@@ -13,16 +13,17 @@ never the point's. What it does not give is left out and said: a size without a 
 priority is always a proposal, the lot's (``props.priority_proposed``); without one, brain item add's own score proposes
 one, as for any item. Two values for a field: neither is kept.
 
-**Its state** (:func:`_judge`): ``new``, to write; ``waits``, for an explicit choice (:func:`_doubts`: a twin of
-brain.itemtwins, an id already taken, words that say it is done, or a point that gives no priority and no size under a
-heading that does not say « to file »: read on real notes, most often a step of the work, or a word on an item held
-elsewhere); ``named``, about a node that exists; ``broken``, not to be filed as written (two ids, no sentence). In doubt
-a point waits, and what is not read is listed (:func:`_unread`): nothing is dropped unsaid.
+**Its state** (:func:`_judge`): ``new``, to write; ``waits``, for an explicit choice; ``named``, about a node that
+exists; ``broken``, not to be filed as written (two ids, no sentence). The plan is read by a person, so **in doubt a
+point waits**: only one that carries its own mark, an id at its start or a priority, is ever ``new``. :func:`_doubts`
+says what else makes it wait: a twin of brain.itemtwins, an id already taken, words that say it is done, an id with no
+priority nor size under a heading that does not say « to file » (often a word on an item held elsewhere).
+**Nothing is dropped unsaid**: every point is shown with all its words, and a line of a left section that no point holds
+is listed (:func:`_unread`).
 """
 
 from __future__ import annotations
 
-import collections
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -57,9 +58,10 @@ _NO = re.compile(rf"\b(?:nothing|none|no|n/a|not applicable|rien|aucune?|néant|
                  re.IGNORECASE)
 _BLOCK = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _CODE_AT = 4   # the indent from which a line under nothing is code
+_TICKED = re.compile(r"\s*(?:[-*+]|\d{1,3}[.)])[ \t]+\[[xX]\]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ufeff\ufffe\uffff]")
 _BREAK = "\x01"   # put by _Layout before a point's nested item or its next paragraph: its title ends there
-_MORE = re.compile(r"[.!?…]\s+\S")   # a full sentence, then something else
+_STOP = re.compile(r"([.!?…]+)(\s?[»”\"')]+)?(?=\s|$)")   # what may end a sentence (:func:`_stops`)
 _ALONE = re.compile(r"^(?:\*\*|__|\*)(?=[^\s*_])(.+?)(?:\*\*|__|\*)[ \t]*(?:\([^()]*\))?[ \t]*:?[ \t]*$")
 _COLON = re.compile(r"^([^\W\d_][^:]{0,80}?)[ \t]*:[ \t]*$")
 _OVER = re.compile(r"\[[xX]\][ \t]|(?:\[ \][ \t]+)?[*_`]*now\b[*_`]*[ \t]*(?:[:—–-]|$|\()", re.IGNORECASE)
@@ -101,12 +103,13 @@ class FollowupError(Exception):
 class Point:
     line: int
     section: str         # the heading it stands under, the nearest one
+    under: tuple = ()    # the headings inside the left section it stands under, the nearest one last
     above: str = ""      # the left section's own
     text: str = ""       # its words, the markup out
     note: str = ""       # its note's name as the plan shows it
     listed: bool = True  # an item of a list; False: a paragraph
     state: str = ""      # new, waits, named, broken, now, intro, handled, skipped; '' until judged
-    led: str = ""        # the line that introduces its list, when that line is no point itself
+    opens: bool = False  # its first line ends with a colon
     ids: list[str] = field(default_factory=list)   # the ids it starts with
     odd: str = ""        # a word at its start that is an id misspelt
     claim: str = ""      # « wi-x props.key »: the prop it says is set
@@ -145,10 +148,9 @@ class Point:
 
     @property
     def files(self) -> bool:
-        """Whether it is there to be filed: it gives a priority or a size, or the heading right above it says so
-        (Follow-up, To file) and it is an item of its list. A Left section holds the steps of the work too, a paragraph
-        what is said of the list."""
-        return self.given or bool(_FILES.match(self.section) and (self.listed or self.ids))
+        """Whether the heading right above it says that what it lists is to be filed (Follow-up, To file). A Left
+        section holds the steps of the work too, a paragraph what is said of the list."""
+        return bool(_FILES.match(self.section) and (self.listed or self.ids))
 
     def missing(self) -> list[str]:
         gone = [k for k in ("priority", "size", "module") if not getattr(self, k)]
@@ -164,28 +166,31 @@ def _is_left(title: str) -> bool:
 class _Layout:
     """The note's lines as brain.leftovers reads them (``rows``, line for line): a bold line and a « Left: » alone are
     headings, a left section's title starts with « Left: », a nested point stands at the margin. Beside them, the
-    nearest heading of each line (``under``, '' for the section's own), the lines that introduce a nested list
-    (``intros``) and that line of each point of the list (``led``), the points a code block or a comment belongs to
-    (``coded``, ``commented``), the headings of a left section with nothing under them (``hollow``), and the block
-    nothing closes (``unclosed``). A nested item, or a paragraph, that is a point's own is marked :data:`_BREAK`."""
+    headings of each line inside its section (``under``), the lines of a left section (``inside``), its
+    headings (``heads``) and those with nothing under them (``hollow``), the lines that only introduce a list
+    (``intros``), the points a code block or a comment belongs to (``coded``, ``commented``), and the block nothing
+    closes (``unclosed``). A nested item, or a paragraph, that is a point's own is marked :data:`_BREAK`."""
 
     def __init__(self, text: str):
         self.rows: list[str] = []
-        self.under: list[str] = []
+        self.under: list[tuple] = []
         self.plain: list[tuple[int, str]] = []   # the lines outside code
+        self.inside: set[int] = set()
+        self.heads: set[int] = set()
+        self.hollow: list[tuple[int, str]] = []
         self.intros: set[int] = set()
-        self.led: dict[int, str] = {}
         self.coded: set[int] = set()
         self.commented: set[int] = set()
-        self.hollow: list[tuple[int, str]] = []
         self._bare: tuple[int, str] | None = None   # the last heading of a left section, nothing seen under it yet
         self._fence, self._opened, self._blank = "", 0, True
-        self._top, self._sub = 0, ""             # the left section's level (0: outside one), the heading inside it
-        self._parent: str | None = None          # the text of the list item at the margin, None without one
-        self._at, self._indent = 0, None         # the line of the last point; the indent of the nested ones moved
+        self._top = 0                            # the left section's level, 0 outside one
+        self._sub, self._said = (), ()           # the heading inside it, then the line with a colon, that lead the line
+        self._levels: list[tuple[int, int, str]] = []   # the points the line may be nested in: (indent, line, words)
+        self._at, self._colon = 0, 0             # the last point's line; a paragraph's that ends with a colon
         for n, line in enumerate(text.splitlines(), 1):
             self.rows.append(self._row(n, line))
-            self.under.append(self._sub)
+            self.under.append(self._sub + self._said)
+            self.inside.update({n} if self._top else ())
         self._heads(None)
         self.unclosed = self._opened if self._fence else 0
 
@@ -238,18 +243,31 @@ class _Layout:
         return ""
 
     def _title(self, line: str) -> tuple[str, int, str] | None:
-        """(its kind: #, bold, colon or list; its level; its words) of a line that is the title of what follows."""
+        """(its kind: #, bold, colon, list or text; its level; its words) of a line that is the title of what follows. A
+        line with a colon that holds a full sentence is text (« A run is lost. To see it: »), unless that sentence is a
+        section's name (« Left. Two points: »)."""
         h, bullet = leftovers._HEADING.match(line), leftovers._BULLET.match(line)
         if h:
             return "#", len(h.group(1)), re.sub(r"^\d+[.)]\s+", "", h.group(2))
         words = bullet.group(1) if bullet else line
         alone, colon = _ALONE.match(words), _COLON.match(words)
-        if not alone and (not colon or _MORE.search(colon.group(1))):   # « A run is lost. To see it: » is a point
+        if not (alone or colon) or not bullet and _STARTS.match(line):
             return None
         title = (alone or colon).group(1).rstrip(" :")
         if bullet:   # « - **Left:** », never « - Left pane frozen: »
-            return ("list", 6, title) if title.lower() in leftovers.SECTIONS or _LEFT.fullmatch(title) else None
-        return None if _STARTS.match(line) else ("bold" if alone else "colon", 6, title)
+            return ("list", 6, title) if _is_name(title) else None
+        end = None if alone else _full(title)
+        return ("bold" if alone else "colon" if end is None or _is_name(title[:end]) else "text"), 6, title
+
+    def _enter(self, kind: str, level: int, title: str, left: bool) -> None:
+        """What a title opens: a line with a colon leads what follows it, under the heading it stands under; a heading
+        deeper than the section's goes on with it; any other opens a left section, or ends the one before."""
+        if kind == "text" or kind == "colon" and not left:
+            self._said = (title,) if self._top else ()
+        elif self._top and level > self._top:
+            self._sub, self._said = (title,), ()
+        else:
+            self._top, self._sub, self._said = (level if left else 0), (), ()
 
     def _heading(self, n: int, line: str) -> str | None:
         """The row of a heading, a bold line, a line that ends in a colon; None for any other."""
@@ -257,58 +275,69 @@ class _Layout:
         if found is None:
             return None
         kind, level, title = found
-        left, inside = _is_left(title), bool(self._top)
-        self._parent, self._indent, self._at = None, None, 0
-        if inside and (level > self._top or kind == "colon" and not left):
-            self._sub = title
-        else:
-            self._top, self._sub = (level if left else 0), ""
-        self._heads((n, title) if self._top and (left or kind != "colon") else None)
+        left = _is_left(title)
+        self._enter(kind, level, title, left)
+        if kind == "text":   # a point too
+            return None
+        self._levels, self._at = [], n
+        self._colon = n if kind == "colon" and not left else 0   # « Checks: »: a paragraph too
+        self._heads((n, title) if self._top and not self._colon else None)
+        self.heads.update(() if self._colon else {n})
         if left:
             return f"{'#' * level} Left: {title}"
-        if kind == "colon":   # « Checks: »: a paragraph, and the heading of what follows
-            self.intros.add(n)
         return f"###### {title}" if kind == "bold" else line
 
     def _listed(self, n: int, line: str) -> str:
         """A list item at the margin, or a nested one that is a point of its own, moved there."""
         bullet, nested = leftovers._BULLET.match(line), _NESTED.match(line)
+        moves = nested and not bullet and self._moves(n, len(nested.group(1).expandtabs(4)), nested.group(3))
         self._bare = None if line.strip() else self._bare
         if bullet:
-            self._parent, self._at, self._indent = bullet.group(1), n, None
-        elif nested and self._moves(len(nested.group(1).expandtabs(4)), nested.group(3)):
-            if self._parent and _introduces(self._parent):
-                self.intros.update({self._at} - set(self.led))
-                self.led[n] = _clean(self._parent)
+            self._levels = [(0, n, bullet.group(1))]
+        if bullet or moves:
             self._at = n
-            return nested.group(2)
+            self.intros.update({self._colon} if self._colon else ())
+            self._colon = 0
         elif line.strip() and self._blank and line[:1] not in " \t":
-            self._parent, self._at, self._indent = None, n, None
+            self._levels, self._at, self._colon = [], n, 0
         elif nested or line.strip() and self._blank:
             return re.sub(r"^(\s*)", lambda m: m[1] + _BREAK, line)
-        return line
+        return nested.group(2) if moves else line
 
-    def _moves(self, width: int, words: str) -> bool:
-        """Whether a nested item is a point of its own: under no item at the margin (and no code), beside one that
-        moved, under a line that only introduces it, or one ticked or to handle now, or it gives a priority, or starts
-        with an id its parent lacks."""
-        if self._parent is None:
-            moves = width <= (_CODE_AT - 1 if self._indent is None else self._indent)
-        elif self._indent is None and (_OVER.match(self._parent) or _introduces(self._parent)):
-            moves = True
+    def _moves(self, n: int, width: int, words: str) -> bool:
+        """Whether a nested item is a point of its own: under no item (and no code), beside a nested one that is, under
+        a line that only introduces it, or one ticked or to handle now, or it gives a priority, or starts with an id its
+        parent lacks, or a point stands between its parent and it. Else it is the detail of the point above."""
+        self._levels = [x for x in self._levels if x[0] <= width]
+        if not self._levels:
+            moves = width < _CODE_AT
         else:
-            owns = bool(_STARTS.match(self._parent))   # its parent is an item: what is under it is its detail
-            moves = width == self._indent or _fielded(_clean(words)) or not owns and bool(_STARTS.match(words))
+            indent, line, parent = self._levels[-1]
+            led = indent < width and _introduces(parent)
+            moves = (indent == width or led or line != self._at or bool(_OVER.match(parent)) or _fielded(_clean(words))
+                     or bool(_STARTS.match(words)) and not _STARTS.match(parent))
+            self.intros.update({line} if led else ())
         if moves:
-            self._indent = width
+            self._levels = [*(x for x in self._levels if x[0] < width), (width, n, words)]
         return moves
+
+
+def _is_name(title: str) -> bool:
+    """Whether ``title`` is a left section's name and nothing else."""
+    title = re.sub(r"[*_`]", "", title).strip(" .:!?…")
+    return title.lower() in leftovers.SECTIONS or bool(_LEFT.fullmatch(title))
+
+
+def _full(text: str) -> int | None:
+    """Where the first full sentence of ``text`` ends, when something else follows it."""
+    return next((m.end() for m in _STOP.finditer(text) if text[m.end():].strip() and _stops(text, m)), None)
 
 
 def _introduces(text: str) -> bool:
     """Whether a list item only introduces the list under it: it ends with a colon, and it is no point itself (an id, a
     priority, a full sentence before the one that ends there)."""
     text = _clean(text)
-    return text.endswith(":") and not (_HEAD.match(text) or _MORE.search(text) or _fielded(text))
+    return text.endswith(":") and not (_HEAD.match(text) or _full(text[:-1]) or _fielded(text))
 
 
 def _clean(raw: str) -> str:
@@ -415,7 +444,8 @@ def _keep(p: Point, got: _Fields, body: str, modules: set[str] | None) -> None:
         values = getattr(got, name) + [(m.group(1), (m.group(2) or "").strip()) for m in rx.finditer(body)]
         levels = list(dict.fromkeys(v for v, _ in values))
         if len(levels) > 1:
-            p.said.append(f"two values for its {name} ({', '.join(levels)}): none kept")
+            said = ", ".join(f"{v} ({why})" if why else v for v, why in values)
+            p.said.append(f"two values for its {name}, none kept: {said}")
         elif levels and name == "module":
             _keep_module(p, levels[0], modules)
         elif levels:
@@ -444,7 +474,7 @@ def _sentence(body: str) -> tuple[str, str]:
     the latest (:data:`_BREAK`). A sentence past :data:`TITLE_MAX` is cut at a clause, and the rest is then the whole
     body."""
     line = body.partition(_BREAK)[0]
-    m = next((m for m in re.finditer(r"([.!?…]+)(\s?[»”\"')]+)?(?=\s|$)", line) if _stops(body, m)), None)
+    m = next((m for m in _STOP.finditer(line) if _stops(body, m)), None)
     end, stop = (m.start() if m.group() == "." else m.end(), m.end()) if m else (len(line), len(line))
     title, rest = body[:end].strip(" ,;:"), _flat(body[stop:])
     if len(title) > TITLE_MAX:
@@ -479,6 +509,7 @@ def _read(raw: str, ticked: bool, p: Point, modules: set[str] | None) -> Point:
     if leftovers._NOW.match(p.text):
         p.state, p.id = "now", "now"
         return p
+    p.opens = words.partition(_BREAK)[0].rstrip().endswith(":")
     got, body, p.beside = _fields(_start(p, words), modules)
     more = p.ids and _AND.match(body)
     if more:
@@ -495,7 +526,8 @@ def _points(layout: _Layout, modules: set[str] | None, note: str) -> list[Point]
     out = []
     for section, line, raw, ticked in leftovers._points(layout.rows):
         above = section.removeprefix("Left: ")
-        p = Point(line, layout.under[line - 1] or above, above, note=note, led=layout.led.get(line, ""),
+        under = layout.under[line - 1]
+        p = Point(line, under[-1] if under else above, under, above, note=note,
                   listed=bool(leftovers._BULLET.match(layout.rows[line - 1])))
         out.append(_read(raw, ticked, p, modules))
         if line in layout.intros and not (p.state or p.ids or p.given):
@@ -535,9 +567,10 @@ class Plan:
         read."""
         return bool(self.of("waits", "broken") or self.unread or any(_nowhere(p) for p in self.of("named")))
 
+
 def _nowhere(p: Point) -> bool:
-    """Whether a point about nodes that exist is left on closed ones only."""
-    return all(i.status in itemtwins.CLOSED for i in p.about)
+    """Whether a point about nodes that exist is left on closed ones only, and no prop that is set holds it."""
+    return not p.claim and all(i.status in itemtwins.CLOSED for i in p.about)
 
 
 def _tokens(text: str) -> list[str]:
@@ -557,7 +590,7 @@ def _here(names: list[str], index: itemtwins.Index) -> list[itemtwins.Item]:
 def _about(p: Point, index: itemtwins.Index) -> list[itemtwins.Item]:
     """The nodes a point is about, when it files nothing: the ones it starts with, or names in a Left section."""
     if not p.ids:
-        return [] if p.files or p.beside else _here(_tokens(p.text), index)
+        return [] if p.given or p.files or p.beside else _here(_tokens(p.text), index)
     found = _here(p.ids, index)
     if len(found) < len(p.ids):
         return []
@@ -595,9 +628,12 @@ def _doubts(p: Point, index: itemtwins.Index) -> Iterator[str]:
         f"{t} (no node holds it)" for t in _unknown(p.text, index)]
     if names:
         yield f"it proposes no id and names {', '.join(names)}: a new item, or a word on that one?"
-    if not p.files:
-        yield ("no priority, no size: an item to file, or a word on one this checkout does not hold?" if p.ids else
-               "no id, no priority, no size: a step of the work, or an item?")
+    if not p.ids and not p.priority:
+        yield "no id at its start, no priority: an item, a step of the work, or a detail of what stands above?"
+    elif not p.ids and p.opens:
+        yield "its line ends with a colon: an item, or what introduces the list?"
+    elif not p.given and not p.files:
+        yield "no priority, no size: an item to file, or a word on one this checkout does not hold?"
     yield from _says(p)
 
 
@@ -605,8 +641,6 @@ def _says(p: Point) -> Iterator[str]:
     """What a point's words, or its headings', say against filing it."""
     if p.text.startswith(">"):
         yield "it is a quotation"
-    if p.led and not p.ids and not p.given:
-        yield f"it stands under « {p.led} »: a point, or a detail of that line?"
     for title in dict.fromkeys((p.above, p.section)):
         if _HANDLED.search(title):
             yield f"its heading says it is handled (« {title} »), and no node here says so"
@@ -745,7 +779,7 @@ def plan(notes: list[tuple[str, str]], index: itemtwins.Index, modules: set[str]
 def _unread(name: str, layout: _Layout, found: list[Point], index: itemtwins.Index) -> Iterator[tuple[str, str]]:
     """What the note says that no point holds: :func:`_lost`'s lines, a heading with nothing under it, a block nothing
     closes."""
-    yield from ((f"{name}:{n}", what) for n, what in _lost(layout, found, index))
+    yield from ((f"{name}:{n}", what) for n, what in _lost(layout, [p for p in found if p.note == name], found, index))
     for n, title in layout.hollow:
         yield f"{name}:{n}", f"« {title} »: a heading with nothing under it (« none » says there is nothing)"
     if layout.unclosed:
@@ -753,24 +787,52 @@ def _unread(name: str, layout: _Layout, found: list[Point], index: itemtwins.Ind
                                             "is not read")
 
 
-def _lost(layout: _Layout, found: list[Point], index: itemtwins.Index) -> Iterator[tuple[int, str]]:
-    """(line, what it says) of an item's id no node holds and no point starts with, and of a line outside the lists that
-    reads like a point (:func:`_states`)."""
+def _lost(layout: _Layout, mine: list[Point], found: list[Point], index: itemtwins.Index) -> Iterator[tuple[int, str]]:
+    """(line, what it says) of an item's id no node holds and no point starts with, of a line of a left section that no
+    point holds, and of a line outside them that reads like a point (:func:`_states`)."""
     own = {i for p in found for i in (*p.ids, p.id)}
-    read = "\n".join(p.text for p in found)
-    pending = "\n".join(p.text for p in found if p.state in ("waits", "broken", "skipped", "handled", "now", "intro"))
+    pending = "\n".join(p.text for p in found if p.state not in ("new", "named"))
+    holders = _holders(layout, mine)
     for n, line in layout.plain:
         text = _clean(re.sub(r"^\s*(?:#+|[-*+•◦▪‣]|\d+[.)])\s+(?:\[[ xX]\]\s+)?", "", line))
         lost = [t for t in _unknown(text, index) if t not in own and t not in pending]
         own.update(lost)
         yield from ((n, f"{t}: no node holds it, and no point starts with it") for t in lost)
-        if text and not lost and text not in read and _states(text, index):
-            yield n, f"« {text[:120]} »: not in a list under Left, Not done, Follow-up or To file"
+        if lost or n in layout.heads or not re.search(r"\w", text):
+            continue
+        if not (_holds(holders.get(n), n, line, text) if n in layout.inside else not _states(text, index)):
+            yield n, f"« {text} »: no point holds this line"
+
+
+def _holders(layout: _Layout, mine: list[Point]) -> dict[int, Point]:
+    """The point each line of the left sections belongs to: the last one that starts at it or above, since the last
+    heading."""
+    starts, out, holder = {p.line: p for p in mine}, {}, None
+    for n in range(1, len(layout.rows) + 1):
+        holder = None if n in layout.heads or n not in layout.inside else starts.get(n, holder)
+        if holder:
+            out[n] = holder
+    return out
+
+
+def _holds(p: Point | None, n: int, line: str, text: str) -> bool:
+    """Whether the point ``p`` shows the words of the note's line ``n``: a handled one shows none, so that an open item
+    nested in it is not held."""
+    if p is None or p.state == "handled" and n != p.line and _NESTED.match(line) and not _TICKED.match(line):
+        return False
+    return _words(text) in _words(p.text)
+
+
+def _words(text: str) -> str:
+    """``text`` without the marks that a line alone and a whole point do not clean alike."""
+    return " ".join(re.sub(r"[`*~_]", "", text).split())
 
 
 def _states(text: str, index: itemtwins.Index) -> bool:
-    """Whether a line no point read holds reads like one: a priority of its own, or « Left: » and its text."""
-    return _left_line(text) or _fielded(text) and not any(map(index.get, _tokens(text)))
+    """Whether a line outside the left sections reads like a point: a priority of its own, « Left: » and its text, or a
+    sentence that starts like a section's name and ends with a colon."""
+    return _left_line(text) or text.endswith(":") and _is_left(text) or _fielded(text) and not any(
+        map(index.get, _tokens(text)))
 
 
 def _fielded(text: str) -> bool:
@@ -809,33 +871,44 @@ def props(p: Point, pr: str = "") -> dict:
 
 def _words_lines(p: Point) -> list[str]:
     """A point that files nothing (about a node, to handle now, an introduction): all its own words, then the nodes."""
-    out = [f"{p.state:<7} {p.name}", f"          {p.text}"]
+    out = [f"{p.state:<7} {p.name}", f"          {p.text}", *(f"          {x}" for x in _where(p))]
     out += [f"          about: {i.shown()[:150]}" for i in p.about]
     return out + (["          closed: this point is left nowhere (--skip it, or start it with an id of its own)"]
                   if p.about and _nowhere(p) else [])
 
 
+def _given(p: Point) -> str:
+    """The fields the point gives, each with its reason."""
+    fields = [(f"{p.priority}?" if p.priority else "", p.priority_reason), (p.size, p.size_reason), (p.module, "")]
+    said = "; ".join(f"{v}: {why}" if why else v for v, why in fields if v)
+    return f"  ({said})" if said else ""
+
+
 def _point_lines(p: Point) -> list[str]:
-    """A point to write, that waits or that cannot be filed: its item, what it does not give, why, what is close."""
-    fields = ", ".join(filter(None, [f"{p.priority}?" if p.priority else "", p.size, p.module]))
-    more = [f"detail: {p.detail[:160]}{'...' if len(p.detail) > 160 else ''}"] if p.detail else []
-    more += [f"not given: {', '.join(p.missing())}"] if p.state != "broken" and p.missing() else []
-    more += p.said + [f"waits: {w}" if p.state == "waits" else w for w in p.why]
+    """A point to write, that waits or that cannot be filed: its item with all its words, what it does not give, why,
+    what is close."""
+    head = f"{p.state:<7} {p.name}{_given(p)}"
+    if p.state == "broken":
+        return [head, *(f"          {x}" for x in [p.text, *_where(p), *p.said, *p.why])]
+    more = [f"detail: {p.detail}"] if p.detail else []
+    more += [f"not given: {', '.join(p.missing())}"] if p.missing() else []
+    more += p.said + [f"waits: {w}" for w in p.why]
     more += [f"closest: {t.item.shown()[:150]} ({t.score:.2f})" for t in p.twins if not t.why]
-    head = f"{p.state:<7} {p.name}" + (f"  ({fields})" if fields else "")
-    return [head.rstrip(), *(f"          {x}" for x in [p.title or p.text[:200], *more])]
+    return [head, *(f"          {x}" for x in [p.title, *_where(p), *more])]
+
+
+def _where(p: Point) -> list[str]:
+    """The headings the point stands under, but for a section's bare name and the point's own words."""
+    names = [h for h in p.under or (p.section,) if not _is_name(h) and h not in p.text]
+    return [f"under {' '.join(f'« {h} »' for h in names)}"] if names else []
 
 
 def lines(pl: Plan, write: bool) -> list[str]:
     """The plan as text: each point with its item, what it does not give, what is close to it."""
-    out = [f"note: {n}" for n in pl.index.notes]
-    for state in ("new", "waits", "broken"):
-        out += [x for p in pl.of(state) for x in _point_lines(p)]
-    for state in ("named", "now", "intro"):
-        out += [x for p in pl.of(state) for x in _words_lines(p)]
-    out += [f"unread  {ref}  {what}" for ref, what in pl.unread]
     if not pl.points and not pl.unread:
-        return [*out, "no point left: no Left, Not done, Follow-up or For whoever continues section"]
+        return [*(f"note: {n}" for n in pl.index.notes),
+                "no point left: no Left, Not done, Follow-up or For whoever continues section"]
+    out = _listing(pl)
     n = {s: len(pl.of(s)) for s in ("new", "waits", "broken", "named", "now", "handled", "skipped")}
     out.append(f"{n['new']} to write, {n['waits']} waiting for a choice (--take ID[=ANOTHER-ID] or --skip ID), "
                f"{n['broken']} to write otherwise in the note, {n['named']} about a node that exists, {n['now']} to "
@@ -843,3 +916,15 @@ def lines(pl: Plan, write: bool) -> list[str]:
     if n["new"] and not write:
         out.append("nothing written: --write writes them, each priority as a proposal")
     return out
+
+
+def _listing(pl: Plan) -> list[str]:
+    """Every point but the handled and the skipped ones, then what no point holds."""
+    out = [f"note: {n}" for n in pl.index.notes]
+    for state in ("new", "waits", "broken"):
+        out += [x for p in pl.of(state) for x in _point_lines(p)]
+    for state in ("named", "now", "intro"):
+        out += [x for p in pl.of(state) for x in _words_lines(p)]
+    for p in pl.of("handled"):   # a heading is shown even when all under it is ticked
+        out += [f"handled {p.ref}  {x}" for x in _where(p) if not any(x in y for y in out)]
+    return out + [f"unread  {ref}  {what}" for ref, what in pl.unread]

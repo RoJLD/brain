@@ -3,6 +3,7 @@ node becomes one proposed item, written only with --write, by brain item add's o
 stores and the unmerged branches already hold is shown beside the point, and a point with a twin waits for a --take.
 Invented lab, owner Ada; no note here is a real one."""
 
+import random
 import shutil
 
 import pytest
@@ -139,10 +140,12 @@ def test_two_values_for_a_field_keep_none_and_say_it(lab, note, run):
 
 # --- a point with no id ------------------------------------------------------------------------------------------
 
-def test_a_point_with_no_id_gets_a_slug_when_it_gives_a_field_or_its_section_files(lab, note, run):
-    text = ("## Left\n- the heat map's legend is cut on a phone (P3, S)\n## Follow-ups\n- the archive folder is never "
-            "swept\n")
-    assert run(note(text), "--write")[0] == 0
+def test_a_point_with_no_id_gets_a_slug_when_it_gives_a_priority_or_is_taken(lab, note, run):
+    f = note("## Left\n- the heat map's legend is cut on a phone (P3, S)\n## Follow-ups\n- the archive folder is never "
+             "swept\n")
+    code, out, _ = run(f, "--write")
+    assert code == 1 and list(held(lab)) == ["wi-heat-map-legend-cut-phone"] and "waits   lot-bench.md:4:" in out
+    assert run(f, "--write", "--take", "wi-archive-folder-never-swept", "--skip", "wi-heat-map-legend-cut-phone")[0] == 0
     got = held(lab)
     assert sorted(got) == ["wi-archive-folder-never-swept", "wi-heat-map-legend-cut-phone"]
     assert got["wi-heat-map-legend-cut-phone"]["props"]["priority_proposed"] == "P3"
@@ -376,7 +379,8 @@ def test_a_note_in_french(lab, note, run):
 ## Reste à faire
 - wi-lab-ui-page : la seconde moitié
 """
-    assert run(note(text, "lot-banc.md"), "--write")[0] == 0
+    taken = "--take", "wi-legende-carte-coupee-telephone", "--take", "wi-taille-fichiers-inconnue"
+    assert run(note(text, "lot-banc.md"), "--write", *taken)[0] == 0
     got = held(lab)
     p = got["wi-lab-envoi-perdu"]
     assert p["title"] == "un envoi coupé par le réseau n'est jamais renvoyé"
@@ -515,8 +519,8 @@ def test_a_slug_that_a_branch_holds_waits(lab, note, run, repo, push):
 
 def test_a_slug_that_is_taken_stops_no_other_point(lab, note, run):
     f = note("## Follow-ups\n" + LEGEND)
-    assert run(f, "--write")[0] == 0
-    note("## Follow-ups\n" + LEGEND + "- the archive folder is never swept\n")
+    assert run(f, "--write", "--take", "wi-legend-cut-phone")[0] == 0
+    note("## Follow-ups\n" + LEGEND + "- the archive folder is never swept (P3)\n")
     code, _, err = run(f, "--write")
     assert code == 1 and not err and "wi-archive-folder-never-swept" in held(lab)
 
@@ -611,9 +615,10 @@ def test_an_existing_item_in_another_spelling_is_that_item(lab, note, run):
 
 
 def test_a_code_block_of_a_point_is_said(lab, note, run):
-    text = "## Left\n- the retry is lost (P2, S). Reproduce it with:\n```\nlab sync\n```\n"
-    code, out, _ = run(note(text), "--write")
-    assert code == 0 and len(held(lab)) == 1 and "its code block stays in the note" in out
+    text = "## Left\n- {}the retry is lost (P2, S). Reproduce it with:\n```\nlab sync\n```\n"
+    code, out, _ = run(note(text.format("")), "--write")
+    assert code == 1 and "its line ends with a colon" in out and "its code block stays in the note" in out
+    assert not held(lab) and run(note(text.format("wi-lab-retry-lost: ")), "--write")[0] == 0
 
 
 def test_an_item_a_later_branch_took_away_is_seen_on_the_first(lab, note, run, repo):
@@ -728,7 +733,7 @@ def test_the_first_line_of_a_report_is_no_point(lab, note, run, line):
 ])
 def test_no_word_of_a_point_is_lost(point, title):
     [p] = followups.points(f"## Follow-ups\n{point}\n", None)
-    assert (p.title, p.files) == (title, True)
+    assert (p.title, p.listed) == (title, True)
 
 
 @pytest.mark.parametrize("words", ["an alert resolved in that path's file is sent again", "a run closed by hand stays open",
@@ -770,7 +775,7 @@ def test_a_choice_names_a_point_by_the_id_the_plan_prints(lab, note, run):
     assert ref == "lot-bench.md:2:wi-runs-answer-yet"
     note("## Follow-ups\n- the disk of the bench is replaced by Ada\n- the CI runs, no answer yet\n")
     assert run(f, "--write", "--take", f"{ref}=wi-lab-ci-slow")[0] == 2 and not held(lab)   # another point is there now
-    assert run(f, "--write", "--take", "wi-runs-answer-yet=wi-lab-ci-slow")[0] == 0
+    assert run(f, "--write", "--take", "wi-runs-answer-yet=wi-lab-ci-slow")[0] == 1   # the other point waits
     assert held(lab)["wi-lab-ci-slow"]["title"] == "the CI runs, no answer yet"
     note("## Follow-ups\n- the CI is slow, no answer yet\n")   # its words changed: no point has that id any more
     assert run(f, "--take", "wi-runs-answer-yet")[0] == 2
@@ -796,7 +801,7 @@ def test_the_id_a_choice_gives_is_checked_as_the_points_own(lab, note, run, repo
         assert code == 2 and err and not held(lab), given
     code, out, _ = run(f, "--write", "--take", "wi-legend-cut-phone=wi-lab-legend-cut")
     assert code == 0 and "wi-lab-legend-cut" in held(lab)
-    assert "taken, though: no id, no priority, no size" in out   # what the choice went over is said
+    assert "taken, though: no id at its start, no priority" in out   # what the choice went over is said
 
 
 def test_one_pull_request_is_one_notes(lab, note, run):
@@ -885,20 +890,21 @@ def test_a_comment_is_never_read_wherever_it_opens(lab, note, run, text, titles)
 
 @pytest.mark.parametrize("parent", ["a cut upload is lost for good. To reproduce:", "le banc perd un envoi. Pour le voir :"])
 def test_a_defect_that_ends_with_a_colon_is_the_point(lab, note, run, parent):
-    text = f"## Follow-ups\n- {parent}\n  - cut the network\n  - open the queue page\n"
-    assert run(note(text), "--write")[0] == 0
+    f = note(f"## Follow-ups\n- {parent}\n  - cut the network\n  - open the queue page\n")
+    key = run(f)[1].split("lot-bench.md:2:")[1].split()[0]
+    assert run(f, "--write", "--take", key)[0] == 0
     [node] = held(lab).values()
     assert node["title"] == parent.partition(".")[0] and node["props"]["detail"].endswith("- open the queue page")
-    [p] = followups.points(f"## Left\n- the queue loses a run (P2, S):\n  - cut the network\n", None)
+    [p] = followups.points("## Left\n- the queue loses a run (P2, S):\n  - cut the network\n", None)
     assert (p.title, p.priority) == ("the queue loses a run", "P2")
 
 
 def test_under_a_line_that_introduces_a_bare_point_waits(lab, note, run):
-    """« Two lows: » or « When the network drops: »: points, or the details of that line? Its words are shown."""
+    """« Two lows: » or « When the network drops: »: points, or the details of that line? All their words are shown."""
     text = "## Follow-ups\n- the queue loses a run when the network drops:\n  - cut the network\n  - open the queue page\n"
     code, out, _ = run(note(text), "--write")
     assert code == 1 and not held(lab) and "intro   lot-bench.md:2" in out
-    assert out.count("the queue loses a run when the network drops:") >= 3   # its own line, then under each of the two
+    assert all(x in out for x in ("when the network drops:", "cut the network", "open the queue page"))
 
 
 @pytest.mark.parametrize("parent", ["[x] the review of the map", "now: tell Ada the review is over", "**now:** the review"])
@@ -918,3 +924,135 @@ def test_a_point_about_a_node_shows_its_own_words(lab, note, run):
             "more defects on the way:\n  - the legend is cut on a phone\n")
     code, out, _ = run(note(text))
     assert code == 0 and "the import refuses a file of 2 GB" in out and "the legend is cut on a phone" in out
+
+
+# --- in doubt a point waits, and no line of a left section is dropped ---------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "## Follow-ups\n- [x] wi-lab-retry-lost (P2, S): a cut upload is lost\n  - seen on the bench of Ada\n  - lead: keep it\n",
+    "## Follow-ups\n- now: tell Ada the legend is cut\n  - she asked for it on Monday\n",
+    "## Follow-ups\nA run is lost for good. To see it:\n- cut the network\n- open the queue page\n",
+    "## Follow-ups\nChecks, cf. the CI of Ada:\n- the bench runs for an hour\n",
+    "## Follow-ups\n- Two lows (cf. the report of Ada):\n  - the legend is cut on a phone\n  - the queue drops a run\n",
+    "## Follow-ups\n- Two lows (P3):\n  - wi-lab-ui-page: its order\n",
+    "## Follow-ups\n- the archive folder is never swept\n", "## To file\n- the archive folder is never swept (size S)\n",
+])
+def test_only_a_point_with_its_own_mark_is_new(lab, note, run, text):
+    """An id at its start, or a priority: anything else waits, wherever it stands."""
+    code, out, _ = run(note(text), "--write")
+    assert code == 1 and not held(lab) and "waits   lot-bench.md:" in out
+
+
+@pytest.mark.parametrize("heading", [
+    "Left (cf. the PR no. 12):", "To file, i.e. what nobody holds:", "Reste à faire (cf. la note) :",
+    "Reste à faire. Deux points :", "Left:",
+])
+def test_a_plain_heading_with_an_abbreviation_opens_its_section(lab, note, run, heading):
+    code, out, _ = run(note(f"{heading}\n- the legend is cut on a phone\n- wi-lab-retry-lost (P2, S): a run is lost\n"))
+    assert code == 1 and "waits   lot-bench.md:2:" in out and "new     lot-bench.md:3:" in out
+
+
+@pytest.mark.parametrize("before", ["## Follow-ups\n", ""])
+def test_a_defect_that_starts_like_a_heading_is_shown(lab, note, run, before):
+    code, out, _ = run(note(f"{before}Left pane is frozen for good. To see it:\n- open the page\n"))
+    assert code == 1 and "Left pane is frozen for good" in out and "To see it:" in out
+
+
+@pytest.mark.parametrize("text", [
+    "- Three lows:\n  - wi-lab-legend-cut (P2, S): the legend is cut\n    - wi-lab-black-page (P3, S): it is black at night\n"
+    "  - the queue drops a run\n",
+    "- [x] the first round\n  - wi-lab-legend-cut (P2, S): the legend is cut\n    - wi-lab-black-page (P3, S): it is black at "
+    "night\n  - [ ] the queue drops a run\n",
+    "- The first round:\n  - [x] the page of the lab\n    - [ ] the queue drops a run\n",
+    "- [x] the first round\n  - [x] the page of the lab\n    - [x] its legend\n      - [ ] the queue drops a run\n",
+    "- the page is slow\n    - [x] wi-lab-ui-page: its half\n  - the queue drops a run\n",
+])
+def test_a_point_beside_or_under_any_level_that_moved_is_a_point(lab, note, run, text):
+    code, out, _ = run(note("## Follow-ups\n" + text))
+    [line] = [n for n, x in enumerate(text.splitlines(), 2) if "drops a run" in x]
+    assert code == 1 and f"waits   lot-bench.md:{line}:wi-queue-drops-run" in out
+
+
+def test_the_detail_of_a_nested_point_stays_its_detail():
+    text = ("## Left\n- Two lows:\n  - wi-lab-retry-lost (P2, S): a run is lost\n    - seen twice on a train\n"
+            "    - and at night\n  - wi-lab-legend-cut (P3, S): the legend is cut\n")
+    got = [(p.line, p.state, p.detail) for p in followups.points(text, None)]
+    assert got == [(2, "intro", ""), (3, "", "- seen twice on a train - and at night"), (6, "", "")]
+
+
+def test_a_heading_is_shown_with_its_points(lab, note, run):
+    _, out, _ = run(note("## Left\n### On the map (cf. Ada)\n- wi-lab-legend-cut (P3, S: one rule): the legend is cut\n"))
+    assert "under « On the map (cf. Ada) »" in out and "one rule" in out   # what a field says is shown too
+
+
+def test_the_whole_of_a_point_is_shown(lab, note, run):
+    text = f"## Left\n- wi-lab-legend-cut (P3, S): the legend is cut\n  - {'a long detail ' * 30}and its last word\n"
+    assert "and its last word" in run(note(text))[1]
+
+
+def test_a_paragraph_with_a_colon_and_no_list_is_a_point(lab, note, run):
+    text = "## Follow-ups\nThe queue drops the second run, as the log says:\n\n```\nrun 2: gone\n```\n"
+    code, out, _ = run(note(text))
+    assert code == 1 and "waits   lot-bench.md:2:" in out
+
+
+def test_a_prop_that_is_set_holds_a_point_on_a_closed_node(lab, note, run):
+    graph.close_item(lab, "wi-lab-ui-page", "lab #3", "the runs are listed")
+    assert run(note("## Left\n- wi-lab-ui-page props.pr: the runs of Ada\n"))[0] == 0
+    assert run(note("## Left\n- wi-lab-ui-page: the runs of Ada\n"))[0] == 1
+    assert run(note("## Left\n- wi-lab-ui-page, wi-lab-colour-scale: their order\n"))[0] == 0   # one of the two is open
+
+
+def _random_note(rng):
+    """(a note, the word of each line that must be shown, the lines that carry a mark): a word of its own on every line."""
+    lines, words, marks = ["# Lot bench"], [], set()
+
+    def add(text, shown=True, mark=False):
+        word = f"zq{len(lines)}w"
+        lines.append(text.replace("@", word))
+        words.extend([word] if shown else [])
+        marks.update({len(lines)} if mark else ())
+
+    for _ in range(rng.randint(1, 3)):
+        lines.append(rng.choice(["## Left", "## Follow-ups", "## Not done", "## À déposer", "## Left (cf. the PR no. 3)"]))
+        width = 0
+        for _ in range(rng.randint(1, 9)):
+            kind = rng.random()
+            if kind < .08:
+                add(rng.choice(["### On the @ map", "**The @ page**", "### Checks, cf. @", "#### i.e. the @ lane"]))
+                width = 0
+            elif kind < .16:
+                lines.append("")
+                add(rng.choice(["The run @ is lost.", "The run @ is lost for good. To see it:", "Checks of @, cf. the CI:",
+                                "Two lows of @:", "Left pane @ is frozen. To see it:"]))
+                lines += [""] * rng.randint(0, 1)
+                width = 0
+            elif kind < .2:
+                lines.extend(["```", "- code", "```"])
+            elif kind < .24:
+                lines.append("")
+            else:
+                width = rng.choice([0, 0, width, width + 2, max(0, width - 2)]) if width or lines[-1][:1] in "-1" else 0
+                box, mark = rng.choice(["", "", "", "[ ] ", "[x] "]), rng.random() < .35
+                body = rng.choice(["wi-lab-@ (P2, S): the run is lost", "the run @ is lost (P3)"]) if mark else rng.choice([
+                    "the run @ is lost", "Two lows of @:", "Two lows (cf. @):", "now: tell Ada of @", "wi-lab-ui-page: its @ half",
+                    "the run @ is lost for good. To see it:", "wi-lab-@: what is left", "the @ page <!-- hidden -->",
+                    "`@` is cut, i.e. gone", "see @ e.g. on a train. Then more"])
+                bullet = rng.choice(["-", "-", "*", "1."])
+                add(f"{' ' * width}{bullet} {box}{body}", shown=box != "[x] ", mark=mark or body.startswith("wi-lab-@"))
+    return "\n".join(lines) + "\n", words, marks
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_every_open_line_of_random_notes_is_shown(seed):
+    """The oracle of the reviewers: no word of an open line is missing from the plan, and only a line with a mark of its
+    own is ever new."""
+    rng = random.Random(seed)
+    index = itemtwins.Index([itemtwins.Item(i, "WorkItem", s, t) for i, (s, t) in ITEMS.items()])
+    for _ in range(40):
+        text, words, marks = _random_note(rng)
+        plan = followups.plan([("a.md", text)], index, {"D7"})
+        out = "\n".join(followups.lines(plan, False))
+        assert [w for w in words if w not in out] == [], text
+        assert {p.line for p in plan.of("new")} <= marks, text
+        assert "hidden" not in out and "- code" not in out

@@ -27,7 +27,7 @@ the milestone it proposes as for any new item. No token is used.
 
 | The item's | Comes from |
 |---|---|
-| id | the id the point starts with; without one, a slug of its title's first words |
+| id | the id the point starts with; without one, a slug of its title's first words, or the id `--take` gives |
 | title | its first sentence, as written; it ends with the point's first line or paragraph at the latest, before a nested item |
 | `props.detail` | the rest of its words, its nested items too |
 | `props.priority_proposed`, its `_by` and `_reason` | the point's `P0` to `P3`, the lot, the reason after a colon. Never `props.priority`: that one is the owner's (`brain item priority`) |
@@ -44,13 +44,17 @@ priority gets the score's proposal from `brain item add`, under the score's name
 
 The sections read are those of `brain leftovers check` (Left, Not done, Follow-up, For whoever continues), and « To file »,
 « Reste », « À déposer », « À classer » and the like in French; a heading, a bold line alone or `Left:` alone on its line,
-as a report sent by message has them. A nested item is a point of its own when it gives a priority, when the line above
-only introduces the list (« Two lows: »), or is ticked or a `now` line; else it is the detail of the point above. A line
-that ends with a colon is a point all the same when it gives a priority or an id, or holds a full sentence (« A run is
-lost. To see it: »). A code block or a comment is never read, wherever the comment opens: the plan says which point had
-one.
+as a report sent by message has them. A nested item is a point of its own when it gives a priority or starts with an id,
+when the line above only introduces the list (« Two lows: »), or is ticked or a `now` line, and beside a nested item that
+is one; else it is the detail of the point above. A code block or a comment is never read, wherever the comment opens: the
+plan says which point had one.
 
 ## What waits, and why
+
+The plan is made to be read, so in doubt a point waits. **Only a point that carries its own mark is ever written without a
+choice: an id at its start, or a priority.** A bare one waits wherever it stands: it may be an item, a step of the work, or a
+detail of what stands above it. And nothing is dropped unsaid: each point is shown with all its words and the headings it
+stands under, and a line of a left section that no point holds is `unread`.
 
 The plan gives each point a state:
 
@@ -62,7 +66,8 @@ The plan gives each point a state:
 | `now` | is for the coordinator to handle before the archive, not ticked yet | handle it, tick it |
 | `intro` | only introduces the list under it | nothing: its words are shown |
 | `broken` | cannot be filed as written: two ids in one point, an id misspelt, no sentence, a prop of a node that is not there | change the note |
-| `unread` | is no point the command reads: an id no node holds inside another point or outside the sections, a priority given there, `Left: some text` on one line, a heading with nothing under it, a code block or a comment never closed | write it as an item of the list |
+| `handled` | is ticked, or says that nothing is left; only counted, but for a heading with nothing else under it | nothing |
+| `unread` | is no point the command reads: an id no node holds inside another point or outside the sections, a priority given there, `Left: some text` on one line, a line that no point holds, a heading with nothing under it, a code block or a comment never closed | write it as an item of the list |
 
 A choice names a point by the id the plan prints beside its line. `lot-bench.md:5:wi-lab-retry-lost` can be given whole;
 the id alone is enough, and the note's name and the line only tell apart two points of one id. A point that proposes no id
@@ -79,13 +84,14 @@ A point waits when:
 - **two points of the notes** propose one id, or say nearly the same;
 - **its own words say something is done**: « filed », « already fixed », a heading « Follow-ups filed »; or that there is
   nothing;
-- **it gives no priority and no size, under a Left heading.** Such a section holds the steps of the work too (a CI that
-  runs, a worktree to remove, « wi-x-y: in the next train »). Right under a Follow-up or To file heading, an item of the
-  list is enough; under a heading inside it (« Checks »), or a line that introduces it (« Two lows: »), it waits.
+- **it has no mark of its own**: no id at its start and no priority; or a priority alone on a line that ends with a colon,
+  which may only introduce its list;
+- **it has an id, but no priority and no size, and no heading right above it says « to file »** (Follow-up, To file): most
+  often a word on an item held elsewhere (« wi-x-y: in the next train »).
 
 | Exit | |
 |---|---|
-| 0 | nothing is left: every point is written (in the plan: would be), about an open node, handled, skipped, or for now |
+| 0 | nothing is left: every point is written (in the plan: would be), about an open node or held by a prop that is set, handled, skipped, or for now |
 | 1 | a point waits, is broken, unread, or left on a closed node; with `--write`, the others are written |
 | 2 | a note, a choice or an option is refused: nothing is written |
 | 3 | a write failed: it stops there, and stderr says what is written and what is not |
