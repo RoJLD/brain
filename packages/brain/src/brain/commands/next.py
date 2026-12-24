@@ -11,8 +11,8 @@ import json
 import sys
 from pathlib import Path
 
-from .. import (ageing, faults, hosted, lots, nextrelease, planclaims, priorities, projects, queue, ready,
-                releasedeps, reviewowed, waves)
+from .. import (ageing, deaditems, faults, hosted, lots, nextrelease, planclaims, priorities, projects, queue,
+                ready, releasedeps, reviewowed, waves)
 from ._common import _kinds, _plan_scope, _project, _whole
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
@@ -43,7 +43,12 @@ USAGE = """\
                  with claims on (config.json coordination.claims, brain claims), an item another worker holds is
                  skipped and listed as claimed (seat, lot, until when), a stale claim named with its --break line,
                  claims that cannot be read said (the plan degraded; --json: claims); the PRs merged without their
-                 review round (brain review-owed; --json: review_owed); last, the questions sessions
+                 review round (brain review-owed; --json: review_owed); the open items, in a wave or in none, that look
+                 finished, shown and never closed here: delivered, to close (the release their blocker waits for is
+                 pinned and holds the PR they record, or that PR is merged and they wait on nothing; none with
+                 props.left or props.open), then to look at (a brainstorm whose answers are recorded, a parent whose
+                 props.lots are all closed: as often wrong as right) (brain.deaditems; --json: delivered, look_at);
+                 last, the questions sessions
                  asked {owner} in the last 7 days, live or archived, still unanswered (brain.asks; --json:
                  session_asks); the items, in a wave or in none, whose last prerequisite was met in the last 3 days
                  (brain.ready; --json: ready). A prerequisite another store holds is read there, and one merged in the
@@ -81,6 +86,19 @@ def _repos(args, root: Path, pl: waves.Plan, errors: list[str]) -> list[projects
     except ValueError as exc:   # a RepoError is one
         errors.append(_unread(exc))
         return []
+
+
+def _every_repo(args, root: Path, scope) -> list[tuple[str, Path]]:
+    """The repos (name, path) an open item's pull request may name: the project's, a wave pending or not, then every
+    registered project's (a store holds the items of the projects it hosts); one whose repos cannot be resolved is
+    left out, what merged there is not said."""
+    def of(read) -> list[tuple[str, Path]]:
+        try:
+            return [(r.name, r.path) for r in read()]
+        except (ValueError, OSError, SystemExit):
+            return []
+    own = of(lambda: scope.repos if scope.hosted else projects.repos_of(_project(args, root)))
+    return own + [r for p in projects.load(root).values() for r in of(lambda p=p: projects.repos_of(p))]
 
 
 def _typed(scope, root: Path, repos: list, errors: list[str]) -> tuple[list, object]:
@@ -173,13 +191,16 @@ def cmd_next(args, root: Path) -> int:
     wp = _lots(scope, root, rep, merged, view, gate, pl, read, kinds)
     fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
     owed = reviewowed.rows(mine)   # merged without their review round (wi-brain-post-merge-review-queue)
+    named = set(merged[0].get("items") or {})  # « merged, to close », under the wave's head, says those already
+    done = [r for r in deaditems.delivered(mine, gate, lambda: _every_repo(args, root, scope)) if r["id"] not in named]
+    maybe = deaditems.look_at(mine, named | {r["id"] for r in done})
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,
                                 "proposals": lane, "claims": view.as_dict(), "session_asks": asked,
                                 "ageing": ages.as_dict(), "review_owed": owed, "ready": free,
-                                "gate": gate.as_dict(), "errors": errors, "scope": scope.as_dict()}, indent=2,
-                         ensure_ascii=False))
+                                "delivered": done, "look_at": maybe, "gate": gate.as_dict(), "errors": errors,
+                                "scope": scope.as_dict()}, indent=2, ensure_ascii=False))
     else:
         out = waves.render_next(rep, explain=args.explain)
         if rep["current"] is not None:   # under the current wave's head
@@ -191,8 +212,8 @@ def cmd_next(args, root: Path) -> int:
         skipped = [f"ageing: no birth day from git ({ages.skipped}); the items without props.created do not age"] \
             if args.explain and ages.skipped else []
         print("\n".join(out[:at] + (lots.summary(wp) if wp else []) + out[at:] + ([line] if line else [])
-                        + skipped + reviewowed.lines(owed) + asks_lines(asked, rep["owner"]) + ready.lines(free)
-                        + gate.lines()))
+                        + skipped + reviewowed.lines(owed) + deaditems.lines(done, maybe, gate.pin)
+                        + asks_lines(asked, rep["owner"]) + ready.lines(free) + gate.lines()))
     return 0
 
 
