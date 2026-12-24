@@ -15,6 +15,9 @@ from brain import budget, transcript, usage
 
 OPUS = "claude-opus-5-5"
 SIDE = "Background (from the session that started this one):\nThe Brain.\n\nTask:\n"
+# Git Bash looks for /tmp as it starts, before the script's first line; once in a while a Windows runner does not find
+# it, bash says so and runs the script as usual. It is not the hook's word: stderr may be this one line, nothing else.
+NO_TMP = "bash.exe: warning: could not find /tmp, please create!\n"
 
 
 def _asst(mid, ctx, out=100):
@@ -196,7 +199,7 @@ def test_hook_script_fast_path(session, tmp_path, brain_home):
                    **env_extra)
         out = subprocess.run([bash, str(PLUGIN / "hooks" / "budget.sh")], input=payload, capture_output=True,
                              text=True, env=env, timeout=60)
-        assert out.returncode == 0 and out.stderr == ""
+        assert out.returncode == 0 and out.stderr in ("", NO_TMP)
         return out.stdout
 
     def runs():
