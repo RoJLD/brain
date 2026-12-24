@@ -125,25 +125,28 @@ def repo_holds(gitdir: str, top: str = "", submodule: bool = False) -> str:
             return ""
         if gittrust.ask(gitdir, top, "rev-list", "-n", "1", "--all", "--not", "--remotes").strip():
             return "commits or a stash its remotes do not have"   # --all: HEAD and the stash too
-        return _changes(gitdir, top, set()) if top else ""
+        return _changes(gitdir, top) if top else ""
     except (OSError, ValueError, subprocess.SubprocessError):
         return "what git cannot read"
 
 
-def _changes(gitdir: str, top: str, asked: set[str]) -> str:
+def _in_it(top: str, name: str) -> bool:
+    """Whether the submodule ``name`` of an index is a folder below ``top``, as git writes one: an index made by hand
+    may name its own folder, one above it, or one behind a link."""
+    at = Path(name)
+    return at.as_posix() == name != "." and not at.anchor and ".." not in at.parts and not gittrust.linked(top, name)
+
+
+def _changes(gitdir: str, top: str) -> str:
     """What the checkout ``top`` of ``gitdir`` holds that is not committed, its submodules' included, '' when nothing.
     git status opens each of these, and would run git in it with that one's config: every config is read first, then
-    they are asked one by one. OSError for a folder met twice (``asked``): an index made by hand names one so."""
+    they are asked one by one. OSError for one out of its place (:func:`_in_it`)."""
     gitdir, top = os.path.realpath(gitdir), os.path.realpath(top)
-    if os.path.normcase(top) in asked:
-        raise OSError(f"{top} is a submodule of itself")
-    asked.add(os.path.normcase(top))
     subs: dict[str, str] = {}   # a submodule's path -> its repository
     for line in gittrust.ask(gitdir, top, "ls-files", "--stage", "-z").split("\0"):
         name = line.partition("\t")[2] if line.startswith("160000 ") else ""
-        at = Path(name)
-        if name and (at.anchor or ".." in at.parts or gittrust.linked(top, name)):
-            raise OSError("a submodule out of its repository, or behind a link: git writes no such index")
+        if name and not _in_it(top, name):
+            raise OSError("a submodule out of its repository")
         if not name or name in subs or not os.path.lexists(os.path.join(top, name, ".git")):
             continue   # no submodule, or one not checked out
         subs[name] = gittrust.gitdir_of(os.path.join(top, name))
@@ -153,7 +156,7 @@ def _changes(gitdir: str, top: str, asked: set[str]) -> str:
     if gittrust.ask(gitdir, top, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"):
         return "changes not committed"
     for name, its in subs.items():
-        why = _changes(its, os.path.join(top, name), asked)
+        why = _changes(its, os.path.join(top, name))
         if why:
             return why if "(its submodule" in why else f"{why} (its submodule {gittrust.printable(name)})"
     return ""

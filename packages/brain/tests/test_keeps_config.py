@@ -283,7 +283,7 @@ def test_a_gitlink_outside_its_repository_is_not_opened(clone, make_repo, monkey
         monkeypatch.setattr(gittrust, "ask", lambda g, top, *a, name=name: (
             f"160000 {'1' * 40} 0\t{name}\0" if a[0] == "ls-files" else real(g, top, *a)))
         with pytest.raises(OSError):
-            keeps._changes(str(c / ".git"), str(c), set())
+            keeps._changes(str(c / ".git"), str(c))
     assert asked == []
 
 
@@ -298,7 +298,7 @@ def test_a_submodule_whose_own_path_goes_through_a_link_is_refused(clone, make_r
     monkeypatch.setattr(gittrust, "ask", lambda g, top, *a: (
         f"160000 {'1' * 40} 0\tlnk/sub\0" if a[0] == "ls-files" else real(g, top, *a)))
     with pytest.raises(OSError):
-        keeps._changes(str(c / ".git"), str(c), set())
+        keeps._changes(str(c / ".git"), str(c))
     assert asked == []
 
 
@@ -366,19 +366,21 @@ def test_alternates_without_end_are_not_followed(clone, tmp_path):  # noqa: F811
     assert "what git cannot read" in judged().why
 
 
-@pytest.mark.parametrize("name", [".", "x/.."])
+@pytest.mark.parametrize("name", [".", "x/..", "x/.", "x//y"])
 def test_an_index_that_names_the_folder_itself_does_not_loop(clone, monkeypatch, name):  # noqa: F811
     lot, c = clone
     real = gittrust.ask
+    asked = []
 
     def ask(gitdir, top, *args):
+        asked.append(args[0])
         if args[0] == "ls-files":   # git writes no such index: made by hand
             return f"160000 {'1' * 40} 0\t{name}\0"
         return real(gitdir, top, *args)
     monkeypatch.setattr(gittrust, "ask", ask)
     (c / "x").mkdir()
     age(lot)
-    assert judged().why == "a git repository in it holds what git cannot read: c"
+    assert judged().why == "a git repository in it holds what git cannot read: c" and asked.count("ls-files") == 1
 
 
 @LINKS
