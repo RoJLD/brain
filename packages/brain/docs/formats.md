@@ -623,7 +623,13 @@ N2). It is a cache, so it carries every input it depends on:
 | `key.engine` | the engine version that checked |
 | `key.rules` | sha256 of config.json's `public.deny` (as brain.config reads it, the terms `public.deny_from_tree` generates from the scope tree and those `public.derive` derives from the registries included), `allow`, `patterns` and `refuse`, in a canonical form: key order and spacing do not count |
 | `key.gitleaks` | whether gitleaks read the history (with no commit to read: whether it was on the PATH) |
+| `base` | the range read: the sha whose commits were left out (every other commit of the stamped head was read), `""` when the whole history was. For `brain check --public --history`, the remote's default branch as last fetched (`<remote>/HEAD`, else its `main` or `master`), `""` when the remote has no branch here (a first push); for the merge gate's own check, the PR's base |
 | `at`, `repo`, `remote`, `files`, `commits`, `gitleaks` | what the check read, for the owner |
+
+The merge gate takes a stamp only when no commit of the PR beyond its base is one `base` holds
+(wi-brain-public-stamp-says-its-range); one without `base` says no range, and the gate runs the check itself. The push
+guard does not read `base`. A remote that has branches here and no known default one gives no range: the check exits 1
+and stamps nothing (`git remote set-head <remote> --auto` names it).
 
 The guard computes the key now and refuses the push when the stamp's differs: another engine version, other rules,
 gitleaks then and not now or the other way round. A stamp without `v` 2 and a `key` (0.2.5's), an unreadable one,

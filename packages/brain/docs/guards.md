@@ -1442,8 +1442,8 @@ of the token's folder is refused even when it only counts (`ls ~/.brain/ipc | wc
 ## Text copied from a private repo
 
 `brain check --public --history` (`brain.privatecopy`, `wi-brain-public-check-host-and-private-text`), whose stamp the
-push guard asks, refuses a passage of a private repo in what leaves for a public one: the lines the commits to push
-add, their messages, and the PR's title and body (the branch's open PR, or `--pr-body FILE` before it is opened).
+push guard asks, refuses a passage of a private repo in what leaves for a public one: the lines the branch's commits
+(beyond the remote's default branch, pushed or not) add, their messages, and the PR's title and body (the branch's open PR, or `--pr-body FILE` before it is opened).
 
 - **Compared with** the repos of the registry's projects that are on this machine (an entry brain skips, read only or
   with a typo, included), but the public repo itself, the repos whose `origin` is in `public.repos`, those named in
