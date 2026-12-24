@@ -1185,8 +1185,8 @@ and the worktrees on it, where the PR's merge stands for tidy's 24-hour idle rul
 add` that no session of the desktop app knows goes at once, and the head branch counts as merged when its tip is on
 the head commit the PR merged (`headRefOid`: a squash or rebase merge leaves no ancestry). Never an unmerged branch or
 a tip with commits the PR did not merge, a dirty or locked worktree, one an open session holds, one holding files git
-ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; caches and virtual
-environments aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
+ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; what a command rebuilds
+aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
 same command removes it; `--no-tidy` leaves them. Once a worktree goes, the temp folders of its Claude Code sessions
 (`<temp root>/<slug>/<session id>`) go too, with no idle rule, unless a process holds them (« The temp folders »
 below). Its lot's copy under `~/.cache/brain-tmp` (the head branch's last part, without the app's `-<hex>` and a
@@ -2443,11 +2443,48 @@ lots filled it and froze them. `brain tidy` lists both kinds (`brain.tempsweep`)
 them, at zero token: a folder goes when no process holds it (its command line or its environment's
 `CLAUDE_CODE_SESSION_ID` names it or its session id, so an open session stays however long it has been idle; its
 working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept), the desktop
-app does not say its session is open, and nothing in it was written in the last 48 h, unless its session's folder is
-gone (the `cwd` its transcript names: the worktree removed). Never a symbolic link followed, never a folder that is not
-named by a session id. `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders
-with no idle rule, its lot's copy by the idle rule. No scheduled pass runs it:
-that is the owner's to decide; the command is ready for one.
+app does not say its session is open, and nothing in it was written in the last 48 h, its session's worktree removed or
+not (`brain close` alone drops that rule, for the PR's own). A plain `claude` with no child process is known by Claude
+Code's own record of it (`~/.claude/sessions/<pid>.json`, read only); one without a record keeps every session folder
+of the folder it was started in (`wi-brain-tidy-live-scratchpad`). Where there is no `/proc`, those records still keep the worktree a live session was
+started in.
+
+Which folders go: under the Claude Code temp folder, only one named by a session id; under `~/.cache/brain-tmp`, any
+folder, whatever its name (it is the lots' and the reviews' own place: keep nothing else there), `pytest` aside, whose
+runs are judged one by one (below). Never a symbolic link followed. Either stays, and the plan names it, when it holds
+(`brain.keeps`):
+
+- what nothing rebuilds: a `.env` (`prod.env`, `.env.local`; a published example aside), a key (`*.pem`, `*.key`,
+  `id_ed25519`, `credentials*.json`...), a database (`*.db`, `*.sqlite`, a folder of that name too), a folder that cannot
+  be read or lies on another filesystem;
+- a git worktree, one whose folder or repo moved included;
+- a git repository with changes, commits or a stash its remotes do not have, its submodules' included. One with no remote at all is scratch, as the
+  files beside it (the tests' own repositories): give one worth keeping a remote, or another place;
+- only dates in the future.
+
+The folders are judged before any worktree goes, and `--apply` removes no other; it looks again just before each removal,
+at who holds the folder, at what it holds and at what was written since. `brain tidy --json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp
+folders"`, a step per folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none).
+
+`brain close --write` sweeps the PR's own (above): its removed worktrees' session folders with no idle rule, its
+lot's copy by the idle rule. `brain review stamp --pr N` sweeps the review's, `~/.cache/brain-tmp/review-<N>/<owner>-<repo>`, at once
+([docs/review.md](docs/review.md), « Copies and mutants »).
+
+**Each hour, by itself** (`wi-brain-tidy-scheduled`). The brain's entry in its registry (`projects.yaml`):
+
+```yaml
+brain:
+  schedules:
+    tidy-hourly: {command: tidy --all --apply, every: 1h, timeout: 30m}
+```
+
+`brain schedule install` prints its plan and the owner's `--apply` arms it (« Schedules and the alerts pass » above).
+It asks for neither `--remote` nor `--include-ignored`, so it removes no remote branch and no worktree that holds what
+nothing rebuilds. Each `brain tidy --apply`, by hand or by the task, writes what it removed, kept at its last look or
+failed to remove in `<BRAIN_HOME>/ledger/tidy.log`, a dated line each as it happens, so a pass that is stopped leaves
+what it did; « nothing to remove » when it had nothing to do: it ran. Three months are kept. A repo it could not plan is
+a `failed` line, and the exit code is 1. On Linux the whole output is in the journal too: `journalctl --user -u
+brain-tidy-hourly`.
 
 pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its last three runs in
 `/tmp/pytest-of-<user>/pytest-<n>`, but a killed run keeps its `.lock` and stays for days: one held some 300 000
@@ -2467,8 +2504,40 @@ hand-placed one under `.claude/` (plans, commands, `.claude/worktrees/`) include
 `<folder>` the app cut on it stays (its session may have switched to a branch of its own), and a worktree a process
 works in stays whatever the app's files say (on Linux the app writes none tidy reads).
 
-`brain doctor` warns when a temp root's filesystem passes 70 % of its space or inodes, or when 95 % of the swap is in
-use.
+What git ignores no longer keeps a finished worktree when a command rebuilds all of it
+(`wi-brain-worktree-rebuildable-ignored`; one list for `brain tidy`, `brain refresh` and `brain close`):
+
+| Goes with the worktree | Unless it holds |
+|---|---|
+| a tool's cache: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `htmlcov`, `.coverage`, `.ipynb_checkpoints`, `.eslintcache`, `.parcel-cache`, `.turbo`, `.gradle`, `.nyc_output`, `.pytype`, `*.pyc`, `*.egg-info`, `.DS_Store`, `Thumbs.db` | (not searched) |
+| a virtual environment, whatever its name: a folder with a `pyvenv.cfg` | anything at its top that `venv` does not put there; below, a `.env`, a key, a database, a repository's `.git` |
+| a tool's own folder: `node_modules`, `.tox`, `.nox` | a `.env`, a key, a database, a repository's `.git` |
+
+Any other ignored path keeps the worktree, and the plan names it (a folder of another name goes only when all it holds
+is on the list, as a moved package's folder where a `__pycache__` is left). A build folder (`build`, `dist`, `target`) is
+not on it: archives, results and notes are left there by hand, and no rule tells them from the tool's files. The archive guard ([docs/guards.md](docs/guards.md)) still reads names alone.
+
+A clean `git status` leaves things out, so a worktree also stays with a file git is told not to look at
+(`skip-worktree`, `assume-unchanged`), a rebase, a merge, a cherry-pick or a bisect in progress, submodules (git would refuse), or,
+detached, with a commit made in it that no branch holds. A commit amended or rebased away on a branch is not looked for.
+When git does not answer one of these questions, the worktree stays. git forgets a worktree whose folder is gone only
+when the folder above holds something else (an empty one may be the mount point of a disk that is away) and a branch
+holds its commit.
+
+A review's worktree, detached on a PR's head that no branch holds any more, goes too once that PR is merged or closed
+(`wi-brain-review-scratch-swept`): GitHub keeps the commit. `brain tidy` asks `gh pr list` once per repo, and only when
+such a worktree is there, clean, idle for 24 h and held by nothing; without an answer, or while an open PR holds the
+commit, it stays. `brain refresh` and the checks never ask. Just before each removal, a worktree whose HEAD moved or
+that a process entered since the plan stays.
+
+`brain doctor` warns when the filesystem of a temp root or of the home folder passes 70 % of its space or inodes, or
+when 95 % of the swap is in use. A session hears the first by itself (`wi-brain-temp-full-alert`): one line at its start
+or resume, for `/tmp` and the home disk, and one after a tool call when it happens meanwhile, once per session (calls
+made at the same moment may each say it), then again as 85 % and 95 % are passed; past 95 %, a disk too full to remember it repeats it. The shares are `df`'s: what root keeps
+for itself counts as used. The look is a stat per filesystem, made when the budget watch's hook runs: every ten
+minutes at the latest while tools are called (it costs one Python start then; `BRAIN_BUDGET_WATCH=0` turns the looks
+after a tool call off, not the one at the start). A subagent is not told: the main thread's next call is. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
+the hooks' own file.
 
 ## Branches: health, delete at merge, archive
 
