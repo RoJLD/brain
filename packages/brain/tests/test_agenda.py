@@ -1011,10 +1011,13 @@ def test_the_selector_counts_no_store_that_cannot_be_listed(brain, monkeypatch):
     assert "garden" in cp.uncounted and cp.due["lab"] == 1
 
 
-def test_the_selector_counts_no_folder_a_session_is_not_shown(brain, monkeypatch):
-    """A folder the registry does not name, inside garden's root: the Agenda tab leaves it out, and so does its count."""
-    _store(brain / "garden" / "sub", _task("wi-sub", "Sweep the hidden path", "every: daily, due: 2026-12-09"))
-    folder = resume.project_for(brain / "garden" / "sub")
+@pytest.mark.parametrize("where", ["garden/sub", "shed"])
+def test_the_selector_counts_no_folder_a_session_is_not_shown(brain, monkeypatch, where):
+    """A folder the registry does not name, inside garden's root or a repo of it: the Agenda tab leaves it out, and so
+    does its count."""
+    _registry(brain, "garden: {root: ../garden,", "garden: {root: ../garden, repos: [., ../shed],")
+    _store(brain / where, _task("wi-sub", "Sweep the hidden path", "every: daily, due: 2026-12-09"))
+    folder = resume.project_for(brain / where)
     for session, due in ((False, 1), (True, None)):
         if session:
             monkeypatch.setenv("CLAUDECODE", "1")
