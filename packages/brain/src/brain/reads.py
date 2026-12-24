@@ -423,7 +423,10 @@ def section(text: str, ref: str) -> tuple[dict, str]:
 def spec_show(root: Path, stores: list[Path], ref: str, sec: str = "", toc: bool = False) -> dict:
     """{file, section, title, text, toc}: the whole spec, its section ``sec`` (or the one a Doc id names), or with
     ``toc`` its headings only."""
+    from . import owner
     path, from_id = spec_file(root, stores, ref)
+    if owner.holds(path):
+        raise ReadError(f"{ref}: the owner's card and dossier are no spec: brain owner show (docs/owner.md)")
     if not path.is_file():
         raise ReadError(f"{ref}: {path} is not on this machine")
     text = notes.read(path)[0]

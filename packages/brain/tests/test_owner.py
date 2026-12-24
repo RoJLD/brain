@@ -39,6 +39,29 @@ def _card(root, text: str) -> owner.Doc:
     return owner.check_card(root, TODAY)
 
 
+def test_a_command_that_prints_any_document_refuses_the_owners_files(brain, capsys):
+    """brain spec show, and so the tool brain_spec_show: a path, a Doc id, a link, another case, a node's anchor."""
+    (brain / "docs").mkdir()
+    (brain / "docs" / "tea.md").write_text("# Tea\n", encoding="utf-8")
+    _section(brain, "health", "v: 1\nsection: health\nlines: [{text: a private matter}]\n")
+    (brain / "notes" / "graph" / "nodes").mkdir()
+    (brain / "notes" / "graph" / "nodes" / "work.yaml").write_text(
+        '- {id: spec-odd, type: Spec, status: active, title: S, anchor: "notes/owner/dossier/health.yaml"}\n',
+        encoding="utf-8")
+    refs = [f"{at}{f}" for f in (owner.CARD, f"{owner.DOSSIER}/health.yaml", f"{owner.DOSSIER}/home.yaml")
+            for at in ("", "doc:brain:", f"{brain.as_posix()}/")]
+    if os.name != "nt":
+        (brain / "docs" / "linked.md").symlink_to(brain / owner.DOSSIER / "health.yaml")
+        refs.append("docs/linked.md")
+    for ref in (*refs, "spec-odd"):
+        for more in ((), ("--toc",), ("--json",)):
+            code = cli.main(["--root", str(brain), "spec", "show", ref, *more])
+            out, err = capsys.readouterr()
+            assert (code, out) == (1, "") and "brain owner show" in err and "private matter" not in err, ref
+    assert owner.holds(brain / "Notes" / "Owner" / "Dossier" / "health.yaml")   # a system that tells no case apart
+    assert cli.main(["--root", str(brain), "spec", "show", "docs/tea.md"]) == 0
+
+
 def _section(root, sid: str, text: str, name: str = "") -> owner.Entry:
     (root / owner.DOSSIER / (name or f"{sid}.yaml")).write_text(text, encoding="utf-8")
     return next(e for e in owner.check_dossier(root) if e.id == sid)
@@ -179,7 +202,7 @@ def test_a_value_of_another_type_is_left_out_below_personal(brain, capsys):
 
 
 @pytest.mark.parametrize("strict", ["0", "1"])   # an unknown key: a note, then an error
-def test_a_private_sections_lines_are_read_at_personal_only_never_quoted(brain, capsys, monkeypatch, strict):
+def test_a_private_sections_lines_and_the_quote_of_an_error_are_for_personal_only(brain, capsys, monkeypatch, strict):
     monkeypatch.setenv("BRAIN_STRICT", strict)
     _section(brain, "home", "v: 1\nsection: home\nlines: [{text: a shed, mood: gloomy}, {text: {debt: big}}]\n")
     for argv in (("show",), ("show", "--section", "home"), ("show", "--section", "home", "--json"), ("check",),
@@ -188,7 +211,11 @@ def test_a_private_sections_lines_are_read_at_personal_only_never_quoted(brain, 
         assert not [w for w in ("a shed", "mood", "gloomy", "debt") if w in out]
     assert "home.yaml: owner-dossier.lines[1].text: its value is not valid" in out
     assert "home.yaml: an unknown field in lines[0] (its name is not printed)" in out
-    code, out, _ = _run(brain, capsys, "show", "--section", "home", "--json", "--reach", "personal")
+    code, out, err = _run(brain, capsys, "show", "--section", "home", "--json", "--reach", "personal")
+    assert "lines[1].text: expected string, got dict" in err   # the rule it breaks, to mend it
+    assert ("unknown field 'lines[0].mood'" in err) is (strict == "1")
+    entry = next(e for e in owner.read_dossier(brain) if e.id == "home")
+    assert [owner.content(entry, r) for r in ("everywhere", "own")] == [[], []]
     assert json.loads(out)["content"] == [{"text": "a shed", "mood": "gloomy"}, {"text": {"debt": "big"}}]
 
 
@@ -404,12 +431,16 @@ def test_a_confidential_sections_lines_are_never_printed(brain, capsys, sid, dec
     assert "private matter" not in said and "its lines are not printed" in said
 
 
+@pytest.mark.parametrize("strict", ["0", "1"])
 @pytest.mark.parametrize("sid", ["health", "home"])
-def test_a_line_yaml_reads_as_a_key_is_placed_and_not_named(brain, capsys, sid):
+def test_a_line_yaml_reads_as_a_key_is_placed_and_not_named(brain, capsys, monkeypatch, sid, strict):
     """« - a fact: its detail » is a mapping in YAML: the fact is then an unknown key, which a note would name."""
-    _section(brain, sid, f"v: 1\nsection: {sid}\nlines:\n  - private matter: in March\nprivate thing: x\n")
-    said = "".join("".join(_run(brain, capsys, *argv)[1:]) for argv in (
-        ("show", "--reach", "personal"), ("check",), ("check", "--json")))
+    monkeypatch.setenv("BRAIN_STRICT", strict)
+    doc = _section(brain, sid, f"v: 1\nsection: {sid}\nlines:\n  - private matter: in March\nprivate thing: x\n").doc
+    assert ("unknown field 'lines[0].private matter'" in " ".join(doc.errors + doc.warnings)) is (sid == "home")
+    at = ("--reach", "personal")
+    shown = (("show", *at), ("show", "--section", sid, "--json", *at)) if sid == "health" else ()
+    said = "".join("".join(_run(brain, capsys, *argv)[1:]) for argv in (*shown, ("check",), ("check", "--json")))
     assert "private matter" not in said and "private thing" not in said
     assert "an unknown field in lines[0] (its name is not printed)" in said and "an unknown field in the file" in said
 

@@ -12,10 +12,10 @@ repos.
   told below ``personal`` quotes no value (:func:`errors_at`).
 - **The dossier**, ``notes/owner/dossier/<section>.yaml`` (``schemas/owner-dossier.schema.json``, v 1), one file per
   section, read on demand, never injected, its reach ``personal`` (:data:`DOSSIER_REACH`): the sessions of the
-  personal sphere only. ``brain owner check`` takes no reach, so no error of a section quotes its file.
-  :data:`SECTIONS` is the frozen list: each section's id (one may be added, none renamed), its floor class and the
-  Anthropos extension it maps to. One file per section, so that each takes its own data class and a confidential one
-  is sealed alone (``<section>.yaml.age``). A section without a file is empty.
+  personal sphere only. ``brain owner check`` takes no reach, so it gives a section's errors without a quote of the
+  file (:func:`unquoted`). :data:`SECTIONS` is the frozen list: each section's id (one may be added, none renamed),
+  its floor class and the Anthropos extension it maps to. One file per section, so that each takes its own data class
+  and a confidential one is sealed alone (``<section>.yaml.age``). A section without a file is empty.
 
 A section's class is its floor or the stricter one its file declares (:func:`class_of`), its ``section`` key counting
 like its name (:func:`_class_in`); a section this engine does not know, a class it cannot read or a file it cannot read
@@ -148,9 +148,9 @@ _DROP = object()   # _fit's: a value left out
 @dataclass
 class Doc:
     """A file of the card or the dossier as read: its data ({} when it cannot be trusted), whether it is there, what
-    it breaks and what it only warns of. ``about``: for an error that quotes the file, the card's field it concerns
-    ('' for the file) and the same error without the quote (:func:`errors_at`). ``aside``: whether its text may say
-    more than its data (:data:`_ASIDE`)."""
+    it breaks and what it only warns of. ``about``: for an error or a warning that quotes the file, the card's field it
+    concerns ('' for the file) and the same without the quote (:func:`errors_at`, :func:`unquoted`).
+    ``aside``: whether its text may say more than its data (:data:`_ASIDE`)."""
     file: Path
     present: bool = False
     data: dict = field(default_factory=dict)
@@ -187,6 +187,16 @@ class Entry:
         """The day the file gives; None for any other value, which is never printed."""
         day = self.doc.data.get("updated")
         return day if is_day(day) else None
+
+
+_HELD = re.compile(rf"(?i)(?:^|/){FOLDER}/(?:card\.|dossier/)")
+
+
+def holds(path: Path) -> bool:
+    """Whether ``path``, or the file its links lead to, is the card or a file of the dossier's folder, in any repo:
+    what a command that prints any document it is given (``brain spec show``) leaves to ``brain owner show``, which
+    knows the reaches and the classes."""
+    return any(_HELD.search(p.as_posix()) for p in (path, path.resolve()))
 
 
 # --- the vocabulary -----------------------------------------------------------------------------------------------
@@ -289,7 +299,7 @@ def _load(f: Path, kind: str, name: str, text: str | None = None) -> Doc:
     data, doc.errors = _read(doc, kind, name, text)
     doc.data = _pushback(identity.plain(data))
     if data:
-        _judge_schema(doc, kind, name)
+        _judge_schema(doc, kind, name, quiet=kind == DOSSIER_KIND and not printable(_class_in(f.stem, doc.data)))
     return doc
 
 
@@ -365,17 +375,16 @@ def _odd_keys(keys: list) -> str:
         else ""
 
 
-def _judge_schema(doc: Doc, kind: str, name: str) -> None:
-    """The schema's errors and the unknown keys. A section's give the place alone, never a value nor a key's name ("- a
-    fact: its detail" is a key in YAML): ``brain owner check`` says them to a session of any reach."""
-    quiet = kind == DOSSIER_KIND
-    top = (lambda path: "") if quiet else _top
+def _judge_schema(doc: Doc, kind: str, name: str, quiet: bool) -> None:
+    """The schema's errors and the unknown keys. ``quiet``, for a section whose lines are not printed: the place alone,
+    never a value nor a key's name ("- a fact: its detail" is a key in YAML)."""
+    top = _top if kind == CARD_KIND else lambda path: ""
     for e in schema.validate(kind, doc.data, schema.READ)[0]:
         path, _, said = e.partition(": ")   # a path holds the schema's keys alone
         placed = e if said.startswith("missing ") else f"{path}: its value is not valid"
         _say(doc, name, top(path.removeprefix(kind).removeprefix(".")), placed if quiet else e, placed)
     doc.unknown = {p.removeprefix(f"{kind}.") for p in schema.unknown_fields(kind, doc.data)}
-    odd = {p for p in doc.unknown if quiet and p in doc.data and _misspelt(p)}
+    odd = {p for p in doc.unknown if kind == DOSSIER_KIND and p in doc.data and _misspelt(p)}
     for word in sorted({_word(p) for p in odd}):
         doc.errors.append(f"{name}: a key that reads {word} in another spelling: write it {word}; the section is held "
                           "as confidential")
@@ -394,11 +403,13 @@ def _top(path: str) -> str:
 def _say(doc: Doc, name: str, at: str, said: str, placed: str, tolerated: bool = False) -> None:
     """One error of ``doc`` on the card's field ``at``, with ``placed``, the same without a quote of the file.
     ``tolerated``: a note in read mode, an error in strict mode (schema.tolerate)."""
-    message = f"{name}: {said}"
+    message, noted = f"{name}: {said}", len(doc.warnings)
     for e in schema.tolerate(message, notes=doc.warnings) if tolerated else [message]:
         if e not in doc.errors:
             doc.errors.append(e)
         doc.about[e] = (at, f"{name}: {placed}")
+    for note in doc.warnings[noted:]:
+        doc.about[note] = (at, f"{name}: {placed}{note.removeprefix(message)}")
 
 
 def read_card(root: Path) -> Doc:
@@ -526,6 +537,12 @@ def reaches(field_reach: str, reach: str) -> bool:
 def content(entry: Entry, reach: str) -> list[dict]:
     """The lines of a section as a session at ``reach`` receives them: none when its class or the reach keeps them."""
     return entry.lines if printable(entry.cls) and reaches(DOSSIER_REACH, reach) else []
+
+
+def unquoted(doc: Doc, said: list[str]) -> list[str]:
+    """The errors or the warnings ``said`` of ``doc`` without a quote of its file: what ``brain owner check`` tells of a
+    section, to a session of any reach."""
+    return list(dict.fromkeys(doc.about.get(e, ("", e))[1] for e in said))
 
 
 def errors_at(doc: Doc, reach: str) -> list[str]:
