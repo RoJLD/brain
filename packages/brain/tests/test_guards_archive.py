@@ -11,6 +11,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 from brain import guards, permissions, sessions
@@ -202,13 +203,32 @@ def test_a_clean_linked_worktree_passes_and_is_judged_once(lab, linked, monkeypa
 
 def test_a_register_row_leased_without_a_path_is_an_unknown_shape(lab):
     register(lab, w=("C:/wt", X))
-    assert sessions.app_worktrees(K) == [] and sessions.app_worktrees(X) == ["C:/wt"]
+    assert sessions.app_worktrees(K) == ([], True) and sessions.app_worktrees(X) == (["C:/wt"], True)
     for path in ("", None, 3):
-        register(lab, w=(path, K))
-        assert sessions.app_worktrees(K) is None, path
+        register(lab, w=(path, K), v=("C:/v", K))
+        assert sessions.app_worktrees(K) == (["C:/v"], False), path
     for row in ("C:/wt", None, {"path": "C:/wt"}, {"path": "C:/wt", "leasedBy": None}):   # whose it is, no one says
         register(lab).write_text(json.dumps({"worktrees": {"w": row}}), encoding="utf-8")
-        assert sessions.app_worktrees(K) is None, row
+        assert sessions.app_worktrees(K) == ([], False), row
+
+
+@pytest.mark.parametrize("cwd", ["main", "gone"])
+def test_a_lease_beside_a_row_of_an_unknown_shape_is_still_judged(lab, linked, tmp_path, cwd):
+    """What the register does name counts, whatever else it holds."""
+    folder = tmp_path / ("main-checkout" if cwd == "main" else "nowhere")
+    work(lab, K, prs=["MERGED"], cwd=str(folder))
+    rows = {"w": {"path": str(linked), "leasedBy": K}, "odd": {"path": "C:/elsewhere", "leasedBy": None}}
+    register(lab).write_text(json.dumps({"worktrees": rows}), encoding="utf-8")
+    asked(lab, arc(lab, K), f"{linked} has 1 uncommitted change(s)")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is Windows'")
+def test_a_junction_into_a_linked_worktree_leads_to_it(lab, linked, tmp_path):
+    (linked / "sub").mkdir()
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(tmp_path / "way"), str(linked / "sub")], check=True,
+                   capture_output=True, timeout=60)
+    work(lab, K, prs=["MERGED"], cwd=str(tmp_path / "way"))
+    asked(lab, arc(lab, K), "wt has 1 uncommitted change(s)")
 
 
 def register(lab, **leases):

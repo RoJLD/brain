@@ -734,9 +734,10 @@ Each allowed call is logged in the guards ledger with `"decision": "allowed"`, i
 ledger does not take (no ledger, `BRAIN_CAPTURE=0`) is a refusal. Anything the guard cannot read (no app files on the
 machine, a caller it cannot identify, an input of another shape) is a refusal, and so is an error once the hook's
 JSON is read: for a session's security settings the guard fails closed, where every other guard lets the call
-through (a payload that is not JSON, which Claude Code never sends, names no tool and passes as before). The `archive` case itself checks
-the turn only (idle stands for « finished »); the `archive_session` that follows has its own case (below), which
-checks the PRs and the folder. `set_session_permission_mode`
+through (a payload that is not JSON, which Claude Code never sends, names no tool and passes as before). For a session the
+caller started, the `archive` case itself checks the turn only (idle stands for « finished »); the `archive_session`
+that follows has its own case (below), which checks the PRs and the worktrees. For one of the chain it checks all that
+case does. `set_session_permission_mode`
 and the app's settings stay refused in every case.
 
 ### The archive case
@@ -759,8 +760,8 @@ the app archives a finished child with its parent and refuses a parent whose chi
 children line); every PR of its app file (`prs[].state`) is `MERGED` or `CLOSED`, by the file or by GitHub (see
 below); each worktree the app may remove with it (its app file's `worktreePath`, those the app's register,
 `git-worktrees.json`, leases to it, and the linked worktree it ran in, whatever the register says of that one: a plain
-folder or a main checkout stays, whatever it holds; while that register cannot be read, or has a shape this engine does
-not know, its folder is judged whatever it is) is gone, or the top of a checkout (`git rev-parse
+folder or a main checkout stays, whatever it holds; while that register cannot be read, or a row of it has a shape this
+engine does not know, its folder is judged too, whatever it is) is gone, or the top of a checkout (`git rev-parse
 --show-toplevel`: else git would read a parent repo that ignores it) where `git status --porcelain` shows nothing and
 git ignores nothing but caches and environments, by their name alone (`brain tidy` also searches them before a
 removal: brain.keeps). git runs by its path,
@@ -795,21 +796,27 @@ note, which a session writes:
 The walk stops at the first link that does not hold, and the card says which. Never of the chain: another chain's
 session, a coordinator (its word anywhere in the session's name or title, or a coordinator it started: a lot about
 coordinators gets the card too), a session the owner started (no parent in its file) or forked
-(`spawnedFrom.userFork`), one kept from the app's automatic archive (`autoArchiveExempt`).
+(`spawnedFrom.userFork`), one kept from the app's automatic archive (`autoArchiveExempt`), one the app's window placed
+under a session that is not of the chain (`displayParentSessionId`), and one that ran on another machine (`sshConfig`: what
+its worktree holds cannot be seen from here).
 
 Its archiver did not start it and may know nothing of it, so one rule holds: **a doubt gives the card** (and Remote
 Control stays on). The case itself holds the conditions of the two gates below, turned on or not, and more:
 
-- a question, a pull request or a DDR that waits. Here only the owner's own message, signed as theirs, answers a
-  question (another session's message never does, nor a later wrap-up), a question above the archive button waits, and
-  the last message's last paragraph is read whatever the wrap-up says (`brain.asks.waiting`);
-- the owner's last message to it, an answer to a question tool included, less than an hour old (`OWNER_RECENT_S`), or
-  not dated;
+- a question, a pull request or a DDR that waits. Here each question asked stays open until the owner's own message,
+  signed as theirs, and a question tool's also until its own answer, never an error's nor a dismissal's
+  (`brain.asks.waiting`): another session's message answers nothing, nor does a later wrap-up. A question above the
+  archive button waits; and the last message is read whatever the wrap-up says: each line that ends on a question mark,
+  each question of its last paragraph;
+- the owner's last message to it, a picture alone or an answer to a question tool included, less than an hour old
+  (`OWNER_RECENT_S`), or not dated;
 - what it still has standing (`brain.standing`, its transcript): a proposal card unanswered (7 days, the app's limit; one
   the owner closed leaves no trace, so it holds until then), a wakeup not fired, a cron not deleted nor over;
-- a background task of its own still awaited;
-- a point left to no item, its hand-over note read whatever its age;
-- one of the app's session files that cannot be read, whichever: it may be the other coordinator, or a child;
+- a background task of its own still awaited, its whole transcript read for it (one over 64 MiB, `CHAIN_READ`, holds);
+- a point left to no item, its hand-over note read whatever its age, or a left section that says something in no point (a
+  fenced block, its own heading);
+- one of the app's session files that cannot be read, whichever, or that two account folders hold: it may be the other
+  coordinator, or a child; the app's register of worktrees that cannot be read whole;
 - a note its transcript names, its transcript or a DDR it cannot read, and any error;
 - last, its transcript written to since the guard first looked at it (its size and time): each condition is read once.
 
@@ -820,7 +827,8 @@ What a coordinator of the chain names a session is trusted, as in the other case
 - a coordinator known by its title only stops being one once retitled; and a coordinator that has itself handed over
   may still archive the sessions of those above it;
 - a background task is forgotten once the ledger, which a session may write, says its process ended, or after 24 h of
-  silence;
+  silence; a command left running in the app's terminal panel and a watch on an artifact are not followed;
+- the app's own text once a usage limit has reset (« please continue ») is signed as the owner's: it answers what waits;
 - the app may refuse an archive the guard let through (a session pinned, or open on the screen) after Remote Control
   went off, and no session turns it on again: the owner does;
 - a pull request the app's file holds `CLOSED` is not asked again of GitHub, reopened since or not.
@@ -842,7 +850,7 @@ while its target waits on the owner (`brain.guards.archive_waits`):
 
 A wrap-up whose one action is the session's own `archive` (the app's mark) holds no gate, whatever it asks: its only
 answer is the archive (wi-brain-archivable-after-merge). A second button, a reply or a `blocked` wrap-up still waits, an
-earlier question goes on waiting unless another session's message started the turn (an answer relayed), and so does
+earlier question goes on waiting unless it did when another session's message came (an answer relayed), and so does
 another question that ends the last message. Its own question leaves `brain queue` only when its words offer the archive
 and nothing else (« Archive this session? »: a short list of words, `brain.asks.plain_offer`). Any other (« do I roll it
 back, or archive? ») stays in the queue, and the ledger's row of the archive that passes names it.
@@ -883,11 +891,12 @@ a note its target wrote leaves a point to no item (`brain.guards.archive_leftove
 A point passes when it names at least one node that exists and no `wi-`, `ddr-`, `les-`, `adr-`, `feat-`, `spec-`,
 `ms-`, `wave-` or `era-` word that does not, each prop it claims set; or when it is `none`, or a `now` point ticked
 `[x]` (the coordinator handled it); or when it is about pull requests alone (`owner/repo#N`, or their address on
-GitHub), each merged or closed: the guard asks GitHub, within the same `GH_TOTAL_S` as the target's own pull requests,
+GitHub), each merged or closed, those its section names beside it included: the guard asks GitHub, within the same `GH_TOTAL_S` as the target's own pull requests,
 and without an answer the point stays (`brain leftovers check` asks nobody and still lists it). Beside them it may only
-say where they stand (« waits for its merge », « à fusionner »: a short list of words, `brain.leftovers`), and its
-section nothing more outside its points (the heading's own words, a sub-heading, a fenced block); any other
-word is something left (« still to be reviewed »: a merge reviews nothing), and so is a bare `#12`, which names no repo.
+say where they stand (« waits for its merge », « à fusionner »: a short list of words, `brain.leftovers`), and the
+note's left sections nothing more outside their points (their headings' own words, a sub-heading, a fenced block); any
+other word is something left (« still to be reviewed »: a merge reviews nothing), and so are a bare `#12`, which names no
+repo, and « a PR » without its name.
 Anything else is left to no item: the refusal (logged `denied`, or `asked` under
 `ask`; check `archive-leftovers`, case `leftovers`) names the first five, each by its note's name and line, and how to
 go on: file each one (`brain item add`, `brain lesson add`, `brain decision ask`) and name its id in the point, tick a

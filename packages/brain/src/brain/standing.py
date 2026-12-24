@@ -29,6 +29,7 @@ CARD_S = 7 * 86400     # a proposal card expires then, the app says
 CRON_S = 30 * 86400    # a recurring cron's age when its result gives none (Claude Code's own limit)
 WAKE_S = (60, 3600)    # the delays ScheduleWakeup keeps to
 LATE_S = 300           # a wakeup or a cron may fire this late
+NO_CARD = "Nothing was proposed"   # what the app answers when it drew no card (the owner over Remote Control)
 START, DISMISS = "__start_session", "__dismiss_task"   # the app's tools, whatever their server's prefix
 WAKE, CRON, UNCRON = "ScheduleWakeup", "CronCreate", "CronDelete"
 _MARKS = tuple(m.encode() for m in (f'{START}"', f'{DISMISS}"', f'"{WAKE}"', f'"{CRON}"', f'"{UNCRON}"',
@@ -101,7 +102,7 @@ class _Standing:
             task = _CARD_RE.search(text)
             if inp.get("proposal_id"):
                 self.cards.pop(str(inp["proposal_id"]), None)
-            elif task or inp.get("initiation") == "own_initiative":
+            elif task or inp.get("initiation") == "own_initiative" and not text.startswith(NO_CARD):
                 self.cards[task.group(1) if task else ""] = (str(inp.get("title") or ""), at + CARD_S)
         elif name.endswith(DISMISS):
             if "withdrawn" in text and not text.lstrip().lower().startswith("not "):

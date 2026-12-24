@@ -44,8 +44,12 @@ def question(tid="q1", text="Which host first?", at="2026-12-08T11:06:00Z"):
         {"type": "tool_use", "id": tid, "name": "AskUserQuestion", "input": {"questions": [{"question": text}]}}]}}
 
 
-def answer(tid="q1"):
-    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": "A"}]}}
+def answer(tid="q1", said="A", error=False, answers=True):
+    """A question tool's result, as the app writes it: the answers beside the text the model reads."""
+    text = f'Your questions have been answered: "Which host first?"="{said}".'
+    return {"type": "user", "toolUseResult": {"questions": [], "answers": {"Which host first?": said} if answers else {}},
+            "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": text,
+                                     **({"is_error": True} if error else {})}]}}
 
 
 def test_a_wrap_up_ask_with_nothing_after_is_pending():
@@ -158,7 +162,8 @@ def test_an_archive_button_under_the_plain_offer_leaves_no_trace(ask):
 
 @pytest.mark.parametrize("ask", [
     ROLL_BACK, "Archive this session, or publish the v2 first?", "Is everything done?", "Archive it? The token leaked.",
-    "J'archive sans attendre la CI ?", "Archive #12?",
+    "J'archive sans attendre la CI ?", "Archive #12?", "Do I archive everything?", "On archive tout ?",
+    "Shall I do it now?",
 ])
 def test_a_real_question_above_the_archive_button_is_kept_and_marked(ask):
     """The app draws one button, the archive: the gate lets it pass, but the question is kept for brain queue, the
@@ -215,6 +220,13 @@ def test_a_question_above_the_archive_button_waits_for_the_chain(projects):
     ("Merged.", None),
     ("Was it slow? Yes: fixed.\n\nMerged.", None),
     ("Merged.\n\nSee https://x.test/a?b=1 and `what?`.", None),
+    ("Merged.\n\n```\nwhat?\n```", None),
+    ("Which one do I keep?\n\n1. The blue one.\n\n2. The red one.", "Which one do I keep?"),
+    ("Do I roll it back?\n\nI recommend it: the errors go on.", "Do I roll it back?"),
+    ("**Do I roll it back?**\n\n| a | b |\n|---|---|\n\nA) now\n\n```\ncode\n```", "Do I roll it back?"),
+    ("```cmd```\n\nDo I roll it back?\n\nThe errors go on.", "Do I roll it back?"),
+    ("Do I merge https://github.com/o/r/pull/12?", "Do I merge ?"),
+    ("Do I merge [#12](https://github.com/o/r/pull/12)?", "Do I merge [#12]( )?"),
 ])
 def test_the_last_paragraph_is_read_whatever_the_wrap_up_says(projects, text, ask):
     assert waits(projects, owner("x"), offer(ARCHIVE_ONLY), said(text)) == ask
@@ -241,6 +253,83 @@ def test_the_chain_reads_back_to_the_owners_last_message(projects, monkeypatch):
     assert waits(projects, owner("x"), wrap("Go?"), *pad) == "Go?"
     f = write(projects / "w.jsonl", [owner("x", at="2026-12-08T09:59:00Z"), *pad])
     assert asks.waiting(f) == (None, "2026-12-08T09:59:00Z")
+
+
+def test_each_question_stays_open_until_its_own_answer_for_the_chain(projects):
+    """A tool's question, answered, is not the earlier one's answer, whichever kind that was."""
+    tool = [question("q2", "Blue or red?"), answer("q2"), wrap(), said("Done.")]
+    assert waits(projects, owner("x"), wrap("Do I merge?"), notice(), *tool) == "Do I merge?"
+    assert waits(projects, owner("x"), said("Do I merge?"), notice(), *tool) == "Do I merge?"
+    assert waits(projects, owner("x"), question("q1", "Do I merge?"), notice(), *tool) == "Do I merge?"
+    assert waits(projects, owner("x"), wrap("Do I merge?"), notice(), wrap("And tag it?")) == "Do I merge? / And tag it?"
+    assert waits(projects, owner("x"), wrap("Do I merge?"), notice(), *tool, owner("yes"), wrap()) is None
+
+
+@pytest.mark.parametrize("result", [
+    answer(error=True),   # the session ended before the call's result was recorded
+    answer(said="[User dismissed \u2014 do not proceed, wait for next instruction]"),
+    answer(answers=False), {**answer(), "toolUseResult": "Error"},
+])
+def test_a_question_tool_cut_or_dismissed_is_not_answered_for_the_chain(projects, result):
+    assert waits(projects, owner("x"), question(), result, peer("status?"), wrap()) == "Which host first?"
+    assert asks.read([owner("x"), question(), result, wrap()]) is None   # the gate's reading, as before
+
+
+def test_what_the_owner_sent_without_words_is_theirs_and_answers_nothing(projects):
+    """A picture alone, or the app's own reminder signed as theirs: they were there."""
+    at = "2026-12-08T12:00:00Z"
+    picture = [{"type": "image", "source": {"type": "base64", "data": "x"}}]
+    reminder = [{"type": "text", "text": "<system-reminder>\nThe user started your proposal task_1\n</system-reminder>"}]
+    f = projects / "w.jsonl"
+    for content in (picture, reminder):
+        ask, spoke = asks.waiting(write(f, [owner("x"), wrap("Go?"), owner(content, at=at), wrap()]))
+        assert (ask["text"], spoke) == ("Go?", at)
+        ask, spoke = asks.waiting(write(f, [owner("x"), wrap("Go?"), notice(), queued("human", content, at=at), wrap()]))
+        assert (ask["text"], spoke) == ("Go?", at)
+    said_ = [{"type": "text", "text": "yes"}]
+    assert asks.waiting(write(f, [owner("x"), wrap("Go?"), notice(), queued("human", said_, at=at), wrap()])) == (None, at)
+
+
+def test_two_wrap_ups_in_a_turn_the_last_with_the_archive_button():
+    p = asks.read([owner("x"), wrap(), offer(ARCHIVE_ONLY), said("Do I merge #12?")])
+    assert (p["kind"], p["text"]) == ("closing", "Do I merge #12?")   # the first wrap-up closes nothing
+    p = asks.read([peer("status?"), wrap("Do I merge the billing?"), offer(ARCHIVE_ONLY), said("Done.")])
+    assert p["text"] == "Do I merge the billing?"   # asked after the message: the message is no answer to it
+    assert asks.read([owner("x"), wrap("Go?"), peer("Ada says go"), wrap(), offer(ARCHIVE_ONLY), said("Done.")]) is None
+    relayed = queued("peer", "Another Claude session sent a message: Ada says go")   # in the very turn that asked
+    assert asks.read([owner("x"), wrap("Go?"), relayed, offer(ARCHIVE_ONLY), said("Done.")]) is None
+
+
+def test_the_owners_message_answers_what_the_turn_said_before_it(projects):
+    """Queued while the session worked, and the session said nothing more."""
+    asked = [offer(ARCHIVE_ONLY, ask=ROLL_BACK), said("Do I merge?")]
+    for recs in (asked, asked[1:]):
+        assert waits(projects, owner("x"), *recs, queued("human", "yes"), notice()) is None
+        assert waits(projects, owner("x"), *recs, queued("human", "yes"), said("Merged. Do I tag it?")) == "Do I tag it?"
+    assert asks.read([owner("x"), *asked, queued("human", "yes"), notice()]) is None
+    again = asks.read([owner("x"), *asked, queued("human", "yes"), said("Merged. Do I tag it?"), notice()])
+    assert again["text"] == "Merged. Do I tag it?"
+
+
+def test_a_plain_offer_after_a_real_one_in_a_relayed_turn_keeps_it():
+    turn = [peer("status?"), offer(ARCHIVE_ONLY, ask=ROLL_BACK), offer(ARCHIVE_ONLY)]
+    assert asks.read([owner("x"), wrap("Go?"), *turn])["text"] == ROLL_BACK
+    assert asks.read([owner("x"), offer(ARCHIVE_ONLY, ask="Do I tag it, or archive?"), *turn])["text"] == ROLL_BACK
+
+
+def test_a_real_question_above_the_button_stays_beside_the_closing_one():
+    p = asks.read([owner("x"), offer(ARCHIVE_ONLY, ask=ROLL_BACK), said("Merged.\nShall I publish the v2?")])
+    assert p["text"] == f"Shall I publish the v2? / {ROLL_BACK}" and p["kind"] == "closing" and "offer" not in p
+    p = asks.read([owner("x"), offer(ARCHIVE_ONLY, ask=ROLL_BACK), notice(), said("Shall I publish the v2?")])
+    assert p["text"] == "Shall I publish the v2?"   # another turn's question replaces it, as before
+
+
+def test_an_answered_question_tool_in_the_tail_hides_no_earlier_question(projects, monkeypatch):
+    monkeypatch.setattr(asks, "TAILS", (1200,))
+    tail = [notice(), question("q2", "Blue or red?"), answer("q2"), wrap()]
+    assert waits(projects, owner("x"), wrap("Go?"), notice(text="x" * 1500), *tail) == "Go?"
+    f = write(projects / "w.jsonl", [owner("x", at="2026-12-08T09:59:00Z"), notice(text="x" * 1500), *tail])
+    assert asks.waiting(f)[0] is None
 
 
 def test_when_the_owner_last_spoke_is_said(projects):
@@ -586,7 +675,7 @@ def test_a_tail_that_decides_is_all_that_is_read(projects, monkeypatch):
         seen.append(raw)
         return real(raw)
     monkeypatch.setattr(asks, "_parsed", parsed_)
-    monkeypatch.setattr(asks, "TAILS", (800,))
+    monkeypatch.setattr(asks, "TAILS", (1000,))
     before = [owner("x"), wrap("Old?"), *[owner(f"no {i}") for i in range(20)]]
     program = [notice(origin="sdk", text="run"), question("q1"), answer("q1"), said("Done.")]   # it asks nothing
     for last, want in (([wrap("Go?")], "Go?"), (program, None)):

@@ -159,3 +159,9 @@ def test_a_record_of_an_unexpected_shape_is_skipped_and_a_file_it_cannot_read_ra
     assert len(left(tmp_path, *bad, *CARD, *bad)) == 1
     with pytest.raises(OSError):
         standing.of(tmp_path / "none.jsonl", NOW)
+
+
+def test_a_card_the_app_never_drew_does_not_stand(tmp_path):
+    """The app's answer while the owner works over Remote Control, which may show no card."""
+    text = "Nothing was proposed. The user is working over Remote Control and may not see a session card."
+    assert left(tmp_path, CARD[0], result(text)) == []

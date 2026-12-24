@@ -433,6 +433,9 @@ def test_a_point_that_names_only_a_pull_request_is_settled_once_it_is_done(lab, 
     "the map's republish",
     "acme/x#12, still to be reviewed", "acme/x#12: à relire", "acme/x#12 waits for its review",   # a merge reads nothing
     "acme/x#12, ready for a last relecture",
+    "acme/x#12 is closed, not merged: open a pull request for it", "acme/x#12 closed, a PR is still to open",
+    "acme/x#12 est fermée, la pull request est encore à fusionner", "acme/x#12 merged, and a draft PR is still open",
+    "acme/x#12 merged, CI not green yet", "acme/x#12 closed, to open", "acme/x#12 merged, draft PR still open",
 ])
 def test_a_merged_pull_request_settles_nothing_else(lab, notes, gate, states, point):
     (notes / "lot.md").write_text(f"## Left\n- {point}\n", encoding="utf-8")
@@ -474,7 +477,15 @@ def test_a_points_pull_request_is_asked_within_the_gates_one_deadline(lab, notes
     ("## Left\n- acme/x#12\n  ~~~\n  revoke the token\n  ~~~\n", False),
     ("## Left\n```\nrevoke the token\n```\n- acme/x#12\n", False),
     ("## Left: the map to republish\n- acme/x#12\n", False),
-    ("## Left\n### Pull requests, not merged yet\n- acme/x#12\n", True),
+    ("## Left\n- acme/x#12\n\n```brain migrate --apply```\n", False),
+    ("## Left\n- acme/x#12\n~~~ revoke the token\n~~~\n", False),
+    ("## Left\n- acme/x#12\n```bash title=\"revoke the token\"\n```\n", False),
+    ("## Left\n- acme/x#12\n\n````md\n```bash\n# revoke the token\ngh secret delete T\n```\n````\n", False),
+    ("## Left\n- acme/x#12\n\n## Not done\n```bash\nbrain migrate --apply\n```\n", False),
+    ("## Left\n- acme/x#12\n```\n``` revoke the token\n", False),
+    ("## Left\n### Pull requests to open\n- acme/x#12\n", False),
+    ("## Left\n### Pull requests\n- PR acme/x#12, not merged yet\n", True),
+    ("## Left\n```bash\n```\n- acme/x#12\n", True),
     ("## Left\n```\n```\n- acme/x#12\n", True),
     ("## Left\n- acme/x#12\n## How it works\n```\nbrain migrate --apply\n```\n", True),
     ("## How it works\n```\nbrain migrate --apply\n```\n## Left\n- acme/x#12\n", True),
@@ -488,3 +499,18 @@ def test_what_stands_beside_a_pull_request_in_its_section_is_left_too(lab, notes
     states[("acme/x", "12")] = "MERGED"
     decision, reason = hook(arc(lab, K))
     assert (decision == "deny") is not settled, reason
+
+
+@pytest.mark.parametrize("text", [
+    "## Left\n### acme/x#14, not merged yet\n- waits for acme/x#12\n",
+    "## Left: acme/x#14 waits for\n- acme/x#12\n",
+    "## Left\n- acme/x#12 to merge\n```\nhttps://github.com/acme/x/pull/14\n```\n",
+])
+def test_a_pull_request_named_beside_the_point_is_asked_too(lab, notes, gate, states, text):
+    (notes / "lot.md").write_text(text, encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states.update({("acme/x", "12"): "MERGED", ("acme/x", "14"): "OPEN"})
+    assert hook(arc(lab, K))[0] == "deny"
+    states[("acme/x", "14")] = "MERGED"
+    assert passed(arc(lab, K))

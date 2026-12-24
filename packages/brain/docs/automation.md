@@ -169,7 +169,9 @@ still says who confirms: `chain` spares the card at `auto` only. It is the owner
 refuses it, their merge of config.json sets it. It is read through the same layers: a config.json that `$BRAIN_CONFIG`
 names never widens it, the machine file only narrows it (`{"v": 1, "archive_scope": "children"}`), and a file that
 cannot be read, or a value this engine does not know, reads `children`. `brain automation explain session-archive`,
-`brain config --keys` and the cockpit's settings (Permissions) show it.
+`brain config --keys` and the cockpit's settings (Permissions) show it. An engine before the key reads it with a note
+and keeps its levels, but its strict check (`brain config --check` in CI) refuses it: the key lands once the brain's CI
+runs a release that holds it.
 
 ## The gestures
 

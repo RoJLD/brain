@@ -45,9 +45,10 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   without a name; brain handover root and a write into its file are the owner's); each one passes logged as
   decision allowed (asked at level ask) with its case. The desktop app's archive_session
   (wi-brain-coordinator-handover-no-prompt, archive) passes the guard's conditions only for a finished session the
-  caller started or its predecessor at a hand-over, with no child blocking, its PRs merged or closed and its folder
-  clean (logged with its case, child or predecessor); any other call, and an error, gets ask: the card no allow rule
-  lifts. Inside the conditions of both, the gesture's automation level decides (brain.automation.enforce: manual
+  caller started or its predecessor at a hand-over, with no child blocking, its PRs merged or closed and its worktree
+  clean (logged with its case, child or predecessor), and, under config.json automation.archive_scope chain, one a
+  coordinator the caller relieved started, when nothing of it is in doubt (case chain); any other call, and an error,
+  gets ask: the card no allow rule lifts. Inside the conditions of both, the gesture's automation level decides (brain.automation.enforce: manual
   refused, ask the guard's ask, auto allowed with no card). Both
   read the app's session files at the call, never the index's cache, and a session's write into those files, their
   folders, that cache or a transcript is refused (app_files); git runs on the target's folder with no program of its repo
@@ -2231,6 +2232,7 @@ COORDINATOR_WORD = re.compile(r"(?i)coordinat(?:or|eur|rice|ion)|coordonnat")   
 COORDINATOR_OPENS = re.compile(r"(?i)^\W*(?:(?:brain|the|le|la)\W+)?(?:coordinat(?:or|eur|rice|ion)|coordonnat)")
 CHAIN_MAX = 500   # the hand-overs read up a chain, at most
 OWNER_RECENT_S = 3600   # a session of the chain the owner wrote to this recently is theirs still: the card
+CHAIN_READ = 64 * 1024 * 1024   # a transcript of the chain is read whole for the tasks it awaits; one over this: the card
 GIT_SAFE = ("-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "submodule.recurse=false",
             "-c", f"core.hooksPath={os.devnull}")
 # What the target repo's own config may declare that runs a program during git status and that no -c switches off: a
@@ -2369,9 +2371,9 @@ def archive(payload: dict, now: float | None = None) -> tuple[str | None, str]:
     ``chain``, ``chain`` (a finished session, no coordinator, that a coordinator the caller relieved started:
     :func:`relieved`), else None and why it is none of them. Each needs the
     target finished (idle or ended), none of its children blocking (each archived or detached: the app archives a
-    finished one with it), every PR of its app file merged or closed, and its worktree, the one folder the app removes,
-    clean or gone (:func:`folder_why`); ``chain`` also that nothing of it is in doubt, whether the two gates are on or
-    not (:func:`_chain_left`).
+    finished one with it), every PR of its app file merged or closed, and the worktrees the app may remove with it
+    (:func:`_removed_with`) clean or gone (:func:`folder_why`); ``chain`` also that nothing of it is in doubt, whether
+    the two gates are on or not (:func:`_chain_left`).
     Read from the desktop app's own files and git, as :func:`remote_control`; what cannot be read is no pass."""
     from . import sessions
     target = (payload.get("tool_input") or {}).get("session_id")
@@ -2489,17 +2491,22 @@ def relieved(caller: str, meta, index: dict) -> tuple[list[str], str]:
 def _chain_why(caller: str, target: str, node: dict, index: dict, meta, unread: list[str]) -> str:
     """'' when ``target`` (its app file ``node``) is a session, no coordinator, that a coordinator ``caller`` relieved
     started (:func:`relieved`), else why not. Held back too: a session the owner forked (its file names the session
-    it was forked from as its starter), one kept from the app's own archive (``autoArchiveExempt``), and any
-    while one of the app's files cannot be read (``unread``): it may be the other coordinator, or a child."""
+    it was forked from as its starter), one kept from the app's own archive (``autoArchiveExempt``), one that ran on
+    another machine, one the owner nested under a session of no coordinator of the chain (``displayParentSessionId``),
+    and any while one of the app's files cannot be read (``unread``): it may be the other coordinator, or a child."""
     if _says_coordinator(node) or any(m.get("parent") == target and _may_coordinate(m) for m in index.values()):
         return f"{target} is a coordinator (its name, its title, or one it started): its own successor archives it"
     if not node.get("parent") or node.get("fork"):
         return f"{target} was started by the owner"
     if node.get("exempt"):
         return f"{target} is kept from the app's automatic archive"
+    if node.get("remote"):
+        return f"{target} ran on another machine: what its worktree holds cannot be seen from here"
     chain, stop = relieved(caller, meta, index)
     if node["parent"] not in chain:
         return stop
+    if node.get("under") and node["under"] not in (caller, *chain):
+        return f"{target} was placed under {node['under']}, which is not of this chain"
     return f"the app's file(s) {', '.join(unread[:3])} cannot be read: who started whom is not sure" if unread else ""
 
 
@@ -2547,7 +2554,7 @@ def _chain_waits(target: str, now) -> str:
     no pass."""
     import time
 
-    from . import asks, background, standing, transcript
+    from . import asks, background, sessions, standing, transcript
     owner, now = config.name_of(), time.time() if now is None else now
     waits = waits_of(target)
     if waits:
@@ -2561,12 +2568,16 @@ def _chain_waits(target: str, now) -> str:
     at = transcript.parse_ts(spoke)
     if spoke is not None and (at is None or now - at.timestamp() < OWNER_RECENT_S):
         return f"{owner} wrote to it less than {OWNER_RECENT_S // 3600} h ago (or when is not said): {target}"
-    tasks = background.awaited(sid)
+    if f.stat().st_size > CHAIN_READ:
+        return f"{target}'s transcript is over {CHAIN_READ // 1024 // 1024} MiB: the tasks it awaits cannot be read"
+    tasks = background.awaited(sid, most=CHAIN_READ)
     if tasks:
         return f"{target} waits on {len(tasks)} background task(s) of its own, whose end would wake it"
     stands = standing.of(f, now)
     if stands:
         return f"{target} still has {'; '.join(stands[:5])}"
+    if not sessions.app_worktrees(target)[1]:
+        return "the app's register of worktrees cannot be read"
     n, text, unread = leftovers_of(target, float("inf"))
     if n or unread:
         return f"{target}'s note(s) leave {n} point(s) to no item: {text}" if n else f"{target}'s note(s): {unread}"
@@ -2574,9 +2585,8 @@ def _chain_waits(target: str, now) -> str:
 
 
 def _archive_left(target: str, node: dict, index: dict, meta, now) -> str:
-    """'' when ``target`` leaves nothing behind (finished, no child blocking, its PRs merged or closed, its worktree
-    clean or gone), else what it leaves. The worktree is its app file's ``worktreePath``, the one folder the app removes
-    with the session: a folder it merely ran in stays, whatever it holds."""
+    """'' when ``target`` leaves nothing behind (finished, no child blocking, its PRs merged or closed, the worktrees
+    :func:`_removed_with` names clean or gone), else what it leaves."""
     from . import sessions, succession
     st = sessions.state_of(node, {}, now)
     if st not in RC_FINISHED:
@@ -2599,26 +2609,31 @@ def _archive_left(target: str, node: dict, index: dict, meta, now) -> str:
 def _removed_with(target: str, work: dict) -> list[str]:
     """The folders the app may remove with the session: its file's ``worktreePath``, the worktrees the app's own
     register leases to it (brain.sessions.app_worktrees), and the linked worktree it ran in, whatever the register says
-    of that one (:func:`_ran_in_worktree`). While that register cannot be read, its folder, as before it was read."""
+    of that one (:func:`_ran_in_worktree`). While that register cannot be read whole, its folder too, whatever it is."""
     from . import sessions
-    leased = sessions.app_worktrees(target)
-    if leased is None:
-        return work["folders"]
+    leased, whole = sessions.app_worktrees(target)
     own = [] if work["worktree"] is None else [work["worktree"]]
     own += [f for f in leased if f not in own]
+    if not whole:
+        return [*own, *(f for f in work["folders"] if f not in own)]
     ran = _ran_in_worktree(work["cwd"])
     return own if ran is None or ran and any(f and _same(ran, f) for f in own) else [*own, ran]
 
 
 def _ran_in_worktree(cwd: str) -> str | None:
-    """The linked worktree the folder ``cwd`` is in (the nearest ``.git`` up is a file: ``git worktree add``'s, or a
-    submodule's), ``cwd`` itself when it cannot tell (none given, not absolute); None for a plain folder, a main
-    checkout or a folder that is gone."""
+    """The linked worktree the folder ``cwd`` is in, by its path or by where it leads (a junction, a link), ``cwd``
+    itself when it cannot tell (none given, not absolute); None for a plain folder, a main checkout or a folder that is
+    gone."""
     if not cwd.strip() or not os.path.isabs(cwd):
         return cwd
     if not os.path.lexists(cwd):
         return None
-    d = cwd
+    return _linked_top(cwd) or _linked_top(os.path.realpath(cwd))
+
+
+def _linked_top(d: str) -> str | None:
+    """The folder at or above ``d`` whose ``.git``, the nearest, is a file (``git worktree add``'s, or a submodule's);
+    None when it is a folder, or there is none."""
     while True:
         git, up = os.path.join(d, ".git"), os.path.dirname(d)
         if os.path.lexists(git):
@@ -2899,6 +2914,9 @@ def _leftovers_read(target: str, note_s: float = HANDOVER_NOTE_S) -> tuple[int, 
     unread = "; ".join([*lost, *(f"{Path(n.path).name}: {n.error}" for n in notes if n.error)])
     notes = [n for n in notes if not n.error]
     for n in notes:
+        if n.unsaid:   # the gate goes on, as for a note it cannot read; the chain case asks
+            lost = f"{Path(n.path).name}: « {n.unsaid[0]} » says something in no point"
+            unread = f"{unread}; {lost}" if unread else lost
         n.points = [p for p in n.points if not (leftovers.names_only_prs(p) and
                                                 not prs_open([(repo, number, "") for repo, number in p.prs]))]
     rep = leftovers.report(notes, now_open=True)

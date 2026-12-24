@@ -350,7 +350,7 @@ def test_a_transcript_a_note_list_or_a_ddr_it_cannot_read_is_no_pass(chain, monk
 
 def test_a_background_task_it_still_awaits_asks(chain, monkeypatch):
     from brain import background
-    monkeypatch.setattr(background, "awaited", lambda sid, now=None: [{"task": "t1"}] if sid == CLI[K] else [])
+    monkeypatch.setattr(background, "awaited", lambda sid, now=None, most=0: [{"task": "t1"}] if sid == CLI[K] else [])
     asked(chain, arc(chain, K, caller=G), f"{K} waits on 1 background task(s) of its own")
     allowed(chain, X)
 
@@ -533,4 +533,67 @@ def test_an_old_hand_over_note_holds_with_the_leftovers_gate_on(chain, monkeypat
     chain.note(host=K, age_s=48 * 3600, text=f"From {K}\n## Left\n- the map's republish\n")
     asked(chain, arc(chain, K, caller=G), "« the map's republish » (names no item")
     chain.note(host=K, age_s=48 * 3600, text=f"From {K}\n## Left\nnone\n")
+    allowed(chain, K)
+
+
+def test_a_session_placed_under_another_chains_coordinator_holds(chain):
+    """The app's window nests a session under another one: its file says so apart from who started it."""
+    chain.put(H, parent=Z, name="coordinator-h", detached=True)
+    chain.turn(H, "running")
+    raw(chain, K, displayParentSessionId=H)
+    held(chain, f"{K} was placed under {H}, which is not of this chain")
+    for own in (F, E, G):   # its starter, one further up, the caller
+        raw(chain, K, displayParentSessionId=own)
+        allowed(chain, K)
+
+
+def test_a_session_that_ran_on_another_machine_holds(chain):
+    """Its folder is there: here it would read as gone. Only that the key is there is read, never what it holds."""
+    raw(chain, K, sshConfig={"host": "far"}, worktreePath="/srv/far/wt")
+    held(chain, f"{K} ran on another machine")
+    assert sessions.app_meta(K)["remote"] is True and "far" not in json.dumps(sessions.app_meta(K))
+
+
+def test_a_session_two_account_folders_hold_holds_the_chain(chain):
+    """One of the two copies may hide who started it: the index keeps one."""
+    f = next((chain.cwd / "appdata").rglob(f"{X}.json"))
+    other = chain.cwd / "appdata" / "Claude-Data" / "claude_z" / "claude-code-sessions" / "a" / "o"
+    other.mkdir(parents=True)
+    shutil.copy(f, other / f.name)
+    held(chain, f"{X}.json cannot be read")
+
+
+def test_a_register_of_worktrees_it_cannot_read_holds(chain):
+    f = chain.cwd / "appdata" / "Claude-Data" / "claude_t" / "git-worktrees.json"
+    for text in ("{", json.dumps({"worktrees": {"w": {"path": "C:/x"}}})):
+        f.write_text(text, encoding="utf-8")
+        held(chain, "the app's register of worktrees cannot be read")
+    f.write_text(json.dumps({"worktrees": {}}), encoding="utf-8")
+    allowed(chain, K)
+
+
+def test_the_tasks_it_awaits_are_read_in_the_whole_transcript(chain, monkeypatch):
+    from brain import background
+    seen = []
+    monkeypatch.setattr(background, "awaited", lambda sid, now=None, most=0: seen.append(most) or [])
+    allowed(chain, K)
+    assert seen == [guards.CHAIN_READ]
+    monkeypatch.setattr(guards, "CHAIN_READ", 10)
+    held(chain, "the tasks it awaits cannot be read")
+
+
+@pytest.mark.parametrize("text,why", [
+    ("## Not done\n```bash\nbrain migrate --apply\n```\n", "« Not done » says something in no point"),
+    ("## Follow-up: republish the map by hand\n", "says something in no point"),
+    ("## Left\nnone\n## Not done\n### The map to republish\n", "« Not done » says something in no point"),
+])
+def test_a_left_section_that_says_something_in_no_point_holds(chain, text, why):
+    _note_left(chain, text)
+    held(chain, why)
+
+
+@pytest.mark.parametrize("text", ["## Left\n", "## Left: none\n", "## Left\nnone\n", "## Left\n```\n```\n",
+                                  "## Left\n- [x] now: done\n```bash\nbrain migrate\n```\n"])
+def test_a_left_section_that_says_nothing_more_does_not_hold(chain, text):
+    _note_left(chain, text)
     allowed(chain, K)
