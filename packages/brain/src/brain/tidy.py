@@ -6,9 +6,9 @@ For each repo of the project (its ``repos:``, root and production checkouts, eac
 - the default branch is origin/HEAD's target, else main, else master; a commit is merged when origin/<default> or the
   local <default> holds it;
 - a linked worktree is stale when it is clean (``git status --porcelain``: nothing, untracked files included), not
-  locked, not the current folder, detached on a commit some branch holds or on a merged branch, and no session works
-  in it. The desktop app's state says so when it knows the worktree (``Claude-Data/*/git-worktrees.json``'s lease, the
-  session files of ``claude-code-sessions`` whose cwd is in it): live while one of them is not archived, stale once
+  locked, not the current folder, detached on a commit some branch holds (or, asked of gh by brain tidy alone, on the
+  head of a merged or closed PR: :func:`closed_pr`) or on a merged branch, and no session works in it. The
+  desktop app's state says so when it knows the worktree (``Claude-Data/*/git-worktrees.json``'s lease, the session files of ``claude-code-sessions`` whose cwd is in it): live while one of them is not archived, stale once
   every one is archived or gone (a lease to a session without a file). A worktree it does not know is live while its
   HEAD moved or committed in the last RECENT_HOURS. A stale worktree is removed by ``git worktree remove`` (never
   --force), after the junctions and links to folders it holds that git does not track (one into a production checkout
@@ -41,8 +41,8 @@ and its worktrees (brain.closing; the PR's merge stands for the idle rule, every
 refresh applies the merged-and-clean part of the plan (:func:`auto`, :func:`merged_part`) while config.json
 ``tidy.auto`` is on (the default; ``brain refresh --no-tidy`` skips it once). Each keeps a worktree that holds what git
 ignores and ``git worktree remove`` would delete with it (a ``.env``, local data, outputs: :func:`lost_ignored`,
-caches and virtual environments aside), with the paths named; ``brain tidy --apply`` too, the coordinator's scripted
-step after an archive, unless ``--include-ignored``, whose plan names them under the worktree it removes. brain close
+what a command rebuilds aside: :func:`_lost`), with the paths named; ``brain tidy --apply`` too, the coordinator's
+scripted step after an archive, unless ``--include-ignored``, whose plan names them under the worktree it removes. brain close
 also counts the PR's head branch merged when its tip is on the head commit
 the PR merged (``headRefOid``): a squash or rebase merge leaves no ancestry, and a tip with commits the PR did not
 merge is kept.
@@ -51,7 +51,9 @@ What the app owns does not keep a worktree (wi-brain-auto-cleanup-on-merge): its
 (:func:`_app_own`) is not counted among the ignored files; a worktree a process works in stays (brain.tempsweep.holds:
 the app writes no session files tidy reads on Linux), and a merged ``claude/<folder>`` branch stays while the linked
 worktree ``<folder>`` the app cut on it stays. brain tidy then lists the machine's session temp folders, lot copies
-and pytest runs left in /tmp (brain.tempsweep) and --apply removes those no one uses.
+and pytest runs left in /tmp (brain.tempsweep) and --apply removes those no one uses; --json has them as its last
+entry. An apply appends what it did to ``<BRAIN_HOME>/ledger/tidy.log`` (:func:`_log_applied`): the owner's hourly
+schedule (README.md, « The temp folders ») leaves its trace there.
 """
 
 from __future__ import annotations
@@ -78,6 +80,16 @@ JUNCTION = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
 REGENERABLE = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tox", ".nox",
                          ".venv", "venv", "node_modules", "htmlcov", ".ipynb_checkpoints", ".DS_Store", "Thumbs.db"})
 REGENERABLE_ENDS = (".pyc", ".pyo", ".egg-info")
+# Before a removal (:func:`_lost`) those names are not enough: an environment is searched for what nothing rebuilds
+# (a .env, a database: brain.tempsweep.is_data) and may have any name (its pyvenv.cfg says it is one), more tools'
+# caches are known, and a build folder counts beside the manifest its tool reads, searched for data files too
+ENVIRONMENTS = frozenset({".venv", "venv", "node_modules", ".tox", ".nox"})
+MORE_CACHES = frozenset({".eslintcache", ".parcel-cache", ".turbo", ".gradle", ".nyc_output", ".pytype"})
+BUILDS = frozenset({"build", "dist", "target", ".next", ".nuxt", ".svelte-kit", ".angular"})
+MANIFESTS = ("pyproject.toml", "setup.py", "package.json", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
+             "CMakeLists.txt", "Makefile")
+BUILD_DATA = (".csv", ".tsv", ".parquet", ".feather", ".arrow", ".jsonl", ".npy", ".npz", ".h5", ".hdf5", ".pkl",
+              ".pickle", ".joblib", ".pt", ".pth", ".ckpt", ".safetensors", ".onnx", ".gguf", ".ipynb", ".xlsx")
 APP_DIR = ".claude"   # the Claude app's own folder in a worktree (its settings.local.json): lost with it, no work
 APP_FILES = frozenset({"settings.local.json"})   # what the app writes there on its own
 APP_BRANCH = "claude/"   # the app cuts a session's worktree <folder> on the branch claude/<folder>
@@ -168,9 +180,9 @@ def held(repo, sha: str) -> bool:
 
 
 def clean(path: str) -> tuple[bool, str]:
-    """(clean, why not): nothing to commit, untracked files included."""
+    """(clean, why not): nothing to commit, untracked files included, whatever the user's status.showUntrackedFiles."""
     try:
-        r = _git(path, "status", "--porcelain", "--ignore-submodules=none")
+        r = _git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"git status failed ({exc})"
     if r.returncode:
@@ -180,8 +192,60 @@ def clean(path: str) -> tuple[bool, str]:
 
 
 def _regenerable(rel: str) -> bool:
+    """By its name alone (the archive guard's reading: brain.guards); a removal asks :func:`_lost`."""
     parts = [x for x in rel.replace("\\", "/").split("/") if x]
     return any(x in REGENERABLE or x.endswith(REGENERABLE_ENDS) or x.startswith(".coverage") for x in parts)
+
+
+def _lost(path: str, rel: str) -> list[str]:
+    """What is lost with ``rel``, a path git ignores in the worktree ``path`` (a folder ends with /): [] when a command
+    rebuilds all of it (a tool's cache; a virtual environment or node_modules; a build folder beside its manifest),
+    the files nothing rebuilds in one of the last two, else ``rel`` itself: a name no list holds keeps the worktree,
+    a folder's unless all it holds is on them."""
+    from .tempsweep import is_data
+    parts = [x for x in rel.replace("\\", "/").split("/") if x]
+    if not parts:
+        return []
+    name, folder, full = parts[-1], rel.endswith("/"), os.path.join(path, *parts)
+    if any(x in ENVIRONMENTS for x in parts) or folder and os.path.isfile(os.path.join(full, "pyvenv.cfg")):
+        return _data_in(full, rel) if folder else [rel] if is_data(name) else []
+    if any(x in MORE_CACHES for x in parts) or _regenerable(rel):
+        return [rel] if name.startswith(".env") else []
+    if folder and name in BUILDS and any(os.path.isfile(os.path.join(os.path.dirname(full), m)) for m in MANIFESTS):
+        return _data_in(full, rel, BUILD_DATA)
+    return [rel] if not folder or _holds_lost(path, rel, full) else []
+
+
+def _holds_lost(path: str, rel: str, full: str) -> bool:
+    """Whether a folder no list names holds anything :func:`_lost`: git names ``pkg/`` for a moved package's folder
+    where a ``__pycache__`` alone is left."""
+    try:
+        entries = list(os.scandir(full))
+    except OSError:
+        return True
+    return any(not _folder_link(e.path)
+               and _lost(path, rel + e.name + ("/" if e.is_dir(follow_symlinks=False) else "")) for e in entries)
+
+
+def _data_in(full: str, rel: str, ends: tuple[str, ...] = ()) -> list[str]:
+    """The files under the folder ``full`` (``rel`` in its worktree) that nothing rebuilds (brain.tempsweep.is_data,
+    or a name ending with one of ``ends``), a repository's ``.git`` and a folder that cannot be read among them; a
+    tool's cache is not entered, a link not followed."""
+    from .tempsweep import TOOL_CACHES, is_data
+    out, stack = [], [full]
+    while stack:
+        d = stack.pop()
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            out.append(d)
+            continue
+        for e in entries:
+            if e.name == ".git" or is_data(e.name) or ends and e.name.lower().endswith(ends):
+                out.append(e.path)
+            elif e.is_dir(follow_symlinks=False) and e.name not in TOOL_CACHES:
+                stack.append(e.path)
+    return sorted(rel + os.path.relpath(x, full).replace(os.sep, "/") for x in out)
 
 
 def _app_own(path: str, rel: str) -> bool:
@@ -201,9 +265,9 @@ def _app_own(path: str, rel: str) -> bool:
 
 
 def lost_ignored(path: str) -> tuple[list[str], str]:
-    """(the paths git ignores in the worktree ``path`` that ``git worktree remove`` would delete with it, caches and
-    virtual environments aside (REGENERABLE); why they could not be listed). ``git status --porcelain`` and git's own
-    check before a removal both skip ignored files: a hand-placed ``.env``, local data or outputs go without a word."""
+    """(the paths git ignores in the worktree ``path`` that ``git worktree remove`` would delete with it, what a command
+    rebuilds aside (:func:`_lost`); why they could not be listed). ``git status --porcelain`` and git's own check
+    before a removal both skip ignored files: a hand-placed ``.env``, local data or outputs go without a word."""
     try:
         r = _git(path, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory",
                  "--no-empty-directory")
@@ -211,9 +275,9 @@ def lost_ignored(path: str) -> tuple[list[str], str]:
         return [], f"git ls-files failed ({exc})"
     if r.returncode:
         return [], f"git ls-files failed ({r.stderr.strip().splitlines()[-1] if r.stderr.strip() else r.returncode})"
-    return sorted(x for x in r.stdout.split("\0")
-                  if x and not _regenerable(x) and not _app_own(path, x)
-                  and not _folder_link(os.path.join(path, x.rstrip("/")))), ""
+    return sorted(lost for x in r.stdout.split("\0")
+                  if x and not _app_own(path, x) and not _folder_link(os.path.join(path, x.rstrip("/")))
+                  for lost in _lost(path, x)), ""
 
 
 def _folder_link(path: str) -> bool:
@@ -395,6 +459,7 @@ class Step:
     merged: bool = False   # a stale worktree on a merged branch, or detached on a commit the default branch holds
     ignored: list[str] = field(default_factory=list)   # what git ignores in a worktree and deletes with it
     for_ignored: bool = False   # a stale worktree kept only for what git ignores in it (--include-ignored removes it)
+    head: str = ""   # a worktree's HEAD when judged: one that moved since is kept
 
 
 @dataclass
@@ -440,13 +505,15 @@ def _ago(ts: float, now: float) -> str:
 def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: bool = False,
               state: list | None = None, now: float | None = None, cwd: str | None = None,
               prod_roots: list[str] | None = None, recent: bool = True, keep_ignored: bool = False,
-              pr_heads: dict[str, str] | None = None) -> RepoPlan:
+              pr_heads: dict[str, str] | None = None, prs: bool = False) -> RepoPlan:
     """What tidy would do in one repo. ``state`` is a one-slot cache of the app's state, read when a linked worktree
     needs it. ``recent`` False drops the idle rule for a worktree no session is known to hold (brain close: the PR's
     merge says its work ended); every other refusal stays. ``keep_ignored`` keeps a worktree holding ignored files
     git would delete with it (a removal no one asked for). ``pr_heads`` maps a branch to the head commit its merged PR
-    had: the branch counts as merged when that commit holds its tip (a squash or rebase merge leaves no ancestry)."""
+    had: the branch counts as merged when that commit holds its tip (a squash or rebase merge leaves no ancestry).
+    ``prs`` (brain tidy, never a check) asks gh whose PR a detached commit no branch holds is (:func:`closed_pr`)."""
     now = time.time() if now is None else now
+    on_pr = closed_pr(repo) if prs else None
     cwd = cwd or os.getcwd()
     state = [] if state is None else state   # the app's state and the process table, read once per plan
     rp = RepoPlan(project, name, str(paths.main_checkout(repo) or repo), production, keep_ignored=keep_ignored)
@@ -479,7 +546,7 @@ def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: 
                                  "its folder is gone" + ("; a production checkout's: git worktree prune is the "
                                                          "owner's" if production else "")))
             continue
-        why, remove = _stale(wt, repo, merged, state, now, cwd, recent)
+        why, remove = _stale(wt, repo, merged, state, now, cwd, recent, on_pr)
         if not remove and wt.branch in beyond and why.endswith("is not merged"):
             why = beyond[wt.branch]
         lost: list[str] = []
@@ -488,7 +555,8 @@ def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: 
             lost, err = lost_ignored(wt.path)
             if keep_ignored and (err or lost):
                 why, remove, for_ignored = _ignored_why(lost, err), False, True
-        step = Step("worktree", wt.path, remove, why, ignored=lost if remove else [], for_ignored=for_ignored)
+        step = Step("worktree", wt.path, remove, why, ignored=lost if remove else [], for_ignored=for_ignored,
+                    head=wt.head)
         if remove:
             step.merged = bool(wt.branch) or any(_git_ok(repo, "merge-base", "--is-ancestor", wt.head, r) for r in refs)
             step.links = untracked_links(wt.path)
@@ -518,16 +586,18 @@ def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: 
 
 
 def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: float,
-           cwd: str, recent: bool = True) -> tuple[str, bool]:
-    """(why, stale) for a linked worktree."""
+           cwd: str, recent: bool = True, on_pr=None) -> tuple[str, bool]:
+    """(why, stale) for a linked worktree. ``on_pr(sha)`` gives (the PR that holds a detached commit no branch holds,
+    why it may not go), asked last; None: such a worktree stays."""
     if wt.locked:
         return "locked", False
     if _inside(cwd, wt.path):
         return CURRENT, False
     if wt.branch and wt.branch not in merged:
         return f"{wt.branch} is not merged", False
-    if not wt.branch and not held(repo, wt.head):
-        return "detached on a commit no branch holds", False
+    unheld = not wt.branch and not held(repo, wt.head)
+    if unheld and on_pr is None:
+        return UNHELD, False
     if state is not None and not state:
         state.append(app_state())
     st = state[0] if state else app_state()
@@ -557,7 +627,81 @@ def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: 
     ok, why = clean(wt.path)
     if not ok:
         return why, False
-    return f"{f'on {wt.branch} (merged)' if wt.branch else 'detached'}, clean, {idle}", True
+    where = f"on {wt.branch} (merged)" if wt.branch else "detached"
+    if unheld:
+        pr, why = on_pr(wt.head)
+        if why:
+            return why, False
+        where = f"detached on {pr}"
+    return f"{where}, clean, {idle}", True
+
+
+UNHELD = "detached on a commit no branch holds"
+
+
+def pr_list(repo) -> list[dict] | None:
+    """The repo's last 1,000 PRs ({number, state, headRefOid}), as gh lists them; None when it cannot."""
+    try:
+        r = subprocess.run(["gh", "pr", "list", "--state", "all", "--json", "number,state,headRefOid", "--limit",
+                            "1000"], cwd=str(repo), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=60, stdin=subprocess.DEVNULL)
+        rows = json.loads(r.stdout or "null") if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    return [x for x in rows if isinstance(x, dict) and x.get("headRefOid") and x.get("number")]
+
+
+def closed_pr(repo):
+    """The ``on_pr`` of brain tidy (:func:`_stale`), for a review's worktree left on a PR's head: a commit no branch
+    holds goes only when it is on the head of a merged or closed PR, which GitHub keeps (``refs/pull/<n>/head``), and of
+    no open one. gh is asked once per repo, and only when such a worktree is there and nothing else keeps it."""
+    asked: list = []
+
+    def on_pr(sha: str) -> tuple[str, str]:
+        if not asked:
+            on_branches = set(_out(repo, "rev-list", "--branches", "--remotes").split())
+            rows = pr_list(repo)
+            # a head a branch holds cannot hold a commit no branch holds: left out, not asked of git one by one
+            asked.append(None if rows is None else [x for x in rows if x["headRefOid"] not in on_branches])
+        if asked[0] is None:
+            return "", f"{UNHELD} (gh did not list the PRs)"
+        on = [x for x in asked[0] if x["headRefOid"] == sha
+              or _git_ok(repo, "merge-base", "--is-ancestor", sha, x["headRefOid"])]
+        still = next((x for x in on if x.get("state") not in ("MERGED", "CLOSED")), None)
+        if still:
+            return "", f"detached on PR {still['number']}, still open"
+        if not on:
+            return "", UNHELD
+        return f"PR {on[0]['number']} ({on[0]['state'].lower()})", ""
+    return on_pr
+
+
+def remove_review_trees(trees: list[str], head: str = "") -> tuple[list[str], str]:
+    """(what was removed, why one stays): the git worktrees ``trees`` of a review's scratch folder, each removed by git
+    under brain tidy's own rules (:func:`_stale`, what git ignores: :func:`lost_ignored`), its review's stamp
+    standing for the idle rule and for a branch on ``head``, the commit it stamped (its PR holds it). All or none: one
+    that stays keeps the others."""
+    def on_pr(sha: str) -> tuple[str, str]:
+        return ("the stamped head", "") if head and sha == head else ("", UNHELD)
+    plans, state, now = [], [], time.time()
+    for path in trees:
+        repo = paths.main_checkout(Path(path))
+        wt = next((w for w in worktrees(repo) if _norm(os.path.realpath(w.path)) == _norm(os.path.realpath(path))),
+                  None) if repo else None
+        if wt is None or wt.main:
+            return [], f"{path}: git does not list this worktree"
+        why, stale = _stale(wt, repo, merged_branches(repo, default_branch(repo)[1]), state, now, os.getcwd(), False,
+                            on_pr)
+        why = why if not stale else ignored_refusal(wt.path)
+        if why:
+            return [], f"{path}: {why}"
+        step = Step("worktree", wt.path, True, "its review is stamped", links=untracked_links(wt.path), head=wt.head)
+        plans.append(RepoPlan("", Path(repo).name, str(repo), False, steps=[step], keep_ignored=True))
+    lines = [x for rp in plans for x in apply_repo(rp)]
+    left = next((x for x in lines if x.startswith(("kept", "failed"))), "")
+    return [x for x in lines if x != left], left.removeprefix("kept ")
 
 
 def remote_merged(repo: Path, default: str, staying: dict[str, str] | None = None) -> tuple[list[str], str]:
@@ -602,9 +746,11 @@ def _open_pr_heads(repo: Path) -> tuple[set[str], str]:
     return set(), "gh did not list the open PRs: their heads are not told apart"
 
 
-def plan(scope: list[projects.Project], *, remote: bool = False, keep_ignored: bool = True) -> list[RepoPlan]:
+def plan(scope: list[projects.Project], *, remote: bool = False, keep_ignored: bool = True,
+         prs: bool = False) -> list[RepoPlan]:
     """tidy's plan of each repo of ``scope``. ``keep_ignored`` (the default) keeps a worktree holding files git
-    ignores and would delete with it (a .env, local data, outputs); brain tidy --include-ignored plans without it."""
+    ignores and would delete with it (a .env, local data, outputs); brain tidy --include-ignored plans without it.
+    ``prs``: brain tidy's, which may ask gh (:func:`plan_repo`)."""
     state: list = []
     roots = guards.production_roots()
     out = []
@@ -614,7 +760,7 @@ def plan(scope: list[projects.Project], *, remote: bool = False, keep_ignored: b
             continue
         for name, path, prod in _repos(p):
             out.append(plan_repo(p.name, name, path, prod, remote=remote, state=state, prod_roots=roots,
-                                 keep_ignored=keep_ignored))
+                                 keep_ignored=keep_ignored, prs=prs))
     return out
 
 
@@ -671,11 +817,20 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None) -
     branches, then (--remote, outside a Claude Code session's shell) origin's merged branches. One line each."""
     lines: list[str] = []
     gone: set[str] = set()
+    h = None
     for s in rp.of("worktree", True):
         ok, why = clean(s.target)   # the plan may be minutes old
         if ok:
             why = night_refusal(s.target)
             ok = not why
+        if ok and s.head and _out(s.target, "rev-parse", "HEAD").strip() != s.head:
+            ok, why = False, "its HEAD moved since the plan"   # a commit made there meanwhile, that no branch may hold
+        if ok:
+            if h is None:
+                from . import tempsweep
+                h = tempsweep.holds()
+            pid = h.holder(s.target)
+            ok, why = not pid, f"held by process {pid}" if pid else ""
         if ok and rp.keep_ignored:
             why = ignored_refusal(s.target)
             ok = not why
@@ -782,13 +937,14 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
     """brain tidy: the plan, then --apply. A worktree holding files git ignores (and ``git worktree remove`` would
     delete without asking) stays unless ``include_ignored`` (--include-ignored), which removes it with them, named in
     the plan."""
-    plans = plan(scope, remote=remote, keep_ignored=not include_ignored)
+    plans = plan(scope, remote=remote, keep_ignored=not include_ignored, prs=True)
     if as_json and not apply:
         if not include_ignored:
             hygiene_after(scope, plans, set())
-        print(json.dumps([asdict(rp) for rp in plans], ensure_ascii=False, indent=1))
+        print(json.dumps([asdict(rp) for rp in [*plans, *_temp_plan()]], ensure_ascii=False, indent=1))
         return 0
     failed, failed_in, left = False, set(), []
+    done: list[str] = []   # what the log says of an apply
     for rp in plans:
         print("\n".join(render(rp, remote=remote)))
         if apply and not rp.error:
@@ -798,12 +954,16 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
             if not _all_done(lines):
                 failed_in.add(rp.project)
             print("\n".join(f"  {ln}" for ln in lines) or "  nothing to remove")
+            done += [f"{rp.name}: {ln}" for ln in lines]
             left.append(replace(rp, steps=[s for s in rp.steps if not s.remove]))
         else:
             left.append(rp)
     if not include_ignored:   # the plan brain check's line counts (with --include-ignored, another plan)
         hygiene_after(scope, left, failed_in)
-    failed = _sweep(apply) or failed
+    swept = _sweep(apply)
+    failed = any(ln.startswith("failed") for ln in swept) or failed
+    if apply:
+        _log_applied(done + swept)
     n = counts(plans)
     total = (f"{n['worktrees']} stale worktree(s), {n['branches']} merged branch(es)"
              + (f", {n['pruned']} worktree(s) to prune" if n["pruned"] else "")
@@ -820,18 +980,45 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
     return 1 if failed else 0
 
 
-def _sweep(apply: bool) -> bool:
+def _sweep(apply: bool) -> list[str]:
     """The machine's session temp folders, lot copies and pytest runs no one uses (brain.tempsweep), listed, removed with
-    --apply; whether a removal failed."""
+    --apply; the apply's lines."""
     from . import tempsweep
     sweeps = tempsweep.plan(state=app_state())
     if not sweeps:
-        return False
+        return []
     print("\n".join(tempsweep.render(sweeps)))
     lines = tempsweep.apply(sweeps) if apply else []
     if lines:
         print("\n".join(f"  {ln}" for ln in lines))
-    return any(ln.startswith("failed") for ln in lines)
+    return lines
+
+
+TEMP_FOLDERS = "temp folders"   # the name of --json's last entry
+
+
+def _temp_plan() -> list[RepoPlan]:
+    """What --apply would do to the machine's temp folders, for --json: one more entry of the plan's list, in the repos'
+    own shape (no project, a step per folder, its kind session, lot or pytest); none when there is no such folder."""
+    from . import tempsweep
+    steps = [Step(s.kind, s.target, s.remove, s.why) for s in tempsweep.plan(state=app_state())]
+    return [RepoPlan("", TEMP_FOLDERS, str(tempsweep.lot_root()), False, steps=steps)] if steps else []
+
+
+def _log_applied(lines: list[str]) -> None:
+    """What an apply removed, kept at its re-check or failed to remove, in ``<BRAIN_HOME>/ledger/tidy.log``: the hourly
+    pass has no other trace on Windows, where its task has no console. One line when it had nothing to do, which says
+    it ran. A log that cannot be written never fails the apply."""
+    from . import stateio
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    f = paths.ledger_dir() / "tidy.log"
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        stateio.rotate_log(f, keep=stateio.LOG_RETENTION["tidy"])
+        with open(f, "a", encoding="utf-8") as fh:
+            fh.write("".join(f"{at} {ln}\n" for ln in lines or ["nothing to remove"]))
+    except OSError as exc:
+        print(f"tidy: warning: {f} not written: {exc}")
 
 
 def auto_on(root: Path | None = None) -> bool:

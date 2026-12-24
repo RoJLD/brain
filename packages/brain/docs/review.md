@@ -58,6 +58,27 @@ the lines that concern it; a line no test holds is a finding.
 4. Each kept finding is fixed with a test that fails before the fix, or contested with evidence in a PR comment. A
    scope finding is fixed by taking the change out of the PR into a follow-up item.
 
+**Copies and mutants** (`wi-brain-review-scratch-swept`). Whatever a review copies, breaks or runs on the side goes
+under one folder, `~/.cache/brain-tmp/review-<pr>/` (`$XDG_CACHE_HOME/brain-tmp` when set), never in the session's
+scratchpad: that one lies in `/tmp`, often a tmpfs in RAM, and a live session's folder is never swept.
+
+```bash
+R=~/.cache/brain-tmp/review-123; mkdir -p $R/head
+git archive HEAD | tar -x -C $R/head                     # a plain copy: break it as you like
+git worktree add --detach $R/tree HEAD                   # when the tests need git: leave it clean
+export TMPDIR=$R                                         # what the tests write
+```
+
+`brain review stamp --pr 123` sweeps it once the review is recorded, with no idle rule: a second round makes its
+copies again. A git worktree in it goes by git, when it is clean, detached on the stamped head or on a commit a branch
+holds, and holds nothing git ignores that a command does not rebuild. The whole folder stays, and the stamp says why,
+while a process works in it (leave it first: `cd`, the servers), while no process table can be read (Windows, macOS),
+or when it holds such a worktree that must stay, a `.env`, a database, or the stamp's own note (keep that one in the
+packet's folder). The folder is named by the PR's number alone: two repos' PRs of the same number share it, so do not
+review both at once on one machine. A review never stamped leaves its folder to `brain tidy`, as any lot's copy (48 h
+without a write). A review's worktree made elsewhere, detached on the PR's head, goes with `brain tidy --apply` once
+the PR is merged or closed (README.md, « The temp folders »).
+
 ## 3. The stamp
 
 ```bash

@@ -2432,10 +2432,37 @@ them, at zero token: a folder goes when no process holds it (its command line or
 `CLAUDE_CODE_SESSION_ID` names it or its session id, so an open session stays however long it has been idle; its
 working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept), the desktop
 app does not say its session is open, and nothing in it was written in the last 48 h, unless its session's folder is
-gone (the `cwd` its transcript names: the worktree removed). Never a symbolic link followed, never a folder that is not
-named by a session id. `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders
-with no idle rule, its lot's copy by the idle rule. No scheduled pass runs it:
-that is the owner's to decide; the command is ready for one.
+gone (the `cwd` its transcript names: the worktree removed). A plain `claude` with no child process is known by Claude
+Code's own record of it (`~/.claude/sessions/<pid>.json`, read only); one without a record keeps every session folder
+of the folder it was started in (`wi-brain-tidy-live-scratchpad`).
+
+Which folders go: under the Claude Code temp folder, only one named by a session id; under `~/.cache/brain-tmp`, any
+folder, whatever its name (it is the lots' and the reviews' own place: keep nothing else there), `pytest` aside, whose
+runs are judged one by one (below). Either stays, and the plan names it, when it holds a `.env` (an example aside), a
+database (`*.db`, `*.sqlite`...), a folder that cannot be read, or a git worktree its repo knows. Never a symbolic link
+followed. `--apply` looks again just before each removal: a folder written in since the plan stays. `brain tidy
+--json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp folders"`, a step per
+folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none). A plain git clone in such a folder is not
+looked into: push what you commit there.
+
+`brain close --write` sweeps the PR's own (above): its removed worktrees' session folders with no idle rule, its
+lot's copy by the idle rule. `brain review stamp --pr N` sweeps the review's, `~/.cache/brain-tmp/review-<N>`, at once
+([docs/review.md](docs/review.md), « Copies and mutants »).
+
+**Each hour, by itself** (`wi-brain-tidy-scheduled`). The brain's entry in its registry (`projects.yaml`):
+
+```yaml
+brain:
+  schedules:
+    tidy-hourly: {command: tidy --all --apply, every: 1h, timeout: 30m}
+```
+
+`brain schedule install` prints its plan and the owner's `--apply` arms it (« Schedules and the alerts pass » above).
+It asks for neither `--remote` nor `--include-ignored`, so it removes no remote branch and no worktree that holds what
+nothing rebuilds. Each `brain tidy --apply`, by hand or by the task, appends what it removed, kept at its last look or
+failed to remove to `<BRAIN_HOME>/ledger/tidy.log`, a dated line each (« nothing to remove » when it had nothing to
+do: it ran), three months kept. On Linux the whole output is in the journal too: `journalctl --user -u
+brain-tidy-hourly`.
 
 pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its last three runs in
 `/tmp/pytest-of-<user>/pytest-<n>`, but a killed run keeps its `.lock` and stays for days: one held some 300 000
@@ -2455,8 +2482,32 @@ hand-placed one under `.claude/` (plans, commands, `.claude/worktrees/`) include
 `<folder>` the app cut on it stays (its session may have switched to a branch of its own), and a worktree a process
 works in stays whatever the app's files say (on Linux the app writes none tidy reads).
 
-`brain doctor` warns when a temp root's filesystem passes 70 % of its space or inodes, or when 95 % of the swap is in
-use.
+What git ignores no longer keeps a finished worktree when a command rebuilds all of it
+(`wi-brain-worktree-rebuildable-ignored`; one list for `brain tidy`, `brain refresh` and `brain close`):
+
+| Goes with the worktree | Unless it holds |
+|---|---|
+| a tool's cache: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `htmlcov`, `.coverage*`, `.eslintcache`, `.parcel-cache`, `.turbo`, `.gradle`, `.nyc_output`, `.pytype`, `*.pyc`, `*.egg-info` | (not searched) |
+| an environment: `.venv`, `venv`, `node_modules`, `.tox`, `.nox`, and any folder with a `pyvenv.cfg` | a `.env`, a database, a repository's `.git` |
+| a build folder: `build`, `dist`, `target`, `.next`, `.nuxt`, `.svelte-kit`, `.angular`, beside the manifest its tool reads (`pyproject.toml`, `package.json`, `Cargo.toml`, `Makefile`...) | the same, or a data file (`.csv`, `.parquet`, `.npy`, `.pkl`, `.safetensors`, `.ipynb`...) |
+
+Any other ignored path keeps the worktree, and the plan names it (a folder of another name goes only when all it holds
+is on the list, as a moved package's folder where a `__pycache__` is left). The archive guard ([docs/guards.md](docs/guards.md))
+still reads names alone.
+
+A review's worktree, detached on a PR's head that no branch holds any more, goes too once that PR is merged or closed
+(`wi-brain-review-scratch-swept`): GitHub keeps the commit. `brain tidy` asks `gh pr list` once per repo, and only when
+such a worktree is there, clean, idle for 24 h and held by nothing; without an answer, or while an open PR holds the
+commit, it stays. `brain refresh` and the checks never ask. Just before each removal, a worktree whose HEAD moved or
+that a process entered since the plan stays.
+
+`brain doctor` warns when the filesystem of a temp root or of the home folder passes 70 % of its space or inodes, or
+when 95 % of the swap is in use. A session hears the first by itself (`wi-brain-temp-full-alert`): one line at its start
+or resume, for `/tmp` and the home disk, and one after a tool call when it happens meanwhile, once per session, then
+again as 85 % and 95 % are passed. The look is a stat per filesystem, made when the budget watch's hook runs: every ten
+minutes at the latest while tools are called (it costs one Python start then; `BRAIN_BUDGET_WATCH=0` turns the looks
+after a tool call off, not the one at the start). What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
+the hooks' own file.
 
 ## Branches: health, delete at merge, archive
 

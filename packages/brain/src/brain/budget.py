@@ -52,8 +52,8 @@ it to remind a master past 80 % that calls start_session (brain.governor; ST-4: 
 
 Cost: ``budget.sh`` compares the transcript's mtime with ``<BRAIN_HOME>/budget/<session>.mark`` in bash builtins and
 starts no Python while the mark is newer. Python sets the mark's mtime in the future: the next check is due in
-``CHECK_S`` seconds (sooner as the budget nears), never again once every notice is given, every ``IDLE_S`` when
-there is nothing to watch (an estimate recorded later is then found). Each run reads only the transcript's new bytes
+``CHECK_S`` seconds (sooner as the budget nears), and at the latest in brain.tempsweep.LOOK_S, whatever is left to
+watch, since the same hook looks at the disks (brain.tempsweep.notice). Each run reads only the transcript's new bytes
 (``<session>.json`` keeps the offsets, the context, the cost and the notices given); marks older than ``KEEP_DAYS``
 are pruned. ``<session>.json`` is written by this Python only (bash reads the mark), through brain.stateio: a backup
 beside it, an atomic write (~10 ms, once per check, not per tool call); one a newer brain wrote is left to it and its
@@ -576,7 +576,8 @@ def check(data: dict) -> str:
     out = [] if data.get("agent_id") else notices(state)
     state["master"] = master_summary(state)
     state.pop("_children", None)
-    _save(st, state, next_check(state))
+    from .tempsweep import LOOK_S   # the hook also looks at the disks (hook_main): never later than that
+    _save(st, state, min(next_check(state), LOOK_S))
     return "\n".join(out)
 
 
@@ -612,7 +613,9 @@ def hook_main(argv: list[str], stdin=None) -> int:
     one message, then removed (brain.midsession.claim_outcome, drop_claim_outcome: a stale one ignored), so a lot
     whose task is its only prompt hears it at its next tool call (wi-brain-claim-outcome-posttooluse). A subagent's
     call (the payload's own ``agent_id``) leaves it to the main thread's next call or prompt; two hooks at once may
-    each say it: said twice, never lost. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
+    each say it: said twice, never lost. With them, /tmp or the home disk filling (brain.tempsweep.notice: once per
+    session and level), looked at whenever this runs, at least every LOOK_S while tools are called. Never fails: an
+    error goes to <BRAIN_HOME>/ledger/errors.log."""
     def _log_error(where: str, exc: BaseException) -> None:   # loaded on an error only, as before
         from .capture import _log_error as log
         log(where, exc)
@@ -629,7 +632,14 @@ def hook_main(argv: list[str], stdin=None) -> int:
                 out = check(data)
             except Exception as exc:   # noqa: BLE001 - the watch's error never keeps the outcome unsaid
                 _log_error("budget-watch", exc)
-        text = "\n".join(x for x in (said, out) if x)
+        full = ""
+        if not data.get("agent_id"):   # /tmp or the home disk filling (wi-brain-temp-full-alert)
+            try:
+                from . import tempsweep
+                full = tempsweep.notice(sid)
+            except Exception as exc:   # noqa: BLE001
+                _log_error("temp-full", exc)
+        text = "\n".join(x for x in (said, full, out) if x)
         if text:
             event = argv[0] if argv else str(data.get("hook_event_name") or "PostToolUse")
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},

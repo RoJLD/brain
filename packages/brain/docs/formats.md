@@ -561,6 +561,7 @@ over. Each class keeps (`stateio.LOG_RETENTION`, this month counted):
 | starts | `usage/starts.jsonl`, `usage/starts-YYYY-MM[-n].jsonl` (the governor's brainstorm starts, read for 10 minutes; and its stream starts, let through or asked about, while `usage.guard.wave_quota` is on: `"stream": true`, `name`, `asked`, read for a minute) | 2 months |
 | quota | `usage/quota.jsonl`, `usage/quota-YYYY-MM[-n].jsonl` (`brain usage quota --observe`'s readings) | 12 months |
 | notify | `notify/YYYY-MM.jsonl` (the notifications' audit: one file per month already; the older months go at a month's first line) | 6 months |
+| tidy | `ledger/tidy.log`, `ledger/tidy-YYYY-MM[-n].log` (what each `brain tidy --apply` removed, kept at its last look or failed to remove: a time, then the command's own line; for the owner to read, no program reads it) | 3 months |
 
 An `errors.log.1` left by an older engine (which cut errors.log at 1 MB into that one file) stays as it is. A reader
 of a rotated log's history reads its files in order (`stateio.log_files`: the monthly files by month, then the live

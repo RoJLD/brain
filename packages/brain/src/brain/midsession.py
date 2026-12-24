@@ -48,6 +48,7 @@ KEEP_DAYS = 14
 # The .mark's last line (wi-brain-hook-contracts): its format, which midsession.sh trusts; bash before 0.3.2 reads it
 # as one more DDR name, a file that does not exist, so never newer.
 MARK_FORMAT = "#brain.announce-mark/v1"
+TEMP_SAID = ".temp"   # <session>.temp: the filling filesystems the session was told of (brain.tempsweep.notice alone)
 _SID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
@@ -139,7 +140,8 @@ def _prune(keep_days: int = KEEP_DAYS) -> None:
     try:
         with os.scandir(state_dir()) as it:
             for e in it:
-                if e.name.endswith((".json", ".mark", CLAIM_CHECKED, CLAIM_OUTCOME, f"{CLAIM_OUTCOME}.tmp")) \
+                if e.name.endswith((".json", ".mark", TEMP_SAID, CLAIM_CHECKED, CLAIM_OUTCOME,
+                                    f"{CLAIM_OUTCOME}.tmp")) \
                         and e.stat().st_mtime < limit:
                     os.remove(e.path)
     except OSError:

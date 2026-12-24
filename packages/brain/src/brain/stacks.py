@@ -671,10 +671,18 @@ def hook_main(argv: list[str], stdin=None) -> int:
         from .capture import _log_error
         from .midsession import read_payload
         try:
-            cwd = str(read_payload(stdin).get("cwd") or ".")
+            payload = read_payload(stdin)
         except ValueError:   # not JSON: the hook's own folder
-            cwd = "."
+            payload = {}
+        cwd = str(payload.get("cwd") or ".")
         parts, told = [], _told(cwd)
+        try:   # first, a stat per filesystem: /tmp or the home disk filling (wi-brain-temp-full-alert)
+            from . import tempsweep
+            full = tempsweep.notice(str(payload.get("session_id") or ""), start=True)
+            if full:
+                parts.append(full)
+        except Exception as exc:  # noqa: BLE001
+            _log_error("temp-full", exc)
         try:
             parts.extend(_down_report(watched_down(load(), HOOK_BUDGET, told)))
         except Exception as exc:  # noqa: BLE001 - one report's error never drops the other
