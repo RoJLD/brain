@@ -318,6 +318,35 @@ def test_two_projects_pointers_with_the_same_id_both_wait(tmp_path, monkeypatch,
     assert sorted(e["payload"]["via"] for e in outbox.pending().values()) == ["demo", "other"]
 
 
+def test_an_ordinary_message_is_kept_without_the_key_via(tmp_path, monkeypatch, flaky):
+    """The outbox's and the quiet's lines stay as an engine before ``via`` wrote and reads them; a pointer has it."""
+    cfg = _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    assert notify.send(cfg, _msg(key="k1")).queued
+    notify.decision(projects.get("demo"), DIARY)
+    quiet.start(timedelta(hours=2))
+    notify.send(cfg, _msg(key="k2"))
+    notify.decision(projects.get("demo"), DIARY)
+    for kept in ([e["payload"] for e in outbox.pending().values()], quiet.held()):
+        ordinary, pointer = sorted(kept, key=lambda r: r["project"], reverse=True)
+        assert ordinary["project"] == "demo" and "via" not in ordinary
+        assert pointer["project"] == "" and pointer["via"] == "demo"
+
+
+def test_a_removed_project_s_pointer_leaves_by_no_other_project_s_route(tmp_path, monkeypatch, flaky):
+    """Its carrier is nobody, not the first project with a channel: that one is for a pointer that names none."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY, other="  notify: {levels: {error: [ntfy]}}\n")
+    left, late = {"other": projects.get("other")}, datetime.now(timezone.utc) + timedelta(hours=3)
+    assert notify.carrier(left, "demo", "error") is None and notify.carrier(left, "", "error") is left["other"]
+    notify.decision(projects.get("demo"), DIARY)
+    quiet.start(timedelta(hours=2))
+    notify.decision(projects.get("demo"), DIARY)
+    flaky.up = True
+    notify.replay(left, now=late)
+    (line,) = quiet.release(left, now=late, env=ENV)
+    assert "kept" in line and flaky.posts == []
+    assert len(outbox.pending()) == 1 and [r["via"] for r in quiet.held()] == ["demo"]
+
+
 def test_a_pointer_that_never_leaves_is_given_up_and_said(tmp_path, monkeypatch, flaky):
     _cfg(tmp_path, monkeypatch, ONLY_NTFY, other=OTHER)
     demo, t = projects.get("demo"), datetime.now(timezone.utc)
