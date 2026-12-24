@@ -18,7 +18,7 @@ from . import guards as g
 from . import stamppaths
 from .stamppaths import HOLDER, UNKNOWN, UNREAD
 
-NAME = "$__name"   # a file's name no one can read: it holds no folder
+NAME = "$__unread_name"   # a file's name no one can read: it holds no folder
 MOST = 64   # the values of one expression: past it, no one knows
 
 # --- Python ------------------------------------------------------------------------------------------------------------------
