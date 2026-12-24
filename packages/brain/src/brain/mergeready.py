@@ -8,7 +8,8 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
 - **merge-check**: ``brain merge-check`` on the head against the merge base: nothing the base brought up to it is lost
   (its lines in the journals, decision logs, edge files and CHANGELOGs, its nodes), a head that merged an older base
   included; a no-op for a head that merged nothing; a node field both sides changed is said, to check by eye, and stops
-  no merge, but for what main alone added or changed inside it (brain.mergecheck.loses);
+  no merge, but for what main alone added or changed inside it, or a merge that holds the merge base's value again
+  (brain.mergecheck.loses);
 - **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most

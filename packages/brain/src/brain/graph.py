@@ -55,13 +55,14 @@ def _yaml():
     return yaml
 
 
-def load_yaml(text: str):
+def load_yaml(text: str, bad_dates_as_text: bool = False):
     """The data of a YAML text, through libyaml when PyYAML has it (research_graph.yamlio: the one helper of every
-    load, wi-brain-yaml-fast-load)."""
+    load, wi-brain-yaml-fast-load); ``bad_dates_as_text``: a date that does not exist is its text, not an error."""
     _yaml()
     from research_graph import yamlio
 
-    return yamlio.loads(text)
+    # the argument only when asked: a research_graph older than the engine lacks it, and still loads
+    return yamlio.loads(text, True) if bad_dates_as_text else yamlio.loads(text)
 
 
 def load_yaml_file(path: Path):
