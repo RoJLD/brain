@@ -54,14 +54,15 @@ def read(path: Path) -> tuple[str, str]:
 _DISK = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO})
 
 
-def write(path: Path, text: str, nl: str = "\n") -> None:
+def write(path: Path, text: str, nl: str = "\n", in_place: bool = False) -> None:
     """``text`` into ``path``, its lines ended by ``nl``, in one step (brain.stateio.write_atomic): a write refused, cut
     or interrupted leaves the file as it was. A symbolic link is written through, and the file keeps its mode and its
     group. One that cannot be replaced, or whose replacement would be another file (:func:`_replaceable`), is written in
-    place, at once: what another program saved while we waited would be lost under a text that does not hold it."""
+    place, at once: what another program saved while we waited would be lost under a text that does not hold it. So is
+    any file with ``in_place``, for a folder whose readers watch its own time, which a move changes."""
     path = Path(os.path.realpath(path)) if path.is_symlink() else path
     text = text.replace("\n", nl)
-    old = _replaceable(path)
+    old = False if in_place else _replaceable(path)
     if old is not False:
         try:
             with shutdown.critical():   # the new file and its group: a signal waits for both

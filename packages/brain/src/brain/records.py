@@ -189,7 +189,8 @@ def write(root: Path, kind: str, rec: dict, replace: bool = False, dry_run: bool
         with open(path, "a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
         return path
-    notes.write(path, HEADERS[kind] + _dump_yaml(rec))   # in one step: a rewrite cut short leaves the old record
+    # a DDR there already is written in place: the mid-session hook takes a move into its folder for a new decision
+    notes.write(path, HEADERS[kind] + _dump_yaml(rec), in_place=kind == "ddr" and path.exists())
     return path
 
 

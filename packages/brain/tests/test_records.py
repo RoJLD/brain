@@ -1,4 +1,7 @@
+import errno
 import json
+import os
+from pathlib import Path
 
 import pytest
 import yaml
@@ -167,14 +170,31 @@ def test_a_dry_import_of_an_empty_store_makes_no_folder(tmp_path, brain_home):
     assert not (tmp_path / "new").exists()
 
 
-def test_a_record_rewritten_on_a_full_disk_keeps_its_content(store, monkeypatch):
-    root = _root(store)
+def test_a_decision_rewritten_on_a_full_disk_keeps_its_content(store, monkeypatch):
+    root, real, tries = _root(store), Path.write_bytes, []
     records.write(root, "ddr", DDR)
     before = _tree(root)
-    monkeypatch.setenv("BRAIN_FAULT", "write:disk-full")
+
+    def write_bytes(path, data):
+        tries.append(data)
+        if len(tries) == 1:
+            real(path, data[:40])
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(path, data)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
     with pytest.raises(OSError):
         records.write(root, "ddr", {**DDR, "title": "Another title"}, replace=True)
-    assert _tree(root) == before
+    assert _tree(root) == before and len(tries) == 2
+
+
+def test_a_decision_rewritten_is_no_new_file_of_its_folder(store):
+    """The mid-session hook reads the time of records/ddr as « a new decision »: a stamp must not move it."""
+    root = _root(store)
+    folder = records.write(root, "ddr", DDR).parent
+    os.utime(folder, (1_700_000_000, 1_700_000_000))
+    before = folder.stat().st_mtime_ns
+    records.write(root, "ddr", {**DDR, "title": "Another title"}, replace=True)
+    assert folder.stat().st_mtime_ns == before and records.load(root)["ddr"][0][1]["title"] == "Another title"
 
 
 def test_a_stamp_run_dry_leaves_the_record(store, capsys):
