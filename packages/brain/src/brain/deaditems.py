@@ -18,7 +18,8 @@ An item outlives its work when nothing reads again what it waited for. Two group
   **One doubt keeps an item out**, and free text is read by what is allowed in it, never by a list of what is not:
 
   - each of these records, a ``merged`` prop beside ``props.pr`` too, says references, dates, commits and « merged »
-    alone (:data:`WHOLE`): any other word (« 1 of 3 », « then the docs ») may say that work is left;
+    alone (:data:`WHOLE`): any other word (« 1 of 3 », « then the docs ») may say that work is left. A ``merged`` prop
+    may also say « on <the owner>'s word », who approved the merge (:func:`_approved`);
   - its blocker is the way from a merge to an install, step by step (:func:`_steps`), and nothing else: one release
     awaited, its tag, its pin, the install. Any other step may be a gesture after the release. A version it names is
     the pin's or an earlier one (an earlier one after « after » or « next »), a day it names is not after the pinned
@@ -208,20 +209,27 @@ def _words(text: str) -> list[str]:
     return [w for w in words if w]
 
 
-def _refs(value: object) -> list[tuple[str, int]] | None:
+@lru_cache(maxsize=8)
+def _approved(names: tuple[str, ...]) -> re.Pattern:
+    """« on <name>'s word », the one phrase a merge log may hold besides :data:`WHOLE`: it says who approved the merge,
+    never what is left. ``names``: the owner's."""
+    return re.compile(rf"(?<![\w-])on\s+(?:{'|'.join(map(re.escape, names)) or '(?!)'})['’]s\s+word(?![\w'’-])", re.I)
+
+
+def _refs(value: object, names: tuple[str, ...] = ()) -> list[tuple[str, int]] | None:
     """The pull requests ``value`` records, [] when it says nothing, None when it says anything else than whole pull
-    requests (:data:`WHOLE`)."""
+    requests (:data:`WHOLE`), and, for a log, the word of one of ``names`` (:func:`_approved`)."""
     text = ", ".join(map(str, value)) if isinstance(value, list) else str(value or "")
     found = releasedeps.refs(text)
-    return found if (found or not text.strip()) and WHOLE.issuperset(_words(text)) else None
+    return found if (found or not text.strip()) and WHOLE.issuperset(_words(_approved(names).sub(" ", text))) else None
 
 
-def _own(props: dict) -> list[tuple[str, int]]:
+def _own(props: dict, names: tuple[str, ...] = ()) -> list[tuple[str, int]]:
     """The pull requests an item records as its own, in ``props.pr`` and its ``merged`` props; [] when one of these says
-    more than that, or may (a ``pr_2``)."""
+    more than that, or may (a ``pr_2``). ``names``: the owner's, whose word a merge log may name."""
     if any(v and re.fullmatch(r"prs|pr_.*", str(k)) for k, v in props.items()):
         return []
-    found = [_refs(v) for k, v in props.items() if k == "pr" or MERGED.fullmatch(str(k))]
+    found = [_refs(props.get("pr")), *(_refs(v, names) for k, v in props.items() if MERGED.fullmatch(str(k)))]
     return [] if None in found else [r for refs in found for r in refs]
 
 
@@ -332,29 +340,31 @@ def waiting(plan: waves.Plan, root: Path | None = None) -> set[str]:
 
 def delivered(nodes: dict[str, dict], gate: releasedeps.Gate,
               repos: Callable[[], Iterable[tuple[str, Path]]] = tuple, kinds: typologies.Kinds | None = None,
-              every: dict[str, dict] | None = None, skip: Iterable[str] = (), owner: str = "") -> list[dict]:
+              every: dict[str, dict] | None = None, skip: Iterable[str] = (), owner: str = "",
+              names: Iterable[str] = ()) -> list[dict]:
     """The open items whose work arrived, by id, but those of ``skip`` (:func:`waiting`'s): ``{"id", "prs", "why",
     "blocker"}``, ``prs`` the pull requests recorded, ``why`` ``released`` (the awaited release is pinned) or
     ``merged``, ``blocker`` the start of what it waits on. ``repos`` gives the repos known here (name, path), the
     project's own first, asked for only when an item records a pull request of another repo than the engine; ``kinds``
     what the items' typologies are read with; ``every`` the whole store when ``nodes`` is a slice; ``owner`` the
-    owner's name, as a blocker says it."""
+    owner's name, as a blocker says it, ``names`` all of theirs, as a merge log may (brain.ownerwaits.names)."""
     merges, owners, out, every, skip = _Merges(gate, repos), _owners(kinds), [], every or nodes, set(skip)
+    names = tuple(names)
     for nid, n, p in _open(nodes):
-        own, why = ([], "") if nid in skip or _held(p, nid, every) else _arrived(n, p, merges, owner)
+        own, why = ([], "") if nid in skip or _held(p, nid, every) else _arrived(n, p, merges, owner, names)
         if own and not owners(p):
             out.append({"id": nid, "prs": list(dict.fromkeys(f"{r.split('/')[-1]} #{k}" for r, k in own)), "why": why,
                         "blocker": waves._short(p.get("external_blocker") or "", SHOWN)})
     return out
 
 
-def _arrived(node: dict, props: dict, merges: _Merges, owner: str) -> tuple[list[tuple[str, int]], str]:
+def _arrived(node: dict, props: dict, merges: _Merges, owner: str,
+             names: tuple[str, ...]) -> tuple[list[tuple[str, int]], str]:
     """(the item's own pull requests, ``released`` or ``merged``) when they all arrived, else ([], "")."""
-    blocker = str(props.get("external_blocker") or "").strip()
+    blocker, own = str(props.get("external_blocker") or "").strip(), _own(props, names)
     if blocker:
-        own = _own(props)
         return (own, "released") if merges.gate.on and _awaited(blocker, own, merges, owner) else ([], "")
-    own = _own(props) if props.get("pr") else []   # a merge logged alone may be a step's
+    own = own if props.get("pr") else []   # a merge logged alone may be a step's
     ok = node.get("status") != "blocked" and all(merges.merged(*r) for r in own)
     return (own, "merged") if ok else ([], "")
 

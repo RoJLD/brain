@@ -736,7 +736,8 @@ item's own pull request is the one its `props.pr`, `props.merged` or `props.merg
 alone names is what it waits for, not its delivery. One doubt keeps an item out:
 
 - a word in one of these records, a `merged` prop beside `props.pr` too, besides references, dates, commits and
-  « merged » (« 1 of 3 », « then the docs »), a pull request there that did not arrive, or a `props.pr_2`;
+  « merged » (« 1 of 3 », « then the docs »), a pull request there that did not arrive, or a `props.pr_2`; a `merged`
+  prop may also say « on <the owner>'s word », by a name of config.json's `identity`, and nothing around it;
 - a step in the blocker besides those from a merge to an install: one release awaited (« the engine release that carries
   `<repo> #<n>` »), its tag, its pin PR, the install on each machine; a version later than the pin (the pin itself after
   « next » or « after »), a day after the pinned tag's;

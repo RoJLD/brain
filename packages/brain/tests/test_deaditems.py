@@ -23,7 +23,8 @@ def item(nid="wi-x", status="doing", title="The wheel", **props):
 
 
 def shown(node, gate=GATE, repos=tuple):
-    return [(r["why"], r["prs"]) for r in deaditems.delivered({node["id"]: node}, gate, repos, owner="Ada")]
+    return [(r["why"], r["prs"]) for r in deaditems.delivered({node["id"]: node}, gate, repos, owner="Ada",
+                                                              names=["Ada", "Ada Love"])]
 
 
 @pytest.mark.parametrize("props", [
@@ -114,10 +115,23 @@ def test_every_record_of_a_delivery_is_read(props):
 
 @pytest.mark.parametrize("log", [
     "(first lot); the second lot still to do", "; the docs remain to write", ", reverted the same day",
-    ", waits for Bob", ", to be redone", ", but the tests fail", ", then the docs", ", at noon, on Ada's word"])
+    ", waits for Bob", ", to be redone", ", but the tests fail", ", then the docs",
+    ", waits on Ada's word", ", on Ada's word once the docs are in", ", not on Ada's word", ", on Bob's word",
+    ", on Ada's words", ", on Ada's word-list", ", on Ada word", ", Ada's word",
+    ", at noon, on Ada's word"])   # « noon » alone keeps it out: an hour in figures is allowed, the phrase too
 def test_a_merge_log_beside_the_pull_request_is_read_as_strictly(log):
     for props in ({"pr": "motor #3", "merged": f"motor #3 {log}"}, {"pr": "motor #3", "merged_2026_12_08": log}):
         assert shown(item(**props)) == [] and shown(item(**props, external_blocker=WAITS)) == []
+
+
+def test_a_merge_log_may_say_on_whose_word_it_merged():
+    for log in ("motor #3 (d7dbfefd), at 12:00 UTC, on Ada's word", "motor #3, on Ada’s word.",
+                "motor #3 on Ada Love's word, 2026-12-08"):
+        assert shown(item(pr="motor #3", merged=log)) == [("merged", ["motor #3"])]
+        assert shown(item(merged=log, external_blocker=WAITS)) == [("released", ["motor #3"])]
+        assert shown(item(pr=log)) == []                                      # a log's phrase, not the record's
+        one = {"wi-x": item(pr="motor #3", merged=log)}
+        assert deaditems.delivered(one, GATE) == []                           # no name known: nobody's word
 
 
 def test_a_wait_on_the_owner_said_in_prose_keeps_an_item_out():
@@ -343,8 +357,8 @@ def test_brain_next_shows_both_groups_and_writes_nothing(store, capsys, monkeypa
     names = []
     monkeypatch.setattr(ownerwaits, "names", lambda root=None: names.append(root) or ["Ada"])
     graph.set_item(store, "wi-two", ["progress=merged; waits on Ada's install"])
-    assert _next(store, capsys)["delivered"] == [] and names == [store.parents[1]]   # as brain check warns
-    graph.set_item(store, "wi-two", ["progress="])
+    assert _next(store, capsys)["delivered"] == [] and set(names) == {store.parents[1]}   # as brain check warns
+    graph.set_item(store, "wi-two", ["progress=", "merged=motor #3, on Ada's word"])
     assert _next(store, capsys)["delivered"]
     monkeypatch.setattr(waves, "_pending_ddrs", lambda root: {"wi-two": ["ddr-2026-12-20-colour"]})
     assert _next(store, capsys)["delivered"] == []                            # the plan's own waits are read

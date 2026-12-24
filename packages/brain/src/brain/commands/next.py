@@ -11,8 +11,8 @@ import json
 import sys
 from pathlib import Path
 
-from .. import (ageing, deaditems, faults, hosted, lots, nextrelease, planclaims, priorities, projects, queue,
-                ready, releasedeps, reviewowed, typologies, waves)
+from .. import (ageing, deaditems, faults, hosted, lots, nextrelease, ownerwaits, planclaims, priorities, projects,
+                queue, ready, releasedeps, reviewowed, typologies, waves)
 from ._common import _kinds, _plan_scope, _project, _whole
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
@@ -208,7 +208,7 @@ def cmd_next(args, root: Path) -> int:
     named = set(merged[0].get("items") or {})  # « merged, to close », under the wave's head, says those already
     whose = kinds or typologies.Kinds(scope.lifecycle)   # kinds is None when no merge was read
     done = deaditems.delivered(mine, gate, lambda: _every_repo(args, root, scope), whose, pl.nodes,
-                               named | deaditems.waiting(pl, root), rep["owner"])
+                               named | deaditems.waiting(pl, root), rep["owner"], ownerwaits.names(root))
     maybe = deaditems.look_at(mine, named | {r["id"] for r in done} | {i for i in mine if pl.held(i)}, whose, pl.nodes)
     done, maybe = _may_show([done, maybe], mine, store, root)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
