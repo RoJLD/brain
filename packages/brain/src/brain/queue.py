@@ -1374,7 +1374,12 @@ def done(root: Path, ref: str, *, at: str, note: str = "", by: str = "") -> str:
     """The owner did an action or granted a permission (``by``: config.json's owner by default). A DDR of kind action
     or permission is answered (the model in charge then checks the effect and acknowledges it); a denial or a guard
     refusal (perm-, guard-) is stamped in the ledger until it is denied again; a session's question (ask-), until it
-    is asked again; a message with no ack back (ack-), until it is sent again."""
+    is asked again; a message with no ack back (ack-), until it is sent again. Never in a night's session
+    (brain.nightmark)."""
+    from . import nightmark
+    night = nightmark.refusal("brain queue done")
+    if night:
+        raise QueueError(night)
     by = by or config.owner_of()
     if ref.startswith(MSG_PREFIX):
         mid = ref[len(MSG_PREFIX):]

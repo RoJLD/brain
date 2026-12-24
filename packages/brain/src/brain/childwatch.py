@@ -75,6 +75,8 @@ def git_work(folder: str) -> dict:
     (missing, slow or failing), the counts then what it did read. ``unpushed``: the commits of HEAD on no
     remote-tracking branch (pushed nowhere), 0 in a repo with no remote at all."""
     p = Path(folder) if folder else None
+    if p is not None and _shut(p):
+        return {"error": f"{p} cannot be entered: permission denied"}
     if p is None or not p.is_dir():
         away = p is not None and p.is_absolute() and not Path(p.anchor).exists()
         return {"error": f"{p.anchor} cannot be reached"} if away else {}
@@ -94,6 +96,18 @@ def git_work(folder: str) -> dict:
     failed = "remote" if remotes is None else "rev-list" if ahead is None else ""
     return {"dirty": len(lines), "unpushed": _count(ahead),
             **({"error": f"git {failed} failed or timed out"} if failed else {})}
+
+
+def _shut(p: Path) -> bool:
+    """Whether this user may not enter ``p``, or a folder above it: exists() then raises, or says no from one version of
+    Python to the next, as for a folder that is gone."""
+    try:
+        (p / ".git").stat()
+    except PermissionError:
+        return True
+    except (OSError, ValueError):   # ValueError: a path holding a NUL
+        pass
+    return False
 
 
 def _why_unread(p: Path) -> str:
