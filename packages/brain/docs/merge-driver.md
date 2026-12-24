@@ -502,8 +502,12 @@ writes the brief a coordinator hands to a sub-session, so that it edits only wha
   when it is a lot whose live parent is not known on the machine), which also tells the sub-session to sign its
   reports with its own id, read by `brain sessions self`, and
   the shared notes folder (`--notes`, else the desktop app's folder for that session when it exists);
+- the item's prerequisites still open, or merged and not released yet, read as `brain next` reads them;
 - the item's subgraph (every edge in and out, the other node's type, status, title and anchor);
 - its line of `brain collisions`;
+- for a brainstorm (an item whose title starts with the word, or whose id ends with `-brainstorm`), its context
+  (`python -m brain.speccontext <item|words>`): the lessons, the backlog's neighbours, the features, the vision's parts
+  and the decisions in force;
 - how to start: each repo's checkout and default branch (a session card cannot carry a source branch, so the brief
   says how to start from one);
 - « Invariants and failure modes to test » (wi-brain-brief-failure-modes, `brain.failuremodes`): one line per surface
