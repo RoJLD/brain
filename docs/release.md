@@ -349,7 +349,12 @@ git push origin vX.Y.Z
 
 Signing needs, once: the key made in the owner's own terminal, its public half and the `releaser` role in the
 personal brain's `members.yaml`, `brain identity allowed-signers --write` committed there, and git's
-`gpg.format ssh` and `user.signingkey` set (identity.md gives the lines). A tag made with `-a` by mistake is
+`gpg.format ssh` and `user.signingkey` set (identity.md gives the lines). Strangers verify with the copy of that file
+at this repo's root (`allowed_signers`, copied as is from the brain) and the fingerprints `SECURITY.md` gives (a test
+compares them). A key added or rotated reaches it by a PR (the file and the fingerprint) that ships in a release
+signed by a key the file already held, before any tag the new key signs; a key revoked leaves it by a PR merged before
+the next tag, announced at once; both as [`SECURITY.md`](../SECURITY.md) says (« When a key changes »). A tag made
+with `-a` by mistake is
 unsigned: delete it before pushing it (`git tag -d vX.Y.Z`) and sign it again; once pushed, a tag is never moved.
 
 **A fix that cannot wait** (« The version policy ») is tagged the same way from `release/X.Y`, at the merge of its
@@ -361,10 +366,11 @@ reworded during the cherry-pick is yours to see.
 
 CI's `release-tag` job then checks that the tag, both `__version__` and the pin agree. It does not check the theme of
 the tag message: `release-check` checked it in the section heading, and the owner copies it. It says whether the
-tag carries an SSH signature (a notice, or a warning for an unsigned one) and never fails on it: the keys that
-verify it are in the owner's `allowed_signers`, not in this repo, so the verification is `brain update`'s and the
-installer's, before they install (refused only where `config.json` `engine.verify_tags` is on). Once it is green,
-`brain update --check` on a machine at `vP` shows the new version and its `### Upgrade`. A tag is never moved: a
+tag carries an SSH signature (a notice, or a warning for an unsigned one) and never fails on it: the job runs from
+the tag's own commit, workflow included, so a forged tag would bring its own `allowed_signers`. The verification
+belongs to `brain update` and the installer, against the brain's own keys before they install (refused only where
+`config.json` `engine.verify_tags` is on), and to a stranger's kept copy ([`SECURITY.md`](../SECURITY.md)). Once it
+is green, `brain update --check` on a machine at `vP` shows the new version and its `### Upgrade`. A tag is never moved: a
 mistake is a new version, a patch when its fix needs nothing beyond the standard steps (« The version policy »).
 
 ## 4. The pin and the machines

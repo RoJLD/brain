@@ -1,0 +1,26 @@
+tree e34ffd23dac5db44cb9d144bf745150dad1ae004
+parent 651d865c0ea6d606fe8aabf1170d6ab332c5cff2
+parent 9c36a1191d487307cc6ba537d87667b0c5839da0
+author Robin DENIS <78423680+RoJLD@users.noreply.github.com> 1797354162 +0100
+committer GitHub <noreply@github.com> 1797354162 +0100
+gpgsig -----BEGIN PGP SIGNATURE-----
+ 
+ wsFcBAABCAAQBQJrIXKyCRC1aQ7uu5UhlAAAz5QQAKbLZ/TPxVcqLIE7N6Eb3mbm
+ TzfED8RMHPh9RWq9tfID0N6p+dNlRDP3BU5Rfvg88KSeBsf/RXWIWmjomBgPldJg
+ 1Z1sHMq/pTdOqt96/I0r34jspCxDc0CeTB625PF+whghAenmaY3JopmYWmTj2T/k
+ pJLx2j2VD2wUjo0jcM0wHiDX5/3lKyj7MzTH7z5j4lMScD7jIgDOHoRFx6GW96sk
+ r+dFZ9OFdTEzHKpGbS7Ub2dutWqAzw1XvhfcImN3+IZl4Nn8a4ETW0evayNqNS65
+ S9CsTWaP7msPpDCGPyYGQV1JaO//TrWQt5LmIiHc2bQZbH73ziypBHPxcagz/v3n
+ mQVr26wadB+8asQM3bA30KIW3+3x8Ffbp7lWhdaKnSJ4XhHNKzxvwnPrt5DI0MpL
+ LDMmm/VJ1+PRfS4Nux5HLwTN4U5hylZRBuXbWbSxKf7lNb/vaBzlzptR/wGwxQt6
+ Lesh+EWCyFYBJ0GCc1o43Gmtm3M7hpcjunDLuPzWXAz7LMJfrd4vAsU9wqjh3NRd
+ i5J66Y8dqcthCnH2ySB/Qqq/RHtd92V/9hbIjMH0f+73tV3MNufQEEwR/GZoR5oU
+ A6hyI/TA1pmNSYmbUPhCXzmwIM7/WhgaS5IX8ZoTRRtn8so3vA2xLzb4uGvjQk6y
+ A2NaHRA4TfH6N6oMhr9e
+ =8Ocl
+ -----END PGP SIGNATURE-----
+ 
+
+Merge pull request #476 from RoJLD/chore/release-0.12.0
+
+Release 0.12.0: faster read commands, the machine sampler, safer merges and hand-overs, post-quantum messages

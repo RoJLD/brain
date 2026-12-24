@@ -47,8 +47,8 @@ done is skipped. The preflight itself still changes nothing.
 
 ## Get it and run it
 
-With git, from a clone of the engine at its tag (verify the tag first when you hold your brain's `allowed_signers`:
-[identity.md](identity.md), « Signed releases »):
+With git, from a clone of the engine at its tag (verify the tag first, with your brain's `allowed_signers` or a copy
+of the one the engine publishes: [SECURITY.md](../../../SECURITY.md), « Verifying a release »):
 
 ```sh
 git clone --branch vX.Y.Z https://github.com/RoJLD/brain.git ~/brain-engine
