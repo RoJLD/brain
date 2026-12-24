@@ -739,22 +739,29 @@ def tasks_here(p: projects.Project, cfg: Config, sched: dict, read: Events) -> d
 
     ``Schedule.here`` is not the question: it says no as well for a schedule that is off, or on a machine that runs
     none, and then nothing says that the task runs elsewhere."""
-    if not cfg.tasks or cfg.scheduler and ("error" in sched or not sched and _windows()):   # {} there: --quick
+    away = _declared_elsewhere(p) & set(cfg.tasks) if cfg.tasks else set()
+    if not away or cfg.scheduler and ("error" in sched or not sched and _windows()):   # {} there: --quick
         return cfg.tasks
-    from . import config as recipe, machine, schedule   # here: brain.schedule reads this module's state
+    from . import schedule   # here: brain.schedule reads this module's state
+    record = schedule.record_state()
+    if record.status == "unreadable":
+        return cfg.tasks
+    away -= {*_held_here(cfg, sched), *record.data}
+    return {name: t for name, t in cfg.tasks.items() if name not in away or _seen_here(t, read)}
+
+
+def _declared_elsewhere(p: projects.Project) -> set[str]:
+    """The project's schedules whose ``machines:`` names other machines and not this one, less those that name none of
+    config.json's ``hosts``, when it lists some; none when the ``schedules:`` cannot be read (brain check says it)."""
+    from . import config as recipe, machine, schedule
     try:
         declared = schedule.parse(p)
-    except schedule.ScheduleError:   # brain check says it
-        return cfg.tasks
+    except schedule.ScheduleError:
+        return set()
     here = schedule.machine()   # a normalized name: a host name written as it is (My_PC) is this machine all the same
-    named = {s.name: {machine.normalize(m) for m in s.machines} for s in declared if s.name in cfg.tasks}
-    away = {name for name, machines in named.items() if machines and here not in machines}
-    record = schedule.record_state() if away else None
-    if record is None or record.status == "unreadable":
-        return cfg.tasks
+    named = {s.name: {machine.normalize(m) for m in s.machines} for s in declared if s.machines}
     hosts = {machine.normalize(str(m)) for m in machine.hosts(recipe.load(p.registry_dir).data)}
-    away = {name for name in away - {*_held_here(cfg, sched), *record.data} if not hosts or hosts & named[name]}
-    return {name: t for name, t in cfg.tasks.items() if name not in away or _seen_here(t, read)}
+    return {name for name, machines in named.items() if here not in machines and (not hosts or hosts & machines)}
 
 
 def scheduler_alerts(cfg: Config, sched: dict, events: list[dict], now: datetime) -> list[Alert]:
