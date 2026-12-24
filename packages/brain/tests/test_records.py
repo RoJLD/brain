@@ -154,6 +154,16 @@ def test_a_dry_import_of_an_empty_store_makes_no_folder(tmp_path, brain_home):
     assert not (tmp_path / "new").exists()
 
 
+def test_a_record_rewritten_on_a_full_disk_keeps_its_content(store, monkeypatch):
+    root = _root(store)
+    records.write(root, "ddr", DDR)
+    before = _tree(root)
+    monkeypatch.setenv("BRAIN_FAULT", "write:disk-full")
+    with pytest.raises(OSError):
+        records.write(root, "ddr", {**DDR, "title": "Another title"}, replace=True)
+    assert _tree(root) == before
+
+
 def test_a_stamp_run_dry_leaves_the_record(store, capsys):
     root = _root(store)
     records.write(root, "ddr", DDR)

@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from . import defaults, graph, paths, schema, secretscan
+from . import defaults, graph, notes, paths, schema, secretscan
 
 RECORDS_DIR = "records"
 HEADERS = {
@@ -189,7 +189,7 @@ def write(root: Path, kind: str, rec: dict, replace: bool = False, dry_run: bool
         with open(path, "a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
         return path
-    path.write_text(HEADERS[kind] + _dump_yaml(rec), encoding="utf-8", newline="\n")
+    notes.write(path, HEADERS[kind] + _dump_yaml(rec))   # in one step: a rewrite cut short leaves the old record
     return path
 
 

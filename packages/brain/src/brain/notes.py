@@ -14,16 +14,20 @@ alone.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
 import re
 import secrets as _secrets
+import stat
+import sys
 import textwrap
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from research_graph import fragments as frags
 
-from . import actions, secretscan
+from . import actions, secretscan, shutdown, stateio
 
 WIDTH = 118
 _DAY_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2})\b")
@@ -43,8 +47,64 @@ def read(path: Path) -> tuple[str, str]:
     return raw.replace("\r\n", "\n"), ("\r\n" if "\r\n" in raw else "\n")
 
 
+# A disk that takes no more, or fails: a write in place would be cut there too. Any other refusal to replace a file (a
+# reader holds it open, on Windows; its folder takes no new file; it is mounted by itself, in a container; its name
+# leaves no room for a longer one) says nothing of writing over it.
+_DISK = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO})
+
+
 def write(path: Path, text: str, nl: str = "\n") -> None:
-    path.write_bytes(text.replace("\n", nl).encode("utf-8"))
+    """``text`` into ``path``, its lines ended by ``nl``, in one step (brain.stateio.write_atomic): a write refused, cut
+    or interrupted leaves the file as it was. A symbolic link is written through, and the file keeps its mode and its
+    group. One that cannot be replaced (tried again for a second when the system refuses it), or whose replacement would
+    be another file (another user's, of several names, no regular one), is written in place."""
+    path = Path(os.path.realpath(path)) if path.is_symlink() else path
+    text = text.replace("\n", nl)
+    old = _replaceable(path)
+    if old is not False:
+        try:
+            stateio.write_atomic(path, text, keep_mode=True)
+        except OSError as exc:
+            if exc.errno in _DISK:
+                raise
+        else:
+            if old and os.name != "nt" and path.stat().st_gid != old.st_gid:
+                with contextlib.suppress(OSError):   # a group this user is not in
+                    os.chown(path, -1, old.st_gid)
+            return
+    _in_place(path, text.encode("utf-8"))
+
+
+def _replaceable(path: Path) -> os.stat_result | None | bool:
+    """The stat of the file a new one may take the place of, None when there is none yet; False when ``path`` is to be
+    written as it is, by a plain write which says itself what is wrong (a folder that is not there, a read-only
+    file)."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return None if path.parent.is_dir() else False
+    except OSError:
+        return False
+    ours = os.name == "nt" or st.st_uid == os.geteuid()
+    return st if ours and stat.S_ISREG(st.st_mode) and st.st_nlink <= 1 and os.access(path, os.W_OK) else False
+
+
+def _in_place(path: Path, data: bytes) -> None:
+    """``data`` written over ``path``; its old content is put back when the write is cut short. What holds anything but
+    the start of ``data`` then, or was refused as it opened, is another writer's: left."""
+    old = path.read_bytes() if path.is_file() and os.access(path, os.R_OK) else None
+    with shutdown.critical():
+        try:
+            path.write_bytes(data)
+        except BaseException as exc:
+            if old is None or isinstance(exc, OSError) and exc.filename is not None:   # open() names its file
+                raise
+            try:
+                if data.startswith(path.read_bytes()):
+                    path.write_bytes(old)
+            except OSError as left:
+                print(f"brain: {path}: cut short, and not put back ({left.strerror or left})", file=sys.stderr)
+            raise
 
 
 def _append(path: Path, old: str, new: str, nl: str) -> None:
