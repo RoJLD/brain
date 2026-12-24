@@ -141,8 +141,11 @@ def test_a_second_coordinator_of_the_same_starter_makes_the_link_unsure(chain):
     chain.turn(H, "running")
     for caller in (G, H):
         asked(chain, arc(chain, K, caller=caller), f"{F} started another coordinator than {caller}")
-    chain.put(H, parent=F, name="coordinator-h", detached=True, archived=True)
-    asked(chain, arc(chain, K, caller=G), f"{F} started another coordinator than {G}")
+    for name, title in (("coordinator-h", "x"), ("coordinateur-suite-b28", "x"), ("lot-h", "Coordinateur Brain — h")):
+        chain.put(H, parent=F, name=name, title=title, detached=True, archived=True)
+        asked(chain, arc(chain, K, caller=G), f"{F} started another coordinator than {G}")
+    raw(chain, H, spawn={"userFork": True})   # the owner's copy of one: F started no other
+    allowed(chain, K)
 
 
 @pytest.mark.parametrize("broken,why", [
@@ -312,7 +315,7 @@ def test_a_transcript_a_note_list_or_a_ddr_it_cannot_read_is_no_pass(chain, monk
         asked(chain, arc(chain, K, caller=G), "could not be read")
     with monkeypatch.context() as m:
         m.setattr(leftovers.mmap, "mmap", locked)
-        asked(chain, arc(chain, K, caller=G), "could not be read")
+        asked(chain, arc(chain, K, caller=G), "its transcript cannot be read (PermissionError)")
     repo = chain.cwd / "records-repo"
     (repo / "records" / "ddr").mkdir(parents=True)
     (repo / "records" / "ddr" / "ddr-x.yaml").write_text(f"id: ddr-x\nasked: {{host_id: {K}\n", encoding="utf-8")

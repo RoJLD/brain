@@ -2228,6 +2228,7 @@ CHAIN_BOUND = ("a finished session this one or a coordinator it relieved started
 # The chain (config.json automation.archive_scope: chain; wi-brain-archive-auto-never-seen). What only holds a session
 # back reads wide: a coordinator's word anywhere in a name or a title (a lot about one gets the card).
 COORDINATOR_WORD = re.compile(r"(?i)coordinat(?:or|eur|rice|ion)|coordonnat")   # refusals only
+COORDINATOR_OPENS = re.compile(r"(?i)^\W*(?:(?:brain|the|le|la)\W+)?(?:coordinat(?:or|eur|rice|ion)|coordonnat)")
 CHAIN_MAX = 500   # the hand-overs read up a chain, at most
 GIT_SAFE = ("-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "submodule.recurse=false",
             "-c", f"core.hooksPath={os.devnull}")
@@ -2429,6 +2430,13 @@ def chain_scope() -> bool:
     return automation.archive_scope() == "chain"
 
 
+def _may_coordinate(m: dict) -> bool:
+    """Whether a session may be a coordinator, for a refusal only: by its name, or by a name or a title that opens as
+    one's. A fork of the owner's is a copy, not one a coordinator started."""
+    return not m.get("fork") and (_coordinator(m, titles=True) or
+                                  any(COORDINATOR_OPENS.match(str(m.get(k) or "")) for k in ("name", "title")))
+
+
 def relieved(caller: str, meta, index: dict) -> tuple[list[str], str]:
     """(the coordinators ``caller`` relieved, its predecessor first, up through any number of hand-overs; why the walk
     stops after the last). Read in the desktop app's own files alone, never in a note, which a session writes. A
@@ -2445,7 +2453,7 @@ def relieved(caller: str, meta, index: dict) -> tuple[list[str], str]:
             return out, f"{cur} is not a Brain coordinator that another started (the name its starter gave it)"
         if me.get("detached") is not True:
             return out, f"{cur} is not detached from {up}, which started it: no hand-over"
-        others = [h for h, m in index.items() if m.get("parent") == up and h != cur and _coordinator(m)]
+        others = [h for h, m in index.items() if m.get("parent") == up and h != cur and _may_coordinate(m)]
         if others:
             return out, f"{up} started another coordinator than {cur} ({others[0]}): which one relieved it is not said"
         m = meta(up)
@@ -2466,7 +2474,7 @@ def _chain_why(caller: str, target: str, node: dict, index: dict, meta) -> str:
     started (:func:`relieved`), else why not. Held back too: a session the owner forked himself (its file names the
     session it was forked from as its starter) and one kept from the app's own archive (``autoArchiveExempt``)."""
     if any(COORDINATOR_WORD.search(str(node.get(k) or "")) for k in ("name", "title")) or \
-            any(m.get("parent") == target and _coordinator(m) for m in index.values()):
+            any(m.get("parent") == target and _may_coordinate(m) for m in index.values()):
         return f"{target} is a coordinator (its name, its title, or one it started): its own successor archives it"
     if not node.get("parent") or node.get("fork"):
         return f"{target} was started by the owner"
@@ -2519,13 +2527,14 @@ def _archive_left(target: str, node: dict, index: dict, meta, now) -> str:
 
 def _removed_with(target: str, work: dict) -> list[str]:
     """The folders the app may remove with the session: its file's ``worktreePath`` and the worktrees the app's own
-    register leases to it (brain.sessions.app_worktrees). Without a register it can read, a session with no
-    ``worktreePath`` is judged by its folder, as before."""
+    register leases to it (brain.sessions.app_worktrees). While that register cannot be read, its folder too, as before
+    the register was."""
     from . import sessions
     leased = sessions.app_worktrees(target)
-    if work["worktree"] is None:
-        return work["folders"][:1] if leased is None else leased
-    return [work["worktree"], *(f for f in leased or () if f != work["worktree"])]
+    if leased is None:
+        return work["folders"]
+    own = [] if work["worktree"] is None else [work["worktree"]]
+    return [*own, *(f for f in leased if f not in own)]
 
 
 def gh_exe() -> str | None:
@@ -2699,11 +2708,11 @@ def _waits_read(target: str) -> list[str]:
     owner = config.name_of()
     sid, f = asks.of_host(target)
     waits = []
-    unread = []
+    ask, unread = None, []
     try:
         ask = asks.pending(f, strict=True) if f is not None else None
     except OSError as exc:
-        ask = unread.append(str(exc))
+        unread.append(str(exc))
     if ask:
         what = {"wrap-up": "the question of its wrap-up", "question": "its question tool, still open",
                 "closing": "the question that ends its last message"}.get(ask["kind"], "its question")
@@ -2775,14 +2784,18 @@ def _leftovers_read(target: str, note_s: float = HANDOVER_NOTE_S) -> tuple[int, 
     settled once GitHub, or this run's earlier answer, holds each merged or closed (:func:`prs_open`: one deadline for
     them and the target's own); without an answer it stays."""
     from . import leftovers
-    files = leftovers.notes_of_session(target, strict=True)
+    lost, files = [], []
+    try:
+        files = leftovers.notes_of_session(target, strict=True)
+    except (OSError, ValueError) as exc:   # its hand-over note is still read: the gate judges what it can
+        lost.append(f"its transcript cannot be read ({type(exc).__name__})")
     own = handover_note(target, age_s=note_s)   # brain handover write's note: written by the command, in no Write call
     if own is not None and all(not _same(str(own), str(f)) for f in files):
         files.append(own)
     if not files:
-        return 0, "", ""
+        return 0, "", "; ".join(lost)
     notes = leftovers.check(files)
-    unread = "; ".join(f"{Path(n.path).name}: {n.error}" for n in notes if n.error)
+    unread = "; ".join([*lost, *(f"{Path(n.path).name}: {n.error}" for n in notes if n.error)])
     notes = [n for n in notes if not n.error]
     for n in notes:
         n.points = [p for p in n.points if not (leftovers.names_only_prs(p) and

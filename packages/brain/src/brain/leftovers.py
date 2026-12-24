@@ -68,7 +68,9 @@ _PROP = re.compile(r"(?<![\w-])([a-z][a-z0-9]*(?:-[a-z0-9]+)+)[ \t]+`?props\.([A
 # a pull request as a point names it: owner/repo#N, or its address on GitHub (read before a link's target is dropped)
 _PR = re.compile(r"(?<![\w./-])([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)#(\d+)\b|"
                  r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)/pull/(\d+)\b")
-_PR_END = re.compile(_PR.pattern + r"(?:[/?#][^\s)\]]*)?")   # with what follows in its address (/files, #issuecomment-1)
+# with what GitHub's address may add to it, and nothing else that is glued to it
+_PR_END = re.compile(_PR.pattern + r"(?:/(?:files|commits|checks)\b)?(?:#(?:issuecomment-|discussion_r|"
+                                   r"pullrequestreview-)\d+)?")
 # the words that only say where a pull request stands, in English and in French: any other word is something left
 _PR_WORDS = frozenset("""pr prs pull request requests draft open opened ready review reviews reviewed merge merges merged
     merging close closed to be is are its it the for of on and or a wait waits waiting awaits pending not yet still green

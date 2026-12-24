@@ -360,6 +360,16 @@ def test_a_coordinators_handover_note_written_by_the_command_is_read(lab, notes,
     assert "coordinator-2026-12-08-f.md:4 « the wave's retro »" in left, left
 
 
+def test_a_transcript_it_cannot_read_hides_no_hand_over_note(lab, notes, gate, brain_home, monkeypatch):
+    def locked(*a, **kw):
+        raise PermissionError("in use")
+    work(lab, K, prs=["MERGED"])
+    lab.note(host=K, text=f"From {K}\n## Left\n- the map's republish\n")
+    monkeypatch.setattr(leftovers.mmap, "mmap", locked)
+    decision, reason = hook(arc(lab, K))
+    assert decision == "deny" and "the map's republish" in reason, reason
+
+
 def test_ask_mode_names_what_the_archive_case_would_ask_too(lab, notes, gate):
     gate("ask")
     (notes / "lot.md").write_text("## Follow-up\n- the map\n", encoding="utf-8")
@@ -418,6 +428,8 @@ def test_a_point_that_names_only_a_pull_request_is_settled_once_it_is_done(lab, 
     "acme/x#12 merged, #13 still open",               # a bare number names no repo: nobody can ask for it
     "acme/x#12 merged; https://github.com/acme/x/issues/77 to fix",
     "[the page](https://github.com/acme/x/pull/12)",
+    "acme/x#12/revoke-the-token",                     # nothing glued to it is dropped unread
+    "https://github.com/acme/x/pull/12#then-the-docs",
     "the map's republish",
 ])
 def test_a_merged_pull_request_settles_nothing_else(lab, notes, gate, states, point):
@@ -430,7 +442,7 @@ def test_a_merged_pull_request_settles_nothing_else(lab, notes, gate, states, po
 
 @pytest.mark.parametrize("point", [
     "acme/x#12", "acme/x#12: open, waits for its review", "PR acme/x#12 to merge", "acme/x#12, à fusionner",
-    "https://github.com/acme/x/pull/12/files, not merged yet", "[acme/x#12](https://github.com/acme/x/pull/12)",
+    "https://github.com/acme/x/pull/12/files, not merged yet", "https://github.com/acme/x/pull/12#issuecomment-7", "[acme/x#12](https://github.com/acme/x/pull/12)",
 ])
 def test_a_point_may_say_where_its_pull_request_stands(lab, notes, gate, states, point):
     (notes / "lot.md").write_text(f"## Left\n- {point}\n", encoding="utf-8")

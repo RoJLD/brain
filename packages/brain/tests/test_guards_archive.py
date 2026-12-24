@@ -178,6 +178,8 @@ def test_a_register_it_cannot_read_judges_the_sessions_folder_as_before(lab, tmp
     work(lab, K, cwd=str(plain))
     register(lab).write_text("{", encoding="utf-8")
     asked(lab, arc(lab, K), f"{plain} is not the top of a checkout git can read")
+    work(lab, K, cwd=str(plain), worktreePath=str(tmp_path / "gone"))
+    asked(lab, arc(lab, K), f"{plain} is not the top of a checkout git can read")
 
 
 def test_a_child_with_a_blocking_child_asks(lab, monkeypatch):
