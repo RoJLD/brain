@@ -122,6 +122,37 @@ def test_a_sum_up_names_what_is_still_open_first(tmp_path, monkeypatch, fake, n)
     assert (f"- and {2 * n + 1 - len(shown)} more" in lines) == (2 * n + 1 > len(shown))
 
 
+def test_a_sum_up_names_an_old_error_before_the_night_s_warnings(tmp_path, monkeypatch, fake):  # noqa: F811
+    """Two still open, the first of the night one of them: the room left holds no closed alert whole, and shows none."""
+    rows = [{"at": f"2026-11-02T0{h}:{m:02d}:00Z", "level": level, "key": key, "body": body} for h, m, level, key, body in
+            [(1, 0, "error", "disk", "the disk is full"), (1, 1, "warn", "cpu", "the cpu is hot")]
+            + [x for i in range(20) for x in ((2, i, "warn", f"n{i}", f"n{i} is down"),
+                                              (3, i, "info", f"n{i}", f"resolved: n{i} is down"))]]
+    level, body = quiet.summary_text(rows)
+    lines = [ln for ln in body.splitlines() if ln.startswith("- ")]
+    assert level == "error" and lines[0].endswith("the disk is full") and lines[1].endswith("the cpu is hot")
+    assert lines[-1] == f"- and {42 - 24} more" and len(lines) == 25
+    assert {ln.split("warn: ")[1] for ln in lines[2:-1] if "warn: " in ln} == \
+        {ln.split("resolved: ")[1] for ln in lines if "resolved: " in ln}
+
+
+def test_only_the_pass_s_own_messages_replace_an_alert_it_held():
+    """Another program's, under the same key, says nothing of the alert; its own held ones are not the pass's to drop."""
+    def row(source, at="2026-11-02T08:05:00Z"):
+        return {"project": "demo", "key": "k", "source": source, "at": at}
+    left = {("demo", "k"): "2026-11-02T08:05:00Z"}
+    earlier = row("alerts", "2026-11-02T08:04:59Z")
+    assert quiet._newer([row("alerts"), earlier, row("monitor", "2026-11-02T08:00:00Z")], left) == \
+        [row("alerts"), row("monitor", "2026-11-02T08:00:00Z")]
+
+
+def test_what_left_is_read_from_the_pass_s_sends(tmp_path, monkeypatch, fake):  # noqa: F811
+    cfg = _cfg(tmp_path, monkeypatch, LEVELS)
+    for source, minutes in (("alerts", 0), ("monitor", 5)):
+        notify.send(cfg, _msg("critical", key="k", source=source), now=NOW + timedelta(minutes=minutes), force=True)
+    assert quiet._left(NOW + timedelta(minutes=6)) == {("demo", "k"): "2026-11-02T12:00:00Z"}
+
+
 def test_an_audit_that_cannot_be_read_leaves_nothing_out(tmp_path, monkeypatch, fake):  # noqa: F811
     _held_two(tmp_path, monkeypatch)
 

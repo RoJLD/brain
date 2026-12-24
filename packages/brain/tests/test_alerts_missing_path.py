@@ -243,6 +243,12 @@ def test_a_second_path_that_goes_has_an_alert_of_its_own(tmp_path, monkeypatch, 
     assert sent == 1 and [a["level"] for a in doc["alerts"]] == ["warn", "warn"]
 
 
+def test_the_level_of_the_ledger_is_the_one_of_this_alert_too(tmp_path, monkeypatch, step):
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\nlevels: {ledger: error}\ntasks:\n"
+                                        "  copy: {ledger: copy, every: 1d}")
+    assert [a["level"] for d in (0, 1) for a in _day(step, p, d)[2]["alerts"]] == ["info", "error"]
+
+
 def test_a_missing_path_that_leaves_no_task_out_has_no_alert(tmp_path, monkeypatch, step):
     """A path of another machine: `unread` says it, as before."""
     p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  copy: {ledger: copy, every: 1d}")
