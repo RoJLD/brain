@@ -18,7 +18,8 @@ HEAD while a merge is not committed yet) and their merge base, against the resul
   merge-ready`` (:func:`both_changed`, :func:`loses`); ``--json`` lists it with the lost ones, its row marked ``both``.
   What main alone added or changed inside it, a list's entry or a mapping's key, is lost when the result does not hold
   it (its row marked ``mains`` too: :func:`_own`), and so is the field when a side shows nothing of the node (the
-  branch removed it, a file that does not parse), or when the merge commit holds the merge base's value again (:func:`_neither`);
+  branch removed it, a file that does not parse), or when the merge commit holds the merge base's value again
+  (:func:`_neither`);
 - **changed after the merge**: a field main alone changed that the merge commit held as main has it, moved on to a new
   value by a later commit of the branch, is in that same group: the merge lost nothing. One that went back to what it
   was before main's change (an old copy written over it) is lost;
@@ -657,18 +658,32 @@ def _moved_on(was, mains, then, now) -> bool:
 
 
 def _keeps(was, mains, now) -> bool:
-    """Whether a new value holds main's list or mapping whole, and nothing main took out of it, and names each part
-    main added around a text (« q1 » made « q1; q2 », as brain decision apply writes an answer); any other value, yes."""
+    """Whether a new value holds main's list or mapping whole, and nothing main took out of it; a text, part by part
+    (:func:`_keeps_text`); any other value, yes."""
     if isinstance(mains, list):
         return isinstance(now, list) and all(x in now for x in mains) \
             and not any(x in now for x in _entries(was) if x not in mains)
     if isinstance(mains, dict):
         return isinstance(now, dict) and all(k in now and now[k] == v for k, v in mains.items()) \
             and not (isinstance(was, dict) and any(k in now for k in was if k not in mains))
-    if isinstance(mains, str) and isinstance(was, str) and was and was in mains:
-        added = (x.strip(" ;,") for x in mains.split(was, 1))
-        return all(_names(now, x) for x in added if x)
-    return True
+    return not isinstance(mains, str) or _keeps_text(was, mains, now)
+
+
+def _keeps_text(was, mains: str, now) -> bool:
+    """:func:`_keeps` for a text, whose parts « ; » separates (« q1; q2 », as brain decision apply writes answers): the
+    new value names each part main added, none main took out of several is back. A text main wrote where there was none
+    or a list, or around the old one, is main's too; one single value for another was moved on."""
+    had = _parts(was)
+    if len(had) > 1 and any(_names(now, x) for x in had if not _names(mains, x)):
+        return False
+    parts = _parts(mains)
+    single = len(had) == len(parts) == 1 and not isinstance(was, list) and not _names(mains, was)
+    return single or _names(now, mains) or all(_names(now, x) for x in parts if not _names(was, x))
+
+
+def _parts(value) -> list:
+    """The parts of a text that « ; » separates; a list's entries."""
+    return [x.strip(" ,") for x in value.split(";") if x.strip(" ,")] if isinstance(value, str) else _entries(value)
 
 
 def _neither(was, then, now) -> bool:

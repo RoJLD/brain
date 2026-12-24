@@ -124,9 +124,10 @@ against the result. What main brought since the merge base must be in the result
 - **changed after the merge**: a field main alone changed, that the merge commit holds as main has it, and that a
   later commit of the branch moved on to a new value (a count main raised to 52, then the branch to 53) is in that
   same group: the merge lost nothing. Of a list or a mapping, the result must hold each of main's entries and keys as
-  main has them, and none main took out; of a text main added to, the result must still name each part added: a question of main's removed there, or a count moved on inside a mapping,
-  reads as lost. One that went back to its value before main's change is lost: an old copy written over main's work
-  reads the same;
+  main has them, and none main took out; of a text, read part by part (« ; » separates them), the result must still
+  name each part main added, the field's first text included, and none main took out of several: a question of main's
+  removed there, or a count moved on inside a mapping, reads as lost. One that went back to its value before main's
+  change is lost: an old copy written over main's work reads the same;
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in the branch).
 

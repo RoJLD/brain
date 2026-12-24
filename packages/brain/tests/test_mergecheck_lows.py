@@ -103,9 +103,17 @@ def test_a_count_the_branch_moved_on_after_the_merge_is_its_own(check):
     ("props: {d: q1}", 'props: {d: "q1; q2"}', 'props: {d: "q1; q2"}', ""),
     ("props: {d: q1}", 'props: {d: "q0; q1; q2"}', 'props: {d: "q0; q1; q2"}', 'props: {d: "q1; q2; q3"}'),
     ("status: todo", "status: done", "status: done", 'title: "no end'),   # the node file no longer parses
+    ("", 'props: {d: "Ada: a yes"}', 'props: {d: "Ada: a yes"}', 'props: {d: "Ada: c yes"}'),   # the first answer
+    ("", 'props: {d: "A; B"}', 'props: {d: "A; B"}', 'props: {d: "A; C"}'),
+    ('props: {d: "q0; q1"}', 'props: {d: "q1; q2"}', 'props: {d: "q1; q2"}', 'props: {d: "q1; q9"}'),
+    ("props: {d: [q0]}", 'props: {d: "q0; q1"}', 'props: {d: "q0; q1"}', 'props: {d: "q0; q9"}'),
+    ('props: {d: "q0; q1"}', "props: {d: q1}", "props: {d: q1}", 'props: {d: "q0; q1; q9"}'),   # q0, taken out, is back
+    ('props: {d: "q0; q1"}', "props: {d: q2}", "props: {d: q2}", "props: {d: q9}"),   # one question for two
 ], ids=["dropped-then-moved", "old-copy", "old-copy-absent", "entry-dropped-later", "key-dropped-later",
         "entry-of-a-new-list-dropped-later", "removed-entry-back", "text-made-a-list-dropped", "removed-key-back",
-        "answer-in-a-text-dropped", "text-with-an-answer-cleared", "answer-before-dropped", "file-unread"])
+        "answer-in-a-text-dropped", "text-with-an-answer-cleared", "answer-before-dropped", "file-unread",
+        "first-answer", "first-two-answers", "one-question-for-another", "list-made-a-text", "removed-part-back",
+        "one-question-for-two"])
 def test_main_s_work_gone_after_the_merge_is_still_lost(check, was, mains, kept, later):
     r = check(was, was, mains, kept, later)
     assert mergecheck.loses(r) and mergecheck._lost(r)
@@ -116,9 +124,17 @@ def test_a_field_main_changed_and_the_branch_cleared_after_the_merge_is_by_eye(c
     assert not mergecheck.loses(r) and mergecheck.by_eye(r).endswith("(wi-e props.open)")
 
 
-def test_a_text_that_still_names_what_main_added_is_by_eye(check):
-    r = check('props: {d: "Ada: a yes"}', 'props: {d: "Ada: a yes"}', 'props: {d: "Ada: a yes; Ada: b NO"}',
-              'props: {d: "Ada: a yes; Ada: b NO"}', 'props: {d: "Ada: a yes; Ada: c yes; Ada: b NO"}')
+@pytest.mark.parametrize("was, mains, later", [
+    ("Ada: a yes", "Ada: a yes; Ada: b NO", "Ada: a yes; Ada: c yes; Ada: b NO"),
+    ("q1", "q1; q2; q3", "q1; q2; q9; q3"),
+    ("Port", "Port: 80", "Port: 80; host too"),
+    ("q0; q1", "q1; q2", "q2; q3"),             # q1, the fork's own, answered by the branch
+    ("0.12", "0.12.1", "0.13"),                 # one value moved on
+    ("cheap", "fast", "fast and cheap"),        # no part taken out: a single value
+], ids=["between", "between-two", "glued", "the-fork-s-part-removed", "one-value", "one-value-reworded"])
+def test_a_text_that_still_names_what_main_added_is_by_eye(check, was, mains, later):
+    was, mains, later = (f'props: {{d: "{x}"}}' for x in (was, mains, later))
+    r = check(was, was, mains, mains, later)
     assert not mergecheck.loses(r) and mergecheck._lost(r) == [] and mergecheck.by_eye(r).endswith("(wi-e props.d)")
 
 
