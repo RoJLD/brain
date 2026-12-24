@@ -74,11 +74,36 @@ def test_orphans_and_signals_in_order(ms_store):
     # spec-x: wi-one (ms-a), wi-in-a1 and wi-in-a2 (ms-a), wi-in-b1 (ms-b); the dropped wi-gone does not count
     assert got["wi-orph-spec"] == milestones.Suggestion("ms-a", "spec", "spec spec-x: 3 of 5 item(s) in ms-a")
     assert got["wi-orph-dep"] == milestones.Suggestion("ms-b", "depends_on", "depends_on: 1 of 1 neighbour(s) in ms-b")
-    # theme 3.2: wi-in-b1 (ms-b) and wi-in-old (a reached milestone: not a candidate)
-    assert got["wi-orph-theme"] == milestones.Suggestion("ms-b", "theme", "theme 3.2, 3.9: 1 of 2 item(s) in ms-b")
+    # theme 3.2 with no spec: wi-in-old (a reached milestone: not a candidate); wi-in-b1's 3.2 is spec-x's
+    assert got["wi-orph-theme"] is None
     assert got["wi-orph-none"] is None
     # spec-y ties ms-a (wi-one) and ms-b (wi-two); wi-two is also a depends_on neighbour: ms-b
     assert got["wi-orph-tie"].milestone == "ms-b" and got["wi-orph-tie"].signal == "spec"
+
+
+def test_a_section_number_is_a_theme_of_its_own_spec_only(ms_store):
+    """wi-brain-milestone-at-creation: 3.2 of one spec is not 3.2 of another; a word is one theme everywhere."""
+    def add(nid, theme, spec="", milestone=""):
+        graph.add_item(ms_store, nid, nid, props={"theme": theme}, spec=spec, milestone=milestone)
+    graph.add_item(ms_store, "spec-z", "Spec Z", node_type="Spec", status="active")
+    add("wi-z", "3.2, observability", "spec-z", "ms-a")
+    add("wi-bare1", "3.2", milestone="ms-b")
+    add("wi-bare2", "3.2")
+    add("wi-word", "observability", "spec-y")
+    ix = milestones.index(ms_store)
+    assert ix.theme_keys("wi-z") == [("spec-z", "3.2"), ("", "observability")]
+    assert ix.theme_keys("wi-bare2") == [("", "3.2")] and ix.by_theme[("spec-z", "3.2")] == {"wi-z"}
+    # the others with 3.2 and no spec: wi-bare1 (ms-b), wi-in-old, wi-orph-theme; never spec-x's or spec-z's
+    assert ix.suggest("wi-bare2") == milestones.Suggestion("ms-b", "theme", "theme 3.2: 1 of 3 item(s) in ms-b")
+    assert ix.by_theme[("", "observability")] == {"wi-z", "wi-word"}   # a word: whatever the spec
+    graph.add_item(ms_store, "spec-w", "Spec W", node_type="Spec", status="active")
+    for n, ms in (("1", "ms-a"), ("2", "ms-b"), ("3", "")):   # its spec ties ms-a and ms-b: the section decides
+        add(f"wi-w{n}", "4.1b" if n != "1" else "2", "spec-w", ms)
+    assert milestones.index(ms_store).suggest("wi-w3").milestone == "ms-b"
+    assert milestones.index(ms_store).suggest("wi-w3").reason.startswith("spec spec-w: ")
+    for text, section in (("3.11", True), ("5", True), ("4.1b", True), ("3 bis", True), ("spec-x 3.1", False),
+                          ("3d", False), ("graph", False)):
+        assert bool(milestones.SECTION.fullmatch(text)) == section, text
 
 
 def test_orphan_rows_keep_existing_proposals(ms_store):
@@ -227,7 +252,7 @@ def test_cli_milestone_commands(ms_store, monkeypatch, capsys):
     assert cli.main(base + ["suggest"]) == 0
     out = capsys.readouterr().out
     assert "wi-orph-spec [todo]: ms-a? (new: spec spec-x" in out
-    assert "suggest: 7 open item(s) attached to no milestone, 2 proposed already, 4 new suggestion(s) " \
+    assert "suggest: 7 open item(s) attached to no milestone, 2 proposed already, 3 new suggestion(s) " \
            "(not written: --write)" in out
     assert cli.main(base + ["suggest", "--only", "wi-orph-spec,wi-orph-dep", "--write"]) == 0
     assert _nodes(ms_store)["wi-orph-dep"]["props"]["milestone_proposed"] == "ms-b"
@@ -252,16 +277,278 @@ def test_cli_milestone_commands(ms_store, monkeypatch, capsys):
     assert _nodes(ms_store)["ms-new"]["type"] == "Milestone"
 
 
-def test_item_add_prints_the_suggestion_and_check_flags_orphans(ms_store, monkeypatch, capsys):
+def test_item_add_writes_the_proposal_and_check_flags_orphans(ms_store, monkeypatch, capsys):
     root = ms_store.parents[1]
     assert cli.main(["--root", str(root), "item", "add", "wi-fresh", "--title", "Fresh", "--spec", "spec-x"]) == 0
     out = capsys.readouterr().out
-    assert "milestone: none; suggested ms-a? (spec spec-x: 3 of 6 item(s) in ms-a); keep it as a proposal: " \
-           "brain milestone suggest --write --only wi-fresh" in out
+    assert "milestone: none given; proposed ms-a? (spec spec-x: 3 of 6 item(s) in ms-a); not validated: Ada " \
+           "validates it with brain milestone apply --only wi-fresh --write (another: --set wi-fresh=MS)" in out
+    props = _nodes(ms_store)["wi-fresh"]["props"]
+    assert (props["milestone_proposed"], props["milestone_reason"]) == ("ms-a", "spec spec-x: 3 of 6 item(s) in ms-a")
+    assert not [e for e in _edges(ms_store) if e["from"] == "wi-fresh" and e["type"] == "part_of"]   # never alone
     assert cli.main(["--root", str(root), "item", "add", "wi-lone", "--title", "Lone"]) == 0
     assert "no signal suggests one" in capsys.readouterr().out
+    assert "milestone_proposed" not in _nodes(ms_store)["wi-lone"]["props"]
     assert cli.main(["--root", str(root), "item", "add", "wi-placed", "--title", "P", "--milestone", "ms-a"]) == 0
     assert "milestone:" not in capsys.readouterr().out
     monkeypatch.setattr(graph, "research_graph", lambda *a: 0)
     assert cli.main(["--root", str(root), "check"]) == 0  # a warning, not an error
     assert "warning: 9 open item(s) attached to no milestone" in capsys.readouterr().out
+
+
+def test_item_add_keeps_the_proposal_given_and_proposes_none_on_a_closed_item(ms_store, capsys):
+    base = ["--root", str(ms_store.parents[1]), "item", "add"]
+    assert cli.main([*base, "wi-mine", "--title", "M", "--spec", "spec-x", "--prop", "milestone_proposed=ms-b"]) == 0
+    assert _nodes(ms_store)["wi-mine"]["props"]["milestone_proposed"] == "ms-b"
+    assert cli.main([*base, "wi-past", "--title", "P", "--spec", "spec-x", "--status", "done"]) == 0
+    assert "milestone_proposed" not in _nodes(ms_store)["wi-past"]["props"]
+    assert "milestone:" not in capsys.readouterr().out
+
+
+def test_item_add_says_a_proposal_it_could_not_write(ms_store, monkeypatch, capsys):
+    real = graph.set_item
+
+    def set_item(store, nid, assign):
+        if any(a.startswith("milestone_proposed=") for a in assign):
+            raise OSError(22, "Invalid argument")
+        return real(store, nid, assign)
+    monkeypatch.setattr(graph, "set_item", set_item)
+    assert cli.main(["--root", str(ms_store.parents[1]), "item", "add", "wi-fresh", "--title", "F", "--spec",
+                     "spec-x"]) == 0
+    out = capsys.readouterr().out
+    assert "add: wi-fresh [todo]" in out and "suggested ms-a?" in out and "not written: " in out
+    assert "brain milestone suggest --write --only wi-fresh" in out and "priority: none given; proposed" in out
+
+
+def test_the_signals_own_proposal_moves_with_them_and_a_given_one_does_not(ms_store, capsys):
+    """Written at creation from the links the item had that day, it must not outlive them: brain milestone suggest
+    --write moves it, brain milestone add --item replaces it; a proposal that was given stays."""
+    root = ms_store.parents[1]
+    base = ["--root", str(root)]
+    for nid in ("wi-guess", "wi-asked"):
+        assert cli.main([*base, "item", "add", nid, "--title", nid, "--after", "wi-in-b1"]) == 0
+    assert _nodes(ms_store)["wi-guess"]["props"]["milestone_proposed"] == "ms-b"
+    assert cli.main([*base, "item", "add", "wi-given", "--title", "G", "--spec", "spec-x", "--prop",
+                     "milestone_proposed=ms-b", "--prop", "milestone_reason=Ada said so"]) == 0
+    assert cli.main([*base, "item", "link", "wi-guess", "specified_by", "spec-x"]) == 0
+    capsys.readouterr()
+    assert cli.main([*base, "milestone", "suggest", "--only", "wi-guess"]) == 0
+    assert "wi-guess [todo]: ms-b? (proposed by the signals, which now say ms-a? (spec spec-x: " in \
+        capsys.readouterr().out
+    assert cli.main([*base, "milestone", "suggest", "--only", "wi-guess,wi-given", "--write"]) == 0
+    out = capsys.readouterr().out
+    assert "wi-guess [todo]: ms-a? (moved with the signals from ms-b?: spec spec-x: " in out
+    assert "wi-given [todo]: ms-b? (proposed; the signals say ms-a? " in out
+    nodes = _nodes(ms_store)
+    assert nodes["wi-guess"]["props"]["milestone_proposed"] == "ms-a"
+    assert milestones.by_signals(nodes["wi-guess"]) and not milestones.by_signals(nodes["wi-given"])
+    assert nodes["wi-given"]["props"]["milestone_proposed"] == "ms-b"
+    ddr, kept = milestones.ask(root, ms_store, "ms-brandnew", title="New", trigger="t", items=["wi-asked", "wi-given"],
+                               why="none fits", at="2026-11-02T10:00:00Z")
+    assert kept == ["wi-given (ms-b?)"]
+    assert _nodes(ms_store)["wi-asked"]["props"]["milestone_proposed"] == "ms-brandnew"
+    assert not milestones.by_signals(_nodes(ms_store)["wi-asked"])   # asked for: it stays
+
+
+def test_every_reason_the_signals_write_is_known_as_theirs(ms_store):
+    graph.add_item(ms_store, "spec-q", "Spec Q", node_type="Spec", status="active")
+    graph.add_item(ms_store, "wi-t1", "T", props={"theme": "word"}, milestone="ms-a")
+    graph.add_item(ms_store, "wi-t2", "T", props={"theme": "3.2, word"}, spec="spec-q")
+    ix = milestones.index(ms_store)
+    said = [s for s in map(ix.suggest, [*ORPHANS, "wi-t2"]) if s]
+    assert {s.signal for s in said} == set(milestones.SIGNALS)
+    assert said[-1].reason == "theme 3.2 of spec-q, word: 1 of 1 item(s) in ms-a"
+    for s in said:
+        assert milestones.by_signals({"props": {"milestone_proposed": s.milestone, "milestone_reason": s.reason}}), s
+        assert not milestones.by_signals({"props": {"milestone_proposed": "ms-other", "milestone_reason": s.reason}})
+    assert not milestones.by_signals({"props": {"milestone_proposed": "ms-a"}}) and not milestones.by_signals({})
+
+
+def _guess(ms_store, nid):
+    """An open item whose proposal, ms-b, the signals wrote at its creation."""
+    root = str(ms_store.parents[1])
+    assert cli.main(["--root", root, "item", "add", nid, "--title", nid, "--after", "wi-in-b1"]) == 0
+    node = _nodes(ms_store)[nid]
+    assert milestones.by_signals(node) and node["props"]["milestone_proposed"] == "ms-b"
+
+
+def _part_of(ms_store, nid):
+    return [e["to"] for e in _edges(ms_store) if e["from"] == nid and e["type"] == "part_of"]
+
+
+@pytest.mark.parametrize("case, why", [
+    ("placed", "the item is in ms-a"), ("wave", "the item is in ms-w1"), ("closed", "the item is done"),
+    ("reached", "ms-b is reached"), ("dropped", "ms-b is dropped")])
+def test_apply_attaches_no_guess_that_no_longer_stands(ms_store, capsys, case, why):
+    """Every new item carries the signals' guess: brain milestone apply, which brain check names, must not attach it
+    beside the owner's own milestone, nor on a closed item, nor stop on a milestone dropped since."""
+    base = ["--root", str(ms_store.parents[1])]
+    _guess(ms_store, "wi-guess")
+    if case == "wave":
+        graph.add_item(ms_store, "ms-w1", "Wave 1", node_type="Milestone", status="pending", props={"kind": "wave"})
+    if case in ("placed", "wave"):
+        assert cli.main([*base, "item", "link", "wi-guess", "part_of", "ms-a" if case == "placed" else "ms-w1"]) == 0
+    elif case == "closed":
+        graph.set_item(ms_store, "wi-guess", ["status=done"])
+    else:
+        f = ms_store / "nodes" / "work.yaml"   # by hand: this schema does not know a dropped milestone, others do
+        text, pending = f.read_text(encoding="utf-8"), "id: ms-b, type: Milestone, status: pending"
+        assert pending in text
+        f.write_text(text.replace(pending, f"id: ms-b, type: Milestone, status: {case}"), encoding="utf-8")
+    before = _part_of(ms_store, "wi-guess")
+    apply = [*base, "milestone", "apply", "--only", "wi-guess"]
+    capsys.readouterr()
+    assert cli.main(apply) == 0
+    said = f"wi-guess: ms-b? cleared, not attached: a guess of the signals, and {why}\n"
+    assert said in capsys.readouterr().out
+    assert "milestone_proposed" in _nodes(ms_store)["wi-guess"]["props"]   # the plan writes nothing
+    assert cli.main([*apply, "--write"]) == 0
+    assert said in capsys.readouterr().out and _part_of(ms_store, "wi-guess") == before
+    assert not {"milestone_proposed", "milestone_reason"} & set(_nodes(ms_store)["wi-guess"].get("props", {}))
+
+
+def test_apply_still_attaches_a_guess_that_stands_and_what_the_owner_says(ms_store):
+    for nid in ("wi-g1", "wi-g2", "wi-g3"):
+        _guess(ms_store, nid)
+    graph.link(ms_store, "wi-g2", "part_of", "ms-a")
+    graph.link(ms_store, "wi-g3", "part_of", "ms-b")   # the one it guessed, by hand
+    changes = milestones.apply(ms_store, only=["wi-g1", "wi-g3"], overrides={"wi-g2": "ms-b"}, write=True)
+    assert [(c.id, c.milestone, c.linked) for c in changes] == [("wi-g1", "ms-b", False), ("wi-g2", "ms-b", False),
+                                                                ("wi-g3", "ms-b", True)]
+    assert [_part_of(ms_store, n) for n in ("wi-g1", "wi-g2", "wi-g3")] == [["ms-b"], ["ms-a", "ms-b"], ["ms-b"]]
+    given = {"milestone_proposed": "ms-b", "milestone_reason": "Ada: spec spec-x: 3 of 6 item(s) in ms-b"}
+    graph.add_item(ms_store, "wi-done", "D", status="done", props=given)   # given: as before
+    assert [(c.id, c.milestone) for c in milestones.apply(ms_store, only=["wi-done"])] == [("wi-done", "ms-b")]
+
+
+def test_a_guess_linked_by_hand_to_a_milestone_dropped_since_does_not_stop_apply(ms_store):
+    _guess(ms_store, "wi-guess")
+    graph.link(ms_store, "wi-guess", "part_of", "ms-b")
+    f = ms_store / "nodes" / "work.yaml"
+    text = f.read_text(encoding="utf-8")
+    dropped = text.replace("id: ms-b, type: Milestone, status: pending", "id: ms-b, type: Milestone, status: dropped")
+    f.write_text(dropped, encoding="utf-8")
+    (change,) = milestones.apply(ms_store, only=["wi-guess"], write=True)
+    assert change.line() == "wi-guess: ms-b? -> ms-b (already linked: proposal cleared)"
+    assert _part_of(ms_store, "wi-guess") == ["ms-b"]
+
+
+def test_a_guess_the_signals_no_longer_say_is_cleared(ms_store, capsys):
+    """Its milestone reached since, and no other signal: neither kept, nor shown as waiting on the owner."""
+    base = ["--root", str(ms_store.parents[1]), "milestone", "suggest", "--only", "wi-guess"]
+    _guess(ms_store, "wi-guess")
+    graph.set_item(ms_store, "ms-b", ["status=reached"])
+    lines = milestones.orphan_lines(ms_store)
+    assert "wi-guess" not in next(x for x in lines if "proposed, waiting on" in x)
+    assert "wi-guess" in next(x for x in lines if "no proposal" in x)
+    capsys.readouterr()
+    assert cli.main(base) == 0
+    out = capsys.readouterr().out
+    assert "ms-b? (proposed by the signals, which say nothing any more: suggest --write clears it)" in out
+    assert "1 proposed already, 0 new suggestion(s), 1 cleared (not written: --write)" in out
+    assert cli.main([*base, "--write"]) == 0
+    out = capsys.readouterr().out
+    assert "wi-guess [todo]: no signal any more (ms-b? cleared)" in out
+    assert "0 proposed already, 0 new suggestion(s), 1 cleared written; then brain sync" in out
+    assert not {"milestone_proposed", "milestone_reason"} & set(_nodes(ms_store)["wi-guess"].get("props", {}))
+
+
+def test_a_run_that_only_moves_a_guess_says_whether_it_is_written(ms_store, capsys):
+    base = ["--root", str(ms_store.parents[1]), "milestone", "suggest", "--only", "wi-guess"]
+    _guess(ms_store, "wi-guess")
+    graph.link(ms_store, "wi-guess", "specified_by", "spec-x")
+    capsys.readouterr()
+    assert cli.main(base) == 0
+    assert "0 new suggestion(s), 1 moved with the signals (not written: --write)" in capsys.readouterr().out
+    assert cli.main([*base, "--write"]) == 0
+    assert "0 new suggestion(s), 1 moved with the signals written; then brain sync" in capsys.readouterr().out
+    text = (ms_store / "nodes" / "work.yaml").read_text(encoding="utf-8")
+    (row,) = milestones.suggest(ms_store, only=["wi-guess"], write=True)   # they agree now: nothing moves
+    assert not row.was and "the signals agree" in row.line()
+    assert (ms_store / "nodes" / "work.yaml").read_text(encoding="utf-8") == text
+    assert cli.main([*base, "--write"]) == 0
+    assert "1 proposed already, 0 new suggestion(s)\n" in capsys.readouterr().out
+
+
+def test_a_guess_for_a_milestone_that_is_gone_moves_to_one_that_exists(ms_store):
+    graph.set_item(ms_store, "wi-orph-spec", ["milestone_proposed=ms-gone",
+                                              "milestone_reason=spec spec-x: 1 of 1 item(s) in ms-gone"])
+    assert "wi-orph-spec: ms-gone?" not in milestones.waiting(ms_store)
+    (row,) = milestones.suggest(ms_store, only=["wi-orph-spec"], write=True)
+    assert (row.was, row.proposed, row.exists) == ("ms-gone", "ms-a", True)
+
+
+def test_typing_the_same_proposal_gives_it(ms_store):
+    base = ["--root", str(ms_store.parents[1]), "item", "set", "wi-guess"]
+    _guess(ms_store, "wi-guess")
+    assert cli.main([*base, "status=doing"]) == 0
+    assert milestones.by_signals(_nodes(ms_store)["wi-guess"])   # another property: still a guess
+    assert cli.main([*base, "props.milestone_proposed=ms-b"]) == 0
+    props = _nodes(ms_store)["wi-guess"]["props"]
+    assert props["milestone_proposed"] == "ms-b" and "milestone_reason" not in props
+    graph.link(ms_store, "wi-guess", "specified_by", "spec-x")
+    (row,) = milestones.suggest(ms_store, only=["wi-guess"], write=True)
+    assert row.proposed == "ms-b" and "the signals say ms-a?" in row.line()
+    assert cli.main([*base, "milestone_proposed=ms-b", "milestone_reason=Ada said so"]) == 0
+    assert cli.main([*base, "milestone_proposed=ms-a"]) == 0   # that reason is not the signals': kept
+    assert _nodes(ms_store)["wi-guess"]["props"]["milestone_reason"] == "Ada said so"
+    assert cli.main([*base[:-1], "wi-nope", "milestone_proposed=ms-a"]) == 1
+
+
+def test_a_reason_folded_by_yaml_is_still_the_signals_and_a_quoted_one_is_not():
+    def said(reason):
+        return milestones.by_signals({"props": {"milestone_proposed": "ms-a", "milestone_reason": reason}})
+    assert said("spec spec-x:  3 of 6\n  item(s) in ms-a")
+    assert not said("Ada: spec spec-x: 3 of 6 item(s) in ms-a")
+    assert not said("spec spec-x: 3 of 6 item(s) in ms-a, says Ada")
+
+
+def test_a_section_groups_by_each_spec_of_an_item(ms_store):
+    for spec in ("spec-m", "spec-n"):
+        graph.add_item(ms_store, spec, spec, node_type="Spec", status="active")
+    graph.add_item(ms_store, "wi-two-specs", "T", props={"theme": "3.2"}, spec="spec-m")
+    graph.link(ms_store, "wi-two-specs", "specified_by", "spec-n")
+    assert milestones.index(ms_store).theme_keys("wi-two-specs") == [("spec-m", "3.2"), ("spec-n", "3.2")]
+
+
+def test_a_milestone_declined_takes_its_proposals_back(ms_store, capsys):
+    root = ms_store.parents[1]
+    add = ["--root", str(root), "milestone", "add", "ms-new", "--title", "New", "--trigger", "t"]
+    _guess(ms_store, "wi-guess")
+    graph.set_item(ms_store, "wi-orph-prop", ["milestone_reason=Ada, by hand"])   # ms-new already, not by the question
+    assert cli.main([*add, "--item", "wi-guess,wi-orph-none,wi-orph-prop", "--why", "none fits", "--at",
+                     "2026-11-02T10:00:00Z"]) == 0
+    nodes = _nodes(ms_store)
+    assert [nodes[n]["props"]["milestone_proposed"] for n in ("wi-guess", "wi-orph-none")] == ["ms-new"] * 2
+    assert nodes["wi-orph-prop"]["props"]["milestone_reason"] == "Ada, by hand"   # the same proposal: not rewritten
+    decisions.answer(root, "new-milestone-ms-new", ["No milestone"], at="2026-11-02T11:00:00Z")
+    capsys.readouterr()
+    assert cli.main(add) == 1
+    err = capsys.readouterr().err
+    assert "not the creation of ms-new" in err and "ms-new? is taken back from wi-guess, wi-orph-none" in err
+    nodes = _nodes(ms_store)
+    assert nodes["wi-guess"]["props"]["milestone_proposed"] == "ms-b" and milestones.by_signals(nodes["wi-guess"])
+    assert "props" not in nodes["wi-orph-none"] and nodes["wi-orph-prop"]["props"]["milestone_proposed"] == "ms-new"
+    assert cli.main(add) == 1 and "taken back" not in capsys.readouterr().err
+
+
+def test_item_add_survives_a_refused_proposal(ms_store, monkeypatch, capsys):
+    real = graph.set_item
+
+    def set_item(at, nid, assign):
+        if any(a.startswith("milestone_proposed=") for a in assign):
+            raise graph.GraphError("refused")
+        return real(at, nid, assign)
+    monkeypatch.setattr(graph, "set_item", set_item)
+    assert cli.main(["--root", str(ms_store.parents[1]), "item", "add", "wi-fresh", "--title", "F", "--spec",
+                     "spec-x"]) == 0
+    out = capsys.readouterr().out
+    assert "suggested ms-a?" in out and "not written: refused" in out
+
+
+def test_item_add_says_nothing_of_milestones_in_a_store_without_any(store, capsys):
+    f = store / "nodes" / "work.yaml"   # the fixture's only milestone, ms-x, removed
+    text = f.read_text(encoding="utf-8")
+    f.write_text(text[:text.index("- {id: ms-x,")] + text[text.index("# --- items"):], encoding="utf-8")
+    assert cli.main(["--root", str(store.parents[1]), "item", "add", "wi-plain", "--title", "P"]) == 0
+    assert "milestone:" not in capsys.readouterr().out
