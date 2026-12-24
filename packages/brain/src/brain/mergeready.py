@@ -23,8 +23,9 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   file a glob of ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views: the review-every-pr rule
   asks code PRs only) passes without one (:func:`review_exempt`);
 - **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` stamped this head
-  and the stamp is valid now (the push guard's question); with none valid here (a stamp is one machine's file: the
-  PR checked on another one), the gate runs that check itself on the head (brain.public.check_head: deterministic
+  and the stamp is valid now (the push guard's question) and read every commit of the PR beyond its base (its range:
+  brain.public.base_refusal, wi-brain-public-stamp-says-its-range); with none such here (a stamp is one machine's
+  file: the PR checked on another one), the gate runs that check itself on the head (brain.public.check_head: deterministic
   for this machine's rules) and, green, stamps it here (wi-brain-ship-stamps-across-machines);
 - **body**: the PR's title and body hold nothing ``brain check --public`` refuses (a private term, a secret, an
   address); public rules that do not load block too. For a private repo only a secret blocks: its PR may name its
@@ -472,11 +473,11 @@ def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:
 
 
 def _public_head(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) -> tuple[bool, str]:
-    """(whether a public repo's head may merge, why): its stamp valid on this machine, else the check run here on it
-    (a stamp made on another machine stays there, wi-brain-ship-stamps-across-machines) and stamped when green; its
-    findings, or why it could not run, block."""
+    """(whether a public repo's head may merge, why): its stamp valid on this machine and read on every commit of the
+    PR, else the check run here on it (a stamp made on another machine stays there,
+    wi-brain-ship-stamps-across-machines) and stamped when green; its findings, or why it could not run, block."""
     base = f"refs/remotes/{remote}/{g.base}"
-    why = public.stamp_refusal(g.slug, g.head, cfg) or public.base_refusal(repo, g.slug, g.head, base)
+    why = public.stamp_refusal(g.slug, g.head, cfg) or public.base_refusal(repo, g.slug, g.head, base, remote)
     if not why:
         return True, "the head is stamped"
     text = "\n".join([str(data.get("title") or ""), str(data.get("body") or "")])

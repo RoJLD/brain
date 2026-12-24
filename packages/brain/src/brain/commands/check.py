@@ -47,8 +47,9 @@ USAGE = """\
                         folder, data or sealed file, nor a domain's patterns (public.patterns, public.refuse), nor the
                         personal graph's decision ids and titles or another project's ids (brain.privateids) in the
                         tracked files, nor in a changelog fragment an ADR a records worktree holds and the store not
-                        yet (brain.fragmenttitles), and with --history in the commits not on the remote yet (gitleaks too when on
-                        the PATH); green with --history, it stamps HEAD for the public guard on git push, keyed by
+                        yet (brain.fragmenttitles), and with --history in the commits beyond the remote's default
+                        branch, pushed or not (gitleaks too when on the PATH); green with --history, it stamps HEAD
+                        for the public guard on git push and the merge gate, with the base it read beyond, keyed by
                         the engine version, the rules' hash and gitleaks (a change of any: rerun it); --engine:
                         the files brain boundary sends to the engine, in this checkout (a dry run)
   brain check --public --history [--pr-body FILE]   also, in what those commits add, in their messages and in the
@@ -122,9 +123,9 @@ def register(sub, ctx) -> None:
                                    "folder)")
     ck.add_argument("--remote", help="--public: the remote the push goes to (default: the one of public.repos, "
                                      "else origin)")
-    ck.add_argument("--history", action="store_true", help="--public: the commits not on the remote yet too; a "
-                                                           "green check stamps HEAD for the public guard; alone: "
-                                                           "the audit that every first-parent commit of main came "
+    ck.add_argument("--history", action="store_true", help="--public: the commits beyond the remote's default "
+                                                           "branch too, pushed or not; a green check stamps "
+                                                           "HEAD for the public guard; alone: the audit that every first-parent commit of main came "
                                                            "from a pull request (brain.prepush)")
     ck.add_argument("--since", metavar="DAY", help="--history alone: the audit from DAY (YYYY-MM-DD; default 30 "
                                                    "days back)")
