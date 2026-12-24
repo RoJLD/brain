@@ -301,7 +301,8 @@ def test_a_relative_program_is_the_repos_whatever_the_brains_folder(tmp_path, mo
 @pytest.mark.skipif(sys.platform != "win32", reason="a .cmd wrapper and its child: Windows")
 def test_a_timeout_stops_a_cmd_wrapper_and_its_child(tmp_path, monkeypatch, capsys):
     root = _project(tmp_path, monkeypatch, _fmt(check=json.dumps(["slow.cmd"]), timeout=2))
-    (root / "slow.cmd").write_text(f'@"{sys.executable}" -c "import time; time.sleep(30)"\r\n', encoding="utf-8")
+    (root / "slow.cmd").write_text(f'@"{sys.executable}" -c "import time; time.sleep(30)"\r\n', encoding="utf-8",
+                                   newline="")
     assert cli.main(["formats", "check", "--project", "lab", "--json"]) == 1
     (r,) = json.loads(capsys.readouterr().out)["projects"][0]["results"]
     assert r["status"] == "timeout" and r["seconds"] < 15
