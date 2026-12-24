@@ -190,7 +190,10 @@ def _delivers(app, recs, state="MERGED", **kw):  # noqa: F811
     "gh pr create --title 'Fix (wi-aa)' --body 'Left out: wi-follow, filed for later; wi-given-2 waits.'",
     "brain item add wi-follow --title 'Follow-up of wi-other' && gh pr create --title 'Fix (wi-aa)'",
     "sort -t wi-zz f; gh pr create -t 'Fix (wi-aa)'",
-    "gh pr create --title 'Fix wi-aa: spec-compliant, no 200 ms-range stall, the wi-brain-session-* items'"])
+    "gh pr create --title 'Fix, spec-compliant, the wi-brain-session-* items (wi-aa)'",
+    "gh pr create --body \"left: gh pr create --title 'Later (wi-follow)'\" --title 'Fix (wi-aa)'",
+    "gh pr create -t 'Fix (wi-aa)' && gh issue create --title 'Still to do (wi-later)'",
+    'gh -R ada/lab pr create --title="Fix (wi-aa)"', "gh pr create `\n  --title 'Fix (wi-aa)'"])
 def test_a_pull_request_delivers_its_own_items_only(app, brain_home, command):  # noqa: F811
     """An item the text files for later, another command's title, a word that looks like an id or a glob: none is
     delivered. (The review of this change: 219 of 405 items named only in a pull request's text were left to do.)"""
@@ -232,7 +235,7 @@ def test_closes_one_per_line_keep_each_its_own_pull_request(app, brain_home):  #
                                      'brain item close wi-aa --pr "$PR"', "python close_all.py"])
 def test_a_close_that_does_not_say_its_pull_request_delivers_nothing(app, brain_home, command):  # noqa: F811
     """Any merged pull request of the session whose title names the item would have delivered it."""
-    recs = [_call(1, command), _result(1, _wrote("close", "wi-aa", "done")), *_opened(2, "gh pr create -t 'About wi-aa'", 7)]
+    recs = [_call(1, command), _result(1, _wrote("close", "wi-aa", "done")), *_opened(2, "gh pr create -t 'On (wi-aa)'", 7)]
     assert _report(recs)["work"]["closed"] == {"wi-aa": ["?"]} and _delivers(app, recs) == []
 
 
@@ -264,8 +267,52 @@ def test_a_pull_request_closed_unmerged_delivers_nothing_and_its_last_title_coun
     renamed = [*create, *_opened(2, "gh pr edit 7 --title 'Fix (wi-bb)'", 7, action="edited")]
     assert _delivers(app, renamed) == ["wi-bb"]
     commented = [*create, *_opened(2, "gh pr edit 7 --add-label x", 7, action="edited"),
-                 *_opened(3, "gh pr comment 7 --title 'wi-cc'", 7, action="commented")]
+                 *_opened(3, "gh pr comment 7 --title '(wi-cc)'", 7, action="commented")]
     assert _delivers(app, commented) == ["wi-aa"]
+
+
+@pytest.mark.parametrize("title", ['Revert "The new cache (wi-aa)"', "wi-aa: part 1; wi-bb stays to do", "Failing test for wi-aa",
+                                   "The cache (wi-aa), its first half", "The cache (after wi-aa)"])
+def test_a_title_that_names_an_item_another_way_delivers_nothing(app, brain_home, title):  # noqa: F811
+    assert _delivers(app, _opened(1, f"gh pr create --title '{title}'", 7)) == []
+
+
+def test_a_title_may_end_with_several_items(app, brain_home):  # noqa: F811
+    assert _delivers(app, _opened(1, "gh pr create -t 'Two views (wi-aa, wi-bb-2)'", 7)) == ["wi-aa", "wi-bb-2"]
+
+
+def test_a_later_close_with_another_pull_request_takes_a_delivery_back(app, brain_home):  # noqa: F811
+    _prs(app(CHILD, C_CLI), ("ada/lab", 7, "MERGED"))
+    sessions.write_report(C_CLI, _report(_opened(1, "gh pr create -t 'A failing test (wi-aa)'", 7), C_CLI, SR,
+                                         {"host_id": CHILD}, at="2026-11-03T10:30:00Z"))
+    assert sessions.read_report(C_CLI)["roles"] == {"wi-aa": "delivered"}
+    close = [_call(2, "brain item close wi-aa --pr 'lab #500'", at=LATER), _result(2, _wrote("close", "wi-aa", "done"), at=LATER)]
+    assert _report(close, C_CLI, SR, {"host_id": CHILD}, at=LATER)["roles"] == {"wi-aa": "acted"}
+
+
+def test_each_write_is_read_with_its_own_arguments(app, brain_home):  # noqa: F811
+    """« status=done » of another item, a --pr inside a quoted evidence, a number two pull requests share."""
+    title = _opened(9, "gh pr create -t 'Two (wi-aa, wi-bb)'", 7)
+    left = [_call(1, "brain item set wi-bb status=todo"), _result(1, _wrote("set", "wi-bb", "todo")),
+            _call(2, "brain item set wi-aa status=done; brain item set wi-bb evidence=x"),
+            _result(2, _wrote("set", "wi-aa", "done") + "\n" + _wrote("set", "wi-bb", "done"))]
+    assert _delivers(app, [*left, *title]) == ["wi-aa"]
+    quoted = [_call(1, "brain item close wi-cc --evidence 'by hand, not with --pr lab#7'"),
+              _result(1, _wrote("close", "wi-cc", "done"))]
+    assert "closed" not in _report(quoted)["work"] and _delivers(app, quoted) == []
+    sr = {"prs": [*SR["prs"], {"repo": "ada/docs", "number": 7, "actions": ["created"]}]}
+    _prs(app(CHILD, C_CLI), ("ada/lab", 7, "OPEN"), ("ada/docs", 7, "MERGED"))
+    two = _report([_call(1, "brain item close wi-aa --pr '#7'"), _result(1, _wrote("close", "wi-aa", "done"))], C_CLI, sr,
+                  {"host_id": CHILD})
+    assert two["roles"] == {"wi-aa": "acted"}   # lab #7 or docs #7: nothing says
+
+
+@pytest.mark.parametrize("command", ["$PY tools/reopen.py", "python3.12 reopen.py", "env X=1 python reopen.py", "make reopen",
+                                     "timeout 60 ./reopen.sh", "source reopen.sh", "poetry run python reopen.py",
+                                     "$t = @'\n" + "x" * 22_000 + "\n'@\nbrain item set wi-aa status=todo"])
+def test_a_write_by_any_script_is_seen(app, brain_home, command):  # noqa: F811
+    recs = [*_opened(1, "gh pr create -t 'Fix (wi-aa)'", 7), _call(2, command), _result(2, _wrote("set", "wi-aa", "todo"))]
+    assert _delivers(app, recs) == [] and _report(recs)["roles"] == {"wi-aa": "acted"}
 
 
 def test_a_forks_copy_of_its_parents_turns_is_the_parents_work():
@@ -290,6 +337,9 @@ def test_an_id_that_looks_like_a_secret_is_no_key(monkeypatch):
     real = secretscan.clean_text
     monkeypatch.setattr(secretscan, "clean_text", lambda t: ("[redacted]", 1) if t == "wi-hidden" else real(t))
     assert _report([_said("wi-hidden and wi-aa")])["roles"] == {"wi-aa": "mentioned"}
+    rep = _report([_call(1, "brain item set wi-hidden size=S"), _result(1, _wrote("set", "wi-hidden"))])
+    assert rep["roles"] == {} == rep["work"]
+    assert sessionwork.Work({"claimed": ["[dropped: matches a secret pattern]"], "wrote": {"a b": ""}}).state() == {}
 
 
 def test_a_long_command_is_read_in_a_moment():
@@ -398,6 +448,7 @@ def test_a_proof_is_read_in_any_command_that_wrote_not_in_a_file_only_read():
     for command, got in (("python fill.py", ["wi-aa"]), ("bash s.sh 2>&1 | tail -5", ["wi-aa"]), ("cat notes.log", []),
                          ("cd /lab && git log -3 | head", []), ("tail -3 /tmp/tasks/b1.output", ["wi-aa"]),
                          ("brain sessions show f1-tree --report", []), ("gh pr view 7 --comments", []),
+                         ("uv run brain sessions show f1 --report", []), ("python -m brain sessions show f1 --report", []),
                          ("cat > ids.txt <<EOF\nwi-aa\nEOF\nbrain item add wi-aa --title A", ["wi-aa"]),
                          ("$B item add wi-aa --title A", ["wi-aa"]), ("grep 'item add wi-aa' notes.log", [])):
         assert sessionwork.Work().feed_lines([json.dumps(r).encode() for r in (
@@ -445,7 +496,7 @@ def test_a_title_delivers_nothing_the_session_left_to_do(app, brain_home):  # no
             ("brain item link wi-aa part_of ms-x", "link: wi-aa -part_of-> ms-x; then brain sync", ["wi-aa"]),
             ("brain item close wi-aa --evidence x", _wrote("close", "wi-aa", "done"), ["wi-aa"]),
             ("brain item close wi-aa --pr 'lab #500'", _wrote("close", "wi-aa", "done"), [])):
-        recs = [_call(1, command), _result(1, said), *_opened(2, "gh pr create --title 'Records: wi-aa'", 7)]
+        recs = [_call(1, command), _result(1, said), *_opened(2, "gh pr create --title 'Records (wi-aa)'", 7)]
         assert _delivers(app, recs) == got, command
     touched = [_call(1, "brain item set wi-aa evidence=x"), _result(1, _wrote("set", "wi-aa", "done")),
                *_opened(2, "gh pr create --title T --body 'wi-aa'", 7)]

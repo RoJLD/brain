@@ -4,9 +4,9 @@ requests at zero token (wi-brain-session-item-links). Standard library only.
 An item cited in a last message is not one worked on. The roles, the strongest first (:data:`ROLES`):
 
   delivered  a merged pull request the session opened is its: the session closed the item as done with that ``--pr``, or
-             the title names it and the session neither closed it another way nor left it open. In doubt an item is
-             ``acted``, never ``delivered``: what a pull request's text names is not read, and a close whose ``--pr`` is
-             a variable delivers nothing. Merged is the desktop app's word: without the app, or once it forgets the
+             the title ends with it in parentheses (« Fix the tree (wi-x, wi-y) ») and the session neither closed it
+             another way nor left it open. In doubt an item is ``acted``, never ``delivered``: an item named elsewhere in
+             a title or in a text is not read, and a close whose ``--pr`` is a variable delivers nothing. Merged is the desktop app's word: without the app, or once it forgets the
              session, nothing is delivered but what a graph proves (:func:`with_graph`);
   acted      a ``brain item`` command that writes (add, set, close, link, unlink, alias, priority) succeeded on it. The
              proof is the line the command prints once it has written (``close: wi-x [done]; then brain sync...``) in the
@@ -46,8 +46,8 @@ CMD_MAX = 20_000             # a command's characters read: a here-document may 
 UNSURE = "?"                 # a close whose pull request the command does not say
 SHELLS = ("Bash", "PowerShell")
 _ID = r"(?:wi|ms|spec)-[a-z0-9]+(?:-[a-z0-9]+)*"
-# an item a pull request names: never « spec-compliant », nor the glob « wi-x-* »
-_ITEM_RE = re.compile(r"\bwi-[a-z0-9]+(?:-[a-z0-9]+)*(?![\w*-])")
+# the items a pull request's title ends with: « ... (wi-x, wi-y) »
+_TITLED_RE = re.compile(r"\((wi-[a-z0-9]+(?:-[a-z0-9]+)*(?:,[ ]*wi-[a-z0-9]+(?:-[a-z0-9]+)*)*)\)$")
 # what `brain item` prints once it has written (brain.commands.item): the verb, the id it wrote, the status it left
 _PROOF_RE = re.compile(rf"^(?:(add|set|close): ({_ID}) \[(\w*)\]|(?:link|unlink): ({_ID}) -|alias \w+: ({_ID}) "
                        rf"answers to |validated: ({_ID}) )", re.M)
@@ -60,13 +60,12 @@ MARKS = (b"then brain sync", b"milestone: ", b"claimed  ", b"renewed  ", b'"gitO
 READERS = frozenset({"grep", "rg", "cat", "head", "tail", "sed", "awk", "less", "more", "jq", "cut", "sort", "uniq", "wc",
                      "ls", "find", "diff", "tr", "git grep", "git log", "git show", "git diff", "git blame", "gh pr view",
                      "select-string", "get-content", "select-object", "findstr", "type"})
-RUNNERS = frozenset({"python", "python3", "py", "bash", "sh", "zsh", "pwsh", "powershell", "node", "uv", "npx", "xargs", "ssh"})
-SCRIPTS = (".sh", ".py", ".ps1", ".cmd", ".bat")
+_BRAIN_RE = re.compile(r"(?:^|[\s;&|/\\(])brain(?:\.exe)?[ \t]+[a-z-]", re.M)   # brain as a program
 _WORD = r"(?:\"[^\"]*\"|'[^']*'|[^\s;&|\"'])+"   # a shell word, its quoted parts whole
-_CLOSE_RE = re.compile(rf"\bitem[ \t]+close[ \t]+({_ID})((?:[ \t]+{_WORD})*)")   # one line: the next is another command
-_PR_ARG_RE = re.compile(rf"(?:^|[ \t])--pr[ =]+({_WORD})")
-_PR_CMD_RE = re.compile(r"\bpr\s+(?:create|edit)\b")
-_TITLE_RE = re.compile(r"(?:--title|-t)[ =]+(\"(?:[^\"\\]|\\.)*\"|'[^']*'|\S+)")
+_ARGS = rf"((?:[ \t]+{_WORD})*)"          # one simple command's: the next line, or what follows ; & |, is another's
+_WROTE_RE = re.compile(rf"\bitem[ \t]+(close|set)[ \t]+({_ID}){_ARGS}")
+_PR_CMD_RE = re.compile(rf"\bgh\b[^\n;&|\"']{{0,200}}?\bpr[ \t]+(?:create|edit){_ARGS}")
+_WORD_RE = re.compile(_WORD)
 _PR_REF_RE = re.compile(r"([\w.-]+)?(?:/pull/|\s*#)(\d+)")
 _PR_URL_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 _TS_RE = re.compile(rb'"timestamp":\s*"([^"]+)"')
@@ -159,15 +158,19 @@ class Work:
 
     def __init__(self, state: dict | None = None) -> None:
         state = state if isinstance(state, dict) else {}
-        self.wrote: dict[str, str] = {str(i): str(s) for i, s in _dict(state.get("wrote")).items()}
-        self.claimed: list[str] = _ids(state.get("claimed"))
-        self.closed: dict[str, list[str]] = {str(i): _ids(p) for i, p in _dict(state.get("closed")).items()}
+        self.wrote: dict[str, str] = {str(i): str(s) for i, s in _dict(state.get("wrote")).items() if _is_id(i)}
+        self.claimed: list[str] = [i for i in _ids(state.get("claimed")) if _is_id(i)]
+        self.closed: dict[str, list[str]] = {str(i): _ids(p) for i, p in _dict(state.get("closed")).items() if _is_id(i)}
         self.opened: list[str] = _ids(state.get("opened"))
         self.titles: dict[str, list[str]] = {str(k): _ids(i) for k, i in _dict(state.get("titles")).items()}
         self._calls: dict[str, str] = {}   # a shell call waiting for its result: its command
 
     def state(self) -> dict:
-        """What the next report goes on from: the report's ``work``, its empty parts left out."""
+        """What the next report goes on from: the report's ``work``, its empty parts left out. An id that looks like a
+        secret is dropped: the report's values are scanned before it is written, its keys are not."""
+        self.wrote = {i: s for i, s in self.wrote.items() if _is_id(i)}
+        self.closed = {i: p for i, p in self.closed.items() if i in self.wrote}
+        self.claimed = [i for i in self.claimed if _is_id(i)]
         kept = {k: getattr(self, k) for k in ("wrote", "claimed", "closed", "opened", "titles")}
         return {k: v for k, v in kept.items() if v}
 
@@ -186,43 +189,46 @@ class Work:
                 self._result(self._calls.pop(str(b["tool_use_id"])), text_of(b.get("content")), rec)
 
     def _result(self, cmd: str, text: str, rec: dict) -> None:
-        cmd = cmd.replace("\\\n", " ")
+        cmd = cmd.replace("\\\n", " ").replace("`\n", " ")   # a line continued, in bash and in PowerShell
         if _may_write(cmd):
             self._wrote(cmd, text)
         done = rec.get("toolUseResult")
         git = done.get("gitOperation") if isinstance(done, dict) else None
         pr = git.get("pr") if isinstance(git, dict) else None
         if isinstance(pr, dict) and pr.get("action") in ("created", "edited") and pr.get("url"):
-            call = _PR_CMD_RE.search(cmd)
-            title = _TITLE_RE.search(cmd, call.end()) if call else None   # its own title, no other command's
+            call = _PR_CMD_RE.search(cmd.split("<<")[0])   # past a here-document, a quote may be its text's
+            title = _option(call.group(1), "--title", "-t") if call else None
             for key in pr_refs(pr["url"]):
                 self.opened += [key] if pr["action"] == "created" and key not in self.opened else []
-                self.titles.update({key: list(dict.fromkeys(_ITEM_RE.findall(title.group(1))))} if title else {})
+                named = _TITLED_RE.search(title.strip()) if title is not None else None
+                self.titles.update({key: re.split(r",[ ]*", named.group(1)) if named else []} if title is not None else {})
 
     def _wrote(self, cmd: str, text: str) -> None:
-        said = dict(_CLOSE_RE.findall(cmd))   # the closes written out: each item's own arguments
+        said = {(verb, item): args for verb, item, args in _WROTE_RE.findall(cmd)}   # those written out, with their arguments
         for verb, item, status, *others in _PROOF_RE.findall(text):
             for i in filter(None, (item, *others)):
                 self.wrote.setdefault(i, "")
-            if item and (verb != "set" or status != "done" or "status=done" in cmd):   # a set on a done item: not its end
-                self.wrote[item] = status
+            args = said.get((verb, item))
+            if item and (verb != "set" or status != "done" or "status=done" in _WORD_RE.findall(args or "")):
+                self.wrote[item] = status   # a set that prints done may only touch an item done before
             if verb == "close":
                 self.closed.pop(item, None)
-                if item not in said or (named := _PR_ARG_RE.search(said[item])):
-                    self.closed[item] = _ties(named.group(1)) if item in said else [UNSURE]
+                pr = _option(args, "--pr") if args is not None else UNSURE
+                self.closed.update({item: _ties(pr)} if pr is not None else {})
         adds = _ADD_RE.findall(cmd)
         if adds and len(_ADDED_RE.findall(text)) == len(adds):   # cut to its last line, one per add
             for i in adds:
                 self.wrote.setdefault(i, "todo")
         self.claimed += [i for i in dict.fromkeys(_CLAIM_RE.findall(text)) if i not in self.claimed]
 
-    def delivers(self, key: str) -> list[str]:
-        """The items a pull request of the session delivers once merged: those it closed with it, and those its title
-        names, unless the session closed one with another, or does not say which, or left it open. In doubt, none: a
-        coordinator skips what reads delivered."""
+    def delivers(self, key: str, opened: set[str]) -> list[str]:
+        """The items a pull request of the session (``opened``: all it opened) delivers once merged: those it closed with
+        it, and those its title ends with, unless the session closed one with another, or does not say which, or left it
+        open. In doubt, none: a coordinator skips what reads delivered."""
         ids = [i for i in self.titles.get(key, []) if i not in self.closed and self.wrote.get(i, "") in ("", "done")]
         return list(dict.fromkeys([*ids, *(i for i, ties in self.closed.items() if self.wrote.get(i) == "done"
-                                           and any(t == key or t[:1] == "#" and key.endswith(t) for t in ties))]))
+                                           and any(t == key or t[:1] == "#" and [k for k in opened if k.endswith(t)] == [key]
+                                                   for t in ties))]))
 
 
 def _ties(text: str) -> list[str]:
@@ -230,17 +236,34 @@ def _ties(text: str) -> list[str]:
     return pr_refs(text) or [f"#{n}" for n in re.findall(r"#(\d+)", text)] or [UNSURE]
 
 
+def _is_id(text) -> bool:
+    from . import secretscan
+    return isinstance(text, str) and bool(re.fullmatch(_ID, text)) and secretscan.clean_text(text)[0] == text
+
+
+def _option(args: str, *names: str) -> str | None:
+    """The value of an option among a simple command's arguments, its quotes taken off; None when it is not there. An
+    option named inside a quoted word is that word's text."""
+    words = _WORD_RE.findall(args)
+    for i, w in enumerate(words):
+        name, eq, value = w.partition("=")
+        if name in names and (eq or i + 1 < len(words)):
+            word = value if eq else words[i + 1]
+            return word[1:-1] if len(word) > 1 and word[0] == word[-1] and word[0] in "\"'" else word
+    return None
+
+
 def _may_write(cmd: str) -> bool:
-    """The command may have written an item, so that a proof line in its output is its own: a ``brain item`` write or a
-    claim, a script, a here-document (what follows it is not read), a background task's output file read later. Not a
-    command that prints what files hold, or a report (``brain sessions show --report``)."""
+    """The command may have written an item, so that a proof line in its output is its own: any but one that only prints,
+    what files hold (grep, cat, git, gh) or what a brain report says (``brain sessions show --report``). A background
+    task's output file, read later, holds the session's own command; what follows a here-document is not read."""
     from .usage_shell import commands
     if "<<" in cmd or ".output" in cmd:
         return True
     ran = commands(cmd)
-    if ran and all(c in READERS for c in ran):
+    if ran and all(c in READERS or c.split()[0] in ("gh", "git") for c in ran):
         return False
-    return bool(_WRITE_RE.search(cmd)) or any(c.split()[0] in RUNNERS or c.endswith(SCRIPTS) for c in ran)
+    return bool(_WRITE_RE.search(cmd)) or not _BRAIN_RE.search(cmd)
 
 
 def done_by(session: str, records: list[dict], prior: dict) -> Work:
@@ -298,7 +321,7 @@ def pr_items(prs: list[dict], opened: set[str], work: Work) -> list[dict]:
     """``prs``, each one the session opened (``opened``: their keys) with the ``items`` it delivers."""
     out = []
     for p in prs:
-        ids = work.delivers(_key(p)) if _key(p) in opened else []
+        ids = work.delivers(_key(p), opened) if _key(p) in opened else []
         out.append({**p, "items": ids} if ids else p)
     return out
 
@@ -323,7 +346,7 @@ def report_work(session: str, records: list[dict], sr: dict, final: str, assigne
     ``assigned`` the items its brief names, ``cited`` those its last message, its wrap-up and its commands name. The
     roles come from the work kept in ``work``, never from the earlier report's roles, but for a delivery the app may have
     forgotten since."""
-    from . import secretscan, sessions
+    from . import sessions
     prior = sessions.read_report(session)
     work, before = done_by(session, records, prior), roles_of(prior)
     brief = assigned or [i for i, r in before.items() if r == "assigned"]
@@ -333,8 +356,8 @@ def report_work(session: str, records: list[dict], sr: dict, final: str, assigne
     roles = {i: "mentioned" for i in [*given, *work.wrote, *brief, *cited]}
     roles.update(dict.fromkeys(given, "assigned") | dict.fromkeys(work.wrote, "acted"))
     roles = _raise(roles, prs, merged(host_id) if any(p.get("items") for p in prs) else set(),
-                   [i for i, r in before.items() if r == "delivered" and work.wrote.get(i, "") in ("", "done")])
-    ids = ranked({i: r for i, r in roles.items() if secretscan.clean_text(i)[0] == i})   # a key is not scanned later
+                   [i for i, r in before.items() if r == "delivered" and any(i in p.get("items", ()) for p in prs)])
+    ids = ranked({i: r for i, r in roles.items() if _is_id(i)})
     return {"items": ids, "roles": {i: roles[i] for i in ids}, "prs": prs, "work": work.state()}
 
 
