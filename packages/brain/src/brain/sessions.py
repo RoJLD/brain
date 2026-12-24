@@ -64,8 +64,8 @@ APP_GLOB = "Claude-Data/*/claude-code-sessions/*/*"
 # keys below. Every other key is never read, never copied.
 APP_KEYS = {"host_id": "sessionId", "session": "cliSessionId", "title": "title", "created": "createdAt",
             "active": "lastActivityAt", "archived": "isArchived", "turns": "completedTurns", "model": "model",
-            "effort": "effort", "branch": "branch", "detached": "lineageDetached"}
-SPAWN_KEYS = {"parent": "sessionId", "task": "taskId", "name": "name", "side": "sideSession"}
+            "effort": "effort", "branch": "branch", "detached": "lineageDetached", "exempt": "autoArchiveExempt"}
+SPAWN_KEYS = {"parent": "sessionId", "task": "taskId", "name": "name", "side": "sideSession", "fork": "userFork"}
 HOST_RE = re.compile(r"^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LOCAL_RE = re.compile(r"\blocal_[0-9a-f][0-9a-f-]{7,35}\b")
 MODEL_WINDOW = 1_000_000  # a master without a brief: the model's window (892k reached without compaction, §3.2)
@@ -201,7 +201,8 @@ def app_work(host_id: str) -> dict | None:
     """What a session leaves open, from its own app file (the guard's archive case, brain.guards.archive):
     ``{prs: [(repo, number, state)], cwd}``, each PR's state as the app last saw it, upper case (OPEN, MERGED, CLOSED;
     '' when missing, and an entry that is not a mapping is ('', '', '')), ``cwd`` its folder ('' when missing),
-    ``folders`` its cwd and, when the file has one, its ``worktreePath`` (the folder the app removes); None
+    ``folders`` its cwd and, when the file has one, its ``worktreePath``, ``worktree`` that ``worktreePath`` alone, the
+    one folder the app removes with the session (None when the file has none, '' when it cannot be read); None
     when the file cannot be read, names another id, or its prs is not a list. Only these keys are read, never a text."""
     f = app_file(host_id)
     try:
@@ -220,7 +221,8 @@ def app_work(host_id: str) -> dict | None:
     folders = [cwd if isinstance(cwd, str) else ""]
     if wt is not None:   # the worktree the app removes, when it says so: checked too
         folders.append(wt if isinstance(wt, str) else "")
-    return {"prs": out, "cwd": folders[0], "folders": list(dict.fromkeys(folders))}
+    return {"prs": out, "cwd": folders[0], "folders": list(dict.fromkeys(folders)),
+            "worktree": None if wt is None else folders[-1]}
 
 
 def _stat(f: Path) -> list | None:

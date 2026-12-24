@@ -3467,6 +3467,11 @@ and takes the other verdicts out; in an agent's
 session `brain refresh` and `brain release apply` pull the engine clone at `auto` only. A gesture of the owner's
 terminal stays refused to a session at every level.
 
+**The archive's scope** (wi-brain-archive-auto-never-seen): `automation.archive_scope` at `chain` lets a coordinator
+archive the finished sessions of the coordinators it relieved too, inside the same conditions; by default,
+`children`, only those it started and its predecessor
+([docs/automation.md](docs/automation.md#the-archives-scope), [docs/guards.md](docs/guards.md#the-archive-case)).
+
 **The machine's token** (`brain.tokenguard`, [docs/guards.md](docs/guards.md#the-machines-token)): under config.json
 `guards.refuse_token_read: true` (off by default), the owner guard (check `token`) refuses a session's `Read`, `Grep`,
 tool edit or shell call that reaches `<BRAIN_HOME>/ipc/token` (or `$BRAIN_IPC_TOKEN_FILE`), as it refuses `brain ipc

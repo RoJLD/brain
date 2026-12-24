@@ -383,7 +383,7 @@ def test_the_pull_requests_a_point_names_are_read_from_its_raw_text(known):
     n = note("## Left\n- acme/x#12: the review\n- [the page](https://github.com/acme/y/pull/7/files) and acme/x#12\n"
              "- #9, brain #480, v1/x#y, issues https://github.com/acme/x/issues/3\n", known)
     assert [p.prs for p in n.points] == [(("acme/x", "12"),), (("acme/x", "12"), ("acme/y", "7")), ()]
-    assert kinds(n) == ["unresolved"] * 3   # the check itself asks nobody: only the gate reads their state
+    assert [p.kind for p in n.points] == ["unresolved"] * 3   # the check itself asks nobody: only the gate reads their state
     assert "prs" not in leftovers.report([n])["notes"][0]["points"][0]   # leftovers/v1 as it was
 
 

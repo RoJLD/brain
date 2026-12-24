@@ -247,6 +247,20 @@ def _registry_settings(root: Path | None) -> list[Setting]:
     ]
 
 
+def _archive_scope(root: Path | None) -> Setting:
+    """Whose finished sessions a coordinator archives without the owner's card (automation.archive_scope)."""
+    from . import automation
+    cfg = config.load(root)
+    s = automation.resolve_scope(*automation.layers(cfg))
+    level = automation.one(automation.SCOPE_GESTURE, cfg).level
+    key = f"{automation.KEY}.{automation.SCOPE_KEY}"
+    return Setting("permissions", key, f"{s.level} ({automation.SCOPE_GESTURE} at level {level})",
+                   f"{cfg.file or 'no ' + config.FILE} {key}" if s.source == "config" else
+                   f"{automation.machine_file()}" if s.source == "machine" else "the engine's default",
+                   f"a PR that sets {key} in config.json ({' or '.join(automation.SCOPES)}), the owner's to merge; "
+                   f"brain automation explain {automation.SCOPE_GESTURE} says why", default=automation.SCOPES[0])
+
+
 def permission_settings(root: Path | None = None) -> list[Setting]:
     from . import permissions
     f = permissions.permissions_file(root)
@@ -260,6 +274,7 @@ def permission_settings(root: Path | None = None) -> list[Setting]:
         Setting("permissions", "claude settings", str(permissions.claude_home() / "settings.json"),
                 "the user level: engine, global, profile, machine",
                 "a plan only: brain permissions render --level user; install.ps1 -Apply, the owner's, writes it"),
+        _archive_scope(root),
     ]
 
 

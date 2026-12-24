@@ -65,6 +65,9 @@ _FENCE = re.compile(r"^ {0,3}(```|~~~)")
 _CHECK = re.compile(r"^\[( |x|X)\][ \t]+")
 _TOKEN = re.compile(r"(?<![\w/.\\-])((?=[a-z0-9_.]*-)[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)+)(?![\w/\\-])")
 _PROP = re.compile(r"(?<![\w-])([a-z][a-z0-9]*(?:-[a-z0-9]+)+)[ \t]+`?props\.([A-Za-z_][\w]*)")
+# a pull request as a point names it: owner/repo#N, or its address on GitHub (read before a link's target is dropped)
+_PR = re.compile(r"(?<![\w./-])([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)#(\d+)\b|"
+                 r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)/pull/(\d+)\b")
 _NOW = re.compile(r"^now\b[ \t]*(?:[:—–-]|$|\()", re.IGNORECASE)
 _NONE = re.compile(r"^none\.?$", re.IGNORECASE)
 # a node's id in a store's YAML: block (``- id: x``, ``  id: x``) or flow (``{id: x, ...}``), quoted or not
@@ -89,6 +92,8 @@ class Point:
     props: list[str] = field(default_factory=list)     # the "<id> props.<key>" it claims, each found set
     why: str = ""     # why it is unresolved
     shape: str = ""   # a Left point not in the v1 shape (its id, now or none first): advice, never an error
+    # the pull requests it names, (repo, number) each once; no annotation, so no field: leftovers/v1's JSON is unchanged
+    prs = ()
 
 
 @dataclass
@@ -250,6 +255,7 @@ def _clean(text: str) -> str:
 def classify(section: str, line: int, text: str, ticked: bool, known: Known) -> Point:
     words = _clean(text)
     p = Point(section, line, words[:300])
+    p.prs = tuple(sorted({(a or c, b or d) for a, b, c, d in _PR.findall(text)}))
     head = words.lstrip("~ ").strip()
     if _NONE.match(head):
         p.kind = "none"
@@ -280,6 +286,12 @@ def classify(section: str, line: int, text: str, ticked: bool, known: Known) -> 
             head.startswith(i) for i in p.ids):
         p.shape = "a Left point starts with its id (leftovers/v1)"
     return p
+
+
+def names_only_prs(p: Point) -> bool:
+    """Whether an unresolved point names nothing but pull requests: no node, no unknown id, no prop. Once each is
+    merged or closed nothing is left of it (the archive gate, brain.guards.leftovers_of, asks GitHub)."""
+    return p.kind == "unresolved" and bool(p.prs) and not (p.ids or p.unknown or p.props)
 
 
 def parse(text: str, known: Known, path: str = "") -> Note:

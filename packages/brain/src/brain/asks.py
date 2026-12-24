@@ -11,6 +11,8 @@ waits on:
   notice started (a child's report, a background task's end, the app's reminder) leaves the question pending, since a
   session rarely asks again what it asked before (a coordinator's question was seen to stay unanswered over three
   such turns);
+- a wrap-up whose question only offers the session's own archive (the app's mark: its one action is ``archive``, and
+  it is not ``blocked``; never its words) is one without a question: it waits on nothing, and hides no earlier one;
 - a question tool's call sets it, its answer (the tool's result) clears it;
 - a turn with no wrap-up whose last line is a question sets it (``closing``), in an interactive session only: a
   session every prompt of which a program wrote (``turnOrigin`` ``sdk``) asks no one;
@@ -55,7 +57,7 @@ PROGRAM_ORIGINS = ("sdk",)   # a prompt a program wrote (claude -p, an SDK run):
 COMPACT = "This session is being continued from a previous conversation"
 TAILS = (256 * 1024, 4 * 1024 * 1024, 64 * 1024 * 1024)   # the tails read before the whole file, in bytes
 TEXT_MAX = 600   # a question kept, at most (characters)
-CACHE_V = 1
+CACHE_V = 2   # 2: a wrap-up that only offers the archive is no question
 _REMINDER_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
 _QUESTION_END = ("?", "？")
 _MARKS = tuple(m.encode() for m in (WRAP_UP, *ASK_TOOLS))   # the tools whose call the reader follows
@@ -130,6 +132,14 @@ def closing_question(text: str) -> str:
         return ""
     last = lines[-1].rstrip("*_` ")
     return lines[-1] if last.endswith(_QUESTION_END) else ""
+
+
+def offers_archive(inp: dict) -> bool:
+    """Whether a wrap-up's question only offers the session's own archive: its one action is the app's ``archive`` (a
+    second button, or a reply, is a question to answer), and the session does not say it is blocked."""
+    actions = inp.get("actions")
+    return isinstance(actions, list) and len(actions) == 1 and isinstance(actions[0], dict) and \
+        actions[0].get("action") == "archive" and not inp.get("blocked")
 
 
 class _Reader:
@@ -222,6 +232,8 @@ class _Reader:
         """A wrap-up: its question (or its blocked recap) waits; without one, it clears only a relayed answer's turn."""
         self.turn_wrap = True
         ask, blocked, recap = str(inp.get("ask") or ""), bool(inp.get("blocked")), str(inp.get("recap") or "")
+        if offers_archive(inp):
+            ask = ""
         if ask or blocked:
             self._set({"kind": "wrap-up", "text": cut(ask or recap), "at": at, "blocked": blocked,
                        "recap": cut(recap, 300)})

@@ -18,6 +18,12 @@ whose ``v`` this engine does not know, and a machine file that cannot be read or
 every gesture read manual. An id the catalogue does not hold is ignored (an older engine reading a newer config), a
 note of ``brain config --check``; a retired id too.
 
+**The archive's scope** (:data:`SCOPE_KEY`, ``archive_scope``; wi-brain-archive-auto-never-seen): beside ``levels``, whose
+finished sessions a coordinator may archive (brain.guards.archive): ``children``, its own, the default; ``chain``, also
+those of the coordinators it relieved. Read through the same layers (:func:`resolve_scope`): config.json, never wider
+than the config.json found without ``$BRAIN_CONFIG``, then the machine file, which only narrows it; what cannot be read,
+or no scope this engine knows, reads ``children``.
+
 The guards read it (wi-brain-automation-guard, S3: :func:`enforce`, :func:`native_rules`; the block before
 :data:`CARD_MODES`). ``brain automation list`` and ``brain automation explain`` print it. Standard library only (brain.config and brain.paths imported when the
 caller gives no data), so that the guard hook may import it.
@@ -36,7 +42,10 @@ KEY = "automation"            # config.json's section
 SECTION_V = 1                 # the section's version, and the machine file's: one shape for both
 MACHINE_FILE = "automation.json"   # <BRAIN_HOME>/automation.json: this machine's lowering
 SOURCES = ("default", "config", "machine")   # where a level comes from (brain automation list's source)
-_KNOWN_KEYS = ("v", "levels")
+SCOPE_KEY = "archive_scope"   # the section's key: whose finished sessions a coordinator archives
+SCOPES = ("children", "chain")   # from the narrowest, the default (today's)
+SCOPE_GESTURE = "session-archive"   # the gesture it bounds
+_KNOWN_KEYS = ("v", "levels", SCOPE_KEY)
 
 
 @dataclass
@@ -49,6 +58,7 @@ class Layer:
     error: str = ""
     notes: list[str] = field(default_factory=list)
     present: bool = False           # the file or section exists
+    scope: str | None = None        # its archive_scope (one it does not know: the narrowest), None when it has none
 
 
 @dataclass(frozen=True)
@@ -113,6 +123,11 @@ def parse(data, name: str, where: str) -> Layer:
         what = _issue(gid, level)[1]
         if what:
             layer.notes.append(f"{label}.levels {gid!r}: {what}")
+    if SCOPE_KEY in data:
+        asked = data[SCOPE_KEY]
+        layer.scope = asked if isinstance(asked, str) and asked in SCOPES else SCOPES[0]
+        if layer.scope != asked:
+            layer.notes.append(f"{label}.{SCOPE_KEY}: {asked!r} is no scope ({', '.join(SCOPES)}): it reads {SCOPES[0]}")
     return layer
 
 
@@ -240,6 +255,36 @@ def resolve(cfg=None, anchor=None, machine: Layer | None = None) -> dict[str, Re
     """{gesture id: :class:`Resolved`} for every gesture of the catalogue, in its order (:func:`layers`' arguments)."""
     config, held, mach = layers(cfg, anchor, machine)
     return {a.id: resolve_one(a, config, held, mach) for a in gestures.CATALOGUE}
+
+
+def resolve_scope(config: Layer, anchor: Layer | None, machine: Layer) -> Resolved:
+    """The archive's scope through the three layers (:func:`layers`), its ``level`` one of :data:`SCOPES`: config.json's,
+    never wider than the anchor's nor the machine file's; a layer that cannot be read reads the narrowest."""
+    scope, source, steps = SCOPES[0], "default", [f"the engine's default: {SCOPES[0]}"]
+    if config.error or config.scope is not None:
+        scope, source = SCOPES[0] if config.error else config.scope, "config"
+        steps.append(f"config.json ({config.where}): " + (f"cannot be read, {scope}" if config.error else scope))
+    for layer, name, src in ((anchor, "the config.json found without BRAIN_CONFIG", "config"),
+                             (machine, "the machine file", "machine")):
+        if layer is None:
+            continue
+        held = SCOPES[0] if layer.error or (layer is anchor and layer.scope is None) else layer.scope
+        if held is not None and SCOPES.index(held) < SCOPES.index(scope):
+            scope, source = held, src
+            steps.append(f"{name} ({layer.where or 'none'}): " + ("cannot be read, " if layer.error else "") +
+                         f"{held}, narrows it")
+        elif held is not None and SCOPES.index(held) > SCOPES.index(scope):
+            steps.append(f"{name} ({layer.where}): {held}, wider than {scope}: ignored (it may only narrow)")
+    return Resolved(SCOPE_KEY, scope, source, tuple(steps))
+
+
+def archive_scope(cfg=None) -> str:
+    """Whose finished sessions a coordinator archives here (:data:`SCOPES`); the narrowest when the layers cannot be
+    read at all (what the guard reads never raises)."""
+    try:
+        return resolve_scope(*layers(cfg)).level
+    except Exception:  # noqa: BLE001 - an engine bug or a file system error widens nothing
+        return SCOPES[0]
 
 
 def one(gesture_id: str, cfg=None) -> Resolved:
@@ -416,6 +461,10 @@ def explain(gesture_id: str | None = None, cfg=None, anchor=None, machine: Layer
                     "ceiling": a.ceiling, "floor": a.floor or None, "locked": bool(a.floor), "runs": a.runs,
                     "config": config.levels.get(a.id), "machine": mach.levels.get(a.id),
                     "steps": list(r.steps), "enforced": enforcement(a, r.level)})
+        if a.id == SCOPE_GESTURE:
+            s = resolve_scope(config, held, mach)
+            out[-1]["scope"] = {"key": f"{KEY}.{SCOPE_KEY}", "value": s.level, "source": s.source,
+                                "default": SCOPES[0], "allowed": list(SCOPES), "steps": list(s.steps)}
     lay = [x for x in (config, held, mach) if x is not None]
     return {"v": gestures.CATALOGUE_V, "section_v": SECTION_V, "levels": list(gestures.LEVELS),
             "layers": [{"name": x.name, "where": x.where or None, "present": x.present, "error": x.error or None,

@@ -187,7 +187,7 @@ is read through a closed list of keys:
 - **the desktop app's session metadata** (`$LOCALAPPDATA/Claude-Data/*/claude-code-sessions`, read by the session
   tree, the governor, `brain tidy` and the SessionStart capture): `sessionId`, `cliSessionId`, `title`, `createdAt`,
   `lastActivityAt`, `isArchived`, `completedTurns`, `model`, `effort`, `branch`, `lineageDetached`, `prs` (counted),
-  `cwd`, and in `spawnedFrom` its `sessionId`, `taskId`, `name` and `sideSession`. The keys that hold texts
+  `cwd`, `autoArchiveExempt`, and in `spawnedFrom` its `sessionId`, `taskId`, `name`, `sideSession` and `userFork`. The keys that hold texts
   (`lastTurnReport`, `pendingSystemReminder`, `promptAppendSnapshot`, `remoteMcpServersConfig`, `spawnSeed`, and an
   e-mail address in most files) are never read and never reach a store: a test of the engine holds every reader to
   the list and scans what they write;

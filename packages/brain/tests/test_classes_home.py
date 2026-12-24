@@ -203,7 +203,7 @@ def test_the_json_view_names_the_defaults_and_the_sources(brain, capsys):
     assert classes.main(brain.root) == 0
     out = capsys.readouterr().out
     assert "usage          sealed        $BRAIN_HOME/usage                  by default (undeclared)" in out
-    assert "source app-sessions: $LOCALAPPDATA/Claude-Data/*/claude-code-sessions: read only, 14 key(s)" in out
+    assert "source app-sessions: $LOCALAPPDATA/Claude-Data/*/claude-code-sessions: read only, 15 key(s)" in out
 
 
 # --- the desktop app's session metadata: a source read through a closed list of keys ----------------------------------

@@ -157,6 +157,24 @@ at every level.
 
 ## The gestures
 
+### The archive's scope
+
+`automation.archive_scope`, beside `levels`, says whose finished sessions a coordinator archives:
+
+| Value | Whose |
+|---|---|
+| `children` (the default, as before the key) | those it started, and its predecessor at a hand-over |
+| `chain` | also those started by a coordinator it relieved, through any number of hand-overs |
+
+It widens the family, never a condition (docs/guards.md « The archive case »), and the level of `session-archive`
+still says who confirms: `chain` spares the card at `auto` only. It is the owner's, like the levels: `brain config set`
+refuses it, their merge of config.json sets it. It is read through the same layers: a config.json that `$BRAIN_CONFIG`
+names never widens it, the machine file only narrows it (`{"v": 1, "archive_scope": "children"}`), and a file that
+cannot be read, or a value this engine does not know, reads `children`. `brain automation explain session-archive`,
+`brain config --keys` and the cockpit's settings (Permissions) show it.
+
+### The gestures
+
 The Commands column is each gesture's `commands`, the engine's commands that run it; a gesture the app runs (an
 archive, Remote Control, a merge, a workflow) or the owner does outside the engine has none. Its conditions are in
 `brain automation list`. The guard holds `session-archive`'s and `handover-remote-control`'s conditions

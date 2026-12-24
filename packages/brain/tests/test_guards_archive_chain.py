@@ -298,11 +298,12 @@ def test_a_wait_it_cannot_read_is_no_pass(chain, monkeypatch, reader):
 
 def test_the_gate_and_the_chain_case_read_the_waits_once(chain, monkeypatch):
     seen = []
-    real = guards._waits_read
-    monkeypatch.setattr(guards, "_waits_read", lambda t: seen.append(t) or real(t))
+    for name in ("_waits_read", "_leftovers_read"):
+        monkeypatch.setattr(guards, name, lambda t, name=name, real=getattr(guards, name): seen.append(name) or real(t))
     monkeypatch.setattr(guards, "archive_waits_on", lambda cfg=None: True)
+    monkeypatch.setattr(guards, "archive_leftovers_mode", lambda cfg=None: "refuse")
     allowed(chain, K)
-    assert seen == [K]
+    assert seen == ["_waits_read", "_leftovers_read"]
 
 
 # --- Remote Control off, the same scope ---
