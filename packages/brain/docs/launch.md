@@ -127,7 +127,7 @@ Yours, in order (each typed by you, on this machine)
   todo     linger: lingering off for ada: the timers would stop with your last session
            sudo loginctl enable-linger ada
   todo     github: the login here reaches the whole account: a fine-grained token you create at ...
-           (unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "stty echo" EXIT; stty -echo; while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; case $(gh api -i user) in *X-Oauth-Scopes*) echo "login: the WHOLE account";; HTTP/?.?" 200"*) echo "login: a fine-grained token";; *) echo "login: not known";; esac)
+           (unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "stty echo" EXIT; trap "" TSTP; stty -echo; while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; case $(gh api -i user) in *X-Oauth-Scopes*) echo "login: the WHOLE account";; HTTP/?.?" 200"*) echo "login: a fine-grained token";; *) echo "login: not known";; esac)
   ...
 The brain's (brain launch --apply)
   waits    clones: to clone into /srv/code: lab; after the GitHub login
@@ -241,11 +241,13 @@ tool slow, down or answering something else: never taken for done) or `failed`.
     step says how many others the token reads, never which.
   - Either cut the token's list on its GitHub page, which needs no new paste, or declare the project the machine does
     hold.
-  - A login in `GH_TOKEN` or `GITHUB_TOKEN` is read too, since `gh` takes it first: pasting a token does not change it,
-    take the variable out of your login file.
+  - A checkout whose remote still has a repo's old name counts that repo as another: give it the new URL first
+    (`git remote set-url origin URL`).
+  - A login in `GH_TOKEN` or `GITHUB_TOKEN` is read too, since `gh` and git take it first. Pasting a token does not
+    change it: the step then asks you to take the variable out.
   - Public repos are not counted, not even one the token may write: any login reads them.
-  - The step is `unknown` when GitHub does not say what the token reads, and when the registry's remote does not name a
-    repo on github.com (an ssh alias, another host): there is nothing to compare with.
+  - The step is `unknown` when GitHub does not say what the token reads, and when the repos in question may be the
+    machine's: a checkout whose remote names no repo on github.com (an ssh alias, another host) may be any of them.
   - A login that works clones, whatever is left to do about it.
 - **What it reads of the login.** `brain launch` does not read, store or print the token `gh` holds. It asks GitHub
   through `gh` (`gh api -i rate_limit`) and reads two headers of the answer: an account's login has scopes, a

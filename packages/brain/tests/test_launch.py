@@ -451,13 +451,21 @@ def test_the_login_of_a_variable_does_not_hide_the_one_gh_holds(box):
     on_github(box)
     t = box["tools"]
     t.helper, t.reads = True, listed(*MINE)
-    for held, given, state, says in (((0, ACCOUNT, ""), (0, TOKEN, ""), "todo", "the login here reaches the whole account"),
-                                     ((0, TOKEN, ""), (0, ACCOUNT, ""), "todo", "the login of GH_TOKEN, set in this shell"),
-                                     ((0, TOKEN, ""), (0, TOKEN, ""), "done", "a limited token"),
-                                     ((4, "", NO_LOGIN), (0, TOKEN, ""), "done", "a limited token")):   # a container's
+    good, wide, dead, none = (0, TOKEN, ""), (0, ACCOUNT, ""), (1, "", "gh: Bad credentials (HTTP 401)"), (4, "", NO_LOGIN)
+    drop, paste = "unset GH_TOKEN", launch.TYPE_TOKEN       # the paste leaves the variable where it is: no gesture for it
+    for held, given, state, says, commands, clones in (
+            (wide, good, "todo", "the login here reaches the whole account", [paste], "todo"),
+            (good, wide, "todo", "the login of GH_TOKEN, set in this shell", [drop], "todo"),
+            (good, dead, "todo", "refuses the login of GH_TOKEN", [drop], "waits"),        # git takes GH_TOKEN first
+            (dead, good, "todo", "refuses the login here", [paste], "todo"),
+            (none, wide, "todo", "take GH_TOKEN out", [drop, paste], "todo"),
+            (good, good, "done", "a limited token", [], "todo"),
+            (none, good, "done", "a limited token", [], "todo")):                          # a container's
         t.gh, t.gh_env = held, given
-        s = launch._github(ctx(box, GH_TOKEN=SECRET, GH_HOST="git.example.com"))
-        assert s.state == state and says in s.line and SECRET not in s.line, s.line
+        c = ctx(box, GH_TOKEN=SECRET, GH_HOST="git.example.com")
+        s = launch._github(c)
+        assert s.state == state and says in s.line and s.commands == commands, s.line
+        assert SECRET not in s.line and launch._clones(c).state == clones
 
 
 @pytest.mark.parametrize("origin", [
@@ -465,7 +473,7 @@ def test_the_login_of_a_variable_does_not_hide_the_one_gh_holds(box):
     "ssh://git@github.com/ada/reg.git", "ssh://git@ssh.github.com:443/ada/reg.git"])
 def test_the_machine_s_repos_are_known_from_any_form_of_remote(box, origin):
     run_git(box["repos"] / "reg", "remote", "set-url", "origin", origin)
-    assert launch.github_repos(ctx(box)) == ["ada/reg", "ada/lab", "ada/engine"]
+    assert launch.github_repos(ctx(box)) == (["ada/reg", "ada/lab", "ada/engine"], 0)
 
 
 def test_a_checkout_s_own_remote_says_which_repo_it_is(box):
@@ -475,16 +483,23 @@ def test_a_checkout_s_own_remote_says_which_repo_it_is(box):
     run_git(box["repos"] / "lab", "remote", "add", "origin", "https://github.com/org/lab-two.git")
     box["tools"].gh, box["tools"].helper, box["tools"].reads = (0, TOKEN, ""), True, listed("ada/reg", "org/lab-two")
     c = ctx(box)
-    assert launch.github_repos(c) == ["ada/reg", "org/lab-two", "ada/engine"]
+    assert launch.github_repos(c) == (["ada/reg", "org/lab-two", "ada/engine"], 0)
     assert launch._github(c).state == "done"
 
 
-def test_repos_that_cannot_be_named_are_not_said_to_be_others(box):
-    """The registry's remote is an ssh alias, or not on GitHub: nothing to compare the token's list with."""
-    run_git(box["repos"] / "reg", "remote", "set-url", "origin", "git@work-alias:ada/reg.git")
-    box["tools"].gh, box["tools"].helper, box["tools"].reads = (0, TOKEN, ""), True, listed(*OTHERS)
-    s = launch._github(ctx(box))
-    assert s.state == "unknown" and "is not known" in s.line and "hidden" not in s.line
+def test_a_repo_that_cannot_be_named_may_be_any_of_the_token_s(box):
+    """A remote that is an ssh alias, or on another host: the token is not said to read others for it, nor done."""
+    on_github(box)
+    run_git(box["repos"], "init", "-q", "lab")
+    run_git(box["repos"] / "lab", "remote", "add", "origin", "git@work-alias:ada/lab.git")
+    box["tools"].gh, box["tools"].helper = (0, TOKEN, ""), True
+    for names, state, says in ((("ada/reg", "ada/lab"), "unknown", "reads 1 private repo(s) that may be this machine's"),
+                               (("ada/reg", "ada/lab", "ada/hidden"), "todo", "reads 1 or more private repo(s) that are not"),
+                               (("ada/reg",), "done", "no other private repo")):
+        box["tools"].reads = listed(*names)
+        s = launch._github(ctx(box))
+        assert s.state == state and says in s.line and "hidden" not in s.line, s.line
+    assert launch.github_repos(ctx(box)) == (["ada/reg", "ada/engine"], 1)
 
 
 def test_a_linux_pc_that_says_nothing_is_told_how_to_say_it_is_the_owner_s(box):
@@ -594,37 +609,42 @@ def test_the_line_says_which_login_is_in_place(terminal, answer, refused, says):
 
 @pytest.mark.skipif(os.name != "posix", reason="a terminal of the test's own (pty)")
 def test_a_terminal_shows_nothing_of_what_is_pasted(terminal):
-    """A short wrong paste, then one longer than the terminal's own buffer (4096 bytes), then the token."""
+    """The line pasted in an interactive bash, then a short wrong paste, one longer than the terminal's own buffer (4096
+    bytes), and Ctrl-Z (to go and make the token) before the token."""
+    import fcntl
     import pty
     import select
+    import struct
     import termios
     import time
     (terminal.top / "bin" / "stty").unlink()
     (terminal.top / "bin" / "stty").symlink_to(shutil.which("stty"))
     ours, theirs = pty.openpty()
-    p = subprocess.Popen([terminal.bash, "-c", launch.TYPE_TOKEN], stdin=theirs, stdout=theirs, stderr=theirs,
-                         env=terminal.env, start_new_session=True)
-    long, end = 100, time.monotonic() + 40
-    shown, asked = b"", 0
+    fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 4000, 0, 0))        # the line shown on one row
+    p = subprocess.Popen([terminal.bash, "--norc", "--noprofile", "-i"], stdin=theirs, stdout=theirs, stderr=theirs,
+                         env={**terminal.env, "PS1": "READY ", "TERM": "dumb"}, start_new_session=True,
+                         preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    asks, shown, end = b"(nothing shows)", b"", time.monotonic() + 40
     try:
-        for text, tries in (("ghp_made_up\n", 1), ("a made_up line of a file pasted whole, not a token\n" * long, long),
-                            (f"{SECRET}\n", 1), ("", 0)):
-            wanted = (b"(nothing shows)", asked + 1) if text else (b"login: ", 1)
-            while shown.count(wanted[0]) < wanted[1]:
-                assert select.select([ours], [], [], max(0, end - time.monotonic()))[0], f"never said again: {shown!r}"
+        for text, after, times in (                         # what is typed, once this was seen so many times
+                (f"{launch.TYPE_TOKEN}\n", b"READY ", 1),
+                ("ghp_made_up\n", asks, 2),                 # once in the line itself
+                ("a made_up line of a file pasted whole, not a token\n" * 100, asks, 3),
+                (f"\x1a{SECRET}\n", asks, 103),
+                ("exit\n", b"login: a fine-grained token\r\n", 1)):
+            while shown.count(after) < times:
+                assert select.select([ours], [], [], max(0, end - time.monotonic()))[0], f"never said: {after!r} {shown!r}"
                 shown += os.read(ours, 65536)
-            while text and termios.tcgetattr(theirs)[3] & termios.ECHO:
+            while after == asks and termios.tcgetattr(theirs)[3] & termios.ECHO:
                 assert time.monotonic() < end, "what is typed would show"
                 time.sleep(0.01)
             os.write(ours, text.encode())
-            asked += tries
-        assert p.wait(timeout=30) == 0 and termios.tcgetattr(theirs)[3] & termios.ECHO      # the echo is back
+        p.wait(timeout=30)
     finally:
         p.kill()
         os.close(ours)
         os.close(theirs)
-    assert b"made_up" not in shown and b"login: a fine-grained token" in shown
-    assert terminal.calls() == [f"login [{SECRET}]", "setup-git"]
+    assert b"made_up" not in shown and terminal.calls() == [f"login [{SECRET}]", "setup-git"]
 
 
 def test_the_token_s_line_is_the_same_wherever_it_is_printed():

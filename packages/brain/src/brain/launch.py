@@ -74,9 +74,10 @@ APPLY_S = 900.0       # the same, applied
 # account. The echo stays off between two tries too (a long wrong paste would show there). gh stores nothing while a
 # token is in the environment, and follows GH_HOST. Then the login in place is read back, by a question GitHub answers
 # to nobody unknown: an account's login has a scopes header (gh writes it X-Oauth-Scopes; GitHub names it X-OAuth-Scopes
-# in every answer). In a subshell, which keeps nothing. preflight.sh and docs/launch.md print the same line (a test
-# compares them); no apostrophe in it: the record line quotes it.
-TYPE_TOKEN = ('(unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "stty echo" EXIT; stty -echo; '
+# in every answer). In a subshell, which keeps nothing; Ctrl-Z is left out: the shell would put the echo back, and fg
+# would not take it off again. preflight.sh and docs/launch.md print the same line (a test compares them); no apostrophe
+# in it: the record line quotes it.
+TYPE_TOKEN = ('(unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "stty echo" EXIT; trap "" TSTP; stty -echo; '
               'while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; '
               'case $T in github_pat_*) break;; esac; done; '
               'printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; '
@@ -321,27 +322,29 @@ def _headers(out: str) -> tuple[int | None, dict[str, str]]:
     return int(m.group(1)), {k.strip().lower(): v.strip() for k, sep, v in (ln.partition(":") for ln in rest) if sep}
 
 
-def github_repos(c: Ctx) -> list[str]:
-    """The GitHub repos (owner/name) this machine works on, the registry's own and its recipe's: a checkout that is here
-    by its own remote, one still to clone by the remote brain projects clone would give it."""
+def github_repos(c: Ctx) -> tuple[list[str], int]:
+    """(the GitHub repos, owner/name, this machine works on: the registry's own and its recipe's, a checkout that is here
+    by its own remote, one still to clone by the remote brain projects clone would give it; how many more it holds whose
+    remote names none on github.com: an ssh alias, another host, no remote)."""
     from . import projectclone
     try:
         plan = projectclone.plan(c.root, cfg_data=c.cfg.data, names=list(c.recipe.projects))
     except (projectclone.RootError, OSError):
-        return []
-    urls = [plan.origin]
+        return [], _PAGE   # none can be named
+    urls = [plan.origin] if plan.origin else []
     for t in plan.targets:   # a path declared absolute has none in the plan: it is where the registry says
         where = Path(t.path) if t.path else (plan.registry or c.root) / os.path.expanduser(t.rel)
         urls.append((projectclone._origin(where) if where.is_dir() else "")
-                    or (projectclone.sibling_remote(plan.origin, where.name) if t.path else ""))
-    return list(dict.fromkeys(m.group("slug") for u in urls if (m := _GITHUB.match(projectclone.redact(u)))))
+                    or (projectclone.sibling_remote(plan.origin, where.name) if t.path else "") or t.rel)
+    found = {u: _GITHUB.match(projectclone.redact(u)) for u in urls}
+    return list(dict.fromkeys(m.group("slug") for m in found.values() if m)), sum(1 for m in found.values() if not m)
 
 
 def _github(c: Ctx) -> Step:
     want = c.recipe.github or ("login" if c.windows else "")
     token = want == "token" or (not want and not c.windows)
     mine = github_repos(c)
-    repos = ", ".join(mine) or "this machine's repos"
+    repos = ", ".join(mine[0]) or "this machine's repos"
     # the token never shows as it is typed: read -s on POSIX, gh's own masked prompt on Windows
     how = ([TYPE_TOKEN] if token and not c.windows else ["gh auth login", "gh auth setup-git"])
     make = (f"a fine-grained token you create at {TOKEN_PAGE}: an expiry, only {repos}, Contents and Pull requests "
@@ -350,7 +353,10 @@ def _github(c: Ctx) -> Step:
             "your GitHub login, typed by you")
 
     c.logged = False
-    state, line, rc = _login(c, want, mine)
+    state, line, rc, variable, alone = _login(c, want, mine)
+    if variable:   # pasting a token leaves the variable where it is, and gh takes it first
+        make = f"take {variable} out of what sets it (your login file, say)" + (f"; then {make}" if alone else "")
+        how = [f"Remove-Item Env:{variable}" if c.windows else f"unset {variable}", *(how if alone else [])]
     if c.which("gh") is None:   # its install first: stage 0 prints it, an optional tool missing being no error there
         stage0 = _stage0(c)
         how = [*([c.typed(stage0)] if stage0 else []), *how]
@@ -378,42 +384,48 @@ def _ask_gh(c: Ctx, gh: str, env: Mapping[str, str], *words: str) -> tuple[int |
                                                "GH_TELEMETRY": "0", "GH_NO_UPDATE_NOTIFIER": "1"})
 
 
-def _others(c: Ctx, gh: str, env: Mapping[str, str], mine: list[str]) -> tuple[str, str]:
-    """(what the token reads beyond ``mine``, this machine's repos, '' for nothing; why it is not known, '' when it is).
-    One call, one page: GitHub's list of the private repos the token reads, its length first, so that an answer cut short
-    or of another shape is never an empty list. How many are others is said, never which. A public repo is read by any
-    login: none is counted, not even one the token may write."""
+def _others(c: Ctx, gh: str, env: Mapping[str, str], mine: tuple[list[str], int]) -> tuple[str, str]:
+    """(what the token reads beyond ``mine``, this machine's repos (:func:`github_repos`), '' for nothing; why it is not
+    known, '' when it is). One call, one page: GitHub's list of the private repos the token reads, its length first, so
+    that an answer cut short or of another shape is never an empty list. How many are others is said, never which. A
+    repo of the machine's that cannot be named may be any one of the list. A public repo is read by any login: none is
+    counted, not even one the token may write."""
     rc, out, _, why = _ask_gh(c, gh, env, f"user/repos?visibility=private&per_page={_PAGE}", "--jq",
                               "arrays | length, .[].full_name")
     count, *names = out.splitlines() or [""]
     if rc != 0 or count != str(len(names)) or not all(_SLUG.fullmatch(n) for n in names):   # nothing of it is shown
         return "", why or f"GitHub did not say which private repos the token reads (exit {rc})"
-    if names and not mine:
-        return "", ("which repos on GitHub are this machine's is not known (the registry's remote does not name one): what "
-                    "the token reads is not compared")
-    known = {r.lower() for r in mine}
-    extra, full = sum(1 for n in names if n.lower() not in known), len(names) >= _PAGE
-    if full and not extra:
-        return "", f"the token reads {_PAGE} private repos or more: only the first {_PAGE} were compared"
-    return (f"reads {extra}{' or more' if full else ''} private repo(s) that are not this machine's" if extra else ""), ""
+    (named, unnamed), full = mine, len(names) >= _PAGE
+    known = {r.lower() for r in named}
+    extra = sum(1 for n in names if n.lower() not in known)
+    if extra > unnamed:
+        more = " or more" if full or unnamed else ""
+        return f"reads {extra - unnamed}{more} private repo(s) that are not this machine's", ""
+    if extra:
+        return "", (f"the token reads {extra} private repo(s) that may be this machine's or not: the remote of {unnamed} of "
+                    "its checkouts names no repo on github.com")
+    return "", f"the token reads {_PAGE} private repos or more: only the first {_PAGE} were compared" if full else ""
 
 
-def _login(c: Ctx, want: str, mine: list[str]) -> tuple[str, str, int | None]:
-    """(done, todo or unknown; what is said of it; gh's exit code) of gh's login on this machine: the one it holds, and
-    the one of the environment, which gh takes first and a timer may not have; of the two, the one with most to do."""
+def _login(c: Ctx, want: str, mine: tuple[list[str], int]) -> tuple[str, str, int | None, str, bool]:
+    """(done, todo or unknown; what is said of it; gh's exit code; the environment's variable it comes from, '' for the
+    login gh holds; whether it is the only one) of gh's login on this machine. gh takes a token of the environment first,
+    and so does git; a timer may not have it: both are read, and the one with most to do is said."""
     gh = c.which("gh")
     if gh is None:
         return TODO, ("gh is not installed (" + ("cli.github.com" if c.windows else "stage 0 prints its install, no sudo: "
-                                                 "docs/launch.md") + "); install it first, then"), None
-    rows = [_held(c, gh, {k: v for k, v in c.env.items() if k not in GH_TOKENS}, "here", want, mine)]
+                                                 "docs/launch.md") + "); install it first, then"), None, "", True
+    rows = [(*_held(c, gh, {k: v for k, v in c.env.items() if k not in GH_TOKENS}, "here", want, mine), "")]
     name = next((t for t in GH_TOKENS if c.env.get(t)), "")
     if name:
+        c.logged = False   # the login git will use is this one
         rows = [r for r in rows if r[1] != NO_LOGIN]
-        rows.append(_held(c, gh, c.env, f"of {name}, set in this shell,", want, mine))
-    return min(rows, key=lambda r: (TODO, UNKNOWN, DONE).index(r[0]))
+        rows.append((*_held(c, gh, c.env, f"of {name}, set in this shell,", want, mine), name))
+    return (*min(rows, key=lambda r: (TODO, UNKNOWN, DONE).index(r[0])), len(rows) == 1)
 
 
-def _held(c: Ctx, gh: str, env: Mapping[str, str], where: str, want: str, mine: list[str]) -> tuple[str, str, int | None]:
+def _held(c: Ctx, gh: str, env: Mapping[str, str], where: str, want: str,
+          mine: tuple[list[str], int]) -> tuple[str, str, int | None]:
     """:func:`_login` for the login gh finds with ``env``, said to be ``where``, asked of GitHub itself: its status, two
     headers and, for a limited token, the list of :func:`_others` are read, never a credential.
 
