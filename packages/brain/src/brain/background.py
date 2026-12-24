@@ -301,9 +301,11 @@ _QUOTED_RE = re.compile(r"<(summary|event|result)>.*?(?:</\1>|\Z)", re.S)   # wh
 # a notification's own head: its task, then its status, never what its result or its event quotes
 _NOTE_RE = re.compile(r"<task-notification>\s*<task-id>([^<]+)</task-id>(?:\s*<(?!status>|summary>|event>|result>)[a-z-]+>"
                       r"[^<]*</[a-z-]+>)*\s*<status>(\w+)</status>")
-# a secret's name in a description, or a word shaped like one: what stands beside it may be its value
-_SECRET_NAME_RE = re.compile(r"\b(?:password|passwd|passphrase|passcode|pwd|mdp|mots? de passe|secrets?|token|tokens(?=\s*[=:])|api[ _-]?keys?|"
-                             r"keys?|cl[ée]s?|credentials?|bearer)\b|://[^/\s]*@|\b(?=\w*\d)(?=\w*[a-z])\w{16,}", re.I)
+# a secret's name in a description, inside an identifier too (DB_PASSWORD, accessToken), or a word shaped like a secret:
+# what stands beside the name may be its value. « Tokens » alone are most often a model's; « key » needs its own word.
+_SECRET_NAME_RE = re.compile(r"password|passwd|passphrase|passcode|pwd|pgpass|mots? de passe|secret|credential|bearer|"
+                             r"token(?!i[sz])(?!s(?![a-z])(?!\s*[=:]))|(?:api|private|access|ssh)[ _-]?key|"
+                             r"(?<![^\W_])(?:mdp|keys?|cl[ée]s?)(?![^\W_])|://[^/\s]*@|\b(?=\w*\d)(?=\w*[a-z])\w{16,}", re.I)
 CLOCK_S = 300.0         # a task launched this little before the machine's start may be after it: its clock was set
 NOTES_MAX = 64 * 1024   # a notification's characters read: its head comes first
 SPREAD = 3   # the earlier runs of a kind whose longest took this many times the shortest: a range is said, no usual time

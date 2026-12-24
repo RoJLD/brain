@@ -523,11 +523,14 @@ def test_a_description_keeps_its_words_without_its_secrets(awaited):
                       _answer(1, 4, status="async_launched", agentId="a1")], flow)
     assert a["kind"] == "agent" and token not in a["what"]
     for said in (f"Deploy with password:\n{WORD}", f"Try the token {HEX}", "Read https://ada:" + WORD + "@lab.example",
-                 "The password is correcthorse", f"Le mot de passe {WORD}", f"mdp {WORD}", f"Look {HEX} up"):
+                 "The password is correcthorse", f"Le mot de passe {WORD}", f"mdp {WORD}", f"Look {HEX} up",
+                 "Set DB_PASSWORD to correcthorse", "PGPASSWORD correcthorse", "The client_secret correcthorse",
+                 "Try access_token correcthorse", "accessToken correcthorse", "The passwords correcthorse", "tokens: correcthorse",
+                 "private_key correcthorse", "privateKey correcthorse"):
         (w,) = awaited([_use(1, "Agent", 4, subagent_type="Explore", description=said),
                         _answer(1, 4, status="async_launched", agentId="a1")])
         assert w["what"] == "Explore"   # the agent's type alone
-    for said in ("Review pass 2", "Compass 3 review", "Tokens 2026-11 ledger", "Map wi-brain-session-item-links"):
+    for said in ("Review pass 2", "Compass 3 review", "Tokens 2026-11 ledger", "Count the tokens of a day", "Compare two tokenizers", "Keyboard and monkey tests", "Map wi-brain-session-item-links"):
         assert background._said(said, "x") == said
     (w,) = awaited(_agent(1, 4, "a1", kind="Reviewer"))
     assert w["what"] == "Reviewer: Map the lab"
