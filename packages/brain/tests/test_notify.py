@@ -254,6 +254,34 @@ def test_blocking_decision_is_sent_and_never_fails_the_ask(tmp_path, monkeypatch
     assert lines[0].startswith("notify: not sent: ") and TOKEN not in lines[0]
 
 
+@pytest.mark.parametrize("kind, needed", [("action", "Action needed"), ("permission", "Permission needed")])
+def test_a_blocking_action_or_permission_is_sent_with_the_command_that_closes_it(tmp_path, monkeypatch, fake, kind,
+                                                                                 needed):
+    _cfg(tmp_path, monkeypatch, LEVELS)
+    ddr = {"id": "ddr-2026-01-02-demo-topic", "kind": kind, "title": "Set the ntfy topic",
+           "question": "Put the topic in the\n  vault, then restart", "blocking": True}
+    title, body = notify.queue_message("demo", ddr)
+    assert title == f"{needed}: Set the ntfy topic"
+    assert body == ("Put the topic in the vault, then restart\n\n"
+                    "brain queue done ddr-2026-01-02-demo-topic  (--project demo)")
+    assert notify.queued(projects.get("demo"), ddr) == ["notify demo error: delivered", "  ntfy: sent (HTTP 200)"]
+    assert fake.posts[0][1]["title"] == f"[demo error] {needed}: Set the ntfy topic"
+    assert notify.queued(projects.get("demo"), ddr, dry_run=True)[0] == "notify demo error: dry run: nothing sent"
+    monkeypatch.setattr(notify, "config", lambda *a, **k: (_ for _ in ()).throw(ValueError(f"boom {TOKEN}")))
+    (line,) = notify.queued(projects.get("demo"), ddr)
+    assert line.startswith("notify: not sent: ") and TOKEN not in line and len(fake.posts) == 1
+
+
+def test_a_blocking_action_about_a_rule_or_a_note_sends_a_pointer_alone(tmp_path, monkeypatch, fake):
+    _cfg(tmp_path, monkeypatch, LEVELS)
+    ddr = {"id": "ddr-2026-01-02-demo-diary", "kind": "action", "title": "Read the diary", "question": "page 12",
+           "links": {"notes": ["note-diary"], "project": "demo"}}
+    notify.queued(projects.get("demo"), ddr)
+    sent = json.dumps(fake.posts[0][:2])
+    assert "waits for you" in sent and "brain queue" in sent
+    assert not any(x in sent.lower() for x in ("diary", "page 12", "demo"))
+
+
 def test_a_worktree_gets_its_project_routes(tmp_path, monkeypatch, fake, git_repo, capsys):
     _registry(tmp_path, monkeypatch, git_repo, f"  notify:\n    channels:\n{CHANNELS}{LEVELS}")
     wt = tmp_path / "wt"

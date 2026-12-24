@@ -32,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import paths, stacks
+from . import paths, proctree, stacks
 
 VERSION = "0.12.1"   # the release the tool and argument names below are read from (docs/code-index.md)
 OFF = ("ui_enabled", "auto_watch", "watcher_enabled", "auto_index")   # settings kept false
@@ -133,10 +133,11 @@ class Session:
         self._lines: queue.Queue = queue.Queue()
         self._err: collections.deque = collections.deque(maxlen=20)   # the server's last stderr lines, for a reason
         try:
-            self._p = subprocess.Popen(_argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            self._tree = proctree.Tree(_argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, env=_env(), creationflags=stacks._no_window())
         except OSError as exc:
             raise CbmError(f"{binary().as_posix()} cannot run: {type(exc).__name__}") from exc
+        self._p = self._tree.child
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._drain, daemon=True).start()
         try:
@@ -232,30 +233,21 @@ class Session:
     def close(self, why: str = "the session is closed") -> None:
         """End the server: its input closed (it ends with its daemon and workers), else its process tree killed."""
         self._closed = self._closed or why
-        p = getattr(self, "_p", None)
-        if p is None or p.poll() is not None:
+        tree = getattr(self, "_tree", None)
+        if tree is None:
             return
-        try:
-            p.stdin.close()
-        except (OSError, ValueError):
-            pass
-        try:
-            p.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            _kill_tree(p)
-
-
-def _kill_tree(p: subprocess.Popen) -> None:
-    """Kill ``p`` and its children (CBM's daemon and index workers): taskkill /T on Windows, else the process."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=30,
-                       creationflags=stacks._no_window())
-    else:
-        p.kill()
-    try:
-        p.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        print(f"brain: codebase-memory-mcp (pid {p.pid}) did not end", file=sys.stderr)
+        with tree:
+            if tree.child.poll() is not None:
+                return
+            try:
+                tree.child.stdin.close()
+            except (OSError, ValueError):
+                pass
+            try:
+                tree.child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                if not tree.kill():   # its daemon and index workers with it
+                    print(f"brain: codebase-memory-mcp (pid {tree.child.pid}) did not end", file=sys.stderr)
 
 
 # --- the tools the engine uses (v0.12.1's names) ---

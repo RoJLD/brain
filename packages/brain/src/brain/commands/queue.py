@@ -9,8 +9,8 @@ import json
 import sys
 from pathlib import Path
 
-from .. import config, decisions, projects, queue, records, resume
-from ._common import _now, _project, _queue_changed, _scope, _text
+from .. import config, decisions, notify, projects, queue, records, resume
+from ._common import _notify_project, _now, _project, _queue_changed, _scope, _text
 
 ORDER = 100   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 100   # its usage lines' place in brain --help's epilog
@@ -60,9 +60,13 @@ def cmd_queue(args, root: Path) -> int:
                 print(f"brain: {note}", file=sys.stderr)
             if out is None:
                 print(records._dump_yaml(ddr), end="")
+                if ddr.get("blocking"):
+                    print("\n".join(notify.queued(_notify_project(args, root), ddr, dry_run=True)))
                 return 0
             print(f"queued {ddr['id']} ({ddr['kind']}, {out.relative_to(root).as_posix()}); once done: "
                   f"brain queue done {ddr['id']}")
+            if ddr.get("blocking"):   # it holds up work: sent as a blocking decision is
+                print("\n".join(notify.queued(_notify_project(args, root), ddr)))
             _queue_changed(root, args)
             return 0
         if sub == "apply":
@@ -182,7 +186,8 @@ def register(sub, ctx) -> None:
     qa.add_argument("--blocks", help="what waits on it")
     qa.add_argument("--item", action="append", help="WorkItem or Milestone it unblocks (repeatable)")
     qa.add_argument("--spec", action="append", help="spec node (repeatable)")
-    qa.add_argument("--blocking", action="store_true")
+    qa.add_argument("--blocking", action="store_true",
+                    help=f"it holds up work: sent to {who}'s notification channels, as a blocking decision is")
     qa.add_argument("--due", help="YYYY-MM-DD: a stated deadline (it weighs above the count of what it unblocks)")
     qa.add_argument("--minutes", type=int, help=f"{who}'s effort in minutes (default 5 for an action, 1 for a "
                                                 "permission)")
