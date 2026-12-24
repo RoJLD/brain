@@ -56,6 +56,7 @@ case $slug in
     *) bad "--repo takes OWNER/REPO" ;;
 esac
 case $machine in *[!A-Za-z0-9._-]*) bad "--machine takes letters, digits, '.', '_' and '-'" ;; esac
+given=$personal
 [ -n "$personal" ] || personal="$HOME/${slug#*/}"
 case $personal in /*) ;; *) personal="$PWD/${personal#./}" ;; esac
 
@@ -77,17 +78,20 @@ preflight() {
 # the preflight's user-home installs, as it prints them: its pins and sha256 stay in one place
 home_section() { sed -n '/^== 2\. In your home/,/^$/p' | sed -e 1d -e '/^$/d'; }
 logged_in() { have gh && gh auth status --hostname github.com >/dev/null 2>&1; }
-# the line that asks for a limited token, as the preflight prints it: '' when it finds a login
-token_line() { sed -n 's/^ *\((unset GH_TOKEN .*\)$/\1/p' | sed 1q; }
-# what a server does in place of the browser login, WHEN; then its lines, each alone, to paste
-server_first() {
-    line yours "on a server or a container, $1: a limited GitHub token, not the login below. Make it at"
-    line '' "https://github.com/settings/personal-access-tokens/new (only this machine's repos, an expiry, Contents and"
-    line '' "Pull requests read and write), then paste it where this asks for it, in bash:"
-    if [ -n "$token" ]; then
-        [ -z "$path_line" ] || printf '%s\n' "$path_line"
-        printf '%s\n' "$token"
-    else line '' "(gh holds a login here already: packages/brain/docs/launch.md, « The GitHub token », has the line)"; fi
+# the line that asks for a limited token, from the preflight's own text: it prints it only when it reads no login, and a
+# login that ended still reads as one there
+token_line() { sed -n 's/^ *\((unset GH_TOKEN .*\)$/\1/p' "$here/preflight.sh" | sed 1q; }
+where_token="made at https://github.com/settings/personal-access-tokens/new for this machine's repos alone, with an expiry, Contents and Pull requests read and write"
+# a value written into a printed command
+shq() {
+    case $1 in *[!A-Za-z0-9_./:@%+=,-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;; *) printf '%s' "$1" ;; esac
+}
+# this same run, applied, as it is typed
+again() {
+    printf 'sh %s --repo %s' "$(shq "$here/start.sh")" "$slug"
+    [ -z "$given" ] || printf ' --personal %s' "$(shq "$personal")"
+    [ -z "$machine" ] || printf ' --machine %s' "$machine"
+    echo " --apply"
 }
 
 # in, ended (claude auth status ends with 0 past the login's end too) or out. Of what claude prints, the end's digits
@@ -138,18 +142,30 @@ signed() {
 report=$(preflight); code=$?
 [ "$code" -le 1 ] || stop "the preflight failed (exit $code)"
 installs=$(printf '%s\n' "$report" | home_section)
-token=$(printf '%s\n' "$report" | token_line)
+token=$(token_line)
 root_line=$(printf '%s\n' "$report" | sed -n '/^== 1\. As root/{n;p;}')
 
 if [ "$apply" = no ]; then
     echo "brain start: the plan (nothing is changed; --apply does it)"
-    if [ -n "$root_line" ]; then line yours "as root, before --apply: $root_line"; fi
-    if [ -n "$installs" ]; then line install "in your home, no sudo, each archive checked against its sha256:"; printf '%s\n' "$installs"
+    n=0; step() { n=$((n + 1)); printf '\n%d. %s\n' "$n" "$1"; }
+    echo
+    echo "== Yours, one line at a time, in this order, in bash =="
+    if [ -n "$root_line" ]; then step "As root:"; printf '%s\n' "$root_line"; fi
+    echo
+    echo "On your own PC, go to the last line. On a server or a container, first a limited GitHub token: the login that"
+    echo "--apply opens in your browser gives the machine your whole account."
+    if [ -n "$installs" ]; then step "Server: in your home, no sudo, each archive checked against its sha256:"; printf '%s\n' "$installs"; fi
+    if [ -n "$path_line" ]; then step "Server: this shell's PATH, where gh is not yet:"; printf '%s\n' "$path_line"; fi
+    step "Server: the token, $where_token. This line asks for it:"
+    printf '%s\n' "$token"
+    step "Any machine:"
+    again
+    echo
+    echo "== What --apply does =="
+    if [ -n "$installs" ]; then line install "in your home, what is not there yet of the installs above"
     else line ok "nothing to install in your home"; fi
     # gh is not started by a plan: it writes a device id into the home at its first run
-    server_first "before --apply (after the installs above, pasted)"
-    line login "gh auth login, in your browser, for your own PC: it gives this machine your whole account. Nothing to do"
-    line '' "when gh is logged in, by that token too; then gh auth setup-git"
+    line login "gh auth login, in your browser (your whole account), unless gh is logged in, by that token too; then gh auth setup-git"
     if [ -e "$personal/.git" ]; then line ok "your brain: $personal"
     else line clone "$slug into $personal"; fi
     line verify "the engine's tag against $personal/allowed_signers"
@@ -158,9 +174,9 @@ if [ "$apply" = no ]; then
     exit 0
 fi
 
-have git || stop "git is missing; first, as root: $root_line"
+have git || stop "git is missing; first, as root:$nl$root_line"
 if [ -n "$installs" ]; then
-    have curl || have wget || stop "curl is missing; first, as root: $root_line"
+    have curl || have wget || stop "curl is missing; first, as root:$nl$root_line"
     line install "in your home, no sudo"
     # each install is one && chain, on one line: sh -e may not stop at a chain's failure, so each line says it
     printf '%s\n' "$installs" | sed 's/$/ || exit 1/' | sh -e ||
@@ -171,8 +187,11 @@ have gh || stop "gh is missing and has no home install here: install it with you
 if logged_in; then line ok "gh is logged in to GitHub"
 else
     line login "gh opens GitHub's login in your browser: it gives this machine your whole account"
-    server_first "Ctrl-C now"
-    line '' "then run this again: that login is found done"
+    line yours "on a server or a container: Ctrl-C now, then these lines, one at a time, in bash. They ask for a limited"
+    line '' "token, $where_token:"
+    if [ -n "$path_line" ]; then printf '%s\n' "$path_line"; fi
+    printf '%s\n' "$token"
+    again
     line login "on your own PC: GitHub shows a code to type in your browser; nothing is typed here but Enter"
     gh auth login --hostname github.com --git-protocol https --web || stop "the GitHub login did not end; run this again"
 fi

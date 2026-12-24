@@ -98,11 +98,53 @@ def test_the_plan_says_a_server_takes_a_limited_token_first(bare):
     token as the preflight prints it: alone on its line, to paste."""
     bare.preflight(ROOT + HOME + TOKEN, 1)
     out = bare.run("--repo", "ada/my-brain").stdout
-    server, login = out.index("on a server or a container"), out.index("gh auth login")
-    assert server < login and "limited GitHub token" in out[server:login] and "whole account" in out[login:]
+    server, login = out.index("On a server or a container"), out.index("gh auth login,")
+    assert server < login and "limited GitHub token" in out[server:login] and "whole account" in out[server:login]
     assert "https://github.com/settings/personal-access-tokens/new" in out[server:login]
-    lines = out.splitlines()
-    assert lines.index(ON_PATH) < lines.index(LINE)     # gh is in ~/.local/bin, off this shell's PATH
+    lines = out.splitlines()        # each alone on its line, in the order they are pasted
+    order = ["sudo sh -c 'apt-get install -y cron'", HOME.splitlines()[1], ON_PATH, LINE,
+             f"sh {bare.installer}/start.sh --repo ada/my-brain --apply"]
+    assert [ln for ln in lines if ln in order] == order
+
+
+def test_the_line_that_applies_is_this_run_s_own(bare):
+    where = f"{bare.home}/it's my brain"
+    out = bare.run("--repo", "ada/my-brain", "--personal", where, "--machine", "box1").stdout
+    line = next(ln for ln in out.splitlines() if ln.endswith(" --apply"))
+    r = subprocess.run([SH, "-c", line], env=bare.env, capture_output=True, text=True, timeout=60)
+    assert (Path(where) / "config.json").is_file(), r.stderr
+    assert f"preflight --personal {where} --machine box1" in bare.calls("preflight")
+
+
+def test_the_whole_plan_pasted_line_by_line_starts_a_server_with_no_browser_login(bare):
+    """The real preflight, on a machine with neither pwsh nor gh: every line of the plan, in one shell, in its order;
+    then --apply finds the token's login and opens none."""
+    shutil.copy(SCRIPT.with_name("preflight.sh"), bare.installer / "preflight.sh")
+    gh = (bare.bin / "gh").read_text(encoding="utf-8").replace('"auth login"*)', '"auth login --with-token"*) read -r _; :')
+    (bare.bin / "gh").unlink()
+    bare.stub("uname", 'case $1 in -m) echo x86_64 ;; *) echo Linux ;; esac')
+    for util in ("sha256sum", "chmod", "stty"):
+        bare.stub(util)
+    for util in ("bash", "ln", "readlink", "grep"):
+        (bare.bin / util).symlink_to(shutil.which(util))
+    # the archive, as the vendor packs it: the program where the script looks for it
+    (bare.tmp / "gh").write_text(gh, encoding="utf-8")
+    (bare.tmp / "gh").chmod(0o755)
+    (bare.bin / "cp").symlink_to(shutil.which("cp"))
+    bare.stub("tar", f'case "$2" in *gh_*) d="$4/$(basename "$2" .tar.gz)/bin"; mkdir -p "$d"; cp "{bare.tmp}/gh" "$d/gh" ;; '
+                     f'*) cp "{bare.tmp}/gh" "$4/pwsh" ;; esac')
+    (bare.bin / "basename").symlink_to(shutil.which("basename"))
+    out = bare.run("--repo", "ada/my-brain").stdout
+    yours = out[:out.index("== What --apply does")].splitlines()
+    lines = [ln for ln in yours if ln.startswith(("sudo ", "su ", "sh ", "mkdir ", "export ", "("))]
+    assert len(lines) >= 5, out
+    token = "github_pat_made_up"  # gitleaks:allow
+    r = subprocess.run(["bash", "-c", "\n".join(lines)], env=bare.env, input=f"{token}\n", capture_output=True, text=True,
+                       timeout=60, cwd=bare.tmp)
+    calls = bare.calls("gh")
+    assert "gh auth login --with-token" in calls and not [c for c in calls if "--web" in c], r.stdout + r.stderr
+    assert "gh is logged in to GitHub" in r.stdout and (bare.home / "my-brain" / "config.json").is_file(), r.stderr
+    assert token not in r.stdout + r.stderr
 
 
 def test_the_apply_says_it_again_before_the_browser_opens(bare):
@@ -113,15 +155,24 @@ def test_the_apply_says_it_again_before_the_browser_opens(bare):
     out = bare.run("--repo", "ada/my-brain", "--apply").stdout
     before = out[:out.index("THE BROWSER")]
     assert "whole account" in before and "on a server or a container" in before and "Ctrl-C" in before
-    assert LINE in before.splitlines() and ON_PATH in before.splitlines()
+    order = [ON_PATH, LINE, f"sh {bare.installer}/start.sh --repo ada/my-brain --apply"]
+    assert [ln for ln in before.splitlines() if ln in order] == order
     again = bare.run("--repo", "ada/my-brain", "--apply").stdout    # logged in, by a limited token say: nothing to say
     assert "whole account" not in again and "gh is logged in" in again
 
 
-def test_a_login_already_there_prints_no_token_line(bare):
-    """The preflight prints none once gh holds a login: the words stay, with where the line is."""
-    out = bare.run("--repo", "ada/my-brain").stdout
-    assert "on a server or a container" in out and "docs/launch.md" in out and "unset GH_TOKEN" not in out
+@pytest.mark.parametrize("args", [(), ("--apply",)])
+def test_a_login_that_ended_keeps_the_token_s_line(bare, args):
+    """The preflight reads a host in gh's file as a login and prints no line; gh says that it no longer answers."""
+    from brain import launch
+    shutil.copy(SCRIPT.with_name("preflight.sh"), bare.installer / "preflight.sh")
+    (bare.bin / "grep").symlink_to(shutil.which("grep"))
+    hosts = bare.home / ".config" / "gh" / "hosts.yml"
+    hosts.parent.mkdir(parents=True)
+    hosts.write_text("github.com:\n    user: ada\n", encoding="utf-8")
+    bare.stub("pwsh")
+    out = bare.run("--repo", "ada/my-brain", *args).stdout
+    assert launch.TYPE_TOKEN in out.splitlines()
 
 
 @pytest.mark.parametrize("known", [True, False])

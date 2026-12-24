@@ -25,18 +25,18 @@ A new machine cannot clone your brain, a private repo, before the GitHub login, 
 engine is public, so git alone starts everything:
 
 ```sh
-git clone -n https://github.com/RoJLD/brain.git ~/brain-engine && git -C ~/brain-engine checkout -q vX.Y.Z
+{ [ -d ~/brain-engine/.git ] || git clone -n https://github.com/RoJLD/brain.git ~/brain-engine; } && git -C ~/brain-engine checkout -q vX.Y.Z
 sh ~/brain-engine/packages/brain/installer/start.sh --repo OWNER/REPO            # the plan
 sh ~/brain-engine/packages/brain/installer/start.sh --repo OWNER/REPO --apply
 ```
 
 **On a server or a container, a limited token comes before `--apply`.** `gh`'s own login, in your browser, gives the
-machine your whole account. The plan says it and prints what to paste in its place: the home installs, then the line
-that asks for the token (« The GitHub token » below). `--apply` then finds that login done. It says the same again,
-with the line, just before it opens the browser: Ctrl-C there, paste the line, run it again.
+machine your whole account. The plan numbers what to paste, one line at a time: the root line, the home installs, the
+PATH, the line that asks for the token (« The GitHub token » below), then `--apply`, which finds that login done. It
+says the same again just before it opens the browser: Ctrl-C there, then the lines it prints.
 
 (`git clone -n`, then the checkout: `git clone --branch` of a signed tag warns that it « is not a commit », which reads as
-a failure and is none.)
+a failure and is none. After a tag mistyped, the same line with the right one is enough.)
 
 `--apply` does, in order, and stops at the first failure:
 
@@ -63,7 +63,7 @@ With git, from a clone of the engine at its tag (verify the tag first, with your
 of the one the engine publishes: [SECURITY.md](../../../SECURITY.md), « Verifying a release »):
 
 ```sh
-git clone -n https://github.com/RoJLD/brain.git ~/brain-engine && git -C ~/brain-engine checkout -q vX.Y.Z
+{ [ -d ~/brain-engine/.git ] || git clone -n https://github.com/RoJLD/brain.git ~/brain-engine; } && git -C ~/brain-engine checkout -q vX.Y.Z
 sh ~/brain-engine/packages/brain/installer/preflight.sh
 ```
 
@@ -132,7 +132,7 @@ from any folder (`git -C` would otherwise read it inside the engine's clone).
       name asks for `--machine`), the
       engine's clone when it is not there yet, its tag verified against your brain's `allowed_signers` (with
       `--personal`), then the plan, read, then `-Apply` (it changes `~/.claude`).
-   4. git's identity: one line, in bash, that asks for your name and your e-mail; Enter keeps what is set.
+   4. git's identity: one line, in bash, that asks for your name and your e-mail, and writes them on a `y`; Enter keeps what is set.
    5. The seat: `brain seat set @ACCOUNT --default`, an alias of yours in place of `@ACCOUNT`, then `--apply` in your own
       terminal (the engine is needed: it is always `[todo]` here, and `brain seat` says whether one is declared).
    6. Arming the alerts pass: a scheduler (the lingering or the crontab, in the root line), the notification topic,
@@ -142,7 +142,7 @@ from any folder (`git -C` would otherwise read it inside the engine's clone).
 It never prints a secret: a token, a topic or git's email are said set or not, never shown. The printed commands
 carry no trailing comment and no `<placeholder>` (a pasted `<x>` is a redirection, a `#` in zsh an argument). Each is one
 line that works as it is printed, or refuses: what to replace is in capitals and is no value its reader takes
-(`@ACCOUNT` is no alias, `OWNER/REPO` no repo), and what git would take for a value is asked for.
+(`@ACCOUNT` is no alias; `OWNER/REPO` is no repo of GitHub's, so its clone fails), and what git would take for a value is asked for.
 
 ## Stage 2: `brain launch`
 
@@ -170,7 +170,7 @@ Yours, in order (each typed by you, on this machine)
            (unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "stty echo" EXIT; trap "" TSTP; stty -echo; while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; case $(gh api -i user) in *X-Oauth-Scopes*) echo "login: the WHOLE account";; HTTP/?.?" 200"*) echo "login: a fine-grained token";; *) echo "login: not known";; esac)
   ...
   todo     git: git has no user.name nor user.email here (your name on the commits): the line below, in bash, asks for them
-           (printf "Your name on the commits (Enter keeps the one set): "; read -r N; printf "Your e-mail on them (the same): "; read -r E; [ -z "$N" ] || git config --global user.name "$N"; [ -z "$E" ] || git config --global user.email "$E"; echo; git config --global --get-regexp "^user[.](name|email)")
+           (printf "Your name on the commits (Enter keeps the one set): "; read -r N; printf "Your e-mail on them (the same): "; read -r E; printf "Write [%s] [%s]? y, then Enter: " "$N" "$E"; read -r Y; if [ "$Y" = y ]; then [ -z "$N" ] || git config --global user.name "$N"; [ -z "$E" ] || git config --global user.email "$E"; fi; echo; git config --global user.name && git config --global user.email || echo "not done: git needs both")
   todo     seat:claude-code: no seat for claude-code: the account it works on, by an alias of yours in place of @ACCOUNT, the @ included (never an e-mail address; as printed, it is refused)
            brain seat set @ACCOUNT --default
            brain seat set @ACCOUNT --default --apply
@@ -179,6 +179,7 @@ The brain's (brain launch --apply)
   todo     clones: to clone into /srv/code: lab, engine; no pre-push hook yet in brain
            brain projects clone
            brain prepush install --repo /srv/code/brain
+           brain prepush install --repo /srv/code/brain --apply
   todo     schedules: create alerts-pass
   waits    install:lab-timer: lab's checkout is not here yet (the hourly reading)
 
@@ -276,7 +277,7 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   is named after them (`1 failed: clones`), and so is one that did not answer (`not read: linger`).
 - **The clones' hooks.** A clone made by `--apply` gets the pre-push hook at once, by the writer of `brain prepush install`:
   no push to `main`, whatever the harness. A checkout of the recipe that has none, made by hand or by a run cut in the
-  middle, is `todo` with that command. A pre-push hook of another tool is left as it is, and said.
+  middle, is `todo`: `brain launch --apply` writes it, or that command with its own `--apply`. A pre-push hook of another tool is left as it is, and said.
   - Your brain's own installer (`config.json` `engine.installer`) may write more in the checkouts it finds: a
     `post-checkout` hook, say, with the settings it copies. It ran before the engine's clone was there. When the
     registry's checkout has such a hook and the engine's clone beside it has none, the step is yours: the installer's

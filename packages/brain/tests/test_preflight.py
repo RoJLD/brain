@@ -360,7 +360,8 @@ def test_the_installer_lines_quote_a_personal_folder_and_verify_the_tag(machine)
     assert back == weird
     assert "verify-tag v1.2.3" in out and "gpg.ssh.allowedSignersFile=" in out
     engine = machine.home / "engine"   # never clone --branch: git warns that a signed tag « is not a commit »
-    assert f"git clone -n https://github.com/RoJLD/brain.git {engine} && git -C {engine} checkout -q v1.2.3" in out
+    assert (f"{{ [ -d {engine}/.git ] || git clone -n https://github.com/RoJLD/brain.git {engine}; }} && "
+            f"git -C {engine} checkout -q v1.2.3") in out
     assert "gh repo clone OWNER/REPO" in out
 
 
@@ -421,6 +422,47 @@ def test_a_home_install_is_one_line_that_stops_at_its_first_failure(machine):
 def test_the_path_line_is_printed_only_where_the_path_lacks_the_folder(machine):
     machine.env["PATH"] += f":{machine.home}/.local/bin"
     assert "export PATH=" not in machine.run().stdout
+
+
+@needs_posix
+def test_tools_installed_and_off_the_path_get_the_path_line_before_the_gestures(machine):
+    machine.complete()
+    (machine.bin / "gh").unlink()
+    machine.stub("gh", where=machine.home / ".local" / "bin")
+    out = machine.run().stdout
+    assert "== 2. In your home" not in out
+    assert out.index('\nexport PATH="$HOME/.local/bin:$PATH"\n') < out.index("1. [done] sudo")
+
+
+@needs_posix
+def test_the_engine_s_clone_line_works_again_after_a_tag_mistyped(machine, tmp_path):
+    git = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@x", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@x"}
+    source, engine = tmp_path / "source", tmp_path / "an engine"
+    for args in (("init", "-q", str(source)), ("-C", str(source), "commit", "-q", "--allow-empty", "-m", "first"),
+                 ("-C", str(source), "tag", "-a", "v1.2.3", "-m", "v1.2.3")):
+        subprocess.run(["git", *args], env=git, check=True, timeout=30)
+    out = machine.run("--engine-dir", str(engine), "--tag", "v1.2.3").stdout
+    line = next(ln.strip() for ln in out.splitlines() if "git clone -n" in ln).replace(
+        "https://github.com/RoJLD/brain.git", source.as_uri())
+    ran = [subprocess.run([SH, "-c", text], env=git, capture_output=True, text=True, timeout=30)
+           for text in (line.replace("v1.2.3", "v1.2.4"), line, line)]
+    assert [r.returncode for r in ran] == [1, 0, 0] and "v1.2.4" in ran[0].stderr
+    assert not any("not a commit" in r.stderr for r in ran)
+
+
+@needs_posix
+def test_the_login_file_s_lines_take_no_example_and_no_neighbour(machine):
+    """The name's line, after a last line with no newline; the topic with nothing after its = is not set."""
+    f = machine.home / ".profile"
+    f.write_text("export A=1", encoding="utf-8")
+    out = machine.run("--machine", "box1").stdout
+    line = next(ln.strip() for ln in out.splitlines() if "BRAIN_MACHINE=box1" in ln)
+    subprocess.run([SH, "-c", line], env=machine.env, check=True, timeout=30)
+    assert f.read_text(encoding="utf-8").splitlines() == ["export A=1", "export BRAIN_MACHINE=box1"]
+    assert "<your topic>" not in out
+    machine.complete()
+    f.write_text("export BRAIN_NTFY_TOPIC=\n", encoding="utf-8")
+    assert "6. [todo] arming" in machine.run().stdout
 
 
 @needs_posix

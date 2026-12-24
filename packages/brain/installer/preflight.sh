@@ -461,6 +461,16 @@ say() { printf '   %s\n' "$1"; }
 echo
 echo "== The owner's gestures, in order (yours: a password, a secret, an account or a change of ~/.claude) =="
 
+# nothing to install, and yet what the lines below start is off this shell's PATH
+case ":$PATH:$home_steps" in
+    *":$local_bin:"*) ;;
+    *:) case "$gh_found:$pwsh_found" in *"$local_bin"/*)
+            echo "first, in this shell:"
+            # shellcheck disable=SC2016  # printed as it is typed
+            echo 'export PATH="$HOME/.local/bin:$PATH"' ;;
+        esac ;;
+esac
+
 if [ -n "$root_pkgs$root_extra" ] && [ "$pm" != brew ]; then
     gesture '[todo]' "sudo: the root line above, once (system packages${root_extra:+, then the lingering of the alerts pass})"
 else
@@ -495,7 +505,8 @@ if [ -n "${BRAIN_MACHINE:-}" ]; then
     say "BRAIN_MACHINE is set: the ledgers carry it"
 elif [ -n "$machine" ]; then
     say "first, name the machine before its first ledger line, in $login_name (what a login shell reads):"
-    say "printf '%s\\n' $(shq "export BRAIN_MACHINE=$machine") >> $(shq "$login_file") && . $(shq "$login_file")"
+    # a new line first: the file's last one may not end with one
+    say "printf '\\n%s\\n' $(shq "export BRAIN_MACHINE=$machine") >> $(shq "$login_file") && . $(shq "$login_file")"
 else
     say "first, name the machine before its first ledger line: the host name is not a plain name here;"
     say "run this again with --machine and the name you choose (letters, digits, '.', '_', '-')"
@@ -506,7 +517,8 @@ fi
 if [ ! -f "$engine_dir/packages/brain/installer/install.ps1" ]; then
     say "the engine at its tag (docs/install.md, Linux 2):"
     # not clone --branch: of a signed tag, git then warns that it « is not a commit », just before the tag is proven
-    say "git clone -n $engine_repo $(shq "$engine_dir") && git -C $(shq "$engine_dir") checkout -q $(shq "$tag")"
+    # and a clone already there is kept: after a tag mistyped, the same line with the right one ends the job
+    say "{ [ -d $(shq "$engine_dir/.git") ] || git clone -n $engine_repo $(shq "$engine_dir"); } && git -C $(shq "$engine_dir") checkout -q $(shq "$tag")"
 fi
 if [ -n "$personal" ]; then
     say "its tag verified against your brain's keys:"
@@ -527,7 +539,7 @@ if [ "$git_ok" = no ]; then
     say "one line, in bash, which asks for both:"
     # the same line as brain launch's (launch.py TYPE_NAME; a test compares them)
     cat <<'EOF'
-   (printf "Your name on the commits (Enter keeps the one set): "; read -r N; printf "Your e-mail on them (the same): "; read -r E; [ -z "$N" ] || git config --global user.name "$N"; [ -z "$E" ] || git config --global user.email "$E"; echo; git config --global --get-regexp "^user[.](name|email)")
+   (printf "Your name on the commits (Enter keeps the one set): "; read -r N; printf "Your e-mail on them (the same): "; read -r E; printf "Write [%s] [%s]? y, then Enter: " "$N" "$E"; read -r Y; if [ "$Y" = y ]; then [ -z "$N" ] || git config --global user.name "$N"; [ -z "$E" ] || git config --global user.email "$E"; fi; echo; git config --global user.name && git config --global user.email || echo "not done: git needs both")
 EOF
 fi
 
@@ -539,14 +551,14 @@ say "brain seat set @ACCOUNT --default --apply"
 
 topic=no
 if [ -n "${BRAIN_NTFY_TOPIC:-}" ]; then topic=yes
-elif [ -r "$login_file" ] && grep -q '^[[:space:]]*export[[:space:]]\{1,\}BRAIN_NTFY_TOPIC=' "$login_file"; then topic=yes; fi
+elif [ -r "$login_file" ] && grep -q '^[[:space:]]*export[[:space:]]\{1,\}BRAIN_NTFY_TOPIC=.' "$login_file"; then topic=yes; fi
 armed=no
 [ "$topic" = yes ] && [ "$scheduler" = yes ] && armed=yes
 gesture "$(mark $armed)" "arming the alerts pass (the one schedule every machine gets)"
 if [ "$linger" = no ]; then say "lingering: in the root line of gesture 1"
 elif [ "$scheduler" = no ] && [ "$kernel" != Darwin ]; then say "a scheduler: the crontab, in the root line of gesture 1"; fi
 if [ "$topic" = no ]; then
-    say "the notification topic, a key: add the line export BRAIN_NTFY_TOPIC=<your topic> to $login_name yourself"
+    say "the notification topic, a key: add the line export BRAIN_NTFY_TOPIC= to $login_name yourself, your topic after the ="
 fi
 say "then the installer's -Apply again installs the schedule; brain schedule list shows it"
 

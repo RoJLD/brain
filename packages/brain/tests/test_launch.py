@@ -991,8 +991,9 @@ def test_a_checkout_without_the_hook_is_to_do_with_its_command(box):
     c = ctx(box)
     s = launch._clones(c)
     assert (s.who, s.state) == ("brain", "todo") and "pre-push hook" in s.line and "lab" in s.line and "engine" not in s.line
-    words = shlex.split(s.commands[-1])
+    words = shlex.split(s.commands[0])
     assert words[:3] == ["brain", "prepush", "install"] and Path(words[-1]) == box["repos"] / "lab"
+    assert s.commands[1:] == [s.commands[0] + " --apply"]
     assert not hook(box["repos"] / "lab").exists()     # the plan writes nothing
     assert s.run()[0] == 0 and launch._clones(c).state == "done"
 
@@ -1418,8 +1419,11 @@ def test_no_example_the_plan_prints_is_taken_for_a_value(box):
 
 
 @pytest.mark.skipif(os.name != "posix" or _bash() is None, reason="bash's own line")
-@pytest.mark.parametrize("typed, name, mail", [("Ada L\nada@home.example\n", "Ada L", "ada@home.example"),
-                                               ("\n\n", "Before", None), ("$(id) 'x\n\n", "$(id) 'x", None), ("", "Before", None)])
+@pytest.mark.parametrize("typed, name, mail", [
+    ("Ada L\nada@home.example\ny\n", "Ada L", "ada@home.example"), ("\n\ny\n", "Before", None),
+    ("$(id) 'x\n\ny\n", "$(id) 'x", None), ("", "Before", None),
+    ("brain seat set @ACCOUNT --default\n\n\n", "Before", None),       # the next line, pasted with it
+    ("Ada L\nada@home.example\nn\n", "Before", None)])
 def test_the_identity_line_asks_and_keeps_what_is_set(tmp_path, typed, name, mail):
     env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
 
@@ -1428,13 +1432,32 @@ def test_the_identity_line_asks_and_keeps_what_is_set(tmp_path, typed, name, mai
     subprocess.run(["git", "config", "--global", "user.name", "Before"], env=env, check=True)
     r = subprocess.run([_bash(), "-c", launch.TYPE_NAME], env=env, input=typed, capture_output=True, text=True, timeout=30)
     assert (git("user.name"), git("user.email") or None) == (name, mail), r.stderr
-    assert f"user.name {name}" in r.stdout      # read back
+    assert name in r.stdout.splitlines()        # read back
+    assert ("not done: git needs both" in r.stdout) is (mail is None)
     assert "'" not in launch.TYPE_NAME and "!" not in launch.TYPE_NAME      # the record line quotes it
 
 
 def test_windows_asks_for_the_identity_on_one_line(box):
     s = launch._identity(ctx(box, platform="win32"))
-    assert len(s.commands) == 1 and s.commands[0].count("Read-Host") == 2
+    assert s.commands == [launch.TYPE_NAME_PWSH] and "\n" not in s.commands[0]
+
+
+PWSH = next((p for p in map(shutil.which, ("pwsh", "powershell")) if p and "/snap/" not in p), None)
+
+
+@pytest.mark.skipif(PWSH is None, reason="no PowerShell")
+@pytest.mark.parametrize("typed, says", [(["Ada L", "ada@x", "y"], ["Ada L", "ada@x"]), (["Ada L", "ada@x", ""], ["not done: git needs both"]),
+                                         (["", "", "y"], ["not done: git needs both"])])
+def test_powershell_asks_writes_on_a_y_and_passes_the_seat_s_example_whole(box, typed, says):
+    """Read-Host and git are functions of the test's: nothing is asked nor written on the machine."""
+    fake = ("$script:a = [Collections.Queue]@(" + ", ".join(f"'{t}'" for t in typed) + "); $script:c = @{}; "
+            "function Read-Host { $script:a.Dequeue() }; "
+            "function git { if ($args.Count -eq 4) { $script:c[$args[2]] = $args[3] } else { $script:c[$args[2]] } }; "
+            "function brain { $args -join ' ' }; ")
+    line = by_name(launch._seats(ctx(box, platform="win32")))["seat:claude-code"].commands[0]
+    r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", f"{fake}{launch.TYPE_NAME_PWSH}; {line}"],
+                       capture_output=True, text=True, timeout=60)
+    assert r.stdout.splitlines() == [*says, "seat set @ACCOUNT --default"], r.stderr
 
 
 def test_every_brain_command_the_plan_prints_parses(box):

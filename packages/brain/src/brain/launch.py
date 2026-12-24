@@ -88,15 +88,20 @@ TYPE_TOKEN = ('(unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "st
               'printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; '
               'case $(gh api -i user) in *X-Oauth-Scopes*) echo "login: the WHOLE account";; '
               'HTTP/?.?" 200"*) echo "login: a fine-grained token";; *) echo "login: not known";; esac)')
-# git takes any text for a name, an example's too: the line asks, keeps what is set on a bare Enter, then reads it back.
+# git takes any text for a name, an example's too: the line asks, writes on a y alone (a line pasted after it by accident
+# is read as an answer), keeps what is set on a bare Enter, then reads it back.
 # preflight.sh prints the same line (a test compares them); no apostrophe in it, as above.
 TYPE_NAME = ('(printf "Your name on the commits (Enter keeps the one set): "; read -r N; '
              'printf "Your e-mail on them (the same): "; read -r E; '
-             '[ -z "$N" ] || git config --global user.name "$N"; [ -z "$E" ] || git config --global user.email "$E"; '
-             'echo; git config --global --get-regexp "^user[.](name|email)")')
+             'printf "Write [%s] [%s]? y, then Enter: " "$N" "$E"; read -r Y; if [ "$Y" = y ]; then '
+             '[ -z "$N" ] || git config --global user.name "$N"; [ -z "$E" ] || git config --global user.email "$E"; fi; '
+             'echo; git config --global user.name && git config --global user.email || echo "not done: git needs both")')
 TYPE_NAME_PWSH = ("$n = Read-Host 'Your name on the commits (Enter keeps the one set)'; "
-                  "$e = Read-Host 'Your e-mail on them (the same)'; if ($n) { git config --global user.name $n }; "
-                  "if ($e) { git config --global user.email $e }; git config --global --get-regexp '^user[.](name|email)'")
+                  "$e = Read-Host 'Your e-mail on them (the same)'; "
+                  "if ((Read-Host \"Write [$n] [$e]: y, then Enter\") -eq 'y') { "
+                  "if ($n) { git config --global user.name $n }; if ($e) { git config --global user.email $e } }; "
+                  "$n = git config --global user.name; $e = git config --global user.email; "
+                  "if ($n -and $e) { $n; $e } else { 'not done: git needs both' }")
 ANY_ACCOUNT = "@ACCOUNT"      # the seat's example: no alias holds an @, so brain seat refuses it as it is printed
 GH_TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")      # gh takes the first one set, before the login it holds
 NO_LOGIN = "no GitHub login here"
@@ -799,8 +804,9 @@ def _clones(c: Ctx) -> Step:
     line = "; ".join(x for x in (
         f"to clone into {plan.root.path.as_posix()}: {', '.join(t.rel for t in todo)}" if todo else "",
         f"no pre-push hook yet in {', '.join(t.rel for t, _ in bare)}" if bare else "") if x) + said
-    plan_cmd = [*(plan_cmd if todo else []), *([c.typed(["brain", "prepush", "install", *(
-        w for t, _ in bare for w in ("--repo", t.path))])] if bare else [])]
+    if bare:   # the plan, then what writes it
+        words = ["brain", "prepush", "install", *(w for t, _ in bare for w in ("--repo", t.path))]
+        plan_cmd = [*(plan_cmd if todo else []), c.typed(words), c.typed([*words, "--apply"])]
     if not c.logged and any(t.remote.startswith("https://github.com/") for t in todo):
         return Step("clones", BRAIN, WAITS, f"{line}; after the GitHub login", plan_cmd)
 
