@@ -464,6 +464,20 @@ def _stopped_by_targeted(argv, tmp_path, monkeypatch):
     assert "its process tree killed" in log.read_text(encoding="utf-8")
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the process tree, read in /proc")
+@pytest.mark.parametrize("stopped_by", [_stopped_by_engineclone, _stopped_by_ship, _stopped_by_targeted],
+                         ids=lambda f: f.__name__.removeprefix("_stopped_by_"))
+def test_on_linux_a_module_stops_what_left_its_childs_group(tmp_path, monkeypatch, stopped_by):
+    """git's own detached maintenance, a test's server: a session of its own is no way out at the bound."""
+    pidfile = tmp_path / "held.pid"
+    code = ("import subprocess, sys\nsubprocess.run([sys.executable, '-c', sys.argv[1]], start_new_session=True, "
+            "stdin=subprocess.DEVNULL)\n")
+    stopped_by([sys.executable, "-c", code, holder(pidfile)], tmp_path, monkeypatch)
+    if not pidfile.exists():
+        pytest.skip("the machine was too loaded for the child to start within its bound")
+    assert _nothing_left(pidfile)
+
+
 @pytest.mark.parametrize("stopped_by", [_stopped_by_formats, _stopped_by_depprobes, _stopped_by_nightqueue,
                                         _stopped_by_cbm, _stopped_by_engineclone, _stopped_by_ship,
                                         _stopped_by_targeted], ids=lambda f: f.__name__.removeprefix("_stopped_by_"))

@@ -7,6 +7,7 @@ import contextlib
 import errno
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -123,6 +124,7 @@ def _check_adr_edges(store: Path, decides: list[str], reverses: str) -> None:
 TRANSIENT = frozenset({errno.EINVAL, errno.EACCES, errno.EPERM, errno.EBUSY, errno.EAGAIN})
 TRY_S, MOVE_S = 2.0, 1.0   # how long one layer file is tried, the first second to move the new one in its place
 LOCK_TTL, LOCK_WAIT = 60.0, 20.0
+_COPY_RE = re.compile(r"\.(.+\.yaml)\.([0-9]+)(?:\.[0-9]+)?\.tmp")   # _beside's names: the layer's, the process
 # The files of one ADR together, past which each gets two tries: the next adr new waits on them. A file cut short has
 # its own TRY_S to be put back.
 ALL_S = LOCK_WAIT / 2
@@ -172,7 +174,7 @@ def _append(store: Path, group: list[dict], name: str, note: str, types: dict[st
         raise PermissionError(errno.EACCES, "read-only", str(path))
     after = _with_edges(store, group, name, note)
     path.parent.mkdir(exist_ok=True)
-    fresh, moved = path.with_name(f".{path.name}.{os.getpid()}.tmp"), False   # beside it: a move within one disk
+    fresh, moved = _beside(path), False
     try:
         try:
             fresh.write_bytes(after)
@@ -200,13 +202,28 @@ def _with_edges(store: Path, group: list[dict], name: str, note: str) -> bytes:
             for rel in ("schema.yaml", graph.WORK_EDGES, name):   # the work layer's: the line ends of a new file
                 (copy / rel).parent.mkdir(exist_ok=True)
                 if (store / rel).is_file():
-                    shutil.copyfile(store / rel, copy / rel)
+                    (copy / rel).write_bytes((store / rel).read_bytes())
             graph.append_edges(copy, group, name, note)
             return (copy / name).read_bytes()
     except OSError as exc:
         if exc.filename and Path(exc.filename).is_relative_to(store):
             raise
         raise OSError(exc.errno, f"the temporary folder: {exc.strerror or exc}") from exc   # not the layer's trouble
+
+
+def _beside(path: Path) -> Path:
+    """The name of a copy beside ``path`` (a move within one disk): one no file has, since a copy left by a process that
+    had our number may hold the only content there is."""
+    names = (path.with_name(f".{path.name}.{os.getpid()}{n}.tmp") for n in ("", *(f".{i}" for i in range(1, 1000))))
+    return next(f for f in names if not f.exists())
+
+
+def _writing(pid: int) -> bool:
+    """Whether another process ``pid`` runs; never this one, which has written nothing yet."""
+    try:
+        return pid != os.getpid() and filelock.pid_alive(pid)
+    except OverflowError:   # no process has such a number
+        return False
 
 
 def _elsewhere(path: Path, after: bytes) -> Path:
@@ -230,14 +247,16 @@ def _say_leftovers(store: Path) -> None:
     """The copies (:func:`_append`) that a ``brain adr new`` killed in the middle left beside the layers, its process
     gone: one whose layer holds all it has is removed, any other is named on stderr, since it may hold the only copy
     of some edges."""
-    linked = {f.resolve().parent for f in (store / "edges").glob("*.yaml") if f.is_symlink()}
-    for f in (f for d in [store / "edges", *sorted(linked)] for f in sorted(d.glob(".*.yaml.*.tmp"))):
-        name, _, pid = f.name[1:-len(".tmp")].rpartition(".")
-        if not pid.isdigit() or filelock.pid_alive(int(pid)):
+    folders = {f.resolve().parent: f.resolve().parent for f in (store / "edges").glob("*.yaml") if f.is_symlink()}
+    folders[(store / "edges").resolve()] = store / "edges"
+    for f in (f for d in folders.values() for f in sorted(d.glob(".*.yaml.*.tmp"))):
+        m = _COPY_RE.fullmatch(f.name)
+        if not m or _writing(int(m.group(2))):
             continue
+        name = m.group(1)
         try:
             whole = f.with_name(name).read_bytes().startswith(f.read_bytes())
-        except OSError:
+        except OSError:   # no layer to compare it with: it may be the only copy
             whole = False
         if whole:
             _drop(f)

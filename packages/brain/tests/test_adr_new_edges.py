@@ -627,12 +627,63 @@ def test_what_a_killed_adr_new_left_is_named_or_removed(lab, monkeypatch, capsys
     only.write_bytes(before + b"- {from: wi-one, to: adr-lost, type: decided_by}\n")
     (edges / "decisions.yaml").write_bytes(b"# premises\n- {from: wi-one, to: wi-two, type: rests_on}\n")
     held.write_bytes(b"# premises\n")
-    ours = edges / f".work.yaml.{os.getpid()}.tmp"   # a live process's: it is writing
+    other = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    ours = edges / f".work.yaml.{other.pid}.tmp"   # a live process's: it is writing
     ours.write_bytes(b"x")
-    assert _new() == 0
+    try:
+        assert _new() == 0
+    finally:
+        other.communicate(b"")
     err = capsys.readouterr().err
     assert f"{only}: left by a brain adr new that was stopped" in err and "that work.yaml lacks" in err
     assert only.is_file() and ours.is_file() and not held.exists() and err.count("left by") == 1
+
+
+@pytest.mark.parametrize("layer", ["refused", "gone"])
+def test_a_copy_whose_layer_cannot_be_read_is_kept_and_named(lab, monkeypatch, capsys, layer):
+    """It may be the only one there is."""
+    edges, real = lab / "edges", Path.read_bytes
+    f, only = edges / "old.yaml", edges / f".old.yaml.{_dead_pid()}.tmp"
+    only.write_bytes(b"- {from: wi-one, to: adr-lost, type: decided_by}\n")
+
+    def read_bytes(path):
+        if path == f:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real(path)
+    if layer == "refused":
+        f.write_bytes(only.read_bytes())
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    adr._say_leftovers(lab)
+    assert only.is_file() and f"{only}: left by a brain adr new that was stopped" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("pid", [str(2 ** 70), "own"])
+def test_a_copy_named_by_a_number_that_is_no_other_process_is_kept_and_named(lab, capsys, pid):
+    """Too large for any process; or the number this one has been given since: our own copy takes another name."""
+    only = lab / "edges" / f".work.yaml.{os.getpid() if pid == 'own' else pid}.tmp"
+    lost = b"- {from: wi-one, to: adr-lost, type: decided_by}\n"
+    only.write_bytes(lost)
+    assert _new("--decides", "wi-one") == 0 and _edges(lab) == [("wi-one", "decided_by", NEW)]
+    assert only.read_bytes() == lost and capsys.readouterr().err.count(f"{only}: left by a brain adr new") == 1
+
+
+def test_a_copy_of_ours_that_could_take_no_free_name_is_named_too(lab, capsys):
+    pid = _dead_pid()
+    second = lab / "edges" / f".work.yaml.{pid}.1.tmp"
+    second.write_bytes(b"- {from: wi-one, to: adr-lost, type: decided_by}\n")
+    adr._say_leftovers(lab)
+    assert f"{second}: left by a brain adr new" in capsys.readouterr().err
+
+
+def test_a_layer_linked_to_its_own_folder_is_said_once(lab, capsys):
+    f = lab / "edges" / "work.yaml"
+    try:
+        (lab / "edges" / "same.yaml").symlink_to(f)
+    except OSError:
+        pytest.skip("no right to make a link here")
+    (lab / "edges" / f".work.yaml.{_dead_pid()}.tmp").write_bytes(b"x: 1\n")
+    adr._say_leftovers(lab)
+    assert capsys.readouterr().err.count("left by a brain adr new") == 1
 
 
 def test_what_was_left_beside_a_linked_layer_is_named_too(lab, tmp_path, capsys):
@@ -656,17 +707,34 @@ def test_a_temporary_folder_that_is_gone_is_named_as_such(lab, monkeypatch, caps
     assert "edges/work.yaml: the temporary folder: " in err and _no_leftover(lab)
 
 
-def test_a_layer_that_does_not_read_is_not_said_the_temporary_folders(lab, monkeypatch, capsys):
-    real = adr.shutil.copyfile
+@pytest.mark.parametrize("full", [False, True])
+def test_a_full_temporary_folder_is_told_from_a_layer_that_does_not_read(lab, monkeypatch, capsys, full):
+    """The copy's write fails with no name in the error, or the layer's read with the layer's."""
+    read, write, copying, inside = Path.read_bytes, Path.write_bytes, adr._with_edges, []
 
-    def copyfile(src, dst):
-        if Path(src).name == "work.yaml":
-            raise PermissionError(errno.EACCES, "Permission denied", str(src))
-        return real(src, dst)
-    monkeypatch.setattr(adr.shutil, "copyfile", copyfile)
+    def with_edges(*args):
+        inside.append(True)
+        try:
+            return copying(*args)
+        finally:
+            inside.clear()
+
+    def read_bytes(path):
+        if inside and not full and path == lab / "edges" / "work.yaml":
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return read(path)
+
+    def write_bytes(path, data):
+        if full and "brain-adr-" in str(path):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return write(path, data)
+    monkeypatch.setattr(adr, "_with_edges", with_edges)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
     assert _new("--decides", "wi-one") == 1
     err = capsys.readouterr().err
-    assert "edges/work.yaml: Permission denied" in err and "temporary folder" not in err
+    assert ("edges/work.yaml: the temporary folder: No space left on device" if full else
+            "edges/work.yaml: Permission denied") in err and ("temporary folder" in err) is full
 
 
 def _no_new_file(monkeypatch, store, on_write=None):

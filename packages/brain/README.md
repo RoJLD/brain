@@ -3672,8 +3672,8 @@ backfill` completes it from a checkout that has the commit, unless `brain record
 it could not name, the backfill finds in the transcript when its message is in the command. A tag, or a push git
 printed nothing for, is in no transcript: check that it was made, then record it by hand (`brain record ar --kind
 tag|push --repo OWNER/NAME ...`). The backfill gives git longer; its report counts what git is still too slow for
-(`git too slow: ...`) and leaves it to the next run. A commit over seven days old that git is too slow for twice in a
-run is recorded as the hook left it, without its items, once its repo is known.
+(`git too slow: ...`) and leaves it to the next run. A registered repo that never answers holds back no other repo's
+commit, as long as its own files name it.
 
 **The engine times itself** (`brain.selftime`, local only, zero token). Every `brain` command and every hook writes
 one exec event (task `brain <command> [<subcommand>]` or `hook <name>`, a bash-only run marked `[bash]`, the engine's

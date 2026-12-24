@@ -19,9 +19,10 @@ is left out whole and counted (``ar-late``), and its session's SR waits for a la
 is not closed without what the next run finds; a session quiet for ``LATE_DAYS`` waits no more (a repo that never
 answers would hold it for good), and an action found for it afterwards joins its SR. The report says how many, and
 which lookups. A commit the live hook recorded without items is completed on its way to the records
-(``actions.completed``): git may have been too slow for it then. Once it is ``LATE_DAYS`` old, one that git is too slow
-for twice in a run goes to them as the hook recorded it, when its repo is known. One that ``brain record ar --import``
-took to the records before stays without: an AR written is never changed.
+(``actions.completed``): git may have been too slow for it then. It waits as long as git is too slow for a checkout that
+may hold it; one that git does not name in time is that of the repo its own files name (``actions.name_in_files``), so a
+registered repo that never answers holds no other repo's commit. One that ``brain record ar --import`` took to the
+records before stays without: an AR written is never changed.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from . import actions, paths, projects, provenance, records, transcript
 
 QUIET_HOURS = 12
 LATE_SHOWN = 3  # the late git lookups the report names
-LATE_DAYS = 7  # past it, a quiet session is closed though an action of its waits for git, a commit recorded as it is
+LATE_DAYS = 7  # a session quiet for longer is closed though an action of its still waits for git
 _ITEM_RE = re.compile(r"^(wi|ms|spec)-[a-z0-9-]+$")
 _TS_TYPES = ("user", "assistant", "attachment", "system")  # the records SessionStats takes its times from
 
@@ -153,8 +154,7 @@ def run(root: Path, since: str = "", until: str = "", quiet_hours: float = QUIET
         now: datetime | None = None) -> Report:
     """Backfill; the counts per month (of the SR's start, of the AR's time): sr, sr-kept, sr-live, sr-stale,
     sr-updated, sr-late, ar-<kind>, ar-known, ar-unpublished, ar-late."""
-    now = now or datetime.now(timezone.utc)
-    b = _Backfill(root, update=update, dry_run=dry_run, now=now)
+    b = _Backfill(root, update=update, dry_run=dry_run)
     sessions, stats_of = _sessions(main_transcripts(since, until), subagents)
     # ARs: the ledger first (live capture, richer), then each transcript and its subagents
     found_ars = [_ledger_ars(sessions, since, until)] if ledger else []
@@ -162,6 +162,7 @@ def run(root: Path, since: str = "", until: str = "", quiet_hours: float = QUIET
     for ars in found_ars:
         b.add(ars)
     # SRs
+    now = now or datetime.now(timezone.utc)
     ddrs_by, reasons = _ddrs_by(b.recs), _end_reasons()
     for sid, path in sessions.items():
         main = stats_of[sid][0]
@@ -219,8 +220,8 @@ class _Backfill:
     """One run's state: the records already there (the ARs by id and by what they are, each session's ARs, the SRs),
     the repos whose actions are kept, and the report."""
 
-    def __init__(self, root: Path, update: bool, dry_run: bool, now: datetime) -> None:
-        self.root, self.update, self.dry_run, self.now = root, update, dry_run, now
+    def __init__(self, root: Path, update: bool, dry_run: bool) -> None:
+        self.root, self.update, self.dry_run = root, update, dry_run
         self.report: dict[str, Counter] = defaultdict(Counter)
         refused: list[records.Bad] = []
         self.recs = recs = records.load(root, refused)
@@ -232,9 +233,7 @@ class _Backfill:
             self.by_session[a["session"]["id"]].append(a)
         self.srs = {sr.get("session_id"): (f, sr) for f, sr in recs["sr"]}
         self.published: set[str] = set()
-        self.unnamed = False   # a known repo whose name did not come in time: no AR can be called unpublished
-        self.by_files: set[str] = set()   # the names of such repos, as their own files say them
-        self.as_is: dict[str, str] = {}   # the commits that go to the records without their items, and why
+        self.unnamed: list[Path] = []   # the known repos git did not name in time: no AR can be called unpublished
         self.late: list[str] = []
         self.late_sessions: set[str] = set()
         self.fresh: dict[str, list[dict]] = defaultdict(list)   # session -> the ARs this run writes
@@ -260,9 +259,8 @@ class _Backfill:
                 try:
                     named[history.name(r)].append(r)
                 except actions.GitTimeout as exc:
-                    self.unnamed = True
+                    self.unnamed.append(r)
                     self.late.append(str(exc))
-                    self.by_files.add(actions.name_in_files(r))
             self.published |= set(named)
             self._complete(found_ars, named, history)
         for late in history.late:
@@ -274,30 +272,26 @@ class _Backfill:
     def _complete(self, found_ars: list[list[dict]], named: dict[str, list[Path]], history: actions.History) -> None:
         """The commits the hook recorded without items, not in the records yet, completed in place from their repo: a
         known one (``named``), else one a command of the transcripts ran in. One git is still too slow for, or whose
-        repo may be the one it did not name in time, is left to a later run; an old one is looked up twice, then kept
-        as it is, since a repo that never answers would hold it for good."""
+        repo may be the one it did not name in time (its own files do not say either), is left to a later run."""
         bare = [(ars, a) for ars in found_ars for a in ars if a["kind"] == "commit" and a.get("source") == "hook"
                 and a.get("sha") and not a.get("items") and a["id"] not in self.have_ids and a.get("repo")]
-        tops, sure = history.tops() if bare else ([], True)
-        sure = sure and not self.unnamed
+        tops, late = history.tops() if bare else ([], [])
+        late, sure = [*late, *self.unnamed] if bare else [], True
         for top in tops:
             try:
                 named[history.name(top)].append(top)
             except actions.GitTimeout:
-                sure = False
+                late.append(top)
+        for d in dict.fromkeys(late):
+            name = actions.name_in_files(d)
+            sure = sure and bool(name)
+            if name:
+                named[name].append(d)
         for ars, a in bare:
-            i, old = ars.index(a), self._long_ago(a)
+            i = ars.index(a)
             try:
-                try:
-                    ars[i:i + 1] = actions.completed(a, named.get(a["repo"], []), sure)
-                except actions.GitTimeout:
-                    if not old:
-                        raise
-                    ars[i:i + 1] = actions.completed(a, named.get(a["repo"], []), sure)
+                ars[i:i + 1] = actions.completed(a, named.get(a["repo"], []), sure)
             except actions.GitTimeout as exc:
-                if old:
-                    self.as_is[a["id"]] = str(exc)
-                    continue
                 del ars[i]
                 history.late.append(actions.Late(a["at"], "commit", str(exc)))
                 self.late_sessions.add(a["session"]["id"])
@@ -320,9 +314,6 @@ class _Backfill:
                    else records.append_ars(self.root, fresh, set()))
         for a in written:
             self.report[a["at"][:7]][f"ar-{a['kind']}"] += 1
-            if a["id"] in self.as_is:
-                self.late.insert(0, f"{self.as_is[a['id']]} ({'would be ' * self.dry_run}recorded without its items: "
-                                    f"over {LATE_DAYS} days old)")   # first: the report shows LATE_SHOWN of them
             self.by_session[a["session"]["id"]].append(a)
             self.fresh[a["session"]["id"]].append(a)
 
@@ -339,18 +330,13 @@ class _Backfill:
         self.report[(main.first_ts or "")[:7]]["sr-updated"] += 1
         return True
 
-    def _long_ago(self, a: dict) -> bool:
-        at = transcript.parse_ts(a["at"])
-        return bool(at) and (self.now - at).days >= LATE_DAYS
-
     def _skip(self, a: dict) -> str:
         """Why an AR is not written ('' when it is): one already recorded, or an unpublished repo's (left to a later run
-        while a known repo's name did not come in time: it may be that one, and after LATE_DAYS its files say it)."""
+        while a known repo's name did not come in time: it may be that one)."""
         fp = _fingerprint(a)
         if a["id"] in self.have_ids or (fp and fp in self.have_fp):
             return "ar-known"
-        if a.get("repo") and a["repo"] not in self.published and not (
-                a["repo"] in self.by_files and self._long_ago(a)):
+        if a.get("repo") and a["repo"] not in self.published:
             return "ar-late" if self.unnamed else "ar-unpublished"
         return ""
 

@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -513,48 +514,93 @@ def test_a_repos_name_is_never_guessed(git_repo, tmp_path, monkeypatch):
             actions._named(git_repo)
 
 
-def test_a_name_the_users_own_configuration_may_rewrite_is_not_given(git_repo, tmp_path, monkeypatch):
-    """insteadOf in ~/.gitconfig, in the file GIT_CONFIG_GLOBAL names, or in one they include: git says another owner
-    than the checkout's files. An include that rewrites nothing costs no name: a tag not recorded is lost."""
+@pytest.fixture
+def user_git(git_repo, tmp_path, monkeypatch):
+    """A user's home git reads its configuration from, beside a checkout of RoJLD/demo."""
     run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
     home = tmp_path / "home"
     (home / ".config" / "git").mkdir(parents=True)
-    rewrites = '[url "https://github.com/New/"]\n\tinsteadOf = https://github.com/RoJLD/\n'
-    named = tmp_path / "named"
-    named.write_text(rewrites, encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "profile"))   # git reads HOME first, on Windows too
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(named))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL")
+    return home
+
+
+def _instead(base, old):
+    return f'[url "{base}"]\n\tinsteadOf = {old}\n'
+
+
+OWNER = _instead("https://github.com/New/", "https://github.com/RoJLD/")   # git says New/demo
+
+
+@pytest.mark.parametrize("text", [
+    pytest.param(_instead("git@github.com:", "https://github.com/"), id="https to ssh"),
+    pytest.param(_instead("ssh://git@github.com/", "https://github.com/"), id="https to ssh, as a URL"),
+    pytest.param(_instead("https://token@github.com/", "https://github.com/"), id="a user in the URL"),
+    pytest.param(_instead("https://github.com/", "gh:"), id="a shorthand the origin does not use"),
+    pytest.param(_instead("https://mirror.example/x/", "https://gitlab.com/"), id="another host"),
+    pytest.param(_instead("github.com/New/", "github.com/RoJLD/"), id="not the start of the URL"),
+    pytest.param(OWNER.replace("insteadOf", "pushInsteadOf"), id="the pushes' own address"),
+    pytest.param(f"# {OWNER.splitlines()[0]}\n; insteadOf = https://github.com/RoJLD/\n", id="comments"),
+    pytest.param('[alias]\n\tincluded = log\n[difftool "x"]\n\tpath = owner\n', id="a path that includes nothing"),
+    pytest.param('[difftool "x"]\n\tpath = C:/"Program Files"/x\n', id="a path only git can read, of no file read"),
+    pytest.param("[include]\n\t# path = owner\n\tpath = gone\n", id="an include that is not there")])
+def test_a_configuration_that_does_not_change_the_name_costs_nothing(git_repo, user_git, text):
+    """A tag or a quiet push that is not recorded is lost: the name is refused only when it may be another one."""
+    (user_git / "owner").write_text(OWNER, encoding="utf-8")
+    (user_git / ".gitconfig").write_bytes(text.encode() + b"[user]\n\tname = Ren\xe9\n")   # not UTF-8 either
     with actions.waiting(each=60):   # git itself, on a machine that may be busy
-        assert actions.repo_name(git_repo) == "New/demo"
-    assert actions.name_in_files(git_repo) == ""
+        assert actions.repo_name(git_repo) == "RoJLD/demo"
+    assert actions.name_in_files(git_repo) == "RoJLD/demo"
+
+
+@pytest.mark.parametrize("text", [
+    pytest.param(OWNER, id="as git writes it"),
+    pytest.param('[URL "https://github.com/New/"] InsteadOf="https://github.com/RoJLD/" ; mine\n', id="on one line"),
+    pytest.param(_instead("git@github.com:", "https://github.com/") + OWNER, id="after one that changes nothing"),
+    pytest.param("[include]\n\tpath = owner # mine\n", id="included"),
+    pytest.param('\ufeff[include]\n\tpath = "owner" ; mine\n', id="included, after a BOM"),
+    pytest.param('[INCLUDE] path = ~/owner\n', id="included from the home"),
+    pytest.param("[include]\n\tpath = sub\\\\..\\\\owner\n", id="a Windows path",
+                 marks=pytest.mark.skipif(os.name != "nt", reason="Windows' own separator")),
+    pytest.param("[include]\n\tpath = gone\n\tpath = owner\n", id="the second path")])
+def test_a_name_the_users_own_configuration_changes_is_not_given(git_repo, user_git, monkeypatch, text):
+    (user_git / "owner").write_text(OWNER, encoding="utf-8")
+    (user_git / ".config" / "git" / "owner").write_text(OWNER, encoding="utf-8")
+    for d in (user_git, user_git / ".config" / "git"):
+        (d / "sub").mkdir()
+    for f in (user_git / ".gitconfig", user_git / ".config" / "git" / "config"):
+        f.write_text(text, encoding="utf-8")
+        with actions.waiting(each=60):
+            assert actions.repo_name(git_repo) == "New/demo"
+        assert actions.name_in_files(git_repo) == "", f
+        f.unlink()
+        assert actions.name_in_files(git_repo) == "RoJLD/demo"
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(user_git / "named"))
+    (user_git / "named").write_text(text, encoding="utf-8")
     slow_git(monkeypatch, {"remote": 500})
     with actions.waiting(total=20), pytest.raises(actions.GitTimeout):
         actions._named(git_repo)
-    named.write_text("[user]\n\tname = Ada\n", encoding="utf-8")
+
+
+def test_files_that_include_each_other_are_read_once(git_repo, user_git):
+    (user_git / ".gitconfig").write_text("[include]\n\tpath = more\n", encoding="utf-8")   # git refuses to run at all
+    (user_git / "more").write_text("[include]\n\tpath = .gitconfig\n", encoding="utf-8")
     assert actions.name_in_files(git_repo) == "RoJLD/demo"
-    monkeypatch.delenv("GIT_CONFIG_GLOBAL")
-    for f in (home / ".gitconfig", home / ".config" / "git" / "config"):
-        assert actions.name_in_files(git_repo) == "RoJLD/demo"
-        more = f.with_name("more")
-        for text in ('[include]\n\tpath = more\n', '[INCLUDEIF "gitdir:~/work/"] path = "more"\n',
-                     f"[include]\n\tpath = gone\n\tpath = {more.as_posix()}\n", "[include]\n\tpath = more ; mine\n",
-                     '[include]\n\tpath = "more" # mine\n'):
-            f.write_text(text, encoding="utf-8")
-            assert actions.name_in_files(git_repo) == "RoJLD/demo", text   # nothing there: git goes on without it
-            more.write_text(rewrites, encoding="utf-8")
-            assert actions.name_in_files(git_repo) == "", text
-            more.write_bytes(b"[user]\n\tname = Ren\xe9\n[include]\n\tpath = more\n")   # not UTF-8, and a loop
-            assert actions.name_in_files(git_repo) == "RoJLD/demo", text
-            more.unlink()
-        more.write_text(rewrites, encoding="utf-8")   # what changes no name: a path that includes nothing, a comment,
-        for text in ('[alias]\n\tincluded = log\n[difftool "x"]\n\tpath = more\n', "[include]\n\t# path = more\n",
-                     "; insteadOf\n", rewrites.replace("insteadOf", "pushInsteadOf")):   # and the pushes' own address
-            f.write_text(text, encoding="utf-8")
-            assert actions.name_in_files(git_repo) == "RoJLD/demo", text
-        more.unlink()
-        f.unlink()
+
+
+@pytest.mark.parametrize("text", [
+    pytest.param('[includeIf "gitdir:~/elsewhere/"]\n\tpath = owner\n', id="a condition"),
+    pytest.param("[url.https://github.com/New/]\n\tinsteadOf = https://github.com/RoJLD/\n", id="an old spelling"),
+    pytest.param('[url "https://github.com/New/"]\n\tinsteadOf = https://"github.com/RoJLD/"\n', id="half quoted"),
+    pytest.param('[include]\n\tpath = ow"ner"\n', id="a half-quoted path"),
+    pytest.param('[url "https://github.com/New/"]\n\tinsteadOf = https://github.com/\\\nRoJLD/\n',
+                 id="a line that goes on")])
+def test_a_configuration_only_git_can_read_gives_no_name(git_repo, user_git, text):
+    (user_git / "owner").write_text(OWNER, encoding="utf-8")
+    (user_git / ".gitconfig").write_text(text, encoding="utf-8")
+    assert actions.name_in_files(git_repo) == ""
 
 
 def test_a_folder_that_cannot_be_looked_at_costs_its_own_action_alone(git_repo, monkeypatch, brain_home):
@@ -593,18 +639,118 @@ def test_a_dozen_slow_operations_record_what_their_time_allows(git_repo, monkeyp
         run_git(git_repo, "tag", name)
     spent = timed_git(monkeypatch, lambda what, n: 1.9)
     ars = actions.from_tool_call(" && ".join(f"git tag {n}" for n in names), git_repo, {}, META)
-    assert [a["tag"] for a in ars] == names[:5] and round(spent(), 6) <= actions.HOOK_S
+    assert [a["tag"] for a in ars] == names[:8] and round(spent(), 6) <= actions.HOOK_S
     said = _errors(brain_home)
-    assert len(said) == 7 and all(f"--kind tag --tag {n}, by hand" in line for n, line in zip(names[5:], said))
+    assert len(said) == 4 and all(f"--kind tag --tag {n}, by hand" in line for n, line in zip(names[8:], said))
+
+
+def _live(git_repo, command, *names):
+    """What one call of ``command`` gives, each of ``names`` a tag of the repo."""
+    for name in names:
+        run_git(git_repo, "tag", name)
+    return actions.from_tool_call(command, git_repo, {}, META)
+
+
+@pytest.mark.parametrize("each", [0.8, 1.2])
+def test_slow_commits_do_not_spend_the_time_of_what_the_hook_alone_records(git_repo, monkeypatch, brain_home, each):
+    """One healthy repo whose git is only slow: the backfill completes a commit, nothing gives back a tag or a push."""
+    _commit_tag_push(git_repo)
+    spent = timed_git(monkeypatch, lambda what, n: each)
+    ars = _live(git_repo, " && ".join([*(f"git commit -qm c{i}" for i in range(5)), "git tag v9", "git push -q"]))
+    assert [a["kind"] for a in ars] == ["commit", "tag", "push"] and round(spent(), 6) <= actions.HOOK_S
+
+
+@pytest.mark.parametrize("cold, each, commits", [(6, 2, 1), (9, 3, 0)])
+def test_a_commit_at_the_end_does_not_spend_the_time_of_the_tags_put_off(git_repo, monkeypatch, brain_home, cold, each,
+                                                                          commits):
+    """The first lookup of a cold disk makes the first tag late: the commit after them all waits its turn."""
+    _commit_tag_push(git_repo)
+    first = []
+    timed_git(monkeypatch, lambda what, n: each if first else first.append(what) or cold)
+    names = [f"t{i}" for i in range(5)]
+    ars = _live(git_repo, " && ".join([*(f"git tag {n}" for n in names), "git commit -qm x"]), *names)
+    assert [a["kind"] for a in ars] == ["tag"] * 5 + ["commit"] * commits
+    assert len(_errors(brain_home)) == 1   # the commit, without its items or not recorded
+
+
+def test_a_commit_nothing_recorded_yet_keeps_its_turn(git_repo, monkeypatch, brain_home):
+    """Its message is in a file: no transcript gives it back, any more than a tag."""
+    _commit_tag_push(git_repo)
+    seen = []
+    timed_git(monkeypatch, lambda what, n: 500 if what not in seen and not seen.append(what) and len(seen) < 3 else 1.9)
+    names = [f"t{i}" for i in range(8)]
+    ars = _live(git_repo, " && ".join(["git commit -qF m.txt", *(f"git tag {n}" for n in names)]), *names)
+    assert [a["kind"] for a in ars] == ["commit", *["tag"] * 6]
+
+
+def test_the_items_of_a_commit_wait_for_the_tags(git_repo, monkeypatch, brain_home):
+    """It is recorded without them, which the backfill completes: nothing gives back the tags put off."""
+    _commit_tag_push(git_repo)
+    timed_git(monkeypatch, lambda what, n: 500 if what == "show" or (what, n) == ("rev-parse", 1) else
+              3 if what == "rev-parse" else 0.1)
+    names = [f"t{i}" for i in range(6)]
+    ars = _live(git_repo, " && ".join(["git commit -qF m.txt", *(f"git tag {n}" for n in names)]), *names)
+    assert [a["kind"] for a in ars] == ["commit", *["tag"] * 4] and "items" not in ars[0]
+
+
+def test_a_push_looked_at_too_late_is_said(git_repo, monkeypatch, brain_home):
+    """Put off after another one that was late, it is looked for when the session has moved on: nobody can say."""
+    _commit_tag_push(git_repo)
+    run_git(git_repo, "branch", "side")
+    timed_git(monkeypatch, lambda what, n: 500 if n == 1 else 0.1)
+    assert _live(git_repo, "git push -q origin side && git push -q origin gone") == []
+    first, second = _errors(brain_home)
+    assert "--kind push --branch side, by hand" in first and "--kind push --branch gone, by hand" in second
+
+
+def _timed_by_folder(monkeypatch, dead, healthy):
+    """A git that hangs in the ``dead`` folders; elsewhere its lookups take ``healthy``'s seconds, the last one for
+    good. The clock's time so far is returned by a call."""
+    real, cost = actions.git, {}
+
+    def git(d, *args, **kw):
+        cost["now"] = 500 if Path(d) in dead else healthy[0] if len(healthy) == 1 else healthy.pop(0)
+        return real(d, *args, **kw)
+    spent = timed_git(monkeypatch, lambda what, n: cost["now"])
+    monkeypatch.setattr(actions, "git", git)
+    return spent
+
+
+def test_a_folder_that_hangs_twice_goes_after_the_others(git_repo, tmp_path, monkeypatch, brain_home):
+    """Three tags in it, then two in a healthy repo whose first lookup is slow (a cold disk)."""
+    _commit_tag_push(git_repo)
+    dead = git_init(tmp_path / "dead")
+    _timed_by_folder(monkeypatch, [dead], [9, 0.5])
+    ars = _live(git_repo, " && ".join([*(f"git -C '{dead.as_posix()}' tag x{i}" for i in range(3)), "git tag t0",
+                                       "git tag t1"]), "t0", "t1")
+    assert [a["tag"] for a in ars] == ["t0", "t1"] and len(_errors(brain_home)) == 3
+
+
+@pytest.mark.parametrize("hang", [5, 9])
+def test_folders_that_hang_do_not_spend_a_healthy_ones_time(git_repo, tmp_path, monkeypatch, brain_home, hang):
+    _commit_tag_push(git_repo)
+    dead = [git_init(tmp_path / f"dead{i}") for i in range(hang)]
+    spent = _timed_by_folder(monkeypatch, dead, [0.5])
+    ars = _live(git_repo, " && ".join([*(f"git -C '{d.as_posix()}' tag x" for d in dead), "git tag v9"]))
+    assert [a["tag"] for a in ars] == ["v9"] and round(spent(), 6) <= actions.HOOK_S
+    assert len(_errors(brain_home)) == hang
+
+
+def test_an_operation_put_off_that_is_not_found_is_not_said_late(git_repo, monkeypatch, brain_home):
+    """Put off after a late one in its folder, then looked at: no such tag is an answer."""
+    _commit_tag_push(git_repo)
+    timed_git(monkeypatch, lambda what, n: 500 if (what, n) == ("rev-parse", 1) else 0.1)
+    ars = _live(git_repo, "git tag t0 && git tag gone && git tag t1", "t0", "t1")
+    assert [a["tag"] for a in ars] == ["t0", "t1"] and _errors(brain_home) == []
 
 
 def test_the_second_tries_share_the_time_left(git_repo, monkeypatch, brain_home):
-    """Two of six tags are late; the first hangs again, and the second still has its part."""
+    """The first of six tags hangs, and again: the five put off after it still have their parts."""
     _commit_tag_push(git_repo)
     names = [f"t{i}" for i in range(6)]
     for name in names:
         run_git(git_repo, "tag", name)
-    timed_git(monkeypatch, lambda what, n: 500 if what == "rev-parse" and n in (1, 2, 7) else 0.1)
+    timed_git(monkeypatch, lambda what, n: 500 if what == "rev-parse" and n in (1, 2) else 0.1)
     ars = actions.from_tool_call(" && ".join(f"git tag {n}" for n in names), git_repo, {}, META)
     assert [a["tag"] for a in ars] == names[1:]
     (line,) = _errors(brain_home)

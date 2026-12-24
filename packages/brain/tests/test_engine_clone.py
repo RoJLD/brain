@@ -2,6 +2,7 @@
 only): brain refresh fast-forwards it when it is on main, clean and in no operation, and otherwise says why and
 leaves it exactly as it was (never a switch, a commit, a reset or a stash). On a throwaway remote and clones."""
 
+import contextlib
 import json
 import os
 import re
@@ -482,3 +483,27 @@ def test_refresh_s_flags_pass_the_real_parser_and_reach_the_clone_step(tmp_path,
                        (["refresh", "--offline"], (True, False))):
         refresh.cmd_refresh(cli.build_parser().parse_args(argv), tmp_path)
         assert seen.pop() == want, argv
+
+
+def test_ctrl_c_stops_gits_whole_tree(monkeypatch):
+    """git runs in a process group of its own, which Ctrl+C does not reach: its tree is stopped, never left."""
+    from brain import proctree
+    did = []
+
+    class Tree(contextlib.nullcontext):
+        def __init__(self, *a, **k):
+            super().__init__(self)
+            self.child = self
+
+        def communicate(self, timeout=None):
+            did.append("read")
+            if did == ["read"]:
+                raise KeyboardInterrupt
+            return "", ""
+
+        def kill(self):
+            did.append("killed")
+    monkeypatch.setattr(proctree, "Tree", Tree)
+    with pytest.raises(KeyboardInterrupt):
+        engineclone.bounded(["git", "fetch"], timeout=5)
+    assert did == ["read", "killed", "read"]
