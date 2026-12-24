@@ -724,7 +724,8 @@ def test_install_adds_the_user_scope_and_never_removes(tmp_path, render, apply):
                      '"withheld": ["rules[3]: allow T is withheld on this machine"], "errors": []}',
                "error": '{"allow": [], "ask": [], "deny": [], "errors": ["rules[0]: too broad"]}'}.get(render)
     code = {"error": 1, "old": 2, "crash": 1}.get(render, 0)   # old: argparse's exit; crash: a traceback, no JSON
-    fake.write_text(f"@echo off\r\n{'echo ' + payload if payload else ''}\r\nexit /b {code}\r\n", encoding="utf-8")
+    fake.write_text(f"@echo off\r\n{'echo ' + payload if payload else ''}\r\nexit /b {code}\r\n", encoding="utf-8",
+                    newline="")
     script = tmp_path / "install.ps1"   # the installer's permissions step, run as install.ps1 runs it
     script.write_text("$ErrorActionPreference = 'Stop'\n"
                       f"$repo = '{repo}'\n$settings_path = '{settings}'\n$allow_file = '{repo / 'allow-rules.txt'}'\n"

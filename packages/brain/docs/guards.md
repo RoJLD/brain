@@ -759,7 +759,8 @@ children line); every PR of its app file (`prs[].state`) is `MERGED` or `CLOSED`
 below); each of its folders (`cwd`, and
 `worktreePath` when the file has one: the folder the app removes) is gone, or the top of a checkout (`git rev-parse
 --show-toplevel`: else git would read a parent repo that ignores it) where `git status --porcelain` shows nothing and
-git ignores nothing but caches (what `brain tidy` names before a removal: a `.env`, local data). git runs by its path,
+git ignores nothing but caches and environments, by their name alone (`brain tidy` also searches them before a
+removal: brain.keeps). git runs by its path,
 file-system monitor, untracked cache, hooks and submodule recursion off, no optional lock, none of the hook's `GIT_`
 variables, no system config and an empty global one (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`; the `core.autocrlf` and
 `core.eol` git reads otherwise are carried over, so that a clean CRLF checkout stays clean), 3 s per call (five per

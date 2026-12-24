@@ -209,6 +209,8 @@ def brain_home(tmp_path, monkeypatch):
     monkeypatch.setattr(tagsig, "repo_url", lambda repo: (tmp_path / "no-network" / repo).as_uri())
     from brain import guards  # nor asks GitHub a PR's state at an archive: no gh unless the test fakes one
     monkeypatch.setattr(guards, "gh_exe", lambda: None)
+    from brain import tidy   # nor whose PR a review's worktree is on
+    monkeypatch.setattr(tidy, "pr_list", lambda repo: None)
     from brain import public  # nor a branch's open PR for the public check
 
     monkeypatch.setattr(public, "gh_prs", lambda *args: [])

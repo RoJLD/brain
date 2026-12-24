@@ -704,17 +704,31 @@ def hook_contract_notes() -> list[str]:
     return out
 
 
+def _filling(sid: str) -> tuple[list[str], object]:
+    """(/tmp or the home disk filling, what to call once it is printed): brain.tempfull (wi-brain-temp-full-alert), a
+    stat per filesystem."""
+    try:
+        from . import tempfull
+        full, printed = tempfull.notice(sid, start=True)
+        return ([full] if full else []), printed
+    except Exception as exc:  # noqa: BLE001 - one report's error never drops the others
+        from .capture import _log_error
+        _log_error("temp-full", exc)
+        return [], None
+
+
 def hook_main(argv: list[str], stdin=None) -> int:
     """SessionStart hook: the down watched stacks as additionalContext, those the session's folder may be told of
-    (:func:`_told`); nothing when all is well. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
+    (:func:`_told`), and first /tmp or the home disk filling (brain.tempfull); nothing when all is well. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
     try:
         from .capture import _log_error
         from .midsession import read_payload
         try:
-            cwd = str(read_payload(stdin).get("cwd") or ".")
+            payload = read_payload(stdin)
         except ValueError:   # not JSON: the hook's own folder
-            cwd = "."
-        parts, told = [], _told(cwd)
+            payload = {}
+        cwd = str(payload.get("cwd") or ".")
+        (parts, printed), told = _filling(str(payload.get("session_id") or "")), _told(cwd)
         try:
             parts.extend(_down_report(watched_down(load(), HOOK_BUDGET, told)))
         except Exception as exc:  # noqa: BLE001 - one report's error never drops the other
@@ -751,6 +765,9 @@ def hook_main(argv: list[str], stdin=None) -> int:
             event = argv[0] if argv else "SessionStart"
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},
                              ensure_ascii=True))
+            sys.stdout.flush()
+            if printed:   # remembered once out: a hook killed before says it again at the next look
+                printed()
     except BaseException as exc:  # noqa: BLE001 - a hook never breaks a session start, SystemExit included
         from .capture import _log_error
         _log_error("stacks-health", exc)
