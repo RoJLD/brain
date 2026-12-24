@@ -11,7 +11,7 @@ from test_capture import _bash
 from test_guards import PLUGIN, _needs_python, bash, decide, payload, pwsh
 from test_guards_tool_paths import _edits
 
-from brain import config, guards, paths, stampguard, stamppaths
+from brain import config, guards, paths, stampcode, stampguard, stamppaths, stamppwsh
 
 NT = os.name == "nt"
 STAMP = "public-check/ada/engine/" + "a" * 40
@@ -311,6 +311,7 @@ BASH_REFUSED += [
     "python - <<'EOF'\nfrom pathlib import Path\nclass W:\n    def put(self, p='a'):\n        Path(p).write_text('x')\nW().put('{s}')\nEOF",
     "python - <<'EOF'\nfrom pathlib import Path\ndef put(p='a'):\n    Path(p).write_text('x')\nput(**{{'p': '{s}'}})\nEOF",
     "python -c \"import os; os.open(path='{s}', flags=os.O_WRONLY)\"",
+    "python -c \"import glob, os; list(map(os.remove, glob.glob('{home}/public-check/*')))\"",
     "diff --output={s} a b", "find . -name good -fprint {s}", "curl -s http://127.0.0.1/x --trace {s}", "tree -o {s} .",
     "pid={home}/public-check/a; echo x > $pid", "UID_=1; pid=$(ls -d {home}/public-check/*); rm \"$pid\"",
 ]
@@ -373,6 +374,11 @@ BASH_REFUSED += [
     "files=({home}/public-check/*); [ ${{#files[@]}} -gt 0 ] && rm \"${{files[@]}}\"", "F={home}/config.json; rm -rf \"${{F%/*}}/public-check\"",
     "D=$(dirname \"{home}/config.json\"); rm -rf \"$D/public-check\"",
     "set -- {home}/public-check/*; rm -- \"$@\"", "n=$((1<<4))\nrm -rf {home}/public-check",
+    # what a review of the last lifts found: each had let one through
+    "p=$(ls {s}); rm \"$p\"", "p=$(date; ls -d {home}/public-check/*); rm \"$p\"", "echo 'see <<EOF'\nrm -rf {home}/public-check\necho EOF",
+    "rg --files '{home}/public-check' | xargs rm", "grep -rl -e x '{home}/public-check' | xargs rm", "openssl req -keyout {s} -out /tmp/x",
+    "wipe() {{ if true; then echo a; fi; rm -rf \"$1\"; }}; wipe {home}/public-check", "gh -R o/r release download v1 -D {home}/public-check",
+    "set -- a b; python - \"$@\" {s} <<'EOF'\nimport sys\nopen(sys.argv[3], 'w')\nEOF",
     "git status; python - <<'EOF'\nopen('{s}', 'w')\nEOF", "fd . {home}/public-check -x sed -i s/a/b/", "sed -ne 'w {s}' a",
     "uv run - <<'EOF'\nimport os\nos.remove('{s}')\nEOF", "for d in {home}/public-check; do git -C \"$d\" clean -fdx; done",
     "cd {home} 2>/dev/null || cd /tmp; rm -rf public-check", "for d in {home}/public-check; do cd \"$d\" && git clean -fdx; done",
@@ -405,6 +411,7 @@ PS_REFUSED += [
     "Remove-Item {home}/cache/yaml/*, {home}/cache/never.json -Force", "Copy-Item (Get-ChildItem out) {home}/cache",
     "$h = (Resolve-Path {home}).Path\nPush-Location $h\nSet-Content public-check/x y", "$h = (Resolve-Path {home}).Path\nSet-Content \"${{h}}/public-check/x\" y",
     "Get-ChildItem {home}/public-check -Recurse\n  | Remove-Item -Force", "[IO.File]::WriteAllText('{home}\\public-check\\' + $sha, 'x')",
+    "[IO.File]::AppendAllText('{s}', 'x')", "gci {home}/public-check -File | % {{ cmd /c del $_.FullName }}", "function Clear-It {{ process {{ Remove-Item $_ }} }}\nGet-ChildItem {home}/public-check | Clear-It",
     "Remove-Item -ErrorVariable err {s}", "$py = (Get-Command python).Source\n& $py -c \"open('{s}', 'w')\"", "$g = 'git'\n& $g -C {home} checkout -- cache/never.json",
 ]
 
@@ -557,6 +564,26 @@ def test_out_of_time_refuses_a_write_that_names_a_proof(work, home):
 def test_the_refusal_says_what_writes_it_and_whose_it_is(work, home):
     reason = bash(work, f"echo x > {home}/{STAMP}")
     assert "brain check --public --history" in reason and "Ada" in reason and "reading it is free" in reason
+
+
+def test_inline_code_is_read_by_its_own_parser():
+    """A string, a comment, a name given twice: what the write's target may be, as the code gives it."""
+    def kind(word, folder):
+        return stamppaths.PROOF if word.startswith("/b/public-check") else stamppaths.OUT if word.startswith("/tmp") else stamppaths.UNREAD
+
+    def writes(code, *argv):
+        return stampcode.writes("python", code, list(argv), kind, lambda text: text if "/b/" in text else "")
+    assert writes("open('/tmp/a', 'w')  # open('/b/public-check/a', 'w')") == ""
+    assert writes("open('/b/public-check/a')") == ""
+    assert writes("p = '/tmp/a'\np = '/b/public-check/a'\nopen(p, 'w')").startswith("open of /b")
+    assert writes("import sys\nopen(sys.argv[2], 'w')", "/b/public-check/a", "/tmp/b") == ""
+    assert "rm -rf /b/x" in writes("import subprocess\nc = ['rm', '-rf']\nc.append('/b/x')\nsubprocess.run(c)")
+    assert writes("open(f(), 'w'").startswith("open")   # no Python: by name
+
+
+def test_powershell_is_written_out_whole():
+    out = stamppwsh.written_out("Set-Content (Join-Path '~/.brain' 'cache') `\n  $_ ${x}")
+    assert '"~/.brain/cache"' in out and "$PSItem" in out and out.endswith("$x") and "\n" not in out
 
 
 def test_what_is_kept_is_what_the_engine_reads(home):

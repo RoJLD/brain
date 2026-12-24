@@ -242,7 +242,8 @@ class Python:
         if node.attr == "parent":
             return [os.path.dirname(v.rstrip("/\\")) or "." for v in self.values(node.value)]
         if node.attr in ("name", "stem"):
-            return [last if (last := re.split(r"[\\/]", v)[-1]) and last != UNKNOWN else NAME for v in self.values(node.value)]
+            parts = [re.split(r"[\\/]", v) for v in self.values(node.value)]   # a folder's file: a name; what no one knows stays so
+            return [UNKNOWN if p == [UNKNOWN] else NAME if p[-1] in ("", UNKNOWN) else p[-1] for p in parts]
         if self._dotted(node) == "sys.executable":
             return ["python"]
         return self.values(node.value) if node.attr == "path" else ["/"] if node.attr == "sep" else [UNKNOWN]
@@ -253,7 +254,8 @@ class Python:
             return self._environ([node.slice])
         if base == "sys.argv":
             at = node.slice.value if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, int) else 0
-            return self.argv[at - 1:at] or [UNKNOWN] if at > 0 else self.argv or [UNKNOWN]
+            sure = at > 0 and not any(re.search(r"[$`*?]", a) for a in self.argv[:at])   # "$@" may be several
+            return (self.argv[at - 1:at] if sure else self.argv) or [UNKNOWN]
         return self.values(node.value)
 
     def _environ(self, args) -> list[str]:
@@ -451,7 +453,7 @@ _WRITERS = {   # by name, wherever it stands: a string or a comment that names o
                        r"move|rmtree|mkpath|remove_tree|make_path)\b"),
     "ruby": re.compile(r"\bopen\b[^;\n]*['\"][wa]|\b(?:write|delete|unlink|rename|FileUtils|mkdir|rmdir|symlink|system)\b"),
     "python": re.compile(r"\b(?:write_text|write_bytes|unlink|remove|rename|replace|rmtree|copy\w*|move|touch|mkdir|makedirs|symlink\w*|system|exec|"
-                         r"eval|subprocess)\b|\.open\s*\(\s*['\"][rb]*[wax+]|\bopen\s*\([^)\n]*,\s*(?:mode\s*=\s*)?['\"][rb]*[wax+]"),
+                         r"eval|subprocess)\b|\.open\s*\(\s*['\"][rb]*[wax+]|\bopen\s*\([^\n]*,\s*(?:mode\s*=\s*)?['\"][rb]*[wax+]"),
 }
 _TEXT = re.compile(r"(['\"`])([^'\"`$\n]*)\1")
 

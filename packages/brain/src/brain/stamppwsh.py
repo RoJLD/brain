@@ -23,7 +23,7 @@ WRITER = re.compile(r"(?i)(?<![\w.$\\/:%-])(" + "|".join(map(re.escape, sorted(_
                     r"(?<![-=>&])>>?(?![&=>])")
 # .NET: a member given a proof writes it, but these, which only read (of a type of these too)
 _READS = re.compile(r"(?i)read\w*|open(?:read|text)|get(?!method)\w*|enumerate\w*|exists|combine|join|parse\w*|contains|replace|split|substring|"
-                    r"trim\w*|\w+with|to(?:string|lower|upper)\w*|index\w*|format|matches|match|isnullor\w*|equals|compare\w*|add|append\w*|\w*contains\w*|insert|computehash|round|write(?:line)?|streamreader|fileinfo|"
+                    r"trim\w*|\w+with|to(?:string|lower|upper)\w*|index\w*|format|matches|match|isnullor\w*|equals|compare\w*|add|append(?:line|format|join)?|\w*contains\w*|insert|computehash|round|write(?:line)?|streamreader|fileinfo|"
                     r"directoryinfo|filesystemwatcher")
 _READ_TYPES = re.compile(r"(?i)\[(?:System\.)?(?:Console|Math|DateTime|Convert|Text\.\w+|IO\.StreamReader|IO\.Path|Guid|Uri|regex|"
                          r"Collections[\w.]*|Security[\w.]*)\]\s*$")
@@ -124,6 +124,8 @@ class Cmdlet:
         self.call, self.name, self.before, self.d = call, name, before, d
         opened = [k for k, c in enumerate(before) if c == "{" and before.count("{", k) > before.count("}", k)]
         self.piped = before[:opened[-1]] if opened else before   # what gives the block, or the cmdlet, its $_
+        if re.search(r"(?i)\b(?:process|function\s+[\w-]+)\s*$", self.piped):
+            self.piped = call.text   # a function's: whatever the call gives it
         self.cmdlet = _ALIASES.get(name, name)
         self.named: dict[str, str] = {}   # a parameter: its value
         self.pos: list[str] = []

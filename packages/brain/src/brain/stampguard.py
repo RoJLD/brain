@@ -83,6 +83,7 @@ def _edit(tool: str, inp: dict, cwd: str) -> str:
 # --- a command's text, written so that the guards' reader sees it whole --------------------------------------------------------
 
 _VALUE = re.compile(r"\$\{(#)?!?(\w+)(?::?([-=+])((?:[^{}]|\$\{\w+\})*)|(%/\*)|[^\w{}][^{}]*)?\}")
+_HEREDOC = re.compile(r"(<<-?\s*(['\"]?)([\w.\-]+)\2[^\n]*\n)(?:[\s\S]*?\n)??([ \t]*\3[ \t]*(?=\r?\n|\r?$))")   # one that ends
 _CLOSED = re.compile(r"\$\(\((?:[^()]|\([^()]*\))*\)\)")   # $((1 << 4)): no heredoc
 _INNER = r"\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)"   # what a bracket holds, two more brackets deep
 _READ = re.compile(r"(?<![\w.$/-])(?:read|mapfile|readarray)(?:\s+-\w+(?:\s+(?:'[^']*'|\d+))?)*\s+([A-Za-z_][\w \t]*)")
@@ -129,7 +130,7 @@ def _ps_text(command: str) -> str:
 READERS = tokenguard.METADATA | tokenguard.SEARCHERS | frozenset("""
     cat tac nl head tail less more bat wc sort cut diff cmp comm fc comp delta jq yq gron jless sed awk gawk mawk find fd tree column
     paste join od hexdump hexyl strings rev pr look shuf md5sum sha1sum sha256sum sha512sum shasum cksum sum zcat zgrep tar bsdtar
-    curl wget dd exa eza lsd dust lsof getfacl tr fold fmt expr base64 b2sum openssl iconv seq bc numfmt exit shift
+    curl wget dd exa eza lsd dust lsof getfacl tr fold fmt expr base64 b2sum openssl seq bc numfmt exit shift
     for case select in read mapfile readarray source . type which where whereis true false : foreach if else elif elseif while until
     then do done fi esac switch return param function let set export unset declare local readonly printenv env wait sleep date cd
     gc gp gpv fhx ipcsv cvpa sls set-location push-location set-variable set-clipboard clip out-host out-string out-null start-sleep
@@ -138,16 +139,16 @@ READERS = tokenguard.METADATA | tokenguard.SEARCHERS | frozenset("""
 """.split())
 PS_READS = re.compile(r"^(?:get|test|select|measure|resolve|split|join|where|foreach|sort|group|format|compare|write|convert\w*|show|read|import)-")
 SCRIPT = re.compile(r"(?i)(?:^\.{1,2}[\\/][^\\/]|\.(?:sh|bash|py|js|mjs|ts|rb|ps1|pl)$)")   # a script of its own, as python x.py
-_OUTPUT = re.compile(r"(?i)-o|--?out\w*|-fprint\w*|-fls|--trace\S*|--stderr|--libcurl|-redirectstandard\w*|--report-path")
+_OUTPUT = re.compile(r"-D|--dir|(?i:-o|--?\w*out\w*|-writerand|-fprint\w*|-fls|--trace\S*|--stderr|--libcurl|-redirectstandard\w*|--report-path)")
 LANDING = {"curl", "wget", "scp", "patch"}   # they write into a folder they are given, or the one they run in
 RENAMERS = {"rename-item", "rni", "ren", "rename"}
 # What takes, lands or links a whole folder: a folder over the home counts for it (rm -rf ~, cp -r x ~).
 WHOLE = frozenset("""cp mv rm rsync install copy move del erase rd rmdir ri remove-item cpi copy-item mi move-item""".split())
 # The variables a shell sets by itself, none of them a path of the call's
 _SETS = re.compile(r"(?i)\b(?:eval|iex|source|Set-Variable)\b|\bprintf\s+-v|\bdeclare\s+-n|-OutVariable|\$\w+\s*\+=")   # a value no text shows
-_NO_PATH = re.compile(r"^\W*\(?\s*ls\s+(?:-(?!\w*d)\w+\s+)*[^\s*?|-][^\s*?|]*\s*(?:\|\s*(?:head|tail|sort)\b[^|]*)?$|"   # bare names, or no path at all
-                      r"\|\s*(?:wc|basename|date|sort -u \| wc|grep -c)\b[^|]*$|^\W*\(?\s*(?:wc|basename|date|stat|grep -c|cksum|jq|sha\w+sum)\b[^|]*$")
-_PATTERN = re.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
+_LISTED = re.compile(r"\W*ls\s+(?:-(?!\w*d)\w+\s+)*([^\s*?|;&)-][^\s*?|;&)]*)\s*(?:\|\s*(?:head|tail|sort)\b[^|;&]*)?\)?$")
+_NO_PATH = re.compile(r"\|\s*(?:wc|basename|date|sort -u \| wc|grep -c)\b[^|]*$|^\W*\(?\s*(?:wc|basename|date|stat -c %[A-Za-mo-z]|grep -c|cksum)\b[^|]*$")
+_PATTERN = re.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+(?!--files|-e\b|-f\b|-g\b|--regexp|--file)-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
 _BRANCHES = frozenset("checkout switch restore stash merge pull reset clean revert cherry-pick rebase".split())   # their words are git's
 SHELL_SETS = frozenset("""RANDOM SECONDS LINENO HOSTNAME HOSTTYPE MACHTYPE OSTYPE UID EUID PPID BASHPID SHLVL IFS PIPESTATUS EPOCHSECONDS
     EPOCHREALTIME BASH BASH_VERSION __other PWD pwd pid null true false psscriptroot lastexitcode env""".split())
@@ -162,8 +163,8 @@ class Call:
         self.command, self.shell, self.cwd, self.home, self.over, self.given = command, shell, cwd, home, over, given
         self.depth: int = over.depth + 1 if over else 0
         self.plain = _CLOSED.sub("0", command) if shell == "bash" else command   # without its heredocs: _fed reads the ones a program runs
-        for body in g._heredocs(self.plain) if shell == "bash" else ():
-            self.plain = self.plain.replace(body, "", 1) if body else self.plain
+        if shell == "bash":
+            self.plain = _HEREDOC.sub(r"\1\4", self.plain)
         self.text = _ps_text(command) if shell == "ps" else _written_out(self.plain) if shell == "bash" else \
             re.sub(r"(?i)((?:^|[&|(\"])\s*(?:cd|chdir))\s+/d\b", r"\1", command)   # cmd's cd /d DIR
         self.cmds = list(cmds) if cmds is not None else g.calls(command, cwd, shell != "bash")
@@ -250,7 +251,10 @@ class Call:
 
     def _leads(self, text: str, d: str) -> bool:
         """Whether what a text gives (a substitution, an assignment) may be a proof's path: not a count, a date, a bare name."""
-        return not _NO_PATH.search(text) and self.holds(text, d)
+        if _NO_PATH.search(text) and not re.search(r"[;&\n]|\$\(", text.strip().removeprefix("$(")):
+            return False
+        listed = _LISTED.match(text)   # ls of a folder: bare names; of a file: its path
+        return not (listed and os.path.isdir(g._path(listed[1], d))) and self.holds(text, d)
 
     def _values(self, name: str) -> list[str]:
         """The values of a variable the call gives plain words alone (B=~/.brain, for d in a b); [] when one is computed."""
@@ -357,8 +361,9 @@ class Call:
                 text = re.sub(rf"\$(?:{n}\b|\{{{n}\}})", f"$__{name}", text)
         if text != self.text:
             self.text = text
-            self.cmds = g.calls(text, self.cwd)
-            self.acts = [(w, d, s) for w, d, s, _ in g.actions(self.cmds, "bash", command=self.command)]
+            more = g.calls(text, self.cwd)
+            self.cmds += more
+            self.acts += [(w, d, s) for w, d, s, _ in g.actions(more, "bash", command=self.command)]
             self.words.clear()
 
     def _statements(self, prog: str):
@@ -465,24 +470,33 @@ class Call:
             kind = self.kind(t, d)
             if kind and not (prog in self.fg.REMOVERS and kind == PROOF and self.home.rebuilt(g._path(t, d))):
                 return f"{prog} of {t}"
-        tree = prog in ("robocopy", "xcopy")   # SRC DST: what SRC holds lands in DST
-        if tree or self.shell == "cmd":
+        if self.shell == "cmd" or prog in ("robocopy", "xcopy"):
             words = [w for w in words if not re.fullmatch(r"/{1,2}[A-Za-z][\w:+-]*", w)]   # /E, /y
-        pos, target = self.fg._positional(words)
+        pos = self.fg._positional(words)[0]
         if prog in RENAMERS and self.shell == "cmd":   # ren PATH NAME
             return self.lands(prog, pos[1:2], os.path.dirname(pos[0]) or ".", d, False) if len(pos) > 1 else ""
         if prog == "rename":   # util-linux's and Perl's: rename FROM TO FILE...
             return next((f"rename of {w}" for w in pos if self.kind(w, d) >= UNREAD), "")
-        if tree or prog in self.fg.COPIERS | self.fg.MOVERS:
-            dest, sources = (pos[1], [f"{pos[0]}/"]) if tree and len(pos) > 1 else (target, pos) if target else (
-                pos[-1] if pos else "", pos[:-1])   # cp "$@": its last word
-            if self.shell == "bash" and prog in g.WRITERS and not tree:   # -rt DIR, -m 644, --exclude X
-                found = [t.what if isinstance(t, g.Unresolved) else str(t) for _, t in g.writes(words, d, "bash")]
-                dest = found[-1] if found and len(pos) > 1 else dest
-                sources = [w for w in pos if dest not in (w, g._path(w, d))]
-                if any(re.match(r"-[A-Za-z]*T|--no-t", w) for w in words[1:]):
-                    sources = ["."]   # what the source holds, not its name
-            return self.lands(prog, sources, dest, d, tree or prog in self.fg.MOVERS or self.fg._recursive(prog, words)) if dest else ""
+        if prog in self.fg.COPIERS | self.fg.MOVERS:
+            return self._copied(prog, words, d)
+        return self._extracted(prog, words, d)
+
+    def _copied(self, prog: str, words: list[str], d: str) -> str:
+        """Where a copy or a move lands: the destination its options name (cp -rt DIR), else its last word (cp "$@")."""
+        pos, target = self.fg._positional(words)
+        if prog in ("robocopy", "xcopy") and len(pos) > 1:   # SRC DST: what SRC holds lands in DST
+            return self.lands(prog, [f"{pos[0]}/"], pos[1], d, True)
+        dest, sources = (target, pos) if target else (pos[-1] if pos else "", pos[:-1])
+        if self.shell == "bash" and prog in g.WRITERS:   # as the guards' own table of options reads them: -rt DIR, -m 644, --exclude X
+            found = [t.what if isinstance(t, g.Unresolved) else str(t) for _, t in g.writes(words, d, "bash")]
+            dest = found[-1] if found and len(pos) > 1 else dest
+            sources = [w for w in pos if dest not in (w, g._path(w, d))]
+            if any(re.match(r"-[A-Za-z]*T|--no-t", w) for w in words[1:]):
+                sources = ["."]   # what the source holds, not its name
+        return self.lands(prog, sources, dest, d, prog in self.fg.MOVERS or self.fg._recursive(prog, words)) if dest else ""
+
+    def _extracted(self, prog: str, words: list[str], d: str) -> str:
+        """Where an archive is extracted: a folder that holds a proof."""
         read = self.fp._extractor(words)
         if self.fp._extract_target(g._prog(read[0]), read) is None:
             return ""
@@ -508,7 +522,7 @@ class Call:
             return ""
         plain = sh == "ssh" or prog in ("curl", "wget") and words[0].lower().endswith(".exe")   # not PowerShell's alias
         for what, target in g.writes(words, d, "bash" if plain else sh):
-            if "$PSItem" in getattr(target, "what", ""):
+            if "$PSItem" in getattr(target, "what", "") and (prog in g.PS_WRITERS or prog in g.PS_ALIASES):
                 continue   # stamppwsh knows what the pipe gives
             if isinstance(target, g.Unresolved):
                 if target.what in ("its input", "a path the code computes", "its encoded command"):
@@ -557,7 +571,9 @@ class Call:
             return f"git {sub} into {made}"
         if sub in g.GIT_READS or sub in ("hash-object", "commit", "tag", "notes", "push", "fetch", "remote", "config", "branch", "add"):
             return ""   # they write git's own folder
-        args = [*(() if sub in _BRANCHES else args), *g._option_values(words, ("-C", "--work-tree"))]   # one it cannot resolve: git -C "$d"
+        if sub in _BRANCHES:   # a commit's name, a message: no path; a file it names by a folder is one
+            args = [a for a in args if re.match(r"[~/\\.]|[A-Za-z]:", a) and not re.search(r"\s", a)]
+        args = [*args, *g._option_values(words, ("-C", "--work-tree"))]   # one it cannot resolve: git -C "$d"
         hit = folder if self.path_kind(folder) >= HOLDER or self._lost() else next((a for a in args if self.kind(a, folder) >= HOLDER), "")
         return f"git {sub} in {hit}" if hit else ""
 
@@ -588,27 +604,38 @@ class Call:
         args = words[1:]
         if prog in ("sed", "awk", "gawk", "mawk"):
             return self._program(prog, args, d)
-        if body := re.search(rf"(?:^|[\s;])(?:function\s+)?{re.escape(prog)}\s*\(\)\s*\{{(.*?)(?:\n\}}|;\s*\}})", self.text, re.S):
-            own = Call(body[1], "bash", d, self.home, over=self, given=any(self.kind(a, d) >= HOLDER for a in args))   # a function of its own
-            return own.why() if own.given and self.depth < 4 else ""
-        if prog in ("gzip", "gunzip", "xz", "zstd", "bzip2") and any(re.match(r"-\w*[clt]|--stdout", a) for a in args) or prog == "gh" and not {
-                "download", "clone", "cp"} & {*args[:3]}:
+        if bodies := [_braced(self.text, m.end()) for m in re.finditer(rf"(?:^|[\s;])(?:function\s+)?{re.escape(prog)}\s*\(\)\s*\{{", self.text)]:
+            if self.depth < 4 and any(self.kind(a, d) >= HOLDER for a in args):   # a function of its own, given one
+                return next(filter(None, (Call(x, "bash", d, self.home, over=self, given=True).why() for x in bodies)), "")
             return ""
-        if prog in ("zip", "7z"):
-            args = [a for a in args if not a.startswith("-") and a != "a"][:1]   # the archive it makes
-        elif prog == "fd" and (at := next((i for i, a in enumerate(args) if a in ("-x", "-X", "--exec", "--exec-batch")), None)) is not None:
+        if prog == "fd" and (at := next((i for i, a in enumerate(args) if a in ("-x", "-X", "--exec", "--exec-batch")), None)) is not None:
             return self._runs(args[at + 1:], next((a for a in args[:at] if self.kind(a, d) >= HOLDER), ""), d, "bash")   # fd . X -x PROGRAM
-        elif prog in READERS and not (prog == "yq" and any(re.match(r"-\w*i|--in-?place", a) for a in args)) or self.shell == "ps" and PS_READS.match(prog) and not re.search(rf"(?i)\bfunction\s+{re.escape(prog)}\b", self.command) or \
-                prog in g.SHELLS or SCRIPT.search(words[0]) or prog in {*g.WRITERS, *self.fg.COPIERS, *self.fg.MOVERS, *self.fg.REMOVERS}:
-            return ""   # a reader, a script of its own, or judged above
-        if self.shell == "ps" and not re.match(r"[a-z]", prog) and not re.search(rf"&\s*{re.escape(words[0])}\s", self.text):   # & $git ...
-            return ""   # a value, a member: stamppwsh.writes
+        if self._reads(prog, words):
+            return ""
         if self.path_kind(d) == PROOF:
             return f"{prog} in {d}"
-        if prog == UNKNOWN:   # what code runs and no one can read: with a proof it names
+        if prog in ("zip", "7z"):
+            args = [a for a in args if not a.startswith("-") and a != "a"][:1]   # the archive it makes
+        elif prog == UNKNOWN:   # what code runs and no one can read: with a proof it names
             args = [a for a in args if UNKNOWN not in a]
         hit = next((a for a in args if self.kind(a, d) >= HOLDER), "")
         return f"{prog} on {hit}" if hit else ""
+
+    def _reads(self, prog: str, words: list[str]) -> bool:
+        """Whether a program only reads what it is given, is a script of the session's own, or was judged before (a writer)."""
+        args = words[1:]
+        if prog in g.SHELLS or SCRIPT.search(words[0]) or prog in {*g.WRITERS, *self.fg.COPIERS, *self.fg.MOVERS, *self.fg.REMOVERS}:
+            return True
+        if prog == "yq":
+            return not any(re.match(r"-\w*i|--in-?place", a) for a in args)
+        if prog in ("gzip", "gunzip", "xz", "zstd", "bzip2"):
+            return any(re.match(r"-\w*[clt]|--stdout", a) for a in args)
+        if prog == "gh":
+            return not {"download", "clone", "cp"} & {*args}
+        if self.shell == "ps" and not re.match(r"[a-z]", prog):   # a value, a member (stamppwsh.writes), but for « & $git ... »
+            return not re.search(rf"&\s*{re.escape(words[0])}\s", self.text)
+        own = self.shell == "ps" and re.search(rf"(?i)\bfunction\s+{re.escape(prog)}\b", self.command)
+        return prog in READERS or self.shell == "ps" and bool(PS_READS.match(prog)) and not own
 
     def _program(self, prog: str, args: list[str], d: str) -> str:
         """The file a sed or an awk program writes, or the command it runs, where that is a proof's."""
@@ -622,6 +649,17 @@ class Call:
                     [*re.findall(r"[^\s'\"{};|]+", a), *given]]
         here = self.path_kind(d) >= HOLDER   # else a word with no folder is no path
         return f"{prog} (its program writes a file)" if any(self.kind(w, d) >= HOLDER for w in made if here or re.search(r"[\\/]", w)) else ""
+
+
+def _braced(text: str, at: int) -> str:
+    """What a { opened just before ``at`` holds, its quotes aside."""
+    bare = re.sub(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", lambda m: "\0" * len(m[0]), text)
+    depth = 0
+    for k in range(at, len(bare)):
+        depth += (bare[k] == "{") - (bare[k] == "}")
+        if depth < 0:
+            return text[at:k]
+    return text[at:]
 
 
 def _statement_from(text: str, at: int) -> str:
