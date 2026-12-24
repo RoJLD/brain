@@ -93,6 +93,7 @@ the registry keeps :func:`load`.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -603,32 +604,37 @@ def nearest(folder: Path, among: Iterable[tuple[str, Path]]) -> list[set[str]]:
 
 
 def roots(root: Path | None = None, withheld: Iterable[str] = ()) -> list[tuple[str, Path]]:
-    """(an entry of the registry, its root) for :func:`nearest`, resolved, then the other checkouts each of ``withheld``
-    names (:func:`_checkouts`), but one another entry is registered at: a doubt hides a folder, and what a visible
-    project names opens none. When the registry read is a linked worktree's, an entry of that worktree has its root in
-    the main checkout too."""
+    """(an entry of the registry, its root) for :func:`nearest`, resolved; when the registry read is a linked worktree's,
+    an entry of that worktree has its root in the main checkout too. Then the places (:func:`places`) of the other
+    checkouts each of ``withheld`` names (:func:`_checkouts`), but of one an entry is registered at: a doubt hides a
+    folder, and what a visible project names opens none."""
     f, reg = registry_file(root), declared(root)
     top = paths.worktree_top(f.parent) if f is not None else None
     top = top if paths.linked_main(top) is not None else None
     out = [(n, d.root.resolve()) for n, d in reg.items()]
+    out += [(n, paths.main_twin(r)) for n, r in out if top is not None and r.is_relative_to(top)]
     names = set(withheld) & set(reg)
     names -= set(tombstones(root)) if names else set()   # their repos: are names (brain.projectids.TOMBSTONE_KEYS)
     own = {r for _, r in out}
-    out += [(n, r) for n in sorted(names) for r in _checkouts(reg[n]) if r not in own]
-    return out + [(n, paths.main_twin(r)) for n, r in out if top is not None and r.is_relative_to(top)]
+    named = [(n, places(r)) for n in sorted(names) for r in _checkouts(reg[n])]
+    return out + [(n, r) for n, at in named if own.isdisjoint(at) for r in at]
 
 
 def _checkouts(p: Project) -> list[Path]:
     """The checkouts ``p`` names beside its root, its ``repos:`` and its ``production:``, resolved as :func:`repos_of`
-    does; a malformed one is passed over (check() names it)."""
+    does; a malformed one is passed over."""
     named = [e.get("path") if isinstance(e, dict) else e for e in (p.repos if isinstance(p.repos, list) else [])]
-    named = [x for x in named if isinstance(x, str) and x]
     for x in p.production:
         try:
             named.append(os.path.relpath(x, p.root))
         except ValueError:   # on another drive
             named.append(str(x))
-    return [_resolve_root(x, p.root) for x in named]
+    out = []
+    for x in named:
+        if isinstance(x, str) and x:
+            with contextlib.suppress(OSError, ValueError, RuntimeError):   # a null character, links that loop
+                out.append(_resolve_root(x, p.root))
+    return out
 
 
 def holder(p: Project, among: Iterable[tuple[str, Path]], withheld: Iterable[str] = ()) -> str:
@@ -637,10 +643,10 @@ def holder(p: Project, among: Iterable[tuple[str, Path]], withheld: Iterable[str
     checkout has the checkout's: brain.resume ``project_for``); else the deepest one whose root holds it
     (:func:`nearest`); its own when none does. Of several (a root they share, a worktree inside another project's), its
     own at its root, else one of ``withheld`` (those the caller does not show): a doubt hides a folder and never shows
-    it. A folder read under the name of one of ``withheld`` is that one's whoever holds it: it has its name and its
-    layout, so what is read of it would be too."""
+    it. A folder read as one of ``withheld`` is that one's whoever holds it: it has its name and its layout, so what is
+    read of it would be too (a folder the registry does not name only bears its own name)."""
     among, withheld = list(among), frozenset(withheld)
-    if p.name in withheld:
+    if p.registered and p.name in withheld:
         return p.name
     for place in places(p.root):
         found = {n for n, r in among if r == place}

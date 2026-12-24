@@ -75,8 +75,9 @@ def load_yaml_file(path: Path):
 
 def unreadable() -> tuple[type[BaseException], ...]:
     """What :func:`load_yaml_file` raises for a file that does not load: not there or locked, not UTF-8, not YAML, an
-    impossible date or a tag that does not hold (``!!bool x``), nested without end."""
-    return (OSError, ValueError, LookupError, TypeError, OverflowError, RecursionError, _yaml().YAMLError)
+    impossible date or a tag that does not hold (``!!bool x``, ``!!timestamp x``), nested without end."""
+    return (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError, RecursionError,
+            _yaml().YAMLError)
 
 
 def load_yaml_all(text: str) -> list:
@@ -88,8 +89,8 @@ def load_yaml_all(text: str) -> list:
 
 
 def repeated_keys(text: str) -> list[str]:
-    """The keys a YAML text writes twice in one mapping, each with its path (``shop.parent``): a load keeps the last
-    one in silence."""
+    """The keys a YAML text writes twice in one mapping, quoted or not, each with its path (``shop.parent``): a load
+    keeps the last one in silence, or the readers, who take a key's text, do (7 and '7')."""
     y = _yaml()
     from research_graph import yamlio
 
@@ -102,7 +103,7 @@ def repeated_keys(text: str) -> list[str]:
         if isinstance(node, y.SequenceNode):
             todo += [(v, at) for v in node.value]
         elif isinstance(node, y.MappingNode):
-            keys = [k.value for k, _ in node.value if isinstance(k, y.ScalarNode)]   # 7 and '7': one name, str(key)
+            keys = [k.value for k, _ in node.value if isinstance(k, y.ScalarNode)]   # as written: 7 and '7' are one
             out += [f"{at}{k}" for k in dict.fromkeys(keys) if keys.count(k) > 1 and k != "<<"]
             todo += [(v, f"{at}{k.value if isinstance(k, y.ScalarNode) else '?'}.") for k, v in node.value]
     return sorted(out)

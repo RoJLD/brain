@@ -1132,11 +1132,11 @@ project's `backlog:`).
 The owner's own terminal and cockpit show every sphere. In an agent's session `brain today`, `brain agenda` and the
 Agenda tab show no task of the personal sphere (the sphere `personal`, or a class floor of confidential or stricter)
 but those of the project it works in: they say how many projects were left out, never which, and `--project` or
-`--scope` on that sphere alone is refused (exit 2). A store that several projects list belongs to the one that lists it
-first and to the one whose root holds it most closely, each weighing the same, and on a tie to each: a session is not
-shown it when one of these is of that sphere. It is shown one that a project of that sphere lists second, in another
-project's root, and one inside that sphere's roots that only another project lists; the calendar file (below) holds
-neither when that sphere's project is confidential. The cockpit's other panels keep every project of its scope. The
+`--scope` on that sphere alone is refused (exit 2). A store that several projects list counts one point for the project
+that lists it first and one for the project whose root holds it most closely: it belongs to the one with the most
+points, to each on a tie, and a session is not shown it when one of these is of that sphere. So a session is shown a
+store that a project of that sphere lists second, in another project's root, and one inside that sphere's roots that
+only another project lists; the calendar file (below) holds neither when that sphere's project is confidential. The cockpit's other panels keep every project of its scope. The
 SessionStart hooks name nothing of that sphere: the workspace banner is the session's own project's, and the health report counts the down watched stacks that
 personal projects declare (`brain health` lists them) and says a silent alerts pass of theirs without its name.
 
@@ -1173,7 +1173,8 @@ store `config.json` classes so). A task whose status a calendar has no word for 
 
 All of it, for the file and for a session, is told by the places the registry names. Two projects keep a store of
 their own inside a confidential root: one registered deeper, and one registered at the same root, for the stores it
-lists. A folder of a linked worktree goes by its place in the main checkout too, and a folder the registry does not name
+lists. A checkout that `repos:` or `production:` names and that an entry is registered at is that entry's, whoever else
+names it. A folder of a linked worktree goes by its place in the main checkout too, and a folder the registry does not name
 shows none of a hosted project's items, for it may be a copy of the host. What the registry cannot place is read as what
 it is there: a clone of a confidential project that no entry names, or one registered under another name; a worktree
 whose main checkout git does not give (a submodule's, a bare repository's, one made with `--separate-git-dir`, one
