@@ -61,6 +61,15 @@ TIMER = {"name": "capture-timer", "project": "lab", "argv": ["python3", "tools/t
 RECIPE = {"projects": ["lab"], "github": "token", "item": "wi-box1-launch", "install": [TIMER]}
 
 
+# the question that makes the answer mean « the private repos this login reads », its length first
+LIST = ["api", "user/repos?visibility=private&per_page=100", "--jq", "arrays | length, .[].full_name"]
+
+
+def listed(*names: str) -> tuple[int, str, str]:
+    """gh's answer to that question."""
+    return 0, "".join(f"{w}\n" for w in (len(names), *names)), ""
+
+
 class Tools:
     """The machine's programs, faked: what each answers, the calls made, what a project's command installed."""
 
@@ -73,7 +82,8 @@ class Tools:
         self.garbage: set[str] = set()
         self.apply_code = self.plan_code = self.manager = 0
         self.envs: dict[str, dict] = {}
-        self.reads: tuple | None = (0, "", "")   # the private repos GitHub lists for the login; None: no answer in time
+        self.reads: tuple | None = listed()      # the private repos GitHub lists for the login; None: no answer in time
+        self.gh_env: tuple | None = None         # what GitHub answers for a GH_TOKEN of the environment, when not self.gh
         self.rules = json.dumps({"hookSpecificOutput": {"additionalContext": "# the rules\nbe kind\n"}})
 
     def __call__(self, argv, *, timeout, cwd=None, env=None, **kw):
@@ -94,11 +104,14 @@ class Tools:
             return (0, self.linger + "\n", "") if self.linger in ("yes", "no") else (1, "", "not logged in or lingering")
         if name == "systemctl":
             return self.manager, "", "" if self.manager == 0 else "Failed to connect to bus: No medium found\n"
-        if name == "gh" and any("user/repos" in w for w in argv):
+        if name == "gh" and argv[1:] == LIST:
             if self.reads is None:
                 raise subprocess.TimeoutExpired(argv, 1)
             return self.reads
+        if name == "gh" and env.get("GH_TOKEN") and self.gh_env:
+            return self.gh_env
         if name == "gh":
+            assert argv[1:] == ["api", "-i", "rate_limit"] and env["GH_HOST"] == "github.com", argv
             return self.gh
         if name == "git" and "--get-urlmatch" in argv:
             return (0, "!/usr/bin/gh auth git-credential\n" if self.helper is True else f"{self.helper}\n",
@@ -378,8 +391,8 @@ def on_github(box) -> None:
     run_git(box["repos"] / "reg", "remote", "set-url", "origin", "https://github.com/ada/reg.git")
 
 
-MINE = "Ada/Reg\nada/lab\n"                     # the machine's own, as GitHub may write their names
-OTHERS = MINE + "ada/hidden-one\nada/hidden-two\n"
+MINE = ("Ada/Reg", "ada/lab")                   # the machine's own, as GitHub may write their names
+OTHERS = (*MINE, "ada/hidden-one", "ada/hidden-two")
 
 
 def kind(value) -> str | None:
@@ -388,15 +401,18 @@ def kind(value) -> str | None:
 
 
 @pytest.mark.parametrize("answer, reads, state, says", [
-    (ACCOUNT, (0, OTHERS, ""), "todo", ["reaches the whole account"]),
-    (NO_EXPIRY, (0, MINE, ""), "todo", ["the token here has no expiry"]),
-    (TOKEN, (0, OTHERS, ""), "todo", ["reads 2 private repo(s) that are not this machine's"]),
-    (NO_EXPIRY, (0, OTHERS, ""), "todo", ["reads 2 private repo(s)", "has no expiry"]),    # one gesture for the two
-    (TOKEN, (0, "ada/x\n" * 100, ""), "todo", ["reads 100 or more private repo(s)"]),
-    (TOKEN, (0, MINE, ""), "done", ["a limited token, until 2027-02-01", "no other private repo"]),
-    (TOKEN, (0, "", ""), "done", ["a limited token, until 2027-02-01"]),
+    (ACCOUNT, listed(*OTHERS), "todo", ["reaches the whole account"]),
+    (NO_EXPIRY, listed(*MINE), "todo", ["the token here has no expiry"]),
+    (TOKEN, listed(*OTHERS), "todo", ["reads 2 private repo(s) that are not this machine's", "cutting its list"]),
+    (NO_EXPIRY, listed(*OTHERS), "todo", ["reads 2 private repo(s)", "has no expiry"]),    # one gesture for the two
+    (TOKEN, listed(*["ada/x"] * 100), "todo", ["reads 100 or more private repo(s)"]),
+    (TOKEN, listed(*["ada/lab"] * 100), "unknown", ["only the first 100"]),     # a full page: there may be more
+    (TOKEN, listed(*MINE), "done", ["a limited token, until 2027-02-01", "no other private repo"]),
+    (TOKEN, listed(), "done", ["a limited token, until 2027-02-01"]),
+    (TOKEN, (0, "", ""), "unknown", ["did not say which private repos"]),       # no list at all is not an empty one
+    (TOKEN, (0, "3\nada/lab\n", ""), "unknown", ["did not say which private repos"]),        # an answer cut short
     (TOKEN, (1, "", "gh: Server Error (HTTP 502)"), "unknown", ["did not say which private repos", "exit 1"]),
-    (TOKEN, (0, f"{SECRET} <html>\n", SECRET), "unknown", ["did not say which private repos"]),
+    (TOKEN, (0, f"1\n{SECRET} <html>\n", SECRET), "unknown", ["did not say which private repos"]),
     (TOKEN, None, "unknown", ["did not answer"]),
     (NO_EXPIRY, None, "todo", ["has no expiry", "did not answer"]),       # what is known is still a gesture
 ], ids=kind)
@@ -417,10 +433,58 @@ def test_a_login_wider_than_the_machine_s_repos_is_a_gesture_left(box, answer, r
 ])
 def test_the_owner_s_own_pc_keeps_the_account_s_login(box, entry, platform, helper, says):
     on_github(box)
-    box["tools"].gh, box["tools"].helper, box["tools"].reads = (0, ACCOUNT, ""), helper, (0, OTHERS, "")
+    box["tools"].gh, box["tools"].helper, box["tools"].reads = (0, ACCOUNT, ""), helper, listed(*OTHERS)
     s = launch._github(ctx(box, entry, platform=platform))
     assert s.state == "done" and says in s.line, s.line
-    assert not [call for call in box["tools"].calls if any("user/repos" in w for w in call)]   # nothing to compare
+    assert not [call for call in box["tools"].calls if call[1:] == LIST]    # nothing to compare
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_a_token_asked_for_is_due_on_every_system(box, platform):
+    box["tools"].gh, box["tools"].helper = (0, ACCOUNT, ""), True
+    s = launch._github(ctx(box, {"github": "token"}, platform=platform))
+    assert s.state == "todo" and "reaches the whole account" in s.line
+
+
+def test_the_login_of_a_variable_does_not_hide_the_one_gh_holds(box):
+    """gh takes GH_TOKEN first; a timer, whose environment has none, takes the login gh holds. Both are read."""
+    on_github(box)
+    t = box["tools"]
+    t.helper, t.reads = True, listed(*MINE)
+    for held, given, state, says in (((0, ACCOUNT, ""), (0, TOKEN, ""), "todo", "the login here reaches the whole account"),
+                                     ((0, TOKEN, ""), (0, ACCOUNT, ""), "todo", "the login of GH_TOKEN, set in this shell"),
+                                     ((0, TOKEN, ""), (0, TOKEN, ""), "done", "a limited token"),
+                                     ((4, "", NO_LOGIN), (0, TOKEN, ""), "done", "a limited token")):   # a container's
+        t.gh, t.gh_env = held, given
+        s = launch._github(ctx(box, GH_TOKEN=SECRET, GH_HOST="git.example.com"))
+        assert s.state == state and says in s.line and SECRET not in s.line, s.line
+
+
+@pytest.mark.parametrize("origin", [
+    "https://github.com/ada/reg.git", "https://www.github.com/ada/reg", "git@github.com:ada/reg.git",
+    "ssh://git@github.com/ada/reg.git", "ssh://git@ssh.github.com:443/ada/reg.git"])
+def test_the_machine_s_repos_are_known_from_any_form_of_remote(box, origin):
+    run_git(box["repos"] / "reg", "remote", "set-url", "origin", origin)
+    assert launch.github_repos(ctx(box)) == ["ada/reg", "ada/lab", "ada/engine"]
+
+
+def test_a_checkout_s_own_remote_says_which_repo_it_is(box):
+    """A folder's name is not always its repo's: a renamed repo, another organisation's."""
+    on_github(box)
+    run_git(box["repos"], "init", "-q", "lab")
+    run_git(box["repos"] / "lab", "remote", "add", "origin", "https://github.com/org/lab-two.git")
+    box["tools"].gh, box["tools"].helper, box["tools"].reads = (0, TOKEN, ""), True, listed("ada/reg", "org/lab-two")
+    c = ctx(box)
+    assert launch.github_repos(c) == ["ada/reg", "org/lab-two", "ada/engine"]
+    assert launch._github(c).state == "done"
+
+
+def test_repos_that_cannot_be_named_are_not_said_to_be_others(box):
+    """The registry's remote is an ssh alias, or not on GitHub: nothing to compare the token's list with."""
+    run_git(box["repos"] / "reg", "remote", "set-url", "origin", "git@work-alias:ada/reg.git")
+    box["tools"].gh, box["tools"].helper, box["tools"].reads = (0, TOKEN, ""), True, listed(*OTHERS)
+    s = launch._github(ctx(box))
+    assert s.state == "unknown" and "is not known" in s.line and "hidden" not in s.line
 
 
 def test_a_linux_pc_that_says_nothing_is_told_how_to_say_it_is_the_owner_s(box):
@@ -441,10 +505,13 @@ def test_colours_forced_on_the_machine_do_not_hide_an_account_s_login(box):
 
 # a gh of the test's: it says how it was called and what it was given; shell words alone, no other program
 GH = r"""#!/bin/sh
-case "$1 $2" in
-    "auth login") IFS= read -r given; printf 'login [%s]\n' "$given" >> "$CALLS"; exit "$REFUSED" ;;
+[ "$GH_HOST" = github.com ] || echo "asked of $GH_HOST" >> "$CALLS"
+[ -z "$GH_TOKEN$GITHUB_TOKEN" ] || echo "a token in the environment" >> "$CALLS"
+case "$*" in
+    "auth login --with-token") IFS= read -r given; printf 'login [%s]\n' "$given" >> "$CALLS"; exit "$REFUSED" ;;
     "auth setup-git") echo setup-git >> "$CALLS" ;;
-    "api -i") while IFS= read -r ln; do printf '%s\n' "$ln"; done < "$ANSWER" ;;
+    "api -i user") while IFS= read -r row; do printf '%s\n' "$row"; done < "$ANSWER" ;;
+    *) echo "gh $*" >> "$CALLS" ;;
 esac
 """
 # GitHub names the scopes' header in every answer, in the list a browser may read
@@ -457,18 +524,20 @@ class Terminal:
     def __init__(self, bash: str, top: Path):
         self.bash, self.top = bash, top
         (top / "bin").mkdir()
-        (top / "bin" / "gh").write_text(GH, encoding="utf-8", newline="\n")
-        (top / "bin" / "gh").chmod(0o755)
+        for name, text in (("gh", GH), ("stty", "#!/bin/sh\n")):        # stty: no terminal here but the pty's
+            (top / "bin" / name).write_text(text, encoding="utf-8", newline="\n")
+            (top / "bin" / name).chmod(0o755)
         self.env = {"PATH": str(top / "bin"), "HOME": str(top), "GH_CONFIG_DIR": str(top / "gh"), "REFUSED": "0",
                     "CALLS": (top / "calls").as_posix(), "ANSWER": (top / "answer").as_posix(),
+                    "GH_TOKEN": "made_up", "GITHUB_TOKEN": "made_up", "GH_HOST": "git.example.com",   # the shell's own
                     **{k: v for k, v in os.environ.items() if k.upper() == "SYSTEMROOT"}}
         self.answers(TOKEN)
 
     def answers(self, text: str) -> None:
         (self.top / "answer").write_text(text.replace("Cache-Control:", EXPOSED), encoding="utf-8", newline="\n")
 
-    def paste(self, *lines: str, **more) -> subprocess.CompletedProcess:
-        p = subprocess.run([self.bash, "-c", launch.TYPE_TOKEN], input="".join(f"{ln}\n" for ln in lines).encode(),
+    def paste(self, *lines: str, then: str = "", **more) -> subprocess.CompletedProcess:
+        p = subprocess.run([self.bash, "-c", launch.TYPE_TOKEN + then], input="".join(f"{w}\n" for w in lines).encode(),
                            capture_output=True, timeout=60, env={**self.env, **more})   # bytes: Windows adds no \r to them
         return subprocess.CompletedProcess(p.args, p.returncode, p.stdout.decode(), p.stderr.decode())
 
@@ -493,7 +562,7 @@ def test_the_line_asks_until_it_gets_a_limited_token_and_shows_nothing_of_it(ter
     """gh, given an empty token, opens its browser login, which reaches every repo of the account."""
     p = terminal.paste(*lines)
     assert terminal.calls() == [f"login [{SECRET}]", "setup-git"]
-    assert p.stdout.count("GitHub token") == len(lines) and "login: a limited token" in p.stdout
+    assert p.stdout.count("GitHub token") == len(lines) and "login: a fine-grained token" in p.stdout
     assert "made_up" not in p.stdout + p.stderr
 
 
@@ -502,41 +571,59 @@ def test_the_line_left_with_no_token_starts_no_login(terminal):
     assert terminal.calls() == [] and p.returncode != 0 and "login:" not in p.stdout
 
 
+@pytest.mark.parametrize("lines", [[SECRET], ["ghp_made_up"]], ids=["pasted", "left"])
+def test_the_line_leaves_nothing_in_the_shell_and_does_not_end_it(terminal, lines):
+    p = terminal.paste(*lines, then='; echo "after [$T] $GH_HOST"')
+    assert p.stdout.endswith("after [] git.example.com\n"), p.stdout
+
+
 @pytest.mark.parametrize("answer, refused, says", [
-    (TOKEN, "0", "login: a limited token"),
-    (ACCOUNT, "0", "login: the WHOLE account"),
-    (ACCOUNT, "1", "login: the WHOLE account"),             # the token refused, the login of before still there
-    ("", "0", "login: not known"),
-    (TOKEN.replace("200 OK", "502 Bad Gateway"), "0", "login: not known"),
-], ids=["token", "account", "token-refused", "no-answer", "bad-gateway"])
+    (TOKEN, "0", ["login: a fine-grained token"]),
+    (ACCOUNT, "0", ["login: the WHOLE account"]),
+    (ACCOUNT, "1", ["not done: see above", "login: the WHOLE account"]),       # refused: the login of before still there
+    (TOKEN, "1", ["not done: see above", "login: a fine-grained token"]),
+    ("", "0", ["login: not known"]),
+    (TOKEN.replace("200 OK", "401 Unauthorized"), "0", ["login: not known"]),
+], ids=["token", "account", "refused-account", "refused-token", "no-answer", "nobody"])
 def test_the_line_says_which_login_is_in_place(terminal, answer, refused, says):
     terminal.answers(answer)
     p = terminal.paste(SECRET, REFUSED=refused)
-    assert p.stdout.splitlines()[-1].startswith(says), p.stdout
+    assert p.stdout.splitlines()[-len(says):] == says and p.stdout.count("not done") == int(refused), p.stdout
     assert terminal.calls() == [f"login [{SECRET}]"] + (["setup-git"] if refused == "0" else [])
 
 
 @pytest.mark.skipif(os.name != "posix", reason="a terminal of the test's own (pty)")
 def test_a_terminal_shows_nothing_of_what_is_pasted(terminal):
+    """A short wrong paste, then one longer than the terminal's own buffer (4096 bytes), then the token."""
     import pty
+    import select
     import termios
     import time
+    (terminal.top / "bin" / "stty").unlink()
+    (terminal.top / "bin" / "stty").symlink_to(shutil.which("stty"))
     ours, theirs = pty.openpty()
     p = subprocess.Popen([terminal.bash, "-c", launch.TYPE_TOKEN], stdin=theirs, stdout=theirs, stderr=theirs,
                          env=terminal.env, start_new_session=True)
-    shown, end = "", time.monotonic() + 30
-    for n, text in enumerate(("ghp_made_up\n", "\n", f"{SECRET}\n"), 1):
-        while shown.count("(nothing shows)") < n:           # the line asks again, then hides what comes
-            shown += os.read(ours, 4096).decode()
-        while termios.tcgetattr(theirs)[3] & termios.ECHO:
-            assert time.monotonic() < end, "what is typed would show"
-            time.sleep(0.01)
-        os.write(ours, text.encode())
-    assert p.wait(timeout=30) == 0
-    shown += os.read(ours, 65536).decode()
-    os.close(ours)
-    os.close(theirs)
-    assert "made_up" not in shown and "login: a limited token" in shown
+    long, end = 100, time.monotonic() + 40
+    shown, asked = b"", 0
+    try:
+        for text, tries in (("ghp_made_up\n", 1), ("a made_up line of a file pasted whole, not a token\n" * long, long),
+                            (f"{SECRET}\n", 1), ("", 0)):
+            wanted = (b"(nothing shows)", asked + 1) if text else (b"login: ", 1)
+            while shown.count(wanted[0]) < wanted[1]:
+                assert select.select([ours], [], [], max(0, end - time.monotonic()))[0], f"never said again: {shown!r}"
+                shown += os.read(ours, 65536)
+            while text and termios.tcgetattr(theirs)[3] & termios.ECHO:
+                assert time.monotonic() < end, "what is typed would show"
+                time.sleep(0.01)
+            os.write(ours, text.encode())
+            asked += tries
+        assert p.wait(timeout=30) == 0 and termios.tcgetattr(theirs)[3] & termios.ECHO      # the echo is back
+    finally:
+        p.kill()
+        os.close(ours)
+        os.close(theirs)
+    assert b"made_up" not in shown and b"login: a fine-grained token" in shown
     assert terminal.calls() == [f"login [{SECRET}]", "setup-git"]
 
 
@@ -662,6 +749,20 @@ def test_github_clones_wait_for_the_login(box):
     _, s = run_apply(box)
     assert s["clones"].state == "waits" and not (box["repos"] / "lab").exists()
     assert s["install:capture-timer"].line.startswith("lab's checkout is not here yet")
+
+
+def test_a_login_that_works_clones_even_when_it_is_wider_than_it_should_be(box):
+    """What is left to do about the login does not hold the clones back; git not using it does."""
+    on_github(box)
+    t = box["tools"]
+    for answer, reads, helper, github, clones in ((ACCOUNT, listed(), True, "todo", "todo"),
+                                                  (TOKEN, listed(*OTHERS), True, "todo", "todo"),
+                                                  (TOKEN, None, True, "unknown", "todo"),
+                                                  (TOKEN, listed(*MINE), False, "todo", "waits")):
+        t.gh, t.reads, t.helper = (0, answer, ""), reads, helper
+        c = ctx(box)
+        c.states["github"] = launch._github(c)
+        assert (c.states["github"].state, launch._clones(c).state) == (github, clones)
 
 
 def test_a_missing_repository_fails_its_clone_and_the_rest_goes_on(box):

@@ -479,7 +479,7 @@ if [ "$gh_ok" = no ]; then
     say "                            Enter; it asks again until it gets such a token, then says which login is in place"
     # the same line as brain launch's (launch.py TYPE_TOKEN, which says why; a test compares them)
     cat <<'EOF'
-   (while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git; case $(gh api -i rate_limit) in *X-Oauth-Scopes*) echo "login: the WHOLE account, not a limited token";; HTTP/?.?" 200"*) echo "login: a limited token";; *) echo "login: not known";; esac)
+   (unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "stty echo" EXIT; stty -echo; while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; case $(gh api -i user) in *X-Oauth-Scopes*) echo "login: the WHOLE account";; HTTP/?.?" 200"*) echo "login: a fine-grained token";; *) echo "login: not known";; esac)
 EOF
 fi
 

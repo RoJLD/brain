@@ -127,7 +127,7 @@ Yours, in order (each typed by you, on this machine)
   todo     linger: lingering off for ada: the timers would stop with your last session
            sudo loginctl enable-linger ada
   todo     github: the login here reaches the whole account: a fine-grained token you create at ...
-           (while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git; case $(gh api -i rate_limit) in *X-Oauth-Scopes*) echo "login: the WHOLE account, not a limited token";; HTTP/?.?" 200"*) echo "login: a limited token";; *) echo "login: not known";; esac)
+           (unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "stty echo" EXIT; stty -echo; while :; do printf "GitHub token, github_pat_... (nothing shows): "; read -rs T || exit; echo; case $T in github_pat_*) break;; esac; done; printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; case $(gh api -i user) in *X-Oauth-Scopes*) echo "login: the WHOLE account";; HTTP/?.?" 200"*) echo "login: a fine-grained token";; *) echo "login: not known";; esac)
   ...
 The brain's (brain launch --apply)
   waits    clones: to clone into /srv/code: lab; after the GitHub login
@@ -208,7 +208,7 @@ all, not even its plan (`unknown`): the owner guard cannot see what a declared c
 | `recipe` | yours, a pull request | `config.json` names the machine; a doubt on its identity (`brain doctor`) stops the apply |
 | `tools` | yours | stage 0, run again from the engine's clone when there is one, misses nothing |
 | `linger` | yours, `sudo` | `loginctl` says lingering is on (or systemd's own file) and your user manager answers: it does not in a shell entered by `su` or `sudo -iu`, where the timers wait; a crontab needs none; nothing to do when nothing is scheduled here, on Windows and on macOS |
-| `github` | yours, a secret | GitHub answers the login `gh` holds, it is the kind the recipe asks for, and git uses it |
+| `github` | yours, a secret | GitHub answers the login `gh` holds, git uses it, and it is the kind due here; where a token is due, it has an expiry and reads no private repo but this machine's |
 | `engine` | yours | the engine is not behind the brain's pin |
 | `hooks` | yours, the installer's `-Apply` | Claude Code holds the core plugin with its hooks |
 | `git` | yours | `user.name` and `user.email` are set |
@@ -225,21 +225,32 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   and on a settled machine a second run changes nothing.
 - **The GitHub token.** You paste it into the line the step prints, in bash: `read -rs` shows nothing as you do, the pipe
   gives it to `gh auth login --with-token`, and `gh` keeps it (on Windows, `gh auth login` asks for it, masked).
-  An empty paste, or one that does not start with `github_pat_`, is asked again: given an empty token, `gh` opens its
-  browser login, which reaches every repo of your account. If a code or a browser page appears, stop there: it is that
-  login. The line ends with the login in place, read from GitHub's answer: `a limited token`, `the WHOLE account` (when
-  GitHub refused the token, the login of before is still there) or `not known`.
-- **A login wider than the machine.** Where a token is due (`github: token`, or a Linux machine that says nothing), the
-  step stays `todo` for an account's login, a token with no expiry and a token that reads a private repo which is not
-  this machine's: the registry's own and those of its recipe's `projects`. It asks GitHub for the list of the private
-  repos the token reads and says how many are others, never which. Either cut the token's list on its GitHub page, which
-  needs no new paste, or declare the project the machine does hold. A repo renamed on GitHub counts as another until the
-  registry's remote has its new name. Public repos are not counted, not even one the token may write: any login reads
-  them. When GitHub does not say what the token reads, the step is `unknown`.
-- **What it reads of the login.** `brain launch` does not read, store or print the token `gh` holds.
-  It asks GitHub through `gh` (`gh api -i
-  rate_limit`) and reads two headers of the answer: an account's login has scopes, a fine-grained token none; a token with an expiry says its date, and the plan says so
-  14 days before. Make it for the repos the step names, with Contents and Pull requests read and write.
+  Make it for the repos the step names, with Contents and Pull requests read and write.
+  - An empty paste, or one that does not start with `github_pat_`, is asked again: given an empty token, `gh` opens its
+    browser login, which reaches every repo of your account. If a code or a browser page appears, stop there: it is
+    that login.
+  - Paste it once: a second line pasted after it goes to your shell, which shows it.
+  - `not done: see above` means that `gh` did not keep the token, or that git does not use it yet: its own words, just
+    above, say why.
+  - The last words are the login in place, read from GitHub's answer: `a fine-grained token` (`brain launch` says what
+    it reads), `the WHOLE account` (a login of before, say) or `not known`.
+- **A login wider than the machine.** A token is due where the recipe says `github: token`, and on a Linux machine whose
+  recipe says nothing. There the step stays `todo` for an account's login, a token with no expiry, and a token that
+  reads a private repo which is not this machine's.
+  - The machine's repos are the registry's own and those of its recipe's `projects`, by each checkout's own remote. The
+    step says how many others the token reads, never which.
+  - Either cut the token's list on its GitHub page, which needs no new paste, or declare the project the machine does
+    hold.
+  - A login in `GH_TOKEN` or `GITHUB_TOKEN` is read too, since `gh` takes it first: pasting a token does not change it,
+    take the variable out of your login file.
+  - Public repos are not counted, not even one the token may write: any login reads them.
+  - The step is `unknown` when GitHub does not say what the token reads, and when the registry's remote does not name a
+    repo on github.com (an ssh alias, another host): there is nothing to compare with.
+  - A login that works clones, whatever is left to do about it.
+- **What it reads of the login.** `brain launch` does not read, store or print the token `gh` holds. It asks GitHub
+  through `gh` (`gh api -i rate_limit`) and reads two headers of the answer: an account's login has scopes, a
+  fine-grained token none; a token with an expiry says its date, and the plan says so 14 days before. Where a token is
+  due, it also asks for the list of the private repos the token reads (`gh api user/repos`).
 - **A credential in the registry's `origin` URL** (a user and a token before the host) is another matter: `brain projects clone`
   builds each clone's URL from that one and keeps it, so it is on git's command line while a clone runs and in each new
   checkout's `.git/config`. What is printed and reported leaves it out. Take it out of the `origin` first
