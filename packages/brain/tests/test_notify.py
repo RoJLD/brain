@@ -139,7 +139,7 @@ def test_dry_run_switch_and_only_send_nothing(tmp_path, monkeypatch, fake):
     cfg = _cfg(tmp_path, monkeypatch, LEVELS)
     res = notify.send(cfg, _msg(), dry_run=True, now=NOW)
     assert res.status == "dry-run" and fake.posts == [] and fake.mails == []
-    assert res.attempts[0].detail == f"would send through ntfy https://ntfy.sh, topic $T_TOPIC (set)"
+    assert res.attempts[0].detail == "would send through ntfy https://ntfy.sh, topic $T_TOPIC (set)"
     assert res.attempts[1].detail.endswith(", if the ones before fail") and TOKEN not in res.attempts[1].detail
     assert not notify.audit_dir().exists()
     monkeypatch.setenv("BRAIN_NOTIFY", "off")
@@ -237,7 +237,7 @@ def test_a_notification_leaves_scrubbed(tmp_path, monkeypatch, fake):
 
 
 def test_blocking_decision_is_sent_and_never_fails_the_ask(tmp_path, monkeypatch, fake):
-    cfg = _cfg(tmp_path, monkeypatch, LEVELS)
+    _cfg(tmp_path, monkeypatch, LEVELS)
     ddr = {"id": "ddr-2026-01-02-which-server", "title": "Which server", "question": "Which ntfy server?",
            "options": [{"label": "ntfy.sh"}, {"label": "Self-hosted"}]}
     title, body = notify.decision_message("demo", ddr)

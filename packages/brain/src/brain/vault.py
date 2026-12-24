@@ -1502,7 +1502,7 @@ def _device_lines(dev: dict | None) -> list[str]:
 
 
 def render_status(s: dict) -> list[str]:
-    lines = [f"adapters: " + ", ".join(f"{a} {'found' if ok else 'missing'}" for a, ok in s["adapters"].items())
+    lines = ["adapters: " + ", ".join(f"{a} {'found' if ok else 'missing'}" for a, ok in s["adapters"].items())
              + (f" (age {s['age_version']}; the vault's keys are {s['key_class']})" if s["age_version"] and s["key_class"]
                 else ""),
              f"keystore: {s['keystore'] or 'none'}" + (f" ({s['keystore_why']})" if s["keystore_why"] else "")]
