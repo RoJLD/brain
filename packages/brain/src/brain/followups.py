@@ -57,6 +57,7 @@ _NOTHING = re.compile(r"(?:nothing|none|rien|aucune?|néant|n/a)(?: left| else| 
 _NO = re.compile(rf"\b(?:nothing|none|no|n/a|not applicable|rien|aucune?|néant|pas d[e'’]|{_DONE})(?!\w)",
                  re.IGNORECASE)
 _BLOCK = re.compile(r"^\s*(`{3,}|~{3,})")   # indented too: a list item's own block
+_ITEM = re.compile(r"^(\s*(?:[-*+]|\d{1,3}[.)])[ \t]+)(?=`{3,}[^`]*$|~{3,})")   # a list item that starts with its block
 _CODE_AT = 4   # the indent from which a line under nothing is code
 _TICKED = re.compile(r"\s*(?:[-*+]|\d{1,3}[.)])[ \t]+\[[xX]\]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ufeff\ufffe\uffff]")
@@ -210,6 +211,14 @@ class _Layout:
                 return ""
             self._fence = ""
         line = re.sub(r"^(\s*)```([^`]+)```", r"\1`\2`", line)   # code on its own line, not a block
+        item = None if self._fence else _ITEM.match(line)
+        if item:   # the item stays, without its block; one that is no point leaves nothing under its heading
+            bare, row = self._bare, self._listed(n, item[1]).replace(_BREAK, "")
+            self._block(n, " " * len(item[1].expandtabs(4)) + line[item.end():])
+            if leftovers._BULLET.match(row):
+                return row
+            self._bare = bare
+            return ""
         if self._fence or _BLOCK.match(line):
             return self._block(n, line)
         said, line = line, self._uncomment(n, line)
@@ -850,6 +859,7 @@ def _states(text: str, index: itemtwins.Index) -> bool:
 
 def _marked(text: str) -> bool:
     """Whether a nested item gives a priority: in a group, or bare before its colon (« P0, M: a run is lost »)."""
+    text = re.sub(r"^\[[ xX]\]\s+", "", text)
     return _fielded(text) or bool(_BARE.match(_HEAD.sub("", text, count=1)))
 
 

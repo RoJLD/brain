@@ -1029,7 +1029,8 @@ def _random_note(rng):
                 width = 0
             elif kind < .2:
                 pad = " " * rng.choice([0, 0, 2, 4, 6])
-                lines.extend([pad + "```", pad + "- code", pad + "```"])
+                item = rng.random() < .3 and len(pad) < 5   # a list item that starts with its block
+                lines.extend([pad + ("- ```" if item else "```"), pad + "  - code", pad + ("  ```" if item else "```")])
             elif kind < .24:
                 lines.append("")
             else:
@@ -1078,6 +1079,7 @@ def test_a_heading_over_another_one_or_a_line_is_not_hollow(lab, note, run, text
 @pytest.mark.parametrize("text,title", [
     ("## Left\n### Bugs\n### Lows\n" + LOST, "Bugs"), ("## Left\n### Bugs\n## Checks\n- the bench runs\n", "Left"),
     ("**Follow-ups**\n**Queue**\n- a run is lost\n", "Follow-ups"), ("## Left\n### Bugs\n", "Bugs"),
+    ("## Left\n### Bugs\n    - ```\n      lab sync\n      ```\n", "Bugs"),
 ])
 def test_a_heading_with_nothing_under_it_is_still_said(lab, note, run, text, title):
     code, out, _ = run(note(text))
@@ -1102,6 +1104,9 @@ def test_the_words_of_the_sections_own_heading_are_shown(lab, note, run):
 @pytest.mark.parametrize("nested,nid", [
     ("P0, M: the queue drops every run for good", "wi-queue-drops-run-good"),
     ("**P0** : the queue drops every run for good", "wi-queue-drops-run-good"),
+    ("[ ] P0, M: the queue drops every run for good", "wi-queue-drops-run-good"),
+    ("[ ] **P0**: the queue drops every run for good", "wi-queue-drops-run-good"),
+    ("[ ] wi-lab-queue-drop, P0, M: the queue drops every run for good", "wi-lab-queue-drop"),
     ("wi-lab-queue-drop, P0, M: the queue drops every run for good", "wi-lab-queue-drop"),
 ])
 def test_a_nested_point_with_a_bare_priority_is_a_point(lab, note, run, nested, nid):
@@ -1122,6 +1127,31 @@ def test_an_indented_code_block_is_no_word_of_the_point(lab, note, run, text):
     [node] = held(lab).values()
     assert code == 0 and node["title"] == "a run is lost" and "detail" not in node["props"]
     assert "lab sync" not in out and "its code block stays in the note" in out
+
+
+@pytest.mark.parametrize("fence", ["- ```\n  lab sync\n  ```\n", "1.  ```\n    lab sync\n    ```\n",
+                                   "  - ```\n    lab sync\n    ```\n", "  - ~~~\n    - wi-lab-fake-one (P1): x y\n    ~~~\n"])
+def test_list_items_that_start_with_a_code_block_hide_no_point(lab, note, run, fence):
+    """Its closing fence opened a block, up to the next one: the points between two such items were lost, unsaid."""
+    text = ("- wi-lab-legend-cut (P3, S): the legend is small\n" + fence + LOST
+            + "- wi-lab-axis-gone (P2, S): the axis is gone\n" + fence)
+    code, out, _ = run(note("## Left\n" + text), "--write")
+    got = {i: n["title"] for i, n in held(lab).items()}
+    assert code == 0 and got == {"wi-lab-legend-cut": "the legend is small", "wi-lab-retry-lost": "a run is lost",
+                                 "wi-lab-axis-gone": "the axis is gone"}
+    assert "lab sync" not in out and not any("detail" in n["props"] for n in held(lab).values())
+
+
+def test_the_words_after_an_items_block_join_no_other_point(lab, note, run):
+    text = "- wi-lab-axis-gone (P2, S): the axis is gone\n- ```\n  lab sync\n  ```\nThe queue then drops every run (P0, M).\n"
+    run(note("## Left\n" + text), "--write")
+    got = {n["title"]: n["props"]["priority_proposed"] for n in held(lab).values()}
+    assert got == {"the axis is gone": "P2", "The queue then drops every run": "P0"}
+
+
+def test_a_heading_replaces_the_one_beside_it(lab, note, run):
+    text = "## Left\n### Resolved in this lot\n- [x] wi-lab-a-one (P2, S): the legend is cut\n### Open\n" + LOST
+    assert run(note(text), "--write")[0] == 0 and list(held(lab)) == ["wi-lab-retry-lost"]
 
 
 def test_both_reasons_of_a_level_given_twice_are_kept():
