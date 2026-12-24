@@ -1,0 +1,484 @@
+"""brain leftovers file (wi-brain-report-followups; brain.followups, brain.itemtwins): each point a note leaves to no
+node becomes one proposed item, written only with --write, by brain item add's own writer; what the store, the other
+stores and the unmerged branches already hold is shown beside the point, and a point with a twin waits for a --take.
+Invented lab, owner Ada; no note here is a real one."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+from brain import cli, followups, graph, itemtwins, leftovers
+from conftest import run_git
+
+ITEMS = {
+    "wi-lab-ui-page": ("doing", "The page of the lab lists its runs"),
+    "wi-lab-export-csv": ("done", "The CSV export writes the header line the importer expects"),
+    "wi-lab-colour-scale": ("todo", "A colour scale readable by a colour-blind reader on the heat map"),
+}
+MODULES = "- {id: D7, name: Alerts}\n- {id: A1, name: Core}\n"
+
+
+@pytest.fixture
+def lab(store):
+    """The lab's store, one file per item, with a registry of modules."""
+    for nid, (status, title) in ITEMS.items():
+        (store / "nodes" / f"{nid}.yaml").write_text(
+            "- " + graph.fmt({"id": nid, "type": "WorkItem", "status": status, "title": title}) + "\n", encoding="utf-8")
+    (store / "modules.yaml").write_text(MODULES, encoding="utf-8")
+    return store
+
+
+@pytest.fixture
+def note(tmp_path):
+    def write(text, name="lot-bench.md"):
+        f = tmp_path / name
+        f.write_text(text, encoding="utf-8")
+        return f
+    return write
+
+
+@pytest.fixture
+def run(lab, capsys):
+    """brain leftovers file ARGS on the lab: (exit code, stdout, stderr)."""
+    def go(*argv):
+        capsys.readouterr()
+        try:
+            code = cli.main(["--root", str(lab.parents[1]), "leftovers", "file", *map(str, argv)])
+        except SystemExit as exc:
+            code = exc.code
+        out = capsys.readouterr()
+        return code, out.out, out.err
+    return go
+
+
+def held(store):
+    """What the store holds beside the lab's own items: {id: its node}."""
+    return {i: n for i, (_, n) in graph.node_index(store).items()
+            if n["type"] == "WorkItem" and i not in ITEMS and i not in ("wi-one", "wi-two")}
+
+
+def tree(store):
+    return {p.relative_to(store).as_posix(): p.read_bytes() for p in sorted(store.rglob("*")) if p.is_file()}
+
+
+CLEAN = """\
+# Lot bench
+## Done
+- the bench runs
+## Left
+- `wi-lab-retry-lost` (P2, S): an upload cut by the network is never sent again. Reproduced on main: the queue drops
+  it. Lead: keep it as `failed`, as a refused one is.
+"""
+
+
+# --- the plan, then the write ------------------------------------------------------------------------------------
+
+def test_the_plan_writes_nothing_and_shows_the_item(lab, note, run):
+    before = tree(lab)
+    code, out, _ = run(note(CLEAN))
+    assert code == 0 and tree(lab) == before
+    assert "wi-lab-retry-lost" in out and "an upload cut by the network is never sent again" in out
+    assert "P2?" in out and "--write" in out
+
+
+def test_a_clean_point_becomes_one_proposed_item_in_a_file_of_its_own(lab, note, run):
+    code, out, err = run(note(CLEAN), "--write", "--pr", "acme/lab#12")
+    assert code == 0, out + err
+    assert list(held(lab)) == ["wi-lab-retry-lost"]
+    [node] = yaml.safe_load((lab / "nodes" / "wi-lab-retry-lost.yaml").read_text(encoding="utf-8"))
+    p = node["props"]
+    assert (node["type"], node["status"]) == ("WorkItem", "todo")
+    assert node["title"] == "an upload cut by the network is never sent again"
+    assert (p["priority_proposed"], p["priority_proposed_by"], p["size"]) == ("P2", "lot-bench", "S")
+    assert "priority" not in p and "priority_validated" not in p   # the owner's alone
+    assert p["size_reason"] == followups.NO_REASON                 # said missing, never invented
+    assert "priority_proposed_reason" not in p and "module" not in p
+    assert p["origin"] == "lot-bench's report (lot-bench.md:5), left by acme/lab#12"
+    assert p["detail"] == "Reproduced on main: the queue drops it. Lead: keep it as failed, as a refused one is."
+    assert p["created"]
+
+
+def test_what_the_point_gives_is_kept_with_its_reasons(lab, note, run):
+    text = ("## Left\n- **`wi-lab-retry-lost`** (P1: a run is lost, for good; M: the queue, its state and the tests; "
+            "D7): an upload cut by the network is never sent again\n")
+    assert run(note(text), "--write", "--lot", "lot-uploads")[0] == 0
+    p = held(lab)["wi-lab-retry-lost"]["props"]
+    assert (p["priority_proposed"], p["priority_proposed_reason"]) == ("P1", "a run is lost, for good")
+    assert (p["size"], p["size_reason"], p["module"]) == ("M", "the queue, its state and the tests", "D7")
+    assert p["priority_proposed_by"] == "lot-uploads"
+    assert "detail" not in p
+
+
+@pytest.mark.parametrize("head,priority,size", [
+    ("`wi-lab-a-b` (P2, S):", "P2", "S"), ("**wi-lab-a-b (P3, L)** —", "P3", "L"), ("wi-lab-a-b, P2, XL:", "P2", "XL"),
+    ("wi-lab-a-b [P0 / M]:", "P0", "M"), ("wi-lab-a-b (P2? proposed):", "P2", None), ("wi-lab-a-b (size M):", None, "M"),
+    ("wi-lab-a-b:", None, None), ("[wi-lab-a-b](nodes/x.yaml) (P2, S):", "P2", "S"),
+])
+def test_the_ways_a_head_is_written(head, priority, size):
+    [p] = followups.points(f"## Left\n- {head} the queue drops a cut upload\n", {"D7"})
+    assert (p.id, p.priority or None, p.size or None) == ("wi-lab-a-b", priority, size)
+    assert p.title.endswith("the queue drops a cut upload")
+
+
+def test_a_priority_the_prose_names_is_not_the_points(lab, note, run):
+    """Only the point's own fields count: never a level a sentence speaks of, nor another item's."""
+    text = ("## Left\n- wi-lab-retry-lost: the P0 lane drops a cut upload, as size L files do. wi-lab-ui-page (P1, XL) "
+            "shows it, unlike module A1\n")
+    assert run(note(text), "--write")[0] == 0
+    p = held(lab)["wi-lab-retry-lost"]["props"]
+    assert "size" not in p and "module" not in p
+    assert p.get("priority_proposed_by") != "lot-bench"   # the writer's own score may propose one, under its name
+
+
+def test_two_values_for_a_field_keep_none_and_say_it(lab, note, run):
+    code, out, _ = run(note("## Left\n- wi-lab-retry-lost (P1, P3, S): a cut upload is lost. Module Z9.\n"))
+    assert "P1, P3" in out and "Z9" in out
+    [p] = followups.points("## Left\n- wi-lab-retry-lost (P1, P3, S): a cut upload is lost. Module Z9.\n", {"D7"})
+    assert (p.priority, p.size, p.module) == ("", "S", "")
+
+
+# --- a point with no id ------------------------------------------------------------------------------------------
+
+def test_a_point_with_no_id_gets_a_slug_when_it_gives_a_field_or_its_section_files(lab, note, run):
+    text = ("## Left\n- the heat map's legend is cut on a phone (P3, S)\n## Follow-ups\n- the archive folder is never "
+            "swept\n")
+    assert run(note(text), "--write")[0] == 0
+    got = held(lab)
+    assert sorted(got) == ["wi-archive-folder-never-swept", "wi-heat-map-legend-cut-phone"]
+    assert got["wi-heat-map-legend-cut-phone"]["props"]["priority_proposed"] == "P3"
+    assert got["wi-heat-map-legend-cut-phone"]["title"] == "the heat map's legend is cut on a phone"
+
+
+def test_a_step_of_the_work_is_no_item_until_it_is_taken(lab, note, run):
+    """A Left point with no id, no field: most often a state of the work (a CI, a worktree)."""
+    f = note("## Left\n- the CI of the last commit, still running\n")
+    code, out, _ = run(f, "--write")
+    assert code == 1 and not held(lab) and "lot-bench.md:2" in out
+    assert run(f, "--write", "--take", "2=wi-lab-ci-slow")[0] == 0
+    assert held(lab)["wi-lab-ci-slow"]["title"] == "the CI of the last commit, still running"
+
+
+# --- several lines -----------------------------------------------------------------------------------------------
+
+def test_a_point_over_several_lines_is_one_item_with_all_its_words(lab, note, run):
+    text = """\
+## Left
+
+- `wi-lab-retry-lost` (P2, S: one branch
+  and a test): an upload cut by the network, e.g. on a train, is
+  never sent again. Seen three times:
+  - in `queue.py`, `*.part` files stay;
+  - on v1.2.0 too.
+
+  Lead: keep it.
+- now: tell Ada
+"""
+    assert run(note(text), "--write")[0] == 0
+    [node] = held(lab).values()
+    assert node["title"] == "an upload cut by the network, e.g. on a train, is never sent again"
+    assert node["props"]["size_reason"] == "one branch and a test"
+    assert node["props"]["detail"] == ("Seen three times: - in queue.py, *.part files stay; - on v1.2.0 too. "
+                                       "Lead: keep it.")
+
+
+def test_a_nested_list_of_ids_gives_one_item_each(lab, note, run):
+    text = """\
+**Left for the coordinator**
+- The bench left three points:
+  - `wi-lab-retry-lost` (P2, S): a cut upload is lost
+  - `wi-lab-legend-cut` (P3, S): the legend is cut on a phone
+  - `wi-lab-ui-page`: its second half
+
+**Checks**
+- the tests pass
+"""
+    assert run(note(text), "--write")[0] == 0
+    assert sorted(held(lab)) == ["wi-lab-legend-cut", "wi-lab-retry-lost"]
+
+
+# --- the twins ---------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("point,twin", [
+    ("wi-lab-csv-header (P2, S): the CSV export writes no header line, the importer expects one", "wi-lab-export-csv"),
+    ("wi-lab-heat-map-colours (P3, S): a colour scale of the heat map readable by a colour-blind reader",
+     "wi-lab-colour-scale"),
+    ("wi-lab-color-scale (P3, S): the legend wants another order", "wi-lab-colour-scale"),   # an id one letter away
+    ("wi-lab-scale-colour (P3, S): the legend wants another order", "wi-lab-colour-scale"),  # its words in another order
+])
+def test_an_item_that_says_the_same_is_shown_and_nothing_is_written(lab, note, run, point, twin):
+    f = note(f"## Left\n- {point}\n")
+    before = tree(lab)
+    code, out, _ = run(f, "--write")
+    assert code == 1 and tree(lab) == before
+    assert twin in out and f"[{ITEMS[twin][0]}]" in out and ITEMS[twin][1] in out   # open or closed, its status said
+    assert run(f, "--write", "--take", "2")[0] == 0
+    assert list(held(lab)) == [point.split()[0]]
+
+
+def test_the_same_id_is_never_written_twice(lab, note, run):
+    """The id of a closed item that says another thing: shown, and only another id files the point."""
+    f = note("## Left\n- wi-lab-export-csv (P2, S): the archive folder is never swept\n")
+    code, out, _ = run(f, "--write")
+    assert code == 1 and "wi-lab-export-csv" in out and "[done]" in out
+    assert run(f, "--write", "--take", "2")[0] == 2 and not held(lab)
+    assert run(f, "--write", "--take", "2=wi-lab-ui-page")[0] == 2 and not held(lab)
+    assert run(f, "--write", "--take", "2=wi-lab-archive-swept")[0] == 0
+    assert list(held(lab)) == ["wi-lab-archive-swept"]
+
+
+def test_an_alias_is_a_name_already_taken(lab, note, run):
+    graph.add_aliases(lab, "wi-lab-ui-page", ["wi-lab-runs-page"])
+    code, out, _ = run(note("## Left\n- wi-lab-runs-page: its second half\n"), "--write")
+    assert code == 0 and not held(lab) and "wi-lab-ui-page" in out
+
+
+def test_a_second_run_writes_nothing(lab, note, run):
+    f = note(CLEAN + "- the heat map's legend is cut on a phone (P3, S)\n")
+    assert run(f, "--write")[0] == 0
+    before = tree(lab)
+    code, out, _ = run(f, "--write")
+    assert tree(lab) == before
+    assert code == 1   # the point with no id is close to the item it became: name the id in the note
+
+
+@pytest.mark.parametrize("second", ["wi-lab-retry-lost (P3, M): the retry of the queue is lost",
+                                    "`wi-lab-retry-lost`: see above"])
+def test_two_points_with_the_same_id_wait_for_a_choice(lab, note, run, second):
+    a, b = note(CLEAN), note(f"## Follow-ups\n- {second}\n", "lot-queue.md")
+    code, out, _ = run(a, b, "--write")
+    assert code == 1 and not held(lab)
+    assert "lot-bench.md:5" in out and "lot-queue.md:2" in out
+    assert run(a, b, "--write", "--take", "lot-bench.md:5", "--take", "lot-queue.md:2")[0] == 2 and not held(lab)
+    assert run(a, b, "--write", "--take", "lot-bench.md:5", "--skip", "lot-queue.md:2")[0] == 0
+    assert held(lab)["wi-lab-retry-lost"]["props"]["origin"].endswith("(lot-bench.md:5)")
+
+
+def test_two_points_that_say_the_same_under_two_ids_wait_too(lab, note, run):
+    text = CLEAN + "- wi-lab-upload-cut (P2, S): an upload the network cut is never sent again\n"
+    code, out, _ = run(note(text), "--write")
+    assert code == 1 and not held(lab)
+    assert "lot-bench.md:5" in out and "lot-bench.md:7" in out
+
+
+def test_the_same_note_given_twice_is_read_once(lab, note, run):
+    f = note(CLEAN)
+    assert run(f, f, "--write")[0] == 0 and list(held(lab)) == ["wi-lab-retry-lost"]
+
+
+def test_every_new_point_shows_the_closest_items(lab, note, run):
+    """Below the bar the closest ones are shown, never a reason to wait: no measure of words tells every twin."""
+    _, out, _ = run(note("## Left\n- wi-lab-page-slow (P3, S): the lab's page takes ten seconds to list a day of runs\n"))
+    assert "closest" in out and "wi-lab-ui-page [doing]" in out
+    assert "1 to write" in out
+
+
+# --- a point about what exists --------------------------------------------------------------------------------------
+
+def test_a_point_that_names_an_existing_item_files_nothing(lab, note, run):
+    before = tree(lab)
+    code, out, _ = run(note("## Left\n- wi-lab-ui-page: the second half, not started\n- the runs' order, on "
+                            "wi-lab-ui-page\n"), "--write")
+    assert code == 0 and tree(lab) == before and "wi-lab-ui-page [doing]" in out
+
+
+def test_a_point_left_on_a_closed_item_is_said(lab, note, run):
+    code, out, _ = run(note("## Left\n- wi-lab-export-csv: Windows, not tried\n"))
+    assert "wi-lab-export-csv [done]" in out and "closed" in out
+
+
+def test_a_field_beside_an_existing_name_waits(lab, note, run):
+    """It gives its own priority and names an item it is not: a new item, or a word on that one?"""
+    f = note("## Left\n- the runs are listed twice (P2, S), seen on wi-lab-ui-page\n")
+    code, out, _ = run(f, "--write")
+    assert code == 1 and not held(lab) and "wi-lab-ui-page" in out
+
+
+@pytest.mark.parametrize("point", [
+    "wi-lab-retry-lost, wi-lab-legend-cut (P3, S): two lows",      # one point, two items
+    "wi-lab-retry-lost and `wi-lab-legend-cut`: two lows",
+    "wi-lab-retry-lost",                                            # no sentence: nothing to title it with
+    "wi-lab-retry-lost (P2, S)",
+    "wi-lab-retry-lost props.open: which delay?",                  # a prop of a node that is not there
+    "wi-lab-ui-page, wi-lab-retry-lost: the lows",
+])
+def test_a_point_that_cannot_be_filed_as_written_is_said_not_guessed(lab, note, run, point):
+    f = note(f"## Left\n- {point}\n")
+    code, out, _ = run(f, "--write")
+    assert code == 1 and not held(lab) and "lot-bench.md:2" in out
+    assert run(f, "--write", "--take", "2")[0] == 2 and not held(lab)
+
+
+@pytest.mark.parametrize("text", [
+    "## Left\n- [x] wi-lab-retry-lost (P2, S): a cut upload is lost\n",
+    "## Left\n- ~~wi-lab-retry-lost (P2, S): a cut upload is lost~~\n",
+    "## Left\n- now: wi-lab-retry-lost is told to Ada\n- none\n",
+    "## Left\nNone.\n", "## Reste\nRien.\n",
+    "```\n## Left\n- wi-lab-retry-lost (P2, S): a cut upload is lost\n```\n",
+])
+def test_what_is_handled_or_quoted_files_nothing(lab, note, run, text):
+    assert run(note(text), "--write")[0] == 0 and not held(lab)
+
+
+@pytest.mark.parametrize("text", [
+    "## Follow-ups filed\n- wi-lab-retry-lost (P2, S): a cut upload is lost\n",
+    "## Left\n- wi-lab-retry-lost (P2, S): filed, a cut upload is lost\n",
+    "## Left\n- wi-lab-retry-lost (P2, S): already fixed by acme/lab#12\n",
+])
+def test_a_point_said_filed_or_done_waits(lab, note, run, text):
+    """No node holds it here, and its own words say it is not left: filed on a branch this checkout has not seen."""
+    assert run(note(text), "--write")[0] == 1 and not held(lab)
+
+
+def test_an_id_outside_the_sections_read_is_never_dropped_in_silence(lab, note, run):
+    code, out, _ = run(note("## New ideas\n- wi-lab-retry-lost (P2, S): a cut upload is lost\n## Left\nnone\n"))
+    assert code == 1 and "lot-bench.md:2" in out and "wi-lab-retry-lost" in out
+
+
+# --- French ------------------------------------------------------------------------------------------------------
+
+def test_a_note_in_french(lab, note, run):
+    text = """\
+# Lot banc
+**Fait**
+- le banc tourne
+
+**À déposer**
+- `wi-lab-envoi-perdu` (P2, S : une branche et un test) : un envoi coupé par le réseau n'est jamais renvoyé. Vu trois
+  fois « en gare ». Piste : le garder en échec.
+- la légende de la carte est coupée sur un téléphone
+- Taille des fichiers : inconnue
+
+## Reste à faire
+- wi-lab-ui-page : la seconde moitié
+"""
+    assert run(note(text, "lot-banc.md"), "--write")[0] == 0
+    got = held(lab)
+    p = got["wi-lab-envoi-perdu"]
+    assert p["title"] == "un envoi coupé par le réseau n'est jamais renvoyé"
+    assert (p["props"]["priority_proposed"], p["props"]["size"], p["props"]["size_reason"]) == (
+        "P2", "S", "une branche et un test")
+    assert p["props"]["detail"] == "Vu trois fois « en gare ». Piste : le garder en échec."
+    assert "wi-legende-carte-coupee-telephone" in got
+    assert len(got) == 3
+
+
+# --- what this checkout does not hold ----------------------------------------------------------------------------
+
+@pytest.fixture
+def repo(lab, monkeypatch):
+    """The lab's brain as a clone: its origin, its default branch fetched, on a branch of its own."""
+    if not shutil.which("git"):
+        pytest.skip("git not available")
+    root = lab.parents[1]
+    for k, v in {"GIT_AUTHOR_NAME": "Ada", "GIT_AUTHOR_EMAIL": "ada@example.com", "GIT_COMMITTER_NAME": "Ada",
+                 "GIT_COMMITTER_EMAIL": "ada@example.com", "GIT_CONFIG_GLOBAL": "/dev/null"}.items():
+        monkeypatch.setenv(k, v)
+    run_git(root, "init", "-q", "-b", "main")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "init")
+    bare = root.parent / "origin.git"
+    run_git(root.parent, "init", "-q", "--bare", "-b", "main", str(bare))
+    run_git(root, "remote", "add", "origin", str(bare))
+    run_git(root, "push", "-q", "origin", "main")
+    run_git(root, "fetch", "-q", "origin")
+    return root
+
+
+def elsewhere(repo, lab, branch, nid, title, push=False):
+    """An item committed on ``branch`` only; the checkout is back on main, without it."""
+    run_git(repo, "switch", "-q", "-c", branch)
+    (lab / "nodes" / f"{nid}.yaml").write_text(
+        "- " + graph.fmt({"id": nid, "type": "WorkItem", "status": "todo", "title": title}) + "\n", encoding="utf-8")
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", nid)
+    if push:
+        run_git(repo, "push", "-q", "origin", f"{branch}:main")
+    run_git(repo, "switch", "-q", "main")
+    if push:
+        run_git(repo, "branch", "-q", "-D", branch)
+
+
+def test_an_item_filed_on_a_branch_not_merged_yet_is_a_twin(lab, note, run, repo):
+    elsewhere(repo, lab, "records", "wi-lab-retry-lost", "A cut upload is sent again")
+    code, out, _ = run(note(CLEAN), "--write")
+    assert code == 1 and not held(lab) and "records" in out and "A cut upload is sent again" in out
+    assert run(note(CLEAN), "--write", "--take", "5")[0] == 0   # that branch was given up
+
+
+def test_an_item_of_the_default_branch_this_checkout_lacks_is_an_existing_one(lab, note, run, repo):
+    """The other clone's push, never fetched here: origin is asked first."""
+    other = repo.parent / "other"
+    run_git(repo.parent, "clone", "-q", str(repo.parent / "origin.git"), str(other))
+    elsewhere(other, other / "notes" / "graph", "more", "wi-lab-retry-lost", "A cut upload is sent again", push=True)
+    code, out, _ = run(note(CLEAN), "--write")
+    assert not held(lab) and "origin/main" in out and "A cut upload is sent again" in out
+
+
+def test_the_main_checkout_is_said(lab, note, run, repo):
+    _, out, _ = run(note(CLEAN))
+    assert "main checkout" in out
+    wt = repo.parent / "wt"
+    run_git(repo, "worktree", "add", "-q", "-b", "records", str(wt))
+    assert itemtwins.main_checkout(wt / "notes" / "graph") is False
+    assert itemtwins.main_checkout(lab) is True
+
+
+# --- refused whole -------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("argv", [("--take", "99"), ("--skip", "nope.md:5"), ("--take", "5", "--skip", "5"),
+                                  ("--take", "5=Not An Id"), ("--take", "x"), ("--prop", "priority=P0"),
+                                  ("--prop", "nokey")])
+def test_a_choice_that_names_nothing_writes_nothing(lab, note, run, argv):
+    code, _, err = run(note(CLEAN), "--write", *argv)
+    assert code == 2 and err and not held(lab)
+
+
+def test_a_missing_note_or_one_that_leaves_nothing(lab, note, run, tmp_path):
+    assert run(tmp_path / "nope.md")[0] == 2
+    code, out, _ = run(note("# Lot\nall done\n"))
+    assert code == 0 and "no" in out
+
+
+def test_the_props_given_go_on_each_item_and_the_points_own_win(lab, note, run):
+    text = CLEAN + "- wi-lab-legend-cut (P3, S, A1): the legend is cut on a phone\n"
+    assert run(note(text), "--write", "--prop", "module=D7", "--prop", "repo=lab")[0] == 0
+    got = held(lab)
+    assert {i: (n["props"]["module"], n["props"]["repo"]) for i, n in got.items()} == {
+        "wi-lab-retry-lost": ("D7", "lab"), "wi-lab-legend-cut": ("A1", "lab")}
+
+
+def test_a_failed_write_stops_and_says_what_is_written(lab, note, run, monkeypatch):
+    text = CLEAN + "- wi-lab-legend-cut (P3, S): the legend is cut on a phone\n"
+    real = graph.add_item
+
+    def add(store, nid, *a, **kw):
+        if nid == "wi-lab-legend-cut":
+            raise graph.GraphError("the disk is full")
+        return real(store, nid, *a, **kw)
+    monkeypatch.setattr(graph, "add_item", add)
+    code, out, err = run(note(text), "--write")
+    assert code == 1 and list(held(lab)) == ["wi-lab-retry-lost"]
+    assert "the disk is full" in err and "wi-lab-legend-cut" in out + err
+
+
+def test_once_filed_the_check_of_the_note_passes(lab, note, run):
+    """The archive gate's own check (leftovers/v1) reads the same points: nothing is left to no item."""
+    f = note(CLEAN)
+    known = leftovers.known_ids([lab])
+    assert leftovers.check([f], known)[0].count("unresolved") == 1
+    assert run(f, "--write")[0] == 0
+    assert leftovers.report(leftovers.check([f], leftovers.known_ids([lab])))["ok"]
+
+
+def test_every_heading_the_check_reads_is_read_here():
+    for title in leftovers.SECTIONS:
+        [p] = followups.points(f"### {title.capitalize()}\n- wi-lab-a-b: the queue drops it\n", set())
+        assert p.id == "wi-lab-a-b", title
+
+
+def test_the_measure_of_two_texts_folds_accents_and_ids():
+    ix = itemtwins.Index([itemtwins.Item("wi-lab-a", "WorkItem", "todo", "La légende est coupée")])
+    [t] = ix.near("la legende coupee", "wi-lab-b")
+    assert t.item.id == "wi-lab-a" and 0 < t.score <= 1
+    assert Path(itemtwins.__file__).is_file()
