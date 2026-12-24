@@ -284,7 +284,9 @@ machine. Two changes:
 - the checkout of a folder and its main one come from the file system (`brain.paths.git_place`) for a plain checkout
   and a linked worktree; git answers for any other shape, with one of its variables set, or for another account's
   folder;
-- the archive guard parses only the records of a transcript that may count (`brain.asks._counts`).
+- the archive guard parses only the records of a transcript that may count (`brain.asks._counts`). It reads the end of
+  the file first, and the whole of it when no tail settles the answer: nothing in the last 64 MB sets or clears a
+  question, or the last one there closes a turn that a program started.
 
 Cold processes, main and the change in turn, on 22 cores. « Loaded »: 89 % of CPU, beside a suite of 4 workers and
 other work; « quieter »: 80 to 83 %, no suite. An idle measure is still to be taken.
@@ -294,7 +296,7 @@ other work; « quieter »: 80 to 83 %, no suite. An idle measure is still to be 
 | a commit in a public repo | quieter | 12.2 s | 5.1 s | 131, then 14 |
 | the push of a new branch | quieter | 6.4, 7.8 s | 2.7, 2.9 s | 122, then 32 |
 | a push refused at once | loaded | 12.3, 14.5, 22.4 s | 1.5, 2.8, 3.5 s | 37, then 3 |
-| an archive's question, a transcript of 433 MB | loaded | 12.6, 14.2 s | 0.2, 0.3 s | |
+| an archive's question, a transcript of 433 MB | loaded | 12.6, 14.2 s | 0.2, 0.3 s; 2.5, 2.9 s read whole | |
 
 The private ids a public repo refuses are read from the stores' files at each commit (2.6 to 3.6 s of a commit for
 1,970 node files), not kept between processes: a session could write such a cache, and nothing after the commit guard

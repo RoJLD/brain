@@ -25,13 +25,15 @@ waits on:
 
 The format is not a public API (brain.transcript): every field is read with a default, an unknown record skipped.
 
-:func:`pending` reads one transcript's tail, then more of it until the tail holds a record that decides (an owner's
-message, a wrap-up, a question tool, a closing question). It holds one record at a time, and parses only those that
-may count (:func:`_counts`): a long session's transcript passes 400 MB, four fifths of it copies of the requests sent
-to the model, and the archive guard reads it inside its deadline (wi-brain-archive-gate-transcript-scaling). :func:`of_host` maps the desktop app's ``local_`` id to its
-transcript through the app's own file (brain.sessions). :func:`recent` lists the pending questions of every transcript
-written in the last days, cached by file and stat (``<BRAIN_HOME>/cache/asks.json``); the guards pass ``cached=False``
-since a session may write the cache.
+:func:`pending` reads one transcript's tail, then more of it until the tail settles the answer. A tail does when it
+holds a record that decides (an owner's message, a wrap-up, a question tool, a closing question), and no later closing
+question in a session it does not show to be interactive: the part before may show it. One record is held at a time, and
+only those that may count are parsed (:func:`_counts`): a long session's transcript passes 400 MB, four fifths of it
+copies of the requests sent to the model, and the archive guard reads it inside its deadline
+(wi-brain-archive-gate-transcript-scaling). :func:`of_host` maps the desktop app's ``local_`` id to its transcript
+through the app's own file (brain.sessions). :func:`recent` lists the pending questions of every transcript written in
+the last days, cached by file and stat (``<BRAIN_HOME>/cache/asks.json``); the guards pass ``cached=False`` since a
+session may write the cache.
 """
 
 from __future__ import annotations
@@ -62,6 +64,9 @@ _MARKS = tuple(m.encode() for m in (WRAP_UP, *ASK_TOOLS))   # the tools whose ca
 _KIND_RE = re.compile(rb'\{\s*"type"\s*:\s*"([^"\\]*)"')
 _RESULT_RE = re.compile(rb'"message"\s*:\s*\{\s*(?:"role"\s*:\s*"user"\s*,\s*)?"content"\s*:\s*\[\s*\{\s*'
                         rb'(?:"tool_use_id"\s*:\s*"[^"\\]*"\s*,\s*)?"type"\s*:\s*"tool_result"')
+_MESSAGE_RE = re.compile(rb'"message"\s*:\s*\{')
+# a name the reader compares, spelled with an escape: a letter as \uXXXX, a lone surrogate, a quote
+_ESCAPED_RE = re.compile(rb'"(?:type|name|tool_use_id)"\s*:\s*"[^"\\]*\\')
 
 
 def _content(rec: dict):
@@ -132,7 +137,9 @@ class _Reader:
 
     def __init__(self) -> None:
         self.pending: dict | None = None
-        self.decided = False          # a record that decides was seen (after the first prompt, in a tail)
+        # what is pending is the same whatever came before the first record read (a tail's cut): a record that decides
+        # was seen after the first prompt, and no closing question since that only an interactive session asks
+        self.settled = False
         self.interactive = False
         self.started = False          # a prompt was seen: what came before it in a tail is a cut turn
         self.turn_wrap = False
@@ -142,12 +149,14 @@ class _Reader:
         self.open_tools: set[str] = set()
 
     def _set(self, pending: dict | None) -> None:
-        self.pending, self.decided = pending, True
+        self.pending, self.settled = pending, True
 
     def _close_turn(self) -> None:
         q = closing_question(self.turn_text) if self.started and not self.turn_wrap else ""
         if q and self.interactive:
             self._set({"kind": "closing", "text": cut(q), "at": self.turn_at, "blocked": False})
+        elif q:
+            self.settled = False
         self.turn_wrap, self.turn_text, self.turn_at = False, "", ""
 
     def take(self, rec) -> None:
@@ -239,18 +248,22 @@ class _Reader:
 
 
 def _counts(raw: bytes, open_tools: set[str]) -> bool:
-    """Whether the record ``raw`` (one line, not parsed) may change what :class:`_Reader` says; True for any doubt. Not
+    """Whether the record ``raw`` (one line, not parsed) may change what :class:`_Reader` says; True when in doubt. Not
     one of these: a kind the reader skips; an assistant's record with no text and no call it follows; the result of a
-    tool that is no question still open (``open_tools``)."""
+    tool that is no question still open (``open_tools``). It takes the record as Claude Code writes it: each key once
+    and spelled without an escape, a message the record's own when it is the only one."""
     m = _KIND_RE.match(raw)
     if m and m.group(1) not in (b"user", b"assistant", b"attachment"):
         return False
     if b"queued_command" in raw:   # a message delivered while the session worked, whatever else its record names
         return True
+    if b"\\" in raw and _ESCAPED_RE.search(raw):
+        return True
     if b'"user"' not in raw:
         return b'"assistant"' in raw and (b'"text"' in raw or any(mark in raw for mark in _MARKS))
-    if _RESULT_RE.search(raw) and b'"assistant"' not in raw:
-        return any(tid.encode() in raw for tid in open_tools)
+    # the result is the record's own message, not one that another key of it holds
+    if _RESULT_RE.search(raw) and b'"assistant"' not in raw and len(_MESSAGE_RE.findall(raw)) == 1:
+        return any(tid.encode("utf-8", "surrogatepass") in raw for tid in open_tools)
     return True
 
 
@@ -296,13 +309,13 @@ def _read(records) -> _Reader:
 
 def pending(path: Path) -> dict | None:
     """The question ``path`` (a transcript) still waits on: {kind, text, at, blocked, recap?}, None when none. Its
-    tail first (:data:`TAILS`), then the whole file when the tail holds no record that decides."""
+    tail first (:data:`TAILS`), then the whole file when no tail settles it: the answer is the whole file's."""
     for limit in (*TAILS, None):
         r, cut = _scan(path, limit)
         if r is None:
             return None
         out = r.end()
-        if not cut or r.decided:
+        if not cut or r.settled:
             return out
     return None
 
@@ -339,7 +352,8 @@ def _save_cache(files: dict) -> None:
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
         tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"v": CACHE_V, "files": files}, ensure_ascii=False), encoding="utf-8")
+        # ASCII: a question may hold a lone surrogate, which UTF-8 refuses
+        tmp.write_text(json.dumps({"v": CACHE_V, "files": files}), encoding="utf-8")
         os.replace(tmp, f)
     except OSError:
         pass
