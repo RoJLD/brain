@@ -176,7 +176,7 @@ Yours, in order (each typed by you, on this machine)
            brain seat set @ACCOUNT --default --apply
   ...
 The brain's (brain launch --apply)
-  todo     clones: to clone into /srv/code: lab, engine; no pre-push hook yet in brain
+  todo     clones: to clone into /srv/code: lab, engine; the pre-push hook to write in brain
            brain projects clone
            brain prepush install --repo /srv/code/brain
            brain prepush install --repo /srv/code/brain --apply
@@ -278,6 +278,9 @@ tool slow, down or answering something else: never taken for done) or `failed`.
 - **The clones' hooks.** A clone made by `--apply` gets the pre-push hook at once, by the writer of `brain prepush install`:
   no push to `main`, whatever the harness. A checkout of the recipe that has none, made by hand or by a run cut in the
   middle, is `todo`: `brain launch --apply` writes it, or that command with its own `--apply`. A pre-push hook of another tool is left as it is, and said.
+  - It is written in the checkout's own git folder alone. Where `core.hooksPath` names another folder (one that all your
+    repos share, one in the work tree, `/dev/null`), and for a linked worktree, nothing is written: the step names the
+    file, and it is yours to write. Hooks that do not read are said and left.
   - Your brain's own installer (`config.json` `engine.installer`) may write more in the checkouts it finds: a
     `post-checkout` hook, say, with the settings it copies. It ran before the engine's clone was there. When the
     registry's checkout has such a hook and the engine's clone beside it has none, the step is yours: the installer's
@@ -298,7 +301,9 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   private repo which is not this machine's, and one that does not read a private repo which is.
   - The machine's repos are the registry's own and those of its recipe's `projects`, by each checkout's own remote. The
     step says how many others the token reads, never which. It names the machine's own that the token does not read:
-    a clone or a pull of these would fail later. GitHub answers the same for a repo that does not exist.
+    a clone or a pull of these would fail later. GitHub answers the same for a repo that does not exist. A checkout
+    that is here with no remote is not asked for. A fine-grained token covers one owner's repos: the step says which of
+    the machine's cannot be in its list.
   - Either correct the token's list on its GitHub page, which needs no new paste, or declare the project the machine does
     hold.
   - A checkout whose remote still has a repo's old name is found by its new one.

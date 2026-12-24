@@ -427,7 +427,8 @@ if [ -n "$root_pkgs" ] || [ -n "$root_extra" ]; then
     if [ -z "$_install" ] && [ -n "$root_pkgs" ] && [ "$pm" != brew ]; then
         echo
         echo "== 1. As root: no package manager known here =="
-        echo "install these packages with your distribution's package manager: $root_pkgs"
+        # start.sh reads this line, and it may be pasted by mistake: no quote in it
+        echo "install these packages with the package manager of your distribution: $root_pkgs"
     fi
     _cmd=$_install
     [ -n "$root_extra" ] && _cmd="${_cmd:+$_cmd && }$root_extra"

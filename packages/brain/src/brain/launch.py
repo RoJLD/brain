@@ -96,9 +96,10 @@ TYPE_NAME = ('(printf "Your name on the commits (Enter keeps the one set): "; re
              'printf "Write [%s] [%s]? y, then Enter: " "$N" "$E"; read -r Y; if [ "$Y" = y ]; then '
              '[ -z "$N" ] || git config --global user.name "$N"; [ -z "$E" ] || git config --global user.email "$E"; fi; '
              'echo; git config --global user.name && git config --global user.email || echo "not done: git needs both")')
+# no double quote here: Windows PowerShell 5.1 does not escape them for a program, and the record line holds this one
 TYPE_NAME_PWSH = ("$n = Read-Host 'Your name on the commits (Enter keeps the one set)'; "
                   "$e = Read-Host 'Your e-mail on them (the same)'; "
-                  "if ((Read-Host \"Write [$n] [$e]: y, then Enter\") -eq 'y') { "
+                  "if ((Read-Host ('Write [' + $n + '] [' + $e + ']: y, then Enter')) -eq 'y') { "
                   "if ($n) { git config --global user.name $n }; if ($e) { git config --global user.email $e } }; "
                   "$n = git config --global user.name; $e = git config --global user.email; "
                   "if ($n -and $e) { $n; $e } else { 'not done: git needs both' }")
@@ -353,7 +354,8 @@ def github_repos(c: Ctx) -> tuple[list[str], int]:
         plan = pc.plan(c.root, cfg_data=c.cfg.data, names=list(c.recipe.projects))
         for t in plan.targets:   # a path declared absolute has none in the plan: it is where the registry says
             where = Path(t.path) if t.path else (plan.registry or c.root) / os.path.expanduser(t.rel)
-            urls.append((pc._origin(where) if where.is_dir() else "") or pc.sibling_remote(plan.origin, where.name) or t.rel)
+            # here: its own remote or none, never the one a clone would have (a local repo, a plain folder)
+            urls.append((pc._origin(where) if where.is_dir() else pc.sibling_remote(plan.origin, where.name)) or t.rel)
         origin = plan.origin
     except (pc.RootError, OSError):
         urls, origin = list(c.recipe.projects), ""      # none of them can be named
@@ -412,35 +414,47 @@ def _ask_gh(c: Ctx, gh: str, env: Mapping[str, str], *words: str) -> tuple[int |
                                                "GH_TELEMETRY": "0", "GH_NO_UPDATE_NOTIFIER": "1"})
 
 
-def _named(c: Ctx, gh: str, env: Mapping[str, str], slug: str) -> str | None:
-    """The name GitHub gives the repo ``slug`` to this login (a renamed one's new name: gh follows); '' when it shows it
-    none, a private repo it does not read being the same 404 as no repo; None when it did not say."""
+def _named(c: Ctx, gh: str, env: Mapping[str, str], slug: str) -> tuple[str | None, bool]:
+    """(the name GitHub gives the repo ``slug`` to this login, a renamed one's new name: gh follows; '' when it shows it
+    none, a private repo it does not read being the same 404 as no repo; None when it did not say, whether gh ended)."""
     if not _SLUG.fullmatch(slug):
-        return None
+        return None, True
     rc, out, err, _ = _ask_gh(c, gh, env, f"repos/{slug}", "--jq", ".full_name")
     if rc == 0 and _SLUG.fullmatch(out.strip()):
-        return out.strip()
-    return "" if rc and "HTTP 404" in err else None
+        return out.strip(), True
+    return "" if rc and "HTTP 404" in err else None, rc is not None
 
 
 def _lacking(c: Ctx, gh: str, env: Mapping[str, str], slugs: list[str]) -> tuple[list[str], set[str], str]:
     """(those of ``slugs``, the machine's repos GitHub's list lacks, that the token does not read; the names, lowercase,
     of the others; why it is not known, '' when it is)."""
-    lacking, names = [], set()
-    for slug in slugs:
-        name = _named(c, gh, env, slug)
-        if name is None:   # one that did not answer: the next one would wait as long
-            return lacking, names, f"GitHub did not say whether the token reads {slug}"
-        if name:
+    lacking, names, unsaid = [], set(), []
+    for n, slug in enumerate(slugs):
+        name, ended = _named(c, gh, env, slug)
+        if not ended:   # no answer in time: the next one would wait as long
+            unsaid += slugs[n:]
+            break
+        if name is None:
+            unsaid.append(slug)
+        elif name:
             names.add(name.lower())
         else:
             lacking.append(slug)
-    return lacking, names, ""
+    return lacking, names, f"GitHub did not say whether the token reads {', '.join(unsaid)}" if unsaid else ""
 
 
-def _reach(c: Ctx, gh: str, env: Mapping[str, str], mine: tuple[list[str], int]) -> tuple[str, list[str], str]:
+def _strangers(lacking: list[str], names: list[str]) -> list[str]:
+    """Those of ``lacking`` that no list of this token can hold: a fine-grained token covers one owner's repos, the owner
+    of ``names``, those it reads (else of the first it lacks)."""
+    owner = (names or lacking or ["/"])[0].split("/")[0].lower()
+    return [r for r in lacking if r.split("/")[0].lower() != owner]
+
+
+def _reach(c: Ctx, gh: str, env: Mapping[str, str],
+           mine: tuple[list[str], int]) -> tuple[str, list[str], str, list[str]]:
     """(what the token reads beyond ``mine``, this machine's repos (:func:`github_repos`), '' for nothing; those of
-    ``mine`` it does not read; why one or the other is not known, '' when both are). One call, one page: GitHub's list of
+    ``mine`` it does not read; why one or the other is not known, '' when both are; those of the second that its list
+    cannot hold, :func:`_strangers`). One call, one page: GitHub's list of
     the private repos the token reads, its length first, so that an answer cut short or of another shape is never an
     empty list. How many are others is said, never which. A repo of the machine's that cannot be named may be any one of
     the list. A public repo is read by any login: none is counted, not even one the token may write; so a repo of the
@@ -449,20 +463,21 @@ def _reach(c: Ctx, gh: str, env: Mapping[str, str], mine: tuple[list[str], int])
                               "arrays | length, .[].full_name")
     count, *names = out.splitlines() or [""]
     if rc != 0 or count != str(len(names)) or not all(_SLUG.fullmatch(n) for n in names):   # nothing of it is shown
-        return "", [], why or f"GitHub did not say which private repos the token reads (exit {rc})"
+        return "", [], why or f"GitHub did not say which private repos the token reads (exit {rc})", []
     (named, unnamed), full = mine, len(names) >= _PAGE
     there = {n.lower() for n in names}
     lacking, renamed, unsaid = _lacking(c, gh, env, [r for r in named if r.lower() not in there])
     extra = len([n for n in names if n.lower() not in {r.lower() for r in named} | renamed])
+    strangers = _strangers(lacking, names)
     if extra > unnamed:
         more = " or more" if full or unnamed else ""
-        return f"reads {extra - unnamed}{more} private repo(s) that are not this machine's", lacking, unsaid
+        return f"reads {extra - unnamed}{more} private repo(s) that are not this machine's", lacking, unsaid, strangers
     if extra:
         return "", lacking, unsaid or (
             f"the token reads {extra} private repo(s) that may be this machine's or not: {unnamed} of its own have no "
-            "remote on github.com to tell them by; give each its URL there (git remote set-url origin URL)")
+            "remote on github.com to tell them by; give each its URL there (git remote set-url origin URL)"), strangers
     return "", lacking, unsaid or (
-        f"the token reads {_PAGE} private repos or more: only the first {_PAGE} were compared" if full else "")
+        f"the token reads {_PAGE} private repos or more: only the first {_PAGE} were compared" if full else ""), strangers
 
 
 def _login(c: Ctx, want: str, mine: tuple[list[str], int]) -> tuple[str, str, int | None, str, bool]:
@@ -510,12 +525,15 @@ def _held(c: Ctx, gh: str, env: Mapping[str, str], where: str, want: str,
     if scoped:
         return TODO, f"the login {where} reaches the whole account" + (
             "" if want else f" (your own PC? Say so: config.json hosts.{c.me}.github: login)"), rc
-    others, lacking, why = _reach(c, gh, env, mine)
+    others, lacking, why, strangers = _reach(c, gh, env, mine)
     lacks = f"does not read {', '.join(lacking)} (not in its list of repos, or no repo of that name)" if lacking else ""
     wrong = " and ".join(w for w in (others, lacks, "" if raw else "has no expiry") if w)
     if wrong:   # said together: one new token settles them all
         edit = "correcting" if others and lacks else "cutting" if others else "adding it to"
         more = why or (f"{edit} its list of repos on GitHub is enough" if raw else "")
+        if strangers:
+            more = (f"a fine-grained token covers one owner's repos: {', '.join(strangers)} cannot be in this one's list; "
+                    "take its project out of this machine's recipe, or its repo to the same owner")
         return TODO, f"the token {where} {wrong}" + (f" ({more})" if more else ""), rc
     return (UNKNOWN, why, rc) if why else (DONE, f"{said}; it reads no other private repo", rc)
 
@@ -788,13 +806,12 @@ def _clones(c: Ctx) -> Step:
         return Step("clones", BRAIN, FAILED, plan.misplaced, plan_cmd)
     todo = [t for t in plan.targets if t.state == pc.CLONE]
     # a target that cannot be cloned and is not where the registry says: the machine does not hold what it should
-    lost = [t for t in plan.targets if t.state == pc.SKIPPED
-            and not (Path(t.path) if t.path else plan.registry / os.path.expanduser(t.rel)).exists()]
+    lost = [t for t in plan.targets if t.state == pc.SKIPPED and not launchclones.where(plan, t).exists()]
     said = f"; cannot be cloned: {', '.join(f'{t.rel} ({t.note})' for t in lost)}" if lost else ""
-    bare, own_hook = launchclones.unhooked(plan)
+    bare, left = launchclones.unhooked(plan)
     if lost and not todo and not bare:
         return Step("clones", BRAIN, FAILED, said[2:], plan_cmd)
-    said += f"; {', '.join(own_hook)} keeps its own pre-push hook" if own_hook else ""
+    said += "".join(f"; {x}" for x in left)
     if not todo and not bare:
         engine = launchclones.own_setup(c.root, c.cfg, plan)
         if engine is not None:
@@ -803,9 +820,9 @@ def _clones(c: Ctx) -> Step:
         return Step("clones", BRAIN, DONE, f"{plan.count(pc.HERE)} checkout(s) in {plan.root.path.as_posix()}{said}")
     line = "; ".join(x for x in (
         f"to clone into {plan.root.path.as_posix()}: {', '.join(t.rel for t in todo)}" if todo else "",
-        f"no pre-push hook yet in {', '.join(t.rel for t, _ in bare)}" if bare else "") if x) + said
+        f"the pre-push hook to write in {', '.join(rel for rel, _ in bare)}" if bare else "") if x) + said
     if bare:   # the plan, then what writes it
-        words = ["brain", "prepush", "install", *(w for t, _ in bare for w in ("--repo", t.path))]
+        words = ["brain", "prepush", "install", *(w for _, p in bare for w in ("--repo", p.repo))]
         plan_cmd = [*(plan_cmd if todo else []), c.typed(words), c.typed([*words, "--apply"])]
     if not c.logged and any(t.remote.startswith("https://github.com/") for t in todo):
         return Step("clones", BRAIN, WAITS, f"{line}; after the GitHub login", plan_cmd)

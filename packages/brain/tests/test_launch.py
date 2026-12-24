@@ -464,13 +464,19 @@ NOT_FOUND = (1, '{"message":"Not Found","status":"404"}', "gh: Not Found (HTTP 4
     # the engine is public: not in the list, and read by any login
     (TOKEN, listed(*MINE), {}, "done", ["no other private repo"], ["does not read"]),
     # renamed on GitHub: the checkout's remote has the old name, the list the new one
-    (TOKEN, listed("ada/reg", "ada/laboratory"), {"ada/lab": (0, "ada/laboratory\n", "")}, "done", ["no other private repo"], []),
+    (TOKEN, listed("ada/reg", "ada/laboratory"), {"ada/lab": (0, "ada/Laboratory\n", "")}, "done", ["no other private repo"], []),
     # what GitHub does not say is never taken for read, nor for missing
     (TOKEN, listed("ada/reg"), {"ada/lab": (1, "", "gh: Server Error (HTTP 502)")}, "unknown",
      ["did not say whether the token reads ada/lab"], ["does not read"]),
     (TOKEN, listed("ada/reg"), {"ada/lab": None}, "unknown", ["did not say whether the token reads ada/lab"], []),
     (TOKEN, listed("ada/reg"), {"ada/lab": (0, f"{SECRET} <html>\n", SECRET)}, "unknown", ["did not say whether"], []),
     (TOKEN, listed("ada/reg", "ada/hidden"), {"ada/lab": None}, "todo", ["reads 1 private repo(s)", "did not say whether"], []),
+    # an answer that is no answer (an organisation's 403) hides neither what comes before it nor what comes after
+    (TOKEN, listed("ada/x"), {"ada/reg": (1, "", "gh: Forbidden (HTTP 403)"), "ada/lab": NOT_FOUND}, "todo",
+     ["does not read ada/lab (", "did not say whether the token reads ada/reg"], []),
+    (TOKEN, listed(), {"ada/reg": NOT_FOUND, "ada/lab": None}, "todo",
+     ["does not read ada/reg (", "did not say whether the token reads ada/lab, ada/engine"], []),
+    (TOKEN, listed("ada/register"), {"ada/reg": (0, "ada/register\n", ""), "ada/lab": None}, "unknown", ["ada/lab"], ["not this"]),
 ], ids=lambda v: kind(v) if isinstance(v, str) else "")
 def test_a_token_that_does_not_read_the_machine_s_own_repo_is_a_gesture_left(box, answer, reads, hidden, state, says, silent):
     on_github(box)
@@ -479,6 +485,44 @@ def test_a_token_that_does_not_read_the_machine_s_own_repo_is_a_gesture_left(box
     s = launch._github(ctx(box))
     assert s.state == state and all(text in s.line for text in says), s.line
     assert not any(text in s.line for text in ("ada/hidden", SECRET, *silent)), s.line
+
+
+@pytest.mark.parametrize("reads, hidden", [(("ada/reg",), ("org/lab",)), ((), ("ada/reg", "org/lab"))])
+def test_a_repo_of_another_owner_is_never_said_to_fit_in_the_token_s_list(box, reads, hidden):
+    """A fine-grained token covers one owner's repos."""
+    on_github(box)
+    run_git(box["repos"], "init", "-q", "lab")
+    run_git(box["repos"] / "lab", "remote", "add", "origin", "https://github.com/org/lab.git")
+    t = box["tools"]
+    t.gh, t.helper, t.reads, t.hidden = (0, TOKEN, ""), True, listed(*reads), {h: NOT_FOUND for h in hidden}
+    s = launch._github(ctx(box))
+    assert s.state == "todo" and "one owner's repos: org/lab" in s.line and "is enough" not in s.line, s.line
+
+
+@pytest.mark.parametrize("folder", ["repo", "plain"])
+def test_a_project_that_is_nowhere_on_github_is_not_asked_of_the_token(box, folder):
+    """A local repo with no remote, or a plain folder: taken for ada/lab, it was a gesture nobody could do."""
+    on_github(box)
+    if folder == "repo":
+        run_git(box["repos"], "init", "-q", "lab")
+    else:
+        (box["repos"] / "lab").mkdir()
+    t = box["tools"]
+    t.gh, t.helper, t.reads, t.hidden = (0, TOKEN, ""), True, listed("ada/reg"), {"ada/lab": NOT_FOUND}
+    c = ctx(box)
+    assert launch.github_repos(c) == (["ada/reg", "ada/engine"], 1)
+    s = launch._github(c)
+    assert s.state == "done" and "ada/lab" not in s.line, s.line
+
+
+def test_a_repo_missing_is_named_beside_one_that_cannot_be(box):
+    on_github(box)
+    run_git(box["repos"], "init", "-q", "lab")
+    run_git(box["repos"] / "lab", "remote", "add", "origin", "git@work-alias:ada/lab.git")
+    t = box["tools"]
+    t.gh, t.helper, t.reads, t.hidden = (0, TOKEN, ""), True, listed("ada/may-be"), {"ada/reg": NOT_FOUND}
+    s = launch._github(ctx(box))
+    assert s.state == "todo" and "does not read ada/reg" in s.line, s.line
 
 
 def test_the_machine_s_repos_are_asked_by_name_only_when_the_list_lacks_them(box):
@@ -950,6 +994,7 @@ def test_github_clones_wait_for_the_login(box):
     run_git(box["repos"] / "reg", "remote", "set-url", "origin", "https://github.com/ada/reg.git")
     _, s = run_apply(box)
     assert s["clones"].state == "waits" and not (box["repos"] / "lab").exists()
+    assert "the pre-push hook to write in reg" in s["clones"].line
     assert s["install:capture-timer"].line.startswith("lab's checkout is not here yet")
 
 
@@ -1007,6 +1052,84 @@ def test_another_pre_push_hook_is_left_and_said(box):
     assert f.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"
 
 
+@pytest.mark.parametrize("body", [b"#!/bin/sh\n# caf\xe9\n", b"\x7fELF\xff\xfe\x00"])
+def test_an_owner_s_hook_that_is_no_text_is_kept_and_the_step_is_done(box, body):
+    run_apply(box)
+    f = hook(box["repos"] / "lab")
+    f.write_bytes(body)
+    for _ in range(2):
+        c, s = run_apply(box)
+        assert s["clones"].state == "done" and "lab keeps its own pre-push hook" in s["clones"].line, s["clones"].line
+    assert f.read_bytes() == body
+
+
+def test_hooks_that_do_not_read_are_said_and_never_written_over(box):
+    """No right to read it, a checkout of another user that git refuses: the owner's, whatever is in it."""
+    from brain import prepush
+    run_apply(box)
+    f = hook(box["repos"] / "lab")
+    f.write_text("mine\n", encoding="utf-8")
+    real = prepush.plan
+    box["monkeypatch"].setattr(prepush, "plan", lambda repo: prepush.Plan(str(repo), f.as_posix(), "error", "Permission denied")
+                               if Path(repo).name == "lab" else real(repo))
+    _, s = run_apply(box)
+    assert s["clones"].state == "done" and "lab: its hooks do not read (Permission denied)" in s["clones"].line
+    assert "to write" not in s["clones"].line and f.read_text(encoding="utf-8") == "mine\n"
+
+
+@pytest.mark.parametrize("where", ["global", "repo", "off"])
+def test_a_hooks_folder_that_is_not_the_checkout_s_own_is_left_to_the_owner(box, where):
+    """core.hooksPath: a folder every repo of the owner shares, one in the work tree, or none at all."""
+    shared = box["tmp"] / "dotfiles"
+    shared.mkdir()
+    (shared / "commit-msg").write_text("#!/bin/sh\n", encoding="utf-8")
+    if where == "global":
+        conf = box["tmp"] / "gitconfig"
+        conf.write_text(f"[core]\n\thooksPath = {shared.as_posix()}\n", encoding="utf-8")
+        box["monkeypatch"].setenv("GIT_CONFIG_GLOBAL", str(conf))
+        named = (shared / "pre-push").as_posix()
+    else:
+        named = "/dev/null/pre-push" if where == "off" else ".githooks/pre-push"
+        run_git(box["repos"] / "reg", "config", "core.hooksPath", named.removesuffix("/pre-push"))
+    for _ in range(2):
+        _, s = run_apply(box)
+        assert s["clones"].state == "done" and named in s["clones"].line and "core.hooksPath" in s["clones"].line, s["clones"].line
+    assert [f.name for f in shared.iterdir()] == ["commit-msg"] and not (box["repos"] / "reg" / ".githooks").exists()
+    assert hook(box["repos"] / "lab").exists() is (where != "global")
+
+
+def test_a_linked_worktree_s_hook_is_not_written_in_a_checkout_elsewhere(box):
+    away = box["tmp"] / "away"
+    run_git(box["tmp"], "clone", "-q", (box["remotes"] / "lab.git").as_posix(), "away")
+    run_git(away, "worktree", "add", "-q", "--detach", str(box["repos"] / "lab"))
+    _, s = run_apply(box)
+    assert s["clones"].state == "done" and "away/.git/hooks/pre-push" in s["clones"].line and not hook(away).exists()
+
+
+def test_a_checkout_declared_by_an_absolute_path_gets_its_hook_too(box):
+    away = box["tmp"] / "away" / "other"
+    away.parent.mkdir()
+    run_git(away.parent, "clone", "-q", (box["remotes"] / "other.git").as_posix(), "other")
+    f = box["repos"] / "reg" / "projects.yaml"
+    f.write_text(REGISTRY.replace("root: ../other", f"root: {away.as_posix()}"), encoding="utf-8")
+    entry = {**RECIPE, "projects": ["lab", "other"]}
+    s = launch._clones(ctx(box, entry))
+    assert away.as_posix() in s.line and str(away) in s.commands[-1]
+    _, s = run_apply(box, entry)
+    assert s["clones"].state == "done" and hook(away).is_file()
+    hook(away).unlink()
+    assert launch._clones(ctx(box, entry)).state == "todo"
+
+
+def test_an_older_hook_of_the_brain_s_is_written_again(box):
+    from brain import prepush
+    run_apply(box)
+    hook(box["repos"] / "lab").write_text(prepush.HOOK + "# older\n", encoding="utf-8")
+    c = ctx(box)
+    assert launch._clones(c).state == "todo" and launch._clones(c).run()[0] == 0
+    assert hook(box["repos"] / "lab").read_text(encoding="utf-8") == prepush.HOOK
+
+
 def test_a_hook_that_cannot_be_written_is_a_failure(box):
     from brain import prepush
 
@@ -1028,7 +1151,7 @@ OWN = "# the light setup: written by this brain's own installer"
 
 @pytest.mark.parametrize("case, state", [
     ("lacks", "todo"), ("has", "done"), ("another hook", "done"), ("not the installer's", "done"), ("no installer", "done"),
-    ("elsewhere", "done")])
+    ("a short comment", "done"), ("elsewhere", "done")])
 def test_the_own_installer_s_checkout_hook_is_the_owner_s_to_put_in_the_engine_s_clone(box, case, state):
     """The brain's own installer writes it, with the settings beside it, for the checkouts that are there when it runs:
     before brain launch makes the engine's clone."""
@@ -1040,7 +1163,11 @@ def test_the_own_installer_s_checkout_hook_is_the_owner_s_to_put_in_the_engine_s
     engine = box["repos"] / "engine" if case != "elsewhere" else box["tmp"] / "elsewhere"
     box["monkeypatch"].setattr(update, "installer", lambda root=None: None if case == "no installer" else script)
     box["monkeypatch"].setattr(engineclone, "find", lambda root=None, cfg=None: (engine, ""))
-    hook(box["repos"] / "reg", "post-checkout").write_text(f"#!/bin/sh\n{OWN}\nexit 0\n", encoding="utf-8")
+    if case == "elsewhere":     # a real checkout, not beside the registry's: the installer does not look there
+        run_git(box["tmp"], "init", "-q", "elsewhere")
+    comment = "# see above" if case == "a short comment" else OWN
+    script.write_text(script.read_text(encoding="utf-8") + "# see above\n", encoding="utf-8")
+    hook(box["repos"] / "reg", "post-checkout").write_text(f"#!/bin/sh\n{comment}\nexit 0\n", encoding="utf-8")
     if case in ("has", "another hook"):
         hook(engine, "post-checkout").write_text(f"#!/bin/sh\n{OWN if case == 'has' else 'git lfs'}\n", encoding="utf-8")
     s = launch._clones(ctx(box))
@@ -1403,6 +1530,8 @@ def test_the_last_line_says_what_failed_apart_from_what_is_to_do(box):
     box["tools"].apply_code, box["tools"].slow = 0, {"loginctl"}
     unknown = "\n".join(launch.render(c, launch.read(c)))
     assert "; not read: linger;" in unknown and "failed" not in unknown.split("left     ")[1]
+    alone = "\n".join(launch.render(c, [launch.Step("linger", launch.OWNER, launch.UNKNOWN, "slow")]))
+    assert "next     brain launch again, which reads what did not answer" in alone and "settled" not in alone
 
 
 def test_no_example_the_plan_prints_is_taken_for_a_value(box):
@@ -1440,6 +1569,14 @@ def test_the_identity_line_asks_and_keeps_what_is_set(tmp_path, typed, name, mai
 def test_windows_asks_for_the_identity_on_one_line(box):
     s = launch._identity(ctx(box, platform="win32"))
     assert s.commands == [launch.TYPE_NAME_PWSH] and "\n" not in s.commands[0]
+
+
+def test_no_line_for_windows_holds_a_double_quote(box):
+    """Windows PowerShell 5.1 does not escape them for a program: the record line was split, and refused."""
+    c = ctx(box, platform="win32")
+    steps = launch.read(c)
+    assert "git config --global user.name" in launch.blocker(c, steps)
+    assert not [cmd for cmd in (launch.blocker(c, steps), *(x for s in steps for x in s.commands)) if '"' in cmd]
 
 
 PWSH = next((p for p in map(shutil.which, ("pwsh", "powershell")) if p and "/snap/" not in p), None)

@@ -143,11 +143,17 @@ report=$(preflight); code=$?
 [ "$code" -le 1 ] || stop "the preflight failed (exit $code)"
 installs=$(printf '%s\n' "$report" | home_section)
 token=$(token_line)
-root_line=$(printf '%s\n' "$report" | sed -n '/^== 1\. As root/{n;p;}')
+root_line=$(printf '%s\n' "$report" | sed -n '/^== 1\. As root, once/{n;p;}')
+# no package manager known here: a sentence, never among the lines to paste
+by_hand=$(printf '%s\n' "$report" | sed -n '/^== 1\. As root: no package manager/{n;p;}')
+# gh takes a token of the environment before the login it holds
+env_token=${GH_TOKEN:-}${GITHUB_TOKEN:-}
+unset_line='unset GH_TOKEN GITHUB_TOKEN'
 
 if [ "$apply" = no ]; then
     echo "brain start: the plan (nothing is changed; --apply does it)"
     n=0; step() { n=$((n + 1)); printf '\n%d. %s\n' "$n" "$1"; }
+    if [ -n "$by_hand" ]; then line yours "first, as root: $by_hand"; fi
     echo
     echo "== Yours, one line at a time, in this order, in bash =="
     if [ -n "$root_line" ]; then step "As root:"; printf '%s\n' "$root_line"; fi
@@ -156,6 +162,10 @@ if [ "$apply" = no ]; then
     echo "--apply opens in your browser gives the machine your whole account."
     if [ -n "$installs" ]; then step "Server: in your home, no sudo, each archive checked against its sha256:"; printf '%s\n' "$installs"; fi
     if [ -n "$path_line" ]; then step "Server: this shell's PATH, where gh is not yet:"; printf '%s\n' "$path_line"; fi
+    if [ -n "$env_token" ]; then
+        step "Server: GH_TOKEN or GITHUB_TOKEN is set in this shell, and gh takes it first: take it out of what sets it too:"
+        echo "$unset_line"
+    fi
     step "Server: the token, $where_token. This line asks for it:"
     printf '%s\n' "$token"
     step "Any machine:"
@@ -174,9 +184,9 @@ if [ "$apply" = no ]; then
     exit 0
 fi
 
-have git || stop "git is missing; first, as root:$nl$root_line"
+have git || stop "git is missing; first, as root:$nl${root_line:-$by_hand}"
 if [ -n "$installs" ]; then
-    have curl || have wget || stop "curl is missing; first, as root:$nl$root_line"
+    have curl || have wget || stop "curl is missing; first, as root:$nl${root_line:-$by_hand}"
     line install "in your home, no sudo"
     # each install is one && chain, on one line: sh -e may not stop at a chain's failure, so each line says it
     printf '%s\n' "$installs" | sed 's/$/ || exit 1/' | sh -e ||
@@ -184,11 +194,15 @@ if [ -n "$installs" ]; then
 fi
 have gh || stop "gh is missing and has no home install here: install it with your package manager"
 
-if logged_in; then line ok "gh is logged in to GitHub"
+if logged_in; then line ok "gh is logged in to GitHub${env_token:+, by GH_TOKEN or GITHUB_TOKEN, set in this shell}"
 else
     line login "gh opens GitHub's login in your browser: it gives this machine your whole account"
     line yours "on a server or a container: Ctrl-C now, then these lines, one at a time, in bash. They ask for a limited"
     line '' "token, $where_token:"
+    if [ -n "$env_token" ]; then
+        line '' "(GH_TOKEN or GITHUB_TOKEN is set in this shell, and gh takes it first: take it out of what sets it too)"
+        echo "$unset_line"
+    fi
     if [ -n "$path_line" ]; then printf '%s\n' "$path_line"; fi
     printf '%s\n' "$token"
     again

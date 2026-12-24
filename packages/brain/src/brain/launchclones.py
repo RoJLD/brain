@@ -5,41 +5,56 @@ clone made by hand, reads as to do."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from . import config, engineclone, prepush, projectclone, update
 
 
-def unhooked(plan: projectclone.Plan) -> tuple[list[tuple[projectclone.Target, prepush.Plan]], list[str]]:
-    """([(target, its hook's plan)] of the checkouts here with no pre-push hook, or whose hooks do not read; the paths
-    of those that keep a hook of their own). A folder that is no checkout has none to write."""
-    lacking, own, seen = [], [], set()
+def where(plan: projectclone.Plan, t: projectclone.Target) -> Path:
+    """Where the target is, or would be: a path the registry declares absolute has none in the plan."""
+    return Path(t.path) if t.path else plan.registry / os.path.expanduser(t.rel)
+
+
+def unhooked(plan: projectclone.Plan) -> tuple[list[tuple[str, prepush.Plan]], list[str]]:
+    """([(checkout, its hook's plan)] where the brain's pre-push hook is to write: none there, or an older one of its own;
+    what to say of the others that do not run it). It is written in a checkout's own git folder alone: ``core.hooksPath``
+    may name a folder all the owner's repos share, or one in the work tree, and a linked worktree's hooks are another
+    checkout's. A hook of the owner's, whatever it is, and hooks that do not read are left. A folder that is no checkout
+    has none to write."""
+    lacking, said = [], []
     for t in plan.targets:
-        if t.state != projectclone.HERE or not t.path or not (Path(t.path) / ".git").exists():
+        path = where(plan, t)
+        if t.state == projectclone.CLONE or not (path / ".git").exists():
             continue
-        p = prepush.plan(Path(t.path))
-        if p.file and p.file in seen:   # a hooks folder two checkouts share
-            continue
-        seen.add(p.file)
-        if p.state in ("write", "error"):
-            lacking.append((t, p))
-        elif p.state == "foreign":
-            own.append(t.rel)
-    return lacking, own
+        p = prepush.plan(path)
+        if p.state == "foreign":
+            said.append(f"{t.rel} keeps its own pre-push hook")
+        elif p.state != "ok" and p.file and not _own_folder(path, Path(p.file)):
+            said.append(f"{t.rel} has its hooks elsewhere (core.hooksPath, or a linked worktree) and no hook of the "
+                        f"brain's there: yours to write, {p.file}")
+        elif p.state == "error":
+            said.append(f"{t.rel}: its hooks do not read ({p.error}), left as they are")
+        elif p.state != "ok":
+            lacking.append((t.rel, p))
+    return lacking, said
+
+
+def _own_folder(checkout: Path, hook: Path) -> bool:
+    own = os.path.join(os.path.realpath(checkout / ".git"), "hooks")
+    return os.path.normcase(os.path.realpath(hook.parent)) == os.path.normcase(own)
 
 
 def write_hooks(plan: projectclone.Plan) -> tuple[int, list[str]]:
-    """The pre-push hook written where it lacks: (exit code, what to say)."""
+    """The pre-push hook written where :func:`unhooked` says: (exit code, what to say)."""
     rc, said = 0, []
-    for t, p in unhooked(plan)[0]:
+    for rel, p in unhooked(plan)[0]:
         try:
-            if p.state == "error":
-                raise OSError(p.error)
             prepush.apply(p)
-            said.append(f"{t.rel}: pre-push hook written")
+            said.append(f"{rel}: pre-push hook written")
         except OSError as exc:
             rc = 1
-            said.append(f"{t.rel}: pre-push hook not written ({type(exc).__name__}: {exc})")
+            said.append(f"{rel}: pre-push hook not written ({type(exc).__name__}: {exc})")
     return rc, said
 
 

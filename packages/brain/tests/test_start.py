@@ -113,7 +113,42 @@ def test_the_line_that_applies_is_this_run_s_own(bare):
     line = next(ln for ln in out.splitlines() if ln.endswith(" --apply"))
     r = subprocess.run([SH, "-c", line], env=bare.env, capture_output=True, text=True, timeout=60)
     assert (Path(where) / "config.json").is_file(), r.stderr
-    assert f"preflight --personal {where} --machine box1" in bare.calls("preflight")
+    # the plan's own run, then the line's: its first reading and its last
+    assert bare.calls("preflight") == [f"preflight --personal {where} --machine box1"] * 3
+    assert "On your own PC, go to the last line" in out
+
+
+@pytest.mark.parametrize("args", [(), ("--apply",)])
+def test_no_package_manager_known_prints_no_sentence_among_the_lines_to_paste(bare, args):
+    """Its apostrophe opened a quote that swallowed the lines after it, the token's too: the token was then echoed and
+    kept in the shell's history."""
+    shutil.copy(SCRIPT.with_name("preflight.sh"), bare.installer / "preflight.sh")
+    bare.stub("uname", 'case $1 in -m) echo x86_64 ;; *) echo Linux ;; esac')
+    (bare.bin / "curl").unlink()
+    r = bare.run("--repo", "ada/my-brain", *args)
+    said = next(ln for ln in (r.stdout + r.stderr).splitlines() if "package manager" in ln and "curl" in ln)
+    assert "'" not in said and "As root:" not in r.stdout + r.stderr
+    if not args:
+        assert r.stdout.index(said) < r.stdout.index("== Yours")
+        pasted = r.stdout[r.stdout.index("== Yours"):r.stdout.index("== What --apply does")]
+        assert "package manager" not in pasted and "1. Server: in your home" in pasted
+
+
+@pytest.mark.parametrize("name", ["GH_TOKEN", "GITHUB_TOKEN"])
+def test_a_token_of_the_shell_is_taken_out_before_the_line_that_asks_for_one(bare, name):
+    """gh takes it before the login that line leaves: the login announced would not be the one used."""
+    unset = "unset GH_TOKEN GITHUB_TOKEN"
+    bare.preflight(HOME + TOKEN, 1)
+    assert unset not in bare.run("--repo", "ada/my-brain").stdout.splitlines()
+    bare.env[name] = "github_pat_made_up"  # gitleaks:allow
+    bare.stub("gh", 'case "$*" in "auth status"*) exit 1 ;; esac')      # one that ended
+    for args in ((), ("--apply",)):
+        r = bare.run("--repo", "ada/my-brain", *args)
+        lines = r.stdout.splitlines()
+        assert lines.index(unset) < lines.index(LINE) and "what sets" in r.stdout
+        assert "made_up" not in r.stdout + r.stderr
+    bare.stub("gh")
+    assert "gh is logged in to GitHub, by GH_TOKEN or GITHUB_TOKEN" in bare.run("--repo", "ada/my-brain", "--apply").stdout
 
 
 def test_the_whole_plan_pasted_line_by_line_starts_a_server_with_no_browser_login(bare):
@@ -263,6 +298,16 @@ def test_a_claude_login_past_its_end_is_asked_again(bare, until, ended, sep):
     assert ("claude auth login" in bare.calls("claude")) is ended, r.stdout + r.stderr
     assert ("Claude login ended" in r.stdout) is ended and ("Claude Code is logged in" in r.stdout) is not ended
     assert "me@example.org" not in r.stdout + r.stderr and "integer" not in r.stderr
+
+
+def test_an_ended_login_is_said_beside_the_desktop_app_s_copy(bare):
+    copy = bare.home / ".claude" / "remote" / "ccd-cli" / "2.1.357"
+    copy.parent.mkdir(parents=True)
+    copy.write_text("", encoding="utf-8")
+    copy.chmod(0o755)
+    bare.stub("claude", """case "$*" in "auth status") echo '{"loginExpiresAt": "2020-01-02T03:04:05Z"}' ;; esac""")
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert "Claude login ended" in r.stdout and "claude auth login" in bare.calls("claude")
 
 
 def test_with_no_date_the_exit_code_alone_says_the_login(bare):

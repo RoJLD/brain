@@ -633,7 +633,7 @@ def test_the_alerts_pass_is_not_armed_without_a_scheduler(machine):
 def test_an_unknown_package_manager_gets_prose_not_a_command(machine):
     out = machine.run().stdout
     assert "== 1. As root: no package manager known here ==" in out
-    assert "install these packages with your distribution's package manager: git python3" in out
+    assert "install these packages with the package manager of your distribution: git python3" in out
     assert "sh -c" not in out
 
 
