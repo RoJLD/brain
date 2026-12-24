@@ -35,14 +35,9 @@ The interface names the kind of artefact it indexes (`code` today): a typology p
 ## Kept fresh
 
 An index is as old as its last `brain index`: no hook runs it, and the engine schedules nothing by itself. `brain index
---stale` reindexes the repos that are not at their branch head, and them alone. To run it every night, declare it in the
-registry, on the machine that holds the index:
-
-```yaml
-brain:
-  schedules:
-    code-index-nightly: {command: index --stale, at: '04:00', timeout: 3h, machines: [workstation]}
-```
+--stale` reindexes the repos that are not at their branch head, and them alone. To run it every night, declare it under
+the `schedules:` of a project of the registry, on the machine that holds the index:
+`code-index-nightly: {command: index --stale, at: '04:00', timeout: 3h, machines: [workstation]}`.
 
 Give it a `timeout` of its own: the default is ten minutes, and one large repo alone can take longer. `brain schedule
 install --apply` installs it, from the owner's own terminal.

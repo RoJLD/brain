@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 from brain import alerts, codeindex, schedule, timing
-from test_alerts import EVERY_15, NOTIFY, NOW, _keys, _pass, _project, _row, frozen  # noqa: F401 (frozen: the clock)
+from test_alerts import EVERY_15, NOTIFY, NOW, _keys, _pass, _project, _row
 from test_notify import Fake
 
 CANARY = "tasks:\n  canary: {missed: 1}"
@@ -14,6 +14,7 @@ KEY = "task:canary:unproven"
 
 @pytest.fixture(autouse=True)
 def here(monkeypatch):
+    monkeypatch.setattr(alerts, "_now", lambda: NOW)
     monkeypatch.setenv("BRAIN_MACHINE", "Desk")   # a schedule's machines are read in lowercase, as this name is
 
 
