@@ -106,7 +106,7 @@ def _run(args) -> int:
         lines = ship.plan(args.batch, args.train)
         _out(args, {"dry_run": True, "plan": lines}, lines)
         return 0
-    from .. import merger
+    from .. import merger, nightmark
 
     def say(line: str) -> None:
         """A progress line, flushed: a run read through a file or a pipe shows each step as it ends. A reader that is
@@ -119,6 +119,9 @@ def _run(args) -> int:
             _to_nowhere(out)
         except OSError:
             pass
+    night = nightmark.refusal("brain ship --run")   # before the ship requests are read and queued
+    if night:
+        return _fail(args, night)
     elsewhere = merger.merges_nothing()   # central mode (wi-brain-ship-lock-repo): the merger alone runs
     if elsewhere:
         return _fail(args, f"the merger does not run here: {elsewhere}")
