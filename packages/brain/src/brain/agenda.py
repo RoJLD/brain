@@ -33,7 +33,7 @@ A project's sphere (:func:`sphere_of`) is the top node above it in the scope tre
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, tzinfo
 from functools import cache
 from pathlib import Path
@@ -273,13 +273,14 @@ def _elsewhere(root: Path | None, stores: Iterable[Path], without: scopes.Sphere
 class Read:
     """One project as :func:`collect` read it, for what a caller adds to its part (``more``): ``project`` holds the
     stores the caller sees, ``store`` their graph, ``rows`` the agenda's, ``elsewhere`` the statuses of the other
-    stores' items."""
+    stores' items, ``hidden`` the items of these stores that are left out (:func:`split`): to count, never to show."""
     project: projects.Project
     store: resume.Store
     rows: list[dict]
     cat: typologies.Catalog
     first: date
     elsewhere: Callable[[], dict[str, str]]
+    hidden: dict[str, dict] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -289,14 +290,24 @@ class Slice:
     scope: hosted.Scope
     places: frozenset[str]
 
+    def every(self, p: projects.Project) -> bool:
+        """Whether any store of ``p`` may hold them: ``p`` is the host, or a folder the registry does not name, which
+        may be another copy of the host's (a second clone, a registry read from a worktree)."""
+        return p.name == self.scope.owner or not p.registered
+
     def within(self, p: projects.Project) -> bool:
-        """Whether ``p`` may show them: it is the host, or reads one of the host's stores."""
-        return p.name == self.scope.owner or bool(self.places & _places(p))
+        """Whether ``p`` may show them: every store of it may, or one is a store of the host."""
+        return self.every(p) or bool(self.places & _places(p))
 
 
 def _places(p: projects.Project) -> frozenset[str]:
-    """The places of ``p``'s stores: as listed, and what they are in the main checkout."""
-    return frozenset(projects._norm(x) for s in projects.stores_of(p) for x in (s.resolve(), paths.main_twin(s)))
+    """The places of ``p``'s stores (:func:`_place`)."""
+    return frozenset(x for s in projects.stores_of(p) for x in _place(s))
+
+
+def _place(store: Path) -> frozenset[str]:
+    """The places of a store: as listed, and what it is in the main checkout."""
+    return frozenset(projects._norm(x) for x in (store.resolve(), paths.main_twin(store)))
 
 
 def slices(names: Iterable[str], root: Path | None) -> list[Slice]:
@@ -313,11 +324,21 @@ def slices(names: Iterable[str], root: Path | None) -> list[Slice]:
     return out
 
 
-def split(p: projects.Project, st: resume.Store, held: Iterable[Slice]) -> tuple[resume.Store, list[dict]]:
-    """(the graph of ``p``'s stores without the items ``held`` keeps in them, these items)."""
-    mine = [s.scope for s in held if s.within(p)]
-    out = {i: n for i, n in st.nodes.items() if any(s.keep(n) for s in mine)}
-    return (resume.Store({i: n for i, n in st.nodes.items() if i not in out}, st.edges) if out else st), [*out.values()]
+def split(p: projects.Project, st: resume.Store, held: Iterable[Slice]) -> tuple[resume.Store, dict[str, dict]]:
+    """(the graph of ``p``'s stores without the items ``held`` keeps in them, these items by id). In a project that only
+    shares a store with the host, an item is looked for in that store alone: one of its own that the slice's ``where``
+    also describes is its own. The graph keeps the edges to what is left out."""
+    mine = [s for s in held if s.within(p)]
+    at = {} if all(s.every(p) for s in mine) else _origins(p)
+    out = {i: n for i, n in st.nodes.items()
+           if any(s.scope.keep(n) and (s.every(p) or at.get(i, s.places) & s.places) for s in mine)}
+    return (resume.Store({i: n for i, n in st.nodes.items() if i not in out}, st.edges) if out else st), out
+
+
+def _origins(p: projects.Project) -> dict[str, frozenset[str]]:
+    """{id: the places of the store it is read from}: the last one that holds it, as the graph (status ``_store``)."""
+    return {i: place for s in projects.stores_of(p) if (s / "nodes").is_dir()
+            for place in [_place(s)] for i in resume._nodes(s)}
 
 
 def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typologies.Catalog, first: date,
@@ -339,13 +360,13 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
         return {**base, "error": NO_GRAPH}
     try:
         whole, hidden = split(mine, st if st is not None and mine is p else status._store(mine), held)
-        base["tasks_left_out"] = len(open_tasks(hidden, cat, p.lifecycle))
+        base["tasks_left_out"] = len(open_tasks(hidden.values(), cat, p.lifecycle))
 
         @cache   # read once, whoever asks: the rows, then each goal of the review
-        def elsewhere() -> dict[str, str]:
-            return _elsewhere(root, mine.stores, without)
+        def elsewhere() -> dict[str, str]:   # an item left out of this graph holds a task until it is done, as any
+            return {**_elsewhere(root, mine.stores, without), **{i: str(n.get("status") or "") for i, n in hidden.items()}}
         found, unread = rows(whole, cat, p.lifecycle, first, days, elsewhere=elsewhere)
-        added = more(Read(mine, whole, found, cat, first, elsewhere)) if more else {}
+        added = more(Read(mine, whole, found, cat, first, elsewhere, hidden)) if more else {}
     except Exception as exc:  # noqa: BLE001 - one broken store never hides the others: its error is its own line
         return {**base, "error": f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}"}
     return {**base, "rows": found, "unread": unread, **added}
@@ -374,7 +395,7 @@ def collect(projs: Iterable[projects.Project], root: Path | None = None, days: i
     held = _unseen_items(without, root)
     found = [_project(p, (stores or {}).get(p.name), sphere_of(tree, p.name), cat, first, days, root, without, more,
                       held)
-             for p in projs if not (without.names and projects.holder(p, root) in without.names)]
+             for p in projs if not (without.names and projects.holder(p, root, without.names) in without.names)]
     return {"v": V, "from": first.isoformat(), "to": (first + timedelta(days=days - 1)).isoformat(), "days": days,
             "left_out": len(projs) - len(found), "projects": found}
 

@@ -10,7 +10,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
-from brain import agenda, agendatab, cli, faults, projects, tasks, vtodo
+from brain import agenda, agendatab, cli, faults, projects, schema, tasks, vtodo
 
 STAMP = datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)
 KEPT = "left out, their class keeps them in the brain (brain scopes, brain classes)"
@@ -823,3 +823,277 @@ def test_a_file_that_cannot_be_read_is_not_replaced(brain, capsys):
     out_file.chmod(0)
     code, _, err = _run(capsys, "--ics", str(out_file))
     assert code == 2 and "not replaced" in err
+
+
+# --- the low findings of the reviews (wi-brain-life-review-follow-ups) ----------------------------------------------------
+
+def _add(brain, *lines):
+    with (brain / "lab" / "projects.yaml").open("a", encoding="utf-8") as fh:
+        fh.write("".join(f"{x}\n" for x in lines))
+
+
+def _at(capsys, root, *argv):
+    capsys.readouterr()
+    code = cli.main(["--root", str(root), "agenda", *argv])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def test_a_task_whose_status_a_calendar_has_no_word_for_is_said(brain, capsys):
+    with (brain / "garden" / "notes" / "graph" / "nodes" / "work.yaml").open("a", encoding="utf-8") as fh:
+        fh.write("- {id: ms-roof, type: Milestone, status: active, title: The roof, props: {due: 2026-12-09}}\n")
+    assert "ms-roof" in _run(capsys, "--week", "--project", "garden")[1]   # an open goal, on the agenda
+    code, out, err = _run(capsys, "--ics", "-", "--project", "garden")
+    assert code == 0 and "UID:wi-prune" in out and "ms-roof" not in out
+    assert "left out, a calendar has no word for their status: ms-roof (active)\n" in err   # and not wi-pond, put aside
+
+
+def test_a_store_inside_a_confidential_projects_root_is_kept(brain, capsys, monkeypatch):
+    _store(brain / "purse" / "bank", _task("wi-bank", "Owe nothing", "typology: life"))
+    _store(brain / "purse" / "nook", _task("wi-nook", "Sweep the nook", "typology: life"))
+    _swap(brain / "lab" / "projects.yaml", "lab: {root: .,", "lab: {root: ., stores: [notes/graph, "
+          "../purse/bank/notes/graph],")
+    _add(brain, "nook: {root: ../purse/nook, parent: pro}")   # a project of its own there: its place says what it is
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 0 and "UID:wi-lab" in out and "Owe" not in out and f"{KEPT}: 1 store(s) of lab\n" in err
+    code, out, err = _run(capsys, "--ics", "-", "--project", "nook")
+    assert code == 0 and "UID:wi-nook" in out and err == ""
+    monkeypatch.setattr(vtodo, "_doubts", lambda cfg, root: [])   # a confidential project at lab's own root, badly said
+    _add(brain, "till: {root: ., stores: [till/graph], parent: drawer}")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 0 and "UID:wi-lab" in out and f"{KEPT}: 1 store(s) of lab\n" in err   # the store in purse, still
+
+
+def test_what_stays_by_its_class_is_no_refusal_of_the_personal_sphere(brain, capsys, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.chdir(brain / "purse")
+    code, _, err = _run(capsys, "--ics", "-", "--scope", "personal")   # garden is not shown, purse is and stays
+    assert code == 1 and f"{KEPT}: purse\n" in err and "1 project(s) of the personal sphere left out" in err
+
+
+def test_the_fallbacks_of_the_content_lines():
+    node = {"id": "wi-x", "status": "todo", "title": " ", "props": {}}
+    assert "SUMMARY:wi-x" in vtodo.component(node, STAMP)
+    assert vtodo.text("a\x00b\x08c\x0bd\x1fe\x7ff\tg") == "abcdef\tg"
+    assert _todo(every="daily", due="0001-01-02T00:30+01:00")[1:] == [   # the day before it has no UTC
+        "DUE:00010101T233000Z", "X-BRAIN-EVERY:daily"]
+
+
+@pytest.mark.parametrize("name", ["aaa", "zeta"])
+def test_a_folder_under_a_root_two_projects_share_is_withheld_whatever_their_names(brain, capsys, monkeypatch, name):
+    monkeypatch.setattr(vtodo, "_doubts", lambda cfg, root: [])   # the shared root is an error of its own
+    for held in ("purse", "garden"):
+        _store(brain / held / "bank", _task("wi-bank", "Owe nothing", "every: daily"))
+    _add(brain, f"{name}: {{root: ../purse, parent: pro}}", f"{name}-too: {{root: ../garden, parent: pro}}")
+    code, out, err = _at(capsys, brain / "purse" / "bank", "--ics", "-")
+    assert code == 1 and out == "" and "their class keeps them" in err
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for held in ("purse", "garden"):
+        for view in ("--week", "--review", "--ics=-"):
+            code, out, err = _at(capsys, brain / held / "bank", view)
+            assert code == 2 and "Owe" not in out + err, (held, view)
+
+
+@pytest.mark.parametrize("name", ["aaa", "zeta"])
+def test_a_folder_beside_a_confidential_notes_home_is_withheld_whatever_its_name(brain, capsys, name):
+    _store(brain / "lab" / "side", _task("wi-side", "Sweep", "every: daily"))
+    assert _at(capsys, brain / "lab" / "side", "--ics", "-")[0] == 0
+    _add(brain, f"{name}: {{kind: knowledge, parent: drawer}}")   # no root: the registry's folder, lab's
+    assert _at(capsys, brain / "lab" / "side", "--ics", "-")[0] == 1
+
+
+def test_a_folder_goes_by_the_deepest_root_that_holds_it(brain, capsys):
+    for folder in (brain / "lab" / "safe" / "one", brain / "purse" / "open" / "one"):
+        _store(folder, _task("wi-one", "Sweep", "every: daily"))
+    _add(brain, "safe: {root: safe, parent: drawer}", "open: {root: ../purse/open, parent: pro}")
+    assert _at(capsys, brain / "lab" / "safe" / "one", "--ics", "-")[0] == 1
+    assert _at(capsys, brain / "purse" / "open" / "one", "--ics", "-")[0] == 0
+
+
+def test_a_folder_of_a_linked_worktree_goes_by_its_main_checkout(brain, capsys):
+    """The registry names a folder of the main checkout, whose top is no project: the worktree is at another place."""
+    _store(brain / "box" / "safe" / "bank", _task("wi-bank", "Owe nothing", "every: daily"))
+    _add(brain, "safe: {root: ../box/safe, parent: drawer}")
+    _repo(brain / "box", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+          ["worktree", "add", "-q", str(brain / "trees" / "one"), "-b", "one"])
+    code, out, err = _at(capsys, brain / "trees" / "one" / "safe" / "bank", "--ics", "-")
+    assert code == 1 and out == "" and KEPT in err
+
+
+@pytest.mark.parametrize("name, old, new", [
+    ("scopes.yaml", "classes: {floor: confidential}", "classes: {floor: confidential}, classes: {floor: public}"),
+    ("scopes.yaml", "classes: {floor: confidential}", "classes: "),
+    ("scopes.yaml", "classes: {floor: confidential}", "rules: {floor: confidential}"),
+    ("scopes.yaml", "classes: {floor: confidential}", "vault: {recipients: [], classes: {floor: confidential}}"),
+    ("projects.yaml", "parent: drawer", "parent: drawer, parent: pro"),
+    ("projects.yaml", "parent: drawer", "parent: pro, classes: ")])
+@pytest.mark.parametrize("strict", ["0", "1"])
+def test_a_floor_written_where_nothing_reads_it_refuses(brain, capsys, monkeypatch, name, old, new, strict):
+    _purse(brain)
+    monkeypatch.setenv("BRAIN_STRICT", strict)
+    _swap(brain / "lab" / name, old, new)
+    code, out, err = _run(capsys, "--ics", "-", "--all")
+    assert code == 1 and out == "" and "hold 1 error(s)" in err and "cannot be told" in err
+
+
+@pytest.mark.parametrize("strict", ["0", "1"])
+def test_a_key_config_json_writes_twice_refuses(brain, capsys, monkeypatch, strict):
+    monkeypatch.setenv("BRAIN_STRICT", strict)
+    stores = '{"stores": {"graph": {"class": "confidential", "paths": ["notes/graph/**"], "to": ["devices"]}}}'
+    _swap(brain / "lab" / "config.json", '"v": 1', f'"v": 1, "classes": {stores}, "classes": {{"stores": {{}}}}')
+    code, out, err = _run(capsys, "--ics", "-")
+    assert code == 1 and out == "" and "config.json: the key 'classes' is written twice" in err
+
+
+@pytest.mark.parametrize("key, name", [("scopes", "tree.yaml"), ("scopes", "scopes.yaml"), ("registry", "projects.yaml")])
+def test_a_file_config_json_names_and_that_is_missing_refuses(brain, capsys, monkeypatch, key, name):
+    lab = brain / "lab"
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    for f in ("projects.yaml", "scopes.yaml"):
+        (lab / f).unlink()
+    assert _run(capsys, "--ics", "-")[0] == 0   # none of them, and none named: nothing is declared
+    _swap(lab / "config.json", '"v": 1', f'"v": 1, "{key}": "{name}"')
+    code, out, err = _run(capsys, "--ics", "-")
+    assert code == 1 and out == "" and name in err and "cannot be told" in err
+
+
+def test_a_scope_tree_the_environment_names_and_that_is_missing_refuses(brain, capsys, monkeypatch):
+    _swap(brain / "lab" / "projects.yaml", "parent: drawer", "parent: global")
+    _swap(brain / "lab" / "projects.yaml", "parent: personal", "parent: global")
+    _swap(brain / "lab" / "projects.yaml", "parent: pro", "parent: global")
+    monkeypatch.setenv("BRAIN_SCOPES", str(brain / "gone.yaml"))
+    code, out, err = _run(capsys, "--ics", "-")
+    assert code == 1 and out == "" and "named by BRAIN_SCOPES, is no file here" in err
+
+
+@pytest.mark.parametrize("strict, want", [("0", "read"), ("1", "strict")])
+def test_the_strict_reading_ends_with_the_export(brain, capsys, monkeypatch, strict, want):
+    monkeypatch.setenv("BRAIN_STRICT", strict)
+    assert _run(capsys, "--ics", "-")[0] == 0 and schema.mode() == want
+
+
+def test_a_second_copy_of_the_host_shows_no_hosted_item(brain, capsys, monkeypatch):
+    """A clone the registry does not name, then the main checkout read with a linked worktree's registry: neither is a
+    place the registry gives the host."""
+    lab, tree = brain / "lab", brain / "trees" / "one"
+    (lab / "notes" / "graph" / "nodes" / "work.yaml").write_text(
+        f"- {{{BILL}}}\n- {{{_task('wi-lab', 'Order the glassware', 'every: daily')}}}\n", encoding="utf-8")
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
+    shutil.copytree(lab, brain / "copy")
+    _repo(lab, ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"], ["worktree", "add", "-q", str(tree), "-b",
+                                                                             "one"])
+
+    def hidden(root):
+        monkeypatch.delenv("CLAUDECODE", raising=False)
+        code, out, err = _at(capsys, root, "--ics", "-")
+        assert code == 0 and "UID:wi-lab" in out and "bill" not in out + err and "1 task(s) left out" in err
+        monkeypatch.setenv("CLAUDECODE", "1")
+        for view in ("--week", "--review"):
+            code, out, err = _at(capsys, root, view)
+            assert code == 0 and "bill" not in out + err and "1 task(s) of the personal sphere left out" in out
+    hidden(brain / "copy")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tree / "projects.yaml"))
+    monkeypatch.setenv("BRAIN_CONFIG", str(tree / "config.json"))
+    hidden(lab)
+
+
+def test_a_failed_write_and_an_unreadable_registry_say_what_the_file_before_holds(brain, capsys, monkeypatch):
+    out_file = brain / "tasks.ics"
+    code, _, err = _run(capsys, "--ics", str(out_file), "--project", "purse")
+    assert code == 1 and "nothing written\n" in err and "still holds" not in err   # there is none yet
+    assert _run(capsys, "--ics", str(out_file))[0] == 0
+    before, still = out_file.read_bytes(), f"{out_file} still holds the export before"
+
+    def full(path, text, mode=None):
+        raise OSError("no room left")
+    with monkeypatch.context() as m:
+        m.setattr("brain.stateio.write_atomic", full)
+        code, _, err = _run(capsys, "--ics", str(out_file))
+    assert code == 1 and "not written: no room left" in err and still in err
+    code, _, err = _run(capsys, "--ics", str(out_file), "--scope", "nowhere")
+    assert code == 1 and "no node of that id" in err and still in err
+    (brain / "lab" / "projects.yaml").write_text("lab: [\n", encoding="utf-8")
+    code, _, err = _run(capsys, "--ics", str(out_file))
+    assert code == 1 and still in err and out_file.read_bytes() == before
+
+
+def test_a_kept_task_is_counted_once_however_many_projects_list_its_store(brain, capsys, monkeypatch):
+    monkeypatch.setattr(vtodo, "_doubts", lambda cfg, root: [])   # what a shared store breaks elsewhere is not the point
+    lab = brain / "lab"
+    (lab / "notes" / "graph" / "nodes" / "work.yaml").write_text(f"- {{{BILL}}}\n", encoding="utf-8")
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
+    _swap(lab / "projects.yaml", "garden: {root: ../garden,",
+          "garden: {root: ../garden, stores: [notes/graph, ../lab/notes/graph],")
+    code, out, err = _run(capsys, "--ics", "-", "--all")
+    assert code == 0 and "UID:wi-prune" in out and "bill" not in out + err and "1 task(s) left out: " in err
+    monkeypatch.setenv("CLAUDECODE", "1")
+    _add(brain, "bench: {root: ../bench, stores: [../lab/notes/graph], parent: pro}")
+    (brain / "bench").mkdir()
+    err = _run(capsys, "--ics", "-", "--all")[2]
+    assert "1 task(s) left out: " in err
+
+
+def test_a_project_of_the_scope_that_is_gone_makes_no_whole_file_partial(brain, capsys):
+    out_file = brain / "tasks.ics"
+    work = brain / "garden" / "notes" / "graph" / "nodes" / "work.yaml"
+    long = "wi-" + "long-" * 20 + "id"   # its UID line is folded
+    with work.open("a", encoding="utf-8") as fh:
+        fh.write(f"- {{{_task(long, 'Long')}}}\n")
+    assert _run(capsys, "--ics", str(out_file), "--all")[0] == 0 and len(_read(out_file)) == 5
+    before = out_file.read_bytes()
+    (brain / "garden").rename(brain / "elsewhere")
+    code, out, err = _run(capsys, "--ics", str(out_file), "--all")
+    assert code == 1 and out == "" and out_file.read_bytes() == before
+    assert "4 task(s) of the export before are in no store read here" in err and "still holds the export before" in err
+    assert _run(capsys, "--ics", str(brain / "new.ics"), "--all")[0] == 0   # nothing to lose there
+    assert _run(capsys, "--ics", str(out_file), "--project", "lab")[0] == 0   # nothing of that scope is away
+    out_file.write_bytes(before)
+    (brain / "elsewhere").rename(brain / "garden")
+    _add(brain, "away: {root: ../away, parent: pro}")   # not here either, and the export before held nothing of it
+    _swap(work, "id: wi-prune, type: WorkItem, status: todo", "id: wi-prune, type: WorkItem, status: deferred")
+    assert _run(capsys, "--ics", str(out_file), "--all")[0] == 0   # a task put aside is known, not lost
+    assert "wi-prune" not in _read(out_file) and long in _read(out_file)
+    _swap(brain / "lab" / "projects.yaml", "parent: personal", "parent: drawer")   # confidential since: its titles go
+    assert _run(capsys, "--ics", str(out_file), "--all")[0] == 0 and set(_read(out_file)) == {"wi-lab"}
+
+
+@pytest.mark.parametrize("strict", ["0", "1"])
+def test_a_named_store_of_a_host_that_is_not_here_puts_nothing_in_doubt(brain, capsys, monkeypatch, strict):
+    monkeypatch.setenv("BRAIN_STRICT", strict)
+    _swap(brain / "lab" / "projects.yaml", HOST[0], HOST[1] % '"acme:notes/graph"')
+    _add(brain, "acme: {root: ../acme, parent: pro}")
+    code, out, err = _run(capsys, "--ics", "-", "--project", "lab")
+    assert code == 0 and "UID:wi-lab" in out and err == ""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert "wi-lab" in _run(capsys, "--week", "--project", "lab")[1]
+
+
+def test_a_project_whose_only_news_is_hosted_tasks_is_shown_among_others(brain, capsys, monkeypatch):
+    lab = brain / "lab"
+    (lab / "notes" / "graph" / "nodes" / "work.yaml").write_text(f"- {{{BILL}}}\n", encoding="utf-8")
+    _swap(lab / "projects.yaml", HOST[0], HOST[1] % "lab")
+    _add(brain, "acme: {root: ../acme, parent: pro}")
+    _store(brain / "acme")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    out = _run(capsys, "--week", "--all")[1].splitlines()
+    assert out[out.index(f"pro / lab: {agenda.NOTHING}") + 1] == "  1 task(s) of the personal sphere left out"
+    assert not any("acme" in x for x in out)
+
+
+def test_an_item_of_a_projects_own_store_is_its_own_whatever_a_slice_says(brain, capsys, monkeypatch):
+    """studio reads acme's second store beside its own: purse's slice of acme is looked for in acme's store alone."""
+    _store(brain / "acme", _task("wi-acme", "Oil the vice", "typology: life"))
+    (brain / "acme" / "more").mkdir()
+    _store(brain / "acme" / "spare", _task("wi-bill", "Pay the invented bill", "typology: life, module: M7"))
+    (brain / "acme" / "spare" / "notes" / "graph").rename(brain / "acme" / "more" / "graph")
+    _store(brain / "studio", _task("wi-own", "Prime the canvas", "typology: life, module: M7, due: 2026-12-09"))
+    _swap(brain / "lab" / "projects.yaml", HOST[0],
+          "purse: {root: ../purse, backlog: {in: acme, where: {module: M7}},")
+    _add(brain, "acme: {root: ../acme, stores: [notes/graph, more/graph], parent: pro}",
+         "studio: {root: ../studio, stores: [notes/graph, ../acme/more/graph], parent: pro}")
+    monkeypatch.setattr(vtodo, "_doubts", lambda cfg, root: [])
+    code, out, err = _run(capsys, "--ics", "-", "--project", "studio")
+    assert code == 0 and "UID:wi-own" in out and "bill" not in out + err and "1 task(s) left out: " in err
+    monkeypatch.setenv("CLAUDECODE", "1")
+    out = _run(capsys, "--week", "--project", "studio")[1]
+    assert "wi-own" in out and "bill" not in out and "1 task(s) of the personal sphere left out" in out

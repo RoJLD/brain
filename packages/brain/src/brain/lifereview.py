@@ -9,7 +9,8 @@ nothing. ``brain agenda --review`` prints it.
 - **goals with no next action**: a goal is an open milestone that is the owner's (brain.tasks ``is_task``). It has a
   next action when one open work item part of it, through its sub-milestones, can move: it waits on no one, is not
   blocked and, not started, is behind no item that is not done. One planned for later counts. The items read are those
-  of the goal's own project;
+  of the goal's own project, the ones a session is not shown (brain.agenda ``split``) included: such an item makes no
+  goal look stuck;
 - **waiting for more than seven days**: a task whose ``waiting_for`` said the same in the commit its store was at then
   (git, first parents). The younger ones are counted. Where git cannot tell (:func:`waits_on`: no repository, a store
   git ignores or that has moved since, a shallow clone, a version that does not parse; a wait not committed yet), each
@@ -29,6 +30,8 @@ in an agent's session). The review only says so: it starts nothing.
 
 from __future__ import annotations
 
+import fnmatch
+import os
 import subprocess
 from collections.abc import Iterable
 from datetime import date, timedelta
@@ -36,7 +39,7 @@ from pathlib import Path
 
 import yaml
 
-from . import agenda, config, gestures, graph, knowledge, projects, scopes, tasks
+from . import agenda, config, gestures, graph, knowledge, projects, resume, scopes, tasks
 
 V = 1
 WAIT_DAYS = 7       # a wait older than this is listed
@@ -141,8 +144,8 @@ def _old(then: dict[str, str] | None, now: dict[str, str] | None, r: dict) -> bo
 
 def _goals(read: agenda.Read) -> list[dict]:
     """The open goals none of whose open items can move, each with how many it holds (``open_items``)."""
-    st, out = read.store, []
-    for g in agenda.open_tasks(st.nodes.values(), read.cat, read.project.lifecycle):
+    st, out = resume.Store({**read.store.nodes, **read.hidden}, read.store.edges), []
+    for g in agenda.open_tasks(read.store.nodes.values(), read.cat, read.project.lifecycle):
         if g.get("type") != "Milestone":
             continue
         mine = [st.nodes[i] for i in st.milestone_items(g["id"]) if st.status(i) in tasks.OPEN]
@@ -178,16 +181,27 @@ def _reads_inbox(root: Path | None) -> bool:
 
 
 def inbox(root: Path | None) -> dict:
-    """The notes home's inbox: ``{state, notes}``. ``state``: ``read``, ``none`` (the brain has no notes home),
-    ``away`` (not on this machine) or ``unseen`` (an agent's session of another sphere, whatever there is)."""
+    """The notes home's inbox: ``{state, notes}``. ``state``: ``read`` (a notes home with no inbox folder holds no
+    note), ``none`` (the brain has no notes home), ``away`` (not on this machine), ``unread`` (the folder, or one inside
+    it, cannot be read) or ``unseen`` (an agent's session of another sphere, whatever there is)."""
     if not _reads_inbox(root):
         return {"state": "unseen", "notes": []}
     home = knowledge.home(config.load(root))
     if home is None or not home.is_dir():
         return {"state": "none" if home is None else "away", "notes": []}
-    box = home / "inbox"
-    return {"state": "read", "notes": sorted(f.relative_to(box).as_posix() for f in box.rglob("*.md")
-                                             if f.is_file() and not f.is_symlink())}
+    try:
+        return {"state": "read", "notes": sorted(_notes(home / "inbox"))}
+    except OSError:
+        return {"state": "unread", "notes": []}
+
+
+def _notes(box: Path) -> list[str]:
+    """The notes under ``box``, no symbolic link among them; OSError when a folder of it cannot be read."""
+    def stop(exc: OSError) -> None:   # os.walk passes over what it cannot list, as Path.rglob does
+        if not isinstance(exc, FileNotFoundError):
+            raise exc
+    found = [Path(at) / name for at, _, names in os.walk(box, onerror=stop) for name in fnmatch.filter(names, "*.md")]
+    return [f.relative_to(box).as_posix() for f in found if f.is_file() and not f.is_symlink()]
 
 
 # --- the review -----------------------------------------------------------------------------------------------------
@@ -243,7 +257,7 @@ def _inbox_line(box: dict) -> str:
     notes = box["notes"]
     more = f" and {len(notes) - NAMED} more" if len(notes) > NAMED else ""
     said = {"unseen": f"{config.name_of()}'s, not read in this session", "none": "this brain has no notes home",
-            "away": "the notes home is not on this machine",
+            "away": "the notes home is not on this machine", "unread": "it cannot be read, its notes are unknown",
             "read": f"{len(notes)} note(s) to sort: {', '.join(notes[:NAMED])}{more}" if notes else "empty"}
     return f"inbox: {said[box['state']]}"
 

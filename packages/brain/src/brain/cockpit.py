@@ -866,6 +866,7 @@ class Cockpit:
         try:
             here = [p for p in self.choices.values() if p.root.is_dir()]
             without = agenda.unseen(self.root)
+            held = agenda._unseen_items(without, self.root)
             cat, day = typologies.load(config.load(self.root)), agenda.today()
         except Exception:  # the last counts kept, tried again at the next quiet tick; the agenda panel says the error
             self.due_owed = True
@@ -876,18 +877,21 @@ class Cockpit:
         for p in here:
             mine = agenda.seen(p, without)
             gone = agenda.missing(mine)
-            unknown = p.name in without.names or bool(mine.stores and len(gone) == len(mine.stores))
-            self._counted(p.name, None if unknown else self._due_of(mine, cat, day), not gone)
+            unknown = held is None or p.name in without.names or bool(mine.stores and len(gone) == len(mine.stores))
+            self._counted(p.name, None if unknown else self._due_of(mine, cat, day, held), not gone)
 
-    def _due_of(self, p: projects.Project, cat: typologies.Catalog, day: date) -> int | None:
+    def _due_of(self, p: projects.Project, cat: typologies.Catalog, day: date, held: list[agenda.Slice]) -> int | None:
+        """The tasks of ``p`` overdue or due on ``day``, but those ``held`` keeps in its stores, which the Agenda tab
+        leaves out too; None when a store cannot be read."""
         files = [f for s in p.stores for f in _files(s / "nodes")]
-        key = (signature(files), cat, p.lifecycle)   # which items are tasks changes with the catalogue
+        key = (signature(files), cat, p.lifecycle, held)   # which items are tasks changes with the catalogue
         try:
             if self.due_nodes.get(p.name, (None,))[0] != key:
                 nodes: dict[str, dict] = {}   # by id, as the panels read a project's stores (status._store)
                 for s in p.stores:
                     nodes.update(resume._nodes(s) if (s / "nodes").is_dir() else {})
-                self.due_nodes[p.name] = (key, agenda.open_tasks(nodes.values(), cat, p.lifecycle))
+                st, _ = agenda.split(p, resume.Store(nodes, []), held)
+                self.due_nodes[p.name] = (key, agenda.open_tasks(st.nodes.values(), cat, p.lifecycle))
             return agenda.due_count(self.due_nodes[p.name][1], cat, p.lifecycle, day)
         except Exception:  # a broken store: no count
             return None

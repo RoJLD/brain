@@ -81,6 +81,27 @@ def load_yaml_all(text: str) -> list:
     return list(y.load_all(text, Loader=yamlio.LOADER))
 
 
+def repeated_keys(text: str) -> list[str]:
+    """The keys a YAML text writes twice in one mapping, each with its path (``shop.parent``): a load keeps the last
+    one in silence."""
+    y = _yaml()
+    from research_graph import yamlio
+
+    out, seen, todo = [], set(), [(y.compose(text, Loader=yamlio.LOADER), "")]
+    while todo:
+        node, at = todo.pop()
+        if id(node) in seen:   # an alias
+            continue
+        seen.add(id(node))
+        if isinstance(node, y.SequenceNode):
+            todo += [(v, at) for v in node.value]
+        elif isinstance(node, y.MappingNode):
+            keys = [(k.tag, k.value) for k, _ in node.value if isinstance(k, y.ScalarNode)]
+            out += [f"{at}{k[1]}" for k in dict.fromkeys(keys) if keys.count(k) > 1 and k[1] != "<<"]
+            todo += [(v, f"{at}{k.value if isinstance(k, y.ScalarNode) else '?'}.") for k, v in node.value]
+    return sorted(out)
+
+
 def fmt(value) -> str:
     """A YAML flow scalar, list or mapping: plain when unambiguous, else double-quoted (JSON escapes)."""
     if isinstance(value, bool):

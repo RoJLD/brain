@@ -5,6 +5,7 @@ writing nothing; and LIFE-3 for an agent's session. Fictitious names only."""
 import json
 import os
 import subprocess
+import sys
 from datetime import date
 
 import pytest
@@ -500,3 +501,116 @@ def test_a_session_of_a_personal_project_reads_its_own_and_the_inbox(brain, caps
     _write(brain / "garden", [_node("ms-g", "A bigger garden", "pending", type_="Milestone")])
     code, out, _ = _run(capsys, "--project", "garden")
     assert code == 0 and "ms-g" in out and "seeds.md" in out
+
+
+# --- the low findings of the reviews (wi-brain-life-review-follow-ups) ----------------------------------------------------
+
+@pytest.mark.parametrize("then, now, want", [
+    ({"wi-x": "Bob"}, {"wi-x": "Bob"}, True), ({}, {"wi-x": "Bob"}, False),
+    ({"wi-x": "Ann"}, {"wi-x": "Bob"}, False),   # it waited on another then
+    ({}, {"wi-x": "Ann"}, None),   # its last commit says another: this wait is in the file alone
+    ({}, {}, None), (None, {"wi-x": "Bob"}, None), ({}, None, None), ({"wi-x": "Bob"}, None, None)])
+def test_a_waits_age_is_told_only_by_what_both_commits_say(then, now, want):
+    assert lifereview._old(then, now, {"id": "wi-x", "waiting_for": "Bob"}) is want
+
+
+def _host_garden(brain, nodes, edges):
+    """garden keeps its items in lab's store (repo: garden): a session of lab is not shown them."""
+    _write(brain / "lab", nodes, edges)
+    f = brain / "lab" / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace(
+        "garden: {root: ../garden,", "garden: {root: ../garden, backlog: {in: lab, where: {repo: garden}},"),
+        encoding="utf-8")
+
+
+@pytest.mark.parametrize("status, props, stuck", [
+    ("todo", "", 0), ("doing", "", 0), ("blocked", "", 1), ("todo", ", waiting_for: Bob", 1), ("done", "", 1)])
+def test_a_goal_is_not_said_stuck_for_an_item_a_session_is_not_shown(brain, capsys, monkeypatch, status, props, stuck):
+    _host_garden(brain, [_node("ms-hall", "Open the hall", "pending", "typology: life", "Milestone"),
+                         _node("wi-rose", "Prune the hidden rose", status, f"typology: life, repo: garden{props}")],
+                 [("wi-rose", "ms-hall", "part_of")])
+    said = [_run(capsys)[1].count("ms-hall")]
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _run(capsys)
+    assert code == 0 and [*said, out.count("ms-hall")] == [stuck, stuck]   # as the owner is told
+    assert "rose" not in out + err and ("no open item" in out) == (status == "done")
+
+
+@pytest.mark.parametrize("status, bucket", [("done", "next"), ("todo", "held")])
+def test_a_task_behind_an_item_a_session_is_not_shown_waits_only_until_it_is_done(brain, monkeypatch, status, bucket):
+    _host_garden(brain, [_node("wi-vase", "Fill the vase", props="typology: life"),
+                         _node("wi-rose", "Prune the hidden rose", status, "typology: life, repo: garden")],
+                 [("wi-vase", "wi-rose", "depends_on")])
+    monkeypatch.setenv("CLAUDECODE", "1")
+    doc = agenda.collect([projects.load(brain / "lab")["lab"]], brain / "lab")
+    assert [(r["id"], r["bucket"]) for r in doc["projects"][0]["rows"]] == [("wi-vase", bucket)]
+
+
+UNREAD = "inbox: it cannot be read, its notes are unknown"
+
+
+def test_an_inbox_that_cannot_be_read_is_not_said_empty(brain, capsys):
+    box = brain / "notes-home" / "inbox"
+    box.rmdir()
+    assert "inbox: empty" in _run(capsys)[1].splitlines()   # no folder: no note waits there
+    box.write_text("a file", encoding="utf-8")
+    assert UNREAD in _run(capsys)[1].splitlines()
+    assert json.loads(_run(capsys, "--json")[1])["inbox"] == {"state": "unread", "notes": []}
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="a folder its owner cannot read: neither on Windows nor for root")
+@pytest.mark.parametrize("folder", ["", "sub"])
+def test_an_inbox_whose_folder_is_closed_is_not_said_empty(brain, capsys, folder):
+    closed = brain / "notes-home" / "inbox" / folder
+    closed.mkdir(exist_ok=True)
+    (closed / "seeds.md").write_text("x", encoding="utf-8")
+    closed.chmod(0)
+    try:
+        assert UNREAD in _run(capsys)[1].splitlines()
+    finally:
+        closed.chmod(0o700)
+    assert "1 note(s) to sort" in _run(capsys)[1]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link asks for a right on Windows")
+def test_a_link_in_the_inbox_is_no_note_of_it(brain, capsys):
+    (brain / "elsewhere").mkdir()
+    (brain / "elsewhere" / "plan.md").write_text("x", encoding="utf-8")
+    box = brain / "notes-home" / "inbox"
+    (box / "plan.md").symlink_to(brain / "elsewhere" / "plan.md")
+    (box / "folder").symlink_to(brain / "elsewhere", target_is_directory=True)
+    assert "inbox: empty" in _run(capsys)[1].splitlines()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for gpg is a shell script")
+def test_a_signed_history_shown_by_the_users_configuration_changes_no_age(brain):
+    garden = brain / "garden"
+    _write(garden, [_node("wi-quote", "The quote", props="waiting_for: Bob")])
+    _git(brain, "init", "-q", str(garden))
+    _commit(garden, "2026-06-01")
+    raw = subprocess.run(["git", "-C", str(garden), "cat-file", "commit", "HEAD"], check=True, capture_output=True,
+                         text=True).stdout
+    head, _, message = raw.partition("\n\n")
+    signed = f"{head}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n aW52ZW50ZWQ=\n -----END PGP SIGNATURE-----\n\n{message}"
+    sha = subprocess.run(["git", "-C", str(garden), "hash-object", "-t", "commit", "-w", "--stdin"], check=True,
+                         capture_output=True, text=True, input=signed).stdout.strip()
+    _git(garden, "reset", "-q", sha)
+    gpg = brain / "gpg"
+    gpg.write_text("#!/bin/sh\necho 'gpg: a word of it' >&2\nexit 1\n", encoding="utf-8")
+    gpg.chmod(0o700)
+    _git(garden, "config", "gpg.program", str(gpg))
+    _git(garden, "config", "log.showSignature", "true")
+    shown = subprocess.run(["git", "-C", str(garden), "log", "-1", "--format=%H"], check=True, capture_output=True, text=True)
+    assert "a word of it" in shown.stdout   # what the configuration adds to a log
+    assert _waits(brain) == {"wi-quote": True}
+
+
+def test_a_project_away_with_a_store_left_out_is_said_in_its_place(brain, capsys, monkeypatch):
+    (brain / "lab" / "projects.yaml").open("a", encoding="utf-8").write(
+        "away: {root: ../away, parent: pro}\n"
+        "empty: {root: ../empty, stores: [notes/graph, ../garden/notes/graph], parent: pro}\n")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    out = _run(capsys, "--all")[1].splitlines()
+    at = out.index(f"pro / empty: {agenda.NOT_HERE}")
+    assert out[at + 1] == "  1 store(s) of the personal sphere left out" and out[-1] == "not on this machine: away"

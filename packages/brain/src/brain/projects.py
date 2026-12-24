@@ -96,6 +96,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -582,15 +583,23 @@ def declared(root: Path | None = None) -> dict[str, Project]:
     return out
 
 
-def holder(p: Project, root: Path | None = None) -> str:
+def nearest(folder: Path, roots: Iterable[tuple[str, Path]]) -> set[str]:
+    """The names, among ``roots`` (a name, its root resolved), of the deepest root that holds ``folder`` as it is or as
+    it is in the main checkout, in a linked worktree: several when they share that root, none when no root does."""
+    places = (folder.resolve(), paths.main_twin(folder))
+    found = [(len(r.parts), n) for n, r in roots if any(x.is_relative_to(r) for x in places)]
+    deepest = max(found, default=(0, ""))[0]
+    return {n for depth, n in found if depth == deepest}
+
+
+def holder(p: Project, root: Path | None = None, withheld: Iterable[str] = ()) -> str:
     """The name ``p`` goes by for who may read it: its own when it is registered, else that of the deepest entry of the
-    registry whose root holds it (at its main checkout, in a linked worktree), its own when none does."""
+    registry whose root holds it (:func:`nearest`), its own when none does. When several entries share that root, one of
+    ``withheld`` (those the caller does not show) goes first: a doubt hides a folder and never shows it."""
     if p.registered:
         return p.name
-    places = (p.root.resolve(), paths.main_twin(p.root.resolve()))
-    found = [(len(d.root.resolve().parts), n) for n, d in declared(root).items()
-             if any(x.is_relative_to(d.root.resolve()) for x in places)]
-    return max(found)[1] if found else p.name
+    found = nearest(p.root, [(n, d.root.resolve()) for n, d in declared(root).items()])
+    return max(found & frozenset(withheld) or found, default=p.name)
 
 
 def lifecycle_for(p: Project, store: Path) -> dict | None:
@@ -1159,6 +1168,10 @@ def check(root: Path | None = None) -> list[str]:
             errors += _lifecycle_errors(where, entry["lifecycle"], root)
         errors += formats.errors(where, entry)
         errors += _backlog_errors(where, entry)
+    f = registry_file(root)
+    if f is not None and f.is_file():
+        errors += [e for k in graph.repeated_keys(f.read_text(encoding="utf-8"))
+                   for e in schema.tolerate(f"{f.name}: the key {k} is {schema.REPEATED}", hint="a note here;")]
     loaded, refused = _load(root)
     for _, why in refused.values():
         errors += why

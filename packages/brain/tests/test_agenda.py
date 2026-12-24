@@ -963,3 +963,50 @@ def test_the_global_count_waits_for_each_project_whatever_is_partial(tmp_path):
     assert cockpit.scope_choices(choices, {"garden": 2}, 0, ["garden"])[0][0] == "global: every project"
     assert cockpit.scope_choices(choices, {"garden": 2}, 1, ["garden"])[0][0] == "global: every project · 2+ due"
     assert cockpit.scope_choices(choices, {"garden": 2, "lab": 1}, 0, [])[0][0] == "global: every project · 3 due"
+
+
+# --- the low findings of the reviews (wi-brain-agenda-follow-up-tests, wi-brain-life-review-follow-ups) ---
+
+@pytest.mark.parametrize("column, field", [("When", "bucket"), ("Day", "day"), ("Sphere", "sphere"), ("Area", "area"),
+                                           ("P", "priority"), ("Project", "project")])
+def test_a_clicked_column_sorts_by_its_own_field_against_every_other(column, field):
+    low = {"bucket": "overdue", "day": "2026-12-01", "sphere": "a", "area": "a", "priority": "P0", "project": "a"}
+    high = {"bucket": "later", "day": "2026-12-02", "sphere": "b", "area": "b", "priority": "P1", "project": "b"}
+    first, second = _tab_row("z", **{**high, field: low[field]}), _tab_row("a", **{**low, field: high[field]})
+    key = agendatab.SORT_KEYS[agendatab.SORT_COLUMNS[column]]
+    assert [r["id"] for r in sorted([second, first], key=key)] == ["z", "a"]
+
+
+def test_a_project_gone_from_this_machine_is_no_longer_partial(brain):
+    _registry(brain, "garden: {root: ../garden,", "garden: {root: ../garden, stores: [notes/graph, notes/gone],")
+    cp = _cockpit(brain, "lab")
+    cp._read_due(probe=True)
+    assert cp.snapshot()["partial"] == ["garden"] and cp.due["garden"] == 2
+    (brain / "garden").rename(brain / "moved")
+    cp._read_due(probe=True)
+    snap = cp.snapshot()
+    assert snap["partial"] == [] and "garden" not in snap["due"]
+    options = [x[0] for x in cockpit.scope_choices(cp.choices, snap["due"], snap["uncounted"], snap["partial"])]
+    assert options[0] == "global: every project · 1 due" and "garden (not on this machine)" in options
+
+
+def test_the_selector_counts_no_item_a_session_is_not_shown(brain, monkeypatch):
+    """garden keeps an item in lab's store: the selector's count is the tab's, after each kind of read."""
+    _write(brain, "lab", _task("wi-lab", "Order the glassware", "typology: life, due: 2026-12-09"),
+           _task("wi-rose", "Prune the hidden rose", "typology: life, repo: garden, due: 2026-12-09"))
+    _registry(brain, "garden: {root: ../garden,",
+              "garden: {root: ../garden, backlog: {in: lab, where: {repo: garden}},")
+
+    def counts():
+        cp = _cockpit(brain, "lab")
+        cp.refresh()
+        first = cp.due["lab"]
+        cp._read_due(probe=True)
+        return first, cp.due.get("lab"), sorted(cp.uncounted)
+    assert counts() == (2, 2, [])   # the owner's own cockpit
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert counts() == (1, 1, ["garden", "purse"])
+    _registry(brain, "in: lab, where", "in: nowhere, where")   # what is hidden cannot be told: no count at all
+    cp = _cockpit(brain, "lab")
+    cp._read_due(probe=True)
+    assert cp.due == {} and "lab" in cp.uncounted

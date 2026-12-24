@@ -1121,7 +1121,8 @@ brain agenda --week --all --json     # every project over seven days, as data (v
 A project with no graph to read here (its work lives in another project's store, or its store's folder is missing) has
 unknown tasks, never none: its line says so. When a store is missing beside others, their tasks are listed and
 « no graph to read at <store>: its tasks are unknown » follows them. Among several projects, one with nothing to say is
-not shown, and the last lines name those not on this machine and those with no graph. The Agenda tab's title says « no
+not shown, and the last lines name those not on this machine and those with no graph; one of these with a store left
+out (below) is shown in its place instead, with both reasons. The Agenda tab's title says « no
 graph here, tasks unknown: <projects> », and the project selector « 3+ due » where a count is not the whole one. In
 `--json` each project holds `missing` (its stores with no graph here), `error` (why nothing of it was read, '' when it
 was), `unread` (the items with a date outside the grammar), `left_out` (how many of its stores the caller does not see)
@@ -1145,7 +1146,9 @@ of the week ahead, and its first line says how many projects could not be read. 
 the store's git history, on the branch checked out: a store with no history to read there (no repository, a store git
 ignores or that has moved since, a shallow clone), or a wait not committed yet (`brain task` commits nothing), gives
 « waiting since an unknown day ». An item another project's store holds is not seen as a
-goal's action. In an agent's session the inbox is read from a project of the personal sphere only. On the owner's yes,
+goal's action. In an agent's session the inbox is read from a project of the personal sphere only, and an item left out
+of the session still counts for its goal, so that no goal is said stuck for it. An inbox folder that cannot be read has
+unknown notes, never none. On the owner's yes,
 an agent may propose next actions, five at most in one pull request; it never ticks, moves or drops a task:
 
 ```bash
@@ -1153,16 +1156,27 @@ brain agenda --review --scope personal   # the review of a sphere
 brain agenda --review --all --json       # as data: each project's goals, waiting (old: true, false, null) and icebox
 ```
 
+Beside what `brain agenda --week --json` holds, that document has `review` (its version, 1), `inbox` (`notes`, and
+`state`: `read`, `none` for a brain with no notes home, `away` for one not on this machine, `unread` for a folder that
+cannot be read, `unseen` in a session that is not shown it) and `turn` (whether the icebox is listed).
+
 **The tasks in a calendar** (`wi-brain-tasks-interop`, `brain.vtodo`). `brain agenda --ics FILE` writes the tasks of the
 scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
 the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
-said (a project under such a class floor; every store it lists, wherever else it is listed; the items it keeps in
-another project's store, by its `backlog:`; a store `config.json` classes so). FILE is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
-written, for there is no task, a store does not parse (the file would be partial), or `BRAIN_STRICT=1 brain check --all`
-finds an error in `config.json`'s keys, its classes, the registry or the scope tree, and what is confidential cannot be
-told (any error refuses, one that touches no class too: the choice is not to guess which matters); an export before stays as it was, and the command says so. Keep FILE out of a git checkout,
-where `git add` would take the titles:
+said (a project under such a class floor; every store it lists or that is inside its root, wherever else it is listed;
+the items it keeps in another project's store, by its `backlog:`; a store `config.json` classes so). A task whose status
+a calendar has no word for is named too. FILE is replaced only when it is an export of this command (exit 2 otherwise).
+Exit 1: nothing was written, for one of these reasons, and the command says when an export before stays as it was:
+
+- there is no task, or the scope, the registry or FILE's folder cannot be used;
+- the file would be partial: a store does not parse, or a project or a store of the scope is not on this machine and the
+  export before holds tasks that no store read here holds (delete FILE to write it without them);
+- `BRAIN_STRICT=1 brain check --all` finds an error in `config.json`'s keys, its classes, the registry or the scope tree,
+  and what is confidential cannot be told (any error refuses, one that touches no class too: the choice is not to guess
+  which matters).
+
+Keep FILE out of a git checkout, where `git add` would take the titles:
 
 ```bash
 brain agenda --ics ~/Documents/tasks.ics --scope personal
@@ -3116,7 +3130,9 @@ A container has a `type`, and `title`, `parent` (default global) and `status` (`
 government, association, unit, office, team, folder, project, tenant); `config.json` `scope_types` renames one
 (`{"unit": {"en": "Department"}}`, the id kept), adds one, and may say which `children` a type accepts. `brain check
 --all` (and a brain's own root) refuses an unknown parent, a cycle, an id used by a project and a container, an unknown
-type or one its parent does not accept, and a class floor under an ancestor's (a guard only tightens); it warns past six
+type or one its parent does not accept, a class floor under an ancestor's (a guard only tightens), and a tree that
+`config.json` or `BRAIN_SCOPES` names and that is missing; it notes, and refuses in strict mode, what would read as no
+floor (a key written twice, an empty `classes:`, a floor indented under another key); it warns past six
 levels. `brain scopes [--scope REF] [--depth N] [--archived] [--lang fr] [--types] [--json]` prints the tree with the
 projects under each node; with `--json`, each node carries its class floor (wi-brain-scopes-json-floor): `floor`, its
 own `classes.floor` as declared (`null` without one), and `floor_effective` and `floor_from`, the strictest floor along

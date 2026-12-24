@@ -18,7 +18,7 @@ from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisio
                 gates, graph, links, lint, loops, markers, milestones, modulemap, modules, neutral, notes, ownerwaits,
                 partial,
                 permissions, pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
-                render, scopes, settingnodes,
+                render, schema, scopes, settingnodes,
                 sizing, skew, specs, staleplacement,
                 stacks, techgraph, tidy, tiers, vault, views, waves)
 from ..inventory import AuditError
@@ -986,6 +986,12 @@ def _each_store(args, root: Path, *, sync: bool, check: bool, written_on_main: b
         branch = "" if on_main or not sync else _on_main(p.root)
         for store in projects.stores_of(p):
             if not (store / "schema.yaml").is_file():
+                if check and (store / "nodes").is_dir():   # read by the agenda and the views, checked by nothing
+                    found = schema.tolerate(f"{p.name}: {store} holds nodes and no schema.yaml: nothing of it is checked",
+                                            hint="a note here;")
+                    print(f"== {p.name}: " + (f"error: {found[0]}" if found else f"no schema at {store}, skipped"))
+                    failed += [p.name] if found else []
+                    continue
                 print(f"== {p.name}: no store at {store}, skipped")
                 continue
             if branch and not check:

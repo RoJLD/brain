@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from brain import cli, config, projects, scopes
+from brain import cli, config, projects, schema, scopes
 from brain.commands import _stores
 
 TREE = """\
@@ -430,3 +430,52 @@ def test_a_project_floor_binds_its_stores_and_never_loosens_its_container(brain)
     brain("alpha: {root: .}\nbeta: {root: ../beta, classes: {floor: Private}}\ngamma: {root: ../gamma}\n")
     assert scopes.check(brain.root)[0] == ["project beta: classes.floor is one of public, private, confidential, "
                                            "sealed, resident, secret, not 'Private'"]
+
+
+def test_a_floor_nothing_reads_is_noted_in_read_mode_and_refused_in_strict(brain, monkeypatch, capsys):
+    """A key written twice, an empty classes:, a floor indented under another key: each reads as « no floor »."""
+    brain("alpha: {root: ., parent: pro, parent: acme}\nbeta: {root: ../beta, classes: }\n"
+          "gamma: {root: ../gamma, standards: {classes: {floor: private}}}\n")
+    _tree(brain.root, TREE + "  bank: {type: folder, rules: [{floor: secret}], vault: {floor: 80}}\n"
+          "  safe: {type: folder, classes: {floor: secret}, classes: {floor: public}}\n")
+    monkeypatch.setenv("BRAIN_STRICT", "1")
+    errors = scopes.check(brain.root)[0] + projects.check(brain.root)
+    want = ["scopes.yaml: the key scopes.safe.classes is written twice: only the last one is read",
+            "project beta: classes: is empty, it sets no floor",
+            "project gamma: a class floor under standards: is not read", "scope bank: a class floor under rules: is not read",
+            "projects.yaml: the key alpha.parent is written twice: only the last one is read"]
+    for w in want:
+        assert [e for e in errors if e.startswith(w)], w
+    assert not [e for e in errors if "vault" in e]   # a number is no class
+    monkeypatch.setenv("BRAIN_STRICT", "0")
+    capsys.readouterr()
+    schema._NOTED.clear()
+    kept = scopes.check(brain.root)[0] + projects.check(brain.root)
+    noted = capsys.readouterr().err
+    assert not [e for e in kept for w in want if e.startswith(w)] and all(f"brain: note: {w}" in noted for w in want)
+
+
+def test_a_scope_tree_named_and_missing_is_an_error(brain, monkeypatch):
+    (brain.root / config.FILE).write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"}, "scopes": "tree.yaml"}),
+                                          encoding="utf-8")
+    assert scopes.check(brain.root)[0] == ["the scope tree 'tree.yaml', named by config.json, is no file here"]
+    (brain.root / "tree.yaml").write_text(TREE, encoding="utf-8")
+    assert scopes.check(brain.root)[0] == []
+    monkeypatch.setenv("BRAIN_SCOPES", str(brain.root / "gone.yaml"))
+    assert "named by BRAIN_SCOPES, is no file here" in scopes.check(brain.root)[0][0]
+
+
+def test_check_all_says_a_store_with_nodes_and_no_schema(brain, monkeypatch, capsys):
+    """The agenda reads its nodes: the check that skipped it in silence says that nothing checks it."""
+    (brain.root.parent / "beta" / "notes" / "graph" / "schema.yaml").unlink()
+    shutil.rmtree(brain.root.parent / "gamma" / "notes")
+    monkeypatch.setenv("BRAIN_STRICT", "1")
+    cli.main(["--root", str(brain.root), "check", "--all"])
+    out = capsys.readouterr().out
+    assert "== beta: error: beta: " in out and "holds nodes and no schema.yaml: nothing of it is checked" in out
+    assert "== gamma: no store at " in out and ", beta" in out.splitlines()[-1]   # what failed
+    monkeypatch.setenv("BRAIN_STRICT", "0")
+    schema._NOTED.clear()
+    cli.main(["--root", str(brain.root), "check", "--all"])
+    said = capsys.readouterr()
+    assert "beta" not in said.out.splitlines()[-1] and "== beta: no schema at " in said.out and "holds nodes and no schema.yaml" in said.err

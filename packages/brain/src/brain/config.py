@@ -43,6 +43,7 @@ class Config:
     root: Path                   # the personal brain's root: the file's folder, else the repo acted on
     data: dict = field(default_factory=dict)
     error: str = ""              # why the file could not be read (check() reports it)
+    repeated: list[str] = field(default_factory=list)   # the keys written twice in one object (check() reports them)
 
     def get(self, key: str):
         return self.data.get(key, DEFAULTS.get(key))
@@ -107,13 +108,21 @@ def base_file() -> Path | None:
 
 
 def _read(f: Path) -> Config:
-    try:
-        data = json.loads(f.read_text(encoding="utf-8-sig"))   # a BOM, as Windows PowerShell 5.1 writes, is read
+    repeated: list[str] = []
+
+    def pairs(found: list[tuple[str, object]]) -> dict:
+        out = dict(found)
+        if len(out) < len(found):
+            keys = [k for k, _ in found]
+            repeated.extend(k for k in out if keys.count(k) > 1)
+        return out
+    try:   # a BOM, as Windows PowerShell 5.1 writes, is read
+        data = json.loads(f.read_text(encoding="utf-8-sig"), object_pairs_hook=pairs)
     except (OSError, ValueError) as exc:
         return Config(f, f.parent.resolve(), error=f"{f.name}: not readable JSON ({exc})")
     if not isinstance(data, dict):
         return Config(f, f.parent.resolve(), error=f"{f.name}: an object, got {type(data).__name__}")
-    return _upcast(Config(f, f.parent.resolve(), data))
+    return _upcast(Config(f, f.parent.resolve(), data, repeated=repeated))
 
 
 def _upcast(cfg: Config) -> Config:
@@ -340,6 +349,7 @@ def check_config(cfg: Config, notes: list[str] | None = None) -> list[str]:
     errors = [e.replace("config", FILE, 1) for e in found]
     for u in unknown:
         schema.tolerate(u.replace("config", FILE, 1), strict=False, notes=notes)
+    errors += repeated_errors(cfg, notes)
     errors += _path_errors(cfg)
     ident = cfg.data.get("identity")
     if isinstance(ident, dict) and isinstance(ident.get("owner"), str):
@@ -354,6 +364,12 @@ def check_config(cfg: Config, notes: list[str] | None = None) -> list[str]:
     errors += automation.check(cfg)   # the automation levels: the floor, an id or level this engine does not know
     errors += runmodes.check(cfg)   # a run mode's session cap above the usage guard's
     return errors
+
+
+def repeated_errors(cfg: Config, notes: list[str] | None = None) -> list[str]:
+    """The keys config.json writes twice in one object: an error in strict mode, a note in read mode."""
+    return [e for k in cfg.repeated for e in schema.tolerate(f"{FILE}: the key {k!r} is {schema.REPEATED}",
+                                                             notes=notes, hint="a note here;")]
 
 
 def _path_errors(cfg: Config) -> list[str]:
