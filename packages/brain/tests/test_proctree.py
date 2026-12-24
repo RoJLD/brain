@@ -89,15 +89,71 @@ LINUX = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a sessi
 
 
 @LINUX
-@pytest.mark.parametrize("how", ["sweep", "kill"])
+@pytest.mark.parametrize("how", ["sweep", "kill once it ended", "kill while it runs"])
 def test_on_linux_a_program_in_a_session_of_its_own_is_the_turns_still(tmp_path, how):
     pidfile = tmp_path / "held.pid"
-    with proctree.Tree(_starts(holder(pidfile), own_session=True), stdin=subprocess.DEVNULL) as tree:
-        assert tree.child.wait(timeout=60) == 0
+    argv = _starts(holder(pidfile), own_session=True)
+    if how == "kill while it runs":
+        argv[2] += "import time; time.sleep(60)\n"
+    with proctree.Tree(argv, stdin=subprocess.DEVNULL) as tree:
+        if how != "kill while it runs":
+            assert tree.child.wait(timeout=60) == 0
         _wait_for(pidfile)
-        assert tree.left()
-        tree.sweep(0.2) if how == "sweep" else tree.kill()
+        assert len(tree.left()) == (2 if how == "kill while it runs" else 1)
+        if how == "sweep":
+            assert tree.sweep(0.2) == [os.path.basename(os.path.realpath(sys.executable))]   # its file's name
+        else:
+            assert tree.kill() is True
         assert _nothing_left(pidfile) and tree.left() == {}
+
+
+@LINUX
+def test_on_linux_the_number_of_a_group_that_emptied_is_no_ones(tmp_path):
+    """Once the child was waited for, the number may be another program's group: only the mark counts."""
+    with proctree.Tree([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL) as tree:
+        assert tree.child.wait(timeout=60) == 0
+        other = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            tree.child.pid = other.pid   # as if the number had been given again
+            assert tree.left() == {} and tree.sweep(0) == [] and tree.kill() is True
+            assert other.poll() is None
+        finally:
+            other.kill()
+            other.wait(timeout=10)
+
+
+@LINUX
+@pytest.mark.parametrize("how", ["detached", "a start command that returns"])
+def test_on_linux_a_stack_brought_up_under_a_tree_outlives_it(tmp_path, how):
+    """Whatever its start command leaves running: a launcher that execs the app, a control script that puts it in the
+    background. It is started without the mark."""
+    pidfile, script = tmp_path / "held.pid", tmp_path / "ctl.sh"
+    (tmp_path / "app.py").write_text(holder(pidfile), encoding="utf-8")
+    app = f"exec {sys.executable} {tmp_path / 'app.py'}"
+    script.write_text(f"{app}\n" if how == "detached" else f"setsid sh -c '{app}' >/dev/null 2>&1 &\n", encoding="utf-8")
+    call = f"stacks._spawn(['sh', {str(script)!r}], None)" if how == "detached" else \
+        f"assert stacks._run(['sh', {str(script)!r}], None, 30, {{'KEY': 'x'}})[0] == 0"
+    env = {**os.environ, "PYTHONPATH": str(Path(proctree.__file__).parents[1])}
+    with proctree.Tree([sys.executable, "-c", f"from brain import stacks\n{call}\nimport time; time.sleep(60)"],
+                       stdin=subprocess.DEVNULL, env=env) as tree:
+        try:
+            _wait_for(pidfile)
+            tree.kill()   # at the bound, and the same at a turn's end
+            assert tree.sweep(0) == []
+            time.sleep(0.3)
+            assert not all_gone(pidfile)
+        finally:
+            for pid in pidfile.read_text(encoding="utf-8").split():
+                os.kill(int(pid), 9)
+
+
+def test_what_is_started_to_outlive_the_trees_carries_no_mark(monkeypatch):
+    from brain import stacks, xerj
+    monkeypatch.setenv(proctree.MARK, "m0:m1")
+    monkeypatch.setenv("KEPT", "1")
+    for env in (stacks._env(None), stacks._env({"KEY": "x"}), xerj._env()):
+        assert proctree.MARK not in env and env["KEPT"] == "1"
+    assert stacks._env({"KEY": "x"})["KEY"] == "x"
 
 
 @LINUX
@@ -142,6 +198,10 @@ def test_beside_a_program_that_stays_the_others_are_ended_one_by_one(monkeypatch
     monkeypatch.setattr(proctree, "_of_job" if os.name == "nt" else "_of_proc", lambda *a: dict(rows))
     monkeypatch.setattr(proctree, "_end", end)
     assert tree.sweep(0, lambda file: file == "/s") == ["Conhost.exe", "tool"] and set(rows) == {1, 2}
+    rows[6] = (0, "tool", "/t")
+    if os.name == "nt":   # at the bound too; on Linux a stack is not the tree's
+        tree.kill(5, lambda file: file == "/s")
+        assert set(rows) == {1, 2}
     tree.close()
     assert tree.left() == {}   # closed: nothing is read, nor ended, by numbers that may be others' by now
 
@@ -167,7 +227,7 @@ def test_a_sweep_lets_what_ends_in_time_end(tmp_path):
     assert done.read_text(encoding="utf-8") == "whole"
 
 
-def test_the_tree_is_read_from_proc_whatever_its_names(tmp_path):
+def test_the_tree_is_read_from_proc_whatever_its_names(tmp_path, monkeypatch):
     """A program's name is cut at 15 bytes, inside a letter too, and may hold a parenthesis; a zombie is over."""
     for pid, stat, env in ((10, b"10 (caf\xc3) S 1 77 77 0", b""), (11, b"11 (a) b) R 1 77 77 0", b""),
                            (12, b"12 (x) Z 1 77 77 0", b""), (13, b"13 (y) S 1 78 78 0", b"A=1\0BRAIN_PROCTREE=m0:m1"),
@@ -175,9 +235,11 @@ def test_the_tree_is_read_from_proc_whatever_its_names(tmp_path):
         (tmp_path / str(pid)).mkdir()
         (tmp_path / str(pid) / "stat").write_bytes(stat)
         (tmp_path / str(pid) / "environ").write_bytes(env)
-    assert {pid: row[1] for pid, row in proctree._of_proc(77, "m1", tmp_path).items()} == {
-        10: "caf\ufffd", 11: "a) b", 13: "y"}
-    assert set(proctree._of_proc(77, "", tmp_path)) == {10, 11} and proctree._of_proc(5, "m9", tmp_path) == {}
+    assert set(proctree._of_proc(77, "m1", tmp_path)) == {13}   # the mark alone: a group's number may be another's
+    assert {pid: row[1] for pid, row in proctree._of_proc(77, "", tmp_path).items()} == {10: "caf\ufffd", 11: "a) b"}
+    assert proctree._of_proc(5, "", tmp_path) == {} == proctree._of_proc(77, "m9", tmp_path)
+    monkeypatch.setattr(proctree, "_link", lambda f: "/opt/node/bin/node")
+    assert [row[1] for row in proctree._of_proc(77, "m1", tmp_path).values()] == ["node"]   # not what it calls itself
     assert set(proctree.descendants(1, tmp_path)) == {10, 11, 12, 13, 14}
 
 

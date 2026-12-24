@@ -738,8 +738,8 @@ def test_a_nights_session_may_not_merge_a_pr_from_either_shell(lots):
     for argv in headless(fake):   # a first turn and a --resume alike
         i = argv.index("--disallowedTools")
         denied = argv[i + 1].split(",")
-        assert denied == list(nq.NO_MERGE) and {"Bash(gh* pr merge*)", "PowerShell(gh* pr merge*)"} <= set(denied)
-        assert len(argv[i + 1]) < 5000   # a .cmd launcher's whole command line holds 8191 characters
+        assert denied == list(nq.NO_MERGE) and {"Bash(gh pr merge*)", "PowerShell(gh pr merge*)"} <= set(denied)
+        assert len(argv[i + 1]) < 6500   # a .cmd launcher's whole command line holds 8191 characters
         assert argv[i + 2].startswith("--")   # the option takes several values: never the prompt
     assert "--disallowedTools" in nq.plan(settings(), lots, nq.launcher(settings(), fake), {"pct": 1.0})["lots"][0]["argv"]
 
@@ -764,17 +764,23 @@ def _rule_matches(rule, shell, command):
     ("gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'", True),
     ("gh -R acme/lab pr merge 12", True), ("gh --repo acme/lab pr merge 12", True), ("gh --repo=acme/lab pr merge", True),
     ("gh api /graphql -f query=x", True), ("gh api -X PATCH repos/acme/lab/git/refs/heads/main -f sha=x", True),
-    ("brain ship 12", True), ("brain ship --run", True), ("brain --project lab ship 12", True),
+    ("brain ship 12", True), ("brain ship --run", True), ("brain --project lab ship --run", True), ("brain views --pr", True),
     ("python -m brain ship 12", True), ("python3 -m brain --project lab ship --run", True),
     ("brain decision answer ddr-1 1", True), ("git push origin HEAD:main", True), ("git push origin main", True),
-    ("git -C ../lab push origin +main --no-verify", True), ("git push origin HEAD:refs/heads/master", True),
+    ("git -C ../lab push origin +main --no-verify", True), ("git -C ../lab push origin HEAD:master", True), ("git push origin HEAD:refs/heads/master", True),
     ("git push -u origin claude/main-menu", False), ("git push origin HEAD:claude/lot", False), ("git push", False),
     ("git commit -m 'push the main idea'", False), ("brain --project lab item show wi-ship-it", False),
     ("brain merge-ready 12", False), ("gh pr -R acme/lab view 12 --json mergeable", False),
     ("gh pr -R acme/lab view claude/merge-gate", False), ("gh -R acme/lab pr view 12 --json mergeStateStatus", False),
     ("gh api repos/acme/lab/branches/claude/merge-gate", False),
     ('gh api "graphql" -f query=x', True), ("gh api '/graphql' --input merge.json", True),
-    ('git push origin "HEAD:main"', True), ("git push origin 'main'", True), ('git push origin "main" --tags', True),
+    ('git push origin "HEAD:main"', True), ("gh pr -R acme/lab merge --squash", True), ("gh.exe pr merge 12", True),
+    ("gh api repos/acme/lab/git/refs/heads/master -X PATCH", True), ("git push origin +master", True),
+    ("git push origin master --tags", True), ("git push origin HEAD:refs/heads/main --force", True),
+    ("gh pr create --title 'x' --body 'then gh pr merge 12, or brain ship 12; gh api graphql too'", False),
+    ("git -C ../lab commit -m 'we push the work to main now'", False), ("git commit -m 'merge: git push origin main'", False),
+    ("brain --project lab journal add 'the brain decision answer we ship to main'", False),
+    ("brain --project lab journal add 'brain ship --run took three PRs'", False),
     ("git push origin 'HEAD:refs/heads/main'", True), ("brain.exe ship 12", True),
     ("gh pr create --title 'Merge the two readers'", False), ("gh pr view 12 --json mergedAt", False),
     ("gh api repos/acme/lab/pulls/12 --jq .merged_at", False), ("git merge origin/main", False)])
@@ -786,7 +792,8 @@ def test_what_a_night_session_may_not_run_covers_every_way_to_merge(shell, comma
     ("Bash", "/usr/bin/git push origin main"), ("Bash", "/c/tools/brain.exe ship 12"),
     ("PowerShell", "& 'C:/Program Files/Git/cmd/git.exe' push origin HEAD:main"),
     ("Bash", "/usr/bin/gh pr merge 12"), ("Bash", "/usr/local/bin/brain ship 12"), ("PowerShell", "gh.exe pr merge 12"),
-    ("PowerShell", "& 'C:/Program Files/GitHub CLI/gh.exe' pr merge 12"), ("PowerShell", "C:/tools/brain.exe ship 12")])
+    ("PowerShell", "& 'C:/Program Files/GitHub CLI/gh.exe' pr merge 12"),
+    ("PowerShell", "& 'C:/tools/brain.exe' ship 12")])
 def test_a_program_named_by_its_path_is_denied_too(shell, command):
     assert any(_rule_matches(r, shell, command) for r in nq.NO_MERGE)
 
@@ -924,11 +931,36 @@ def test_what_a_turn_that_ended_well_left_running_is_stopped_and_said(lots, tmp_
             res = Fake(turns=[step])(argv, None, 0)
             return nq.Result(res.rc, res.out, left=list(names))
         return turn
-    turns = [leaving(cont(), "node.exe"), leaving(done(11), "node.exe", "python.exe"), done(12)]
+    turns = [leaving(cont(), "node.exe", "ruby.exe"), leaving(done(11), "node.exe", "python.exe"), done(12)]
     d = nq.run(settings(), runner=Fake(turns=turns), quota=quota(40.0), now=lambda: NOW)
-    assert [r.get("left_running") for r in d["lots"]] == [["node.exe", "python.exe"], None]   # every turn's, once each
+    assert [r.get("left_running") for r in d["lots"]] == [["node.exe", "ruby.exe", "python.exe"], None]   # every turn's, once
     text = "\n".join(nq.render_digest(d))
-    assert "- wi-a [lot]: done; 2 turns, 0 restarts, $3.00; left running and stopped: node.exe, python.exe" in text
+    assert "- wi-a [lot]: done; 2 turns, 0 restarts, $3.00; left running and stopped: node.exe, ruby.exe, python.exe" in text
+
+
+def test_a_leftover_that_writes_after_the_turn_does_not_garble_its_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(nq, "LEFT_WAIT", 1.5)
+    late = "import time; time.sleep(0.4); print('late', flush=True); time.sleep(60)"
+    code = f"import subprocess, sys\nprint('ok', flush=True)\nsubprocess.Popen([sys.executable, '-c', {late!r}])\n"
+    assert nq.default_runner([sys.executable, "-c", code], tmp_path, 50).out == "ok\n"
+
+
+def test_the_runner_spares_a_stacks_program(tmp_path, monkeypatch):
+    asked = []
+
+    class Tree(nq.proctree.Tree):
+        def sweep(self, wait, stays=None):
+            asked.append(("sweep", wait, stays("app")))
+            return []
+
+        def kill(self, wait=10, stays=None):
+            asked.append(("kill", wait, stays("app")))
+            return super().kill(wait)
+    monkeypatch.setattr(nq.proctree, "Tree", Tree)
+    monkeypatch.setattr(nq, "_stays", lambda: lambda file: file == "app")
+    assert nq.default_runner([sys.executable, "-c", "pass"], tmp_path, 60).rc == 0
+    assert nq.default_runner([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, 1).timed_out
+    assert asked == [("sweep", nq.LEFT_WAIT, True), ("kill", nq.KILL_WAIT, True)]
 
 
 def test_a_leftover_that_holds_the_output_open_does_not_hold_the_turn(tmp_path, monkeypatch):

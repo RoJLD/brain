@@ -102,18 +102,21 @@ RUN_LOCK = "night"   # one run at a time: brain night run holds it from its star
 QUEUE_LOCK, QUEUE_LOCK_TTL, QUEUE_LOCK_WAIT = "night-queue", 30, 30   # seconds; an edit of the queue file
 # what a night's session may not run, whatever its permission mode: the night's own gate merges (brain.nightgate). gh pr
 # merge, its -R before either word or none; gh api on a pull's /merge, a repo's /merges, its main branch, and graphql, which
-# can read a merge from a file; brain ship, which queues for the merger or is it, and brain decision answer, which merges
-# its own PR; a push to the main branch. Each program by its name or a path. A rule reads the command's text and is no wall:
-# a variable, an alias or a script gets past it. The gate flags a merged PR that the lot's result names
-_GH = [" pr merge*", " pr -* merge", " pr -* merge *", " api *pulls/*/merge*", " api */merges*", " api *git/refs/heads/main*",
+# can read a merge from a file; brain ship, which queues for the merger or is it, brain decision answer and brain views
+# --pr, which merge their own PR; a push to the main branch. A rule reads the command's whole text, a PR's body included: each
+# starts with the program and names its options, so that no ordinary command is refused for what it says, and some
+# spellings get past (a variable, an alias, a script, brain --project X ship 12). The gate flags a merged PR that the
+# lot's result names
+_GH = [" pr merge*", " -R* pr merge*", " --repo* pr merge*", " pr -R* merge", " pr -R* merge *", " pr --repo* merge",
+       " pr --repo* merge *", " api *pulls/*/merge*", " api */merges*", " api *git/refs/heads/main*",
        " api *git/refs/heads/master*", " api *graphql*"]
-_BRAIN = [f"{options} {verb}" for options in ("", " -*") for verb in ("ship", "ship *", "decision answer*")]
-_GIT = [f" push*{form}" for b in ("main", "master") for form in (f" {b}", f" {b} *", f":{b}*", f"+{b}*", f"heads/{b}*",
-                                                               f'"{b}"*', f"'{b}'*")]
-_PATHS = {"Bash": ("*/gh*", "*/brain", "*/git*"), "PowerShell": ("*gh.exe*", "*/brain", "*git.exe*")}
-NO_MERGE = tuple(f"{shell}({program}{rest})" for shell, (gh, brain, git) in _PATHS.items() for programs, rests in (
-    (("gh*", gh), _GH), (("brain", "*-m brain", brain, "*brain.exe*"), _BRAIN), (("git", "git -*", git), _GIT))
-    for program in programs for rest in rests)
+_BRAIN = [" ship*", " decision answer*", " views --pr*", " --project * ship --run"]
+_GIT = [f" push*{form}" for b in ("main", "master") for form in (f" {b}", f" {b} *", f":{b}*", f"+{b}*", f"heads/{b}*")] + \
+    [f" -C * push origin {sign}{b}*" for b in ("main", "master") for sign in ("", "+", "HEAD:")]
+_PROGRAMS = {"Bash": ("/*/gh*", "/*/brain*", "/*/git*"), "PowerShell": ("& *gh.exe*", "& *brain.exe*", "& *git.exe*")}
+NO_MERGE = tuple(f"{shell}({program}{rest})" for shell, (gh, brain, git) in _PROGRAMS.items() for programs, rests in (
+    (("gh", "gh.exe", gh), _GH), (("git", git), _GIT),
+    (("brain", "brain.exe", "python -m brain", "python3 -m brain", brain), _BRAIN)) for program in programs for rest in rests)
 
 
 class NightError(RuntimeError):
@@ -146,19 +149,19 @@ def default_runner(argv: list, cwd: Path | None, timeout: float) -> Result:
         except OSError as exc:
             return Result(127, "", str(exc))
         with tree:
-            rc, left = 124, []
+            stays = _stays()
             try:
                 rc = _wait(tree.child, timeout)
-                left = tree.sweep(LEFT_WAIT, _stays())
+                said = _text(out), _text(err)   # before what it left is waited for: that may write there too
+                return Result(rc, *said, left=tree.sweep(LEFT_WAIT, stays))
             except subprocess.TimeoutExpired:
                 with _shielded():
-                    tree.kill(KILL_WAIT)
+                    tree.kill(KILL_WAIT, stays)
                 return Result(124, _text(out), _text(err), timed_out=True)
             except BaseException:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on unbounded
                 with _shielded():
-                    tree.kill(KILL_WAIT)
+                    tree.kill(KILL_WAIT, stays)
                 raise
-            return Result(rc, _text(out), _text(err), left=left)
 
 
 def _wait(p: subprocess.Popen, timeout: float) -> int:
@@ -179,8 +182,9 @@ def _text(f) -> str:
 
 def _stays() -> Callable[[str], bool]:
     """Whether a program's file is one that a stack of the registry starts to keep running (``detach: true``, a desktop
-    app): a lot that brought a stack up does not take it down. Never a shell's or an interpreter's, which would keep any
-    script. The registry is read at the first question: most turns leave nothing."""
+    app): a lot that brought a stack up does not take it down. For Windows, whose job holds a stack too; on Linux a stack
+    is started without the mark (brain.stacks) and never seen. Never a shell's or an interpreter's file, which would keep
+    any script. The registry is read at the first question: most turns leave nothing."""
     kept: set[str] | None = None
 
     def stays(file: str) -> bool:

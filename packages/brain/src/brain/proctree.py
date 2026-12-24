@@ -18,7 +18,8 @@ under the child ends with a kill too.
 
 A program that leaves the child's process group for a session of its own (Claude Code's shell tool starts each command so)
 is still the child's: on Linux every program of the tree carries a mark in its environment, :data:`MARK`, read back in
-/proc. One that clears its environment is lost, and elsewhere (macOS) the process group is all there is to see.
+/proc. One that clears its environment is lost once the child ended, and elsewhere (macOS) the process group is all there
+is to see. What is meant to outlive the tree is started without the mark (:func:`unmarked`: a stack, brain.stacks).
 
 A signal that arrives while the child starts waits until it can be stopped: raised inside Popen, before the child's
 pid is known, Ctrl+C would leave a suspended child that no one can resume nor end.
@@ -98,11 +99,14 @@ class Tree:
     def __exit__(self, *exc) -> None:
         self.close()
 
-    def kill(self, wait: float = KILL_WAIT) -> bool:
-        """End the child and every process it started; True when the child ended within ``wait`` seconds. Never raises:
-        what cannot be stopped is left behind, and the caller reads it in the answer."""
+    def kill(self, wait: float = KILL_WAIT, stays=None) -> bool:
+        """End the child and every process it started (but, on Windows, what ``stays``: see :meth:`left`); True when the
+        child ended within ``wait`` seconds. Never raises: what cannot be stopped is left behind, and the caller reads
+        it in the answer."""
         if os.name != "nt":
             self._kill_posix()
+        elif stays is not None and self.left(stays).keys() != self.left().keys():
+            self._end_each(lambda: self.left(stays))   # the job ended at once would take it too
         elif not (self._job is not None and _terminate(self._job)) and self.child.poll() is None:
             _taskkill(self.child.pid)
         with contextlib.suppress(OSError):
@@ -139,23 +143,24 @@ class Tree:
         if not left:
             return []
         names = {name for _parent, name, _file in left.values()}
-        if len(left) == len(self.left()):
+        if left.keys() == self.left().keys():
             self.kill()   # nothing stays: all at once
         else:
             self._end_each(lambda: self.left(stays))
         return sorted(names - {"conhost.exe"} or names, key=str.lower)
 
     def _kill_posix(self) -> None:
-        """The group even when the child itself just ended: a grandchild may still hold its pipes. Its number stays its
-        own while one of the group lives; once closed, nothing is sent to it."""
+        """The group while the child holds its number, then each process that carries the mark; without a mark (macOS),
+        the group even once the child has ended, since one it started may live on. Closed: nothing is sent."""
         if self._closed:
             return
-        under = descendants(self.child.pid) if self.child.returncode is None else []
-        with contextlib.suppress(OSError):
-            os.killpg(self.child.pid, signal.SIGKILL)
-        for pid in under:
+        if self.child.returncode is None or not self._mark:
+            under = descendants(self.child.pid) if self.child.returncode is None else []
             with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGKILL)
+                os.killpg(self.child.pid, signal.SIGKILL)
+            for pid in under:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
         self._end_each(self.left)
 
     def _end_each(self, those) -> None:
@@ -197,15 +202,17 @@ def _signals_held():
 
 
 def _of_proc(group: int, mark: str, proc: Path = PROC) -> dict[int, tuple[int, str, str]]:
-    """The live processes of the process group ``group``, and those that carry ``mark`` (Linux: /proc; one that ended
-    and waits for its parent left out). Elsewhere, one row while the group holds any."""
+    """The live processes that carry ``mark`` (Linux: /proc; one that ended and waits for its parent left out), or with
+    no mark those of the process group ``group``: its number may be another's once it emptied. Elsewhere, one row while
+    the group holds any. A program is named by its file: a process may call itself anything (Node's: MainThread)."""
     out = {}
     for d in proc.glob("[0-9]*"):
         with contextlib.suppress(OSError, ValueError, IndexError):
             name, rest = (d / "stat").read_text(encoding="utf-8", errors="replace").split("(", 1)[1].rsplit(")", 1)
             state, parent, pgrp = rest.split()[:3]
-            if state not in ("Z", "X") and (int(pgrp) == group or _marked(d, mark)):
-                out[int(d.name)] = (int(parent), name, _link(d / "exe"))
+            if state not in ("Z", "X") and (_marked(d, mark) if mark else int(pgrp) == group):
+                file = _link(d / "exe")
+                out[int(d.name)] = (int(parent), Path(file).name or name, file)
     if out or proc.is_dir():
         return out
     try:
@@ -220,6 +227,11 @@ def _marked(d: Path, mark: str) -> bool:
         return bool(mark) and mark.encode() in (d / "environ").read_bytes()
     except OSError:   # another user's
         return False
+
+
+def unmarked(env) -> dict:
+    """``env`` without the trees' mark: what a program meant to outlive them is started with."""
+    return {k: v for k, v in env.items() if k != MARK}
 
 
 def _link(f: Path) -> str:

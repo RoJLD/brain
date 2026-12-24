@@ -65,7 +65,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import graph, paths, projects
+from . import graph, paths, proctree, projects
 
 KEYS = {"depends_on", "cwd", "start", "stop", "health", "logs", "timeout", "detach", "watch", "placement", "index",
         "bundle", "secrets", "open"}
@@ -128,13 +128,18 @@ def _no_window() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+def _env(extra: dict | None) -> dict:
+    """This process's environment and ``extra``, without the mark of a bounded run (brain.proctree): a stack brought up
+    in a night's lot outlives the lot, whatever its start command leaves running."""
+    return {**proctree.unmarked(os.environ), **(extra or {})}
+
+
 def _run(argv: list[str], cwd: Path | None, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
     """(exit code, stdout and stderr) of ``argv``; exit code None when it did not finish within ``timeout``. ``env``:
     variables added to this process's environment for that command only (a stack's secrets)."""
     try:
         p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout, stdin=subprocess.DEVNULL, creationflags=_no_window(),
-                           env={**os.environ, **env} if env else None)
+                           timeout=timeout, stdin=subprocess.DEVNULL, creationflags=_no_window(), env=_env(env))
     except subprocess.TimeoutExpired:
         return None, ""
     return p.returncode, (p.stdout or "") + (p.stderr or "")
@@ -147,7 +152,7 @@ def _spawn(argv: list[str], cwd: Path | None, env: dict | None = None) -> None:
     if os.name == "nt":
         kw = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
     subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     close_fds=True, env={**os.environ, **env} if env else None, **kw)
+                     close_fds=True, env=_env(env), **kw)
 
 
 _clock = time.monotonic
