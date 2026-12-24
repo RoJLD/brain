@@ -336,6 +336,31 @@ PS_REFUSED += [
     "xcopy forged {home} /e /y", "cmd /c \"copy never.json {bh}\\cache /y\"", "New-Item {home}/cache -Name never.json",
     "Copy-Item a {home}/public-check/ -PassThru", "$r = Move-Item a {home}/public-check/ -PassThru", "iex \"Set-Content {s} x\"",
 ]
+# What a third agent, asked for everyday calls refused by mistake, found: one of each cause it met.
+BASH_PASSES += [
+    "gh pr edit 1 --body \"keeps {home}/public-check, {home}/merge-ready, all\"", "git stash push -m \"keeps {home}/public-check, {home}/merge-ready\"",
+    "rg -l '~/.brain/public-check' docs | xargs sed -i 's/a/b/'", "for f in $(grep -rl '{home}/public-check' docs); do sed -i 's/a/b/' \"$f\"; done",
+    "grep -rl '{home}/public-check' docs | while read -r f; do sed -i 's/a/b/' \"$f\"; done",
+    "for d in handover night; do mkdir -p {home}/$d; done", "B=${{BRAIN_HOME:-$HOME/.brain}}; echo x >> $B/handover/note.md",
+    "T=/tmp/bh-$$; mkdir -p \"$T/.brain/public-check\"", "cd \"$BRAIN_HOME\" && ls; cd /c/src/x && git checkout main",
+    "cd \"$BRAIN_HOME\" && echo x >> handover/note.md", "cat > a.md <<'EOF'\nls ~/.brain/public-check | xargs rm\ncd \"$BRAIN_HOME\"\nEOF\necho x > b.md",
+    "n=$(ls {home}/public-check | wc -l); seq 1 $n; echo x > docs/n-$n.md", "v=$(jq -r .verdict {s}); brain item note wi-x \"$v\"",
+    "last=$(ls {home}/public-check/ada/engine | head -1); git checkout $last -- docs", "count() {{ find \"$1\" -type f | wc -l; }}; count {home}/public-check",
+    "cp -r {home} {up}/brain-backup-$(date +%Y%m%d)", "for r in $(ls {home}/public-check/ada); do mkdir -p \"out/$r\" \"$r\"; done",
+    "brain review show {s}", "grep -rl x docs | while read -r f; do sed -i 's#{home}/public-check#y#' \"$f\"; done",
+    "gzip -c {s} > /tmp/n.gz", "7z a /tmp/s.7z {home}/public-check", "openssl dgst -sha256 {s}",
+    "python - {s} out.md <<'EOF'\nimport sys\nopen(sys.argv[2], 'w').write(open(sys.argv[1]).read())\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nfor p, old, new in [('a.md', '{home}/public-check', 'x'), ('b.md', '{home}/cache', 'y')]:\n"
+    "    t = Path(p).read_text()\n    Path(p).write_text(t.replace(old, new))\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nfor p, t in {{'a.md': '{home}/public-check'}}.items():\n    Path(p).write_text(t)\nEOF",
+]
+BASH_REFUSED += ["B=${{BRAIN_HOME:-$HOME/.brain}}; echo x > $B/cache/never.json", "for d in handover public-check; do rm -rf {home}/$d; done",
+                 "wipe() {{ rm -rf \"$1\"; }}; wipe {home}/public-check"]
+PS_PASSES += [
+    "gci docs | % {{ (gc $_.FullName -Raw) -replace '{home}/public-check','x' | Set-Content $_.FullName }}",
+    "gci {home}/reviews/stamps | % {{ Copy-Item $_.FullName \"C:/tmp/$($_.Name)\" }}", "gci {home}/public-check | % {{ \"file: \" + $_.Name }}",
+    "$b = \"{home}\"; Add-Content \"$b/handover/note.md\" x", "$sb = [Text.StringBuilder]::new(); gci {home}/public-check | % {{ $sb.AppendLine($_.Name) }}",
+]
 PS_PASSES += ["$f = [IO.File]::Open('{s}', 'Open', 'Read'); $f.Close()", "[IO.File]::WriteAllText([IO.Path]::Combine('{home}', 'handover', 'n.md'), 'x')"]
 
 
@@ -348,6 +373,8 @@ BASH_REFUSED += [
     "files=({home}/public-check/*); [ ${{#files[@]}} -gt 0 ] && rm \"${{files[@]}}\"", "F={home}/config.json; rm -rf \"${{F%/*}}/public-check\"",
     "D=$(dirname \"{home}/config.json\"); rm -rf \"$D/public-check\"",
     "set -- {home}/public-check/*; rm -- \"$@\"", "n=$((1<<4))\nrm -rf {home}/public-check",
+    "git status; python - <<'EOF'\nopen('{s}', 'w')\nEOF", "fd . {home}/public-check -x sed -i s/a/b/", "sed -ne 'w {s}' a",
+    "uv run - <<'EOF'\nimport os\nos.remove('{s}')\nEOF", "for d in {home}/public-check; do git -C \"$d\" clean -fdx; done",
     "cd {home} 2>/dev/null || cd /tmp; rm -rf public-check", "for d in {home}/public-check; do cd \"$d\" && git clean -fdx; done",
     # a pipeline, over lines and quotes
     "find {home}/public-check -type f |\n  xargs rm -f", "find {home}/public-check -type f | sed 's/a/b/;s/c/d/' | xargs rm",
@@ -542,6 +569,16 @@ def test_what_is_kept_is_what_the_engine_reads(home):
     src = "".join((paths.Path(m.__file__)).read_text(encoding="utf-8") for m in (governor, privatetext))
     for name in ("governor.json", "governor-app.json", "private-text.json"):
         assert f'"{name}"' in src and name in stamppaths.CACHE
+
+
+def test_a_long_call_costs_little(work, home):
+    """A review's expression was quadratic: 24 s for a line of 38 kB."""
+    import time
+    row = '{"text": "brain review of ' + home + '/public-check/a, a stamp"}, '
+    for command in (f"echo '[{row * 420}]' > /tmp/x.json", "python - <<'EOF'\nrows = [\n" + f"    '{row}',\n" * 1500 + "]\nEOF"):
+        t = time.process_time()
+        stampguard.check("Bash", {}, str(work), guards.calls(command, str(work)), command)
+        assert time.process_time() - t < 3
 
 
 def test_most_calls_stop_before_the_floors_readers(work, home, monkeypatch):

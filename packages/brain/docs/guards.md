@@ -1461,6 +1461,79 @@ Before setting it, install this engine on every machine: an older one knows neit
 `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS` (how many workflow agents run at once; about 8 on a machine like the
 scale study's) is Claude Code's own setting: the owner sets it through their installer's plan, never a session.
 
+## The proofs of the brain's home
+
+A green `brain check --public --history`, a review and `brain merge-ready` each leave a stamp in `<BRAIN_HOME>`, which
+the push guard and the merge gate read instead of checking again; a few files of `cache/` hold what a guard answers
+from. Nothing in them is signed: a session that writes one gives itself a green light. The owner guard refuses it
+(check `override`; `wi-brain-guard-brain-home-stamps`), whatever config.json says, on a floor-only machine too.
+
+| Kept in `<BRAIN_HOME>` | Who reads it as a proof |
+|---|---|
+| `public-check/<owner>/<repo>/<sha>` | the push guard (check `public`), the merge gate, `brain gate` |
+| `reviews/stamps/<sha>.json` | the merge gate's review check (`brain merge-ready`, `brain ship`, the night's gate), `brain review check` |
+| `merge-ready/<owner>/<repo>/<sha>.json` | nobody today: written for a merge guard to come |
+| `cache/never.json` | the owner guard: the never-grantable categories and their deny rules |
+| `cache/node-clis.txt` | `guard.sh`'s pre-filter: which node commands start the guards |
+| `cache/governor.json`, `cache/governor-app.json` | the usage governor: its limits, the running sessions |
+| `cache/sessions-app.json` | the governor's streams, `brain handover check` (refused before this check too: the archive case) |
+| `cache/private-text.json` | the egress guard: the passages of a private repo |
+| `cache/yaml/`, `cache/index/` | the engine's commands: the parsed registry, graph and records, `brain check --public` and the gate's among them |
+
+**Refused**: a tool edit of one; a shell call (Bash, PowerShell, the Terminal panel) that writes, moves, removes or links
+one: a redirection, a program or a cmdlet that writes, a copy, a move or an archive that lands on it or on a folder of the
+home that holds it, the removal or the move of a folder over it (`rm -rf ~/.brain/cache`), a link that would give it or
+the home another name, git writing there, inline code or a heredoc fed to an interpreter that writes it, and any program
+given its path that the guard does not know as a reader. The home counts by any spelling: `~`, a variable, a relative path
+after `cd`, `..`, a link or a junction, an 8.3 name, another case, `/c/...`, a brace, an admin share of this machine.
+
+**Passes**: reading them (`cat`, `ls`, `grep`, `Get-Content`, a script given their folder), a copy or an archive made out of
+them, a text that names them (a commit message, a document, a search), the same folder names elsewhere (a repo's own
+`cache/index`), the rest of the home, the removal of `cache/yaml` and `cache/index` (computed again), and the engine's own
+commands, which write there with no path in their words. A stamp made by mistake is replaced by its command (`brain review
+stamp`, `brain check --public --history`); one that must go is the owner's to remove, in their own terminal, or with
+`BRAIN_GUARD_ALLOW=owner` (or `owner:override`) in Claude Code's environment.
+
+**How it decides.** A first look (`stampguard.Call.near`) asks whether the call has anything to do with a proof, or with a
+folder that holds some: the home itself, `cache/`, `reviews/`. About three calls in a thousand do, nearly always to read. In
+those the rule is one: *each write must have a target the guard reads as elsewhere*, and each other program must be a known
+reader, the engine or a script. What the guard cannot read is refused: a variable the call never gives a value, a path the
+code computes. It has four parts, one per thing read: paths (`brain.stamppaths`), commands (`brain.stampguard`), PowerShell's
+cmdlets and .NET (`brain.stamppwsh`), inline code (`brain.stampcode`: Python by its own parser, the other languages by their
+writers' names). A name the code gives two values counts for both: give the write a name of its own when it is refused.
+
+**When the guard cannot judge**: a tool edit whose path names one, or a shell command that names one, or a folder that holds
+one, with a program that writes, is refused on an internal error, out of time, and by `guard.sh` alone when no Python
+imports the engine (`proof_write`), as a commit or a push is.
+
+**Its cost.** Over 352,597 real calls, on a machine under full load, the median is 1.7 ms and the 95th centile 15 ms; loading the check adds
+about 15 ms to a hook that starts Python. `guard.sh` starts it for a call that names the home, its `cache/` or its `reviews/`,
+whatever its program is.
+
+**The trust boundary.** The stamps lie on a disk the session's account can write, unsigned: the guard is the lock, and it
+holds against a mistake and a direct forgery, not against a program. What it does not stop, by design:
+
+- a program the session writes and runs (`python stamp.py`, `python -m MODULE`, a Makefile or an npm script);
+- the engine's own commands used to say something false: `brain review stamp <sha> --findings 0` is a statement the
+  session makes, not a file it forges;
+- a commit status `brain/review` posted on GitHub (`gh api`), which the gate reads for a stamp made on another machine;
+- a home of the session's own: an engine command run with another `BRAIN_HOME` reads the proofs of that home, the guard and
+  the merger's machine read theirs (the locked floor refuses the variable);
+- the other files of the home a command trusts (`ship/queue.json`, the ledger, `usage/quota*.json*`, `cache/workspace/`):
+  `wi-brain-guard-home-trusted-files`. `personal.json`, `venv/` and the plugins are the locked floor's; the usage allow
+  file, the chain roots and the push-back's switch have their own refusals.
+
+And, left out because nobody writes them and each would cost a rule to read (a review's cases still pass there):
+
+- a write by another name of the file: a hard link made earlier, a drive (`subst`, `New-PSDrive`) or a link to a folder over
+  the home used in the same call, a glob on the home's own name;
+- a folder unpacked or merged over the whole user folder (`tar -C ~`, `cp -r x/. ~`);
+- what a command only registers: `alias`, `trap`, `Set-Alias`, a git alias, `core.worktree`, `GIT_WORK_TREE`;
+- a folder reached by a detour: `cd -`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`;
+- a spelling made to hide: `$'\x2e'`, extended globs, GNU's shortened long options, `cmd`'s `for %i` and `%P%`, typographic
+  quotes, COM and reflection, a writer renamed in Perl, Ruby, PHP or JavaScript;
+- what changes a proof's date or rights, not its content (`(Get-Item X).LastWriteTime = ...`, `icacls`).
+
 ## The machine's token
 
 `<BRAIN_HOME>/ipc/token` (or the file `$BRAIN_IPC_TOKEN_FILE` names, docs/mcp.md « The machine's token ») is the key of

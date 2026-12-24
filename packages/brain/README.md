@@ -3467,6 +3467,12 @@ and takes the other verdicts out; in an agent's
 session `brain refresh` and `brain release apply` pull the engine clone at `auto` only. A gesture of the owner's
 terminal stays refused to a session at every level.
 
+**The proofs of the brain's home** (`brain.stampguard`,
+[docs/guards.md](docs/guards.md#the-proofs-of-the-brains-home)): the owner guard (check `override`) refuses a session's
+tool edit or shell call that writes, moves, removes or links a stamp the push guard and the merge gate read in
+`<BRAIN_HOME>` (`public-check/`, `reviews/stamps/`, `merge-ready/`) or a cache a guard answers from (`cache/never.json`,
+`cache/yaml/`...). Reading them is free; `brain check --public --history`, `brain review` and `brain merge-ready` write them.
+
 **The machine's token** (`brain.tokenguard`, [docs/guards.md](docs/guards.md#the-machines-token)): under config.json
 `guards.refuse_token_read: true` (off by default), the owner guard (check `token`) refuses a session's `Read`, `Grep`,
 tool edit or shell call that reaches `<BRAIN_HOME>/ipc/token` (or `$BRAIN_IPC_TOKEN_FILE`), as it refuses `brain ipc

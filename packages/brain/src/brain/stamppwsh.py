@@ -23,7 +23,7 @@ WRITER = re.compile(r"(?i)(?<![\w.$\\/:%-])(" + "|".join(map(re.escape, sorted(_
                     r"(?<![-=>&])>>?(?![&=>])")
 # .NET: a member given a proof writes it, but these, which only read (of a type of these too)
 _READS = re.compile(r"(?i)read\w*|open(?:read|text)|get(?!method)\w*|enumerate\w*|exists|combine|join|parse\w*|contains|replace|split|substring|"
-                    r"trim\w*|\w+with|to(?:string|lower|upper)\w*|index\w*|format|matches|match|isnullor\w*|equals|compare\w*|add|round|write(?:line)?|streamreader|fileinfo|"
+                    r"trim\w*|\w+with|to(?:string|lower|upper)\w*|index\w*|format|matches|match|isnullor\w*|equals|compare\w*|add|append\w*|\w*contains\w*|insert|computehash|round|write(?:line)?|streamreader|fileinfo|"
                     r"directoryinfo|filesystemwatcher")
 _READ_TYPES = re.compile(r"(?i)\[(?:System\.)?(?:Console|Math|DateTime|Convert|Text\.\w+|IO\.StreamReader|IO\.Path|Guid|Uri|regex|"
                          r"Collections[\w.]*|Security[\w.]*)\]\s*$")
@@ -31,7 +31,7 @@ _ITSELF = re.compile(r"(?i)delete|moveto|encrypt|decrypt|setaccesscontrol|create
 MEMBER = re.compile(r"(::|\.)\s*([A-Za-z]\w*)\s*\(")
 _NEW = re.compile(r"(?i)\bNew-Object\s+(?:-TypeName\s+)?(?:System\.)?IO\.(?:StreamWriter|FileStream|BinaryWriter)\b")
 # A parameter whose value is no path the cmdlet writes; any other's counts
-_CONTENT = re.compile(r"v(?:al?u?e?)?|inp\w*|enc\w*|item\w*|type|filt\w*|incl\w*|excl\w*|erroraction|ea|warningaction|wa|uri|meth\w*|head\w*|body|"
+_CONTENT = re.compile(r"v(?:al?u?e?)?|inp\w*|inf\w*|enc\w*|item\w*|type|filt\w*|incl\w*|excl\w*|erroraction|ea|warningaction|wa|uri|meth\w*|head\w*|body|"
                       r"deli\w*|depth|width|cred\w*|stream|user\w*")
 _SWITCHES = frozenset("force recurse passthru confirm whatif append noclobber nonewline r rec fo verbose raw usebasicparsing wait".split())
 
@@ -122,6 +122,8 @@ class Cmdlet:
 
     def __init__(self, call, name: str, words: list[str], before: str, d: str):
         self.call, self.name, self.before, self.d = call, name, before, d
+        opened = [k for k, c in enumerate(before) if c == "{" and before.count("{", k) > before.count("}", k)]
+        self.piped = before[:opened[-1]] if opened else before   # what gives the block, or the cmdlet, its $_
         self.cmdlet = _ALIASES.get(name, name)
         self.named: dict[str, str] = {}   # a parameter: its value
         self.pos: list[str] = []
@@ -176,8 +178,11 @@ class Cmdlet:
 
     def reach(self, word: str) -> int:
         """What a target may be: a word of the shell, a list's worst; an expression, or a pipe's item, what its text names."""
+        if m := re.match(r"\"?([^\"'$()]*[\\/])\$[(\w]", word):   # "C:\\tmp\\$($_.Name)": the folder tells
+            return UNREAD if self.call.kind(m[1], self.d) >= HOLDER else OUT
         if "$PSItem" in word:
-            return UNREAD if self.call.holds(self.before, self.d) or self.call.holds(word, self.d) else OUT
+            rest = re.sub(r"\$PSItem(?:\.\w+)*", "", word)
+            return UNREAD if self.call.holds(self.piped, self.d) or rest and self.call.holds(rest, self.d) else OUT
         if re.search(r"[(){}\s]", re.sub(_LIT, "", word)) or re.search(r"\s", word) and self.cmdlet in ("iex", "invoke-expression"):
             return UNREAD if self.call.holds(word, self.d) else OUT
         return max(self.call.kind(_unquoted(x), self.d) for x in word.split(","))
@@ -203,6 +208,8 @@ def _member(call, m: re.Match, text: str, start: int, stop: int) -> str:
             not re.search(r"(?i)(?:StreamWriter|FileStream|BinaryWriter)\]$", held):
         return ""
     args = [a.strip() for a in g._args(text, m.end() - 1)] if m[0].endswith("(") else [text[m.end():stop].strip("( )")]
+    if name in ("where", "foreach") and args[0].startswith("{"):
+        return ""
     if name == "open" and re.search(r"(?i)\bOpen\b.*\bRead\W*$", " ".join(args[1:3])):   # its mode, then its access (not its share)
         return ""
     aims = args[1:] if m.re is MEMBER and m[1] == "::" and name.startswith(("copy", "createfrom")) else args[:1] if name.startswith(("write", "append")) else args

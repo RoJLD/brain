@@ -22,8 +22,12 @@ REBUILT = ("cache/yaml", "cache/index")   # their removal only makes the next co
 # home, cache/, reviews/), a path the guard cannot read which may be a proof, a proof.
 OUT, OVER, HOLDER, UNREAD, PROOF = range(5)
 UNKNOWN = "$__unknown"   # what a call computes, as a word: a variable the check finds no value for
-# The engine's own writer of a stamp, in inline code instead of the command that earns it
-ENGINE = re.compile(r"\bbrain\b(?=[\s\S]*\b(?:public|mergeready|review|mergetogether)\b)(?=[\s\S]*\bstamp)")
+
+
+def engine(text: str) -> bool:
+    """Whether a text names the engine's own writer of a stamp, for inline code instead of the command that earns it."""
+    return "stamp" in text and all(re.search(rx, text) for rx in (r"\bbrain\b", r"\bstamp", r"\b(?:public|mergeready|review|mergetogether)\b"))
+
 
 # --- a proof in a text (code, a substitution, a call no one could judge) -------------------------------------------------
 

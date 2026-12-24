@@ -16,8 +16,9 @@ import re
 
 from . import guards as g
 from . import stamppaths
-from .stamppaths import ENGINE, HOLDER, PROOF, UNKNOWN, UNREAD
+from .stamppaths import HOLDER, OUT, PROOF, UNKNOWN, UNREAD
 
+NAME = "$__name"   # a file's name no one can read: it holds no folder
 MOST = 64   # the values of one expression: past it, no one knows
 
 # --- Python ------------------------------------------------------------------------------------------------------------------
@@ -66,7 +67,7 @@ class Python:
             self._learn(node)
         self._parameters()
         for target, given in self.loops:
-            for each in self._items(given) or [given]:
+            for each in self._items(given) or self._pairs(given) or [given]:
                 self._give(target, each)
 
     def _learn(self, node: ast.AST) -> None:
@@ -140,6 +141,16 @@ class Python:
                 del self.asking[node.id]
             return [x for v, items in found for x in ([v] if items is None else items)] if any(i is not None for _, i in found) else None
         return None
+
+    def _pairs(self, node: ast.AST) -> list[ast.AST]:
+        """The (key, value) pairs of « {...}.items() », of a table or of a name given one; [] for anything else."""
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "items"):
+            return []
+        held = node.func.value
+        tables = self.gives.get(held.id, []) if isinstance(held, ast.Name) else [held]
+        if len(tables) != 1 or not isinstance(tables[0], ast.Dict) or None in tables[0].keys:
+            return []
+        return [ast.Tuple([k, v]) for k, v in zip(tables[0].keys, tables[0].values, strict=True)]
 
     # what an expression is worth
 
@@ -231,7 +242,7 @@ class Python:
         if node.attr == "parent":
             return [os.path.dirname(v.rstrip("/\\")) or "." for v in self.values(node.value)]
         if node.attr in ("name", "stem"):
-            return [re.split(r"[\\/]", v)[-1] or UNKNOWN for v in self.values(node.value)]
+            return [last if (last := re.split(r"[\\/]", v)[-1]) and last != UNKNOWN else NAME for v in self.values(node.value)]
         if self._dotted(node) == "sys.executable":
             return ["python"]
         return self.values(node.value) if node.attr == "path" else ["/"] if node.attr == "sep" else [UNKNOWN]
@@ -240,10 +251,14 @@ class Python:
         base = self._dotted(node.value)
         if base == "os.environ":
             return self._environ([node.slice])
-        return (self.argv or [UNKNOWN]) if base == "sys.argv" else self.values(node.value)
+        if base == "sys.argv":
+            at = node.slice.value if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, int) else 0
+            return self.argv[at - 1:at] or [UNKNOWN] if at > 0 else self.argv or [UNKNOWN]
+        return self.values(node.value)
 
     def _environ(self, args) -> list[str]:
-        return [os.environ.get(name) or UNKNOWN for name in self._union(args[:1])] + self._union(args[1:])
+        known = [v for name in self._union(args[:1]) if (v := os.environ.get(name))]
+        return known or self._union(args[1:]) or [UNKNOWN]
 
     def _call(self, node) -> list[str]:
         base, name = self._callee(node.func)
@@ -301,7 +316,7 @@ class Python:
                 return self.modules.get(node.id, "")
             self.asking[node.id] = []   # s = shutil; s.copy(...)
             try:
-                known = {self._dotted(v) for v in self.gives.get(node.id, [])}
+                known = {self._dotted(v) for v in self.gives.get(node.id, [])} - {""}
                 return known.pop() if len(known) == 1 else ""
             finally:
                 del self.asking[node.id]
@@ -326,7 +341,7 @@ class Python:
     def writes(self) -> str:
         """The first writing call whose target may be a proof, or is one no one can read; '' for none."""
         calls = [n for n in self.nodes if isinstance(n, ast.Call)]
-        called, engine = {id(n.func) for n in calls}, bool(ENGINE.search(self.code))
+        called, engine = {id(n.func) for n in calls}, stamppaths.engine(self.code)
         self.folders = [""]
         for n in (n for n in calls if self._callee(n.func)[1] == "chdir" and n.args):   # each from where the one before it went
             self.folders += self._paths([ast.Constant(self.folders[-1] or "."), n.args[0]])
@@ -373,6 +388,8 @@ class Python:
     def _reach(self, value: str, folder: str) -> int:
         """What a target may name from a folder the code goes to ('' for the call's own)."""
         lost = UNKNOWN in folder and not re.match(r"[\\/~$]|[A-Za-z]:", value)
+        if value.startswith(NAME):
+            return UNREAD if lost or self.kind(".", folder) >= HOLDER else OUT
         return UNREAD if lost or value.startswith(UNKNOWN) else self.kind(value, folder)
 
     def _targets(self, node: ast.Call, base: str, name: str) -> tuple[list[ast.AST], bool]:
@@ -389,7 +406,7 @@ class Python:
         if base == "tempfile" and "dir" in named:
             return [named["dir"]], True
         given = [*args, *named.values()]
-        if name in _PATH_METHODS and held is not None and (name != "replace" or len(given) == 1):   # a text's replace takes two
+        if name in _PATH_METHODS and held is not None and not {"columns", "index"} & {*named} and (name != "replace" or len(given) == 1):   # a text's replace takes two
             return [*([] if name.startswith("copy") else [held]), *(given if _PATH_METHODS[name] else [])], _PATH_METHODS[name]
         if method and _SAVERS.match(name):
             to = args[1:2] if name == "extract" else args[:1]
@@ -472,6 +489,6 @@ def writes(lang: str, code: str, argv: list[str], kind, command) -> str:
 def concerns(code: str, argv: list[str], kind) -> bool:
     """Whether code has to do with a proof or a folder that holds one: its text names the home so, a path it spells or one it
     is given is one, or it names the engine's writer of a stamp."""
-    if stamppaths.concerns(code) or ENGINE.search(code) or any(kind(a, "") >= HOLDER for a in argv):
+    if stamppaths.concerns(code) or stamppaths.engine(code) or any(kind(a, "") >= HOLDER for a in argv):
         return True
     return any(kind(x[2], "") >= HOLDER for x in g.LITERAL.finditer(code) if re.search(r"[\\/]", x[2]) and len(x[2]) < 300)
