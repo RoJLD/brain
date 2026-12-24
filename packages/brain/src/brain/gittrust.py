@@ -53,8 +53,9 @@ def elsewhere(path: str) -> bool:
 
 def small(path: str, most: int = SMALL) -> bytes:
     """What the file ``path`` holds. OSError unless it is a plain file of ``most`` bytes or fewer: a pipe would be
-    waited for and a device read for ever, by a pass nobody watches."""
-    st = os.stat(path)
+    waited for and a device read for ever, by a pass nobody watches; and a link may lead git, run in another folder, to
+    another file than this process (``/proc/self/cwd``)."""
+    st = os.lstat(path)
     if not stat.S_ISREG(st.st_mode) or st.st_size > most:
         raise OSError(f"{path} is no small file")
     with open(path, "rb") as f:
@@ -142,20 +143,32 @@ def distrust(gitdir: str, submodule: bool = False) -> str:
     return f"a config git is not run with (it sets {', '.join(strange[:3])}{more})"
 
 
+def linked(base: str, name: str) -> bool:
+    """Whether the path ``name``, from ``base`` when it is relative, goes through a link: it may then lead git to
+    another place than this process (:func:`small`)."""
+    drive, rest = os.path.splitdrive(name)
+    at = drive + os.sep if os.path.isabs(name) else base
+    for part in rest.replace("\\", "/").split("/") if os.name == "nt" else rest.split("/"):
+        at = os.path.join(at, part) if part else at
+        if part and os.path.islink(at):
+            return True
+    return False
+
+
 def gitdir_of(top: str) -> str:
     """The repository of the checkout ``top``: its ``.git`` folder, or the one its ``.git`` file names, read to the
-    letter as git reads it: a more lenient reader takes one folder for another. OSError when it is out of the ordinary,
-    names no folder here, or one on another machine."""
+    letter as git reads it: a more lenient reader takes one folder for another. OSError when it is out of the ordinary
+    or goes through a link (git writes neither), names no folder here, or one on another machine."""
     dot = os.path.join(top, ".git")
-    if os.path.isdir(dot):
+    if os.path.isdir(dot) and not os.path.islink(dot):
         return dot
     text = os.fsdecode(small(dot))
     named = text.removeprefix("gitdir: ").rstrip("\r\n")
     if not text.startswith("gitdir: ") or named != named.strip() or re.search(r"[\r\n\0]", named) or elsewhere(named):
         raise OSError(f"{dot} names no repository here")
     gitdir = os.path.join(top, named)
-    if not os.path.isdir(gitdir):
-        raise OSError(f"{gitdir} is not there")
+    if linked(top, named) or not os.path.isdir(gitdir):
+        raise OSError(f"{gitdir} is not there, or behind a link")
     return gitdir
 
 

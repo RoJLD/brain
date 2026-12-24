@@ -111,6 +111,7 @@ def repo_holds(gitdir: str, top: str = "", submodule: bool = False) -> str:
     with a remote or none, keeps git from being asked (:func:`brain.gittrust.distrust`): nobody vouched for it."""
     if not os.path.isdir(os.path.join(gitdir, "objects")):
         return ""   # a folder named .git, no repository
+    gitdir, top = os.path.realpath(gitdir), top and os.path.realpath(top)   # the one judged is the one git is given
     for sub in _submodules(gitdir):   # a forgotten push of one shows nowhere in its parent
         why = repo_holds(sub, submodule=True)
         if why:
@@ -132,13 +133,15 @@ def _changes(gitdir: str, top: str, asked: set[str]) -> str:
     """What the checkout ``top`` of ``gitdir`` holds that is not committed, its submodules' included, '' when nothing.
     git status opens each of these, and would run git in it with that one's config: every config is read first, then
     they are asked one by one. OSError for a folder met twice (``asked``): an index made by hand names one so."""
-    here = os.path.normcase(os.path.realpath(top))
-    if here in asked:
+    gitdir, top = os.path.realpath(gitdir), os.path.realpath(top)
+    if os.path.normcase(top) in asked:
         raise OSError(f"{top} is a submodule of itself")
-    asked.add(here)
+    asked.add(os.path.normcase(top))
     subs: dict[str, str] = {}   # a submodule's path -> its repository
     for line in gittrust.ask(gitdir, top, "ls-files", "--stage", "-z").split("\0"):
         name = line.partition("\t")[2] if line.startswith("160000 ") else ""
+        if name and (os.path.isabs(name) or gittrust.elsewhere(name) or ".." in name.split("/")):
+            raise OSError("a submodule out of its repository: git writes no such index")
         if not name or name in subs or not os.path.lexists(os.path.join(top, name, ".git")):
             continue   # no submodule, or one not checked out
         subs[name] = gittrust.gitdir_of(os.path.join(top, name))

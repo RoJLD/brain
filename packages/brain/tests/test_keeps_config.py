@@ -219,6 +219,74 @@ def test_a_git_file_that_leads_to_another_machine_is_not_followed(tmp_path, monk
     assert not [f for f in opened if "example.invalid" in f]
 
 
+# --- a path that names one file to the pass and another to git: /proc/self/cwd, through a link -------------------------
+
+@LINKS
+@pytest.mark.parametrize("where", ["config", "config.worktree"])
+def test_a_linked_config_keeps_the_folder(clone, where):  # noqa: F811
+    lot, c = clone
+    shutil.copy(c / ".git" / "config", c / ".git" / "plain")
+    (c / ".git" / where).unlink(missing_ok=True)
+    (c / ".git" / where).symlink_to("plain")   # asked directly: a link's own date, today's, keeps the folder too
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
+
+
+@LINKS
+def test_a_submodule_reached_through_a_link_keeps_the_clone(clone, make_repo):  # noqa: F811
+    lot, c = clone
+    sub = submodule(c, make_repo)
+    shutil.move(sub / ".git", c / ".git" / "dep")
+    (c / ".git" / "lnk").symlink_to(".")
+    (sub / ".git").write_text("gitdir: ../.git/dep\n", encoding="utf-8")
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == ""
+    (sub / ".git").write_text("gitdir: ../.git/lnk/dep\n", encoding="utf-8")
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
+    (sub / ".git").unlink()
+    (sub / ".git").symlink_to(c / ".git" / "dep")
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc is Linux's")
+def test_git_is_given_the_real_path_that_was_judged(clone, tmp_path, monkeypatch):  # noqa: F811
+    """The submodules' repositories behind a link to the pass's own folder: git, run in another, would find others."""
+    lot, c = clone
+    here = tmp_path / "here"
+    run_git(tmp_path, "clone", "-q", "--bare", str(tmp_path / "eng"), str(here / "m" / "dep"))
+    (c / ".git" / "modules").symlink_to("/proc/self/cwd/m")
+    monkeypatch.chdir(here)
+    given = []
+    real = gittrust.ask
+    monkeypatch.setattr(gittrust, "ask", lambda g, top, *a: given.append(g) or real(g, top, *a))
+    keeps.repo_holds(str(c / ".git"), str(c))
+    assert str(here / "m" / "dep") in given and all(g == os.path.realpath(g) for g in given), given
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a link needs a privilege on Windows")
+def test_a_worktree_whose_git_file_goes_through_a_link_is_not_asked(repo, done):  # noqa: F811
+    record = Path(run_git(done, "rev-parse", "--absolute-git-dir").strip())
+    (done / "lnk").symlink_to(record.parent)
+    (done / ".git").write_text(f"gitdir: lnk/{record.name}\n", encoding="utf-8")
+    (step,) = one().of("worktree")
+    assert not step.remove and step.why == "its .git is not the one its repository made"
+    (done / "lnk").unlink()
+    (done / ".git").write_text(f"gitdir: {os.path.relpath(record, done)}\n", encoding="utf-8")   # git's own, relative
+    assert one().of("worktree", True)
+
+
+def test_a_gitlink_outside_its_repository_is_not_opened(clone, make_repo, monkeypatch):  # noqa: F811
+    lot, c = clone
+    away = make_repo("away", {"a.txt": "a\n"})
+    asked = []
+    real, trust = gittrust.ask, gittrust.distrust
+    monkeypatch.setattr(gittrust, "distrust", lambda g, **k: asked.append(g) or trust(g, **k))
+    for name in (away.as_posix(), "../../../../eng"):
+        monkeypatch.setattr(gittrust, "ask", lambda g, top, *a, name=name: (
+            f"160000 {'1' * 40} 0\t{name}\0" if a[0] == "ls-files" else real(g, top, *a)))
+        with pytest.raises(OSError):
+            keeps._changes(str(c / ".git"), str(c), set())
+    assert asked == []
+
+
 # --- files made to stop the pass ----------------------------------------------------------------------------------------
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipe here")
@@ -244,7 +312,7 @@ def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monke
         ok = False
         try:
             began = time.monotonic()
-            ok = not judged().remove and time.monotonic() - began < 4
+            ok = keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read" and time.monotonic() - began < 4
         finally:
             os._exit(0 if ok else 1)
     for _ in range(100):

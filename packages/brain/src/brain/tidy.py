@@ -234,6 +234,16 @@ def _stranger(repo, path: str) -> str:
     return "" if gittrust.own_worktree(path, common) else STRANGER
 
 
+def _stamped(trees: list[str], checkout) -> tuple[Path | None, str]:
+    """(the main checkout of ``checkout``, '' or why nothing is asked of ``trees``: one is not a worktree of it)."""
+    repo = paths.main_checkout(checkout) if checkout else None
+    for path in trees:
+        why = _stranger(repo, path) if repo else STRANGER
+        if why:
+            return repo, f"{path}: " + (why if why != STRANGER else "a worktree of another repository than the one stamped")
+    return repo, ""
+
+
 def _stuck(path: str) -> str:
     """Why ``git worktree remove`` would refuse the worktree ``path`` whatever its state, '' when it would not: asked
     before its links go."""
@@ -731,14 +741,10 @@ def remove_review_trees(trees: list[str], head: str = "", checkout=None) -> tupl
     def on_pr(sha: str) -> tuple[str, str]:
         return ("the stamped head", "") if head and sha == head else ("", UNHELD)
     plans, state, now = [], [], time.time()
-    repo = paths.main_checkout(checkout) if checkout else None
-    try:
-        common = _ask(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip() if repo else ""
-    except NoAnswer:
-        return [], SILENT
+    repo, foreign = _stamped(trees, checkout)
+    if foreign:
+        return [], foreign
     for path in trees:
-        if not gittrust.own_worktree(path, common):
-            return [], f"{path}: a worktree of another repository than the one stamped"
         wt = next((w for w in worktrees(repo) if _norm(os.path.realpath(w.path)) == _norm(os.path.realpath(path))),
                   None)
         if wt is None or wt.main:
