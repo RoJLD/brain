@@ -32,6 +32,8 @@ from brain.shellread import INNER, read, runs
     ("A=(b c); d <(e f) `g h`", [["A=" + INNER], ["d", INNER], ["e", "f"], ["g", "h"]]),
     ("f() { a; }; for i in x y; do b $i; done", [["{", "a"], ["}"], ["for", "i", "in", "x", "y"], ["do", "b", "$i"], ["done"]]),
     ("a '' \"\"", [["a", "", ""]]), ("", []), ("  \n;", []),
+    ("if [[ $f =~ \\.(py|sh)$ && -f x ]]; then a; fi", [["if", "[[", "$f", "=~", ".(py|sh)$", "&&", "-f", "x", "]]"], ["then", "a"], ["fi"]]),
+    ('x=$(case "$1" in py|node) a;; (*) b ;; esac); c', [["x=$" + INNER], ["case", "$1", "in"], ["a"], ["b"], ["esac"], ["c"]]),
 ])
 def test_what_bash_would_run(line, commands):
     assert read(line) == (commands, True)
@@ -42,6 +44,9 @@ def test_what_bash_would_run(line, commands):
     ("$b = @'\nit's (c); d\n'@\ne --body $b", [["$b", "=", "@it's (c); d"], ["e", "--body", "$b"]]),
     ("& C:\\x\\python.exe -m a; b | % { c $_ }", [["C:\\x\\python.exe", "-m", "a"], ["b"], ["%"], ["c", "$_"]]),
     ("a ${env:X} b", [["a", "${env:X}", "b"]]),
+    ("$f = @(\n 'a.ps1'\n 'b.ps1'\n)\nc $f", [["$f", "=", "@" + INNER], [""], [""], ["c", "$f"]]),
+    ("$h = @{ python = '3'; node = '2' }; a <# b\nc #> d", [["$h", "=", "@"], ["a", "d"]]),
+    ("a | ? { $_ -in @{ b = 1 } } | c", [["a"], ["?"], ["$_", "-in", "@"], ["c"]]),
 ])
 def test_what_powershell_would_run(line, commands):
     assert read(line, powershell=True) == (commands, True)
@@ -54,7 +59,7 @@ def test_a_line_left_open_says_so(line):
 
 @pytest.mark.parametrize("words, got", [
     ("X=1 Y+=2 a b", "a b"), ("timeout -k 5 60 nice -n 10 a b", "a b"), ("env -u X Y=1 a", "a"), ("do ! a", "a"),
-    ("$x = a b", "a b"), ("$env:X=1 a", "a"), ("timeout 60", "timeout 60"), ("X=1", ""), ("xargs -n 1 a b", "a b")])
+    ("command -v a", ""), ("command a b", "a b"), ("$x = a b", "a b"), ("$env:X=1 a", "a"), ("timeout 60", "timeout 60"), ("X=1", ""), ("xargs -n 1 a b", "a b")])
 def test_the_program_a_command_runs(words, got):
     assert runs(words.split()) == got.split()
 
@@ -64,21 +69,27 @@ def test_the_program_a_command_runs(words, got):
     ('cd /x && R="--root C:/y" && "${B}" $R item && brain $R item', ["cd /x", "${B} --root C:/y item", "brain --root C:/y item"]),
     ("T='a b'; gh --title \"$T\" \"on $T\"", ["gh --title [a b] [on $T]"]), ('B="uv run brain"; $B sync', ["uv run brain sync"]),
     ("B=a; B=b; $B c", ["$B c"]), ("B=$(which a); $B c", ["which a", "$B c"]), ("for B in a b; do $B; done", ["for B in a b", "$B"]),
-    ("export B=a; $B", ["export B=a", "a"])])
+    ("export B=a; $B", ["export B=a", "a"]), ('G="/c/Program Files/gh"; "$G" pr', ["[/c/Program Files/gh] pr"]),
+    ("T=a; read -r T < f; b $T", ["read -r T", "b $T"]), ("B=" + "x" * 500 + "; $B", ["$B"])])
 def test_a_variable_the_line_sets_once_is_followed(line, got):
     said = [" ".join(f"[{w}]" if " " in w else w for w in words) for words in shellread.programs(read(line)[0]) if words]
     assert said == got
 
 
+def test_powershells_names_have_no_case():
+    assert [w for w in shellread.ran("$t = 'a'\n$T = 'b'\nc $t", True)[0]] == [["c", "$t"]]
+    assert shellread.ran('$G = "C:\\a b\\gh.exe"\n& $g pr', True)[0] == [["C:\\a b\\gh.exe", "pr"]]
+
+
 def test_powershells_variable_is_followed():
     line = '$b = "C:\\x\\brain.exe"\n& $b item close x'
-    assert [w for w in shellread.programs(read(line, True)[0]) if w] == [["C:\\x\\brain.exe", "item", "close", "x"]]
+    assert [w for w in shellread.programs(read(line, True)[0], True) if w] == [["C:\\x\\brain.exe", "item", "close", "x"]]
 
 
 @pytest.mark.parametrize("line, got", [
     ("bash -lc 'cd /x && a \"b c\"'; d", (["cd /x", "a b c", "d"], True)), ("sh x.sh -c 'a'", (["sh x.sh -c a"], True)),
     ('pwsh -NoProfile -Command "a; b `$x"', (["pwsh -NoProfile -Command"], False)), ("bash -c 'a \"b'", (["a"], False)),
-    ("timeout 60 bash -c a", (["a"], True)), ("bash -c", (["bash -c"], True)),
+    ("timeout 60 bash -c a", (["a"], True)), ("bash -euo pipefail -c 'a b'", (["a b"], True)), ("bash -c", (["bash -c"], True)),
     ("bash -c \"bash -c 'bash -c \\\"bash -c a\\\"'\"", (["bash -c a"], True))])
 def test_a_line_handed_to_another_shell_is_read(line, got):
     said, whole = shellread.ran(line)
