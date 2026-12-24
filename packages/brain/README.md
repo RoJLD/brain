@@ -1679,7 +1679,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
 - **`brain merge-check`**: after `git merge origin/main`, the base fetched again and nothing main brought since the
   merge base lost: the lines main added to the journals, decision logs (and their fragments), edge files and CHANGELOGs
   (as content, in any order), the fields main alone changed on the graph's nodes (one the branch changed too is listed
-  apart, to check by eye, and fails nothing, but for what main alone added or changed inside it), the nodes main has (a
+  apart, to check by eye, and fails nothing, but for what main alone added or changed inside it, and for one whose
+  merge kept neither side's value; one the branch moved on after the merge is by eye too), the nodes main has (a
   removal by the branch passes; a node or an edge moved to another file of its store is followed there); exit 1 when the
   branch is behind or lost something. The push guard `merges:stale` runs it on each pushed branch whose merge of main is
   not on the remote yet, against a fresh main, and refuses a file the merge resolved against a main that has moved on it
@@ -1764,7 +1765,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   crossed with each startable item's predicted surface (its features' CodeRefs, its module, the files it names): the
   items that can start now, and those that wait on a branch and its session. A branch or worktree idle 7 days (no
   commit on its tip, no uncommitted file written since) with no live session is hidden from all of it behind one
-  count; `--stale` shows it again (`brain tidy` proposes the removals; `--json` lists them under `stale`).
+  count; `--stale` shows it again (`brain tidy` proposes the removals; `--json` lists them under `stale`). The files the
+  merge driver resolves are no collision where the repo's git config defines it; a renamed file counts by both its names.
 - **`brain brief ITEM [--class C] [--budget B] [--coordinator ID]`**: a sub-session's brief from the graph: the item
   and its subgraph, its prerequisites still open or not released yet (read as `brain next` reads them), for a brainstorm
   (its title starts with the word, or its id ends with `-brainstorm`) its context (`python -m brain.speccontext

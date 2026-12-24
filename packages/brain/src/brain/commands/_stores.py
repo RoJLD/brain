@@ -770,13 +770,45 @@ def _check_identity(root: Path, project: str) -> int:
     return 1 if errors else 0
 
 
-def _merge_marks(root: Path, then: str, clear: bool = False) -> None:
+def _merge_marks(root: Path, then: str, clear: bool = False, args=None) -> None:
     """The views the merge driver kept from one side in this worktree (brain.mergedriver): said, or cleared once
-    brain refresh regenerated them."""
+    brain refresh regenerated them (``then``). One that brain refresh does not write is said with the command that
+    does, its mark kept until that command clears it. ``args``: the refresh's, whose scope names the root's stores."""
     from .. import mergedriver
-    views = mergedriver.clear(root) if clear else mergedriver.marked(root)
-    if views:
-        print(f"merge driver: {len(views)} view(s) kept from one side at the last merge ({', '.join(views)}); {then}")
+    views = mergedriver.marked(root)
+    others = _written_elsewhere(root, views, args)
+    here = [v for v in views if v not in others]
+    if clear:
+        mergedriver.clear(root, here)
+    by = {then: here}
+    for v, how in others.items():
+        by.setdefault(f"brain refresh does not write it: {how}", []).append(v)
+    for what, some in by.items():
+        if some:
+            print(f"merge driver: {len(some)} view(s) kept from one side at the last merge ({', '.join(some)}); {what}")
+
+
+def _written_elsewhere(root: Path, views: list[str], args=None) -> dict[str, str]:
+    """The views among ``views`` (marked by the merge driver) that brain refresh does not write here, each with what
+    does: the audit, the pages of a public reference, and, while the root's graph names projects not on this machine
+    (brain.partial), every view outside its store (:func:`_views_held`)."""
+    from .. import audit
+    out = {}
+    for v in views:
+        if v == audit.VIEW:
+            out[v] = "brain audit --write"
+        elif v.startswith(f"{reference.DIR}/") and not reference.private_render(root / reference.DIR):
+            out[v] = "brain reference --write (--public for a public render, from the brain that tracks it)"
+    if args is None or len(out) == len(views):
+        return out
+    for p in _scope(args, root, root_shared=True):
+        for store in projects.stores_of(p) if p.root.resolve() == root.resolve() else ():
+            rep = partial.load(root, store) if (store / "schema.yaml").is_file() else None
+            if rep is not None and rep.unknown:
+                inside = _store_label(root, store) + "/"
+                out.update({v: "brain refresh on a machine that has every project its graph names"
+                            for v in views if v not in out and not v.startswith(inside)})
+    return out
 
 
 def check_registry(root: Path | None, projs: list[projects.Project], every: bool = False) -> int:

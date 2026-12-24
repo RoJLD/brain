@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import asof, config, reference, skew
+from .. import asof, config, mergedriver, reference, skew
 from ._common import _root_repo, _store, _store_label
 
 ORDER = 46   # its place in brain --help's list of commands (brain.commands)
@@ -137,6 +137,7 @@ def cmd_reference(args, root: Path) -> int:
     if skew.refuse_view(root, "reference --write", args.force, f"the committed {reference.DIR}"):
         return 1
     changed, kept = reference.write(base, files)
+    mergedriver.clear(base, {f"{reference.DIR}/{p}" for p in files})   # kept from one side by a merge: regenerated
     for p in kept:
         print(f"brain: {base / p} is not generated (no '{reference.MARKER}'): kept, not overwritten", file=sys.stderr)
     print(f"reference: {len(changed)} file(s) written in {base}" if changed else "reference: unchanged")

@@ -78,8 +78,12 @@ regenerates it`). The conflict style follows `merge.conflictStyle` (`diff3` and 
 ### After a merge
 
 The views the driver kept from one side are listed in the worktree's git folder (`brain-refresh`):
-`brain merge-driver status` shows them, `brain check` names them, and `brain refresh` clears the list once it passes.
-So the routine after `git merge origin/main` is `brain refresh`, then commit, then `brain merge-check`.
+`brain merge-driver status` shows them, `brain check` names them, and `brain refresh` takes off the list what it wrote,
+once it passes. A mark goes with the command that regenerates its view: `notes/audit.md` waits for `brain audit
+--write` (`brain views --write` runs it), a page of a public reference render for `brain reference --write`, and on a
+machine that lacks a project the graph names, the views `brain refresh` holds back wait for a machine that has it.
+`brain refresh` names them with their command. In a main checkout on the default branch it only checks, so it clears
+none (`--on-main` writes there). So the routine after `git merge origin/main` is `brain refresh`, then commit, then `brain merge-check`.
 
 A branch that does not commit its views meets none of this: `brain views --reset` before the merge, `brain refresh`
 after it, `brain views --unstage` before each commit, and the default branch gets its views from the one writer,
@@ -103,12 +107,21 @@ against the result. What main brought since the merge base must be in the result
 - **both changed**: such a field the branch changed too. The resolution had to choose, so it is listed apart, « check it
   by eye », and fails nothing (`--json`: its row in `lost`, marked `both`). What main alone added or changed inside it
   is no choice of the branch's: a list's entry (a question in `props.open`) or a mapping's key that the result does not
-  hold is **lost** (its row marked `mains` too), as is the field when a side shows nothing of the node (the branch
-  removed it, a file that does not parse). `brain gate` and `brain merge-ready` say how many fields are to check by eye
+  hold is **lost** (its row marked `mains` too). A text the branch wrote in place of the list (what `brain item set`
+  writes) excuses nothing: the result, a list or a text, must still name main's entry, whole words. A mapping the
+  branch wrote as another type was chosen whole: by eye. An entry both sides reworded may be joined in a new one: when
+  the result holds as many new entries as main's are missing, the field is by eye. A date is compared as its text,
+  since the merge driver writes one without quotes again with them. The field is lost too when a side shows nothing of
+  the node (the branch removed it, a file that does not parse), and when the merge commit kept neither side's value:
+  the merge base's again, or, for a value both sides set alike, another one. `brain gate` and `brain merge-ready` say how many fields are to check by eye
   and name the first ones, and stop on none; `brain ship` says it in the reason of each merge it makes, alone or in a
   train. « The branch changed it » is read from its value before the newest merge, so a field an earlier merge had
   dropped reads as changed by both once main changes it again: that earlier merge's own check is the one that says it
   lost;
+- **changed after the merge**: a field main alone changed, that the merge commit holds as main has it, and that a later
+  commit of the branch moved on to a new value (a count main raised to 52, then the branch to 53) is in that same group:
+  the merge lost nothing. One that went back to its value before main's change is lost: an old copy written over main's
+  work reads the same;
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in the branch).
 
@@ -496,10 +509,12 @@ Before a wave, the coordinator needs to know which items can run in parallel. `b
 of the project (`--all`: every registered project):
 
 - every linked worktree and every local branch the default branch does not hold, with the files it changes against
-  the default branch (`git diff --name-only <default>...<branch>`) and, for a worktree, its uncommitted changes
+  the default branch (`git diff --name-only --no-renames <default>...<branch>`: a renamed file by both its names, since
+  a branch that edits it under the old one meets the rename) and, for a worktree, its uncommitted changes
   (untracked files included), and the desktop app's session of the worktree (live, archived, gone or unknown);
 - the files the merge driver resolves (`git check-attr merge` says `brain`) are counted apart: two branches meet there
-  at no cost;
+  at no cost. Where the repo's git config defines no driver (`brain merge-driver install --apply` does), git merges them
+  as text, so they count as any other file;
 - each startable item (todo, nothing it depends on open; P0 and P1, or `--frontier` for all), with its predicted
   surface: the CodeRefs of the features it `delivers`, the CodeRefs of its module's features (`props.module`,
   `props.modules_secondary`), and the file names its title and props name.

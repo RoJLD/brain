@@ -103,7 +103,7 @@ def _write(args, root: Path) -> int:
     rc = _each_store(args, root, sync=True, check=True)
     rc = _audit_view(args, root) or rc
     if not rc:
-        _merge_marks(root, "regenerated", clear=True)
+        _merge_marks(root, "regenerated", clear=True, args=args)
     after = views.dirty(root)
     written = sorted((after - before) | (earlier & after))
     views.remember(root, written)
