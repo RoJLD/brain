@@ -51,7 +51,7 @@ class Fake:
         self.foreign: set[str] = set()   # head commits no lot's worktree holds (git cat-file -e fails)
         self.calls: list[list[str]] = []
 
-    def __call__(self, argv, cwd, timeout):
+    def __call__(self, argv, cwd, timeout, env=None):
         argv = [str(a) for a in argv]
         self.calls.append(argv)
         return self._claude(argv) if argv[0] == CLAUDE else self._other(argv)
@@ -423,7 +423,7 @@ def test_a_run_killed_while_its_prs_are_gated_leaves_the_lot_in_its_digest(lots,
     nq.run(settings(), runner=Fake(turns=[done(11), done(12)]), quota=quota(40.0), now=lambda: NOW)
     d, left = seen[0]
     assert left == ["wi-b"] and [(r["id"], r["state"]) for r in d["lots"]] == [("wi-a", "done")]
-    assert "acme/lab#11: pushed by wi-a, which was done: never gated" in "\n".join(nq.render_digest(d))
+    assert "acme/lab#11: its gate started" in "\n".join(nq.render_digest(d))
 
 
 def test_a_night_stopped_between_two_gates_lists_the_pr_no_gate_saw(lots, monkeypatch):
@@ -436,7 +436,81 @@ def test_a_night_stopped_between_two_gates_lists_the_pr_no_gate_saw(lots, monkey
         nq.run(settings(), runner=Fake(turns=[done(11, 12, 13)]), quota=quota(40.0), now=lambda: NOW)
     text = "\n".join(nq.render_digest(nq.latest_digest()[1]))
     assert "acme/lab#11: merges off" in text and "acme/lab#11: pushed" not in text
-    assert all(f"acme/lab#{n}: pushed by wi-a, which was done: never gated" in text for n in (12, 13))
+    assert "acme/lab#13: pushed by wi-a, which was done: never gated" in text
+    assert "acme/lab#12: its gate started" in text and "whether it merged" in text and "acme/lab#12: pushed" not in text
+
+
+def test_a_run_killed_outright_in_a_gate_does_not_say_its_pr_was_never_gated(lots, monkeypatch):
+    seen = []
+
+    def gate(p, lot, lr, st, runner):
+        seen.append("\n".join(nq.render_digest(nq.latest_digest()[1])))
+        return {**p, "state": "merged", "why": "", "head": "f" * 40}
+    monkeypatch.setattr(nightgate, "gate_pr", gate)
+    d = nq.run(settings(), runner=Fake(turns=[done(11, 12), done()]), quota=quota(40.0), now=lambda: NOW)
+    assert "acme/lab#11: its gate started" in seen[0] and "acme/lab#12: pushed by wi-a, which was done: never gated" in seen[0]
+    assert "acme/lab#12: its gate started" in seen[1] and "## Merged (1)" in seen[1]
+    assert [g["state"] for g in d["lots"][0]["gate"]] == ["merged", "merged"]   # each answer in its place
+
+
+def test_a_login_that_ended_after_a_done_lot_blocks_the_night(lots):
+    """The session said done with its PR pushed, then its login ended: gated, out of the queue, and the night waits."""
+    def turn(argv):
+        Fake(turns=[done(11)])(argv, None, 0)
+        return error_turn(api_error="no_credential", result="Not logged in · Please run /login")(argv)
+    fake = Fake(turns=[turn, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [r["state"] for r in d["lots"]] == ["done", "not_run"] and len(headless(fake)) == 1
+    assert d["stop"]["reason"] == "blocked" and "claude auth login" in d["stop"]["detail"]
+    assert [g["number"] for g in d["lots"][0]["gate"]] == [11] and queued() == ["wi-b"]
+
+
+@pytest.mark.parametrize("said", [{"api_error": "no_credential"}, {"api_error": "usage_limit_reached"}])
+def test_a_merge_that_failed_is_said_before_the_wall_the_lot_met(lots, said):
+    """Both stop the night: the one that asks for a look is its reason."""
+    def turn(argv):
+        Fake(turns=[done(11)])(argv, None, 0)
+        return error_turn(**said)(argv)
+    d = nq.run(merge_on(), runner=Fake(turns=[turn], ship={11: "failed"}), quota=quota(40.0), now=lambda: NOW)
+    assert (d["stop"]["reason"], d["stop"]["detail"]) == ("failure", "wi-a: a merge failed")
+    assert d["lots"][1]["state"] == "not_run" and queued() == ["wi-b"]
+
+
+def test_a_program_spared_on_a_doubt_is_said_in_the_digest(lots):
+    def turn(step, **kw):
+        def go(argv):
+            res = Fake(turns=[step])(argv, None, 0)
+            return nq.Result(res.rc, res.out, spared=["postgres"], **kw)
+        return go
+    d = nq.run(settings(), runner=Fake(turns=[turn(cont()), turn(done(11)), turn(done(12), timed_out=True)]),
+               quota=quota(40.0), now=lambda: NOW)
+    text = "\n".join(nq.render_digest(d))
+    assert text.count("left running, not stopped") == 3 and "postgres, postgres" not in text   # wi-b's twice: failed, lots
+    assert d["lots"][1]["why"].startswith("the turn passed its bound of 240 min; left running, not stopped")
+    assert "left_running" not in d["lots"][0]
+
+    def interrupted(argv):
+        exc = KeyboardInterrupt()
+        exc.spared = ["postgres"]
+        raise exc
+    with pytest.raises(KeyboardInterrupt):
+        nq.run(settings(), runner=Fake(turns=[interrupted]), quota=quota(40.0), now=lambda: NOW)
+    assert "not stopped" in nq.latest_digest()[1]["stop"]["detail"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the process tree, read in /proc")
+@pytest.mark.parametrize("how", ["bound", "interrupt"])
+def test_the_runner_gives_what_was_spared(tmp_path, monkeypatch, how):
+    monkeypatch.setattr(nq.proctree.Tree, "spared", lambda self: ["postgres"])
+    code = [sys.executable, "-c", "import time; time.sleep(60)"]
+    if how == "bound":
+        assert nq.default_runner(code, tmp_path, 1).spared == ["postgres"]
+        assert nq.default_runner([sys.executable, "-c", "pass"], tmp_path, 60).spared == ["postgres"]
+        return
+    monkeypatch.setattr(nq, "_wait", lambda p, timeout: (_ for _ in ()).throw(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt) as caught:
+        nq.default_runner(code, tmp_path, 60)
+    assert caught.value.spared == ["postgres"]
 
 
 def test_a_lot_that_ran_well_is_not_judged_on_its_words(lots):
@@ -764,9 +838,8 @@ def _rule_matches(rule, shell, command):
     ("gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'", True),
     ("gh -R acme/lab pr merge 12", True), ("gh --repo acme/lab pr merge 12", True), ("gh --repo=acme/lab pr merge", True),
     ("gh api /graphql -f query=x", True), ("gh api -X PATCH repos/acme/lab/git/refs/heads/main -f sha=x", True),
-    ("brain ship 12", True), ("brain ship --run", True), ("brain --project lab ship --run", True), ("brain views --pr", True),
-    ("brain --project lab ship 12", True), ("brain --project lab views --pr", True), ("brain views --pr --all", True),
-    ("brain --project lab decision answer ddr-2026-01-02-x 1", True), ("brain views --project lab", False),
+    ("brain ship 12", True), ("brain ship --run", True), ("brain views --pr", True),
+    ("brain views --pr --all", True), ("brain views --project lab", False),
     ("git -C ../lab push -u origin main", True),
     ("git -C ../lab push origin HEAD:refs/heads/main", True), ("git -C ../lab push origin claude/x:main", True),
     ("git -C ../lab push -u origin claude/lot", False), ("brain --project lab item show wi-1", False),
@@ -786,6 +859,10 @@ def _rule_matches(rule, shell, command):
     ("git -C ../lab commit -m 'we push the work to main now'", False), ("git commit -m 'merge: git push origin main'", False),
     ("brain --project lab journal add 'the brain decision answer we ship to main'", False),
     ("brain --project lab journal add 'brain ship --run took three PRs'", False),
+    # what the engine refuses by itself (tests/test_nightmark.py) is not guessed from a command's words
+    ("brain --project lab journal add 'we ship the reader' --date 2026-12-24", False),
+    ("/srv/brain/.venv/bin/python -m pytest -k ship tests", False),
+    ("/srv/brain/tools/log.sh 'we ship 12'", False),
     ("git push origin 'HEAD:refs/heads/main'", True), ("brain.exe ship 12", True),
     ("gh pr create --title 'Merge the two readers'", False), ("gh pr view 12 --json mergedAt", False),
     ("gh api repos/acme/lab/pulls/12 --jq .merged_at", False), ("git merge origin/main", False)])
@@ -794,14 +871,11 @@ def test_what_a_night_session_may_not_run_covers_every_way_to_merge(shell, comma
 
 
 @pytest.mark.parametrize("shell, command", [
-    ("Bash", "/opt/lab/.venv/bin/python -m brain ship 12"), ("Bash", ".venv/bin/python3.12 -m brain views --pr"),
-    ("Bash", "python3 -m brain ship --run"),
-    ("PowerShell", "C:/lab/.venv/Scripts/python.exe -m brain ship 12"),
-    ("Bash", "/usr/bin/git push origin main"), ("Bash", "/c/tools/brain.exe ship 12"),
+    ("Bash", "python3 -m brain ship --run"), ("PowerShell", "python3 -m brain ship --run"),
+    ("Bash", "/usr/bin/git push origin main"),
     ("PowerShell", "& 'C:/Program Files/Git/cmd/git.exe' push origin HEAD:main"),
-    ("Bash", "/usr/bin/gh pr merge 12"), ("Bash", "/usr/local/bin/brain ship 12"), ("PowerShell", "gh.exe pr merge 12"),
-    ("PowerShell", "& 'C:/Program Files/GitHub CLI/gh.exe' pr merge 12"),
-    ("PowerShell", "& 'C:/tools/brain.exe' ship 12")])
+    ("Bash", "/usr/bin/gh pr merge 12"), ("PowerShell", "gh.exe pr merge 12"),
+    ("PowerShell", "& 'C:/Program Files/GitHub CLI/gh.exe' pr merge 12")])
 def test_a_program_named_by_its_path_is_denied_too(shell, command):
     assert any(_rule_matches(r, shell, command) for r in nq.NO_MERGE)
 

@@ -112,11 +112,14 @@ _parse_option = decisions.parse_option
 
 def _one_writer(ddr: dict, before: dict | None) -> None:
     """The answers' one-writer rule (brain.answers.refusal) on an answer this command writes: in an agent's session,
-    only one this session's question tool captured; an answer the record already held passes as it is."""
+    only one this session's question tool captured; an answer the record already held passes as it is. In a night's
+    session, none (brain.nightmark)."""
     ans = ddr.get("answer") if isinstance(ddr, dict) and isinstance(ddr.get("answer"), dict) else None
     if not ans or ans == (before or {}).get("answer"):
         return   # no answer written (a record that is no mapping fails its schema later)
-    why = answers.refusal(str(ddr.get("id") or ""), list(ans.get("choices") or []), str(ans.get("other") or ""))
+    from .. import nightmark
+    why = nightmark.refusal("the owner's answer to a decision") or \
+        answers.refusal(str(ddr.get("id") or ""), list(ans.get("choices") or []), str(ans.get("other") or ""))
     if why:
         raise SystemExit(f"brain: {why}")
 
