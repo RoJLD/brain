@@ -197,7 +197,8 @@ CATALOGUE: tuple[Automation, ...] = (
                     "release apply (release-apply's gesture) does too, after an install"),
     Automation("session-archive", "archive a finished session", "session", "auto", "ask",
                ("Remote Control off first, under the guard's archive case (wi-brain-guard-rc-archive): a session "
-                "the caller started, its turn finished, or the caller's predecessor at a hand-over",
+                "the caller started, its turn finished, or the caller's predecessor at a hand-over; with config.json "
+                "automation.archive_scope at chain, also one a coordinator the caller relieved started",
                 "its PRs merged and its worktree clean (the definition of done), none of its children blocking"),
                note="brain.guards.archive checks the family, the turn, the children, the PRs and the folder (the "
                     "Remote Control off is set_remote_control's own case, and the app refuses an archive while it is "

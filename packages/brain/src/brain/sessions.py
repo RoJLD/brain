@@ -60,12 +60,15 @@ from . import acks, paths, secretscan, stateio, transcript
 HOST_ENV = "CLAUDE_CODE_HOST_SESSION_ID"
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
 APP_GLOB = "Claude-Data/*/claude-code-sessions/*/*"
+APP_WORKTREES = "Claude-Data/*/git-worktrees.json"
 # The closed list of keys read from an app's session file (spec §3.1, §3.7): {our name: its key}; spawnedFrom's own
 # keys below. Every other key is never read, never copied.
 APP_KEYS = {"host_id": "sessionId", "session": "cliSessionId", "title": "title", "created": "createdAt",
             "active": "lastActivityAt", "archived": "isArchived", "turns": "completedTurns", "model": "model",
-            "effort": "effort", "branch": "branch", "detached": "lineageDetached"}
-SPAWN_KEYS = {"parent": "sessionId", "task": "taskId", "name": "name", "side": "sideSession"}
+            "effort": "effort", "branch": "branch", "detached": "lineageDetached", "exempt": "autoArchiveExempt",
+            "under": "displayParentSessionId", "remote": "sshConfig"}
+MARKS = ("exempt", "fork", "remote")   # read as there or not, whatever their shape: never their content
+SPAWN_KEYS = {"parent": "sessionId", "task": "taskId", "name": "name", "side": "sideSession", "fork": "userFork"}
 HOST_RE = re.compile(r"^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LOCAL_RE = re.compile(r"\blocal_[0-9a-f][0-9a-f-]{7,35}\b")
 MODEL_WINDOW = 1_000_000  # a master without a brief: the model's window (892k reached without compaction, §3.2)
@@ -177,6 +180,7 @@ def pick(data: dict) -> dict:
     if isinstance(prs, list):
         out["prs"] = len(prs)
     out["archived"] = bool(out.get("archived"))
+    out.update({k: out[k] is not False for k in MARKS if k in out})
     return {k: v for k, v in out.items() if isinstance(v, (str, int, float, bool))}
 
 
@@ -201,7 +205,8 @@ def app_work(host_id: str) -> dict | None:
     """What a session leaves open, from its own app file (the guard's archive case, brain.guards.archive):
     ``{prs: [(repo, number, state)], cwd}``, each PR's state as the app last saw it, upper case (OPEN, MERGED, CLOSED;
     '' when missing, and an entry that is not a mapping is ('', '', '')), ``cwd`` its folder ('' when missing),
-    ``folders`` its cwd and, when the file has one, its ``worktreePath`` (the folder the app removes); None
+    ``folders`` its cwd and, when the file has one, its ``worktreePath``, ``worktree`` that ``worktreePath`` alone, the
+    one folder the app removes with the session (None when the file has none, '' when it cannot be read); None
     when the file cannot be read, names another id, or its prs is not a list. Only these keys are read, never a text."""
     f = app_file(host_id)
     try:
@@ -220,7 +225,30 @@ def app_work(host_id: str) -> dict | None:
     folders = [cwd if isinstance(cwd, str) else ""]
     if wt is not None:   # the worktree the app removes, when it says so: checked too
         folders.append(wt if isinstance(wt, str) else "")
-    return {"prs": out, "cwd": folders[0], "folders": list(dict.fromkeys(folders))}
+    return {"prs": out, "cwd": folders[0], "folders": list(dict.fromkeys(folders)),
+            "worktree": None if wt is None else folders[-1]}
+
+
+def app_worktrees(host_id: str) -> tuple[list[str], bool]:
+    """(the worktrees the desktop app's own registers (``git-worktrees.json``, one per account folder) lease to a
+    session: what its archive may remove beside its app file's ``worktreePath``; whether that is all: False when a
+    register is there and cannot be read, or a row of it has a shape this engine does not know)."""
+    base = os.environ.get("LOCALAPPDATA")
+    out, whole = [], True
+    for f in sorted(Path(base).glob(APP_WORKTREES)) if base else []:
+        data = _read_json(f)
+        rows = data.get("worktrees") if isinstance(data, dict) else None
+        if not isinstance(rows, dict):
+            rows, whole = {}, False
+        for w in rows.values():
+            if not isinstance(w, dict) or not isinstance(w.get("leasedBy"), str):
+                whole = False
+            elif w["leasedBy"] == host_id:
+                if isinstance(w.get("path"), str) and w["path"].strip():
+                    out.append(w["path"])
+                else:
+                    whole = False
+    return out, whole
 
 
 def _stat(f: Path) -> list | None:
@@ -265,23 +293,28 @@ def app_cache() -> Path:
     return paths.brain_home() / "cache" / "sessions-app.json"
 
 
-def app_index(cached: bool = True) -> dict[str, dict] | None:
+def app_index(cached: bool = True, unread: list[str] | None = None) -> dict[str, dict] | None:
     """{host_id: picked keys} of every session the app has on this machine; None when the app is not here. A file is
     parsed again only when its size or mtime changed (:func:`app_cache`); ``cached=False`` (the guards) parses every
-    file and neither reads nor writes the cache."""
+    file and neither reads nor writes the cache. ``unread`` takes the name of each file that does not parse, that is
+    not of the session it is named after, or whose session another account folder holds too: the index may miss a
+    session, or who started it."""
     dirs = app_dirs()
     if not dirs:
         return None
     cache_f = app_cache()
     cache = _read_json(cache_f) if cached else None
     cache = cache if isinstance(cache, dict) else {}
-    fresh = {}
+    fresh, met = {}, set()
     for f in (f for d in dirs for f in sorted(d.glob("local_*.json"))):   # sorted: children started together keep
         # one order on every system (a directory lists in its own order on Linux)
         st = _stat(f)
         hit = _picked(f, st, cache) if st else None
         if hit:
             fresh[str(f)] = hit
+        if unread is not None and (f.stem in met or not hit or hit["meta"].get("host_id") != f.stem):
+            unread.append(f.name)
+        met.add(f.stem)
     if cached and fresh != cache:
         _write_json(cache_f, fresh)
     return {h["meta"]["host_id"]: h["meta"] for h in fresh.values() if h["meta"].get("host_id")}

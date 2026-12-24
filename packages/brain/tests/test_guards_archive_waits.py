@@ -139,3 +139,38 @@ def test_off_the_archive_case_reads_no_transcript(lab, monkeypatch):
     monkeypatch.setattr(asks, "of_session", lambda h: pytest.fail(f"read {h}'s transcript"))
     work(lab, K, prs=["MERGED"])
     assert passed(arc(lab, K))
+
+
+# --- an archive button under a real question: it passes the gate, never without a trace ---
+
+def offered(ask):
+    rec = wrap(ask)
+    rec["message"]["content"][0]["input"]["actions"] = [{"action": "archive"}]
+    return rec
+
+
+def test_a_real_question_above_the_archive_button_is_named_in_the_ledgers_row(lab, gate):
+    work(lab, K, prs=["MERGED"])
+    ask = "The deploy failed: do I roll it back, or archive?"
+    transcript(lab, K, offered(ask))
+    assert passed(arc(lab, K))
+    [row] = rows(lab)
+    assert (row["check"], row["case"]) == ("session-archive", "child")
+    assert f"its wrap-up asked « {ask} » above its archive button, unanswered" in row["reason"], row
+
+
+def test_the_plain_offer_of_the_archive_and_no_offer_leave_the_row_as_it_was(lab, gate):
+    work(lab, K, prs=["MERGED"])
+    for rec in (offered("Archive this session?"), wrap()):
+        transcript(lab, K, rec)
+        assert passed(arc(lab, K))
+        assert "asked" not in rows(lab)[-1]["reason"]
+
+
+def test_an_answer_relayed_by_message_clears_the_question_under_an_archive_button(lab, gate):
+    """What the refusal advises: relay the answer, and the question clears at the next wrap-up."""
+    work(lab, K, prs=["MERGED"])
+    relayed = {"type": "user", "turnOrigin": "peer", "isMeta": True, "timestamp": "2026-12-08T11:10:00Z",
+               "message": {"content": "Another Claude session sent a message: Ada says go"}}
+    transcript(lab, K, wrap("Je lance la v1 ?"), relayed, offered("Archive this session?"))
+    assert passed(arc(lab, K))
