@@ -31,8 +31,8 @@ waits on:
 :func:`waiting` reads the same transcript for a reader to whom a doubt is a question (the archive's chain,
 brain.guards; :class:`_Strict`): each question asked stays open until the owner's own message, signed as theirs, and a
 question tool's also until its own answer (never an error's, nor a dismissal's); another session's message answers
-nothing, nor does a later wrap-up; a question above the archive button waits; and the last message is read whatever the
-wrap-up says (:func:`message_question`). It says when the owner last spoke too.
+nothing, nor does a later wrap-up; a question above the archive button waits; and so does any question mark, outside
+code and links, in any text or recap since that message (:func:`questions_in`). It says when the owner last spoke too.
 
 The format is not a public API (brain.transcript): every field is read with a default, an unknown record skipped.
 
@@ -90,7 +90,6 @@ _ESCAPED_RE = re.compile(rb'"(?:type|name|tool_use_id)"\s*:\s*"[^"\\]*\\')
 _QUOTED_RE = re.compile(r"^ {0,3}(```|~~~)[^`\n]*\n(?:.*?\n)?? {0,3}\1|`[^`\n]*`|"
                         r"https?://[^\s)\]>]*[^\s)\]>?？.,;:!]", re.M | re.S)
 _SENTENCE_RE = re.compile(r"(?<=[?？])|(?<=[.!])\s+|\n")
-_OPTION_RE = re.compile(r"\s*(?:[-*+•|]|\**\(?(?:\d{1,3}|[A-Za-z])[.)])")   # a paragraph of options: a list, a table
 
 
 def _content(rec: dict):
@@ -168,18 +167,11 @@ def plain_offer(text: str) -> bool:
     return any(w.startswith("archiv") for w in words) and all(w in _OFFER_WORDS for w in words)
 
 
-def message_question(text: str, archive: bool = False) -> str:
-    """What a final message asks, '' when nothing: each line that ends on a question mark, wherever it stands (its
-    options, a table or a recommendation may follow), and each question of the last paragraph, read with the one above
-    the options it ends on; code and links left out. ``archive``: its wrap-up drew the archive button, so the plain
-    offer of it asks nothing."""
-    said = _QUOTED_RE.sub(" ", str(text or "")).strip()
-    parts = re.split(r"\n[ \t]*\n", said)
-    first = next((i for i in range(len(parts) - 1, 0, -1) if not _OPTION_RE.match(parts[i])), 0)
-    last = "\n".join(parts[first:])
-    ends = [ln for ln in said.splitlines() if ln.rstrip(" \t*_)»\"'").endswith(_QUESTION_END)]
-    found = dict.fromkeys(x.strip(" *_") for ln in (*ends, last) for x in _SENTENCE_RE.split(ln))
-    return " ".join(x for x in found if any(m in x for m in _QUESTION_END) and not (archive and plain_offer(x)))
+def questions_in(text: str, archive: bool = False) -> str:
+    """The sentences of ``text`` that hold a question mark, wherever they stand, each once, '' when none. ``archive``:
+    its wrap-up drew the archive button, so the plain offer of it asks nothing."""
+    said = dict.fromkeys(x.strip(" *_") for x in _SENTENCE_RE.split(text))
+    return " ".join(x for x in said if any(m in x for m in _QUESTION_END) and not (archive and plain_offer(x)))
 
 
 def offers_archive(inp: dict) -> bool:
@@ -229,6 +221,10 @@ class _Reader:
         self.turn_wrap, self.turn_archive, self.turn_offer, self.turn_real = False, False, "", None
         self.turn_text, self.turn_at = "", ""
 
+    def _says(self, text: str, at: str) -> None:
+        """A text of the turn: the last one is its message."""
+        self.turn_text, self.turn_at = text, at
+
     def take(self, rec) -> None:
         """:meth:`feed`, a record of an unexpected shape skipped."""
         if isinstance(rec, dict):
@@ -249,7 +245,7 @@ class _Reader:
                 if b.get("type") == "tool_use":
                     self._tool(b, at)
                 elif b.get("type") == "text" and str(b.get("text") or "").strip():
-                    self.turn_text, self.turn_at = str(b.get("text")), at
+                    self._says(str(b.get("text")), at)
 
     def _queued(self, att, at: str) -> None:
         """A message delivered while the session worked (an ``attachment`` record of type ``queued_command``, never a
@@ -351,7 +347,9 @@ class _Reader:
         if not waits:
             return None
         text = cut(" / ".join(dict.fromkeys(q["text"] for q in waits)))
-        return {**{k: v for k, v in waits[0].items() if k != "tool_use_id"}, "text": text}
+        # the newest one's time: brain queue done stamps what was asked before, and a new question is listed again
+        return {**{k: v for k, v in waits[0].items() if k != "tool_use_id"}, "text": text,
+                "at": max(q["at"] for q in waits)}
 
 
 class _Strict(_Reader):
@@ -368,16 +366,26 @@ class _Strict(_Reader):
     def _set(self, pending: dict | None) -> None:
         """A question asked; never an answer, which no wrap-up gives (:meth:`_spoke`)."""
         if pending:
-            self.open.append(pending)
+            self.open.append({**pending, "kind": "said"} if pending["kind"] == "closing" else pending)
 
     def _spoke(self, at: str) -> None:
         self.owner_at, self.spoken, self.turn_text = at, True, ""   # what was said before it is answered too
         self.open.clear()
 
+    def _says(self, text: str, at: str) -> None:
+        """Every text of the turn that holds a question mark counts, code and links taken out of each: a fence that one
+        leaves open hides no other."""
+        if any(m in text for m in _QUESTION_END):
+            self.turn_text, self.turn_at = f"{self.turn_text}\n\n{_QUOTED_RE.sub(' ', text)}", at
+
+    def _wrap(self, inp: dict, at: str) -> None:
+        """:meth:`_Reader._wrap`, its recap a text of the turn like another."""
+        super()._wrap(inp, at)
+        self._says(str(inp.get("recap") or ""), at)
+
     def _closing(self) -> str:
-        """What the turn's last message asks, whatever its wrap-up says, unless it is a question of its own again."""
-        q = message_question(self.turn_text, self.turn_archive)
-        return "" if any(_same_words(q, o["text"]) for o in self.open) else q
+        """What the turn's texts ask, whatever its wrap-up says."""
+        return questions_in(self.turn_text, self.turn_archive)
 
     def _spoken(self, rec: dict, origin: str) -> None:
         at = str(rec.get("timestamp") or "")

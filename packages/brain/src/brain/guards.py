@@ -2818,7 +2818,8 @@ def _ask_text(ask: dict, owner: str) -> str:
     """A question of brain.asks, as a refusal or a card says it."""
     from . import asks
     what = {"wrap-up": "the question of its wrap-up", "question": "its question tool, still open",
-            "closing": "the question that ends its last message"}.get(ask["kind"], "its question")
+            "closing": "the question that ends its last message",
+            "said": "a question in what it wrote"}.get(ask["kind"], "its question")
     return (f"{what}, « {asks.cut(ask['text'], 200)} » ({ask['at'][:16].replace('T', ' ')} UTC), has no answer from "
             f"{owner} since")
 

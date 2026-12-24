@@ -806,8 +806,8 @@ Control stays on). The case itself holds the conditions of the two gates below, 
 - a question, a pull request or a DDR that waits. Here each question asked stays open until the owner's own message,
   signed as theirs, and a question tool's also until its own answer, never an error's nor a dismissal's
   (`brain.asks.waiting`): another session's message answers nothing, nor does a later wrap-up. A question above the
-  archive button waits; and the last message is read whatever the wrap-up says: each line that ends on a question mark,
-  each question of its last paragraph, and of the one above when it ends on options;
+  archive button waits, and so does any question mark, outside code and links, in any text or recap since that message
+  (a rhetorical one too), but the plain offer of the archive under its button;
 - the owner's last message to it, a picture alone or an answer to a question tool included, less than an hour old
   (`OWNER_RECENT_S`), or not dated;
 - what it still has standing (`brain.standing`, its transcript): a proposal card unanswered (7 days, the app's limit; one
@@ -822,6 +822,8 @@ Control stays on). The case itself holds the conditions of the two gates below, 
 
 What a coordinator of the chain names a session is trusted, as in the other cases. What the case does not see:
 
+- a request without a question mark (« tell me whether I publish it ») is not seen: a session asks through its wrap-up's
+  `ask`;
 - a hand-over note over 512 KB, or that cannot be opened, is passed over, and the newest one alone is read;
 - commits never pushed, a detached HEAD's on no branch included: the guard judges what a worktree has not committed;
 - a coordinator known by its title only stops being one once retitled; and a coordinator that has itself handed over

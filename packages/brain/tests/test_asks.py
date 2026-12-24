@@ -218,7 +218,9 @@ def test_a_question_above_the_archive_button_waits_for_the_chain(projects):
     ("Done.\n\nArchive this session? Or publish the v2?", "Or publish the v2?"),
     ("Merged. Archive this session?", None),
     ("Merged.", None),
-    ("Was it slow? Yes: fixed.\n\nMerged.", None),
+    ("Was it slow? Yes: fixed.\n\nMerged.", "Was it slow?"),
+    ("I may publish the v2 now, or wait? I lean to waiting.\n\nMerged.", "I may publish the v2 now, or wait?"),
+    ("Which one?\n- the blue one\n- the red one\n\nTell me.", "Which one?"),
     ("Merged.\n\nSee https://x.test/a?b=1 and `what?`.", None),
     ("Merged.\n\n```\nwhat?\n```", None),
     ("Which one do I keep?\n\n1. The blue one.\n\n2. The red one.", "Which one do I keep?"),
@@ -227,15 +229,43 @@ def test_a_question_above_the_archive_button_waits_for_the_chain(projects):
     ("```cmd```\n\nDo I roll it back?\n\nThe errors go on.", "Do I roll it back?"),
     ("Do I roll it back? Choose one:\n\n- now\n\n- later", "Do I roll it back?"),
     ("Do I roll it back? Choose one:\n\n**A.** now\n\nB) later\n\n| c | d |", "Do I roll it back?"),
-    ("Was it slow? Yes: fixed.\n\nMerged.\n\n- one\n- two", None),
+    ("Was it slow? Yes: fixed.\n\nMerged.\n\n- one\n- two", "Was it slow?"),
     ("Do I merge https://github.com/o/r/pull/12?", "Do I merge ?"),
     ("Do I merge [#12](https://github.com/o/r/pull/12)?", "Do I merge [#12]( )?"),
 ])
-def test_the_last_paragraph_is_read_whatever_the_wrap_up_says(projects, text, ask):
+def test_any_question_mark_counts_whatever_the_wrap_up_says(projects, text, ask):
     assert waits(projects, owner("x"), offer(ARCHIVE_ONLY), said(text)) == ask
     if "Archive" not in text:
         assert waits(projects, owner("x"), wrap(), said(text)) == ask
         assert waits(projects, peer(), said(text)) == ask
+
+
+def test_every_text_of_the_turn_is_read_for_the_chain(projects):
+    """Not its last message alone: whatever was said since the owner's last message."""
+    ask, tool = said("Do I publish the v2?"), [call(tid="t1"), result("t1")]
+    assert waits(projects, owner("x"), ask, *tool, said("Done.")) == "Do I publish the v2?"
+    assert waits(projects, owner("x"), ask, wrap(), said("Voil\u00e0.")) == "Do I publish the v2?"
+    assert waits(projects, owner("x"), ask, offer(ARCHIVE_ONLY), said("Archive this session?")) == "Do I publish the v2?"
+    assert waits(projects, owner("x"), ask, *tool, said("Done."), peer(), said("Merged.")) == "Do I publish the v2?"
+    assert waits(projects, owner("x"), ask, *tool, queued("human", "yes"), said("Done.")) is None
+    assert waits(projects, owner("x"), wrap("Go?"), said("**Go?**")) == "Go?"   # said again, shown once
+
+
+@pytest.mark.parametrize("rec", [
+    wrap(recap="Merged. Do I tag it? The notes are ready."),
+    {**offer(ARCHIVE_ONLY), "message": {"content": [{"type": "tool_use", "id": "w1", "name": WRAP, "input": {
+        "ask": "Archive this session?", "actions": [ARCHIVE_ONLY], "recap": "Merged. Do I tag it?"}}]}},
+])
+def test_a_question_in_a_recap_is_read_for_the_chain(projects, rec):
+    assert waits(projects, owner("x"), rec, said("Done.")) == "Do I tag it?"
+    assert asks.read([owner("x"), rec, said("Done.")]) is None   # the gate's reading, as before
+
+
+def test_a_fence_one_text_leaves_open_hides_no_other_text(projects):
+    """Code is taken out of each text, never across two."""
+    cut, ask = said("Is it whole? The log:\n```\nline"), said("Do I publish it? Say so.\n\n```\nls\n```")
+    assert waits(projects, owner("x"), cut, call(tid="t1"), result("t1"), ask) == "Is it whole? Do I publish it?"
+    assert waits(projects, owner("x"), said("The log:\n```\nwhat?\n```"), said("Done.")) is None
 
 
 def test_a_closing_offer_of_the_archive_without_its_button_is_a_question_for_the_chain(projects):
@@ -474,6 +504,19 @@ def test_a_real_question_above_the_archive_button_stays_in_the_queue(projects, b
     write(projects / "s2.jsonl", [owner("x"), offer(ARCHIVE_ONLY)])
     for _ in range(2):   # read, then cached
         assert [(r["session"], r["text"], r["offer"]) for r in asks.recent(7)] == [("s1", ROLL_BACK, True)]
+
+
+def test_a_new_question_above_the_button_is_listed_though_an_earlier_one_was_done(projects, brain_home):
+    """brain queue done stamps a question by its session and its time: two that wait are the newest one's."""
+    from brain import queue
+    first = [owner("x"), wrap("Go?", at="2026-12-08T11:04:00Z")]
+    f = write(projects / "s1.jsonl", first)
+    [row] = queue.session_asks(stamps={})
+    done = {row["id"]: "2026-12-08T11:10:00Z"}
+    assert queue.session_asks(stamps=done) == []
+    write(f, [*first, notice(), offer(ARCHIVE_ONLY, ask=ROLL_BACK, at="2026-12-08T11:20:00Z")])
+    [row] = queue.session_asks(stamps=done)
+    assert ROLL_BACK in row["text"] and row["at"] == "2026-12-08T11:20:00Z"
 
 
 def test_a_cache_entry_of_another_shape_is_read_again(projects, brain_home):

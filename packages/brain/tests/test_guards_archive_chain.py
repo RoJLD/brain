@@ -418,7 +418,7 @@ def test_the_last_paragraphs_question_holds_whatever_the_wrap_up_says(chain):
     transcript(chain, K, wrap(), last)
     f = chain.cwd / "claude-config" / "projects" / "E--lab" / f"{CLI[K]}.jsonl"
     f.write_text("".join(f.read_text(encoding="utf-8").splitlines(keepends=True)[:-1]), encoding="utf-8")
-    held(chain, "« Shall I publish the v2? »")
+    held(chain, "a question in what it wrote, « Shall I publish the v2? »")
 
 
 @pytest.mark.parametrize("age_s,holds", [(60, True), (3540, True), (3660, False), (-600, True), (None, True)])
