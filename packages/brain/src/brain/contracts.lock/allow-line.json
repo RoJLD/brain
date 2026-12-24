@@ -1,0 +1,29 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "checks": [
+   "critical",
+   "wave_quota",
+   "warn"
+  ],
+  "keys": [
+   "v",
+   "kind",
+   "at",
+   "machine",
+   "account",
+   "checks",
+   "reason",
+   "sig"
+  ],
+  "kind": "allow",
+  "lift_keys": [
+   "at",
+   "until"
+  ],
+  "namespace": "brain-allow"
+ },
+ "v": 1,
+ "where": "a line of the account's lift of the usage guard, streams/allow/owner.jsonl on a machine's branch machines/<machine> (brain.allow/v1)"
+}

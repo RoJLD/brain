@@ -68,7 +68,10 @@ USAGE = """\
                  hours (default 2; 0 ends it), run in their own terminal (the guards refuse it to a session): it lifts
                  the memory and session caps (memory, sessions, brainstorms), or each --check named (critical, warn
                  too; the wave quota gate's streams, wave_quota), never a stale quota reading; each allow and its end
-                 are written to the guards ledger
+                 are written to the guards ledger. It holds on this machine; with config.json usage.guard.allow_scope
+                 "account", its quota checks (critical, warn, wave_quota) and --hours 0 hold on the brain's other
+                 machines too (brain.accountlift: a signed line of the seat stream, 24 hours at most), and it says
+                 which machines will see it, or why it could not be sent
 """
 
 
@@ -132,17 +135,37 @@ def _governor(args, root: Path) -> int:
     if args.what == "allow":
         if args.hours is not None and args.hours < 0:
             raise SystemExit("brain: --hours is 0 or more")
+        hours, said = args.hours if args.hours is not None else governor.ALLOW_HOURS, None
         try:
-            rec = governor.allow(args.hours if args.hours is not None else governor.ALLOW_HOURS, args.reason or "",
-                                 checks=args.check)
+            if _allow_scope() == "account":
+                from .. import accountlift
+                rec, said = accountlift.allow(str(Path.cwd()), hours, args.reason or "", args.check)
+            else:
+                rec = governor.allow(hours, args.reason or "", checks=args.check)
         except (ValueError, OSError) as exc:   # a check it does not lift, --check with --hours 0, a locked file
             raise SystemExit(f"brain: {exc}") from None
-        print(cost.as_json(rec) if args.json else f"usage guard lifted for {', '.join(rec['checks'])} until "
-              f"{rec['until']} ({governor.allow_file()})" if rec else "usage guard override ended")
+        if said and args.json:
+            print(cost.as_json({**rec, "account": said}))
+            return 0
+        # with the account's scope, its checks are said on a line of their own, with the end that is applied
+        held = [c for c in rec.get("checks", []) if not (said and c in governor.ACCOUNT)]
+        if held or not said or not rec:
+            print(cost.as_json(rec) if args.json else f"usage guard lifted for {', '.join(held)} until "
+                  f"{rec['until']} ({governor.allow_file()})" if rec else "usage guard override ended")
+        if said:
+            print(accountlift.told(said, hours))
         return 0
     rep = governor.report(str(Path.cwd()))
     print(cost.as_json(rep) if args.json else "\n".join(governor.render(rep)))
     return 0
+
+
+def _allow_scope() -> str:
+    """config.json's usage.guard.allow_scope; the default when it cannot be read: nothing holds the owner's allow."""
+    try:
+        return governor.settings(str(Path.cwd()))["limits"]["allow_scope"]
+    except (Exception, SystemExit):
+        return governor.DEFAULTS["allow_scope"]
 
 
 def register(sub, ctx) -> None:
