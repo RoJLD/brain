@@ -606,9 +606,11 @@ def own(c: Claim, seat: str, session: str) -> bool:
 
 
 def _elsewhere(c: Claim, seat: str) -> str:
-    """What releases a claim another place holds: from this machine, the line that takes its seat; else its lease."""
+    """What releases a claim another place holds: from this machine, the line that takes its seat; else its lease. The
+    holder is another writer's text: it goes into a command to paste only once it is a seat whole."""
+    from .seat import SEAT_RE
     there, here = c.seat.split("/"), seat.split("/")
-    if len(there) == 3 and there[0] == here[0]:
+    if SEAT_RE.fullmatch(c.seat) and there[0] == here[0]:
         return f"`BRAIN_SEAT={'/'.join(there[1:])} brain claim {c.item} --release` releases it from this machine"
     return "brain claim --break, once its lease has run out"
 

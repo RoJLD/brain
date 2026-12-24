@@ -376,6 +376,14 @@ def test_a_release_refused_names_the_line_that_works(remote):
     assert "BRAIN_SEAT" not in str(exc.value)
 
 
+@pytest.mark.parametrize("holder", ["box1/cursor/x;rm -rf .", "box1/cursor/$(id)", "box1/cur sor/ide", "box1/cursor/",
+                                    "box1/cursor/ide\n"])
+def test_the_line_a_refusal_names_never_carries_what_is_no_seat(holder):
+    """A claim is another writer's text: only a seat goes into a command to paste."""
+    said = claims._elsewhere(claims.Claim("lab", "wi-a", holder), A)
+    assert said == "brain claim --break, once its lease has run out"
+
+
 def test_a_lot_is_all_or_none_whatever_fails_after_its_first_item(remote, monkeypatch):
     a, _, bare = remote
     claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, now=T0)

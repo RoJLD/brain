@@ -258,11 +258,13 @@ def session_login(env: Mapping) -> str:
     if provenance.provider_from_env(env):
         return ""
     own = mark(env.get("CLAUDE_CODE_ACCOUNT_UUID"))
-    if own:
-        return own if not _unnamed(env) or own == cli_login() else ""
-    if env.get("CLAUDE_CODE_ENTRYPOINT") not in CLI_ENTRIES or any(env.get(k) for k in OWN_CREDENTIALS):
+    if own and not _unnamed(env):
+        return own
+    if any(env.get(k) for k in OWN_CREDENTIALS):   # a CLI on a key of its own, one started in an app's session too
         return ""
-    return cli_login()
+    if own:
+        return own if own == cli_login() else ""
+    return cli_login() if env.get("CLAUDE_CODE_ENTRYPOINT") in CLI_ENTRIES else ""
 
 
 def keeper(login: str, seats: list[Seat]) -> Seat | None:

@@ -835,8 +835,11 @@ def inbox_file() -> Path:
 
 def save_inbox(st: stream.Store, b: Board, root: Path | None, fetch_minutes: int = stream.FETCH_MINUTES) -> None:
     """The headers of every message not handled (never a body), for the SessionStart hook: per store, with the
-    store's root and fetch period (0: the hook starts no fetch)."""
+    store's root and fetch period (0: the hook starts no fetch). Beside the newest of them, the message each replies
+    to, handled or older: :func:`notice` tells by it the answer to a session's own question."""
     rows = sorted((m for m in b.messages.values() if m.state != "handled"), key=_order)[-INBOX_MAX:]
+    kept = {m.id for m in rows}
+    rows += [b.messages[i] for i in sorted({str(m.rec.get("reply_to") or "") for m in rows} - kept) if i in b.messages]
     try:
         data = json.loads(inbox_file().read_text(encoding="utf-8"))
         data = data if isinstance(data, dict) and data.get("v") == 1 else {}

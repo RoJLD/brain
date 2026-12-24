@@ -160,6 +160,8 @@ def test_a_session_the_apps_file_does_not_name_is_on_an_account_not_known(box, t
     assert picked(unnamed) == ("lab", "default") and seat.notice(unnamed) == []
     login(WORK)
     assert picked(unnamed) == ("work", "account")
+    for own in seat.OWN_CREDENTIALS:   # a CLI on a key of its own is on neither account
+        assert picked({**unnamed, own: "x"}) == ("lab", "default"), own
     login()
     assert picked(unnamed) == ("lab", "default")
 
@@ -425,6 +427,9 @@ def test_the_doctor_and_the_launch_say_it_too(box, monkeypatch):
         f"brain seat set @ACCOUNT --login {seat.mark(OTHER)}", f"brain seat set @ACCOUNT --login {seat.mark(OTHER)} --apply"]
     login(OTHER)
     assert "--login cli" in launched({}).commands[0]   # the owner's own terminal
+    seats(box, {"account": "work", "default": True}, {"account": "home", "login": seat.mark(HOME)})
+    step = launched(app(OTHER))   # the default keeps none: it reads as before, and may be this account's
+    assert (step.state, step.line, step.commands) == (launch.DONE, "box1/claude-code/work, box1/claude-code/home", [])
     monkeypatch.setattr(seat, "cli_login", lambda: pytest.fail("the login file read"))
     seats(box, {"account": "work", "default": True}, {"account": "home"})
     for env in (app(OTHER), TERMINAL, {}):   # no seat keeps an account: done, as before, and nothing more is read

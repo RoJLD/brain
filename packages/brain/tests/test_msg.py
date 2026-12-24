@@ -442,6 +442,30 @@ def test_the_answer_to_a_sessions_own_question_reaches_it_whatever_its_seat_beca
         assert msg.notice()[0].startswith("Messages: 1 open")
 
 
+def test_the_notice_tells_the_answer_once_its_question_is_handled_or_old(fleet, monkeypatch):
+    """The usual way: the other side replies, then acks the question. The cache keeps, beside its newest messages, the
+    question each of them replies to."""
+    from brain import seat
+    fleet.key("alpha")
+    fleet.key("beta")
+    monkeypatch.setattr(msg, "INBOX_MAX", 1)   # the question is older than what the cache holds
+    with fleet.on("alpha", session="s-asks"):
+        asked = fleet.send(["machine:beta"], subject="which port", kind="question")
+    for sent in ({"subject": "8080", "kind": "answer"}, {"kind": "status", "status": "handled"}):
+        with fleet.on("beta", session="s-beta"):
+            stream.fetch(fleet.store())
+            fleet.send(["seat:alpha/claude-code/main"], reply_to=asked["id"], **sent)
+        with fleet.on("alpha", session="s-asks"), monkeypatch.context() as moved:
+            moved.setattr(seat, "current", lambda *a, **k: (seat.Seat("alpha", "claude-code", "second"), "account"))
+            st = fleet.store()
+            stream.fetch(st)
+            b = msg.board(st)
+            assert [m.rec["subject"] for m, _ in msg.inbox(b, msg.me())] == ["8080"]
+            msg.save_inbox(st, b, fleet.root)
+            assert msg.notice()[0].startswith("Messages: 1 open")   # the answer alone is counted
+    assert b.messages[asked["id"]].state == "handled"
+
+
 def test_a_line_on_a_machine_branch_that_names_another_machine_is_refused(fleet):
     fleet.key("alpha")
     fleet.key("beta")
