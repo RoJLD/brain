@@ -7,7 +7,8 @@ section: Fixes
 - What a night lot's turn leaves running is stopped once the turn has ended, not only when it passes its bound: a tool left
   in the background ran on beside the next lot. It has 630 seconds to end by itself first, so that the jobs the engine
   starts at a session's end (the memory's sync) are not cut, and the digest names the programs stopped. A stack the lot brought
-  up stays: on Linux whatever its start command, on Windows the program of one declared `detach: true`. On Linux a program that moved to a session of its own is
+  up stays: on Linux whatever its start command left in a session of its own, on Windows the program of one declared
+  `detach: true`. On Linux a program that moved to a session of its own is
   found by a mark in its environment; on macOS only the child's process group is seen.
 - A turn that ended is no longer held to its bound by a program it left with its output open.
 - A lot interrupted after its session said it was done is not run again, and its PRs are listed.

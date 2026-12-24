@@ -18,8 +18,9 @@ under the child ends with a kill too.
 
 A program that leaves the child's process group for a session of its own (Claude Code's shell tool starts each command so)
 is still the child's: on Linux every program of the tree carries a mark in its environment, :data:`MARK`, read back in
-/proc. One that clears its environment is lost once the child ended, and elsewhere (macOS) the process group is all there
-is to see. What is meant to outlive the tree is started without the mark (:func:`unmarked`: a stack, brain.stacks).
+/proc. What is meant to outlive the tree is started without the mark (a stack, brain.stacks) and in a session of its own:
+it is spared even while the command that started it runs. So is a program that cleared its environment and left the group.
+Elsewhere (macOS) the process group is all there is to see, and at the bound the child's descendants.
 
 A signal that arrives while the child starts waits until it can be stopped: raised inside Popen, before the child's
 pid is known, Ctrl+C would leave a suspended child that no one can resume nor end.
@@ -150,12 +151,13 @@ class Tree:
         return sorted(names - {"conhost.exe"} or names, key=str.lower)
 
     def _kill_posix(self) -> None:
-        """The group while the child holds its number, then each process that carries the mark; without a mark (macOS),
-        the group even once the child has ended, since one it started may live on. Closed: nothing is sent."""
+        """The group while the child holds its number, then each process that carries the mark: a descendant without it
+        that left the group is a stack's. Without a mark (macOS), the group even once the child has ended, since one it
+        started may live on, and every descendant. Closed: nothing is sent."""
         if self._closed:
             return
         if self.child.returncode is None or not self._mark:
-            under = descendants(self.child.pid) if self.child.returncode is None else []
+            under = descendants(self.child.pid) if self.child.returncode is None and not self._mark else []
             with contextlib.suppress(OSError):
                 os.killpg(self.child.pid, signal.SIGKILL)
             for pid in under:

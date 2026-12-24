@@ -128,10 +128,9 @@ def _no_window() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _env(extra: dict | None) -> dict:
-    """This process's environment and ``extra``, without the mark of a bounded run (brain.proctree): a stack brought up
-    in a night's lot outlives the lot, whatever its start command leaves running."""
-    return {**proctree.unmarked(os.environ), **(extra or {})}
+def _env(extra: dict | None) -> dict | None:
+    """This process's environment and ``extra``, a variable it gives as None taken out; None without ``extra``."""
+    return {k: v for k, v in {**os.environ, **extra}.items() if v is not None} if extra else None
 
 
 def _run(argv: list[str], cwd: Path | None, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
@@ -382,6 +381,9 @@ def _start(s: Stack, deadline: float) -> str:
     if not argv:
         return f"start command not found: {s.start[0]}"
     env = _open_secrets(s)
+    held = bool(env)
+    if proctree.MARK in os.environ:   # a stack outlives the night's lot that brings it up: started without its mark
+        env = {**env, proctree.MARK: None}
     if s.detach:
         try:
             if env:
@@ -394,7 +396,6 @@ def _start(s: Stack, deadline: float) -> str:
             env = {}
         return ""
     left = max(deadline - _clock(), 1.0)
-    held = bool(env)
     code, out = _run(argv, s.cwd, left, env) if env else _run(argv, s.cwd, left)
     env = {}
     if code is None:

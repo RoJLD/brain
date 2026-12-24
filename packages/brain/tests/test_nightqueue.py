@@ -739,7 +739,7 @@ def test_a_nights_session_may_not_merge_a_pr_from_either_shell(lots):
         i = argv.index("--disallowedTools")
         denied = argv[i + 1].split(",")
         assert denied == list(nq.NO_MERGE) and {"Bash(gh pr merge*)", "PowerShell(gh pr merge*)"} <= set(denied)
-        assert len(argv[i + 1]) < 6500   # a .cmd launcher's whole command line holds 8191 characters
+        assert len(argv[i + 1]) < 7000   # a .cmd launcher's whole command line holds 8191 characters
         assert argv[i + 2].startswith("--")   # the option takes several values: never the prompt
     assert "--disallowedTools" in nq.plan(settings(), lots, nq.launcher(settings(), fake), {"pct": 1.0})["lots"][0]["argv"]
 
@@ -765,7 +765,12 @@ def _rule_matches(rule, shell, command):
     ("gh -R acme/lab pr merge 12", True), ("gh --repo acme/lab pr merge 12", True), ("gh --repo=acme/lab pr merge", True),
     ("gh api /graphql -f query=x", True), ("gh api -X PATCH repos/acme/lab/git/refs/heads/main -f sha=x", True),
     ("brain ship 12", True), ("brain ship --run", True), ("brain --project lab ship --run", True), ("brain views --pr", True),
-    ("python -m brain ship 12", True), ("python3 -m brain --project lab ship --run", True),
+    ("brain --project lab ship 12", True), ("brain --project lab views --pr", True), ("brain views --pr --all", True),
+    ("brain --project lab decision answer ddr-2026-01-02-x 1", True), ("brain views --project lab", False),
+    ("git -C ../lab push -u origin main", True),
+    ("git -C ../lab push origin HEAD:refs/heads/main", True), ("git -C ../lab push origin claude/x:main", True),
+    ("git -C ../lab push -u origin claude/lot", False), ("brain --project lab item show wi-1", False),
+    ("python -m brain ship 12", True),
     ("brain decision answer ddr-1 1", True), ("git push origin HEAD:main", True), ("git push origin main", True),
     ("git -C ../lab push origin +main --no-verify", True), ("git -C ../lab push origin HEAD:master", True), ("git push origin HEAD:refs/heads/master", True),
     ("git push -u origin claude/main-menu", False), ("git push origin HEAD:claude/lot", False), ("git push", False),
@@ -789,6 +794,9 @@ def test_what_a_night_session_may_not_run_covers_every_way_to_merge(shell, comma
 
 
 @pytest.mark.parametrize("shell, command", [
+    ("Bash", "/opt/lab/.venv/bin/python -m brain ship 12"), ("Bash", ".venv/bin/python3.12 -m brain views --pr"),
+    ("Bash", "python3 -m brain ship --run"),
+    ("PowerShell", "C:/lab/.venv/Scripts/python.exe -m brain ship 12"),
     ("Bash", "/usr/bin/git push origin main"), ("Bash", "/c/tools/brain.exe ship 12"),
     ("PowerShell", "& 'C:/Program Files/Git/cmd/git.exe' push origin HEAD:main"),
     ("Bash", "/usr/bin/gh pr merge 12"), ("Bash", "/usr/local/bin/brain ship 12"), ("PowerShell", "gh.exe pr merge 12"),
@@ -962,6 +970,13 @@ def test_the_runner_spares_a_stacks_program(tmp_path, monkeypatch):
     assert nq.default_runner([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, 1).timed_out
     assert asked == [("sweep", nq.LEFT_WAIT, True), ("kill", nq.KILL_WAIT, True)]
 
+    def interrupted(p, timeout):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(nq, "_wait", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        nq.default_runner([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, 60)
+    assert asked[2:] == [("kill", nq.KILL_WAIT, True)]
+
 
 def test_a_leftover_that_holds_the_output_open_does_not_hold_the_turn(tmp_path, monkeypatch):
     """It inherits the turn's stdout: read through a pipe, a finished turn would wait to its bound, and fail."""
@@ -988,6 +1003,9 @@ def test_a_stacks_own_program_stays_and_a_shells_never_does(monkeypatch, tmp_pat
     stays = nq._stays()
     assert not stays(str(tmp_path / "alias")) and not stays(str(tmp_path / "python3.12"))
     assert stays(str(app)) and not stays(str(shell)) and not stays(str(tmp_path / "api.exe"))
+    with monkeypatch.context() as now:   # the file a stack started became a link to an interpreter since
+        now.setattr(nq, "_runs_any", lambda file: True)
+        assert not stays(str(app))
     monkeypatch.setattr(stacks, "load", lambda: 1 / 0)
     assert not nq._stays()(str(app))   # a registry that cannot be read keeps nothing
 

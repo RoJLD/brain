@@ -104,19 +104,26 @@ QUEUE_LOCK, QUEUE_LOCK_TTL, QUEUE_LOCK_WAIT = "night-queue", 30, 30   # seconds;
 # merge, its -R before either word or none; gh api on a pull's /merge, a repo's /merges, its main branch, and graphql, which
 # can read a merge from a file; brain ship, which queues for the merger or is it, brain decision answer and brain views
 # --pr, which merge their own PR; a push to the main branch. A rule reads the command's whole text, a PR's body included: each
-# starts with the program and names its options, so that no ordinary command is refused for what it says, and some
-# spellings get past (a variable, an alias, a script, brain --project X ship 12). The gate flags a merged PR that the
-# lot's result names
+# starts with the program and names its options, so that ordinary work is not refused for its words, and some spellings
+# get past (a quoted « main », git.exe, a variable, an alias, a script). wi-brain-night-session-marker closes them. The gate
+# flags a merged PR that the lot's result names
 _GH = [" pr merge*", " -R* pr merge*", " --repo* pr merge*", " pr -R* merge", " pr -R* merge *", " pr --repo* merge",
        " pr --repo* merge *", " api *pulls/*/merge*", " api */merges*", " api *git/refs/heads/main*",
        " api *git/refs/heads/master*", " api *graphql*"]
-_BRAIN = [" ship*", " decision answer*", " views --pr*", " --project * ship --run"]
-_GIT = [f" push*{form}" for b in ("main", "master") for form in (f" {b}", f" {b} *", f":{b}*", f"+{b}*", f"heads/{b}*")] + \
-    [f" -C * push origin {sign}{b}*" for b in ("main", "master") for sign in ("", "+", "HEAD:")]
-_PROGRAMS = {"Bash": ("/*/gh*", "/*/brain*", "/*/git*"), "PowerShell": ("& *gh.exe*", "& *brain.exe*", "& *git.exe*")}
-NO_MERGE = tuple(f"{shell}({program}{rest})" for shell, (gh, brain, git) in _PROGRAMS.items() for programs, rests in (
-    (("gh", "gh.exe", gh), _GH), (("git", git), _GIT),
-    (("brain", "brain.exe", "python -m brain", "python3 -m brain", brain), _BRAIN)) for program in programs for rest in rests)
+_BRAIN = [" ship*", " decision answer*", " views --pr", " views --pr *"]
+_BRAIN_OF = [f" --project * {verb}" for verb in ("ship --run", "decision answer ddr-*", "views --pr")] + \
+    [f" --project * ship *{n}" for n in range(10)]   # its last word a PR's number: a text ends with its quote
+_GIT = [f" push*{form}" for b in ("main", "master") for form in (f" {b}", f" {b} *", f":{b}*", f"+{b}*", f"heads/{b}*")]
+_GIT_C = [f" -C * push* origin {ref}" for b in ("main", "master") for ref in (f"{b}*", f"+{b}*", f"*:{b}", f"*heads/{b}")]
+_ALIKE = ((("git",), _GIT_C), (("brain",), _BRAIN_OF))
+_DENIED = {"Bash": ((("gh", "gh.exe", "/*/gh*"), _GH), (("git", "/*/git*"), _GIT),
+                    (("brain", "brain.exe", "/*/brain*", "python -m brain", "python3 -m brain", "*/python* -m brain"), _BRAIN),
+                    *_ALIKE),
+           "PowerShell": ((("gh", "gh.exe", "& *gh.exe*"), _GH), (("git", "& *git.exe*"), _GIT),
+                          (("brain", "brain.exe", "& *brain.exe*", "python -m brain", "*python.exe* -m brain"), _BRAIN),
+                          *_ALIKE)}
+NO_MERGE = tuple(f"{shell}({program}{rest})" for shell, denied in _DENIED.items() for programs, rests in denied
+                 for program in programs for rest in rests)
 
 
 class NightError(RuntimeError):
