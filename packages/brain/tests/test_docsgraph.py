@@ -164,6 +164,58 @@ def test_a_cited_node_that_a_generator_took_over_is_not_removed(repo, make_repo)
                                                                                                      "docs/other.md"]
 
 
+def test_a_cited_node_a_generator_handed_back_is_not_created(repo, make_repo):
+    """wi-brain-doc-stale-removed-node: a node that only moves from a generated file to a hand file is no change."""
+    work, gen = "notes/graph/nodes/work.yaml", "notes/graph/nodes/_generated_projects.yaml"
+    only_a = "".join(x for x in WORK.splitlines(True) if "wi-b" not in x)
+    line_b = next(x for x in WORK.splitlines(True) if "wi-b" in x)
+    guide = FILES["docs/guide.md"] + "\nwritten while a generator held wi-b\n"
+    base = make_repo.commit(repo, {work: only_a, gen: line_b, "docs/guide.md": guide}, D2)
+    new = make_repo.commit(repo, {work: WORK, gen: "# none\n"}, D3)
+    cat = _cat(repo)
+    assert _stale(cat, "docs/guide.md") == []
+    assert docsgraph.reread(repo, "notes/graph", base, new, {work, gen}, cat) == []
+    new = make_repo.commit(repo, {work: WORK.replace('title: "B"', 'title: "B2"')}, D3)   # changed as it moved
+    cat = _cat(repo)
+    assert _stale(cat, "docs/guide.md") == ["doc:me:docs/guide.md::usage"]
+    assert [x["unit"] for x in docsgraph.reread(repo, "notes/graph", base, new, {work, gen}, cat)] == ["docs/guide.md"]
+
+
+def test_a_removed_node_is_named_until_the_doc_is_re_read(repo, make_repo):
+    """wi-brain-doc-stale-removed-node: brain sync drops the citation of a node the store no longer has; the doc still
+    names it."""
+    usage = "doc:me:docs/guide.md::usage"
+    only_a = "".join(x for x in WORK.splitlines(True) if "wi-b" not in x)
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": only_a}, D2)
+    before = docsgraph.stale_lines(_cat(repo))
+    assert _stale(_cat(repo), "docs/guide.md") == [usage] and "cites wi-b" in before[0]
+    synced = "".join(x for x in GEN_EDGES.splitlines(True) if "from: wi-b" not in x)
+    make_repo.commit(repo, {"notes/graph/edges/_generated_links.yaml": synced}, D2)
+    assert docsgraph.stale_lines(_cat(repo)) == before   # the same line, before and after the sync
+    make_repo.commit(repo, {"docs/guide.md": FILES["docs/guide.md"].replace("wi-b", "wi-bb, not a node")}, D3)
+    assert _stale(_cat(repo), "docs/guide.md") == []
+
+
+def test_a_node_moved_to_another_store_is_not_removed(repo, make_repo, tmp_path, monkeypatch):
+    only_a = "".join(x for x in WORK.splitlines(True) if "wi-b" not in x)
+    synced = "".join(x for x in GEN_EDGES.splitlines(True) if "from: wi-b" not in x)
+    other = tmp_path / "other" / "notes" / "graph"
+    (other / "nodes").mkdir(parents=True)
+    (other / "schema.yaml").write_text(SCHEMA, encoding="utf-8")
+    (other / "nodes" / "work.yaml").write_text(next(x for x in WORK.splitlines(True) if "wi-b" in x), encoding="utf-8")
+    reg = tmp_path / "projects.yaml"
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": only_a, "notes/graph/edges/_generated_links.yaml": synced},
+                     D2)
+    reg.write_text(f"me: {{root: {repo.as_posix()}}}\n", encoding="utf-8")
+    assert _stale(_cat(repo), "docs/guide.md") == ["doc:me:docs/guide.md::usage"]
+    reg.write_text(f"me: {{root: {repo.as_posix()}}}\nother: {{root: {other.parents[1].as_posix()}}}\n",
+                   encoding="utf-8")
+    assert _stale(_cat(repo), "docs/guide.md") == []
+    reg.write_text("me: [unclosed\n", encoding="utf-8")   # a registry that does not load hides nothing
+    assert _stale(_cat(repo), "docs/guide.md") == ["doc:me:docs/guide.md::usage"]
+
+
 def test_an_entry_that_does_not_load_counts_as_changed_when_its_text_did():
     assert docsgraph.changed("- {id: a, status: [", "- {id: a, status: [x") is True
     assert docsgraph.changed("- {id: a, status: [", "- {id: a, status: [") is False

@@ -283,12 +283,13 @@ def entries_at(top: Path, prefix: str, rev: str, generated: bool = False) -> dic
     return entries_at_revs(top, prefix, [rev], generated).get(rev, {})
 
 
-def with_taken_over(now: dict[str, str], before: set[str], generated: Callable[[], dict[str, str]]) -> dict[str, str]:
-    """``now``, the hand files' entries, with those of ``before`` that a generated file holds today: a node a generator
-    took over still exists. ``generated`` reads these files: called only when a node left the hand files."""
-    gone = before - set(now)
+def with_taken_over(entries: dict[str, str], ids: set[str], generated: Callable[[], dict[str, str]]) -> dict[str, str]:
+    """``entries``, the hand files' at one time, with those of ``ids`` (the nodes the hand files hold at the other time)
+    that a generated file held then: a node a generator took over still exists, and one it handed back did already.
+    ``generated`` reads these files: called only when the hand files lack one of ``ids``."""
+    gone = ids - set(entries)
     taken = generated() if gone else {}
-    return {**now, **{nid: taken[nid] for nid in gone if nid in taken}}
+    return {**entries, **{nid: taken[nid] for nid in gone if nid in taken}}
 
 
 def first_parents(top: Path) -> list[tuple[datetime, str]]:
@@ -406,10 +407,15 @@ def mark_stale(cat: Catalogue, store: Path) -> None:
     rev_of = {d.key: d.sha if d.top == top else rev_at(chain, d.last) for d in todo}
     at = entries_at_revs(top, prefix, sorted(set(rev_of.values()) - {""}))
     now, generated = entries_now(store), cache(lambda: entries_now(store, generated=True))
+    generated_at = cache(lambda rev: entries_at(top, prefix, rev, generated=True))
+    elsewhere = cache(lambda: _elsewhere(top, store))
     for d in todo:
-        then = at.get(rev_of[d.key])
+        rev = rev_of[d.key]
+        then = at.get(rev)
         if then is not None:
-            _stale_sections(d, then, with_taken_over(now, set(then), generated))
+            after = with_taken_over(now, set(then), generated)
+            cited = set().union(*d.cites.values()) & set(now)
+            _stale_sections(d, with_taken_over(then, cited, lambda rev=rev: generated_at(rev)), after, elsewhere)
         _stale_parents(cat, d)
 
 
@@ -423,10 +429,39 @@ def _stale_parents(cat: Catalogue, d: Doc) -> None:
             d.stale.append((sec, f"its declared parent {p.path} changed after its last commit"))
 
 
-def _stale_sections(d: Doc, then: dict[str, str], now: dict[str, str]) -> None:
-    """The sections of ``d`` that cite a node that :func:`changed` since ``then`` (the store at its last commit)."""
+def _removed(d: Doc, gone: set[str]) -> dict[str, set[str]]:
+    """The nodes of ``gone`` (removed since ``d``'s last commit) each section of ``d`` still names by id, read from its
+    text: the links graph drops the citation of a node the store no longer has (``brain sync``), the text does not."""
+    ids = {nid for nid in gone if "-" in nid or ":" in nid}   # the ids brain.links reads in a text
+    if not ids or d.top is None:
+        return {}
+    try:
+        text = (d.top / d.path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    return {f"doc:{d.repo}:{d.path}" + (f"::{s.key}" if s.key else ""): ids & links._tokens(s.text)
+            for s in links.sections(d.path, text)}
+
+
+def _elsewhere(top: Path, store: Path) -> set[str]:
+    """The ids the registry's other stores hold (brain.crossstore): a node moved to one of them is not removed. Empty
+    when the registry does not load (the node is then named, as one removed)."""
+    from . import crossstore
+    try:
+        return set(crossstore.registry_ids(top, store))
+    except (*graph.unreadable(), graph.GraphError):
+        return set()
+
+
+def _stale_sections(d: Doc, then: dict[str, str], now: dict[str, str], elsewhere: Callable[[], set[str]]) -> None:
+    """The sections of ``d`` that cite a node that :func:`changed` since ``then`` (the store at its last commit), or
+    name one removed since (:func:`_removed`) that no other store holds (``elsewhere``, read only then)."""
+    removed = _removed(d, set(then) - set(now))
+    if any(removed.values()):
+        removed = {sec: ids - elsewhere() for sec, ids in removed.items()}
     for sec in d.sections:
-        hit = sorted(nid for nid in d.cites.get(sec, ()) if changed(then.get(nid), now.get(nid)))
+        hit = sorted({nid for nid in d.cites.get(sec, ()) if changed(then.get(nid), now.get(nid))}
+                     | removed.get(sec, set()))
         if hit:
             more = f" (+{len(hit) - 5})" if len(hit) > 5 else ""
             d.stale.append((sec, f"cites {', '.join(hit[:5])}{more}, changed after its last commit "
@@ -510,6 +545,8 @@ def reread(top: Path, store_prefix: str, base_rev: str, new_rev: str, touched: s
     def read(generated: bool = False) -> dict[str, str]:
         return entries_at(top, store_prefix, new_rev, generated) if new_rev else entries_now(store, generated)
     after = with_taken_over(read(), set(before), lambda: read(generated=True))
+    cited = {nid for d in cat.docs.values() for ids in d.cites.values() for nid in ids}
+    before = with_taken_over(before, cited & set(after), lambda: entries_at(top, store_prefix, base_rev, generated=True))
     edited = {nid for nid in set(before) | set(after) if changed(before.get(nid), after.get(nid))}
     out = []
     for d in sorted(cat.docs.values(), key=lambda x: x.key):
