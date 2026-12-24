@@ -469,17 +469,20 @@ def _stale_sections(d: Doc, then: dict[str, str], now: dict[str, str]) -> None:
 
 
 def _warn_removed(cat: Catalogue, d: Doc, gone: set[str], elsewhere: Callable[[], set[str]]) -> None:
-    """A warning of ``brain check`` for each section of ``d`` that still names a node of ``gone`` it no longer cites
-    (:func:`_removed`), unless another store holds the node (``elsewhere``, read only then). Never in the view: the
-    answer varies with the projects on the machine, and the view is a function of the store's repo (:func:`_row`)."""
+    """One warning of ``brain check`` for ``d`` when sections of it still name a node of ``gone`` they no longer cite
+    (:func:`_removed`), unless another store holds the node (``elsewhere``, read only then): the first section, how
+    many more, and the nodes. Never in the view: the answer varies with the projects on the machine, and the view is a
+    function of the store's repo (:func:`_row`)."""
     left = {sec: ids - d.cites.get(sec, set()) for sec, ids in _removed(d, gone).items() if sec in d.sections}
-    for sec, ids in left.items():
-        hit = sorted(ids - elsewhere()) if ids else []
-        if hit:
-            name = d.path if d.repo == cat.repo else f"{d.repo}: {d.path}"
-            title = d.titles.get(sec, sec).split(" § ", 1)[-1]
-            cat.warnings.append(f"doc.stale: {name} § {title}: names {_few(hit)}, removed from the store after its last "
-                                f"commit ({d.last.date().isoformat()}): re-read it")
+    if any(left.values()):
+        left = {sec: ids - elsewhere() for sec, ids in left.items()}
+    named = [sec for sec in left if left[sec]]
+    if named:
+        name = d.path if d.repo == cat.repo else f"{d.repo}: {d.path}"
+        more = f" (+{len(named) - 1})" if len(named) > 1 else ""
+        cat.warnings.append(f"doc.stale: {name} § {d.titles.get(named[0], named[0]).split(' § ', 1)[-1]}{more}: names "
+                            f"{_few(sorted(set().union(*left.values())))}, removed from the store after its last "
+                            f"commit ({d.last.date().isoformat()}): re-read it")
 
 
 def catalogue(root: Path, store: Path, repo: str, roots: dict[str, Path] | None = None) -> Catalogue:

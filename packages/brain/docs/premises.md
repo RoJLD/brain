@@ -188,7 +188,8 @@ machine holds the node, or two of them do, it reads unknown, never fine: the evi
 that could not be read (a project that is not on this machine, a store that does not load). The stores are those of
 the projects the Brain writes, whose ids `premise add` takes: one registered `access: read` is not looked into.
 The evidence goes to the pass's own records, so nothing of a node of the personal sphere (`brain.scopes.personal`)
-is copied there by a project outside it: the premise is judged all the same, and its evidence says only
+is copied there, unless the pass's project is in that sphere for certain (a scope tree that cannot be read, or a
+parent it does not declare, is a doubt): the premise is judged all the same, and its evidence says only
 `<id>: read in its own store`. A measure never takes such a node's number to record it (`brain tech measure`).
 
 **What it writes**, and nothing else:

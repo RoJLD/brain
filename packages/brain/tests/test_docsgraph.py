@@ -197,6 +197,18 @@ def test_a_removed_node_is_named_until_the_doc_is_re_read(repo, make_repo):
     assert _removed_warnings(repo) == []
 
 
+def test_the_removed_nodes_of_a_doc_are_one_warning(repo, make_repo):
+    """brain check says one doc.stale line per doc, however many of its sections name them."""
+    guide = "# Guide\n\n## Intro\n\nwi-b\n\n## Usage\n\nwi-a and wi-b\n"
+    make_repo.commit(repo, {"docs/guide.md": guide, "docs/other.md": "No heading: wi-a\n"}, D2)
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": "# none left\n",
+                            "notes/graph/edges/_generated_links.yaml": "# none\n"}, D3)
+    end = "removed from the store after its last commit (2026-10-02): re-read it"
+    assert sorted(_removed_warnings(repo)) == [
+        f"doc.stale: docs/guide.md § Intro (+1): names wi-a, wi-b, {end}",
+        f"doc.stale: docs/other.md § docs/other.md: names wi-a, {end}"]
+
+
 def _removed_warnings(repo):
     return [w for w in _cat(repo).warnings if "removed from the store" in w]
 

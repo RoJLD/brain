@@ -508,6 +508,63 @@ def test_a_project_of_the_personal_sphere_quotes_its_own_and_an_unread_store_is_
     assert "a store of the personal sphere" in said and "notes/graph" not in said
 
 
+SPHERES = "v: 1\nscopes:\n  pro: {type: sphere, title: Work}\n  personal: {type: sphere, title: Personal}\n"
+
+
+def _registry_text(lab, tea, parent, more=""):
+    return (f"lab: {{root: {lab[0].as_posix()}, parent: {parent}{more}}}\n"
+            f"tea: {{root: {tea[0].as_posix()}, parent: personal}}\n")
+
+
+@pytest.mark.parametrize("parent, more, scopes_text, quoted", [
+    ("pro", "", SPHERES, False),
+    ("pro", "", "v: 1\nscopes: {pro: [unclosed\n", False),   # a tree that does not read
+    ("pro", "", None, False),                                # no scopes.yaml: every parent unknown
+    ("por", "", SPHERES, False),                             # a parent mistyped
+    ("pro", ", classes: {floor: confidential}", SPHERES, False),
+    ("personal", "", SPHERES, True),                         # certainly personal: it reads its own sphere
+    ("personal", "", None, False)])
+def test_only_a_project_of_the_sphere_for_certain_quotes_a_personal_node(lab, garden, tmp_path, monkeypatch, parent,
+                                                                         more, scopes_text, quoted):
+    """scopes.personal says yes to a doubt because it hides; here that yes would copy a private value."""
+    root, store = lab
+    (tmp_path / "projects.yaml").write_text(_registry_text(lab, garden, parent, more), encoding="utf-8")
+    if scopes_text:
+        (tmp_path / "scopes.yaml").write_text(scopes_text, encoding="utf-8")
+        monkeypatch.setenv("BRAIN_SCOPES", str(tmp_path / "scopes.yaml"))
+    premises.add(store, CUPS, premises.REST, BOIL, {"holds": "100"}, foreign={BOIL: "tea"})
+    state, said = _states(lab)[BOIL]
+    assert state == "met" and said == (f"{BOIL} = 90 (holds 100)" if quoted else f"{BOIL}: read in its own store")
+    assert premiseeval.measure("node:wi-tea-open/value", ctx(lab))[0] == (5.0 if quoted else None)
+    premiseeval.write(store, root, "lab", premiseeval.report(store, root, "lab", "2026-06-01"))
+    [ddr] = (root / "records" / "ddr").glob("*.yaml")
+    assert ("= 90" in ddr.read_text(encoding="utf-8")) is quoted
+
+
+def test_a_project_with_its_own_config_json_never_lifts_the_veil(lab, garden, tmp_path, brain_home, monkeypatch):
+    """Its config.json hides the brain's, so the brain's scopes.yaml is not found and its place reads unknown."""
+    root, store = lab
+    me = tmp_path / "me"
+    me.mkdir()
+    (me / "config.json").write_text(json.dumps({"v": 1}), encoding="utf-8")
+    (me / "scopes.yaml").write_text(SPHERES, encoding="utf-8")
+    (me / "projects.yaml").write_text(_registry_text(lab, garden, "pro"), encoding="utf-8")
+    brain_home.mkdir(exist_ok=True)
+    (brain_home / "personal.json").write_text(json.dumps({"root": me.as_posix()}), encoding="utf-8")
+    monkeypatch.delenv("BRAIN_CONFIG")
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    assert (root / "config.json").is_file()
+    r = premiseeval.evaluate("v1:node wi-tea-open in todo", ctx(lab))
+    assert (r.state, r.evidence) == ("holds", "wi-tea-open: read in its own store")
+
+
+def test_a_crossed_trigger_on_an_own_assumption_that_measures_a_personal_node(lab, garden):
+    root, store = lab
+    nid = assume(store, "tea-many", "v1:measure node:wi-tea-open/value < 9")
+    premises.add(store, CUPS, premises.REVISIT, nid, {"when": "above:4"})
+    assert _states(lab)[nid] == ("met", "wi-tea-open: read in its own store (above:4)")
+
+
 def test_a_sphere_that_cannot_be_read_veils_every_other_store(lab, tea, monkeypatch):
     from brain import scopes
 

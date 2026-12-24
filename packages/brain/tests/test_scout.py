@@ -296,12 +296,13 @@ def test_what_a_declared_log_says_outside_its_dated_entries_is_a_living_page(mak
 
 
 def test_a_module_a_new_entry_runs_was_there_only_if_the_base_could_run_it(make_repo, tmp_path, monkeypatch, capsys):
-    """A file whose path merely ends the same way is not the module."""
+    """A file whose path merely ends the same way is not the module, nor is a package with no __main__.py."""
     lab = _setup(make_repo, tmp_path, monkeypatch, {**LAB, "vendor/old/lab/tool.py": GUARD,
-                                                    "docs/decisions.md": "# Decisions\n"},
+                                                    "src/lab/kit/__init__.py": "", "docs/decisions.md": "# Decisions\n"},
                  extra=", decisions: docs/decisions.md")
-    _append(lab, "docs/decisions.md", "\n## 2026-03-04 — A tool\n\nRun python -m lab.tool.\n")
-    assert _dead(_scout(capsys, lab)[1]) == {"docs/decisions.md#-m lab.tool": "NEW"}
+    _append(lab, "docs/decisions.md", "\n## 2026-03-04 — A tool\n\nRun python -m lab.tool, then python -m lab.kit.\n")
+    assert _dead(_scout(capsys, lab)[1]) == {"docs/decisions.md#-m lab.tool": "NEW",
+                                             "docs/decisions.md#-m lab.kit": "NEW"}
 
 
 def test_the_entry_that_records_a_moved_folder_is_not_blocked(make_repo, tmp_path, monkeypatch, capsys):

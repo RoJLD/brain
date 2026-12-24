@@ -170,15 +170,16 @@ def _pool(ctx: Ctx) -> tuple[list[Ctx], list[str]]:
 
 def _veil(ctx: Ctx, reg: dict):
     """(project name, store) -> whether what that store says is kept out of this pass's evidence: a store of the
-    personal sphere (brain.scopes.personal, the one rule of every read across projects), for a pass of a project
-    outside it. Every other store when the sphere cannot be read (fail closed)."""
+    personal sphere (brain.scopes.personal, the one rule of every read across projects), unless the pass's project is
+    in that sphere for certain (brain.scopes.in_personal: ``personal`` says yes to a doubt because it hides, and here
+    that yes would grant). Every other store when the sphere cannot be read (fail closed)."""
     from . import scopes
     try:
         sphere = scopes.personal_sphere(ctx.root, reg)
+        if scopes.in_personal(scopes.load(ctx.root), ctx.project):
+            return lambda name, store: False
     except (*graph.unreadable(), graph.GraphError):
         return lambda name, store: True
-    if ctx.project in sphere.names:
-        return lambda name, store: False
     return lambda name, store: name in sphere.names or sphere.holds(store)
 
 
