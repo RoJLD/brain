@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 
 # what git clone, git init, git push -u, git submodule, gh and git lfs write in a repository's config, and what an
@@ -22,27 +23,42 @@ import subprocess
 # letters, what is between them as it was written
 HARMLESS = re.compile(
     r"core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf"
-    r"|eol|safecrlf|longpaths|hidedotfiles|quotepath|sharedrepository|sparsecheckout|sparsecheckoutcone)"
+    r"|eol|safecrlf|longpaths|hidedotfiles|quotepath|sharedrepository|sparsecheckout|sparsecheckoutcone"
+    r"|untrackedcache|hookspath)"   # the hooks' folder (husky's): :func:`ask` names another
     r"|extensions\.(?:objectformat|worktreeconfig|relativeworktrees|noop)"
     r"|remote\.(?:pushdefault|.+\.(?:url|pushurl|fetch|push|mirror|prune|prunetags|tagopt|skipfetchall"
     r"|skipdefaultupdate|followremotehead|gh-resolved))"
-    r"|submodule\.(?:active|recurse|.+\.(?:url|active|branch))"
+    r"|submodule\.(?:active|recurse|alternatelocation|alternateerrorstrategy|.+\.(?:url|active|branch))"
     r"|lfs\.(?:repositoryformatversion|.+\.(?:access|locksverify))"
     r"|(?:branch|user|color|advice)\..+"
     r"|(?:commit|tag)\.gpgsign|gc\.auto|maintenance\.(?:auto|strategy)|index\.(?:version|sparse)|push\.(?:default"
-    r"|autosetupremote|followtags)|pull\.(?:rebase|ff)|fetch\.(?:prune|prunetags|parallel)|rerere\.enabled"
+    r"|autosetupremote|followtags)|pull\.(?:rebase|ff)|fetch\.(?:prune|prunetags|parallel|writecommitgraph)"
+    r"|worktree\.userelativepaths|rerere\.enabled"
     r"|init\.defaultbranch", re.DOTALL)
+SUBMODULE_UPDATES = ("checkout", "rebase", "merge", "none")   # or a command, after a !
 REF_STORES = ("files", "reftable")   # extensions.refStorage may also name a place, on another machine perhaps
 # nothing fetched: a missing object is an error, which keeps the folder. The first is git 2.45's; the second, older,
 # allows no protocol at all
 NO_NETWORK = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 TIMEOUT_S = 60
+SMALL = 1 << 16   # bytes of a .git file or a list of alternates
+STORES = 20       # how many stores of objects one may borrow from, one through the other
 
 
 def elsewhere(path: str) -> bool:
     """Whether ``path`` is on another machine (``//host/share``): opening it on Windows signs in there."""
     return path.replace("\\", "/").startswith(("//", "/??/"))
+
+
+def small(path: str, most: int = SMALL) -> bytes:
+    """What the file ``path`` holds. OSError unless it is a plain file of ``most`` bytes or fewer: a pipe would be
+    waited for and a device read for ever, by a pass nobody watches."""
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > most:
+        raise OSError(f"{path} is no small file")
+    with open(path, "rb") as f:
+        return f.read(most)
 
 
 def _run(args: list[str], cwd: str) -> str:
@@ -62,8 +78,11 @@ def ask(gitdir: str, top: str, *args: str) -> str:
 
 
 def _settings(config: str) -> list[tuple[str, str]]:
-    """The (key, value) of the file ``config``, what it includes not read. From the file system's root, where git finds
-    no repository whose config it would read first."""
+    """The (key, value) of the file ``config``, what it includes not read, [] when there is none. From the file system's
+    root, where git finds no repository whose config it would read first."""
+    if not os.path.lexists(config):
+        return []
+    small(config, 1 << 20)   # git reads it, once it is known to end
     listed = _run(["config", "--file", config, "--no-includes", "--null", "--list"], os.path.abspath(os.sep))
     return [(k, v) for k, _, v in (x.partition("\n") for x in listed.split("\0") if x)]
 
@@ -71,6 +90,8 @@ def _settings(config: str) -> list[tuple[str, str]]:
 def _strange(key: str, value: str, submodule: bool) -> bool:
     if key == "extensions.refstorage":
         return value not in REF_STORES
+    if key.startswith("submodule.") and key.endswith(".update"):
+        return value not in SUBMODULE_UPDATES
     if key == "core.worktree":   # git writes one in each submodule's; :func:`ask` follows none
         return not submodule
     return not HARMLESS.fullmatch(key)
@@ -83,7 +104,7 @@ def printable(name: str) -> str:
 
 def _borrowed(gitdir: str) -> bool:
     """Whether the objects of ``gitdir`` come from another machine, by their alternates or by those of one of them.
-    OSError for a quoted line, whose escapes only git reads."""
+    OSError for a quoted line, whose escapes only git reads, or a list without end."""
     objects = os.path.join(gitdir, "objects")
     todo, seen = [objects], set()
     while todo:
@@ -93,9 +114,10 @@ def _borrowed(gitdir: str) -> bool:
         if d in seen:
             continue
         seen.add(d)
+        if len(seen) > STORES:
+            raise OSError(f"{gitdir} borrows from more than {STORES} stores")
         try:
-            with open(os.path.join(d, "info", "alternates"), "rb") as f:
-                lines = [os.fsdecode(x).strip() for x in f.read().splitlines()]
+            lines = [os.fsdecode(x).strip() for x in small(os.path.join(d, "info", "alternates")).splitlines()]
         except FileNotFoundError:
             continue
         if any(x.startswith('"') for x in lines):
@@ -112,9 +134,7 @@ def distrust(gitdir: str, submodule: bool = False) -> str:
         return "a config that is another folder's (commondir)"
     if _borrowed(gitdir):
         return "a list of alternates: it borrows its objects from another machine"
-    found = _settings(os.path.join(gitdir, "config"))
-    if os.path.lexists(os.path.join(gitdir, "config.worktree")):
-        found += _settings(os.path.join(gitdir, "config.worktree"))
+    found = _settings(os.path.join(gitdir, "config")) + _settings(os.path.join(gitdir, "config.worktree"))
     strange = sorted({printable(k) for k, v in found if _strange(k, v, submodule)})
     if not strange:
         return ""
@@ -122,26 +142,16 @@ def distrust(gitdir: str, submodule: bool = False) -> str:
     return f"a config git is not run with (it sets {', '.join(strange[:3])}{more})"
 
 
-def has_remote(gitdir: str) -> bool:
-    """Whether the repository ``gitdir`` may have a remote, read as data: one its config names, or includes perhaps."""
-    if os.path.lexists(os.path.join(gitdir, "commondir")):
-        return True
-    names = [k for k, _ in _settings(os.path.join(gitdir, "config"))]
-    if os.path.lexists(os.path.join(gitdir, "config.worktree")):
-        names += [k for k, _ in _settings(os.path.join(gitdir, "config.worktree"))]
-    return any(k.startswith(("remote.", "include.", "includeif.")) for k in names)
-
-
 def gitdir_of(top: str) -> str:
-    """The repository of the checkout ``top``: its ``.git`` folder, or the one its ``.git`` file names. OSError when
-    that is no folder here, or is on another machine."""
+    """The repository of the checkout ``top``: its ``.git`` folder, or the one its ``.git`` file names, read to the
+    letter as git reads it: a more lenient reader takes one folder for another. OSError when it is out of the ordinary,
+    names no folder here, or one on another machine."""
     dot = os.path.join(top, ".git")
     if os.path.isdir(dot):
         return dot
-    with open(dot, "rb") as f:
-        line = f.readline()
-    named = os.fsdecode(line.removeprefix(b"gitdir:").strip(b" \r\n"))
-    if not line.startswith(b"gitdir:") or elsewhere(named):
+    text = os.fsdecode(small(dot))
+    named = text.removeprefix("gitdir: ").rstrip("\r\n")
+    if not text.startswith("gitdir: ") or named != named.strip() or re.search(r"[\r\n\0]", named) or elsewhere(named):
         raise OSError(f"{dot} names no repository here")
     gitdir = os.path.join(top, named)
     if not os.path.isdir(gitdir):
@@ -152,7 +162,7 @@ def gitdir_of(top: str) -> str:
 def own_worktree(path: str, common: str) -> bool:
     """Whether the folder ``path`` is a linked worktree of the repository whose git folder is ``common``: its ``.git``
     is a file, and names a record there. git lists a worktree by its folder's name, whatever lies in it by now."""
-    if not common or os.path.isdir(os.path.join(path, ".git")):
+    if not common:
         return False
     try:
         records = os.path.normcase(os.path.realpath(os.path.join(common, "worktrees")))

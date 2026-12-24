@@ -86,8 +86,7 @@ def registered(dotgit: str) -> bool:
     True, since the changes in it may be nowhere else."""
     here = os.path.dirname(dotgit)
     try:
-        with open(dotgit, "rb") as f:
-            line = f.readline()
+        line = gittrust.small(dotgit).partition(b"\n")[0]
         if not line.startswith(b"gitdir:"):
             return False
         named = os.fsdecode(line[len(b"gitdir:"):].lstrip(b" ").rstrip(b"\r\n"))
@@ -97,8 +96,8 @@ def registered(dotgit: str) -> bool:
         parts = admin.replace("\\", "/").split("/")
         if "modules" in parts and "worktrees" not in parts:
             return False
-        with open(os.path.join(admin, "gitdir"), "rb") as f:
-            back = os.path.join(admin, os.fsdecode(f.readline().rstrip(b"\r\n")))
+        line = gittrust.small(os.path.join(admin, "gitdir")).partition(b"\n")[0]
+        back = os.path.join(admin, os.fsdecode(line.rstrip(b"\r")))
     except OSError:
         return True
     same = os.path.normcase(os.path.realpath(back)) == os.path.normcase(os.path.realpath(dotgit))
@@ -108,8 +107,8 @@ def registered(dotgit: str) -> bool:
 def repo_holds(gitdir: str, top: str = "", submodule: bool = False) -> str:
     """What the repository ``gitdir`` (its working tree ``top``, '' for a bare one) holds that its remotes do not:
     changes, commits or a stash; '' when nothing, and for one with no remote: made there, it is scratch as the files
-    beside it (the tests' own repositories, by the dozen). In doubt, that it cannot be read, or what in its config
-    keeps git from being asked (:func:`brain.gittrust.distrust`): nobody vouched for it."""
+    beside it (the tests' own repositories, by the dozen). In doubt, that it cannot be read, or what in its config,
+    with a remote or none, keeps git from being asked (:func:`brain.gittrust.distrust`): nobody vouched for it."""
     if not os.path.isdir(os.path.join(gitdir, "objects")):
         return ""   # a folder named .git, no repository
     for sub in _submodules(gitdir):   # a forgotten push of one shows nowhere in its parent
@@ -119,32 +118,39 @@ def repo_holds(gitdir: str, top: str = "", submodule: bool = False) -> str:
     try:
         strange = gittrust.distrust(gitdir, submodule)
         if strange:
-            return strange if gittrust.has_remote(gitdir) else ""
+            return strange
         if not gittrust.ask(gitdir, top, "remote").strip():
             return ""
         if gittrust.ask(gitdir, top, "rev-list", "-n", "1", "--all", "--not", "--remotes").strip():
             return "commits or a stash its remotes do not have"   # --all: HEAD and the stash too
-        return _changes(gitdir, top) if top else ""
+        return _changes(gitdir, top, set()) if top else ""
     except (OSError, ValueError, subprocess.SubprocessError):
         return "what git cannot read"
 
 
-def _changes(gitdir: str, top: str) -> str:
+def _changes(gitdir: str, top: str, asked: set[str]) -> str:
     """What the checkout ``top`` of ``gitdir`` holds that is not committed, its submodules' included, '' when nothing.
-    git status would run git in each of these with that one's config: they are asked one by one, each config read
-    first."""
+    git status opens each of these, and would run git in it with that one's config: every config is read first, then
+    they are asked one by one. OSError for a folder met twice (``asked``): an index made by hand names one so."""
+    here = os.path.normcase(os.path.realpath(top))
+    if here in asked:
+        raise OSError(f"{top} is a submodule of itself")
+    asked.add(here)
+    subs: dict[str, str] = {}   # a submodule's path -> its repository
+    for line in gittrust.ask(gitdir, top, "ls-files", "--stage", "-z").split("\0"):
+        name = line.partition("\t")[2] if line.startswith("160000 ") else ""
+        if not name or name in subs or not os.path.lexists(os.path.join(top, name, ".git")):
+            continue   # no submodule, or one not checked out
+        subs[name] = gittrust.gitdir_of(os.path.join(top, name))
+        why = gittrust.distrust(subs[name], submodule=True)
+        if why:
+            return f"{why} (its submodule {gittrust.printable(name)})"
     if gittrust.ask(gitdir, top, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"):
         return "changes not committed"
-    for line in gittrust.ask(gitdir, top, "ls-files", "--stage", "-z").split("\0"):
-        if not line.startswith("160000 "):
-            continue
-        name = line.partition("\t")[2]
-        sub = os.path.join(top, *name.split("/"))
-        if os.path.lexists(os.path.join(sub, ".git")):   # not checked out otherwise
-            its = gittrust.gitdir_of(sub)
-            why = gittrust.distrust(its, submodule=True) or _changes(its, sub)
-            if why:
-                return why if "(its submodule" in why else f"{why} (its submodule {gittrust.printable(name)})"
+    for name, its in subs.items():
+        why = _changes(its, os.path.join(top, name), asked)
+        if why:
+            return why if "(its submodule" in why else f"{why} (its submodule {gittrust.printable(name)})"
     return ""
 
 
@@ -256,7 +262,10 @@ def why_kept(seen: Seen, path: str) -> str:
     if seen.trees:
         return f"a git worktree is in it: {few(seen.trees)}"
     for gitdir, top in seen.repos:
-        why = repo_holds(gitdir, top)
+        try:
+            why = repo_holds(gitdir, top)
+        except (RecursionError, MemoryError):   # made to be: the other folders are still judged
+            why = "what git cannot read"
         if why:
             return f"a git repository in it holds {why}: {_rel(top or gitdir, path)}"
     return ""

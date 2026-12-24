@@ -666,8 +666,7 @@ def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: 
         if now - last < RECENT_HOURS * 3600:
             return f"no session known, active {_ago(last, now)} ago", False
         idle = f"no session known, idle {_ago(last, now)}"
-    ok, why = clean(wt.path)
-    why = why or _stuck(wt.path)
+    why = _stuck(wt.path) or clean(wt.path)[1]   # its submodules first: git status opens each one's repository
     if not why and not wt.branch:
         why = _left_behind(repo, wt)
     if why:
@@ -874,8 +873,7 @@ def _changed(s: Step, rp: RepoPlan) -> str:
     """Why a worktree the plan removes stays now (the plan may be minutes old), '' when it still may go: each rule
     asked again, and its HEAD, which a commit made there meanwhile moved."""
     from . import tempsweep
-    why = _stranger(rp.path, s.target) or clean(s.target)[1]
-    why = why or _stuck(s.target) or night_refusal(s.target)
+    why = (_stranger(rp.path, s.target) or _stuck(s.target) or clean(s.target)[1] or night_refusal(s.target))
     if not why and s.head and _out(s.target, "rev-parse", "HEAD").strip() != s.head:
         why = "its HEAD moved since the plan"
     if not why:

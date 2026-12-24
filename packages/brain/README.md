@@ -2453,7 +2453,7 @@ runs are judged one by one (below). Never a symbolic link followed. Either stays
 - a git worktree, one whose folder or repo moved included;
 - a git repository with changes, commits or a stash its remotes do not have, its submodules' included. One with no remote at all is scratch, as the
   files beside it (the tests' own repositories): give one worth keeping a remote, or another place;
-- a git repository with a remote whose own config sets a key that no ordinary clone has (`brain.gittrust`,
+- a git repository, with a remote or none, whose own config sets a key that no ordinary clone has (`brain.gittrust`,
   `wi-brain-tidy-git-config-trust`): nobody vouched for it, and a config can name a command that git starts (a
   `filter.<x>.clean` for `git status`, a partial clone's `core.sshCommand`). It is read as data, git is not run there,
   and the plan names the key: `it sets filter.lfs.clean` after a `git lfs install --local`, for example. Your own

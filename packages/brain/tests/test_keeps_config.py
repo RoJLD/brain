@@ -13,7 +13,7 @@ import pytest
 from conftest import run_git
 from test_keeps import clone, done, judged  # noqa: F401 (fixtures)
 from test_tempsweep import folder, none_held
-from test_tempsweep_keeps import age, lots
+from test_tempsweep_keeps import LINKS, age, lots
 from test_tidy import one, repo  # noqa: F401 (the fixture)
 
 from brain import gittrust, keeps, tempsweep, tidy
@@ -153,7 +153,7 @@ def test_git_is_told_not_to_fetch_even_if_the_config_were_missed(clone, mark, mo
 # --- what else a config says ------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("key", [
-    "core.fsmonitor", "core.hooksPath", "core.worktree", "core.gitProxy", "core.askPass", "core.pager",
+    "core.fsmonitor", "core.eolx", "core.worktree", "extensions.refStorage", "core.gitProxy", "core.askPass", "core.pager",
     "core.attributesFile", "core.excludesFile", "diff.external", "diff.x.textconv", "credential.helper", "gpg.program",
     "hook.x.command", "alias.status", "remote.origin.uploadpack", "remote.origin.vcs", "submodule.sub.update",
     "lfs.extension.x.clean", "extensions.unheardOf", "made.up"])
@@ -211,10 +211,117 @@ def test_a_git_file_that_leads_to_another_machine_is_not_followed(tmp_path, monk
     opened = []
     real = open
     monkeypatch.setattr("builtins.open", lambda f, *a, **k: opened.append(str(f)) or real(f, *a, **k))
+    seen = os.stat
+    monkeypatch.setattr(gittrust.os, "stat", lambda f, *a, **k: opened.append(str(f)) or seen(f, *a, **k))
     for to in ("//example.invalid/share/x", "\\\\example.invalid\\share\\x"):
         dot.write_text(f"gitdir: {to}\n", encoding="utf-8")
         assert keeps.registered(str(dot))
     assert not [f for f in opened if "example.invalid" in f]
+
+
+# --- files made to stop the pass ----------------------------------------------------------------------------------------
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipe here")
+@pytest.mark.parametrize("where", [".git/objects/info/alternates", ".git/config", ".git/config.worktree", "sub/.git"])
+@pytest.mark.parametrize("what", ["pipe", "endless"])
+def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monkeypatch, where, what):  # noqa: F811
+    """No reader waits on a pipe, nor reads a device to the end of the memory: a timeout each hour is one too many."""
+    lot, c = clone
+    monkeypatch.setattr(gittrust, "TIMEOUT_S", 5)
+    if where.startswith("sub"):
+        submodule(c, make_repo)
+        shutil.rmtree(c / "sub" / ".git")
+    f = c / where
+    f.parent.mkdir(exist_ok=True)
+    f.unlink(missing_ok=True)
+    if what == "pipe":
+        os.mkfifo(f)
+    else:
+        f.symlink_to("/dev/zero")
+    age(lot)
+    pid = os.fork()   # in a process of its own: a reader that waits is stopped, not the tests
+    if not pid:
+        ok = False
+        try:
+            began = time.monotonic()
+            ok = not judged().remove and time.monotonic() - began < 4
+        finally:
+            os._exit(0 if ok else 1)
+    for _ in range(100):
+        done_, status = os.waitpid(pid, os.WNOHANG)
+        if done_:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+        pytest.fail("still reading after 10 s")
+    assert status == 0
+
+
+def test_alternates_without_end_are_not_followed(clone, tmp_path):  # noqa: F811
+    lot, c = clone
+    stores = [tmp_path / f"s{i}" for i in range(gittrust.STORES + 1)]
+    for a, b in zip([c / ".git" / "objects", *stores], stores):
+        (a / "info").mkdir(parents=True, exist_ok=True)
+        (a / "info" / "alternates").write_text(f"{b.as_posix()}\n", encoding="utf-8")
+    age(lot)
+    assert "what git cannot read" in judged().why
+
+
+@pytest.mark.parametrize("name", [".", "x/.."])
+def test_an_index_that_names_the_folder_itself_does_not_loop(clone, monkeypatch, name):  # noqa: F811
+    lot, c = clone
+    real = gittrust.ask
+
+    def ask(gitdir, top, *args):
+        if args[0] == "ls-files":   # git writes no such index: made by hand
+            return f"160000 {'1' * 40} 0\t{name}\0"
+        return real(gitdir, top, *args)
+    monkeypatch.setattr(gittrust, "ask", ask)
+    (c / "x").mkdir()
+    age(lot)
+    assert judged().why == "a git repository in it holds what git cannot read: c"
+
+
+@LINKS
+def test_an_index_that_names_links_to_its_own_folder_is_asked_once(clone, monkeypatch):  # noqa: F811
+    lot, c = clone
+    calls = []
+    real = gittrust.ask
+
+    def ask(gitdir, top, *args):
+        calls.append(args[0])
+        if args[0] == "ls-files":
+            return "".join(f"160000 {'1' * 40} 0\t{x}\0" for x in "xyz")
+        return "" if args[0] == "status" else real(gitdir, top, *args)   # as files git is told not to look at read
+    monkeypatch.setattr(gittrust, "ask", ask)
+    for x in "xyz":
+        (c / x).symlink_to(".")
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read" and calls.count("ls-files") == 1
+
+
+@pytest.mark.parametrize("error", [RecursionError, MemoryError])
+def test_a_repository_too_deep_to_read_keeps_its_folder_alone(clone, monkeypatch, error):  # noqa: F811
+    lot, c = clone
+
+    def deep(*a, **k):
+        raise error
+    monkeypatch.setattr(keeps, "repo_holds", deep)
+    age(lot)
+    assert judged().why == "a git repository in it holds what git cannot read: c"
+
+
+def test_a_submodules_config_is_read_before_git_opens_its_repository(clone, make_repo, monkeypatch):  # noqa: F811
+    lot, c = clone
+    sub = submodule(c, make_repo)
+    (sub / ".git" / "commondir").write_text("//example.invalid/share\n", encoding="utf-8")
+    calls = []
+    real = gittrust.ask
+    monkeypatch.setattr(gittrust, "ask", lambda g, top, *a: calls.append((top, a[0])) or real(g, top, *a))
+    age(lot)
+    assert "is another folder's" in keeps.repo_holds(str(c / ".git"), str(c))
+    assert (str(c), "status") not in calls
 
 
 # --- never the opposite error, nor every clone kept -------------------------------------------------------------------
@@ -227,6 +334,8 @@ def test_an_ordinary_clone_still_goes(clone, make_repo, monkeypatch, tmp_path): 
     for k, v in (("core.repositoryformatversion", "1"), ("user.name", "t"), ("remote.origin.gh-resolved", "base"), ("lfs.repositoryformatversion", "0"),
                  ("lfs.https://example.invalid/x.git/info/lfs.access", "basic"), ("pull.rebase", "true"),
                  ("remote.pushDefault", "origin"), ("core.longpaths", "true"), ("core.symlinks", "false"),
+                 ("core.hooksPath", ".husky/_"), ("submodule.x.update", "none"), ("core.untrackedCache", "true"),
+                 ("submodule.alternateLocation", "superproject"), ("fetch.writeCommitGraph", "true"),
                  ("branch.feat/a.b.description", "a\nb"), ("extensions.refStorage", "files")):
         run_git(c, "config", k, v)
     seen = tmp_path / "lfs-ran"
@@ -281,13 +390,18 @@ def test_a_submodule_whose_repository_is_away_keeps_the_clone(clone, make_repo, 
     assert "what git cannot read" in judged().why
 
 
-def test_a_repository_with_no_remote_is_scratch_whatever_its_config(clone, mark):  # noqa: F811
+def test_a_repository_with_no_remote_is_scratch_unless_its_config_is_strange(clone, mark):  # noqa: F811
     lot, c = clone
     run_git(c, "remote", "remove", "origin")
+    age(lot)
+    assert judged().remove
     attributes(c)
     filtered(c / ".git" / "config", mark)
     age(lot)
-    assert judged().remove and not mark.exists()
+    assert "sets filter.x.clean" in judged().why and not mark.exists()
+    (c / ".git" / "config").unlink()   # none at all: git reads it as a plain one
+    age(lot)
+    assert judged().remove
 
 
 # --- brain tidy's worktrees and the review's scratch folder -------------------------------------------------------------
@@ -304,6 +418,42 @@ def test_a_worktree_whose_git_is_no_longer_its_repos_is_not_asked(repo, done, ma
     (step,) = one().of("worktree")
     assert not mark.exists()
     assert not step.remove and step.why == "its .git is not the one its repository made"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="these names are not Windows'")
+@pytest.mark.parametrize("text, to", [
+    ("gitdir: lnk\nevil\n", "lnk\nevil"), ("gitdir:  lnk\n", " lnk"), ("gitdir: lnk \n", "lnk "),
+    ("gitdir:lnk\n", "none")])
+def test_a_git_file_is_read_as_git_reads_it(repo, done, mark, text, to):  # noqa: F811
+    """A name that looks like the record's to a more lenient reader leads git to the repository beside it."""
+    record = Path(run_git(done, "rev-parse", "--absolute-git-dir").strip())
+    os.symlink(record, done / "lnk")
+    run_git(done, "clone", "-q", "--bare", str(repo), str(done / to))
+    run_git(done / to, "config", "core.bare", "false")
+    (done / to / "info").mkdir(exist_ok=True)
+    (done / to / "info" / "attributes").write_text("*.txt filter=x\n", encoding="utf-8")
+    filtered(done / to / "config", mark)
+    run_git(done, f"--git-dir={done / to}", f"--work-tree={done}", "reset", "-q")
+    mark.unlink(missing_ok=True)
+    os.utime(done / "a.txt", (1, 1))
+    (done / ".git").write_text(text, encoding="utf-8")
+    (step,) = one().of("worktree")
+    assert not mark.exists()
+    assert not step.remove and step.why == "its .git is not the one its repository made"
+
+
+def test_a_repository_that_does_not_say_where_it_is_keeps_its_worktree(repo, done, monkeypatch):  # noqa: F811
+    real = tidy._git
+
+    def silent(at, *args, **kw):
+        if "--git-common-dir" in args and Path(at) != done and silent.asked:
+            raise OSError("no answer")
+        silent.asked = silent.asked or "--git-common-dir" in args   # brain tidy's first question lists the repos
+        return real(at, *args, **kw)
+    silent.asked = False
+    monkeypatch.setattr(tidy, "_git", silent)
+    (step,) = one().of("worktree")
+    assert not step.remove and step.why == tidy.SILENT
 
 
 def test_the_apply_asks_whose_git_it_is_again(repo, done, mark):  # noqa: F811
@@ -328,6 +478,7 @@ def test_a_repository_unpacked_in_a_worktrees_submodule_is_not_asked(repo, done,
     filtered(sub / ".git" / "config", mark)
     os.utime(sub / "d.txt", (1, 1))
     (step,) = one().of("worktree")
+    tidy.clean(str(done))
     assert not mark.exists()
     assert not step.remove and step.why == "it has submodules, which git removes only by --force"
 
