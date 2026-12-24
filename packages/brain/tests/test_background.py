@@ -323,7 +323,9 @@ def test_the_runs_of_one_kind_share_their_words():
                              ("uv run pytest", "uv run ruff check", False), ("npm run dev", "npm run test", False),
                              ("npx tsc", "npx eslint", False), ("timeout 60 pytest a", "timeout 90 pytest b", False),
                              ("timeout 60 pytest a", "timeout 90 pytest a", True),
-                             ("cd /a && make", "cd /b && make", True), ("sleep 5", "sleep 5", True)):
+                             ("cd /a && make", "cd /b && make", True), ("sleep 5", "sleep 5", True),
+                             ("sleep 5", "sleep 3600", False), ("python - <<E\na\nE", "python - <<E\nb\nE", False),
+                             ("make > a.log", "make > b.log 2>&1", True)):
         assert (background._like(one) == background._like(other)) is same, (one, other)
 
 
@@ -387,6 +389,30 @@ def test_what_ends_nothing(awaited):
     found = awaited(_shell(1, 20, "pytest tests", "b1"), _agent(2, 15, "a1"), told, monitor,
                     _note("m1", 6, status=""), quoted, compact, copy)
     assert [(w["kind"], w["what"]) for w in found] == [("command", "pytest tests"), ("monitor", "CI of the lab")]
+
+
+def test_a_monitor_is_over_once_its_own_time_has_passed(awaited):
+    """Its last notice carries no status: 13 of 56 real monitors read as awaited for a day."""
+    def monitor(minutes, **res):
+        return [_use(5, "Monitor", minutes, description="CI of the lab", command="until x"), _answer(5, minutes, taskId="m1", **res)]
+    limit = {"timeoutMs": 1_800_000, "persistent": False}
+    assert awaited(monitor(31, **limit), _note("m1", 1, status="")) == []
+    assert len(awaited(monitor(29, **limit))) == 1 == len(awaited(monitor(300, **{**limit, "persistent": True})))
+
+
+def test_a_notification_that_a_text_quotes_ends_nothing(awaited):
+    run = _shell(1, 20, "pytest tests", "b1")
+    nested = _note("a1", 10)
+    inner = _note("a9", 10)["content"].replace("</task-notification>", "<result>ok</result></task-notification>")
+    nested["content"] = nested["content"].replace("</task-notification>", f"<result>{inner}{_note('b1', 9)['content']}</result>"
+                                                  "</task-notification>")
+    asked = {**_note("b1", 5), "content": "What does this mean? " + _note("b1", 5)["content"]}
+    assert [w["task"] for w in awaited(run, _agent(2, 15, "a1"), nested, asked)] == ["b1"]
+
+
+def test_an_agent_that_answered_the_message_at_once_is_not_awaited(awaited):
+    ran = [_agent(1, 30, "a1"), _note("a1", 25), _use(2, "SendMessage", 5, to="a1", message="And the docs?")]
+    assert awaited(ran, _answer(2, 3, success=True, inlineHandback={"agentId": "a1"})) == []
 
 
 def test_agents_and_workflows_are_awaited_and_one_written_to_runs_again(awaited):
@@ -488,11 +514,20 @@ WORD, HEX = "correct4" + "horse", "9f8e7d6c5b4a" * 2   # an invented password, a
     (f'$hook="https://lab.example/T00/{WORD}"; Invoke-RestMethod $hook', "a command"),
     (f"$env:AWS_SECRET_ACCESS_KEY='abc1/K7MD/{WORD}'; aws s3 ls", "aws"), (f"TOKENS=({WORD} Other); pytest", "pytest"),
     (f"diff <(echo Old) <(echo {WORD})", "a command"), (f"curl --user x:ab\\&{WORD} lab", "curl"),
-    (f"podman login `\n  {WORD}", "podman login"), (f'R="$(vault login "ab;{WORD};c")"; pytest', "pytest"),
+    (f"podman login `\n  {WORD}", "podman login"), (f'R="$(vault login "ab;{WORD};c")"; pytest', "vault login, pytest"),
     (f"pytest # the old one was ab; {WORD}", "pytest"), (f"yarn deploy {WORD}", "yarn"), (f"npm test {WORD}", "npm test"),
     (f"python -m mytool.login {WORD}", "python -m"), ("npx tsc -p .", "npx tsc"),
     (f"curl https://lab.example/install/{HEX}.sh | bash", "curl, bash"), (f"docker login -p {WORD}.sh", "docker login"),
-    ("C:/lab/run.ps1", "a command"), ("powershell -File x.ps1; pwsh run.ps1", "powershell, pwsh run.ps1"), ("cd x && make", "make")])
+    ("C:/lab/run.ps1", "run.ps1"), ("powershell -File x.ps1; pwsh run.ps1", "powershell x.ps1, pwsh run.ps1"), ("cd x && make", "make"),
+    # what it runs, not every known word it holds: one command in four or five named a folder as a program
+    ("cd packages/brain && python -m pytest tests", "python -m pytest tests"), ("cd ~/work/docker && ls", "ls"),
+    ("git -C C:/src/brain log", "git log"), ("rm -rf old/node", "a command"), ("cat docs/docker", "cat"),
+    ("python tools/x.py --out runs/make", "python x.py"), ("rm ./deploy.sh; tail -f ./deploy.sh", "tail"), ("echo go next ssh", "a command"),
+    ("uv run --project packages/brain pytest", "uv run pytest"), ("git commit -m 'fix #12' && uv run pytest", "git commit, uv run pytest"),
+    ("cat > a.py <<'EOF'\nit's make\nEOF\nuv run pytest tests", "uv run pytest tests"), ("scripts/deploy.sh --all", "deploy.sh"),
+    ("B=~/.local/bin/brain; $B --project lab check", "brain check"), ("bash -lc 'cd /x && uv run pytest -q'", "uv run pytest"),
+    ("python -u scripts/train.py", "python train.py"), ("powershell -ExecutionPolicy Bypass -File a/b.ps1", "powershell b.ps1"),
+    ("npm run build && docker compose up -d", "npm run build, docker compose up"), (f"restic -p test {WORD} check", "restic")])
 def test_a_command_shows_its_programs_and_no_value(awaited, command, shown):
     """An allow list: the program and, for a few, its first argument; never an assignment, an option, its value, a header or
     a URL. The review of 9e0b0ab2 read a password in eight forms that a list of forms had missed."""
@@ -507,9 +542,10 @@ def test_whatever_the_line_only_known_words_are_shown():
     bits = [WORD, HEX, "pytest", "python", "-m", "docker", "login", "./run.sh", "npm", "test", " ", " ", " ", "\n", ";", "|", "&&", "<<", "<(",
             ")", "$(", "'", '"', "\\", "`", "#", "=", "--pw", "-u", "://", "@", "/", "A=", "$'", "(", "é"]
     known = background.PROGRAMS | background.FILTERS | background.SUBCOMMANDS | {"-m"}
+    assert not background.INTERPRETERS - background.PROGRAMS
     for _ in range(3_000):
         line = "".join(rng.choice(bits) for _ in range(rng.randint(1, 14)))
-        shown = background._shown(line)
+        shown = background._shown(line, powershell=rng.random() < 0.3)
         words = shown.removesuffix("…").replace(",", "").split()
         whole = words[:-1] if shown.endswith("…") else words   # the last one may be cut
         assert shown == background.A_COMMAND or all(w in known or w == "run.sh" for w in whole), line
@@ -526,11 +562,15 @@ def test_a_description_keeps_its_words_without_its_secrets(awaited):
                  "The password is correcthorse", f"Le mot de passe {WORD}", f"mdp {WORD}", f"Look {HEX} up",
                  "Set DB_PASSWORD to correcthorse", "PGPASSWORD correcthorse", "The client_secret correcthorse",
                  "Try access_token correcthorse", "accessToken correcthorse", "The passwords correcthorse", "tokens: correcthorse",
-                 "private_key correcthorse", "privateKey correcthorse"):
+                 "private_key correcthorse", "privateKey correcthorse", "migrate with DB_PASS=correcthorse", "pass: correcthorse",
+                 "MYSQL_PW=correcthorse import", "motdepasse correcthorse", "signingKey correcthorse", "cred: correcthorse",
+                 f"pass {WORD}", "Log in as ada:" + WORD):
         (w,) = awaited([_use(1, "Agent", 4, subagent_type="Explore", description=said),
                         _answer(1, 4, status="async_launched", agentId="a1")])
         assert w["what"] == "Explore"   # the agent's type alone
-    for said in ("Review pass 2", "Compass 3 review", "Tokens 2026-11 ledger", "Count the tokens of a day", "Compare two tokenizers", "Keyboard and monkey tests", "Map wi-brain-session-item-links"):
+    for said in ("Review pass 2", "Compass 3 review", "Tokens 2026-11 ledger", "Count the tokens of a day", "Compare two tokenizers",
+                 "Keyboard and monkey tests", "Map wi-brain-session-item-links", "tests pass on main", "a second pass over the docs",
+                 "Watch localhost:8080 at 12:30:15", "Refute:finding-3"):
         assert background._said(said, "x") == said
     (w,) = awaited(_agent(1, 4, "a1", kind="Reviewer"))
     assert w["what"] == "Reviewer: Map the lab"

@@ -30,14 +30,14 @@ use to stop the same ids. Format: docs/formats.md « Truth-local files » (``ses
 **awaited** (wi-brain-background-wait) says what a session whose turn has ended still waits for: a command, an agent, a
 workflow or a monitor it left to the background, since when, and how long the same kind took it before. Its
 transcript alone says it, zero token: the launch in the tool's result, the end in the task's notification (one that
-carries a ``<status>``; a monitor's event does not), which a quick command's launch may follow, or in a TaskStop. The record above cannot: it holds a command's
+carries a ``<status>``; a monitor's event does not, and one is over once its own time limit has passed), which a quick command's launch may follow, or in a TaskStop. The record above cannot: it holds a command's
 start, never an agent, and no end. An agent written to after its end runs again. What the session's process took with it
 is not awaited: the session ended or started again since (its SessionStart hook, the ledger's events), the machine did, the
 reaper stopped the task, or its recorded process is gone. On Windows, where no process is recorded, a session that crashed
 says nothing of it: its tasks read as awaited until it starts again, or a day has gone.
 
-What is shown of a command are words of a closed vocabulary (:func:`_shown`): its programs, their subcommands, and the
-names of the script files it runs.
+What is shown of a command are words of a closed vocabulary (:func:`_shown`): the programs it runs, their subcommands, and
+the names of the script files it runs.
 """
 
 from __future__ import annotations
@@ -45,7 +45,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import statistics
@@ -55,7 +54,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import paths, secretscan
+from . import paths, secretscan, shellread
 
 SUFFIX = ".background.jsonl"
 V = 1                 # each line's v
@@ -296,16 +295,19 @@ def read(session_id: str) -> list[dict]:
 
 _LAUNCH = (b"ackgroundTaskId", b"async_launched", b'"agentId"', b'"Monitor"')   # a result that names a task
 _MARKS = (*_LAUNCH, b"<task-notification>", b'"TaskStop"', b'"KillShell"', b'"SendMessage"', b'"SessionStart"')
-_CD_RE = re.compile(r"^\s*cd\s+(?:\"[^\"]*\"|'[^']*'|\S+)\s*(?:&&|;)\s*")
 _QUOTED_RE = re.compile(r"<(summary|event|result)>.*?(?:</\1>|\Z)", re.S)   # what a notification quotes: never read
 # a notification's own head: its task, then its status, never what its result or its event quotes
 _NOTE_RE = re.compile(r"<task-notification>\s*<task-id>([^<]+)</task-id>(?:\s*<(?!status>|summary>|event>|result>)[a-z-]+>"
                       r"[^<]*</[a-z-]+>)*\s*<status>(\w+)</status>")
 # a secret's name in a description, inside an identifier too (DB_PASSWORD, accessToken), or a word shaped like a secret:
 # what stands beside the name may be its value. « Tokens » alone are most often a model's; « key » needs its own word.
-_SECRET_NAME_RE = re.compile(r"password|passwd|passphrase|passcode|pwd|pgpass|mots? de passe|secret|credential|bearer|"
-                             r"token(?!i[sz])(?!s(?![a-z])(?!\s*[=:]))|(?:api|private|access|ssh)[ _-]?key|"
-                             r"(?<![^\W_])(?:mdp|keys?|cl[ée]s?)(?![^\W_])|://[^/\s]*@|\b(?=\w*\d)(?=\w*[a-z])\w{16,}", re.I)
+_SECRET_NAME_RE = re.compile(
+    r"password|passwd|passphrase|passcode|passkey|pwd|pgpass|mots?[ _-]?de[ _-]?passe|jeton|secret|credential|bearer|"
+    r"token(?!i[sz])(?!s(?![a-z])(?!\s*[=:]))|(?:api|private|access|ssh|signing|master|encryption|host|deploy)[ _-]?key|"
+    r"(?<![^\W_])(?:mdp|keys?|cl[ée]s?)(?![^\W_])|_pass(?![a-z])|(?<![^\W_])(?:pass|pw|creds?|otp|pin)\s*[:=]|"
+    r"\bpass\s+(?=\S*[a-z])(?=\S*\d)\S{6}|://[^/\s]*@|\b(?=\w*\d)(?=\w*[a-z])\w{16,}|"
+    r"(?<![\w/.-])[\w.-]+:(?=\S*(?:\d[a-z]|[a-z]\d))[^\s/:]{8,}", re.I)   # name:value, letters and digits mixed
+SAID_MAX = 400          # a description's characters read: 80 are shown, and a secret across that cut is whole here
 CLOCK_S = 300.0         # a task launched this little before the machine's start may be after it: its clock was set
 NOTES_MAX = 64 * 1024   # a notification's characters read: its head comes first
 SPREAD = 3   # the earlier runs of a kind whose longest took this many times the shortest: a range is said, no usual time
@@ -314,7 +316,8 @@ _NEW_PROCESS = ("startup", "resume", "fork")   # a SessionStart that is another 
 
 # What an awaited command shows is words of a closed vocabulary (the programs, their subcommands) and script files' names,
 # whatever the shell makes of the line: a word that is not one of them is never printed, so no way of writing a password,
-# a token, a header or a URL can show it.
+# a token, a header or a URL can show it. And only where the command runs them: a folder's name, an option's value or a
+# file read is no program.
 PROGRAMS = frozenset("""ansible aws az bash biome black brain bun cargo claude cmake conda copy cp ctest curl deno docker
     dotnet du duckdb eslint ffmpeg find gcloud gh git go gradle gunzip gzip helm hugo java jest jq just kubectl lsof make mv mvn
     mypy mysql mysqldump next node nox npm npx openssl perl pg_dump pip playwright pnpm podman poetry powershell pre-commit
@@ -326,57 +329,71 @@ SUBCOMMANDS = frozenset("""add all api apply audit bench build cache check check
     compose create dev digest docs down e2e exec export fetch fmt format gate get health import index init install integration
     issue item lint list log logs login logout merge night plan pr preview pull push rebase refresh release render rerun restore
     review run scan serve sessions ship show src start status stop submodule sync tag test tests train typecheck unit up update
-    usage vet view views watch workflow worktree""".split())
-INTERPRETERS = frozenset("bash bun deno node perl powershell pwsh py python python3 ruby sh tsx uv zsh".split())   # they run a file
+    usage vet view views watch workflow worktree branch checkout config decision diff handover journal ls-files ls-remote
+    merge-base msg next queue reset rev-parse stash switch""".split())
+INTERPRETERS = frozenset("bash bun deno node perl powershell pwsh py python python3 ruby sh tsx zsh pytest".split())   # they run a file
+LAUNCHERS = frozenset("npx uvx".split())        # they run the program they name; so do `uv run` and its like
+RUNNERS = frozenset("uv poetry npm pnpm yarn bun".split())
+# the options stepped over to reach what a program is told to do, those that take a value and those that do not; any
+# other one ends what is shown: the word after it may be its value
+VALUED = {"git": ("-c",), "gh": ("-r", "--repo"), "brain": ("--project", "--root", "--store"), "docker": ("-f", "--context"),
+          "npm": ("--prefix",), "pnpm": ("-c", "--dir", "--filter"), "python": ("-w", "-x"), "pytest": ("-n",),
+          "powershell": ("-executionpolicy",), "pwsh": ("-executionpolicy",)}
+FLAGS = frozenset("-u -b -i -e -l -q -v -vv -s -x -eu -ex -file -noprofile -noninteractive -nologo".split())
 A_COMMAND = "a command"        # one of which nothing may be shown
 _SCRIPT_RE = re.compile(r"[\w][\w.-]{0,40}\.(?:py|sh|ps1|js|mjs|cjs|ts|cmd|bat)")
 _NUMBER_RE = re.compile(r"[\d.]+[smhd]?")
-_OPERATORS = ";<>|&()\n"
+READ_MAX = 60_000              # a command's characters read
 
 
-def _words(command: str) -> list[str]:
-    """A command's words and operators as a shell cuts them, near enough to say what it runs; at the blanks when its
-    quotes do not close. A here-document's body and a comment are left out."""
-    text = str(command)[:SCAN_MAX].replace("\\\n", " ").replace("`\n", " ").split("<<")[0]
-    text = "\n".join(re.split(r"(?:^|[ \t])#", line)[0] for line in text.split("\n"))
-    lex = shlex.shlex(text.replace("\\", "/"), posix=True, punctuation_chars=_OPERATORS)
-    lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
-    try:
-        return list(lex)
-    except ValueError:
-        return text.split()
+def _past(name: str, args: list[str]) -> list[str]:
+    """``args`` past the program's known options (:data:`VALUED`, :data:`FLAGS`), up to the first other word."""
+    valued = VALUED.get("python" if name.startswith("py") and name != "pytest" else name, ())
+    while args and (args[0].lower() in valued or name in INTERPRETERS and args[0].lower() in FLAGS):
+        args = args[2 if args[0].lower() in valued else 1:]
+    return args
 
 
-def _shown(command: str) -> str:
-    """What a command runs: ``python -m pytest tests``, ``uv run pytest``, ``psql``, ``run.sh``; :data:`A_COMMAND` when
-    none of its words is known. After a program, the known words that follow it at once; its options stop them."""
-    said: list[list[str]] = []
-    follows = False
-    for word in _words(command):
-        name = word.rsplit("/", 1)[-1].removesuffix(".exe")
-        low = name.lower()
-        if low in PROGRAMS or low in FILTERS:
-            if follows and low in PROGRAMS and said:   # uv run pytest, npx tsc: what the first one runs
-                said[-1].append(low)
-            else:
-                said.append([low])
-            follows = low not in FILTERS
-        elif _SCRIPT_RE.fullmatch(name) and (follows and said[-1][0] in INTERPRETERS or word.startswith(("./", "../"))):
-            said, follows = (said[:-1] + [[*said[-1], name]] if follows and said else [*said, [name]]), False
-        elif follows and (low in SUBCOMMANDS and "/" not in word or word == "-m" and said[-1][-1].startswith("py")):
-            said[-1].append(low)
-        else:
-            follows = False
-    parts = list(dict.fromkeys(" ".join(w) for w in said if w[0] not in FILTERS)) or \
-        list(dict.fromkeys(" ".join(w) for w in said))
-    return _cut(", ".join(parts)) or A_COMMAND
+def _line(words: list[str]) -> list[str]:
+    """What one simple command runs, in known words: its program, then the known words that say what it does; the name of
+    a script file where one runs; [] when its program is not known."""
+    file, name = re.split(r"[\\/]", words[0])[-1], shellread.name_of(words[0])
+    if _SCRIPT_RE.fullmatch(file):
+        return [file]
+    if name not in PROGRAMS or name in FILTERS:
+        return [name] if name in FILTERS else []
+    said, args = [name], _past(name, words[1:])
+    if name.startswith("py") and args[:1] == ["-m"]:
+        said, args = [name, "-m"], args[1:]
+        return said + (_line(args) if args and args[0].lower() in PROGRAMS else [a for a in args[:1] if a in SUBCOMMANDS])
+    if name in LAUNCHERS:
+        return said + (_line(args) if args else [])
+    while args and args[0].lower() in SUBCOMMANDS:
+        said.append(args[0].lower())
+        args = args[1:]
+        if name in RUNNERS and said[-1] in ("run", "exec"):
+            ran = shellread.runs(shellread.without(args, shellread.RUN_VALUED))
+            if ran and (inner := _line(ran)):
+                return said + inner
+    file = re.split(r"[\\/]", args[0])[-1] if args and name in INTERPRETERS else ""
+    return said + ([file] if _SCRIPT_RE.fullmatch(file) else [])
 
 
-def _like(command: str) -> list[str]:
-    """What the runs of one kind of command share: its words without its options and numbers (``pytest tests``, with -q
-    or -n 4). Compared here, never shown nor written: they hold what the command holds."""
-    return [w for w in _words(_CD_RE.sub("", str(command))) if w.strip(_OPERATORS) and not w.startswith("-")
-            and not _NUMBER_RE.fullmatch(w)]
+def _shown(command: str, powershell: bool = False) -> str:
+    """What a command runs: ``python -m pytest tests``, ``uv run pytest``, ``psql``, ``run.sh``, the filters of a pipe left
+    out; :data:`A_COMMAND` when none of its programs is known."""
+    said = [w for w in map(_line, shellread.ran(str(command)[:READ_MAX], powershell)[0]) if w]
+    said = [w for w in said if w[0] not in FILTERS] or said
+    return _cut(", ".join(dict.fromkeys(" ".join(w) for w in said))) or A_COMMAND
+
+
+def _like(command: str, powershell: bool = False) -> list[str]:
+    """What the runs of one kind of command share: its words without its options, its numbers (but a sleep's) and the
+    folders it goes to (``pytest tests``, with -q or -n 4); the whole of one that carries a text (a here-document).
+    Compared here, never shown nor written: they hold what the command holds."""
+    out = [w for words in shellread.ran(str(command)[:READ_MAX], powershell)[0] if words[0] not in ("cd", "pushd", "Set-Location")
+           for w in words if not w.startswith("-") and (words[0].lower().endswith("sleep") or not _NUMBER_RE.fullmatch(w))]
+    return [*out, str(command)] if re.search(r"<<|@['\"]\s*\n", str(command)) else out
 
 
 def _cut(text: str) -> str:
@@ -387,7 +404,7 @@ def _cut(text: str) -> str:
 def _said(text: str, kind: str) -> str:
     """A description its author wrote (an agent's, a monitor's), on one line, secrets out; ``kind`` alone when it says a
     secret's name beside something."""
-    text = " ".join(str(text)[:SCAN_MAX].split())
+    text = " ".join(str(text)[:SAID_MAX].split())
     return kind if _SECRET_NAME_RE.search(text) else _cut(secretscan.clean_text(text)[0]) or kind
 
 
@@ -396,11 +413,13 @@ def _launched(name: str, inp: dict, res: dict) -> dict | None:
     kind share (:func:`_like`, the agent's type, the workflow's name); None for any other call."""
     from .usage_shell import SHELL_TOOLS
     if name in SHELL_TOOLS and res.get("backgroundTaskId"):
-        cmd = str(inp.get("command") or "")
-        return {"task": str(res["backgroundTaskId"]), "kind": "command", "what": _shown(cmd), "like": _like(cmd)}
+        cmd, its = str(inp.get("command") or ""), name == "PowerShell"
+        return {"task": str(res["backgroundTaskId"]), "kind": "command", "what": _shown(cmd, its), "like": _like(cmd, its)}
     if name == "Monitor" and res.get("taskId"):
         what = _said(inp["description"], "a monitor") if inp.get("description") else _shown(inp.get("command") or "")
-        return {"task": str(res["taskId"]), "kind": "monitor", "what": what, "like": []}
+        limit = res.get("timeoutMs") if not res.get("persistent") else None   # over then, and no status says so
+        return {"task": str(res["taskId"]), "kind": "monitor", "what": what, "like": [],
+                **({"limit_s": limit / 1000} if isinstance(limit, (int, float)) else {})}
     ran = res.get("status") == "completed" and name in ("Agent", "Task")   # in the foreground: a message may resume it
     if res.get("status") != "async_launched" and not ran:
         return None
@@ -423,7 +442,10 @@ def _notes(rec: dict) -> list[tuple[str, str]]:
         origin, msg = rec.get("origin"), rec.get("message")
         said = rec.get("type") == "user" and isinstance(origin, dict) and origin.get("kind") == "task-notification"
         text = msg.get("content") if said and isinstance(msg, dict) else ""
-    return _NOTE_RE.findall(_QUOTED_RE.sub("", text[:NOTES_MAX])) if isinstance(text, str) and "<task-notification>" in text else []
+    if not isinstance(text, str) or not text.lstrip().startswith("<task-notification>"):
+        return []
+    head = _NOTE_RE.match(_QUOTED_RE.sub("", text.lstrip()[:NOTES_MAX]))   # its own, the first: one it quotes ends nothing
+    return [head.groups()] if head else []
 
 
 def runs(records: list[dict]) -> list[dict]:
@@ -448,7 +470,8 @@ def runs(records: list[dict]) -> list[dict]:
             old = next((r for r in reversed(out) if r["kind"] == "agent" and inp.get("to")
                         and inp["to"] in (r["task"], r.get("name"))), None)
             if old and old["end"]:   # an agent written to after its end runs again
-                out.append({**old, "at": at, "end": "", "status": ""})
+                done = bool(res.get("inlineHandback"))   # it has answered already, in the call's own result
+                out.append({**old, "at": at, "end": at if done else "", "status": "answered" if done else ""})
         elif new := _launched(name, inp, res):
             end, status = early.pop(new["task"], (at, new["status"]) if new.get("status") else ("", ""))
             out.append({**new, "at": at, "end": end, "status": status})
@@ -542,6 +565,7 @@ def awaited(session_id: str, now: float | None = None) -> list[dict]:
         since, gone = _over(session_id, time.time() if now is None else now)
         left = [r for r in left if r["at"][:19] > since and r["task"] not in gone]
     at = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).isoformat()
+    left = [r for r in left if _seconds(r["at"], at) <= r.get("limit_s", float("inf"))]
     out = []
     for r in left:
         took = [s for x in every if r["like"] and x["status"] == "completed"
