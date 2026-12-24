@@ -437,8 +437,8 @@ class Gate:
                                 json.dumps(st, indent=1) if st else "no stamp", how).as_posix()
         if st is None:   # brain gate runs before the push: the stamp of HEAD, without --pr (it needs the pushed head)
             return Step("review", False, f"no review stamp for HEAD {self.head[:12]}",
-                        f"review the branch, then brain review stamp HEAD --note FILE (or --findings N --fixed M; "
-                        f"--pr N once pushed)", log)
+                        "review the branch, then brain review stamp HEAD --note FILE (or --findings N --fixed M; "
+                        "--pr N once pushed)", log)
         left = int(st.get("open", 0) or 0)
         if left:
             return Step("review", False, f"{left} finding(s) left open on {self.head[:12]}",
