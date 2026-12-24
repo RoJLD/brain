@@ -490,16 +490,22 @@ def _unknown(text: str, index: itemtwins.Index) -> list[str]:
     return [t for t in _tokens(text) if re.fullmatch(ID, t) and not index.get(t)]
 
 
+def _here(names: list[str], index: itemtwins.Index) -> list[itemtwins.Item]:
+    """The nodes the names answer to, each once, but for those of a branch that is not merged."""
+    return list(dict.fromkeys(i for i in map(index.get, names) if i and not i.pending))
+
+
 def _about(p: Point, index: itemtwins.Index) -> list[itemtwins.Item]:
     """The nodes a point is about, when it files nothing: the ones it starts with, or names in a Left section."""
-    names = p.ids or ([] if p.files or p.beside else _tokens(p.text))
-    found = list(dict.fromkeys(i for i in map(index.get, names) if i and not i.pending))
-    if not p.ids or len(found) > 1:
-        return found if not p.ids or len(found) == len(p.ids) else []
+    if not p.ids:
+        return [] if p.files or p.beside else _here(_tokens(p.text), index)
+    found = _here(p.ids, index)
     if len(found) < len(p.ids):
         return []
+    if len(found) > 1 or p.claim or not p.given or not p.title:
+        return found
     alike = index.score(itemtwins.words(p.title), itemtwins.words(found[0].title)) >= itemtwins.CLOSE
-    return found if p.claim or not p.given or not p.title or alike else []
+    return found if alike else []
 
 
 def _cannot(p: Point, index: itemtwins.Index) -> str:
@@ -627,6 +633,17 @@ def _take(p: Point, nid: str, index: itemtwins.Index) -> None:
     p.state, p.why = "new", []
 
 
+def _taken(found: list[Point], taken: dict[int, str], index: itemtwins.Index) -> None:
+    """The points taken, made new; refused when two would then be written under one id."""
+    for p in found:
+        if id(p) in taken:
+            _take(p, taken[id(p)], index)
+    twice = [i for i, n in collections.Counter(p.id for p in found if p.state == "new").items() if n > 1]
+    if twice:
+        raise FollowupError(f"two points would be written as {', '.join(sorted(twice))}: give one another id (--take "
+                            "NAME:LINE=ID) or --skip it")
+
+
 def plan(notes: list[tuple[str, str]], index: itemtwins.Index, modules: set[str] | None, take: list[str] = (),
          skip: list[str] = ()) -> Plan:
     """The notes' points (each ``(its name, its text)``), judged, the choices applied."""
@@ -642,20 +659,25 @@ def plan(notes: list[tuple[str, str]], index: itemtwins.Index, modules: set[str]
             _judge(p, index)
     out = Plan(found, index)
     _judge_pairs(out.of("new", "waits"), index)
-    for p in found:
-        if id(p) in taken:
-            _take(p, taken[id(p)], index)
-    twice = [i for i, n in collections.Counter(p.id for p in out.of("new")).items() if n > 1]
-    if twice:
-        raise FollowupError(f"two points would be written as {', '.join(sorted(twice))}: give one another id (--take "
-                            "NAME:LINE=ID) or --skip it")
+    _taken(found, taken, index)
     out.unread = [u for name, layout in layouts for u in _unread(name, layout, found, index)]
     return out
 
 
 def _unread(name: str, layout: _Layout, found: list[Point], index: itemtwins.Index) -> Iterator[tuple[str, str]]:
-    """What the note says that no point holds: an item's id no node holds, fields given outside the sections read, a
-    « Left: » with its text on the same line, a heading with nothing under it, a block nothing closes."""
+    """What the note says that no point holds: :func:`_lost`'s lines, a heading with nothing under it, a block nothing
+    closes."""
+    yield from ((f"{name}:{n}", what) for n, what in _lost(layout, found, index))
+    for n, title in layout.hollow:
+        yield f"{name}:{n}", f"« {title} »: a heading with nothing under it (« none » says there is nothing)"
+    if layout.unclosed:
+        yield (f"{name}:{layout.unclosed}", "the code block or comment that starts there is never closed: what follows "
+                                            "is not read")
+
+
+def _lost(layout: _Layout, found: list[Point], index: itemtwins.Index) -> Iterator[tuple[int, str]]:
+    """(line, what it says) of an item's id no node holds and no point starts with, and of a line outside the lists that
+    reads like a point (:func:`_states`)."""
     own = {i for p in found for i in (*p.ids, p.id)}
     read = "\n".join(p.text for p in found)
     pending = "\n".join(p.text for p in found if p.state in ("waits", "broken", "skipped", "handled"))
@@ -663,15 +685,9 @@ def _unread(name: str, layout: _Layout, found: list[Point], index: itemtwins.Ind
         text = _clean(re.sub(r"^\s*(?:#+|[-*+•◦▪‣]|\d+[.)])\s+(?:\[[ xX]\]\s+)?", "", line))
         lost = [t for t in _unknown(text, index) if t not in own and t not in pending]
         own.update(lost)
-        for t in lost:
-            yield f"{name}:{n}", f"{t}: no node holds it, and no point starts with it"
-        if not lost and text and text not in read and _states(text, index):
-            yield f"{name}:{n}", f"« {text[:120]} »: not in a list under Left, Not done, Follow-up or To file"
-    for n, title in layout.hollow:
-        yield f"{name}:{n}", f"« {title} »: a heading with nothing under it (« none » says there is nothing)"
-    if layout.unclosed:
-        yield (f"{name}:{layout.unclosed}", "the code block or comment that starts there is never closed: what follows "
-                                            "is not read")
+        yield from ((n, f"{t}: no node holds it, and no point starts with it") for t in lost)
+        if text and not lost and text not in read and _states(text, index):
+            yield n, f"« {text[:120]} »: not in a list under Left, Not done, Follow-up or To file"
 
 
 def _states(text: str, index: itemtwins.Index) -> bool:
