@@ -132,7 +132,7 @@ def held() -> list[dict]:
 
 def _rows(text: str) -> list[dict]:
     out = []
-    for line in text.splitlines():
+    for line in text.split("\n"):   # not splitlines: a message may hold a line separator (U+2028) as it is
         try:
             row = json.loads(line)
         except ValueError:

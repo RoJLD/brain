@@ -142,6 +142,13 @@ def test_a_stack_outside_the_profile_while_a_file_is_not_read_keeps_its_alert(tw
     assert _resolved(_pass(two(WEB + api, DB))[1]) == {"stack:web", OWN}
 
 
+def test_a_stack_outside_the_profile_while_a_file_is_not_read_is_said(two):
+    two.state["web"] = ("OFF", "outside this machine's profile")
+    docs, _ = _pass(two(WEB, "db: [\n"))
+    assert "web: OFF, but another project's stacks are not read" in docs["demo"]["unread"]["stack"]
+    assert "unread" not in _pass(two(WEB, DB))[0]["demo"]   # by choice, and every file read
+
+
 def test_the_level_of_the_stacks_is_the_one_of_this_alert_too(two, tmp_path):
     f = tmp_path / "projects.yaml"
     f.write_text(f.read_text(encoding="utf-8") + "  alerts: {levels: {stack: critical}}\n", encoding="utf-8")

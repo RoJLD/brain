@@ -399,6 +399,44 @@ def test_a_renamed_or_merged_project_s_message_leaves_under_its_new_id(tmp_path,
     assert [p["title"] for p in flaky.posts] == ["[lab error] Missed pass"] and outbox.pending() == {}
 
 
+@pytest.mark.parametrize("queued, sent, leaves", [(0, 30, False), (30, 0, True)])
+def test_a_resolved_message_of_the_old_id_does_not_follow_a_newer_one_of_the_new(tmp_path, monkeypatch, flaky, queued,
+                                                                                 sent, leaves):
+    """The alert is open again under the new id: the last word said it was closed."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    demo = notify.config(projects.get("demo"))
+    _registry_of(tmp_path, f"lab:\n  root: ../lab\n  aliases: [demo]\n  notify:\n{LAB}")
+    lab = notify.config(projects.get("lab"))
+
+    def old():
+        flaky.up = False
+        assert notify.send(demo, _msg(key="k1", body="resolved: web is down"), now=NOW + timedelta(minutes=queued)).queued
+
+    def new():
+        flaky.up = True
+        msg = notify.Message("lab", "error", "web is down", host="pc", key="k1", source="alerts")
+        assert notify.send(lab, msg, now=NOW + timedelta(minutes=sent)).status == "delivered"
+    for step in (old, new) if queued < sent else (new, old):
+        step()
+    flaky.up = True
+    (line,) = notify.replay(projects.load(), now=NOW + timedelta(hours=9))
+    assert outbox.pending() == {} and len(flaky.posts) == (2 if leaves else 1) and ("replaced: " in line) != leaves
+
+
+def test_only_a_message_that_left_replaces_the_one_of_the_old_id(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    demo = notify.config(projects.get("demo"))
+    notify.send(demo, _msg(key="k1"), now=NOW)
+    ((_, entry),) = outbox.pending().items()
+    late = NOW + timedelta(minutes=5)
+    notify.send(demo, notify.Message("lab", "error", "x", key="k1"), now=late, queue=False)   # the channel is down
+    assert not notify._newer("lab", "k1", entry["payload"], late)
+    flaky.up = True
+    notify.send(demo, notify.Message("lab", "error", "x", key="k1"), now=late, queue=False)
+    assert notify._newer("lab", "k1", entry["payload"], late)
+    assert not notify._newer("lab", "k1", {"key": "k1"}, late)   # not in the outbox: its time is not known
+
+
 def test_a_pointer_of_a_renamed_project_goes_with_its_new_id_and_names_none(tmp_path, monkeypatch, flaky):
     _cfg(tmp_path, monkeypatch, ONLY_NTFY)
     notify.decision(projects.get("demo"), DIARY)

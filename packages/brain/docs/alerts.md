@@ -122,18 +122,18 @@ A pass compares the open alerts with the last pass and sends:
 
 - an alert that is new, whose level rose, or whose last send did not go (`failed`, `unset`, `throttled`,
   `not sent: ...`), at its level;
-- `resolved: ...` at `info` for one that closed, only when its last send was delivered, and then whatever left less than
-  the throttle ago; `expired, never resolved: ...` for one whose event left the two months of the ledger (section 1).
+- `resolved: ...` at `info` for one that closed, only when its last send was delivered or held by a quiet, and then
+  whatever left less than the throttle ago (held in its turn, the quiet's sum-up says both); `expired, never resolved: ...` for one whose event left the two months of the ledger (section 1).
   When the project's `notify:` cannot be used, the alert waits in the state and is closed, and said, by the first pass
   that can.
 
 An alert whose source was not read has not closed: it stays in the state as it was, sent again only if its last send
 did not go, and it closes at the first pass that reads its source and does not find it. Nor is one rung again because
-the file that closed it is not read: while an event file or a declared path is missing, an alert that the history below
-says resolved since its last `open` line, or since its failed run, is not found again, and a task whose `ledger:` names
-its proof is not `unproven`, nor `silent`, when no run of it was read (`unread` says so under `ledger`). A line written
-since rings, and so does a task whose last run read is too old: a path that is missing for good silences nothing that
-stops. `brain alerts resolve KEY`
+the file that closed it is not read. While an event file or a declared path is missing, an alert is left out when the
+history below says that a pass sent it after its last `open` line, or after its failed run ended, and that a pass closed
+it since (`unread` names it under `events`). So is `unproven`, or `silent`, for a task whose `ledger:` names its proof,
+when no run of it was read: it may be there (`unread` names the task under `ledger`). Everything else rings: a line
+written after that send, even one that the missing file closed since, and a task whose last run read is too old. `brain alerts resolve KEY`
 closes one whose source will not come back, whatever the source (a checkout git still cannot read is then said at
 `info`). It holds for that one time: found again by its source, the alert is open again.
 
@@ -143,9 +143,9 @@ the same level less than `throttle` minutes ago, 60 by default), tried again by 
 quiet, `no-route` or `off`, which wait for the alert to rise or to reopen.
 
 So an alert that closes and opens again within the throttle is sent once the throttle is over, if it is still open. One
-that never closed, whose level fell and rose again, is not sent twice: when the last message about it said this level or
-a higher one, nothing more is due. When it said a lower one, the state keeps that level, `delivered`, and the next pass
-finds the alert risen again (`brain.alertthrottle`).
+that never closed, whose level fell and rose again within the throttle, is not sent twice: when the last message about
+it said this level or a higher one, nothing more is due. When it said a lower one, the state keeps that level, with the
+alert's present message, and the next pass finds the alert risen again (`brain.alertthrottle`).
 
 A pass is also what sends the messages that wait, whoever sent them first:
 
@@ -153,7 +153,7 @@ A pass is also what sends the messages that wait, whoever sent them first:
   unknown host, HTTP 429 or 503). A pass tries it again once its wait is over (`brain.notify.replay`), and nothing else
   does; the wait doubles up to 6 hours, and after 12 tries or 7 days the pass gives the message up and says so. After a
   timeout or another error the message may have gone: it is not kept. A message whose project has another id now (an
-  alias, a merge) leaves under that one; one whose project left the registry counts its tries, says why, and is given up
+  alias, a merge) leaves under that one, unless a newer message of the same key did; one whose project left the registry counts its tries, says why, and is given up
   like the others;
 - **the sum-up of a quiet** (`brain quiet`): what was held is sent once the quiet has ended (`brain.quiet.release`), by a
   pass or by `brain quiet`, alone or with `--off`.

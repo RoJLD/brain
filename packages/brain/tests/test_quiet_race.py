@@ -52,6 +52,12 @@ def test_the_same_message_held_again_during_the_sum_up_is_one_more(tmp_path, mon
     assert [r["key"] for r in quiet.held()] == ["k1"]
 
 
+def test_a_message_that_holds_a_line_separator_is_held_whole(tmp_path, monkeypatch, fake):  # noqa: F811
+    cfg = _held_two(tmp_path, monkeypatch)
+    notify.send(cfg, _msg("error", key="k3", body="late\u2028again"), now=NOW)
+    assert [r["key"] for r in quiet.held()] == ["k1", "k2", "k3"]
+
+
 def test_two_ends_of_a_quiet_at_once_take_nothing_else_away(tmp_path, monkeypatch, fake):  # noqa: F811
     """`brain quiet --off` while the pass sends: the second to end finds its lines gone, and keeps the new one."""
     _held_two(tmp_path, monkeypatch)

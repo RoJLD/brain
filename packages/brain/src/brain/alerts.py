@@ -564,7 +564,7 @@ def _events_in(f: Path, project: str) -> tuple[list[dict], str]:
     except OSError as exc:
         return [], f"{f.name}: {type(exc).__name__}"
     out = []
-    for line in text.splitlines():
+    for line in text.split("\n"):   # not splitlines: a message may hold a line separator (U+2028) as it is
         try:
             ev = json.loads(line)
         except ValueError:
@@ -1788,14 +1788,15 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
             hist.append(_history(a, name, "open", now))
         aged = waiting = 0
         for c in closed:
-            missing = [] if dry_run or c.get("sent") != "delivered" else notify.unset(cfg, "info", env)
+            told = c.get("sent") in alertthrottle.TOLD
+            missing = [] if dry_run or not told else notify.unset(cfg, "info", env)
             unset.update(missing)
             word, said = "resolved", c.get("message") or ""
             if _expired(registry.get(name), c, now):   # the history's schema has two states: its message says which
                 word, said, aged = "expired", f"{EXPIRED}{said}", aged + 1
             outcome = ("unset" if missing else _send(cfg, why, name, "info", said if word == "expired" else
                                                      f"resolved: {said}", c["key"], dry_run, now, env, force=True)
-                       if c.get("sent") == "delivered" else "not sent (its alert was not delivered)")
+                       if told else "not sent (its alert was not delivered)")
             lines.append(f"{name}: {word} {c['key']}: {outcome}")
             if outcome.startswith("not sent: "):   # its notify: cannot be used: closed, and said, once it can
                 opened[c["key"]], aged, waiting = prev[c["key"]], aged - (word == "expired"), waiting + 1

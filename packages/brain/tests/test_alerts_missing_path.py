@@ -2,10 +2,11 @@
 alert the passes closed on a line of that path, a task proven only there. What is new since still rings, and a path
 that is missing for good silences no task that stopped."""
 
+import json
 from datetime import timedelta
 
 import pytest
-from brain import alerts, projects, timing
+from brain import alertdoubt, alerts, projects, timing
 from test_alerts_unread import (FRESH, START, _event, _keys, _open, _pass, _project, _write, clock,  # noqa: F401
                                 machine, phone)
 
@@ -51,12 +52,58 @@ def _closed_there(tmp_path, monkeypatch, own, step, *opened):
     return p
 
 
-@pytest.mark.parametrize("opened", [(), (15, 30, 44)])
-def test_an_alert_closed_on_a_line_of_the_missing_file_is_not_rung_again(tmp_path, monkeypatch, own, step, opened):
-    p = _closed_there(tmp_path, monkeypatch, own, step, *opened)
+def test_an_alert_closed_on_a_line_of_the_missing_file_is_not_rung_again(tmp_path, monkeypatch, own, step):
+    p = _closed_there(tmp_path, monkeypatch, own, step)
     for minutes in (130, 145, 600):
         keys, sent, doc = step(p, minutes)
         assert (keys, sent) == (set(), 0) and "watch.jsonl not found" in doc["unread"]["events"]
+        assert f"{KEY}: open in what was read, closed by an earlier pass" in doc["unread"]["events"]   # never in silence
+
+
+def test_one_its_writer_said_again_after_the_pass_that_sent_it_rings(tmp_path, monkeypatch, own, step):
+    """No record says that the pass which closed it had read that line: rung once more, rather than lost."""
+    p = _closed_there(tmp_path, monkeypatch, own, step, 15, 30)
+    assert step(p, 130)[:2] == ({KEY}, 1) and step(p, 145)[:2] == ({KEY}, 0)
+
+
+def test_an_opening_the_closing_pass_could_not_read_rings_once_it_is_read(tmp_path, monkeypatch, own, step):
+    """Its share was away: resolved by hand meanwhile, raised again there since, another path missing for good."""
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}', 'never/here']")
+    _write(own, _event(timing.iso(_mins(0))))
+    assert step(p, 1)[:2] == ({KEY}, 1)
+    own.rename(tmp_path / "away")
+    alerts.emit("demo", KEY, "info", state="resolved", at=_mins(20))
+    assert step(p, 45)[0] == set()
+    _write(own, _event(timing.iso(_mins(0))), _event(timing.iso(_mins(30))))
+    assert step(p, 130)[:2] == ({KEY}, 1)
+
+
+def test_a_run_that_was_going_when_the_alert_closed_rings_when_it_fails(tmp_path, monkeypatch, step):
+    """The steps of a chain under one pattern: it started before the pass that closed the first one's failure."""
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  cycle: {every: 1d, ledger: 'cycle L*'}")
+
+    def ran(name, start, end, code):
+        timing.write_event(timing.make_event(name, _mins(start), _mins(end), 60, code, project="demo", version="x"))
+    ran("cycle L1", 0, 1, 3)
+    assert step(p, 2)[:2] == ({"task:cycle:result"}, 1)
+    ran("cycle L2", 1, 5, 0)
+    assert step(p, 17)[0] == set()
+    ran("cycle L3", 2, 125, 3)
+    assert step(p, 137)[:2] == ({"task:cycle:result"}, 1)
+
+
+def test_an_event_that_bears_a_task_alert_s_key_rings(tmp_path, monkeypatch, step):
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  copy: {every: 1d, ledger: copy}")
+    alerts.emit("demo", "task:copy:silent", "warn", "said by its own monitor", at=_mins(0), task="copy")
+    assert step(p, 1)[:2] == ({"task:copy:silent"}, 1)
+
+
+def test_a_line_that_holds_a_line_separator_is_read_whole(tmp_path, monkeypatch, own, step):
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']")
+    own.parent.mkdir()
+    own.write_text(json.dumps(_event(timing.iso(_mins(0)), message="late\u2028again"), ensure_ascii=False) + "\n",
+                   encoding="utf-8")
+    assert step(p, 1)[:2] == ({KEY}, 1)
 
 
 def test_one_raised_again_since_rings_though_its_first_opening_was_closed(tmp_path, monkeypatch, own, step):
@@ -69,9 +116,9 @@ def test_one_raised_again_since_rings_though_its_first_opening_was_closed(tmp_pa
     assert step(p, 160)[:2] == ({KEY}, 0)
 
 
-def test_one_raised_while_the_pass_that_closed_it_was_reading_rings(tmp_path, monkeypatch, own, step):
+def test_one_raised_shortly_before_the_pass_that_closed_it_rings(tmp_path, monkeypatch, own, step):
     p = _closed_there(tmp_path, monkeypatch, own, step)
-    alerts.emit("demo", KEY, "warn", "26 h old", at=_mins(59))   # its line came after that pass had read the ledger
+    alerts.emit("demo", KEY, "warn", "26 h old", at=_mins(59))   # written while that pass was reading, say
     assert step(p, 130)[:2] == ({KEY}, 1)
 
 
@@ -212,6 +259,21 @@ def test_a_run_read_late_disproves_a_task_s_alert_though_another_path_is_missing
     _write(own, *runs, _run(_mins(late)))
     p = _project(tmp_path, monkeypatch, entry % f"'{own.as_posix()}', 'never/here'")
     assert step(p, 2)[0] == set() and _open(p) == set()
+
+
+def test_the_history_is_read_whatever_it_holds(tmp_path):
+    f = alerts.state_dir() / "alert-2026-10.jsonl"
+    lines = [_event("2026-10-01T08:00:00Z"), _event("2026-10-01T09:00:00Z", state="resolved"), 3, "x",
+             _event("2026-10-02T08:00:00Z", state="resolved", key="never:opened"),
+             _event("not a day", state="resolved", key="other"),
+             _event("2026-10-01T08:00:00Z", key="aged"),
+             _event("2026-10-03T08:00:00Z", key="aged", state="resolved", message=alerts.EXPIRED + "x")]
+    _write(f, *lines)
+    with open(f, "a", encoding="utf-8") as fh:
+        fh.write("{cut sho")
+    _write(alerts.state_dir() / "alert-2026-11.jsonl", _event("2026-11-01T08:00:00Z"))   # open again, not closed yet
+    assert alertdoubt.closed_until("demo") == {KEY: alerts._ts("2026-10-01T08:00:00Z")}
+    assert alertdoubt.closed_until("lab") == {}
 
 
 def test_a_view_says_the_same_as_the_pass(tmp_path, monkeypatch, own, step):

@@ -15,6 +15,7 @@ from typing import Mapping
 from . import notify
 
 SOURCE = "alerts"   # the pass's own messages in the notify audit
+TOLD = ("delivered", "held")   # the owner has it, or will at the end of the quiet: its « resolved » is due
 RANK = {level: i for i, level in enumerate(notify.LEVELS)}
 
 
@@ -27,11 +28,11 @@ def last_level(project: str, key: str, now: datetime) -> str:
 
 def held_back(project: str, alert: Mapping, was: Mapping, now: datetime) -> dict:
     """What the state keeps of ``alert``, a message of which was just throttled; ``was``: what the last pass left of it
-    ({}: it was closed). An alert whose opening was delivered did not close since: its « resolved » is still due, so
-    ``sent`` stays ``delivered``. Its rise was told already, or it keeps the level it was told at, and the next pass
-    finds it risen again."""
-    if was.get("sent") != "delivered" or was.get("level") not in RANK:   # the second: another tool's state
+    ({}: it was closed). An alert whose opening was told did not close since: its « resolved » is still due, so ``sent``
+    stays as it is. Its rise was told already, or it keeps the level it was told at, and the next pass finds it risen
+    again. (One told by a quiet's sum-up has no message of its own in the audit: the last one there is older.)"""
+    if was.get("sent") not in TOLD or was.get("level") not in RANK:   # the second: another tool's state
         return {"sent": "throttled"}
-    if RANK.get(last_level(project, alert["key"], now), -1) >= RANK[alert["level"]]:
+    if was["sent"] == "delivered" and RANK.get(last_level(project, alert["key"], now), -1) >= RANK[alert["level"]]:
         return {"sent": "delivered"}
-    return {"sent": "delivered", "level": was["level"]}
+    return {"sent": was["sent"], "level": was["level"]}

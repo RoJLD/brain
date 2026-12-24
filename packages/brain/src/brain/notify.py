@@ -656,6 +656,14 @@ def _heir(name: str, level: str, root: Path | None) -> str:
                         f"no project of the registry has a channel at level {level}")
 
 
+def _newer(name: str, key: str, payload: dict, now: datetime) -> bool:
+    """Whether a message of the project ``name`` under ``key`` left since the queued ``payload`` was kept (no when its
+    time is not known)."""
+    kept = max((str(e.get("at") or "") for e in outbox.pending().values() if e.get("payload") == payload), default="")
+    return bool(kept) and any((line.get("project"), line.get("key"), line.get("outcome")) == (name, key, "sent")
+               and str(line.get("at") or "") >= kept for line in history(now) if isinstance(line, dict))
+
+
 def replay(registry: Mapping[str, projects.Project], *, now: datetime | None = None, dry_run: bool = False,
            env: Mapping[str, str] | None = None, root: Path | None = None) -> list[str]:
     """Send again the notifications the outbox keeps (brain.outbox), each through its project's routes as they are
@@ -672,6 +680,8 @@ def replay(registry: Mapping[str, projects.Project], *, now: datetime | None = N
             if project is None:   # another project's: its own pass sends it
                 raise outbox.Later()
             via, named = (heir, named) if via else ("", heir)
+            if named and p.get("key") and _newer(named, str(p["key"]), p, now or datetime.now(timezone.utc)):
+                return "replaced: a newer message of its key left under the project's new id"
         msg = Message(named, str(p["level"]), str(p.get("body") or ""), str(p.get("title") or ""),
                       str(p.get("source") or ""), str(p.get("key") or ""), str(p.get("link") or ""),
                       str(p.get("host") or ""), via)

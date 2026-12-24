@@ -4,7 +4,8 @@ said it was open again, never sent twice when it did not close; and the last mes
 from datetime import timedelta
 
 import pytest
-from brain import alerts, notify
+from brain import alerts, alertthrottle, notify, projects, quiet
+from test_notify import ENV
 from test_alerts_unread import START, _pass, _project, clock, machine, phone  # noqa: F401 (the fixtures)
 
 KEY = "freshness:prices"
@@ -89,22 +90,63 @@ def test_a_state_another_tool_left_without_a_level_stops_no_pass(at):
     assert at(20, "error") == [] and at(75, "error") == ["error"]
 
 
+def test_the_last_level_told_is_the_pass_s_own(at):
+    """Another program may send under the same key: it said nothing of the alert's level."""
+    at(0, "warn")
+    now = START + timedelta(minutes=1)
+    assert alertthrottle.last_level("demo", KEY, now) == "warn"
+    cfg = notify.config(projects.load()["demo"])
+    assert notify.send(cfg, notify.Message("demo", "error", "x", source="monitor", key=KEY), now=now, env=ENV).code == 0
+    assert alertthrottle.last_level("demo", KEY, now) == "warn" and alertthrottle.last_level("demo", "k", now) == ""
+
+
 def test_a_level_that_falls_while_nothing_was_told_is_sent_at_the_one_it_has(at):
     at(0, "error"), at(5, "")
     assert at(10, "error") == [] and at(20, "warn") == ["warn"]
     assert at(75, "warn") == [] and at(80, "error") == ["error"]
 
 
-def test_without_a_route_for_the_resolved_message_the_reopened_alert_is_sent_too(at, monkeypatch):
+@pytest.fixture
+def no_info(monkeypatch):
+    """No route at level info: a resolved message goes nowhere."""
     real = notify.config
 
-    def no_info(p, registry=None):
+    def config(p, registry=None):
         cfg = real(p, registry)
-        cfg.levels.pop("info")
+        cfg.levels.pop("info", None)
         return cfg
-    monkeypatch.setattr(notify, "config", no_info)
+    monkeypatch.setattr(notify, "config", config)
+
+
+def test_without_a_route_for_the_resolved_message_the_reopened_alert_is_sent_too(at, no_info):
     assert at(0, "warn") == ["warn"] and at(15, "") == [] and at(30, "warn") == []
     assert at(75, "warn") == ["warn"] and at(300, "warn") == []
+
+
+def test_an_alert_held_by_a_quiet_that_closes_is_said_closed_too(at, monkeypatch, phone):  # noqa: F811
+    """The sum-up said it was open, of one that had closed during the quiet."""
+    at(0, "warn"), at(15, ""), at(30, "warn")
+    quiet.start(timedelta(minutes=100), START + timedelta(minutes=40))
+    assert at(45, "warn") == [] and at.state()["sent"] == "held"
+    assert at(60, "") == []
+    (title,) = at(150, "")
+    text = phone.posts[-1][1]["message"]
+    assert "2 held" in title and text.index("warn: 26 h old") < text.index("info: resolved: 26 h old")
+
+
+def test_an_alert_told_by_a_sum_up_is_said_closed_when_it_closes(at):
+    quiet.start(timedelta(minutes=30), START)
+    assert at(10, "warn") == [] and len(at(45, "warn")) == 1 and at(60, "warn") == []
+    assert at(75, "") == [RESOLVED]
+
+
+def test_a_rise_held_back_after_a_sum_up_is_told_once_the_throttle_is_over(at, no_info):
+    """What left before the alert closed says nothing of this opening."""
+    assert at(0, "error") == ["error"] and at(5, "") == []
+    quiet.start(timedelta(minutes=10), START + timedelta(minutes=6))
+    assert at(10, "warn") == [] and len(at(20, "warn")) == 1
+    assert at(30, "error") == [] and at(45, "error") == []
+    assert at(75, "error") == ["error"] and at(90, "error") == []
 
 
 def test_a_message_that_failed_while_the_alert_was_held_back_is_tried_again(at, phone):  # noqa: F811

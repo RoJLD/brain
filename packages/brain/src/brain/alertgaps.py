@@ -190,7 +190,7 @@ def measured_gaps(gaps: Gaps, stacks_rows, index_rows, failed: Mapping[str, str]
     for r in stacks_rows if isinstance(stacks_rows, list) else []:   # a stack that is not read may need it
         if r.get("state") == "OFF" and stackreads.UNSURE in str(r.get("why") or ""):
             gaps.add("stack", f"{r['name']}: OFF, but {stackreads.UNSURE}",
-                     lambda key, was, one=clean_key(f"stack:{r['name']}"): key == one, said=False)
+                     lambda key, was, one=clean_key(f"stack:{r['name']}"): key == one)
 
 
 def audit_gaps(gaps: Gaps, measured, base: dict | None, failed: Mapping[str, str]) -> None:
