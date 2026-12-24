@@ -189,6 +189,10 @@ def test_a_bare_ubuntu_gets_one_root_line_and_the_home_installs(machine):
     home = section(out, "2. In your home")
     assert "/powershell-7.6.11-linux-x64.tar.gz" in home and "gh_2.106.1_linux_amd64.tar.gz" in home
     assert home.count("sha256sum -c -") == 2
+    # one line each, to paste from a phone, then this shell's PATH, where pwsh and gh are not yet
+    pwsh, gh, path = home.splitlines()
+    assert "powershell" in pwsh and "cli/cli" in gh and path == 'export PATH="$HOME/.local/bin:$PATH"'
+    assert "\\\n" not in out
     assert str(machine.home / ".local" / "bin" / "pwsh") in home
     assert out.rstrip().endswith("then run this again")
 
@@ -221,7 +225,7 @@ def test_a_complete_machine_is_ready_with_the_seat_left(machine):
     assert "2. [done] the GitHub login" in out and "gh auth login" not in out
     assert "3. [done] the installer" in out and "BRAIN_MACHINE is set" in out
     assert "4. [done] git's identity" in out
-    assert "5. [todo] the seat" in out and "brain seat set ACCOUNT --default --apply" in out
+    assert "5. [todo] the seat" in out and "brain seat set @ACCOUNT --default --apply" in out
     assert "6. [done] arming the alerts pass" in out
     assert "ready    nothing required is missing" in out
     assert "a@example.com" not in out and "BRAIN_NTFY_TOPIC=t" not in out
@@ -355,7 +359,8 @@ def test_the_installer_lines_quote_a_personal_folder_and_verify_the_tag(machine)
     back = subprocess.run([SH, "-c", f"printf '%s' {personal}"], capture_output=True, text=True, timeout=30).stdout
     assert back == weird
     assert "verify-tag v1.2.3" in out and "gpg.ssh.allowedSignersFile=" in out
-    assert "git clone --branch v1.2.3 https://github.com/RoJLD/brain.git" in out
+    engine = machine.home / "engine"   # never clone --branch: git warns that a signed tag « is not a commit »
+    assert f"git clone -n https://github.com/RoJLD/brain.git {engine} && git -C {engine} checkout -q v1.2.3" in out
     assert "gh repo clone OWNER/REPO" in out
 
 
@@ -375,7 +380,7 @@ def test_a_copy_alone_says_vx_y_z_and_the_default_engine_folder(machine):
     shutil.copy(SCRIPT, alone)
     r = subprocess.run([SH, str(alone)], env=machine.env, capture_output=True, text=True, timeout=60)
     assert r.stdout.startswith("brain preflight vX.Y.Z:")
-    assert f"git clone --branch vX.Y.Z https://github.com/RoJLD/brain.git {machine.home / 'brain-engine'}" in r.stdout
+    assert f"git clone -n https://github.com/RoJLD/brain.git {machine.home / 'brain-engine'}" in r.stdout
 
 
 @needs_posix
@@ -397,6 +402,41 @@ def test_usage_and_exit_codes(machine, args, code):
         assert r.stdout.startswith("usage: sh preflight.sh")
     else:
         assert "usage:" in r.stderr or "--machine takes" in r.stderr
+
+
+@needs_posix
+def test_a_home_install_is_one_line_that_stops_at_its_first_failure(machine):
+    """Pasted as it is printed: each step runs only once the one before it ended well."""
+    home = section(machine.run().stdout, "2. In your home")
+    steps = ("mkdir", "curl", "sha256sum", "tar", "chmod", "ln")
+    for n, fails in enumerate(steps):
+        machine.log.unlink(missing_ok=True)
+        for tool in steps:
+            machine.stub(tool, "exit 1" if tool == fails else "exit 0")
+        r = subprocess.run([SH, "-c", home.splitlines()[0]], env=machine.env, capture_output=True, text=True, timeout=30)
+        assert r.returncode == 1 and [c.split(" ")[0] for c in machine.calls()] == list(steps[:n + 1])
+
+
+@needs_posix
+def test_the_path_line_is_printed_only_where_the_path_lacks_the_folder(machine):
+    machine.env["PATH"] += f":{machine.home}/.local/bin"
+    assert "export PATH=" not in machine.run().stdout
+
+
+@needs_posix
+def test_the_identity_line_asks_and_is_brain_launch_s(machine):
+    """No example that git would take for a name: the line asks, and Enter keeps what is set."""
+    from brain import launch
+    out = machine.run().stdout
+    assert f"   {launch.TYPE_NAME}" in out.splitlines() and "you@example.com" not in out and "Your Name" not in out
+
+
+@needs_posix
+def test_the_seat_s_example_is_no_alias(machine):
+    from brain import provenance
+    out = machine.run().stdout
+    words = re.findall(r"brain seat set (\S+) --default", out)
+    assert len(words) == 2 and not any(provenance.safe_alias(w) for w in words)
 
 
 @needs_posix

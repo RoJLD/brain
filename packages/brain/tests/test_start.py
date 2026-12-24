@@ -17,8 +17,11 @@ pytestmark = pytest.mark.skipif(os.name != "posix" or SH is None, reason="a POSI
 
 ROOT = "== 1. As root, once: one line for all ==\nsudo sh -c 'apt-get install -y cron'\n\n"
 HOME = ("== 2. In your home, no sudo: gh 1.2.3 (each archive checked) ==\n"
-        "mkdir -p \"$HOME/.local\" && \\\n  echo done > \"$HOME/.local/installed\"\n\n")
+        "mkdir -p \"$HOME/.local\" && echo done > \"$HOME/.local/installed\"\n\n")
 END = "== The owner's gestures, in order ==\n\n3. [todo] the installer\n"
+LINE = "(unset GH_TOKEN GITHUB_TOKEN; echo the line that asks for a token)"
+TOKEN = f"== The owner's gestures, in order ==\n\n2. [todo] the GitHub login\n   {LINE}\n\n3. [todo] the installer\n"
+ON_PATH = 'export PATH="$HOME/.local/bin:$PATH"'
 
 
 class Bare:
@@ -29,7 +32,7 @@ class Bare:
         for d in (self.home, self.bin, self.installer):
             d.mkdir(parents=True)
         shutil.copy(SCRIPT, self.installer / "start.sh")
-        for util in ("sh", "sed", "cat", "mkdir", "git"):
+        for util in ("sh", "sed", "cat", "mkdir", "git", "date"):
             (self.bin / util).symlink_to(shutil.which(util))
         self.env = {"HOME": str(self.home), "PATH": str(self.bin), "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
                     "GIT_TERMINAL_PROMPT": "0", "GIT_AUTHOR_NAME": "Ada", "GIT_AUTHOR_EMAIL": "ada@example.com",
@@ -88,6 +91,49 @@ def test_the_plan_changes_nothing_and_starts_no_login(bare):
     assert f"ada/my-brain into {bare.home}/my-brain" in r.stdout
     assert sorted(bare.home.rglob("*")) == before
     assert not bare.calls("gh") and not bare.calls("claude") and not bare.calls("sudo")
+
+
+def test_the_plan_says_a_server_takes_a_limited_token_first(bare):
+    """Before the line of gh's own login, which gives the machine the whole account, with the line that asks for the
+    token as the preflight prints it: alone on its line, to paste."""
+    bare.preflight(ROOT + HOME + TOKEN, 1)
+    out = bare.run("--repo", "ada/my-brain").stdout
+    server, login = out.index("on a server or a container"), out.index("gh auth login")
+    assert server < login and "limited GitHub token" in out[server:login] and "whole account" in out[login:]
+    assert "https://github.com/settings/personal-access-tokens/new" in out[server:login]
+    lines = out.splitlines()
+    assert lines.index(ON_PATH) < lines.index(LINE)     # gh is in ~/.local/bin, off this shell's PATH
+
+
+def test_the_apply_says_it_again_before_the_browser_opens(bare):
+    bare.preflight(HOME + TOKEN, 1)
+    # the login itself, seen in the same stream: what is said comes before it
+    bare.stub("gh", f'case "$*" in "auth status"*) [ -e "{bare.tmp}/in" ] ;; '
+                    f'"auth login"*) echo THE BROWSER; : > "{bare.tmp}/in" ;; esac')
+    out = bare.run("--repo", "ada/my-brain", "--apply").stdout
+    before = out[:out.index("THE BROWSER")]
+    assert "whole account" in before and "on a server or a container" in before and "Ctrl-C" in before
+    assert LINE in before.splitlines() and ON_PATH in before.splitlines()
+    again = bare.run("--repo", "ada/my-brain", "--apply").stdout    # logged in, by a limited token say: nothing to say
+    assert "whole account" not in again and "gh is logged in" in again
+
+
+def test_a_login_already_there_prints_no_token_line(bare):
+    """The preflight prints none once gh holds a login: the words stay, with where the line is."""
+    out = bare.run("--repo", "ada/my-brain").stdout
+    assert "on a server or a container" in out and "docs/launch.md" in out and "unset GH_TOKEN" not in out
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_shell_s_path_is_said_before_the_gestures_left(bare, known):
+    """start.sh puts ~/.local/bin on its own PATH: the preflight it runs cannot see that yours lacks it, and pwsh is
+    there."""
+    if known:
+        bare.env["PATH"] += f":{bare.home}/.local/bin"
+    out = bare.run("--repo", "ada/my-brain", "--apply").stdout
+    assert (ON_PATH in out.splitlines()) is not known
+    if not known:
+        assert out.rindex(ON_PATH) < out.index("The owner's gestures")
 
 
 def test_apply_installs_logs_in_clones_then_checks_again(bare):
@@ -153,6 +199,28 @@ def test_the_claude_account_is_never_shown(bare, code):
     assert "me@example.org" not in r.stdout + r.stderr
 
 
+@pytest.mark.parametrize("until, ended", [
+    ("2020-01-02T03:04:05.000Z", True), ("2020-01-02T03:04:05Z", True), ("2999-01-02T03:04:05.000Z", False),
+    ("2020-01-02", False), ("", False),       # not a time this reads: the exit code alone, as before
+])
+@pytest.mark.parametrize("sep", ["", "\\n  "])
+def test_a_claude_login_past_its_end_is_asked_again(bare, until, ended, sep):
+    """claude auth status ends with 0 for it too; its answer comes on one line or on several."""
+    said = f'{{"loggedIn": true,{sep} "loginExpiresAt": "{until}",{sep} "email": "me@example.org"}}'
+    bare.stub("claude", f"case \"$*\" in \"auth status\") printf '{said}\\n' ;; esac")
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert ("claude auth login" in bare.calls("claude")) is ended, r.stdout + r.stderr
+    assert ("Claude login ended" in r.stdout) is ended and ("Claude Code is logged in" in r.stdout) is not ended
+    assert "me@example.org" not in r.stdout + r.stderr and "integer" not in r.stderr
+
+
+def test_with_no_date_the_exit_code_alone_says_the_login(bare):
+    (bare.bin / "date").unlink()
+    bare.stub("claude", """case "$*" in "auth status") echo '{"loginExpiresAt": "2020-01-02T03:04:05Z"}' ;; esac""")
+    r = bare.run("--repo", "ada/my-brain", "--apply")
+    assert "Claude Code is logged in" in r.stdout and "claude auth login" not in bare.calls("claude")
+
+
 def test_no_claude_code_is_said(bare):
     (bare.bin / "claude").unlink()
     r = bare.run("--repo", "ada/my-brain", "--apply")
@@ -188,7 +256,7 @@ def test_no_downloader_names_the_root_line(bare):
                                                     ("nothing", 2, "gh is missing")])
 def test_any_of_the_preflights_own_installs_failing_stops_before_the_next(bare, fails, downloads, said):
     """The real preflight.sh on a machine with neither pwsh nor gh prints two installs, each an && chain, which sh -e
-    does not stop at: the first one's failure must not be covered by the second's success."""
+    may not stop at: the first one's failure must not be covered by the second's success."""
     shutil.copy(SCRIPT.with_name("preflight.sh"), bare.installer / "preflight.sh")
     (bare.bin / "gh").unlink()
     bare.stub("uname", 'case $1 in -m) echo x86_64 ;; *) echo Linux ;; esac')

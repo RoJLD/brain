@@ -26,8 +26,11 @@ Claude Code's own (``claude auth login``): this module reads two fields of ``cla
 until when, and never the account, nor a key. A credential written
 in the registry's ``origin`` URL is another matter: the clones keep that URL (brain.projectclone; docs/launch.md). A notification topic
 is said set or not, never shown.
-Where a token is due (off the owner's own PCs) it also asks GitHub for the list of the private repos that token reads,
-compares it with the machine's and says how many are others, never which.
+Where a token is due (off the owner's own PCs) it also asks GitHub for the list of the private repos that token reads and
+compares it with the machine's, both ways: how many are others, never which, and which of the machine's own it lacks.
+
+**A line to paste** works as it is printed, or refuses: one line, never a block; an example is no value its reader takes
+(the seat's), or the line asks (the token's, git's identity).
 
 **A project's install command** (``install``) belongs to the project: the brain knows its name, its project, the
 command whose run changes nothing (``argv``), what that prints once nothing is left (``expect``) and the arguments that
@@ -85,6 +88,16 @@ TYPE_TOKEN = ('(unset GH_TOKEN GITHUB_TOKEN; export GH_HOST=github.com; trap "st
               'printf %s "$T" | gh auth login --with-token && gh auth setup-git || echo "not done: see above"; '
               'case $(gh api -i user) in *X-Oauth-Scopes*) echo "login: the WHOLE account";; '
               'HTTP/?.?" 200"*) echo "login: a fine-grained token";; *) echo "login: not known";; esac)')
+# git takes any text for a name, an example's too: the line asks, keeps what is set on a bare Enter, then reads it back.
+# preflight.sh prints the same line (a test compares them); no apostrophe in it, as above.
+TYPE_NAME = ('(printf "Your name on the commits (Enter keeps the one set): "; read -r N; '
+             'printf "Your e-mail on them (the same): "; read -r E; '
+             '[ -z "$N" ] || git config --global user.name "$N"; [ -z "$E" ] || git config --global user.email "$E"; '
+             'echo; git config --global --get-regexp "^user[.](name|email)")')
+TYPE_NAME_PWSH = ("$n = Read-Host 'Your name on the commits (Enter keeps the one set)'; "
+                  "$e = Read-Host 'Your e-mail on them (the same)'; if ($n) { git config --global user.name $n }; "
+                  "if ($e) { git config --global user.email $e }; git config --global --get-regexp '^user[.](name|email)'")
+ANY_ACCOUNT = "@ACCOUNT"      # the seat's example: no alias holds an @, so brain seat refuses it as it is printed
 GH_TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")      # gh takes the first one set, before the login it holds
 NO_LOGIN = "no GitHub login here"
 SOON = timedelta(days=14)
@@ -394,27 +407,51 @@ def _ask_gh(c: Ctx, gh: str, env: Mapping[str, str], *words: str) -> tuple[int |
                                                "GH_TELEMETRY": "0", "GH_NO_UPDATE_NOTIFIER": "1"})
 
 
-def _others(c: Ctx, gh: str, env: Mapping[str, str], mine: tuple[list[str], int]) -> tuple[str, str]:
-    """(what the token reads beyond ``mine``, this machine's repos (:func:`github_repos`), '' for nothing; why it is not
-    known, '' when it is). One call, one page: GitHub's list of the private repos the token reads, its length first, so
-    that an answer cut short or of another shape is never an empty list. How many are others is said, never which. A
-    repo of the machine's that cannot be named may be any one of the list. A public repo is read by any login: none is
-    counted, not even one the token may write."""
+def _named(c: Ctx, gh: str, env: Mapping[str, str], slug: str) -> str | None:
+    """The name GitHub gives the repo ``slug`` to this login (a renamed one's new name: gh follows); '' when it shows it
+    none, a private repo it does not read being the same 404 as no repo; None when it did not say."""
+    if not _SLUG.fullmatch(slug):
+        return None
+    rc, out, err, _ = _ask_gh(c, gh, env, f"repos/{slug}", "--jq", ".full_name")
+    if rc == 0 and _SLUG.fullmatch(out.strip()):
+        return out.strip()
+    return "" if rc and "HTTP 404" in err else None
+
+
+def _reach(c: Ctx, gh: str, env: Mapping[str, str], mine: tuple[list[str], int]) -> tuple[str, list[str], str]:
+    """(what the token reads beyond ``mine``, this machine's repos (:func:`github_repos`), '' for nothing; those of
+    ``mine`` it does not read; why one or the other is not known, '' when both are). One call, one page: GitHub's list of
+    the private repos the token reads, its length first, so that an answer cut short or of another shape is never an
+    empty list. How many are others is said, never which. A repo of the machine's that cannot be named may be any one of
+    the list. A public repo is read by any login: none is counted, not even one the token may write; so a repo of the
+    machine's that the list lacks (the public engine, say) is asked for by its name."""
     rc, out, _, why = _ask_gh(c, gh, env, f"user/repos?visibility=private&per_page={_PAGE}", "--jq",
                               "arrays | length, .[].full_name")
     count, *names = out.splitlines() or [""]
     if rc != 0 or count != str(len(names)) or not all(_SLUG.fullmatch(n) for n in names):   # nothing of it is shown
-        return "", why or f"GitHub did not say which private repos the token reads (exit {rc})"
+        return "", [], why or f"GitHub did not say which private repos the token reads (exit {rc})"
     (named, unnamed), full = mine, len(names) >= _PAGE
-    known = {r.lower() for r in named}
+    known, there = {r.lower() for r in named}, {n.lower() for n in names}
+    lacking, unsaid = [], ""
+    for slug in (r for r in named if r.lower() not in there):
+        name = _named(c, gh, env, slug)
+        if name is None:   # one that did not answer: the next one would wait as long
+            unsaid = f"GitHub did not say whether the token reads {slug}"
+            break
+        if name:
+            known.add(name.lower())
+        else:
+            lacking.append(slug)
     extra = sum(1 for n in names if n.lower() not in known)
     if extra > unnamed:
         more = " or more" if full or unnamed else ""
-        return f"reads {extra - unnamed}{more} private repo(s) that are not this machine's", ""
+        return f"reads {extra - unnamed}{more} private repo(s) that are not this machine's", lacking, unsaid
     if extra:
-        return "", (f"the token reads {extra} private repo(s) that may be this machine's or not: {unnamed} of its own have no "
-                    "remote on github.com to tell them by; give each its URL there (git remote set-url origin URL)")
-    return "", f"the token reads {_PAGE} private repos or more: only the first {_PAGE} were compared" if full else ""
+        return "", lacking, unsaid or (
+            f"the token reads {extra} private repo(s) that may be this machine's or not: {unnamed} of its own have no "
+            "remote on github.com to tell them by; give each its URL there (git remote set-url origin URL)")
+    return "", lacking, unsaid or (
+        f"the token reads {_PAGE} private repos or more: only the first {_PAGE} were compared" if full else "")
 
 
 def _login(c: Ctx, want: str, mine: tuple[list[str], int]) -> tuple[str, str, int | None, str, bool]:
@@ -437,11 +474,11 @@ def _login(c: Ctx, want: str, mine: tuple[list[str], int]) -> tuple[str, str, in
 def _held(c: Ctx, gh: str, env: Mapping[str, str], where: str, want: str,
           mine: tuple[list[str], int]) -> tuple[str, str, int | None]:
     """:func:`_login` for the login gh finds with ``env``, said to be ``where``, asked of GitHub itself: its status, two
-    headers and, for a limited token, the list of :func:`_others` are read, never a credential.
+    headers and, for a limited token, the lists of :func:`_reach` are read, never a credential.
 
     ``want`` is the kind it should be ('' when the recipe says none, and the system is not Windows, an owner's PC). A
     machine that should hold a token, and a Linux one that says nothing, is held to it: an account's login, a token that
-    reads more than the machine's repos (``mine``) or one with no expiry is a gesture left."""
+    reads more than the machine's repos (``mine``) or not all of them, or one with no expiry is a gesture left."""
     rc, out, err, why = _ask_gh(c, gh, env, "-i", "rate_limit")
     status, headers = _headers(out)
     if rc is None:
@@ -462,10 +499,12 @@ def _held(c: Ctx, gh: str, env: Mapping[str, str], where: str, want: str,
     if scoped:
         return TODO, f"the login {where} reaches the whole account" + (
             "" if want else f" (your own PC? Say so: config.json hosts.{c.me}.github: login)"), rc
-    others, why = _others(c, gh, env, mine)
-    wrong = " and ".join(w for w in (others, "" if raw else "has no expiry") if w)
-    if wrong:   # said together: one new token settles both
-        more = why or ("cutting its list of repos on GitHub is enough" if raw else "")
+    others, lacking, why = _reach(c, gh, env, mine)
+    lacks = f"does not read {', '.join(lacking)} (not in its list of repos, or no repo of that name)" if lacking else ""
+    wrong = " and ".join(w for w in (others, lacks, "" if raw else "has no expiry") if w)
+    if wrong:   # said together: one new token settles them all
+        edit = "correcting" if others and lacks else "cutting" if others else "adding it to"
+        more = why or (f"{edit} its list of repos on GitHub is enough" if raw else "")
         return TODO, f"the token {where} {wrong}" + (f" ({more})" if more else ""), rc
     return (UNKNOWN, why, rc) if why else (DONE, f"{said}; it reads no other private repo", rc)
 
@@ -587,14 +626,16 @@ def _hooks(c: Ctx) -> Step:
 
 def _identity(c: Ctx) -> Step:
     missing = []
-    for key, sample in (("user.name", "Your Name"), ("user.email", "you@example.com")):
+    for key in ("user.name", "user.email"):
         rc, out, _, why = c.ask(["git", "config", "--global", key])
         if rc is None:
             return Step("git", OWNER, UNKNOWN, why)
         if rc != 0 or not out.strip():
-            missing.append(c.typed(["git", "config", "--global", key, sample]))
+            missing.append(key)
     if missing:
-        return Step("git", OWNER, TODO, "git has no identity here (your name on the commits)", missing)
+        return Step("git", OWNER, TODO, f"git has no {' nor '.join(missing)} here (your name on the commits): the line "
+                    f"below{'' if c.windows else ', in bash,'} asks for them",
+                    [TYPE_NAME_PWSH if c.windows else TYPE_NAME])
     return Step("git", OWNER, DONE, "git's identity is set")
 
 
@@ -608,11 +649,12 @@ def _seats(c: Ctx) -> list[Step]:
         if mine:
             out.append(Step(f"seat:{h}", OWNER, DONE, ", ".join(map(str, mine))))
             continue
-        words = ["brain", "seat", "set", "ACCOUNT", *([] if h == CLAUDE else ["--harness", h]),
+        words = ["brain", "seat", "set", ANY_ACCOUNT, *([] if h == CLAUDE else ["--harness", h]),
                  *(["--default"] if first else [])]
         first = False
         out.append(Step(f"seat:{h}", OWNER, TODO, f"no seat for {h}: the account it works on, by an alias of yours in "
-                        "place of ACCOUNT (never an e-mail address)", [c.typed(words), c.typed([*words, "--apply"])]))
+                        f"place of {ANY_ACCOUNT}, the @ included (never an e-mail address; as printed, it is refused)",
+                        [c.typed(words), c.typed([*words, "--apply"])]))
     return out
 
 
@@ -718,7 +760,67 @@ def _extras_missing(reg: dict, on: set[str]) -> set[str]:
     return {e for e in on if reg[e].pip and not all(probe._module(r) for r in reg[e].requires if r in probe.MODULES)}
 
 
+def _unhooked(plan) -> tuple[list, list[str]]:
+    """([(target, brain.prepush's plan)] of the checkouts here with no pre-push hook, or whose hooks do not read; the
+    paths of those that keep a hook of their own). A folder that is no checkout has none to write."""
+    from . import prepush, projectclone as pc
+    lacking, own, seen = [], [], set()
+    for t in plan.targets:
+        if t.state != pc.HERE or not t.path or not (Path(t.path) / ".git").exists():
+            continue
+        p = prepush.plan(Path(t.path))
+        if p.file and p.file in seen:   # a hooks folder two checkouts share
+            continue
+        seen.add(p.file)
+        if p.state in ("write", "error"):
+            lacking.append((t, p))
+        elif p.state == "foreign":
+            own.append(t.rel)
+    return lacking, own
+
+
+def _write_hooks(plan) -> tuple[int, list[str]]:
+    """The pre-push hook written where it lacks (brain prepush install's own writer): (exit code, what to say)."""
+    from . import prepush
+    rc, said = 0, []
+    for t, p in _unhooked(plan)[0]:
+        try:
+            if p.state == "error":
+                raise OSError(p.error)
+            prepush.apply(p)
+            said.append(f"{t.rel}: pre-push hook written")
+        except OSError as exc:
+            rc = 1
+            said.append(f"{t.rel}: pre-push hook not written ({type(exc).__name__}: {exc})")
+    return rc, said
+
+
+def _own_setup(c: Ctx, plan) -> Path | None:
+    """The engine's clone when the brain's own installer (config.json ``engine.installer``) has still to set it up: that
+    installer writes a post-checkout hook, and the settings that go with it, in the registry's checkout and in the
+    engine's beside it, those that are there when it runs, so not in one ``brain launch`` clones after it. Read from the
+    machine: the registry's checkout has that hook (a comment of it is in the installer's own text) and the engine's has
+    none. Another hook there is left as it is."""
+    from . import engineclone, prepush, update
+    script = update.installer(c.root)
+    engine = engineclone.find(c.root, c.cfg)[0] if script else None
+    if engine is None or plan.registry is None or engine == plan.registry or engine.parent != plan.registry.parent:
+        return None
+    mine, its = (prepush.plan(p).file for p in (plan.registry, engine))
+    if not mine or not its or Path(its).with_name("post-checkout").exists():
+        return None
+    try:
+        hook = Path(mine).with_name("post-checkout").read_text(encoding="utf-8")
+        text = script.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return None
+    marks = [ln.strip() for ln in hook.splitlines() if ln.startswith("# ") and len(ln) > 20]
+    return engine if any(m in text for m in marks) else None
+
+
 def _clones(c: Ctx) -> Step:
+    """The checkouts the machine holds, each with the pre-push hook that keeps ``main`` to pull requests, whatever the
+    harness: a clone made here gets it at once, one that lacks it is to do."""
     from . import projectclone as pc
     # the same plan as this step's: with no projects in the recipe, brain projects clone alone plans the whole registry
     own = sorted(_registry(c.root)[1])
@@ -736,17 +838,29 @@ def _clones(c: Ctx) -> Step:
     lost = [t for t in plan.targets if t.state == pc.SKIPPED
             and not (Path(t.path) if t.path else plan.registry / os.path.expanduser(t.rel)).exists()]
     said = f"; cannot be cloned: {', '.join(f'{t.rel} ({t.note})' for t in lost)}" if lost else ""
-    if lost and not todo:
+    bare, own_hook = _unhooked(plan)
+    if lost and not todo and not bare:
         return Step("clones", BRAIN, FAILED, said[2:], plan_cmd)
-    if not todo:
+    said += f"; {', '.join(own_hook)} keeps its own pre-push hook" if own_hook else ""
+    if not todo and not bare:
+        engine = _own_setup(c, plan)
+        if engine is not None:
+            return Step("clones", OWNER, TODO, f"{engine.name} was cloned after your brain's own installer ran, which sets "
+                        f"up the checkouts it finds: its plan, read, then its -Apply{said}", _installer(c))
         return Step("clones", BRAIN, DONE, f"{plan.count(pc.HERE)} checkout(s) in {plan.root.path.as_posix()}{said}")
-    line = f"to clone into {plan.root.path.as_posix()}: {', '.join(t.rel for t in todo)}{said}"
+    line = "; ".join(x for x in (
+        f"to clone into {plan.root.path.as_posix()}: {', '.join(t.rel for t in todo)}" if todo else "",
+        f"no pre-push hook yet in {', '.join(t.rel for t, _ in bare)}" if bare else "") if x) + said
+    plan_cmd = [*(plan_cmd if todo else []), *([c.typed(["brain", "prepush", "install", *(
+        w for t, _ in bare for w in ("--repo", t.path))])] if bare else [])]
     if not c.logged and any(t.remote.startswith("https://github.com/") for t in todo):
         return Step("clones", BRAIN, WAITS, f"{line}; after the GitHub login", plan_cmd)
 
     def apply() -> tuple[int, str]:
         rows = pc.apply(plan)
-        return (1 if any(not r["done"] for r in rows) else 0), "; ".join(f"{r['rel']}: {r['line']}" for r in rows)
+        rc, hooks = _write_hooks(plan)   # after a clone that failed too: the others are here
+        return (1 if any(not r["done"] for r in rows) else rc), "; ".join(
+            [*(f"{r['rel']}: {r['line']}" for r in rows), *hooks])
 
     return Step("clones", BRAIN, TODO, line, plan_cmd, run=apply)
 
@@ -1075,16 +1189,25 @@ def render(c: Ctx, steps: list[Step], *, applied: bool = False) -> list[str]:
             out.append(f"  {s.state:<8} {s.name}: {s.line}")
             if s.state not in (DONE, SKIPPED):
                 out += [f"           {cmd}" for cmd in s.commands]
-    counts = {who: sum(1 for s in steps if s.who == who and s.state not in (DONE, SKIPPED)) for who in TITLES}
+    counts = {who: sum(1 for s in steps if s.who == who and s.state in (TODO, WAITS)) for who in TITLES}
+    failed, unread = ([s.name for s in steps if s.state == state] for state in (FAILED, UNKNOWN))
     out.append("")
-    if not any(counts.values()):
+    if not any(counts.values()) and not failed and not unread:
         return [*out, "settled  nothing left to do on this machine"]
-    out.append(f"left     {counts[OWNER]} of yours, {counts[BRAIN]} of the brain's, {counts[CHECK]} check(s)"
+    # a step that failed is never counted with those to do: the two do not call for the same thing
+    out.append(f"left     to do: {counts[OWNER]} of yours, {counts[BRAIN]} of the brain's, {counts[CHECK]} check(s)"
+               + (f"; {len(failed)} failed: {', '.join(failed)}" if failed else "")
+               + (f"; not read: {', '.join(unread)}" if unread else "")
                + ("" if applied else "; nothing was changed"))
-    if counts[OWNER]:
+    if failed:
+        out.append(f"next     read above why {', '.join(failed)} failed, and settle it"
+                   + ("; your gestures above" if counts[OWNER] else "") + "; then brain launch again")
+    elif counts[OWNER]:
         out.append("next     your gestures above, then brain launch --apply in your own terminal")
     elif counts[BRAIN]:
         out.append("next     brain launch --apply in your own terminal" + (" again" if applied else ""))
+    elif unread:
+        out.append("next     brain launch again, which reads what did not answer")
     line = blocker(c, steps)
     if line:
         out.append(f"record   {line}")

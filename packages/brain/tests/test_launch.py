@@ -84,6 +84,7 @@ class Tools:
         self.apply_code = self.plan_code = self.manager = 0
         self.envs: dict[str, dict] = {}
         self.reads: tuple | None = listed()      # the private repos GitHub lists for the login; None: no answer in time
+        self.hidden: dict[str, tuple] = {}       # a repo asked by its name: gh's answer; not here, a public one
         self.gh_env: tuple | None = None         # what GitHub answers for a GH_TOKEN of the environment, when not self.gh
         self.rules = json.dumps({"hookSpecificOutput": {"additionalContext": "# the rules\nbe kind\n"}})
 
@@ -109,6 +110,13 @@ class Tools:
             if self.reads is None:
                 raise subprocess.TimeoutExpired(argv, 1)
             return self.reads
+        if name == "gh" and argv[1:2] == ["api"] and argv[2].startswith("repos/"):
+            assert argv[3:] == ["--jq", ".full_name"] and env["GH_HOST"] == "github.com", argv
+            slug = argv[2].removeprefix("repos/")
+            got = self.hidden.get(slug, (0, f"{slug}\n", ""))
+            if got is None:
+                raise subprocess.TimeoutExpired(argv, 1)
+            return got
         if name == "gh" and env.get("GH_TOKEN") and self.gh_env:
             return self.gh_env
         if name == "gh":
@@ -333,7 +341,7 @@ def test_the_plan_names_each_gesture_in_order_with_its_command_and_changes_nothi
     assert mine == ["linger", "github", "claude", "hooks", "git", "seat:claude-code", "topic"]
     assert s["linger"].commands == ["sudo loginctl enable-linger ada"]
     assert s["github"].commands == [launch.TYPE_TOKEN]
-    assert s["seat:claude-code"].commands == ["brain seat set ACCOUNT --default", "brain seat set ACCOUNT --default --apply"]
+    assert s["seat:claude-code"].commands == ["brain seat set @ACCOUNT --default", "brain seat set @ACCOUNT --default --apply"]
     assert s["topic"].commands[0] == "brain notify setup ntfy" and "BRAIN_NTFY_TOPIC" in s["topic"].line
     assert s["clones"].state == launch.TODO and "lab" in s["clones"].line and "other" not in s["clones"].line
     assert s["schedules"].state == launch.TODO and s["install:capture-timer"].state == launch.WAITS
@@ -341,7 +349,8 @@ def test_the_plan_names_each_gesture_in_order_with_its_command_and_changes_nothi
     assert tree(box["home"], box["repos"]) == before and box["sched"].tasks == {}
     assert not any("--apply" in call or call[0] == "sudo" for call in box["tools"].calls)
     text = "\n".join(launch.render(c, steps))
-    assert "left     7 of yours, 3 of the brain's, 1 check(s); nothing was changed" in text
+    assert "left     to do: 7 of yours, 3 of the brain's, 1 check(s); nothing was changed" in text
+    assert "failed" not in text
     assert "record   brain item set wi-box1-launch 'external_blocker=on box1, in their own terminal: (1) linger: sudo" in text
 
 
@@ -439,6 +448,44 @@ def test_a_login_wider_than_the_machine_s_repos_is_a_gesture_left(box, answer, r
         assert s.state == state and all(text in s.line for text in says), s.line
         assert "hidden" not in s.line and SECRET not in s.line      # how many, never which
         assert state != "todo" or s.commands == [launch.TYPE_TOKEN]
+
+
+NOT_FOUND = (1, '{"message":"Not Found","status":"404"}', "gh: Not Found (HTTP 404)\n")   # what gh 2.106.1 printed
+
+
+@pytest.mark.parametrize("answer, reads, hidden, state, says, silent", [
+    # a private repo of the machine's that the token does not read: named, it is the machine's own
+    (TOKEN, listed("ada/reg"), {"ada/lab": NOT_FOUND}, "todo", ["does not read ada/lab (", "adding it to its list"], ["cutting"]),
+    (TOKEN, listed(), {"ada/reg": NOT_FOUND, "ada/lab": NOT_FOUND}, "todo", ["does not read ada/reg, ada/lab ("], []),
+    # one gesture for all that is wrong
+    (TOKEN, listed("ada/reg", "ada/hidden"), {"ada/lab": NOT_FOUND}, "todo",
+     ["reads 1 private repo(s) that are not", "does not read ada/lab", "correcting its list"], ["cutting", "adding"]),
+    (NO_EXPIRY, listed("ada/reg"), {"ada/lab": NOT_FOUND}, "todo", ["does not read ada/lab", "has no expiry"], ["is enough"]),
+    # the engine is public: not in the list, and read by any login
+    (TOKEN, listed(*MINE), {}, "done", ["no other private repo"], ["does not read"]),
+    # renamed on GitHub: the checkout's remote has the old name, the list the new one
+    (TOKEN, listed("ada/reg", "ada/laboratory"), {"ada/lab": (0, "ada/laboratory\n", "")}, "done", ["no other private repo"], []),
+    # what GitHub does not say is never taken for read, nor for missing
+    (TOKEN, listed("ada/reg"), {"ada/lab": (1, "", "gh: Server Error (HTTP 502)")}, "unknown",
+     ["did not say whether the token reads ada/lab"], ["does not read"]),
+    (TOKEN, listed("ada/reg"), {"ada/lab": None}, "unknown", ["did not say whether the token reads ada/lab"], []),
+    (TOKEN, listed("ada/reg"), {"ada/lab": (0, f"{SECRET} <html>\n", SECRET)}, "unknown", ["did not say whether"], []),
+    (TOKEN, listed("ada/reg", "ada/hidden"), {"ada/lab": None}, "todo", ["reads 1 private repo(s)", "did not say whether"], []),
+], ids=lambda v: kind(v) if isinstance(v, str) else "")
+def test_a_token_that_does_not_read_the_machine_s_own_repo_is_a_gesture_left(box, answer, reads, hidden, state, says, silent):
+    on_github(box)
+    t = box["tools"]
+    t.gh, t.helper, t.reads, t.hidden = (0, answer, ""), True, reads, hidden
+    s = launch._github(ctx(box))
+    assert s.state == state and all(text in s.line for text in says), s.line
+    assert not any(text in s.line for text in ("ada/hidden", SECRET, *silent)), s.line
+
+
+def test_the_machine_s_repos_are_asked_by_name_only_when_the_list_lacks_them(box):
+    on_github(box)
+    box["tools"].gh, box["tools"].helper, box["tools"].reads = (0, TOKEN, ""), True, listed(*MINE, "ada/engine")
+    assert launch._github(ctx(box)).state == "done"
+    assert not [c for c in box["tools"].calls if c[-1] == ".full_name"]
 
 
 @pytest.mark.parametrize("entry, platform, helper, says", [
@@ -543,6 +590,27 @@ def test_a_repo_that_cannot_be_named_may_be_any_of_the_token_s(box):
         s = launch._github(ctx(box))
         assert s.state == state and says in s.line and "hidden" not in s.line, s.line
     assert launch.github_repos(ctx(box)) == (["ada/reg", "ada/engine"], 1)
+
+
+def test_a_login_to_do_is_said_before_one_not_known(box):
+    """The login gh holds is too wide, the variable's token does not answer (then the other way round): the one with a
+    gesture is said, whichever comes first."""
+    t = box["tools"]
+    down = (1, "", "error connecting to api.github.com")
+    t.helper = True
+    for held, variable in (((0, ACCOUNT, ""), down), (down, (0, ACCOUNT, ""))):
+        t.gh, t.gh_env = held, variable
+        s = launch._github(ctx(box, GH_TOKEN=SECRET))
+        assert s.state == "todo" and "reaches the whole account" in s.line, s.line
+
+
+def test_a_list_with_a_failing_exit_code_is_no_list(box):
+    """Even whole: gh prints the pages it had before the one that failed."""
+    on_github(box)
+    t = box["tools"]
+    t.gh, t.helper, t.reads = (0, TOKEN, ""), True, (1, listed(*MINE)[1], "")
+    s = launch._github(ctx(box))
+    assert s.state == "unknown" and "did not say which private repos" in s.line
 
 
 def test_a_linux_pc_that_says_nothing_is_told_how_to_say_it_is_the_owner_s(box):
@@ -899,6 +967,88 @@ def test_a_login_that_works_clones_even_when_it_is_wider_than_it_should_be(box):
         assert (c.states["github"].state, launch._clones(c).state) == (github, clones)
 
 
+def hook(repo: Path, name: str = "pre-push") -> Path:
+    return repo / ".git" / "hooks" / name
+
+
+def test_a_clone_gets_its_pre_push_hook_at_once(box):
+    """The engine's clone on a new machine took a push to main until somebody wrote the hook by hand."""
+    from brain import prepush
+    _, s = run_apply(box)
+    assert s["clones"].state == "done", s["clones"].line
+    for name in ("reg", "lab", "engine"):
+        assert hook(box["repos"] / name).read_text(encoding="utf-8") == prepush.HOOK
+    run_git(box["repos"] / "lab", "commit", "-q", "--allow-empty", "-m", "straight to main")
+    r = subprocess.run(["git", "-C", str(box["repos"] / "lab"), "push", "-q", "origin", "HEAD:main"], capture_output=True, text=True)
+    assert r.returncode != 0 and "refused: a push to main" in r.stderr
+
+
+def test_a_checkout_without_the_hook_is_to_do_with_its_command(box):
+    """A run cut between the clone and its hook, or a clone made by hand: read from the machine, never settled."""
+    import shlex
+    run_apply(box)
+    hook(box["repos"] / "lab").unlink()
+    c = ctx(box)
+    s = launch._clones(c)
+    assert (s.who, s.state) == ("brain", "todo") and "pre-push hook" in s.line and "lab" in s.line and "engine" not in s.line
+    words = shlex.split(s.commands[-1])
+    assert words[:3] == ["brain", "prepush", "install"] and Path(words[-1]) == box["repos"] / "lab"
+    assert not hook(box["repos"] / "lab").exists()     # the plan writes nothing
+    assert s.run()[0] == 0 and launch._clones(c).state == "done"
+
+
+def test_another_pre_push_hook_is_left_and_said(box):
+    run_apply(box)
+    f = hook(box["repos"] / "lab")
+    f.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    s = launch._clones(ctx(box))
+    assert s.state == "done" and "lab keeps its own pre-push hook" in s.line
+    assert f.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"
+
+
+def test_a_hook_that_cannot_be_written_is_a_failure(box):
+    from brain import prepush
+
+    def refuses(p):
+        raise PermissionError("no")
+    box["monkeypatch"].setattr(prepush, "apply", refuses)
+    _, s = run_apply(box)
+    assert s["clones"].state == "failed" and "PermissionError" in s["clones"].line and (box["repos"] / "lab").is_dir()
+
+
+def test_the_hook_goes_where_the_clones_went_when_one_fails(box):
+    shutil.rmtree(box["remotes"] / "lab.git", ignore_errors=True)
+    _, s = run_apply(box)
+    assert s["clones"].state == "failed" and hook(box["repos"] / "engine").is_file()
+
+
+OWN = "# the light setup: written by this brain's own installer"
+
+
+@pytest.mark.parametrize("case, state", [
+    ("lacks", "todo"), ("has", "done"), ("another hook", "done"), ("not the installer's", "done"), ("no installer", "done"),
+    ("elsewhere", "done")])
+def test_the_own_installer_s_checkout_hook_is_the_owner_s_to_put_in_the_engine_s_clone(box, case, state):
+    """The brain's own installer writes it, with the settings beside it, for the checkouts that are there when it runs:
+    before brain launch makes the engine's clone."""
+    from brain import engineclone, update
+    run_apply(box)
+    script = box["tmp"] / "own" / "install.ps1"
+    script.parent.mkdir()
+    script.write_text(f"$marker = '{OWN}'\n" if case != "not the installer's" else "exit 0\n", encoding="utf-8")
+    engine = box["repos"] / "engine" if case != "elsewhere" else box["tmp"] / "elsewhere"
+    box["monkeypatch"].setattr(update, "installer", lambda root=None: None if case == "no installer" else script)
+    box["monkeypatch"].setattr(engineclone, "find", lambda root=None, cfg=None: (engine, ""))
+    hook(box["repos"] / "reg", "post-checkout").write_text(f"#!/bin/sh\n{OWN}\nexit 0\n", encoding="utf-8")
+    if case in ("has", "another hook"):
+        hook(engine, "post-checkout").write_text(f"#!/bin/sh\n{OWN if case == 'has' else 'git lfs'}\n", encoding="utf-8")
+    s = launch._clones(ctx(box))
+    assert s.state == state, s.line
+    if state == "todo":
+        assert s.who == "owner" and "engine" in s.line and s.commands[0].endswith("install.ps1")
+        assert s.commands[1] == s.commands[0] + " -Apply"
+
+
 def test_a_missing_repository_fails_its_clone_and_the_rest_goes_on(box):
     shutil.rmtree(box["remotes"] / "lab.git", ignore_errors=True)
     _, s = run_apply(box)
@@ -999,12 +1149,18 @@ def test_a_project_not_held_here_never_stops_the_schedules(box):
 
 def test_a_project_that_cannot_be_cloned_is_not_settled(box):
     run_git(box["repos"] / "reg", "remote", "remove", "origin")
-    s = launch._clones(ctx(box))
+    c = ctx(box)
+    s = launch._clones(c)
+    assert s.state == "todo" and "lab (no remote" in s.line     # the registry's own hook is written all the same
+    assert s.run()[0] == 0
+    s = launch._clones(c)
     assert s.state == "failed" and "lab (no remote" in s.line
 
 
 def test_the_clones_command_gives_the_step_s_own_plan(box, capsys):
-    s = launch._clones(ctx(box, {}))
+    c = ctx(box, {})
+    launch._clones(c).run()     # the registry's own hook
+    s = launch._clones(c)
     assert s.state == "done" and s.commands == []
     (box["repos"] / "reg" / "projects.yaml").write_text(
         REGISTRY.replace("  root: .\n", "  root: .\n  repos: [., ../engine]\n"), encoding="utf-8")
@@ -1230,6 +1386,55 @@ def test_no_personal_brain_is_refused(tmp_path, monkeypatch, capsys):
 ])
 def test_a_printed_command_is_quoted_for_its_shell(box, platform, words, want):
     assert ctx(box, platform=platform).typed(words) == want
+
+
+def test_the_last_line_says_what_failed_apart_from_what_is_to_do(box):
+    """« 0 of yours, 1 of the brain's » was the same for a step to do and for one that failed."""
+    declare(box, RECIPE)
+    gestures_done(box)
+    c = ctx(box)
+    to_do = "\n".join(launch.render(c, launch.read(c)))
+    assert "left     to do: 0 of yours, 3 of the brain's, 0 check(s); nothing was changed" in to_do and "failed" not in to_do
+    box["tools"].apply_code = 3
+    failed = "\n".join(launch.render(c, launch.apply(c), applied=True))
+    assert "left     to do: 0 of yours, 0 of the brain's, 0 check(s); 1 failed: install:capture-timer" in failed
+    assert "next     read above why install:capture-timer failed" in failed and "next     brain launch" not in failed
+    box["tools"].apply_code, box["tools"].slow = 0, {"loginctl"}
+    unknown = "\n".join(launch.render(c, launch.read(c)))
+    assert "; not read: linger;" in unknown and "failed" not in unknown.split("left     ")[1]
+
+
+def test_no_example_the_plan_prints_is_taken_for_a_value(box):
+    """The seat's command, pasted as printed, declared a seat named ACCOUNT, and the launch said done."""
+    import shlex
+    steps = by_name(launch.read(ctx(box)))
+    for command in steps["seat:claude-code"].commands:
+        with pytest.raises(seat.SeatError):
+            seat.plan(shlex.split(command)[3])
+    assert steps["git"].commands == [launch.TYPE_NAME]
+    text = "\n".join(cmd for s in steps.values() for cmd in s.commands)
+    assert "Your Name" not in text and "example.com" not in text and "\n" not in "".join(
+        cmd for s in steps.values() for cmd in s.commands)
+
+
+@pytest.mark.skipif(os.name != "posix" or _bash() is None, reason="bash's own line")
+@pytest.mark.parametrize("typed, name, mail", [("Ada L\nada@home.example\n", "Ada L", "ada@home.example"),
+                                               ("\n\n", "Before", None), ("$(id) 'x\n\n", "$(id) 'x", None), ("", "Before", None)])
+def test_the_identity_line_asks_and_keeps_what_is_set(tmp_path, typed, name, mail):
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def git(key):
+        return subprocess.run(["git", "config", "--global", key], env=env, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "config", "--global", "user.name", "Before"], env=env, check=True)
+    r = subprocess.run([_bash(), "-c", launch.TYPE_NAME], env=env, input=typed, capture_output=True, text=True, timeout=30)
+    assert (git("user.name"), git("user.email") or None) == (name, mail), r.stderr
+    assert f"user.name {name}" in r.stdout      # read back
+    assert "'" not in launch.TYPE_NAME and "!" not in launch.TYPE_NAME      # the record line quotes it
+
+
+def test_windows_asks_for_the_identity_on_one_line(box):
+    s = launch._identity(ctx(box, platform="win32"))
+    assert len(s.commands) == 1 and s.commands[0].count("Read-Host") == 2
 
 
 def test_every_brain_command_the_plan_prints_parses(box):

@@ -7,6 +7,8 @@
 #
 # A plan by default; --apply does it. It never runs sudo, never asks for a secret itself (gh and claude do
 # their own login, in your browser) and never runs the installer: those stay yours, printed by the preflight at the end.
+# gh's browser login gives the machine your whole account: a server takes a limited token first, which the plan says, and
+# --apply again before that login, with the line that asks for the token.
 #
 # Exit: 0 when nothing required is missing, 1 when a step failed or a tool is missing, 2 on a usage error.
 
@@ -17,7 +19,8 @@ usage() {
 usage: sh start.sh --repo OWNER/REPO [--personal DIR] [--machine NAME] [--apply]
 
 The first start on a bare Linux machine: PowerShell and gh in your home, the GitHub login, your brain's clone, the
-engine's tag verified, the Claude login when Claude Code is here, then the preflight. A plan without --apply.
+engine's tag verified, the Claude login when Claude Code is here, then the preflight. A plan without --apply. On a
+server or a container, log in with a limited GitHub token before --apply: the plan prints the line.
 
   --repo OWNER/REPO  your brain's repo on GitHub
   --personal DIR     where it is cloned (default: ~/REPO)
@@ -61,7 +64,10 @@ here=$(cd "$here" && pwd) || exit 1
 [ -f "$here/preflight.sh" ] || stop "preflight.sh is not beside this script: run it from the engine's clone"
 engine=$(cd "$here/../../.." && pwd)
 
-# what the preflight installs in the home lands here, off the PATH until the next login
+# what the preflight installs in the home lands here, off the PATH until the next login: this script's gets it, and yours
+# is said where a line to paste needs it (the preflight, run from here, cannot see that yours lacks it)
+# shellcheck disable=SC2016  # printed as it is typed
+case ":$PATH:" in *":$HOME/.local/bin:"*) path_line='' ;; *) path_line='export PATH="$HOME/.local/bin:$PATH"' ;; esac
 PATH="$HOME/.local/bin:$PATH"; export PATH
 
 preflight() {
@@ -71,6 +77,30 @@ preflight() {
 # the preflight's user-home installs, as it prints them: its pins and sha256 stay in one place
 home_section() { sed -n '/^== 2\. In your home/,/^$/p' | sed -e 1d -e '/^$/d'; }
 logged_in() { have gh && gh auth status --hostname github.com >/dev/null 2>&1; }
+# the line that asks for a limited token, as the preflight prints it: '' when it finds a login
+token_line() { sed -n 's/^ *\((unset GH_TOKEN .*\)$/\1/p' | sed 1q; }
+# what a server does in place of the browser login, WHEN; then its lines, each alone, to paste
+server_first() {
+    line yours "on a server or a container, $1: a limited GitHub token, not the login below. Make it at"
+    line '' "https://github.com/settings/personal-access-tokens/new (only this machine's repos, an expiry, Contents and"
+    line '' "Pull requests read and write), then paste it where this asks for it, in bash:"
+    if [ -n "$token" ]; then
+        [ -z "$path_line" ] || printf '%s\n' "$path_line"
+        printf '%s\n' "$token"
+    else line '' "(gh holds a login here already: packages/brain/docs/launch.md, « The GitHub token », has the line)"; fi
+}
+
+# in, ended (claude auth status ends with 0 past the login's end too) or out. Of what claude prints, the end's digits
+# alone are kept: the rest names the account. A time of another shape, or no date here: the exit code alone
+claude_login() {
+    _s=$(claude auth status 2>/dev/null) || { echo out; return; }
+    _end=$(printf '%s\n' "$_s" | sed -n 's/.*"loginExpiresAt": *"\([0-9]\{4\}\)-\([0-9][0-9]\)-\([0-9][0-9]\)T\([0-9][0-9]\):\([0-9][0-9]\):\([0-9][0-9]\)[.0-9]*Z".*/\1\2\3\4\5\6/p')
+    _now=$(date -u +%Y%m%d%H%M%S 2>/dev/null) || _now=''
+    case $_end:$_now in
+        :*|*:|*[!0-9:]*) echo in ;;
+        *) if [ "$_end" -gt "$_now" ]; then echo in; else echo ended; fi ;;
+    esac
+}
 
 # the desktop app's copy of the CLI, on a machine it reaches over SSH: its sessions bring their own login. A version's
 # name, with the build's hex id or without, and a program this user can run, as the preflight takes it: never a download
@@ -108,6 +138,7 @@ signed() {
 report=$(preflight); code=$?
 [ "$code" -le 1 ] || stop "the preflight failed (exit $code)"
 installs=$(printf '%s\n' "$report" | home_section)
+token=$(printf '%s\n' "$report" | token_line)
 root_line=$(printf '%s\n' "$report" | sed -n '/^== 1\. As root/{n;p;}')
 
 if [ "$apply" = no ]; then
@@ -116,7 +147,9 @@ if [ "$apply" = no ]; then
     if [ -n "$installs" ]; then line install "in your home, no sudo, each archive checked against its sha256:"; printf '%s\n' "$installs"
     else line ok "nothing to install in your home"; fi
     # gh is not started by a plan: it writes a device id into the home at its first run
-    line login "gh auth login, in your browser, unless gh is already logged in; then gh auth setup-git"
+    server_first "before --apply (after the installs above, pasted)"
+    line login "gh auth login, in your browser, for your own PC: it gives this machine your whole account. Nothing to do"
+    line '' "when gh is logged in, by that token too; then gh auth setup-git"
     if [ -e "$personal/.git" ]; then line ok "your brain: $personal"
     else line clone "$slug into $personal"; fi
     line verify "the engine's tag against $personal/allowed_signers"
@@ -129,16 +162,18 @@ have git || stop "git is missing; first, as root: $root_line"
 if [ -n "$installs" ]; then
     have curl || have wget || stop "curl is missing; first, as root: $root_line"
     line install "in your home, no sudo"
-    # each install is one && chain over several lines: sh -e does not stop at a chain's failure, so each one's last line
-    # (the only one without a \) says it
-    printf '%s\n' "$installs" | sed '/\\$/!s/$/ || exit 1/' | sh -e ||
+    # each install is one && chain, on one line: sh -e may not stop at a chain's failure, so each line says it
+    printf '%s\n' "$installs" | sed 's/$/ || exit 1/' | sh -e ||
         stop "a home install failed; nothing after it was run"
 fi
 have gh || stop "gh is missing and has no home install here: install it with your package manager"
 
 if logged_in; then line ok "gh is logged in to GitHub"
 else
-    line login "GitHub shows a code to type in your browser; nothing is typed here but Enter"
+    line login "gh opens GitHub's login in your browser: it gives this machine your whole account"
+    server_first "Ctrl-C now"
+    line '' "then run this again: that login is found done"
+    line login "on your own PC: GitHub shows a code to type in your browser; nothing is typed here but Enter"
     gh auth login --hostname github.com --git-protocol https --web || stop "the GitHub login did not end; run this again"
 fi
 gh auth setup-git --hostname github.com || stop "gh auth setup-git failed"
@@ -165,9 +200,11 @@ for tag in $tags; do
 done
 
 # last, and never a stop: nothing above needs it
-if have claude && claude auth status >/dev/null 2>&1; then line ok "Claude Code is logged in"
-elif lent; then line ok "Claude Code comes from the desktop app, with its own login"
-elif have claude; then
+claude=none; if have claude; then claude=$(claude_login); fi
+if [ "$claude" = in ]; then line ok "Claude Code is logged in"
+elif [ "$claude" != ended ] && lent; then line ok "Claude Code comes from the desktop app, with its own login"
+elif [ "$claude" != none ]; then
+    [ "$claude" = out ] || line login "the Claude login ended: a new one"
     line login "Claude opens your browser, or shows a link to open"
     trap : INT   # Ctrl-C ends that login alone: what follows is still said
     claude auth login || line warn "the Claude login did not end: claude auth login, when you want it"
@@ -176,4 +213,5 @@ else line warn "Claude Code is not here: install it (https://code.claude.com/doc
 fi
 
 echo
+[ -z "$path_line" ] || { line yours "first, in this shell, where pwsh and gh are not on the PATH yet:"; printf '%s\n\n' "$path_line"; }
 preflight
