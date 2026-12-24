@@ -16,9 +16,10 @@ USAGE = """\
                         short name, role (master, sub, relay, solo), parent, children live/started, state and context
                         against its budget (the brief's; a master's: usage.master_budget, else the model's window);
                         tree: the families with a member active in the last H hours, each child's end-of-turn report
-                        (its PRs, head, items, DDRs, what it waits on, what comes next); show: one session, by either
-                        id (a prefix of 8 or more) or its short name, and what a message would meet (live, idle,
-                        archived); --report: its last final message in full, read from its transcript; the options
+                        (its PRs, head, items with their role: delivered, acted, assigned or only mentioned, DDRs,
+                        what it waits on, what comes next); show: one session, by either
+                        id (a prefix of 8 or more) or its short name, its items by role, its children's, and what a
+                        message would meet (live, idle, archived); --report: its last final message in full, read from its transcript; the options
                         go before or after tree/show (only --json applies to self, before or after it)
   brain sessions self [--json] [--parent]   this session's own app id (local_..., from $CLAUDE_CODE_HOST_SESSION_ID
                         when the app's file of that id names this transcript), the one a report to a coordinator is
