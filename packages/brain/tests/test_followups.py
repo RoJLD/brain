@@ -101,7 +101,7 @@ def test_a_clean_point_becomes_one_proposed_item_in_a_file_of_its_own(lab, note,
 def test_what_the_point_gives_is_kept_with_its_reasons(lab, note, run):
     text = ("## Left\n- **`wi-lab-retry-lost`** (P1: a run is lost, for good; M: the queue, its state and the tests; "
             "D7): an upload cut by the network is never sent again\n")
-    assert run(note(text), "--write", "--lot", "lot-uploads")[0] == 0
+    assert run(note(text, "lot-uploads-2026-12-24.md"), "--write")[0] == 0   # the lot: the note's name, its date out
     p = held(lab)["wi-lab-retry-lost"]["props"]
     assert (p["priority_proposed"], p["priority_proposed_reason"]) == ("P1", "a run is lost, for good")
     assert (p["size"], p["size_reason"], p["module"]) == ("M", "the queue, its state and the tests", "D7")
@@ -154,7 +154,7 @@ def test_a_step_of_the_work_is_no_item_until_it_is_taken(lab, note, run):
     f = note("## Left\n- the CI of the last commit, still running\n")
     code, out, _ = run(f, "--write")
     assert code == 1 and not held(lab) and "waits   lot-bench.md:2" in out
-    assert run(f, "--write", "--take", "2=wi-lab-ci-slow")[0] == 0
+    assert run(f, "--write", "--take", "wi-last-commit-still-running=wi-lab-ci-slow")[0] == 0
     assert held(lab)["wi-lab-ci-slow"]["title"] == "the CI of the last commit, still running"
 
 
@@ -219,7 +219,7 @@ def test_an_item_that_says_the_same_is_shown_and_nothing_is_written(lab, note, r
     code, out, _ = run(f, "--write")
     assert code == 1 and tree(lab) == before
     assert twin in out and f"[{ITEMS[twin][0]}]" in out and ITEMS[twin][1] in out   # open or closed, its status said
-    assert run(f, "--write", "--take", "2")[0] == 0
+    assert run(f, "--write", "--take", point.split()[0])[0] == 0
     assert list(held(lab)) == [point.split()[0]]
 
 
@@ -228,9 +228,9 @@ def test_the_same_id_is_never_written_twice(lab, note, run):
     f = note("## Left\n- wi-lab-export-csv (P2, S): the archive folder is never swept\n")
     code, out, _ = run(f, "--write")
     assert code == 1 and "wi-lab-export-csv" in out and "[done]" in out
-    assert run(f, "--write", "--take", "2")[0] == 2 and not held(lab)
-    assert run(f, "--write", "--take", "2=wi-lab-ui-page")[0] == 2 and not held(lab)
-    assert run(f, "--write", "--take", "2=wi-lab-archive-swept")[0] == 0
+    assert run(f, "--write", "--take", "wi-lab-export-csv")[0] == 2 and not held(lab)
+    assert run(f, "--write", "--take", "wi-lab-export-csv=wi-lab-ui-page")[0] == 2 and not held(lab)
+    assert run(f, "--write", "--take", "wi-lab-export-csv=wi-lab-archive-swept")[0] == 0
     assert list(held(lab)) == ["wi-lab-archive-swept"]
 
 
@@ -256,8 +256,11 @@ def test_two_points_with_the_same_id_wait_for_a_choice(lab, note, run, second):
     code, out, _ = run(a, b, "--write")
     assert code == 1 and not held(lab)
     assert "lot-bench.md:5" in out and "lot-queue.md:2" in out
-    assert run(a, b, "--write", "--take", "lot-bench.md:5", "--take", "lot-queue.md:2")[0] == 2 and not held(lab)
-    assert run(a, b, "--write", "--take", "lot-bench.md:5", "--skip", "lot-queue.md:2")[0] == 0
+    nid = "wi-lab-retry-lost"
+    assert run(a, b, "--write", "--take", nid)[0] == 2 and not held(lab)   # which of the two?
+    both = "--write", "--take", f"lot-bench.md:{nid}"
+    assert run(a, b, *both, "--take", f"lot-queue.md:2:{nid}")[0] == 2 and not held(lab)
+    assert run(a, b, *both, "--skip", f"lot-queue.md:2:{nid}")[0] == 0
     assert held(lab)["wi-lab-retry-lost"]["props"]["origin"].endswith("(lot-bench.md:5)")
 
 
@@ -315,7 +318,7 @@ def test_a_point_that_cannot_be_filed_as_written_is_said_not_guessed(lab, note, 
     f = note(f"## Left\n- {point}\n")
     code, out, _ = run(f, "--write")
     assert code == 1 and not held(lab) and "broken  lot-bench.md:2" in out
-    assert run(f, "--write", "--take", "2")[0] == 2 and not held(lab)
+    assert run(f, "--write", "--take", out.split("lot-bench.md:2:")[1].split()[0])[0] == 2 and not held(lab)
 
 
 @pytest.mark.parametrize("text", [
@@ -330,7 +333,7 @@ def test_a_paragraph_beside_the_list_is_no_item(lab, note, run, text):
 @pytest.mark.parametrize("text", [
     "## Left\n- [x] wi-lab-retry-lost (P2, S): a cut upload is lost\n",
     "## Left\n- ~~wi-lab-retry-lost (P2, S): a cut upload is lost~~\n",
-    "## Left\n- now: wi-lab-retry-lost is told to Ada\n- none\n",
+    "## Left\n- [x] now: wi-lab-retry-lost is told to Ada\n- none\n",
     "## Left\nNone.\n", "## Reste\nRien.\n",
     "```\n## Left\n- wi-lab-retry-lost (P2, S): a cut upload is lost\n```\n",
 ])
@@ -424,7 +427,7 @@ def test_an_item_filed_on_a_branch_not_merged_yet_is_a_twin(lab, note, run, repo
     elsewhere(repo, lab, "records", "wi-lab-retry-lost", "A cut upload is sent again")
     code, out, _ = run(note(CLEAN), "--write")
     assert code == 1 and not held(lab) and "records" in out and "A cut upload is sent again" in out
-    assert run(note(CLEAN), "--write", "--take", "5")[0] == 0   # that branch was given up
+    assert run(note(CLEAN), "--write", "--take", "wi-lab-retry-lost")[0] == 0   # given up
 
 
 def test_an_item_of_the_default_branch_this_checkout_lacks_is_an_existing_one(lab, note, run, repo):
@@ -447,9 +450,10 @@ def test_the_main_checkout_is_said(lab, note, run, repo):
 
 # --- refused whole -------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("argv", [("--take", "99"), ("--skip", "nope.md:5"), ("--take", "5", "--skip", "5"),
-                                  ("--take", "5=Not An Id"), ("--take", "x"), ("--prop", "priority=P0"),
-                                  ("--prop", "nokey")])
+@pytest.mark.parametrize("argv", [
+    ("--take", "5"), ("--take", "wi-lab-another"), ("--skip", "nope.md:wi-lab-retry-lost"),
+    ("--skip", "6:wi-lab-retry-lost"), ("--take", "wi-lab-retry-lost", "--skip", "wi-lab-retry-lost"),
+    ("--take", "wi-lab-retry-lost=Not An Id"), ("--take", "")])
 def test_a_choice_that_names_nothing_writes_nothing(lab, note, run, argv):
     code, _, err = run(note(CLEAN), "--write", *argv)
     assert code == 2 and err and not held(lab)
@@ -459,14 +463,6 @@ def test_a_missing_note_or_one_that_leaves_nothing(lab, note, run, tmp_path):
     assert run(tmp_path / "nope.md")[0] == 2
     code, out, _ = run(note("# Lot\nall done\n"))
     assert code == 0 and "no" in out
-
-
-def test_the_props_given_go_on_each_item_and_the_points_own_win(lab, note, run):
-    text = CLEAN + "- wi-lab-legend-cut (P3, S, A1): the legend is cut on a phone\n"
-    assert run(note(text), "--write", "--prop", "module=D7", "--prop", "repo=lab")[0] == 0
-    got = held(lab)
-    assert {i: (n["props"]["module"], n["props"]["repo"]) for i, n in got.items()} == {
-        "wi-lab-retry-lost": ("D7", "lab"), "wi-lab-legend-cut": ("A1", "lab")}
 
 
 def test_a_failed_write_stops_and_says_what_is_written(lab, note, run, monkeypatch):
@@ -479,7 +475,7 @@ def test_a_failed_write_stops_and_says_what_is_written(lab, note, run, monkeypat
         return real(store, nid, *a, **kw)
     monkeypatch.setattr(graph, "add_item", add)
     code, out, err = run(note(text), "--write")
-    assert code == 1 and list(held(lab)) == ["wi-lab-retry-lost"]
+    assert code == 3 and list(held(lab)) == ["wi-lab-retry-lost"]
     assert "the disk is full" in err and "wi-lab-legend-cut" in out + err
 
 
@@ -514,7 +510,7 @@ LEGEND = "- the legend is cut on a phone\n"
 def test_a_slug_that_a_branch_holds_waits(lab, note, run, repo, push):
     elsewhere(repo, lab, "records", "wi-legend-cut-phone", "The legend is cut on a phone", push=push)
     code, out, _ = run(note("## Follow-ups\n" + LEGEND), "--write")
-    assert code == 1 and not held(lab) and "waits   lot-bench.md:2  wi-legend-cut-phone" in out
+    assert code == 1 and not held(lab) and "waits   lot-bench.md:2:wi-legend-cut-phone" in out
 
 
 def test_a_slug_that_is_taken_stops_no_other_point(lab, note, run):
@@ -589,8 +585,8 @@ def test_a_nested_list_mixes_points_with_and_without_an_id(lab, note, run):
     text = ("## Follow-ups\n- two lows:\n  - wi-lab-retry-lost (P2, S): a cut upload is lost\n  - the legend is cut on a "
             "phone\n")
     code, out, _ = run(note(text), "--write")
-    assert held(lab)["wi-lab-retry-lost"]["title"] == "a cut upload is lost"
-    assert code == 0 and "wi-legend-cut-phone" in held(lab)
+    assert [n["title"] for n in held(lab).values()] == ["a cut upload is lost"]
+    assert code == 1 and "waits   lot-bench.md:4:wi-legend-cut-phone" in out
 
 
 @pytest.mark.parametrize("point,priority,size,title", [
@@ -642,14 +638,10 @@ def test_a_store_of_one_file_says_what_it_does_not_compare(store, note, run):
     assert "keeps its items in one file" in run(note(CLEAN))[1]
 
 
-@pytest.mark.parametrize("prop", ["validated=Ada", "milestone_validated=Ada", "id=wi-x", "status=done", "aliases=x"])
-def test_no_prop_gives_the_owners_word_nor_the_nodes_own_keys(lab, note, run, prop):
-    code, _, err = run(note(CLEAN), "--write", "--prop", prop)
-    assert code == 2 and prop.split("=")[0] in err and not held(lab)
-
-
 def test_a_point_named_twice_by_the_choices_is_refused(lab, note, run):
-    assert run(note(CLEAN), "--write", "--take", "5=wi-lab-other-id", "--take", "5")[0] == 2 and not held(lab)
+    f = note("## Left\n- wi-lab-retry-lost: a cut upload is lost\n")
+    twice = "--take", "wi-lab-retry-lost=wi-lab-other-id", "--take", "2:wi-lab-retry-lost"
+    assert run(f, "--write", *twice)[0] == 2 and not held(lab)
 
 
 def test_an_error_after_a_write_says_what_is_on_the_disk(lab, note, run, monkeypatch):
@@ -659,7 +651,7 @@ def test_an_error_after_a_write_says_what_is_on_the_disk(lab, note, run, monkeyp
         raise OSError("no space left")
     monkeypatch.setattr(priorities, "propose_new", broken)
     code, _, err = run(note(CLEAN + "- wi-lab-legend-cut (P3, S): the legend is cut on a phone\n"), "--write")
-    assert code == 1 and "no space left" in err
+    assert code == 3 and "no space left" in err
     assert "written: wi-lab-retry-lost; not written: wi-lab-legend-cut" in err
 
 
@@ -672,10 +664,8 @@ def test_a_control_character_is_left_out(lab, note, run):
     ("## Left\n- wi-lab-ui-page: what the review left\n  - the legend is cut on a phone (P3, S)\n  - the archive folder is "
      "never swept (P2, S)\n", ["wi-archive-folder-never-swept", "wi-legend-cut-phone"]),
     (CLEAN + "  - the legend is cut on a phone (P3, S)\n", ["wi-lab-retry-lost", "wi-legend-cut-phone"]),
-    ("## Follow-ups\n- The bench left two points:\n  - the legend is cut on a phone\n  - wi-lab-retry-lost (P2, S): a cut "
-     "upload is lost\n", ["wi-lab-retry-lost", "wi-legend-cut-phone"]),
-    ("## Follow-ups\n- The bench left two points:\n  - the legend is cut on a phone\n  - the archive folder is never swept\n",
-     ["wi-archive-folder-never-swept", "wi-legend-cut-phone"]),
+    ("## Follow-ups\n- The bench left two points:\n  - the legend is cut on a phone (P3)\n  - wi-lab-retry-lost (P2, S): a "
+     "cut upload is lost\n", ["wi-lab-retry-lost", "wi-legend-cut-phone"]),
 ])
 def test_no_nested_point_is_swallowed_by_the_one_above(lab, note, run, text, ids):
     assert run(note(text), "--write")[0] == 0 and sorted(held(lab)) == ids
@@ -767,4 +757,164 @@ def test_a_file_cut_half_way_does_not_hide_what_is_written(lab, note, run, monke
     monkeypatch.setattr(graph, "add_item", add)
     text = CLEAN + "- wi-lab-legend-cut (P3, S): the legend is cut on a phone\n"
     code, _, err = run(note(text), "--write")
-    assert code == 1 and "stopped at wi-lab-legend-cut" in err and "written: wi-lab-retry-lost" in err
+    assert code == 3 and "stopped at wi-lab-legend-cut" in err and "written: wi-lab-retry-lost" in err
+
+
+# --- the reviewers' findings on the first head: the interface, then the reading ------------------------------------
+
+def test_a_choice_names_a_point_by_the_id_the_plan_prints(lab, note, run):
+    """A note edited between the plan and the write moves its lines: the choice finds its point, or nothing."""
+    f = note("## Follow-ups\n- the CI runs, no answer yet\n")
+    [line] = [x for x in run(f)[1].splitlines() if x.startswith("waits")]
+    ref = line.split()[1]
+    assert ref == "lot-bench.md:2:wi-runs-answer-yet"
+    note("## Follow-ups\n- the disk of the bench is replaced by Ada\n- the CI runs, no answer yet\n")
+    assert run(f, "--write", "--take", f"{ref}=wi-lab-ci-slow")[0] == 2 and not held(lab)   # another point is there now
+    assert run(f, "--write", "--take", "wi-runs-answer-yet=wi-lab-ci-slow")[0] == 0
+    assert held(lab)["wi-lab-ci-slow"]["title"] == "the CI runs, no answer yet"
+    note("## Follow-ups\n- the CI is slow, no answer yet\n")   # its words changed: no point has that id any more
+    assert run(f, "--take", "wi-runs-answer-yet")[0] == 2
+
+
+@pytest.mark.parametrize("text,key", [
+    (CLEAN, "wi-lab-retry-lost"),                                         # new: it waits for nothing
+    ("## Left\n- wi-lab-ui-page: its second half\n", "wi-lab-ui-page"),   # about a node that exists
+    ("## Left\n- now: tell Ada of it\n", "now"),
+])
+def test_only_a_point_that_waits_is_taken(lab, note, run, text, key):
+    f = note(text)
+    for choice in (key, f"{key}=wi-lab-another-id"):
+        code, _, err = run(f, "--write", "--take", choice)
+        assert code == 2 and err and not held(lab)
+
+
+def test_the_id_a_choice_gives_is_checked_as_the_points_own(lab, note, run, repo):
+    elsewhere(repo, lab, "records", "wi-lab-sweep", "The archive is swept each night")
+    f = note("## Left\n- the legend is cut on a phone\n- wi-lab-retry-lost (P2, S): a cut upload is lost\n")
+    for given in ("wi-lab-sweep", "wi-lab-color-scale", "wi-lab-ui-page", "wi-lab-retry-lots"):
+        code, _, err = run(f, "--write", "--take", f"wi-legend-cut-phone={given}")   # a branch's, a letter off, held
+        assert code == 2 and err and not held(lab), given
+    code, out, _ = run(f, "--write", "--take", "wi-legend-cut-phone=wi-lab-legend-cut")
+    assert code == 0 and "wi-lab-legend-cut" in held(lab)
+    assert "taken, though: no id, no priority, no size" in out   # what the choice went over is said
+
+
+def test_one_pull_request_is_one_notes(lab, note, run):
+    a, b = note(CLEAN), note("## Left\n- wi-lab-legend-cut (P3, S): the legend is cut\n", "lot-pages.md")
+    code, _, err = run(a, b, "--write", "--pr", "acme/lab#12")
+    assert code == 2 and "--pr" in err and not held(lab)
+    assert run(a, a, "--write", "--pr", "acme/lab#12")[0] == 0   # one note, given twice
+
+
+def test_the_options_that_can_come_later_are_not_there(lab, note, run):
+    for argv in (("--lot", "lot-x"), ("--prop", "repo=lab")):
+        assert run(note(CLEAN), *argv)[0] == 2
+
+
+def test_the_four_exits(lab, note, run, monkeypatch):
+    assert run(note(CLEAN))[0] == 0
+    assert run(note("## Left\n- the CI runs, no answer yet\n"))[0] == 1
+    assert run(note(CLEAN), "--take", "wi-lab-nothing")[0] == 2
+
+    def full(*a, **kw):
+        raise OSError("no space left")
+    monkeypatch.setattr(graph, "add_item", full)
+    assert run(note(CLEAN), "--write")[0] == 3
+    usage = " ".join(__import__("brain.commands.leftovers", fromlist=["USAGE"]).USAGE.split())
+    assert all(f"{n} " in usage.partition("exit 0")[2] for n in (1, 2, 3))
+
+
+def test_a_point_left_on_a_closed_item_is_left(lab, note, run):
+    f = note("## Left\n- wi-lab-export-csv: Windows was not tried\n")
+    code, out, _ = run(f)
+    assert code == 1 and "wi-lab-export-csv [done]" in out and "Windows was not tried" in out
+    assert run(f, "--skip", "wi-lab-export-csv")[0] == 0   # seen, and left there
+    assert run(note("## Left\n- wi-lab-ui-page: Windows was not tried\n"))[0] == 0
+
+
+@pytest.mark.parametrize("words", [
+    "an upload is lost when the network drops, already fixed in acme/lab#12",
+    "after a restart the queue drops a run: fixed by acme/lab#12",
+    "a run is lost if the disk is full (filed as acme/lab#12)",
+    "quand le réseau tombe, déjà corrigé dans acme/lab#12",
+    "le banc attend si le disque est lent – déjà corrigé",
+])
+def test_a_condition_hides_no_word_after_its_clause(lab, note, run, words):
+    code, out, _ = run(note(f"## Left\n- wi-lab-retry-lost (P2, S): {words}\n"), "--write")
+    assert code == 1 and not held(lab) and "something is done or filed" in out
+
+
+@pytest.mark.parametrize("words", [
+    *(f"the queue drops a run {w} a file is closed" for w in ("once", "when", "after", "until", "if", "unless")),
+    *(f"la page attend {w} un lot est fermé" for w in ("une fois", "quand", "après", "dès", "si")),
+])
+def test_a_done_word_inside_a_condition_is_not_the_points(lab, note, run, words):
+    assert run(note(f"## Left\n- wi-lab-retry-lost (P2, S): {words}\n"), "--write")[0] == 0 and len(held(lab)) == 1
+
+
+@pytest.mark.parametrize("text,title,detail", [
+    ("{} an upload is never sent again\n  - seen in the queue\n  - lead: keep it as failed\n",
+     "an upload is never sent again", "- seen in the queue - lead: keep it as failed"),
+    ("{} the page freezes for ten seconds\n\n  Reproduced on two phones, with the map open\n",
+     "the page freezes for ten seconds", "Reproduced on two phones, with the map open"),
+    ("{}\n  - an upload is never sent again\n  - seen in the queue\n", "an upload is never sent again",
+     "- seen in the queue"),
+    ("{} an upload is\n  never sent again\n  - seen in the queue\n", "an upload is never sent again", "- seen in the queue"),
+    ("{} an upload is lost\n  - Size: L, the queue and its state\n  - seen twice\n", "an upload is lost",
+     "- Size: L, the queue and its state - seen twice"),
+])
+def test_the_title_ends_with_its_line_or_its_paragraph(text, title, detail):
+    [p] = followups.points("## Left\n" + text.format("- wi-lab-retry-lost (P2):"), None)
+    assert (p.title, p.detail) == (title, detail)
+    assert p.size == ("L" if "Size: L" in text else "")
+
+
+@pytest.mark.parametrize("text,titles", [
+    ("- wi-lab-retry-lost (P2, S): a cut upload is lost <!-- Ada's client is Acme -->\n", ["a cut upload is lost"]),
+    ("- wi-lab-retry-lost (P2, S): a cut <!-- x --> upload is lost\n", ["a cut upload is lost"]),
+    ("- wi-lab-retry-lost (P2, S): a cut upload is lost <!-- Ada's client is Acme\n- wi-lab-old-one (P1, S): dropped from the "
+     "report\n-->\n- wi-lab-legend-cut (P3, S): the legend is small\n", ["a cut upload is lost", "the legend is small"]),
+    ("- wi-lab-retry-lost (P2, S): the page drops `<!-- x -->` in a run\n", ["the page drops <!-- x --> in a run"]),
+])
+def test_a_comment_is_never_read_wherever_it_opens(lab, note, run, text, titles):
+    code, out, _ = run(note("## Left\n" + text), "--write")
+    assert code == 0 and sorted(n["title"] for n in held(lab).values()) == sorted(titles)
+    assert "Acme" not in out and "old-one" not in out
+    assert ("its comment stays in the note" in out) is ("`" not in text)
+
+
+@pytest.mark.parametrize("parent", ["a cut upload is lost for good. To reproduce:", "le banc perd un envoi. Pour le voir :"])
+def test_a_defect_that_ends_with_a_colon_is_the_point(lab, note, run, parent):
+    text = f"## Follow-ups\n- {parent}\n  - cut the network\n  - open the queue page\n"
+    assert run(note(text), "--write")[0] == 0
+    [node] = held(lab).values()
+    assert node["title"] == parent.partition(".")[0] and node["props"]["detail"].endswith("- open the queue page")
+    [p] = followups.points(f"## Left\n- the queue loses a run (P2, S):\n  - cut the network\n", None)
+    assert (p.title, p.priority) == ("the queue loses a run", "P2")
+
+
+def test_under_a_line_that_introduces_a_bare_point_waits(lab, note, run):
+    """« Two lows: » or « When the network drops: »: points, or the details of that line? Its words are shown."""
+    text = "## Follow-ups\n- the queue loses a run when the network drops:\n  - cut the network\n  - open the queue page\n"
+    code, out, _ = run(note(text), "--write")
+    assert code == 1 and not held(lab) and "intro   lot-bench.md:2" in out
+    assert out.count("the queue loses a run when the network drops:") >= 3   # its own line, then under each of the two
+
+
+@pytest.mark.parametrize("parent", ["[x] the review of the map", "now: tell Ada the review is over", "**now:** the review"])
+def test_an_open_point_under_what_is_handled_is_read(lab, note, run, parent):
+    code, out, _ = run(note(f"## Left\n- {parent}\n  - [ ] the legend is cut on a phone\n  - [x] the queue is seen\n"))
+    assert code == 1 and "waits   lot-bench.md:3:wi-legend-cut-phone" in out and "the queue is seen" not in out
+
+
+def test_a_now_point_is_listed_with_its_words(lab, note, run):
+    code, out, _ = run(note("## Left\n- now (P2, S): the queue of the bench drops a cut upload\n- [x] now: told Ada\n"))
+    assert code == 0 and "now     lot-bench.md:2" in out and "the queue of the bench drops a cut upload" in out
+    assert "told Ada" not in out
+
+
+def test_a_point_about_a_node_shows_its_own_words(lab, note, run):
+    text = ("## Not done\n- the import refuses a file of 2 GB, found while reviewing wi-lab-ui-page\n- wi-lab-ui-page is seen; two "
+            "more defects on the way:\n  - the legend is cut on a phone\n")
+    code, out, _ = run(note(text))
+    assert code == 0 and "the import refuses a file of 2 GB" in out and "the legend is cut on a phone" in out

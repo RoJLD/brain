@@ -10,10 +10,8 @@
   "<paths>"
  ],
  "leftovers file": [
-  "--lot",
   "--pr",
   "--project",
-  "--prop",
   "--skip",
   "--take",
   "--write",
