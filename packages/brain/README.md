@@ -2056,9 +2056,9 @@ relayed. `brain leftovers` (machine-wide, zero token) checks it:
 - **`brain leftovers sweep [--coordinator ID] [--draft] [--json]`**: the check over a coordinator's shared notes folder
   (default this session's), `now` points counted: what to file before archiving its lots.
 - **`brain leftovers file NOTE... [--write] [--take ID[=ANOTHER-ID]] [--skip ID] [--pr REF]`**: each point left to no node
-  becomes one proposed item, by `brain item add`, in the checkout it runs in; without `--write`, the plan. What an open or
-  closed item, an unmerged branch or another point says already waits for `--take`, by the id the plan prints
-  ([`docs/leftovers.md`](docs/leftovers.md)).
+  becomes one proposed item, by `brain item add`, in the checkout it runs in; without `--write`, the plan. A point with no
+  id at its start and no priority waits for `--take`, by the id the plan prints, as does one that an open or closed item,
+  an unmerged branch or another point says already ([`docs/leftovers.md`](docs/leftovers.md)).
 
 With config.json `guards.archive_leftovers` at `refuse` (or `ask`), the guard refuses an `archive_session` (or asks
 the owner's card) while a note its target wrote leaves a point to no item ([`docs/guards.md`](docs/guards.md), « The

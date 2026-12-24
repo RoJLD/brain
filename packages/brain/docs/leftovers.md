@@ -44,8 +44,8 @@ priority gets the score's proposal from `brain item add`, under the score's name
 
 The sections read are those of `brain leftovers check` (Left, Not done, Follow-up, For whoever continues), and « To file »,
 « Reste », « À déposer », « À classer » and the like in French; a heading, a bold line alone or `Left:` alone on its line,
-as a report sent by message has them. A nested item is a point of its own when it gives a priority or starts with an id,
-when the line above only introduces the list (« Two lows: »), or is ticked or a `now` line, and beside a nested item that
+as a report sent by message has them. A nested item is a point of its own when it gives a priority, or starts with an id
+and the point above does not, when the line above only introduces the list (« Two lows: »), or is ticked or a `now` line, and beside a nested item that
 is one; else it is the detail of the point above. A code block or a comment is never read, wherever the comment opens: the
 plan says which point had one.
 

@@ -43,12 +43,12 @@ USAGE = """\
   brain leftovers file NOTE... [--write] [--take ID[=ANOTHER-ID]]... [--skip ID]... [--pr REF]   each point a note
                  leaves to no node, as one proposed item: its id (or a slug), its first sentence as title, the priority
                  proposed (never validated), the size, the module and where it comes from, what the point does not give
-                 said missing; a point that an open or closed item, a branch not merged yet or another point says
-                 already waits for --take; the plan writes nothing, --write writes through brain item add; ID as the
-                 plan prints it, [NAME:][LINE:] before it to tell two points apart; --pr with one note only; exit 0
-                 when nothing is left, 1 while a point waits, is broken, unread or left on a closed node (--write has
-                 written the others), 2 on a note, a choice or an option it refuses (nothing written), 3 when a write
-                 failed (what is on the disk is said)
+                 said missing; a point with no id at its start and no priority waits for --take, as does one that an
+                 open or closed item, a branch not merged yet or another point says already; the plan writes nothing,
+                 --write writes through brain item add; ID as the plan prints it, [NAME:][LINE:] before it to tell two
+                 points apart; --pr with one note only; exit 0 when nothing is left, 1 while a point waits, is broken,
+                 unread or left on a closed node (--write has written the others), 2 on a note, a choice or an option it
+                 refuses (nothing written), 3 when a write failed (what is on the disk is said)
 """
 
 

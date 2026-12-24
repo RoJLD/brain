@@ -56,7 +56,7 @@ _NOTHING = re.compile(r"(?:nothing|none|rien|aucune?|néant|n/a)(?: left| else| 
                       r"\.?", re.IGNORECASE)
 _NO = re.compile(rf"\b(?:nothing|none|no|n/a|not applicable|rien|aucune?|néant|pas d[e'’]|{_DONE})(?!\w)",
                  re.IGNORECASE)
-_BLOCK = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_BLOCK = re.compile(r"^\s*(`{3,}|~{3,})")   # indented too: a list item's own block
 _CODE_AT = 4   # the indent from which a line under nothing is code
 _TICKED = re.compile(r"\s*(?:[-*+]|\d{1,3}[.)])[ \t]+\[[xX]\]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ufeff\ufffe\uffff]")
@@ -181,24 +181,26 @@ class _Layout:
         self.intros: set[int] = set()
         self.coded: set[int] = set()
         self.commented: set[int] = set()
-        self._bare: tuple[int, str] | None = None   # the last heading of a left section, nothing seen under it yet
+        self._bare: list[tuple[int, int, str]] = []   # the headings (level, line, words) with no line under them yet
         self._fence, self._opened, self._blank = "", 0, True
+        self._deep = 0                           # the deepest indent of a fence that closes the block
         self._top = 0                            # the left section's level, 0 outside one
-        self._sub, self._said = (), ()           # the heading inside it, then the line with a colon, that lead the line
+        self._sub: tuple = ()                    # the headings inside it, (level, words), the nearest one last
+        self._said: tuple = ()                   # the line with a colon that leads the line, under them
         self._levels: list[tuple[int, int, str]] = []   # the points the line may be nested in: (indent, line, words)
         self._at, self._colon = 0, 0             # the last point's line; a paragraph's that ends with a colon
         for n, line in enumerate(text.splitlines(), 1):
             self.rows.append(self._row(n, line))
-            self.under.append(self._sub + self._said)
+            self.under.append((*(title for _, title in self._sub), *self._said))
             self.inside.update({n} if self._top else ())
-        self._heads(None)
+        self._heads(0)
         self.unclosed = self._opened if self._fence else 0
 
-    def _heads(self, bare: tuple[int, str] | None) -> None:
-        """A heading, or the note's end: the heading before it holds nothing when no line came under it."""
-        if self._bare:
-            self.hollow.append(self._bare)
-        self._bare = bare
+    def _heads(self, level: int) -> None:
+        """A heading of ``level``, 0 at the note's end: the ones as deep or deeper that wait for a line hold nothing,
+        one above it goes on waiting."""
+        self.hollow += [(n, title) for deep, n, title in self._bare if deep >= level]
+        self._bare = [x for x in self._bare if x[0] < level]
 
     def _row(self, n: int, line: str) -> str:
         line = _CONTROL.sub(" ", line)
@@ -233,12 +235,13 @@ class _Layout:
 
     def _block(self, n: int, line: str) -> str:
         """A line of a code block: never read, so blank for brain.leftovers too. A block ends at a fence of its own
-        kind, as long at least."""
+        kind, as long at least and not deeper."""
         f = _BLOCK.match(line)
         if not self._fence:
-            self._fence, self._opened = f.group(1), n
+            self._fence, self._opened, self._deep = f.group(1), n, _indent(line) + 3
             self.coded.add(self._at)
-        elif f and f.group(1).startswith(self._fence) and not line.strip().strip(self._fence[0]):
+        elif (f and f.group(1).startswith(self._fence) and not line.strip().strip(self._fence[0])
+              and _indent(line) <= self._deep):
             self._fence = ""
         return ""
 
@@ -265,7 +268,7 @@ class _Layout:
         if kind == "text" or kind == "colon" and not left:
             self._said = (title,) if self._top else ()
         elif self._top and level > self._top:
-            self._sub, self._said = (title,), ()
+            self._sub, self._said = (*(x for x in self._sub if x[0] < level), (level, title)), ()
         else:
             self._top, self._sub, self._said = (level if left else 0), (), ()
 
@@ -281,8 +284,12 @@ class _Layout:
             return None
         self._levels, self._at = [], n
         self._colon = n if kind == "colon" and not left else 0   # « Checks: »: a paragraph too
-        self._heads((n, title) if self._top and not self._colon else None)
-        self.heads.update(() if self._colon else {n})
+        if self._colon:
+            self._bare = []
+        else:
+            self._heads(level)
+            self._bare += [(level, n, title)] if self._top else []
+            self.heads.add(n)
         if left:
             return f"{'#' * level} Left: {title}"
         return f"###### {title}" if kind == "bold" else line
@@ -290,8 +297,8 @@ class _Layout:
     def _listed(self, n: int, line: str) -> str:
         """A list item at the margin, or a nested one that is a point of its own, moved there."""
         bullet, nested = leftovers._BULLET.match(line), _NESTED.match(line)
-        moves = nested and not bullet and self._moves(n, len(nested.group(1).expandtabs(4)), nested.group(3))
-        self._bare = None if line.strip() else self._bare
+        moves = nested and not bullet and self._moves(n, _indent(line), nested.group(3))
+        self._bare = [] if line.strip() else self._bare
         if bullet:
             self._levels = [(0, n, bullet.group(1))]
         if bullet or moves:
@@ -314,12 +321,18 @@ class _Layout:
         else:
             indent, line, parent = self._levels[-1]
             led = indent < width and _introduces(parent)
-            moves = (indent == width or led or line != self._at or bool(_OVER.match(parent)) or _fielded(_clean(words))
+            moves = (indent == width or led or line != self._at or bool(_OVER.match(parent)) or _marked(_clean(words))
                      or bool(_STARTS.match(words)) and not _STARTS.match(parent))
             self.intros.update({line} if led else ())
         if moves:
             self._levels = [*(x for x in self._levels if x[0] < width), (width, n, words)]
         return moves
+
+
+def _indent(line: str) -> int:
+    """The width of a line's leading blanks, a tab going to the next stop of four."""
+    line = line.expandtabs(4)
+    return len(line) - len(line.lstrip())
 
 
 def _is_name(title: str) -> bool:
@@ -450,7 +463,7 @@ def _keep(p: Point, got: _Fields, body: str, modules: set[str] | None) -> None:
             _keep_module(p, levels[0], modules)
         elif levels:
             setattr(p, name, levels[0])
-            setattr(p, f"{name}_reason", next((why for _, why in values if why), ""))
+            setattr(p, f"{name}_reason", "; ".join(dict.fromkeys(why for _, why in values if why)))
     if p.beside:
         p.said.append(f"{p.beside} is not taken: it stands beside another name, or inside the sentence")
 
@@ -641,7 +654,7 @@ def _says(p: Point) -> Iterator[str]:
     """What a point's words, or its headings', say against filing it."""
     if p.text.startswith(">"):
         yield "it is a quotation"
-    for title in dict.fromkeys((p.above, p.section)):
+    for title in dict.fromkeys((p.above, *p.under, p.section)):
         if _HANDLED.search(title):
             yield f"its heading says it is handled (« {title} »), and no node here says so"
     if _SAID_DONE.search(_ONCE.sub("", p.text[len(p.id) if p.ids else 0:].lstrip(" :"))):
@@ -835,6 +848,11 @@ def _states(text: str, index: itemtwins.Index) -> bool:
         map(index.get, _tokens(text)))
 
 
+def _marked(text: str) -> bool:
+    """Whether a nested item gives a priority: in a group, or bare before its colon (« P0, M: a run is lost »)."""
+    return _fielded(text) or bool(_BARE.match(_HEAD.sub("", text, count=1)))
+
+
 def _fielded(text: str) -> bool:
     return any(got.priority and not got.extra for got in (
         _group(g.group(1) or g.group(2) or "", None) for g in _GROUP.finditer(text)))
@@ -899,7 +917,7 @@ def _point_lines(p: Point) -> list[str]:
 
 def _where(p: Point) -> list[str]:
     """The headings the point stands under, but for a section's bare name and the point's own words."""
-    names = [h for h in p.under or (p.section,) if not _is_name(h) and h not in p.text]
+    names = [h for h in dict.fromkeys((p.above, *p.under)) if not _is_name(h) and h not in p.text]
     return [f"under {' '.join(f'« {h} »' for h in names)}"] if names else []
 
 

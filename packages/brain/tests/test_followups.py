@@ -1019,7 +1019,7 @@ def _random_note(rng):
         for _ in range(rng.randint(1, 9)):
             kind = rng.random()
             if kind < .08:
-                add(rng.choice(["### On the @ map", "**The @ page**", "### Checks, cf. @", "#### i.e. the @ lane"]))
+                add(rng.choice(["### On the @ map", "**The @ page**", "### Checks, cf. @", "#### i.e. the @ lane", "##### In @"]))
                 width = 0
             elif kind < .16:
                 lines.append("")
@@ -1028,13 +1028,15 @@ def _random_note(rng):
                 lines += [""] * rng.randint(0, 1)
                 width = 0
             elif kind < .2:
-                lines.extend(["```", "- code", "```"])
+                pad = " " * rng.choice([0, 0, 2, 4, 6])
+                lines.extend([pad + "```", pad + "- code", pad + "```"])
             elif kind < .24:
                 lines.append("")
             else:
                 width = rng.choice([0, 0, width, width + 2, max(0, width - 2)]) if width or lines[-1][:1] in "-1" else 0
                 box, mark = rng.choice(["", "", "", "[ ] ", "[x] "]), rng.random() < .35
-                body = rng.choice(["wi-lab-@ (P2, S): the run is lost", "the run @ is lost (P3)"]) if mark else rng.choice([
+                body = rng.choice([
+                    "wi-lab-@ (P2, S): the run is lost", "the run @ is lost (P3)", "P1, M: the run @ is lost"]) if mark else rng.choice([
                     "the run @ is lost", "Two lows of @:", "Two lows (cf. @):", "now: tell Ada of @", "wi-lab-ui-page: its @ half",
                     "the run @ is lost for good. To see it:", "wi-lab-@: what is left", "the @ page <!-- hidden -->",
                     "`@` is cut, i.e. gone", "see @ e.g. on a train. Then more"])
@@ -1056,3 +1058,77 @@ def test_every_open_line_of_random_notes_is_shown(seed):
         assert [w for w in words if w not in out] == [], text
         assert {p.line for p in plan.of("new")} <= marks, text
         assert "hidden" not in out and "- code" not in out
+
+
+# --- three common forms: headings over headings, a bare priority nested, an indented code block ---------------------
+
+LOST = "- wi-lab-retry-lost (P2, S): a run is lost\n"
+
+
+@pytest.mark.parametrize("text", [
+    "## Left\n### Bugs\n" + LOST, "## Left\n### Bugs\n#### On the bench\n" + LOST, "## Left\n\n**Bugs**\n" + LOST,
+    "## Left\nTwo lows, both on the bench:\n" + LOST, "## Left\n\nTwo lows, both on the bench:\n\n" + LOST,
+    "## Left\n### Bugs\nnone\n### Lows\n- none\n" + LOST, "**Left**\n\nOn the bench:\n" + LOST,
+])
+def test_a_heading_over_another_one_or_a_line_is_not_hollow(lab, note, run, text):
+    code, out, _ = run(note(text), "--write")
+    assert code == 0 and list(held(lab)) == ["wi-lab-retry-lost"] and "unread" not in out
+
+
+@pytest.mark.parametrize("text,title", [
+    ("## Left\n### Bugs\n### Lows\n" + LOST, "Bugs"), ("## Left\n### Bugs\n## Checks\n- the bench runs\n", "Left"),
+    ("**Follow-ups**\n**Queue**\n- a run is lost\n", "Follow-ups"), ("## Left\n### Bugs\n", "Bugs"),
+])
+def test_a_heading_with_nothing_under_it_is_still_said(lab, note, run, text, title):
+    code, out, _ = run(note(text))
+    assert code == 1 and f"« {title} »: a heading with nothing under it" in out
+
+
+@pytest.mark.parametrize("text", [
+    "## Left\n### Resolved in this lot\nTwo points:\n" + LOST, "## Left\n### Resolved in this lot\n#### On the map\n" + LOST,
+    "## Left (all fixed)\n### Resolved?\n#### On the map\nTwo points:\n" + LOST,
+])
+def test_every_heading_above_a_point_is_read(lab, note, run, text):
+    code, out, _ = run(note(text), "--write")
+    assert code == 1 and not held(lab) and "its heading says it is handled" in out
+
+
+def test_the_words_of_the_sections_own_heading_are_shown(lab, note, run):
+    for between in ("### Bugs\n", "Two points:\n", "### Bugs\n#### On the bench\n"):
+        out = run(note("## Left (the queue drops a run)\n" + between + LOST))[1]
+        assert "« Left (the queue drops a run) »" in out and "unread" not in out, between
+
+
+@pytest.mark.parametrize("nested,nid", [
+    ("P0, M: the queue drops every run for good", "wi-queue-drops-run-good"),
+    ("**P0** : the queue drops every run for good", "wi-queue-drops-run-good"),
+    ("wi-lab-queue-drop, P0, M: the queue drops every run for good", "wi-lab-queue-drop"),
+])
+def test_a_nested_point_with_a_bare_priority_is_a_point(lab, note, run, nested, nid):
+    code, _, _ = run(note(f"## Left\n- wi-lab-legend-cut (P3, S): the legend is cut\n  - {nested}\n"), "--write")
+    got = held(lab)
+    assert code == 0 and got[nid]["props"]["priority_proposed"] == "P0" and "detail" not in got["wi-lab-legend-cut"]["props"]
+
+
+@pytest.mark.parametrize("text", [
+    LOST + "    ```\n    lab sync\n    ```\n", LOST + "\t```\n\tlab sync\n\t```\n",
+    LOST + "    ```bash\n    # Checks\n    lab sync\n    ```\n", LOST + "\n    ```\n    lab sync\n    ```\n",
+    "10. " + LOST[2:] + "    ~~~\n    lab sync\n    ~~~\n",
+    "- Two lows:\n  " + LOST + "      ```\n      - wi-lab-fake-one (P1, S): lab sync\n      ```\n",
+    LOST + "\n```\n    ```\n- wi-lab-fake-one (P1, S): lab sync\n```\n",   # a fence deeper than its block closes nothing
+])
+def test_an_indented_code_block_is_no_word_of_the_point(lab, note, run, text):
+    code, out, _ = run(note("## Left\n" + text), "--write")
+    [node] = held(lab).values()
+    assert code == 0 and node["title"] == "a run is lost" and "detail" not in node["props"]
+    assert "lab sync" not in out and "its code block stays in the note" in out
+
+
+def test_both_reasons_of_a_level_given_twice_are_kept():
+    [p] = followups.points("## Left\n- wi-lab-a-b (P2: a run is lost, P2: and for good): the queue drops it\n", None)
+    assert (p.priority, p.priority_reason) == ("P2", "a run is lost; and for good")
+
+
+def test_the_help_says_that_a_bare_point_waits():
+    from brain.commands import leftovers as command
+    assert "no id at its start and no priority waits" in " ".join(command.USAGE.split())
