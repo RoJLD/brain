@@ -324,6 +324,19 @@ def test_a_submodules_config_is_read_before_git_opens_its_repository(clone, make
     assert (str(c), "status") not in calls
 
 
+def test_a_git_file_that_is_no_path_is_in_doubt(tmp_path):
+    """One such file stopped the walk, and the whole pass with it."""
+    d = folder(lots(tmp_path) / "lot-a")
+    (d / ".git").write_bytes(b"gitdir: a\0b\n")
+    age(d)
+    assert judged().why == "a git worktree is in it: ."
+    assert not gittrust.own_worktree(str(d), str(tmp_path))
+    (tmp_path / "rec").mkdir()
+    (tmp_path / "rec" / "gitdir").write_bytes(b"a\0b\n")
+    (d / ".git").write_bytes(b"gitdir: " + os.fsencode(tmp_path / "rec") + b"\n")
+    assert keeps.registered(str(d / ".git"))
+
+
 # --- never the opposite error, nor every clone kept -------------------------------------------------------------------
 
 def test_an_ordinary_clone_still_goes(clone, make_repo, monkeypatch, tmp_path):  # noqa: F811

@@ -167,5 +167,5 @@ def own_worktree(path: str, common: str) -> bool:
     try:
         records = os.path.normcase(os.path.realpath(os.path.join(common, "worktrees")))
         return os.path.normcase(os.path.dirname(os.path.realpath(gitdir_of(path)))) == records
-    except OSError:
+    except (OSError, ValueError):
         return False

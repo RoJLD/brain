@@ -98,10 +98,10 @@ def registered(dotgit: str) -> bool:
             return False
         line = gittrust.small(os.path.join(admin, "gitdir")).partition(b"\n")[0]
         back = os.path.join(admin, os.fsdecode(line.rstrip(b"\r")))
-    except OSError:
+        same = os.path.normcase(os.path.realpath(back)) == os.path.normcase(os.path.realpath(dotgit))
+        return same or not os.path.exists(back)
+    except (OSError, ValueError):   # ValueError: what it names is no path
         return True
-    same = os.path.normcase(os.path.realpath(back)) == os.path.normcase(os.path.realpath(dotgit))
-    return same or not os.path.exists(back)
 
 
 def repo_holds(gitdir: str, top: str = "", submodule: bool = False) -> str:
