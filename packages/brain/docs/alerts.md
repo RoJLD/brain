@@ -118,11 +118,12 @@ the state below, which do.
 
 A pass compares the open alerts with the last pass and sends:
 
-- an alert that is new, whose level rose, or whose last send did not go (`failed`, `unset`, `not sent: ...`), at its
-  level;
-- `resolved: ...` at `info` for one that closed, only when its last send was delivered; `expired, never resolved: ...`
-  for one whose event left the two months of the ledger (section 1). When the project's `notify:` cannot be used, the
-  alert waits in the state and is closed, and said, by the first pass that can.
+- an alert that is new, whose level rose, or whose last send did not go (`failed`, `unset`, `throttled`,
+  `not sent: ...`), at its level;
+- `resolved: ...` at `info` for one that closed, only when its last send was delivered, and then whatever left less than
+  the throttle ago; `expired, never resolved: ...` for one whose event left the two months of the ledger (section 1).
+  When the project's `notify:` cannot be used, the alert waits in the state and is closed, and said, by the first pass
+  that can.
 
 An alert whose source was not read has not closed: it stays in the state as it was, sent again only if its last send
 did not go, and it closes at the first pass that reads its source and does not find it. `brain alerts resolve KEY`
@@ -131,8 +132,13 @@ closes one whose source will not come back, whatever the source (a checkout git 
 
 What became of a send is the alert's `sent`: `delivered`; `failed`, `unset` (a channel's variable is not set) or
 `not sent: ...` (the project's `notify:` cannot be used), sent again by the next pass; `throttled` (the same key went at
-the same level less than `throttle` minutes ago, 60 by default), `held` by a quiet, `no-route` or `off`, which wait for
-the alert to rise or to reopen.
+the same level less than `throttle` minutes ago, 60 by default), tried again by each pass until it goes; `held` by a
+quiet, `no-route` or `off`, which wait for the alert to rise or to reopen.
+
+So an alert that closes and opens again within the throttle is sent once the throttle is over, if it is still open. One
+that never closed, whose level fell and rose again, is not sent twice: when the last message about it said this level or
+a higher one, nothing more is due. When it said a lower one, the state keeps that level, `delivered`, and the next pass
+finds the alert risen again (`brain.alertthrottle`).
 
 A pass is also what sends the messages that wait, whoever sent them first:
 

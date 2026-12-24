@@ -81,7 +81,7 @@ minutes); one missed pass is shown at level info (late), never sent unless info 
 else the scheduler's triggers (the shortest repetition running a day or more, else the trigger's days or weeks); a
 running task is never missed. ``brain alerts --notify`` is the pass a scheduled task runs: it compares the open alerts
 with the last pass (``$BRAIN_HOME/alerts/state.json``), sends each new alert, each one whose level rose and each one
-whose send failed through ``brain notify`` at its level with its key, sends ``resolved`` at info for a delivered one
+whose send failed or was throttled through ``brain notify`` at its level with its key, sends ``resolved`` at info for a delivered one
 that closed (``expired, never resolved`` for one whose event left the ledger's two months), and appends each change to
 ``$BRAIN_HOME/alerts/alert-<yyyy-mm>.jsonl`` (the history, same schema).
 Nothing leaves the machine without a ``notify:`` route (none until the owner has chosen the notification server), and
@@ -1657,6 +1657,7 @@ def state_dir() -> Path:
 
 
 OPEN_TEXTS = ("level", "message", "source", "subject", "since", "sent")   # an open alert's fields
+RETRIED = ("failed", "unset", "throttled")   # the sends that did not leave and are due: tried again by each pass
 STATE_V = 1   # truth-local (brain.stateio): v 1 stays unwritten, so that 0.2.5 reads every key as a project
 
 
@@ -1702,13 +1703,13 @@ def _later(was: str | None, found: str | None) -> str:
 
 
 def changes(prev: dict, alerts: list[dict]) -> tuple[list[dict], list[dict]]:
-    """(the alerts to send: new, level risen or never delivered, a ``notify:`` that could not be used included; the
-    previous ones now closed)."""
+    """(the alerts to send: new, level risen or never delivered, one the throttle held back (brain.alertthrottle) and a
+    ``notify:`` that could not be used included; the previous ones now closed)."""
     now_keys = {a["key"] for a in alerts}
     send = []
     for a in alerts:
         p = prev.get(a["key"])
-        if p is None or RANK[a["level"]] > RANK.get(p.get("level"), -1) or p.get("sent") in ("failed", "unset") \
+        if p is None or RANK[a["level"]] > RANK.get(p.get("level"), -1) or p.get("sent") in RETRIED \
                 or str(p.get("sent")).startswith("not sent: "):
             send.append(a)
     closed = [{"key": k, **v} for k, v in prev.items() if k not in now_keys]
@@ -1732,6 +1733,7 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
                 now: datetime | None = None, env: Mapping[str, str] | None = None) -> list[str]:
     """Send the changes since the last pass through brain notify and record them (nothing written with
     ``dry_run``); the lines to print. A project whose alerts could not be read keeps its state."""
+    from . import alertthrottle
     now = now or _now()
     loaded = state(write=not dry_run)
     if not dry_run and not loaded.writable:   # sent without a record, every pass would send them again
@@ -1768,7 +1770,8 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
             else:
                 outcome = _send(cfg, why, name, a["level"], a["message"], a["key"], dry_run, now, env, queue=False)
                 lines.append(f"{name}: {a['level']} {a['key']}: {outcome}")
-            opened[a["key"]]["sent"] = outcome
+            opened[a["key"]].update(alertthrottle.held_back(name, a, prev.get(a["key"]) or {}, now)
+                                    if outcome == "throttled" else {"sent": outcome})
             hist.append(_history(a, name, "open", now))
         aged = waiting = 0
         for c in closed:
@@ -1778,7 +1781,7 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
             if _expired(registry.get(name), c, now):   # the history's schema has two states: its message says which
                 word, said, aged = "expired", f"expired, never resolved: {said}", aged + 1
             outcome = ("unset" if missing else _send(cfg, why, name, "info", said if word == "expired" else
-                                                     f"resolved: {said}", c["key"], dry_run, now, env)
+                                                     f"resolved: {said}", c["key"], dry_run, now, env, force=True)
                        if c.get("sent") == "delivered" else "not sent (its alert was not delivered)")
             lines.append(f"{name}: {word} {c['key']}: {outcome}")
             if outcome.startswith("not sent: "):   # its notify: cannot be used: closed, and said, once it can
@@ -1812,14 +1815,16 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
 
 
 def _send(cfg, why: str, project: str, level: str, body: str, key: str, dry_run: bool, now: datetime, env,
-          queue: bool = True) -> str:
+          queue: bool = True, force: bool = False) -> str:
     """One alert through brain notify: delivered, failed, no-route, throttled, off, dry-run, or why not sent. An
-    open alert that fails is sent again by the next pass (``queue=False``); a resolved one goes to the outbox."""
+    open alert that fails is sent again by the next pass (``queue=False``); a resolved one goes to the outbox, and
+    whatever left less than the throttle ago (``force``): it is sent once for a message that said the alert open, which
+    would be the last word otherwise."""
     if cfg is None:
         return f"not sent: {why}"
     msg = notify.Message(project, level, body, source="alerts", key=key)
     try:
-        res = notify.send(cfg, msg, dry_run=dry_run, now=now, env=env, queue=queue)
+        res = notify.send(cfg, msg, dry_run=dry_run, now=now, env=env, queue=queue, force=force)
     except notify.NotifyError as exc:
         return f"not sent: {exc}"
     return res.status
