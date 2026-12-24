@@ -7,7 +7,8 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   other files only is fresh;
 - **merge-check**: ``brain merge-check`` on the head against the merge base: nothing the base brought up to it is lost
   (its lines in the journals, decision logs, edge files and CHANGELOGs, its nodes), a head that merged an older base
-  included; a no-op for a head that merged nothing;
+  included; a no-op for a head that merged nothing; a node field both sides changed is said, to check by eye, and stops
+  no merge (brain.mergecheck.loses);
 - **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
@@ -375,9 +376,10 @@ def _merge_check(g: Gate, repo: Path, mb: str) -> None:
     except (OSError, ValueError):
         project = None
     r = mergecheck.check(repo, project if project and project.registered else None, mb, fetch=False, head=g.head)
-    lost = mergecheck.failed(r)
-    g.add("merge-check", not lost, f"{len(r['lost'])} line(s) or node change(s) and {len(r['lost_ids'])} node id(s) "
-                                   "of the base lost" if lost else "nothing the base brought is lost")
+    lost = mergecheck.loses(r)
+    said = (f"{len(mergecheck.only_lost(r))} line(s) or node change(s) and {len(r['lost_ids'])} node id(s) of the base "
+            "lost") if lost else "nothing the base brought is lost"
+    g.add("merge-check", not lost, said + mergecheck.by_eye(r))
 
 
 def carried_review(repo: Path, head: str, base_sha: str, stamp_of=None) -> tuple[dict | None, str]:

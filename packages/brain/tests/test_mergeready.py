@@ -1413,3 +1413,33 @@ def test_brain_merge_ready_awaits_a_running_check_and_no_wait_refuses_at_once(pr
     assert cli.main(args) == 0 and clock.slept == [20]
     captured = capsys.readouterr()
     assert "READY" in captured.out and "waiting for it" in captured.err
+
+
+STORE = "notes/graph/nodes/work.yaml"
+WI_A = '- {{id: wi-a, type: WorkItem, status: {}, title: "A", props: {{{}}}}}\n'
+
+
+def test_a_field_both_sides_changed_stops_no_merge_and_a_real_loss_still_does(pr, make_repo, tmp_path, monkeypatch):
+    """wi-brain-mergeready-loses: the resolution had to choose a status, so it is said, to check by eye; the priority
+    main alone set is lost when the head does not hold it."""
+    reg = tmp_path / "projects.yaml"
+    reg.write_text(f"lab: {{root: {pr.repo.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    pr.on_main({"notes/graph/schema.yaml": "node_types: [WorkItem]\n", STORE: WI_A.format("todo", "")})
+    run_git(pr.repo, "fetch", "-q", "origin")
+    run_git(pr.repo, "merge", "-q", "--no-edit", "origin/main")
+    make_repo.commit(pr.repo, {STORE: WI_A.format("done", "")}, msg="the branch closes wi-a")
+    pr.on_main({STORE: WI_A.format("doing", "priority: P1")})
+    run_git(pr.repo, "fetch", "-q", "origin")
+    run_git(pr.repo, "merge", "-q", "--no-commit", "-s", "ours", "origin/main")
+    said = []
+    for props in ("priority: P1", ""):   # main's priority kept, then dropped
+        pr.data["headRefOid"] = make_repo.commit(pr.repo, {STORE: WI_A.format("done", props)}, msg="resolved")
+        run_git(pr.repo, "push", "-q", "origin", "feat")
+        review.stamp(pr.data["headRefOid"], 0, 0)
+        g = _gate(pr)
+        said.append((_blocks(g), next(c["detail"] for c in g.checks if c["check"] == "merge-check")))
+    assert said[0] == (set(), "nothing the base brought is lost; 1 field(s) both sides changed, to check by eye "
+                              "(wi-a status)")
+    assert said[1] == ({"merge-check"}, "1 line(s) or node change(s) and 0 node id(s) of the base lost; 1 field(s) "
+                                        "both sides changed, to check by eye (wi-a status)")

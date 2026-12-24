@@ -1609,7 +1609,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   and the answers lane run it after their merges, and their own commits carry no view.
 - **`brain merge-check`**: after `git merge origin/main`, the base fetched again and nothing main brought since the
   merge base lost: the lines main added to the journals, decision logs (and their fragments), edge files and
-  CHANGELOGs (as content, in any order), the fields main changed on the graph's nodes, the nodes main has (a removal
+  CHANGELOGs (as content, in any order), the fields main alone changed on the graph's nodes (one the branch changed too
+  is listed apart, to check by eye, and fails nothing), the nodes main has (a removal
   by the branch passes; a node or an edge moved to another file of its store is followed there); exit 1
   when the branch is behind or lost something. The push guard `merges:stale` runs it on each pushed branch whose merge
   of main is not on the remote yet, against a fresh main, and refuses a file the merge resolved against a main that

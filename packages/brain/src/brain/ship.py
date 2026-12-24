@@ -27,7 +27,8 @@ twice or more).
      the repo's merge driver (a conflict it leaves fails the PR); in a repo with a graph store the views regenerated
      once and the store checked (``brain refresh --offline``, else ``brain check`` when nothing was merged), then the
      views put back as main has them before the catch-up commit (brain.views.take_base: the PR carries none of its
-     own); after a merge, ``brain merge-check`` (nothing of main lost);
+     own); after a merge, ``brain merge-check`` (nothing of main lost; the node fields both sides changed, where the
+     driver chose alone, are said in the entry's reason once merged, to check by eye);
   3. the targeted tests, ``brain test --changed <remote>/<base> --strict`` (a selection the evidence cannot answer
      runs the whole suite; its workers taken from the machine's test pool, brain.testpool);
   4. after a catch-up, the new head is gated like any head: for a public repo the public check stamps it before the
@@ -515,6 +516,7 @@ class Merger:
         self.say, self.force, self.is_public, self.sleep, self.ci_wait = say, force, is_public, sleep, ci_wait
         self.gate_wait, self.clock = gate_wait, clock   # None: config.json merge.ci_wait_seconds; 0: no wait
         self._gate_ci_wait = None
+        self._by_eye = ""   # the last catch-up's fields both sides changed (brain.mergecheck.by_eye)
         self.report = Report()
         self.batches: dict[tuple[str, str], list[Merged]] = {}
         self.lock: filelock.Lock | None = None
@@ -644,13 +646,16 @@ class Merger:
         return True
 
     def _checks(self, scratch: Path, base_ref: str, merged: bool) -> None:
+        self._by_eye = ""
         if not merged and (scratch / "notes" / "graph" / "schema.yaml").is_file():
             self._must("brain check", self.runner(self._brain("--root", str(scratch), "check"), scratch,
                                                   CHECK_TIMEOUT))
         if merged:
-            self._must("brain merge-check (nothing of main lost)", self.runner(
+            r = self._must("brain merge-check (nothing of main lost)", self.runner(
                 self._brain("merge-check", "--repo", str(scratch), "--base", base_ref, "--no-fetch"), scratch,
                 CHECK_TIMEOUT))
+            from .mergecheck import OK
+            self._by_eye = next((x[len(OK):] for x in r.out.splitlines() if x.startswith(OK)), "")
         self._must("the targeted tests (brain test --changed --strict)", self.runner(
             self._brain("test", "--changed", base_ref, "--repo-dir", str(scratch), "--strict"), scratch,
             TEST_TIMEOUT, env=self._env(scratch)))
@@ -846,8 +851,8 @@ class Merger:
             raise
         finally:
             self._remove(top, scratch)
-        self._done(e, "merged", ("caught up with main, gated again and merged" if merged else "checked and merged"),
-                   head=head, merged=after)
+        self._done(e, "merged", ("caught up with main, gated again and merged" if merged else "checked and merged")
+                   + self._by_eye, head=head, merged=after)
         self._git(top, "fetch", "--quiet", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}")
         self._claims(e, top, after)
         self.batches.setdefault((repo.lower(), base), []).append(Merged(e, self._sha(top, f"{after}^1"), after))

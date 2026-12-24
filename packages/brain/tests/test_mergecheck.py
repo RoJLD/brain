@@ -45,6 +45,11 @@ def _check(r, **kw):
     return mergecheck.check(r, _project(r), "main", fetch=False, **kw)
 
 
+def found(r):
+    """Whether the check found anything at all: behind, lost, or changed by both (a clean resolution: nothing)."""
+    return r["behind"] or bool(r["lost"]) or bool(r["lost_ids"])
+
+
 def _resolve(repo, make_repo, files, msg="resolution"):
     """A merge of main with exactly ``files`` as its result (the rest as the branch has it)."""
     run_git(repo, "merge", "-q", "--no-commit", "-s", "ours", "main")
@@ -63,14 +68,14 @@ def test_watched_files_skip_the_generated_views_and_read_the_base(repo):
 
 def test_a_branch_without_the_base_is_behind(repo):
     r = _check(repo)
-    assert r["behind"] and mergecheck.failed(r)
+    assert r["behind"] and found(r)
     assert "behind: main is not merged" in "\n".join(mergecheck.render(r))
 
 
 def test_a_resolution_that_drops_main_s_work_is_caught(repo):
     run_git(repo, "merge", "-q", "-s", "ours", "-m", "bad resolution", "main")   # keeps the branch's side whole
     r = _check(repo)
-    assert not r["behind"] and mergecheck.failed(r)
+    assert not r["behind"] and found(r)
     assert r["lost_ids"] == [{"path": NODES, "id": "wi-c"}]          # wi-d: the branch removed it on purpose
     lost = {(x["path"], x["text"]) for x in r["lost"]}
     assert lost == {(JOURN, "- three (main)"), (LOG, ""), (LOG, "- main's"), (NODES, "wi-a props.priority: P1"),
@@ -83,7 +88,7 @@ def test_a_good_resolution_passes_whatever_the_order(repo, make_repo):
     _resolve(repo, make_repo, {**GOOD, JOURN: JOURNAL + "- two (the branch)\n- three (main)\n",  # the driver's order
                                LOG: "# Changelog\n\n- main's\n"})
     r = _check(repo)
-    assert not mergecheck.failed(r), r
+    assert not found(r), r
     assert mergecheck.render(r)[-1] == "ok: nothing main brought since the merge base is lost"
 
 
@@ -111,12 +116,12 @@ def test_a_field_both_sides_changed_is_a_group_of_its_own_and_fails_nothing(both
     r = _check(both)
     assert [x["text"] for x in mergecheck.both_changed(r)] == ["wi-a status: doing"]
     assert mergecheck.only_lost(r) == [] and not mergecheck.loses(r)
-    assert mergecheck.failed(r)   # brain merge-ready's reading, unchanged until it reads them apart
+    assert found(r)
     lines = mergecheck.render(r)
     assert lines[0].endswith(": 0 of main's line(s) or node change(s) lost, 0 node id(s) lost; 1 field(s) both sides "
                              "changed")
     assert "check it by eye" in lines[1] and lines[2] == f"  both     {NODES}: wi-a status: doing"
-    assert lines[-1].startswith("ok: nothing main brought") and "brain merge-ready still refuses" in lines[-1]
+    assert lines[-1].startswith("ok: nothing main brought") and lines[-1].endswith("to check by eye (wi-a status)")
     monkeypatch.chdir(both)
     monkeypatch.setattr(mergecheck, "check", lambda *a, **k: r)
     assert cli.main(["merge-check", "--base", "main", "--no-fetch"]) == 0
@@ -130,13 +135,57 @@ def test_a_field_main_alone_changed_beside_one_both_changed_still_fails(both, ma
     r = _check(both)
     assert [x["text"] for x in mergecheck.only_lost(r)] == ["wi-a props.priority: P1"]
     assert [x["text"] for x in mergecheck.both_changed(r)] == ["wi-a status: doing"]
-    assert mergecheck.loses(r) and mergecheck.failed(r)
+    assert mergecheck.loses(r) and found(r)
     text = "\n".join(mergecheck.render(r))
     assert f"  lost     {NODES}: wi-a props.priority: P1" in text and f"  both     {NODES}: wi-a status: doing" in text
     assert "put each lost line or value back" in text and "ok:" not in text
+    assert text.index("  both     ") < text.index("  lost     ")   # brain ship keeps the last lines: the loss
     monkeypatch.setattr(mergecheck, "check", lambda *a, **k: r)
     monkeypatch.chdir(both)
     assert cli.main(["merge-check", "--base", "main", "--no-fetch"]) == 1
+
+
+def test_a_field_both_changed_that_the_branch_cleared_later_blocks_nothing(repo, make_repo):
+    """Main and the branch each write a question on wi-a, the merge keeps main's, then the branch clears the answered
+    question: its own choice, said and never refused (no later commit could lift the refusal)."""
+    asked = '- {id: wi-a, type: WorkItem, status: todo, title: "A", props: {priority: P1, open: "%s"}}\n'
+    run_git(repo, "checkout", "-q", "-b", "asks", "main")
+    make_repo.commit(repo, {NODES: asked % "q1" + D + C}, msg="the branch asks")
+    run_git(repo, "checkout", "-q", "main")
+    make_repo.commit(repo, {NODES: asked % "q2" + D + C}, msg="main asks too")
+    run_git(repo, "checkout", "-q", "asks")
+    _resolve(repo, make_repo, {NODES: asked % "q2" + D + C})
+    assert _check(repo)["lost"] == []
+    make_repo.commit(repo, {NODES: A_MAIN + D + C}, msg="answered: cleared")
+    r = _check(repo)
+    assert not mergecheck.loses(r) and mergecheck.by_eye(r).endswith("to check by eye (wi-a props.open)")
+
+
+def test_a_field_the_branch_removed_and_main_changed_is_by_eye(repo, make_repo):
+    run_git(repo, "checkout", "-q", "-b", "drops", "main")
+    make_repo.commit(repo, {NODES: A + D + C}, msg="the branch removes wi-a's priority")
+    run_git(repo, "checkout", "-q", "main")
+    make_repo.commit(repo, {NODES: A_MAIN.replace("P1", "P2") + D + C}, msg="main changes it")
+    run_git(repo, "checkout", "-q", "drops")
+    _resolve(repo, make_repo, {NODES: A + D + C})
+    r = _check(repo)
+    assert not mergecheck.loses(r) and mergecheck.by_eye(r).endswith("to check by eye (wi-a props.priority)")
+
+
+def test_an_id_with_a_colon_is_said_whole(repo, make_repo):
+    code = '- {id: "code:brain:x", type: WorkItem, status: %s, title: "X"}\n'
+    run_git(repo, "checkout", "-q", "main")
+    make_repo.commit(repo, {NODES: A_MAIN + D + C + code % "todo"}, msg="main adds a node")
+    run_git(repo, "checkout", "-q", "-b", "colon", "main")
+    make_repo.commit(repo, {NODES: A_MAIN + D + C + code % "done"}, msg="the branch closes it")
+    run_git(repo, "checkout", "-q", "main")
+    make_repo.commit(repo, {NODES: A_MAIN + D + C + code % "doing"}, msg="main starts it")
+    run_git(repo, "checkout", "-q", "colon")
+    _resolve(repo, make_repo, {NODES: A_MAIN + D + C + code % "done"})
+    r = _check(repo)
+    assert mergecheck.by_eye(r) == "; 1 field(s) both sides changed, to check by eye (code:brain:x status)"
+    assert mergecheck.by_eye({"lost": r["lost"] * 5}).endswith("status, ...)") and mergecheck.by_eye({"lost": []}) == ""
+    assert mergecheck.stale(repo, "HEAD", _project(repo), "main", fetch=False) == ""
 
 
 def test_an_uncommitted_resolution_is_read_with_worktree(repo):
@@ -145,7 +194,7 @@ def test_an_uncommitted_resolution_is_read_with_worktree(repo):
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text(text, encoding="utf-8")
     r = _check(repo, worktree=True)
-    assert not r["behind"] and not mergecheck.failed(r), r            # main is in MERGE_HEAD
+    assert not r["behind"] and not found(r), r            # main is in MERGE_HEAD
     (repo / JOURN).write_text(JOURNAL + "- two (the branch)\n", encoding="utf-8")
     assert [x["text"] for x in _check(repo, worktree=True)["lost"]] == ["- three (main)"]
 

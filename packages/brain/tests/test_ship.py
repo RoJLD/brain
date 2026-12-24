@@ -334,6 +334,23 @@ def test_a_caught_up_head_is_pushed_its_ci_awaited_and_gated_again_before_its_me
     assert mergeready.stamp_path("acme/lab", NEW).is_file() and "gated again" in rep.done[0]["reason"]
 
 
+def test_a_catch_up_that_chose_a_field_both_sides_changed_says_it_with_the_merge(tmp_path):
+    """wi-brain-mergeready-loses: the merge driver chose alone and nothing stops the merge, so its reason says where."""
+    from brain import mergecheck
+    rows = [{"path": "notes/graph/nodes/work.yaml", "line": 0, "text": f"wi-{i} props.priority: P0", "both": True}
+            for i in range(50)]
+    found = {"base": "origin/main", "base_sha": "c" * 40, "behind": False, "files": 1, "lost_ids": [], "lost": rows}
+    said = [ship.Result(0, "\n".join(mergecheck.render(found)), "")]
+    answer = (r"-m brain merge-check ", lambda cmd, cwd: said.pop() if said else ship.Result(0, mergecheck.OK, ""))
+    _, fake = _setup(tmp_path, 7, 8, rules=[BEHIND, answer])
+    rep = _merger(fake, _gate()).run()
+    assert rep.ok, rep.done
+    plain = "caught up with main, gated again and merged"
+    assert rep.done[0]["reason"] == plain + ("; 50 field(s) both sides changed, to check by eye (wi-0 props.priority, "
+                                             "wi-1 props.priority, wi-2 props.priority, ...)")
+    assert rep.done[1]["reason"] == plain   # the next PR's own answer
+
+
 def test_a_public_repos_caught_up_head_is_stamped_before_its_push(tmp_path):
     hub, fake = _setup(tmp_path, 7, rules=[BEHIND])
     assert _merger(fake, is_public=lambda repo: repo == "acme/lab").run().ok

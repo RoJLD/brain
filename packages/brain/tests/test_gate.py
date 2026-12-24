@@ -301,15 +301,18 @@ def test_a_field_both_sides_changed_passes_and_is_told_a_lost_one_beside_it_fail
     step = by_name(r)["merge-check"]
     assert r.ok and step.ok and step.told
     assert step.detail == ("holds origin/main (cccccccc), nothing lost; 1 field(s) both sides changed, to check by eye "
-                           "(wi-a status); brain merge-ready still refuses a head with a field both sides changed")
+                           "(wi-a status)")
     assert "to see: merge-check: " in r.lines()[1]
     lost = {**BOTH, "text": "wi-a props.priority: P1", "both": False}
     r = make(repo, Fake({"merge-check": _found(1, BOTH, lost)})).run()
     step = by_name(r)["merge-check"]
-    assert not r.ok and step.ok is False and step.detail.startswith("1 line(s), node change(s) or id(s) of origin/main")
+    assert not r.ok and step.ok is False
+    assert step.detail == ("1 line(s), node change(s) or id(s) of origin/main lost; 1 field(s) both sides changed, to "
+                           "check by eye (wi-a status)")
 
 
-def test_a_branch_merely_behind_still_tells_the_fields_to_check_by_eye(repo):
+def test_a_branch_behind_still_tells_the_fields_to_check_by_eye(repo, monkeypatch):
+    from brain import mergecheck
     stamp(repo)
     _advance(repo, {"b.py": "B = 1\n"})
     behind = ship.Result(1, json.dumps({"base": "origin/main", "base_sha": "c" * 40, "behind": True, "lost": [],
@@ -317,6 +320,10 @@ def test_a_branch_merely_behind_still_tells_the_fields_to_check_by_eye(repo):
     fake = Fake({r"merge-check.*--base origin/main": behind, r"merge-check.*--no-fetch": _found(0, BOTH)})
     step = by_name(make(repo, fake).run())["merge-check"]
     assert step.ok and "behind origin/main by 1 commit(s)" in step.detail and "(wi-a status)" in step.detail
+    # sent to merge the base again: told now, the next merge leaves the field out of what is compared
+    monkeypatch.setattr(mergecheck, "stale", lambda *a, **k: "a merge resolved against a stale base")
+    step = by_name(make(repo, fake).run())["merge-check"]
+    assert step.ok is False and "against a stale base; 1 field(s) both sides changed" in step.detail
 
 
 # --- the contract check the CI makes (wi-brain-gate-before-push) ---

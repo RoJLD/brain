@@ -358,16 +358,13 @@ class Gate:
         from . import mergecheck
         found = {"lost": data.get("lost") or []}
         lost = len(mergecheck.only_lost(found)) + len(data.get("lost_ids") or [])
-        both = [str(x.get("text") or "").split(":", 1)[0] for x in mergecheck.both_changed(found)]
-        by_eye = ""
-        if both:
-            by_eye = f"; {len(both)} field(s) both sides changed, to check by eye ({_some(both)}){mergecheck.ASIDE}"
+        by_eye = mergecheck.by_eye(found)
         if lost or r.rc:
-            step = Step("merge-check", False, f"{lost} line(s), node change(s) or id(s) of {self.base} lost",
+            step = Step("merge-check", False, f"{lost} line(s), node change(s) or id(s) of {self.base} lost{by_eye}",
                         f"brain merge-check --base {base} (put each lost line back), then brain gate", log)
             return data, step, by_eye
         return data, Step("merge-check", True, f"holds {self.base} ({str(data.get('base_sha', ''))[:8]}), nothing lost"
-                                               + by_eye, log=log, told=bool(both)), by_eye
+                                               + by_eye, log=log, told=bool(by_eye)), by_eye
 
     def merge_check(self) -> Step:
         data, step, by_eye = self._merge_checked(self.base)
@@ -382,7 +379,7 @@ class Gate:
         why = self._merge_asked()
         if why:
             reset = "brain views --reset && " if self.keeps_views_out() else ""
-            return Step("merge-check", False, f"behind {self.base}: {why}",
+            return Step("merge-check", False, f"behind {self.base}: {why}{by_eye}",
                         f"{reset}git merge {self.base}, resolve, commit, then brain gate", log)
         n = git(self.top, "rev-list", "--count", f"{self.head}..{self.base}").strip()
         return Step("merge-check", True, f"behind {self.base} by {n} commit(s), on other files only: no conflict, no "
