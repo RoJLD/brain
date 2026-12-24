@@ -1000,6 +1000,17 @@ def test_a_project_gone_from_this_machine_is_no_longer_partial(brain):
     assert options[0] == "global: every project · 1 due" and "garden (not on this machine)" in options
 
 
+def test_the_selector_counts_no_store_that_cannot_be_listed(brain, monkeypatch):
+    def closed(folder, real=agenda.os.listdir):
+        if "garden" in str(folder):
+            raise PermissionError(13, "closed", str(folder))
+        return real(folder)
+    monkeypatch.setattr(agenda.os, "listdir", closed)
+    cp = _cockpit(brain, "lab")
+    cp._read_due(probe=True)
+    assert "garden" in cp.uncounted and cp.due["lab"] == 1
+
+
 def test_the_selector_counts_no_folder_a_session_is_not_shown(brain, monkeypatch):
     """A folder the registry does not name, inside garden's root: the Agenda tab leaves it out, and so does its count."""
     _store(brain / "garden" / "sub", _task("wi-sub", "Sweep the hidden path", "every: daily, due: 2026-12-09"))

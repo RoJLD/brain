@@ -887,6 +887,7 @@ class Cockpit:
         files = [f for s in p.stores for f in _files(s / "nodes")]
         key = (signature(files), cat, p.lifecycle, held)   # which items are tasks changes with the catalogue
         try:
+            agenda.listed(p.stores)
             if self.due_nodes.get(p.name, (None,))[0] != key:
                 nodes: dict[str, dict] = {}   # by id, as the panels read a project's stores (status._store)
                 for s in p.stores:

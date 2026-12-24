@@ -222,7 +222,7 @@ def _open_stores(cfg: config.Config, p: projects.Project, kept: scopes.Sphere, r
         -> list[Path]:
     """The stores of ``p`` that may leave the brain in clear: none of a withheld project (``kept``), listed by it or
     nearer to its root (``roots``) than to ``p``'s, none whose declared class is confidential or stricter."""
-    def theirs(store: Path) -> bool:   # p's own root beside: it may be read in a worktree
+    def theirs(store: Path) -> bool:   # p's own root beside, for one read in a worktree; one doubt is enough
         return any(near & kept.names and p.name not in near
                    for near in projects.nearest(store, [*roots, (p.name, p.root.resolve())]))
     return [s for s in projects.stores_of(p) if not agenda._left_out(s, kept) and not theirs(s)

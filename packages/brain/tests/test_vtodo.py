@@ -930,14 +930,22 @@ def test_a_folder_of_a_registered_checkout_goes_by_the_project_that_holds_it(bra
         assert _at(capsys, root, "--ics", "-")[0] == 0   # the checkout itself, and its worktree
 
 
-def test_a_project_registered_in_a_worktree_takes_nothing_of_the_main_checkout(brain, capsys):
+@pytest.mark.parametrize("registry", ["main", "worktree"])
+def test_a_project_registered_in_a_worktree_takes_nothing_of_the_main_checkout(brain, capsys, monkeypatch, registry):
     _store(brain / "box" / "open" / "bank", _task("wi-bank", "Owe nothing", "every: daily"))
     _repo(brain / "box", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
           ["worktree", "add", "-q", str(brain / "wt"), "-b", "one"])
     stores = "stores: [../../box/open/bank/notes/graph]"
     _add(brain, "open: {root: ../box/open, parent: drawer}", f"opened: {{root: ../wt/open, {stores}, parent: pro}}")
+    if registry == "worktree":   # the registry read is one of lab's worktrees': wt is a worktree of another repository
+        _repo(brain / "lab", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+              ["worktree", "add", "-q", str(brain / "lab2"), "-b", "one"])
+        monkeypatch.setenv("BRAIN_PROJECTS", str(brain / "lab2" / "projects.yaml"))
+        monkeypatch.setenv("BRAIN_CONFIG", str(brain / "lab2" / "config.json"))
     code, out, err = _run(capsys, "--ics", "-", "--project", "opened")
     assert code == 1 and out == "" and f"{KEPT}: opened\n" in err
+    if registry == "worktree":
+        return
     _swap(brain / "lab" / "projects.yaml", "root: ../box/open, parent: drawer", "root: ../box/open, parent: pro")
     _swap(brain / "lab" / "projects.yaml", f"root: ../wt/open, {stores}, parent: pro", "root: ../wt/open, parent: drawer")
     code, out, err = _at(capsys, brain / "box" / "open" / "bank", "--ics", "-")
@@ -947,11 +955,44 @@ def test_a_project_registered_in_a_worktree_takes_nothing_of_the_main_checkout(b
 @pytest.mark.parametrize("session", [False, True])
 def test_a_registered_projects_worktree_is_its_own_wherever_it_is(brain, capsys, monkeypatch, session):
     tree = brain / "purse" / "trees" / "one"   # inside a confidential root
+    for name, parent in (("open", "pro"), ("shut", "drawer")):
+        _store(brain / "lab" / name, _task(f"wi-{name}", "Sweep", "every: daily"))
+        _add(brain, f"{name}: {{root: {name}, parent: {parent}}}")
     _repo(brain / "lab", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
           ["worktree", "add", "-q", str(tree), "-b", "one"])
     if session:
         monkeypatch.setenv("CLAUDECODE", "1")
     assert "UID:wi-lab" in _at(capsys, tree, "--ics", "-")[1] and "wi-lab" in _at(capsys, tree, "--week")[1]
+    assert "UID:wi-open" in _at(capsys, tree / "open", "--ics", "-")[1]   # a project of a folder of that checkout
+    assert "wi-open" in _at(capsys, tree / "open", "--week")[1]
+    code, out, _ = _at(capsys, tree / "shut", "--ics", "-")
+    assert code == (2 if session else 1) and out == ""
+
+
+@pytest.mark.parametrize("other", ["aaa", "zeta"])
+def test_a_folder_of_a_checkout_two_projects_share_is_withheld_whatever_their_names(brain, capsys, monkeypatch, other):
+    _store(brain / "lab" / "shut", _task("wi-shut", "Owe nothing", "every: daily"))
+    _add(brain, "shut: {root: shut, parent: drawer}", f"{other}: {{root: shut, parent: pro}}")
+    _repo(brain / "lab", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+          ["worktree", "add", "-q", str(brain / "trees" / "one"), "-b", "one"])
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, out, err = _at(capsys, brain / "trees" / "one" / "shut", "--week")
+    assert code == 2 and "Owe" not in out + err
+
+
+@pytest.mark.parametrize("session", [False, True])
+def test_a_repository_inside_a_worktree_goes_by_the_worktrees_main_checkout(brain, capsys, monkeypatch, session):
+    """A clone or a submodule in a linked worktree of purse: its own .git hides no longer whose worktree it is."""
+    tree = brain / "trees" / "one"
+    _repo(brain / "purse", ["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"],
+          ["worktree", "add", "-q", str(tree), "-b", "one"])
+    _store(tree / "sub", _task("wi-sub", "Owe nothing", "every: daily"))
+    _repo(tree / "sub", ["init", "-q"])
+    if session:
+        monkeypatch.setenv("CLAUDECODE", "1")
+    for view in ("--ics=-", "--week") if session else ("--ics=-",):
+        code, out, err = _at(capsys, tree / "sub", view)
+        assert code == (2 if session else 1) and "Owe" not in out + err
 
 
 def test_a_worktree_inside_another_projects_root_goes_by_its_main_checkout_too(brain, capsys, monkeypatch):

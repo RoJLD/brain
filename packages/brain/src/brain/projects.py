@@ -583,12 +583,19 @@ def declared(root: Path | None = None) -> dict[str, Project]:
     return out
 
 
+def places(folder: Path) -> list[Path]:
+    """Where ``folder`` is, then what it is in the main checkout of each linked worktree above it: a repository of its
+    own may lie inside a worktree (a submodule, a clone), whose main checkout says whose it is."""
+    here = folder.resolve()
+    mains = [(top, paths.linked_main(top)) for top in (here, *here.parents) if (top / ".git").is_file()]
+    return list(dict.fromkeys([here, *(main / here.relative_to(top) for top, main in mains if main is not None)]))
+
+
 def nearest(folder: Path, among: Iterable[tuple[str, Path]]) -> list[set[str]]:
-    """For each place of ``folder``, where it is and, in a linked worktree, what it is in the main checkout: the names,
-    ``among`` these (:func:`roots`), of the deepest root that holds it, several when they share that root, none when no
-    root does."""
+    """For each place of ``folder`` (:func:`places`): the names, ``among`` these (:func:`roots`), of the deepest root
+    that holds it, several when they share that root, none when no root does."""
     among, out = list(among), []
-    for place in dict.fromkeys((folder.resolve(), paths.main_twin(folder))):
+    for place in places(folder):
         found = [(len(r.parts), n) for n, r in among if place.is_relative_to(r)]
         deepest = max(found, default=(0, ""))[0]
         out.append({n for depth, n in found if depth == deepest})
@@ -605,21 +612,18 @@ def roots(root: Path | None = None) -> list[tuple[str, Path]]:
     return out + [(n, paths.main_twin(r)) for n, r in out if top is not None and r.is_relative_to(top)]
 
 
-def _in_place(p: Project, among: Iterable[tuple[str, Path]]) -> bool:
-    """Whether ``p`` is read at its registered root (``among``: :func:`roots`) or at its place in a worktree. A folder
-    inside a registered checkout is read under the checkout's name and layout (brain.resume ``project_for``), and is not
-    its root."""
-    places = {p.root.resolve(), paths.main_twin(p.root)}
-    return any(n == p.name and r in places for n, r in among)
-
-
 def holder(p: Project, among: Iterable[tuple[str, Path]], withheld: Iterable[str] = ()) -> str:
-    """The name ``p`` goes by for who may read it: its own at its registered root, else that of the deepest entry of the
-    registry (``among``: :func:`roots`) whose root holds it (:func:`nearest`), its own when none does. Of several (a root
-    they share, a worktree inside another project's), one of ``withheld`` (those the caller does not show) goes first: a
-    doubt hides a folder and never shows it."""
-    if p.registered and _in_place(p, among):
-        return p.name
+    """The name ``p`` goes by for who may read it: the entry of the registry (``among``: :func:`roots`) whose root is its
+    folder, or its folder's place in the main checkout, whatever name it is read under (a folder of a registered
+    checkout has the checkout's: brain.resume ``project_for``); else the deepest one whose root holds it
+    (:func:`nearest`); its own when none does. Of several (a root they share, a worktree inside another project's), its
+    own at its root, else one of ``withheld`` (those the caller does not show): a doubt hides a folder and never shows
+    it."""
+    among = list(among)
+    for place in places(p.root):
+        found = {n for n, r in among if r == place}
+        if found:
+            return p.name if p.registered and p.name in found else max(found & frozenset(withheld) or found)
     found = set().union(*nearest(p.root, among))
     return max(found & frozenset(withheld) or found, default=p.name)
 

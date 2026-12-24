@@ -1166,7 +1166,8 @@ scope as an iCalendar file, for a calendar or a task application to read ([docs/
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
 the titles in clear: a new one is readable by its owner alone, and what is confidential or stricter is left out and
 said (a project under such a class floor; every store it lists or that is inside its root, unless a project registered
-deeper holds it, wherever else it is listed; the items it keeps in another project's store, by its `backlog:`; a store
+deeper holds it, wherever else it is listed, a store in a linked worktree going by its place in the main checkout too;
+the items it keeps in another project's store, by its `backlog:`; a store
 `config.json` classes so). All of it is told by the places the registry names: a folder it does not name shows none of a
 hosted project's items, for it may be a copy of the host, but a clone of a confidential project itself, or a clone
 registered under another name, is read as what it is there. A task whose status

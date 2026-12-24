@@ -259,6 +259,13 @@ def missing(p: projects.Project, session: bool = False) -> list[str]:
             else OUTSIDE if session else str(s) for s in gone]
 
 
+def listed(stores: Iterable[Path]) -> None:
+    """OSError when the nodes of one of ``stores`` cannot be listed: Path.glob takes such a folder for an empty one."""
+    for s in stores:
+        if (s / "nodes").is_dir():
+            os.listdir(s / "nodes")
+
+
 def _elsewhere(root: Path | None, stores: Iterable[Path], without: scopes.Sphere) -> dict[str, str]:
     """{id: status} of the other stores' nodes the edges of ``stores`` name; not those of a store the caller does not
     see, whose item then holds the task that waits on it."""
@@ -367,9 +374,7 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
     if mine.stores and len(base["missing"]) == len(mine.stores):
         return {**base, "error": NO_GRAPH}
     try:
-        for s in mine.stores:   # a folder that cannot be listed is no empty one, as Path.glob takes it
-            if (s / "nodes").is_dir():
-                os.listdir(s / "nodes")
+        listed(mine.stores)
         whole, hidden = split(mine, st if st is not None and mine is p else status._store(mine), held)
         base["tasks_left_out"] = len(open_tasks(hidden.values(), cat, p.lifecycle))
 
