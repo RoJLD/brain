@@ -579,12 +579,15 @@ def _named_refs(text: str, moved: list) -> set[str]:
             | {m.old for _, _, m in moves.scan_text("", text, moved)})
 
 
-def _was_there(base: inventory.Tree, d: str, ref: str) -> bool:
-    """Whether the base's tree had what the doc ``d`` names: a path (from the root or beside the doc), a module."""
+def _was_there(r: _Repo, base: inventory.Tree, d: str, ref: str) -> bool:
+    """Whether the base's tree had what the doc ``d`` names: a path (from the root or beside the doc), a folder the
+    table of moves says moved, or a module ``python -m`` ran (the base's module index)."""
     if ref.startswith("-m "):
-        path = ref[3:].replace(".", "/")
-        return any(f"/{f}".endswith((f"/{path}.py", f"/{path}/__main__.py")) for f in base.files)
-    return base.has(ref) or base.has(inventory._norm(f"{posixpath.dirname(d)}/{ref}"))
+        c = r.c
+        then = inventory.collect(base, c.name, c.lang, c.roots, c.waive)
+        return inventory.Index.build({**r.facts, r.name: then}).module_file(ref[3:], main=True) is not None
+    return (base.has(ref) or base.has(inventory._norm(f"{posixpath.dirname(d)}/{ref}"))
+            or any(f.startswith(ref.rstrip("/") + "/") for f in base.files))
 
 
 def _history(r: _Repo, found: list[dict]) -> list[dict]:
@@ -593,11 +596,12 @@ def _history(r: _Repo, found: list[dict]) -> list[dict]:
     (wi-brain-scout-dead-ref-append-only). Still a finding (:func:`_to_fix`): what the log names outside its entries,
     and what the change itself writes in one, which can still be corrected."""
     ctx = r.ctx or {}
-    p, moved = ctx.get("project"), ctx.get("moved") or []
+    p = ctx.get("project")
     logs = _log_docs(p, r.c.path, r.t) if p is not None and found else {}
     hit = {f["unit"].split("#", 1)[0] for f in found} & set(logs)
     old = _base_lines(r, ctx.get("base")) if hit else set()
-    kept = {d: _to_fix(r.t.text(d) or "", d, logs[d], ctx.get("base"), old, moved) for d in hit}
+    dead = {f["unit"].partition("#")[2] for f in found}
+    kept = {d: _to_fix(r, d, logs[d], dead, old) for d in hit}
     out = []
     for f in found:
         d, _, ref = f["unit"].partition("#")
@@ -617,14 +621,16 @@ def _base_lines(r: _Repo, base: inventory.Tree | None) -> set[str]:
     return {line for d in docs for line in (base.text(d) or "").splitlines()}
 
 
-def _to_fix(text: str, d: str, whole: bool, base: inventory.Tree | None, old: set[str], moved: list) -> set[str]:
-    """What the decision log ``d`` names that can still be corrected: outside its entries, and, given the tree the
-    change starts from, on a line the change writes in one (not in ``old``), unless the base had what it names."""
-    living, dated = _log_parts(text, whole)
-    out = _named_refs("\n".join(living), moved)
+def _to_fix(r: _Repo, d: str, whole: bool, dead: set[str], old: set[str]) -> set[str]:
+    """The ``dead`` references of the decision log ``d`` that can still be corrected: outside its entries, and, given
+    the tree the change starts from, on a line the change writes in one (not in ``old``), unless the base had what it
+    names."""
+    base, moved = r.ctx.get("base"), r.ctx.get("moved") or []
+    living, dated = _log_parts(r.t.text(d) or "", whole)
+    out = _named_refs("\n".join(living), moved) & dead
     if base is not None:
-        new = _named_refs("\n".join(x for x in dated if x not in old), moved)
-        out |= {ref for ref in new if not _was_there(base, d, ref)}
+        new = _named_refs("\n".join(x for x in dated if x not in old), moved) & dead
+        out |= {ref for ref in new if not _was_there(r, base, d, ref)}
     return out
 
 

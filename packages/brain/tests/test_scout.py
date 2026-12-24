@@ -282,7 +282,7 @@ def test_a_dead_reference_a_change_writes_in_a_decision_is_still_new(make_repo, 
 
 def test_what_a_declared_log_says_outside_its_dated_entries_is_a_living_page(make_repo, tmp_path, monkeypatch, capsys):
     """Its preamble, or a whole page declared as the log that holds no dated entry (a strategy page)."""
-    page = ("# Strategy (2026-01-01)\n\n## 1. Vision\n\nsrc/lab/core.py.\n\n```\n## 2026-01-01 in a fence\n```\n"
+    page = ("# Strategy (2026-01-01)\n\n## 1. Vision (2026-01-01)\n\nsrc/lab/core.py.\n\n```\n## 2026-01-01 in a fence\n```\n"
             "python -m lab.core\n")
     log = ("# Decisions\n\nHow to run: src/lab/core.py.\n\n## 2026-01-02 — A\n\n### Why\n\nsrc/lab/cli.py.\n\n"
            "```\n# src/lab/cli.py\n```\nsrc/lab/cli.py.\n\n## Notes\n\npython -m lab.core\n")
@@ -293,6 +293,29 @@ def test_what_a_declared_log_says_outside_its_dated_entries_is_a_living_page(mak
     got = _dead(_scout(capsys, lab)[1])
     assert {u: t for u, t in got.items() if "guide" not in u} == {
         f"docs/{d}.md#{ref}": "NEW" for d in ("vision", "log") for ref in ("src/lab/core.py", "-m lab.core")}
+
+
+def test_a_module_a_new_entry_runs_was_there_only_if_the_base_could_run_it(make_repo, tmp_path, monkeypatch, capsys):
+    """A file whose path merely ends the same way is not the module."""
+    lab = _setup(make_repo, tmp_path, monkeypatch, {**LAB, "vendor/old/lab/tool.py": GUARD,
+                                                    "docs/decisions.md": "# Decisions\n"},
+                 extra=", decisions: docs/decisions.md")
+    _append(lab, "docs/decisions.md", "\n## 2026-03-04 — A tool\n\nRun python -m lab.tool.\n")
+    assert _dead(_scout(capsys, lab)[1]) == {"docs/decisions.md#-m lab.tool": "NEW"}
+
+
+def test_the_entry_that_records_a_moved_folder_is_not_blocked(make_repo, tmp_path, monkeypatch, capsys):
+    """config.json moved: src/lab/ -> src/bench/, the files moved by the change that writes the entry."""
+    from brain import moves
+    lab = _setup(make_repo, tmp_path, monkeypatch, {**LAB, "docs/decisions.md": "# Decisions\n"},
+                 extra=", decisions: docs/decisions.md")
+    monkeypatch.setattr(moves, "table", lambda cfg=None: [moves.Move("src/lab/", "src/bench/", "2026-03-04"),
+                                                          moves.Move("src/gone/", "src/bench/", "2026-03-04")])
+    run_git(lab, "mv", "src/lab", "src/bench")
+    _append(lab, "docs/decisions.md", "\n## 2026-03-04 — The bench\n\nWhat was in src/lab/old.py moves.\n"
+                                      "And src/gone/x.py.\n")
+    got = {u: t for u, t in _dead(_scout(capsys, lab)[1]).items() if u.startswith("docs/decisions.md")}
+    assert got["docs/decisions.md#src/lab/"] == "info" and got["docs/decisions.md#src/gone/"] == "NEW"
 
 
 def test_a_log_renamed_or_split_into_entries_keeps_its_history(make_repo, tmp_path, monkeypatch, capsys):
