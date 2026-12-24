@@ -954,6 +954,11 @@ def test_the_repos_a_probe_leaves_out_are_rows(tmp_path, monkeypatch):
     assert rows["site"]["error"] == "git did not answer" and rows["gone"] == {
         "repo": "gone", "path": (tmp_path / "gone").as_posix(), "error": "not on this machine", "absent": True}
     assert [r["repo"] for r in alerts.checkout_rows(p) if r.get("absent")] == ["gone"]
+    other = alerts.Checkouts(branch_carrier={str(here): "lab"})   # another project of the run says it
+    assert "site" not in {r["repo"] for r in alerts.branch_rows(p, other)}
+    with monkeypatch.context() as m:   # read, under the name of another entry of the project
+        m.setattr(branches, "project_rows", lambda *a, **k: [{"repo": "wt", "path": str(here), "hanging": []}])
+        assert {r["repo"] for r in alerts.branch_rows(p)} == {"wt", "gone"}
     monkeypatch.setattr(alerts.paths, "main_checkout", lambda d: None)   # git took over 5 s to say whose checkout it is
     for rows in (alerts.checkout_rows(p), alerts.branch_rows(p)):
         assert {r["repo"]: r["error"] for r in rows} == {"site": "git did not answer", "gone": alerts.ABSENT}

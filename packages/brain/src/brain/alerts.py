@@ -1205,26 +1205,24 @@ def checkout_rows(p: projects.Project, scope: Checkouts | None = None) -> list[d
         repos = projects.repos_of(p)
     except projects.RepoError as exc:
         return [_unlisted(exc)]
-    out, seen = [], set()
+    out: dict[str, dict] = {}   # by checkout: a repo listed twice is one row
     for r in repos:
         main = paths.main_checkout(r.path) if r.path.exists() else None
-        if main is None or not main.is_dir():
-            here = _ckey(r.path)   # one project says it, as one carries a checkout
-            mine = scope.carrier.setdefault(here, scope.owners.get(here) or p.name) == p.name
-            out += [row for row in [_unread_repo(r)] if row and (mine or row.get("absent"))]
-            continue
-        key = _ckey(main)
-        if key in seen:
-            continue
-        seen.add(key)
-        if scope.carrier.setdefault(key, scope.owners.get(key) or p.name) != p.name:
-            continue   # another project carries it
-        if key not in scope.read:
-            scope.read[key] = _porcelain(main)
-        lines, why = scope.read[key]
-        out.append({"repo": r.name, "path": main.as_posix(), **({"files": lines} if lines is not None
-                                                                 else {"error": why})})
-    return out
+        there = main is not None and main.is_dir()
+        key = _ckey(main if there else r.path)
+        mine = scope.carrier.setdefault(key, scope.owners.get(key) or p.name) == p.name   # else another project says it
+        row = _checkout_row(r, main, key, scope) if there and mine else None if there else _unread_repo(r)
+        if row and key not in out and (mine or row.get("absent")):
+            out[key] = row
+    return list(out.values())
+
+
+def _checkout_row(r, main: Path, key: str, scope: Checkouts) -> dict:
+    """What ``git status`` lists in the main checkout ``main`` of the repo ``r``, read once a run."""
+    if key not in scope.read:
+        scope.read[key] = _porcelain(main)
+    lines, why = scope.read[key]
+    return {"repo": r.name, "path": main.as_posix(), **({"files": lines} if lines is not None else {"error": why})}
 
 
 def last_session_in(path: str, starts: dict[str, dict] | None = None) -> dict:
