@@ -111,12 +111,16 @@ def test_a_file_dated_in_the_future_never_keeps_its_folder(tmp_path):
     assert not sw.remove and sw.why.startswith("written ")
 
 
-def test_a_session_whose_worktree_is_gone_goes_without_waiting(tmp_path):
+def test_a_session_whose_worktree_is_gone_waits_as_any_other(tmp_path):
+    """brain tidy may have removed that worktree an hour ago, and the session's notes be of this evening."""
     r = root(tmp_path)
     s = folder(r / "-wt" / SID)   # written just now
     transcript(tmp_path, "-wt", SID, str(tmp_path / "removed-worktree"))
     (sw,) = tempsweep.plan(h=none_held())
-    assert sw.remove and sw.why.startswith("its session's folder is gone")
+    assert not sw.remove and sw.why.startswith("written ")
+    folder(s, OLD)
+    (sw,) = tempsweep.plan(h=none_held())
+    assert sw.remove and sw.why == "idle 3 days, no process holds it"
     assert tempsweep.apply([sw], none_held()) and not s.exists()
     assert not (r / "-wt").exists()   # the emptied slug folder goes too
 
@@ -281,7 +285,7 @@ def test_holds_reads_the_command_line_working_folder_open_files_and_tmpdir(tmp_p
 
 
 def test_doctor_warns_on_a_full_temp_filesystem_and_a_full_swap(tmp_path, monkeypatch):
-    fs = SimpleNamespace(f_blocks=100, f_bfree=20, f_files=1000, f_ffree=900)
+    fs = SimpleNamespace(f_blocks=100, f_bfree=20, f_bavail=20, f_files=1000, f_ffree=900)
     monkeypatch.setattr(os, "statvfs", lambda p: fs, raising=False)
     mem = tmp_path / "meminfo"
     mem.write_text("MemTotal: 100 kB\nSwapTotal:  4194304 kB\nSwapFree:  100000 kB\n", encoding="utf-8")
@@ -289,7 +293,7 @@ def test_doctor_warns_on_a_full_temp_filesystem_and_a_full_swap(tmp_path, monkey
     assert got[0] == (f"temp: {tmp_path.as_posix()}'s filesystem uses 80 % of its space: brain tidy lists the idle "
                       "session folders, lot copies and pytest runs, --apply removes them")
     assert got[1].startswith("swap: 98 % of 4.0 GiB in use")
-    fs.f_bfree, fs.f_ffree = 50, 100   # half full, its inodes 90 % used
+    fs.f_bfree, fs.f_bavail, fs.f_ffree = 50, 50, 100   # half full, its inodes 90 % used
     mem.write_text("SwapTotal: 4194304 kB\nSwapFree: 4000000 kB\n", encoding="utf-8")
     assert tempsweep.warnings([tmp_path], str(mem)) == [
         f"temp: {tmp_path.as_posix()}'s filesystem uses 90 % of its inodes: brain tidy lists the idle session folders, "

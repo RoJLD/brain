@@ -81,7 +81,7 @@ _CONFIG_AT: dict[tuple, Path | None] = {}  # the environment that finds config.j
 # quota readings (usage/quota.jsonl: the forecast calibrates on 28 days, the history by weeks), the notifications'
 # audit (notify/YYYY-MM.jsonl, read two months back).
 LOG_RETENTION: dict[str, int | None] = {"errors": 6, "timing": 3, "ledger": None, "starts": 2, "quota": 12,
-                                        "notify": 6}
+                                        "notify": 6, "tidy": 3}
 LOG_MAX_BYTES = 1_000_000
 _MONTH_RE = re.compile(r"(?<!\d)\d{4}-\d{2}(?!\d)")
 
