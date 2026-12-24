@@ -51,7 +51,8 @@ def play(tmp_path, argv, **env):
     store.mkdir(parents=True, exist_ok=True)   # the folder is a brain's root
     (store / "schema.yaml").write_text("node_types: {}\nedge_types: {}\n", encoding="utf-8")
     if os.name == "nt":
-        (folder / "gh.cmd").write_text(f"@echo off\r\necho %*>>\"{log}\"\r\nexit /b 1\r\n", encoding="utf-8")
+        (folder / "gh.cmd").write_text(f"@echo off\r\necho %*>>\"{log}\"\r\nexit /b 1\r\n", encoding="utf-8",
+                                      newline="")
     else:
         (folder / "gh").write_text(f"#!/bin/sh\necho \"$@\" >> '{log}'\nexit 1\n", encoding="utf-8")
         (folder / "gh").chmod(0o755)
