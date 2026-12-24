@@ -12,7 +12,7 @@ import os
 import re
 
 from . import guards as g
-from .stamppaths import HOLDER, OUT, PROOF, UNKNOWN, UNREAD
+from .stamppaths import HOLDER, OUT, PROOF, UNKNOWN, UNREAD, absolute
 
 _LIT = r"(?:'[^'\n]*'|\"[^\"\n]*\")"
 _ITEM = rf"(?:{_LIT}|[^\s'\"();|,]+)"
@@ -109,7 +109,7 @@ def _folder(call, at: int) -> str:
     """The folder the call is in at a place of its text."""
     d = call.cwd
     for m in re.finditer(rf"(?i)(?:^|[;\n{{]\s*)(?:cd|chdir|sl|set-location|pushd|push-location)\s+(?:-\w+\s+)*({_ITEM})", call.text):
-        d = g._path(m[1].strip("'\""), d) if m.end() <= at else d
+        d = absolute(m[1].strip("'\""), d) if m.end() <= at else d
     return d
 
 
@@ -124,7 +124,7 @@ class Cmdlet:
         self.call, self.name, self.before, self.d = call, name, before, d
         opened = [k for k, c in enumerate(before) if c == "{" and before.count("{", k) > before.count("}", k)]
         self.piped = before[:opened[-1]] if opened else before   # what gives the block, or the cmdlet, its $_
-        if re.search(r"(?i)\b(?:process|function\s+[\w-]+)\s*$", self.piped):
+        if re.search(r"(?i)\b(?:process|(?:function|filter)\s+[\w:-]+(?:\s*\([^)]*\))?)\s*$", self.piped):
             self.piped = call.text   # a function's: whatever the call gives it
         self.cmdlet = _ALIASES.get(name, name)
         self.named: dict[str, str] = {}   # a parameter: its value
@@ -172,7 +172,7 @@ class Cmdlet:
         takes = self.cmdlet in ("remove-item", "rename-item", "expand-archive", "set-acl", "clear-item")
         for t in (x for given in targets for x in ([given] if "(" in given else given.split(","))):
             kind = self.reach(t)
-            if self.cmdlet == "remove-item" and kind == PROOF and "(" not in t and self.call.home.rebuilt(g._path(_unquoted(t), self.d)):
+            if self.cmdlet == "remove-item" and kind == PROOF and "(" not in t and self.call.home.rebuilt(absolute(_unquoted(t), self.d)):
                 continue
             if kind >= UNREAD or kind and takes:
                 return f"{self.name} of {_unquoted(t)[:80]}"

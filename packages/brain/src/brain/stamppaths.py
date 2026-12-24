@@ -116,6 +116,14 @@ def asked(path: str) -> bool:
     return _DRIVES[drive]
 
 
+def absolute(word: str, d: str) -> str:
+    """``word`` as an absolute path from the folder ``d`` (guards._path). « v:refname » is a path of the drive V: to Windows,
+    which asks that drive for its folder: a word of another drive than the home's stays a name of ``d``."""
+    if os.name == "nt" and re.match(r"[A-Za-z]:(?![\\/])", word) and word[0].lower() != os.path.abspath(str(paths.brain_home()))[0].lower():
+        word = word[2:].lstrip(".") or "."
+    return g._path(word, d)
+
+
 def _local_disk(drive: str) -> bool:
     import ctypes  # here: a call that names another drive only
     return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") in (2, 3, 5, 6)

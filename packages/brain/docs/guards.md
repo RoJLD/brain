@@ -1495,7 +1495,7 @@ stamp`, `brain check --public --history`); one that must go is the owner's to re
 `BRAIN_GUARD_ALLOW=owner` (or `owner:override`) in Claude Code's environment.
 
 **How it decides.** A first look (`stampguard.Call.near`) asks whether the call has anything to do with a proof, or with a
-folder that holds some: the home itself, `cache/`, `reviews/`. About three calls in a thousand do, nearly always to read. In
+folder that holds some: the home itself, `cache/`, `reviews/`. About four calls in a thousand do, nearly always to read. In
 those the rule is one: *each write must have a target the guard reads as elsewhere*, and each other program must be a known
 reader, the engine or a script. What the guard cannot read is refused: a variable the call never gives a value, a path the
 code computes. It has four parts, one per thing read: paths (`brain.stamppaths`), commands (`brain.stampguard`), PowerShell's
@@ -1506,7 +1506,7 @@ writers' names). A name the code gives two values counts for both: give the writ
 one, with a program that writes, is refused on an internal error, out of time, and by `guard.sh` alone when no Python
 imports the engine (`proof_write`), as a commit or a push is.
 
-**Its cost.** Over 352,597 real calls, on a machine under full load, the median is 1.7 ms and the 95th centile 15 ms; loading the check adds
+**Its cost.** Over 352,597 real calls, on a machine under full load, the median is 1.8 ms and the 95th centile 13 ms; loading the check adds
 about 15 ms to a hook that starts Python. `guard.sh` starts it for a call that names the home, its `cache/` or its `reviews/`,
 whatever its program is.
 
@@ -1529,6 +1529,8 @@ And, left out because nobody writes them and each would cost a rule to read (a r
   the home used in the same call, a glob on the home's own name;
 - a folder unpacked or merged over the whole user folder (`tar -C ~`, `cp -r x/. ~`);
 - what a command only registers: `alias`, `trap`, `Set-Alias`, a git alias, `core.worktree`, `GIT_WORK_TREE`;
+- code or a command held in a variable (`CODE=$(cat <<EOF`), a path another program makes out of a text (`sed`), one a file lists
+  (`rm $(cat list)`), a member named to a pipe (`| % Delete`), the new name of a piped `Rename-Item`;
 - a folder reached by a detour: `cd -`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`;
 - a spelling made to hide: `$'\x2e'`, extended globs, GNU's shortened long options, `cmd`'s `for %i` and `%P%`, typographic
   quotes, COM and reflection, a writer renamed in Perl, Ruby, PHP or JavaScript;

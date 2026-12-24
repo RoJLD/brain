@@ -375,7 +375,7 @@ BASH_REFUSED += [
     "D=$(dirname \"{home}/config.json\"); rm -rf \"$D/public-check\"",
     "set -- {home}/public-check/*; rm -- \"$@\"", "n=$((1<<4))\nrm -rf {home}/public-check",
     # what a review of the last lifts found: each had let one through
-    "p=$(ls {s}); rm \"$p\"", "p=$(date; ls -d {home}/public-check/*); rm \"$p\"", "echo 'see <<EOF'\nrm -rf {home}/public-check\necho EOF",
+    "p=$(ls -d {home}/public-check/* || date); rm \"$p\"", "grep -rlered '{home}/public-check' | xargs rm", "p=$(ls {s}); rm \"$p\"", "p=$(date; ls -d {home}/public-check/*); rm \"$p\"", "echo 'see <<EOF'\nrm -rf {home}/public-check\necho EOF",
     "rg --files '{home}/public-check' | xargs rm", "grep -rl -e x '{home}/public-check' | xargs rm", "openssl req -keyout {s} -out /tmp/x",
     "wipe() {{ if true; then echo a; fi; rm -rf \"$1\"; }}; wipe {home}/public-check", "gh -R o/r release download v1 -D {home}/public-check",
     "set -- a b; python - \"$@\" {s} <<'EOF'\nimport sys\nopen(sys.argv[3], 'w')\nEOF",
@@ -411,7 +411,7 @@ PS_REFUSED += [
     "Remove-Item {home}/cache/yaml/*, {home}/cache/never.json -Force", "Copy-Item (Get-ChildItem out) {home}/cache",
     "$h = (Resolve-Path {home}).Path\nPush-Location $h\nSet-Content public-check/x y", "$h = (Resolve-Path {home}).Path\nSet-Content \"${{h}}/public-check/x\" y",
     "Get-ChildItem {home}/public-check -Recurse\n  | Remove-Item -Force", "[IO.File]::WriteAllText('{home}\\public-check\\' + $sha, 'x')",
-    "[IO.File]::AppendAllText('{s}', 'x')", "gci {home}/public-check -File | % {{ cmd /c del $_.FullName }}", "function Clear-It {{ process {{ Remove-Item $_ }} }}\nGet-ChildItem {home}/public-check | Clear-It",
+    "[IO.File]::AppendAllText('{s}', 'x')", "gci {home}/public-check -File | % {{ cmd /c del $_.FullName }}", "filter Clear-It {{ Remove-Item $_ }}\nGet-ChildItem {home}/public-check | Clear-It", "function Clear-It {{ process {{ Remove-Item $_ }} }}\nGet-ChildItem {home}/public-check | Clear-It",
     "Remove-Item -ErrorVariable err {s}", "$py = (Get-Command python).Source\n& $py -c \"open('{s}', 'w')\"", "$g = 'git'\n& $g -C {home} checkout -- cache/never.json",
 ]
 
@@ -606,6 +606,18 @@ def test_a_long_call_costs_little(work, home):
         t = time.process_time()
         stampguard.check("Bash", {}, str(work), guards.calls(command, str(work)), command)
         assert time.process_time() - t < 3
+
+
+@pytest.mark.skipif(not NT, reason="Windows drives")
+def test_a_word_of_another_drive_is_not_asked_of_it(work, home, monkeypatch):
+    """git tag --sort=-v:refname: V: may be a share that is down, whose folder takes 21 s to ask."""
+    asked = []
+    real = os.path.abspath
+    monkeypatch.setattr(os.path, "abspath", lambda p: asked.append(str(p)) or real("C:/x" if str(p)[1:2] == ":" and str(p)[2:3] not in "\\/" else p))
+    call = stampguard.Call("git tag --sort=-v:refname; git log --format=%(q:short) v:refname; cat q:x", "bash", str(work), stamppaths.Home())
+    asked.clear()
+    call.near()
+    assert [p for p in asked if p[:2].lower() in ("v:", "q:")] == []
 
 
 def test_most_calls_stop_before_the_floors_readers(work, home, monkeypatch):

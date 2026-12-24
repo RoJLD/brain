@@ -24,7 +24,21 @@ import re
 
 from . import gestures, tokenguard
 from . import guards as g
-from .stamppaths import DEVICE, HOLDER, NAMED, OUT, OVER, PROOF, UNKNOWN, UNREAD, Home, concerns, engine, text_kind
+from .stamppaths import (
+    DEVICE,
+    HOLDER,
+    NAMED,
+    OUT,
+    OVER,
+    PROOF,
+    UNKNOWN,
+    UNREAD,
+    Home,
+    absolute,
+    concerns,
+    engine,
+    text_kind,
+)
 
 PROTECTED = "a write into the proofs of the brain's home"   # what an error and the deadline refuse (guards.protected)
 
@@ -148,7 +162,7 @@ WHOLE = frozenset("""cp mv rm rsync install copy move del erase rd rmdir ri remo
 _SETS = re.compile(r"(?i)\b(?:eval|iex|source|Set-Variable)\b|\bprintf\s+-v|\bdeclare\s+-n|-OutVariable|\$\w+\s*\+=")   # a value no text shows
 _LISTED = re.compile(r"\W*ls\s+(?:-(?!\w*d)\w+\s+)*([^\s*?|;&)-][^\s*?|;&)]*)\s*(?:\|\s*(?:head|tail|sort)\b[^|;&]*)?\)?$")
 _NO_PATH = re.compile(r"\|\s*(?:wc|basename|date|sort -u \| wc|grep -c)\b[^|]*$|^\W*\(?\s*(?:wc|basename|date|stat -c %[A-Za-mo-z]|grep -c|cksum)\b[^|]*$")
-_PATTERN = re.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+(?!--files|-e\b|-f\b|-g\b|--regexp|--file)-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
+_PATTERN = re.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+(?!--(?:files?|reg)|-\w*[efg])-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
 _BRANCHES = frozenset("checkout switch restore stash merge pull reset clean revert cherry-pick rebase".split())   # their words are git's
 SHELL_SETS = frozenset("""RANDOM SECONDS LINENO HOSTNAME HOSTTYPE MACHTYPE OSTYPE UID EUID PPID BASHPID SHLVL IFS PIPESTATUS EPOCHSECONDS
     EPOCHREALTIME BASH BASH_VERSION __other PWD pwd pid null true false psscriptroot lastexitcode env""".split())
@@ -208,7 +222,7 @@ class Call:
             if plain != cand:
                 plain = plain[:max(plain.rfind("/"), plain.rfind("\\")) + 1]
             if plain:
-                out.append(g._path(plain, d))
+                out.append(absolute(plain, d))
         return out
 
     # what a word is
@@ -227,7 +241,7 @@ class Call:
             return self._unresolved(word, d, at.start())
         if not re.match(r"[\\/~]|[A-Za-z]:", word) and self._lost():
             return UNREAD
-        return self.path_kind(g._path(word, d))
+        return self.path_kind(absolute(word, d))
 
     def path_kind(self, path: str) -> int:
         return self.home.globbed(path) if re.search(r"[*?\[]", path) else self.home.kind(path)
@@ -235,11 +249,11 @@ class Call:
     def _unresolved(self, word: str, d: str, at: int) -> int:
         """What a word that holds a variable or a substitution may name: outside when the folder before it is, whatever the
         rest; one that opens with it, what the call gives the variable, or what the substitution's text names."""
-        folder = self.path_kind(g._path(os.path.dirname(word[:at] + "x") or ".", d))
+        folder = self.path_kind(absolute(os.path.dirname(word[:at] + "x") or ".", d))
         if at or folder >= HOLDER:   # /c/Users/$(whoami)/.brain/public-check: over the home, then a proof
             if folder != OVER:
                 return OUT if folder == OUT else UNREAD
-            over, _, name = os.path.normcase(g._path(word[:at] + "x", d)[:-1]).rpartition(os.sep)
+            over, _, name = os.path.normcase(absolute(word[:at] + "x", d)[:-1]).rpartition(os.sep)
             own = self.home.path.removeprefix(over).lstrip(os.sep).split(os.sep)[0]   # ~/brain-backup-$(date) is not ~/.brain
             return max(folder, min(UNREAD, text_kind(word))) if own.startswith(name) else OUT
         kind, m = min(UNREAD, text_kind(word)), _SUBST.match(word)
@@ -251,10 +265,10 @@ class Call:
 
     def _leads(self, text: str, d: str) -> bool:
         """Whether what a text gives (a substitution, an assignment) may be a proof's path: not a count, a date, a bare name."""
-        if _NO_PATH.search(text) and not re.search(r"[;&\n]|\$\(", text.strip().removeprefix("$(")):
+        if _NO_PATH.search(text) and not re.search(r"[;&\n`]|\|\||\$\(", text.strip().removeprefix("$(")):
             return False
         listed = _LISTED.match(text)   # ls of a folder: bare names; of a file: its path
-        return not (listed and os.path.isdir(g._path(listed[1], d))) and self.holds(text, d)
+        return not (listed and os.path.isdir(absolute(listed[1], d))) and self.holds(text, d)
 
     def _values(self, name: str) -> list[str]:
         """The values of a variable the call gives plain words alone (B=~/.brain, for d in a b); [] when one is computed."""
@@ -468,7 +482,7 @@ class Call:
         """A removal, a move, a copy or an extraction: what it takes away and where it lands, a folder's name included."""
         for t in self.fg._removed(prog, words):
             kind = self.kind(t, d)
-            if kind and not (prog in self.fg.REMOVERS and kind == PROOF and self.home.rebuilt(g._path(t, d))):
+            if kind and not (prog in self.fg.REMOVERS and kind == PROOF and self.home.rebuilt(absolute(t, d))):
                 return f"{prog} of {t}"
         if self.shell == "cmd" or prog in ("robocopy", "xcopy"):
             words = [w for w in words if not re.fullmatch(r"/{1,2}[A-Za-z][\w:+-]*", w)]   # /E, /y
@@ -490,7 +504,7 @@ class Call:
         if self.shell == "bash" and prog in g.WRITERS:   # as the guards' own table of options reads them: -rt DIR, -m 644, --exclude X
             found = [t.what if isinstance(t, g.Unresolved) else str(t) for _, t in g.writes(words, d, "bash")]
             dest = found[-1] if found and len(pos) > 1 else dest
-            sources = [w for w in pos if dest not in (w, g._path(w, d))]
+            sources = [w for w in pos if dest not in (w, absolute(w, d))]
             if any(re.match(r"-[A-Za-z]*T|--no-t", w) for w in words[1:]):
                 sources = ["."]   # what the source holds, not its name
         return self.lands(prog, sources, dest, d, prog in self.fg.MOVERS or self.fg._recursive(prog, words)) if dest else ""
@@ -545,7 +559,7 @@ class Call:
         argv = args[args.index(code) + 1:] if code in args else args[args.index("-") + 1:] if "-" in args else []
 
         def kind(word: str, folder: str) -> int:
-            return self.kind(word, g._path(folder, d) if folder else d)
+            return self.kind(word, absolute(folder, d) if folder else d)
 
         def command(text: str) -> str:
             for shell in ("bash", "cmd") if "\\" in text else ("bash",):   # os.system runs cmd on Windows
@@ -585,7 +599,7 @@ class Call:
         near = next((s for s in args[:k] or ["."] if self.kind(s, d) >= HOLDER), "")
         if not near and not any(self.kind(w, d) >= HOLDER for w in args[k:]):
             return ""
-        if near and "-delete" in args[k:] and not self.home.rebuilt(g._path(near, d)):
+        if near and "-delete" in args[k:] and not self.home.rebuilt(absolute(near, d)):
             return f"find -delete in {near}"
         for i in (i for i, a in enumerate(args) if a in ("-exec", "-execdir", "-ok", "-okdir")):
             end = next((j for j in range(i + 1, len(args)) if args[j] in (";", "+")), len(args))
