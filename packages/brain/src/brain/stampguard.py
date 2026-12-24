@@ -24,18 +24,16 @@ import re
 
 from . import gestures, tokenguard
 from . import guards as g
-from .stamppaths import DEVICE, ENGINE, HOLDER, OUT, OVER, PROOF, UNKNOWN, UNREAD, Home, text_kind
+from .stamppaths import DEVICE, ENGINE, HOLDER, NAMED, OUT, OVER, PROOF, UNKNOWN, UNREAD, Home, concerns, text_kind
 
 PROTECTED = "a write into the proofs of the brain's home"   # what an error and the deadline refuse (guards.protected)
 
 # --- what no one could judge -------------------------------------------------------------------------------------------------
 
-NAMED = re.compile(r"(?<![\w.-])(?:public-check|merge-ready|reviews[\\/]+stamps)(?![\w-]|\.\w)|"
-                   r"(?<![\w.-])(?:never\.json|node-clis\.txt|private-text\.json|governor(?:-app)?\.json|sessions-app\.json)", re.I)
 _PROGRAMS = {*g.WRITERS, *g.PS_WRITERS, *g.PS_ALIASES, *g.CMD_WRITERS, "sed", "perl", "ruby", "php", "node", "py", "awk", "gawk", "dd",
              "tar", "bsdtar", "unzip", "7z", "7za", "patch", "wget", "find", "xargs", "git", "bash", "sh", "zsh", "pwsh",
              "powershell", "cmd", "gzip", "certutil", "subst", "new-psdrive", "new-object", "set-itemproperty", "start-process"} - {"sort", "curl"}
-NAMED_WRITES = re.compile(r"(?i)>|(?<![\w.-])(?:python[\d.]*|" + "|".join(map(re.escape, sorted(_PROGRAMS))) + r")(?![\w-])|"
+NAMED_WRITES = (r"(?i)>|(?<![\w.-])(?:python[\d.]*|" + "|".join(map(re.escape, sorted(_PROGRAMS))) + r")(?![\w-])|"
                           r"\[(?:system\.)?io\.|\.\s*(?:delete|moveto|copyto|replace|save)\w*\s*\(")
 
 
@@ -46,7 +44,12 @@ def named(text: str, edit: bool = False) -> bool:
         return bool(NAMED.search(text)) or text_kind(text) >= UNREAD
     plain = re.sub(r"\d?>\s*(?:/dev/null|\$null|&\d)", " ", text)
     return (text_kind(text) >= HOLDER or bool(re.search(rf"(?:{NAMED.pattern})[\\/]|[\\/](?:{NAMED.pattern})", text, re.I))) and \
-        bool(NAMED_WRITES.search(plain))
+        bool(re.search(NAMED_WRITES, plain))   # compiled here: an error or the deadline only
+
+
+def protected(text: str, edit: bool = False) -> str:
+    """What guards.protected says of a call the check could not judge: PROTECTED when it is named, else ''."""
+    return PROTECTED if named(text, edit) else ""
 
 
 # --- the check ---------------------------------------------------------------------------------------------------------------
@@ -79,19 +82,24 @@ def _edit(tool: str, inp: dict, cwd: str) -> str:
 
 # --- a command's text, written so that the guards' reader sees it whole --------------------------------------------------------
 
-_DEFAULT = re.compile(r"\$\{(\w+)(?::?[-=](?P<w>(?:[^{}]|\$\{\w+\})*)|:?\?[^{}]*|%{1,2}[^{}]*|#{1,2}[^{}]*)\}")
+_VALUE = re.compile(r"\$\{(#)?!?(\w+)(?::?([-=+])((?:[^{}]|\$\{\w+\})*)|(%/\*)|[^\w{}][^{}]*)?\}")
+_CLOSED = re.compile(r"\$\(\((?:[^()]|\([^()]*\))*\)\)")   # $((1 << 4)): no heredoc
 _INNER = r"\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)"   # what a bracket holds, two more brackets deep
 _READ = re.compile(r"(?<![\w.$/-])(?:read|mapfile|readarray)(?:\s+-\w+(?:\s+(?:'[^']*'|\d+))?)*\s+([A-Za-z_][\w \t]*)")
 
 
 def _written_out(command: str) -> str:
-    """A bash text with ${N:-W} and ${N%/} as N's value or W, a brace expansion as its words, a cd or an assignment after
-    then, do... as a command, an array's element as the array, <(...) as a command of its own, and a name no one knows for
-    each variable a read gives a value."""
-    def default(m: re.Match) -> str:
-        return f"${m[1]}" if os.environ.get(m[1]) or m["w"] is None else m["w"]
-    text = _DEFAULT.sub(default, _DEFAULT.sub(default, command))
-    text = re.sub(r"\$\{(\w+)\[[^\]]*\]\}", r"$\1", tokenguard._normalized(text, False))
+    """A bash text with a continued line whole, ${N:-W} as N's value or W, ${N%/*} and $(dirname N) as N/.., any other ${N...}
+    as $N, a brace expansion as its words, a cd or an assignment after then, do... as a command, <(...) as a command of its
+    own, and a name no one knows for each variable a read gives a value."""
+    def value(m: re.Match) -> str:
+        if m[1]:
+            return "1"   # ${#N}: a length
+        given = os.environ.get(m[2]) or re.search(rf"(?<![\w$]){m[2]}=", command)
+        return m[4] if m[3] and (m[3] == "+" or not given) else f"${m[2]}" + ("/.." if m[5] else "")
+    text = _CLOSED.sub("0", command.replace("\\\n", " "))
+    text = _VALUE.sub(value, _VALUE.sub(value, text))
+    text = re.sub(r"\$\(\s*dirname\s+(\"?)([^()\"\n]+)\1\s*\)", r"\2/..", text)
     text = re.sub(r"\$_(?!\w)", UNKNOWN, text)   # the hook's own environment holds one
     text = re.sub(r"(^|[\s;&|(])(\w+)=\([^()\n]*\)", r"\1:", text)   # an array's values: _sources reads the command itself
     text = re.sub(r"(?<![\w$])([A-Za-z_]\w*)\+=(?!\()", r"\1=$\1", text)
@@ -136,7 +144,7 @@ RENAMERS = {"rename-item", "rni", "ren", "rename"}
 WHOLE = frozenset("""cp mv rm rsync install copy move del erase rd rmdir ri remove-item cpi copy-item mi move-item""".split())
 # The variables a shell sets by itself, none of them a path of the call's
 SHELL_SETS = frozenset("""RANDOM SECONDS LINENO HOSTNAME HOSTTYPE MACHTYPE OSTYPE UID EUID PPID BASHPID SHLVL IFS PIPESTATUS EPOCHSECONDS
-    EPOCHREALTIME BASH BASH_VERSION PWD pwd pid null true false psscriptroot lastexitcode env""".split())
+    EPOCHREALTIME BASH BASH_VERSION __other PWD pwd pid null true false psscriptroot lastexitcode env""".split())
 _SUBST = re.compile(rf"\${_INNER}|`([^`]*)`|\$(?:env:)?(\w+|[@*])", re.I)
 
 
@@ -164,7 +172,7 @@ class Call:
     def near(self) -> bool:
         """Whether the call has to do with a proof or a folder that holds one: its text names the home so, a folder it runs
         in or a word of it is one, whatever the spelling, or it names the engine's writer of a stamp."""
-        if self.given or any(text_kind(t) >= HOLDER for t in {self.command, self.text}) or ENGINE.search(self.command):
+        if self.given or any(map(concerns, {self.command, self.text})) or ENGINE.search(self.command):
             return True
         if any(self.path_kind(d) >= HOLDER for d in {d for _, d, *_ in [*self.acts, *self.cmds]}):
             return True
@@ -216,8 +224,8 @@ class Call:
         """What a word that holds a variable or a substitution may name: outside when the folder before it is, whatever the
         rest; one that opens with it, what the call gives the variable, or what the substitution's text names."""
         folder = self.path_kind(g._path(os.path.dirname(word[:at] + "x") or ".", d))
-        if at or folder >= HOLDER:
-            return folder if folder < HOLDER else UNREAD
+        if at or folder >= HOLDER:   # /c/Users/$(whoami)/.brain/public-check: over the home, then a proof
+            return UNREAD if folder >= HOLDER else max(folder, min(UNREAD, text_kind(word))) if folder else OUT
         kind, m = min(UNREAD, text_kind(word)), _SUBST.match(word)
         if m is None:
             return kind
@@ -229,11 +237,12 @@ class Call:
         if name in self.asking:
             return OUT
         if name.isdigit() or name in "@*":
-            return UNREAD if self.given else OUT
+            to = re.search(r"\bset\s+--\s([^;\n]*)", self.text)
+            return UNREAD if self.given or to and self.holds(to[1], self.cwd) else OUT
         self.asking.add(name)
         try:
             sources = self._sources(name)
-            if sources or name in os.environ:
+            if sources or name in os.environ and self.shell != "ps":   # PowerShell's $path is no $env:Path
                 return UNREAD if any(self.holds(s, self.cwd) for s in sources) else OUT
             if name in SHELL_SETS or name.lower() in SHELL_SETS:
                 return OUT
@@ -246,8 +255,10 @@ class Call:
     def _sources(self, name: str) -> list[str]:
         """The texts the call gives the variable ``name``: its assignments, a loop's list."""
         n = re.escape(name)
-        rx = rf"(?i)\$(?:\w+:)?{n}\s*[+]?=(?!=)\s*(@\{{[^}}]*\}}|[^;\n]*)|\bforeach\s*\(\s*\${n}\s+in\s+([^{{\n]*)" if self.shell == "ps" else \
-            rf"(?:^|[\s;&|({{]){n}(?:\[[^\]]*\])?\+?=({_INNER}|(?:\${_INNER}|`[^`]*`|\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s;&|'\"])*)|" \
+        if self.shell == "ps":
+            rx = rf"(?i)\$(?:\w+:)?{n}(?:\.\w+|\[[^\]]*\])?\s*[+]?=(?!=)\s*|\bforeach\s*\(\s*\${n}\s+in\s+"   # $x.Path = ... too
+            return [_statement_from(t, m.end()) for t in {self.command, self.text} for m in re.finditer(rx, t)]
+        rx = rf"(?:^|[\s;&|({{]){n}(?:\[[^\]]*\])?\+?=({_INNER}|(?:\${_INNER}|`[^`]*`|\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s;&|'\"])*)|" \
             rf"\bfor\s+{n}\s+in\s+([^;\n]*)"
         return [next(x for x in m.groups() if x is not None) for t in {self.command, self.text} for m in re.finditer(rx, t)]
 
@@ -256,8 +267,9 @@ class Call:
         then writes by a relative name is unread."""
         if self.lost is None:
             self.lost = False
-            gone = re.findall(r"(?:^|[;&|(\n{]\s*)(?:cd|pushd|sl|Set-Location)\s+((?:\"(?:[^\"\\]|\\.)*\"|\$\([^)]*\)|[^\s;&|)'\"])+)", self.text)
-            self.lost = any(re.search(r"[$`]", w) and self.kind(w.strip('"'), self.cwd) >= HOLDER for w in gone)
+            gone = re.findall(r"(?i)(?:^|[;&|(\n{]\s*)(?:cd|chdir|pushd|sl|set-location|push-location)\s+(?:-(?:Literal)?Path\s+)?((?:\([^)\n]*\)|\"(?:[^\"\\]|\\.)*\"|\$\([^)]*\)|[^\s;&|)'\"])+)", self.text)
+            either = re.findall(r"(?:cd|pushd)\s+([^\s;&|]+)[^;&|\n]*\|\|\s*(?:cd|pushd)\b", self.text)   # cd A || cd B: one or the other
+            self.lost = any(self.kind(w.strip('"'), self.cwd) >= HOLDER for w in [*(w for w in gone if re.search(r"[$`]", w)), *either])
         return self.lost
 
     def holds(self, text: str, d: str) -> bool:
@@ -275,11 +287,14 @@ class Call:
         """What the call does to a proof, or may, for all the guard can read; '' for nothing."""
         from . import floorguard, floorpwsh  # here: a call that is nowhere near the home does not pay for them
         self.fg, self.fp = floorguard, floorpwsh
+        if self.shell == "bash":
+            self._settle()
         for words, d in self.cmds:
             if words[0].startswith(g.REDIRECT) and words[1:] and words[1].lower() not in g.DISCARD and self.kind(words[1], d) >= UNREAD:
                 return f"a redirection into {words[1]}"
         done = set()
         for words, d, sh in [*self.acts, *self._given_by_xargs()]:
+            words = words[1:] if g._prog(words[0]) == "winpty" else words
             if sh == "ps" and words[1:2] in (["="], ["in"]):   # $x = COMMAND, foreach ($f in COMMAND)
                 words = words[2:]
             if not words or words[0] == "<<<":
@@ -293,15 +308,47 @@ class Call:
         from . import stamppwsh
         return stamppwsh.writes(self)
 
+    def _settle(self) -> None:
+        """Take from the guards' reader, which reads a text straight on, the variables it cannot tell: a loop's, one given more
+        than one value (a branch, a function), one the hook's own environment holds too. Such a name is unread when a value
+        of it names a proof."""
+        text = self.text
+        for name in dict.fromkeys(re.findall(r"(?:(?<=[\s;&|({])|^)([A-Za-z_]\w*)(?==|\+=)|(?<=\bfor )([A-Za-z_]\w*)(?= in\b)", self.command)):
+            name = name[0] or name[1]
+            n, loops = re.escape(name), bool(re.search(rf"\bfor {re.escape(name)} in\b", self.command))
+            many = len(re.findall(rf"(?<![\w$]){n}\+?=(?!=)|\bfor {n} in\b", self.command)) > 1
+            if loops or many or name in os.environ and re.search(rf"(?<![\w$]){n}=[\"']?[$`(]", self.command):
+                held = any(self.holds(s, self.cwd) for s in self._sources(name))
+                if held or loops:
+                    text = re.sub(rf"\$(?:{n}\b|\{{{n}\}})", UNKNOWN if held else "$__other", text)
+        if text != self.text:
+            self.text = text
+            more = g.calls(text, self.cwd)
+            self.cmds += more
+            self.acts += [(w, d, s) for w, d, s, _ in g.actions(more, "bash", command=self.command)]
+
+    def _statements(self, prog: str):
+        """(the text, the folder) of each pipeline that holds the program ``prog``: from the ; or the line before it to the next,
+        outside every quote."""
+        text = re.sub(r"\|[ \t]*\n", "| ", self.text)
+        bare = re.sub(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", lambda m: "\0" * len(m[0]), text)
+        folders = [d for w, d in self.cmds if g._prog(w[0]) == prog]
+        for m in re.finditer(rf"(?<![\w.$/-]){re.escape(prog)}(?![\w-])", bare):
+            before = [x.end() for x in re.finditer(r";|\n|&&|\|\|", bare[:m.start()])]
+            after = re.search(r";|\n|&&|\|\|", bare[m.end():])
+            yield text[before[-1] if before else 0:m.end() + after.start() if after else len(text)], max(
+                folders, key=self.path_kind, default=self.cwd)
+
     def _given_by_xargs(self):
-        """What xargs runs in a statement on a proof, with a word no one can read for what it is given."""
-        for m in re.finditer(r"[^;\n]*\bxargs\b[^;\n]*", self.text.replace("&&", ";").replace("||", ";")):
-            if self.holds(m[0], self.cwd):
-                for words, d in g.calls(m[0], self.cwd):
+        """What xargs runs in a pipeline on a proof, or on a file no one here reads, with a word no one can read for what it is
+        given."""
+        for text, folder in self._statements("xargs"):
+            if self.holds(text, folder) or "|" not in text.partition("xargs")[0] or "<" in text:
+                for words, _ in g.calls(text, folder):
                     if g._prog(words[0]) == "xargs" and (ran := g._unwrap(words)):
-                        put = re.search(r"\s-(?:I|-replace=?)\s*['\"]?([^\s'\"]+)", m[0])
+                        put = re.search(r"\s-(?:I|-replace=?)\s*['\"]?([^\s'\"]+)", text)
                         ran = [w for w in ran if w != "."]
-                        yield [w.replace(put[1], UNKNOWN) for w in ran] if put else [*ran, UNKNOWN], d, "bash"
+                        yield [w.replace(put[1], UNKNOWN) for w in ran] if put else [*ran, UNKNOWN], folder, "bash"
 
     def _nested(self, words: list[str], d: str, sh: str) -> str:
         """What a text the command runs does: bash -c, pwsh -Command, cmd /c, eval, ssh, what a shell reads."""
@@ -315,7 +362,10 @@ class Call:
         if prog in ("ssh", "plink") and (remote := g._ssh_remote(args)):
             texts.append((" ".join(remote), "bash", d))
         if g._reads_stdin(prog, args, sh):
-            texts += [(fed, "ps" if g.SHELLS.get(prog) == "ps" else "bash", d) for fed in self._fed(prog)]
+            fed = self._fed()
+            if not fed and any("|" in s and self.holds(s, at) for s, at in self._statements(prog)):
+                return f"{prog} on what it is given"   # find X | sed 's/^/rm /' | sh
+            texts += [(x, "ps" if g.SHELLS.get(prog) == "ps" else "bash", d) for x in fed]
         for text, shell, folder in texts if self.depth < 4 else ():
             others = " ".join(a for a in args if a != text)
             given = self.given and bool(re.search(r"[@*]|\$\d", others)) or any(self.kind(a, d) >= HOLDER for a in args if a != text)
@@ -324,12 +374,13 @@ class Call:
                 return f"{prog}: {what}"
         return ""
 
-    def _fed(self, prog: str) -> list[str]:
-        """What the call may feed ``prog``'s input: a heredoc of its own line, a here-string, the words echo and printf give
-        a pipe, PowerShell's strings."""
+    def _fed(self) -> list[str]:
+        """What the call may feed the input of a program that runs it: a heredoc (not one a cat, a tee, git... takes for itself), a
+        here-string, the words echo and printf give a pipe, PowerShell's strings."""
         fed = []
         for m in re.finditer(r"([^\n]*)<<-?\s*(['\"]?)([\w.\-]+)\2([^\n]*)\n", self.command):
-            if re.search(rf"(?<![\w.-]){re.escape(prog)}", m[1] + m[4]):
+            taken = re.search(r"(?:^|[;&|(]\s*)(?:cat|tee|git|gh|glab|brain|jq|curl)\b([^|]*)$", m[1])
+            if not (taken and "|" not in m[4]):
                 end = re.compile(r"^[ \t]*" + re.escape(m[3]) + r"[ \t]*\r?$", re.M).search(self.command, m.end())
                 fed.append(self.command[m.end():end.start() if end else len(self.command)])
         for words, _ in self.cmds:
@@ -352,7 +403,7 @@ class Call:
             return f"brain on {hit}" if hit else ""
         if sh == "ps" and (prog in g.PS_WRITERS or prog in g.PS_ALIASES and not words[0].lower().endswith(".exe")):
             return self._links(prog, args, d) or self._writes(prog, words, d, sh)   # what no text says plainly: stamppwsh.writes
-        lang = self.fp._lang(prog)
+        lang = self.fp._lang(prog) or ("python" if prog[:1] in ("", "$") and {"-c", "-"} & set(args[:-1]) | {*args[-1:]} & {"-"} else "")   # "$PY" -c CODE
         return self._output(prog, args, d) or self._links(prog, args, d) or self._takes(prog, words, d) or self._writes(prog, words, d, sh) or (
             self._code(lang, prog, args, d) if lang else self._git(words, d) if prog == "git" else self._find(args, d, sh) if prog == "find" else
             self._other(prog, words, d))
@@ -381,11 +432,19 @@ class Call:
         if tree or self.shell == "cmd":
             words = [w for w in words if not re.fullmatch(r"/{1,2}[A-Za-z][\w:+-]*", w)]   # /E, /y
         pos, target = self.fg._positional(words)
-        if prog in RENAMERS:   # cmd's ren PATH NAME
+        if prog in RENAMERS and self.shell == "cmd":   # ren PATH NAME
             return self.lands(prog, pos[1:2], os.path.dirname(pos[0]) or ".", d, False) if len(pos) > 1 else ""
+        if prog == "rename":   # util-linux's and Perl's: rename FROM TO FILE...
+            return next((f"rename of {w}" for w in pos if self.kind(w, d) >= UNREAD), "")
         if tree or prog in self.fg.COPIERS | self.fg.MOVERS:
             dest, sources = (pos[1], [f"{pos[0]}/"]) if tree and len(pos) > 1 else (target, pos) if target else (
                 pos[-1] if pos else "", pos[:-1])   # cp "$@": its last word
+            if self.shell == "bash" and prog in g.WRITERS and not tree:   # -rt DIR, -m 644, --exclude X
+                found = [t.what if isinstance(t, g.Unresolved) else str(t) for _, t in g.writes(words, d, "bash")]
+                dest = found[-1] if found and len(pos) > 1 else dest
+                sources = [w for w in pos if dest not in (w, g._path(w, d))]
+                if any(re.match(r"-[A-Za-z]*T|--no-t", w) for w in words[1:]):
+                    sources = ["."]   # what the source holds, not its name
             return self.lands(prog, sources, dest, d, tree or prog in self.fg.MOVERS or self.fg._recursive(prog, words)) if dest else ""
         read = self.fp._extractor(words)
         if self.fp._extract_target(g._prog(read[0]), read) is None:
@@ -429,17 +488,24 @@ class Call:
         code = next((b for a, b in zip(args, args[1:], strict=False) if re.fullmatch(r"-\w+[eE]", a)), None) if lang in (
             "perl", "node") else None   # perl -lpe CODE, node -pe CODE
         code = self.fp._inline_code(lang, args) if code is None else code
-        codes = [code] if code is not None else self._fed(prog) if self.fp._reads_input(lang, args) else []
+        codes = [code] if code is not None else self._fed() if self.fp._reads_input(lang, args) else []
         argv = args[args.index(code) + 1:] if code in args else args[args.index("-") + 1:] if "-" in args else []
 
         def kind(word: str, folder: str) -> int:
             return self.kind(word, g._path(folder, d) if folder else d)
 
         def command(text: str) -> str:
-            call = Call(text, "bash", d, self.home, over=self)
-            return call.why() if self.depth < 4 and call.near() else ""
+            for shell in ("bash", "cmd") if "\\" in text else ("bash",):   # os.system runs cmd on Windows
+                call = Call(text, shell, d, self.home, over=self, given=UNKNOWN in text)
+                if self.depth < 4 and call.near() and (what := call.why()):
+                    return what
+            return ""
 
-        near = self.path_kind(d) >= HOLDER or self.holds(self.command, d) and bool(re.search(r"environ|getenv|process\.env|stdin|input\(", " ".join(codes)))
+        if lang in ("perl", "ruby") and any(re.match(r"-[a-z0-9]*i", a) for a in args) and (
+                hit := next((a for a in args if self.kind(a, d) >= UNREAD), "")):
+            return f"{prog} -i on {hit}"
+        used = {v for x in codes for v in re.findall(r"\$\{?(?!env:)(\w+)", x)}   # the shell gives the code its variables
+        near = self.path_kind(d) >= HOLDER or self._lost() or any(self._var(v) >= UNREAD for v in used if self._sources(v)) or self.holds(self.command, d) and bool(re.search(r"environ|getenv|process\.env|stdin|input\(", " ".join(codes)))
         for text in codes:
             if (near or stampcode.concerns(text, argv, kind)) and (what := stampcode.writes(lang, text, argv, kind, command)):
                 return f"{prog}'s code ({what})"
@@ -448,15 +514,17 @@ class Call:
     def _git(self, words: list[str], d: str) -> str:
         """git writing in a folder that holds a proof: run there, or given one's path."""
         folder, sub, args = g.git_parts(words, d) or (d, "status", [])
-        if made := next((v for v in g._option_values(args, ("--output", "-o")) if self.kind(v, folder) >= UNREAD), ""):
+        if made := next((v for v in g._option_values(args, ("--output", "-o", "--file", "-f")) if self.kind(v, folder) >= UNREAD), ""):
             return f"git {sub} into {made}"
         if sub in g.GIT_READS or sub in ("hash-object", "commit", "tag", "notes", "push", "fetch", "remote", "config", "branch", "add"):
             return ""   # they write git's own folder
-        hit = folder if self.path_kind(folder) >= HOLDER else next((a for a in args if self.kind(a, folder) >= HOLDER), "")
+        hit = folder if self.path_kind(folder) >= HOLDER or self._lost() else next((a for a in args if self.kind(a, folder) >= HOLDER), "")
         return f"git {sub} in {hit}" if hit else ""
 
     def _find(self, args: list[str], d: str, sh: str) -> str:
         """find's -delete and -exec on a folder that holds a proof: what it runs, {} a file of the folder it starts from."""
+        while args and re.fullmatch(r"-[HLP]|-O\d", args[0]):
+            args = args[1:]
         k = next((i for i, a in enumerate(args) if a[:1] in "-(!"), len(args))
         near = next((s for s in args[:k] or ["."] if self.kind(s, d) >= HOLDER), "")
         if not near and not any(self.kind(w, d) >= HOLDER for w in args[k:]):
@@ -477,26 +545,49 @@ class Call:
             return self._program(prog, args, d)
         if prog == "zip":
             args = [a for a in args if not a.startswith("-")][:1]   # the archive it makes
-        elif prog in READERS and not (prog == "yq" and any(re.match(r"-\w*i|--in-?place", a) for a in args)) or PS_READS.match(prog) or \
+        elif prog == "fd" and (at := next((i for i, a in enumerate(args) if a in ("-x", "-X", "--exec", "--exec-batch")), None)) is not None:
+            args = [] if g._prog(args[at + 1]) in READERS else args   # fd . X -x PROGRAM
+        elif prog in READERS and not (prog == "yq" and any(re.match(r"-\w*i|--in-?place", a) for a in args)) or self.shell == "ps" and PS_READS.match(prog) and not re.search(rf"(?i)\bfunction\s+{re.escape(prog)}\b", self.command) or \
                 prog in g.SHELLS or SCRIPT.search(words[0]) or prog in {*g.WRITERS, *self.fg.COPIERS, *self.fg.MOVERS, *self.fg.REMOVERS}:
             return ""   # a reader, a script of its own, or judged above
-        if self.shell == "ps" and not re.match(r"[a-z]", prog):
+        if self.shell == "ps" and not re.match(r"[a-z]", prog) and not re.search(rf"&\s*{re.escape(words[0])}\s", self.text):   # & $git ...
             return ""   # a value, a member: stamppwsh.writes
         if self.path_kind(d) == PROOF:
             return f"{prog} in {d}"
+        if prog == UNKNOWN:   # what code runs and no one can read: with a proof it names
+            args = [a for a in args if UNKNOWN not in a]
         hit = next((a for a in args if self.kind(a, d) >= HOLDER), "")
         return f"{prog} on {hit}" if hit else ""
 
     def _program(self, prog: str, args: list[str], d: str) -> str:
         """The file a sed or an awk program writes, or the command it runs, where that is a proof's."""
         if prog == "sed":   # w FILE, wFILE: GNU takes both
-            made = [m[1] for a in args for m in re.finditer(r"(?:^|[;\n{}\d$/!])\s*[wW]\s*([^\s;}]+)", a)]
+            texts = [b for a, b in zip(["", *args], args, strict=False) if a in ("-e", "--expression")] or [
+                a for a in args if not a.startswith("-")][:1]
+            made = [m[1] for a in texts for m in re.finditer(r"(?:^|[;\n{}\d$/!])\s*[wW]\s*([^\s;}]+)", a)]
         else:   # each word of a program that writes or runs, and awk -v f=PATH
-            given = [a.partition("=")[2] for a in args if re.match(r"\w+=", a)]
+            given = [a.partition("=")[2] for a in args if re.match(r"(?:-v)?\w+=", a)]
             made = [w for a in args if self.fp.AWK_RUNS.search(a) or self.fp.AWK_WRITES.search(a) for w in
                     [*re.findall(r"[^\s'\"{};|]+", a), *given]]
         here = self.path_kind(d) >= HOLDER   # else a word with no folder is no path
         return f"{prog} (its program writes a file)" if any(self.kind(w, d) >= HOLDER for w in made if here or re.search(r"[\\/]", w)) else ""
+
+
+def _statement_from(text: str, at: int) -> str:
+    """The rest of a PowerShell statement from ``at``: over the lines its brackets, or its here-string, hold."""
+    if text[at:at + 2] in ("@'", '@"'):
+        end = text.find(f"\n{text[at + 1]}@", at)
+        return text[at:end if end > 0 else len(text)]
+    depth, quote = 0, ""
+    for k in range(at, len(text)):
+        c = text[k]
+        if quote or c in "'\"":
+            quote = "" if c == quote else quote or c
+        else:
+            depth += (c in "([{") - (c in ")]}")
+            if depth < 0 or not depth and c in ";\n":
+                return text[at:k]
+    return text[at:]
 
 
 def _runs_brain(words: list[str]) -> bool:

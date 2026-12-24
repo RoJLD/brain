@@ -5232,13 +5232,13 @@ def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, comma
         if g is not None and (g.guard == "always" or gestures.strict()):
             return f"an owner's gesture ({g.name})"
     from . import stampguard
-    return stampguard.PROTECTED if stampguard.named(command) else ""
+    return stampguard.protected(command)
 
 
 def _protected_edit(tool: str, inp: dict) -> str:
     """protected for a tool edit: one whose path names a proof of the brain's home (brain.stampguard), else ''."""
     from . import stampguard
-    return stampguard.PROTECTED if stampguard.named(str(inp.get(EDIT_TOOLS[tool]) or ""), edit=True) else ""
+    return stampguard.protected(str(inp.get(EDIT_TOOLS[tool]) or ""), edit=True)
 
 
 UNREAD = "a shell call the guard could not read (it may commit, push or run an owner's gesture)"

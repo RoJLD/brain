@@ -27,7 +27,7 @@ _READS = re.compile(r"(?i)read\w*|open(?:read|text)|get(?!method)\w*|enumerate\w
                     r"directoryinfo|filesystemwatcher")
 _READ_TYPES = re.compile(r"(?i)\[(?:System\.)?(?:Console|Math|DateTime|Convert|Text\.\w+|IO\.StreamReader|IO\.Path|Guid|Uri|regex|"
                          r"Collections[\w.]*|Security[\w.]*)\]\s*$")
-_ITSELF = re.compile(r"(?i)delete|moveto|encrypt|decrypt|setaccesscontrol")   # on what it is called on: (Get-Item X).Delete()
+_ITSELF = re.compile(r"(?i)delete|moveto|encrypt|decrypt|setaccesscontrol|create\w*|openwrite|appendtext")   # on what it is called on: (Get-Item X).Delete()
 MEMBER = re.compile(r"(::|\.)\s*([A-Za-z]\w*)\s*\(")
 _NEW = re.compile(r"(?i)\bNew-Object\s+(?:-TypeName\s+)?(?:System\.)?IO\.(?:StreamWriter|FileStream|BinaryWriter)\b")
 # A parameter whose value is no path the cmdlet writes; any other's counts
@@ -40,7 +40,8 @@ def written_out(command: str) -> str:
     """``command`` with Join-Path and [IO.Path]::Combine as the path they make, and $_ under a name the hook's own
     environment does not hold."""
     text = re.sub(r"(?i)\$\{env:(\w+)\}", r"$env:\1", re.sub(r"`\r?\n", " ", command))
-    text = re.sub(r"\$_(?!\w)", "$PSItem", text)
+    text = re.sub(r"\$_(?!\w)", "$PSItem", re.sub(r"\$\{(\w+)\}", r"$\1", text))
+    text = re.sub(r"\\(?=['\"])", "/", text)   # 'C:\x\': no escape, where the guards' reader sees one
     for _ in range(3):
         text = re.sub(rf"(?i)\[(?:System\.)?IO\.Path\]::(?:Combine|Join)\(\s*({_ITEM}(?:\s*,\s*{_ITEM})*)\s*\)", _joined, text)
         text = re.sub(rf"(?i)\(\s*Join-Path((?:\s+(?:-(?:Path|ChildPath)\s+)?{_ITEM}){{2,4}})\s*\)", _joined, text)
@@ -75,7 +76,7 @@ def _statement(bare: str, at: int) -> tuple[int, int]:
     depth, start, stop = 0, 0, len(bare)
     for k, c in enumerate(bare[:at]):
         depth = max(0, depth + (c in "({") - (c in ")}"))
-        if not depth and (c == ";" or c == "\n" and not bare[:k].rstrip().endswith("|")):
+        if not depth and (c == ";" or c == "\n" and not bare[:k].rstrip().endswith("|") and not bare[k:].lstrip().startswith("|")):
             start = k + 1
     depth = 0
     for k in range(at, len(bare)):
@@ -142,7 +143,7 @@ class Cmdlet:
             return ""   # a dry run
         dest, new = self._value("destination"), self._value("newname", 3)
         given = [v for p, v in self.named.items() if v and v not in (*dest, *new) and p not in _SWITCHES and not _CONTENT.fullmatch(p) and
-                 not "name".startswith(p)]
+                 not "name".startswith(p) and (re.match(r"p|li|lp|fi|out(?!v)|tar", p) or self.reach(v))]   # -ErrorVariable e: no path
         if any(re.fullmatch(r"@\w+", w) and self.call.kind("$" + w[1:], self.d) >= HOLDER for w in self.pos):
             return f"{self.name} of {self.pos[0]}"   # Copy-Item @a
         if self.cmdlet in ("copy-item", "move-item"):
@@ -165,7 +166,7 @@ class Cmdlet:
     def _first(self, targets: list[str]) -> str:
         """The first target that may be a proof (a folder that holds one, for a removal)."""
         takes = self.cmdlet in ("remove-item", "rename-item", "expand-archive", "set-acl", "clear-item")
-        for t in targets:
+        for t in (x for given in targets for x in ([given] if "(" in given else given.split(","))):
             kind = self.reach(t)
             if self.cmdlet == "remove-item" and kind == PROOF and "(" not in t and self.call.home.rebuilt(g._path(_unquoted(t), self.d)):
                 continue
@@ -175,8 +176,8 @@ class Cmdlet:
 
     def reach(self, word: str) -> int:
         """What a target may be: a word of the shell, a list's worst; an expression, or a pipe's item, what its text names."""
-        if word.startswith("$PSItem") or "$PSItem" in word and "(" in word:
-            return UNREAD if self.call.holds(self.before, self.d) else OUT
+        if "$PSItem" in word:
+            return UNREAD if self.call.holds(self.before, self.d) or self.call.holds(word, self.d) else OUT
         if re.search(r"[(){}\s]", re.sub(_LIT, "", word)) or re.search(r"\s", word) and self.cmdlet in ("iex", "invoke-expression"):
             return UNREAD if self.call.holds(word, self.d) else OUT
         return max(self.call.kind(_unquoted(x), self.d) for x in word.split(","))
@@ -190,7 +191,7 @@ class Cmdlet:
         if re.search(r"[(){}]", dest[0]) or dest[0].startswith("$PSItem"):
             return f"{self.name} into {dest[0][:80]}" if self.reach(dest[0]) else ""
         whole = self.cmdlet == "move-item" or any("recurse".startswith(p) for p in self.named)
-        names = [_unquoted(x) for s in sources or [UNKNOWN] for x in s.split(",")]   # none: what a pipe gives it
+        names = [UNKNOWN if "(" in x else _unquoted(x) for s in sources or [UNKNOWN] for x in s.split(",")]   # none: what a pipe gives it
         return self.call.lands(self.name, names, _unquoted(dest[0]), self.d, whole)
 
 
@@ -202,7 +203,7 @@ def _member(call, m: re.Match, text: str, start: int, stop: int) -> str:
             not re.search(r"(?i)(?:StreamWriter|FileStream|BinaryWriter)\]$", held):
         return ""
     args = [a.strip() for a in g._args(text, m.end() - 1)] if m[0].endswith("(") else [text[m.end():stop].strip("( )")]
-    if name == "open" and re.search(r"(?i)\bRead\b", " ".join(args[2:])):
+    if name == "open" and re.search(r"(?i)\bOpen\b.*\bRead\W*$", " ".join(args[1:3])):   # its mode, then its access (not its share)
         return ""
     aims = args[1:] if m.re is MEMBER and m[1] == "::" and name.startswith(("copy", "createfrom")) else args[:1] if name.startswith(("write", "append")) else args
     aims = [*aims, held] if m.re is MEMBER and m[1] == "." and _ITSELF.fullmatch(name) else aims

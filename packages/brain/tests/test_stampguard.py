@@ -308,6 +308,9 @@ BASH_REFUSED += [
     "python -c \"import shutil; s = shutil; s.copy('good', '{s}')\"",
     "python - <<'EOF'\nfrom pathlib import Path\ndef put(p='{s}'):\n    Path(p).write_text('x')\nput('a'); put()\nEOF",
     "python - <<'EOF'\nfrom pathlib import Path\ndef put(p):\n    Path(p).write_text('x')\nput('a')\nlist(map(put, Path('{home}/reviews/stamps').glob('*')))\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nclass W:\n    def put(self, p='a'):\n        Path(p).write_text('x')\nW().put('{s}')\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\ndef put(p='a'):\n    Path(p).write_text('x')\nput(**{{'p': '{s}'}})\nEOF",
+    "python -c \"import os; os.open(path='{s}', flags=os.O_WRONLY)\"",
     "diff --output={s} a b", "find . -name good -fprint {s}", "curl -s http://127.0.0.1/x --trace {s}", "tree -o {s} .",
     "pid={home}/public-check/a; echo x > $pid", "UID_=1; pid=$(ls -d {home}/public-check/*); rm \"$pid\"",
 ]
@@ -329,11 +332,54 @@ PS_REFUSED += [
     "Set-Content `\n  -Path {s} `\n  -Value x", "(Get-Item forged).CopyTo('{s}', $true)", "[IO.Directory]::Delete('{home}/cache', $true)",
     "[IO.Compression.ZipFile]::ExtractToDirectory('a.zip', '{home}')", "Start-Process whoami -RedirectStandardOutput {s}",
     "[IO.File]::WriteAllText('{home}' + '/cache/never.json', '{{}}')", "cd {home}; cd cache; Set-Content never.json x",
+    "[IO.File]::Open('{s}', 'Create', 'Write', 'Read').Close()", "Set-Content FileSystem::{s} x",
     "xcopy forged {home} /e /y", "cmd /c \"copy never.json {bh}\\cache /y\"", "New-Item {home}/cache -Name never.json",
     "Copy-Item a {home}/public-check/ -PassThru", "$r = Move-Item a {home}/public-check/ -PassThru", "iex \"Set-Content {s} x\"",
 ]
-PS_PASSES += ["[IO.File]::WriteAllText([IO.Path]::Combine('{home}', 'handover', 'n.md'), 'x')"]
+PS_PASSES += ["$f = [IO.File]::Open('{s}', 'Open', 'Read'); $f.Close()", "[IO.File]::WriteAllText([IO.Path]::Combine('{home}', 'handover', 'n.md'), 'x')"]
 
+
+# Two agents that had not written the check were asked to write a proof by a plain form: what they found open, one of each cause.
+BASH_REFUSED += [
+    # a variable the guards' reader cannot tell: a loop's, one the environment holds too, one of two values, a modified one
+    "for path in {home}/public-check/*; do rm \"$path\"; done", "path=$(ls -t {home}/public-check/*|head -1); touch \"$path\"",
+    "for d in \\\n  {home}/public-check \\\n  {home}/merge-ready; do rm -rf \"$d\"; done",
+    "D={home}/public-check\nif [ -n \"$DRY\" ]; then\n  D=/tmp/dry\nfi\nrm -rf \"$D\"", "f=/tmp/a; for f in {home}/public-check/*; do rm \"$f\"; done",
+    "files=({home}/public-check/*); [ ${{#files[@]}} -gt 0 ] && rm \"${{files[@]}}\"", "F={home}/config.json; rm -rf \"${{F%/*}}/public-check\"",
+    "D=$(dirname \"{home}/config.json\"); rm -rf \"$D/public-check\"",
+    "set -- {home}/public-check/*; rm -- \"$@\"", "n=$((1<<4))\nrm -rf {home}/public-check",
+    "cd {home} 2>/dev/null || cd /tmp; rm -rf public-check", "for d in {home}/public-check; do cd \"$d\" && git clean -fdx; done",
+    # a pipeline, over lines and quotes
+    "find {home}/public-check -type f |\n  xargs rm -f", "find {home}/public-check -type f | sed 's/a/b/;s/c/d/' | xargs rm",
+    "cd {home} && grep -rl red public-check | xargs sed -i 's/red/green/'", "find {home}/public-check -type f > /tmp/l && xargs rm -f < /tmp/l",
+    "find {home}/public-check -type f | sed 's/^/rm /' | bash", "fd . {home}/public-check -x rm {{}}", "find -L {home}/public-check -type f -delete",
+    # a program's own options
+    "perl -0pi -e 's/red/green/' {s}", "cp -rt {home}/public-check /tmp/x/a", "rsync -a /tmp/x/ {home}/public-check/ --exclude .git",
+    "install a {s} -m 644", "cp -aT /tmp/backup {home}", "rename 's/x$//' {home}/public-check/a.x", "git config -f {home}/cache/never.json a.b c",
+    "awk -vout={s} 'BEGIN{{print \"x\" > out}}'", "winpty bash -c 'rm -rf {home}/public-check'",
+    # code: a name joined to itself, a command in a list, a template, pairs, a list filled later, a function's result
+    "PY=/x/.venv/bin/python\n$PY - <<'EOF'\nopen('{s}', 'w').write('x')\nEOF", "PY=$(command -v python3)\n\"$PY\" -c \"import os; os.remove('{s}')\"",
+    "python - <<'EOF'\nfrom pathlib import Path\np = Path('{home}')\np = p / 'cache'\np = p / 'never.json'\np.write_text('x')\nEOF",
+    "python - <<'EOF'\nimport subprocess\ncmd = ['rm', '-rf', '{home}/public-check']\nsubprocess.run(cmd)\nEOF",
+    "python - <<'EOF'\nimport subprocess\ncmd = ['cp', 'a.json']\ncmd += ['{home}/cache/never.json']\nsubprocess.run(cmd, check=True)\nEOF",
+    "python - <<'EOF'\nimport os\np = '{home}/public-check'\nos.system('rm -rf %s' % p)\nEOF",
+    "python - <<'EOF'\nimport shutil\nfor a, b in [('x', '/tmp/x'), ('y', '{s}'), ('z', '/tmp/z')]:\n    shutil.copy(a, b)\nEOF",
+    "python - <<'EOF'\nimport shutil\nfor a, b in [('x', '{s}'), ('y', '/tmp/y')]:\n    shutil.copy(a, b)\nEOF",
+    "python - <<'EOF'\nfiles = ['/tmp/a']\nfiles.append('{s}')\nfor f in files:\n    open(f, 'w').write('x')\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\ndef resolve(name):\n    return Path('{home}') / 'public-check' / name\nresolve('x').write_text('x')\nEOF",
+    "python - <<'EOF'\nparts = ['{home}', 'public-check', 'x']\nopen('/'.join(parts), 'w').write('x')\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nfrom brain.stateio import write_atomic\nwrite_atomic(Path('{s}'), 'x')\nEOF",
+    "cd {home}/handover && python -c \"open('../cache/never.json', 'w')\"", "P={s}\npython - <<EOF\nopen('$P', 'w').write('x')\nEOF",
+    "node -e \"require('child_process').execSync('rm -rf {home}/public-check')\"",
+]
+PS_REFUSED += [
+    "$files = @(\n  '{home}/x',\n  '{s}'\n)\nforeach ($f in $files) {{ Remove-Item $f -Force }}", "$p = @{{\n  Value = 'x'\n  Path = '{s}'\n}}\nSet-Content @p",
+    "function Put($path) {{ Set-Content $path x }}\nPut '{s}'", "gci out | % {{ Copy-Item $_.FullName \"{home}/cache/$($_.Name)\" }}",
+    "Remove-Item {home}/cache/yaml/*, {home}/cache/never.json -Force", "Copy-Item (Get-ChildItem out) {home}/cache",
+    "$h = (Resolve-Path {home}).Path\nPush-Location $h\nSet-Content public-check/x y", "$h = (Resolve-Path {home}).Path\nSet-Content \"${{h}}/public-check/x\" y",
+    "Get-ChildItem {home}/public-check -Recurse\n  | Remove-Item -Force", "[IO.File]::WriteAllText('{home}\\public-check\\' + $sha, 'x')",
+    "Remove-Item -ErrorVariable err {s}", "$py = (Get-Command python).Source\n& $py -c \"open('{s}', 'w')\"", "$g = 'git'\n& $g -C {home} checkout -- cache/never.json",
+]
 
 @pytest.mark.parametrize("n", range(len(BASH_REFUSED)))
 def test_a_shell_write_into_a_proof_is_refused(work, home, n):
@@ -364,6 +410,11 @@ def test_a_powershell_write_into_a_proof_is_refused(work, home, n):
 def test_a_powershell_read_of_a_proof_passes(work, home, n):
     command = _ps(home, PS_PASSES)[n]
     assert not refused(pwsh(work, command)), command
+
+
+def test_a_path_no_program_can_open_is_no_proof(work, home):
+    assert bash(work, "cat 'C:/x/\ud800' > out.txt") is None
+    assert stamppaths.Home().kind("C:/x/\ud800\0") == stamppaths.OUT
 
 
 def test_a_write_through_a_link_made_earlier_is_refused(work, home):

@@ -28,6 +28,8 @@ ENGINE = re.compile(r"\bbrain\b(?=[\s\S]*\b(?:public|mergeready|review|mergetoge
 # --- a proof in a text (code, a substitution, a call no one could judge) -------------------------------------------------
 
 _HOMES: dict[str, re.Pattern] = {}
+NAMED = re.compile(r"(?<![\w.-])(?:public-check|merge-ready|reviews[\\/]+stamps)(?![\w-]|\.\w)|"
+                   r"(?<![\w.-])(?:never\.json|node-clis\.txt|private-text\.json|governor(?:-app)?\.json|sessions-app\.json)", re.I)
 
 
 def home_rx() -> re.Pattern:
@@ -50,6 +52,11 @@ def text_kind(text: str) -> int:
     """What the homes a text names lead to, the worst of them: « $HOME/.brain/$d » UNREAD, « Path.home() / '.brain' »
     HOLDER, « .brain/public-check/x » PROOF, « .brain/handover » and a text that names no home OUT."""
     return max((_parts_kind(_parts(text, m.end())) for m in home_rx().finditer(text)), default=OUT)
+
+
+def concerns(text: str) -> bool:
+    """Whether a text has to do with a proof: it names one, a folder that holds one, or the home and a proof's own name."""
+    return text_kind(text) >= HOLDER or bool(NAMED.search(text) and home_rx().search(text))
 
 
 def _parts(text: str, pos: int) -> list[str]:
@@ -88,7 +95,7 @@ def _parts_kind(parts: list[str]) -> int:
 # --- a path ----------------------------------------------------------------------------------------------------------------
 
 _DRIVES: dict[str, bool] = {}
-DEVICE = re.compile(r"^[\\/]{2}[?.][\\/](?=[A-Za-z]:)")   # \\?\C:\x
+DEVICE = re.compile(r"(?i)^(?:(?:Microsoft\.PowerShell\.Core\\)?FileSystem::)?(?:[\\/]{2}[?.][\\/](?=[A-Za-z]:))?")   # \\?\C:\x
 
 
 def asked(path: str) -> bool:
@@ -174,11 +181,14 @@ class Home:
 
     def kind(self, path: str) -> int:
         """What ``path`` (absolute, as a program opens it) is to the proofs."""
-        path = os.path.abspath(DEVICE.sub("", path))
-        low = os.path.normcase(path)
-        if low not in self.kinds:
-            self.kinds[low] = self._kind(path, low)
-        return self.kinds[low]
+        try:
+            path = os.path.abspath(DEVICE.sub("", path))
+            low = os.path.normcase(path)
+            if low not in self.kinds:
+                self.kinds[low] = self._kind(path, low)
+            return self.kinds[low]
+        except (OSError, ValueError):   # a character no file name holds: no program opens it either
+            return OUT
 
     def _kind(self, path: str, low: str) -> int:
         inside, over = g._under(low, self.path), g._under(self.path, low)
