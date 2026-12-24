@@ -76,14 +76,18 @@ def clear_leftovers(monkeypatch) -> list[str]:
 
 def _empty_git_files() -> str:
     """The run's global git configuration: no setting but the user's default ignore and attributes files
-    ($XDG_CONFIG_HOME/git/ignore, git/attributes, which git reads without a setting) pointed at an empty file."""
+    ($XDG_CONFIG_HOME/git/ignore, git/attributes, which git reads without a setting) pointed at an empty file, and no
+    upkeep in the background: a commit or a stash in a clone starts ``git maintenance run --auto --detach``, which a
+    recent git (2.56) lets remove its objects/maintenance.lock after the commit has returned, so a folder a test has
+    just dated old reads as written now. Here and not in a clone's own configuration: every repository gets it."""
     paths = []
     for suffix in (".gitconfig", ".empty"):
         fd, path = tempfile.mkstemp(prefix="brain-tests-", suffix=suffix)
         os.close(fd)
         paths.append(path)
     empty = Path(paths[1]).as_posix()
-    Path(paths[0]).write_text(f"[core]\n\texcludesFile = {empty}\n\tattributesFile = {empty}\n", encoding="utf-8")
+    Path(paths[0]).write_text(f"[core]\n\texcludesFile = {empty}\n\tattributesFile = {empty}\n"
+                              "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n", encoding="utf-8")
     _GIT_FILES[:] = paths
     return paths[0]
 
