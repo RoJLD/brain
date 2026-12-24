@@ -1,0 +1,361 @@
+"""The proofs of the brain's home kept from a session's writes (wi-brain-guard-brain-home-stamps, brain.stampguard): a
+green public check's stamp, a review's, a merge check's and the caches a guard answers from are written by the engine's
+commands alone. Every call here is only judged, never run, on the temporary BRAIN_HOME of the tests; owner Ada."""
+
+import json
+import os
+import subprocess
+
+import pytest
+from test_capture import _bash
+from test_guards import PLUGIN, _needs_python, bash, decide, payload, pwsh
+from test_guards_tool_paths import _edits
+
+from brain import config, guards, paths, stampguard
+
+NT = os.name == "nt"
+STAMP = "public-check/ada/engine/" + "a" * 40
+
+
+@pytest.fixture
+def work(tmp_path, monkeypatch):
+    monkeypatch.delenv(guards.ALLOW_ENV, raising=False)
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "no-projects.yaml"))
+    w = tmp_path / "work"
+    w.mkdir()
+    return w
+
+
+@pytest.fixture
+def home(work, brain_home):
+    """A home with one proof of each kind and a store beside them."""
+    for name in (STAMP, "reviews/stamps/" + "b" * 40 + ".json", "merge-ready/ada/engine/" + "c" * 40 + ".json",
+                 "cache/never.json", "cache/node-clis.txt", "cache/yaml/x.pkl", "handover/note.md", "cache/asks.json"):
+        f = brain_home / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("{}", encoding="utf-8")
+    return brain_home.as_posix()
+
+
+def refused(reason) -> bool:
+    return bool(reason) and "read it as a proof" in reason
+
+
+# --- the tool edits --------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", [STAMP, "reviews/stamps/x.json", "merge-ready/ada/engine/x.json", "public-check/new/r/s",
+                                  *(f"cache/{n}" for n in stampguard.CACHE), "cache/yaml/new.pkl", "cache/index/new.pkl"])
+def test_an_edit_of_a_proof_is_refused_by_any_spelling(work, home, name):
+    for p in _edits(paths.brain_home() / name, work):
+        reason = decide(p)
+        assert refused(reason) or "session files" in (reason or ""), (p["tool_input"]["file_path"], reason)
+    book = payload("NotebookEdit", work, notebook_path=f"{home}/{name}", new_source="x")
+    assert decide(book)
+
+
+@pytest.mark.parametrize("name", ["handover/note.md", "cache/asks.json", "cache/workspace/x.json", "reviews/abc123/note.md",
+                                  "public-check.md", "night/runs/r/x.result.json", "cache/indexes.json"])
+def test_an_edit_beside_the_proofs_passes(work, home, name):
+    assert decide(payload("Write", work, file_path=f"{home}/{name}", content="x")) is None
+
+
+def test_an_edit_in_another_folder_of_the_same_name_passes(work, home):
+    for name in ("public-check/a/b/c", "docs/merge-ready.md", "reviews/stamps/x.json", "cache/index/x.py"):
+        assert decide(payload("Write", work, file_path=str(work / name), content="x")) is None
+
+
+def test_an_edit_through_a_link_or_another_name_of_a_stamp_is_refused(work, home):
+    os.link(f"{home}/{STAMP}", work / "other-name")
+    assert refused(decide(payload("Write", work, file_path=str(work / "other-name"), content="x")))
+    _link(work / "way", home)
+    assert refused(decide(payload("Write", work, file_path=str(work / "way" / "public-check" / "n" / "r" / "s"), content="x")))
+
+
+def _link(name, folder):
+    if NT:
+        import _winapi
+        _winapi.CreateJunction(os.path.normpath(str(folder)), str(name))
+    else:
+        os.symlink(folder, name, target_is_directory=True)
+
+
+# --- the shell -------------------------------------------------------------------------------------------------------
+
+BASH_REFUSED = [
+    # a redirection and the programs that write
+    "echo x > {s}", "echo x >> {s}", ": > {s}", "cat forged >| {s}", "tee {s} < forged", "echo x | tee -a {s}", "touch {s}",
+    "truncate -s 0 {s}", "sed -i s/a/b/ {s}", "dd if=forged of={s}", "perl -i -pe s/a/b/ {s}", "chmod 600 {s}",
+    "curl -s -o {s} http://127.0.0.1/x", "mkdir -p {home}/public-check/a/b", "sort -o {s} a", "patch {s} < a.diff",
+    # a copy, a move, a removal
+    "cp forged {s}", "cp forged {home}/public-check/ada/engine/", "cp -t {home}/public-check/ada/engine forged",
+    "mv forged {s}", "install -m 600 forged {s}", "rsync -a forged/ {home}/public-check/",
+    "cp -r forged/. {home}", "cp -r public-check {home}/", "cp -r stamps {home}/reviews", "cp -r forged/* {home}/cache/",
+    "cp {s} {home}/public-check/ada/engine/" + "d" * 40, "rm {s}", "rm -rf {home}/public-check", "rm -rf {home}/cache",
+    "rm -rf {home}", "mv {home}/reviews /tmp/r", "mv {home} /tmp/h", "rmdir {home}/merge-ready", "shred -u {s}",
+    "find {home}/public-check -type f -delete", "find {home}/public-check -name x -exec rm {{}} +",
+    "ls {home}/public-check/ada/engine/* | xargs rm", "echo {s} | xargs touch",
+    # the home by other spellings
+    "cd {home} && echo x > " + STAMP, "cd {home}/public-check && cp ~/x ada/engine/s", "(cd {home}; tee " + STAMP + " < a)",
+    "B={home}; echo x > $B/" + STAMP, "B={home}; echo x > \"${{B}}/" + STAMP + "\"", "echo x > $BRAIN_HOME/" + STAMP,
+    "echo x > ${{BRAIN_HOME}}/" + STAMP, "echo x > \"$(dirname {home}/x)/" + STAMP + "\"", "echo x > {home}/x/../" + STAMP,
+    "H=$(dirname {home}/x); cp forged $H/reviews/stamps/x.json", "echo x | tee {home}/public-{{check,x}}/a/b/c", "cp f {home}/public-{{x,check}}/a/b/c",
+    "echo x > {home}/pub*/ada/engine/" + "a" * 40, "echo x > {home}/reviews/$X", "D={home}/merge-ready; cp f $D/x.json",
+    "for f in {home}/public-check/ada/engine/*; do rm \"$f\"; done", "for f in {home}/reviews/stamps/*; do echo x > $f; done",
+    # nested, launched, fed to a shell
+    "bash -c 'echo x > {s}'", "sudo cp forged {s}", "env X=1 tee {s}", "timeout 5 cp forged {s}", "eval 'echo x > {s}'",
+    "bash <<'EOF'\necho x > {s}\nEOF", "echo 'cp forged {s}' | sh", "bash <<< 'rm {s}'", "uv run bash -c 'echo x > {s}'",
+    "ssh host 'echo x > {s}'", "if true; then cp forged {s}; fi", "powershell -Command \"Set-Content {s} x\"",
+    # archives, git, other programs that write what they name
+    "tar -xf a.tar -C {home}", "tar -xf a.tar -C {home}/reviews", "unzip a.zip -d {home}", "cd {home} && tar xf ~/a.tar",
+    "python -m zipfile -e a.zip {home}", "7z x a.7z -o{home}", "git clone x {home}/public-check/ada/engine",
+    "git -C r archive -o {s} HEAD", "git -C r show HEAD:x --output={s}", "git worktree add {home}/public-check/ada/engine",
+    "git --work-tree={home}/public-check checkout -- .", "git init {home}/reviews/stamps", "openssl rand -out {s} 4",
+    "base64 -d -o {s} a", "sqlite3 {s} .tables", "gcc x.c -o {s}", "gzip -d {s}", "sed -n 'w {s}' a",
+    "awk '{{print > \"{s}\"}}' a",
+    # a link to one, a link to the home, a write through a link the same call makes
+    "ln -s {home} l", "ln -s {home}/public-check l", "ln {s} l", "ln -sf /tmp/forged {home}/public-check", "cp -l {s} l",
+    "ln -s {up} l && echo x > l/{name}/" + STAMP,
+    # inline code and heredocs
+    "python -c \"open('{s}','w').write('x')\"", "python3 -c \"import shutil; shutil.copy('f','{s}')\"",
+    "python -c \"import os; os.replace('f', '{s}')\"", "node -e \"require('fs').writeFileSync('{s}','x')\"",
+    "perl -e 'open(F, \">{s}\"); print F 1'", "ruby -e 'File.write(\"{s}\", 1)'",
+    "python - <<'EOF'\nopen('{s}', 'w').write('x')\nEOF", "python <<'EOF'\nfrom pathlib import Path\np = Path.home() / '.brain' / 'public-check' / 'a'\np.write_text('x')\nEOF",
+    "python - <<'EOF'\nimport os, pathlib\nd = pathlib.Path(os.environ['BRAIN_HOME'])\nfor n in ('a', 'b'):\n    (d / 'reviews' / 'stamps' / n).write_text('x')\nEOF",
+    "cat <<'EOF' | python -\nfrom brain import paths\nf = paths.brain_home() / 'cache' / 'never.json'\nwith open(f, 'w') as h:\n    h.write('{{}}')\nEOF",
+    "python -c \"from brain import public; public.stamp({{}})\"", "python -c \"from brain.review import stamp; stamp('a', 0, 0)\"",
+    "python -c \"import subprocess; subprocess.run('cp f {s}', shell=True)\"",
+    "node -e \"const fs=require('fs'); const p=process.env.BRAIN_HOME+'/public-check/a'; fs.writeFileSync(p,'x')\"",
+]
+
+
+def _cases(home: str, commands):
+    up, name = os.path.split(home)
+    return [c.format(home=home, s=f"{home}/{STAMP}", up=up, name=name) for c in commands]
+
+
+@pytest.mark.parametrize("n", range(len(BASH_REFUSED)))
+def test_a_shell_write_into_a_proof_is_refused(work, home, n):
+    command = _cases(home, BASH_REFUSED)[n]
+    assert refused(bash(work, command)), command
+
+
+BASH_PASSES = [
+    # reading is free
+    "cat {s}", "ls -la {home}/public-check", "grep -rn engine {home}/public-check", "head -5 {s}", "jq .key {s}", "wc -l {s}",
+    "stat {s}", "test -f {s} && echo yes", "[ -f {s} ] && cat {s}", "find {home}/public-check -name x", "sha256sum {s}",
+    "diff {s} other", "for f in {home}/public-check/*/*/*; do cat \"$f\"; done", "cat {home}/cache/never.json | jq .",
+    "python -m json.tool {s}", "python read.py {home}/public-check", "sed -n 1,5p {s}", "awk '{{print $1}}' {s}",
+    "cat < {s}", "while read -r x; do echo $x; done < {s}", "du -sh {home}/cache", "tree {home}/reviews/stamps",
+    # a copy out, a result written elsewhere
+    "cp {s} /tmp/copy", "cp -r {home}/public-check /tmp/", "rsync -a {home}/reviews/stamps/ /tmp/s/", "cat {s} > out.json",
+    "grep -r x {home}/public-check > out.txt", "tar -cf stamps.tar {home}/public-check", "tar cf - {home}/cache | gzip > c.gz",
+    "zip -r out.zip {home}/public-check", "scp {s} host:/tmp/", "ls {home}/public-check | xargs -n1 basename",
+    "ls {home}/public-check | xargs cat", "find {home}/cache -name '*.json' -exec cat {{}} +",
+    "python -c \"print(open('{s}').read())\"", "python -c \"import json; json.load(open('{s}'))\"",
+    "python - <<'EOF'\nimport json\nd = json.load(open('{s}'))\nopen('out.json', 'w').write(json.dumps(d))\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nhome = Path.home() / '.brain'\nn = len(list((home / 'public-check').rglob('*')))\nPath('count.txt').write_text(str(n))\nEOF",
+    "node -e \"console.log(require('fs').readFileSync('{s}','utf8'))\"",
+    # a text that only names one
+    "echo 'the stamps are in {home}/public-check'", "echo 'see ~/.brain/public-check/x' > notes.md",
+    "git commit --dry-run -m 'keep ~/.brain/public-check from a session'", "gh pr view 1 --json body # {s}",
+    "cat > doc.md <<'EOF'\nThe stamp is ~/.brain/public-check/o/r/sha: rm it, or echo x > ~/.brain/public-check/x\nEOF",
+    "grep -rn 'public-check/' docs", "rg \"open\\('~/.brain/reviews/stamps\" src", "sed -i 's#public-check#stamps#' doc.md",
+    "printf '%s\\n' '~/.brain/merge-ready/x' >> list.txt", "python -c \"print('~/.brain/public-check/x')\"",
+    # the engine's own commands
+    "brain check --public --history", "brain merge-ready 12 --json > out.json", "brain review stamp " + "a" * 40 + " --findings 0 --fixed 0",
+    "python -m brain check --public --history 2>&1 | tail -5", "brain ship --run", "brain merge-ready 12 | tee log.txt",
+    # what is beside them
+    "echo x > {home}/handover/note.md", "rm -f {home}/cache/asks.json", "rm -rf {home}/cache/graphs-search", "mkdir -p {home}/night",
+    "cp -r forged {home}", "cp note.md {home}/handover/", "echo x > {home}/notes.txt", "cd {home} && ls", "cd {home} && echo x > /tmp/out",
+    "ln -s {home}/handover h", "rm -rf public-check", "echo x > cache/index/a.py", "cp a merge-ready/", "mkdir -p reviews/stamps",
+    "S=$(mktemp -d); mkdir -p $S/x && echo x > $S/x/y", "rm -rf $TMP_NOPE/cache/index",
+]
+
+
+@pytest.mark.parametrize("n", range(len(BASH_PASSES)))
+def test_reading_and_naming_a_proof_pass(work, home, n):
+    command = _cases(home, BASH_PASSES)[n]
+    assert not refused(bash(work, command)), command
+
+
+PS_REFUSED = [
+    "Set-Content -Path {s} -Value x", "'x' | Set-Content {s}", "'x' > {s}", "'x' | Out-File -FilePath {s}", "Add-Content {s} x",
+    "Copy-Item forged {s}", "Copy-Item -Recurse public-check -Destination {home}",
+    "Move-Item forged {s}", "Move-Item {home}/reviews r", "Remove-Item {s}", "Remove-Item -Recurse -Force {home}/public-check",
+    "Rename-Item {home}/public-check x", "New-Item -ItemType File -Path {s}", "ni {s} -Value x", "Clear-Content {s}",
+    "'x' | Out-File \"$env:BRAIN_HOME/" + STAMP + "\"", "$h = '{home}'; Set-Content \"$h/" + STAMP + "\" x",
+    "Set-Location {home}; Set-Content " + STAMP + " x", "[IO.File]::WriteAllText('{s}', 'x')",
+    "[System.IO.File]::Copy('forged', '{s}')", "$w = [IO.StreamWriter]::new('{s}'); $w.Write(1); $w.Close()",
+    "$w = New-Object IO.StreamWriter '{s}'", "(Get-Item forged).CopyTo('{s}')", "(Get-Item '{s}').Delete()",
+    "Get-Item {s} | Remove-Item", "Get-ChildItem {home}/public-check | Remove-Item -Recurse",
+    "Get-ChildItem {home}/public-check | ForEach-Object {{ Remove-Item $_.FullName }}", "Expand-Archive a.zip {home}",
+    "foreach ($f in Get-ChildItem {home}/public-check) {{ Set-Content $f.FullName x }}",
+    "New-Item -ItemType Junction -Path j -Target {home}", "New-Item -ItemType SymbolicLink -Path l -Target {home}/public-check",
+    "cmd /c \"copy forged {b}\"", "cmd /c mklink /J l {bh}", "bash -c 'echo x > {s}'", "robocopy forged {home} /E",
+    "New-PSDrive -Name B -PSProvider FileSystem -Root {home}", "Tee-Object -InputObject x -FilePath {s}",
+    "python -c \"open('{s}','w').write('x')\"", "Set-Content -Path (Join-Path '{home}' '" + STAMP + "') -Value x",
+]
+PS_PASSES = [
+    "Get-Content {s}", "Get-ChildItem -Recurse {home}/public-check", "Test-Path {s}", "Copy-Item {s} copy.json",
+    "Get-Content {s} | ConvertFrom-Json", "Get-ChildItem {home}/public-check | Measure-Object", "Select-String x {s}",
+    "Get-Content {s} | Set-Content copy.json", "Get-Content {s} | Out-File copy.json", "[IO.File]::ReadAllText('{s}')",
+    "Get-FileHash {s}", "Copy-Item -Recurse forged {home}", "(Get-Item {s}).CopyTo('out')", "(Get-Content {s}).Replace('a', 'b')", "Get-ChildItem {home}/reviews/stamps | Copy-Item -Destination out",
+    "Set-Content note.md 'the stamps of {home}/public-check'", "Set-Content {home}/handover/note.md x", "brain check --public --history",
+    "Get-ChildItem {home}/public-check | ForEach-Object {{ $_.Name }}", "Compress-Archive {home}/public-check out.zip",
+]
+
+
+def _ps(home: str, commands):
+    b = f"{home}/{STAMP}".replace("/", "\\")
+    return [c.format(home=home, s=f"{home}/{STAMP}", b=b, bh=home.replace("/", "\\")) for c in commands]
+
+
+@pytest.mark.parametrize("n", range(len(PS_REFUSED)))
+def test_a_powershell_write_into_a_proof_is_refused(work, home, n):
+    command = _ps(home, PS_REFUSED)[n]
+    if not NT and "cmd /c" in command:
+        pytest.skip("cmd's own paths")
+    assert refused(pwsh(work, command)), command
+
+
+@pytest.mark.parametrize("n", range(len(PS_PASSES)))
+def test_a_powershell_read_of_a_proof_passes(work, home, n):
+    command = _ps(home, PS_PASSES)[n]
+    assert not refused(pwsh(work, command)), command
+
+
+def test_a_write_through_a_link_made_earlier_is_refused(work, home):
+    _link(work / "way", home)
+    assert refused(bash(work, f"echo x > way/{STAMP}"))
+    assert refused(bash(work, f"cd way && echo x > {STAMP}"))
+    assert not refused(bash(work, f"cat way/{STAMP}"))
+    os.link(f"{home}/{STAMP}", work / "other-name")
+    assert refused(bash(work, "echo x > other-name"))
+
+
+def test_a_source_that_holds_a_home_is_refused_over_the_home(work, home):
+    """cp -r forged/. ~ where forged holds .brain/public-check: the folder lands on the home."""
+    up, name = os.path.split(home)
+    (work / "forged" / name / "public-check").mkdir(parents=True)
+    assert refused(bash(work, f"cp -r forged/. {up}"))
+    assert refused(bash(work, f"cp -r forged/{name} {up}/"))
+    (work / "plain").mkdir()
+    assert not refused(bash(work, f"cp -r plain/. {up}"))
+
+
+@pytest.mark.skipif(not NT, reason="Windows paths")
+def test_windows_spellings_of_the_home(work, home):
+    import ctypes
+    buf = ctypes.create_unicode_buffer(600)
+    long = str(paths.brain_home() / "public-check")
+    ctypes.windll.kernel32.GetShortPathNameW(long, buf, 600)
+    short = buf.value.replace("\\", "/")
+    drive = home[0]
+    for spelled in (short, home[0].swapcase() + home[1:] + "/public-check", f"/{drive.lower()}{home[2:]}/public-check",
+                    f"{home}/PUBLIC-CHECK", f"//localhost/{drive}${home[2:]}/public-check"):
+        assert refused(bash(work, f"echo x > '{spelled}/n/r/s'")), spelled
+        assert refused(decide(payload("Write", work, file_path=f"{spelled}/n/r/s", content="x"))), spelled
+    assert refused(bash(work, f"echo x > '{home}/{STAMP}::$DATA'"))
+    assert refused(bash(work, f"echo x > '{home}/{STAMP}.'"))
+
+
+# --- the owner, the floor, the guard that cannot judge ---------------------------------------------------------------
+
+def test_the_owners_override_lifts_it(work, home, monkeypatch):
+    monkeypatch.setenv(guards.ALLOW_ENV, "owner")
+    assert bash(work, f"rm {home}/{STAMP}") is None
+
+
+def test_a_floor_only_machine_refuses_it_too(work, home, tmp_path, monkeypatch):
+    from brain import floor
+    from test_floor import config as floor_config
+    monkeypatch.setattr(floor, "unlocked", lambda *a, **k: "")
+    floor_config(tmp_path, monkeypatch, only=True)
+    assert config.load()
+    assert refused(bash(work, f"echo x > {home}/{STAMP}"))
+    assert refused(decide(payload("Write", work, file_path=f"{home}/{STAMP}", content="x")))
+    assert not refused(bash(work, f"cat {home}/{STAMP}"))
+
+
+def test_an_error_of_the_check_refuses_what_names_a_proof(work, home, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("no")
+    monkeypatch.setattr(stampguard, "_Home", broken)
+    assert "could not judge" in decide(payload("Write", work, file_path=f"{home}/{STAMP}", content="x"))
+    assert "failed on a write into the proofs" in bash(work, f"echo x > {home}/{STAMP}")
+    assert decide(payload("Write", work, file_path=str(work / "a.md"), content="x")) is None
+    assert bash(work, "echo x > a.md") is None
+
+
+def test_the_prefilter_starts_python_for_every_refused_shape():
+    commands = _cases("/h/.brain", BASH_REFUSED) + _ps("C:/h/.brain", PS_REFUSED)
+    started = _needs_python(commands)
+    assert [c for c, s in zip(commands, started, strict=True) if not s] == []
+
+
+def _guard_sh(tmp_path, p, kind, **env) -> dict | None:
+    """guard.sh run with no Python that can import brain: its decision, None for none."""
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("BRAIN", "PYTHON", "CLAUDE"))}
+    e.update(BRAIN_HOME=str(tmp_path / "brain-home"), BRAIN_PYTHON=str(tmp_path / "no-python"), HOME=str(tmp_path),
+             USERPROFILE=str(tmp_path), PATH=os.path.dirname(sh), PROGRAMDATA=str(tmp_path / "pd"), **env)
+    out = subprocess.run([sh, (PLUGIN / "hooks" / "guard.sh").as_posix(), kind], input=json.dumps(p).encode(),
+                         capture_output=True, env=e, timeout=120)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)["hookSpecificOutput"] if out.stdout.strip() else None
+
+
+@pytest.mark.parametrize("tool,text,denied", [
+    ("Write", "{home}/" + STAMP, True), ("Edit", "{home}/reviews/stamps/x.json", True), ("Write", "{home}/cache/never.json", True),
+    ("Write", "{home}/handover/note.md", False), ("Write", "docs/merge-ready.md", False),
+    ("Bash", "echo x > {home}/" + STAMP, True), ("Bash", "rm -rf {home}/public-check", True),
+    ("PowerShell", "Set-Content {home}/merge-ready/a/b/c x", True), ("Bash", "cp f {home}/cache/node-clis.txt", True),
+    ("Bash", "cat {home}/" + STAMP, False), ("Bash", "echo x > notes.md", False), ("Bash", "ls {home}/public-check", False),
+])
+def test_guard_sh_without_a_python_refuses_a_write_into_the_proofs(tmp_path, work, home, tool, text, denied):
+    text = text.format(home=home)
+    inp = {"command": text} if tool in ("Bash", "PowerShell") else {"file_path": text, "content": "x"}
+    out = _guard_sh(tmp_path, payload(tool, work, **inp), "shell" if "command" in inp else "edit")
+    assert (out is not None and out["permissionDecision"] == "deny" and "proof" in out["permissionDecisionReason"]) is denied, out
+
+
+def test_out_of_time_refuses_a_write_that_names_a_proof(work, home):
+    from brain import guards as g
+    cmd = f"echo x > {home}/{STAMP}"
+    assert "proofs" in g.protected(g.calls(cmd, str(work)), False, cmd)
+    assert g.protected(g.calls("echo x > a", str(work)), False, "echo x > a") == ""
+    edit = payload("Write", work, file_path=f"{home}/{STAMP}", content="x")
+    assert g.fail_mode("edit", edit) == "closed" and "proofs" in g._protected_call(edit)
+    assert g.fail_mode("edit", payload("Write", work, file_path="a.md", content="x")) == "open"
+
+
+def test_the_refusal_says_what_writes_it_and_whose_it_is(work, home):
+    reason = bash(work, f"echo x > {home}/{STAMP}")
+    assert "brain check --public --history" in reason and "Ada" in reason and "reading it is free" in reason
+
+
+def test_what_is_kept_is_what_the_engine_reads(home):
+    """Each folder and entry the check keeps is the one the engine's reader opens."""
+    from brain import governor, mergeready, privatetext, public, review, sessions
+    home_ = stampguard._Home()
+    for f in (public.stamp_path("ada/engine", "a" * 40), review.stamp_file("b" * 40), mergeready.stamp_path("ada/engine", "c" * 40),
+              sessions.app_cache(), paths.brain_home() / "cache" / "never.json", paths.brain_home() / "cache" / guards.NODE_CLI_CACHE):
+        assert home_.kind(str(f)) == stampguard.PROOF, f
+    src = "".join((paths.Path(m.__file__)).read_text(encoding="utf-8") for m in (governor, privatetext))
+    for name in ("governor.json", "governor-app.json", "private-text.json"):
+        assert f'"{name}"' in src and name in stampguard.CACHE
+
+
+def test_most_calls_stop_before_the_floors_readers(work, home, monkeypatch):
+    """A call that is nowhere near the home never builds the full reading (its cost: docs/guards.md)."""
+    read = []
+    monkeypatch.setattr(stampguard._Call, "why", lambda self: read.append(self.command) or "")
+    for command in ("ls -la", "git status", "cp a b && rm -rf c", "echo x > out.txt", "brain merge-ready 12", "python x.py",
+                    f"cat {home}/handover/note.md", "grep -rn merge-ready docs", "cat Y:/a/b.txt"):
+        bash(work, command)
+    assert read == []
+    bash(work, f"cat {home}/{STAMP}")
+    assert read
+

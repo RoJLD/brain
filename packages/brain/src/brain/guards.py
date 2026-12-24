@@ -5230,7 +5230,14 @@ def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, comma
         g = gestures.match(words)
         if g is not None and (g.guard == "always" or gestures.strict()):
             return f"an owner's gesture ({g.name})"
-    return ""
+    from . import stampguard
+    return stampguard.PROTECTED if stampguard.named(command) else ""
+
+
+def _protected_edit(tool: str, inp: dict) -> str:
+    """protected for a tool edit: one whose path names a proof of the brain's home (brain.stampguard), else ''."""
+    from . import stampguard
+    return stampguard.PROTECTED if stampguard.named(str(inp.get(EDIT_TOOLS[tool]) or ""), edit=True) else ""
 
 
 UNREAD = "a shell call the guard could not read (it may commit, push or run an owner's gesture)"
@@ -5247,6 +5254,8 @@ def _protected_call(payload: dict) -> str:
             return "a session's Remote Control or permission mode"
         if SCHEDULED_TOOL.match(tool):
             return "a scheduled task (the desktop app's tool)"
+        if tool in EDIT_TOOLS:
+            return _protected_edit(tool, inp)
         if not _is_shell(payload):
             return ""
         command = inp.get("command") or ""
@@ -5412,7 +5421,8 @@ def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = N
         return "closed"
     tool = str(payload.get("tool_name") or "")
     inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-    if RC_TOOL.match(tool) or session_setting(tool, inp) or SCHEDULED_TOOL.match(tool):
+    if RC_TOOL.match(tool) or session_setting(tool, inp) or SCHEDULED_TOOL.match(tool) or (
+            tool in EDIT_TOOLS and _protected_edit(tool, inp)):
         return "closed"
     egress_fail = _egress_fail(tool, inp, guards_cfg or {})
     if not cat:
@@ -5632,6 +5642,9 @@ def refusals(payload: dict, strict: bool = False):
         if hit and (not only or hit[0] == "override"):
             yield "owner", *hit
         t = time.perf_counter()
+        yield from _proofs(tool, inp, cwd, strict)
+        _step("owner:proofs", t)
+        t = time.perf_counter()
         reason = floorguard.check_files(tool, inp, [], cwd, fl, cfg.file, anchor_file=anchor and anchor.file) \
             if floorguard else None
         _step("floor:config", t)
@@ -5671,16 +5684,19 @@ def refusals(payload: dict, strict: bool = False):
     _protect(guarded)
     _mark(run_category(cmds, powershell, command))
     shell = "ps" if powershell else "bash"
+    from . import stampguard   # the proofs of the brain's home; it imports this module
     floor_checks = (("floor", "config", lambda: floorguard.check_files(tool, inp, cmds, cwd, fl, cfg.file, command,
                                                                         anchor and anchor.file)),
                     ("floor", None, lambda: floorguard.check_floor(cmds, fl, command, shell))) if floorguard else ()
     checks = ((("owner", "override", lambda: check_override(cmds, powershell, command)),
+               ("owner", "override", lambda: stampguard.check(tool, inp, cwd, cmds, command, powershell)),
                ("owner", tokenguard.CHECK, lambda: tokenguard.check(tool, inp, cwd, cmds, command, powershell)),
                ("public", "config", lambda: check_config(cmds)), ("secrets", "secrets", lambda: check_secrets(cmds)))
               if only else
               (("production", "git", lambda: check_production(tool, inp, cmds, cwd)),
                ("production", "shell-write", lambda: check_shell_writes(cmds, powershell)),
                ("owner", None, lambda: check_owner(tool, inp, cmds, cwd, powershell, command)),
+               ("owner", "override", lambda: stampguard.check(tool, inp, cwd, cmds, command, powershell)),
                ("owner", tokenguard.CHECK, lambda: tokenguard.check(tool, inp, cwd, cmds, command, powershell)),
                ("power", None, lambda: check_power(cmds, powershell, command)),
                ("search", "root", lambda: check_search(cmds, powershell, command)),
@@ -5772,6 +5788,21 @@ def _egress_warning(payload: dict, hit) -> list[str]:
         return []
     _record(payload, "egress", hit[0], "warned", hit[1])
     return [f"Egress warning: {hit[1]}."]
+
+
+def _proofs(tool: str, inp: dict, cwd: str, strict: bool):
+    """The owner guard's check on the proofs of the brain's home (brain.stampguard) on a tool edit: its refusal, else
+    nothing; an error refuses an edit whose path names one, and any edit under ``strict``."""
+    from . import stampguard
+    try:
+        hit = stampguard.check(tool, inp, cwd)
+    except Exception as exc:
+        _log("owner", exc)
+        if strict or _protected_edit(tool, inp):
+            yield "owner", "override", f"the owner guard could not judge the call ({type(exc).__name__})", None
+        return
+    if hit:
+        yield "owner", *hit
 
 
 def _token(run, strict: bool):
