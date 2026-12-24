@@ -8,6 +8,8 @@ run merged, read from the queue, but a revert, which delivers nothing:
 - **the store** is the planning store of the registered project whose repo it is, its host's for a hosted project
   (brain.hosted), the registering brain's for one that has no store; no such project or store on this machine, or a
   pull request of the planning repo itself (it records what others delivered): nothing;
+- **who reads it**: in an agent's session, no store nor item of the personal sphere (brain.neighbours.shown), and
+  nothing at all when that cannot be told;
 - **what it names**: the items of its changelog fragments and its title (brain.closemerged.items_of). They are left out,
   and their titles count with its own as what it delivers;
 - **the neighbours** are brain.neighbours.closest's first three. Close is not delivered: a reader says which, and
@@ -86,7 +88,8 @@ def lines(done: list[dict]) -> list[str]:
             if store is None:
                 continue
             if store not in read:
-                read[store] = {i: n for i, (_, n) in graph.node_index(store).items()}
+                may = neighbours.shown(store)   # None: a store this caller does not see
+                read[store] = {i: n for i, (_, n) in graph.node_index(store).items() if may(n)} if may else {}
             out += of(e, top, read[store])
     except Exception:  # noqa: BLE001 - a hint after the merges: they stand, and the run's own report says them
         return out

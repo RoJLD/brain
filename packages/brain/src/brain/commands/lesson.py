@@ -54,7 +54,7 @@ def cmd_lesson(args, root: Path) -> int:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
     _lesson_said(sub_cmd, out)
-    for line in neighbours.of_new(store, out["filed"]) if out.get("filed") else []:
+    for line in neighbours.of_new(store, out["filed"], root) if out.get("filed") else []:
         print(line)
     return 0
 

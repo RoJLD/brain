@@ -44,10 +44,11 @@ USAGE = """\
                  skipped and listed as claimed (seat, lot, until when), a stale claim named with its --break line,
                  claims that cannot be read said (the plan degraded; --json: claims); the PRs merged without their
                  review round (brain review-owed; --json: review_owed); the open items, in a wave or in none, that look
-                 finished, shown and never closed here: delivered, to close (the release their blocker waits for is
-                 pinned and holds the PR they record, or that PR is merged and they wait on nothing; none with
-                 props.left or props.open), then to look at (a brainstorm whose answers are recorded, a parent whose
-                 props.lots are all closed: as often wrong as right) (brain.deaditems; --json: delivered, look_at);
+                 finished, shown and never closed here: delivered, to close (the release their blocker waits for,
+                 its start shown, is pinned and holds the PR they record, or that PR is merged and they wait on
+                 nothing; one doubt keeps an item out), then to look at (a brainstorm whose answers are recorded, a
+                 parent whose props.lots are all closed: as often wrong as right; none with props.left)
+                 (brain.deaditems; --json: delivered, look_at);
                  last, the questions sessions
                  asked {owner} in the last 7 days, live or archived, still unanswered (brain.asks; --json:
                  session_asks); the items, in a wave or in none, whose last prerequisite was met in the last 3 days
@@ -99,6 +100,19 @@ def _every_repo(args, root: Path, scope) -> list[tuple[str, Path]]:
             return []
     own = of(lambda: scope.repos if scope.hosted else projects.repos_of(_project(args, root)))
     return own + [r for p in projects.load(root).values() for r in of(lambda p=p: projects.repos_of(p))]
+
+
+def _may_show(groups: list[list[dict]], nodes: dict[str, dict], store: Path, root: Path) -> list[list[dict]]:
+    """The rows of each group this caller may be shown (brain.neighbours.shown: no item of the personal sphere in an
+    agent's session); none when that cannot be told. Nothing is loaded for no row."""
+    if not any(groups):
+        return groups
+    from .. import neighbours
+    try:
+        may = neighbours.shown(store, root)
+    except Exception:  # noqa: BLE001 - a doubt shows nothing, and never fails the command
+        may = None
+    return [[r for r in rows if may and may(nodes[r["id"]])] for rows in groups]
 
 
 def _typed(scope, root: Path, repos: list, errors: list[str]) -> tuple[list, object]:
@@ -193,9 +207,10 @@ def cmd_next(args, root: Path) -> int:
     owed = reviewowed.rows(mine)   # merged without their review round (wi-brain-post-merge-review-queue)
     named = set(merged[0].get("items") or {})  # « merged, to close », under the wave's head, says those already
     whose = kinds or typologies.Kinds(scope.lifecycle)   # kinds is None when no merge was read
-    done = [r for r in deaditems.delivered(mine, gate, lambda: _every_repo(args, root, scope), whose, pl.nodes)
-            if r["id"] not in named]
-    maybe = deaditems.look_at(mine, named | {r["id"] for r in done}, whose, pl.nodes)
+    done = deaditems.delivered(mine, gate, lambda: _every_repo(args, root, scope), whose, pl.nodes,
+                               named | deaditems.waiting(pl), rep["owner"])
+    maybe = deaditems.look_at(mine, named | {r["id"] for r in done} | {i for i in mine if pl.held(i)}, whose, pl.nodes)
+    done, maybe = _may_show([done, maybe], mine, store, root)
     asked = queue.session_asks(queue.DAYS)   # the sessions' unanswered questions (wi-brain-queue-session-asks)
     if args.json:
         print(json.dumps(rep | {"lots": wp.as_dict() if wp else None, "forecast": fc, "merged": merged[0] or None,

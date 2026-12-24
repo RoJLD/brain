@@ -6,7 +6,7 @@ from argparse import Namespace
 
 import pytest
 
-from brain import graph, mergednear, projects, ship
+from brain import agenda, graph, mergednear, projects, scopes, ship
 from brain.commands import ship as command
 
 
@@ -80,6 +80,36 @@ def test_a_failure_is_silent_and_the_run_keeps_its_answer(world, monkeypatch, ca
     monkeypatch.setitem(sys.modules, "brain.mergednear", None)   # its import refused
     monkeypatch.delattr("brain.mergednear")
     assert command._run(args) == 0
+
+
+def test_an_agents_session_is_shown_no_title_of_the_personal_sphere(world, tmp_path, make_repo, monkeypatch):
+    make_repo("garden", {
+        "notes/graph/schema.yaml": "node_types: [WorkItem]\n",
+        "notes/graph/nodes/work.yaml":
+            "- {id: wi-ill, type: WorkItem, status: todo, title: \"My doctor says the cart's wheel turns my back\"}\n"})
+    make_repo("fence", {"a": "1\n"})
+    work = tmp_path / "lab" / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8") + "- {id: wi-sad, type: WorkItem, status: todo, title: \"The "
+                    "cart's wheel turns and I cry\", props: {repo: diary}}\n", encoding="utf-8")
+    (tmp_path / "projects.yaml").write_text(
+        "lab:\n  root: lab\n  parent: pro\n  stores: [notes/graph]\n  repos: [., ../motor]\n"
+        "garden:\n  root: garden\n  parent: personal\n  stores: [notes/graph]\n  repos: [., ../fence]\n"
+        "diary:\n  root: diary\n  parent: personal\n  backlog: {in: lab, where: {repo: diary}}\n", encoding="utf-8")
+    (tmp_path / "scopes.yaml").write_text("v: 1\nscopes:\n  pro: {type: sphere, title: Work}\n"
+                                          "  personal: {type: sphere, title: Personal}\n", encoding="utf-8")
+    monkeypatch.setenv(scopes.ENV, str(tmp_path / "scopes.yaml"))
+    world[2] |= {"repo": "acme/fence", "dir": str(tmp_path / "fence"), "status": "merged"}
+    monkeypatch.chdir(tmp_path / "lab")
+    both = [*done(7), *done(8, repo="acme/fence")]
+    assert {"wi-squeak", "wi-ill", "wi-sad"} <= set(" ".join(mergednear.lines(both)).split())   # the owner's terminal
+    monkeypatch.setenv("CLAUDECODE", "1")
+    out = " ".join(mergednear.lines(both))
+    assert "wi-squeak" in out and "wi-ill" not in out and "wi-sad" not in out
+
+    def broken(*a, **k):
+        raise ValueError("garden cannot be told")
+    monkeypatch.setattr(agenda, "unseen", broken)
+    assert mergednear.lines(both) == []                                       # in doubt, nothing
 
 
 def test_a_revert_delivers_nothing(world):

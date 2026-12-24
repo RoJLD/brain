@@ -2,7 +2,8 @@
 
 ``brain item add`` and a lesson that becomes an item (``brain lesson add`` and ``seen``, ``brain lint lessons
 --propose``) print the :data:`FIRST` open work items whose titles are closest to the new one. Nothing is refused nor
-linked: a neighbour is most often a parent, a sibling or the next step, and the reader says which.
+linked: a neighbour is most often a parent, a sibling or the next step, and the reader says which. An agent's session is
+shown no title of the personal sphere (:func:`shown`).
 
 **Close**: the cosine of the two titles' content words (brain.lint.words), each word weighted by how rare it is among
 the open items' titles; two titles that share fewer than :data:`MIN_SHARED` words are not close. Over the doubles a
@@ -15,7 +16,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from . import graph, lint, waves
 
@@ -57,15 +58,43 @@ def rows(found: list[tuple[float, dict]]) -> list[str]:
     return out
 
 
-def of_new(store: Path, nid: str) -> list[str]:
-    """What the command that wrote the item ``nid`` prints of its neighbours; [] when it has none or is not open. A
-    store that cannot be read says so on its line: the item is written already."""
+def shown(store: Path, root: Path | None = None) -> Callable[[dict], bool] | None:
+    """Whether this caller may be shown a node of ``store``, None for no node at all: an agent's session sees neither a
+    store of the personal sphere nor the items a project of it keeps in another's (brain.agenda ``unseen``), those that
+    its slice alone describes in whatever store; by the registry of ``root`` and by the brain's own, when the project
+    acted on holds one too. Raises when that cannot be told: the caller then says nothing."""
+    from . import agenda
+    slices = []
+    for at in dict.fromkeys((root, None)):
+        without = agenda.unseen(at)
+        if agenda._left_out(store, without):
+            return None
+        slices += agenda.slices(without.names, at) if without.names else []
+
+    def may(node: dict) -> bool:
+        try:
+            return not any(s.scope.keep(node) for s in slices)
+        except Exception:  # noqa: BLE001 - a doubt hides it
+            return False
+    return may
+
+
+def of_new(store: Path, nid: str, root: Path | None = None) -> list[str]:
+    """What the command that wrote the item ``nid`` prints of its neighbours; [] when it has none, is not open, or when
+    who may see them cannot be told (:func:`shown`; ``root``: the brain's). A store that cannot be read says so on its
+    line: the item is written already."""
+    try:
+        may = shown(store, root)
+    except Exception:  # noqa: BLE001 - a doubt about who sees a title shows none, and names nothing
+        return []
+    if may is None:
+        return []
     try:
         nodes = {i: n for i, (_, n) in graph.node_index(store).items()}
         node = nodes.get(nid) or {}
         if node.get("type") != "WorkItem" or node.get("status") not in waves.OPEN:
             return []
-        found = closest(nodes.values(), _title(node), {nid})
+        found = closest(filter(may, nodes.values()), _title(node), {nid})
     except Exception as exc:  # noqa: BLE001 - a hint: it never fails the command whose item is written
         return [f"close to it: not read ({type(exc).__name__}: {' '.join(str(exc).split())[:120]})"]
     if not found:

@@ -5,3 +5,4 @@ section: Added
   born, never refused.
 - `brain ship --run`, once its run is over, prints the three open items closest to each pull request it merged that the
   pull request does not name: work delivered under another item's name. Silent without a planning store.
+  Neither shows an agent's session a title of the personal sphere.

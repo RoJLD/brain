@@ -103,7 +103,7 @@ def cmd_item(args, root: Path) -> int:
             print(f"worktree: brain close {node['id']} --pr \"{last}\" --write removes the PR's merged worktree and "
                   "branch once it is merged (the item stays closed; cd out of the worktree first)")
     if args.item_cmd == "add" and args.type == "WorkItem":
-        _after_add(args, store, node)
+        _after_add(args, root, store, node)
     return 0
 
 
@@ -193,11 +193,11 @@ def cmd_clauses(args, root: Path) -> int:
     return 0
 
 
-def _after_add(args, store: Path, node: dict) -> None:
+def _after_add(args, root: Path, store: Path, node: dict) -> None:
     """A new WorkItem's hints: the open items closest to it (brain.neighbours: is it already there?); the line that
     sizes it when it has no size; then the milestone the signals suggest and its priority, each written as a proposal
     when it was given none (brain.milestones.suggest, brain.priorities.propose_new), after its edges are written."""
-    for line in neighbours.of_new(store, node["id"]):
+    for line in neighbours.of_new(store, node["id"], root):
         print(line)
     props = node.get("props") or {}
     if not props.get("size"):

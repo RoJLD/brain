@@ -103,7 +103,7 @@ def _lint_lessons(args, root: Path) -> int:
     print("\n".join(lessons.render_lint(found)))
     for nid in got["filed"]:
         print(f"  filed {nid} (priority_proposed); then brain sync and brain check")
-        for line in neighbours.of_new(store, nid):
+        for line in neighbours.of_new(store, nid, root):
             print(f"  {line}")
     for nid in got["linked"]:
         print(f"  linked to {nid}, an open item close to the lesson (led_to); then brain sync and brain check")

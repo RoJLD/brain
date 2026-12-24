@@ -5,7 +5,7 @@ import json
 
 from test_lessons import lstore  # noqa: F401 - the lessons store, a fixture
 
-from brain import cli, graph, neighbours
+from brain import agenda, cli, graph, neighbours, projects, scopes
 
 
 def item(nid, title, status="todo", kind="WorkItem"):
@@ -53,6 +53,46 @@ def test_a_neighbour_that_cannot_be_read_never_fails_the_command(store, capsys, 
     monkeypatch.setattr(neighbours, "closest", broken)
     assert cli.main(["--root", str(store.parents[1]), "item", "add", "wi-new", "--title", "Paint the shelf"]) == 0
     assert "close to it: not read (ValueError: no words)" in capsys.readouterr().out
+
+
+def test_an_agents_session_is_shown_no_title_of_the_personal_sphere(store, tmp_path, capsys, monkeypatch):
+    root = store.parents[1]
+    (root / "projects.yaml").write_text(
+        "lab:\n  root: .\n  parent: pro\n  stores: [notes/graph]\n"
+        "diary:\n  root: ../diary\n  parent: personal\n  backlog: {in: lab, where: {repo: diary}}\n", encoding="utf-8")
+    (tmp_path / "scopes.yaml").write_text("v: 1\nscopes:\n  pro: {type: sphere, title: Work}\n"
+                                          "  personal: {type: sphere, title: Personal}\n", encoding="utf-8")
+    monkeypatch.setenv(scopes.ENV, str(tmp_path / "scopes.yaml"))
+    monkeypatch.chdir(root)
+    graph.set_item(store, "wi-one", ["title=Doctor: paint the kitchen shelf", "repo=diary"])
+    graph.set_item(store, "wi-two", ["title=Paint the kitchen shelf in oak brown"])
+
+    def said(nid) -> str:   # each new item closed at once: the three places stay free for the two above
+        capsys.readouterr()
+        assert cli.main(["--root", str(root), "item", "add", nid, "--title", "Paint the kitchen shelf"]) == 0
+        out = capsys.readouterr().out
+        graph.set_item(store, nid, ["status=dropped"])
+        return out
+    out = said("wi-a")
+    assert "wi-two" in out and "Doctor" in out                                # the owner's own terminal
+    monkeypatch.setenv("CLAUDECODE", "1")
+    out = said("wi-c")
+    assert "wi-two" in out and "Doctor" not in out
+    own = tmp_path / "own.yaml"   # the brain's registry hosts diary; the project acted on holds one that does not
+    own.write_text((root / "projects.yaml").read_text(encoding="utf-8").replace("root: .\n", f"root: {root}\n"),
+                   encoding="utf-8")
+    (root / "projects.yaml").write_text("lab:\n  root: .\n  parent: pro\n", encoding="utf-8")
+    monkeypatch.setattr(projects, "registry_file", lambda at=None: root / "projects.yaml" if at == root else own)
+    out = said("wi-f")
+    assert "wi-two" in out and "Doctor" not in out
+
+    def broken(*a, **k):
+        raise ValueError("diary cannot be told")
+    monkeypatch.setattr(agenda, "slices", broken)
+    out = said("wi-d")
+    assert "close to it" not in out and "diary" not in out                    # in doubt, nothing, and no name
+    monkeypatch.setattr(agenda, "unseen", lambda root=None: scopes.Sphere(stores=frozenset({projects._norm(store)})))
+    assert "close to it" not in said("wi-e")                                  # a store that is not shown
 
 
 def test_a_long_title_is_cut_and_a_number_is_a_title():
