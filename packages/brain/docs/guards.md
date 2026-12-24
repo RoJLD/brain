@@ -489,10 +489,11 @@ Round 7 (the same classes, new spellings; on any machine with the floor on):
   code host's API writes of main's ref (`gh api` on `git/refs` or `merges`, short options glued or not; a GraphQL
   `updateRef`, `createRef`, `deleteRef`, `createCommitOnBranch` or `mergeBranch`) are refused.
 - **The checkout that holds config.json**: only reads run there (`brain.floor.CHECKOUT_SAFE`: reads, `fetch`,
-  `push` judged on its own, `worktree`, `branch`, `tag`; `git config` and `git remote` that only read), and a pull of
-  its upstream (`brain.floorenv.pull`): `git pull`, `git pull --ff-only`, `git pull origin refs/heads/main`, with
-  the options of `brain.floorenv.PULL_OPTS` only (`--ff-only`, `--ff`, `--no-ff`, `--rebase`, `--no-rebase`,
-  `--autostash`, `-q`, `-v`, `--stat`...; no strategy, interactive rebase, submodules or unrelated histories). The
+  `push` judged on its own, `worktree`, `branch`, `tag`, `merge-tree`; `git config` and `git remote` that only read),
+  and a pull of its upstream (`brain.floorenv.pull`): `git pull`, `git pull --ff-only`,
+  `git pull origin refs/heads/main`, with the options of `brain.floorenv.PULL_OPTS` only (`--ff-only`, `--ff`,
+  `--no-ff`, `--rebase`, `--no-rebase`, `--autostash`, `-q`, `-v`, `--stat`...; no strategy, interactive
+  rebase, submodules or unrelated histories). The
   pull is judged by what it brings, read from git's configuration when it is judged, whoever set it (`git branch
   -u`, `git push -u` from a worktree that shares the configuration): a branch checked out whose upstream is `main` or
   `master` of a remote whose URL is no local path (`file:`, a folder, a drive), and a remote and branch named by the
