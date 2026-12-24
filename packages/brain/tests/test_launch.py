@@ -1077,7 +1077,8 @@ def test_hooks_that_do_not_read_are_said_and_never_written_over(box):
     assert "to write" not in s["clones"].line and f.read_text(encoding="utf-8") == "mine\n"
 
 
-@pytest.mark.parametrize("where", ["global", "repo", "off"])
+@pytest.mark.parametrize("where", ["global", "repo", pytest.param("off", marks=pytest.mark.skipif(
+    os.name != "posix", reason="/dev/null is POSIX's"))])
 def test_a_hooks_folder_that_is_not_the_checkout_s_own_is_left_to_the_owner(box, where):
     """core.hooksPath: a folder every repo of the owner shares, one in the work tree, or none at all."""
     shared = box["tmp"] / "dotfiles"
@@ -1173,7 +1174,7 @@ def test_the_own_installer_s_checkout_hook_is_the_owner_s_to_put_in_the_engine_s
     s = launch._clones(ctx(box))
     assert s.state == state, s.line
     if state == "todo":
-        assert s.who == "owner" and "engine" in s.line and s.commands[0].endswith("install.ps1")
+        assert s.who == "owner" and "engine" in s.line and "install.ps1" in s.commands[0]     # quoted on Windows
         assert s.commands[1] == s.commands[0] + " -Apply"
 
 
