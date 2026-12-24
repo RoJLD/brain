@@ -1,7 +1,7 @@
 section: Added
 
 - A session's report says what it did with each item it names, read at zero token: `delivered` (a merged pull request it
-  opened, which it closed the item with or whose title names it; in doubt, never), `acted` (a `brain item` command wrote
+  opened, which it closed the item with or whose title ends with it, « … (wi-x) »; in doubt, never), `acted` (a `brain item` command wrote
   it, proven by the line the command prints), `assigned` (its brief names it, or it claimed it) or only `mentioned`. The
   items worked on come first and are never cut; the cut at 20 takes the mentioned ones first
   (`wi-brain-session-item-links`). A write by a sub-agent, one left to the background or a pull request the desktop app

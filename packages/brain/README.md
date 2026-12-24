@@ -1740,7 +1740,7 @@ waits on (a wrap-up marked blocked, a question), what comes next (the wrap-up's 
 and its recap.
 
 Each item of a report has a role (`brain.sessionwork`), read at zero token: **delivered** (a merged pull request the
-session opened: it closed the item with it, or its title names it), **acted** (a `brain item` write that succeeded),
+session opened: it closed the item with it, or its title ends with it, « … (wi-x) »), **acted** (a `brain item` write that succeeded),
 **assigned** (its brief names it, or it claimed it) or only **mentioned**. In doubt an item is acted, never delivered: a
 close whose `--pr` is a variable, or an item left to do, is not. « Merged » is the desktop app's word, or in the
 cockpit's detail the graph's. The items worked on come first and are never cut.
