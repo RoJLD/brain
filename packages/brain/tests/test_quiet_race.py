@@ -106,23 +106,16 @@ def test_what_is_not_summed_up_is_not_written_again(tmp_path, monkeypatch, fake)
 @pytest.mark.parametrize("step", ["read", "write"])
 def test_a_held_file_that_cannot_be_changed_is_said_and_stops_no_pass(tmp_path, monkeypatch, fake, step):  # noqa: F811
     cfg = _held_two(tmp_path, monkeypatch)
-    notify.send(dataclass_other(cfg), _other(), now=NOW)
+    # another project's, which stays: the file is written again, not removed
+    notify.send(cfg, notify.Message("other", "error", "alert of the other", host="pc", key="k9"), now=NOW)
 
     def refused(*a, **kw):
         raise PermissionError("in use")
-    if step == "write":
-        monkeypatch.setattr(stateio, "write_atomic", refused)
-    else:
-        _during_the_send(monkeypatch, lambda: monkeypatch.setattr(quiet.Path, "read_text", refused))
-    lines = quiet.release({"demo": projects.get("demo")}, now=LATER, env=ENV)
-    monkeypatch.undo()
+    with monkeypatch.context() as m:
+        if step == "write":
+            m.setattr(stateio, "write_atomic", refused)
+        else:
+            _during_the_send(m, lambda: m.setattr(quiet.Path, "read_text", refused))
+        lines = quiet.release({"demo": projects.get("demo")}, now=LATER, env=ENV)
     assert any("PermissionError" in ln and "again" in ln for ln in lines)
-
-
-def dataclass_other(cfg):
-    import dataclasses
-    return dataclasses.replace(cfg, project="other")
-
-
-def _other():
-    return notify.Message("other", "error", "alert of the other", host="pc", key="k9")
+    assert [r["key"] for r in quiet.held()] == ["k1", "k2", "k9"]   # as it was
