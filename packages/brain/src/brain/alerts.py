@@ -1183,7 +1183,7 @@ def checkouts(root: Path | None = None) -> Checkouts:
             spans = {_ckey(r.path) for r in projects.repos_of(q)}
             if q.root.is_dir() and _ckey(q.root) in spans:   # its root is one of its repos: it carries that checkout
                 owners.setdefault(_ckey(q.root), q.name)
-        except (projects.RepoError, OSError):   # its own turn says it (a share that does not answer, too)
+        except (ValueError, OSError):   # its own turn says it: a RepoError, another drive's path, a dead share
             continue
     return Checkouts(owners=owners)
 
@@ -1195,7 +1195,7 @@ def _unread_repo(r) -> dict | None:
     """The row of a repo that was not read. Its folder is not there (``absent``: a disk not mounted, a clone of another
     machine): it raises nothing, and says that nothing is known of the repo. Or it is under a ``.git``, and git did not
     answer (a slow disk, a repo it refuses). None for a folder in no repo."""
-    row = {"repo": r.name, "path": r.path.as_posix(), **({"guessed": True} if r.name == r.path.name.lower() else {})}
+    row = {"repo": r.name, "path": r.path.as_posix()}
     if not r.path.is_dir():
         return {**row, "error": ABSENT, "absent": True}
     held = any(os.path.lexists(d / ".git") for d in (r.path, *r.path.parents))
@@ -1714,7 +1714,11 @@ def _expired(p: projects.Project | None, c: dict, now: datetime) -> bool:
     (:func:`event_alerts`)."""
     if p is None or c.get("source") != "events" or _of_error(c["key"], c):
         return False
-    return not _told(_read_events(p.name, config(p).events, now, older=True).rows, c["key"], c.get("since"))
+    try:
+        extra = config(p).events
+    except AlertsError:   # broken since the reading, whose sends are being made
+        return False
+    return not _told(_read_events(p.name, extra, now, older=True).rows, c["key"], c.get("since"))
 
 
 def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run: bool = False,
@@ -1759,7 +1763,7 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
                 lines.append(f"{name}: {a['level']} {a['key']}: {outcome}")
             opened[a["key"]]["sent"] = outcome
             hist.append(_history(a, name, "open", now))
-        aged = 0
+        aged = waiting = 0
         for c in closed:
             missing = [] if dry_run or c.get("sent") != "delivered" else notify.unset(cfg, "info", env)
             unset.update(missing)
@@ -1770,6 +1774,9 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
                                                      f"resolved: {said}", c["key"], dry_run, now, env)
                        if c.get("sent") == "delivered" else "not sent (its alert was not delivered)")
             lines.append(f"{name}: {word} {c['key']}: {outcome}")
+            if outcome.startswith("not sent: "):   # its notify: cannot be used: closed, and said, once it can
+                opened[c["key"]], aged, waiting = prev[c["key"]], aged - (word == "expired"), waiting + 1
+                continue
             hist.append(_history({**c, "level": c.get("level") or "info", "message": said}, name, "resolved", now))
         if not dry_run:
             for ev in hist:
@@ -1778,8 +1785,9 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
                 except (ValueError, OSError) as exc:   # the sends are made: the state below must say so
                     lines.append(f"{name}: {ev['key']}: not in the history: {exc}")
             st[name] = {"open": opened, "last_pass": _iso(now)}
-        lines.append(f"{name}: {len(d['alerts'])} open, {len(send)} new, risen or retried, {len(closed) - aged} "
-                     "resolved" + (f", {aged} expired" if aged else "")
+        lines.append(f"{name}: {len(d['alerts'])} open, {len(send)} new, risen or retried, "
+                     f"{len(closed) - aged - waiting} resolved" + (f", {aged} expired" if aged else "")
+                     + (f", {waiting} waiting" if waiting else "")
                      + (" (dry run: nothing recorded)" if dry_run else ""))
     lines += notify.replay(registry, now=now, dry_run=dry_run, env=env)   # the outbox, after this pass's sends
     if unset:

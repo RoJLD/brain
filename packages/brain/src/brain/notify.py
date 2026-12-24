@@ -84,10 +84,6 @@ class NotifyError(Exception):
     """A configuration error (exit code 2)."""
 
 
-class UnreadError(NotifyError):
-    """A project's ``notify:`` file that is not there or does not load."""
-
-
 class DeliveryError(Exception):
     """A channel failed; the text is already masked."""
 
@@ -206,12 +202,12 @@ def _entry(p: projects.Project) -> dict:
         return {}
     if isinstance(raw, str):
         f = p.root / raw
-        if not f.is_file():
-            raise UnreadError(f"{p.name}: notify file {raw} not found under {p.root}")
         try:
+            if not f.is_file():
+                raise NotifyError(f"{p.name}: notify file {raw} not found under {p.root}")
             raw = graph.load_yaml_file(f) or {}
         except graph.unreadable() as exc:
-            raise UnreadError(f"{p.name}: notify file {raw} does not load: {' '.join(str(exc).split())}") from None
+            raise NotifyError(f"{p.name}: notify file {raw} does not load: {' '.join(str(exc).split())}") from None
     if not isinstance(raw, dict):
         raise NotifyError(f"{p.name}: notify: must be a mapping or a YAML file")
     unknown = set(raw) - TOP_KEYS
@@ -283,28 +279,40 @@ def _route(project: str, level: str, value, channels: dict[str, Channel]) -> Rou
     return Route([str(n) for n in names], mode)
 
 
-def channels(registry: Mapping[str, projects.Project]) -> dict[str, Channel]:
-    """Every project's channels; a name declared twice is an error. A project whose file cannot be read declares none:
-    its own sends say it (:func:`config`), the others' go on."""
+def channels(registry: Mapping[str, projects.Project], mine: str = "") -> dict[str, Channel]:
+    """Every project's channels; a name declared twice is an error. With ``mine``, whose routes are read, another
+    project whose ``notify:`` is wrong declares none: its own sends and ``brain notify status`` say it, ``mine``'s go
+    on."""
     out: dict[str, Channel] = {}
     for p in registry.values():
         try:
-            entry = _entry(p)
-        except UnreadError:
+            own = {name: _channel(p.name, name, conf) for name, conf in (_entry(p).get("channels") or {}).items()}
+        except Exception:  # noqa: BLE001 - what a hand-written file may hold: said where it is read as its own
+            if p.name == mine or not mine:
+                raise
             continue
-        for name, conf in (entry.get("channels") or {}).items():
+        for name, ch in own.items():
             if name in out:
                 raise NotifyError(f"notify channel {name!r} is declared by {out[name].project} and {p.name}")
-            out[name] = _channel(p.name, name, conf)
+            out[name] = ch
     return out
 
 
 def config(project: projects.Project, registry: Mapping[str, projects.Project] | None = None) -> Config:
     """The project's routes, over the channels of every registered project (``project`` replaces its own entry, so a
-    worktree's projects.yaml is read at that root)."""
+    worktree's projects.yaml is read at that root). Raises NotifyError, whatever its ``notify:`` holds."""
+    try:
+        return _config(project, registry)
+    except NotifyError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a list where a mapping goes, and the like
+        raise NotifyError(f"{project.name}: notify: {type(exc).__name__}: {exc}") from exc
+
+
+def _config(project: projects.Project, registry: Mapping[str, projects.Project] | None) -> Config:
     reg = dict(projects.load(project.root) if registry is None else registry)
     reg[project.name] = project
-    chans = channels(reg)
+    chans = channels(reg, project.name)
     e = _entry(project)
     levels = {str(lvl): _route(project.name, str(lvl), v, chans) for lvl, v in (e.get("levels") or {}).items()}
     decisions = e.get("decisions", "error")

@@ -6,7 +6,6 @@ from datetime import timedelta
 
 import pytest
 from brain import alertgaps, alerts, cbm, cli, codeindex, projects, schedule, stacks, status, timing
-from conftest import git_init, run_git
 from test_alerts import EVERY_15, NOTIFY
 from test_alerts_unread import (PROBES, ROWS, START, _closed, _dead, _event, _kept, _keys, _open, _pass, _project,  # noqa: F401
                                 _resolved, _stack, _write, clock, machine, phone)
@@ -127,7 +126,8 @@ def test_an_alert_raised_again_since_a_resolved_line_is_open_since_then(tmp_path
 
 # --- 2. one project's bad file ---
 
-@pytest.mark.parametrize("bad", [b"levels: [\n", b"levels: {error: [\xff\xfe]}\n"], ids=["not YAML", "not UTF-8"])
+@pytest.mark.parametrize("bad", [b"levels: [\n", b"levels: {error: [\xff\xfe]}\n", b"levels: !!bool x\n"],
+                         ids=["not YAML", "not UTF-8", "a tag that does not hold"])
 @pytest.mark.parametrize("key", ["alerts", "stacks", "notify", "schedules"])
 def test_a_file_that_does_not_load_stops_no_other_project_s_alerts(tmp_path, monkeypatch, phone, key, bad):
     site = tmp_path / "site"
@@ -145,6 +145,94 @@ def test_a_file_that_does_not_load_stops_no_other_project_s_alerts(tmp_path, mon
     if key in ("alerts", "stacks"):   # its own state is as it was, and why is said
         doc = data["projects"][1]
         assert _open(reg["site"]) == {"stack:old"} and "conf.yaml" in doc.get("error", "") + str(doc.get("unread"))
+
+
+@pytest.mark.parametrize("bad", ["- a", "levels: [ntfy]", "channels: [ntfy]", "levels: {3: [ntfy]}", "level: {}",
+                                 "channels: {x: {type: [ntfy]}}", "channels: {x: {type: pigeon}}", "a: !!bool x"])
+def test_a_notify_file_that_says_nonsense_holds_its_own_project_s_sends_only(tmp_path, monkeypatch, phone, bad):
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "conf.yaml").write_text(bad + "\n", encoding="utf-8")
+    demo = _project(tmp_path, monkeypatch, more=f"site:\n  root: {site.as_posix()}\n  notify: conf.yaml\n")
+    reg = projects.load()
+    for name in reg:
+        alerts.emit(name, "k:x", "warn", "x", at=START)
+    lines = alerts.notify_pass(alerts.run(list(reg.values())), reg, env=ENV)
+    assert "demo: warn k:x: delivered" in lines and _open(demo) == {"k:x"} == _open(reg["site"])
+    assert any(ln.startswith("site: warn k:x: not sent: site: notify") for ln in lines)
+
+
+@pytest.mark.parametrize("says_no", [False, True])
+def test_a_notify_file_on_a_share_that_does_not_answer_holds_its_own_project_s_sends_only(tmp_path, monkeypatch, phone,
+                                                                                         says_no):
+    site = tmp_path / "site"
+    site.mkdir()
+    demo = _project(tmp_path, monkeypatch, more=f"site:\n  root: {site.as_posix()}\n  notify: conf.yaml\n")
+    reg = projects.load()
+    alerts.emit("demo", "k:x", "warn", "x", at=START)
+    with monkeypatch.context() as m:
+        _dead(m, site, says_no)
+        lines = alerts.notify_pass(alerts.run([demo]), reg, env=ENV)
+    assert "demo: warn k:x: delivered" in lines
+
+
+def test_a_resolved_message_waits_for_a_notify_that_can_be_used(tmp_path, monkeypatch, phone):
+    p = _project(tmp_path, monkeypatch)
+    f = p.root / "notify.yaml"
+    (tmp_path / "projects.yaml").write_text(f"demo:\n  root: {p.root.as_posix()}\n  notify: notify.yaml\n",
+                                            encoding="utf-8")
+    p = projects.load()["demo"]
+    f.write_text(NOTIFY, encoding="utf-8")
+    alerts.emit("demo", "k:x", "warn", "x", at=START)
+    _pass(p)
+    alerts.emit("demo", "k:x", "info", state="resolved", at=START + MINUTE)
+    f.write_text("levels: [\n", encoding="utf-8")
+    for _ in range(2):
+        doc, lines = _pass(p)
+        assert doc["alerts"] == [] and lines[0].startswith("demo: resolved k:x: not sent: demo: notify file")
+        assert lines[1] == "demo: 0 open, 0 new, risen or retried, 0 resolved, 1 waiting"
+    f.write_text(NOTIFY, encoding="utf-8")
+    assert "demo: resolved k:x: delivered" in _pass(p)[1] and _open(p) == set()
+    assert [x[1]["title"] for x in phone.posts][1:] == ["[demo info] resolved: x"]
+    assert _pass(p)[1] == ["demo: 0 open, 0 new, risen or retried, 0 resolved"]
+
+
+def test_an_index_that_cannot_be_reached_leaves_the_stacks_read(tmp_path, monkeypatch, phone):
+    p = _project(tmp_path, monkeypatch)
+    monkeypatch.setattr(status, "_probes", PROBES)
+    monkeypatch.setattr(stacks, "load", lambda root=None: {"web": stacks.Stack("web", "demo", ["run"], watch=True)})
+    monkeypatch.setattr(stacks, "state", lambda s, *a: ("DOWN", "refused"))
+
+    def far(root=None):
+        raise OSError(1231, "unreachable")
+    monkeypatch.setattr(codeindex, "load", far)
+    doc, lines = _pass(p)
+    assert "demo: error stack:web: delivered" in lines and "unreachable" in doc["unread"]["code-index"]
+
+
+def test_a_repo_s_path_no_drive_can_relate_stops_no_run(tmp_path, monkeypatch):
+    """``production:`` on another drive: ``os.path.relpath`` raises a plain ValueError on Windows."""
+    p = _project(tmp_path, monkeypatch)
+    for name, real in ROWS.items():
+        monkeypatch.setattr(alerts, name, real)
+
+    def other_drive(q, **k):
+        raise ValueError("path is on mount 'E:', start on mount 'C:'")
+    monkeypatch.setattr(projects, "repos_of", other_drive)
+    assert "ValueError" in alerts.run([p])["projects"][0]["error"]
+
+
+def test_settings_that_break_between_the_reading_and_the_pass_lose_no_state(tmp_path, monkeypatch, phone):
+    p = _project(tmp_path, monkeypatch)
+    alerts.emit("demo", "k:x", "warn", "x", at=START)
+    _pass(p)
+    alerts.emit("demo", "k:x", "info", state="resolved", at=START + MINUTE)
+    data = alerts.run([p])
+
+    def broken(p):
+        raise alerts.AlertsError("demo: alerts: bad")
+    monkeypatch.setattr(alerts, "config", broken)
+    assert "demo: resolved k:x: delivered" in alerts.notify_pass(data, {"demo": p}, env=ENV) and _open(p) == set()
 
 
 def test_an_alert_whose_notify_file_did_not_load_is_sent_once_it_does(tmp_path, monkeypatch, phone):
@@ -229,34 +317,7 @@ def test_a_record_of_the_installed_tasks_cut_short_keeps_the_sampler_s_alert(tmp
     _closed(p, phone, "sampler:silent")
 
 
-# --- 5. a repo listed by its linked worktree ---
-
-def test_a_worktree_that_is_gone_keeps_the_alerts_of_the_repo_it_named(tmp_path, monkeypatch, phone):
-    for name, real in ROWS.items():
-        monkeypatch.setattr(alerts, name, real)
-    main, wt = git_init(tmp_path / "site"), tmp_path / "site-wt"
-    run_git(main, "commit", "-q", "--allow-empty", "-m", "first")
-    run_git(main, "worktree", "add", "-q", "-b", "side", str(wt))
-    (main / "left.txt").write_text("x", encoding="utf-8")
-    p = _project(tmp_path, monkeypatch)
-    entry = f"demo:\n  root: {p.root.as_posix()}\n  repos: ['{wt.as_posix()}', '{(tmp_path / 'lab').as_posix()}']\n"
-    (tmp_path / "projects.yaml").write_text(entry + "  notify:\n" + "".join(
-        f"    {ln}\n" for ln in NOTIFY.splitlines()), encoding="utf-8")
-    p = projects.load()["demo"]
-    run_git(git_init(tmp_path / "lab"), "commit", "-q", "--allow-empty", "-m", "first")
-    was = {"level": "warn", "message": "m", "sent": "delivered"}
-    _pass(p)
-    st = alerts.state_load()
-    assert set(st["demo"]["open"]) == {"checkout:site"}   # named after its main checkout
-    st["demo"]["open"] |= {"branches:site": {**was, "source": "branch"}, "branches:lab": {**was, "source": "branch"}}
-    alerts._state_save(st)
-    wt.rename(tmp_path / "unplugged")
-    doc, lines = _pass(p)
-    assert _resolved(lines) == {"branches:lab"}   # read, and nothing hangs there
-    assert _open(p) == {"checkout:site", "branches:site"} and "not on this machine" in doc["unread"]["checkout"]
-
-
-# --- 6. branches that decide ---
+# --- 5. branches that decide ---
 
 def test_an_absent_repo_is_said_by_each_project_that_has_it(tmp_path, monkeypatch):
     """No one can read it, so no one carries it: each keeps the alert it holds."""

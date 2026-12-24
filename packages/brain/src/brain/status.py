@@ -331,7 +331,7 @@ def _probes(root: Path | None, quick: bool) -> tuple:
         far = stacks.unreached(root) if ix is None else []
         if far:   # one of them may declare the stack that indexes
             index = codeindex.CodeIndexError("; ".join(far))
-    except codeindex.CodeIndexError as exc:
+    except (codeindex.CodeIndexError, OSError) as exc:   # OSError: a repo of code_index: on a dead share
         index = exc
     return stack_reg, index
 

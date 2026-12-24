@@ -99,8 +99,9 @@ and `levels`, or it is the name of a YAML file, relative to the project's root, 
   is null before a first pass. The project that declares this machine's alerts pass also has `pass`, the dead-man's word.
 - `unread`, only when something could not be read: `{"stack": "project site: stacks file x.yaml not found"}`, each
   source with why. The open alerts of a source that was not read are the last pass's, unchanged, whatever the reason: an
-  error, a timeout, a file that is not on this machine, a repo that is not (named only when it keeps an alert),
-  `--quick` (which `quick` says). An empty list with an `unread` is not « all is well ».
+  error, a timeout, a file that is not on this machine, a repo that is not (named only when it keeps an alert, and
+  known by the folder it is listed by), `--quick` (which `quick` says). A `stacks:` file that does not load leaves every
+  project's stacks and code index unread. An empty list with an `unread` is not « all is well ».
 - `{"project": ..., "found": false}`: the project's folder is not on this machine. An `error` in place of the alerts: the
   project's `alerts:` setting is wrong, or its reading broke. Neither is « no alert », and a pass leaves the state of
   both as it was.
@@ -120,7 +121,8 @@ A pass compares the open alerts with the last pass and sends:
 - an alert that is new, whose level rose, or whose last send did not go (`failed`, `unset`, `not sent: ...`), at its
   level;
 - `resolved: ...` at `info` for one that closed, only when its last send was delivered; `expired, never resolved: ...`
-  for one whose event left the two months of the ledger (section 1).
+  for one whose event left the two months of the ledger (section 1). When the project's `notify:` cannot be used, the
+  alert waits in the state and is closed, and said, by the first pass that can.
 
 An alert whose source was not read has not closed: it stays in the state as it was, sent again only if its last send
 did not go, and it closes at the first pass that reads its source and does not find it. `brain alerts resolve KEY`

@@ -62,19 +62,16 @@ class Gaps:
     def repos(self, source: str, prefix: str, rows) -> None:
         """The rows of ``source`` (one per repo, key ``<prefix>:<repo>``) that say an ``error``; a row that names no
         repo's folder is the project's whole list, not read. A repo that is not here, or has no default branch, is one
-        every run finds so: said only when it keeps an alert. A ``guessed`` name is the folder's, when only git could
-        say whose worktree it is: the row keeps the alerts of every repo that no other row names."""
+        every run finds so: said only when it keeps an alert."""
         from .branches import NO_DEFAULT
         if not isinstance(rows, list):
             self.add(source)
             return
-        named = {clean_key(f"{prefix}:{r['repo']}") for r in rows}
         for r in rows:
             if r.get("error"):
-                one, guessed = clean_key(f"{prefix}:{r['repo']}"), r.get("guessed")
+                one = clean_key(f"{prefix}:{r['repo']}")
                 self.add(source, f"{r['repo']}: {r['error']}".lstrip(": "),
-                         (lambda key, was, one=one, guessed=guessed: key == one or guessed and key not in named)
-                         if r.get("path") else None,
+                         (lambda key, was, one=one: key == one) if r.get("path") else None,
                          not r.get("absent") and r["error"] != NO_DEFAULT)
 
 
