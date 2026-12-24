@@ -534,12 +534,12 @@ def is_stale_view(root: Path, view: str, text: str) -> bool:
 
 # --- the scout: docs to re-read ---------------------------------------------------------------------------------------
 
-def reread(top: Path, store_prefix: str, base_rev: str, new_rev: str, touched: set[str], cat: Catalogue) -> list[dict]:
-    """The scout's info lines: each doc a change does not touch whose sections cite a node the change edits (it
-    :func:`changed` between the base and the change, in the store at ``store_prefix`` of the repo at ``top``)."""
+def _edited(top: Path, store_prefix: str, base_rev: str, new_rev: str, cat: Catalogue) -> set[str]:
+    """The nodes that :func:`changed` between the base and the change (``new_rev``, the working tree when ''), in the
+    store at ``store_prefix`` of the repo at ``top``."""
     before = entries_at(top, store_prefix, base_rev)
     if not before:   # git could not read the base's store (or it had none): nothing is judged against it
-        return []
+        return set()
     store = top / store_prefix if store_prefix else top
 
     def read(generated: bool = False) -> dict[str, str]:
@@ -547,7 +547,13 @@ def reread(top: Path, store_prefix: str, base_rev: str, new_rev: str, touched: s
     after = with_taken_over(read(), set(before), lambda: read(generated=True))
     cited = {nid for d in cat.docs.values() for ids in d.cites.values() for nid in ids}
     before = with_taken_over(before, cited & set(after), lambda: entries_at(top, store_prefix, base_rev, generated=True))
-    edited = {nid for nid in set(before) | set(after) if changed(before.get(nid), after.get(nid))}
+    return {nid for nid in set(before) | set(after) if changed(before.get(nid), after.get(nid))}
+
+
+def reread(top: Path, store_prefix: str, base_rev: str, new_rev: str, touched: set[str], cat: Catalogue) -> list[dict]:
+    """The scout's info lines: each doc a change does not touch whose sections cite a node the change edits
+    (:func:`_edited`)."""
+    edited = _edited(top, store_prefix, base_rev, new_rev, cat)
     out = []
     for d in sorted(cat.docs.values(), key=lambda x: x.key):
         if d.exempt or (d.repo == cat.repo and d.path in touched):
