@@ -1758,7 +1758,14 @@ cockpit's detail the graph's. The items worked on come first and are never cut.
   printed with their role, then how many more, and how many are only mentioned.
 - **`brain sessions show ID [--report]`**: one session by either id (a prefix of 8 or more) or its short name, its
   family with each child's items, every item it worked on by role, and what a message would meet: live and working (it
-  waits in the queue), idle (it starts a turn), archived (lost). `--report` prints its last final message in full, read from its transcript, never stored.
+  waits in the queue), idle (it starts a turn), waiting (it wakes the session before its background task does), archived
+  (lost). `--report` prints its last final message in full, read from its transcript, never stored.
+- **`waiting`** (`brain.background`): the three commands above print it instead of `idle` for a session whose turn ended
+  with a background task still running, then « waits for » and the task: a command, an agent, a workflow or a monitor,
+  since when, and how long the same one took before in that session. Of a command only its programs are shown, and for a
+  few of them the first argument (`python -m pytest tests`), never an option, a value, an assignment or a URL. `--json`
+  keeps `state` at `idle` and adds `background` (`task`, `kind`, `what`, `since`, `for_s`, and `usual_s`, `range_s`,
+  `runs` when a time is known). A server left running reads as a wait too.
 - **`brain sessions self [--json]`**: this session's own app id (`local_...`, from `$CLAUDE_CODE_HOST_SESSION_ID`,
   read as the stamps read it: only when the app's file of that id names this transcript), the one a report to its
   coordinator is signed with, never the coordinator's nor the shared notes folder's (`brain brief` says so). Exit 1
