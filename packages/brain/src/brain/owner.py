@@ -192,18 +192,39 @@ class Entry:
 _HELD = re.compile(rf"(?i)(?:^|/){FOLDER}/(?:card\.|dossier/)")
 
 
+def named(path) -> bool:
+    """Whether ``path``, as it is written, is the card or in the dossier's folder, in any repo and in any case."""
+    return bool(_HELD.search(os.path.normpath(str(path)).replace("\\", "/")))
+
+
 def holds(path: Path, root: Path) -> bool:
-    """Whether ``path``, or the file its links lead to, is the card or a file of the dossier's folder: by its place, in
-    any repo, or because those of the repo ``root`` are links to it. What a command that prints any document it is
-    given (``brain spec show``) leaves to ``brain owner show``, which knows the reaches and the classes."""
-    real, base = path.resolve(), Path(root) / DOSSIER
-    if any(_HELD.search(p.as_posix()) for p in (path, real)) or real.is_relative_to(base.resolve()):
-        return True
+    """Whether ``path`` is the card or a file of the dossier's folder: by its name (:func:`named`), or because a link
+    leads from one to the other in the repo ``root``. What a command that prints any document it is given (``brain spec
+    show``) leaves to ``brain owner show``, which knows the reaches and the classes. Files are compared by what the
+    system says they are, not by their names. A folder this user may not list holds back nothing but what its name says;
+    a dossier linked from another repo is not known here."""
     try:
-        kept = [Path(root) / CARD, *(base.iterdir() if base.is_dir() else ())]
-    except OSError:   # a folder this user may not list: nothing says what is a link in it
+        real = path.resolve()
+    except (OSError, RuntimeError):   # RuntimeError: a link that loops, before Python 3.13
+        real = path
+    if named(path) or named(real):
         return True
-    return any(real == f.resolve() for f in kept)
+    base = Path(root) / DOSSIER
+    try:
+        kept = [card_file(root), Path(root) / CARD, base, *base.rglob("*")]
+    except OSError:
+        kept = [card_file(root), Path(root) / CARD, base]
+    ids = {i for f in kept if (i := _file_id(f))}
+    return any(_file_id(p) in ids for p in (real, *real.parents))
+
+
+def _file_id(f: Path) -> tuple[int, int] | None:
+    """What tells a file or a folder from every other on this machine, its links followed; None when it is not there."""
+    try:
+        st = os.stat(f)
+    except (OSError, ValueError):
+        return None
+    return st.st_dev, st.st_ino
 
 
 # --- the vocabulary -----------------------------------------------------------------------------------------------

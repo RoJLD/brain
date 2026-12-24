@@ -795,8 +795,8 @@ What a session knows of its owner is data too ([`docs/owner.md`](docs/owner.md))
 `notes/owner/card.yaml`, each field with the reach that says which sessions receive it (an employer's project gets the
 level and the way of working, never the goals), and a dossier of 14 sections, one file each, read on demand by the
 sessions of their personal sphere only. `brain owner show` prints the card, and with `--reach personal` the dossier's
-sections, `brain owner check` refuses what breaks their formats, and no command prints a
-confidential section's lines. The engine holds the formats and the section ids; the values stay in the owner's repos.
+sections, `brain owner check` refuses what breaks their formats, and no command that reads
+the dossier prints a confidential section's lines. The engine holds the formats and the section ids; the values stay in the owner's repos.
 
 `brain forecast --critical [<milestone>]` prints the critical chains its futures found: for each group (the backlog,
 each milestone, era and wave), the chain of items whose ends set its finish in the most futures, each item with its

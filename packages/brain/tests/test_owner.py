@@ -58,7 +58,7 @@ def test_a_command_that_prints_any_document_refuses_the_owners_files(brain, caps
             code = cli.main(["--root", str(brain), "spec", "show", ref, *more])
             out, err = capsys.readouterr()
             assert (code, out) == (1, "") and "brain owner show" in err and "private matter" not in err, ref
-    assert owner.holds(brain / "Notes" / "Owner" / "Dossier" / "health.yaml", brain)   # where no case is told apart
+    assert owner.named("Notes/Owner/Dossier/health.yaml") and owner.named("notes\\owner\\card.yaml")   # Windows, macOS
     assert cli.main(["--root", str(brain), "spec", "show", "docs/tea.md"]) == 0
 
 
@@ -74,6 +74,53 @@ def test_the_owners_files_kept_elsewhere_by_a_link_are_refused_too(brain, capsys
         code = cli.main(["--root", str(brain), "spec", "show", ref])
         out, err = capsys.readouterr()
         assert (code, out) == (1, "") and "brain owner show" in err, ref
+
+
+def _shown(brain, capsys, ref) -> str:
+    code = cli.main(["--root", str(brain), "spec", "show", str(ref)])
+    out, err = capsys.readouterr()
+    return "refused" if (code, out) == (1, "") and "brain owner show" in err else out
+
+
+def test_every_file_of_the_dossiers_folder_is_refused_sealed_or_not_and_the_card(brain, capsys):
+    (brain / owner.DOSSIER / "old").mkdir()
+    for name in ("dossier/health.yaml.age", "dossier/README.md", "dossier/old/home.yaml", "card.yaml.age"):
+        (brain / owner.FOLDER / name).write_text("a private matter\n", encoding="utf-8")
+        assert _shown(brain, capsys, f"{owner.FOLDER}/{name}") == "refused", name
+    (brain / owner.FOLDER / "design.md").write_text("# Tea\n", encoding="utf-8")
+    assert "# Tea" in _shown(brain, capsys, f"{owner.FOLDER}/design.md")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_a_folder_the_dossier_links_to_is_refused_by_both_its_names(brain, capsys):   # and a loop hides nothing
+    (brain / "kept").mkdir()
+    (brain / "kept" / "old.yaml").write_text("a private matter\n", encoding="utf-8")
+    (brain / owner.DOSSIER / "archive").symlink_to("../../../kept")
+    (brain / owner.DOSSIER / "loop.yaml").symlink_to("loop.yaml")
+    (brain / "tea.md").write_text("# Tea\n", encoding="utf-8")
+    for ref in (f"{owner.DOSSIER}/archive/old.yaml", f"doc:brain:{owner.DOSSIER}/archive/old.yaml", "kept/old.yaml",
+                brain / "kept" / "old.yaml"):
+        assert _shown(brain, capsys, ref) == "refused", ref
+    assert "# Tea" in _shown(brain, capsys, "tea.md")
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user file modes stop")
+@pytest.mark.parametrize("mode", [0, 0o111])
+def test_a_dossier_this_user_may_not_list_hides_no_other_document(brain, capsys, mode):
+    (brain / "tea.md").write_text("# Tea\n", encoding="utf-8")
+    (brain / owner.DOSSIER).chmod(mode)
+    try:
+        assert "# Tea" in _shown(brain, capsys, "tea.md")
+        assert _shown(brain, capsys, f"{owner.DOSSIER}/home.yaml") == "refused"
+    finally:
+        (brain / owner.DOSSIER).chmod(0o755)
+
+
+def test_check_tells_the_cards_warnings_in_full(brain, capsys, monkeypatch):
+    monkeypatch.setenv("BRAIN_STRICT", "0")
+    _card(brain, "seasons: [spring]\npriority: {now: x, set: 2025-12-31}\n")
+    said = json.loads(_run(brain, capsys, "check", "--json")[1])["warnings"]
+    assert any("unknown field 'seasons'" in w for w in said) and any("set 15 days ago" in w for w in said)
 
 
 def _section(root, sid: str, text: str, name: str = "") -> owner.Entry:

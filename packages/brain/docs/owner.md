@@ -152,7 +152,9 @@ class. A key in another word or language (`classe:`) is an unknown key like any 
 
 **A confidential section's lines are never printed**, by any command that reads the dossier, at any reach: what a
 command prints, a cloud model may read. `brain spec show`, which prints a document by its path, refuses the card's and
-the dossier's files. A program given such a file as a plain text (`@FILE`, `cat`) reads it all the same: seal it.
+the dossier's files, a link of that repo to or from one included; a dossier linked from another repo is not known there.
+`brain check --public` quotes the e-mail address or the home folder it finds in any file. A program given such a file
+as a plain text (`@FILE`, `cat`) reads it all the same: seal it.
 `brain owner show` gives its id, class, state and number of lines and, with `--json`, its `home` (`local` when the file
 says none, null when it is not one of the two) and its `updated` (null when it is not a day), and nothing else of the
 file. Its owner opens it, or a local model's session does. An error there gives the path of a value that is not valid,
@@ -235,7 +237,8 @@ waits.
 
 Named after a section of the dossier (`brain owner propose home "the shed leaks" --why ...`), it proposes a line for
 that section, in the repo that holds the dossier. **A confidential section is refused**, by its floor, by the class its
-file declares, or because its file cannot be read: only its owner or a local model's session writes there. The check
+file declares, or because its file cannot be read: only its owner or a local model's session writes there. A line
+proposed for a private section waits in the decision queue, which has no reach: every session of that repo reads it. The check
 reads the section's name, not the meaning of a text: a private fact written into another field is not recognised. The
 push-back's switch is not proposed either.
 
