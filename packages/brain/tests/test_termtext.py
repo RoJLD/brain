@@ -5,6 +5,7 @@ whatever command recorded it (wi-brain-owner-commands-security)."""
 import json
 import os
 import re
+from pathlib import Path
 
 import pytest
 from brain import answers, batch, cli, decisions, detail, gestures, owner, termtext
@@ -115,6 +116,16 @@ def test_a_card_that_is_a_pipe_is_no_card(ada, capsys):
     assert code == 2 and "no card" in err
 
 
+@pytest.mark.parametrize("label", [True, 12])
+def test_a_label_yaml_reads_as_no_text_stops_no_view(ada, label):
+    """Written by hand without quotes: ``label: Yes`` is a boolean."""
+    ddr = decisions.ask(ada, title="Tea", question="Tea?", why="x", options=["No", "Later"],
+                        at="2026-01-14T09:00:00Z")[0]
+    ddr["options"][1]["label"] = label
+    assert [o["label"] for o in batch.question(ddr)["options"]] == [f"No {batch.RECOMMENDED}", str(label)]
+    assert detail.option_text(ddr["options"][1]) == str(label)
+
+
 def test_an_answer_given_to_the_question_as_it_was_shown_finds_its_decision(ada):
     ddr = _ask(ada)
     q = batch.question(ddr)
@@ -154,7 +165,8 @@ def test_a_command_to_confirm_is_read_as_it_will_run(ada, capsys, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda text: "n")
     said = _run(ada, capsys, "queue", "apply", ddr["id"])[1]
     assert "Sync[U+001B][1A" in said and "sync [U+001B][2K[U+001B][1Gbrain status" in said and not RAW.search(said)
-    assert "notes/[U+001B][8m:" in said   # it would conceal the command and the question under it
+    # the folder, as this system writes it: it would conceal the command and the question under it
+    assert termtext.visible(f"{Path('notes', chr(27) + '[8m')}:") in said
     from brain import projects
     entry = {"id": ddr["id"], "kind": "action", "source": "ddr", "project": "ada", "title": "Sync"}
     [a] = [x for x in detail.queue_actions(entry, projects.Project("ada", ada), ddr) if x.kind == "apply"]

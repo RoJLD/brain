@@ -40,9 +40,10 @@ def odd(text: str, allowed: str = "") -> str:
     return f"U+{ord(c):04X} ({_NAMED.get(c) or unicodedata.name(c, known)})"
 
 
-def visible(text: str) -> str:
-    """``text`` with each such character written as its code (``[U+001B]``); a line break and a tab stay."""
-    return _FOUND.sub(lambda m: m[0] if m[1] or m[0] in "\n\t" else f"[U+{ord(m[0]):04X}]", text)
+def visible(text) -> str:
+    """``text`` with each such character written as its code (``[U+001B]``); a line break and a tab stay. A value of a
+    record that is no text (``label: Yes``, a boolean in YAML) is written as Python says it."""
+    return _FOUND.sub(lambda m: m[0] if m[1] or m[0] in "\n\t" else f"[U+{ord(m[0]):04X}]", str(text))
 
 
 def span(text: str) -> str:
