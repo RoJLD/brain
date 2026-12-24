@@ -337,7 +337,8 @@ _ORIGIN_RE = re.compile(r'^\[remote "origin"\][^\[]*?^\s*url\s*=\s*(\S+)', re.M)
 # What only git resolves: a URL it rewrites or resets, another file that may hold the origin.
 _UNSURE_RE = re.compile(r"insteadof|include|worktreeconfig|^[ \t]*url[ \t]*=[ \t]*$", re.I | re.M)
 _SECTION_RE = re.compile(r"\s*\[\s*([\w.-]+)")
-_PATH_RE = re.compile(r"(?:^|[\s\]])path\s*=\s*(.+)", re.I)
+_PATH_RE = re.compile(r'(?:^|[\s\]])path\s*=\s*(?:"([^"]*)"|([^;#]+))', re.I)
+_REWRITES_RE = re.compile(r"(?<!push)insteadof", re.I)   # pushInsteadOf changes the pushes' address alone
 
 
 def _git_folders(d: Path) -> tuple[Path, Path, Path]:
@@ -368,14 +369,16 @@ def _user_rewrites() -> bool:
         if f in seen or not f.is_file():
             continue
         seen.add(f)
-        text, section = f.read_text(encoding="utf-8", errors="replace"), ""
-        if "insteadof" in text.lower():
-            return True
-        for line in text.splitlines():
+        section = ""
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.lstrip().startswith(("#", ";")):
+                continue
+            if _REWRITES_RE.search(line):
+                return True
             head, path = _SECTION_RE.match(line), _PATH_RE.search(line)
             section = head.group(1).lower() if head else section
             if path and section in ("include", "includeif"):
-                named = path.group(1).strip().strip('"')
+                named = (path.group(1) or path.group(2) or "").strip()
                 todo.append(f.parent / (home / named[2:] if named.startswith("~/") else named))
     return False
 

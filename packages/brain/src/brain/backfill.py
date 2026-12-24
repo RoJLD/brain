@@ -321,7 +321,8 @@ class _Backfill:
         for a in written:
             self.report[a["at"][:7]][f"ar-{a['kind']}"] += 1
             if a["id"] in self.as_is:
-                self.late.append(f"{self.as_is[a['id']]} (recorded without its items: over {LATE_DAYS} days old)")
+                self.late.insert(0, f"{self.as_is[a['id']]} ({'would be ' * self.dry_run}recorded without its items: "
+                                    f"over {LATE_DAYS} days old)")   # first: the report shows LATE_SHOWN of them
             self.by_session[a["session"]["id"]].append(a)
             self.fresh[a["session"]["id"]].append(a)
 

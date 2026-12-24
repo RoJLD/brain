@@ -469,9 +469,12 @@ def test_a_bare_commit_does_not_wait_for_good_on_a_repo_that_never_answers(store
     almost = datetime(2026, 11, 6, 9, 0, tzinfo=timezone.utc)   # six days and some after the commit
     report = backfill.run(root, now=almost)
     assert _items(root) == [] and any(x.startswith("git remote in ") for x in report.late)   # the lookup, named
+    dry = backfill.run(root, now=almost + timedelta(days=1), dry_run=True)
+    assert _items(root) == [] and "would be recorded without its items" in dry.late[0]
     report = backfill.run(root, now=almost + timedelta(days=1))
     assert _items(root) == [None] and report["2026-10"]["ar-commit"] == 1
-    assert "recorded without its items: over 7 days old" in " ".join(report.late)
+    assert "recorded without its items: over 7 days old" in report.late[0]   # first: the report shows a few lines
+    assert "recorded without its items" in backfill.format_report(report)
     (sr,) = [s for _, s in records.load(root)["sr"] if s["session_id"] == QUIET]
     (commit,) = [a for _, a in records.load(root)["ar"] if a["kind"] == "commit"]
     assert commit["id"] in sr["actions"] and records.check(root) == ([], [])

@@ -539,7 +539,8 @@ def test_a_name_the_users_own_configuration_may_rewrite_is_not_given(git_repo, t
         assert actions.name_in_files(git_repo) == "RoJLD/demo"
         more = f.with_name("more")
         for text in ('[include]\n\tpath = more\n', '[INCLUDEIF "gitdir:~/work/"] path = "more"\n',
-                     f"[include]\n\tpath = gone\n\tpath = {more.as_posix()}\n"):
+                     f"[include]\n\tpath = gone\n\tpath = {more.as_posix()}\n", "[include]\n\tpath = more ; mine\n",
+                     '[include]\n\tpath = "more" # mine\n'):
             f.write_text(text, encoding="utf-8")
             assert actions.name_in_files(git_repo) == "RoJLD/demo", text   # nothing there: git goes on without it
             more.write_text(rewrites, encoding="utf-8")
@@ -547,9 +548,11 @@ def test_a_name_the_users_own_configuration_may_rewrite_is_not_given(git_repo, t
             more.write_bytes(b"[user]\n\tname = Ren\xe9\n[include]\n\tpath = more\n")   # not UTF-8, and a loop
             assert actions.name_in_files(git_repo) == "RoJLD/demo", text
             more.unlink()
-        f.write_text('[alias]\n\tincluded = log\n[difftool "x"]\n\tpath = more\n', encoding="utf-8")
-        more.write_text(rewrites, encoding="utf-8")   # a path that includes nothing
-        assert actions.name_in_files(git_repo) == "RoJLD/demo"
+        more.write_text(rewrites, encoding="utf-8")   # what changes no name: a path that includes nothing, a comment,
+        for text in ('[alias]\n\tincluded = log\n[difftool "x"]\n\tpath = more\n', "[include]\n\t# path = more\n",
+                     "; insteadOf\n", rewrites.replace("insteadOf", "pushInsteadOf")):   # and the pushes' own address
+            f.write_text(text, encoding="utf-8")
+            assert actions.name_in_files(git_repo) == "RoJLD/demo", text
         more.unlink()
         f.unlink()
 
