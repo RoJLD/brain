@@ -12,8 +12,10 @@ alerts, and here the others are not rung again as new. Two are left out (:func:`
   scheduler itself says never ran is ``unproven`` all the same.
 
 Both are said with what was not read (``unread``). A task left out has nothing to ring with, for good if the path is gone
-for good with it: each path that was not read then has an alert of its own (:func:`_lost`), at info, which no one is
-sent unless info is routed, and after GONE at warn. Everything else rings, a task whose last run read is too old included:
+for good with it: each path that was not read then has an alert of its own (:class:`Paths`), at info, which no one is
+sent unless info is routed, and after GONE at warn. It names the tasks no run of which was read, and stays open until the
+path is read, or each task it names is proven. Once it was told, it hides no other: a task it does not name rings. All
+the rest rings, a task whose last run read is too old included:
 a path that is missing for good must not silence what stops. Holding back every new alert while a path is missing would.
 """
 
@@ -28,6 +30,7 @@ from .alerts import EXPIRED, Alert, Config, Events, _event_key, _iso, _runs, _st
 
 PROOFS = {("unproven", "ledger"), ("silent", "scheduler")}   # a task's alerts that say no proof is there, by source
 GONE = timedelta(days=1)          # a path not read for so long is no passing failure
+NAMES = (": no run of ", " in what was read")   # what a path's alert says around the tasks it names
 RUNS = ("result", "killed")       # those of one run, the last to start
 
 
@@ -66,15 +69,14 @@ def rung(found: list[Alert], cfg: Config, events: Events, was_open: object, last
         return found
     old = was_open if isinstance(was_open, dict) else {}
     closed: dict[str, datetime] | None = None
-    out, tasks = [], []
+    paths, out = Paths(cfg, events, last_open, now), []
     for a in found:
         if a.key in old:
             out.append(a)
             continue
         kind = a.key.rpartition(":")[2] if a.key.startswith("task:") else ""
-        if (kind, a.source) in PROOFS and _unproven(cfg, a.subject, events):
+        if (kind, a.source) in PROOFS and _unproven(cfg, a.subject, events) and paths.hide(a.subject):
             gaps.add("ledger", f"{a.subject}: no run of it in what was read", lambda key, was: False)
-            tasks.append(a.subject)
             continue
         opened = _opening(a, kind, cfg, events)
         if opened is not None:
@@ -83,21 +85,53 @@ def rung(found: list[Alert], cfg: Config, events: Events, was_open: object, last
                 gaps.add("events", f"{a.key}: open in what was read, closed by an earlier pass", lambda key, was: False)
                 continue
         out.append(a)
-    return out + (_lost(cfg, events, sorted(set(tasks)), last_open, now) if tasks else [])
+    for key, was in last_open.items():   # a task that runs says nothing of the proof its last run did not leave
+        if key.startswith("task:") and key.endswith(":silent") and _unproven(cfg, was.get("subject") or "", events):
+            gaps.add("scheduler", f"{was['subject']}: no run of it in what was read",
+                     lambda k, _, one=key: k == one, said=False)
+    return out + paths.alerts([a.subject for a in out if a.key.startswith("task:") and a.key.endswith((":unproven", ":silent"))])
 
 
-def _lost(cfg: Config, events: Events, tasks: list[str], last_open: Mapping[str, dict], now: datetime) -> list[Alert]:
-    """An alert for each declared path that was not read, while ``tasks`` are left out: one each, so that a path that
-    goes is told though another is known to be missing. Its source is the ledger, the proofs of the tasks: no event
-    opens it, so none is missed when it closes."""
-    out = []
-    for path, why in events.lost.items():
-        key = clean_key(f"events:unreadable:{path}")
-        since = _ts((last_open.get(key) or {}).get("since")) or now
-        level = "info" if now - since < GONE else cfg.levels.get("ledger") or "warn"
-        out.append(Alert(cfg.project, key, level, "ledger", path, f"{why}: no run of {', '.join(tasks)} in what was read, "
-                         "so nothing rings when it stops", _iso(since)))
-    return out
+class Paths:
+    """The alerts of the declared paths that were not read, one each, so that a path that goes is told though another is
+    known to be missing. Their source is the ledger, the proofs of the tasks: no event opens them, so none is missed when
+    one closes."""
+
+    def __init__(self, cfg: Config, events: Events, last_open: Mapping[str, dict], now: datetime):
+        self.cfg, self.events, self.now, self.hidden = cfg, events, now, False
+        self.was = {path: last_open.get(clean_key(f"events:unreadable:{path}")) for path in events.lost}
+
+    def _named(self, path: str) -> set[str] | None:
+        """The tasks that the alert of ``path`` told; None while it is not told: a task may still be added to it."""
+        was = self.was[path]
+        if was is None or was.get("level") == "info" and self.cfg.levels.get("ledger") != "info":
+            return None
+        return set(str(was.get("message")).partition(NAMES[0])[2].partition(NAMES[1])[0].split(", "))
+
+    def hide(self, task: str) -> bool:
+        """Whether ``task``, no run of which was read, is left out: the alert of a path says it, or will."""
+        named = [self._named(path) for path in self.was]
+        hidden = any(names is None or task in names for names in named)
+        self.hidden = self.hidden or hidden
+        return hidden
+
+    def alerts(self, ringing: list[str]) -> list[Alert]:
+        """Those of this run, while a task is left out, or for a path whose alert is open: that a task runs, or that the
+        scheduler does not answer, brings no path back. ``ringing``: the tasks that ring on their own."""
+        tasks = [t for t in sorted(self.cfg.tasks) if t not in ringing and not self.cfg.tasks[t].running
+                 and _unproven(self.cfg, t, self.events)]
+        out = []
+        for path, why in self.events.lost.items():
+            was, named = self.was[path], self._named(path)
+            mine = [t for t in tasks if named is None or t in named]
+            if not mine or was is None and not self.hidden:
+                continue
+            since = _ts((was or {}).get("since")) or self.now
+            level = "info" if abs(self.now - since) < GONE else self.cfg.levels.get("ledger") or "warn"
+            out.append(Alert(self.cfg.project, clean_key(f"events:unreadable:{path}"), level, "ledger", path,
+                             f"{why}{NAMES[0]}{', '.join(mine)}{NAMES[1]}: whether they leave their proof is not known",
+                             _iso(since)))
+        return out
 
 
 def _unproven(cfg: Config, task: str, events: Events) -> bool:

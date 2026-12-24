@@ -177,6 +177,26 @@ def test_a_resolved_message_in_the_outbox_does_not_follow_the_alert_held_again(a
     assert "1 held" in title and "resolved" not in phone.posts[-1][1]["message"]
 
 
+def test_a_resolved_message_in_the_outbox_waits_while_the_reopened_alert_is_throttled(at, phone, monkeypatch):  # noqa: F811
+    """Dropped there, nothing would ever say that the alert closed."""
+    assert at(0, "warn") == ["warn"]
+
+    def refused(*a):
+        raise urllib.error.URLError(ConnectionRefusedError("refused"))
+    with monkeypatch.context() as m:
+        m.setattr(notify, "_post_json", refused)
+        at(15, ""), at(16, "warn")
+        assert outbox.pending() and at.state()["sent"] == "throttled"
+        at(30, "")
+    assert at(200, "") == [RESOLVED]
+
+
+def test_a_message_a_few_minutes_ahead_still_holds_back(at):
+    """Another process sent it since this pass took its time."""
+    assert at(4, "warn") == ["warn"] and at(5, "") == [RESOLVED]
+    assert at(0, "warn") == [] and at.state()["sent"] == "throttled"
+
+
 def test_a_message_stamped_in_the_future_holds_nothing_back(at):
     """The clock was ten days ahead, then set right."""
     days = 10 * 24 * 60

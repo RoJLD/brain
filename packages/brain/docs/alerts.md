@@ -135,8 +135,9 @@ it since (`unread` names it under `events`). So is `unproven`, or `silent`, for 
 when no run of it was read: it may be there (`unread` names the task under `ledger`). A task the scheduler itself says
 never ran is `unproven` all the same. While a task is left out, each path that is not read has an alert of its own,
 `events:unreadable:<path>` (source `ledger`): at `info`, then, after a day, at `warn` or the level of `ledger`. A path
-that comes back within the day has rung nothing above `info`; one gone for good is told once, and stays open until it
-is back, or out of the settings. Everything else rings: a line written after that send, even one that the missing file
+that comes back within the day has rung nothing above `info`; one gone for good is told once, and stays open until it is
+back or out of the settings, or until each task it names is proven. Once it is told, a task it does not name rings on
+its own. Declare the folder of a share, not its files: each path declared has its own alert. Everything else rings: a line written after that send, even one that the missing file
 closed since, and a task whose last run read is too old. `brain alerts resolve KEY`
 closes one whose source will not come back, whatever the source (a checkout git still cannot read is then said at
 `info`). It holds for that one time: found again by its source, the alert is open again.

@@ -182,44 +182,55 @@ def summary_text(rows: list[dict]) -> tuple[str, str]:
     """(level, body) of one project's held notifications: the highest level among them, then one line each (the latest
     of a key at a level), the oldest first. Past MAX_LINES, the keys whose last word has the highest level are named,
     then the latest: an alert that closed is at info by then, and its lines are shown or left out together."""
-    latest: dict[tuple, tuple[str, int, dict]] = {}
+    latest: dict[tuple, tuple[int, dict]] = {}   # in the order they were held, which no clock set back can turn round
     for i, r in enumerate(rows):
-        latest[(r.get("level"), r.get("key") or r.get("title"))] = (str(r.get("at")), i, r)
-    about: dict[object, list[tuple[str, int, dict]]] = {}
-    for (_, what), row in sorted(latest.items(), key=lambda x: x[1][:2]):
+        latest[(r.get("level"), r.get("key") or r.get("title"))] = (i, r)
+    about: dict[object, list[tuple[int, dict]]] = {}
+    for (_, what), row in sorted(latest.items(), key=lambda x: x[1][0]):
         about.setdefault(what, []).append(row)
-    shown: list[tuple[str, int, dict]] = []
-    for mine in sorted(about.values(), key=lambda x: (RANK.get(x[-1][2].get("level"), 0), x[-1][:2]), reverse=True):
-        shown += mine if len(shown) + len(mine) <= MAX_LINES else []
-    kept = [r for _, _, r in latest.values()]
+    shown: list[tuple[int, dict]] = []
+    for mine in sorted(about.values(), key=lambda x: (RANK.get(x[-1][1].get("level"), 0), x[-1][0]), reverse=True):
+        room = MAX_LINES - len(shown)
+        if len(mine) > room:   # one still open is named by its last line alone
+            mine = mine[-1:] if room and RANK.get(mine[-1][1].get("level"), 0) else []
+        shown += mine
+    kept = [r for _, r in latest.values()]
     level = max((r.get("level", "info") for r in kept), key=lambda x: RANK.get(x, 0), default="info")
     lines = [f"- {str(r.get('at', ''))[11:16]}Z {r.get('level')}: "
-             f"{(str(r.get('body') or r.get('title')).splitlines() or [''])[0][:160]}" for _, _, r in sorted(shown, key=lambda x: x[:2])]
+             f"{(str(r.get('body') or r.get('title')).splitlines() or [''])[0][:160]}" for _, r in sorted(shown, key=lambda x: x[0])]
     if len(kept) > len(shown):
         lines.append(f"- and {len(kept) - len(shown)} more")
     return level, f"{len(rows)} held during the quiet:\n" + "\n".join(lines)
 
 
-def _left(now: datetime) -> dict[tuple, str]:
-    """{(project, key): when the last message of that alert left}, from the notify audit; {} when it cannot be read."""
+def _replaced(now: datetime) -> set[tuple]:
+    """The held messages of the alerts that one of the same key has followed out, as (project, key, the time held), from
+    the notify audit; none when it cannot be read. The order of its lines tells, not their times: a clock set back would
+    make an older message the newer one, and what is held, dropped for it, is said by no one else."""
     from . import notify
-    left: dict[tuple, str] = {}
     try:
         lines = notify.history(now)
     except OSError:
-        return left
+        return set()
+    waiting: dict[tuple, set] = {}
+    out: set[tuple] = set()
     for line in lines:
-        if isinstance(line, dict) and line.get("outcome") == "sent" and line.get("source") == "alerts" and line.get("key"):
-            what = (line.get("project"), line["key"])
-            left[what] = max(left.get(what, ""), str(line.get("at") or ""))
-    return left
+        if not isinstance(line, dict) or line.get("source") != "alerts" or not line.get("key"):
+            continue
+        what = (line.get("project"), line["key"])
+        if line.get("outcome") == "held":
+            waiting.setdefault(what, set()).add(line.get("at"))
+            out.discard((*what, line.get("at")))   # held again at the same time: that one waits
+        elif line.get("outcome") == "sent":
+            out |= {(*what, at) for at in waiting.pop(what, ())}
+    return out
 
 
-def _newer(rows: list[dict], left: dict[tuple, str]) -> list[dict]:
-    """The held rows less the alerts' that are older than a message of their key that left since (a critical one passes
-    a quiet): told after it, « resolved » would be the last word on an alert that is open."""
+def _fresh(rows: list[dict], replaced: set[tuple]) -> list[dict]:
+    """The held rows less the alerts' that a message of their key has followed out (a critical one passes a quiet): told
+    after it, « resolved » would be the last word on an alert that is open."""
     return [r for r in rows if r.get("source") != "alerts"
-            or left.get((r.get("project"), r.get("key")), "") <= str(r.get("at") or "")]
+            or (r.get("project"), r.get("key"), r.get("at")) not in replaced]
 
 
 def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = False,
@@ -233,12 +244,12 @@ def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = F
     rows = held()
     if not rows:
         return []
-    sent, lines, left = [], [], _left(now)
+    sent, lines, replaced = [], [], _replaced(now)
     by: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
         by.setdefault((str(r.get("project")), str(r.get("via") or "")), []).append(r)
     for (named, via), mine in by.items():
-        fresh = _newer(mine, left)
+        fresh = _fresh(mine, replaced)
         level, body = summary_text(fresh or mine)
         project = notify.carrier(registry, via or named, level)
         name = named or f"{via or 'no project named'} (a pointer)"

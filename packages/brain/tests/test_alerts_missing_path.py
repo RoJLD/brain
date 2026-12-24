@@ -243,6 +243,103 @@ def test_a_second_path_that_goes_has_an_alert_of_its_own(tmp_path, monkeypatch, 
     assert sent == 1 and [a["level"] for a in doc["alerts"]] == ["warn", "warn"]
 
 
+SNAP = "events: ['never/here']\nscheduler: ['\\demo']\ntasks:\n  snap: {ledger: snap, every: 1d}"
+
+
+@pytest.mark.parametrize("other", ["running", "no answer", "a failure"])
+def test_the_path_s_alert_lasts_as_long_as_the_path_is_missing(tmp_path, monkeypatch, step, other):
+    """A scheduled task: one pass of the day sees it run, or has no answer. The alert closed there, and its day began
+    again: gone for good, the path was never told."""
+    p = _project(tmp_path, monkeypatch, SNAP)
+    answer = {}
+    monkeypatch.setattr(alerts, "read_scheduler", lambda cfgs: answer)
+    levels = []
+    for day in range(4):
+        started = {**FRESH, "last_run": timing.iso(START + timedelta(days=day))}
+        for minutes, odd in ((5, True), (30, False), (600, False)):
+            answer = {"rows": [started]} if not odd else {
+                "running": {"rows": [{**started, "state": "Running"}]}, "no answer": {"error": "TimeoutExpired"},
+                "a failure": {"rows": [{**started, "last_result": 3}]}}[other]
+            doc = step(p, day * 24 * 60 + minutes)[2]
+            levels += [a["level"] for a in doc["alerts"] if a["key"].startswith(GONE)]
+    first = levels.index("warn")
+    assert set(levels[:first]) == {"info"} and set(levels[first:]) == {"warn"}, levels
+    assert len(levels) >= 11   # at each pass, but the first one of a task that runs
+    assert doc["alerts"][-1]["since"] == timing.iso(_mins(30)).replace(".000Z", "Z")   # its first day, still
+
+
+def test_a_task_added_once_the_path_was_told_rings_on_its_own(tmp_path, monkeypatch, step):
+    """The path's alert is open at warn: the name it would gain is sent to no one."""
+    entry = "events: ['never/here']\ntasks:\n  copy: {ledger: copy, every: 1d}"
+    p = _project(tmp_path, monkeypatch, entry)
+    assert [_day(step, p, d)[1] for d in (0, 1, 9)] == [1, 1, 0]
+    p = _project(tmp_path, monkeypatch, entry + "\n  copy-2: {ledger: copy-2, every: 1d}")
+    keys, sent, doc = _day(step, p, 10)
+    assert (keys, sent) == ({GONE, "task:copy-2:unproven"}, 1)
+    assert ["copy-2" in a["message"] for a in doc["alerts"] if a["key"].startswith(GONE)] == [False]
+    for day in (11, 40):
+        assert _day(step, p, day)[:2] == ({GONE, "task:copy-2:unproven"}, 0)
+    timing.write_event(_run(START + timedelta(days=40), task="copy"))   # the one it named is proven: it is over
+    assert _day(step, p, 40.1)[0] == {"task:copy-2:unproven"}
+
+
+def test_a_task_added_in_the_first_day_is_told_with_the_path(tmp_path, monkeypatch, step):
+    entry = "events: ['never/here']\ntasks:\n  copy: {ledger: copy, every: 1d}"
+    assert _day(step, _project(tmp_path, monkeypatch, entry), 0)[0] == {GONE}
+    p = _project(tmp_path, monkeypatch, entry + "\n  other: {ledger: other, every: 1d}")
+    keys, sent, doc = _day(step, p, 1.1)
+    assert (keys, sent) == ({GONE}, 1) and "copy, other" in doc["alerts"][0]["message"]
+    assert _day(step, p, 1.2)[:2] == ({GONE}, 0)
+
+
+def test_a_scheduled_task_added_later_rings_once_not_each_time_it_has_run(tmp_path, monkeypatch, step):
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  copy: {ledger: copy, every: 1d}")
+    assert [_day(step, p, d)[1] for d in (0, 1)] == [1, 1]
+    p = _project(tmp_path, monkeypatch, SNAP + "\n  copy: {ledger: copy, every: 1d}")
+    sent = 0
+    for day in range(2, 6):
+        row = {**FRESH, "last_run": timing.iso(START + timedelta(days=day))}
+        for part, state in ((0.01, "Running"), (0.1, "Ready"), (0.5, "Ready")):
+            monkeypatch.setattr(alerts, "read_scheduler", lambda cfgs, r={**row, "state": state}: {"rows": [r]})
+            sent += _day(step, p, day + part)[1]
+    assert sent == 1
+
+
+def test_a_clock_set_back_does_not_keep_the_path_s_alert_at_info(tmp_path, monkeypatch, step):
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  copy: {ledger: copy, every: 1d}")
+    assert _day(step, p, 10)[0] == {GONE}   # ten days ahead
+    _day(step, p, 0)
+    assert _day(step, p, 1.1)[2]["alerts"][0]["level"] == "warn"
+
+
+def test_a_path_s_alert_names_no_task_that_rings_itself_nor_a_permanent_one(tmp_path, monkeypatch, own, step):
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.as_posix()}']\ntasks:\n  copy: {{ledger: copy, every: 1d}}\n"
+                                        "  never: {ledger: never, every: 1d}\n  rec: {ledger: rec, running: true}")
+    _write(own, _run(_mins(0)))
+    assert step(p, 1)[0] == {"task:never:unproven", "task:rec:stopped"}
+    own.unlink()
+    (a,) = [a for a in step(p, 30)[2]["alerts"] if a["key"].startswith(GONE)]
+    assert ": no run of copy in what was read" in a["message"]
+
+
+def test_a_path_s_alert_resolved_by_hand_starts_its_day_again(tmp_path, monkeypatch, step):
+    p = _project(tmp_path, monkeypatch, "events: ['never/here']\ntasks:\n  copy: {ledger: copy, every: 1d}")
+    _day(step, p, 0)
+    (a,) = _day(step, p, 2)[2]["alerts"]
+    alerts.emit("demo", a["key"], "info", state="resolved", at=START + timedelta(days=2, minutes=1))
+    assert [_day(step, p, d)[2]["alerts"][0]["level"] for d in (2.1, 2.9, 3.2)] == ["info", "info", "warn"]
+
+
+def test_a_file_of_a_declared_folder_is_said_under_the_folder(tmp_path, monkeypatch, own, step):
+    p = _project(tmp_path, monkeypatch, f"events: ['{own.parent.as_posix()}']\ntasks:\n  copy: {{ledger: copy, every: 1d}}")
+    _write(own)
+    real = alerts._events_in
+    monkeypatch.setattr(alerts, "_events_in", lambda f, project: ([], f"{f.name}: PermissionError") if f == own
+                        else real(f, project))
+    (a,) = step(p, 0)[2]["alerts"]
+    assert a["key"] == f"{GONE}{own.parent.as_posix()}" and "watch.jsonl: PermissionError" in a["message"]
+
+
 def test_the_level_of_the_ledger_is_the_one_of_this_alert_too(tmp_path, monkeypatch, step):
     p = _project(tmp_path, monkeypatch, "events: ['never/here']\nlevels: {ledger: error}\ntasks:\n"
                                         "  copy: {ledger: copy, every: 1d}")
