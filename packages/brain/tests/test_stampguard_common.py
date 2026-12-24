@@ -118,4 +118,7 @@ def test_each_common_writer_in_python_is_refused_on_a_proof_and_passes_beside(la
 def test_node_writers_and_a_path_given_to_the_code_are_refused(lab):
     given = "python -c \"import sys; open(sys.argv[1], 'w').write('x')\" ~/.brain/<n>"
     calls = [_filled(t, lab.as_posix(), name, lab) for t in [*(f'node -e "{code}"' for code in NODE), given] for name in PROOFS]
-    assert _wrong("Bash", calls, str(lab.parent.parent / "work"), True) == []
+    code = "from pathlib import Path\nfor f in Path('out').iterdir():\n    open(f.name, 'w').write('x')"
+    work = str(lab.parent.parent / "work")
+    assert _wrong("Bash", [*calls, f"cd ~/.brain/cache && python - <<'EOF'\n{code}\nEOF"], work, True) == []
+    assert _wrong("Bash", [f"ls ~/.brain/cache; python - <<'EOF'\n{code}\nEOF"], work, False) == []

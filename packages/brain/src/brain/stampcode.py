@@ -262,7 +262,7 @@ class Python:
             targets, takes = self._targets(node, base, name)
             for value in (v for t in targets for v in self.values(t) or [UNKNOWN]):
                 kind = UNREAD if value.startswith(UNKNOWN) else max(
-                    self.kind(os.path.dirname(value) or "." if value.startswith(NAME) else value, d) for d in folders)
+                    self.kind(f"./{value}" if value.startswith(NAME) else value, d) for d in folders)   # in cache/, a name may be a proof's
                 if kind >= UNREAD or kind == HOLDER and takes:
                     return f"{name} of {value.replace(UNKNOWN, '...')[:80]}"
         return ""
