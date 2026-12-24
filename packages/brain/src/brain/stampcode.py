@@ -20,6 +20,7 @@ from .stamppaths import HOLDER, UNKNOWN, UNREAD
 
 NAME = "$__unread_name"   # a file's name no one can read: it holds no folder
 MOST = 64   # the values of one expression: past it, no one knows
+STEPS = 50_000   # the expressions read for one code: about a second
 
 # --- Python ------------------------------------------------------------------------------------------------------------------
 
@@ -50,6 +51,9 @@ class Python:
         self.gives: dict[str, list[ast.AST]] = {}   # a name: the expressions the code gives it, wherever it does
         self.modules: dict[str, str] = {}           # a name: what it is imported from
         self.asking: dict[str, list[str]] = {}      # a name whose value is being read: what is known of it
+        self.known: dict[str, list[str]] = {}       # a name whose values are settled
+        self.cut: set[str] = set()                  # the names asked while their own values were being read
+        self.steps = 0
         self.functions = {n.name for n in self.nodes if isinstance(n, ast.FunctionDef)}
         for node in self.nodes:
             self._learn(node)
@@ -116,6 +120,9 @@ class Python:
 
     def values(self, node: ast.AST | None) -> list[str]:
         """The paths, or the texts, an expression may be, each part no one can read as UNKNOWN."""
+        self.steps += 1
+        if self.steps > STEPS:
+            raise ValueError("a code too long to follow")   # writes() reads it by its writers' names
         read = getattr(self, f"_{type(node).__name__.lower()}", None)
         out = list(dict.fromkeys(read(node) if read else [UNKNOWN]))
         return out if len(out) <= MOST else [*out[:MOST], UNKNOWN]
@@ -176,15 +183,21 @@ class Python:
         given = self.gives.get(node.id)
         if given is None:
             return ["."] if node.id == "__file__" else [UNKNOWN]
-        if node.id not in self.asking:
-            self.asking[node.id] = []
-            try:
-                for _ in range(3):   # p = p / 'x': what p is without it, then with it, then with the next one
-                    self.asking[node.id] = list(dict.fromkeys(self._union(given)))[:MOST]
-            finally:
-                out = self.asking.pop(node.id)
-            return out or [UNKNOWN]
-        return self.asking[node.id]
+        if node.id in self.asking:
+            self.cut.add(node.id)
+            return self.asking[node.id]
+        if node.id not in self.known:
+            over, self.cut, self.asking[node.id] = self.cut, set(), []
+            for _ in range(3):   # p = p / 'x': what p is without it, then with it, then with the next one
+                self.asking[node.id] = list(dict.fromkeys(self._union(given)))[:MOST]
+                if node.id not in self.cut:
+                    break
+            out, asked = self.asking.pop(node.id) or [UNKNOWN], self.cut - {node.id}
+            self.cut = over | asked
+            if asked:   # read inside another name's own value: not settled yet
+                return out
+            self.known[node.id] = out
+        return self.known[node.id]
 
     def _attribute(self, node) -> list[str]:
         if node.attr == "parent":

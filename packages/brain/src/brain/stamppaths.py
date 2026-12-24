@@ -58,6 +58,15 @@ def text_kind(text: str) -> int:
     return max((_parts_kind(_parts(text, m.end())) for m in home_rx().finditer(text)), default=OUT)
 
 
+_JOINING = re.compile(r"\b(?:join|joinpath|resolve|Path|PurePath|Combine)\s*\(")
+
+
+def _joins(text: str, at: int) -> bool:
+    """Whether the comma at ``at`` is between the parts of a path: in join(a, b), not in « home, sha = '~/.brain', 'x' »."""
+    opened = [m.end() for m in _JOINING.finditer(text, max(0, at - 400), at)]
+    return any(text.count(")", e, at) <= text.count("(", e, at) for e in opened)
+
+
 def concerns(text: str) -> bool:
     """Whether a text has to do with a proof: it names one, a folder that holds one, or the home and a proof's own name."""
     return text_kind(text) >= HOLDER or bool(NAMED.search(text) and home_rx().search(text))
@@ -68,8 +77,9 @@ def _parts(text: str, pos: int) -> list[str]:
     parts: list[str] = []
     while len(parts) < 2 and (n := _NEXT.match(text, pos)):
         part, comma = n["a"] or n["b"], "," in (n["join"] or "")
-        if n["join"] and re.match(r"[A-Za-z]:$|~", part or "") or comma and not n["q"]:
-            break   # « Move('<home>/cache', 'C:/x') », « f(home(), x) »: another path, another argument
+        if n["join"] and re.match(r"[A-Za-z]:$|~", part or "") or comma and not (
+                n["q"] and _joins(text, n.start("join") + n["join"].index(","))):
+            break   # « Move('<home>/cache', 'C:/x') », « f(home(), x) », « home, sha = ... »: another path, another argument
         if part is None and (comma or not text[n.end():].strip(" \t\"')")):
             break   # « .brain/ »
         if part is None or n["join"] and not n["q"] or re.match(r"[$%*?@]", part):
@@ -223,12 +233,24 @@ class Home:
         real = g._real(path)
         return any(g._under(real, os.path.normcase(os.path.join(self.real, *k.split("/")))) for k in REBUILT)
 
-    def globbed(self, path: str) -> int:
-        """What a glob may name: compared with each proof part by part, then with the folders over it."""
+    def beside(self, folder: str, start: str, rest: str) -> bool:
+        """Whether a name that opens with ``start`` in ``folder`` (the home, reviews/ or cache/), then goes on with what no one can
+        read, then ``rest``, is no proof: none opens so (x.json.bak-$(date)). One computed whole is a review's packet when it holds
+        a file that is no stamp (reviews/$SHA/review.md): the stamps' readers take the .json files alone."""
+        kept, real, start = self.kept(), g._real(folder), os.path.normcase(start)
+        if not start:
+            return real == os.path.normcase(os.path.join(self.real, "reviews")) and bool(re.fullmatch(r"[\\/][\w.-]*\w", rest)) and \
+                not rest.lower().endswith(".json")
+        names = {os.path.relpath(k, real).split(os.sep)[0] for k in kept if g._under(k, real) and k != real}
+        return not re.search(r"[*?\[]", start) and not any(n.startswith(start) or os.path.splitext(n)[1] and start.startswith(f"{n}.") for n in names)
+
+    def globbed(self, path: str, dots: bool = True) -> int:
+        """What a glob may name: compared with each proof part by part, then with the folders over it. Without ``dots`` (bash),
+        a part that does not open with a dot names nothing that does: ~/* is not ~/.brain."""
         parts, best = re.split(r"[\\/]+", os.path.normcase(os.path.abspath(path))), OUT
         for k in self.kept():
             own = re.split(r"[\\/]+", k)
-            if all(fnmatch.fnmatchcase(a, b) for a, b in zip(own, parts, strict=False)):
+            if all(fnmatch.fnmatchcase(a, b) and (dots or a[:1] != "." or b[:1] == ".") for a, b in zip(own, parts, strict=False)):
                 deep = len(re.split(r"[\\/]+", self.real))
                 best = max(best, PROOF if len(own) <= len(parts) else HOLDER if len(parts) >= deep else OVER)
         return best

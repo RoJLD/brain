@@ -74,14 +74,17 @@ def check(tool: str, inp: dict, cwd: str, cmds=None, command: str = "", powershe
         what = _edit(tool, inp, cwd)
     else:
         call = Call(command, "ps" if powershell else "bash", cwd, Home(), cmds)
-        what = call.why() if call.near() else ""
+        what = call.shown(call.why()) if call.near() else ""
     if not what:
         return None
     from . import config
-    return ("override", f"{what} refused: the guards and the merge gate read it as a proof (a green public check, a "
-                        "review, a merge check, a guard's own cache), which only the engine's commands write (brain check "
-                        "--public --history, brain review, brain merge-ready); reading it is free (give a write elsewhere a "
-                        f"plain path), and one that must go is {config.owner_of()}'s to remove, in their own terminal", None)
+    proofs = "(a green public check, a review, a merge check, a guard's own cache), which only the engine's commands write (brain check " \
+             "--public --history, brain review, brain merge-ready)"
+    if tool not in g.EDIT_TOOLS and re.search(r"[$`]|\.\.\.", what):
+        return ("override", f"{what} refused: the guard cannot read where it writes, and the call has to do with what the guards and the "
+                            f"merge gate read as a proof {proofs}; give the write a plain path, or a call of its own", None)
+    return ("override", f"{what} refused: the guards and the merge gate read it as a proof {proofs}; reading it is free (give a write "
+                        f"elsewhere a plain path), and one that must go is {config.owner_of()}'s to remove, in their own terminal", None)
 
 
 def _edit(tool: str, inp: dict, cwd: str) -> str:
@@ -98,6 +101,7 @@ def _edit(tool: str, inp: dict, cwd: str) -> str:
 _VALUE = re.compile(r"\$\{[#!]?(\w+)(?::?([-=+])((?:[^{}]|\$\{\w+\})*)|(%/\*)|[^\w{}][^{}]*)?\}")
 _HEREDOC = re.compile(r"(<<-?\s*(['\"]?)([\w.\-]+)\2[^\n]*\n)(?:[\s\S]*?\n)??([ \t]*\3[ \t]*(?=\r?\n|\r?$))")   # one that ends
 _INNER = r"\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)"   # what a bracket holds, two more brackets deep
+_CLOSED = re.compile(r"\$\([^()]*\)|`[^`]*`")   # a substitution that ends on its line
 _READ = re.compile(r"(?<![\w.$/-])(?:read|mapfile|readarray)(?:\s+-\w+(?:\s+(?:'[^']*'|\d+))?)*\s+([A-Za-z_][\w \t]*)")
 
 
@@ -133,7 +137,7 @@ def _ps_text(command: str) -> str:
 # What takes, lands or links a whole folder: a folder over the home counts for it (rm -rf ~, cp -r x ~).
 WHOLE = frozenset("""cp mv rm rsync install copy move del erase rd rmdir ri remove-item cpi copy-item mi move-item""".split())
 _NAME = re.compile(r"\W*basename\b")   # $(basename "$f"): a name, no folder
-_FUNCTION = re.compile(r"[\w-]\s*\(\)\s*\{")   # one the call defines: its $1 is whatever it is given
+_FUNCTION = re.compile(r"[\w-]\s*\(\)\s*\{|\bfunction\s+[\w-]+\s*\{")   # one the call defines: its $1 is whatever it is given
 _PATTERN = re.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+(?!--(?:files?|reg)|-\w*[efg])-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
 _BRANCHES = frozenset("checkout switch restore stash merge pull reset clean revert cherry-pick rebase".split())   # their words are git's
 # The variables a shell sets by itself, none of them a path of the call's
@@ -154,6 +158,8 @@ class Call:
             re.sub(r"(?i)((?:^|[&|(\"])\s*(?:cd|chdir))\s+/d\b", r"\1", command)   # cmd's cd /d DIR
         self.cmds = list(cmds) if cmds is not None else g.calls(command, cwd, shell != "bash")
         if self.text != command:
+            if shell == "bash":   # as typed, « rm -rf ~/{a,b} » reads as ~/ and more: only a text it is given in a heredoc is kept, python -c "$(cat <<EOF
+                self.cmds = [(w, at) for w, at in self.cmds if any("<<" in x and "\n" in x for x in w)]
             self.cmds += g.calls(self.text, cwd, shell != "bash")
         self.acts = [(w, d, s) for w, d, s, _ in g.actions(self.cmds, shell, command=command)]
         self.words: dict[tuple[str, str], int] = {}
@@ -213,7 +219,9 @@ class Call:
         return self.path_kind(absolute(word, d))
 
     def path_kind(self, path: str) -> int:
-        return self.home.globbed(path) if re.search(r"[*?\[]", path) else self.home.kind(path)
+        if re.search(r"[*?\[]", path):
+            return self.home.globbed(path, dots=self.shell != "bash" or "dotglob" in self.command)
+        return self.home.kind(path)
 
     def _unresolved(self, word: str, d: str, at: int) -> int:
         """What a word that holds a variable or a substitution may name: outside when the folder before it is, whatever the
@@ -221,7 +229,7 @@ class Call:
         folder = self.path_kind(absolute(os.path.dirname(word[:at] + "x") or ".", d))
         if at or folder >= HOLDER:   # /c/Users/$(whoami)/.brain/public-check: over the home, then a proof
             if folder != OVER:
-                return OUT if folder == OUT else UNREAD
+                return OUT if folder == OUT or folder == HOLDER and at and self._beside(word, d, at) else UNREAD
             over, _, name = os.path.normcase(absolute(word[:at] + "x", d)[:-1]).rpartition(os.sep)
             own = self.home.path.removeprefix(over).lstrip(os.sep).split(os.sep)[0]   # ~/brain-backup-$(date) is not ~/.brain
             return max(folder, min(UNREAD, text_kind(word))) if own.startswith(name) else OUT
@@ -231,6 +239,12 @@ class Call:
         if m[3] and self._sources(m[3]):   # given by the call: $T/.brain/public-check is where T is
             return self._var(m[3])
         return max(kind, self._var(m[3]) if m[3] else UNREAD if self.holds(m[1] or m[2] or "", d) else OUT)
+
+    def _beside(self, word: str, d: str, at: int) -> bool:
+        """Whether a word whose name is computed from ``at`` stays beside the proofs of the folder it names (Home.beside)."""
+        cut = max(word.rfind("/", 0, at), word.rfind("\\", 0, at)) + 1
+        rest = re.sub(r"^(?:\$(?:\w+|\{[^{}]*\}|\([^()]*\))|`[^`]*`)", "", word[at:])
+        return ".." not in word and self.home.beside(absolute(word[:cut] or ".", d), word[cut:at], rest)
 
     def _values(self, name: str) -> list[str]:
         """The values of a variable the call gives plain words alone (B=~/.brain, for d in a b); [] when one is computed."""
@@ -294,6 +308,13 @@ class Call:
             return True
         words = {w for seg in g.segments(text, self.shell == "ps") for w in seg}
         return any(self.kind(w, d) >= HOLDER for w in words if re.search(r"[\\/~$]", w) and len(w) < 1024)
+
+    def shown(self, what: str) -> str:
+        """What a refusal says of a target: a variable as its value, what no one can read as « ... »."""
+        def value(m: re.Match) -> str:
+            known = self._values(m[1]) or [v for v in [_known(m[0])] if v != m[0]]
+            return "..." if m[0] in (UNKNOWN, "$__unread_name") else known[0] if len(known) == 1 else "$_" if m[1] == "PSItem" else f"${m[1].removeprefix('__')}"
+        return re.sub(r"\$(\w+)", value, what)
 
     # what the call does
 
@@ -386,7 +407,8 @@ class Call:
         here-string, the words echo and printf give a pipe, PowerShell's strings."""
         fed = []
         for m in re.finditer(r"([^\n]*)<<-?\s*(['\"]?)([\w.\-]+)\2([^\n]*)\n", self.command):
-            taken = re.search(r"(?:^|[;&|(]\s*)(?:cat|tee|git|gh|glab|brain|jq|curl)\b[^|;&]*$", m[1])
+            line = re.sub(_CLOSED, " ", re.sub(_CLOSED, " ", m[1]))   # python3 - "$(git rev-parse HEAD)" <<EOF: python's, not git's
+            taken = re.search(r"(?:^|[;&|(]\s*)(?:cat|tee|git|gh|glab|brain|jq|curl)\b[^|;&]*$", line)
             if not (taken and "|" not in m[4]):
                 end = re.compile(r"^[ \t]*" + re.escape(m[3]) + r"[ \t]*\r?$", re.M).search(self.command, m.end())
                 fed.append(self.command[m.end():end.start() if end else len(self.command)])
@@ -481,7 +503,9 @@ class Call:
             else:
                 kind, text = self.path_kind(str(target)), str(target)
                 kind = UNREAD if self._lost() and g._under(text, os.path.abspath(d)) else kind
-            if kind >= UNREAD or kind == HOLDER and prog in ("curl", "wget", "scp"):
+            if what == "find -delete" and kind == PROOF and self.home.rebuilt(text):
+                continue
+            if kind >= UNREAD or kind == HOLDER and prog in ("curl", "wget", "scp", "find"):
                 return f"{what} into {text}"
         return ""
 

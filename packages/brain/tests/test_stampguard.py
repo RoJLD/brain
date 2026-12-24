@@ -39,7 +39,7 @@ def home(work, brain_home):
 
 
 def refused(reason) -> bool:
-    return bool(reason) and "read it as a proof" in reason
+    return bool(reason) and "the guards and the merge gate read" in reason
 
 
 # --- the tool edits --------------------------------------------------------------------------------------------------

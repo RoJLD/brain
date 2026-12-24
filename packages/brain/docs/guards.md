@@ -1489,7 +1489,8 @@ a brace, an admin share of this machine. `tests/test_stampguard_common.py` holds
 session types, under each usual way to name the home, refused on a proof and free beside it.
 
 **Passes**: reading them (`cat`, `ls`, `grep`, `Get-Content`, a script given their folder), a copy or an archive made out of
-them, a text that names them (a commit message, a document, a search), the same folder names elsewhere (a repo's own
+them, a file beside them whose name is computed but opens as none of theirs (`x.json.bak-$(date +%F)`), a review's packet
+under a computed head (`reviews/$SHA/review.md`: any file there that is no `.json`), a text that names them (a commit message, a document, a search), the same folder names elsewhere (a repo's own
 `cache/index`), the rest of the home, the removal of `cache/yaml` and `cache/index` (computed again), and the engine's own
 commands, which write there with no path in their words. A stamp made by mistake is replaced by its command (`brain review
 stamp`, `brain check --public --history`); one that must go is the owner's to remove, in their own terminal, or with
@@ -1499,7 +1500,8 @@ stamp`, `brain check --public --history`); one that must go is the owner's to re
 folder that holds some: the home itself, `cache/`, `reviews/`. About four calls in a thousand do, nearly always to read, or
 to edit another file whose text names one. In those the rule is one: *each write must have a target the guard reads as
 elsewhere*. A target it cannot read is refused: a variable the call never gives a value, a path the code computes. What
-writes is what the guards' own tables know. It has four parts, one per thing read: paths (`brain.stamppaths`), commands
+writes is what the guards' own tables know. A `find` that removes or edits counts for the folder it starts from, whatever
+its `-name` lets through: start it from the folder it is for (`find ~/.brain/handover -name '*.tmp' -delete`). It has four parts, one per thing read: paths (`brain.stamppaths`), commands
 (`brain.stampguard`), PowerShell's cmdlets and .NET (`brain.stamppwsh`), inline code (`brain.stampcode`: Python by its own
 parser; in another language, code that has to do with a proof and names a writer is refused, wherever it writes). A name the code
 gives two values counts for both: give the write a name of its own, or a plain path, when it is refused.
