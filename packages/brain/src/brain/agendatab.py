@@ -80,18 +80,16 @@ def heading(data: dict | None, title: str) -> str:
 
 
 def notes(data: dict) -> list[str]:
-    """What the rows do not show: the projects whose store is not read or holds no graph here, the tasks with a date outside the grammar, and
-    how much of the personal sphere an agent's session is not shown."""
-    bad = [p["project"] for p in data["projects"] if p["error"] and p["error"] not in agenda.AWAY]
-    blind = [p["project"] for p in data["projects"] if p["missing"]]
-    odd = [i for p in data["projects"] for i in p["unread"]]
-    stores = sum(p["left_out"] for p in data["projects"])
-    hidden = sum(p["tasks_left_out"] for p in data["projects"])
-    return ([f"not read: {', '.join(bad)}"] if bad else []) + (
-        [f"no graph here, tasks unknown: {', '.join(blind)}"] if blind else []) + ([f"dates not read: {', '.join(odd)}"] if odd else []) + (
-        [agenda.left_out(data["left_out"])] if data["left_out"] else []) + (
-        [agenda.left_out(stores, "store(s)")] if stores else []) + (
-        [agenda.left_out(hidden, "task(s)")] if hidden else [])
+    """What the rows do not show: the projects whose store is not read or holds no graph here, the tasks with a date
+    outside the grammar, and how much of the personal sphere an agent's session is not shown."""
+    ps = data["projects"]
+    named = {"not read": [p["project"] for p in ps if p["error"] and p["error"] not in agenda.AWAY],
+             "no graph here, tasks unknown": [p["project"] for p in ps if p["missing"]],
+             "dates not read": [i for p in ps for i in p["unread"]]}
+    counted = {"project(s)": data["left_out"], "store(s)": sum(p["left_out"] for p in ps),
+               "task(s)": sum(p.get("tasks_left_out", 0) for p in ps)}
+    return [f"{what}: {', '.join(names)}" for what, names in named.items() if names] + [
+        agenda.left_out(n, what) for what, n in counted.items() if n]
 
 
 def card(data: dict | None) -> list[str]:
