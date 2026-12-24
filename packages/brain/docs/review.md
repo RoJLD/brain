@@ -71,8 +71,8 @@ cd $R/head && TMPDIR=$R/tmp python -m pytest tests/...   # TMPDIR on that comman
 ```
 
 `brain review stamp --pr 123` sweeps it once the review is recorded, with no idle rule: a second round makes its
-copies again. A git worktree in it goes by git, when it is clean, detached on the stamped head or on a commit a branch
-holds, and holds nothing git ignores that a command does not rebuild. The whole folder stays, and the stamp says why,
+copies again. A git worktree in it goes by git, when it is one of the repository stamped, clean, detached on the stamped
+head or on a commit a branch holds, and holds nothing git ignores that a command does not rebuild. The whole folder stays, and the stamp says why,
 while a process works in it or has it as its `TMPDIR`, the stamp's own shell included (leave it first), while no process
 table can be read (Windows, macOS), or when it holds such a worktree that must stay, a clone with work of its own, a
 `.env`, a key, a database, or the stamp's own note (keep that one in the packet's folder). What lies in `review-<pr>/`

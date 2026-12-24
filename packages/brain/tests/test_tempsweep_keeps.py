@@ -235,11 +235,11 @@ def test_a_clean_review_worktree_at_the_stamped_head_goes_with_the_scratch(tmp_p
     run_git(repo, "reset", "-q", "--hard", base)   # no branch holds head
     wt = mine / "head"
     run_git(repo, "worktree", "add", "-q", "--detach", str(wt), head)
-    assert tempsweep.sweep_review("7", "acme/eng") == [f"kept {mine}: {wt}: detached on a commit no branch holds"]
+    assert tempsweep.sweep_review("7", "acme/eng", checkout=repo) == [f"kept {mine}: {wt}: detached on a commit no branch holds"]
     (wt / "a.txt").write_text("a mutant\n", encoding="utf-8")
-    assert tempsweep.sweep_review("7", "acme/eng", head=head) == [f"kept {mine}: {wt}: 1 change(s) not committed"]
+    assert tempsweep.sweep_review("7", "acme/eng", head=head, checkout=repo) == [f"kept {mine}: {wt}: 1 change(s) not committed"]
     assert (wt / "a.txt").read_text(encoding="utf-8") == "a mutant\n"
     run_git(wt, "checkout", "-q", "--", "a.txt")
-    assert tempsweep.sweep_review("7", "acme/eng", head=head) == [f"removed worktree {wt}",
+    assert tempsweep.sweep_review("7", "acme/eng", head=head, checkout=repo) == [f"removed worktree {wt}",
                                                       f"removed review temp folder {mine} (0 MB)"]
     assert not mine.exists() and wt.as_posix() not in run_git(repo, "worktree", "list")
