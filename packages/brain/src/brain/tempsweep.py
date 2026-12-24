@@ -498,18 +498,18 @@ def review_dir(pr, repo: str) -> Path | None:
     return lot_root() / f"review-{int(text)}" / name if text.isascii() and text.isdigit() and name else None
 
 
-def sweep_review(pr, repo: str, *, head: str = "", note=None) -> list[str]:
+def sweep_review(pr, repo: str, *, head: str = "", note=None, checkout=None) -> list[str]:
     """``brain review stamp``'s sweep of the PR's scratch folder, its review recorded: removed whole, with no idle
     rule, unless something is in use or held there (:func:`_judge`), or the stamp's ``note`` lies in it. A git worktree
-    in it goes first, by git and brain tidy's rules (clean, detached on a commit a branch holds or on ``head``, the
-    stamped head, which its PR holds); one that stays keeps the folder. What lies beside it in ``review-<pr>`` is left to
-    the idle rule. One line each, [] when there is no such folder."""
+    of ``checkout``, the one stamped, goes first, by git and brain tidy's rules (clean, detached on a commit a branch
+    holds or on ``head``, the stamped head, which its PR holds); one that stays keeps the folder. What lies beside it in
+    ``review-<pr>`` is left to the idle rule. One line each, [] when there is no such folder."""
     folder = review_dir(pr, repo)
     if folder is None or not os.path.lexists(folder.parent):
         return []
     if folder.parent.is_symlink():
         return [f"kept {folder.parent}: a symbolic link, never followed"]
-    lines = _sweep_review(folder, head, note) if os.path.lexists(folder) else []
+    lines = _sweep_review(folder, head, note, checkout) if os.path.lexists(folder) else []
     if _list(str(folder.parent)):
         beside = [x for x in _list(str(folder.parent)) if x != folder.name]
         return lines + ([f"left {folder.parent}: {keeps.few(sorted(beside))} not under {folder.name}/, brain tidy's once "
@@ -521,7 +521,7 @@ def sweep_review(pr, repo: str, *, head: str = "", note=None) -> list[str]:
     return lines
 
 
-def _sweep_review(folder: Path, head: str, note) -> list[str]:
+def _sweep_review(folder: Path, head: str, note, checkout) -> list[str]:
     path, now, lines = str(folder), time.time(), []
     if note is not None and Path(note).resolve().is_relative_to(folder.resolve()):
         return [f"kept {path}: the stamp's note is in it"]
@@ -529,7 +529,8 @@ def _sweep_review(folder: Path, head: str, note) -> list[str]:
     trees = keeps.look(path, now) if s.named else keeps.Seen()
     if trees.trees and not trees.data:
         from . import tidy
-        lines, why = tidy.remove_review_trees([os.path.normpath(os.path.join(path, t)) for t in trees.trees], head)
+        lines, why = tidy.remove_review_trees([os.path.normpath(os.path.join(path, t)) for t in trees.trees], head,
+                                              checkout)
         if why:
             return [*lines, f"kept {path}: {why}"]
         if not os.path.lexists(path):   # the folder was itself the worktree

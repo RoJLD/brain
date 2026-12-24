@@ -70,7 +70,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import config, guards, keeps, net, paths, projects
+from . import config, gittrust, guards, keeps, net, paths, projects
 
 RECENT_HOURS = 24
 CURRENT = "the current folder"   # why a worktree the shell stands in stays
@@ -188,9 +188,10 @@ def held(repo, sha: str) -> bool:
 
 
 def clean(path: str) -> tuple[bool, str]:
-    """(clean, why not): nothing to commit, untracked files included, whatever the user's status.showUntrackedFiles."""
+    """(clean, why not): nothing to commit, untracked files included, whatever the user's status.showUntrackedFiles.
+    No git is run in its submodules, each with a config of its own: :func:`_stuck` keeps a worktree that has one."""
     try:
-        r = _git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
+        r = _git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty")
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"git status failed ({exc})"
     if r.returncode:
@@ -218,6 +219,19 @@ def _unsaid(path: str) -> str:
     hidden = [x[2:] for x in listed.split("\0")
               if x and (x[0] == "S" or x[0].islower()) and os.path.lexists(os.path.join(path, x[2:]))]
     return f"git is told not to look at {len(hidden)} file(s) in it: {_few(hidden)}" if hidden else ""
+
+
+STRANGER = "its .git is not the one its repository made"
+
+
+def _stranger(repo, path: str) -> str:
+    """Why nothing is asked of the listed worktree ``path``: what lies there now is not ``repo``'s, so its config is
+    nobody's (brain.gittrust); '' when it is."""
+    try:
+        common = _ask(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    except NoAnswer:
+        return SILENT
+    return "" if gittrust.own_worktree(path, common) else STRANGER
 
 
 def _stuck(path: str) -> str:
@@ -638,6 +652,9 @@ def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: 
     pid = st.holds.holder(wt.path)   # without a process table, by Claude Code's own records alone
     if pid:   # a live session's process works there, whatever the app's files say (none on Linux)
         return f"held by process {pid}", False
+    strange = _stranger(repo, wt.path)   # before the first git run in it
+    if strange:
+        return strange, False
     if known in ("archived", "gone"):
         idle = f"session {sid} {known}"
     elif not recent:
@@ -706,18 +723,25 @@ def closed_pr(repo):
     return on_pr
 
 
-def remove_review_trees(trees: list[str], head: str = "") -> tuple[list[str], str]:
+def remove_review_trees(trees: list[str], head: str = "", checkout=None) -> tuple[list[str], str]:
     """(what was removed, why one stays): the git worktrees ``trees`` of a review's scratch folder, each removed by git
     under brain tidy's own rules (:func:`_stale`, what git ignores: :func:`lost_ignored`), its review's stamp
     standing for the idle rule and for a branch on ``head``, the commit it stamped (its PR holds it). All or none: one
-    that stays keeps the others."""
+    that stays keeps the others. ``checkout`` is the one stamped, where a person works: a worktree of another repository,
+    unpacked beside it perhaps, stays, and git is not asked about it (brain.gittrust)."""
     def on_pr(sha: str) -> tuple[str, str]:
         return ("the stamped head", "") if head and sha == head else ("", UNHELD)
     plans, state, now = [], [], time.time()
+    repo = paths.main_checkout(checkout) if checkout else None
+    try:
+        common = _ask(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip() if repo else ""
+    except NoAnswer:
+        return [], SILENT
     for path in trees:
-        repo = paths.main_checkout(Path(path))
+        if not gittrust.own_worktree(path, common):
+            return [], f"{path}: a worktree of another repository than the one stamped"
         wt = next((w for w in worktrees(repo) if _norm(os.path.realpath(w.path)) == _norm(os.path.realpath(path))),
-                  None) if repo else None
+                  None)
         if wt is None or wt.main:
             return [], f"{path}: git does not list this worktree"
         why, stale = _stale(wt, repo, merged_branches(repo, default_branch(repo)[1]), state, now, os.getcwd(), False,
@@ -850,7 +874,7 @@ def _changed(s: Step, rp: RepoPlan) -> str:
     """Why a worktree the plan removes stays now (the plan may be minutes old), '' when it still may go: each rule
     asked again, and its HEAD, which a commit made there meanwhile moved."""
     from . import tempsweep
-    ok, why = clean(s.target)
+    why = _stranger(rp.path, s.target) or clean(s.target)[1]
     why = why or _stuck(s.target) or night_refusal(s.target)
     if not why and s.head and _out(s.target, "rev-parse", "HEAD").strip() != s.head:
         why = "its HEAD moved since the plan"

@@ -4,7 +4,7 @@
 - :func:`look`: one walk of a folder: its dates, its size, the data, the git worktrees and the git repositories in it,
   links not followed, another filesystem mounted in it not entered; :func:`why_kept` says what of it keeps the folder;
 - :func:`registered`: whether a ``.git`` file is a worktree's, in doubt yes;
-- :func:`repo_holds`: what a repository holds that its remotes do not;
+- :func:`repo_holds`: what a repository holds that its remotes do not, its config read first (brain.gittrust);
 - :func:`lost`: what a removed worktree would lose among the paths git ignores: a name no list holds is lost, and a
   folder a tool made is searched for what the tool did not put there.
 
@@ -17,6 +17,8 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
+
+from . import gittrust
 
 SKEW_S = 3600   # a modification time later than now by more than this is not trusted (a future-dated file)
 
@@ -88,7 +90,10 @@ def registered(dotgit: str) -> bool:
             line = f.readline()
         if not line.startswith(b"gitdir:"):
             return False
-        admin = os.path.join(here, os.fsdecode(line[len(b"gitdir:"):].lstrip(b" ").rstrip(b"\r\n")))
+        named = os.fsdecode(line[len(b"gitdir:"):].lstrip(b" ").rstrip(b"\r\n"))
+        if gittrust.elsewhere(named):   # never opened: in doubt
+            return True
+        admin = os.path.join(here, named)
         parts = admin.replace("\\", "/").split("/")
         if "modules" in parts and "worktrees" not in parts:
             return False
@@ -100,35 +105,46 @@ def registered(dotgit: str) -> bool:
     return same or not os.path.exists(back)
 
 
-def repo_holds(gitdir: str, top: str = "") -> str:
+def repo_holds(gitdir: str, top: str = "", submodule: bool = False) -> str:
     """What the repository ``gitdir`` (its working tree ``top``, '' for a bare one) holds that its remotes do not:
     changes, commits or a stash; '' when nothing, and for one with no remote: made there, it is scratch as the files
-    beside it (the tests' own repositories, by the dozen). In doubt, that it cannot be read."""
+    beside it (the tests' own repositories, by the dozen). In doubt, that it cannot be read, or what in its config
+    keeps git from being asked (:func:`brain.gittrust.distrust`): nobody vouched for it."""
     if not os.path.isdir(os.path.join(gitdir, "objects")):
         return ""   # a folder named .git, no repository
     for sub in _submodules(gitdir):   # a forgotten push of one shows nowhere in its parent
-        why = repo_holds(sub)
+        why = repo_holds(sub, submodule=True)
         if why:
             return f"{why} (its submodule {_rel(sub, os.path.join(gitdir, 'modules'))})"
-
-    def git(*args: str) -> str:
-        # no lock and no index refresh (a look must not write in what it looks at), none of the repo's hooks
-        r = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c",
-                            f"core.hooksPath={os.devnull}", f"--git-dir={gitdir}",
-                            *([f"--work-tree={top}"] if top else []), *args], cwd=top or gitdir, capture_output=True,
-                           timeout=60, stdin=subprocess.DEVNULL)
-        if r.returncode:
-            raise OSError(f"git {args[0]} failed")
-        return r.stdout.decode("utf-8", "replace").strip()
     try:
-        if not git("remote"):
+        strange = gittrust.distrust(gitdir, submodule)
+        if strange:
+            return strange if gittrust.has_remote(gitdir) else ""
+        if not gittrust.ask(gitdir, top, "remote").strip():
             return ""
-        if git("rev-list", "-n", "1", "--all", "--not", "--remotes"):   # --all: HEAD and the stash too
-            return "commits or a stash its remotes do not have"
-        if top and git("status", "--porcelain", "--untracked-files=normal"):
-            return "changes not committed"
-    except (OSError, subprocess.SubprocessError):
+        if gittrust.ask(gitdir, top, "rev-list", "-n", "1", "--all", "--not", "--remotes").strip():
+            return "commits or a stash its remotes do not have"   # --all: HEAD and the stash too
+        return _changes(gitdir, top) if top else ""
+    except (OSError, ValueError, subprocess.SubprocessError):
         return "what git cannot read"
+
+
+def _changes(gitdir: str, top: str) -> str:
+    """What the checkout ``top`` of ``gitdir`` holds that is not committed, its submodules' included, '' when nothing.
+    git status would run git in each of these with that one's config: they are asked one by one, each config read
+    first."""
+    if gittrust.ask(gitdir, top, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"):
+        return "changes not committed"
+    for line in gittrust.ask(gitdir, top, "ls-files", "--stage", "-z").split("\0"):
+        if not line.startswith("160000 "):
+            continue
+        name = line.partition("\t")[2]
+        sub = os.path.join(top, *name.split("/"))
+        if os.path.lexists(os.path.join(sub, ".git")):   # not checked out otherwise
+            its = gittrust.gitdir_of(sub)
+            why = gittrust.distrust(its, submodule=True) or _changes(its, sub)
+            if why:
+                return why if "(its submodule" in why else f"{why} (its submodule {gittrust.printable(name)})"
     return ""
 
 
