@@ -248,7 +248,8 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   - Public repos are not counted, not even one the token may write: any login reads them.
   - The step is `unknown` when GitHub does not say what the token reads, and when the repos in question may be the
     machine's: a checkout whose remote names no repo on github.com (an ssh alias, another host) may be any of them.
-  - A login that works clones, whatever is left to do about it.
+    `git remote set-url origin URL`, with its URL on github.com, settles it.
+  - The login git uses clones as soon as it works, whatever is left to do about it.
 - **What it reads of the login.** `brain launch` does not read, store or print the token `gh` holds. It asks GitHub
   through `gh` (`gh api -i rate_limit`) and reads two headers of the answer: an account's login has scopes, a
   fine-grained token none; a token with an expiry says its date, and the plan says so 14 days before. Where a token is

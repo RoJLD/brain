@@ -326,17 +326,20 @@ def github_repos(c: Ctx) -> tuple[list[str], int]:
     """(the GitHub repos, owner/name, this machine works on: the registry's own and its recipe's, a checkout that is here
     by its own remote, one still to clone by the remote brain projects clone would give it; how many more it holds whose
     remote names none on github.com: an ssh alias, another host, no remote)."""
-    from . import projectclone
+    from . import projectclone as pc
+    urls = []
     try:
-        plan = projectclone.plan(c.root, cfg_data=c.cfg.data, names=list(c.recipe.projects))
-    except (projectclone.RootError, OSError):
-        return [], _PAGE   # none can be named
-    urls = [plan.origin] if plan.origin else []
-    for t in plan.targets:   # a path declared absolute has none in the plan: it is where the registry says
-        where = Path(t.path) if t.path else (plan.registry or c.root) / os.path.expanduser(t.rel)
-        urls.append((projectclone._origin(where) if where.is_dir() else "")
-                    or (projectclone.sibling_remote(plan.origin, where.name) if t.path else "") or t.rel)
-    found = {u: _GITHUB.match(projectclone.redact(u)) for u in urls}
+        plan = pc.plan(c.root, cfg_data=c.cfg.data, names=list(c.recipe.projects))
+        for t in plan.targets:   # a path declared absolute has none in the plan: it is where the registry says
+            where = Path(t.path) if t.path else (plan.registry or c.root) / os.path.expanduser(t.rel)
+            urls.append((pc._origin(where) if where.is_dir() else "") or pc.sibling_remote(plan.origin, where.name) or t.rel)
+        origin = plan.origin
+    except (pc.RootError, OSError):
+        urls, origin = list(c.recipe.projects), ""      # none of them can be named
+    origin = origin or pc._origin(c.root)               # no registry: the brain's own repo
+    if origin or not urls:
+        urls.append(origin or c.root.name)
+    found = {u: _GITHUB.match(pc.redact(u)) for u in urls}
     return list(dict.fromkeys(m.group("slug") for m in found.values() if m)), sum(1 for m in found.values() if not m)
 
 
@@ -354,9 +357,13 @@ def _github(c: Ctx) -> Step:
 
     c.logged = False
     state, line, rc, variable, alone = _login(c, want, mine)
-    if variable:   # pasting a token leaves the variable where it is, and gh takes it first
-        make = f"take {variable} out of what sets it (your login file, say)" + (f"; then {make}" if alone else "")
-        how = [f"Remove-Item Env:{variable}" if c.windows else f"unset {variable}", *(how if alone else [])]
+    # a variable: gh takes its token first and, but for the line above, which unsets both, stores no login while it is set
+    given = [t for t in GH_TOKENS if c.env.get(t)]
+    if variable or given and TYPE_TOKEN not in how:
+        make = (f"take {' and '.join(given)} out of what sets it (your login file, say)"
+                + (f"; then {make}" if alone or not variable else ""))
+        how = [*(f"Remove-Item Env:{t}" if c.windows else f"unset {t}" for t in given),
+               *(how if alone or not variable else [])]
     if c.which("gh") is None:   # its install first: stage 0 prints it, an optional tool missing being no error there
         stage0 = _stage0(c)
         how = [*([c.typed(stage0)] if stage0 else []), *how]
@@ -402,8 +409,8 @@ def _others(c: Ctx, gh: str, env: Mapping[str, str], mine: tuple[list[str], int]
         more = " or more" if full or unnamed else ""
         return f"reads {extra - unnamed}{more} private repo(s) that are not this machine's", ""
     if extra:
-        return "", (f"the token reads {extra} private repo(s) that may be this machine's or not: the remote of {unnamed} of "
-                    "its checkouts names no repo on github.com")
+        return "", (f"the token reads {extra} private repo(s) that may be this machine's or not: {unnamed} of its own have no "
+                    "remote on github.com to tell them by; give each its URL there (git remote set-url origin URL)")
     return "", f"the token reads {_PAGE} private repos or more: only the first {_PAGE} were compared" if full else ""
 
 

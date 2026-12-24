@@ -468,6 +468,34 @@ def test_the_login_of_a_variable_does_not_hide_the_one_gh_holds(box):
         assert SECRET not in s.line and launch._clones(c).state == clones
 
 
+def test_gh_stores_no_login_while_a_variable_is_set(box):
+    """gh auth login is refused then: the variables go first, both of them. The paste line takes them out itself."""
+    t = box["tools"]
+    t.gh, t.gh_env, t.helper = (0, ACCOUNT, ""), (0, TOKEN, ""), True
+    login = ["gh auth login", "gh auth setup-git"]
+    s = launch._github(ctx(box, {"github": "token"}, platform="win32", GH_TOKEN=SECRET))
+    assert s.state == "todo" and s.commands == ["Remove-Item Env:GH_TOKEN", *login], s.line
+    t.gh = (1, "", "gh: Bad credentials (HTTP 401)")
+    s = launch._github(ctx(box, {"github": "login"}, GH_TOKEN=SECRET, GITHUB_TOKEN=SECRET))
+    assert s.state == "todo" and s.commands == ["unset GH_TOKEN", "unset GITHUB_TOKEN", *login], s.line
+
+
+def test_with_no_registry_the_brain_s_own_repo_is_the_machine_s(box):
+    from brain import projectclone
+    on_github(box)
+    box["tools"].gh, box["tools"].helper, box["tools"].reads = (0, TOKEN, ""), True, listed("ada/reg")
+    c = ctx(box)
+    root = projectclone.plan(c.root, cfg_data=c.cfg.data).root
+    c.root = box["repos"] / "reg"
+    box["monkeypatch"].setattr(projectclone, "plan", lambda *a, **k: projectclone.Plan("box1", root, None))
+    assert launch.github_repos(c) == (["ada/reg"], 0) and launch._github(c).state == "done"
+
+    def refuses(*a, **k):
+        raise projectclone.RootError("no repos root")
+    box["monkeypatch"].setattr(projectclone, "plan", refuses)
+    assert launch.github_repos(c) == (["ada/reg"], 1)       # lab, which nothing names
+
+
 @pytest.mark.parametrize("origin", [
     "https://github.com/ada/reg.git", "https://www.github.com/ada/reg", "git@github.com:ada/reg.git",
     "ssh://git@github.com/ada/reg.git", "ssh://git@ssh.github.com:443/ada/reg.git"])
@@ -631,7 +659,8 @@ def test_a_terminal_shows_nothing_of_what_is_pasted(terminal):
                 ("ghp_made_up\n", asks, 2),                 # once in the line itself
                 ("a made_up line of a file pasted whole, not a token\n" * 100, asks, 3),
                 (f"\x1a{SECRET}\n", asks, 103),
-                ("exit\n", b"login: a fine-grained token\r\n", 1)):
+                ("stty -a\n", b"login: a fine-grained token\r\n", 1),
+                ("exit\n", b"iexten echo ", 1)):            # the echo is back
             while shown.count(after) < times:
                 assert select.select([ours], [], [], max(0, end - time.monotonic()))[0], f"never said: {after!r} {shown!r}"
                 shown += os.read(ours, 65536)
