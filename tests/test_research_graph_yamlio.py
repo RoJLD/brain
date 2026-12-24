@@ -2,6 +2,7 @@
 fresh copy on each read, and a racy mtime checked against the text."""
 
 import os
+from datetime import date
 
 import pytest
 import yaml
@@ -24,6 +25,16 @@ def _write(path, text, mtime_ns=None):
 
 
 OLD = 1_700_000_000 * 10**9   # long before any read: not racy
+
+
+def test_a_date_that_does_not_exist_is_its_text_when_asked_only():
+    text = "- {a: 2026-02-30, b: 2026-12-24, c: 2026-01-01 25:00:00}\n"
+    assert yamlio.loads(text, bad_dates_as_text=True) == [{"a": "2026-02-30", "b": date(2026, 12, 24),
+                                                           "c": "2026-01-01 25:00:00"}]
+    with pytest.raises(ValueError):   # every other reader still refuses it
+        yamlio.loads(text)
+    with pytest.raises(ValueError):
+        yamlio.loads("- {a: !!int x}\n", bad_dates_as_text=True)
 
 
 def test_loads_uses_libyaml_when_present():

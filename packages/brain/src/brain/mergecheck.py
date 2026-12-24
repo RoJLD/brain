@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Callable
 
 import yaml
-from research_graph import fragments, yamlio
+from research_graph import fragments
 
 from . import graph, projects
 from .inventory import AuditError, _run_git, git
@@ -156,33 +156,14 @@ def sides(repo: Path, base_sha: str, worktree: bool, head: str = "HEAD") -> dict
     return {"ours": ours_sha, "mb": mb, "merge": merge, "commit": commit}
 
 
-class _TextDates(yamlio.LOADER):
-    """The engine's loader, a date that does not exist (2026-02-30) read as its text."""
-
-
-def _date_or_text(loader, node):
-    try:
-        return loader.construct_yaml_timestamp(node)
-    except ValueError:
-        return loader.construct_scalar(node)
-
-
-_TextDates.add_constructor("tag:yaml.org,2002:timestamp", _date_or_text)
-
-
 def _load(text: str):
     """The data of a YAML text; yaml.YAMLError when it is no YAML. A date that does not exist is its text; a tag that
     does not hold (``!!int x``) is an AuditError: never a file read as holding nothing."""
     try:
-        return graph.load_yaml(text)
+        return graph.load_yaml(text, bad_dates_as_text=True)
+    except yaml.YAMLError:
+        raise
     except graph.unreadable() as exc:
-        if isinstance(exc, yaml.YAMLError):
-            raise
-    try:
-        return yaml.load(text, Loader=_TextDates)   # a SafeLoader's subclass
-    except graph.unreadable() as exc:
-        if isinstance(exc, yaml.YAMLError):
-            raise
         raise AuditError(f"a file of the graph does not load ({type(exc).__name__}: {exc}): fix it, then check "
                          "again") from exc
 
