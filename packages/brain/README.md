@@ -1065,8 +1065,8 @@ brain next --all | --scope REF [--top N] [--explain] [--json]   # every project'
                                                # whole backlog by size and effect, the small ones first
                                                # (docs/next-all.md)
 brain owner show [--reach everywhere|own|personal] [--section ID] | check | sections [--json]
-                                               # the owner's card as a session at that reach receives it, then (not at
-                                               # everywhere) their dossier's sections by state, a confidential one's
+                                               # the owner's card as a session at that reach receives it, then (at
+                                               # personal only) their dossier's sections by state, a confidential one's
                                                # lines never printed; check: both formats; sections: the frozen ids,
                                                # floors and reaches (docs/owner.md)
 brain owner set priority.now "open the second tea house"   # the owner's gesture: a field of the card, in place

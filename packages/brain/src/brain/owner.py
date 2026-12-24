@@ -11,10 +11,11 @@ repos.
   the schema does not know has no known reach: it is kept in the file and shown at ``personal`` only, and an error
   told below ``personal`` quotes no value (:func:`errors_at`).
 - **The dossier**, ``notes/owner/dossier/<section>.yaml`` (``schemas/owner-dossier.schema.json``, v 1), one file per
-  section, read on demand, never injected, its reach ``own`` (:data:`DOSSIER_REACH`). :data:`SECTIONS` is the frozen
-  list: each section's id (one may be added, none renamed), its floor class and the Anthropos extension it maps to. One
-  file per section, so that each takes its own data class and a confidential one is sealed alone
-  (``<section>.yaml.age``). A section without a file is empty.
+  section, read on demand, never injected, its reach ``personal`` (:data:`DOSSIER_REACH`): the sessions of the
+  personal sphere only. ``brain owner check`` takes no reach, so no error of a section quotes its file.
+  :data:`SECTIONS` is the frozen list: each section's id (one may be added, none renamed), its floor class and the
+  Anthropos extension it maps to. One file per section, so that each takes its own data class and a confidential one
+  is sealed alone (``<section>.yaml.age``). A section without a file is empty.
 
 A section's class is its floor or the stricter one its file declares (:func:`class_of`), its ``section`` key counting
 like its name (:func:`_class_in`); a section this engine does not know, a class it cannot read or a file it cannot read
@@ -77,7 +78,7 @@ FIELDS = {
     "sources": ("private", OWN),
 }
 ENVELOPE = ("v", "person", "updated")
-DOSSIER_REACH = OWN   # the dossier's, whole: nothing but the card's wider fields reaches a session elsewhere
+DOSSIER_REACH = PERSONAL   # the dossier's, whole: a session of the owner's other projects has the card alone
 HOMES = ("local", "anthropos")   # where a section is kept
 
 
@@ -288,7 +289,7 @@ def _load(f: Path, kind: str, name: str, text: str | None = None) -> Doc:
     data, doc.errors = _read(doc, kind, name, text)
     doc.data = _pushback(identity.plain(data))
     if data:
-        _judge_schema(doc, kind, name, quiet=kind == DOSSIER_KIND and not printable(_class_in(f.stem, doc.data)))
+        _judge_schema(doc, kind, name)
     return doc
 
 
@@ -364,16 +365,17 @@ def _odd_keys(keys: list) -> str:
         else ""
 
 
-def _judge_schema(doc: Doc, kind: str, name: str, quiet: bool) -> None:
-    """The schema's errors and the unknown keys. ``quiet``, for a section whose lines are not printed: the place alone,
-    never a value nor a key's name ("- a fact: its detail" is a key in YAML)."""
-    top = _top if kind == CARD_KIND else lambda path: ""
+def _judge_schema(doc: Doc, kind: str, name: str) -> None:
+    """The schema's errors and the unknown keys. A section's give the place alone, never a value nor a key's name ("- a
+    fact: its detail" is a key in YAML): ``brain owner check`` says them to a session of any reach."""
+    quiet = kind == DOSSIER_KIND
+    top = (lambda path: "") if quiet else _top
     for e in schema.validate(kind, doc.data, schema.READ)[0]:
         path, _, said = e.partition(": ")   # a path holds the schema's keys alone
         placed = e if said.startswith("missing ") else f"{path}: its value is not valid"
         _say(doc, name, top(path.removeprefix(kind).removeprefix(".")), placed if quiet else e, placed)
     doc.unknown = {p.removeprefix(f"{kind}.") for p in schema.unknown_fields(kind, doc.data)}
-    odd = {p for p in doc.unknown if kind == DOSSIER_KIND and p in doc.data and _misspelt(p)}
+    odd = {p for p in doc.unknown if quiet and p in doc.data and _misspelt(p)}
     for word in sorted({_word(p) for p in odd}):
         doc.errors.append(f"{name}: a key that reads {word} in another spelling: write it {word}; the section is held "
                           "as confidential")
@@ -522,11 +524,8 @@ def reaches(field_reach: str, reach: str) -> bool:
 
 
 def content(entry: Entry, reach: str) -> list[dict]:
-    """The lines of a section as a session at ``reach`` receives them: none when its class or the reach keeps them,
-    and below ``personal`` without the keys and the values the schema does not know."""
-    if not printable(entry.cls) or not reaches(DOSSIER_REACH, reach):
-        return []
-    return entry.lines if reach == PERSONAL else _fit(entry.lines, schema.load(DOSSIER_KIND)["properties"]["lines"])
+    """The lines of a section as a session at ``reach`` receives them: none when its class or the reach keeps them."""
+    return entry.lines if printable(entry.cls) and reaches(DOSSIER_REACH, reach) else []
 
 
 def errors_at(doc: Doc, reach: str) -> list[str]:

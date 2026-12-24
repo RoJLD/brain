@@ -5,8 +5,9 @@ section: Added
   owner (level, way of working, priority, push-back, goals, constraints, sources), each field with a reach:
   `everywhere` (an employer's project included), `own` or `personal`. The dossier, one file per section under
   `notes/owner/dossier/`, has 14 frozen section ids, each with its floor class and the Anthropos extension it maps to;
-  its reach is `own`. `brain owner show --reach R` prints what a session there receives, on stderr too: below
-  `personal` no key nor value the schema does not know, at `everywhere` nothing of the dossier. No command prints what a
+  its reach is `personal`, the sessions of the owner's personal sphere only (`wi-brain-owner-dossier-reach`).
+  `brain owner show --reach R` prints what a session there receives, on stderr too: below `personal` no key nor value
+  the schema does not know and nothing of the dossier; no error of a section quotes its file. No command prints what a
   confidential section's file holds beyond its id, class, state, number of lines and a valid `home` and `updated`.
   `brain classes --check`, the outbound guard and the generated views hold a section to its own class, not to the store
   that holds its folder. `brain owner check` refuses what breaks a format, an amount of money in a constraint, a class under its floor, a

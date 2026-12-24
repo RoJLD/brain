@@ -24,9 +24,10 @@ USAGE = """\
   brain owner show [--reach everywhere|own|personal] [--section ID] [--json]   {owner}'s card (notes/owner/card.yaml
                  of the personal brain) as a session at that reach receives it (default own: a session of {owner}'s
                  own projects; everywhere: an employer's too), the known fields left out named; then, at own and
-                 personal only, the push-back's state on this machine and the dossier's sections (notes/owner/dossier/
-                 at the repo's root: --project for another's) by state; --section: one section's lines, never a
-                 confidential one's; exit 1 on a file that breaks its format, 2 on --section at everywhere
+                 personal, the push-back's state on this machine and, at personal only, the dossier's sections
+                 (notes/owner/dossier/ at the repo's root: --project for another's) by state; --section: one
+                 section's lines, never a confidential one's; exit 1 on a file that breaks its format, 2 on
+                 --section below personal
   brain owner check [--json]   the card and the dossier against their formats: an error (exit 1) on a schema, a
                  person members.yaml does not hold, an amount of money in a constraint, a class under its section's
                  floor, a confidential section tracked by git in clear, another file in the dossier's folder, a

@@ -57,8 +57,8 @@ copies them.
 | Reach | The sessions that receive it | What has this reach |
 |---|---|---|
 | `everywhere` | every session on the owner's machines, an employer's project included | the card's `v`, `person`, `updated`, `level`, `way_of_working` |
-| `own` | the sessions of the owner's own spheres, and of a folder the registry does not know | the card's `priority`, `pushback`, `goals`, `constraints`, `sources`; the whole dossier |
-| `personal` | the sessions of the personal sphere only | nothing in version 1 |
+| `own` | the sessions of the owner's own spheres, and of a folder the registry does not know | the card's `priority`, `pushback`, `goals`, `constraints`, `sources` |
+| `personal` | the sessions of the personal sphere only | the whole dossier |
 
 A session receives what has its reach and the wider ones above it. A field, or a key inside a field, that this engine
 does not know has no known reach: it stays in the file and shows at `personal` only, so an older engine never sends a
@@ -67,14 +67,18 @@ three) is left out below `personal` in the same way.
 
 The errors follow the reach. Below `personal`, `brain owner show` gives the place of a value that is not valid and never
 the value, says of a key it does not know the field it is in and never its name, and tells all the errors of the fields
-left out in one line that names none of them. `brain owner check` takes no reach and says the card's and the private
-sections' errors in full, values included: it is for the owner's own sessions, not an employer's.
+left out in one line that names none of them. `brain owner check` takes no reach: it says the card's errors in full,
+values included, so it is for the owner's own sessions, not an employer's; of a section it gives the place alone.
+
+A reach is what the caller asks for (`--reach`, `own` by default), not a lock: a session of another project that asks
+for `personal` in the repo that holds the dossier is answered. What must not be read at all is confidential, and sealed.
 
 ## The dossier
 
 One file per section, `notes/owner/dossier/<section>.yaml`, in the repo that holds it (`brain --project <its id> owner
-...` reads another repo's). Its reach is `own`: a session at `everywhere` receives nothing of it, not even which
-sections hold something. One file each, so that a confidential section is sealed alone and a private one stays readable:
+...` reads another repo's). Its reach is `personal`: a session of the owner's other projects (`own`, the default) or of
+an employer's (`everywhere`) receives nothing of it, not even which sections hold something. One file each, so that a
+confidential section is sealed alone and a private one stays readable:
 
 ```yaml
 v: 1
@@ -116,7 +120,7 @@ looks like a secret: nothing of that file is printed until the secret is in a ke
 
 The ids are frozen: one may be added, none is renamed. `brain owner sections` prints this table, the card's fields and
 the dossier's reach, and `--json` gives them to a program (the contract `owner-sections`; the dossier's reach is its
-top-level key `dossier`, `{"reach": "own"}`):
+top-level key `dossier`, `{"reach": "personal"}`):
 
 | Section | Floor | Anthropos extension |
 |---|---|---|
@@ -146,18 +150,18 @@ class. A key in another word or language (`classe:`) is an unknown key like any 
 **A confidential section's lines are never printed**, by any command, at any reach: what a command prints, a cloud model
 may read. `brain owner show` gives its id, class, state and number of lines and, with `--json`, its `home` (`local` when
 the file says none, null when it is not one of the two) and its `updated` (null when it is not a day), and nothing else
-of the file. Its owner opens it, or a local model's session does. An error there gives the path of a value that is not
-valid, never the value; a key the engine does not know is placed (in `lines[0]`, else in the file), never named: YAML
-reads `- a fact: its detail` as one (write it as `- {text: "a fact: its detail"}`).
+of the file. Its owner opens it, or a local model's session does. An error of any section, private ones included, gives
+the path of a value that is not valid, never the value; a key the engine does not know is placed (in `lines[0]`, else
+in the file), never named: YAML reads `- a fact: its detail` as one (write it as `- {text: "a fact: its detail"}`).
 
 ## The commands
 
 The first three only read.
 
 - `brain owner show [--reach R] [--section ID] [--json]`: the card as a session at that reach receives it (`own` by
-  default), the names of the known fields that reach leaves out, and of those whose value breaks the format, then, at `own` and `personal`, the sections that hold something.
-  At `everywhere` one line says that the dossier is not received (`"dossier": null` in JSON). `--section` prints one
-  section's lines, when its class allows it. Exit 1 when a file breaks its format; 2 for a `--section` at `everywhere`,
+  default), the names of the known fields that reach leaves out, and of those whose value breaks the format, then, at
+  `personal`, the sections that hold something. Below it one line says that the dossier is not received (`"dossier": null` in JSON). `--section` prints one
+  section's lines, when its class allows it. Exit 1 when a file breaks its format; 2 for a `--section` below `personal`,
   before any file is read, or for an id that is no section's.
 - `brain owner check [--json]`: exit 1 on an error, 0 with warnings alone.
 - `brain owner sections [--json]`: the vocabulary above, from the engine alone; it reads no brain.

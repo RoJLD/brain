@@ -51,7 +51,9 @@ def _run(root, capsys, *argv) -> tuple[int, str, str]:
 
 
 def _said(root, capsys, sid: str, *reach) -> str:
-    """All that show, show --section and check print, on stdout and stderr, in text and in JSON."""
+    """All that show, show --section and check print, on stdout and stderr, in text and in JSON; at ``personal`` unless
+    said otherwise, the one reach that reads the dossier."""
+    reach = reach or ("--reach", "personal")
     return "".join("".join(_run(root, capsys, *argv)[1:]) for args in (
         ("show", *reach), ("show", "--section", sid, *reach), ("check",)) for argv in (args, (*args, "--json")))
 
@@ -92,10 +94,10 @@ def test_the_vocabulary_as_json_needs_no_brain(tmp_path, monkeypatch, capsys):
     assert len(doc["sections"]) == 14 and all(tuple(s) == owner.KEYS["section"] for s in doc["sections"])
     assert all(tuple(f) == owner.KEYS["field"] for f in doc["fields"].values())
     assert {s["id"]: s["anthropos"] for s in doc["sections"]}["leisure"] is None
-    assert doc["dossier"] == {"reach": "own"} and tuple(doc["dossier"]) == owner.KEYS["dossier"]
+    assert doc["dossier"] == {"reach": "personal"} and tuple(doc["dossier"]) == owner.KEYS["dossier"]
     assert cli.main(["owner", "sections"]) == 0
     out = capsys.readouterr().out
-    assert "leisure        private       -" in out and "the dossier's reach: own" in out
+    assert "leisure        private       -" in out and "the dossier's reach: personal" in out
 
 
 # --- the reach ---
@@ -114,7 +116,7 @@ def test_the_owners_own_sessions_receive_the_whole_card_by_default(brain, capsys
     code, out, _ = _run(brain, capsys, "show")
     assert code == 0 and "as a session at reach own receives it" in out and "left out" not in out
     assert "  now: open the second tea house" in out and "  state: on" in out
-    assert "dossier: 1 of 14 section(s) hold something" in out and "  home: private, open, 2 line(s)" in out
+    assert "dossier: not received at reach own (its reach: personal)" in out and "home" not in out
 
 
 def test_a_key_this_engine_does_not_know_is_kept_and_shown_at_the_narrowest_reach_only(brain, monkeypatch):
@@ -130,18 +132,20 @@ def test_a_key_this_engine_does_not_know_is_kept_and_shown_at_the_narrowest_reac
         owner.received(card, "team")
 
 
+@pytest.mark.parametrize("argv, reach", [((), "own"), (("--reach", "own"), "own"),
+                                         (("--reach", "everywhere"), "everywhere")])
 @pytest.mark.parametrize("sid", ["home", "health", "garden"])
-def test_the_dossier_is_not_received_outside_the_owners_own_sessions(brain, capsys, sid):
+def test_the_dossier_is_received_by_the_personal_spheres_sessions_only(brain, capsys, sid, argv, reach):
+    """OWN-6: a session of the owner's other projects, the default, learns no more of it than an employer's."""
     _section(brain, "health", "v: 1\nsection: health\nhome: elsewhere\nlines: [{text: x}]\n")
-    code, out, err = _run(brain, capsys, "show", "--reach", "everywhere", "--json")
+    code, out, err = _run(brain, capsys, "show", *argv, "--json")
     assert (code, err) == (0, "") and json.loads(out)["dossier"] is None
-    code, out, err = _run(brain, capsys, "show", "--reach", "everywhere")
-    assert (code, err) == (0, "") and "dossier: not received at reach everywhere (its reach: own)" in out
-    assert "health" not in out and "kiln" not in out
-    code, out, err = _run(brain, capsys, "show", "--reach", "everywhere", "--section", sid)
-    assert (code, out) == (2, "") and "no section at reach everywhere: the dossier's reach is own" in err
-    for reach in ("own", "personal"):
-        assert "home: private, open, 2 line(s)" in _run(brain, capsys, "show", "--reach", reach)[1]
+    code, out, err = _run(brain, capsys, "show", *argv)
+    assert (code, err) == (0, "") and f"dossier: not received at reach {reach} (its reach: personal)" in out
+    assert not [w for w in ("health", "home", "kiln shed") if w in out]
+    code, out, err = _run(brain, capsys, "show", *argv, "--section", sid)
+    assert (code, out) == (2, "") and f"no section at reach {reach}: the dossier's reach is personal" in err
+    assert "home: private, open, 2 line(s)" in _run(brain, capsys, "show", "--reach", "personal")[1]
 
 
 NARROW = ("pushback: {state: divorcing}\nsources: [{ref: x, class: divorce}]\nthe divorce: [y]\n"
@@ -174,12 +178,16 @@ def test_a_value_of_another_type_is_left_out_below_personal(brain, capsys):
     assert "sell the house" in _run(brain, capsys, "show", "--reach", "personal")[1]
 
 
-def test_a_private_sections_line_is_cut_to_the_known_keys_below_personal(brain, capsys, monkeypatch):
-    monkeypatch.setenv("BRAIN_STRICT", "1")   # there an unknown key is an error, which show prints
+@pytest.mark.parametrize("strict", ["0", "1"])   # an unknown key: a note, then an error
+def test_a_private_sections_lines_are_read_at_personal_only_never_quoted(brain, capsys, monkeypatch, strict):
+    monkeypatch.setenv("BRAIN_STRICT", strict)
     _section(brain, "home", "v: 1\nsection: home\nlines: [{text: a shed, mood: gloomy}, {text: {debt: big}}]\n")
-    for argv in (("show",), ("show", "--section", "home"), ("show", "--section", "home", "--json")):
+    for argv in (("show",), ("show", "--section", "home"), ("show", "--section", "home", "--json"), ("check",),
+                 ("check", "--json")):
         out = "".join(_run(brain, capsys, *argv)[1:])
-        assert not [w for w in ("mood", "gloomy", "debt") if w in out]
+        assert not [w for w in ("a shed", "mood", "gloomy", "debt") if w in out]
+    assert "home.yaml: owner-dossier.lines[1].text: its value is not valid" in out
+    assert "home.yaml: an unknown field in lines[0] (its name is not printed)" in out
     code, out, _ = _run(brain, capsys, "show", "--section", "home", "--json", "--reach", "personal")
     assert json.loads(out)["content"] == [{"text": "a shed", "mood": "gloomy"}, {"text": {"debt": "big"}}]
 
@@ -390,20 +398,20 @@ def test_the_class_is_the_stricter_of_the_floor_and_the_files_and_an_unknown_one
 def test_a_confidential_sections_lines_are_never_printed(brain, capsys, sid, declared):
     _section(brain, sid, f"v: 1\nsection: {sid}\n{declared}lines: [{{text: a private matter}}]\n")
     said = "".join("".join(_run(brain, capsys, *argv)[1:]) for argv in (
-        ("show",), ("show", "--json"), ("show", "--section", sid), ("show", "--section", sid, "--json"), ("check",)))
+        ("show", "--reach", "personal"), ("show", "--json", "--reach", "personal"),
+        ("show", "--section", sid, "--reach", "personal"), ("show", "--section", sid, "--json", "--reach", "personal"),
+        ("check",)))
     assert "private matter" not in said and "its lines are not printed" in said
 
 
-def test_a_confidential_line_yaml_reads_as_a_key_is_placed_and_not_named(brain, capsys):
+@pytest.mark.parametrize("sid", ["health", "home"])
+def test_a_line_yaml_reads_as_a_key_is_placed_and_not_named(brain, capsys, sid):
     """« - a fact: its detail » is a mapping in YAML: the fact is then an unknown key, which a note would name."""
-    fact = "v: 1\nsection: {}\nlines:\n  - private matter: in March\nprivate thing: x\n"
-    _section(brain, "health", fact.format("health"))
+    _section(brain, sid, f"v: 1\nsection: {sid}\nlines:\n  - private matter: in March\nprivate thing: x\n")
     said = "".join("".join(_run(brain, capsys, *argv)[1:]) for argv in (
-        ("show",), ("show", "--section", "health", "--json"), ("check",), ("check", "--json")))
+        ("show", "--reach", "personal"), ("check",), ("check", "--json")))
     assert "private matter" not in said and "private thing" not in said
     assert "an unknown field in lines[0] (its name is not printed)" in said and "an unknown field in the file" in said
-    home = _section(brain, "home", fact.format("home")).doc
-    assert "unknown field 'lines[0].private matter'" in " ".join(home.errors + home.warnings)
 
 
 @pytest.mark.parametrize("text", [
@@ -438,7 +446,7 @@ def test_the_home_and_the_updated_of_a_section_are_given_when_they_are_valid(bra
                        ("home: x\nupdated: 2026-01-12 10:00:00\n", (None, None)),
                        ("updated: \"20260112\"\n", ("local", None))):
         _section(brain, "health", head + text)
-        row = json.loads(_run(brain, capsys, "show", "--section", "health", "--json")[1])
+        row = json.loads(_run(brain, capsys, "show", "--section", "health", "--json", "--reach", "personal")[1])
         assert (row["home"], row["updated"]) == want and "content" not in row
 
 
@@ -477,11 +485,12 @@ def test_a_line_that_carries_a_class_makes_its_section_confidential(brain):
 
 
 def test_a_private_section_is_read_on_demand(brain, capsys):
-    code, out, _ = _run(brain, capsys, "show", "--section", "home")
+    at = ("--reach", "personal")
+    code, out, _ = _run(brain, capsys, "show", "--section", "home", *at)
     assert code == 0 and "  - the kiln shed is shared with a neighbour\n  - docs/tea-house.md" in out
-    code, out, _ = _run(brain, capsys, "show", "--section", "home", "--json")
+    code, out, _ = _run(brain, capsys, "show", "--section", "home", "--json", *at)
     assert json.loads(out)["content"][1] == {"ref": "docs/tea-house.md"}
-    code, _, err = _run(brain, capsys, "show", "--section", "garden")
+    code, _, err = _run(brain, capsys, "show", "--section", "garden", *at)
     assert code == 2 and "no section 'garden': one of career, health" in err
 
 
@@ -578,8 +587,9 @@ def test_a_readme_is_text_and_gits_own_files_go_one_folder_up(brain):
 def test_a_folder_this_user_may_not_read_is_an_error_never_a_traceback_nor_an_empty_one(brain, capsys, folder, mode):
     (brain / folder).chmod(mode)
     try:
-        said = [_run(brain, capsys, *argv) for argv in (("check",), ("show",), ("show", "--section", "home"))]
-        rows = json.loads(_run(brain, capsys, "show", "--json")[1])["dossier"]
+        at = ("--reach", "personal")
+        said = [_run(brain, capsys, *argv) for argv in (("check",), ("show", *at), ("show", "--section", "home", *at))]
+        rows = json.loads(_run(brain, capsys, "show", "--json", *at)[1])["dossier"]
     finally:
         (brain / folder).chmod(0o755)
     error = f"{owner.DOSSIER}/: the folder cannot be read (PermissionError)"
