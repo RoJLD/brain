@@ -95,6 +95,7 @@ def test_a_worktree_whose_folder_or_repo_moved_is_in_doubt_and_stays(tmp_path, m
 def test_a_relative_record_is_read_and_a_submodules_is_no_worktree(tmp_path, make_repo):
     src, lot, wt = _tree(tmp_path, make_repo)
     admin = src / ".git" / "worktrees" / "wt"
+    (wt / ".git").unlink()   # hidden on Windows, where a hidden file is not opened to be written over
     (wt / ".git").write_text(f"gitdir: {os.path.relpath(admin, wt)}\n", encoding="utf-8")
     (admin / "gitdir").write_text(os.path.relpath(wt / ".git", admin) + "\n", encoding="utf-8")
     assert keeps.registered(str(wt / ".git"))
@@ -448,7 +449,7 @@ def test_a_folder_that_came_back_since_the_plan_is_not_pruned(repo, tmp_path):  
     away.rename(wt)
     (wt / ".env").write_text("K=1\n", encoding="utf-8")
     assert tidy.apply_repo(rp) == [f"kept {wt}: its folder is back, or the one above it is empty"]
-    assert (wt / ".env").is_file() and str(wt) in run_git(repo, "worktree", "list")
+    assert (wt / ".env").is_file() and wt.as_posix() in run_git(repo, "worktree", "list")   # git's own slashes
 
 
 def test_the_branch_of_a_record_that_stays_is_not_planned(repo, tmp_path, capsys):   # noqa: F811
@@ -548,7 +549,7 @@ def test_a_repo_git_does_not_answer_for_is_said_logged_and_fails_the_apply(repo,
 
 def test_a_project_in_no_repository_is_no_failure(repo, monkeypatch):   # noqa: F811
     monkeypatch.setattr(tempsweep, "holds", none_held)
-    shutil.rmtree(repo / ".git")
+    (repo / ".git").rename(repo.parent / "was.git")   # not rmtree: git's objects are read-only on Windows
     assert tidy.plan([demo()]) == [] and tidy.main([demo()], apply=True) == 0
 
 

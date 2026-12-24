@@ -242,4 +242,4 @@ def test_a_clean_review_worktree_at_the_stamped_head_goes_with_the_scratch(tmp_p
     run_git(wt, "checkout", "-q", "--", "a.txt")
     assert tempsweep.sweep_review("7", "acme/eng", head=head) == [f"removed worktree {wt}",
                                                       f"removed review temp folder {mine} (0 MB)"]
-    assert not mine.exists() and str(wt) not in run_git(repo, "worktree", "list")
+    assert not mine.exists() and wt.as_posix() not in run_git(repo, "worktree", "list")
