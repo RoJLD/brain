@@ -448,6 +448,24 @@ def test_the_alerts_pass_says_what_it_could_not_read(brain, monkeypatch):
     assert "alpha" not in alerts.ready_rows(brain, now)
 
 
+def test_an_item_that_waits_on_a_project_that_is_not_here_is_unknown_not_closed(brain, tmp_path):
+    """Its prerequisite's project renamed or not mounted: whether the item is free to start is not known here."""
+    now = datetime(2026, 11, 10, 9, tzinfo=timezone.utc)
+    beta, was = projects.load(brain)["beta"], {"level": "info", "message": "free to start", "source": "ready"}
+    last = {f"ready:{i}": was for i in ("wi-beta-one", "wi-far", "wi-gone")}
+    nodes = [*BETA, node("wi-far"), node("wi-gone", status="done")]
+    write(tmp_path / "beta", nodes, [*BETA_EDGES, edge("wi-far", "wi-elsewhere"), edge("wi-gone", "wi-elsewhere")])
+
+    def kept():
+        rows = alerts.ready_rows(brain, now).get("beta") or []
+        found, unread = alerts.read_project(beta, ready_rows=rows, last_open=last, now=now)
+        return {a.key for a in found if a.source == "ready"} & set(last), unread
+    assert kept()[0] == set()   # every project is here: an id in no store is brain check's to say
+    (tmp_path / "kiosk").rmdir()
+    held, unread = kept()
+    assert held == {"ready:wi-far"} and "wi-elsewhere" in unread["ready"]   # one that is done waits on nothing
+
+
 def test_the_alerts_pass_announces_it_once_at_info(brain, monkeypatch):
     now = datetime(2026, 11, 10, 9, tzinfo=timezone.utc)
     rows = alerts.ready_rows(brain, now)
