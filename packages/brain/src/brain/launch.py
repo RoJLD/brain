@@ -418,6 +418,21 @@ def _named(c: Ctx, gh: str, env: Mapping[str, str], slug: str) -> str | None:
     return "" if rc and "HTTP 404" in err else None
 
 
+def _lacking(c: Ctx, gh: str, env: Mapping[str, str], slugs: list[str]) -> tuple[list[str], set[str], str]:
+    """(those of ``slugs``, the machine's repos GitHub's list lacks, that the token does not read; the names, lowercase,
+    of the others; why it is not known, '' when it is)."""
+    lacking, names = [], set()
+    for slug in slugs:
+        name = _named(c, gh, env, slug)
+        if name is None:   # one that did not answer: the next one would wait as long
+            return lacking, names, f"GitHub did not say whether the token reads {slug}"
+        if name:
+            names.add(name.lower())
+        else:
+            lacking.append(slug)
+    return lacking, names, ""
+
+
 def _reach(c: Ctx, gh: str, env: Mapping[str, str], mine: tuple[list[str], int]) -> tuple[str, list[str], str]:
     """(what the token reads beyond ``mine``, this machine's repos (:func:`github_repos`), '' for nothing; those of
     ``mine`` it does not read; why one or the other is not known, '' when both are). One call, one page: GitHub's list of
@@ -431,18 +446,9 @@ def _reach(c: Ctx, gh: str, env: Mapping[str, str], mine: tuple[list[str], int])
     if rc != 0 or count != str(len(names)) or not all(_SLUG.fullmatch(n) for n in names):   # nothing of it is shown
         return "", [], why or f"GitHub did not say which private repos the token reads (exit {rc})"
     (named, unnamed), full = mine, len(names) >= _PAGE
-    known, there = {r.lower() for r in named}, {n.lower() for n in names}
-    lacking, unsaid = [], ""
-    for slug in (r for r in named if r.lower() not in there):
-        name = _named(c, gh, env, slug)
-        if name is None:   # one that did not answer: the next one would wait as long
-            unsaid = f"GitHub did not say whether the token reads {slug}"
-            break
-        if name:
-            known.add(name.lower())
-        else:
-            lacking.append(slug)
-    extra = sum(1 for n in names if n.lower() not in known)
+    there = {n.lower() for n in names}
+    lacking, renamed, unsaid = _lacking(c, gh, env, [r for r in named if r.lower() not in there])
+    extra = len([n for n in names if n.lower() not in {r.lower() for r in named} | renamed])
     if extra > unnamed:
         more = " or more" if full or unnamed else ""
         return f"reads {extra - unnamed}{more} private repo(s) that are not this machine's", lacking, unsaid
@@ -760,68 +766,10 @@ def _extras_missing(reg: dict, on: set[str]) -> set[str]:
     return {e for e in on if reg[e].pip and not all(probe._module(r) for r in reg[e].requires if r in probe.MODULES)}
 
 
-def _unhooked(plan) -> tuple[list, list[str]]:
-    """([(target, brain.prepush's plan)] of the checkouts here with no pre-push hook, or whose hooks do not read; the
-    paths of those that keep a hook of their own). A folder that is no checkout has none to write."""
-    from . import prepush, projectclone as pc
-    lacking, own, seen = [], [], set()
-    for t in plan.targets:
-        if t.state != pc.HERE or not t.path or not (Path(t.path) / ".git").exists():
-            continue
-        p = prepush.plan(Path(t.path))
-        if p.file and p.file in seen:   # a hooks folder two checkouts share
-            continue
-        seen.add(p.file)
-        if p.state in ("write", "error"):
-            lacking.append((t, p))
-        elif p.state == "foreign":
-            own.append(t.rel)
-    return lacking, own
-
-
-def _write_hooks(plan) -> tuple[int, list[str]]:
-    """The pre-push hook written where it lacks (brain prepush install's own writer): (exit code, what to say)."""
-    from . import prepush
-    rc, said = 0, []
-    for t, p in _unhooked(plan)[0]:
-        try:
-            if p.state == "error":
-                raise OSError(p.error)
-            prepush.apply(p)
-            said.append(f"{t.rel}: pre-push hook written")
-        except OSError as exc:
-            rc = 1
-            said.append(f"{t.rel}: pre-push hook not written ({type(exc).__name__}: {exc})")
-    return rc, said
-
-
-def _own_setup(c: Ctx, plan) -> Path | None:
-    """The engine's clone when the brain's own installer (config.json ``engine.installer``) has still to set it up: that
-    installer writes a post-checkout hook, and the settings that go with it, in the registry's checkout and in the
-    engine's beside it, those that are there when it runs, so not in one ``brain launch`` clones after it. Read from the
-    machine: the registry's checkout has that hook (a comment of it is in the installer's own text) and the engine's has
-    none. Another hook there is left as it is."""
-    from . import engineclone, prepush, update
-    script = update.installer(c.root)
-    engine = engineclone.find(c.root, c.cfg)[0] if script else None
-    if engine is None or plan.registry is None or engine == plan.registry or engine.parent != plan.registry.parent:
-        return None
-    mine, its = (prepush.plan(p).file for p in (plan.registry, engine))
-    if not mine or not its or Path(its).with_name("post-checkout").exists():
-        return None
-    try:
-        hook = Path(mine).with_name("post-checkout").read_text(encoding="utf-8")
-        text = script.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError):
-        return None
-    marks = [ln.strip() for ln in hook.splitlines() if ln.startswith("# ") and len(ln) > 20]
-    return engine if any(m in text for m in marks) else None
-
-
 def _clones(c: Ctx) -> Step:
     """The checkouts the machine holds, each with the pre-push hook that keeps ``main`` to pull requests, whatever the
     harness: a clone made here gets it at once, one that lacks it is to do."""
-    from . import projectclone as pc
+    from . import launchclones, projectclone as pc
     # the same plan as this step's: with no projects in the recipe, brain projects clone alone plans the whole registry
     own = sorted(_registry(c.root)[1])
     plan_cmd = ["brain projects clone" + (f" --project {own[0]}" if pc.held(c.cfg.data, c.me) is None and own else "")]
@@ -838,12 +786,12 @@ def _clones(c: Ctx) -> Step:
     lost = [t for t in plan.targets if t.state == pc.SKIPPED
             and not (Path(t.path) if t.path else plan.registry / os.path.expanduser(t.rel)).exists()]
     said = f"; cannot be cloned: {', '.join(f'{t.rel} ({t.note})' for t in lost)}" if lost else ""
-    bare, own_hook = _unhooked(plan)
+    bare, own_hook = launchclones.unhooked(plan)
     if lost and not todo and not bare:
         return Step("clones", BRAIN, FAILED, said[2:], plan_cmd)
     said += f"; {', '.join(own_hook)} keeps its own pre-push hook" if own_hook else ""
     if not todo and not bare:
-        engine = _own_setup(c, plan)
+        engine = launchclones.own_setup(c.root, c.cfg, plan)
         if engine is not None:
             return Step("clones", OWNER, TODO, f"{engine.name} was cloned after your brain's own installer ran, which sets "
                         f"up the checkouts it finds: its plan, read, then its -Apply{said}", _installer(c))
@@ -858,7 +806,7 @@ def _clones(c: Ctx) -> Step:
 
     def apply() -> tuple[int, str]:
         rows = pc.apply(plan)
-        rc, hooks = _write_hooks(plan)   # after a clone that failed too: the others are here
+        rc, hooks = launchclones.write_hooks(plan)   # after a clone that failed too: the others are here
         return (1 if any(not r["done"] for r in rows) else rc), "; ".join(
             [*(f"{r['rel']}: {r['line']}" for r in rows), *hooks])
 
