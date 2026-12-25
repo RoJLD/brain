@@ -192,7 +192,11 @@ def test_any_other_session_is_as_before(monkeypatch, brain_home, ddr, value):
 
 def test_the_nights_own_gate_is_not_marked_only_the_lots_sessions_are(tmp_path, monkeypatch):
     """The run's process merges what the gate lets through: it starts the sessions with the marker, never itself."""
+    from brain import nightmark
     from test_nightqueue import CLAUDE, NOW, Fake, done, merge_on, quota
+    (tmp_path / "config.json").write_text(json.dumps({"merge": {"merger": "this-box"}}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setenv("BRAIN_MACHINE", "this-box")
     monkeypatch.setattr(nq, "claude_path", lambda st: CLAUDE)
     wt = tmp_path / "wt"
     wt.mkdir()
@@ -203,9 +207,11 @@ def test_the_nights_own_gate_is_not_marked_only_the_lots_sessions_are(tmp_path, 
     class Spy(Fake):
         def __call__(self, argv, cwd, timeout, env=None):
             seen.append(("-p" in argv, (os.environ if env is None else env).get(VAR)))
+            assert nightmark.the_run or not ("-p" in argv or argv[0] == "gh" or "merge-ready" in argv)
             return super().__call__(argv, cwd, timeout, env)
     d = nq.run(merge_on(), runner=Spy(turns=[done(11)], ship={11: "merged"}), quota=quota(40.0), now=lambda: NOW)
     assert [g["state"] for g in d["lots"][0]["gate"]] == ["merged"]
+    assert not nightmark.the_run
     assert {mark for turn, mark in seen if turn} == {NIGHT}
     assert {mark for turn, mark in seen if not turn} == {None} and len(seen) > 4
 
@@ -267,6 +273,63 @@ def test_a_session_that_cleared_the_marker_is_known_by_the_run_above_it(tmp_path
         assert ship.merge_queue(runner=never, gate=never, suite=never).ok   # the run itself is not below itself
 
 
+ASK = "from brain import nightmark; print(nightmark.refusal('brain ship'))"
+
+
+@READS_PARENTS
+def test_a_session_that_names_its_host_otherwise_is_known_by_the_runs_process(tmp_path, brain_home):
+    with filelock.Lock(nq.RUN_LOCK, ttl=60):
+        said, _ = play(tmp_path, [sys.executable, "-c", ASK], **{VAR: None, "BRAIN_HOST": "another-name"})
+    assert SAID in said.stdout
+
+
+@READS_PARENTS
+@pytest.mark.parametrize("words, known", [(["night", "run", "--apply"], True), (["night", "plan"], False)])
+def test_a_session_that_moves_its_brain_home_is_known_by_the_runs_command(tmp_path, words, known):
+    """It sees no lock there, or one it cannot read."""
+    (tmp_path / "engine").mkdir()
+    run = tmp_path / "engine" / "brain.py"   # a stand-in: only its command line is the run's
+    run.write_text("import subprocess, sys\n"
+                   f"print(subprocess.run([sys.executable, '-c', {ASK!r}], capture_output=True, text=True).stdout.strip())\n",
+                   encoding="utf-8")
+    said, _ = play(tmp_path, [sys.executable, str(run), *words], **{VAR: None, "BRAIN_HOME": str(tmp_path / "elsewhere")})
+    assert said.returncode == 0 and ("under the night's run" in said.stdout) is known, said.stderr
+
+
+@READS_PARENTS
+def test_a_session_does_not_pass_for_the_run_by_its_own_command_line(tmp_path):
+    (tmp_path / "engine").mkdir()
+    run = tmp_path / "engine" / "brain.py"
+    words = ["brain", "night", "run", "--apply"]
+    run.write_text("import subprocess, sys\n"
+                   f"print(subprocess.run([sys.executable, '-c', {ASK!r}, *{words!r}], capture_output=True, text=True).stdout)\n",
+                   encoding="utf-8")
+    said, _ = play(tmp_path, [sys.executable, str(run), *words[1:]], **{VAR: None, "BRAIN_HOME": str(tmp_path / "x")})
+    assert "under the night's run" in said.stdout, said.stderr
+
+
+@pytest.mark.parametrize("argv, is_run", [
+    (["/opt/venv/bin/python", "-I", "-m", "brain", "night", "run", "--apply"], True),
+    (["C:/venv/Scripts/python.exe", "C:/venv/Scripts/brain.exe", "night", "run", "--json", "--apply"], True),
+    (["brain", "night", "run"], False), (["brain", "night", "digest"], False), ([], False),
+    (["claude", "-p", "what does brain night run --apply do?"], False),   # a day's session that speaks of it
+    (["/bin/bash", "-lc", "python -I -m brain night run --apply"], False),
+    (["/usr/bin/python3.12", "-X", "utf8", "-m", "brain.cli", "night", "run", "--apply"], True),
+    # what started the night and outlives it: every later pane or prompt would be refused
+    (["tmux", "new", "-s", "night", "brain", "night", "run", "--apply"], False),
+    (["powershell", "-NoExit", "-Command", "brain", "night", "run", "--apply"], False)])
+def test_the_runs_command_is_told_from_one_that_names_it(argv, is_run):
+    from brain import nightmark
+    assert nightmark._is_run(argv) is is_run
+
+
+def test_the_owners_actions_refuse_the_nights_marker_alone(marked):
+    """With CLAUDECODE cleared, brain queue apply and release tag ran under it."""
+    from brain import detail
+    assert SAID in detail.refused()
+    assert detail.refused({}) == "" and "CLAUDECODE" in detail.refused({"CLAUDECODE": "1", VAR: NIGHT})
+
+
 @READS_PARENTS
 def test_a_day_session_beside_a_running_night_is_not_its(brain_home):
     """The lock is held by a process that is no parent of this one."""
@@ -282,7 +345,9 @@ def test_a_day_session_beside_a_running_night_is_not_its(brain_home):
         parent = {**rec, "pid": os.getppid(), "pstart": filelock.proc_start(os.getppid())}
         lock.write_text(json.dumps(parent), encoding="utf-8")
         assert SAID in nightmark.refusal("brain ship")
-        lock.write_text(json.dumps({**parent, "host": "another-host", "expires": "2999-01-01T00:00:00Z"}),
+        lock.write_text(json.dumps({**parent, "pstart": "1"}), encoding="utf-8")
+        assert nightmark.refusal("brain ship") == ""   # a night that crashed: its number was given again
+        lock.write_text(json.dumps({**parent, "host": "another-host", "pstart": "", "expires": "2999-01-01T00:00:00Z"}),
                         encoding="utf-8")
         assert nightmark.refusal("brain ship") == ""   # its pid is another machine's
     finally:

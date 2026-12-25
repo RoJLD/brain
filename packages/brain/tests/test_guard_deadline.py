@@ -377,6 +377,9 @@ BACKSTOP = [  # (id, kind, tool, tool_input, its decision)
     ("owner-gesture", "shell", "Bash", {"command": "brain usage allow --hours 2"}, "deny"),
     ("decrypt", "shell", "PowerShell", {"command": "gpg --decrypt vault.gpg"}, "deny"),
     ("strict-gesture-off", "shell", "Bash", {"command": "brain queue apply ddr-1"}, None),
+    ("proof", "shell", "Bash", {"command": "echo x > ~/.brain/public-check/a/b/c"}, "deny"),   # stampguard's
+    ("proof-edit", "edit", "Write", {"file_path": "/x/.brain/reviews/stamps/a.json", "content": "x"}, "deny"),
+    ("proof-read", "shell", "Bash", {"command": "rm -f out.txt; ls ~/.brain/handover"}, None),
 ]
 
 

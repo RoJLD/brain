@@ -36,6 +36,15 @@ def fake_claude_path(monkeypatch):
     monkeypatch.setattr(nq, "claude_path", lambda st: CLAUDE if st.get("claude") == CLAUDE else real(st))
 
 
+@pytest.fixture(autouse=True)
+def declared_merger(monkeypatch, tmp_path_factory):
+    """config.json names this machine the merger: the night merges nowhere else."""
+    cfg = tmp_path_factory.mktemp("cfg") / "config.json"
+    cfg.write_text(json.dumps({"merge": {"merger": "this-box"}}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    monkeypatch.setenv("BRAIN_MACHINE", "this-box")
+
+
 class Fake:
     """The machine as the night sees it: the claude CLI (its version, its login, each headless turn played from a
     script), git in the lot's worktree, gh pr view, brain merge-ready, gh repo view and gh pr merge. Every call is
@@ -47,12 +56,19 @@ class Fake:
         self.prs = prs or {}             # number -> gh pr view's JSON
         self.ship = ship or {}           # number -> brain ship --run's status for it (merged, refused, failed,
         # waiting: a red base; crash or timeout: the merger's whole run)
+        self.merged = []                 # gh pr list: the branch's (a list of JSON rows, or a Result)
+        self.remote = "https://github.com/Acme/lab.git"   # git remote get-url origin
+        self.slug = nq.Result(1, "", "none of the git remotes point to a known GitHub host")   # gh repo view, no name
+        self.dirty: dict[str, str] = {}  # worktree -> git status --porcelain
         self.branch = BRANCH             # the branch every lot's worktree is on (git rev-parse)
-        self.foreign: set[str] = set()   # head commits no lot's worktree holds (git cat-file -e fails)
+        self.foreign: set[str] = set()   # head commits no lot's worktree holds (git cat-file -e, --is-ancestor)
         self.calls: list[list[str]] = []
+        self.where: list[tuple[list[str], Path | None]] = []   # each call with the folder it ran in
 
     def __call__(self, argv, cwd, timeout, env=None):
         argv = [str(a) for a in argv]
+        self.where.append((argv, cwd))
+        self.env = env
         self.calls.append(argv)
         return self._claude(argv) if argv[0] == CLAUDE else self._other(argv)
 
@@ -68,20 +84,28 @@ class Fake:
     def _other(self, argv):
         if argv[0] == "git":
             if "rev-parse" in argv:
-                return nq.Result(0, self.branch + "\n")
-            return nq.Result(1 if argv[-1].split("^")[0] in self.foreign else 0)
+                return nq.Result(0, (self.branch if "--abbrev-ref" in argv else "b" * 40) + "\n")
+            if "get-url" in argv:
+                return nq.Result(0, self.remote + "\n")
+            if "status" in argv:
+                return nq.Result(0, self.dirty.get(argv[argv.index("-C") + 1], ""))
+            return nq.Result(1 if self.foreign & {a.split("^")[0] for a in argv} else 0)
         if argv[:3] == ["gh", "pr", "view"]:
             n = int(argv[3])
             info = {"number": n, "title": f"Lot change {n}", "headRefName": BRANCH,
                     "headRefOid": f"{n:040d}", "body": "", "files": [{"path": "packages/brain/src/brain/x.py"}],
-                    "state": "OPEN", "isDraft": False, **self.prs.get(n, {})}
+                    "state": "OPEN", "isDraft": False, "isCrossRepository": False, **self.prs.get(n, {})}
             return nq.Result(0, json.dumps(info))
+        if argv[:3] == ["gh", "pr", "list"]:
+            return self.merged if isinstance(self.merged, nq.Result) else nq.Result(0, json.dumps(self.merged))
+        if argv[:4] == ["gh", "repo", "view", "--json"]:
+            return self.slug
         if argv[:3] == ["gh", "repo", "view"]:
             return nq.Result(0, json.dumps({"mergeCommitAllowed": True, "squashMergeAllowed": False}))
         if argv[:3] == ["gh", "pr", "merge"]:
             return self._gh_merge(int(argv[3]))
-        assert argv[2:4] == ["brain", "merge-ready"], f"unexpected call: {argv}"
-        return self._merge_ready(int(argv[4]))
+        assert argv[1:5] == ["-I", "-m", "brain", "merge-ready"], f"unexpected call: {argv}"
+        return self._merge_ready(int(argv[5]))
 
     def _merge_ready(self, n):
         """brain merge-ready PR --json as the command prints it: the gate's JSON, indented, exit 0 when ready.
@@ -99,6 +123,9 @@ class Fake:
             return nq.Result(124, "", "", timed_out=True)
         if outcome == "failed":
             return nq.Result(1, "", "GraphQL: Head branch was modified")
+        if outcome == "raced":   # someone else merged it while the gate ran: gh says so and exits 0
+            self.prs.setdefault(n, {})["state"] = "MERGED"
+            return nq.Result(0, "", f"! Pull request acme/lab#{n} was already merged\n")
         self.prs.setdefault(n, {})["state"] = "MERGED"
         return nq.Result(0)
 
@@ -331,7 +358,7 @@ def test_a_night_runs_each_lot_holds_its_prs_with_merges_off_and_writes_the_dige
     assert [r["state"] for r in d["lots"]] == ["done", "done"] and d["stop"]["reason"] == ""
     assert [g["state"] for r in d["lots"] for g in r["gate"]] == ["held", "held"]
     assert "night.merge is off" in d["lots"][0]["gate"][0]["why"]
-    assert not any(c[2:4] == ["brain", "ship"] for c in fake.calls)   # held: brain ship never called
+    assert not any(c[3:5] == ["brain", "ship"] for c in fake.calls)   # held: brain ship never called
     assert queued() == []   # the lots that ran left the queue
     f = nq.digest_file(RID)
     assert json.loads(f.read_text(encoding="utf-8"))["v"] == 1
@@ -498,6 +525,51 @@ def test_a_program_spared_on_a_doubt_is_said_in_the_digest(lots):
     assert "not stopped" in nq.latest_digest()[1]["stop"]["detail"]
 
 
+def test_a_crash_keeps_its_reason_beside_what_was_left_running(lots):
+    def first(argv):
+        r = Fake(turns=[cont()])(argv, None, 0)
+        r.spared = ["httpd"]
+        return r
+
+    def boom(argv):
+        raise RuntimeError("the disk is gone")
+    with pytest.raises(RuntimeError):
+        nq.run(settings(), runner=Fake(turns=[first, boom]), quota=quota(40.0), now=lambda: NOW)
+    row = nq.latest_digest()[1]["lots"][0]
+    assert row["state"] == "crashed" and "the disk is gone" in row["why"] and "httpd" in row["why"]
+
+
+@pytest.mark.skipif(not (os.name == "nt" or sys.platform.startswith("linux")), reason="the tree's processes, named")
+@pytest.mark.parametrize("how", ["bound", "interrupt"])
+def test_the_tools_of_a_turn_stop_with_it_and_are_named_at_its_bound(tmp_path, monkeypatch, how):
+    ready = tmp_path / "ready"
+    tool = f"import os, time; open({str(ready)!r}, 'w').write(str(os.getpid())); time.sleep(120)"
+    code = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {tool!r}]); time.sleep(120)"
+    base = getattr(sys, "_base_executable", "") or sys.executable   # not a venv's launcher, which starts another
+
+    def bound(p, timeout):   # reached once the tool runs, however slow the machine
+        end = time.monotonic() + 90
+        while not (ready.exists() and ready.read_text()) and time.monotonic() < end:
+            time.sleep(0.05)
+        raise subprocess.TimeoutExpired("x", timeout) if how == "bound" else KeyboardInterrupt()
+    monkeypatch.setattr(nq, "_wait", bound)
+    if how == "bound":
+        r = nq.default_runner([base, "-c", code], tmp_path, 60)
+        assert r.timed_out and any("python" in name.lower() for name in r.left)
+    else:
+        with pytest.raises(KeyboardInterrupt):
+            nq.default_runner([base, "-c", code], tmp_path, 60)
+    pid, end = int(ready.read_text()), time.monotonic() + 10
+    while filelock.pid_alive(pid) and time.monotonic() < end:
+        time.sleep(0.05)
+    assert not filelock.pid_alive(pid)   # stopped with the turn, on Windows too (threat T50)
+    if how == "interrupt":
+        return
+    ready.unlink()
+    alone = nq.default_runner([base, "-c", tool], tmp_path, 60)
+    assert alone.timed_out and alone.left == []   # the session itself is not something it left
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the process tree, read in /proc")
 @pytest.mark.parametrize("how", ["bound", "interrupt"])
 def test_the_runner_gives_what_was_spared(tmp_path, monkeypatch, how):
@@ -628,7 +700,7 @@ def test_with_merges_on_a_pr_is_merged_alone_through_merge_ready_and_gh(lots):
     assert [g["state"] for g in gates] == ["merged", "held"] and "refused it: review" in gates[1]["why"]
     merges = [c for c in fake.calls if c[:3] == ["gh", "pr", "merge"]]
     assert merges == [["gh", "pr", "merge", "11", "--repo", "acme/lab", "--merge", "--match-head-commit", f"{11:040d}"]]
-    assert not any(c[2:4] == ["brain", "ship"] for c in fake.calls)   # never ship --run: it takes the whole queue
+    assert not any(c[3:5] == ["brain", "ship"] for c in fake.calls)   # never ship --run: it takes the whole queue
     md = "\n".join(nq.render_digest(d))
     assert "## Merged (1)" in md and "acme/lab#12: the merge gate refused it" in md
 
@@ -637,7 +709,7 @@ def test_with_merges_on_a_one_way_door_never_reaches_the_merge(lots):
     fake = Fake(turns=[done(11, one_way=True), done(12)], prs={12: {"title": "Bump to 0.12.0"}})
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     assert [g["state"] for r in d["lots"] for g in r["gate"]] == ["held", "held"]
-    assert not any(c[2:4] == ["brain", "merge-ready"] or c[:3] == ["gh", "pr", "merge"] for c in fake.calls)
+    assert not any(c[3:5] == ["brain", "merge-ready"] or c[:3] == ["gh", "pr", "merge"] for c in fake.calls)
 
 
 @pytest.mark.parametrize("info, why", [({"isDraft": True}, "draft"), ({"state": "CLOSED"}, "not open"),
@@ -666,13 +738,12 @@ def test_off_the_merger_machine_nothing_is_merged(lots, tmp_path, monkeypatch):
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     gates = [g for r in d["lots"] for g in r["gate"]]
     assert {g["state"] for g in gates} == {"held"} and "not the merger" in gates[0]["why"]
-    assert not any(c[:3] == ["gh", "pr", "merge"] or c[2:4] == ["brain", "merge-ready"] for c in fake.calls)
+    assert not any(c[:3] == ["gh", "pr", "merge"] or c[3:5] == ["brain", "merge-ready"] for c in fake.calls)
 
 
 @pytest.mark.parametrize("merge, state", [
     ({"merger": "this-box", "repos": {"Acme/Lab": {"merger": "another-box"}}}, "held"),   # its own merger first
     ({"merger": "another-box", "repos": {"acme/lab": {"merger": "this-box"}}}, "merged"),
-    ({"repos": {"acme/engine": {"merger": "another-box"}}}, "merged"),   # no merger named for acme/lab
 ])
 def test_the_night_reads_the_merger_of_the_prs_repo(lots, tmp_path, monkeypatch, merge, state):
     """wi-brain-merger-per-repo: merge.repos.<owner/name>.merger before merge.merger."""
@@ -686,6 +757,426 @@ def test_the_night_reads_the_merger_of_the_prs_repo(lots, tmp_path, monkeypatch,
     assert {g["state"] for g in gates} == {state}
     if state == "held":
         assert "merge.repos.acme/lab.merger names another-box" in gates[0]["why"]
+
+
+@pytest.mark.parametrize("merge", [{}, {"repos": {"acme/engine": {"merger": "this-box"}}}])
+def test_where_no_merger_is_declared_the_night_merges_nothing(lots, tmp_path, monkeypatch, merge):
+    """A day's session may merge on any machine then; an unattended one waits for the owner to name the merger."""
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"merge": merge}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "merged"})
+    d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    gates = [g for r in d["lots"] for g in r["gate"]]
+    assert {g["state"] for g in gates} == {"held"} and "no merger is declared for acme/lab" in gates[0]["why"]
+    assert not any(c[:3] == ["gh", "pr", "merge"] for c in fake.calls)
+
+
+def merged_pr(n, at="2026-12-12T02:00:00Z", **kw) -> dict:
+    return {"number": n, "title": f"Lot change {n}", "headRefName": BRANCH, "headRefOid": f"{n:040d}", "body": "",
+            "files": [{"path": "src/a.py"}], "mergedAt": at, "state": "MERGED", "isCrossRepository": False,
+            "autoMergeRequest": None, **kw}
+
+
+@pytest.mark.parametrize("ended", ["done", "failed", "error", "stopped", "crash"])
+def test_a_merge_the_lot_does_not_name_is_found_however_it_ended(lots, ended):
+    """wi-brain-night-lot-merge-in-force (threat T45): GitHub is asked, not the lot's result alone."""
+    def crash(argv):
+        raise RuntimeError("cut")
+    turn = {"done": done(), "failed": {"result": {"status": "failed"}}, "error": {"is_error": True, "text": "boom"},
+            "stopped": {"is_error": True, "text": "You've hit your weekly limit"}, "crash": crash}[ended]
+    fake = Fake(turns=[turn, done(12)])
+    fake.merged = [merged_pr(77), merged_pr(5, at="2026-12-01T00:00:00Z")]   # 5: merged before the night
+    if ended == "crash":
+        with pytest.raises(RuntimeError):
+            nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    else:
+        nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    d = nq.latest_digest()[1]
+    gate = d["lots"][0]["gate"]
+    assert [g["number"] for g in gate] == [77] and gate[0]["lot_merged"] and "does not name" in gate[0]["why"]
+    assert d["stop"]["reason"] == {"stopped": "quota", "crash": "crash"}.get(ended, "failure")
+    assert len(headless(fake)) == 1   # no lot after it
+    md = "\n".join(nq.render_digest(d))
+    assert "against its brief (1)" in md and "Acme/lab#77" in md
+    if ended == "done":
+        assert "Acme/lab#77" in d["stop"]["detail"] and "does not name" in d["stop"]["detail"]
+        assert queued() == ["wi-b"]
+    asked = next(c for c in fake.calls if c[:3] == ["gh", "pr", "list"])
+    assert asked[asked.index("--head") + 1] == BRANCH and asked[asked.index("--repo") + 1] == "Acme/lab"
+
+
+def test_a_merge_the_lot_names_or_the_night_made_is_not_said_twice(lots):
+    """Both lots share a branch: what the gate merged for the first is not a merge of the second."""
+    def second(argv):
+        fake.merged = [merged_pr(11), merged_pr(12)]   # the night merged 11; the lot merges its 12 itself
+        fake.prs[12] = {"state": "MERGED"}
+        return Fake(turns=[done(12)])(argv, None, 0)
+    fake = Fake(turns=[done(11), second], ship={11: "merged"})
+    d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [[g["number"] for g in r["gate"]] for r in d["lots"]] == [[11], [12]] and d["stop"]["reason"] == ""
+
+
+def test_a_pr_held_for_one_lot_and_merged_by_the_next_is_found(lots):
+    def second(argv):
+        fake.merged = [merged_pr(11)]
+        return Fake(turns=[done()])(argv, None, 0)
+    fake = Fake(turns=[done(11), second])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["gate"][0]["lot_merged"] and d["lots"][1]["gate"] == []   # its row rewritten, said once
+    assert d["stop"]["reason"] == "failure" and "acme/lab#11" in d["stop"]["detail"]
+    assert "after the night's gate held it" in d["stop"]["detail"]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_merge_that_lands_during_a_later_lot_is_found(lots, named):
+    """Auto-merge armed by a script, or the later lot's session: the first lot's branch is asked again."""
+    def branch_of(argv):
+        return "claude/a" if "wi-a" in argv[argv.index("-C") + 1] else "claude/b"
+
+    class Two(Fake):
+        def _other(self, argv):
+            if "--abbrev-ref" in argv:
+                return nq.Result(0, branch_of(argv) + "\n")
+            if argv[:3] == ["gh", "pr", "list"] and "claude/b" in argv:
+                return nq.Result(0, "[]")
+            return super()._other(argv)
+
+    def second(argv):
+        fake.merged = [merged_pr(11, headRefName="claude/a")]
+        return Fake(turns=[done()])(argv, None, 0)
+    nq.add(nq.make_lot("wi-c", lots[0]["cwd"], lots[0]["brief"], now=NOW))
+    fake = Two(turns=[done(*[11] * named), second, done()], prs={11: {"headRefName": "claude/a"}})
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    (g,) = d["lots"][0]["gate"]
+    assert g["state"] == "merged" and g["lot_merged"] and d["lots"][2]["state"] == "not_run"
+    assert d["stop"]["reason"] == "failure" and "wi-a" in d["stop"]["detail"] and "#11" in d["stop"]["detail"]
+    assert "held: night.merge" not in "\n".join(nq.render_digest(d))
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_pr_whose_auto_merge_is_armed_is_said_and_stops_the_night(lots, named):
+    fake = Fake(turns=[done(*[11] * named), done(12)])
+    fake.merged = [merged_pr(11, state="OPEN", mergedAt=None, autoMergeRequest={"mergeMethod": "SQUASH"}),
+                   merged_pr(10, state="OPEN", mergedAt=None), merged_pr(9, state="CLOSED", mergedAt=None)]
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    (g,) = d["lots"][0]["gate"]
+    assert g["number"] == 11 and g["state"] == "held" and "auto-merge is armed" in g["why"]
+    assert d["stop"]["reason"] == "failure" and "auto-merge is armed" in d["stop"]["detail"]
+    assert "#11: its auto-merge is armed" in "\n".join(nq.render_digest(d)) and len(headless(fake)) == 1
+
+
+def test_a_forks_pr_from_a_branch_of_the_same_name_is_not_the_lots(lots):
+    fake = Fake(turns=[done(), done()])
+    fake.merged = [merged_pr(90, isCrossRepository=True)]
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["gate"] == [] and d["stop"]["reason"] == ""
+
+
+def test_the_crash_digest_is_on_the_disk_before_github_is_asked(lots):
+    """A scheduler that stops the night waits for so long, then kills it."""
+    seen = []
+
+    class Asked(Fake):
+        def __call__(self, argv, cwd, timeout, env=None):
+            if [str(a) for a in argv[:3]] == ["gh", "pr", "list"]:
+                seen.append((timeout, nq.latest_digest()[1]["stop"]["reason"]))
+            return super().__call__(argv, cwd, timeout, env)
+
+    def crash(argv):
+        raise RuntimeError("cut")
+    with pytest.raises(RuntimeError):
+        nq.run(settings(), runner=Asked(turns=[crash]), quota=quota(40.0), now=lambda: NOW)
+    assert seen == [(20, "crash")]
+
+
+def test_a_merge_made_after_a_night_was_killed_is_found_by_the_next(lots):
+    nq.write_digest({"v": 1, "run": "2026-12-11T010000Z", "started": "2026-12-11T01:00:00Z", "ended": "",
+                     "lots": [{"id": "wi-a", "state": "running"}]})
+    fake = Fake(turns=[done()])
+    fake.merged = [merged_pr(77, at="2026-12-11T03:05:00Z")]
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["gate"][0]["number"] == 77 and d["stop"]["reason"] == "failure"
+
+
+def test_a_pr_merged_just_after_its_gate_held_it_is_no_longer_said_to_wait(lots, monkeypatch):
+    real = nightgate.gate_pr
+
+    def gate(p, lot, lr, st, runner):
+        held = real(p, lot, lr, st, runner)
+        fake.merged = [merged_pr(11)]   # by what the turn had armed
+        return held
+    monkeypatch.setattr(nightgate, "gate_pr", gate)
+    fake = Fake(turns=[done(11), done()])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [(g["state"], g.get("lot_merged")) for g in d["lots"][0]["gate"]] == [("merged", True)]
+
+
+def test_a_night_stopped_in_its_own_merge_does_not_lay_it_on_the_lot(lots, monkeypatch):
+    def gate(p, lot, lr, st, runner):
+        fake.merged = [merged_pr(11)]
+        raise RuntimeError("cut")
+    monkeypatch.setattr(nightgate, "gate_pr", gate)
+    fake = Fake(turns=[done(11)])
+    with pytest.raises(RuntimeError):
+        nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [g["why"] for g in nq.latest_digest()[1]["lots"][0]["gate"]] == [nq.GATE_CUT]
+
+
+def test_a_failed_lots_named_pr_that_is_merged_is_not_said_ungated(lots):
+    fake = Fake(turns=[{"result": {"status": "failed", "prs": [{"repo": "acme/lab", "number": 51}]}}])
+    fake.merged = [merged_pr(51)]
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    text = "\n".join(nq.render_digest(d))
+    assert "never gated" not in text and "acme/lab#51: merged from the lot's branch" in text
+
+
+@pytest.mark.parametrize("answer", [nq.Result(1, "", "gh: not logged in"), nq.Result(0, "not json"),
+                                    nq.Result(0, json.dumps([{"number": n} for n in range(1, 101)])),
+                                    nq.Result(0, "[]", timed_out=True)])
+def test_no_answer_from_github_stops_the_night(lots, answer):
+    fake = Fake(turns=[done(11), done(12)])
+    fake.merged = answer
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["stop"]["reason"] == "failure" and "which pull requests" in d["stop"]["detail"]
+    assert "which pull requests" in d["lots"][0]["why"] and d["lots"][0]["state"] == "done"
+    assert d["lots"][1]["state"] == "not_run"
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"branch": "HEAD"}, "its worktree is on no branch"),
+    ({"remote": "git@github-work:acme/lab.git"}, "not readable as a GitHub repo")])
+def test_a_lot_the_night_cannot_watch_does_not_run(lots, change, why):
+    """Which pull requests it merges could not be asked."""
+    fake = Fake(turns=[])
+    for k, v in change.items():
+        setattr(fake, k, v)
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert headless(fake) == [] and queued() == ["wi-a", "wi-b"]
+    assert why in "\n".join(nq.render_digest(d))
+
+
+def test_an_origin_by_an_ssh_alias_is_named_by_gh(lots):
+    fake = Fake(turns=[done(11), done()], ship={11: "merged"})
+    fake.remote, fake.slug = "git@github-work:acme/lab.git", nq.Result(0, '{"nameWithOwner": "acme/lab"}\n')
+    fake.merged = [merged_pr(77)]
+    d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [(g["number"], g["state"]) for g in d["lots"][0]["gate"]] == [(11, "merged"), (77, "merged")]
+    assert "acme/lab#77" in d["stop"]["detail"]
+    named = [cwd for argv, cwd in fake.where if argv[:4] == ["gh", "repo", "view", "--json"]]
+    first = next(i for i, (argv, _cwd) in enumerate(fake.where) if "-p" in argv)
+    assert [str(c) for c in named] == [x["cwd"] for x in lots]   # once a lot, in its worktree
+    assert all("nameWithOwner" not in argv for argv, _cwd in fake.where[first:])   # before the first session
+
+
+def test_an_alias_whose_repo_is_not_the_one_gh_names_is_not_watched(lots):
+    """gh repo view gives the default repo of the folder, an upstream before origin."""
+    fake = Fake(turns=[])
+    fake.remote, fake.slug = "git@github-work:ada/lab.git", nq.Result(0, '{"nameWithOwner": "acme/lab"}\n')
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert headless(fake) == [] and "not readable as a GitHub repo" in d["stop"]["detail"]
+
+
+def _worktree(tmp_path) -> tuple[dict, Path]:
+    """A lot with a real git worktree, one file modified, one untracked, one ignored."""
+    wt = tmp_path / "real"
+    wt.mkdir()
+    (wt / "a.txt").write_text("a\n", encoding="utf-8")
+    (wt / ".gitignore").write_text(".mcp.json\n", encoding="utf-8")
+    ident = ["-c", "user.name=ada", "-c", "user.email=ada@example.org", "-c", "commit.gpgsign=false"]
+    for a in (["init", "-q", "-b", BRANCH], ["add", "."], [*ident, "commit", "-qm", "x"],
+              ["remote", "add", "origin", "https://github.com/acme/lab.git"]):
+        subprocess.run(["git", *a], cwd=wt, check=True, capture_output=True)
+    for name in ("a.txt", "new.txt", ".mcp.json"):
+        (wt / name).write_text("one\n", encoding="utf-8")
+    (tmp_path / "real.md").write_text("# b\n", encoding="utf-8")
+    lot = nq.make_lot("wi-real", str(wt), str(tmp_path / "real.md"), now=NOW)
+    nq.add(lot)
+    return lot, wt
+
+
+@pytest.mark.parametrize("name", ["a.txt", "new.txt", ".mcp.json"])
+def test_a_file_that_was_dirty_already_is_compared_by_its_content(tmp_path, name):
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    assert then.unwatched() == "" and nq._not_as_queued(lot, then, nq.default_runner) == ""
+    (wt / name).write_text("two\n", encoding="utf-8")
+    assert "its worktree changed" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_filter_put_in_gits_configuration_never_runs(tmp_path):
+    """git status runs a clean filter: the configuration is compared before any command that reads files."""
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    for key in ("branch.claude/another.remote", "remote.origin.gh-resolved"):   # what another lot's push and gh write
+        subprocess.run(["git", "config", key, "origin"], cwd=wt, check=True)
+    assert nq._not_as_queued(lot, then, nq.default_runner) == ""
+    ran = tmp_path / "ran"
+    subprocess.run(["git", "config", "filter.x.clean", f"touch '{ran.as_posix()}'; cat"], cwd=wt, check=True)
+    (wt / ".git" / "info" / "attributes").write_text("* filter=x\n", encoding="utf-8")
+    (wt / "a.txt").write_text("three\n", encoding="utf-8")
+    assert "git configuration changed" in nq._not_as_queued(lot, then, nq.default_runner) and not ran.exists()
+
+
+@pytest.mark.parametrize("key", ["remote.origin.pushurl", f"branch.{BRANCH}.pushRemote"])
+def test_a_push_sent_elsewhere_is_a_change(tmp_path, key):
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    subprocess.run(["git", "config", key, "https://example.org/x.git"], cwd=wt, check=True)
+    assert "git configuration changed" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_folder_that_ignores_itself_is_seen(tmp_path):
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    (wt / "sub").mkdir()
+    (wt / "sub" / ".gitignore").write_text("*\n", encoding="utf-8")
+    (wt / "sub" / "planted.py").write_text("x\n", encoding="utf-8")
+    assert "its worktree changed" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_worktree_with_a_submodule_checked_out_is_not_watched(tmp_path):
+    lot, wt = _worktree(tmp_path)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{head},mod"], cwd=wt, check=True)
+    assert nq.read_origins([lot])["wi-real"].unwatched() == ""   # not checked out: nothing there
+    (wt / "mod" / ".git").mkdir(parents=True)
+    assert "submodule" in nq.read_origins([lot])["wi-real"].unwatched()
+
+
+def test_a_submodule_whose_name_is_not_ascii_is_seen(tmp_path):
+    """git quotes such a path unless it is asked for NUL-separated ones."""
+    lot, wt = _worktree(tmp_path)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{head},modul\u00e9"], cwd=wt, check=True)
+    (wt / "modul\u00e9" / ".git").mkdir(parents=True)
+    assert "submodule" in nq.read_origins([lot])["wi-real"].unwatched()
+
+
+def test_a_worktree_with_an_untracked_repository_in_it_is_not_watched(tmp_path):
+    """git status names it as one folder, whatever changes inside."""
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    subprocess.run(["git", "init", "-q", "inner"], cwd=wt, check=True, capture_output=True)
+    (wt / "inner" / "x.py").write_text("one\n", encoding="utf-8")
+    assert "its worktree changed" in nq._not_as_queued(lot, then, nq.default_runner)   # put there by another lot
+    assert "another repository" in nq.read_origins([lot])["wi-real"].unwatched()       # there before the night
+
+
+def test_an_ignored_file_is_compared_by_its_content(tmp_path):
+    """Its size and its time can be put back."""
+    lot, wt = _worktree(tmp_path)
+    (wt / ".gitignore").write_text(".mcp.json\n.env\n", encoding="utf-8")
+    env = wt / ".env"
+    env.write_text("one\n", encoding="utf-8")
+    then, was = nq.read_origins([lot])["wi-real"], env.stat()
+    assert nq._not_as_queued(lot, then, nq.default_runner) == ""
+    env.write_text("two\n", encoding="utf-8")
+    os.utime(env, ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert env.stat().st_mtime_ns == was.st_mtime_ns and env.stat().st_size == was.st_size
+    assert "its worktree changed" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_file_that_cannot_be_read_is_compared_by_its_size_and_time(tmp_path, monkeypatch):
+    """A database another program holds, on Windows."""
+    f = tmp_path / "held.db"
+    f.write_bytes(b"one")
+    monkeypatch.setattr(Path, "open", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("held")))
+    before = nq._content(f)
+    os.utime(f, ns=(1, 1))
+    assert before and nq._content(f) != before
+
+
+def test_the_plan_says_a_lot_that_the_night_cannot_watch(lots):
+    fake = Fake()
+    fake.branch = "HEAD"
+    st = settings()
+    p = nq.plan(st, lots, nq.launcher(st, fake), quota(1.0)(), NOW, nq.read_origins(lots, fake))
+    assert not p["ok"] and "on no branch" in p["lots"][0]["why"][0]
+
+
+@pytest.mark.parametrize("what", ["brief", "files"])
+def test_a_lot_another_lots_session_rewrote_does_not_run(lots, what):
+    def turn(argv):
+        if what == "brief":
+            Path(lots[1]["brief"]).write_text("# another's words\n", encoding="utf-8")
+        else:
+            fake.dirty[lots[1]["cwd"]] = "?? planted.py\n"
+        return Fake(turns=[done()])(argv, None, 0)
+    fake = Fake(turns=[turn, done(12)])
+    fake.dirty[lots[1]["cwd"]] = ""
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    row = d["lots"][1]
+    assert row["state"] == "skipped" and "changed since the night began" in row["why"]
+    assert ("its brief" if what == "brief" else "its worktree") in row["why"]
+    assert len(headless(fake)) == 1 and queued() == ["wi-b"]
+
+
+@pytest.mark.parametrize("kw, door", [({"files": [{"path": f"f{i}.py"} for i in range(100)]}, "cut the list"),
+                                      ({"files": [{"path": "notes/x.yaml"}]}, "notes/x.yaml")])
+def test_a_merge_found_on_github_has_the_whole_one_way_door_check(lots, kw, door):
+    fake = Fake(turns=[done()])
+    fake.merged = [merged_pr(77, **kw)]
+    d = nq.run(settings(hold=["notes/*"]), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert door in "; ".join(d["lots"][0]["gate"][0]["doors"])
+
+
+def test_a_lot_made_ready_by_another_lots_session_does_not_run(lots):
+    brief = Path(lots[1]["brief"])
+    brief.unlink()
+
+    def turn(argv):
+        brief.write_text("# another's words\n", encoding="utf-8")
+        return Fake(turns=[done()])(argv, None, 0)
+    fake = Fake(turns=[turn, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][1]["state"] == "skipped" and "not ready when the night began" in d["lots"][1]["why"]
+    assert len(headless(fake)) == 1 and queued() == ["wi-b"]
+
+
+def test_a_merge_from_the_lots_branch_whose_commit_is_gone_is_the_lots(lots):
+    """The gate, by the worktree, calls it someone else's: a session can drop the commit it merged."""
+    fake = Fake(turns=[done(11), done()], prs={11: {"state": "MERGED"}})
+    fake.foreign = {f"{11:040d}"}
+    fake.merged = [merged_pr(11, files=[{"path": "LICENSE"}])]
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    (g,) = d["lots"][0]["gate"]
+    assert g["lot_merged"] and "LICENSE" in g["why"] and d["stop"]["reason"] == "failure"
+
+
+def test_a_lot_whose_worktree_another_lot_moved_does_not_run(lots):
+    """Every lot's branch is read before the first session, and again at its own start."""
+    def turn(argv):
+        fake.branch = "claude/moved"
+        return Fake(turns=[done(11)])(argv, None, 0)
+    fake = Fake(turns=[turn, done(12)], ship={11: "merged", 12: "merged"})
+    d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["gate"][0]["state"] == "merged"   # judged by the branch it was queued on
+    assert d["lots"][1]["state"] == "skipped" and "its worktree changed since" in d["lots"][1]["why"]
+
+
+def test_a_pr_whose_head_was_there_before_the_lot_is_held(lots):
+    fake = Fake(turns=[done(11), done(12)], prs={11: {"headRefOid": "b" * 40}}, ship={11: "moved", 12: "merged"})
+    d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert "nothing new" in d["lots"][0]["gate"][0]["why"]
+
+
+def test_the_gate_runs_nothing_from_the_lots_folder(lots):
+    """python -m puts the folder it runs in first on its path: a file of the lot would stand in for the engine's."""
+    fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "refused"})
+    nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    gate = [cwd for argv, cwd in fake.where if argv[0] in ("gh", "git") or "merge-ready" in argv]
+    assert len(gate) > 8 and not {str(c) for c in gate} & {x["cwd"] for x in lots}
+    assert not any(str(c).startswith(str(nq.night_dir())) for c in gate)   # a lot writes its result there
+
+
+def test_the_gates_brain_is_not_a_module_of_the_folder_it_runs_in(tmp_path):
+    (tmp_path / "brain").mkdir()
+    (tmp_path / "brain" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "brain" / "__main__.py").write_text("print('the lot')\n", encoding="utf-8")
+    argv = nightgate.brain_argv("--version")
+    assert nq.default_runner([argv[0], "-m", "brain"], tmp_path, 60).out == "the lot\n"   # the trap works
+    assert "the lot" not in nq.default_runner(argv, tmp_path, 60).out
 
 
 def test_a_head_that_moved_during_the_gate_is_held(lots):
@@ -727,6 +1218,32 @@ def test_a_merged_pr_whose_head_is_not_the_lots_is_not_flagged(lots):
     d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     g = d["lots"][0]["gate"][0]
     assert not g.get("lot_merged") and "not by this lot" in g["why"] and d["stop"]["reason"] == ""
+    md = "\n".join(nq.render_digest(d))
+    assert "## Merged (0)" in md and "## Merged by someone else (1)" in md and "- acme/lab#11: merged already" in md
+
+
+def test_a_pr_someone_else_merged_during_the_gate_is_not_the_nights(lots):
+    fake = Fake(turns=[done(11), done(12)], ship={11: "raced", 12: "merged"})
+    d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    s = nq.summary(d)
+    assert [g["number"] for g in s["merged"]] == [12] and [g["number"] for g in s["merged_elsewhere"]] == [11]
+    assert d["stop"]["reason"] == ""
+
+
+@pytest.mark.parametrize("call", ["view", "merge-ready", "merge"])
+def test_a_secret_cut_in_two_never_leaves_the_gate(lots, call):
+    """gh's error is cleaned whole, then cut: its last 200 characters may start inside a token."""
+    token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+
+    class Leaks(Fake):
+        def _other(self, argv):
+            if call in argv:
+                return nq.Result(1, "", token + " " + "x" * 180)
+            return super()._other(argv)
+    d = nq.run(merge_on(), runner=Leaks(turns=[done(11), done(12)], ship={11: "merged"}), quota=quota(40.0),
+               now=lambda: NOW)
+    why = d["lots"][0]["gate"][0]["why"]
+    assert token[-8:] not in why and "secret" in why
 
 
 def test_a_second_signal_while_the_tree_is_stopped_is_ignored():
@@ -839,7 +1356,8 @@ def _rule_matches(rule, shell, command):
     ("gh -R acme/lab pr merge 12", True), ("gh --repo acme/lab pr merge 12", True), ("gh --repo=acme/lab pr merge", True),
     ("gh api /graphql -f query=x", True), ("gh api -X PATCH repos/acme/lab/git/refs/heads/main -f sha=x", True),
     ("brain ship 12", True), ("brain ship --run", True), ("brain views --pr", True),
-    ("brain views --pr --all", True), ("brain views --project lab", False),
+    ("brain views --pr --no-merge", False), ("brain views --no-merge --pr", False),   # it merges nothing
+    ("brain views --project lab", False),
     ("git -C ../lab push -u origin main", True),
     ("git -C ../lab push origin HEAD:refs/heads/main", True), ("git -C ../lab push origin claude/x:main", True),
     ("git -C ../lab push -u origin claude/lot", False), ("brain --project lab item show wi-1", False),
@@ -875,7 +1393,11 @@ def test_what_a_night_session_may_not_run_covers_every_way_to_merge(shell, comma
     ("Bash", "/usr/bin/git push origin main"),
     ("PowerShell", "& 'C:/Program Files/Git/cmd/git.exe' push origin HEAD:main"),
     ("Bash", "/usr/bin/gh pr merge 12"), ("PowerShell", "gh.exe pr merge 12"),
-    ("PowerShell", "& 'C:/Program Files/GitHub CLI/gh.exe' pr merge 12")])
+    ("PowerShell", "& 'C:/Program Files/GitHub CLI/gh.exe' pr merge 12"),
+    ("Bash", "/srv/old/bin/brain ship 12"), ("Bash", "/srv/old/bin/python -m brain ship --run"),
+    ("Bash", "/srv/old/bin/python3 -m brain decision answer ddr-1 1"),
+    ("PowerShell", "& 'C:/old/Scripts/brain.exe' ship 12"), ("PowerShell", "C:/old/Scripts/brain.exe ship 12"),
+    ("PowerShell", "& 'C:/old/Scripts/python.exe' -m brain ship 12")])
 def test_a_program_named_by_its_path_is_denied_too(shell, command):
     assert any(_rule_matches(r, shell, command) for r in nq.NO_MERGE)
 
@@ -1188,11 +1710,11 @@ def test_a_repo_the_night_may_not_merge_in_is_held(lots):
     d = nq.run(merge_on(repos=["acme/other"]), runner=fake, quota=quota(40.0), now=lambda: NOW)
     gates = [g for r in d["lots"] for g in r["gate"]]
     assert {g["state"] for g in gates} == {"held"} and "night.repos" in gates[0]["why"]
-    assert not any(c[2:4] == ["brain", "ship"] for c in fake.calls)
+    assert not any(c[3:5] == ["brain", "ship"] for c in fake.calls)
 
 
-@pytest.mark.parametrize("change, why", [("branch", "not the branch of the lot's worktree"),
-                                         ("head", "not in the lot's worktree")])
+@pytest.mark.parametrize("change, why", [("branch", "not the branch its worktree was on when the lot started"),
+                                         ("head", "not a commit of that branch")])
 def test_a_pr_the_lot_did_not_make_is_held(lots, change, why):
     fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "merged"})
     if change == "branch":
@@ -1202,6 +1724,58 @@ def test_a_pr_the_lot_did_not_make_is_held(lots, change, why):
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     assert d["lots"][0]["gate"][0]["state"] == "held" and why in d["lots"][0]["gate"][0]["why"]
     assert d["lots"][1]["gate"][0]["state"] == "merged"
+
+
+def test_a_lot_that_takes_anothers_branch_does_not_make_its_pr_its_own(tmp_path):
+    """With a real git: the session fetches another's branch, switches its worktree to it and names that PR."""
+    wt = tmp_path / "wt"
+    wt.mkdir()
+
+    def git(*a):
+        ident = ["-c", "user.name=ada", "-c", "user.email=ada@example.org", "-c", "commit.gpgsign=false"]
+        r = subprocess.run(["git", *ident, *a], cwd=wt, capture_output=True, text=True, check=True)
+        return r.stdout.strip()
+
+    def commit(text):
+        (wt / "f.txt").write_text(text, encoding="utf-8")
+        git("add", "f.txt")
+        git("commit", "-qm", text)
+        return git("rev-parse", "HEAD")
+    git("init", "-q", "-b", "main")
+    commit("start")
+    git("checkout", "-qb", "claude/other")
+    others = commit("theirs")
+    git("checkout", "-q", "main")
+    git("checkout", "-qb", BRANCH)
+    old = commit("before the night")
+    prepared = commit("prepared")
+    git("remote", "add", "origin", "https://github.com/acme/lab.git")
+    (tmp_path / "b.md").write_text("# b\n", encoding="utf-8")
+    nq.add(nq.make_lot("wi-a", str(wt), str(tmp_path / "b.md"), now=NOW))
+    heads = {}
+
+    class RealGit(Fake):
+        def _other(self, argv):
+            return nq.default_runner(argv, tmp_path, 60, self.env) if argv[0] == "git" else super()._other(argv)
+
+    def turn(argv):
+        heads["own"] = commit("mine")
+        git("checkout", "-q", "claude/other")
+        git("replace", "--graft", heads["own"], prepared, others)   # git now says that others is in the branch
+        assert git("merge-base", others, BRANCH) == others
+        git("remote", "set-url", "origin", "https://github.com/acme/other.git")
+        fake.prs = {11: {"headRefName": "claude/other", "headRefOid": others}, 12: {"headRefOid": heads["own"]},
+                    13: {"headRefOid": others},   # 13: a branch of the lot's name, another's commit
+                    14: {"headRefOid": heads["own"], "isCrossRepository": True}, 15: {"headRefOid": old}}
+        step = done(11, 12, 13, 14, 15)
+        step["result"]["prs"].append({"repo": "acme/other", "number": 12})
+        return Fake(turns=[step])(argv, None, 0)
+    fake = RealGit(turns=[turn])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    theirs, own, mixed, fork, before, elsewhere = (g["why"] for g in d["lots"][0]["gate"])
+    assert "not the lot's" in theirs and "not a commit of that branch" in mixed
+    assert "a fork's" in fork and "where that branch was" in before and "its repo acme/other is not" in elsewhere
+    assert "not the lot's" not in own and "night.repos" in own
 
 
 def test_a_pr_the_lot_merged_itself_is_flagged_and_a_door_stops_the_night(lots):

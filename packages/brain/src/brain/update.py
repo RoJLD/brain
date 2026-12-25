@@ -640,23 +640,19 @@ def write_pin(file: Path, frm: str, to: str) -> None:
 
 
 def rewrite_json(file: Path, change, write=None) -> None:
-    """A JSON file (config.json) changed in place by ``change(data)``, its other keys, their order, its indent, its
-    line endings and its BOM kept, written atomically (``write(file, text)``: brain.stateio.write_atomic by default;
-    brain.stateio.write_state for a truth-local file, its integrity sidecar with it); ``change`` raises ValueError
-    to write nothing, and so does a file that is not JSON."""
-    from . import stateio
+    """A JSON file (config.json) changed in place by ``change(data)``, its other keys, their order, the layout of what
+    did not change (its indent, a one-line array on its line: brain.jsonkeep), its line endings and its BOM kept,
+    written atomically (``write(file, text)``: brain.stateio.write_atomic by default; brain.stateio.write_state for a
+    truth-local file, its integrity sidecar with it); ``change`` raises ValueError to write nothing, and so does a
+    file that is not JSON."""
+    from . import jsonkeep, stateio
 
     raw = file.read_bytes()
-    bom = raw.startswith(b"\xef\xbb\xbf")
     text = raw.decode("utf-8-sig")
     data = json.loads(text)
     change(data)
-    m = re.search(r"\n([ \t]+)\S", text)
-    indent = m.group(1) if m else None
-    out = json.dumps(data, indent=indent, ensure_ascii=False) + "\n"
-    if "\r\n" in text:
-        out = out.replace("\n", "\r\n")
-    (write or stateio.write_atomic)(file, ("﻿" if bom else "") + out)
+    bom = "\ufeff" if raw.startswith(b"\xef\xbb\xbf") else ""
+    (write or stateio.write_atomic)(file, bom + jsonkeep.rewrite(text, data))
 
 
 def move_pin(p: dict, runner=subprocess.run) -> tuple[int, list[str]]:

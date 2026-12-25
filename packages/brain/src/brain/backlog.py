@@ -53,7 +53,7 @@ from datetime import date
 from functools import cached_property
 from pathlib import Path
 
-from . import (chain, closemerged, config, crossstore, lots, planclaims, projects, ranking, ready, releasedeps, scopes,
+from . import (chain, closemerged, config, crossstore, hosted, lots, planclaims, projects, ranking, ready, releasedeps, scopes,
                sizing, typologies, waves)
 
 V = 1
@@ -422,7 +422,20 @@ def _overlay(b: Backlog, part: Part, claims: dict[str, dict]) -> None:
     if not pend:
         return
     try:
-        repos = [(r.name, r.path) for r in projects.repos_of(p)]
+        try:
+            found, bad = projects.repos_of(p), ""
+        except ValueError as exc:   # RepoError, a path on another Windows drive: what merged in hosted repos still counts
+            found, bad = [], " ".join(str(exc).split())[:160]
+            b.errors.append(f"{p.name}: the merged items could not be read ({bad})")
+        unread: list[str] = []
+        for _, at in part.stores:   # brain wave plan's repos, for each of the stores read as one here
+            found, why = hosted.with_guests(found, at, b.root)
+            unread += why
+        b.errors += [f"{p.name}: the merges of a project's repos could not be read ({why})"
+                     for why in dict.fromkeys(unread)]
+        if bad and not found:
+            return
+        repos = [(r.name, r.path) for r in found]
         kinds = typologies.Kinds(p.lifecycle, typologies.load(config.load(b.root)))   # the stores of a part are its own
         merged = lots.merged_of(part.plan, pend[0], repos, kinds)
     except (ValueError, RuntimeError, OSError) as exc:   # RepoError, CatalogError, a path on another Windows drive
