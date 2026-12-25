@@ -144,13 +144,13 @@ def absolute(word: str, d: str) -> str:
 
 
 def top(folder: str) -> str:
-    """The top git gives for ``folder``: the nearest folder, itself or over it, that holds a .git; itself when none does."""
+    """The top git gives for ``folder``: the nearest folder, itself or over it, that holds a .git; '' when none does."""
     path = os.path.abspath(folder)
     while asked(path) and not os.path.lexists(os.path.join(path, ".git")):
         if os.path.dirname(path) == path:
-            return folder
+            return ""
         path = os.path.dirname(path)
-    return path
+    return path if asked(path) else ""
 
 
 def _local_disk(drive: str) -> bool:

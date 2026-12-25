@@ -264,7 +264,9 @@ class Call:
         if not re.search(r"(?i)[$`(~-]", text) or not (_GOES.search(text) or _GIT_AT.search(text)):
             return text
 
-        been = [self.cwd.replace("\\", "/")]   # where it has been: « cd - » goes back to the last but one
+        been = [self.cwd.replace("\\", "/")]   # where it has been: « cd - » goes back to the last but one, when each cd is sure to have been
+        sure = not re.search(r"(?i)\bpop(?:d|-location)\b|\|\||[({]\s*(?:cd|chdir|pushd|sl|(?:set|push)-location)\b", text) and \
+            (self.shell == "bash" or len(re.findall(r"(?i)\b(?:cd|chdir|sl|set-location)\s+-(?=\s*(?:[;\n]|$))", text)) < 2)   # PowerShell goes further back
 
         def there(word: str) -> str:
             self.went.append((self, _spelled(word)))
@@ -274,7 +276,7 @@ class Call:
             if bare[m.start()] == "\0":
                 return m[0]
             word, head = re.sub(r"[\"']", "", m[1] or ""), m[0][:m.start(1) - m.start()] if m[1] else f"{m[0]} "
-            if len(been) > 1 and (re.fullmatch(r"-|\$\{?OLDPWD\}?", word) or not m[1] and self.shell == "bash" and m[0].endswith("pushd")):
+            if len(been) > 1 and sure and (re.fullmatch(r"-|\$\{?OLDPWD\}?", word) or not m[1] and self.shell == "bash" and m[0].endswith("pushd")):
                 word = been[-2]
                 been.append(word)
                 return head + (there(word) if re.search(r"[$`]", word) else f'"{word}"' if " " in word else word)
@@ -469,7 +471,12 @@ class Call:
         if not m or not m["git"]:
             return bool(m) and not re.search(r"(?i)~|\$\w*home|userprofile|\.brain", m[0])
         repo = (m["repo"] or ".").strip('"')
-        return all(self.kind(repo, f) == OUT and self.path_kind(top(absolute(repo, f))) == OUT for f in self._folders())
+
+        def out(f: str) -> bool:   # from a folder no one can tell, any repository over the home may be the one
+            at = absolute(repo, f)
+            its = top(self.home.path if "__there" in at or re.search(r"[$`]", repo) else at)
+            return self.kind(repo, f) == OUT and not (its and self.path_kind(its) != OUT)
+        return all(map(out, self._folders()))
 
     def _elsewhere(self, name: str) -> bool:
         """Whether what the call gives a variable is known to lie out of the home: a temporary folder, a repository's top, a path

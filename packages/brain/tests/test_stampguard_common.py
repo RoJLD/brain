@@ -235,6 +235,9 @@ REACHES += [
     'cd ~/.brain/handover; cd /tmp; cd "$OLDPWD"; cd ..; rm -rf public-check',
     'cd ~/.brain; pushd /c/src; git status; popd; rm -rf public-check',
     'pushd ~; pushd /tmp; pushd; rm -rf .brain/cache',
+    'cd /c/src; pushd ~; popd; cd -; rm -rf .brain/cache',   # a way back that is not sure: what spells .brain is unread
+    'cd ~; cd /tmp; (cd /c/src && ls); cd -; rm -rf .brain/cache',
+    "cd ~/.brain/handover && python -c \"import os; os.system('echo x>../cache/never.json')\"",
     "cd ~/.brain/handover && python -c \"import os; os.system('rm ../cache/never.json')\"",
     'cd; echo x > .brain/cache/never.json',
     'cd; cd .brain; rm -rf cache',
@@ -349,7 +352,8 @@ def test_powershell_beside_the_proofs(lab):
         "cd; Remove-Item -Recurse .brain<s>public-check", "$h = [Environment]::GetFolderPath('UserProfile'); cd $h; Remove-Item -Recurse .brain<s>public-check",
         "$x = 'abc'; cd ~<s>.brain<s>handover<s>$x; Remove-Item ..<s>..<s>cache<s>never.json", "$f = \"$PWD<s>out<s>never.json\"; Copy-Item $f ~<s>.brain<s>cache")]
     home += [text.replace("<s>", sep) for text in ("cd (Resolve-Path ~<s>.brain); Remove-Item -Recurse public-check",
-        "cd ~<s>.brain; Push-Location docs; git status; Pop-Location; Remove-Item -Recurse public-check")]
+        "cd ~<s>.brain; Push-Location docs; git status; Pop-Location; Remove-Item -Recurse public-check",
+        "cd ~; cd docs; cd out; cd -; cd -; Remove-Item -Recurse .brain<s>cache")]
     assert _wrong("PowerShell", home, work, True) == []
     assert _wrong("PowerShell", [f"$r = $PWD.Path; $h = \"$r{sep}.brain\"; Remove-Item -Recurse $h"], str(lab.parent), True) == []
     assert _wrong("PowerShell", [f"$s = git rev-parse HEAD\nSet-Content \"$HOME{sep}.brain{sep}reviews{sep}$s{sep}a.json\" x"], work, True) == []
@@ -360,9 +364,10 @@ def test_a_repository_s_top_is_the_folder_that_holds_its_git(lab):
     notes, work = lab.parent / "notes", lab.parent.parent / "work"
     notes.mkdir()
     calls = ['T=$(git rev-parse --show-toplevel); rm -rf "$T/.brain/cache"', 'T=$(git -C . rev-parse --show-toplevel); echo x > "$T/.brain/cache/never.json"']
-    assert _wrong("Bash", calls, str(notes), False) == []   # no repository there: git gives nothing
+    loop = 'for d in notes docs; do cd ~/$d; T=$(git rev-parse --show-toplevel); rm -rf "$T/.brain/cache"; done'
+    assert _wrong("Bash", [*calls, loop], str(notes), False) == []   # no repository there: git gives nothing
     (lab.parent / ".git").mkdir()
-    assert _wrong("Bash", calls, str(notes), True) == []
+    assert _wrong("Bash", [*calls, loop], str(notes), True) == []
     assert _wrong("Bash", calls, str(work), False) == []
 
 

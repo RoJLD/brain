@@ -1585,9 +1585,12 @@ gives two values counts for both: give the write a name of its own, or a plain p
 **Refused out of caution**, though nothing there may be a proof: a plain path in the call passes.
 
 - `H=$(command)` then `"$H/.brain/..."`: any command may give the user's folder; `mktemp`, `git rev-parse --show-toplevel` and `pwd` are read;
-- as soon as the call's folder is not certain (a `cd` with no folder, `cd -`, `popd`, a loop's or a command's folder, `git -C "$(...)"`): a relative path that
-  spells `.brain`; and in a folder of the home, a path that goes up by `..`, or any relative write when a command gives the folder's name
-  (`cd ~/.brain/reviews/$(git rev-parse HEAD)`). A name the call writes out (`SHA=abc`) is read; what follows a `cd` back is not told apart;
+- from a folder the guard cannot tell (`cd "$d"` with no value in the call, `cd $(command)`, `git -C "$(...)"`, a `cd -` whose way back is not sure), a
+  relative path that spells `.brain`; and in a folder of the home whose name a command gives (`cd ~/.brain/reviews/$(git rev-parse HEAD)`), a path
+  that goes up by `..`. The doubt is for what is written from that folder, after the `cd`: what comes before it, another word of the same command and a whole
+  path are read as they are. A folder the call writes out is followed, by a name too: `SHA=abc`, a loop's list, `$PWD`, `$(pwd)`, `popd`, and `cd -` after plain `cd`s;
+- `git rev-parse --show-toplevel` when the folder it gives is the user's own (a repository of dotfiles), or may be: the call's folder is not told and a
+  repository holds the home;
 - a home of the session's own made by moving `HOME`, `USERPROFILE` or `BRAIN_HOME` in the call: hold its path in another variable;
 - in PowerShell, `*` copied or moved into the user's folder itself (`Copy-Item dist\* $HOME`): its `*` names what opens with a dot too;
 - a range in braces in the user's folder (`rm ~/{1..3}`), read as `~/`;
@@ -1631,9 +1634,12 @@ still pass there):
 - code or a command held in a variable (`CODE=$(cat <<EOF`, `$cmd FILE`) or built for a shell (`bash -c "$(cat <<EOF`), a path or a command another program makes out of a text
   (`ls | sed 's/^/rm /' | sh`), one a file lists (`rm $(cat list)`), a member named to a pipe (`| % Delete`), the new name of a
   piped `Rename-Item`, `set --`;
-- a relative path inside code run from another folder of the home (`open('../cache/never.json', 'w')` in `handover/`);
+- a relative path that code computes, run from another folder of the home (`open(up + '/never.json', 'w')` in `handover/`);
+- a value a variable is given in two times (`H=$HOME; H+=/.brain`): each part is read alone;
 - a function whose body is in brackets (`f() ( ... )`), given a proof;
-- a folder reached by a detour: `cd A || cd B`, `env -C`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`;
+- a folder reached by a detour: `cd A || cd B`, `env -C`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`; and one a `cd` that did not happen, or did not
+  last, leaves the call in: every `cd` counts as done, in a branch, a function or a pipe, and to a folder that is missing;
+- a relative write with no `.brain` in it after a `cd -` whose way back is not sure (a `popd`, a `||` or a `cd` in brackets in the call; a second one in PowerShell);
 - a spelling made to hide: `$'\x2e'`, extended globs, GNU's shortened long options, `cmd`'s `for %i` and `%P%`, typographic
   quotes, COM and reflection, a writer renamed in Perl, Ruby, PHP or JavaScript;
 - what changes a proof's date or rights, not its content (`(Get-Item X).LastWriteTime = ...`, `icacls`).
