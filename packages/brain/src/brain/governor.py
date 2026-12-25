@@ -336,8 +336,7 @@ def _figures(status: dict, r: dict) -> tuple[dict | None, bool]:
 def strict_hint(q: dict) -> str:
     """What clears a refusal made on the strictest account's rate (:func:`_figures`), '' when it was not."""
     return ("; counted at the strictest account's rate, the last forecast not being of the account last read: "
-            "get_usage, then brain usage quota --observe PCT --resets RESETS_AT, run from a session of this account, "
-            "replaces it") if q.get("strict") else ""
+            "a session of this account that notes its own reading (brain usage quota --observe) replaces it") if q.get("strict") else ""
 
 
 def quota_now(now: datetime, lim: dict) -> dict:
