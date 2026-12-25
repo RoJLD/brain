@@ -39,6 +39,7 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain ipc otel-headers` | keys | refuses, whatever runs it, queued | runs: Claude Code's `otelHeadersHelper` calls it |
 | `brain vault open` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain vault drill` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
+| `brain blob get` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain vault device init` | keys | refuses (strict), queued | refuses (its own check) |
 | `brain vault device forget-previous` | keys | refuses (strict), queued | refuses (its own check) |
 | `brain vault reseal --apply` (or `--identity`) | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |

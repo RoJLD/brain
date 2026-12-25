@@ -1,0 +1,1 @@
+| a big file's pointer | `blobs/<store>/<file>.blob.yaml` in the repo, or any tracked `*.blob.yaml` ([blob.md](blob.md); `brain.blob`, wi-brain-blob-store): `sha256` of the file in clear, `size`, `class`, `backend`, `remote`, `store`, `name` | `v` 1 | ignored; `brain blob put` rewrites the pointer without it | refused: an error of `brain check`, and `brain blob get` stops |

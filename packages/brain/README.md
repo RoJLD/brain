@@ -4061,6 +4061,9 @@ each copy checked by sha256, and `brain health spool` gives the last push's age.
 owner's matches dropped, scanned by the engine's patterns then gitleaks (absent or failing: nothing archived), sealed
 and indexed by session record (`brain session-archive run [--dry-run]`).
 
+A file too big for git (a video, a book, a dataset) goes to the sealed object store, a folder on another disk, and git
+holds its pointer: `brain blob put STORE FILE`, `brain blob get POINTER` ([`docs/blob.md`](docs/blob.md)).
+
 ```
 brain classes [--check] [--suggest] [--matrix] [PATH...]
 brain vault status | seal STORE | canary [--due HH:MM] | recipient add NAME [--replace] | recipient remove NAME | reseal [--apply]
@@ -4069,6 +4072,7 @@ brain vault device init [--rotate] | device forget-previous | open FILE | drill 
 brain health vault
 brain spool push [STORE...] [--dry-run] | status | verify
 brain health spool
+brain blob put STORE FILE... | send | get POINTER | status | verify | free [--apply]
 brain session-archive run [--dry-run] [--max N] | status
 brain health session-archive
 ```

@@ -13,10 +13,10 @@ extension and alias dropped), its words anywhere after it, in order, and one of 
 
 No agent session decrypts (threat T05, wi-brain-no-agent-decrypt-test): every gesture that decrypts a sealed file or
 reads a stored secret is marked ``decrypts`` and refused by the guard ``always``, whatever ``guards.owner_strict``
-says: brain vault open, drill and reseal --apply (it opens each sealed file with the device key), age and rage -d,
+says: brain vault open, drill and reseal --apply (it opens each sealed file with the device key), brain blob get, age and rage -d,
 gpg -d (any spelling of --decrypt), sops's decrypting forms, secret-tool lookup and search, systemd-creds decrypt,
 macOS's security find-*-password
-with -w or -g, PowerShell's Get-Secret and Get-StoredCredential; brain vault open, drill and reseal --apply refuse
+with -w or -g, PowerShell's Get-Secret and Get-StoredCredential; brain vault open, drill, reseal --apply and brain blob get refuse
 themselves in an agent's session too. brain vault canary is not one: it opens only the nonce it has just sealed,
 never a sealed store (tests/test_gestures.py classifies every vault command).
 
@@ -93,6 +93,7 @@ GESTURES: tuple[Gesture, ...] = (
             "it)", loose=True, cli="none"),
     Gesture(("vault", "open"), "keys", "it decrypts a sealed store with a key", decrypts=True),
     Gesture(("vault", "drill"), "keys", "it opens the recovery key's canary with that key", decrypts=True),
+    Gesture(("blob", "get"), "keys", "it decrypts a big file with the device key", decrypts=True),
     Gesture(("vault", "device", "init"), "keys", "it creates this machine's device key", guard="strict"),
     Gesture(("vault", "device", "forget-previous"), "keys", "it deletes the previous device key from the keystore",
             guard="strict"),
@@ -264,6 +265,8 @@ CATALOGUE: tuple[Automation, ...] = (
                commands=("brain vault open",)),
     Automation("vault-drill", "open the recovery key's canary", "terminal", "manual", "manual", floor="keys",
                commands=("brain vault drill",)),
+    Automation("blob-get", "bring a big file back from its sealed copy", "terminal", "manual", "manual", floor="keys",
+               commands=("brain blob get",)),
     Automation("vault-device-init", "create this machine's device key", "terminal", "manual", "manual",
                floor="keys", commands=("brain vault device init",)),
     Automation("vault-device-forget-previous", "delete the previous device key", "terminal", "manual", "manual",

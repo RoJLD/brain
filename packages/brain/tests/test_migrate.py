@@ -99,7 +99,8 @@ def test_each_format_is_its_owners_file_and_version():
               "vault": ("brain.vault", "STATE_V"), "vault-device": ("brain.vault", "DEVICE_V"),
               "usage": ("brain.usage", "LEDGER_V"), "cockpit": ("brain.cockpit", "STATE_V"),
               "memory-sync": ("brain.memory", "STATE_V"), "machine": ("brain.machine", "V"),
-              "spool": ("brain.spool", "INDEX_V"), "session-archive": ("brain.sessionarchive", "INDEX_V"),
+              "spool": ("brain.spool", "INDEX_V"), "blob": ("brain.blob", "INDEX_V"),
+              "session-archive": ("brain.sessionarchive", "INDEX_V"),
               "claims": ("brain.claims", "HELD_V"), "night": ("brain.nightqueue", "V"),
               "successions": ("brain.handoverclaim", "V"), "pushback": ("brain.pushback", "V")}
     assert set(consts) | {"config", "net", "outbox", "ship"} == set(migrations.BY_ID)

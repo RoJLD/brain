@@ -126,6 +126,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `archive` | `$BRAIN_HOME/archive` | sealed | truth-local | the branch archives' bundles when `config.json` `branches.archive.mode` is `bundle` and names no store (`brain.branches`: `<owner>/<name>`, else the repo's name, then `<date>/<branch>.bundle` or `.sha`), kept until the owner's `brain branches prune --apply` past their retention |
 | `migrate` | `$BRAIN_HOME/migrate` | sealed | log | the applied-steps log of `brain migrate --apply` (`applied.jsonl`: each step applied to a file, its versions and its backup) |
 | `spool` | `$BRAIN_HOME/spool` | sealed | truth-local | the sealed copies waiting to leave the machine and their index (`brain spool push`) |
+| `blob` | `$BRAIN_HOME/blob` | sealed | truth-local | the sealed copies of the big files kept out of git, and their index (`brain blob`) |
 | `session-archive` | `$BRAIN_HOME/session-archive` | sealed | truth-local | the session archive's index by session record, and its staged copies while a run seals them (`brain session-archive`) |
 | `cockpit` | `$BRAIN_HOME/tui.json` | sealed | truth-local | the cockpit's settings |
 | `update-check` | `$BRAIN_HOME/update.json` | sealed | derived | the last engine tags read |

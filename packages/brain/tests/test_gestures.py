@@ -147,6 +147,7 @@ OWN = {
     "brain handover root": lambda env: succession._refused(env),
     "brain vault open": lambda env: _vault(env, "brain vault open"),
     "brain vault drill": lambda env: _vault(env, "brain vault drill"),
+    "brain blob get": lambda env: _vault(env, "brain blob get"),
     "brain vault device init": lambda env: _vault(env, "brain vault device init"),
     "brain vault device forget-previous": lambda env: _vault(env, "brain vault device forget-previous"),
     "brain vault reseal --apply": lambda env: _vault(env, "brain vault reseal --apply"),
