@@ -10,7 +10,8 @@ A project's ``schedules:`` entry, inline or a YAML file relative to its root, on
       vault-canary: {command: vault canary --due 07:30, at: '07:30', at_logon: true, machines: [ada-desktop]}
 
   command   the brain command's arguments (a string or a list): the task runs the interpreter of the brain command
-            that installed it, ``python -I -m brain <command>``
+            that installed it, ``python -I -m brain <command>``; ``night run --apply`` starts at its times alone, the
+            scheduler told to refuse a start on demand (:func:`starts_a_night`)
   every     a cadence (1m to 1d: 15m, 1h, 1d); at   a daily time HH:MM; at_logon  true: also at logon (one of the
             three at least)
   days      the days ``at`` runs on instead of every day: mon to sun (a name or a list: ``days: [mon]`` is weekly)
@@ -493,13 +494,14 @@ class Windows(System):
                 "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
                 "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable>"
                 f"<ExecutionTimeLimit>{_xs_duration(s.timeout)}</ExecutionTimeLimit><Enabled>true</Enabled>"
-                "</Settings>"
+                f"{'<AllowStartOnDemand>false</AllowStartOnDemand>' if starts_a_night(s) else ''}</Settings>"
                 f'<Actions Context="Author"><Exec><Command>{_xml(argv[0])}</Command>'
                 f"<Arguments>{_xml(args)}</Arguments></Exec></Actions></Task>\n")
 
     @staticmethod
     def summary(xml: str) -> dict:
-        """What decides same or update: the description, the action, the triggers' kinds and cadences, the limit."""
+        """What decides same or update: the description, the action, the triggers' kinds and cadences, the limit,
+        whether it starts at its times alone."""
         def tag(name: str) -> list[str]:   # entities decoded: the Task Scheduler writes a quote back as is
             return [html.unescape(m.strip()) for m in re.findall(rf"<{name}>(.*?)</{name}>", xml, re.S)]
         kinds = sorted(set(re.findall(r"<(LogonTrigger|TimeTrigger|CalendarTrigger)\b", xml)))
@@ -508,7 +510,7 @@ class Windows(System):
         days = sorted(re.findall(rf"<({'|'.join(WIN_DAYS.values())})\b", xml))
         return {"description": tag("Description"), "command": tag("Command"), "arguments": tag("Arguments"),
                 "kinds": kinds, "interval": tag("Interval"), "at": times, "days": days,
-                "limit": tag("ExecutionTimeLimit")}
+                "limit": tag("ExecutionTimeLimit"), "times_alone": "false" in tag("AllowStartOnDemand")}
 
     def current(self, name: str) -> str | None:
         r = self.run(["schtasks", "/Query", "/TN", self.where(name), "/XML", "ONE"])
@@ -570,8 +572,9 @@ class Systemd(System):
         timer = ["OnStartupSec=1min" if s.at_logon else "", "OnActiveSec=1min" if s.every else "",
                  f"OnUnitActiveSec={duration_text(s.every)}" if s.every else "",
                  f"OnCalendar={on}*-*-* {s.at}:00" if s.at else "", "Persistent=true" if s.at else ""]
+        alone = "RefuseManualStart=yes\n" if starts_a_night(s) else ""
         return {
-            "service": (f"[Unit]\nDescription={s.describe()}\n\n[Service]\nType=oneshot\n"
+            "service": (f"[Unit]\nDescription={s.describe()}\n{alone}\n[Service]\nType=oneshot\n"
                         f"ExecStart=/bin/bash -lc {_unit_quote(_bash_lc(_argv(s, python)))}\n"
                         f"TimeoutStartSec={int(s.timeout)}\n"),
             "timer": (f"[Unit]\nDescription={s.describe()}\n\n[Timer]\n"
@@ -857,6 +860,13 @@ def is_alerts_pass(s: Schedule) -> bool:
 
 def is_sampler(s: Schedule) -> bool:
     return bool(s.command) and s.command[0] == "sample" and "--tick" in s.command
+
+
+def starts_a_night(s: Schedule) -> bool:
+    """Whether the schedule runs ``brain night run --apply``: the scheduler starts it at its times alone and refuses a
+    start on demand (Start-ScheduledTask, schtasks /run, systemctl start), which a session could ask for
+    (wi-brain-night-start-guard). A crontab line has none."""
+    return s.command[:2] == ["night", "run"] and "--apply" in s.command
 
 
 def _ts(text) -> datetime | None:

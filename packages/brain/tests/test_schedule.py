@@ -119,6 +119,22 @@ def test_the_windows_task_runs_as_the_user_every_15_minutes_and_at_logon(tmp_pat
                                                                             at="08:00"), PY))
 
 
+def test_the_nights_task_starts_at_its_time_alone_never_on_demand(tmp_path):
+    """wi-brain-night-start-guard: Start-ScheduledTask, schtasks /run or systemctl start would run a night."""
+    night = schedule.Schedule("night", "demo", ["night", "run", "--apply"], at="01:00")
+    plan = schedule.Schedule("night", "demo", ["night", "plan"], at="01:00")
+    off = "<AllowStartOnDemand>false</AllowStartOnDemand>"
+    win = _win(Runs())
+    xml = win.wanted(night, PY)
+    assert off in xml and "AllowStartOnDemand" not in win.wanted(plan, PY)
+    assert not win.same(xml.replace(off, ""), xml)   # one installed before is updated
+    said = win.wanted(plan, PY).replace("</Settings>", off.replace("false", "true") + "</Settings>")
+    assert win.same(said, win.wanted(plan, PY))   # the default, as the Task Scheduler may write it back
+    unit = schedule.Systemd(Runs(), folder=tmp_path)
+    assert "RefuseManualStart=yes" in unit.wanted(night, PY)["service"].split("[Service]")[0]
+    assert "RefuseManualStart" not in unit.wanted(night, PY)["timer"] + unit.wanted(plan, PY)["service"]
+
+
 def test_the_plan_creates_then_finds_the_same_task_and_the_apply_records_it(tmp_path, monkeypatch, capsys):
     reg = _registry(tmp_path, monkeypatch, PASS)
     live = {"xml": None}

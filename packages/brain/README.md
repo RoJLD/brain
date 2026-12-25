@@ -2172,10 +2172,11 @@ night never types, reads or stores a key, and refuses to start without a login).
   to write its result file (`done`, `continue` or `failed`, its PRs, whether one touches a one-way door); `continue`
   gets another turn while its context stays under `night.restart_at` (0.6) of its budget (an unknown context counts
   as past it); past it a coordinator writes its hand-over note and a fresh successor carries on
-  (`night.max_restarts`), a lot stops checkpointed. Only a PR the lot made (its worktree's branch and head commit) is
-  gated; one the lot merged itself is flagged, and a one-way door there stops the night. Each PR is held for the
+  (`night.max_restarts`), a lot stops checkpointed. Only a PR the lot made (the branch its worktree was on when the
+  lot started, and a commit of that branch) is gated; one the lot merged itself is flagged, and a one-way door there stops the
+  night, as does a merge from the lot's branch, asked of GitHub, that its result does not name. Each PR is held for the
   morning (merges off, a repo not in `night.repos`, a checkpointed lot, a draft, a one-way door: a contract lock, a
-  schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; not the merger machine) or merged
+  schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; not the machine declared the merger) or merged
   alone: `brain merge-ready` for that PR, then `gh pr merge --match-head-commit` (never `brain ship --run`, which takes
   the whole queue). A PR merged already is checked first, by its head commit in the lot's worktree. The first failure (a session's error, a timeout that stops its process tree, no result, a merge the
   merger did not do) stops the night; so do, as no failure of the lot, the account's usage limit (`quota`) and a login
@@ -2188,9 +2189,11 @@ night never types, reads or stores a key, and refuses to start without a login).
   `gh` and any other program they are a reminder, not a lock (a protected main branch is one). And the session carries
   `BRAIN_AGENT_SESSION=night`, under which the engine refuses by itself, however it is called (`brain.nightmark`): `brain
   ship PR`, `brain ship --run` with its trains, `brain views --pr` (but `--no-merge`), `brain decision answer` (an ID,
-  `--batch`, `--captured`; a `--dry-run` still says), `brain queue done`, an answer in `brain record ddr` and its `--import`, and `brain night
-  run --apply`. While the night runs, a session that cleared the variable is still known on Linux and Windows, by the run
-  above it; a program that left its parents and its environment both, or on macOS the environment alone, is not. A stack
+  `--batch`, `--captured`; a `--dry-run` passes the marker, but shows only an answer that the session's own question tool
+  captured), `brain queue done`, an answer in `brain record ddr` and its `--import`, the owner's actions (`brain queue
+  apply`, `brain release tag`), and `brain night run --apply`. While the night runs, a session that cleared the variable is
+  still known on Linux and Windows, by the run above it (the process that holds the night's lock, else its command line); a
+  program that left its parents and its environment both, or on macOS the environment alone, is not. A stack
   the lot brings up is started without the variable; a terminal that kept it is told to open a new one.
 - **What a turn leaves running** is stopped: at the turn's bound, on an interrupt, and 630 seconds after it ended by
   itself; the digest names it. On Linux each program that carries the turn's mark goes, with all below it and below the
