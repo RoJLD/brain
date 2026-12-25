@@ -55,7 +55,8 @@ with its `due_source`. The forecast raises an alert when an item's p80 passes it
   `<project>:<id>`; the capacity is the scope's, counted once (the sessions that served an item of any of its
   projects), and the scheduler's order runs over all of them, so the scope's range is not the sum nor the latest of
   its projects' own. An item held by `after_external`, or by an external gate, whose item is open in the scope waits
-  on it as on a dependency and is dated; one that names an item outside the scope stays undated. The text adds each
+  on it as on a dependency and is dated; one that names an item outside the scope stays undated. A project with fewer
+  than three finished items of its own takes its estimates from the scope's (`basis: scope:<basis>`). The text adds each
   project's range from the same futures and the links resolved; `--json` carries them under `joint` (`node`,
   `projects`, `ranges`, `linked`, `left_out`), and the result is kept in
   `<BRAIN_HOME>/forecast/@scope/<node>/latest.json`. First batch: a milestone's own external gate is not resolved

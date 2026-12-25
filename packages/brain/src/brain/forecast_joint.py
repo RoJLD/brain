@@ -3,8 +3,10 @@
 simulated at the node, every project together).
 
 Each project's model is gathered as ``brain forecast`` gathers it alone (:func:`brain.forecast_inputs.gather`: its
-items' estimates come from its own finished items), then :func:`merge` makes one model of them, which the same
-simulation and summary read (:func:`brain.forecast_sim.simulate`, :func:`brain.forecast_summary.summarize`):
+items' estimates come from its own finished items; a project with fewer than ``cost.MIN_SIMILAR`` of them takes the
+scope's, :func:`_from_scope`, and its items' ``basis`` reads ``scope:<basis>``), then :func:`merge` makes one model of
+them, which the same simulation and summary read (:func:`brain.forecast_sim.simulate`,
+:func:`brain.forecast_summary.summarize`):
 
   ids        every item and milestone is named ``<project>:<id>``, the name ``after_external`` and an external gate
              already use, so two stores may hold the same id;
@@ -181,15 +183,39 @@ def _unread(p: projects.Project, holder: str) -> str:
     return f"a hosted project, its items are read only as {host}'s" if host else "no graph store"
 
 
+def _from_scope(model: dict, project: str, led: cost.Ledger, pool: list[dict]) -> dict:
+    """``model`` with its items estimated from ``pool``, the scope's finished items, when the project has fewer than
+    ``cost.MIN_SIMILAR`` finished items of its own; untouched otherwise. An item keeps its own class, theme and kind;
+    its default score follows its new hours."""
+    if model["history"] >= cost.MIN_SIMILAR or len(pool) <= model["history"]:
+        return model
+    for row in (*model["items"], *model["deferred"]):
+        it = led.items.get(row["id"])
+        if it is None or it.project != project:   # an id two stores hold: the ledger knows one of them only
+            continue
+        est = cost.raw_estimate(pool, cost.target_of(led, row["id"]))
+        if not est.get("active_s"):
+            continue
+        before = (row["hours"] or {}).get("median") or 1.0
+        row["hours"] = {k: round(v / 3600, 4) for k, v in est["active_s"].items()}
+        row["usd"] = {k: round(v, 4) for k, v in est["cost"].items()} if est.get("cost") else None
+        row.update(basis=f"scope:{est['basis']}", n=est["n"])
+        if "score" in row:   # value over effort (brain.forecast_inputs), the value unchanged
+            row["score"] = round(row["score"] * max(before, 0.25) / max(row["hours"]["median"] or 1.0, 0.25), 4)
+    return model
+
+
 def gather(node: str, projs: list[projects.Project], led: cost.Ledger, now: datetime) -> dict:
     """The joint model of ``projs`` under scope ``node``: each project gathered with the ledger joined to it alone
-    (its estimates, as ``brain forecast`` alone), the capacity and the error ratios measured on ``led``, the ledger
-    joined to all of them. A project that cannot be read, or whose store another one of the scope gave already (its
+    (its estimates, as ``brain forecast`` alone, or the scope's when its own history is too short), the capacity and
+    the error ratios measured on ``led``, the ledger joined to all of them. A project that cannot be read, or whose
+    store another one of the scope gave already (its
     items are the first one's, as in brain.backlog), is left out and named in ``joint.left_out``; none left:
     ForecastError."""
     models, roots, out = [], [], []
     first: dict[str, str] = {}   # a store read -> the project it is counted under
     same: dict[str, str] = {}    # a project whose store is another one's -> that one
+    pool = cost.history(led)
     for p in projs:
         store = resume.graph_store(p) if p.root.is_dir() else None
         key = crossstore._key(store) if store else ""
@@ -198,7 +224,7 @@ def gather(node: str, projs: list[projects.Project], led: cost.Ledger, now: date
             same.update({p.name: first[key]} if store else {})
             continue
         first[key] = p.name
-        models.append(gather_one(p, cost.Ledger(led.rows, [p]), now))
+        models.append(_from_scope(gather_one(p, cost.Ledger(led.rows, [p]), now), p.name, led, pool))
         roots.append(str(p.root))
     if not models:
         raise ForecastError(f"scope {node}: no project with a graph store ({'; '.join(out)})")
@@ -206,7 +232,7 @@ def gather(node: str, projs: list[projects.Project], led: cost.Ledger, now: date
     shared = {"capacity": _capacity_of(led, {"start": min(starts)} if starts else {},
                                        now.astimezone(timezone.utc).date()),
               "ratios": _ratios(cost.backtests(led, "active_s")), "usd_ratios": _ratios(cost.backtests(led)),
-              "history": len(cost.history(led))}
+              "history": len(pool)}
     model = merge(node, models, shared, roots, same)
     if out:
         model["joint"]["left_out"] = out
