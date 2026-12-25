@@ -94,19 +94,35 @@ class Written(float):
     written = ""
 
 
+class WrittenInt(int):
+    """A whole number, and the text its file writes it by: 010 is not 8, nor 24:04 1444."""
+    written = ""
+
+
 def load_yaml_written(text: str):
-    """The data of a YAML text as :func:`load_yaml` gives it, its numbers with a point as :class:`Written`."""
+    """The data of a YAML text as :func:`load_yaml` gives it, but as the file writes it where YAML would read more
+    into it: a number keeps its text (:class:`Written`, :class:`WrittenInt`), and a key is its text (``no``, ``~`` and
+    ``24.10`` are names, not a boolean, nothing and 24.1)."""
     y = _yaml()
     from research_graph import yamlio
+    text_tag = "tag:yaml.org,2002:str"
 
     class Loader(yamlio.LOADER):
-        pass
+        def construct_mapping(self, node, deep=False):
+            if isinstance(node, y.MappingNode):
+                self.flatten_mapping(node)   # the merges first: << is no name
+                node.value = [(y.ScalarNode(text_tag, k.value, k.start_mark, k.end_mark)
+                               if isinstance(k, y.ScalarNode) else k, v) for k, v in node.value]
+            return super().construct_mapping(node, deep=deep)
 
-    def number(loader, node):
-        out = Written(loader.construct_yaml_float(node))
-        out.written = node.value
-        return out
-    Loader.add_constructor("tag:yaml.org,2002:float", number)
+    def keep(kind, read):
+        def number(loader, node):
+            out = kind(getattr(loader, read)(node))
+            out.written = node.value
+            return out
+        return number
+    Loader.add_constructor("tag:yaml.org,2002:float", keep(Written, "construct_yaml_float"))
+    Loader.add_constructor("tag:yaml.org,2002:int", keep(WrittenInt, "construct_yaml_int"))
     return y.load(text, Loader=Loader)
 
 

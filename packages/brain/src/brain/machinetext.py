@@ -1,0 +1,181 @@
+"""What a text another project declares of a machine may be (brain.machines; docs/machines.md, « The closed list »).
+
+:func:`unfit` says whether a text may hold what never leaves the read project: an address (IPv4, IPv6, MAC, a host name
+with its domain, a URL), a path, a serial number, a port, a token or an account. :func:`unfit_path` says it of a path of
+the project's file, by its names: a short serial number reads like any other word, and only the name of its field gives
+it away.
+
+Both err on the side of dropping: a role lost is read again in the project, an address published is not taken back.
+A text is judged as it is written, then without its brackets (``[port] 22``), and any sign or two cuts an address: it is
+one however it is written. What a real inventory writes is let through by name (a clock, ``GNU/Linux``, the slashes of a
+card or a processor), never by a wider rule.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+from . import secretscan
+
+WORD, HARDWARE, VERSION = "word", "hardware", "version"   # what a field holds: a slash or 10.0.0 reads differently
+PUNCTUATION = frozenset(" ._+()[]-–,'’&×®")   # no : / \ @ = ~ $ %: a path, a URL, an address and its port, an account
+
+# --- the writings let through by name ---------------------------------------------------------------------------------
+
+CLOCK = re.compile(r"\s@\s?\d(?:\.\d+)?\s?GHz\b|\s@\s?\d{3,4}\s?MHz\b", re.I)   # « CPU @ 2.40GHz »
+NAMED = re.compile(r"(?<=\bGNU)/(?=Linux\b)|(?<=\bAMD)/(?=ATI\b)|(?<=\sw)/(?=\s)", re.I)
+# In a model of hardware alone: « RX 6800 XT / 6900 XT », two model numbers or counts of cores and threads (6800/6900,
+# 8C/16T); and, in a text that names a card or a processor (« Xeon E3-1200 v2/3rd Gen Core processor »), a slash between
+# two words when one of them holds a capital or a digit: srv/cache stays a path.
+_MODEL = r"\d{3,4}[A-Z]{0,3}|\d{1,3}[CT]"
+MODELS = re.compile(rf"(?<=\s)/(?=\s)|(?<![\w./-])({_MODEL})/(?=(?:{_MODEL})(?![\w.-]))", re.I)
+BRAND = re.compile(r"\b(?:Radeon|FirePro|FireGL|GeForce|Quadro|Tesla|NVS|RTX|GTX|Xeon|Core|Atom|Celeron|Pentium|EPYC|Ryzen"
+                   r"|Opteron|Cortex|Graphics|Processor)\b", re.I)
+BRANDED = re.compile(r"(?<![\w.-])([\w-]+)/(?=([\w-]+))")
+
+# --- what is refused --------------------------------------------------------------------------------------------------
+
+_CUT = r"[\W_]{1,3}"   # what cuts an address into its parts: any sign, or three
+_END = r"(?!\d)"
+# an address written plain, in any field: four numbers cut the same way (6.8.0-45 is a version), or its net
+IPV4 = re.compile(rf"(?<!\d)\d{{1,3}}({_CUT})\d{{1,3}}\1\d{{1,3}}\1(?:\d{{1,3}}{_END}|x(?![a-z]))", re.I)
+UNFIT = re.compile("|".join((
+    rf"(?<!\d)(?:192{_CUT}168|172{_CUT}(?:1[6-9]|2\d|3[01])|169{_CUT}254){_END}",   # the start of a private one
+    rf"(?<![0-9a-z])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]){_END}",
+    rf"[0-9a-f]{{1,2}}({_CUT})[0-9a-f]{{1,2}}(?:\1[0-9a-f]{{1,2}}){{4}}",   # a MAC by pairs, cut the same way,
+    rf"[0-9a-f]{{2}}(?:{_CUT}[0-9a-f]{{2}}){{5}}",                          # or each time another
+    rf"(?=[0-9a-f]*[\W_]*[0-9a-f]*\d)[0-9a-f]{{6}}{_CUT}[0-9a-f]{{6}}",       # by sixes
+    r"(?<![0-9a-f])(?=[0-9a-f]*\d)[0-9a-f]{12,}",                            # bare (enx02005e...), a digest
+    r"(?<![0-9a-z])fe80(?![0-9a-z])",                                       # IPv6: fe80--1, 2001-db8--1, its groups
+    r"(?<![0-9a-z])(?=[0-9a-f-]*\d)(?:[0-9a-f]{1,4}-)+-(?:[0-9a-f]{1,4}(?:-[0-9a-f]{1,4})*)?(?![0-9a-z])",
+    r"(?<![0-9a-z])(?=[0-9a-f-]*\d)[0-9a-f]{1,4}(?:-[0-9a-f]{1,4}){4,}(?![0-9a-z])",
+    rf"(?<!\d)\d{{7,}}{_END}",                                              # a serial, an account or a phone number
+    r"(?<!\w)(?:\w(?:[\w-]*\w)?\.+)+[^\W\d_][\w-]*\w(?!\w)",                # a host name with its domain, a file name
+)), re.I)
+FOURS = re.compile(rf"[0-9a-f]{{4}}({_CUT})[0-9a-f]{{4}}\1[0-9a-f]{{4}}", re.I)   # a MAC by fours, a cut IPv6 address
+# a product key, in groups of four or five; a part number written in groups of its own
+KEY = re.compile(r"(?<![0-9a-z])[0-9a-z]{4,5}(?:[ -][0-9a-z]{4,5}){3,}(?![0-9a-z])", re.I)
+PART = re.compile(r"(?<![0-9A-Za-z])[0-9A-Z]{2,7}(?:-[0-9A-Z]{2,7}){3,}(?![0-9A-Za-z])")
+RUN = re.compile(r"[0-9A-Za-z]{16,}")   # one run of letters and digits: a token or a long serial, or a long name
+LONG = re.compile(r"(?<![\w+-])(?=[\w+-]*\d)[\w+-]{20,}(?![\w+-])")   # one word: a token of a URL-safe alphabet?
+_TURN = re.compile(r"[a-z](?=[A-Z])")
+_CHANGE = re.compile(r"[a-z](?=[A-Z0-9])|[A-Z](?=[0-9])|[0-9](?=[A-Za-z])")   # a capital and its word are no change
+_NOT_A_NUMBER = r"(?! ?\d+(?:\.\d+)? ?[GM])"   # « 24-port 10G » is a switch, not a port
+_NO = r"(?: ?(?:numbers?|nos?|nr|is))*"
+LABELS = re.compile("|".join((   # a value said by its label, the common ones in English and in French
+    r"(?:passw(?:or)?ds?|mots? de passe)\d?(?![a-z])[\W_]*\w",
+    r"(?<![0-9a-z])(?:passphrase|passcode|pwd|mdp|psk|creds?|(?:api|access|private|ssh|wifi)[ _-]?keys?|user[ _-]?names?)"
+    r"(?![0-9a-z])[\W_]*\w",
+    # user ada, token (abc); a role written user-portal or login_node passes, a token joined to its value does not
+    r"(?<![0-9a-z])(?:logins?|users?|tokens?|secrets?|accounts?|credentials?|utilisateurs?|comptes?|identifiants?)"
+    r"[ ,(\[+]+\w",
+    r"(?<![0-9a-z])(?:tokens?|secrets?)[\W_]+(?=[a-z]*\d)(?=\d*[a-z])[0-9a-z]{4,}",
+    r"(?<![0-9a-z])(?:serials?|num[ée]ros? de s[ée]rie|s[ ._-]?n|uuid|service[ _-]?tags?|asset[ _-]?tags?)"
+    rf"{_NO}(?![0-9a-z])[\W_]*[\w.-]*\d",
+    rf"(?<![0-9a-z])(?<!\d[ -])ports?(?: ?(?:tcp|udp|open|on)(?![a-z]))?{_NO}(?![0-9a-z]){_NOT_A_NUMBER}"
+    r"[\W_]*[\w.-]*\d",
+    r"(?<![0-9a-z])ports?\d{2,}|(?<![0-9a-z])(?:pin|otp)[\W_]+\d{4,}",
+    r"(?<![0-9a-z])(?:tcp|udp|ssh|https?|rdp|vnc|ftp|telnet|smtp|snmp)(?: \d{2,5}|[\W_]+\d{3,5})(?!\d)",
+)), re.I)
+# outside a version, where 24.10.0.2 may be one and 10.0.0 is
+LOOSE_IPV4 = re.compile(rf"(?<!\d)\d{{1,3}}(?:{_CUT}\d{{1,3}}){{3}}{_END}")
+RELEASE = re.compile(r"\d{1,2}\.\d{1,3}\.\d{1,3}-\d{1,3}\Z")   # 6.8.0-45, a kernel's
+STAMP = re.compile(r"(?<!\d)20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)")   # a version named after its day
+NET = re.compile(r"(?<![\d.])(?<!OS )(?<!OS X )10(?:[._-](?:\d{1,3}|x)){2,}(?![0-9a-z]|\.\d)"   # not macOS 10.15.7
+                 r"|\d\.\d{1,3} ?/ ?\d{1,2}(?![\d.]| ?G)", re.I)
+
+
+def _plain(c: str) -> bool:
+    """A character of a plain word: an ASCII letter or digit, another Latin letter (Réseau), or :data:`PUNCTUATION`.
+    Letters that only look like a colon, a slash or a dot (U+02D0, U+01C0, U+A78F) have no case, and are none."""
+    return (c in PUNCTUATION or c.isascii() and c.isalnum()
+            or unicodedata.category(c) in ("Lu", "Ll") and unicodedata.name(c, "").startswith("LATIN "))
+
+
+def _fours(text: str) -> bool:
+    """Three groups of four hexadecimal digits: an address when a digit is there, and either a letter or a cut that no
+    list of numbers has (``3090 4080 4090`` are three cards)."""
+    return any(re.search(r"\d", m[0]) and (re.search(r"[a-f]", m[0], re.I) or m[1] in ".-_")
+               for m in FOURS.finditer(text))
+
+
+def _key(text: str) -> bool:
+    """A key in four groups of four or five or more: digits in two groups, or in one when all is upper case (a name such
+    as ``gpu1-node-rack-east`` is none); cut by spaces, upper case with letters and digits that take turns (``610M 710M
+    810M 820M`` are four cards). Or a part number of sixteen characters or more, digits in three of its groups."""
+    for m in KEY.finditer(text):
+        groups = re.split(r"[ -]", m[0])
+        dug = sum(1 for g in groups if re.search(r"\d", g))
+        if " " in m[0]:
+            if m[0].isupper() and dug >= 3 and sum(len(_CHANGE.findall(g)) for g in groups) > len(groups):
+                return True
+        elif dug >= 2 or dug and m[0].isupper():
+            return True
+    return any(len(m[0]) >= 16 and len(re.findall(r"\d[^-]*(?:-|$)", m[0])) >= 3 for m in PART.finditer(text))
+
+
+def _token(text: str) -> bool:
+    """A long word that is no name: letters and digits that take turns (``kubernetesworker01`` takes one), or capitals
+    in the middle of it again and again."""
+    return (any(len(_CHANGE.findall(m[0])) >= 4 for m in RUN.finditer(text))
+            or any(len(_TURN.findall(m[0])) >= 2 for m in LONG.finditer(text)))
+
+
+def _said(text: str) -> bool:
+    return bool(IPV4.search(text) or UNFIT.search(text) or LABELS.search(text) or _fours(text) or _key(text)
+                or _token(text) or secretscan.find(text))
+
+
+def _branded(m: re.Match) -> str:
+    return f"{m[1]} " if re.search(r"[A-Z0-9]", m[1] + m[2]) else m[0]
+
+
+def unfit(text: str, kind: str = WORD) -> bool:
+    """Whether ``text`` may hold what never leaves the read project (the module's docstring), in a field of ``kind``."""
+    text = CLOCK.sub("", text)
+    loose = LOOSE_IPV4.search(text)   # before a slash is taken away
+    if loose and not (kind == VERSION and RELEASE.match(loose[0])) or kind != VERSION and NET.search(text):
+        return True
+    text = STAMP.sub(" ", text) if kind == VERSION else text
+    text = NAMED.sub(" ", text)
+    if kind == HARDWARE:
+        text = MODELS.sub(lambda m: (m[1] or "") + " ", text)
+        text = BRANDED.sub(_branded, text) if BRAND.search(text) else text
+    if not all(map(_plain, text)):
+        return True
+    bare = re.sub(r"[()\[\]]", "", text)
+    return _said(text) or bare != text and _said(bare)
+
+
+# --- a path of the file, by its names ---------------------------------------------------------------------------------
+
+PATH_WORDS = frozenset(   # one word of a name, in the singular and without its number
+    "ip ipv mac sn sno serno port pass pw user uid ciuser login account key url uri endpoint ssh broadcast gateway "
+    "uuid guid fqdn psk pwd pin credential cred auth authkey community mdp".split())
+PATH_PARTS = ("serial", "addr", "passw", "passphrase", "passcode", "token", "secret", "credential", "apikey", "sshkey",
+              "username", "loginname", "accountname", "userid", "servicetag", "svctag", "servicecode", "assettag",
+              "assetid", "productkey", "numserie", "numeroserie")   # in a word, or two that follow each other
+
+
+def _words(name: str) -> list[str]:
+    """The words of one name of a path: ``net.MACAddress`` is mac and address, ``externalIPs`` external and ips."""
+    name = re.sub(r"IPv([46])", r" ip\1 ", name)
+    name = re.sub(r"mac[ _-]?os", "macos", name, flags=re.I)
+    name = re.sub(r"([A-Z]{2,})s(?![a-z])", lambda m: f" {m[1].lower()}s ", name)
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", name))
+    return [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w]
+
+
+def unfit_path(path: str) -> bool:
+    """Whether a path names what never leaves the read project, however it writes it: ``net.MACAddress``,
+    ``hardware.serialnumber``, ``box.service_tag``, ``net.externalIPs``, ``box.s_n``."""
+    for name in path.split("."):
+        words = _words(name)
+        pairs = [a + b for a, b in zip(words, words[1:], strict=False)]
+        singular = {x for w in words for x in (w, w.removesuffix("s"), w.rstrip("0123456789").removesuffix("s"))}
+        if singular & PATH_WORDS or "sn" in pairs or any(part in w for part in PATH_PARTS for w in words):
+            return True
+        if any(p.removesuffix("s") in PATH_PARTS for p in pairs):   # service_tag; quad_drive holds no « addr »
+            return True
+    return False

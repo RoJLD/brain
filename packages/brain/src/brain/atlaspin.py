@@ -59,8 +59,6 @@ def refused(root: Path, project: str, checkout: Path, ref: str, files: dict[str,
     """Why a pin is refused before git runs: "" when it may run."""
     if project not in projects.readonly(root):
         return f"{project!r} is not an access: read project of the registry (brain projects lists them)"
-    if not docjoin.NAME_RE.match(project):
-        return f"{project!r}: a pinned copy is named after its project: lower-case letters, digits, - and _"
     if not any(files.values()):
         return "give --graphs PATH, --lenses PATH or both: the registries' paths in the repository"
     if not ref or ref.startswith("-") or any(f.startswith("-") for f in files.values()):
@@ -148,9 +146,10 @@ def yaml_at(checkout: Path, sha: str, file: str, what: str = "registry", load=No
         return _plain((load or graph.load_yaml)(shown.stdout.decode("utf-8-sig"))), ""
     except PinError as exc:
         return None, f"{where}: {exc} (an alias bomb, or not a {what})"
-    except (yaml.YAMLError, RecursionError, ValueError, TypeError, LookupError, AttributeError) as exc:
+    except (yaml.YAMLError, RecursionError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError) as exc:
         # ValueError: a scalar the resolver takes for a date that is none (2024-13-45), or bytes that are no UTF-8;
-        # LookupError, AttributeError: a scalar tagged as what it is not (!!bool maybe, !!timestamp x)
+        # LookupError, AttributeError: a scalar tagged as what it is not (!!bool maybe, !!timestamp x);
+        # ArithmeticError: a number past what a float holds
         said = str(exc).splitlines()[0] if quote and str(exc) else type(exc).__name__
         return None, f"{where}: not a YAML document ({said})"
 
@@ -169,6 +168,8 @@ def pin(root: Path, project: str, checkout: Path, ref: str, graphs: str = "", le
     pinned copy: (its path or None, the errors). Only git's read commands run in the clone (rev-parse, show)."""
     files = {k: v.replace("\\", "/").lstrip("/") for k, v in (("graphs", graphs), ("lenses", lenses))}
     why = refused(root, project, checkout, ref, files)
+    if not why and not docjoin.NAME_RE.match(project):
+        why = f"{project!r}: a pinned copy is named after its project: lower-case letters, digits, - and _"
     if why:
         return None, [why]
     try:

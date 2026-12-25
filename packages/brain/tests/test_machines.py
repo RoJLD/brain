@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from brain import cli, config, contracts, machines, paths, schema, tiers
+from brain import cli, config, contracts, machines, paths, projects, schema, tiers
 
 FIXTURES = Path(__file__).parent / "fixtures" / "formats" / "machines" / "v1"
 FILE = "site/machines.yaml"
@@ -534,3 +534,164 @@ def test_doctor_names_the_machines_and_counts_this_one_once(lab, monkeypatch):
     assert tiers._inventory(lab[0], "box1")["note"].startswith("this machine alone: no inventory provider is declared")
     monkeypatch.setattr(machines, "document", lambda cfg: 1 / 0)
     assert "could not be read (ZeroDivisionError" in tiers._inventory(lab[0], "box1")["note"]
+
+
+# --- the third review: the numbers, the empties and the shapes of real files ------------------------------------------
+
+@pytest.mark.parametrize("accepted, written, read", [
+    ("3.1", "3.10", False), ("3.10", "3.10", True), ("3.10", "3.1", False), ("3.1", "3.1", True), ("3", "3", True),
+    ("3", "'3'", True), (3, "3", True)])
+def test_the_version_gate_compares_what_the_file_writes(lab, accepted, written, read):
+    lab[2]({"orchard": {**SPEC, "versions": [accepted]}})
+    _commit(lab[1], f"version: {written}\nmachines: {{pear: {{kind: compute}}}}\n")
+    copy, errors = _pin(lab)
+    assert (copy is not None) == read, errors
+
+
+def test_the_version_and_the_list_are_found_where_the_mapping_says_or_at_their_usual_names(lab):
+    text = "meta: {format: 7}\nnodes: [{name: pear, kind: compute}]\n"
+    spec = {k: v for k, v in SPEC.items() if k not in ("nodes", "versions")}
+    lab[2]({"orchard": {**spec, "version_path": "meta.format", "versions": ["7"]}})
+    _commit(lab[1], text)
+    assert [n["name"] for n in _pin(lab)[0]["nodes"]] == ["pear"]
+    lab[2]({"orchard": {**spec, "version_path": "meta.format", "versions": ["8"]}})
+    assert "its meta.format is not one" in _pin(lab)[1][0]
+
+
+def test_a_number_and_a_key_are_what_the_file_writes(lab):
+    copy = _of(lab, "version: 3\nmachines:\n  no: {system: {version: 010}}\n  null: {}\n  24.10: {}\n  ~: {}\n"
+                    "  on: &a {kind: compute}\n  off: {<<: *a, job: worker}\n  plum: {system: {version: 24:04}}\n")
+    assert [n["name"] for n in copy["nodes"]] == ["no", "null", "on", "off", "plum"]
+    assert copy["nodes"][0]["inventory"]["platform"]["version"] == "010"
+    assert copy["nodes"][3]["family"] == "compute" and copy["nodes"][3]["roles"] == ["worker"]   # a merge still merges
+    assert copy["dropped"] == {"name": 2, "platform.version": 1}   # 24.10 and ~ name no machine; 24:04 is no version
+
+
+@pytest.mark.parametrize("empty", ["''", "' '", "[]", "{}", "~"])
+def test_a_field_left_empty_gives_way_to_the_next_path(lab, empty):
+    fields = {**SPEC["fields"], "family": ["kind", "sort"], "model": ["box.make", "box.product"],
+              "cpu": {"cores": ["box.threads", "box.vcpu"]}, "memory": {"total": ["box.ram", "box.mem"], "unit": "GiB"}}
+    copy = _of(lab, f"version: 3\nmachines: {{pear: {{kind: {empty}, sort: compute, box: {{make: {empty}, product: Acme 5, "
+                    f"threads: {empty}, vcpu: 8, ram: {empty}, mem: 32}}}}}}\n", fields=fields)
+    pear = copy["nodes"][0]
+    assert (pear["family"], pear["model"], pear["inventory"]["cpu"]["cores"]) == ("compute", "Acme 5", 8)
+    assert pear["inventory"]["memory"]["total_bytes"] == 32 * 2**30 and copy["dropped"] == {}
+
+
+def test_a_name_left_blank_counts(lab):
+    copy = _of(lab, 'version: 3\nmachines: [{name: pear}, {name: " "}, {name: "\\u00a0"}, {name: ""}, {name: ~}]\n')
+    assert [n["name"] for n in copy["nodes"]] == ["pear"] and copy["dropped"] == {"name": 4}
+
+
+def test_a_card_or_a_disk_the_mapping_cannot_read_is_counted_never_one_less(lab):
+    copy = _of(lab, "version: 3\nmachines:\n"
+                    "  pear: {box: {disks: [{size: 500}, 2000, '4 TB', {model: x}], card: {gpu0: {name: A-900}}}}\n"
+                    "  plum: {box: {disks: {sda: {size: 500}, sdb: {size: 500}}, card: [{maker: acme}, {}, '']}}\n")
+    pear, plum = copy["nodes"]
+    assert pear["disks"] == [{"total_bytes": 500 * 10**9}] and pear["inventory"]["gpus"] == []
+    assert plum["disks"] == [] and plum["inventory"]["gpus"] == [{"vendor": "acme", "name": None, "vram_bytes": None}]
+    assert copy["dropped"] == {"gpus.name": 1, "disks": 4}
+
+
+def test_the_cards_come_from_the_first_path_that_gives_any(lab):
+    fields = {**SPEC["fields"], "gpus": {"each": ["box.none", "box.cards", "box.card"], "name": "name"}}
+    copy = _of(lab, "version: 3\nmachines: {pear: {box: {cards: [{name: A-900}], card: {name: A-900}}}}\n", fields=fields)
+    assert [g["name"] for g in copy["nodes"][0]["inventory"]["gpus"]] == ["A-900"]
+
+
+@pytest.mark.parametrize("unit, size", [("B", 1), ("MB", 10**6), ("MiB", 2**20), ("GB", 10**9), ("GiB", 2**30),
+                                        ("TB", 10**12), ("TiB", 2**40)])
+def test_a_size_is_read_in_the_unit_of_its_file(unit, size):
+    spec = _fields(memory={"total": "box.ram", "unit": unit})
+    assert machines._extract("pear", {"box": {"ram": 3}}, spec)["inventory"]["memory"]["total_bytes"] == 3 * size
+
+
+def test_more_cores_than_any_machine_has_is_a_mistake_and_counts():
+    dropped = Counter()
+    node = machines.closed({"name": "pear", "inventory": {"cpu": {"cores": machines.MAX_CORES + 1}}}, dropped)
+    assert node["inventory"]["cpu"]["cores"] is None and +dropped == {"cpu.cores": 1}
+
+
+@pytest.mark.parametrize("value", [{"mac": None}, {"mac": "", "iface": " "}, [{"mac": None}], {"wake": False},
+                                   {"supported": False, "how": []}])
+def test_a_mapping_left_empty_proves_nothing(value):
+    assert machines._extract("pear", {"power": {"afar": value}}, SPEC)["remote"] == []
+
+
+def test_the_note_names_no_field_that_is_declared(lab):
+    lab[2]({"orchard": SPEC})
+    _commit(lab[1], "version: 3\nmachines: {pear: {power: {afar: false, stop: disabled}, box: {card: A-900}}}\n")
+    note = machines.pin(lab[0], "orchard", lab[1], "main")[2][0]
+    assert "remote" not in note and "gpus.name" not in note and "gpus.vram" in note and "fields.family" in note
+
+
+def test_a_key_written_twice_is_said_and_never_quoted(lab, capsys):
+    _commit(lab[1], "version: 3\nmachines: {pear: {}, plum: {}}\nmachines: {fig: {kind: a}, fig: {kind: b}}\n")
+    assert cli.main(["--root", str(lab[0]), "machines", "pin", "orchard", "--from", str(lab[1]), "--ref", "main"]) == 0
+    out = capsys.readouterr().out
+    assert "writes 2 key(s) twice in one mapping" in out and "fig" not in out
+
+
+@pytest.mark.parametrize("text", [
+    f"version: 3\nx: 1{':00' * 200}.5\nmachines: {{pear: {{}}}}\n", f"version: 0x{'f' * 4000}\nmachines: {{pear: {{}}}}\n",
+    f"version: 3\nmachines: {{pear: {{power: {{afar: {'[' * 700}1{']' * 700}}}}}}}\n"])
+def test_a_file_no_reader_can_hold_is_refused_not_a_crash(lab, capsys, text):
+    _commit(lab[1], text)
+    assert cli.main(["--root", str(lab[0]), "machines", "pin", "orchard", "--from", str(lab[1]), "--ref", "main"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and len(err) < 400
+
+
+def test_a_signed_commit_keeps_its_age_whatever_git_is_told_to_show(lab, monkeypatch):
+    """log.showSignature writes a line before the date a format asks for."""
+    asked = []
+    real = machines.atlaspin._git
+
+    def git(checkout, *args):
+        asked.append(args)
+        return real(checkout, *args)
+    monkeypatch.setattr(machines.atlaspin, "_git", git)
+    _git(lab[1], "config", "log.showSignature", "true")
+    _pin(lab)
+    assert _doc(lab)["providers"][0]["pinned"]["committed"]
+    assert any("--no-show-signature" in a for a in asked if a[0] == "show" and "--format=%ct" in a)
+
+
+@pytest.mark.parametrize("part, value", [
+    ("ref", int("1" * 40)), ("dropped", [1]), ("inventory", "x"), ("disks", 5), ("aliases", "old"), ("remote", {}),
+    ("target", "later"), ("name", ["pear"])])
+def test_a_copy_of_another_shape_is_unreadable_not_empty(lab, part, value):
+    _pin(lab)
+    f = machines.copy_file("orchard")
+    copy = json.loads(f.read_text(encoding="utf-8"))
+    where = copy["pinned"] if part == "ref" else copy if part == "dropped" else copy["nodes"][0]
+    where[part] = value
+    f.write_text(json.dumps(copy), encoding="utf-8")
+    doc = _doc(lab)
+    assert doc["providers"][0]["state"] == "unreadable" and doc["nodes"] == [] and machines.lines(doc)
+
+
+@pytest.mark.parametrize("project", ["https://git.example.net/lab", "/srv/lab", "ada@lab"])
+def test_a_project_that_is_no_name_is_refused_and_never_shown(lab, project):
+    lab[2]({"orchard": {**SPEC, "project": project}})
+    errors = [e for e in config.check_config(config.load(lab[0])) if "inventory" in e]
+    assert errors and project not in " ".join(errors + _pin(lab)[1]) + json.dumps(_doc(lab))
+    assert _doc(lab)["providers"][0]["project"] == ""
+
+
+def test_a_project_whose_name_makes_no_file_name_is_pinned_all_the_same(lab):
+    """The copy is named after the provider: only brain graphs pin names one after the project."""
+    reg = Path(projects.registry_file(lab[0]))
+    reg.write_text(reg.read_text(encoding="utf-8") + "Lab.2: {title: another orchard, access: read}\n", encoding="utf-8")
+    lab[2]({"orchard": {**SPEC, "project": "Lab.2"}})
+    assert _pin(lab)[1] == []
+
+
+def test_local_is_this_machines_own_provider(lab):
+    lab[2]({"local": SPEC})
+    assert "not local" in _pin(lab, pid="local")[1][0]
+
+
+def test_doctor_counts_this_machine_once_by_its_own_name_too(lab):
+    _pin(lab)
+    assert tiers._inventory(lab[0], "PEAR")["nodes"] == ["PEAR", "plum", "fig"]

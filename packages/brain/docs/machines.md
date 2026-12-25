@@ -45,25 +45,29 @@ The engine names no project and guesses no field. `config.json` `inventory.provi
 }}}
 ```
 
-- **`project`, `file`**: an `access: read` project of the registry and the YAML file's path in its repository.
+- **`project`, `file`**: an `access: read` project of the registry, by its name, and the YAML file's path in its
+  repository.
 - **`nodes`** (default `nodes`): the dotted path of the machines, a mapping by name or a list; in a list, **`key`**
   (default `name`) is the field that holds a machine's name.
-- **`versions`**: the file's versions this provider reads (at **`version_path`**, default `version`). A pin of another
-  is refused, so a file that changes its meaning is never read by the old mapping.
-- **`fields`**: the closed list's names on the left, dotted paths in the machine on the right. `disks[]` walks a list
-  (one disk written alone counts too). `gpus.each` is the card or the list of them, its other paths start from a card,
-  and a card written as a text is its name.
-  Given several paths, `aliases`, `roles` and `disks` join them all; any other field takes the first that declares
-  something. A size gives the `unit` of the file's numbers. A field left out reads as nothing declared.
+- **`versions`**: the file's versions this provider reads (at **`version_path`**, default `version`), compared with
+  the text the file writes: `"3.10"` is not `3.1`. A pin of another is refused, so a file that changes its meaning is
+  never read by the old mapping.
+- **`fields`**: the closed list's names on the left, dotted paths in the machine on the right. Given several paths,
+  `aliases`, `roles` (`target`'s too) and `disks` join them all; any other field takes the first that declares
+  something: a value left empty declares nothing. `disks[]` walks a list (one disk written alone counts too).
+  `gpus.each` is the card or the list of them, its other paths start from a card, and a card written as a text is its
+  name. A disk or a card from which nothing is read is counted in `dropped`, never one less in silence. A size gives
+  the `unit` of the file's numbers. A field left out reads as nothing declared.
 - **`remote`**: what proves that a verb can be asked from afar: a path that must hold, or a list of alternatives, each a
-  path or a list of paths that must all hold. `true`, a number other than 0, a mapping that holds something and does
-  not say `enabled: false`, or one of the words `true`, `yes`, `on`, `1` and `enabled` hold; any other word
-  (`disabled`, `unknown`) proves nothing. Only whether they hold is read, never what they say. The verbs are `wake` and
+  path or a list of paths that must all hold. `true`, a number other than 0, a mapping with a value that is neither
+  empty nor false and that does not say `enabled: false`, or one of the words `true`, `yes`, `on`, `1` and `enabled`
+  hold; any other word (`disabled`, `unknown`) proves nothing. Only whether they hold is read, never what they say. The verbs are `wake` and
   `shutdown`; cutting the power is not one.
 
 `brain config --check` and the pin refuse a size without its unit, an id that is no file name and a path named after
 what must not be read (below). A change of the mapping takes effect at the next pin, which says the fields that no
-machine of the file declares: a path mistyped, or a field the project renamed.
+machine of the file declares (a path mistyped, or a field the project renamed) and how many keys the file writes twice
+in one mapping, where YAML keeps the last.
 
 `inventory.providers` is a key this engine adds to `config.json`: an older engine notes it and goes on, and refuses it in
 strict mode (a CI that checks the file). Write it once every engine that checks that file knows it.
@@ -109,29 +113,36 @@ without the others:
 1. **The list is built, not filtered.** `brain.machines.closed` makes each machine from the names above and reads
    nothing else, at the pin and again when the copy is read: a key the project adds, or one written into a copy by
    hand, cannot come out. The schema is closed too, so adding a key changes the contract and needs a decision here.
-2. **A text that looks like one is dropped, whatever its field** (`brain.machines.unfit`): an IPv4, IPv6 or MAC address
-   in the spellings they are found in (`enx02005e100001` too), a name with its domain, a path or a URL, a long number, a
-   run of 16 letters and digits or more, a value introduced by its label (`port 22`, `user ada`, `password open`), any
-   character that is no Latin letter, digit or plain punctuation, and any text past 80 characters. A slash passes only
-   where it is no path: `GNU/Linux`, `w/ graphics`, `A / B`, `6800/6800 XT`, `8C/16T`.
-3. **A mapping to a path named after one is refused** (`hardware.serial`, `net.macAddress`, `box.service_tag`): a serial
-   number shorter than 16 characters reads like any other word, and its text alone does not give it away.
+2. **A text that looks like one is dropped, whatever its field** (`brain.machinetext`): an IPv4, IPv6 or MAC address
+   whatever cuts it or is glued to it (`enx02005e100001`, `192[.]0[.]2[.]17`), a name with its domain, a path or a URL, a
+   long number, a token by the turns its letters and digits take, a value introduced by a common label in English or
+   French (`port 22`, `user ada`, `numéro de série QX7`), any character that is no Latin letter, digit or plain
+   punctuation, and any text past 80 characters. A slash passes only where it is no path: `GNU/Linux` and `AMD/ATI`
+   anywhere; in `model`, `cpu.model` and `gpus`, `A / B`, two model numbers or counts (`6800/6900`, `8C/16T`) and the
+   names a card or a processor goes by (`Xeon E3-1200 v2/3rd Gen Core processor`).
+3. **A mapping to a path named after one is refused** (`hardware.serial`, `net.macAddress`, `box.service_tag`), the
+   machines' own list and `key` included (`nodes: by_serial`): a serial number shorter than 16 characters reads like any
+   other word, and its text alone does not give it away.
 
-The rule errs on the side of dropping: a model written `A.Standard.B2` reads like a host name and is dropped. What is
-dropped is counted by field under the provider's `dropped`, never shown, so **a reader never draws a fact as absent when
-`dropped` counts its field**. An entry of the file without a usable name counts under `name`, a list keeps its first 64
-items, and no refusal quotes the file.
+The rule errs on the side of dropping: a model written `A.Standard.B2` or `m5.large` reads like a host name, the version
+`24.10.0.2` like an address, the role `login node` like an account (`login-node` passes): all are dropped. What is
+dropped is counted by field under the provider's `dropped`, never shown, so **a reader never draws a fact as absent
+when `dropped` counts its field**. An entry of the file without a usable name counts under `name`, `aliases` and `roles`
+keep their first 64 items, and no refusal quotes the file.
 
-Two limits are known. A serial number shorter than 16 characters written inside a field that is mapped, such as a model,
-passes; so does an account joined to its label by a dash (`login-ada` reads like the role `login-node`). The mapping
-names the fields that are read: choosing them is the review.
+What it does not catch, so that nobody counts on it: a serial number shorter than 16 characters in a field that is
+mapped, such as a model; an account joined to its label by a dash or an underscore (`login-ada` reads like the role
+`login-node`); a port, an account or a password said without its label, or under a rare one; the first three numbers of
+a public address (`203.0.113` reads like a version). The mapping names the fields that are read: choosing them is the
+review.
 
-**A version is read as the file writes it** (`24.10` stays `24.10`).
+**A number and a key are read as the file writes them**: the version `24.10` stays `24.10`, and a machine may be called
+`no`.
 
 **One name, one machine.** In a provider, a name given twice keeps its first machine (twice in one YAML mapping, YAML
-itself keeps the last); an alias that is another machine's name, or that two machines claim, is left out, so a join
-never makes two machines one. Names are compared without their case. The document does not join two providers, nor this
-machine with its name elsewhere: the reader does, by `aliases` and by what it knows itself.
+itself keeps the last, and the pin says how many); an alias that is another machine's name, or that two machines claim,
+is left out, so a join never makes two machines one. Names are compared without their case. The document does not join
+two providers, nor this machine with its name elsewhere: the reader does, by `aliases` and by what it knows itself.
 
 ## The document
 
