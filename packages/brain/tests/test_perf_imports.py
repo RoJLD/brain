@@ -19,7 +19,10 @@ VERSION_MODULES = {"brain", "brain.cli", "brain.nowindow", "brain.plugins", "bra
 # what no hot path but its own command needs: the cockpit (TUI), the graph engine's networkx, Textual, psutil
 HEAVY = ("brain.cockpit", "networkx", "textual", "psutil")
 # the guard hook judges with brain.guards and its checks; every other brain module stays out (none of the commands)
-GUARD_MAX_BRAIN_MODULES = 42   # 37 on 2026-12-11: a new module on the hook's path is a decision, raise it knowingly
+# 37 on 2026-12-11: a new module on the hook's path is a decision, raise it knowingly. 43 on 2026-12-24: brain.stampguard and
+# brain.stamppaths (the proofs of the brain's home), 8 ms of a shell call's 640 ms of processor, within the noise; the check's
+# other two modules load only for a call that has to do with a proof
+GUARD_MAX_BRAIN_MODULES = 43
 GUARD_NEVER = ("brain.cli", "brain.commands", "brain.tidy", "brain.detail", "brain.queue", "research_graph.loader",
                *HEAVY)
 

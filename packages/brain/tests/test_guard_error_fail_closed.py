@@ -30,6 +30,8 @@ CALLS = [
     ("decrypt", "Bash", "age -d -i key.txt secrets.age", "an owner's gesture (age -d)"),
     ("decrypt-powershell", "PowerShell", "Get-Secret -Name token -AsPlainText", "an owner's gesture (get-secret)"),
     ("strict-gesture-off", "Bash", "brain queue apply ddr-1", ""),   # guards.owner_strict off: not protected
+    ("proof", "Bash", "echo x > ~/.brain/public-check/a/b/c", "a write into the proofs of the brain's home"),
+    ("proof-powershell", "PowerShell", "Remove-Item ~/.brain/cache/never.json", "a write into the proofs of the brain's home"),
     ("read", "Bash", "ls -la", ""),
     ("git-read", "Bash", "git log --oneline -3", ""),
     ("branch", "Bash", "git checkout -b topic", ""),

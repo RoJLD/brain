@@ -3700,6 +3700,12 @@ and takes the other verdicts out; in an agent's
 session `brain refresh` and `brain release apply` pull the engine clone at `auto` only. A gesture of the owner's
 terminal stays refused to a session at every level.
 
+**The proofs of the brain's home** (`brain.stampguard`,
+[docs/guards.md](docs/guards.md#the-proofs-of-the-brains-home)): the owner guard (check `override`) refuses a session's
+tool edit or shell call that writes, moves, removes or links a stamp the push guard and the merge gate read in
+`<BRAIN_HOME>` (`public-check/`, `reviews/stamps/`, `merge-ready/`) or a cache a guard answers from (`cache/never.json`,
+`cache/yaml/`...). Reading them is free; `brain check --public --history`, `brain review` and `brain merge-ready` write them.
+
 **The archive's scope** (wi-brain-archive-auto-never-seen): `automation.archive_scope` at `chain` lets a coordinator
 archive the finished sessions of the coordinators it relieved too, inside the same conditions; by default,
 `children`, only those it started and its predecessor
