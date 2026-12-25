@@ -6,4 +6,4 @@ section: Fixes
   them, copying out of them and naming them in a text stay free, and the engine's own commands (`brain check --public
   --history`, `brain review`, `brain merge-ready`) go on writing there. It holds on a floor-only machine, and in
   `guard.sh` when no Python can judge. What it does not stop, a program the session writes and runs first of all, is in
-  `docs/guards.md`, « The proofs of the brain's home ».
+  `docs/guards.md`, « The proofs of the brain's home » (`wi-brain-guard-brain-home-stamps`).

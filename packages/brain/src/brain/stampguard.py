@@ -177,7 +177,7 @@ def _ps_text(command: str) -> str:
 
 # What takes, lands or links a whole folder: a folder over the home counts for it (rm -rf ~, cp -r x ~).
 WHOLE = frozenset("""cp mv rm rsync install copy move del erase rd rmdir ri remove-item cpi copy-item mi move-item""".split())
-_ROOTED = re.compile(r"[\"']?(?:[\\/~]|[A-Za-z]:|\$\{?(?:BRAIN_)?HOME\b|\$__the_cwd\b|\$\(\s*(?:mktemp|pwd|cd|git rev-parse --show-toplevel)\b)")   # a whole path
+_ROOTED = re.compile(r"[\"']?(?:[\\/~]|[A-Za-z]:|\$\{?(?:BRAIN_)?HOME\b|\$__the_cwd\b|\$\(\s*(?:mktemp|pwd|cd|git (?:-C [^\s()]+ )?rev-parse --show-toplevel)\b)")   # a whole path
 # what gives a folder that is no user's: a new one, a repository's top
 _APART = re.compile(r"(?i)[\"']?(?:\$\(\s*mktemp\b[^;&|()<\r\n]*\)|New-TemporaryFile\b|(?:Join-Path\s+)?\(?\[(?:System\.)?IO\.Path\]::GetTempPath\(\)|"
                     r"(?:\$?\(\s*)?(?P<git>git) (?:-C (?P<repo>\"[^\"]*\"|[^\s\"]+) )?rev-parse --show-toplevel(?:\s*2>\s*(?:/dev/null|\$null))?(?:\s*\|\|\s*pwd)?\s*(?:\)|$))"
@@ -187,7 +187,7 @@ _APART = re.compile(r"(?i)[\"']?(?:\$\(\s*mktemp\b[^;&|()<\r\n]*\)|New-Temporary
 
 # The guards' reader follows a cd to a plain path. One to a name it cannot tell (cd "$d", cd "$(...)", cd -, git -C "$x") goes to a folder
 # of the check's own, __there0/_/_/_..., whose steps count the « .. » that follow: Call._from reads it as the word that was typed.
-_ARG = r"((?:\([^()\n]*\)|\"(?:[^\"\\]|\\.)*\"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|[^\s;&|()'\"])+)"   # one word: a quoted text or a bracket in it
+_ARG = r"((?:\([^()\n]*\)|\"(?:[^\"\\]|\\.)*\"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|\$(?!\()|[^\s;&|()'\"$])+)"   # one word: a quoted text or a bracket in it
 _GOES = re.compile(rf"(?i)(?:^|[;&|(\n{{]\s*)(?:cd|chdir|pushd|sl|(?:set|push)-location)(?![\w-])(?:[ \t]+(?:(?:--|-[LPe@]|-(?:Literal)?Path)[ \t]+)*{_ARG})?")
 _GIT_AT = re.compile(rf"(?<![\w.$/-])git\s+-C\s+{_ARG}")
 _STEPS = 9
@@ -412,12 +412,15 @@ class Call:
         folder = self.path_kind(absolute(os.path.dirname(word[:at] + "x") or ".", d))
         if at and ".." in word[at:] and (up := self.path_kind(absolute(_SUBST.sub("x", word), d))) >= HOLDER:
             return min(UNREAD, up)   # ~/.brain/handover/$(date +%F)/../../public-check
+        if not at and ".." not in word and (first := _SUBST.match(word)) and (self._new(first[3]) if first[3] else self._apart(first[0])):
+            return OUT   # cd ~/.brain; cd "$(mktemp -d)": wherever the call is
         if at or folder >= HOLDER:   # /c/Users/$(whoami)/.brain/public-check: over the home, then a proof
             if folder != OVER:
                 return folder if folder == PROOF and ".." not in word else OUT if folder == OUT or folder == HOLDER and at and self._beside(word, d, at) else UNREAD
-            over, _, name = os.path.normcase(absolute(word[:at] + "x", d)[:-1]).rpartition(os.sep)
-            own = self.home.path.removeprefix(over).lstrip(os.sep).split(os.sep)[0]   # ~/brain-backup-$(date) is not ~/.brain
-            return max(folder, min(UNREAD, text_kind(word))) if own.startswith(name) else OUT
+            # ~/$REPO/dist, ~/$NAME.log: no folder over the home, whatever the name is; ~/$D, ~/$X/public-check may be
+            may = self.home.globbed(absolute(self._starred(word), d)) or NAMED.search(word) or any(
+                self._var(n) >= UNREAD if n else self.holds(text or "", self.cwd) for text, _, n in _SUBST.findall(word) if not n or self._sources(n))
+            return max(folder, min(UNREAD, text_kind(word))) if may else OUT
         kind, m = min(UNREAD, text_kind(word)), _SUBST.match(word)
         if m is None:
             return kind
@@ -427,6 +430,21 @@ class Call:
             return OUT
         text = m[1] or m[2] or ""
         return max(kind, self._var(m[3])) if m[3] else OUT if _NAME.match(text) else max(kind, UNREAD if self.holds(text, d) else OUT)
+
+    def _starred(self, word: str) -> str:
+        """A word as a glob: * for what no one can read, the part of a name the call writes out kept (f=backup-$(date +%F).tgz)."""
+        def value(m: re.Match) -> str:
+            given = self._sources(m[3], self.text) if m[3] else []
+            source = given[0].strip() if len(given) == 1 else ""
+            source = source[1:-1] if re.fullmatch(_QUOTED, source) else "" if self.shell == "ps" else source
+            shape = _SUBST.sub("*", source)
+            return shape if re.fullmatch(r"[\w.@+*-]+", shape) else "*"
+        return _SUBST.sub(value, word)
+
+    def _new(self, name: str) -> bool:
+        """Whether every value the call gives a variable is a folder of its own: a new one, a repository's top."""
+        sources = self._sources(name)
+        return bool(sources) and all(map(self._apart, sources))
 
     def _beside(self, word: str, d: str, at: int) -> bool:
         """Whether a word whose name is computed from ``at`` stays beside the proofs of the folder it names (Home.beside)."""
@@ -557,12 +575,16 @@ class Call:
             known = self._values(m[1])
             return "..." if m[0] in (UNKNOWN, "$__unread_name") else known[0] if len(known) == 1 else "$_" if m[1] == "PSItem" else f"${m[1].removeprefix('__')}"
         what = re.sub(r"[^\s'\"]*[\\/]__there(\d+)((?:[\\/]_(?=[\\/]|\W|$))*)", lambda m: self.went[int(m[1])][1] + "/.." * (_STEPS - m[2].count("_")), what)
-        return re.sub(r"\$(\w+)", value, _known(what)).replace(SEAM, "")
+        return re.sub(r"\$(\w+)", value, _known(what)).replace(_CWD, "$PWD").replace(SEAM, "")
 
     def unread(self, what: str) -> bool:
         """Whether the target a refusal names (« rm of X », « python's code (open of X) ») is one the guard could not read."""
         target = re.search(r" (?:into|of|in|on) (\S.*?)\)?$", what)
-        return "..." in what or what.startswith("a chain") or bool(target) and self.kind(target[1].strip("'\""), self.cwd) == UNREAD
+        if not target or "..." in what or what.startswith("a chain"):
+            return "..." in what or what.startswith("a chain")
+        word = target[1].strip("'\"")
+        kinds = {self.kind(word, d) for d in dict.fromkeys((self.cwd, *(d for _, d in self.cmds)))}   # from the folder it is written in, one of these
+        return PROOF not in kinds and (UNREAD in kinds or HOLDER not in kinds and OVER in kinds and bool(re.search(r"[$`]", _known(word))))
 
     # what the call does
 

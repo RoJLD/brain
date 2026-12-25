@@ -389,6 +389,54 @@ def test_a_folder_no_one_can_read_is_no_sign_of_the_home(lab):
     assert _wrong("Bash", ["cd $X && echo x > out.txt"], str(lab / "handover"), False) == []
 
 
+def test_a_name_no_one_can_read_in_the_user_s_folder(lab):
+    """Repositories and files kept right under the user's folder: ~/$REPO/dist is no folder over the home, ~/$D alone may be the
+    home. And a new folder, or a repository's top, is one wherever the call was before: after a look into the home too."""
+    app, work = lab.parent / "app", lab.parent.parent / "work"
+    app.mkdir()
+    for tool, where, free, held in (
+        ("Bash", work, ['rm -rf ~/$REPO/dist',
+        'rm -rf "$HOME/$REPO/node_modules"',
+        'for r in $(cat repos.txt); do rm -rf ~/$r/node_modules; done',
+        'R=$(basename "$(git rev-parse --show-toplevel)"); rm -rf ~/$R/dist',
+        'mv ~/$NAME/a.txt .',
+        'rm -f ~/$NAME.log',
+        'rm -f ~/$(date +%F).txt',
+        'rm -rf "$HOME/${APP_NAME}-old"',
+        'f=backup-$(date +%F).tgz; tar czf ~/$f src && scp ~/$f h: && rm ~/$f',
+        'for r in a b; do cd ~/$r && rm -rf dist && mkdir -p cache && echo x > cache/a.json; cd -; done',
+        'for r in $(ls ~); do cd ~/$r && git pull -q && rm -rf dist; done',
+        'cp -r dist ~/$REPO/dist',
+        'curl -so ~/$F https://example.org/x',
+        'cd ~/.brain && ls; cd "$(mktemp -d)" && echo x > a',
+        'cd ~/.brain && git log > /tmp/l; T=$(mktemp -d) && cd "$T" && git init -q && echo a > b',
+        'cd ~/.brain/reviews; ls; cd "$(git -C ~/src/app rev-parse --show-toplevel)"; pytest > out/log',
+        'cd ~/.brain && ls; R=$(git -C ~/src/app rev-parse --show-toplevel); cd "$R" && rm -rf dist'], ['rm -rf ~/$D',
+        'rm -rf ~/$D/',
+        'rm -rf ~/$X/public-check',
+        'rm -rf ~/$X/cache/$Y',
+        'rm -f ~/$X/never.json',
+        'rm -rf ~/.b$X',
+        'rm -rf ~/$X/../.brain',
+        'D=.brain/$X; rm -rf ~/$D',
+        'F=.$X; rm -rf ~/$F',
+        'for d in $(ls ~/.brain/public-check); do rm -rf ~/$d/x; done',
+        'cd ~/.brain && ls; cd "$(git rev-parse --show-toplevel)" && rm -rf public-check',
+        'cd ~/.brain && ls; cd "$(git -C . rev-parse --show-toplevel)"; rm -rf public-check',
+        'cd ~/.brain && ls; cd "$(cat d)" && rm -rf public-check']),
+        ("Bash", app, ['rm -rf ../$X/dist',
+        'mv ../$X/a.txt .',
+        'for r in $(cat ../repos); do rm -rf ../$r/node_modules; done'], ['rm -rf ../$X']),
+        ("PowerShell", work, ['Remove-Item "$HOME<s>$name<s>node_modules" -Recurse -Force',
+        'Remove-Item "$HOME<s>$name.log"',
+        '$f = "backup-$(Get-Date -f yyyy).zip"; Remove-Item "$HOME<s>$f"',
+        'cd $HOME<s>.brain; dir; cd (git -C C:<s>src<s>app rev-parse --show-toplevel); Remove-Item -Recurse dist'], ['Remove-Item -Recurse "$HOME<s>$name"',
+        '$n = Get-Item x; Remove-Item -Recurse "$HOME<s>$n"']),
+        ("PowerShell", app, ['foreach ($r in Get-Content repos.txt) { Remove-Item -Recurse "..<s>$r<s>dist" }'], [])):
+        assert _wrong(tool, [c.replace("<s>", SEP) for c in free], str(where), False) == []
+        assert _wrong(tool, [c.replace("<s>", SEP) for c in held], str(where), True) == []
+
+
 def test_a_cd_back_to_a_folder_whose_name_wants_quotes(lab):
     odd = lab.parent.parent / "R&D (x) work"
     odd.mkdir()
@@ -437,3 +485,17 @@ def test_a_refusal_says_whether_it_read_the_target(lab):
     assert "cannot read where it writes" in unread and "__" not in unread
     code = why("python - <<'EOF'\nfrom pathlib import Path\nimport sys\n(Path.home() / '.brain' / sys.stdin.read()).write_text('x')\nEOF")
     assert "cannot read where it writes" in code and "$__" not in code
+    assert "cannot read where it writes" in why("rm -rf ~/$D")
+    asked = "build() { cd \"$1\"; rm -rf dist; }; build api"
+    where = str(lab / "handover")
+    assert "cannot read where it writes" in stampguard.check("Bash", {}, where, guards.calls(asked, where), asked)[1]
+    assert "$__" not in why("here=$PWD; for d in ~/.brain/night ~/.brain/cache; do cd $d; ls > $here/ls-$(basename $d).txt; done; echo x > ~/.brain/cache/never.json")
+
+
+def test_the_time_of_long_powershell_and_of_many_substitutions(lab):
+    import time
+    work = str(lab.parent.parent / "work")
+    for ps, text in ((False, "X=$(cd \"$(a)\"" + "/$(a)" * 40 + " && ls)"), (True, "ls ~/.brain\n" + "cd sub\necho line >> out.txt\ncd ..\n" * 700)):
+        t = time.process_time()
+        stampguard.check("PowerShell" if ps else "Bash", {}, work, guards.calls("ls", work), text, ps)
+        assert time.process_time() - t < 6

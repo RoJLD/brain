@@ -105,17 +105,27 @@ def _arguments(text: str, bare: str) -> list[str]:
 
 
 def _folder(call, at: int) -> str:
-    """The folder the call is in at a place of its text."""
+    """The folder the call is in at a place of its text (each cd read once)."""
+    if "went" not in call.memo:
+        call.memo["went"] = _went(call)
+    ends, folders = call.memo["went"]
+    return folders[bisect.bisect_right(ends, at)]
+
+
+def _went(call) -> tuple[list[int], list[str]]:
+    """(where each cd of the text ends, the folder before the first and after each)."""
     d, before = call.cwd, []
+    ends: list[int] = []
+    folders = [d]
     for m in re.finditer(rf"(?i)(?:^|[;\n{{]\s*)(?:(cd|chdir|sl|set-location)|(pushd|push-location)|popd|pop-location)(?![\w-])(?:[ \t]+(?:-\w+[ \t]+)*({_ITEM}))?", call.text):
-        if m.end() > at:
-            break
         if m[1] or m[2]:
             before += [d] if m[2] else []
             d = absolute(m[3].strip("'\""), d) if m[3] else absolute("~", d) if m[1] else d
         else:
             d = before.pop() if before else d
-    return d
+        ends.append(m.end())
+        folders.append(d)
+    return ends, folders
 
 
 def _unquoted(word: str) -> str:
