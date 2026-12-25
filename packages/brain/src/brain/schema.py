@@ -168,13 +168,18 @@ def newer(where: str, v, known: int = 1) -> str:
     return ""
 
 
-def tolerate(message: str, strict: bool | None = None, notes: list[str] | None = None) -> list[str]:
+REPEATED = "written twice: only the last one is read"   # a key of an owner-edited file
+
+
+def tolerate(message: str, strict: bool | None = None, notes: list[str] | None = None,
+             hint: str = "kept: a newer brain's key?") -> list[str]:
     """An unknown key in an owner-edited file: ``[message]`` (an error) in strict mode; in read mode ``[]``, the key
     being a newer brain's, kept and not refused: the note goes to ``notes`` when a loader collects them (a hook prints
-    nothing), else to stderr. ``strict`` overrides :func:`mode`."""
+    nothing), else to stderr. ``strict`` overrides :func:`mode`. ``hint``: what the note says of it, for something no
+    newer brain explains (a key written twice)."""
     if (mode() == STRICT) if strict is None else strict:
         return [message]
-    note = f"{message} (kept: a newer brain's key? strict in CI)"
+    note = f"{message} ({hint} strict in CI)"
     if notes is not None:
         notes.append(note)
     elif note not in _NOTED:

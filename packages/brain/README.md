@@ -1121,7 +1121,8 @@ brain agenda --week --all --json     # every project over seven days, as data (v
 A project with no graph to read here (its work lives in another project's store, or its store's folder is missing) has
 unknown tasks, never none: its line says so. When a store is missing beside others, their tasks are listed and
 « no graph to read at <store>: its tasks are unknown » follows them. Among several projects, one with nothing to say is
-not shown, and the last lines name those not on this machine and those with no graph. The Agenda tab's title says « no
+not shown, and the last lines name those not on this machine and those with no graph; one of these with a store left
+out (below) is shown in its place instead, with both reasons. The Agenda tab's title says « no
 graph here, tasks unknown: <projects> », and the project selector « 3+ due » where a count is not the whole one. In
 `--json` each project holds `missing` (its stores with no graph here), `error` (why nothing of it was read, '' when it
 was), `unread` (the items with a date outside the grammar), `left_out` (how many of its stores the caller does not see)
@@ -1130,10 +1131,13 @@ project's `backlog:`).
 
 The owner's own terminal and cockpit show every sphere. In an agent's session `brain today`, `brain agenda` and the
 Agenda tab show no task of the personal sphere (the sphere `personal`, or a class floor of confidential or stricter)
-but those of the project it works in, even where another project lists a store of that sphere: they say how many
-projects were left out, never which, and `--project` or `--scope` on that sphere alone is refused (exit 2). The
-cockpit's other panels keep every project of its scope. The SessionStart hooks name nothing of that sphere: the
-workspace banner is the session's own project's, and the health report counts the down watched stacks that
+but those of the project it works in: they say how many projects were left out, never which, and `--project` or
+`--scope` on that sphere alone is refused (exit 2). A store that several projects list counts one point for the project
+whose first store it is and one for the project whose root holds it most closely: it belongs to the one with the most
+points, to each on a tie, and a session is not shown it when one of these is of that sphere. So a session is shown a
+store that a project of that sphere lists second, in another project's root, and one inside that sphere's roots that
+only another project lists; the calendar file (below) holds neither when that sphere's project is confidential. The cockpit's other panels keep every project of its scope. The
+SessionStart hooks name nothing of that sphere: the workspace banner is the session's own project's, and the health report counts the down watched stacks that
 personal projects declare (`brain health` lists them) and says a silent alerts pass of theirs without its name.
 
 **The weekly review** (`wi-brain-life-review`, `brain.lifereview`). `brain agenda --review` prints what is stuck or late,
@@ -1145,7 +1149,9 @@ of the week ahead, and its first line says how many projects could not be read. 
 the store's git history, on the branch checked out: a store with no history to read there (no repository, a store git
 ignores or that has moved since, a shallow clone), or a wait not committed yet (`brain task` commits nothing), gives
 « waiting since an unknown day ». An item another project's store holds is not seen as a
-goal's action. In an agent's session the inbox is read from a project of the personal sphere only. On the owner's yes,
+goal's action. In an agent's session the inbox is read from a project of the personal sphere only, and an item left out
+because it is another project's by its `backlog:` still counts for its goal, so that no goal is said stuck for it. An
+inbox folder that cannot be read has unknown notes, never none. On the owner's yes,
 an agent may propose next actions, five at most in one pull request; it never ticks, moves or drops a task:
 
 ```bash
@@ -1153,17 +1159,47 @@ brain agenda --review --scope personal   # the review of a sphere
 brain agenda --review --all --json       # as data: each project's goals, waiting (old: true, false, null) and icebox
 ```
 
+Beside what `brain agenda --week --json` holds, that document has `review` (its version, 1), `inbox` (`notes`, and
+`state`: `read`, `none` for a brain with no notes home, `away` for one not on this machine, `unread` for a folder that
+cannot be read, `unseen` in a session that is not shown it) and `turn` (whether the icebox is listed).
+
 **The tasks in a calendar** (`wi-brain-tasks-interop`, `brain.vtodo`). `brain agenda --ics FILE` writes the tasks of the
 scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
 fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
 the titles in clear: a new one is readable by its owner alone (on Windows, by whoever may read its folder), and what is
-confidential or stricter is left out and said (a project under such a class floor; every store it lists, wherever else
-it is listed; the items it keeps in another project's store, by its `backlog:`; a store `config.json` classes so). FILE
-is replaced only when it is an export of this command (exit 2 otherwise). Exit 1: nothing was
-written, for there is no task, a store does not parse (the file would be partial), or `BRAIN_STRICT=1 brain check --all`
-finds an error in `config.json`'s keys, its classes, the registry or the scope tree, and what is confidential cannot be
-told (any error refuses, one that touches no class too: the choice is not to guess which matters); an export before stays as it was, and the command says so. Keep FILE out of a git checkout,
-where `git add` would take the titles:
+confidential or stricter is left out and said (a project under such a class floor; every store it lists or that is
+inside its root or a checkout its `repos:` or `production:` name, wherever else it is listed; the items it keeps in
+another project's store, by its `backlog:`; a store `config.json` classes so). A task whose status a calendar has no
+word for is named too.
+
+All of it, for the file and for a session, is told by the places the registry names. Two projects keep a store of
+their own inside a confidential root: one registered deeper, and one registered at the same root, for the stores it
+lists. A checkout that `repos:` or `production:` names and that an entry is registered at is that entry's, whoever else
+names it. With no entry registered at it, a checkout that a confidential project and another both name stays in the
+brain, and so does a folder of another project that a confidential one names: the file leaves it out. A session is shown
+it all the same when the project it works in names it too, or holds it in its root. The session's own project is told
+otherwise: a session that works in a checkout a project names in `repos:` or `production:` may be that project's, a
+confidential one included, and is then shown its tasks ([docs/typologies.md](docs/typologies.md), « At session start »).
+
+A folder of a linked worktree goes by its place in the main checkout too, and a folder the registry does not name shows
+none of a hosted project's items, for it may be a copy of the host. What the registry cannot place is read as what it is
+there: a clone of a confidential project that no entry names, or one registered under another name; a worktree
+whose main checkout git does not give (a submodule's, a bare repository's, one made with `--separate-git-dir`, one
+whose main checkout has moved); a folder renamed on a worktree's branch; a store reached through a symbolic link in a
+confidential root.
+
+FILE is replaced only when it is an export of this command (exit 2 otherwise).
+Exit 1: nothing was written, for one of these reasons, and the command says when an export before stays as it was (a
+`--project` that is unknown, or named while the registry cannot be read, ends it before it looks at FILE):
+
+- there is no task, or the scope, the registry or FILE's folder cannot be used;
+- the file would be partial: a store does not parse, or a project or a store of the scope is not on this machine and the
+  export before holds tasks that no store of this machine holds (delete FILE to write it without them);
+- `BRAIN_STRICT=1 brain check --all` finds an error in `config.json`'s keys, its classes, the registry or the scope tree,
+  and what is confidential cannot be told (any error refuses, one that touches no class too: the choice is not to guess
+  which matters).
+
+Keep FILE out of a git checkout, where `git add` would take the titles:
 
 ```bash
 brain agenda --ics ~/Documents/tasks.ics --scope personal
@@ -3225,7 +3261,10 @@ A container has a `type`, and `title`, `parent` (default global) and `status` (`
 government, association, unit, office, team, folder, project, tenant); `config.json` `scope_types` renames one
 (`{"unit": {"en": "Department"}}`, the id kept), adds one, and may say which `children` a type accepts. `brain check
 --all` (and a brain's own root) refuses an unknown parent, a cycle, an id used by a project and a container, an unknown
-type or one its parent does not accept, and a class floor under an ancestor's (a guard only tightens); it warns past six
+type or one its parent does not accept, a class floor under an ancestor's (a guard only tightens), and a tree that
+`config.json` or `BRAIN_SCOPES` names and that is missing; it notes, and refuses in strict mode, what would read as no
+floor (a key written twice, in `projects.yaml` and `config.json` too, an empty `classes:`, a floor indented under another
+key) and a registered store that holds nodes and no `schema.yaml`, which nothing checks; it warns past six
 levels. `brain scopes [--scope REF] [--depth N] [--archived] [--lang fr] [--types] [--json]` prints the tree with the
 projects under each node; with `--json`, each node carries its class floor (wi-brain-scopes-json-floor): `floor`, its
 own `classes.floor` as declared (`null` without one), and `floor_effective` and `floor_from`, the strictest floor along
