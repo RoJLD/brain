@@ -21,9 +21,7 @@ The result is a forecast as ``brain forecast --json`` gives one (the same keys: 
 every item, under the same honesty bar), named ``scope:<node>``, plus ``joint``: the node, each project's own range
 from the same futures (its latest dated item in each), the links resolved, and what this batch leaves out.
 
-No command reads this module yet: the option that runs it (``brain forecast --scope``) is a key of the public
-command line, added with the owner's decision. Until then :func:`gather`, :func:`run`, :func:`lines` and
-:func:`save` are called from Python.
+``brain forecast --scope <node>`` runs it on a node that holds several projects (brain.commands.forecast).
 
 Not in this batch (``LEFT_OUT``, said in the result and its text): a milestone's own external gate is not resolved
 between stores; no range per scope node below the one asked; the quota cap (not modelled alone either); no snapshot,
@@ -36,7 +34,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import cost, paths, projects
+from . import cost, paths, projects, stateio
 from .forecast_inputs import _capacity_of, _digest, _ratios
 from .forecast_inputs import gather as gather_one
 from .forecast_settings import RUNS, SEED, ForecastError, settings
@@ -46,7 +44,9 @@ from .forecast_summary import _block, _q, summarize
 OTHER = "after another project"   # the reason gather gives an item that waits on another project's item
 LEFT_OUT = ("a milestone's own external gate is not resolved between stores",
             "no range per scope node below the one asked",
-            "no snapshot: the joint forecast is not judged yet")
+            "no snapshot: the joint forecast is not judged yet",
+            "the capacity counts the sessions of this machine's ledger only: with other machines' missing, dates "
+            "come out late")
 
 
 def name(project: str, nid: str) -> str:
@@ -193,7 +193,7 @@ def save(res: dict) -> Path:
     forecast."""
     out = paths.brain_home() / "forecast" / "@scope" / res["joint"]["node"] / "latest.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(res, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    stateio.write_atomic(out, json.dumps(res, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
     return out
 
 
@@ -239,5 +239,5 @@ def lines(res: dict) -> list[str]:
         out.append(f"  {r['project']:<{width}}  {r['open']:>4} open, {r['undated']:>4} undated  {_range(r)}")
     out.append(f"  links between projects resolved: {len(j['linked'])}"
                + "".join(f"\n    {x['item']} after {x['after']}" for x in j["linked"][:10]))
-    out.append("  not in this batch: " + "; ".join(j["left_out"]))
+    out.append("  limits of this batch: " + "; ".join(j["left_out"]))
     return out
