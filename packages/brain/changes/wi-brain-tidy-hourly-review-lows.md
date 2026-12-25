@@ -8,5 +8,5 @@ section: Fixes
   and what another pass removed at the same moment is said `gone`, no longer `failed`. `brain lot check` proposes to
   forget the lot's own missing worktree alone, never `git worktree prune`. The hook that looks at the disks waits two
   seconds for one that is away, so the budget's notice is no longer lost with it; a line that waits for the main thread
-  no longer starts Python at each subagent's call; and one btrfs disk seen through two subvolumes is said once
+  no longer starts Python at each subagent's call, and is said at the main thread's next one; and one btrfs disk seen through two subvolumes is said once
   (`wi-brain-tidy-hourly-review-lows`).

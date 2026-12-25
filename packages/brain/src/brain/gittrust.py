@@ -46,7 +46,8 @@ OWN_MODULES = {"PYTHONSAFEPATH": "1"}
 # git reads the files of a repository whole: a pipe or a device there would hold it, or fill its memory. Not looked at:
 # its objects (:func:`_borrowed`), its submodules (each judged on its own), what no command asked here reads
 NOT_READ = ("objects", "modules", "hooks", "lfs")
-LONG = ("index", "packed-refs", "shallow")   # those that grow with the repository, as its logs/
+# those that grow with the repository, as its logs/; refs is info/refs, a line per ref
+LONG = ("index", "packed-refs", "shallow", "refs", "FETCH_HEAD")
 MOST, MOST_LONG = 1 << 20, 1 << 28           # bytes: of a ref, a HEAD, a list of patterns; of one of LONG
 TIMEOUT_S = 60
 SMALL = 1 << 16   # bytes of a .git file or a list of alternates

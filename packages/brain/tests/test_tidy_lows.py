@@ -245,9 +245,29 @@ def test_what_another_pass_removed_is_no_failure(tmp_path, monkeypatch, when):
         return real(path, *args, **kw)
     if when == "before":
         real(a)
-    else:
+        said = f"gone {a}: another pass removed it"
+    else:   # this one ended it: its own
         monkeypatch.setattr(tempsweep.shutil, "rmtree", rmtree)
-    assert tempsweep.apply([sw], none_held()) == [f"gone {a}: another pass removed it"] and not a.exists()
+        said = f"removed session temp folder {a} (0 MB)"
+    assert tempsweep.apply([sw], none_held()) == [said] and not a.exists()
+
+
+@pytest.mark.parametrize("since", ["a holder", "a key"])
+def test_a_removal_that_starts_again_looks_again_first(tmp_path, monkeypatch, since):
+    a = folder(root(tmp_path) / "-a" / SID, OLD)
+    (sw,) = tempsweep.plan(h=none_held())
+    tables = [none_held()]
+    monkeypatch.setattr(tempsweep, "holds", lambda: tables[-1])
+
+    def rmtree(path, **kw):   # a file goes under its feet, and the folder is taken up meanwhile
+        assert len(tables) == 1, "removed without a look"
+        tables.append(tempsweep.Holds(readable=True, paths=[(str(a), 9)]) if since == "a holder" else none_held())
+        if since == "a key":
+            (a / "server.pem").write_text("x", encoding="utf-8")
+        raise FileNotFoundError(2, "gone", str(a / "x"))
+    monkeypatch.setattr(tempsweep.shutil, "rmtree", rmtree)
+    why = "held by process 9" if since == "a holder" else "it holds data nothing rebuilds: server.pem"
+    assert tempsweep.apply([sw]) == [f"kept {a}: {why}"] and a.is_dir()
 
 
 def test_a_folder_that_cannot_be_removed_is_still_a_failure(tmp_path, monkeypatch):
@@ -306,3 +326,18 @@ def test_the_record_a_live_session_wrote_names_its_own_worktree(repo, tmp_path, 
     monkeypatch.setenv(SESSION, SID)
     h = tempsweep.holds(str(Path(tmp_path) / "no-proc"))
     assert h.holder(wt) == 4242 and h.says(4242) == f"held by process 4242{tempsweep.OWN}"
+
+
+def test_one_damaged_record_never_stops_the_plan_of_the_others(tmp_path, make_repo):
+    """A zero byte inside the path it names, as a crash or a made-up archive leaves."""
+    src = make_repo("eng", {"a.txt": "a\n"})
+    for name in ("a", "b", "c"):
+        lot = folder(lots(tmp_path) / name)
+        run_git(src, "clone", "-q", str(src), str(lot / "c"))
+        if name == "b":
+            (lot / "c" / ".git" / "worktrees" / "w").mkdir(parents=True)
+            (lot / "c" / ".git" / "worktrees" / "w" / "gitdir").write_bytes(b"/tmp/x\0y/z/.git\n")
+        age(lot)
+    got = {Path(s.target).name: (s.remove, s.why) for s in tempsweep.plan(h=none_held())}
+    assert got["a"][0] and got["c"][0]
+    assert got["b"] == (False, "a git repository in it holds the record of a worktree that cannot be read: c")

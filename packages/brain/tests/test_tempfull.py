@@ -4,6 +4,7 @@ session's start (brain.stacks.hook_main) and after a tool call (brain.budget.hoo
 import io
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -11,6 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from test_capture import PLUGIN, _bash
 
 from brain import budget, midsession, stacks, tempfull, tempsweep
 
@@ -143,23 +145,53 @@ def test_a_full_disk_reads_full_though_blocks_are_kept_for_root(tmp_path, disk):
     assert "100 % of its space" in told("s-1")
 
 
-def test_a_subagents_call_leaves_the_line_to_the_main_threads_next_one(tmp_path, disk, capsys):
-    """Its call moved the mark ten minutes ahead: with subagents at work, the main thread never heard."""
+def test_a_line_due_at_a_subagents_call_is_said_at_the_main_threads_first_one(tmp_path, disk, brain_home, capsys):
+    """Calls in any order, through budget.sh itself: Python starts once for the subagents, whatever their number, then
+    for the main thread's first call, which is told; and never while nothing is due."""
+    bash = _bash()
+    if not bash:
+        pytest.skip("no bash")
     t = tmp_path / "s-1.jsonl"
     t.write_text("", encoding="utf-8")
-    payload = {"session_id": "s-1", "transcript_path": str(t), "cwd": str(tmp_path)}
-    mark = budget.state_dir() / "s-1.mark"
+    ran, fake = tmp_path / "ran", tmp_path / "fake-python"
+    fake.write_text(f"#!/usr/bin/env bash\necho ran >> '{ran.as_posix()}'\n", encoding="utf-8", newline="\n")
+    fake.chmod(0o755)
+    env = dict(os.environ, BRAIN_HOME=str(brain_home), BRAIN_PYTHON=fake.as_posix(), CLAUDE_PLUGIN_ROOT=str(PLUGIN))
 
-    def call(**more) -> str:
-        assert budget.hook_main(["PostToolUse"], io.StringIO(json.dumps({**payload, **more}))) == 0
+    def call(agent: str = "") -> str:
+        """'-' when bash starts no Python, else what the hook says."""
+        payload = json.dumps({"session_id": "s-1", "transcript_path": str(t), "cwd": str(tmp_path),
+                              **({"agent_id": agent} if agent else {}), "tool_input": {"command": "ls"}})
+        ran.unlink(missing_ok=True)
+        out = subprocess.run([bash, str(PLUGIN / "hooks" / "budget.sh")], input=payload, capture_output=True, text=True,
+                             env=env, timeout=60)
+        assert out.returncode == 0 and out.stdout == ""
+        if not ran.exists():
+            return "-"
+        assert budget.hook_main(["PostToolUse"], io.StringIO(payload)) == 0
         return _context(capsys.readouterr().out)
-    assert call(agent_id="a-1") == "" and mark.stat().st_mtime > time.time()   # nothing due: bash waits
+    assert [call(), call("a-1"), call(), call("a-2")] == ["", "-", "-", "-"]   # nothing due
     disk.f_bfree = 2
-    assert call(agent_id="a-1") == ""   # due: Python starts again within a minute, not at each subagent's call
-    assert time.time() < mark.stat().st_mtime <= time.time() + budget.DUE_S < time.time() + 100
-    os.utime(mark, (0, 0))
-    assert call(agent_id="a-1") == "" and time.time() < mark.stat().st_mtime   # nor past that minute
-    assert "98 % of its space" in call() and mark.stat().st_mtime > time.time()
+    os.utime(budget.state_dir() / "s-1.mark", (0, 0))   # the next look's time came
+    assert [call("a-1"), call("a-1"), call("a-2"), call("a-1")] == ["", "-", "-", "-"]
+    assert "98 % of its space" in call()
+    assert [call("a-1"), call(), call("a-2"), call()] == ["-"] * 4   # said once
+    os.utime(budget.state_dir() / "s-1.mark", (0, 0))
+    assert [call("a-1"), call()] == ["", "-"]   # nothing owed any more: a subagent's call looks as before
+
+
+def test_a_disk_too_full_to_note_what_is_owed_still_leaves_it_to_the_main_threads_next_call(tmp_path, disk, monkeypatch,
+                                                                                            capsys):
+    t = tmp_path / "s-1.jsonl"
+    t.write_text("", encoding="utf-8")
+    payload = json.dumps({"session_id": "s-1", "transcript_path": str(t), "cwd": str(tmp_path), "agent_id": "a-1"})
+
+    def full(*a, **kw):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(Path, "touch", full)
+    disk.f_bfree = 2
+    assert budget.hook_main(["PostToolUse"], io.StringIO(payload)) == 0 and capsys.readouterr().out == ""
+    assert (budget.state_dir() / "s-1.mark").stat().st_mtime < t.stat().st_mtime   # past: Python starts
 
 
 def test_the_watch_off_says_nothing_of_the_disks_after_a_tool_call(tmp_path, disk, monkeypatch, capsys):

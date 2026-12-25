@@ -2579,7 +2579,7 @@ runs are judged one by one (below). Never a symbolic link followed. Either stays
 
 The folders are judged before any worktree goes, and `--apply` removes no other; it looks again just before each removal,
 at who holds the folder, at what it holds and at what was written since. Two passes at once are no failure: what the other
-one removed is said `gone`. `brain tidy --json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp
+one removed is said `gone`, and a removal that starts again, a file gone under its feet, looks again first. `brain tidy --json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp
 folders"`, a step per folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none).
 
 `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders with no idle rule, its
@@ -2654,8 +2654,8 @@ or resume, for `/tmp` and the home disk, and one after a tool call when it happe
 made at the same moment may each say it), then again as 85 % and 95 % are passed; past 95 %, a disk too full to remember it repeats it. The shares are `df`'s: what root keeps
 for itself counts as used. The look is a stat per filesystem, made when the budget watch's hook runs: every ten
 minutes at the latest while tools are called (it costs one Python start then; `BRAIN_BUDGET_WATCH=0` turns the looks
-after a tool call off, not the one at the start). A subagent is not told: the main thread is, within a
-minute. A disk that does not answer is waited for two seconds. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
+after a tool call off, not the one at the start). A subagent is not told: the main thread's next call
+is, and until then the subagents' start no Python for it (`<BRAIN_HOME>/budget/<session>.due`). A disk that does not answer is waited for two seconds. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
 the hooks' own file.
 
 ## Branches: health, delete at merge, archive

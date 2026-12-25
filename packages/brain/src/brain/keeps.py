@@ -102,9 +102,9 @@ def _real(path: str) -> str:
 
 def _record(admin: str) -> str:
     """The ``.git`` file that the worktree's record ``admin`` names, not opened. OSError when it does not read, names
-    nothing, or a place on another machine."""
+    nothing, what is no path (a zero byte in it), or a place on another machine."""
     named = os.fsdecode(gittrust.small(os.path.join(admin, "gitdir")).partition(b"\n")[0].rstrip(b"\r"))
-    if not named or gittrust.elsewhere(named):
+    if not named or "\0" in named or gittrust.elsewhere(named):
         raise OSError(f"{admin} names no worktree here")
     return os.path.join(admin, named)
 

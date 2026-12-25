@@ -497,58 +497,55 @@ def lot_names(branch: str) -> set[str]:
 
 # --- doing it ----------------------------------------------------------------------------------------------------
 
-def _since(s: Sweep) -> str:
-    """Why a folder the plan marked stays now (the plan may be minutes old): what was put or written in it since."""
+def _since(s: Sweep, again: bool = False) -> str:
+    """Why a folder the plan marked stays now (the plan may be minutes old): what was put or written in it since.
+    ``again``: its removal has begun, whose own dates say nothing."""
     seen = keeps.look(s.target, time.time())
     held = keeps.why_kept(seen, s.target) if s.kind != "pytest" or seen.mount else ""
-    return held or ("written since the plan" if seen.newest > s.newest else "")
+    return held or ("written since the plan" if not again and seen.newest > s.newest else "")
 
 
-def _remove(path: str) -> bool:
-    """Remove the folder ``path``; False when another pass, at the same moment, had it: the files that one takes first
-    are no failure, and what is left is removed. OSError when it stays."""
-    alone = True
-    for _ in range(RACES):
+def _kept(s: Sweep, h: Holds, again: bool) -> str:
+    """Why the folder stays at this last look, '' when it may go."""
+    pid = h.holder(s.target)
+    if not pid and s.kind == "pytest" and h.alive(pytest_lock(s.target)):
+        pid = pytest_lock(s.target)   # its lock's process alive by now: kept, as the plan would have
+    if pid or os.path.islink(s.target):
+        return f"held by process {pid}" if pid else "a symbolic link"
+    return _since(s, again)
+
+
+def _remove(s: Sweep, given: Holds | None) -> str:
+    """The folder removed, or why it stays: the line that says it. Who holds it and what it holds is read just before (a
+    pass over big folders lasts minutes), and again each time a file goes under the removal's feet, another pass's or
+    its owner's. ``gone``: it was not there any more."""
+    error: OSError | None = None
+    for n in range(RACES):
+        why = _kept(s, given or holds(), n > 0)
+        if why:
+            return f"kept {s.target}: {why}"
+        if not os.path.lexists(s.target):
+            return f"gone {s.target}: another pass removed it"
         try:
-            shutil.rmtree(path)
-            return alone
+            shutil.rmtree(s.target)
+            return f"removed {s.kind} temp folder {s.target} ({s.bytes / 1e6:.0f} MB)"
         except OSError as exc:
-            if not os.path.lexists(path):
-                return False
-            if not isinstance(exc, FileNotFoundError):
-                raise
-            alone = False
-    raise OSError(f"files in it went {RACES} times while it was removed")
+            error = exc
+            if not isinstance(exc, FileNotFoundError) and os.path.lexists(s.target):
+                break
+    return f"failed: remove {s.target}: {error}"
 
 
 def apply(sweeps: list[Sweep], h: Holds | None = None, lines: list[str] | None = None) -> list[str]:
     """Remove each folder the plan marks, after checking again that no process holds it, that it holds nothing to keep
     and that nothing was written in it since. One line each; an emptied slug folder goes too."""
     lines = [] if lines is None else lines   # brain tidy's writes each one in its log as it comes
-    given = h
     for s in sweeps:
         if not s.remove:
             continue
-        h = given or holds()   # read again for each: a pass over big folders lasts minutes
-        pid = h.holder(s.target)
-        if not pid and s.kind == "pytest" and h.alive(pytest_lock(s.target)):
-            pid = pytest_lock(s.target)   # its lock's process alive by now: kept, as the plan would have
-        if pid or os.path.islink(s.target):
-            lines.append(f"kept {s.target}: " + (f"held by process {pid}" if pid else "a symbolic link"))
-            continue
-        since = _since(s)
-        if since:
-            lines.append(f"kept {s.target}: {since}")
-            continue
-        try:
-            alone = _remove(s.target)
-        except OSError as exc:
-            lines.append(f"failed: remove {s.target}: {exc}")
-            continue
-        lines.append(f"removed {s.kind} temp folder {s.target} ({s.bytes / 1e6:.0f} MB)" if alone
-                     else f"gone {s.target}: another pass removed it")
+        lines.append(_remove(s, h))
         parent = os.path.dirname(s.target)
-        if s.kind == "session" and not _list(parent):
+        if s.kind == "session" and not os.path.lexists(s.target) and not _list(parent):
             try:
                 os.rmdir(parent)
             except OSError:

@@ -501,6 +501,19 @@ def test_a_git_file_that_is_no_path_is_in_doubt(tmp_path):
 
 # --- never the opposite error, nor every clone kept -------------------------------------------------------------------
 
+@pytest.mark.parametrize("name", ["info/refs", "FETCH_HEAD"])
+def test_a_clone_of_many_refs_still_goes(clone, name):  # noqa: F811
+    """git gc writes a line per ref in the first, a fetch of the tags in the second: past 1 MB from 13 000 refs."""
+    lot, c = clone
+    line = f"{run_git(c, 'rev-parse', 'HEAD').strip()}\trefs/tags/a-release-of-some-length\n"
+    (c / ".git" / "info").mkdir(exist_ok=True)
+    (c / ".git" / name).write_text(line * 20_000, encoding="utf-8", newline="\n")
+    assert (c / ".git" / name).stat().st_size > 1 << 20
+    age(lot)
+    sw = judged()
+    assert sw.remove, sw.why
+
+
 def test_an_ordinary_clone_still_goes(clone, make_repo, monkeypatch, tmp_path):  # noqa: F811
     """What git clone, git push -u, gh, git lfs and a clone's owner write; a filter in the user's own config is theirs."""
     lot, c = clone

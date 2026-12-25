@@ -630,7 +630,8 @@ a file without a format line (an older engine's) or with its own; another format
 Two marks are written and read by bash alone, empty files whose presence is the fact (wi-brain-hook-timeout-trace):
 `<BRAIN_HOME>/session-rules/<session>.ok`, written by `inject-rules.sh` once it printed the rules, and
 `<session>.seen`, written by `budget.sh` at the session's first tool call, when it checks the first and says a missing
-one to the session. (`<BRAIN_HOME>/announce/<session>.temp` is Python's alone: the filling filesystems the session was
+one to the session. (`<BRAIN_HOME>/budget/<session>.due`, empty, is the budget hook's own: a line waits for the main
+thread. `<BRAIN_HOME>/announce/<session>.temp` is Python's alone: the filling filesystems the session was
 told of, brain.tempfull.) Nothing reads the two later; a folder without them (a machine whose inject-rules predates 0.7.1) is
 not checked.
 

@@ -53,7 +53,9 @@ it to remind a master past 80 % that calls start_session (brain.governor; ST-4: 
 Cost: ``budget.sh`` compares the transcript's mtime with ``<BRAIN_HOME>/budget/<session>.mark`` in bash builtins and
 starts no Python while the mark is newer. Python sets the mark's mtime in the future: the next check is due in
 ``CHECK_S`` seconds (sooner as the budget nears), and at the latest in brain.tempfull.LOOK_S, whatever is left to
-watch, since the same hook looks at the disks (brain.tempfull). Each run reads only the transcript's new bytes
+watch, since the same hook looks at the disks (brain.tempfull). What a look finds due at a subagent's call waits for the
+main thread: ``<session>.due`` is there until then, and once the mark is past, bash starts Python for the main
+thread's call alone. Each run reads only the transcript's new bytes
 (``<session>.json`` keeps the offsets, the context, the cost and the notices given); marks older than ``KEEP_DAYS``
 are pruned. ``<session>.json`` is written by this Python only (bash reads the mark), through brain.stateio: a backup
 beside it, an atomic write (~10 ms, once per check, not per tool call); one a newer brain wrote is left to it and its
@@ -147,9 +149,8 @@ def _prune(keep_days: int = KEEP_DAYS) -> None:
                 kin = e.name.endswith((".json" + stateio.BACKUP, ".json" + stateio.SIDECAR))
                 if (own or kin or ".json" + stateio.ASIDE in e.name) and e.stat().st_mtime < limit:
                     os.remove(e.path)
-                    mark = Path(e.path).with_suffix(".mark")
-                    if own and mark.exists():
-                        os.remove(mark)
+                    for kin_of in (".mark", ".due") if own else ():
+                        Path(e.path).with_suffix(kin_of).unlink(missing_ok=True)
     except OSError:
         pass
 
@@ -607,16 +608,21 @@ def expire(session: str) -> None:
         pass
 
 
-def soon(session: str) -> None:
-    """Make a tool call check within DUE_S: what waits for the main thread, at a subagent's call. Not at the next one:
-    each of the subagents' would start Python until the main thread's comes."""
-    mark = state_dir() / f"{session}.mark"
+def _due(session: str) -> Path:
+    """Whose presence says that a line waits for the main thread: ``budget.sh`` then starts Python for its call alone."""
+    return state_dir() / f"{session}.due"
+
+
+def owe(session: str) -> None:
+    """Leave what is due at a subagent's call to the main thread's next one, which starts Python; the subagents' calls
+    do not, however many come first."""
+    if not _SID_RE.match(session or ""):
+        return
     try:
-        if _SID_RE.match(session or ""):
-            at = min(mark.stat().st_mtime, time.time() + DUE_S)
-            os.utime(mark, (at, at))
-    except OSError:
+        _due(session).touch()
+    except OSError:   # the disk may be the full one: each call then starts Python until the main thread's
         pass
+    expire(session)
 
 
 def read_payload(stdin=None) -> dict:
@@ -628,18 +634,22 @@ def read_payload(stdin=None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-DUE_S = 60          # a line that waits for the main thread is looked for again this long after a subagent's call
 LOOK_WAIT_S = 2.0   # how long the hook waits for the disks: one that is away answers after the hook's own timeout
 
 
 def _disks(sid: str, agent: bool) -> tuple[str | None, object]:
     """:func:`_look`, waited for LOOK_WAIT_S at most, in a thread that dies with the hook: killed while it waits, the
-    hook would lose the budget's notice, already marked given."""
+    hook would lose the budget's notice, already marked given. A main thread's look that answered owes nothing more."""
     import threading
     got: list = []
     look = threading.Thread(target=lambda: got.append(_look(sid, agent)), daemon=True)
     look.start()
     look.join(LOOK_WAIT_S)
+    if got and not agent and _SID_RE.match(sid):
+        try:
+            _due(sid).unlink(missing_ok=True)
+        except OSError:
+            pass
     return got[0] if got else ("", None)
 
 
@@ -686,7 +696,7 @@ def hook_main(argv: list[str], stdin=None) -> int:
                 _log_error("budget-watch", exc)
             full, printed = _disks(sid, bool(data.get("agent_id")))   # after the budget: a slow disk never keeps it
             if full is None:   # a subagent is not told: check()'s mark must not hide it from the main thread
-                soon(sid)
+                owe(sid)
         text = "\n".join(x for x in (said, full, out) if x)
         if text:
             event = argv[0] if argv else str(data.get("hook_event_name") or "PostToolUse")
