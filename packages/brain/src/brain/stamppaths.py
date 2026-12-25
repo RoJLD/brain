@@ -143,6 +143,16 @@ def absolute(word: str, d: str) -> str:
     return g._path(word, d)
 
 
+def top(folder: str) -> str:
+    """The top git gives for ``folder``: the nearest folder, itself or over it, that holds a .git; itself when none does."""
+    path = os.path.abspath(folder)
+    while asked(path) and not os.path.lexists(os.path.join(path, ".git")):
+        if os.path.dirname(path) == path:
+            return folder
+        path = os.path.dirname(path)
+    return path
+
+
 def _local_disk(drive: str) -> bool:
     import ctypes  # here: a call that names another drive only
     return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") in (2, 3, 5, 6)

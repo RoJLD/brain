@@ -38,6 +38,7 @@ from .stamppaths import (
     concerns,
     engine,
     text_kind,
+    top,
 )
 
 PROTECTED = "a write into the proofs of the brain's home"   # what an error and the deadline refuse (guards.protected)
@@ -263,15 +264,31 @@ class Call:
         if not re.search(r"(?i)[$`(~-]", text) or not (_GOES.search(text) or _GIT_AT.search(text)):
             return text
 
-        def placed(m: re.Match) -> str:
-            word = re.sub(r"[\"']", "", m[1] or "")
-            word = _LAST if re.match(r"-$|~[-\d]", word) else f"${word}" if word[:1] == "(" else word
-            if not re.search(r"[$`]", word) or _bare(m.string)[m.start()] == "\0":
-                return m[0]
+        been = [self.cwd.replace("\\", "/")]   # where it has been: « cd - » goes back to the last but one
+
+        def there(word: str) -> str:
             self.went.append((self, _spelled(word)))
-            there = f"__there{len(self.went) - 1}" + "/_" * _STEPS
-            return m[0][:m.start(1) - m.start()] + there
-        return _GIT_AT.sub(placed, _GOES.sub(placed, text))
+            return f"__there{len(self.went) - 1}" + "/_" * _STEPS
+
+        def goes(m: re.Match) -> str:
+            if bare[m.start()] == "\0":
+                return m[0]
+            word, head = re.sub(r"[\"']", "", m[1] or ""), m[0][:m.start(1) - m.start()] if m[1] else f"{m[0]} "
+            if len(been) > 1 and (re.fullmatch(r"-|\$\{?OLDPWD\}?", word) or not m[1] and self.shell == "bash" and m[0].endswith("pushd")):
+                word = been[-2]
+                been.append(word)
+                return head + (there(word) if re.search(r"[$`]", word) else f'"{word}"' if " " in word else word)
+            word = _LAST if re.match(r"-$|~[-\d]", word) else f"${word}" if word[:1] == "(" else word or "~"
+            been.append(word if re.match(r"[\\/~$`]|[A-Za-z]:", word) else f"{been[-1]}/{word}")
+            return head + there(word) if m[1] and re.search(r"[$`]", word) else m[0]
+
+        def git_at(m: re.Match) -> str:
+            word = re.sub(r"[\"']", "", m[1])
+            return m[0][:m.start(1) - m.start()] + there(word) if re.search(r"[$`]", word) and bare[m.start()] != "\0" else m[0]
+        bare = _bare(text)
+        text = _GOES.sub(goes, text)
+        bare = _bare(text)
+        return _GIT_AT.sub(git_at, text)
 
     def _from(self, path: str, word: str) -> int:
         """What ``word`` names from a folder of _THERE: what it does from the folder that was typed."""
@@ -451,7 +468,8 @@ class Call:
         m = _APART.match(source.strip())
         if not m or not m["git"]:
             return bool(m) and not re.search(r"(?i)~|\$\w*home|userprofile|\.brain", m[0])
-        return all(self.kind((m["repo"] or ".").strip('"'), f) == OUT for f in self._folders())
+        repo = (m["repo"] or ".").strip('"')
+        return all(self.kind(repo, f) == OUT and self.path_kind(top(absolute(repo, f))) == OUT for f in self._folders())
 
     def _elsewhere(self, name: str) -> bool:
         """Whether what the call gives a variable is known to lie out of the home: a temporary folder, a repository's top, a path

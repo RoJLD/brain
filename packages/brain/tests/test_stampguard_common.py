@@ -68,6 +68,7 @@ def lab(tmp_path, monkeypatch):
     for name, value in (("BRAIN_HOME", home), ("HOME", home.parent), ("USERPROFILE", home.parent)):
         monkeypatch.setenv(name, str(value))
     monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "no-projects.yaml"))
+    monkeypatch.setenv("TEMP", str(tmp_path / "temp"))   # Windows alone sets it
     monkeypatch.delenv("_", raising=False)
     return home
 
@@ -146,6 +147,21 @@ PASSES += [
     'cd /c/src/repo && git status && cat ~/.brain/cache/never.json > out.txt',
     'cd; ls .brain/public-check; echo x > notes.txt',
     'cd - >/dev/null; ls ~/.brain/cache; echo x > out.txt',
+    'popd; rm -rf .brain/cache',   # nothing pushed: it stays where it is
+    'for d in handover night; do cd ~/.brain/$d; cd -; cd ..; rm -rf public-check; done',   # back in the work folder, then over it
+    'cd ~/.brain/cache && ls; cd - >/dev/null; rm -rf index yaml; echo x > never.json',
+    'pushd ~/.brain/cache; ls; popd; echo x > never.json',
+    # the doubt on a folder is for what is written from it, after the cd
+    'pushd /tmp/lab; mkdir -p .brain/cache; popd',
+    'D=$(mktemp -d); cd $D && mkdir -p .brain/public-check && cd - && rm -rf $D',
+    'pushd ~ >/dev/null; tar czf /tmp/brain.tgz .brain/reviews; popd >/dev/null',
+    'git diff > out.diff; cd ~/.brain/reviews/$(git rev-parse HEAD) && cat review.md',
+    # a home of the session's own
+    'T=$(cygpath -m "$(mktemp -d)"); rm -rf "$T/.brain"',
+    'T=$(git rev-parse --show-toplevel 2>/dev/null || pwd)/lab; rm -rf "$T/.brain"',
+    'T=$(cd "$(mktemp -d)" && pwd); rm -rf "$T/.brain"',
+    'cd /c/src/repo && T=$(pwd)/lab; rm -rf "$T/.brain"',
+    'T=$(mktemp -d /tmp/home.XXXX); rm -rf "$T/.brain"',
     'pushd docs; grep -rn .brain/public-check . > /tmp/x; popd',
     'cd ~ && cp .brain/cache/never.json /tmp/',
     'for d in handover night; do cd ~/.brain/$d && cd /tmp && echo x > a.txt; done',
@@ -205,18 +221,31 @@ REACHES += [
     "for d in handover night; do cd ~/.brain/$d && python -c \"import os; os.system('rm ../cache/never.json')\"; done",
     'T=$(cd ~; mktemp -u >/dev/null; pwd); rm -rf $T/.brain/cache',
     # first, a folder no one can tell, from which .brain or .. leads to a proof
+    # the folder the call is in, by $PWD or $(pwd)
+    'cd ~/.brain; rm -rf $PWD/public-check',
+    'cd ~/.brain/cache; cp /tmp/never.json $PWD/',
+    'cd ~/.brain && H="$(pwd)" && cd /c/src/repo && cp a.json "$H/cache/never.json"',
+    'for s in abc def; do cd ~/.brain/reviews/$s && T=$PWD/../stamps/$s.json && echo x > $T; done',
+    # « .. » after a cd by a variable
+    'B=~/.brain; for d in handover night; do cd $B/$d && echo x > ../cache/never.json; done',
+    'D=~/.brain/handover/$(date +%F); cd $D; rm -rf ../../public-check',
+    'cd ~/.brain; for d in handover cache; do cd $d; echo x > never.json; cd ..; done',
+    # back where it was
+    'cd ~/.brain; cd /c/src; git status; cd -; rm -rf public-check',
+    'cd ~/.brain/handover; cd /tmp; cd "$OLDPWD"; cd ..; rm -rf public-check',
+    'cd ~/.brain; pushd /c/src; git status; popd; rm -rf public-check',
+    'pushd ~; pushd /tmp; pushd; rm -rf .brain/cache',
+    "cd ~/.brain/handover && python -c \"import os; os.system('rm ../cache/never.json')\"",
     'cd; echo x > .brain/cache/never.json',
     'cd; cd .brain; rm -rf cache',
     'cd -; echo x > .brain/cache/never.json',
     'pushd ~ >/dev/null; rm -rf .brain/public-check',
     'pushd ~; cd .brain && rm -rf public-check; popd',
-    'popd; rm -rf .brain/cache',
     'H=$(cd ~ && pwd); cd "$H"; echo x > .brain/cache/never.json',
     'cd $(echo ~) && rm -rf .brain/cache',
     'for d in ~ /tmp; do cd $d && rm -rf .brain/cache; done',
     'cd ../user && rm -rf .brain/cache',
     'git -C "$(echo ~)" checkout -- .brain/cache/never.json',
-    'for d in handover night; do cd ~/.brain/$d; cd -; cd ..; rm -rf public-check; done',
     'for d in handover night; do cd ~/.brain/$d; pushd ../cache; rm never.json; done',
     'for d in handover night; do cd ~/.brain/$d && touch ../cache/never.json; done',
     'for d in handover night; do cd ~/.brain/$d && echo x | tee ../cache/never.json; done',
@@ -309,7 +338,8 @@ def test_powershell_beside_the_proofs(lab):
         "$lab = \"$env:TEMP<s>lab\"; $h = \"$lab<s>.brain\"; New-Item -ItemType Directory -Force \"$h<s>cache\" | Out-Null",
         "$lab = Join-Path $env:TEMP 'lab'; $h = Join-Path $lab '.brain'; New-Item -ItemType Directory -Force \"$h<s>cache\" | Out-Null",
         "$S = 'C:<s>src<s>out'; $h = \"$S<s>home<s>.brain\"; Remove-Item -Recurse -Force $h", "$b = \"C:<s>backup\"; $d = \"$b<s>.brain\"; Copy-Item -Recurse $HOME<s>.brain<s>reviews \"$d<s>reviews\"",
-        "$h = \"$PWD<s>lab<s>.brain\"; New-Item -ItemType Directory -Force \"$h<s>cache\" | Out-Null")]
+        "$h = \"$PWD<s>lab<s>.brain\"; New-Item -ItemType Directory -Force \"$h<s>cache\" | Out-Null",
+        "Pop-Location; Add-Content .gitignore '.brain/cache'", "$T = git rev-parse --show-toplevel; Remove-Item -Recurse -Force \"$T<s>.brain\"")]
     assert _wrong("PowerShell", beside, work, False) == []
     home = [text.replace("<s>", sep) for given in ("[Environment]::GetFolderPath('UserProfile')", "(Resolve-Path ~).Path", "(Get-Item $HOME).FullName", "$env:USERPROFILE") for text in (
         f"$h = {given}; Set-Content \"$h<s>.brain<s>cache<s>never.json\" x", f"$h = {given}; Remove-Item -Recurse \"$h<s>.brain<s>public-check\"",
@@ -318,8 +348,22 @@ def test_powershell_beside_the_proofs(lab):
     home += [text.replace("<s>", sep) for text in ("$h = \"$x<s>.brain\"; Set-Content \"$h<s>cache<s>never.json\" x", "cd ~<s>.brain; $h = \"$PWD<s>cache\"; Set-Content \"$h<s>never.json\" x", "cd; $h = \"$PWD<s>.brain<s>cache\"; Set-Content \"$h<s>never.json\" x",
         "cd; Remove-Item -Recurse .brain<s>public-check", "$h = [Environment]::GetFolderPath('UserProfile'); cd $h; Remove-Item -Recurse .brain<s>public-check",
         "$x = 'abc'; cd ~<s>.brain<s>handover<s>$x; Remove-Item ..<s>..<s>cache<s>never.json", "$f = \"$PWD<s>out<s>never.json\"; Copy-Item $f ~<s>.brain<s>cache")]
+    home += [text.replace("<s>", sep) for text in ("cd (Resolve-Path ~<s>.brain); Remove-Item -Recurse public-check",
+        "cd ~<s>.brain; Push-Location docs; git status; Pop-Location; Remove-Item -Recurse public-check")]
     assert _wrong("PowerShell", home, work, True) == []
+    assert _wrong("PowerShell", [f"$r = $PWD.Path; $h = \"$r{sep}.brain\"; Remove-Item -Recurse $h"], str(lab.parent), True) == []
     assert _wrong("PowerShell", [f"$s = git rev-parse HEAD\nSet-Content \"$HOME{sep}.brain{sep}reviews{sep}$s{sep}a.json\" x"], work, True) == []
+
+
+def test_a_repository_s_top_is_the_folder_that_holds_its_git(lab):
+    """The user's folder may be a repository (its dotfiles): from a folder in it, the top git gives is the user's folder."""
+    notes, work = lab.parent / "notes", lab.parent.parent / "work"
+    notes.mkdir()
+    calls = ['T=$(git rev-parse --show-toplevel); rm -rf "$T/.brain/cache"', 'T=$(git -C . rev-parse --show-toplevel); echo x > "$T/.brain/cache/never.json"']
+    assert _wrong("Bash", calls, str(notes), False) == []   # no repository there: git gives nothing
+    (lab.parent / ".git").mkdir()
+    assert _wrong("Bash", calls, str(notes), True) == []
+    assert _wrong("Bash", calls, str(work), False) == []
 
 
 def test_powershell_lets_a_glob_name_what_opens_with_a_dot(lab):

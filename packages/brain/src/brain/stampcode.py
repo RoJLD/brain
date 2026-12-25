@@ -376,4 +376,6 @@ def concerns(code: str, argv: list[str], kind) -> bool:
     is given is one."""
     if stamppaths.concerns(code) or any(kind(a, "") >= HOLDER for a in argv):
         return True
-    return any(kind(x[2], "") >= HOLDER for x in g.LITERAL.finditer(code) if re.search(r"[\\/]", x[2]) and len(x[2]) < 300)
+    texts = {x[2] for x in g.LITERAL.finditer(code) if re.search(r"[\\/]", x[2]) and len(x[2]) < 300}
+    words = {w for x in texts if ".." in x for w in x.split() if ".." in w}   # os.system('rm ../cache/never.json') run in handover/
+    return any(kind(x, "") >= HOLDER for x in texts | words)
