@@ -27,8 +27,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import (claims, config, crossstore, graph, noderename, notes, paths, permissions, project_add, projectids,
-               projectnodes, scopes, settingnodes)
+from . import (claims, classes, config, crossstore, graph, noderename, notes, paths, permissions, project_add,
+               projectids, projectnodes, scopes, settingnodes)
 
 #: The keys whose value names a project, by file; in the registry ``in`` may carry a store (``<project>:<store>``).
 REGISTRY_KEYS = ("parent", "in", *(k for k in projectids.LINEAGE_KINDS if k != "became"))
@@ -161,11 +161,12 @@ def _stores(p: Plan, root: Path) -> None:
 
 
 def _home_files(old: str) -> list[str]:
-    """What this machine keeps under the key: the files and folders of BRAIN_HOME named after it, two levels down."""
+    """What this machine keeps under the key: the files and folders of BRAIN_HOME named after it, two levels down
+    (brain.classes' gated walk: a secret store is never entered)."""
     home = paths.brain_home()
-    found = [f for pattern in ("*", "*/*") for f in home.glob(pattern)
-             if old in (f.name, f.stem) and f.parent.name not in ("ledger", "venv", "bin")]
-    return sorted(f.relative_to(home).as_posix() for f in found)
+    rels = {f.relative_to(home).parts[:2] for _, f in classes.home_files()}
+    return sorted({"/".join(parts[:i + 1]) for parts in rels for i, part in enumerate(parts)
+                   if old in (part, Path(part).stem)})
 
 
 def _check_names(p: Plan, cfg: config.Config) -> None:

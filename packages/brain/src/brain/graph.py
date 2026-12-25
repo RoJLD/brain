@@ -191,12 +191,11 @@ def answering(index: dict, name: str) -> set[str]:
             if aliases.fold(nid) == key or key in {aliases.fold(a) for a in aliases.of(node.get("props"))}}
 
 
-def former_ids(store: Path) -> dict[str, str]:
-    """{alias: its node's id} of the store's hand-written nodes, each as it is spelled: what a generator that reads a
-    text nobody rewrites (a record, a doc) finds a renamed node with (brain item rename). An alias two nodes hold, or
-    that is a node's id, names none."""
+def former_ids(index: dict) -> dict[str, str]:
+    """{alias: its node's id} of the nodes of ``index`` (:func:`node_index`), each as it is spelled: what a generator
+    that reads a text nobody rewrites (a record) finds a renamed node with (brain item rename). An alias two nodes
+    hold, or that is a node's id, names none."""
     from research_graph import aliases
-    index = node_index(store, generated=False)
     held: dict[str, set[str]] = {}
     for nid, (_, node) in index.items():
         for a in aliases.of(node.get("props")):
