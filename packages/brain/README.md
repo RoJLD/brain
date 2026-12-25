@@ -63,7 +63,7 @@ Python 3.10 or later. The command depends on PyYAML and on `research-graph` at t
 knowledge; the repo's root README, « Graph templates: layers »).
 
 ```bash
-pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.12.1#subdirectory=packages/brain"
+pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.13.0#subdirectory=packages/brain"
 ```
 
 On Windows, `installer/install.ps1` does it in a venv of its own (`~/.brain/venv`, `BRAIN_HOME`), puts the `brain`
