@@ -46,6 +46,8 @@ OWN_MODULES = {"PYTHONSAFEPATH": "1"}
 # what git reads whole in a repository, to its end: a pipe or a device there would hold it, or fill its memory
 READ_WHOLE = ("HEAD", "index", "packed-refs", "shallow", "info/attributes", "info/exclude", "info/grafts",
               "info/sparse-checkout")
+LONG = ("index", "packed-refs", "shallow")   # those that grow with the repository
+HAND_MADE = 1 << 20                          # bytes: the most of each other one, and of a ref
 TIMEOUT_S = 60
 SMALL = 1 << 16   # bytes of a .git file or a list of alternates
 STORES = 20       # how many stores of objects one may borrow from, one through the other
@@ -134,11 +136,35 @@ def _borrowed(gitdir: str) -> bool:
 
 
 def _plain(gitdir: str) -> None:
-    """OSError when one of READ_WHOLE is there and is no plain file, or is behind a link: git writes none so."""
+    """OSError when one of READ_WHOLE, a ref or a worktree's HEAD is there and is no plain file, is behind a link or is
+    too big to be one: git writes none so."""
     for name in READ_WHOLE:
-        path = os.path.join(gitdir, name)
-        if linked(gitdir, name) or os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
-            raise OSError(f"{path} is no plain file")
+        if linked(gitdir, name):
+            raise OSError(f"{name} is behind a link")
+        _whole(os.path.join(gitdir, name), name in LONG)
+    try:
+        records = [e.path for e in os.scandir(os.path.join(gitdir, "worktrees"))]
+    except (FileNotFoundError, NotADirectoryError):
+        records = []
+    for record in records:
+        for name in ("HEAD", "commondir", "gitdir"):
+            _whole(os.path.join(record, name))
+    folders = [os.path.join(gitdir, "refs")]
+    while folders:
+        for e in os.scandir(folders.pop()):
+            if e.is_dir(follow_symlinks=False):
+                folders.append(e.path)
+            else:
+                _whole(e.path)
+
+
+def _whole(path: str, long: bool = False) -> None:
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    if not stat.S_ISREG(st.st_mode) or not long and st.st_size > HAND_MADE:
+        raise OSError(f"{path} is no plain file, or too big")
 
 
 def distrust(gitdir: str, submodule: bool = False) -> str:

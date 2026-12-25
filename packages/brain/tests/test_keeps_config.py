@@ -322,7 +322,8 @@ def test_a_git_file_says_one_name_and_nothing_else(tmp_path):
 @pytest.mark.parametrize("where", [".git/objects/info/alternates", ".git/config", ".git/config.worktree", "sub/.git",
                                    ".git/info/attributes", ".git/info/grafts", ".git/info/exclude",
                                    ".git/info/sparse-checkout", ".git/HEAD", ".git/index", ".git/packed-refs",
-                                   ".git/shallow"])
+                                   ".git/shallow", ".git/refs/heads/x", ".git/refs/deep/er/x",
+                                   ".git/worktrees/w/HEAD"])
 @pytest.mark.parametrize("what", ["pipe", "endless"])
 def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monkeypatch, where, what):  # noqa: F811
     """No reader waits on a pipe, nor reads a device to the end of the memory: a timeout each hour is one too many."""
@@ -332,8 +333,11 @@ def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monke
         submodule(c, make_repo)
         shutil.rmtree(c / "sub" / ".git")
     f = c / where
-    f.parent.mkdir(exist_ok=True)
+    f.parent.mkdir(exist_ok=True, parents=True)
     f.unlink(missing_ok=True)
+    if "worktrees" in where:   # a record in order but for its HEAD, of a worktree surely removed
+        (f.parent / "gitdir").write_text(f"{lot / 'gone' / '.git'}\n", encoding="utf-8")
+        (f.parent / "commondir").write_text("../..\n", encoding="utf-8")
     if what == "pipe":
         os.mkfifo(f)
     else:
@@ -357,6 +361,18 @@ def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monke
         os.waitpid(pid, 0)
         pytest.fail("still reading after 10 s")
     assert status == 0
+
+
+@pytest.mark.parametrize("where", ["HEAD", "refs/heads/x", "info/attributes", "info/exclude"])
+def test_a_file_too_big_to_be_what_it_says_keeps_the_folder(clone, monkeypatch, where):  # noqa: F811
+    """A hole costs its maker nothing on the disk, and git memory: it is never asked."""
+    lot, c = clone
+    f = c / ".git" / where
+    f.parent.mkdir(exist_ok=True)
+    with open(f, "ab") as fh:
+        fh.truncate((1 << 20) + 1)
+    monkeypatch.setattr(gittrust, "ask", lambda *a: pytest.fail("git was run"))
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
 
 
 def test_alternates_without_end_are_not_followed(clone, tmp_path):  # noqa: F811
