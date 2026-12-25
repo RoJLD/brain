@@ -1283,7 +1283,12 @@ the digest's and the forecast's history and the changed-items reader all read gi
 - the quota readings the sessions note: `brain usage quota --observe PCT --resets RESETS_AT [--window 5h]`
   (get_usage's percent used and reset time), in `<BRAIN_HOME>/usage/quota.jsonl` (rotated monthly into
   `quota-YYYY-MM.jsonl`, 12 months kept; the governor reads the live file and the newest month), and the last forecast,
-  `usage/quota.json` (its percent now, the last 24 h's pace, the $ per % of the week);
+  `usage/quota.json` (its percent now, the last 24 h's pace, the $ per % of the week). The forecast is one account's
+  (its `account`): its percent stands in for a reading of that account only, and when either names no
+  account, only if it is not lower than the reading. On a machine that names several accounts, its $ per % and its pace
+  are read alike: for a reading of another account, or when one names none, the strictest known (the lowest $ per %, the
+  highest pace) count instead, so an account not known never loosens a threshold. An account with too few readings of
+  its own, and none unnamed in its window, has no $ per %: `sessions` is then the configured cap alone;
 - the sessions: the desktop app's session files (`%LOCALAPPDATA%/Claude-Data/*/claude-code-sessions`, read only),
   else the session records `<BRAIN_HOME>/sessions/*.json`;
 - the machine's two memory measures: its committed memory (Windows: what it promised, RAM plus page file, in % of its

@@ -304,10 +304,38 @@ def _tail_log(f: Path, size: int = 65536) -> list[str]:
     return [line for p in stateio.log_files(f)[-2:] for line in _tail_lines(p, size)]
 
 
+def _stands_in(status: dict, r: dict) -> bool:
+    """Whether the last forecast's percent stands in for the reading ``r`` (wi-brain-quota-pools): the same account's
+    does, another's never; when either names no account, only a percent that is not lower, so that an account not known
+    never loosens a threshold."""
+    of, on = status.get("account"), r.get("account")
+    return of == on if of and on else status["pct_now"] >= r["pct"]
+
+
+def _figures(status: dict, r: dict) -> dict | None:
+    """{usd_per_pct, pct_h} (None when not known) for the reading ``r`` when the last forecast's machine names several
+    accounts (its ``guard`` figures, brain.quota): the forecast's own for a reading of its account, or those of its
+    window when that account has too few readings; for any other reading the strictest known, so that neither another
+    account's forecast nor one of no known account loosens a cap. None with one account: the forecast is read as is."""
+    guard = status.get("guard")
+    if not isinstance(guard, dict):
+        return None
+    own = {"usd_per_pct": (status.get("conversion") or {}).get("usd_per_pct"),
+           "pct_h": (status.get("pace") or {}).get("pct_h")}
+    if not (status.get("account") and status["account"] == r.get("account")):
+        own = guard.get("strict")
+    elif not own["usd_per_pct"]:
+        own = guard.get("near")
+    own = own if isinstance(own, dict) else {}
+    return {k: float(v) if isinstance(v := own.get(k), (int, float)) and not isinstance(v, bool) and v >= least else None
+            for k, least in (("usd_per_pct", 1e-9), ("pct_h", 0))}
+
+
 def quota_now(now: datetime, lim: dict) -> dict:
     """The windows in force, {window: {pct, at, how}} (how: read, the reading as noted; forecast, the last brain
-    usage quota's percent now; plus the week's last pace up to fresh_minutes past it), the newest reading's time,
-    whether the machine notes readings, and the $ per % of the week."""
+    usage quota's percent now, for a reading it stands in for, :func:`_stands_in`; plus the week's last pace up to
+    fresh_minutes past it), the newest reading's time, whether the machine notes readings, and the $ per % of the
+    week; with several accounts, ``figures``: the $ per % and the pace :func:`_figures` gives."""
     home = paths.brain_home() / "usage"
     readings = []
     for line in _tail_log(home / "quota.jsonl"):
@@ -338,10 +366,13 @@ def quota_now(now: datetime, lim: dict) -> dict:
         if w == "week" and status.get("window") == "week" and isinstance(status.get("pct_now"), (int, float)):
             s_at, s_resets = _dt(status.get("now")), _dt(status.get("resets"))
             if s_at and s_resets and s_resets > now and s_at > at and abs(s_resets - _dt(r["resets"])) < \
-                    timedelta(minutes=5):
+                    timedelta(minutes=5) and _stands_in(status, r):
                 pct, at, how = float(status["pct_now"]), s_at, "forecast"
         base = pct   # as read at ``at``, before the pace: brain.wavegate projects from it
         pace = (status.get("pace") or {}).get("pct_h") if w == "week" else None
+        figures = _figures(status, r) if w == "week" else None
+        if figures:
+            out["figures"], out["usd_per_pct"], pace = figures, figures["usd_per_pct"], figures["pct_h"]
         if isinstance(pace, (int, float)) and pace > 0:
             hours = min(max(0.0, (now - at).total_seconds() / 3600), lim["fresh_minutes"] / 60)
             pct += pace * hours

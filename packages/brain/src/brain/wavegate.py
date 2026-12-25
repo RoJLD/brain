@@ -97,7 +97,8 @@ def estimate_usd(text: str) -> float | None:
 
 def inputs(q: dict) -> dict:
     """What the projection reads from the last forecast (``usage/quota.json``): its pace (only while it is of the week
-    in force: its reset the week reading's), its % per $ and the median session's cost; None for what is missing."""
+    in force: its reset the week reading's), its % per $ and the median session's cost; None for what is missing. On a
+    machine of several accounts, the pace and the % per $ are those the governor reads (its ``figures``)."""
     status = governor._read_json(paths.brain_home() / "usage" / "quota.json")
     status = status if isinstance(status, dict) else {}
     week, s_resets = q["windows"].get("week"), governor._dt(status.get("resets"))
@@ -105,6 +106,8 @@ def inputs(q: dict) -> dict:
                 and abs(s_resets - governor._dt(week["resets"])) < timedelta(minutes=5))
     pct_h = _field(status, "pace", "pct_h", 0)
     ppu = _field(status, "conversion", "pct_per_usd")
+    if q.get("figures"):   # rates of the reading's account, or the strictest known: whatever window the forecast is of
+        pct_h, ppu, same = q["figures"]["pct_h"], None, True
     return {"pct_h": pct_h if same else None,
             "pct_per_usd": ppu or (1 / q["usd_per_pct"] if q.get("usd_per_pct") else None),
             "median_session_usd": _field(status, "live", "median_session_usd")}
