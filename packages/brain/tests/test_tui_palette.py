@@ -266,8 +266,10 @@ def test_the_palette_goes_to_a_tab_for_real():
         _still(fake)
         found = await _palette(app, pilot)
         await pilot.press(*"go to frontier")
-        await _until(pilot, lambda: found.option_count == 1)  # the search of the whole text, not of its first letters
-        assert found.option_count == 1
+        def alone():   # the search of the whole text, neither its first letters' nor « no matches »
+            return found.option_count == 1 and "Frontier" in str(found.options[0].prompt)
+        await _until(pilot, alone)
+        assert alone()
         await pilot.press("down", "enter")
         await _until(pilot, lambda: app.screen is app.screen_stack[0] and app.tab == "frontier")
         assert app.screen is app.screen_stack[0] and app.tab == "frontier"

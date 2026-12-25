@@ -69,7 +69,10 @@ def _joint(args, projs, led, now) -> int:
     if args.json:
         print(forecast.as_json(res))
     elif args.critical is not None:
-        return _critical([res], None if args.critical == CHAINS else args.critical)
+        code = _critical([res], None if args.critical == CHAINS else args.critical)
+        if away := forecast_joint.away_lines(res):   # the chains are part of the scope's
+            print("\n".join(away), file=sys.stderr)
+        return code
     else:
         print("\n".join(forecast.render(res, args.items) + forecast_joint.lines(res)))
     return 0
@@ -80,6 +83,7 @@ def _each(args, projs, led, now) -> list[dict]:
     out = []
     for p in projs:
         if not p.root.is_dir():
+            print(f"brain forecast {p.name}: its folder is not on this machine", file=sys.stderr)
             continue
         try:
             res = forecast.forecast(p, cost.Ledger(led.rows, [p]) if len(projs) > 1 else led, now, runs=args.runs,
