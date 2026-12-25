@@ -7,7 +7,7 @@ decision premise eval``.
 **The checks** (:func:`evaluate`), an Assumption's ``check`` as research_graph.premises reads it, each to ``holds``,
 ``broken`` or ``unknown`` with its evidence:
 
-- ``v1:node ID in S,S``: the node's status is one of them; a node the store does not hold reads unknown;
+- ``v1:node ID in S,S``: the node's status is one of them; a node no store of the registry holds here reads unknown;
 - ``v1:config KEY OP V``: the value of config.json's KEY, read from its Setting node
   (``cfg:<project>:config:<key>``, brain.settingnodes), else from config.json itself (a store without the settings
   layer); a masked key reads unknown. V is JSON (``true``, ``3``, ``"x"``) or a bare word; ``<``, ``<=``, ``>``,
@@ -21,6 +21,12 @@ decision premise eval``.
   gh missing or refusing: unknown).
 
 A check this engine cannot read (no version, a later version, a malformed body) reads unknown, never broken.
+
+**Another store's node** (:func:`find`): a check or a trigger may name a node another store of the registry holds
+(``brain decision premise add`` takes its id). It is read there, with that store's project: its config.json for a
+Setting, its own check for an Assumption. A node no store on this machine holds reads unknown, and the evidence names
+the projects that are not here: never holds, never broken. Nothing a node of the personal sphere says enters the
+evidence of a project outside it (:func:`_told`): the state is kept, the evidence is ``<id>: read in its own store``.
 
 **What it writes** (``--write``, and ``brain sync`` in a brain's own root; :func:`write`), never anything else:
 
@@ -101,6 +107,7 @@ class Ctx:
     offline: bool = False
     runner: object = None     # (argv, timeout) -> CompletedProcess; gh's
     nodes: dict = field(default_factory=dict)
+    veiled: bool = False     # another store, of the personal sphere, read for a project outside it: a state, no word
     _cache: dict = field(default_factory=dict)
 
     def once(self, key, make):
@@ -121,6 +128,87 @@ def is_day(text: str) -> bool:
 def context(store: Path, root: Path, project: str, today: str = "", offline: bool = False, runner=None) -> Ctx:
     nodes = {nid: n for nid, (_, n) in graph.node_index(store).items()}
     return Ctx(store, Path(root), project, today or date.today().isoformat(), offline, runner, nodes)
+
+
+# --- the registry's other stores ---------------------------------------------------------------------------------
+
+def _pool(ctx: Ctx) -> tuple[list[Ctx], list[str]]:
+    """(the pass's own store and every other store of the registry on this machine, each with its project's root and
+    name, as brain.crossstore sees them; what could not be read: a project not here, a store that does not load).
+    Read once per pass, the first time a check or a trigger names a node its own store does not hold. A store two
+    projects list is the one's whose root holds it: its config.json and its history are that project's. A store of
+    the personal sphere is veiled for a pass of a project outside it (:func:`_told`), and never named as unread."""
+    from . import crossstore, projects
+    failed = (*graph.unreadable(), graph.GraphError)
+
+    def read():
+        pool, unread, seen = [ctx], [], {crossstore._key(ctx.store)}
+        try:
+            reg = projects.seen_from(ctx.root, ctx.store)
+            listed = [(p, s) for p in reg.values() for s in projects.stores_of(p)]
+        except failed:
+            return pool, ["the registry"]
+        veiled = _veil(ctx, reg)
+        for p, store in sorted(listed, key=lambda x: not projects._inside(x[1], x[0].root)):
+            hidden = veiled(p.name, store)
+            label = "a store of the personal sphere" if hidden else f"{p.name}:{crossstore._rel(store, p.root)}"
+            try:
+                _reached(store / "schema.yaml")
+                if not (store / "schema.yaml").is_file():
+                    unread += [] if p.root.is_dir() else [label]   # a project with no store is no gap
+                elif crossstore._key(store) not in seen:
+                    seen.add(crossstore._key(store))
+                    pool.append(context(store, p.root, p.name, ctx.today, ctx.offline, ctx.runner))
+                    pool[-1].veiled = hidden
+            except failed:
+                unread.append(label)
+        for other in pool[1:]:
+            other._cache["pool"] = (pool, unread)
+        return pool, unread
+    return ctx.once("pool", read)
+
+
+def _veil(ctx: Ctx, reg: dict):
+    """(project name, store) -> whether what that store says is kept out of this pass's evidence: a store of the
+    personal sphere (brain.scopes.personal, the one rule of every read across projects), unless the pass's project is
+    in that sphere for certain (brain.scopes.in_personal: ``personal`` says yes to a doubt because it hides, and here
+    that yes would grant). Every other store when the sphere cannot be read (fail closed)."""
+    from . import scopes
+    try:
+        sphere = scopes.personal_sphere(ctx.root, reg)
+        if scopes.in_personal(scopes.load(ctx.root), ctx.project):
+            return lambda name, store: False
+    except (*graph.unreadable(), graph.GraphError):
+        return lambda name, store: True
+    return lambda name, store: name in sphere.names or sphere.holds(store)
+
+
+def _apart(nid: str) -> str:
+    """The evidence of a node of a veiled store: its id, which the premise names already, and nothing it says."""
+    return f"{nid}: read in its own store"
+
+
+def _told(r: Result, nid: str, held: Ctx) -> Result:
+    """``r``, its evidence and value kept out when the store that holds ``nid`` is veiled: the evidence goes to this
+    project's committed records (a DDR, props.evidence and history) and to its alerts."""
+    return Result(r.state, _apart(nid)) if held.veiled else r
+
+
+def find(nid: str, ctx: Ctx) -> tuple[dict | None, Ctx, str]:
+    """(the node ``nid``, the context of the store that holds it, ''): the pass's own store first, else the one other
+    store of the registry that does (an edge may name its nodes, brain.crossstore). (None, ``ctx``, why) when no store
+    read here holds it, or when several do: what it says cannot be told, and never reads as fine."""
+    n = ctx.nodes.get(nid)
+    if n is not None:
+        return n, ctx, ""
+    pool, unread = _pool(ctx)
+    held = [o for o in pool if o is not ctx and nid in o.nodes]
+    if len(held) == 1:
+        return held[0].nodes[nid], held[0], ""
+    if held:
+        return None, ctx, f"{nid}: held by {len(held)} other stores of the registry"
+    gap = f" (not read: {', '.join(unread)})" if unread else ""
+    return None, ctx, f"{nid}: not a node of this store nor of another store of the registry on this machine{gap}"
 
 
 # --- values and comparison ---------------------------------------------------------------------------------------
@@ -197,12 +285,12 @@ def _node_check(rest: str, ctx: Ctx) -> Result:
     nid, _, wanted = rest.partition(" in ")
     nid = nid.strip()
     allowed = [s.strip().strip("\"'") for s in wanted.split(",") if s.strip()]
-    n = ctx.nodes.get(nid)
+    n, held, why = find(nid, ctx)
     if n is None:
-        return Result("unknown", f"{nid}: not a node of this store")
+        return Result("unknown", why)
     status = str(n.get("status") or "")
-    return _verdict(status in allowed, f"{nid} is {status or 'without a status'} (holds in {', '.join(allowed)})",
-                    status)
+    return _told(_verdict(status in allowed, f"{nid} is {status or 'without a status'} (holds in "
+                          f"{', '.join(allowed)})", status), nid, held)
 
 
 def setting(ctx: Ctx, key: str) -> tuple[object, str, bool]:
@@ -211,7 +299,7 @@ def setting(ctx: Ctx, key: str) -> tuple[object, str, bool]:
     nid = settingnodes.node_id(ctx.project, "config", key.split("."))
     n = ctx.nodes.get(nid)
     if n is not None:
-        props = n.get("props") or {}
+        props = _props(n)
         if "value" not in props:
             return None, f"{nid} shows no value (an object or a long list)", False
         return props["value"], nid, True
@@ -278,19 +366,33 @@ def _ledger(what: str, ctx: Ctx) -> tuple[float | None, str]:
 
 
 def _node_prop(what: str, ctx: Ctx) -> tuple[float | None, str]:
-    """``<id>/<prop>``: a node's number."""
+    """``<id>/<prop>``: a node's number. A prop that is no number is said so, its text never copied."""
     nid, _, prop = what.rpartition("/")
-    n = ctx.nodes.get(nid)
-    if not nid or n is None:
-        return None, f"{nid or what}: not a node of this store (node:ID/PROP)"
-    return _number(_props(n).get(prop)), f"{nid} {prop} = {_props(n).get(prop, 'unset')}"
+    n, held, why = find(nid, ctx) if nid else (None, ctx, f"{what}: names no node")
+    if n is None:
+        return None, f"{why} (node:ID/PROP)"
+    raw = _props(n).get(prop)
+    value = _number(raw)
+    if held.veiled:
+        return value, _apart(nid)
+    said = f"= {raw}" if value is not None else "= unset" if raw is None else "is not a number"
+    return value, f"{nid} {prop} {said}"
 
 
 MEASURES = {"probe": _probe, "ledger": _ledger, "node": _node_prop}
 
 
 def measure(name: str, ctx: Ctx) -> tuple[float | None, str]:
-    """A measure's value now and where it comes from; None when it cannot be read (:data:`MEASURES`)."""
+    """A measure's value now and where it comes from; None when it cannot be read (:data:`MEASURES`), or when it is a
+    number of a veiled store: a caller may show or record it (brain.techtriggers)."""
+    source, _, what = name.partition(":")
+    nid = what.rpartition("/")[0]
+    value, said = _measured(name, ctx)
+    return (None if source == "node" and nid and find(nid, ctx)[1].veiled else value), said
+
+
+def _measured(name: str, ctx: Ctx) -> tuple[float | None, str]:
+    """:func:`measure`, the number of a veiled store included: for a state, never shown."""
     source, _, what = name.partition(":")
     if source not in MEASURES or not what:
         return None, f"measure {name!r}: not a source this engine reads (probe:, ledger:cost.Nd, " \
@@ -300,7 +402,7 @@ def measure(name: str, ctx: Ctx) -> tuple[float | None, str]:
 
 def _measure_check(rest: str, ctx: Ctx) -> Result:
     name, op, raw = _split(rest)
-    value, said = measure(name, ctx)
+    value, said = _measured(name, ctx)
     if value is None:
         return Result("unknown", said)
     return _verdict(compare(value, op, float(raw)), f"{said} ({op} {raw})", value)
@@ -344,7 +446,9 @@ def _visibility_check(rest: str, ctx: Ctx) -> Result:
 # --- the pass ----------------------------------------------------------------------------------------------------
 
 def _props(n: dict) -> dict:
-    return n.get("props") or {}
+    """A node's props; {} for one whose props are no mapping: its own store's check says so, and no pass stops on it."""
+    p = n.get("props")
+    return p if isinstance(p, dict) else {}
 
 
 def assumptions(ctx: Ctx, only: str = "") -> list[dict]:
@@ -384,9 +488,9 @@ def _number_of(nid: str, ctx: Ctx) -> tuple[float | None, str]:
     """A target's number: an Assumption's measure, read now, else a Setting's value or a node's props.value. A
     measure check wins over props.value: ``brain tech measure --write`` records a limit's value there, a snapshot
     of its day that a live read must not take for the measure (review of #464); a measure that cannot be read now
-    (a malformed check or a later engine's included) reads unknown, never the snapshot."""
-    n = ctx.nodes.get(nid) or {}
-    p = _props(n)
+    (a malformed check or a later engine's included) reads unknown, never the snapshot. ``ctx``: the store's that
+    holds it."""
+    p = _props(ctx.nodes.get(nid) or {})
     check, rp = str(p.get("check") or "").strip(), premises.rp()
     version = rp.check_version(check)
     body = check.split(":", 1)[1].strip() if version is not None else ""
@@ -394,7 +498,7 @@ def _number_of(nid: str, ctx: Ctx) -> tuple[float | None, str]:
         problem = rp.check_problem(check) if version == rp.CHECK_V else f"a v{version} check, of a later engine: not read"
         if problem:
             return None, f"{nid}: {problem}"
-        return measure(_split(body[len("measure"):])[0], ctx)
+        return _measured(_split(body[len("measure"):])[0], ctx)
     if "value" in p and _number(p["value"]) is not None:
         return _number(p["value"]), f"{nid} = {p['value']}"
     return None, f"{nid}: no number (a Setting's value, props.value, or a measure check)"
@@ -403,8 +507,6 @@ def _number_of(nid: str, ctx: Ctx) -> tuple[float | None, str]:
 def _revisit(e: dict, ctx: Ctx, statuses: dict[str, str]) -> Result:
     when = str((e.get("props") or {}).get("when") or "")
     to = e["to"]
-    n = ctx.nodes.get(to)
-    status = statuses.get(to) or str((n or {}).get("status") or "")
     if not premises.rp().when_known(when):
         return Result("unknown", f"when {when!r}: not of v1, not evaluated")
     if when == "judgement":
@@ -412,13 +514,17 @@ def _revisit(e: dict, ctx: Ctx, statuses: dict[str, str]) -> Result:
     if when.startswith("after:"):
         day = when[6:]
         return _verdict(ctx.today < day, f"today {ctx.today}, after {day}")
+    n, held, why = find(to, ctx)
     if n is None:
-        return Result("unknown", f"{to}: not a node of this store")
+        return Result("unknown", why)
     if when in STATUS_WHENS:
-        return _verdict(status not in STATUS_WHENS[when], f"{to} is {status or 'without a status'}")
-    if when.startswith(("above:", "below:")):
-        return _crossed(to, when, ctx)
-    return _changed(e, to, ctx)   # the last when of v1
+        status = statuses.get(to) or str(n.get("status") or "")
+        r = _verdict(status not in STATUS_WHENS[when], f"{to} is {status or 'without a status'}")
+    elif when.startswith(("above:", "below:")):
+        r = _crossed(to, when, held)
+    else:
+        r = _changed(e, to, ctx, held)   # the last when of v1
+    return _told(r, to, held)
 
 
 STATUS_WHENS = {"done": CLOSED, "wave-closed": ("reached",), "published": PUBLISHED}
@@ -434,15 +540,19 @@ def _crossed(to: str, when: str, ctx: Ctx) -> Result:
     return _verdict(not crossed, f"{said} ({when})", value)
 
 
-def _changed(e: dict, to: str, ctx: Ctx) -> Result:
+def _changed(e: dict, to: str, ctx: Ctx, held: Ctx) -> Result:
+    """``changed``: the Setting's value now against the one of the source's day, in the config.json of the project
+    whose store holds it (``held``)."""
     from . import revisit, settingnodes
     sid = settingnodes.parse_id(to)
     if not sid or sid[1] != "config":
         return Result("unknown", f"changed: read for a config.json Setting only ({to} is not one)")
+    if held is not ctx and sid[0] != held.project:   # never judged on another project's history
+        return Result("unknown", f"changed: {to} is {sid[0]}'s setting, held by a store of {held.project}")
     day = _source_day(e["from"], ctx.nodes.get(e["from"]) or {})
     if not day:
         return Result("unknown", f"changed: {e['from']} has no day (an ADR's, or props.created)")
-    hist = ctx.once("config-history", lambda: revisit.ConfigHistory(ctx.root))
+    hist = held.once("config-history", lambda: revisit.ConfigHistory(held.root))
     if not hist.versions:
         return Result("unknown", "changed: no git history of config.json here")
     t = hist.changed(".".join(sid[2]), day)
@@ -451,22 +561,31 @@ def _changed(e: dict, to: str, ctx: Ctx) -> Result:
 
 def _rests(e: dict, ctx: Ctx, statuses: dict[str, str]) -> Result | None:
     """A rests_on edge's state, None when it is not one this engine reads (any node but an Assumption, or a Setting
-    with ``holds``)."""
+    with ``holds``). One of these that no store read here holds, known by its id, is unknown with the reason. Another
+    store's checkable Assumption is evaluated now with that store's own project, as that store's pass would."""
     from . import settingnodes
     to, p = e["to"], e.get("props") or {}
-    n = ctx.nodes.get(to) or {}
+    read = settingnodes.parse_id(to) and "holds" in p
+    n, held, why = find(to, ctx)
+    if n is None:
+        return Result("unknown", why) if read or to.startswith(premises.rp().ASM_PREFIX) else None
     if n.get("type") == premises.ASSUMPTION:
-        status = statuses.get(to) or premises.rp().assumption_status(n)
-        if status == "unknown":
-            return Result("unknown", f"{to} is unknown")
-        return _verdict(status != "broken", f"{to} is {status}")
-    sid = settingnodes.parse_id(to)
-    if sid and n and "holds" in p:
-        if "value" not in _props(n):
-            return Result("unknown", f"{to} shows no value")
-        v = _props(n)["value"]
-        return _verdict(compare(v, "==", parse_value(p["holds"])), f"{to} = {_show(v)} (holds {p['holds']})", v)
-    return None
+        if to not in statuses and held is not ctx:
+            statuses = {a["id"]: a["status"] for a in held.once(("assumption", to), lambda: assumptions(held, to))}
+        status = statuses.get(to) or premises.rp().assumption_status({**n, "props": _props(n)})
+        return _told(_verdict(None if status == "unknown" else status != "broken", f"{to} is {status}"), to, held)
+    return _told(_rests_setting(to, _props(n), str(p["holds"])), to, held) if read else None
+
+
+def _rests_setting(to: str, props: dict, holds: str) -> Result:
+    """A Setting's value against what the premise holds; a masked one, or one that shows no value, is unknown."""
+    from . import configset
+    if "value" not in props:
+        return Result("unknown", f"{to} shows no value")
+    v = props["value"]
+    if v == configset.MASK:
+        return Result("unknown", f"{to}: masked")
+    return _verdict(compare(v, "==", parse_value(holds)), f"{to} = {_show(v)} (holds {holds})", v)
 
 
 def triggers(ctx: Ctx, statuses: dict[str, str], only: str = "") -> list[dict]:

@@ -164,6 +164,80 @@ def test_a_cited_node_that_a_generator_took_over_is_not_removed(repo, make_repo)
                                                                                                      "docs/other.md"]
 
 
+def test_a_cited_node_a_generator_handed_back_is_not_created(repo, make_repo):
+    """wi-brain-doc-stale-removed-node: a node that only moves from a generated file to a hand file is no change."""
+    work, gen = "notes/graph/nodes/work.yaml", "notes/graph/nodes/_generated_projects.yaml"
+    only_a = "".join(x for x in WORK.splitlines(True) if "wi-b" not in x)
+    line_b = next(x for x in WORK.splitlines(True) if "wi-b" in x)
+    guide = FILES["docs/guide.md"] + "\nwritten while a generator held wi-b\n"
+    base = make_repo.commit(repo, {work: only_a, gen: line_b, "docs/guide.md": guide}, D2)
+    new = make_repo.commit(repo, {work: WORK, gen: "# none\n"}, D3)
+    cat = _cat(repo)
+    assert _stale(cat, "docs/guide.md") == []
+    assert docsgraph.reread(repo, "notes/graph", base, new, {work, gen}, cat) == []
+    new = make_repo.commit(repo, {work: WORK.replace('title: "B"', 'title: "B2"')}, D3)   # changed as it moved
+    cat = _cat(repo)
+    assert _stale(cat, "docs/guide.md") == ["doc:me:docs/guide.md::usage"]
+    assert [x["unit"] for x in docsgraph.reread(repo, "notes/graph", base, new, {work, gen}, cat)] == ["docs/guide.md"]
+
+
+def test_a_removed_node_is_named_until_the_doc_is_re_read(repo, make_repo):
+    """wi-brain-doc-stale-removed-node: brain sync drops the citation of a node the store no longer has; the doc still
+    names it: a warning of brain check from then on."""
+    usage = "doc:me:docs/guide.md::usage"
+    only_a = "".join(x for x in WORK.splitlines(True) if "wi-b" not in x)
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": only_a}, D2)
+    assert _stale(_cat(repo), "docs/guide.md") == [usage] and _removed_warnings(repo) == []   # said once
+    synced = "".join(x for x in GEN_EDGES.splitlines(True) if "from: wi-b" not in x)
+    make_repo.commit(repo, {"notes/graph/edges/_generated_links.yaml": synced}, D2)
+    assert _stale(_cat(repo), "docs/guide.md") == []
+    assert _removed_warnings(repo) == ["doc.stale: docs/guide.md § Usage: names wi-b, removed from the store after its "
+                                       "last commit (2026-10-01): re-read it"]
+    make_repo.commit(repo, {"docs/guide.md": FILES["docs/guide.md"].replace("wi-b", "wi-bb, not a node")}, D3)
+    assert _removed_warnings(repo) == []
+
+
+def test_the_removed_nodes_of_a_doc_are_one_warning(repo, make_repo):
+    """brain check says one doc.stale line per doc, however many of its sections name them."""
+    guide = "# Guide\n\n## Intro\n\nwi-b\n\n## Usage\n\nwi-a and wi-b\n"
+    make_repo.commit(repo, {"docs/guide.md": guide, "docs/other.md": "No heading: wi-a\n"}, D2)
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": "# none left\n",
+                            "notes/graph/edges/_generated_links.yaml": "# none\n"}, D3)
+    end = "removed from the store after its last commit (2026-10-02): re-read it"
+    assert sorted(_removed_warnings(repo)) == [
+        f"doc.stale: docs/guide.md § Intro (+1): names wi-a, wi-b, {end}",
+        f"doc.stale: docs/other.md § docs/other.md: names wi-a, {end}"]
+
+
+def _removed_warnings(repo):
+    return [w for w in _cat(repo).warnings if "removed from the store" in w]
+
+
+def test_a_node_moved_to_another_store_is_not_removed_and_the_view_never_depends_on_it(repo, make_repo, tmp_path,
+                                                                                       monkeypatch):
+    only_a = "".join(x for x in WORK.splitlines(True) if "wi-b" not in x)
+    synced = "".join(x for x in GEN_EDGES.splitlines(True) if "from: wi-b" not in x)
+    other = tmp_path / "other" / "notes" / "graph"
+    (other / "nodes").mkdir(parents=True)
+    (other / "schema.yaml").write_text(SCHEMA, encoding="utf-8")
+    (other / "nodes" / "work.yaml").write_text(next(x for x in WORK.splitlines(True) if "wi-b" in x), encoding="utf-8")
+    reg = tmp_path / "projects.yaml"
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    make_repo.commit(repo, {"notes/graph/nodes/work.yaml": only_a, "notes/graph/edges/_generated_links.yaml": synced},
+                     D2)
+    reg.write_text(f"me: {{root: {repo.as_posix()}}}\n", encoding="utf-8")
+    views = {docsgraph.render(_cat(repo))}
+    assert len(_removed_warnings(repo)) == 1
+    reg.write_text(f"me: {{root: {repo.as_posix()}}}\nother: {{root: {other.parents[1].as_posix()}}}\n",
+                   encoding="utf-8")
+    views.add(docsgraph.render(_cat(repo)))
+    assert _removed_warnings(repo) == []
+    reg.write_text("me: [unclosed\n", encoding="utf-8")   # a registry that does not load hides nothing
+    views.add(docsgraph.render(_cat(repo)))
+    assert len(_removed_warnings(repo)) == 1
+    assert len(views) == 1   # the committed view is the same on a machine without the other project
+
+
 def test_an_entry_that_does_not_load_counts_as_changed_when_its_text_did():
     assert docsgraph.changed("- {id: a, status: [", "- {id: a, status: [x") is True
     assert docsgraph.changed("- {id: a, status: [", "- {id: a, status: [") is False

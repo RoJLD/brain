@@ -29,6 +29,8 @@ BACKTICK = re.compile(r"`([^`\s]+)`")
 TICK_DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
 FILE_EXTS = {"py", "md", "yaml", "yml", "json", "jsonl", "toml", "txt", "csv", "parquet", "ps1", "psd1", "psm1",
              "sh", "bat", "cmd", "ipynb", "html", "log", "lock", "cfg", "ini", "exe"}
+LOG_ENTRY = re.compile(r"(?i)(?:adr|sdr)-\d{4}-\d{2}-\d{2}[\w.-]*\.md")   # an entry of a decision log's own folder
+ENTRY_HEAD = re.compile(r"(?i) {0,3}##\s+(?:\d{4}-\d{2}-\d{2}\b|(?:adr|sdr)-\d+\b.*\b\d{4}-\d{2}-\d{2}\b)")   # an entry in a log
 EXTERNAL = re.compile(r"https?://(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org)/[\w.-]+/([\w.-]+)")
 
 
@@ -222,7 +224,8 @@ def _repo_tokens(p: projects.Project, cfgs: list[projects.Repo]) -> set[str] | N
 def measure(p: projects.Project, cfgs: list[projects.Repo], trees: dict[str, inventory.Tree],
             only: set[str] | None = None, layered: set[str] | None = None,
             extra_dirs: dict[str, set] | None = None, linked: dict | None = None,
-            featured: bool | None = None, coverage: dict | None = None, stale: bool = True) -> dict:
+            featured: bool | None = None, coverage: dict | None = None, stale: bool = True,
+            bases: dict[str, inventory.Tree] | None = None) -> dict:
     """Every check on every repo of ``p`` that has a tree (its findings only for the repos in ``only`` when given):
     the project's result, as the JSON output carries it. ``layered``: the repos whose store has a code layer, given
     by the trend from today's measure (a layer added since then is a rule of today, not a rise of the debt);
@@ -232,7 +235,8 @@ def measure(p: projects.Project, cfgs: list[projects.Repo], trees: dict[str, inv
     ``extra_dirs``: more top-level folders whose paths a doc names are checked (the scout passes the base tree's, so
     a folder a change empties still has its dead references). ``stale``: waive.stale measured (the trend turns it
     off: today's waive globs against a past week's tree would count a file added since as a stale glob then, and its
-    fix as a fall of the debt)."""
+    fix as a fall of the debt). ``bases``: the tree each repo is changed from (the scout's), which tells a dead
+    reference the change itself writes in a decision log from the log's history (:func:`_history`)."""
     moved = _moved(p)
     registered = _repo_tokens(p, cfgs)   # before the filter: a repo of the project not cloned here is registered
     cfgs = [c for c in cfgs if c.name in trees]
@@ -257,7 +261,7 @@ def measure(p: projects.Project, cfgs: list[projects.Repo], trees: dict[str, inv
         ctx = {"rf": facts[c.name], "idx": idx, "store": linked.get(c.name), "cache": {}, "cfg": c,
                "features": feats["features"], "trees": trees, "project": p, "moved": moved, "stale": stale,
                "flabel": feats["flabel"], "fhome": feats["fhome"], "fpublic": feats["fpublic"],
-               "fstrict": feats["fstrict"], "coverage": coverage.get(c.name),
+               "fstrict": feats["fstrict"], "coverage": coverage.get(c.name), "base": (bases or {}).get(c.name),
                "mod_ev": {path: v for (r, path), v in mod_evidence.items() if r == c.name}}
         out_repos.append(_repo_result(c, facts[c.name], idx, tops, mod_evidence, facts, refs.dangling.get(c.name, []),
                                       sorted(set(refs.unregistered.get(c.name, []))), refs.covered, layered,
@@ -538,6 +542,98 @@ def _readme_checks(r: _Repo) -> list[dict]:
     return found
 
 
+def _log_docs(p: projects.Project, repo: Path, t: inventory.Tree) -> dict[str, bool]:
+    """The files of the tree that are the project's declared decision logs (projects.yaml ``decisions:``, else its
+    default), and whether the whole file is one entry: each log, and the dated files of its own folder
+    (``docs/decisions/adr-2026-01-02-x.md`` beside ``docs/decisions.md``). Any other page is a living one, that
+    folder's README included."""
+    out: dict[str, bool] = {}
+    for log in p.decision_logs:
+        rel = _rel(log, repo)
+        if rel is not None:
+            folder = posixpath.splitext(rel)[0]
+            out.update({f: True for f in t.files
+                        if posixpath.dirname(f) == folder and LOG_ENTRY.fullmatch(posixpath.basename(f))})
+            out.update({rel: False} if t.has(rel) else {})
+    return out
+
+
+def _log_parts(text: str, whole: bool) -> tuple[list[str], list[str]]:
+    """(the lines of a decision log outside its entries, the lines of its entries). An entry starts at a dated heading
+    (:data:`ENTRY_HEAD`) and ends at the next heading of level 1 or 2; a log's preamble, or a page declared as a log
+    that holds no dated entry, is living text. ``whole``: the file is one entry."""
+    living, dated, inside, fence = [], [], whole, False
+    for line in text.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence and not whole and re.match(r" {0,3}##?\s", line):
+            inside = bool(ENTRY_HEAD.match(line))
+        (dated if inside else living).append(line)
+    return living, dated
+
+
+def _named_refs(text: str, moved: list) -> set[str]:
+    """What a doc's text names, each as a doc.dead-ref unit says it after its ``#``: its paths, its ``-m`` modules and
+    the prefixes the table of moves says moved."""
+    return ({m.group(1) for m in DOC_PATH.finditer(text)} | {f"-m {m}" for m in inventory.DASH_M.findall(text)}
+            | {m.old for _, _, m in moves.scan_text("", text, moved)})
+
+
+def _was_there(r: _Repo, base: inventory.Tree, d: str, ref: str) -> bool:
+    """Whether the base's tree had what the doc ``d`` names: a path (from the root or beside the doc), a folder the
+    table of moves says moved, or a module ``python -m`` ran (the base's module index)."""
+    if ref.startswith("-m "):
+        c = r.c
+        then = inventory.collect(base, c.name, c.lang, c.roots, c.waive)
+        return inventory.Index.build({**r.facts, r.name: then}).module_file(ref[3:], main=True) is not None
+    return (base.has(ref) or base.has(inventory._norm(f"{posixpath.dirname(d)}/{ref}"))
+            or any(f.startswith(ref.rstrip("/") + "/") for f in base.files))
+
+
+def _history(r: _Repo, found: list[dict]) -> list[dict]:
+    """doc.dead-ref findings, those of a decision log's entries (:func:`_log_docs`, :func:`_log_parts`) told as info:
+    an entry is never rewritten, so it still names a file that moved since, and no change can fix it
+    (wi-brain-scout-dead-ref-append-only). Still a finding (:func:`_to_fix`): what the log names outside its entries,
+    and what the change itself writes in one, which can still be corrected."""
+    ctx = r.ctx or {}
+    p = ctx.get("project")
+    logs = _log_docs(p, r.c.path, r.t) if p is not None and found else {}
+    hit = {f["unit"].split("#", 1)[0] for f in found} & set(logs)
+    old = _base_lines(r, ctx.get("base")) if hit else set()
+    dead = {f["unit"].partition("#")[2] for f in found}
+    kept = {d: _to_fix(r, d, logs[d], dead, old) for d in hit}
+    out = []
+    for f in found:
+        d, _, ref = f["unit"].partition("#")
+        if d in kept and ref not in kept[d]:
+            f = {**f, "severity": "info", "fix": "", "why": f"{f['why']} (a decision log: history, not to fix)"}
+        out.append(f)
+    return out
+
+
+def _base_lines(r: _Repo, base: inventory.Tree | None) -> set[str]:
+    """The lines the base's decision logs held, and those of its docs the change removes (a log renamed): a line of a
+    log found there is no new one, wherever the change put it."""
+    if base is None:
+        return set()
+    gone = {f for f in base.files if f.endswith(".md") and not r.t.has(f)}
+    docs = gone | set(_log_docs(r.ctx["project"], r.c.path, base))
+    return {line for d in docs for line in (base.text(d) or "").splitlines()}
+
+
+def _to_fix(r: _Repo, d: str, whole: bool, dead: set[str], old: set[str]) -> set[str]:
+    """The ``dead`` references of the decision log ``d`` that can still be corrected: outside its entries, and, given
+    the tree the change starts from, on a line the change writes in one (not in ``old``), unless the base had what it
+    names."""
+    base, moved = r.ctx.get("base"), r.ctx.get("moved") or []
+    living, dated = _log_parts(r.t.text(d) or "", whole)
+    out = _named_refs("\n".join(living), moved) & dead
+    if base is not None:
+        new = _named_refs("\n".join(x for x in dated if x not in old), moved) & dead
+        out |= {ref for ref in new if not _was_there(r, base, d, ref)}
+    return out
+
+
 def _dash_m_refs(r: _Repo, d: str, line: str, seen: set) -> list[dict]:
     """doc.dead-ref for each ``-m <dotted>`` of a doc line that names no module (or a package with no __main__.py) of
     the project's top-level packages."""
@@ -604,19 +700,21 @@ def _path_refs(r: _Repo, d: str, line: str, seen: set, paths: _Paths) -> list[di
 
 
 def _doc_dead_refs(r: _Repo) -> list[dict]:
-    """doc.dead-ref: the ``-m`` lines and the paths each doc names that do not exist, once per doc."""
+    """doc.dead-ref: the ``-m`` lines and the paths each doc names that do not exist, once per doc; info in a decision
+    log (:func:`_history`)."""
     found, paths = [], _Paths.of(r)
     for d in r.docs():
         seen: set = set()
         for line in (r.t.text(d) or "").splitlines():
             found += _dash_m_refs(r, d, line, seen)
             found += _path_refs(r, d, line, seen, paths)
-    return found
+    return _history(r, found)
 
 
 def _moved_dead_refs(r: _Repo) -> list[dict]:
-    """doc.dead-ref for the prefixes config.json's table of moves says moved (:func:`_moved_refs`)."""
-    return _moved_refs(r.name, r.t, r.docs(), (r.ctx or {}).get("moved") or [])
+    """doc.dead-ref for the prefixes config.json's table of moves says moved (:func:`_moved_refs`); info in a decision
+    log (:func:`_history`)."""
+    return _history(r, _moved_refs(r.name, r.t, r.docs(), (r.ctx or {}).get("moved") or []))
 
 
 def _dangling_refs(r: _Repo) -> list[dict]:

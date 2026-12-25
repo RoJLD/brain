@@ -10,7 +10,7 @@ from pathlib import Path
 from . import feature_coverage, features, graph, inventory, langs, links, projects, readme, standards
 from .mergedriver import HEAD_LINES
 
-RULESET = 14   # 2: doc.links and test.links measured (wi-brain-doc-test-links); 3: features.md and feature.links
+RULESET = 15   # 2: doc.links and test.links measured (wi-brain-doc-test-links); 3: features.md and feature.links
 #               (wi-brain-feature-matrix); 4: test.coverage measured (wi-brain-test-coverage) and feature.tests
 #               (wi-brain-test-links-auto); 5: cmd.registry (wi-brain-cli-registry); 6: feature.coverage, info in
 #               the full audit, NEW in the scout for an added command or module (wi-brain-audit-feature-coverage); 7: the scout's norm lints
@@ -26,7 +26,9 @@ RULESET = 14   # 2: doc.links and test.links measured (wi-brain-doc-test-links);
 #               12: doc.dead-ref for a doc line naming a prefix config.json moved: says moved
 #               (wi-brain-moved-paths); 13: waive.stale, a repo's waive glob that matches no file of its tree
 #               (wi-brain-engine-debt, batch 2); 14: features.md on a repo rendered from another repo's store,
-#               the coverage figures masked and P2 when behind its Feature rows (wi-brain-engine-debt, batch 6)
+#               the coverage figures masked and P2 when behind its Feature rows (wi-brain-engine-debt, batch 6);
+#               15: doc.dead-ref is info in the dated entries of a declared decision log, which are never rewritten,
+#               but for one the change itself writes (wi-brain-scout-dead-ref-append-only)
 # the scout's calibration (wi-brain-scout-rule, design section 8: fewer than 10 % wrong per check; the numbers are in
 # the journal and on the item); a detection change that the numbers do not cover clears it until measured again
 CALIBRATED = ("2026-11-02 (83 flagged units checked by hand over brain audit --all and --diff on 50 merges, 2 wrong; "
@@ -48,7 +50,8 @@ class Check:
 CHECKS = {c.id: c for c in (
     Check("readme.exists", "P0", "new+left", "a tracked root README.md with 10 non-blank lines or more"),
     Check("doc.dead-ref", "P0", "new+left", "a doc names a module (-m) or a repo file that does not exist (a "
-          "page of the technical reference aside), or a prefix config.json's table of moves says moved"),
+          "page of the technical reference aside), or a prefix config.json's table of moves says moved; info in a "
+          "dated entry of a decision log the project declares, never rewritten"),
     Check("coderef.dangling", "P0", "new+left", "an active CodeRef points at a missing file or symbol, or at a repo "
           "no project of the registry registers"),
     Check("test.module", "class", "new+left", "a Python module with no test evidence"),
