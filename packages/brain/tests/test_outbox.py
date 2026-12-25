@@ -8,7 +8,7 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from brain import alerts, net, notify, outbox, projects, quiet
+from brain import alerts, net, notify, outbox, paths, projects, quiet
 from test_notify import ENV, LEVELS, _cfg, _msg
 
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
@@ -326,3 +326,148 @@ def test_a_pointer_that_never_leaves_is_given_up_and_said(tmp_path, monkeypatch,
         t += timedelta(seconds=outbox.CAP_S)
         lines = notify.replay({"demo": demo}, now=t)
     assert lines and lines[0].startswith("outbox: gave up notify") and outbox.pending() == {}
+
+
+# --- a project that left the registry (wi-brain-notify-outbox-unknown-project) ---
+
+def _registry_of(tmp_path, text):
+    (tmp_path / "brain" / "projects.yaml").write_text(text, encoding="utf-8")
+
+
+def _demo_as(tmp_path, monkeypatch, entry):
+    """A message of ``demo`` in the outbox, then the registry where ``entry`` stands for demo; the pass of what is
+    left of it."""
+    cfg = _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    kept = (tmp_path / "brain" / "projects.yaml").read_text(encoding="utf-8")
+    assert notify.send(cfg, _msg(title="Missed pass", key="k1"), now=NOW).queued
+    _registry_of(tmp_path, entry + kept.partition("other:")[1] + kept.partition("other:")[2])
+    return kept
+
+
+def test_a_message_whose_project_left_the_registry_is_given_up_and_said(tmp_path, monkeypatch, flaky):
+    _demo_as(tmp_path, monkeypatch, "")
+    flaky.up, t = True, NOW
+    for n in range(outbox.MAX_TRIES):
+        t += timedelta(seconds=outbox.CAP_S)
+        (line,) = notify.replay(projects.load(), now=t)
+        assert "'demo'" in line and "registry" in line
+        assert n == outbox.MAX_TRIES - 1 or "not sent" in line and "next try" in line
+    assert line.startswith("outbox: gave up notify") and outbox.pending() == {} and flaky.posts == []
+
+
+def test_the_pass_of_one_project_counts_no_try_for_another_registered_one(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    notify.send(notify.config(projects.get("demo")), _msg(key="k1"), now=NOW)
+    for hours in (1, 24, 24 * 30):
+        assert notify.replay({"other": projects.get("other")}, now=NOW + timedelta(hours=hours)) == []
+    assert [e["tries"] for e in outbox.pending().values()] == [0]
+
+
+@pytest.mark.parametrize("broken", ["demo: [", ""])
+def test_a_registry_that_does_not_load_or_is_not_there_gives_nothing_up(tmp_path, monkeypatch, flaky, broken):
+    """A file being edited, a checkout moved: it says nothing of the project."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    other = projects.get("other")
+    notify.send(notify.config(projects.get("demo")), _msg(key="k1"), now=NOW)
+    _registry_of(tmp_path, broken)
+    for i in range(outbox.MAX_TRIES + 2):
+        assert notify.replay({"other": other}, now=NOW + timedelta(days=1, hours=i)) == []
+    assert [e["tries"] for e in outbox.pending().values()] == [0]
+
+
+def test_a_project_that_comes_back_sends_what_waited(tmp_path, monkeypatch, flaky):
+    kept = _demo_as(tmp_path, monkeypatch, "")
+    flaky.up = True
+    assert "not sent" in notify.replay(projects.load(), now=NOW + timedelta(hours=1))[0]
+    _registry_of(tmp_path, kept)
+    assert notify.replay(projects.load(), now=NOW + timedelta(hours=9))[0].startswith("outbox: sent notify")
+    assert [p["title"] for p in flaky.posts] == ["[demo error] Missed pass"]
+
+
+LAB = "    channels:\n      ntfy: {type: ntfy, server: https://ntfy.sh, topic_env: T_TOPIC}\n" + ONLY_NTFY
+
+
+@pytest.mark.parametrize("gone", ["", "demo: {title: Demo, status: merged, lineage: [{merged_into: lab, at: "
+                                      "2026-11-01, adr: adr-x}]}\n"])
+def test_a_renamed_or_merged_project_s_message_leaves_under_its_new_id(tmp_path, monkeypatch, flaky, gone):
+    alias = "" if gone else "  aliases: [demo]\n"
+    _demo_as(tmp_path, monkeypatch, f"{gone}lab:\n  root: ../lab\n{alias}  notify:\n{LAB}")
+    flaky.up, reg = True, projects.load()
+    assert notify.replay({"other": reg["other"]}, now=NOW + timedelta(hours=1)) == []   # lab's pass sends it
+    assert [e["tries"] for e in outbox.pending().values()] == [0]
+    assert notify.replay(reg, now=NOW + timedelta(hours=1))[0].startswith("outbox: sent notify")
+    assert [p["title"] for p in flaky.posts] == ["[lab error] Missed pass"] and outbox.pending() == {}
+
+
+@pytest.mark.parametrize("queued, sent, leaves", [(0, 30, False), (30, 0, True)])
+def test_a_resolved_message_of_the_old_id_does_not_follow_a_newer_one_of_the_new(tmp_path, monkeypatch, flaky, queued,
+                                                                                 sent, leaves):
+    """The alert is open again under the new id: the last word said it was closed."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    demo = notify.config(projects.get("demo"))
+    _registry_of(tmp_path, f"lab:\n  root: ../lab\n  aliases: [demo]\n  notify:\n{LAB}")
+    lab = notify.config(projects.get("lab"))
+
+    def old():
+        flaky.up = False
+        assert notify.send(demo, _msg(key="k1", body="resolved: web is down"), now=NOW + timedelta(minutes=queued)).queued
+
+    def new():
+        flaky.up = True
+        msg = notify.Message("lab", "error", "web is down", host="pc", key="k1", source="alerts")
+        assert notify.send(lab, msg, now=NOW + timedelta(minutes=sent)).status == "delivered"
+    for step in (old, new) if queued < sent else (new, old):
+        step()
+    flaky.up = True
+    (line,) = notify.replay(projects.load(), now=NOW + timedelta(hours=9))
+    assert outbox.pending() == {} and len(flaky.posts) == (2 if leaves else 1) and ("replaced: " in line) != leaves
+
+
+def test_only_a_message_that_left_replaces_the_one_of_the_old_id(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    demo = notify.config(projects.get("demo"))
+    notify.send(demo, _msg(key="k1"), now=NOW)
+    ((_, entry),) = outbox.pending().items()
+    late = NOW + timedelta(minutes=5)
+    notify.send(demo, notify.Message("lab", "error", "x", key="k1"), now=late, queue=False)   # the channel is down
+    assert not notify._newer("lab", "k1", entry["payload"], late)
+    flaky.up = True
+    notify.send(demo, notify.Message("lab", "error", "x", key="k1"), now=late, queue=False)
+    assert notify._newer("lab", "k1", entry["payload"], late)
+    assert not notify._newer("lab", "k1", {"key": "k1"}, late)   # not in the outbox: its time is not known
+
+
+def test_a_pointer_of_a_renamed_project_goes_with_its_new_id_and_names_none(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    notify.decision(projects.get("demo"), DIARY)
+    _registry_of(tmp_path, f"lab:\n  root: ../lab\n  aliases: [demo]\n  notify:\n{LAB}")
+    late = datetime.now(timezone.utc) + timedelta(hours=1)
+    quiet.start(timedelta(hours=2))
+    assert notify.replay(projects.load(), now=late)[0].endswith("(held)")
+    assert [(r["project"], r["via"]) for r in quiet.held()] == [("", "lab")]   # its sum-up finds the project
+
+
+def test_a_pointer_that_names_nobody_and_that_no_project_can_send_is_given_up(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    old = notify.Message("", "critical", notify.POINTER[1], notify.POINTER[0], "", DIARY["id"], host="")
+    outbox.put("notify", "old", notify._fields(old, None), now=NOW)   # no route at critical in the whole registry
+    t = NOW
+    for _ in range(outbox.MAX_TRIES):
+        t += timedelta(seconds=outbox.CAP_S)
+        lines = notify.replay(projects.load(), now=t)
+    assert lines and lines[0].startswith("outbox: gave up notify old") and outbox.pending() == {}
+
+
+def test_the_command_reads_the_registry_it_was_given(tmp_path, monkeypatch, flaky):
+    """The pass of a root's registry: a project it holds is not one that left, whatever the machine's own says."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    notify.send(notify.config(projects.get("demo")), _msg(key="k1"), now=NOW)
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    machine = tmp_path / "machine"   # what this machine's pointer names: a registry that holds no demo
+    machine.mkdir()
+    (machine / "projects.yaml").write_text("other:\n  root: ../other\n", encoding="utf-8")
+    monkeypatch.setattr(paths, "pointer_root", lambda: machine)
+    assert set(projects.load()) == {"other"}
+    mine = projects.load(tmp_path / "brain")
+    alerts.notify_pass({"projects": []}, {"other": mine["other"]}, now=NOW + timedelta(hours=1), root=tmp_path / "brain")
+    assert [e["tries"] for e in outbox.pending().values()] == [0]

@@ -47,7 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import (alerts, audit, chain, codeindex, config, cost, forecast, graph, notes, projects, quiet, quota, records,
-               resume, stacks, usage)
+               resume, stackreads, stacks, usage)
 
 STATUS_ORDER = ("todo", "doing", "blocked", "done", "dropped")
 QUICK = "skipped (--quick)"
@@ -256,7 +256,7 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
             audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None, sched=sched, watched=watched,
             checkout_rows=rows("checkouts"), last_open=(last.get(p.name) or {}).get("open"),
             branch_rows=rows("branches"), premise_rows=rows("premises"), child_rows=rows("children"),
-            ready_rows=rows("ready"), failed=_failed(out))
+            ready_rows=rows("ready"), failed=_failed(out), bad_stacks=getattr(stack_reg, "bad", {}).get(p.name, ""))
     except alerts.AlertsError as exc:
         return {"error": str(exc)}
     d = alerts.summary(found, (last.get(p.name) or {}).get("last_pass"))
@@ -301,8 +301,11 @@ def probed(p: projects.Project, stack_reg, index, checkouts: alerts.Checkouts | 
     each read once, carried by one project) and its repos' unmerged idle branches (brain.alerts.branch_rows, the same
     scope); ``stack_reg`` and ``index`` as ``_probes`` reads them. brain status, brain alerts and the cockpit's probe
     all read them here."""
+    bad = getattr(stack_reg, "bad", {})   # brain.stackreads: the projects whose stacks could not be read
     return {"stacks": ({"error": str(stack_reg)} if isinstance(stack_reg, Exception)
-                       else stacks_of(p, stack_reg or {})),
+                       else {"error": bad[p.name]} if p.name in bad
+                       else [{**r, "why": f"{r['why']}; {stackreads.UNSURE}"} if bad and r["state"] == "OFF" else r
+                             for r in stacks_of(p, stack_reg or {})]),
             "code_index": ({"error": str(index)} if isinstance(index, Exception)
                            else code_index_of(p, *index) if index and index[0] else []),
             "checkouts": alerts.checkout_rows(p, checkouts),   # a dirty main checkout (wi-brain-main-checkout-clean)
@@ -322,11 +325,14 @@ def _probes(root: Path | None, quick: bool) -> tuple:
     if quick:
         return None, None
     try:
-        stack_reg = stacks.load(root)
+        stack_reg = stackreads.load(root)
     except stacks.StackError as exc:
         stack_reg = exc
+    bad = getattr(stack_reg, "bad", {})
+    if bad and not any(s.index for s in stack_reg.values()):   # one of them may declare the stack that indexes
+        return stack_reg, codeindex.CodeIndexError("; ".join(dict.fromkeys(bad.values())))
     try:
-        ix, repos = codeindex.load(root)
+        ix, repos = codeindex.load(root, reg=stack_reg if isinstance(stack_reg, dict) else None)
         index = (ix, repos, codeindex.read_record(), codeindex.registry(ix) if ix and repos else None)
         far = stacks.unreached(root) if ix is None else []
         if far:   # one of them may declare the stack that indexes
