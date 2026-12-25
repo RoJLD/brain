@@ -104,7 +104,7 @@ from pathlib import Path
 from functools import lru_cache
 
 from . import (acks, actions, chain, config, decisions, forecast, gates, graph, guards, paths, permissions, priorities, projects,
-               records, resume, secretscan, timing)
+               records, resume, secretscan, stateio, timing)
 
 KINDS = decisions.KINDS
 DAYS = 7
@@ -451,8 +451,14 @@ def _load_unmarked() -> dict[str, list]:
 
 
 def _save_unmarked(files: dict[str, list]) -> None:
-    from . import sessions
-    sessions._write_json(unmarked_file(), {"v": UNMARKED_V, "markers": _marker_texts(), "files": files})
+    """Written whole under a temporary name of its own, then renamed: of two queues at once, the last one's stays. One
+    that cannot be written costs the next run a full read."""
+    f = unmarked_file()
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        stateio.write_atomic(f, json.dumps({"v": UNMARKED_V, "markers": _marker_texts(), "files": files}), tries=3)
+    except OSError:
+        pass
 
 
 def _marker_texts() -> list[str]:

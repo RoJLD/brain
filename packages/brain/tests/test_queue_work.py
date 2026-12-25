@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -85,6 +86,10 @@ def brain(tmp_path, monkeypatch):
             f'- {{id: wi-{i}, type: WorkItem, status: todo, title: "Item {i}"{ask}}}\n', encoding="utf-8")
         to = "wi-s" if i == 0 else f"wi-{i - 1}"
         (edges / f"wi-{i}.yaml").write_text(f"- {{from: wi-{i}, to: {to}, type: depends_on}}\n", encoding="utf-8")
+    (nodes / "ms-w.yaml").write_text("- {id: ms-w, type: Milestone, status: pending, title: Wave, props: {kind: wave, "
+                                     'release: 1.0.0, trigger: "its items are done"}}\n', encoding="utf-8")
+    (edges / "ms-w.yaml").write_text("".join(f"- {{from: wi-{i}, to: ms-w, type: part_of}}\n" for i in range(3)),
+                                     encoding="utf-8")
     (roots["parent"] / "notes" / "graph" / "nodes" / "work.yaml").write_text(
         "- {id: wi-s, type: WorkItem, status: todo, title: Shared}\n", encoding="utf-8")
     reg = tmp_path / "reg" / "projects.yaml"
@@ -257,3 +262,109 @@ def test_app_known_tells_no_app_from_an_app_without_a_session(tmp_path):
     assert sessions.app_known() is None
     (acct / "git-worktrees.json").write_text("{}", encoding="utf-8")   # its worktree register alone: the app is here
     assert sessions.app_known() == {}
+
+
+# --- the conditions of what is kept ---
+
+INDEX = ("nodes", "holders")   # the snapshots this read added
+
+
+def _snapshots(kind: str) -> list[Path]:
+    return sorted((paths.brain_home() / "cache" / "index").glob(f"{kind}-*.pkl"))
+
+
+def _text(brain, capsys, *argv: str) -> str:
+    _forget()
+    capsys.readouterr()
+    assert cli.main(["--root", str(brain["home"]), *argv]) == 0
+    return capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [("next",), ("next", "--json"), ("resume", "--offline"), ("queue",),
+                                  ("queue", "--explain"), ("queue", "--all")], ids=" ".join)
+def test_what_reads_a_store_prints_the_same_bytes(brain, capsys, monkeypatch, argv):
+    with monkeypatch.context() as m:
+        m.setenv(yamlio.CACHE_ENV, "0")   # every file of the store read, as before
+        want = _text(brain, capsys, *argv)
+    assert "wi-0" in want
+    assert _text(brain, capsys, *argv) == want
+    assert _snapshots("nodes")
+    assert _text(brain, capsys, *argv) == want
+
+
+@pytest.mark.parametrize("cls", ["sealed", "resident", "secret", "tenant:acme"])
+def test_a_store_of_a_class_past_confidential_is_never_kept(brain, capsys, monkeypatch, tmp_path, cls):
+    want = _run(brain, capsys)
+    assert all(_snapshots(kind) for kind in INDEX)
+    cfg = tmp_path / "cfg" / "config.json"
+    cfg.parent.mkdir()
+    cfg.write_text(json.dumps({"v": 1, "identity": {"owner": "Ada", "kind": "person"}, "classes": {"stores": {
+        "graph": {"class": cls, "paths": ["notes/**"]}}}}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    for _ in range(2):   # what an earlier class left is removed, and nothing is written again
+        got = _run(brain, capsys)
+        assert [(e["id"], e["title"]) for e in got["entries"]] == [(e["id"], e["title"]) for e in want["entries"]]
+        assert not any(_snapshots(kind) for kind in INDEX)
+
+
+def test_a_store_edited_within_the_second_is_read_as_it_is(brain, capsys, monkeypatch):
+    node = brain["nodes"] / "wi-1.yaml"
+    for word in ("one?", "two?", "six?"):   # the same size, one write after the other
+        node.write_text(f'- {{id: wi-1, type: WorkItem, status: todo, title: "Item 1", props: {{open: "{word}"}}}}\n',
+                        encoding="utf-8")
+        assert [e["title"] for e in _run(brain, capsys)["entries"] if e["id"] == "wi-1:open"] == [word]
+    edge = brain["home"] / "notes" / "graph" / "edges" / "wi-0.yaml"
+    for to, count in (("wi-1", 0), ("wi-s", 2), ("wi-2", 0)):
+        edge.write_text(f"- {{from: wi-0, to: {to}, type: depends_on}}\n", encoding="utf-8")
+        _forget()
+        with snapshots.disk_index(paths.brain_home() / "cache" / "index", lambda p: True):
+            assert len(crossstore.engine_args(brain["home"], edge.parents[1])) == count
+
+
+@pytest.mark.parametrize("damage", ["gone", "torn", "foreign"])
+def test_an_index_missing_or_damaged_is_built_again(brain, capsys, damage):
+    want = _run(brain, capsys)
+    for f in [f for kind in INDEX for f in _snapshots(kind)]:
+        if damage == "gone":
+            f.unlink()
+        else:
+            f.write_bytes(f.read_bytes()[:100] if damage == "torn" else b"not a snapshot")
+    queue.unmarked_file().unlink()
+    assert _run(brain, capsys) == want
+    assert _run(brain, capsys) == want
+
+
+def test_a_machine_without_some_stores_of_the_registry(brain, capsys, monkeypatch):
+    reg = Path(os.environ["BRAIN_PROJECTS"])
+    reg.write_text(reg.read_text(encoding="utf-8") + f"away: {{root: {(reg.parent / 'away').as_posix()}}}\n",
+                   encoding="utf-8")
+    want = _keeping_nothing(brain, capsys, monkeypatch)
+    assert _run(brain, capsys) == want and _run(brain, capsys) == want
+    away = brain["home"].parent / "parent"   # the store its edge reaches leaves the machine
+    away.rename(away.with_name("elsewhere"))
+    with snapshots.disk_index(paths.brain_home() / "cache" / "index", lambda p: True):
+        assert crossstore.engine_args(brain["home"], brain["nodes"].parent) == []
+
+
+def test_two_queues_writing_the_cache_at_once_leave_a_whole_one(brain):
+    code = ("import sys; from brain import queue\n"
+            "for i in range(40): queue._save_unmarked({f'{sys.argv[1]}-{n}': [n, i] for n in range(500)})")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    runs = [subprocess.Popen([sys.executable, "-c", code, name], env=env) for name in ("a", "b")]
+    while any(p.poll() is None for p in runs):
+        f = queue.unmarked_file()
+        try:
+            text = f.read_text(encoding="utf-8")
+        except OSError:   # not there yet, or being replaced on Windows
+            continue
+        assert len(json.loads(text)["files"]) == 500
+    assert [p.returncode for p in runs] == [0, 0]
+    assert len({name.split("-")[0] for name in queue._load_unmarked()}) == 1
+    assert [f.name for f in queue.unmarked_file().parent.iterdir() if f.suffix == ".tmp"] == []
+
+
+def test_a_cache_that_cannot_be_written_costs_a_read_never_an_error(brain, capsys, monkeypatch):
+    want = _run(brain, capsys)
+    queue.unmarked_file().unlink()
+    queue.unmarked_file().mkdir()
+    assert _run(brain, capsys) == want
