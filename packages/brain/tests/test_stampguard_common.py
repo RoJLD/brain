@@ -424,6 +424,8 @@ def test_a_name_no_one_can_read_in_the_user_s_folder(lab):
         'cd ~/.brain && ls; cd "$(git rev-parse --show-toplevel)" && rm -rf public-check',
         'cd ~/.brain && ls; cd "$(git -C . rev-parse --show-toplevel)"; rm -rf public-check',
         'cd ~/.brain && ls; cd "$(cat d)" && rm -rf public-check']),
+        ("Bash", lab.parent, ["rm -rf \"$HOME/${APP_NAME}-old\"", "rm -rf \"$HOME/${APP}/dist\"", "rm -rf $X/dist"], ["rm -rf \"$HOME/${D}\"", "rm -rf ~/${D}/", "D=.brain/public-check; rm -rf \"$HOME/${D}/ada\""]),
+        ("Bash", work, ["cd ~ && rm -rf \"$HOME/${APP}/dist\"", "cd ~ && mv \"$HOME/${N}.tmp\" \"$HOME/${N}.json\""], ["cd ~ && rm -rf \"$HOME/${D}\""]),
         ("Bash", app, ['rm -rf ../$X/dist',
         'mv ../$X/a.txt .',
         'for r in $(cat ../repos); do rm -rf ../$r/node_modules; done'], ['rm -rf ../$X']),
@@ -435,6 +437,32 @@ def test_a_name_no_one_can_read_in_the_user_s_folder(lab):
         ("PowerShell", app, ['foreach ($r in Get-Content repos.txt) { Remove-Item -Recurse "..<s>$r<s>dist" }'], [])):
         assert _wrong(tool, [c.replace("<s>", SEP) for c in free], str(where), False) == []
         assert _wrong(tool, [c.replace("<s>", SEP) for c in held], str(where), True) == []
+
+
+# How a call gives X (<b> what it does with it), how it is called with <v>; then how a word spells it
+GIVEN = ["<b>", "X=$(basename \"$PWD\"); <b>", "X=\"$(cat name)\"; <b>", "clean() { local X=$1; <b>; }; clean <v>", "clean() { local a=$1 X=\"$2\"; <b>; }; clean q <v>",
+         "clean() { local -r X=\"${1}\"; <b>; }; clean <v>", "function clean { X=$1; shift; <b>; }; clean <v>", "clean() { for X in \"$@\"; do <b>; done; }; clean <v>", "clean() { for X; do <b>; done; }; clean <v>",
+         "export X=$(cat name); <b>", "readonly X=$APP; <b>", "X=${1:-app}; <b>", "X=${APP:-app}; <b>", "for X in $(cat names); do <b>; done", "xs=($(cat names)); for X in \"${xs[@]}\"; do <b>; done",
+         "while IFS= read -r X; do <b>; done < names", "while read -r a X; do <b>; done < names", "if [ -n \"$1\" ]; then X=$1; else X=app; fi; <b>", "bash -c 'X=$1; <b>' _ <v>", "X=$(cat name); export X; bash -c '<b>'"]
+SPELT = ["$X", "${X}", "${X:-app}", "${X%/}", "${X#./}", "${X,,}"]
+UNDER = ["rm -rf ~/<x>/dist", "rm -rf \"$HOME/<x>/dist\"", "rm -rf \"$HOME\"/\"<x>\"/node_modules", "rm -f \"$HOME/${X}-old.log\"", "D=\"$HOME/<x>\"; rm -rf \"$D/dist\""]
+PWSH_GIVEN = ["<b>", "function Clean($X) { <b> }; Clean <v>", "function Clean { param([string]$X) <b> }; Clean <v>", "function Clean { $X = $args[0]; <b> }; Clean <v>", "$X = (Get-Item .).Name; <b>",
+              "foreach ($X in Get-Content names) { <b> }", "$xs = @(Get-Content names); foreach ($X in $xs) { <b> }", "$X = $env:APP; <b>"]
+PWSH_UNDER = ["Remove-Item -Recurse \"$HOME<s><x><s>dist\"", "Remove-Item \"$HOME<s>${X}-old.log\"", "Remove-Item -Recurse (Join-Path $HOME \"<x><s>dist\")", "$D = Join-Path $HOME <x>; Remove-Item -Recurse \"$D<s>dist\""]
+
+
+def test_every_way_to_give_a_name_under_the_user_s_folder(lab):
+    app, work = lab.parent / "app", lab.parent.parent / "work"
+    app.mkdir()
+    for tool, first, gives, spells, bodies in (("Bash", "cd ~ && ", GIVEN, SPELT, UNDER), ("PowerShell", "cd ~; ", PWSH_GIVEN, ["$X", "${X}"], PWSH_UNDER)):
+        calls = list(dict.fromkeys(give.replace("<b>", body.replace("<x>", x)).replace("<v>", "app").replace("<s>", SEP) for give in gives for x in spells for body in bodies))
+        for where in (work, app, lab.parent):
+            assert _wrong(tool, calls, str(where), False) == []
+        assert _wrong(tool, [first + c for c in calls], str(work), False) == []
+        # the same function given a folder of proofs; ${1:-x} is read as x
+        held = [give.replace("<b>", bodies[0].replace("dist", "ada").replace("<x>", "$X")).replace("<v>", ".brain/public-check").replace("<s>", SEP) for give in gives if "<v>" in give]
+        for where in (work, app, lab.parent):
+            assert _wrong(tool, held, str(where), True) == []
 
 
 def test_what_a_function_or_a_loop_is_given_tells_the_name(lab):

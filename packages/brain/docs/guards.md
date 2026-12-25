@@ -1592,7 +1592,8 @@ gives two values counts for both: give the write a name of its own, or a plain p
 - `git rev-parse --show-toplevel` when the folder it gives is the user's own (a repository of dotfiles), or may be: the call's folder is not told and a
   repository holds the home;
 - the removal, the move or the copy of a name no one can read in the user's folder, when it may be the home: `rm -rf ~/$D`, `~/$X/cache`, `~/$X/public-check`. What
-  follows the name, or stands before it, tells it from the home: `~/$REPO/dist`, `~/$NAME.log`, `~/backup-$D` pass;
+  follows the name, or stands before it, tells it from the home: `~/$REPO/dist`, `~/$NAME.log`, `~/backup-$D` pass. Two such names in a row (`~/$ORG/$REPO`), or a
+  name then `*`, may be the home too; and what a function, a `read` or a loop gives is doubted when the call names the home elsewhere;
 - a home of the session's own made by moving `HOME`, `USERPROFILE` or `BRAIN_HOME` in the call: hold its path in another variable;
 - in PowerShell, `*` copied or moved into the user's folder itself (`Copy-Item dist\* $HOME`): its `*` names what opens with a dot too;
 - a range in braces in the user's folder (`rm ~/{1..3}`), read as `~/`;

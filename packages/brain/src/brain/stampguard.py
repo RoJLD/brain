@@ -222,6 +222,7 @@ def _here(text: str, shell: str) -> str:
 
 _NAME = re.compile(r"\W*basename\b")   # $(basename "$f"): a name, no folder
 _FUNCTION = re.compile(r"[\w-]\s*\(\)\s*\{|\bfunction\s+[\w-]+\s*\{")   # one the call defines: its $1 is whatever it is given
+_PASSED = re.compile(r"[\"']?\$(?:[\d@*]|\{[\d@*][^{}]*\})[\"']?")   # "$1", ${1:-x}, "$@": what a function, or a script, is given
 _PATTERN = re.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+(?!--(?:files?|reg)|-\w*[efg])-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
 _SOUGHT = {"bash": re.compile(rf"(\b(?:[ef]?grep|rg|ag|ack|sed)\b[^|;&\n]*?\s-(?:e|-regexp)(?:\s+|=))(?:{_QUOTED})"),
            "ps": re.compile(rf"(?i)(\s-(?:pattern|[ci]?(?:not)?(?:match|like|replace))\s+)(?:{_QUOTED})")}
@@ -418,6 +419,7 @@ class Call:
             if folder != OVER:
                 return folder if folder == PROOF and ".." not in word else OUT if folder == OUT or folder == HOLDER and at and self._beside(word, d, at) else UNREAD
             # ~/$REPO/dist, ~/$NAME.log: no folder over the home, whatever the name is; ~/$D, ~/$X/public-check may be
+            word = _spelled(word) if "${" in word and self.shell == "bash" else word   # "$HOME/${APP}/dist", as typed
             over, _, name = os.path.normcase(absolute(word[:at] + "x", d)[:-1]).rpartition(os.sep)
             own = self.home.path.removeprefix(over).lstrip(os.sep).split(os.sep)[0]   # ~/brain-backup-$(date) is not ~/.brain
             may = own.startswith(name) and (self.home.globbed(absolute(self._starred(word), d)) or NAMED.search(word) or any(
@@ -451,10 +453,19 @@ class Call:
     def _told(self, name: str) -> bool:
         """Whether what the call says of a variable has to do with a proof: what gives it, or, for a name a function, a read or the
         call that nests this one gives, that the call names the home."""
-        if self._sources(name):
-            return self._var(name) >= UNREAD
-        passed = name.isdigit() or name in "@*" or f"${name}" == UNKNOWN or bool(self.over and self.over._sources(name))
-        return passed and (self.given or any(map(concerns, (self.command, self.over.command if self.over else "")))) and self._var(name) >= UNREAD
+        sources = self._sources(name)
+        if not sources and self.over and self.over._sources(name):
+            return self.over._told(name)
+        n = re.escape(name)
+        passed = name.isdigit() or name in "@*" or f"${name}" == UNKNOWN or any(_PASSED.fullmatch(s.strip()) for s in sources) or bool(re.search(
+            rf"(?i)(?:\bfunction\s+[\w-]+\s*|\bparam\s*)\([^)]*\${n}\b" if self.shell == "ps" else rf"\bfor\s+{n}\s*(?:;|\n)\s*do\b", self.command))
+        return bool(sources) and self._var(name) >= UNREAD or passed and (self.given or self._speaks())
+
+    def _speaks(self) -> bool:
+        """Whether the call, or one that nests it, names the home, or runs in it: what a function is given may then be a proof."""
+        if "speaks" not in self.memo:
+            self.memo["speaks"] = any(map(concerns, (self.command, self.text))) or self.home.inside(self.cwd) or bool(self.over and self.over._speaks())
+        return self.memo["speaks"]
 
     def _beside(self, word: str, d: str, at: int) -> bool:
         """Whether a word whose name is computed from ``at`` stays beside the proofs of the folder it names (Home.beside)."""
@@ -532,7 +543,7 @@ class Call:
         if name in self.asking:
             return OUT
         if name.isdigit() or name in "@*":   # what the call that nests it, or one of its functions, is given
-            return UNREAD if self.given or _FUNCTION.search(self.text) else OUT
+            return UNREAD if self.given or _FUNCTION.search(self.text) and self._speaks() else OUT
         self.asking.add(name)
         try:
             sources = self._sources(name)
@@ -737,6 +748,8 @@ class Call:
     def _takes(self, prog: str, words: list[str], d: str) -> str:
         """A removal, a move, a copy or an extraction: what it takes away and where it lands, a folder's name included."""
         for t in self.fg._removed(prog, words):
+            if t.endswith("$") and self.text != self.command:
+                continue   # ~/${X}/dist in a text a shell runs, cut at its brace: the text written out has it whole
             kind = self.kind(t, d)
             if kind and not (prog in self.fg.REMOVERS and kind == PROOF and self.home.rebuilt(absolute(t, d))):
                 return f"{prog} of {t}"
@@ -879,6 +892,7 @@ def _candidates(word: str) -> list[str]:
         return [word]   # prose: no list
     if "$(" in word or "`" in word:
         return [word.partition("=")[2] if re.match(r"--?[\w-]+=", word) else word]
+    word = re.sub(r"\$\{(\w+)(?:,,?|\^\^?)\}", r"$\1" + SEAM, word)   # ${X,,}: its comma makes no list
     m = re.match(r"^-[A-Za-z]{1,2}(?=[\\/~.$]|[A-Za-z]:)", word)
     return [w for w in tokenguard._candidates(word) if not w.startswith("-")] + ([word[m.end():]] if m else [])
 
