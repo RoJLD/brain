@@ -87,7 +87,7 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
 
 **What else changes by itself**: the first alerts pass sends once each open alert an older engine had left `throttled`.
 The next `brain sync` may file a revisit question for a decision whose premise, on a node of another store, was met all
-along. The scout's ruleset is 15: `brain audit --write` writes `notes/audit.md` again. `brain merge-ready` and `brain
+along. The scout's ruleset is 16: `brain audit --write` writes `notes/audit.md` again. `brain merge-ready` and `brain
 ship --run` wait up to 45 minutes for a CI check still running, instead of 10. `brain sync` on a branch no longer stamps
 the features' status: the default branch's writer does. The index of `brain features search` is rebuilt at its next read.
 
@@ -409,6 +409,15 @@ files (the public stamps of step 3, the caches, the search index) are made again
   files that say what is lifted, to a session (docs/guards.md, « One lift for the account's machines »). Install this
   engine on every machine before setting the key: an older one does not know it
   (`wi-brain-usage-allow-across-machines`).
+- A validated drawing is what a screen is judged against (`brain.drawings`, docs/tests-graph.md). `brain audit` reads
+  the `drawing` of each screen sheet of a repo (`screens/*.screen.json`, a trial format) and says which screens name no
+  validated drawing, do not list what they have not taken from it, or carry no accepted comparison that still holds,
+  the drawing and the files that draw the screen unchanged since
+  (check `screen.drawing`, info: on a touched sheet in `brain audit --diff`; ruleset 16). A repo with no such sheet is
+  not measured.
+- `brain close` and `brain item close` print one line for an item that has a mockup (`props.mockup`) and says neither
+  how the delivery compares with it (`props.mockup_compared`) nor what it still misses (`props.mockup_gaps`). The
+  software pack's definition of done gains the clause. Nothing is refused.
 
 ### Fixes
 
