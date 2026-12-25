@@ -38,7 +38,8 @@ CALLS = [
 CHECKS = [("check_production", "production"), ("check_shell_writes", "production"), ("check_owner", "owner"),
           ("check_power", "power"), ("check_third_party", "third-party"), ("check_attribution", "attribution"),
           ("check_config", "public"), ("check_secrets", "secrets"), ("check_markers", "markers"),
-          ("check_public", "public"), ("check_public_commit", "public"), ("check_boundary", "public"),
+          ("check_public", "public"), ("check_public_commit", "public"), ("check_public_text", "public"),
+          ("check_boundary", "public"),
           ("check_branches", "branches"),
           ("check_merge_stale", "merges")]
 
@@ -245,7 +246,7 @@ def test_guard_sh_names_every_gesture_of_the_registry():
     found = _bash_functions(lines, 'owner_gesture shell "$l" && echo 1 || echo 0')
     assert [c for c, f in zip(commands, found, strict=True) if f.strip() != "1"] == []
     reads = ["brain usage guard", "brain vault status", "brain vault canary", "age -e -r age1x f", "gpg --verify f.sig",
-             "sops -e f.yaml", "secret-tool store --label x a b", "ls -la"]
+             "sops -e f.yaml", "secret-tool store --label x a b", "systemd-creds has-tpm2", "ls -la"]
     lines = [json.dumps(payload("Bash", "D:/w", command=c)) for c in reads]
     assert [f.strip() for f in _bash_functions(lines, 'owner_gesture shell "$l" && echo 1 || echo 0')] == ["0"] * len(
         reads)
@@ -253,6 +254,7 @@ def test_guard_sh_names_every_gesture_of_the_registry():
 
 DECRYPTS = ["age -d -i k f.age", "rage --decrypt f.age", "gpg -d vault.gpg", "gpg2 --decrypt-files a.gpg",
             "sops -d s.yaml", "sops decrypt s.yaml", "sops exec-env s.yaml env", "secret-tool lookup service brain",
+            "systemd-creds --user decrypt --name=device f.cred -",
             "security find-generic-password -s brain -w", "Get-Secret -Name x", "Get-StoredCredential -Target x"]
 
 

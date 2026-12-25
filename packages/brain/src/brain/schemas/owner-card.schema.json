@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/owner-card.schema.json",
+  "title": "notes/owner/card.yaml, the owner's card",
+  "description": "What a session knows of the brain's owner (brain.owner, docs/owner.md): their level, their way of working, the priority of the moment, the push-back's state, their goals and the constraints derived from their life. The file sits in the personal brain, class private; each top-level field has a reach (brain.owner.FIELDS) that says which sessions receive it. Every field but v, person and updated is optional. An unknown key is a newer brain's: a note in read mode, kept, and shown only at the reach personal, as a value this schema refuses; an error in strict mode (CI). A v that is not the integer 1, a key that is not text, a merge key and a line that looks like a secret are refused in both modes, nothing of the file being read. It holds pointers and derived rules, never a figure, a secret or a copy of a source.",
+  "type": "object",
+  "required": [
+    "v",
+    "person",
+    "updated"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "The format's version: 1."
+    },
+    "person": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "The person_id of members.yaml whose card it is, never a display name. Version 1 holds one card, the owner's."
+    },
+    "updated": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "The day the owner last validated the card."
+    },
+    "level": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Reach everywhere: how to pitch an explanation.",
+      "properties": {
+        "masters": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The domains a session does not explain again."
+        },
+        "discovering": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The domains a session explains in detail."
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Pointers to what shows it: done items, pull requests, reports."
+        }
+      }
+    },
+    "way_of_working": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Reach everywhere: a pointer to the rules file, or a few lines."
+    },
+    "priority": {
+      "type": "object",
+      "required": [
+        "now",
+        "set"
+      ],
+      "additionalProperties": false,
+      "description": "Reach own: what comes first, and what counts as a detour from it.",
+      "properties": {
+        "now": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The priority of the moment, in one line."
+        },
+        "detours": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The kinds of work that count as a detour: the session pushes back on these only."
+        },
+        "except": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "What never counts as a detour (a blocking fix)."
+        },
+        "set": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "The day the owner set it: past brain.owner.STALE_DAYS, a session asks to confirm it instead of pushing back."
+        }
+      }
+    },
+    "pushback": {
+      "type": "object",
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false,
+      "description": "Reach own: whether a session pushes back on a detour; the owner's gesture only.",
+      "properties": {
+        "state": {
+          "enum": [
+            "on",
+            "snoozed",
+            "off"
+          ],
+          "description": "Written bare, YAML reads on and off as booleans: brain.owner reads true as on and false as off before it validates."
+        },
+        "until": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "The last day of a snooze."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "const": "snoozed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "until"
+            ]
+          }
+        }
+      ]
+    },
+    "goals": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Reach own: the goals, in one line each.",
+      "properties": {
+        "short": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The next months."
+        },
+        "mid": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The next years."
+        },
+        "long": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Beyond."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A pointer to where they are kept in full."
+        }
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Reach own: rules derived from a section of the dossier (no task on a weekday morning), never a figure: brain owner check refuses an amount of money, digits beside a currency."
+    },
+    "sources": {
+      "type": "array",
+      "description": "Reach own: what the card was written from.",
+      "items": {
+        "type": "object",
+        "required": [
+          "ref"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A path (from the brain's root, or ~/...) or a URL."
+          },
+          "class": {
+            "enum": [
+              "public",
+              "private"
+            ],
+            "description": "The source's data class; a stricter one is a section's, never the card's."
+          },
+          "read": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "description": "The day it was last read."
+          }
+        }
+      }
+    }
+  }
+}

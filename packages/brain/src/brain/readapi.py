@@ -53,7 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, ipcauth, secretscan
+from . import __version__, ipcauth, scopes, secretscan
 
 API = "brain-api/v1"
 DEFAULT_PORT = 8792            # brain mcp serve --http takes 8791
@@ -63,15 +63,15 @@ SOCKET_TIMEOUT = 30.0          # seconds a connection may stay silent
 WATCH_S = 2.0                  # seconds between two looks at the watched files (the cockpit's re-read)
 HOT_MAX = 32                   # answers read again after a change, before anyone asks (the last ones asked)
 ANSWERS_MAX = 64               # answers kept per project (the oldest dropped first): a search box asks many
-PERSONAL_SPHERE = "personal"   # the scope tree's sphere of a person's own life (brain.scopes.DEFAULT_SPHERES)
-CONFIDENTIAL = "confidential"  # a class floor this strict or stricter is refused like the personal sphere
 FETCH_SITES = ("same-origin", "none")
 PATHS = ("/v1/health", "/v1/projects", "/v1/items", "/v1/items/{id}", "/v1/queue", "/v1/decisions/pending")
 ERROR_CODES = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
                405: "method_not_allowed", 413: "payload_too_large", 500: "internal_error"}
 
 PROJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:#@+-]{0,199}$")          # an item's id (never a path: no slash)
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:#@+=%/-]{0,199}")          # a node's id, decoded once (fullmatch): looked
+CLIMBS = re.compile(r"(?:^|[/:])\.{0,2}(?:/|$)")                     # up in the graph, never a path; one that climbs, or
+#                                                                     holds an empty step, is refused all the same
 WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:?+-]{0,63}$")          # a status, priority, type, milestone, wave, repo
 STATUSES = ("todo", "doing", "blocked", "done", "dropped")
 FLAGS = {"1": True, "true": True, "yes": True, "0": False, "false": False, "no": False}
@@ -114,13 +114,16 @@ def error_body(status: int, message: str, code: str = "") -> dict:
 # --- the request: path and parameters ---------------------------------------------------------------------------------
 
 def route(raw_path: str) -> tuple[str, str]:
-    """(the endpoint of :data:`PATHS`, the item id of ``/v1/items/<id>`` or ''); ApiError 404 for any other path."""
+    """(the endpoint of :data:`PATHS`, the item id of ``/v1/items/<id>`` or ''); ApiError 404 for any other path. An
+    id is one step of the path: its slashes (a Doc's, a Test's, a Workflow's) come percent-encoded (``%2F``), and it is
+    decoded once."""
     path = urlsplit(raw_path).path
     if path in PATHS:
         return path, ""
     if path.startswith("/v1/items/"):
-        nid = unquote(path[len("/v1/items/"):])
-        if ID.match(nid):
+        step = path[len("/v1/items/"):]
+        nid = unquote(step)
+        if "/" not in step and ID.fullmatch(nid) and not CLIMBS.search(nid):
             return "/v1/items/{id}", nid
     raise ApiError(404, "no such endpoint; brain-api/v1 serves " + ", ".join(PATHS))
 
@@ -195,17 +198,6 @@ def item_filters(got: dict) -> dict:
 
 
 # --- the projects: the registry, the personal sphere, the watched files -----------------------------------------------
-
-def personal(name: str, tree) -> bool:
-    """Whether project ``name`` belongs to the personal sphere: under the scope tree's sphere ``personal``, or with a
-    class floor (its own or inherited) of confidential or stricter. Its structure view is not served yet (FE-3)."""
-    from .classes import RANK
-    if PERSONAL_SPHERE in (name, *tree.chain(name)):
-        return True
-    from . import scopes
-    cls, _ = scopes.floor(tree, name)
-    return bool(cls) and RANK.get(cls, 0) >= RANK[CONFIDENTIAL]
-
 
 def _scan(d: Path, pattern: re.Pattern, recurse: bool, out: list) -> None:
     """(path, size, mtime_ns) of the files of ``d`` whose name matches; os.scandir's entries (no extra stat on
@@ -282,13 +274,12 @@ class Reader:
             raise ApiError(500, f"the registry does not load: {exc}") from None
 
     def tree(self):
-        from . import scopes
         return scopes.load(self.root)
 
     def inputs(self) -> tuple[list[Path], list[Path]]:
         """(every store of the registry, the registry's, the scope tree's and config.json's files): what every
         project's reads also depend on."""
-        from . import config, projects, scopes
+        from . import config, projects
         reg = self.registry()
         cfg = config.load(self.root)
         files = [f for f in (projects.registry_file(self.root), cfg.file, scopes.scopes_file(cfg)) if f]
@@ -297,10 +288,7 @@ class Reader:
     def private_ids(self) -> set[str]:
         """The ids the stores of the personal sphere's projects hold: never in an answer, even as another store's
         foreign node (a cross-store edge) or an alias (FE-3)."""
-        from . import crossstore
-        tree = self.tree()
-        return {nid for n, q in self.registry().items() if personal(n, tree) for s in q.stores
-                for nid in crossstore._ids(s)}
+        return scopes.personal_ids(self.registry(), self.tree())
 
     def default(self) -> str:
         from . import resume
@@ -318,7 +306,7 @@ class Reader:
         reg = self.registry()
         if name not in reg:
             raise ApiError(404, f"no project {name} in the registry")
-        if personal(name, self.tree()):
+        if scopes.personal(self.tree(), name):
             raise ApiError(403, f"{name} belongs to the personal sphere: brain serve answers it by its structure only, "
                                 "which this engine does not serve yet", "personal_sphere")
         return reg[name]
@@ -326,7 +314,7 @@ class Reader:
     def shared(self) -> list:
         """The registered projects outside the personal sphere whose root exists: what ``all=1`` reads."""
         tree = self.tree()
-        return [p for n, p in self.registry().items() if not personal(n, tree) and p.root.is_dir()]
+        return [p for n, p in self.registry().items() if not scopes.personal(tree, n) and p.root.is_dir()]
 
     # the watch
     def refresh(self, name: str, p) -> Cached:
@@ -406,7 +394,7 @@ class Reader:
         tree = self.tree()
         rows = []
         for name, p in sorted(self.registry().items()):
-            if personal(name, tree):
+            if scopes.personal(tree, name):
                 rows.append({"id": name, "personal": True})
             else:
                 rows.append({"id": name, "title": getattr(p, "title", "") or "", "personal": False})
@@ -427,7 +415,7 @@ class Reader:
                 data = reads_of[endpoint]()
             except reads.ReadError as exc:
                 raise ApiError(500, str(exc), "read_failed") from None
-        return _dump(envelope(scrub(data, private), p.name, c.newest))
+        return _dump(envelope(scopes.scrub(data, private), p.name, c.newest))
 
     def _all(self, endpoint: str, targets: list, states) -> bytes:
         from . import decisions, queue
@@ -436,7 +424,7 @@ class Reader:
         else:
             data = [decisions.pending(p, decisions.KINDS) for p in targets]
         newest = max((c.newest for _, _, c in states if c.newest is not None), default=None)
-        return _dump(envelope(scrub(data, self.private_ids()), None, newest))
+        return _dump(envelope(scopes.scrub(data, self.private_ids()), None, newest))
 
     def watch_once(self) -> int:
         """One look at the projects already read: those whose files changed get their last-asked answers again
@@ -450,7 +438,7 @@ class Reader:
             return made
         for name in names:
             p = reg.get(name)
-            if p is None or personal(name, tree):   # gone from the registry, or moved into the personal sphere
+            if p is None or scopes.personal(tree, name):   # gone from the registry, or moved into the personal sphere
                 with self.state_lock:
                     self.cache.pop(name, None)
                 continue
@@ -496,25 +484,6 @@ def _item(p, stores: list[Path], nid: str, private: set[str]) -> dict:
     if detail.get("id") in private:
         raise ApiError(404, f"no such node in {p.name}")
     return {**detail, "history": None}
-
-
-def _names(value, ids: set[str]) -> bool:
-    """Whether ``value`` is one of ``ids``, or a mapping whose own values name one (a row, an edge, a neighbour)."""
-    if isinstance(value, str):
-        return value in ids
-    return isinstance(value, dict) and any(isinstance(v, str) and v in ids for v in value.values())
-
-
-def scrub(obj, ids: set[str]):
-    """``obj`` without what names a node of ``ids``: a list loses such an element, a mapping such a value (None in its
-    place) or key, at every depth. The personal sphere's nodes reach a graph as another store's foreign nodes."""
-    if not ids:
-        return obj
-    if isinstance(obj, list):
-        return [scrub(v, ids) for v in obj if not _names(v, ids)]
-    if isinstance(obj, dict):
-        return {k: None if isinstance(v, str) and v in ids else scrub(v, ids) for k, v in obj.items() if k not in ids}
-    return obj
 
 
 def _dump(obj) -> bytes:

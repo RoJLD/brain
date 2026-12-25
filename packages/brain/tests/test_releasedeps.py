@@ -2,11 +2,13 @@
 wi-brain-dependency-ready-alert). Invented repos: the engine is acme/motor."""
 
 import json
+import os
 import shutil
+from pathlib import Path
 
 import pytest
 
-from brain import config, engineclone, releasedeps
+from brain import closemerged, config, engineclone, releasedeps
 
 needs_git = pytest.mark.skipif(not shutil.which("git"), reason="git missing")
 
@@ -138,9 +140,49 @@ def test_what_cannot_be_read_holds_nothing_and_says_why(engine, monkeypatch):
 
 
 @needs_git
+def test_a_pin_git_would_read_as_an_option_never_reaches_it(engine, make_repo, tmp_path):
+    """A pin that looks like an option, now or in the file's history, is not passed to git: the gate says so instead."""
+    brain, _, conf = engine
+    asked = tmp_path / "asked"
+    (brain / config.FILE).write_text(conf(f"--output={asked.as_posix()}"), encoding="utf-8")
+    gate = releasedeps.read(brain)
+    assert gate.state == "unreadable" and "not a tag" in gate.error and "not checked" in gate.lines()[0]
+    assert not gate.holds(done("motor #4"), item())
+    make_repo.commit(brain, {config.FILE: conf(f"--output={asked.as_posix()}")}, "2026-11-10T12:00:00Z", "a bad pin")
+    make_repo.commit(brain, {config.FILE: conf("v0.2.0")}, "2026-11-11T12:00:00Z", "the pin back")
+    assert releasedeps.read(brain).state == "read"
+    assert not list(tmp_path.glob("asked*"))   # neither the pin's option nor the history's took effect
+    with pytest.raises(closemerged.CloseError, match="is not a tag"):   # each read by itself, whatever ran before it
+        releasedeps._numbers(engine[1], "-x")
+    assert releasedeps._arrived(engine[1], None, "-x") == {}
+
+
+@needs_git
 def test_a_registry_that_cannot_be_read_leaves_the_gate_unreadable(engine, monkeypatch):
     def broken(*_):
         raise ValueError("bad registry")
     monkeypatch.setattr(engineclone, "find", broken)
     gate = releasedeps.read(engine[0])
     assert gate.state == "unreadable" and "bad registry" in gate.error
+
+
+@needs_git
+def test_a_project_on_two_drives_never_makes_an_unreleased_change_count_as_met(engine, tmp_path, monkeypatch):
+    """The engine's clone is found by the registry, after a project whose production checkout is on another drive than
+    its root (os.path.relpath raises): the gate is read, and what the pinned tag lacks still holds."""
+    brain, motor, conf = engine
+    releasedeps_git(motor, "remote", "add", "origin", "https://github.com/acme/motor.git")
+    (brain / config.FILE).write_text(conf("v0.2.0", clone=""), encoding="utf-8")
+    reg = brain / "projects.yaml"
+    reg.write_text(f"lab: {{root: ., production: ../far}}\ntools: {{root: '{motor.as_posix()}'}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    relpath = os.path.relpath
+
+    def drives(path, *start):
+        if Path(path).name == "far":
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+        return relpath(path, *start)
+    monkeypatch.setattr(os.path, "relpath", drives)
+    gate = releasedeps.read(brain)
+    assert (gate.state, gate.error) == ("read", "")
+    assert gate.holds(done("motor #4"), item()) == "motor #4" and not gate.holds(done("motor #3"), item())

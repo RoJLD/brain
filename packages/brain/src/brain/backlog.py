@@ -37,7 +37,7 @@ group, those one can act on (``startable``, ``waiting``), ``--json`` the whole o
 
 A prerequisite in another store is read there, and one merged in the engine is met only once the pinned release holds
 it (brain.releasedeps). The items merged and not closed yet of a project with an open wave count done, as ``brain
-next`` counts them (brain.lots.merged_of).
+next`` counts them (brain.lots.merged_of: what still holds work and a life item stay open).
 
 ``--json`` is ``next-all/v1`` (docs/next-all.md, brain.contracts): a reader ignores a key and a row's ``kind`` it does
 not know (a container of the scope tree that adds up the rows below it may come as one).
@@ -54,7 +54,7 @@ from functools import cached_property
 from pathlib import Path
 
 from . import (chain, closemerged, config, crossstore, lots, planclaims, projects, ranking, ready, releasedeps, scopes,
-               sizing, waves)
+               sizing, typologies, waves)
 
 V = 1
 FORMAT = f"next-all/v{V}"
@@ -423,8 +423,9 @@ def _overlay(b: Backlog, part: Part, claims: dict[str, dict]) -> None:
         return
     try:
         repos = [(r.name, r.path) for r in projects.repos_of(p)]
-        merged = lots.merged_of(part.plan, pend[0], repos)
-    except (projects.RepoError, RuntimeError, OSError) as exc:
+        kinds = typologies.Kinds(p.lifecycle, typologies.load(config.load(b.root)))   # the stores of a part are its own
+        merged = lots.merged_of(part.plan, pend[0], repos, kinds)
+    except (ValueError, RuntimeError, OSError) as exc:   # RepoError, CatalogError, a path on another Windows drive
         b.errors.append(f"{p.name}: the merged items could not be read ({' '.join(str(exc).split())[:160]})")
         return
     b.errors += [f"{p.name}: the merges of {repo} could not be read ({' '.join(str(why).split())[:160]}): its items "

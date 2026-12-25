@@ -43,7 +43,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import paths, stacks
+from . import paths, proctree, stacks
 
 PORT = 9200
 URL = f"http://127.0.0.1:{PORT}"
@@ -96,7 +96,7 @@ def _argv() -> list[str]:
 
 
 def _env() -> dict:
-    return dict(os.environ, **ENV)
+    return dict(proctree.outliving(os.environ), **ENV)   # its node outlives the night's lot that starts it
 
 
 def prefix(repo: str) -> str:

@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 import pytest
-from brain import cli, detail, gestures, guards, nightqueue, succession, vault
+from brain import cli, detail, gestures, guards, launch, nightqueue, succession, vault
 from test_guards import _needs_python, bash, pwsh
 
 PERMISSIONS = Path(__file__).resolve().parent / "fixtures" / "permissions.yaml"  # installer declared
@@ -155,11 +155,14 @@ OWN = {
     "brain update": lambda env: detail.refused(env),
     "brain uninstall --apply": lambda env: detail.refused(env),
     "brain queue apply": lambda env: detail.refused(env),
+    "brain launch --apply": lambda env: launch.session_of(env),   # brain.launch.refusal, after its plan
     "brain release tag": lambda env: detail.refused(env),   # brain.releasetag.main, after its plan
     "brain release apply": lambda env: detail.refused(env),   # brain.releaseapply.main, after the installer's plan
     "brain task add": lambda env: _task(env),   # brain.commands.task.run, before it reads the store
     "brain task done": lambda env: _task(env),
     "brain task defer": lambda env: _task(env),
+    "brain owner set": lambda env: _task(env),   # brain.commands.owner._gesture, before it reads the card
+    "brain owner pushback": lambda env: _task(env),
     "brain night run --apply": lambda env: nightqueue.refused(env),   # brain.commands.night._run, before the lock
 }
 

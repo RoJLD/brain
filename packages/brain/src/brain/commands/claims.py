@@ -16,7 +16,9 @@ USAGE = """\
   brain claims [--all] [--fresh] [--remote R] [--json]   the project's claims (--all: every project's on that
                  remote): item, seat, lot, branch, lease (stale once it has run out); one git fetch of
                  refs/claims/*, cached a minute (--fresh reads again); exit 2 when the remote cannot be read with
-                 claims on (fail closed); off, said and nothing read
+                 claims on (fail closed); off, said and nothing read. A lot's first prompt starts its item's claim
+                 detached (brain.claimstart) and its next prompt or tool call after the claim's job says the
+                 outcome: --fresh shows it meanwhile
 """
 
 

@@ -267,23 +267,27 @@ def append_lines(f: Path, recs) -> bool:
     return append_text(f, "".join(line(r) for r in recs))
 
 
-def append_text(f: Path, text: str) -> bool:
+def append_text(f: Path, text: str, timeout: float | None = None, *, replaced: bool = False) -> bool:
     """Append ``text`` (whole lines, each ending with its newline) to ``f`` in one write under the lock of ``f``'s
     folder (``<folder>/exec.lock``, the folder made when missing): every append-only ledger of the brain goes through
     it (the exec ledger, the capture ledgers ar, ddr, events, the guards, queue, answers and cockpit ledgers, the quota
     readings, the governor's session starts, the notify audit and its held messages; wi-brain-ledger-append-lock), so that writers at once, sessions' hooks and commands,
     neither lose nor mix a line. A last line left without its newline is closed first. Whether the lock was had: a
-    writer that could not get it within LOCK_TIMEOUT writes anyway and says so in ledger/errors.log."""
+    writer that could not get it within ``timeout`` (LOCK_TIMEOUT) writes anyway and says so in ledger/errors.log.
+    ``replaced``: ``f`` may be removed, or another file put in its place, by who holds the lock (the held messages,
+    brain.quiet): it is opened under the lock too, or a writer that waited would write to the one that is gone."""
     if not text:
         return True
     d = f.parent
     d.mkdir(parents=True, exist_ok=True)
     data = text.encode("utf-8")
-    fd = os.open(f, os.O_RDWR | os.O_APPEND | os.O_CREAT | _BINARY, 0o644)
+    fd = -1 if replaced else os.open(f, os.O_RDWR | os.O_APPEND | os.O_CREAT | _BINARY, 0o644)
     try:
         # only the write is held: closing a written file can take ms (an antivirus scan); a signal waits for the
         # line to be whole (brain.shutdown.critical)
-        with shutdown.critical(), locked(d) as got:
+        with shutdown.critical(), locked(d, timeout) as got:
+            if replaced:
+                fd = os.open(f, os.O_RDWR | os.O_APPEND | os.O_CREAT | _BINARY, 0o644)
             size = os.fstat(fd).st_size
             if size:
                 os.lseek(fd, size - 1, os.SEEK_SET)
@@ -293,10 +297,11 @@ def append_text(f: Path, text: str) -> bool:
             while n < len(data):
                 n += os.write(fd, data[n:])
     finally:
-        os.close(fd)
+        if fd >= 0:
+            os.close(fd)
     if not got:
-        _log_error("timed", TimeoutError(f"{d / LOCK_NAME} not had in {LOCK_TIMEOUT:g} s; {f.name} written without "
-                                         "it"))
+        waited = LOCK_TIMEOUT if timeout is None else timeout
+        _log_error("timed", TimeoutError(f"{d / LOCK_NAME} not had in {waited:g} s; {f.name} written without it"))
     return got
 
 

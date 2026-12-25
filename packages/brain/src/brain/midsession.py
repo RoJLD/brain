@@ -19,6 +19,14 @@ prints nothing when none was.
 - The first prompt of a session the owner started, when it asks for a coordinator, marks the session a chain root
   (brain.succession.auto_root, wi-brain-handover-auto-root): ``midsession.sh`` leaves its fast path for a prompt that
   names a coordinator.
+- The first prompt of a session starts the claim of the item its task names, when claims are on (brain.claimstart,
+  wi-brain-no-double-work): ``midsession.sh`` leaves its fast path for a prompt that names a ``wi-`` id until the
+  session's first one was judged (``<session>.claim``). The claim is taken detached (wi-brain-claimstart-detached):
+  the first prompt's announcement says it is being taken; the job leaves its line (claimed, held by another worker,
+  not taken) in ``<session>.claim-outcome``, whose presence makes ``midsession.sh`` and the tool hook ``budget.sh``
+  leave their fast paths, and the first prompt or tool call after it says it, once, then removes it (one older than
+  ``<session>.claim`` is ignored): a lot whose task is its only prompt hears it within one tool call of the job's end
+  (wi-brain-claim-outcome-posttooluse). Those files are the hook's own, not contracts: nothing else reads them.
 """
 
 from __future__ import annotations
@@ -40,6 +48,7 @@ KEEP_DAYS = 14
 # The .mark's last line (wi-brain-hook-contracts): its format, which midsession.sh trusts; bash before 0.3.2 reads it
 # as one more DDR name, a file that does not exist, so never newer.
 MARK_FORMAT = "#brain.announce-mark/v1"
+TEMP_SAID = ".temp"   # <session>.temp: the filling filesystems the session was told of (brain.tempfull alone)
 _SID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
@@ -131,7 +140,9 @@ def _prune(keep_days: int = KEEP_DAYS) -> None:
     try:
         with os.scandir(state_dir()) as it:
             for e in it:
-                if e.name.endswith((".json", ".mark")) and e.stat().st_mtime < limit:
+                if e.name.endswith((".json", ".mark", TEMP_SAID, f"{TEMP_SAID}.tmp", CLAIM_CHECKED, CLAIM_OUTCOME,
+                                    f"{CLAIM_OUTCOME}.tmp")) \
+                        and e.stat().st_mtime < limit:
                     os.remove(e.path)
     except OSError:
         pass
@@ -239,13 +250,107 @@ def _auto_root(data: dict) -> str:
             "HANDOVER-1); to undo it: brain handover root --clear, in your own terminal") if row else ""
 
 
+CLAIM_CHECKED = ".claim"   # <BRAIN_HOME>/announce/<session>.claim: the session's first prompt was judged for its claim
+
+
+def _start_claim(data: dict) -> str:
+    """The claim of the item the session's first prompt names (brain.claimstart), judged once a session: the line
+    said to the session ('' when nothing was tried), that it is being taken in the background. brain.claimstart is
+    loaded only for a prompt that names a ``wi-`` id; once judged, ``<session>.claim`` lets midsession.sh keep its
+    fast path for the session's later prompts. Never fails: an error goes to the errors log, the announcement goes
+    on."""
+    sid = str(data.get("session_id") or "")
+    if not _SID_RE.match(sid):
+        return ""
+    mark = paths.brain_home() / DIR / f"{sid}{CLAIM_CHECKED}"
+    if mark.exists():
+        return ""
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        # written first and whatever the prompt: a prompt sent while this one runs never claims twice, and a payload
+        # whose folder holds « wi- » leaves midsession.sh's fast path once, not at every prompt
+        mark.write_text("judged\n", encoding="utf-8")
+        if "wi-" not in str(data.get("prompt") or ""):
+            return ""
+        from . import claimstart
+        return claimstart.at_start(data)
+    except Exception as exc:   # the claim never blocks a prompt: logged
+        from .capture import _log_error
+        _log_error("claim-at-start", exc)
+        return ""
+
+
+# <BRAIN_HOME>/announce/<session>.claim-outcome: the line of the claim the first prompt started detached
+# (brain.claimstart.job_main), said at the first prompt or tool call after it was written; while it is there,
+# midsession.sh and budget.sh leave their fast paths. An internal file of these hooks, like <session>.claim and
+# <session>.root: no contract, no other reader (the tool hook, brain.budget.hook_main, says it with this module's
+# claim_outcome and drop_claim_outcome)
+CLAIM_OUTCOME = ".claim-outcome"
+
+
+def put_claim_outcome(sid: str, line: str) -> None:
+    """Leave the detached claim's ``line`` for a later prompt of the session, written whole (a temporary file moved
+    over it, tried again while Windows refuses the move: a prompt never reads half of it). Raises on failure (the job
+    logs it)."""
+    from .stateio import _replace
+    if not _SID_RE.match(sid):
+        raise ValueError(f"not a session id: {sid!r}")
+    d = state_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{sid}{CLAIM_OUTCOME}"
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(line.strip() + "\n", encoding="utf-8", newline="\n")
+    _replace(tmp, f)
+
+
+def claim_outcome(sid: str) -> str:
+    """The detached claim's line waiting for the session, '' when none waits; read, not removed (the hook removes it
+    once printed: :func:`drop_claim_outcome`). One older than the session's judgement (``<session>.claim``, written
+    before its job started), or with none beside it, was left by no job of this session: removed and ignored. One
+    removed between the look and the read (another hook said it: parallel tool calls) is no error. Never fails: an
+    error is logged (a file left in place is read again at the next prompt or tool call)."""
+    from .capture import _log_error
+    try:
+        if not _SID_RE.match(sid):
+            return ""
+        f = state_dir() / f"{sid}{CLAIM_OUTCOME}"
+        if not f.is_file():
+            return ""
+        judged = f.with_name(f"{sid}{CLAIM_CHECKED}")
+        if not judged.is_file() or f.stat().st_mtime_ns < judged.stat().st_mtime_ns:
+            drop_claim_outcome(sid)
+            return ""
+        return f.read_text(encoding="utf-8").strip()[:CAP]
+    except FileNotFoundError:   # said and removed by another hook meanwhile
+        return ""
+    except Exception as exc:   # noqa: BLE001 - the announcement goes on
+        _log_error("claim-outcome", exc)
+        return ""
+
+
+def drop_claim_outcome(sid: str) -> None:
+    """Remove the session's claim line once said, tried again while Windows refuses it (a reader holds it open), as
+    its write is (brain.stateio): a line left there would be said again at every call. Never fails: an error is
+    logged (the line is then said again)."""
+    from .capture import _log_error
+    from .stateio import _unlink
+    try:
+        _unlink(state_dir() / f"{sid}{CLAIM_OUTCOME}")
+    except Exception as exc:   # noqa: BLE001
+        _log_error("claim-outcome", exc)
+
+
 def hook_main(argv: list[str], stdin=None) -> int:
-    """UserPromptSubmit hook: the hook JSON on stdin, the announcement as additionalContext on stdout. Never fails: an
-    error goes to <BRAIN_HOME>/ledger/errors.log."""
+    """UserPromptSubmit hook: the hook JSON on stdin, the announcement (the first prompt's claim started, then its
+    outcome at a later prompt, unless a tool call said it first: brain.budget.hook_main) as additionalContext on
+    stdout. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
     try:
         data = read_payload(stdin)
+        sid = str(data.get("session_id") or "")
         marked = _auto_root(data)
-        text = check(data)
+        said = claim_outcome(sid)   # the claim an earlier prompt started: removed once printed
+        claimed = _start_claim(data)
+        text = "\n".join(x for x in (check(data), said, claimed) if x)
         out = {}
         if text:
             out["hookSpecificOutput"] = {"hookEventName": argv[0] if argv else "UserPromptSubmit",
@@ -254,6 +359,9 @@ def hook_main(argv: list[str], stdin=None) -> int:
             out["systemMessage"] = marked
         if out:
             print(json.dumps(out, ensure_ascii=True))
+            sys.stdout.flush()
+        if said:   # said: never before, so an error above leaves it for the next prompt
+            drop_claim_outcome(sid)
     except BaseException as exc:  # noqa: BLE001 - a hook never blocks a prompt, SystemExit included
         from .capture import _log_error
         _log_error("midsession-announce", exc)

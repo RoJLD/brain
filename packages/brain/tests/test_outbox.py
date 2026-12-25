@@ -8,7 +8,7 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from brain import alerts, net, notify, outbox, projects
+from brain import alerts, net, notify, outbox, paths, projects, quiet
 from test_notify import ENV, LEVELS, _cfg, _msg
 
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
@@ -262,3 +262,241 @@ def test_the_alerts_pass_does_not_queue_an_open_alert(tmp_path, monkeypatch, fla
         {"key": "a1", "level": "error", "message": "the pass of 12:00 was missed", "source": "watchdog"}]}]}
     lines = alerts.notify_pass(data, {"demo": projects.get("demo")}, now=NOW)
     assert any("a1" in ln for ln in lines) and outbox.pending() == {}
+
+
+# --- a pointer: a blocking question about a rule or a note names no project, and is sent again all the same ---
+
+DIARY = {"id": "ddr-2026-01-02-demo-diary", "title": "Read the diary", "question": "page 12", "blocking": True,
+         "options": [{"label": "yes"}, {"label": "no"}], "links": {"notes": ["note-diary"]}}
+OTHER = "  notify: {levels: {error: [telegram]}}\n"   # another project of the pass, with a route of its own
+
+
+@pytest.mark.parametrize("ask, says", [(notify.decision, "brain decision batch"), (notify.queued, "brain queue")])
+def test_a_pointer_that_failed_is_sent_again_by_the_asking_project_s_pass(tmp_path, monkeypatch, flaky, ask, says):
+    """wi-brain-pointer-message-never-sent: queued with an empty project, it was in no pass's scope, for good."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY, other=OTHER)
+    demo, late = projects.get("demo"), datetime.now(timezone.utc) + timedelta(hours=1)
+    assert any("queued in the outbox" in ln for ln in ask(demo, DIARY))
+    assert notify.replay({"other": projects.get("other")}, now=late) == []   # another project's pass leaves it
+    [e] = outbox.pending().values()
+    assert e["tries"] == 0
+    flaky.up = True
+    (line,) = notify.replay({"other": projects.get("other"), "demo": demo}, now=late)
+    assert line.startswith("outbox: sent notify") and outbox.pending() == {}
+    (post,) = flaky.posts
+    sent = json.dumps(post)
+    assert "topic" in post   # demo's own route, ntfy, not the other's
+    assert "waits for you" in sent and says in sent
+    assert not any(x in sent.lower() for x in ("diary", "page 12", "demo"))   # it still says nothing of its subject
+
+
+def test_a_pointer_kept_before_its_project_was_leaves_through_the_first_route_of_the_pass(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    old = notify.Message("", "error", notify.POINTER[1], notify.POINTER[0], "", DIARY["id"], host="")
+    outbox.put("notify", "old", notify._fields(old, None), now=NOW)
+    flaky.up = True
+    late, reg = NOW + timedelta(hours=1), projects.load()
+    assert notify.replay({"other": reg["other"]}, now=late) == [] and outbox.pending()   # it has no channel
+    assert notify.replay({"other": reg["other"], "demo": reg["demo"]}, now=late)[0].startswith("outbox: sent notify old")
+    assert [p["title"] for p in flaky.posts] == ["[error] Decision waiting"] and outbox.pending() == {}
+
+
+def test_a_pointer_replayed_during_a_quiet_is_held_for_the_project_that_asked(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY, other=OTHER)
+    demo, late = projects.get("demo"), datetime.now(timezone.utc) + timedelta(hours=1)
+    notify.decision(demo, DIARY)
+    quiet.start(timedelta(hours=2))
+    assert notify.replay({"demo": demo}, now=late)[0].endswith("(held)") and outbox.pending() == {}
+    assert [(r["project"], r["via"]) for r in quiet.held()] == [("", "demo")]
+
+
+def test_two_projects_pointers_with_the_same_id_both_wait(tmp_path, monkeypatch, flaky):
+    """An id is a project's own: the second pointer does not replace the first one, another project's."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY, other="  notify: {levels: {error: [ntfy]}}\n")
+    for name in ("demo", "other"):
+        notify.decision(projects.get(name), DIARY)
+    assert sorted(e["payload"]["via"] for e in outbox.pending().values()) == ["demo", "other"]
+
+
+def test_an_ordinary_message_is_kept_without_the_key_via(tmp_path, monkeypatch, flaky):
+    """The outbox's and the quiet's lines stay as an engine before ``via`` wrote and reads them; a pointer has it."""
+    cfg = _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    assert notify.send(cfg, _msg(key="k1")).queued
+    notify.decision(projects.get("demo"), DIARY)
+    quiet.start(timedelta(hours=2))
+    notify.send(cfg, _msg(key="k2"))
+    notify.decision(projects.get("demo"), DIARY)
+    for kept in ([e["payload"] for e in outbox.pending().values()], quiet.held()):
+        ordinary, pointer = sorted(kept, key=lambda r: r["project"], reverse=True)
+        assert ordinary["project"] == "demo" and "via" not in ordinary
+        assert pointer["project"] == "" and pointer["via"] == "demo"
+
+
+def test_a_removed_project_s_pointer_leaves_by_no_other_project_s_route(tmp_path, monkeypatch, flaky):
+    """Its carrier is nobody, not the first project with a channel: that one is for a pointer that names none."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY, other="  notify: {levels: {error: [ntfy]}}\n")
+    left, late = {"other": projects.get("other")}, datetime.now(timezone.utc) + timedelta(hours=3)
+    assert notify.carrier(left, "demo", "error") is None and notify.carrier(left, "", "error") is left["other"]
+    notify.decision(projects.get("demo"), DIARY)
+    quiet.start(timedelta(hours=2))
+    notify.decision(projects.get("demo"), DIARY)
+    flaky.up = True
+    notify.replay(left, now=late)
+    (line,) = quiet.release(left, now=late, env=ENV)
+    assert "kept" in line and flaky.posts == []
+    assert len(outbox.pending()) == 1 and [r["via"] for r in quiet.held()] == ["demo"]
+
+
+def test_a_pointer_that_never_leaves_is_given_up_and_said(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY, other=OTHER)
+    demo, t = projects.get("demo"), datetime.now(timezone.utc)
+    notify.decision(demo, DIARY)
+    for _ in range(outbox.MAX_TRIES):
+        t += timedelta(seconds=outbox.CAP_S)
+        lines = notify.replay({"demo": demo}, now=t)
+    assert lines and lines[0].startswith("outbox: gave up notify") and outbox.pending() == {}
+
+
+# --- a project that left the registry (wi-brain-notify-outbox-unknown-project) ---
+
+def _registry_of(tmp_path, text):
+    (tmp_path / "brain" / "projects.yaml").write_text(text, encoding="utf-8")
+
+
+def _demo_as(tmp_path, monkeypatch, entry):
+    """A message of ``demo`` in the outbox, then the registry where ``entry`` stands for demo; the pass of what is
+    left of it."""
+    cfg = _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    kept = (tmp_path / "brain" / "projects.yaml").read_text(encoding="utf-8")
+    assert notify.send(cfg, _msg(title="Missed pass", key="k1"), now=NOW).queued
+    _registry_of(tmp_path, entry + kept.partition("other:")[1] + kept.partition("other:")[2])
+    return kept
+
+
+def test_a_message_whose_project_left_the_registry_is_given_up_and_said(tmp_path, monkeypatch, flaky):
+    _demo_as(tmp_path, monkeypatch, "")
+    flaky.up, t = True, NOW
+    for n in range(outbox.MAX_TRIES):
+        t += timedelta(seconds=outbox.CAP_S)
+        (line,) = notify.replay(projects.load(), now=t)
+        assert "'demo'" in line and "registry" in line
+        assert n == outbox.MAX_TRIES - 1 or "not sent" in line and "next try" in line
+    assert line.startswith("outbox: gave up notify") and outbox.pending() == {} and flaky.posts == []
+
+
+def test_the_pass_of_one_project_counts_no_try_for_another_registered_one(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    notify.send(notify.config(projects.get("demo")), _msg(key="k1"), now=NOW)
+    for hours in (1, 24, 24 * 30):
+        assert notify.replay({"other": projects.get("other")}, now=NOW + timedelta(hours=hours)) == []
+    assert [e["tries"] for e in outbox.pending().values()] == [0]
+
+
+@pytest.mark.parametrize("broken", ["demo: [", ""])
+def test_a_registry_that_does_not_load_or_is_not_there_gives_nothing_up(tmp_path, monkeypatch, flaky, broken):
+    """A file being edited, a checkout moved: it says nothing of the project."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    other = projects.get("other")
+    notify.send(notify.config(projects.get("demo")), _msg(key="k1"), now=NOW)
+    _registry_of(tmp_path, broken)
+    for i in range(outbox.MAX_TRIES + 2):
+        assert notify.replay({"other": other}, now=NOW + timedelta(days=1, hours=i)) == []
+    assert [e["tries"] for e in outbox.pending().values()] == [0]
+
+
+def test_a_project_that_comes_back_sends_what_waited(tmp_path, monkeypatch, flaky):
+    kept = _demo_as(tmp_path, monkeypatch, "")
+    flaky.up = True
+    assert "not sent" in notify.replay(projects.load(), now=NOW + timedelta(hours=1))[0]
+    _registry_of(tmp_path, kept)
+    assert notify.replay(projects.load(), now=NOW + timedelta(hours=9))[0].startswith("outbox: sent notify")
+    assert [p["title"] for p in flaky.posts] == ["[demo error] Missed pass"]
+
+
+LAB = "    channels:\n      ntfy: {type: ntfy, server: https://ntfy.sh, topic_env: T_TOPIC}\n" + ONLY_NTFY
+
+
+@pytest.mark.parametrize("gone", ["", "demo: {title: Demo, status: merged, lineage: [{merged_into: lab, at: "
+                                      "2026-11-01, adr: adr-x}]}\n"])
+def test_a_renamed_or_merged_project_s_message_leaves_under_its_new_id(tmp_path, monkeypatch, flaky, gone):
+    alias = "" if gone else "  aliases: [demo]\n"
+    _demo_as(tmp_path, monkeypatch, f"{gone}lab:\n  root: ../lab\n{alias}  notify:\n{LAB}")
+    flaky.up, reg = True, projects.load()
+    assert notify.replay({"other": reg["other"]}, now=NOW + timedelta(hours=1)) == []   # lab's pass sends it
+    assert [e["tries"] for e in outbox.pending().values()] == [0]
+    assert notify.replay(reg, now=NOW + timedelta(hours=1))[0].startswith("outbox: sent notify")
+    assert [p["title"] for p in flaky.posts] == ["[lab error] Missed pass"] and outbox.pending() == {}
+
+
+@pytest.mark.parametrize("queued, sent, leaves", [(0, 30, False), (30, 0, True)])
+def test_a_resolved_message_of_the_old_id_does_not_follow_a_newer_one_of_the_new(tmp_path, monkeypatch, flaky, queued,
+                                                                                 sent, leaves):
+    """The alert is open again under the new id: the last word said it was closed."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    demo = notify.config(projects.get("demo"))
+    _registry_of(tmp_path, f"lab:\n  root: ../lab\n  aliases: [demo]\n  notify:\n{LAB}")
+    lab = notify.config(projects.get("lab"))
+
+    def old():
+        flaky.up = False
+        assert notify.send(demo, _msg(key="k1", body="resolved: web is down"), now=NOW + timedelta(minutes=queued)).queued
+
+    def new():
+        flaky.up = True
+        msg = notify.Message("lab", "error", "web is down", host="pc", key="k1", source="alerts")
+        assert notify.send(lab, msg, now=NOW + timedelta(minutes=sent)).status == "delivered"
+    for step in (old, new) if queued < sent else (new, old):
+        step()
+    flaky.up = True
+    (line,) = notify.replay(projects.load(), now=NOW + timedelta(hours=9))
+    assert outbox.pending() == {} and len(flaky.posts) == (2 if leaves else 1) and ("replaced: " in line) != leaves
+
+
+def test_only_a_message_that_left_replaces_the_one_of_the_old_id(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    demo = notify.config(projects.get("demo"))
+    notify.send(demo, _msg(key="k1"), now=NOW)
+    ((_, entry),) = outbox.pending().items()
+    late = NOW + timedelta(minutes=5)
+    notify.send(demo, notify.Message("lab", "error", "x", key="k1"), now=late, queue=False)   # the channel is down
+    assert not notify._newer("lab", "k1", entry["payload"], late)
+    flaky.up = True
+    notify.send(demo, notify.Message("lab", "error", "x", key="k1"), now=late, queue=False)
+    assert notify._newer("lab", "k1", entry["payload"], late)
+    assert not notify._newer("lab", "k1", {"key": "k1"}, late)   # not in the outbox: its time is not known
+
+
+def test_a_pointer_of_a_renamed_project_goes_with_its_new_id_and_names_none(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    notify.decision(projects.get("demo"), DIARY)
+    _registry_of(tmp_path, f"lab:\n  root: ../lab\n  aliases: [demo]\n  notify:\n{LAB}")
+    late = datetime.now(timezone.utc) + timedelta(hours=1)
+    quiet.start(timedelta(hours=2))
+    assert notify.replay(projects.load(), now=late)[0].endswith("(held)")
+    assert [(r["project"], r["via"]) for r in quiet.held()] == [("", "lab")]   # its sum-up finds the project
+
+
+def test_a_pointer_that_names_nobody_and_that_no_project_can_send_is_given_up(tmp_path, monkeypatch, flaky):
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    old = notify.Message("", "critical", notify.POINTER[1], notify.POINTER[0], "", DIARY["id"], host="")
+    outbox.put("notify", "old", notify._fields(old, None), now=NOW)   # no route at critical in the whole registry
+    t = NOW
+    for _ in range(outbox.MAX_TRIES):
+        t += timedelta(seconds=outbox.CAP_S)
+        lines = notify.replay(projects.load(), now=t)
+    assert lines and lines[0].startswith("outbox: gave up notify old") and outbox.pending() == {}
+
+
+def test_the_command_reads_the_registry_it_was_given(tmp_path, monkeypatch, flaky):
+    """The pass of a root's registry: a project it holds is not one that left, whatever the machine's own says."""
+    _cfg(tmp_path, monkeypatch, ONLY_NTFY)
+    notify.send(notify.config(projects.get("demo")), _msg(key="k1"), now=NOW)
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    machine = tmp_path / "machine"   # what this machine's pointer names: a registry that holds no demo
+    machine.mkdir()
+    (machine / "projects.yaml").write_text("other:\n  root: ../other\n", encoding="utf-8")
+    monkeypatch.setattr(paths, "pointer_root", lambda: machine)
+    assert set(projects.load()) == {"other"}
+    mine = projects.load(tmp_path / "brain")
+    alerts.notify_pass({"projects": []}, {"other": mine["other"]}, now=NOW + timedelta(hours=1), root=tmp_path / "brain")
+    assert [e["tries"] for e in outbox.pending().values()] == [0]

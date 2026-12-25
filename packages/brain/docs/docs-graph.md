@@ -11,7 +11,7 @@ Every doc file a Doc node belongs to (its sections are the Doc nodes: a README, 
 
 | Column | What |
 |---|---|
-| Kind | Diataxis: `tutorial`, `how-to`, `reference`, `explanation`; and two kinds kept apart, `generated` (a `GENERATED` marker in its first lines: a view, the reference, FEATURES.md) and `dated-spec` (a spec of `docs/specs/`, or a file named by its date: a record of that day) |
+| Kind | Diataxis: `tutorial`, `how-to`, `reference`, `explanation`; and two kinds kept apart, `generated` (a `GENERATED` marker in its first lines: a view, the reference, FEATURES.md) and `dated-spec` (a spec of `docs/specs/`, or a file named by its date, or under a folder named by its date, `docs/trials/2026-11-03-x/README.md`: a record of that day) |
 | Last commit | the day of its last commit in its own repo; today when it has uncommitted changes (a new doc included), the day the commit that follows will carry, so the view a PR writes is still main's once the PR merges (before 0.7.0 it said `edited`, which became a date at the merge and left main's view stale) |
 | Owner | who answers for it, when it declares one |
 | Sections | its Doc nodes |
@@ -49,9 +49,14 @@ Its ends are checked like any edge's (`brain check`); one that does not join two
 
 A hand-written doc is stale when, after its last commit:
 
-- a node one of its sections cites changed: the node's entry in the store's YAML differs from the entry as of the
-  doc's last commit (whole-line comments and blank lines aside, a comment at the end of an entry's line counts; a node
-  created since counts; a node moved to another file with the same text does not), or
+- a node one of its sections cites changed: its status or its title differs from the store as of the doc's last
+  commit, or it was created since, or removed. A removed node is in the view until the next `brain sync`, which drops
+  the citation; after it, `brain check` alone still warns of a doc that names the id, until the doc is re-read, unless
+  another store of the registry holds the node (that answer varies with the projects on the machine, so it is never in
+  the view). That warning covers the nodes of the store's hand files, not those a generator wrote. Nothing else of its
+  entry counts (a priority, a progress note, its layout, its comments, the file it is in, a generator that took it
+  over or handed it back): it changes nothing the doc says of it. An entry that is not valid YAML is compared as
+  text. Or
 - a doc it declares to depend on was committed, or has uncommitted changes.
 
 A doc of the store's own repo is compared with the store at its own last commit, so a doc merged together with its
@@ -69,7 +74,8 @@ written before a commit is the view after it.
 - The view is a function of the store's own repo: a doc of another repo is listed there with its kind, sections and
   citations, but its last commit and its staleness only in `brain check` (that repo's checkout moves on its own).
 - `brain audit --diff` (the scout) adds an info line `doc.reread` for each doc the change does not touch whose
-  sections cite a node the change edits, in a store of the changed repo: the docs to re-read before the PR merges.
+  sections cite a node the change edits (by the same rule: its status, its title or its existence), in a store of the
+  changed repo: the docs to re-read before the PR merges.
   It never blocks. `brain impact` lists the docs a change of code reaches.
 
 Re-reading a doc and committing it (even a one-line touch-up) clears its staleness.

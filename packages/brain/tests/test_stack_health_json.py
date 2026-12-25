@@ -167,7 +167,9 @@ def test_a_running_stack_not_compared_with_its_file_says_so(tmp_path, monkeypatc
     rc, doc = _json(capsys, "gitnexus")
     assert rc == 0 and _states(doc) == {"gitnexus": "OK"} and _known(doc) == {"gitnexus": True}
     assert _whys(doc) == {"gitnexus": f"not compared with its compose file: {why}"}
-    assert stacks.state(stacks.load()["gitnexus"]) == ("OK", "")   # the text line stays as it was
+    s = stacks.load()["gitnexus"]
+    assert stacks.state(s) == ("OK", stacks.UNCOMPARED) and stacks.drift(s) == ""   # what brain status reads, as on main
+    assert stacks.main("health", ["gitnexus"]) == 0 and capsys.readouterr().out == "gitnexus OK\n"   # the text line
 
 
 # A stack that could not be read.

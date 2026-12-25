@@ -32,6 +32,21 @@ How a command picks:
 The interface names the kind of artefact it indexes (`code` today): a typology pack may declare another kind of index
 (a CAD feature tree, a media index) behind the same four doors.
 
+## Kept fresh
+
+An index is as old as its last `brain index`: no hook runs it, and the engine schedules nothing by itself. `brain index
+--stale` reindexes the repos that are not at their branch head, and them alone. To run it every night, declare it under
+the `schedules:` of a project of the registry, on the machine that holds the index:
+`code-index-nightly: {command: index --stale, at: '04:00', timeout: 3h, machines: [workstation]}`.
+
+Give it a `timeout` of its own: the default is ten minutes, and one large repo alone can take longer. `brain schedule
+install --apply` installs it, from the owner's own terminal.
+
+`brain alerts` says a GitNexus index that is `STALE`: at `info`, and at `warn` from 500 commits behind
+(`brain.codeindex.FAR_BEHIND`, several busy days of a very active repo: the nightly runs were missed). When git cannot
+count them (the indexed commit is gone from the repo), it stays at `info`. A project's `alerts: levels: {code-index:
+...}` replaces both. An index of codebase-memory-mcp raises no alert (« Not yet », below).
+
 ## codebase-memory-mcp
 
 ### Install (the owner)
@@ -59,8 +74,8 @@ and can index on its own. Before every session the engine sets `ui_enabled`, `au
 `auto_index` to false (`codebase-memory-mcp config set`, kept in its store) and refuses to go on when one stays on;
 `brain health code-index` reads them back (`config list`) and says `UNSAFE` when one is on (a missing one counts as
 on: CBM's default). A session ends when the command ends: its input closed, the server ends with its daemon and
-index workers; a call past its deadline kills its process tree (`taskkill /T` on Windows), and every later call of
-that session fails at once, in one line. The server's last error lines are kept for that line.
+index workers; a call past its deadline kills its process tree (`brain.proctree`: a job object on Windows), and
+every later call of that session fails at once, in one line. The server's last error lines are kept for that line.
 
 ### Its store
 

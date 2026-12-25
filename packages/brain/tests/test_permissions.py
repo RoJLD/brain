@@ -649,7 +649,7 @@ def test_a_duration_is_checked(tmp_path, monkeypatch):
 
 
 def test_grant_writes_the_duration_and_the_provenance(tmp_path, monkeypatch):
-    root = _brain(tmp_path, monkeypatch)
+    _brain(tmp_path, monkeypatch)
     line, _ = permissions.grant(None, rule="Bash(make lint)", selectors={"project": "mine"}, why="the linter, for a week",
                                 days=7, today="2026-11-02", origin="perm-1", asked_by="sess-1", for_=["wi-a", "ms-b"],
                                 by="Ada, 2026-11-02")
@@ -724,7 +724,8 @@ def test_install_adds_the_user_scope_and_never_removes(tmp_path, render, apply):
                      '"withheld": ["rules[3]: allow T is withheld on this machine"], "errors": []}',
                "error": '{"allow": [], "ask": [], "deny": [], "errors": ["rules[0]: too broad"]}'}.get(render)
     code = {"error": 1, "old": 2, "crash": 1}.get(render, 0)   # old: argparse's exit; crash: a traceback, no JSON
-    fake.write_text(f"@echo off\r\n{'echo ' + payload if payload else ''}\r\nexit /b {code}\r\n", encoding="utf-8")
+    fake.write_text(f"@echo off\r\n{'echo ' + payload if payload else ''}\r\nexit /b {code}\r\n", encoding="utf-8",
+                    newline="")
     script = tmp_path / "install.ps1"   # the installer's permissions step, run as install.ps1 runs it
     script.write_text("$ErrorActionPreference = 'Stop'\n"
                       f"$repo = '{repo}'\n$settings_path = '{settings}'\n$allow_file = '{repo / 'allow-rules.txt'}'\n"

@@ -554,3 +554,13 @@ def test_an_anchor_counts_for_its_log_whatever_its_case(tmp_path):
     (repo / "notes").mkdir(parents=True)
     (repo / "notes" / "decisions.md").write_text("## 2026-06-10 — a\n\nbody\n", encoding="utf-8")
     assert decision_stubs(load_store(str(store)), repo) == []  # a case-insensitive file system resolves it
+
+
+def test_a_decisions_title_is_kept_whole_and_reads_back(tmp_path):
+    """wi-brain-graph-reads-small-gaps: the title was cut at 90 characters, in the middle of a sentence."""
+    title = "A decision whose title says what it decides, " + "with its reasons, " * 5 + "a C:\\path and \"a quote\" (ADR)"
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "decisions.md").write_text(f"# Log\n\n## 2026-12-20 — {title}\n\nText.\n", encoding="utf-8")
+    stubs = decision_stubs(nx.DiGraph(), tmp_path)
+    assert [s["title"] for s in stubs] == [title] and len(title) > 120
+    assert yaml.safe_load(render_stubs(stubs))[0]["title"] == title.replace('"', "'")

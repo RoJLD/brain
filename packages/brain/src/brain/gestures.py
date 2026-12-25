@@ -14,7 +14,8 @@ extension and alias dropped), its words anywhere after it, in order, and one of 
 No agent session decrypts (threat T05, wi-brain-no-agent-decrypt-test): every gesture that decrypts a sealed file or
 reads a stored secret is marked ``decrypts`` and refused by the guard ``always``, whatever ``guards.owner_strict``
 says: brain vault open, drill and reseal --apply (it opens each sealed file with the device key), age and rage -d,
-gpg -d (any spelling of --decrypt), sops's decrypting forms, secret-tool lookup and search, macOS's security find-*-password
+gpg -d (any spelling of --decrypt), sops's decrypting forms, secret-tool lookup and search, systemd-creds decrypt,
+macOS's security find-*-password
 with -w or -g, PowerShell's Get-Secret and Get-StoredCredential; brain vault open, drill and reseal --apply refuse
 themselves in an agent's session too. brain vault canary is not one: it opens only the nonce it has just sealed,
 never a sealed store (tests/test_gestures.py classifies every vault command).
@@ -84,6 +85,8 @@ GESTURES: tuple[Gesture, ...] = (
             "Remote Control", loose=True),
     Gesture(("schedule", "install"), "scheduled", "it creates, changes or removes scheduled tasks",
             flags=("--apply",), cli="gate"),
+    Gesture(("launch",), "scheduled", "it settles this machine: the schedules and the projects' own install commands "
+            "its recipe names", flags=("--apply",)),
     Gesture(("night", "run"), "arming", "it starts unattended sessions that spend the plan's quota and may merge "
             "their PRs (the night queue)", flags=("--apply",)),
     Gesture(("ipc", "otel-headers"), "keys", "it prints the machine's token (Claude Code's otelHeadersHelper runs "
@@ -109,6 +112,9 @@ GESTURES: tuple[Gesture, ...] = (
     Gesture(("task", "add"), "tasks", "it writes a task of the owner's (an agent proposes one by a pull request)"),
     Gesture(("task", "done"), "tasks", "it marks a task done with the owner's evidence (an agent never ticks one)"),
     Gesture(("task", "defer"), "tasks", "it moves a task's dates (an agent never moves one)"),
+    Gesture(("owner", "set"), "profile", "it changes the owner's card (an agent asks: brain owner propose)"),
+    Gesture(("owner", "pushback"), "profile", "it switches the push-back on, off or snoozed on this machine (a session "
+            "never quiets what pushes back on it)"),
     Gesture(("release", "apply"), "release", "it runs the brain's installer with -Apply: the machine's settings, "
             "hooks and engine"),
     Gesture((), "installer", "it writes the machine's settings, hooks and scheduled tasks", flags=("-Apply",),
@@ -129,6 +135,8 @@ GESTURES: tuple[Gesture, ...] = (
             cli="none", decrypts=True),
     Gesture(("search",), "keys", "it prints the secrets of the Secret Service items it finds", program="secret-tool",
             cli="none", decrypts=True),
+    Gesture(("decrypt",), "keys", "it prints a credential systemd encrypted, this machine's keys among them",
+            program="systemd-creds", cli="none", decrypts=True),
     Gesture(("find-generic-password",), "keys", "it prints a password of the macOS keychain", flags=("-w", "-g"),
             program="security", cli="none", decrypts=True),
     Gesture(("find-internet-password",), "keys", "it prints a password of the macOS keychain", flags=("-w", "-g"),
@@ -189,7 +197,8 @@ CATALOGUE: tuple[Automation, ...] = (
                     "release apply (release-apply's gesture) does too, after an install"),
     Automation("session-archive", "archive a finished session", "session", "auto", "ask",
                ("Remote Control off first, under the guard's archive case (wi-brain-guard-rc-archive): a session "
-                "the caller started, its turn finished, or the caller's predecessor at a hand-over",
+                "the caller started, its turn finished, or the caller's predecessor at a hand-over; with config.json "
+                "automation.archive_scope at chain, also one a coordinator the caller relieved started",
                 "its PRs merged and its worktree clean (the definition of done), none of its children blocking"),
                note="brain.guards.archive checks the family, the turn, the children, the PRs and the folder (the "
                     "Remote Control off is set_remote_control's own case, and the app refuses an archive while it is "
@@ -212,7 +221,7 @@ CATALOGUE: tuple[Automation, ...] = (
                 "the owner's key: their passphrase where the key asks"),
                commands=("brain release tag",), note="its plan, then one y"),
     Automation("release-apply", "install a release (the installer's -Apply)", "terminal", "ask", "ask",
-               ("the pin PR merged and pulled", "the installer's plan shown first"),
+               ("the pin PR merged (the command fast-forwards the checkout)", "the installer's plan shown first"),
                commands=("brain release apply",),
                note="auto would be an unattended patch install (wi-brain-engine-auto-update), not declared yet"),
     Automation("installer-apply", "apply the installer by hand", "terminal", "ask", "manual",
@@ -230,6 +239,10 @@ CATALOGUE: tuple[Automation, ...] = (
                commands=("brain task add", "brain task done", "brain task defer"),
                note="an agent proposes a task by a pull request, never ticks, moves or drops one "
                     "(wi-brain-task-fields)"),
+    Automation("owner-profile", "change the owner's card or their push-back (brain owner)", "terminal", "manual",
+               "manual", commands=("brain owner set", "brain owner pushback"),
+               note="an agent proposes a change of the card as a decision (brain owner propose), never the push-back's "
+                    "(wi-brain-owner-commands)"),
     # The floor (AUTO-1): shown locked, refused above manual whatever config.json says
     Automation("handover-root", "mark a coordinators' chain root", "terminal", "manual", "manual",
                floor="security-settings", commands=("brain handover root",),
@@ -241,6 +254,9 @@ CATALOGUE: tuple[Automation, ...] = (
                floor="security-settings"),
     Automation("schedule-install", "create, change or remove scheduled tasks", "terminal", "manual", "manual",
                floor="scheduled", commands=("brain schedule install --apply",)),
+    Automation("launch-apply", "settle a machine from its recipe", "terminal", "manual", "manual",
+               floor="scheduled", commands=("brain launch --apply",),
+               note="it installs the machine's schedules and runs the projects' own install commands"),
     Automation("otel-headers", "print the machine's token for Claude Code's telemetry", "harness", "manual",
                "manual", floor="keys", commands=("brain ipc otel-headers",),
                note="Claude Code's otelHeadersHelper runs it, never a session"),

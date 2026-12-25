@@ -63,7 +63,7 @@ CARRIED = ("_generated_decisions.yaml", "_generated_settings.yaml")
 
 def carried(path: str) -> bool:
     """Whether ``path`` is a view a branch carries in its commits all the same (:data:`CARRIED`): ``--unstage``, the
-    gate, a catch-up's :func:`take_base` and the answers lane leave it in, as data."""
+    gate and a catch-up's :func:`take_base` leave it in, as data (the answers lane commits its DDRs alone)."""
     return Path(path.replace("\\", "/")).name.lower() in CARRIED
 
 
@@ -599,6 +599,10 @@ class _Landing:
 
     def start(self) -> Landed | None:
         """The repo, its default branch, its remote, the merge method; the earlier views PRs left open named."""
+        from . import nightmark
+        night = nightmark.refusal("brain views --pr") if self.merge else ""
+        if night:
+            return self.end("failed", False, night)
         p = self.git(self.root, "rev-parse", "--show-toplevel")
         if p.returncode or not p.stdout.strip():
             return self.end("failed", False, f"{self.root} is not a git checkout")

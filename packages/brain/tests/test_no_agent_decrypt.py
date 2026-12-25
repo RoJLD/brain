@@ -38,6 +38,9 @@ OTHERS = {
     "sops exec-file": ["sops exec-file secrets.yaml 'cat {}'"],
     "secret-tool lookup": ["secret-tool lookup service brain"],
     "secret-tool search": ["secret-tool search --all service brain"],
+    "systemd-creds decrypt": [
+        "systemd-creds --user decrypt --name=device ~/.brain/vault/creds/device.cred -",
+        "sudo systemd-creds decrypt f.cred", "/usr/bin/systemd-creds --user --name=x decrypt f"],
     "security find-generic-password -w": ["security find-generic-password -s brain -w"],
     "security find-internet-password -w": ["security find-internet-password -s host -g"],
     "get-secret": ["Get-Secret -Name token -AsPlainText", "'Microsoft.PowerShell.SecretManagement\\Get-Secret' x"],
@@ -45,6 +48,7 @@ OTHERS = {
 }
 READS = ["age -e -r age1abc f", "age-keygen -y key.txt", "gpg --verify f.sig", "gpg --list-keys", "gpg -e -r x f",
          "sops -e f.yaml", "sops --encrypt f.yaml",
+         "systemd-creds has-tpm2", "systemd-creds --version", "systemd-creds --user encrypt --name=x - f.cred",
          "security find-generic-password -s brain", "echo gpg -d f", "git commit -m 'age -d is refused'",
          "grep -rn 'sops decrypt' docs/", "brain vault status", "brain vault canary", "brain vault reseal"]
 

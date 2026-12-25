@@ -3,6 +3,21 @@
 The repo's two distributions share one tag series: a tag `vX.Y.Z` is both `research-graph` X.Y.Z and `brain` X.Y.Z
 (`packages/brain/CHANGELOG.md` for the brain command).
 
+## 0.12.1 — 2026-12-23
+
+### Added
+
+- `loader.load_lenient`, `left_out` and `left_out_note`: a store read without the edges whose end is in no store, listed.
+  `items`, `item`, `closed`, `events`, `asof`, `roadmap` and `pending` read so and say it on stderr; `load_store`,
+  `check`, `priorities` and what writes a file (`roadmap --write`, `kanban --write`) refuse such a store as before
+  (`wi-brain-reads-skip-broken-edge`).
+
+### Fixes
+
+- `sync` keeps a decision's title whole in `_generated_decisions.yaml` (it was cut at 90 characters, often mid-sentence)
+  and escapes a backslash in it: the next `sync --write` rewrites the long titles once
+  (`wi-brain-graph-reads-small-gaps`).
+
 ## 0.12.0 — 2026-12-15
 
 ### Added

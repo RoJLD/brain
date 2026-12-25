@@ -7,6 +7,7 @@ from pathlib import Path
 
 import brain
 from brain import graph, paths
+from conftest import run_git
 
 SRC = Path(brain.__file__).resolve().parent
 
@@ -22,6 +23,14 @@ def test_no_module_parses_yaml_on_its_own():
             if re.search(r"\bsafe_load(_all)?\(|yaml\.load\(|CSafeLoader", line):
                 bad.append(f"{f.name}:{i}: {line.strip()}")
     assert not bad, bad
+
+
+def test_a_research_graph_older_than_the_engine_still_loads(monkeypatch):
+    """Only the reader that asks for a date kept as text needs the loader that knows it."""
+    from research_graph import yamlio
+    real = yamlio.loads
+    monkeypatch.setattr(yamlio, "loads", lambda text: real(text))
+    assert graph.load_yaml("- {id: wi-a}\n") == [{"id": "wi-a"}]
 
 
 def test_a_store_file_is_a_fresh_copy_each_time(tmp_path):
@@ -42,9 +51,14 @@ def test_the_main_checkout_is_asked_once(git_repo, tmp_path, monkeypatch):
         return real(cmd, *a, **kw)
 
     monkeypatch.setattr(paths.subprocess, "run", spy)
+    monkeypatch.setattr(paths, "_mine", lambda *found: True)   # a CI runner's folders belong to its group, not to it
     sub = git_repo / "notes"
+    assert paths.main_checkout(sub) == git_repo.resolve() and calls == []   # a plain checkout: read, git not asked
+    monkeypatch.setattr(paths, "_MAIN", {})
+    run_git(git_repo, "config", "extensions.worktreeConfig", "true")        # a shape the files leave to git
+    calls.clear()
     assert paths.main_checkout(sub) == paths.main_checkout(sub) == git_repo.resolve()
-    assert len(calls) == 1
+    assert len(calls) == 1                                                  # asked once, its answer kept
     plain = tmp_path / "not-yet-a-repo"
     plain.mkdir()
     assert paths.main_checkout(plain) is None

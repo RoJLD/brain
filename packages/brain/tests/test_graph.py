@@ -1,7 +1,12 @@
+import ast
+import time
+from pathlib import Path
+
 import pytest
 import yaml
 
-from brain import graph
+from brain import features, graph, lessons, milestones, premises, techgraph, waveimport
+from brain.commands import adr
 
 
 def _nodes(store):
@@ -181,3 +186,86 @@ def test_unlink_removes_a_curated_edge_and_its_note(store):
     assert "wi-two" not in text and "wi-one, to: spec-x" in text  # the other edge stays
     with pytest.raises(graph.GraphError):
         graph.unlink(store, "wi-two", "wi-one")
+
+
+# --- the writers' one door ---
+
+def _all_writers_store(tmp_path):
+    """A store whose schema holds every type an edge writer of the engine writes."""
+    from importlib import resources
+
+    from research_graph.cli import main as rg_main
+    s = tmp_path / "lab" / "notes" / "graph"
+    (s / "nodes").mkdir(parents=True)
+    (s / "edges").mkdir()
+    default = resources.files("brain").joinpath("templates/schemas/default.yaml").read_text(encoding="utf-8")
+    (s / "schema.yaml").write_text(default.replace("{owner_line}", "").replace(
+        "node_types: [", "node_types: [Feature, CodeRef, Repo, ").replace(
+        "edge_types: [", "edge_types: [delivers, implemented_by, tested_by, documented_in, ").replace(
+        "statuses: [", 'statuses: [have, partial, planned, "no", '), encoding="utf-8")
+    (s / "edges.yaml").write_text("", encoding="utf-8")
+    (s / "nodes" / "work.yaml").write_text(
+        "- {id: ms-a, type: Milestone, status: pending, title: A}\n"
+        "- {id: wi-one, type: WorkItem, status: todo, title: One, props: {wave: 0.9.0}}\n"
+        "- {id: wi-two, type: WorkItem, status: todo, title: Two}\n", encoding="utf-8")
+    (s / "edges" / "work.yaml").write_text("# Work edges\n", encoding="utf-8")
+    assert rg_main(["--store", str(s), "layers", "add", "tech", "--write"]) == 0
+    (s.parent / "decisions.md").write_text("# Decisions\n", encoding="utf-8")
+    lessons.add(s, "les-lab-old", "Cups left on the kettle", trigger="tea", anti_pattern="a cup fell", check="`ls`",
+                propose=False)
+    features.add(s, "feat-lab-old", "Old", "tools", "lab")
+    techgraph.add(s, "tech-yaml", "YAML", ring="adopt", kind="format")
+    return s
+
+
+WRITERS = {   # module: the calls of it that append an edge, each to nodes no other call links
+    "graph": [lambda s: graph.link(s, "wi-one", "depends_on", "wi-two"),
+              lambda s: graph.add_item(s, "wi-new", "New", after=["wi-one"])],
+    "lessons": [lambda s: lessons.add(s, "les-lab-new", "Dogs bark at night", trigger="night", anti_pattern="woken",
+                                      check="`date`", frm=["wi-one"], propose=False),
+                lambda s: lessons.seen(s, "les-lab-old", frm=["wi-one"], propose=False)],
+    "milestones": [lambda s: milestones.apply(s, overrides={"wi-two": "ms-a"}, write=True)],
+    "premises": [lambda s: premises.add(s, "wi-one", "rests_on", "wi-two", {"kind": "item", "holds": "it is open"})],
+    "techgraph": [lambda s: techgraph.add(s, "tech-db", "A database", ring="assess", kind="library",
+                                          depends_on=["tech-yaml"]),
+                  lambda s: techgraph.limit(s, "lab", "tech-yaml", "It stays fast", metric="ms", threshold="250",
+                                            measured_by="ledger:walk_ms")],
+    "features": [lambda s: features.link(s, "feat-lab-old", items=["wi-one"])],
+    "waveimport": [lambda s: waveimport.do_import(s, write=True)],
+    "commands/adr": [lambda s: adr._append(s, [{"from": "wi-one", "to": "wi-two", "type": "decided_by"}],
+                                           graph.WORK_EDGES, "a note", {}, time.monotonic())],
+}
+
+
+def _calls_append_edges(path):
+    return any(isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "append_edges"
+               for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+
+
+def test_every_edge_writer_is_refused_by_the_shared_door(tmp_path, monkeypatch):
+    """An invariant enforced in one path and not in its sibling (lesson les-brain-invariant-one-path): when
+    graph.check_edges refuses, so does each writer, with nothing written; a module that starts to append edges joins
+    WRITERS, or this test fails."""
+    src = Path(graph.__file__).parent
+    assert {f.relative_to(src).with_suffix("").as_posix() for f in src.rglob("*.py") if _calls_append_edges(f)} == \
+        set(WRITERS)
+    s = _all_writers_store(tmp_path)
+
+    def files():
+        return {f.relative_to(s).as_posix(): f.read_bytes() for f in s.rglob("*") if f.is_file()}
+
+    def refuse(*args, **kw):
+        raise graph.GraphError("the door refuses")
+    before = files()
+    for name, calls in WRITERS.items():
+        for i, call in enumerate(calls):
+            with monkeypatch.context() as m:
+                m.setattr(graph, "check_edges", refuse)
+                with pytest.raises(Exception, match="the door refuses"):
+                    call(s)
+            assert files() == before, f"{name}, call {i}: refused, yet it wrote"
+    for calls in WRITERS.values():   # the door open, each call writes: the refusals above are the door's
+        for call in calls:
+            was = files()
+            call(s)
+            assert files() != was

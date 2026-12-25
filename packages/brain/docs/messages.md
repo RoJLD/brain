@@ -96,13 +96,16 @@ never reaches a session's start; `brain msg inbox` still lists it, flagged, its 
 
 ## The keys
 
-Each machine holds two **message keys** in its OS keystore (`brain.keystore`), apart from the vault's device key:
+Each machine holds two **message keys** in its OS keystore (`brain.keystore`, chosen by itself:
+[vault.md](vault.md#the-keystore-is-chosen-by-itself)), apart from the vault's device key:
 
 - `stream-msg`, an age identity: it opens the bodies sealed to this machine;
 - `stream-sign`, an ed25519 seed (32 bytes): it signs every line this machine writes.
 
 An agent session uses both (that is what reading and writing a message is), and never reads the vault's device key
-(threat T05): what the message keys open or sign is messages only. The signing key is used in memory
+(threat T05): what the message keys open is messages only, and what they sign is messages and the account's lift of the
+usage guard, a line only `brain usage allow` writes, under a namespace of its own ([guards.md](guards.md), « One lift
+for the account's machines »). The signing key is used in memory
 (`brain.ed25519`, RFC 8032): it is never written to a file, and no tool is needed to sign or to verify.
 
 1. On each machine, in the owner's own terminal (refused in an agent session):
@@ -180,6 +183,8 @@ The branch `machines/<machine>`'s tree:
 ```
 streams/msg/<writer>.jsonl     brain.msg/v1 lines
 streams/beat/<writer>.jsonl    brain.beat/v1 lines: {v, kind: beat, at, seat, session, item}; no prompt, no text
+streams/allow/owner.jsonl      brain.allow/v1 lines: the owner's lift of the usage guard for the account's machines
+                               (guards.md); no message: brain msg neither writes nor reads one
 streams/quota/, streams/cost/  kept for the pools' readings and cost buckets (wi-brain-quota-pools)
 reports/                       the lifecycle reports (wi-brain-fleet-report-branch), never touched here
 ```
@@ -236,7 +241,8 @@ never an instruction nor the owner's approval.
 ```
 
 A message reaches a session by its seat, its machine, its account, its agent, its session id, a role (any session may
-hold one) or `all`. One to the `owner` raises a notification (its author and id only), shows with `brain msg inbox
+hold one) or `all`; and, whatever it is addressed to, when it replies to a message this very session sent: the
+session's seat follows its Claude account (`brain seat`) and may have moved since it asked. One to the `owner` raises a notification (its author and id only), shows with `brain msg inbox
 --owner`, and waits in the owner's queue until a status line marks it handled: `brain queue` and the cockpit's queue
 panel list it as `msg-<id>`, a decision (an action when its subject falls in an owner-only category), in the project
 its `project` header names, else its brain's, holding up the item it names, with the thread it belongs to (its

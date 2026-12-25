@@ -228,7 +228,7 @@ def test_command_that_runs_past_its_timeout_is_timeout_and_its_tree_is_killed(tm
     held = tmp_path / "held.txt"
     if os.name == "nt":
         tool = tmp_path / "slowtool.bat"
-        tool.write_text(f'@ping -n 30 127.0.0.1 > "{held}"\r\n', encoding="utf-8")
+        tool.write_text(f'@ping -n 30 127.0.0.1 > "{held}"\r\n', encoding="utf-8", newline="")
     else:
         tool = tmp_path / "slowtool"
         tool.write_text(f'#!/bin/sh\nsleep 30 > "{held}"\n', encoding="utf-8")

@@ -10,7 +10,7 @@ import time
 import pytest
 from conftest import GIT_ENV, git_init, run_git
 
-from brain import cli, projects, tidy
+from brain import cli, nightqueue, projects, tidy
 
 
 @pytest.fixture
@@ -189,6 +189,55 @@ def test_a_worktree_whose_session_is_archived_is_removed_then_its_branch(repo, t
     assert "claude/done" not in branches(repo) and "claude/live" in branches(repo)
 
 
+def _night_lot(repo, tmp_path, name="wi-a"):
+    """A lot prepared in the evening: its worktree on a branch with no commit yet (so git calls it merged), the
+    session that prepared it archived since."""
+    run_git(repo, "branch", "-q", f"claude/{name}", "main")
+    wt = add_worktree(repo, tmp_path, name, base=f"claude/{name}")
+    run_git(wt, "checkout", "-q", f"claude/{name}")
+    app(tmp_path, leases={wt: "local_a"}, sessions={"local_a": (wt, True)})
+    return wt, nightqueue.make_lot(name, str(wt), str(tmp_path / "brief.md"))
+
+
+def test_a_worktree_the_night_queue_names_is_kept_with_its_branch(repo, tmp_path, capsys):
+    wt, lot = _night_lot(repo, tmp_path)
+    nightqueue.add(lot)
+    rp = one()
+    (s,) = rp.of("worktree")
+    assert not s.remove and s.why == "the night queue's lot wi-a runs in it"
+    assert not {b.target: b for b in rp.of("branch")}["claude/wi-a"].remove
+    assert tidy.main([demo()], apply=True) == 0 and wt.is_dir() and "claude/wi-a" in branches(repo)
+    nightqueue.remove("wi-a")   # the lot ran, or was taken out
+    assert one().of("worktree")[0].remove
+
+
+def test_a_lot_whose_folder_is_named_through_a_link_keeps_its_worktree(repo, tmp_path):
+    wt, lot = _night_lot(repo, tmp_path)
+    link = tmp_path / "short"
+    _link(wt, link)
+    nightqueue.add({**lot, "cwd": str(link)})
+    assert one().of("worktree")[0].why == "the night queue's lot wi-a runs in it"
+
+
+def test_a_lot_queued_after_the_plan_keeps_its_worktree(repo, tmp_path):
+    wt, lot = _night_lot(repo, tmp_path)
+    rp = one()
+    assert rp.of("worktree")[0].remove
+    nightqueue.add({**lot, "cwd": str(wt / "sub")})   # a folder of it counts
+    assert f"kept {wt}: the night queue's lot wi-a runs in it" in tidy.apply_repo(rp) and wt.is_dir()
+
+
+def test_a_night_queue_that_cannot_be_read_removes_no_worktree(repo, tmp_path):
+    wt, lot = _night_lot(repo, tmp_path)
+    f = nightqueue.queue_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"v": nightqueue.V + 1, "lots": []}), encoding="utf-8")   # a newer brain's
+    (s,) = one().of("worktree")
+    assert not s.remove and "the night queue cannot be read here (newer)" in s.why
+    f.write_text("{", encoding="utf-8")
+    assert not one().of("worktree")[0].remove and f.read_text(encoding="utf-8") == "{"   # nothing set aside by a plan
+
+
 def test_a_lease_to_a_session_without_a_file_is_gone(repo, tmp_path):
     wt = add_worktree(repo, tmp_path, "w")
     app(tmp_path, leases={wt: "local_zz"})
@@ -264,6 +313,7 @@ def test_junctions_into_production_are_unlinked_before_the_worktree_goes(repo, t
 
 def test_a_worktree_whose_folder_is_gone_is_pruned_except_in_production(repo, tmp_path, capsys):
     wt = add_worktree(repo, tmp_path, "gone")
+    (wt.parent / "another").mkdir()   # the folder above holds something: no empty mount point
     shutil.rmtree(wt)
     (s,) = one().of("prune")
     assert s.remove and s.why == "its folder is gone"
@@ -449,7 +499,7 @@ def test_brain_tidy_include_ignored_leaves_the_cache_alone(repo, capsys):
 def test_an_apply_that_fails_forgets_the_cached_line(repo, monkeypatch, capsys):
     merged(repo, "feat/a")
     tidy.hygiene_write("demo", {"branches": 1})
-    monkeypatch.setattr(tidy, "apply_repo", lambda rp, **k: ["failed  delete feat/a: no"])
+    monkeypatch.setattr(tidy, "apply_repo", lambda rp, lines, **k: lines.append("failed  delete feat/a: no"))
     assert cli.main(["--project", "demo", "tidy", "--apply"]) == 1
     assert not tidy.hygiene_file("demo").exists()
 
@@ -459,7 +509,12 @@ def test_an_apply_whose_recheck_kept_a_step_forgets_the_cached_line(repo, monkey
     left are not known (both skeptics of the review: the cache said nothing was left)."""
     merged(repo, "feat/a")
     tidy.hygiene_write("demo", {"branches": 1})
-    monkeypatch.setattr(tidy, "apply_repo", lambda rp, **k: ["kept feat/a: its worktree stays"])
+
+    def kept(rp, lines=None, **k):
+        lines = [] if lines is None else lines
+        lines.append("kept feat/a: its worktree stays")
+        return lines
+    monkeypatch.setattr(tidy, "apply_repo", kept)
     assert cli.main(["--project", "demo", "tidy", "--apply"]) == 0
     assert not tidy.hygiene_file("demo").exists()
     tidy.hygiene_write("demo", {"branches": 1})

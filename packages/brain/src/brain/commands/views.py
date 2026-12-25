@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from .. import actions, projects, skew, views
-from ._common import _on_main, _project
+from ._common import _on_main, _project, _scope
 from ._stores import _each_store, _merge_marks
 
 ORDER = 285   # its place in brain --help's list of commands (brain.commands)
@@ -29,8 +29,10 @@ USAGE = """\
                         tree keeps them for the branch's checks), or every view put back at HEAD before git merge of
                         the default branch (then brain sync)
   brain views --write [--commit] [--no-audit] [--offline] [--force]   the one writer, after each merge, in a worktree
-                        at the default branch's tip (never a main checkout): brain sync's writes (a fixed point: the
-                        links graph and the views derived from it written again while it moves, 3 passes at most),
+                        at the default branch's tip (never a main checkout; the other stores an edge names, of the
+                        projects registered at that checkout, are read in the worktree, not in the main checkout,
+                        which may lag): brain sync's writes (a fixed point: the links graph and the views derived
+                        from it written again while it moves, 3 passes at most),
                         the audit view, then brain check by the default branch's strict rules (whatever views.strict);
                         the files it changed listed, and with --commit committed alone (pushed and merged the
                         project's way), never when HEAD lacks origin/<default>'s tip (fetched unless --offline);
@@ -98,10 +100,11 @@ def _write(args, root: Path) -> int:
     before = views.dirty(root)
     earlier = views.recall(root)   # what an earlier run wrote and left uncommitted (its check failed): still ours
     args.views_as_default = True   # its check is the one the default branch runs once this commit is merged
-    rc = _each_store(args, root, sync=True, check=True)
+    scope = _scope(args, root, root_shared=True)
+    rc = _each_store(args, root, sync=True, check=True, scope=scope)
     rc = _audit_view(args, root) or rc
     if not rc:
-        _merge_marks(root, "regenerated", clear=True)
+        _merge_marks(root, "regenerated", clear=True, scope=scope)
     after = views.dirty(root)
     written = sorted((after - before) | (earlier & after))
     views.remember(root, written)

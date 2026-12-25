@@ -3,11 +3,12 @@ class private or below, its class read as brain.jsonld reads a store's (globs, m
 a worktree classed as its main checkout; anything that cannot be read keeps the file in memory (fail closed)."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 
-from brain import cli, paths, yamlcache
+from brain import cli, config, jsonld, paths, yamlcache
 
 SCHEMA = ("node_types: [WorkItem]\nedge_types: [depends_on]\nstatuses: [todo, doing, done]\n")
 
@@ -149,3 +150,129 @@ def test_a_disk_block_with_the_gate_writes_no_confidential_word(world, tmp_path)
     assert len(list(cache.glob("*.pkl"))) == 1 and b"plainword" in data
     for word in (b"confidential-main-word", b"confidential-worktree-word", b"sealed-vault-word"):
         assert word not in data
+
+
+def test_a_section_of_the_owners_dossier_has_its_own_class_in_the_cache_and_in_a_view(world):
+    """Its floor (health), or the stricter class its file declares (time): the repo's catch-all store is private."""
+    folder = world["brain"] / "notes" / "owner" / "dossier"
+    folder.mkdir(parents=True)
+    for sid, more in (("home", ""), ("health", ""), ("time", "class: confidential\n")):
+        (folder / f"{sid}.yaml").write_text(
+            f"v: 1\nsection: {sid}\n{more}lines:\n  - {{text: an invented fact}}\n", encoding="utf-8")
+    allow, declared = yamlcache.gate(None), jsonld.Declared(config.load(world["brain"]))
+    for sid, cls in (("home", "private"), ("health", "confidential"), ("time", "confidential")):
+        assert allow(str(folder / f"{sid}.yaml")) is (cls == "private")
+        assert declared.store_of(folder / f"{sid}.yaml")[1].cls == cls
+
+
+# --- a registered project whose root is no git checkout (wi-brain-sealed-caches-without-git) ---
+
+@pytest.fixture
+def bare(world):
+    """A sealed project in no git checkout (journal), with a store outside its root and a checkout inside it, a worktree
+    of that checkout elsewhere, and a project with no floor in a folder whose name only starts alike (journal-notes)."""
+    root, away, linked, beside = (world["tmp"] / n for n in ("journal", "away", "linked", "journal-notes"))
+    stores = {"own": _store(root, "sealedroot"), "away": _store(away, "sealedaway"),
+              "nested": _store(_git(root / "nested"), "sealednested"), "linked": _store(linked, "sealedlinked"),
+              "beside": _store(beside, "besideword")}
+    gitdir = root / "nested" / ".git" / "worktrees" / "linked"
+    gitdir.mkdir(parents=True)
+    (linked / ".git").write_text(f"gitdir: {gitdir.as_posix()}\n", encoding="utf-8")
+    reg = world["tmp"] / "reg" / "projects.yaml"
+    reg.write_text(reg.read_text(encoding="utf-8")
+                   + f"journal: {{root: {root.as_posix()}, stores: [notes/graph, {stores['away'].as_posix()}], "
+                     "classes: {floor: sealed}}\n"
+                   + f"beside: {{root: {beside.as_posix()}}}\n", encoding="utf-8")
+    return {**world, "root": root, "beside": beside, "files": {k: s / "nodes" / "work.yaml"
+                                                               for k, s in stores.items()}}
+
+
+def test_the_floor_of_a_project_in_no_git_checkout_holds_its_files(bare):
+    allow, allow_index = yamlcache.gates(None, bare["tmp"] / "index")
+    got = {k: (allow(str(f)), allow_index(str(f))) for k, f in bare["files"].items()}
+    assert got == {**dict.fromkeys(("own", "away", "nested", "linked"), (False, False)), "beside": (True, True)}
+    assert allow(str(bare["lab"] / "notes" / "graph" / "nodes" / "work.yaml"))   # another project's checkout
+
+
+def test_a_glob_reads_a_project_in_no_git_checkout_from_its_root(bare):
+    """records/ddr/** is confidential in the config's repo and in any checkout: in a project's plain folder too."""
+    ddr = bare["beside"] / "records" / "ddr" / "d.yaml"
+    ddr.parent.mkdir(parents=True)
+    ddr.write_text("why: confidential-beside-word\n", encoding="utf-8")
+    allow, allow_index = yamlcache.gates(None, bare["tmp"] / "index")
+    assert not allow(str(ddr)) and allow_index(str(ddr))
+    # what the verdict depends on is in the fingerprint: the same folder in no registered project is classed otherwise
+    reg = bare["tmp"] / "reg" / "projects.yaml"
+    reg.write_text("".join(line for line in reg.read_text(encoding="utf-8").splitlines(keepends=True)
+                           if not line.startswith("beside:")), encoding="utf-8")
+    allow, after = yamlcache.gates(None, bare["tmp"] / "index")
+    assert allow(str(ddr)) and after.fingerprint([str(ddr.parent)]) != allow_index.fingerprint([str(ddr.parent)])
+
+
+def test_the_plain_roots_are_read_for_a_file_in_no_checkout_only(bare):
+    """A checkout inside a plain root is read from its own top, and a command whose files are all in checkouts never
+    resolves the registry's roots."""
+    asked = []
+
+    def plain(folder):
+        asked.append(folder)
+        return []
+    for name in ("nested", "linked", "beside"):
+        yamlcache.file_class(bare["files"][name], [], bare["brain"].resolve(), [], {}, {}, plain)
+    assert asked == [bare["files"]["beside"].resolve().parent]
+    around = bare["tmp"] / "lab" / ".." / "journal-notes"   # a root spelled another way
+    assert yamlcache._plain_roots([around])(asked[0]) == [bare["beside"].resolve()]
+
+
+def test_a_worktree_of_a_repo_under_a_sealed_machine_path_is_sealed_with_it(world):
+    """wi-brain-cache-worktree-of-sealed-path: a machine path that holds the main checkout, or names one file of it,
+    classes the same file in a worktree elsewhere, as brain.jsonld reads it; the deepest path decides in each place.
+    A worktree that is itself under the sealed path is sealed, its main checkout elsewhere is not."""
+    cfg = world["brain"] / "config.json"
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+    data["classes"]["stores"] = {"open": {"class": "private", "paths": ["~/vault/repo/open"]},
+                                 "tui": {"class": "sealed", "paths": ["~/plain/tui.yaml"]},
+                                 **data["classes"]["stores"]}
+    cfg.write_text(json.dumps(data), encoding="utf-8")
+    got = {}
+    for name, main, wt in (("sealed", world["home"] / "vault" / "repo", world["tmp"] / "wt-sealed"),
+                           ("plain", world["home"] / "plain", world["tmp"] / "wt-plain"),
+                           ("inside", world["tmp"] / "main", world["home"] / "vault" / "wt")):
+        gitdir = main / ".git" / "worktrees" / name
+        gitdir.mkdir(parents=True)
+        for top in (main, wt):
+            for rel in ("notes/x.yaml", "open/x.yaml", "tui.yaml"):
+                (top / rel).parent.mkdir(parents=True, exist_ok=True)
+                (top / rel).write_text("a: 1\n", encoding="utf-8")
+        (wt / ".git").write_text(f"gitdir: {gitdir.as_posix()}\n", encoding="utf-8")
+        allow = yamlcache.gate(None)
+        for rel in ("notes/x.yaml", "open/x.yaml", "tui.yaml"):
+            got[name, rel] = allow(str(main / rel)), allow(str(wt / rel))
+    assert got == {("sealed", "notes/x.yaml"): (False, False), ("sealed", "open/x.yaml"): (True, True),
+                   ("sealed", "tui.yaml"): (False, False), ("plain", "notes/x.yaml"): (True, True),
+                   ("plain", "open/x.yaml"): (True, True), ("plain", "tui.yaml"): (False, False),
+                   **{("inside", rel): (True, False) for rel in ("notes/x.yaml", "open/x.yaml", "tui.yaml")}}
+
+
+def _cached(folder: str) -> bytes:
+    return b"".join(e.read_bytes() for e in (paths.brain_home() / "cache" / folder).iterdir() if e.is_file())
+
+
+def test_a_command_leaves_no_sealed_title_of_a_project_in_no_git_checkout(bare, monkeypatch, capsys):
+    """Neither cache holds it, and what an engine that missed the floor wrote goes when the store is read again."""
+    from research_graph import yamlio
+    if "allow" not in yamlio.disk_cache.__wrapped__.__code__.co_varnames:
+        pytest.skip("a research_graph older than this engine (the pinned one): no gated disk cache")
+    monkeypatch.delenv(yamlio.CACHE_ENV, raising=False)
+    for f in (bare["root"], *bare["root"].rglob("*")):
+        os.utime(f, (1_700_000_000, 1_700_000_000))   # old: a source written just now is never snapshotted
+    with monkeypatch.context() as before:
+        before.setattr(yamlcache, "file_class", lambda *a, **k: "private")
+        before.setattr(yamlcache, "RULES", 1, raising=False)
+        yamlio.clear()
+        assert cli.main(["--root", str(bare["root"]), "items"]) == 0
+    assert b"sealedroot" in _cached("yaml") and b"sealedroot" in _cached("index")
+    yamlio.clear()
+    assert cli.main(["--root", str(bare["root"]), "items"]) == 0
+    assert "sealedroot" in capsys.readouterr().out
+    assert b"sealedroot" not in _cached("yaml") and b"sealedroot" not in _cached("index")

@@ -281,7 +281,7 @@ def test_a_repo_named_after_its_folder_while_its_ids_name_another_is_warned(brai
         '- {id: "code:first-home:src/a.py", type: CodeRef, status: active}\n', encoding="utf-8")
     brain("alpha: {root: .}\n")
     warns = projectids.repo_name_warnings(list(projects.load().values()))
-    assert warns == [f"project alpha: its repo . has no name: and is named after its folder (root), while its graph's "
+    assert warns == ["project alpha: its repo . has no name: and is named after its folder (root), while its graph's "
                      "ids name first-home: a clone in another folder? give the repo name: <the name its ids use> (a "
                      "repo's name is its frozen id)"]
     _stores.check_registry(None, list(projects.load().values()))

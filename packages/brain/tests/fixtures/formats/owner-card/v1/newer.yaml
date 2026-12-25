@@ -1,0 +1,18 @@
+# The older card with a newer brain's additive keys under the same v: one at the top, one inside a field that reaches
+# every session (a note in read mode, kept, shown at the reach personal only; an error in strict mode).
+v: 1
+person: ada
+updated: 2026-01-12
+level:
+  masters: [tea blending, bookkeeping]
+  discovering: [pottery glazes]
+  evidence: [docs/tea-house.md]
+  mentors: [Grace]
+way_of_working: rules/global.md
+priority:
+  now: open the second tea house
+  detours: [new pottery kilns]
+  except: [a leaking kettle]
+  set: 2026-01-10
+pushback: {state: "off"}
+seasons: [spring]

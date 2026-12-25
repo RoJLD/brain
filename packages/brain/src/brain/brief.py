@@ -23,8 +23,14 @@ The brief holds, in this order:
   wi-brain-brief-self-coordinator), with the line that tells the sub-session to sign with its own id, read by
   ``brain sessions self`` (wi-brain-brief-own-id), and the shared notes folder (``--notes``, else the desktop app's
   folder for that session when it exists);
-- the item's subgraph: every edge in and out with the other node's type, status and title (a spec's anchor);
+- the item's prerequisites, read as brain next reads them (:func:`prerequisites`; brain.ready.link): each in the store
+  that holds it, an engine change met only once the pinned release holds it (brain.releasedeps); one still open, or
+  merged and not released, is said under « Check »;
+- the item's subgraph: every edge in and out with the other node's type, status and title (a spec's anchor), a node
+  another store holds read there;
 - its files and collisions (brain collisions' line for the item);
+- when the item is a brainstorm, its context (brain.speccontext, wi-brain-spec-build-path): the lessons, the backlog's
+  neighbours, the features, the vision's parts and the decisions in force on its subject;
 - how to start: the repo, a worktree from the default branch (a card cannot carry a source branch, so the brief says
   how to start from one);
 - the invariants and failure modes to test (wi-brain-brief-failure-modes, brain.failuremodes): one line per surface
@@ -60,7 +66,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, failuremodes, planclaims, projects, resume, standards, tidy
+from . import config, failuremodes, planclaims, projects, resume, standards, tidy, waves
 
 CLASSES = {"trivial": {"model": "haiku", "effort": "low", "budget": "400k"},
            "standard": {"model": "", "effort": "", "budget": "400k"},
@@ -115,6 +121,7 @@ class Brief:
     streams: str = ""
     subgraph: list[str] = field(default_factory=list)
     collisions: list[str] = field(default_factory=list)
+    context: list[str] = field(default_factory=list)   # a brainstorm's (brain.speccontext); [] for another item
     start: list[str] = field(default_factory=list)
     failure_modes: list[str] = field(default_factory=list)
     invariants: list[str] = field(default_factory=list)
@@ -220,26 +227,57 @@ def _short(text: str, n: int = 150) -> str:
     return text if len(text) <= n else text[:n - 1] + "…"
 
 
-def _node_text(st: resume.Store, nid: str) -> str:
-    n = st.nodes.get(nid)
+def _node_text(st: resume.Store, nid: str, foreign: dict[str, dict] | None = None) -> str:
+    n = st.nodes.get(nid) or (foreign or {}).get(nid)
     if not n:
         return f"{nid} (not in this store)"
     bits = [str(n.get("type") or ""), str(n.get("status") or "")]
     anchor = f"; {n['anchor']}" if n.get("anchor") else ""
-    return f"{nid} ({', '.join(b for b in bits if b)}{anchor}): {_short(n.get('title') or '')}"
+    said = f"{', '.join(b for b in bits if b)}{anchor}"
+    if nid not in st.nodes:   # another project's text, on one line and without what a terminal would act on
+        from . import ready
+        return ready.plain(f"{nid} ({said}; in another store): {_short(n.get('title') or '')}")
+    return f"{nid} ({said}): {_short(n.get('title') or '')}"
 
 
-def subgraph(st: resume.Store, nid: str, limit: int = 40) -> list[str]:
-    """Every edge in and out of ``nid``, the other node described; the generated documented_in edges last."""
+def subgraph(st: resume.Store, nid: str, limit: int = 40, foreign: dict[str, dict] | None = None) -> list[str]:
+    """Every edge in and out of ``nid``, the other node described (``foreign``: those other stores hold, when read);
+    the generated documented_in edges last."""
     out = [e for e in st.edges if e["from"] == nid]
     into = [e for e in st.edges if e.get("to") == nid]
     rank = (lambda e: (e.get("type") == "documented_in", e.get("type") or "", e.get("to") or ""))  # noqa: E731
-    lines = [f"- {e.get('type')} -> {_node_text(st, e['to'])}" for e in sorted(out, key=rank)]
-    lines += [f"- <- {e.get('type')} from {_node_text(st, e['from'])}"
+    lines = [f"- {e.get('type')} -> {_node_text(st, e['to'], foreign)}" for e in sorted(out, key=rank)]
+    lines += [f"- <- {e.get('type')} from {_node_text(st, e['from'], foreign)}"
               for e in sorted(into, key=lambda e: (e.get("type") or "", e["from"]))]
     if len(lines) > limit:
         lines = lines[:limit] + [f"- ... {len(lines) - limit} more edge(s): brain item show {nid}"]
     return lines
+
+
+def prerequisites(p: projects.Project, st: resume.Store, store: Path, nid: str) -> tuple[dict[str, dict], list[str]]:
+    """(the nodes of other stores that the edges of ``store`` name, what the brief says of the prerequisites of
+    ``nid``), read as brain next reads them (brain.ready.link; wi-brain-prerequisites-read-alike): each in the store
+    that holds it, an engine change met only once the release the brain pins holds it. An item that waits on nothing
+    and names no node beyond ``st`` reads neither another store nor git. What cannot be read is said and stops no
+    brief."""
+    plan = waves.build(st.nodes, st.edges)
+    deps = plan.deps.get(nid) or []
+    named = {str(e.get(k)) for e in st.edges if nid in (e.get("from"), e.get("to")) for k in ("from", "to")}
+    if not deps and named <= {*st.nodes, nid}:
+        return {}, []
+    from . import lots, ready
+    unread = []
+    try:
+        ready.link(plan, p.root, store)
+        unread = plan.gate.lines() if deps else []
+    except Exception as exc:  # noqa: BLE001 - the registry's own check says why; the store's own reading stands
+        plan = waves.build(st.nodes, st.edges)
+        unread = [f"its prerequisites were read in its own store alone ({type(exc).__name__}: {_short(exc, 120)})"]
+    late = plan.unreleased(nid)
+    still = sorted({d for d in plan.blockers(nid) if d not in late})
+    out = [f"it depends on open item(s): {', '.join(still)}"] if still else []
+    out += [f"it waits for a release of the engine: {lots._unreleased(late)}"] if late else []
+    return plan.foreign, out + unread
 
 
 def _find(p: projects.Project, nid: str) -> tuple[resume.Store, dict, Path]:
@@ -339,6 +377,9 @@ def _start(p: projects.Project, node: dict) -> list[str]:
                  f"`brain --project {p.name} item show {node['id']}` (props, edges, ADRs, DDRs), `brain items "
                  "--text WORDS` (filters), `brain adr show <adr-id|rule-id>`, `brain spec show <spec-id> --section N` "
                  "(--toc), `brain journal last [N]`")
+    lines.append("- before each push: `brain gate`, the one step: it runs the checks once on the tree you push, and "
+                 "sends you to merge the default branch only when something asks for it (merely behind is no reason); "
+                 "in the engine's repo it makes the contract check its CI makes; read its « to see » too")
     return lines
 
 
@@ -407,9 +448,8 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
         warnings.append(f"{nid} is a {node.get('type')}, not a WorkItem")
     if node.get("status") not in ("todo", "doing", "blocked"):
         warnings.append(f"{nid} is {node.get('status')}: not open")
-    blockers = st.blockers(nid)
-    if blockers:
-        warnings.append(f"it depends on open item(s): {', '.join(blockers)}")
+    foreign, waits = prerequisites(p, st, _store, nid)
+    warnings += waits
     cls = classes[task_class]
     budget = budget or cls.get("budget") or CEILING
     warnings += budget_warnings(budget, opts)
@@ -420,7 +460,7 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
     if not coordinator:
         warnings.append("no coordinator id: pass --coordinator (the app's local_ id of the session that reviews)")
     notes = notes or notes_folder(coordinator)
-    from . import collisions
+    from . import collisions, speccontext
     rep = collisions_report if collisions_report is not None else collisions.report([p], frontier=True)
     done, never, sources = owner_rules(p, cfg)
     if not done:
@@ -428,8 +468,10 @@ def build(p: projects.Project, nid: str, *, task_class: str = "standard", budget
     estimate = _estimate(p, nid, task_class)
     return Brief(item=node, project=p.name, task_class=task_class, model=cls.get("model") or "",
                  effort=cls.get("effort") or "", budget=budget, coordinator=coordinator, notes=notes,
-                 estimate=estimate, streams=_streams(p, coordinator, estimate), subgraph=subgraph(st, nid),
+                 estimate=estimate, streams=_streams(p, coordinator, estimate),
+                 subgraph=subgraph(st, nid, foreign=foreign),
                  collisions=collisions.item_line(rep, nid), start=_start(p, node),
+                 context=speccontext.brief_lines(p, node, st, _store),
                  failure_modes=failure_modes(p, st, node, cfg),
                  invariants=standards.invariants(p), after_merge=after_merge(opts),
                  agent_models=config.agent_models(cfg),
@@ -468,7 +510,9 @@ def claim_line(b: Brief) -> list[str]:
     if not b.claim:
         return []
     nid, mark = b.item["id"], b.claim.get("mark")
-    first = f"claim it first: `brain claim {nid} --lot <lot>` (all or none; exit 1 when another worker holds it)"
+    first = ("the lot's first prompt claims it in the background (the prompt hook, brain.claimstart; `brain claims "
+             "--fresh` shows it); claim it first where no hook runs, or to name the lot: "
+             f"`brain claim {nid} --lot <lot>` (all or none; exit 1 when another worker holds it)")
     if mark and mark["kind"] == "mine":   # the brief's reader is another session: two workers
         lot = f", lot {mark['lot']}" if mark.get("lot") else ""
         said = (f"claimed by the session that wrote this brief ({mark['session'] or '?'}{lot}), which releases it "
@@ -531,6 +575,8 @@ def render(b: Brief) -> str:
     if opened:
         lines += ["", "**Open questions (props.open):**", _prop("open", opened)]
     lines += ["", "## Its subgraph", ""] + (b.subgraph or ["- no edge"])
+    lines += _section("The context of the brainstorm (python -m brain.speccontext "
+                      f"{n['id']} --project {b.project})", b.context)
     lines += ["", "## Files and collisions (brain collisions)", ""] + [f"- {x}" for x in b.collisions]
     lines += ["", "## How to start", ""] + b.start
     lines += _section(failuremodes.TITLE, b.failure_modes)

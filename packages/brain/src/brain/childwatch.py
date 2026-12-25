@@ -18,12 +18,17 @@ A child is **stalled** when all of these hold:
     wrap-up marked blocked (its report's ``blocked``);
   - it holds unfinished work: its folder (the app's worktree, else the folder its transcript last ran in, else its
     SessionStart's) has modified or untracked files, or commits on no remote branch (``git rev-list HEAD --not
-    --remotes``: never pushed), or it has a PR the app (or its last report) saw OPEN.
+    --remotes``: never pushed), or it has a PR the app (or its last report) saw OPEN. A folder git cannot read (a slow
+    disk, a call that timed out) is a row that says so, never « nothing unfinished ».
 
 How it stopped, read from its transcript's tail (brain.cockpit): ``stale`` (silent mid-turn: a dead or hung
 process), ``error`` (its turn ended on a ``<synthetic>`` message: an API error or a usage refusal, which the cockpit
-reads as idle), ``unknown`` (no transcript on this machine), all at level warn; ``idle`` (its turn ended cleanly: it waits on a message, its coordinator's merge or
-answer) at info. Nothing here writes the desktop app's files, nor resumes a session: the coordinator decides.
+reads as idle), ``unknown`` (no transcript on this machine); ``idle`` (its turn ended cleanly: it waits on a message,
+its coordinator's merge or answer). :func:`level`: a child stopped with work that is nowhere but in its folder is an
+error, which the owner's phone gets (wi-brain-stalled-lot-reach: four lots stopped one evening, their commits pushed
+nowhere, and a warn told no one); stopped with its work pushed, a warn; idle, an info. The alerts pass sends each once:
+it stays open while the child is silent, a pass that cannot read the folder keeping it as it was last known. Nothing
+here writes the desktop app's files, nor resumes a session: the coordinator decides.
 
 Read by ``brain alerts`` (the ``child`` source, key ``child:<id>``, carried by the brain's own project, as the master
 watch is; a project's ``levels: {child: ...}``; probed, never with ``--quick``) and by the coordinator's ``brain
@@ -42,7 +47,7 @@ from . import paths, sessions
 CHILD_HOURS = 3.0     # silent this long with unfinished work: stalled (a lot's turn rarely runs an hour in silence)
 CHILD_DAYS = 7.0      # silent longer: left to the app's auto_archive_inactive_days (7) and brain tidy
 GIT_TIMEOUT = 10.0    # seconds one git call in a child's folder may take
-STOPPED = ("stale", "error", "unknown")   # how a child stopped, at warn; ``idle`` is info
+STOPPED = ("stale", "error", "unknown")   # how a child stopped by no choice of its own; ``idle``: its turn ended
 OPEN = "OPEN"
 
 
@@ -66,21 +71,62 @@ def _count(text: str | None) -> int:
 
 def git_work(folder: str) -> dict:
     """{dirty, unpushed} in ``folder`` (counts), {} when it is gone, not a git work tree or a main checkout (whose
-    files the ``checkout`` alert names: a child works in a worktree), {error} when git cannot read it. ``unpushed``:
-    the commits of HEAD on no remote-tracking branch (pushed nowhere), 0 in a repo with no remote at all."""
+    files the ``checkout`` alert names: a child works in a worktree); ``error`` says what git could not read there
+    (missing, slow or failing), the counts then what it did read. ``unpushed``: the commits of HEAD on no
+    remote-tracking branch (pushed nowhere), 0 in a repo with no remote at all."""
     p = Path(folder) if folder else None
+    if p is not None and _shut(p):
+        return {"error": f"{p} cannot be entered: permission denied"}
     if p is None or not p.is_dir():
-        return {}
-    dirs = (_git(p, "rev-parse", "--is-inside-work-tree", "--git-dir", "--git-common-dir") or "").split()
+        away = p is not None and p.is_absolute() and not Path(p.anchor).exists()
+        return {"error": f"{p.anchor} cannot be reached"} if away else {}
+    said = _git(p, "rev-parse", "--is-inside-work-tree", "--git-dir", "--git-common-dir")
+    if said is None:
+        why = _why_unread(p)
+        return {"error": why} if why else {}
+    dirs = said.splitlines()   # one per line: a path may hold a space
     if len(dirs) != 3 or dirs[0] != "true" or (p / dirs[1]).resolve() == (p / dirs[2]).resolve():
         return {}
     from . import alerts
     lines, why = alerts._porcelain(p)   # the main checkouts' reading: renames, nested worktrees left out
     if lines is None:
         return {"error": why}
-    remotes = (_git(p, "remote") or "").split()
-    ahead = _git(p, "rev-list", "--count", "HEAD", "--not", "--remotes") if remotes else None
-    return {"dirty": len(lines), "unpushed": _count(ahead)}
+    remotes = _git(p, "remote")
+    ahead = _git(p, "rev-list", "--count", "HEAD", "--not", "--remotes") if remotes and remotes.split() else "0"
+    failed = "remote" if remotes is None else "rev-list" if ahead is None else ""
+    return {"dirty": len(lines), "unpushed": _count(ahead),
+            **({"error": f"git {failed} failed or timed out"} if failed else {})}
+
+
+def _shut(p: Path) -> bool:
+    """Whether this user may not enter ``p``, or a folder above it: exists() then raises, or says no from one version of
+    Python to the next, as for a folder that is gone."""
+    try:
+        (p / ".git").stat()
+    except PermissionError:
+        return True
+    except (OSError, ValueError):   # ValueError: a path holding a NUL
+        pass
+    return False
+
+
+def _why_unread(p: Path) -> str:
+    """Why git said nothing of ``p``: '' when there is no repository there, which is an answer (none above it, or a
+    worktree git forgot, its ``.git`` file pointing to a folder that is gone); else a failure, or the drive that holds
+    the main repository is away. Read from the disk: git words it differently from one version to the next."""
+    mark = next((d / ".git" for d in (p, *p.parents) if (d / ".git").exists()), None)
+    if mark is None:
+        return ""
+    failed = "git rev-parse failed or timed out"
+    if mark.is_dir():
+        return failed
+    try:
+        main = mark.parent / mark.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
+        if main.exists():
+            return failed
+        return "" if Path(main.anchor).exists() else f"{main.anchor} cannot be reached"
+    except (OSError, ValueError):
+        return failed
 
 
 def _mtime(f: Path | None) -> float:
@@ -153,6 +199,15 @@ def _prs(node: dict, report: dict) -> tuple[list[str], str]:
     return prs or _open_prs(report.get("prs"), "repo", "number"), folder
 
 
+def _opens(f: Path) -> bool:
+    """``f`` can be read (a tail with no whole record in it, its last one a large image, is no failure)."""
+    try:
+        with open(f, "rb"):
+            return True
+    except OSError:
+        return False
+
+
 def _candidate(node: dict, ends: dict[str, str], parents: set[str] | None) -> bool:
     """A child (of one of ``parents`` when given), not archived (the app's flag; elsewhere its SessionEnd)."""
     pk = node.get("parent_key")
@@ -165,14 +220,17 @@ def _row(tree: sessions.Tree, key: str, f: Path | None, silent: float) -> dict |
     node = tree.nodes[key]
     sid = node.get("session") or ""
     records = cockpit.tail(f) if f else []
-    how = how_stopped(f, records)
+    unread = bool(f) and not records and not _opens(f)   # this pass cannot say how it stopped
+    how = "unread" if unread else how_stopped(f, records)
     report = sessions.read_report(sid) if sid else {}
     if how == "asking" or (how == "idle" and report.get("blocked")):
         return None   # it waits on the owner: brain queue shows it
     prs, folder = _prs(node, report)
     folder = folder or str(cockpit.meta(records).get("folder") or node.get("cwd") or "")
     work = git_work(folder)
-    if not (work.get("dirty") or work.get("unpushed") or prs):
+    if unread:
+        work.setdefault("error", f"its transcript {f.name} cannot be read")
+    if not (work.get("dirty") or work.get("unpushed") or prs or (work.get("error") and how != "idle")):
         return None
     return {**_who(tree, key), "how": how, "silent_h": round(silent / 3600, 1), "folder": folder,
             "dirty": work.get("dirty", 0), "unpushed": work.get("unpushed", 0), "prs": prs,
@@ -209,31 +267,38 @@ def stalled(tree: sessions.Tree | None = None, now: float | None = None, hours: 
     return sorted(out, key=lambda r: -r["silent_h"])
 
 
-def safe_stalled(where: str, parents: set[str] | None = None) -> list[dict]:
-    """:func:`stalled`, [] on any failure, logged (brain.capture): a probe never breaks brain status, brain alerts,
-    the cockpit or brain resume."""
+def safe_stalled(where: str, parents: set[str] | None = None) -> list[dict] | None:
+    """:func:`stalled`, None on any failure, logged (brain.capture): a probe never breaks brain status, brain alerts,
+    the cockpit or brain resume, and one that failed says nothing of the children it knew (the alerts stay open)."""
     try:
         return stalled(parents=parents)
     except Exception as exc:  # noqa: BLE001 - a read-only probe must not take its readers down
         from .capture import _log_error
         _log_error(f"childwatch-{where}", exc)
-        return []
+        return None
 
 
 HOW = {"stale": "stopped mid-turn (a dead or hung process)", "error": "its turn ended on an API error or a usage "
        "refusal", "unknown": "no transcript on this machine",
-       "idle": "its turn ended: it waits on a message"}
+       "idle": "its turn ended: it waits on a message", "unread": "how it stopped is not known"}
 
 
 def level(row: dict) -> str:
-    return "warn" if row["how"] in STOPPED else "info"
+    """error: stopped, with commits or files that are nowhere but in its folder; warn: stopped, its work pushed (a PR
+    left open); info: idle, or nothing known of its work."""
+    if row["how"] not in STOPPED:
+        return "info"
+    return "error" if row["unpushed"] or row["dirty"] else "warn" if row["prs"] else "info"
 
 
 def work_text(row: dict) -> str:
     parts = ([f"{row['unpushed']} commit(s) pushed nowhere"] if row["unpushed"] else []) \
         + ([f"{row['dirty']} modified or untracked file(s)"] if row["dirty"] else []) \
         + ([f"PR {', '.join(row['prs'])} open"] if row["prs"] else [])
-    return ", ".join(parts) + (f" in {row['folder']}" if row["folder"] and (row["unpushed"] or row["dirty"]) else "")
+    if row.get("error"):
+        parts.append(f"not all of its work could be read ({row['error']})")
+    return ", ".join(parts) + (f" in {row['folder']}" if row["folder"] and (row["unpushed"] or row["dirty"]
+                                                                            or row.get("error")) else "")
 
 
 def describe(row: dict) -> str:

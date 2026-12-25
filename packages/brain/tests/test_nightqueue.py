@@ -4,8 +4,10 @@ fake quota, a fake failing lot), the coordinator's restart at its threshold, the
 from __future__ import annotations
 
 import json
+import os
 import re
 import signal
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -49,7 +51,7 @@ class Fake:
         self.foreign: set[str] = set()   # head commits no lot's worktree holds (git cat-file -e fails)
         self.calls: list[list[str]] = []
 
-    def __call__(self, argv, cwd, timeout):
+    def __call__(self, argv, cwd, timeout, env=None):
         argv = [str(a) for a in argv]
         self.calls.append(argv)
         return self._claude(argv) if argv[0] == CLAUDE else self._other(argv)
@@ -190,6 +192,96 @@ def test_the_queue_adds_replaces_in_place_and_removes(lots, tmp_path):
     assert nq.remove("wi-a") and not nq.remove("wi-a") and queued() == ["wi-b"]
 
 
+# a second writer: its lot added with a pause between its read of the queue and its write, until the other writer has
+# read it too, or 2 s
+WRITER = """
+import sys, time
+from pathlib import Path
+from brain import nightqueue as nq
+me, other, folder = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+save = nq._save
+
+def slow(state, lots):
+    (folder / me).touch()
+    end = time.monotonic() + 2
+    while not (folder / other).exists() and time.monotonic() < end:
+        time.sleep(0.01)
+    time.sleep(0.1)
+    save(state, lots)
+
+nq._save = slow
+nq.add(nq.make_lot(me, str(folder), str(folder / "brief.md")))
+"""
+
+
+def test_two_processes_that_add_at_once_both_keep_their_lot(tmp_path):
+    names = ("wi-a", "wi-b")
+    both = [subprocess.Popen([sys.executable, "-c", WRITER, me, other, str(tmp_path)], stdin=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, text=True) for me, other in (names, names[::-1])]
+    errs = [p.communicate(timeout=90)[1] for p in both]
+    assert [p.returncode for p in both] == [0, 0], errs
+    assert sorted(queued()) == ["wi-a", "wi-b"]
+
+
+def test_every_edit_of_the_queue_holds_its_lock(lots, monkeypatch):
+    held, save = [], nq._save
+    monkeypatch.setattr(nq, "_save", lambda st, rows: (held.append(filelock.Lock(nq.QUEUE_LOCK, 1).holder() != {}),
+                                                       save(st, rows)))
+    d = {}
+    nq.add(nq.make_lot("wi-c", lots[0]["cwd"], lots[0]["brief"]))   # added
+    nq.add(nq.make_lot("wi-c", lots[0]["cwd"], lots[0]["brief"]))   # replaced
+    assert nq.remove("wi-c") and not nq.remove("wi-c")              # the second changes nothing: nothing written
+    nq._dequeue(d, [lots[0]])                                       # the night's own edit
+    assert held == [True] * 4 and queued() == ["wi-b"] and d == {}
+    assert filelock.Lock(nq.QUEUE_LOCK, 1).holder() == {}           # released
+
+
+def test_a_queue_another_writer_holds_is_said_and_left_as_it_is(lots, monkeypatch, capsys):
+    monkeypatch.setattr(nq, "QUEUE_LOCK_WAIT", 0)
+    with filelock.Lock(nq.QUEUE_LOCK, 30):
+        with pytest.raises(nq.NightError, match="the queue was not changed"):
+            nq.add(nq.make_lot("wi-c", lots[0]["cwd"], lots[0]["brief"]))
+        assert cli.main(["night", "remove", "wi-a"]) == 2 and "night-queue is held by" in capsys.readouterr().err
+        d = {}
+        nq._dequeue(d, [lots[0]])   # in a night: said in the digest, never a crash
+        assert "left in the queue" in d["queue_note"]
+        text = "\n".join(nq.render_digest(d))
+        assert "The queue: the finished lots were left" in text and "would run them again" in text
+    assert queued() == ["wi-a", "wi-b"]
+
+
+def test_a_lot_queued_again_while_it_runs_keeps_its_new_brief(lots):
+    new = dict(lots[0], brief=lots[1]["brief"])
+
+    def turn(argv):
+        nq.add(new)
+        return Fake(turns=[done(11)])(argv, None, 0)
+    nq.run(settings(), runner=Fake(turns=[turn, done(12)]), quota=quota(40.0), now=lambda: NOW)
+    assert nq.lots_of(nq.load_queue(aside=False)) == [new]
+
+
+def test_a_queue_held_when_a_lot_ended_is_edited_at_the_end_of_the_night(lots, monkeypatch):
+    monkeypatch.setattr(nq, "QUEUE_LOCK_WAIT", 0)
+    writer = filelock.Lock(nq.QUEUE_LOCK, 30)
+
+    def first(argv):
+        writer.acquire()
+        return Fake(turns=[done(11)])(argv, None, 0)
+
+    def second(argv):
+        writer.release()
+        return Fake(turns=[cont()])(argv, None, 0)
+    d = nq.run(settings(max_turns=1), runner=Fake(turns=[first, second]), quota=quota(40.0), now=lambda: NOW)
+    assert [r["state"] for r in d["lots"]] == ["done", "checkpoint"] and queued() == [] and "queue_note" not in d
+
+
+def test_where_no_lock_can_be_trusted_the_queue_is_edited_as_before_and_it_is_said(lots, monkeypatch, capsys):
+    """A BRAIN_HOME on a network share: the queue was written there before it had a lock, and still is."""
+    monkeypatch.setattr(filelock, "on_network", lambda p: True)
+    nq.add(nq.make_lot("wi-c", lots[0]["cwd"], lots[0]["brief"]))
+    assert queued() == ["wi-a", "wi-b", "wi-c"] and "edited without its lock" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("kw, why", [({"lot_id": "bad id"}, "item's id"), ({"kind": "boss"}, "kind"),
                                      ({"budget": 10}, "context budget"), ({"cwd": "rel/dir"}, "absolute")])
 def test_a_lot_is_checked_when_queued(tmp_path, kw, why):
@@ -251,7 +343,8 @@ def test_a_night_runs_each_lot_holds_its_prs_with_merges_off_and_writes_the_dige
 
 
 @pytest.mark.parametrize("step, why", [
-    ({"is_error": True, "text": "Not logged in"}, "Not logged in"),
+    ({"is_error": True, "text": "API Error: 529 Overloaded"}, "529 Overloaded"),
+    ({"is_error": True, "text": "I stopped: the docs say you've hit your weekly limit"}, "I stopped"),   # its own words
     ({"rc": 1, "result": {"status": "done"}}, "exit 1"),
     ({"timed_out": True}, "bound"),
     ({}, "wrote no result"),
@@ -264,6 +357,166 @@ def test_the_first_failing_lot_stops_the_night(lots, step, why):
     assert d["stop"]["reason"] == "failure" and why in d["stop"]["detail"]
     assert len(headless(fake)) == 1 and queued() == ["wi-a", "wi-b"]   # both stay for the morning
     assert "## Failed (1)" in "\n".join(nq.render_digest(d))
+
+
+def error_turn(rc=1, err="", **res):
+    """A headless turn that ended on an error, as ``claude -p --output-format json`` prints it (``res``: its fields)."""
+    out = json.dumps({"type": "result", "is_error": True, "session_id": "s", "total_cost_usd": 0, **res}) if res else ""
+    return lambda argv: nq.Result(rc, out, err)
+
+
+@pytest.mark.parametrize("turn, stop, why", [
+    # the texts Claude Code showed on a real machine, and api_error's own names
+    (error_turn(result="You've hit your weekly limit · resets Oct 12, 2pm (Europe/Paris)", api_error_status=429),
+     "quota", "weekly limit · resets Oct 12"),
+    (error_turn(result="You\u2019ve hit your limit · resets 3pm"), "quota", "resets 3pm"),
+    (error_turn(result="Claude AI usage limit reached|1765432100"), "quota", "usage limit reached"),
+    (error_turn(result="Your org is out of usage · contact your admin"), "quota", "out of usage"),
+    (error_turn(result="", api_error="usage_limit_reached", api_error_status=429), "quota", "usage_limit_reached"),
+    (error_turn(err="You've hit your weekly limit · resets Oct 12, 2pm\n"), "quota", "weekly limit"),   # no JSON at all
+    (error_turn(result="Not logged in · Please run /login", api_error="no_credential"), "blocked", "Not logged in"),
+    (error_turn(result="Invalid API key · Please run /login"), "blocked", "Invalid API key"),
+    (error_turn(result="Failed to authenticate: OAuth session expired and could not be refreshed"), "blocked",
+     "OAuth session expired"),
+    (error_turn(result="API Error: 401", api_error_status=401), "blocked", "401"),
+])
+def test_a_usage_limit_or_an_ended_login_stops_the_night_and_is_no_failed_lot(lots, turn, stop, why):
+    fake = Fake(turns=[turn, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [r["state"] for r in d["lots"]] == ["stopped", "not_run"] and len(headless(fake)) == 1
+    assert d["stop"]["reason"] == stop and why in d["stop"]["detail"]
+    assert queued() == ["wi-a", "wi-b"]   # the lot stays queued, as the ones never reached
+    md = "\n".join(nq.render_digest(d))
+    assert "## Failed (0)" in md and "- wi-a stopped: " in md and why in md
+
+
+def test_a_limit_met_after_the_result_was_written_loses_neither_the_lot_nor_its_pr(lots):
+    """The session said done with its PR pushed, then its closing words met the limit: it does not run again."""
+    def turn(argv):
+        Fake(turns=[done(11)])(argv, None, 0)   # its result file is written
+        return error_turn(result="You've hit your weekly limit · resets Oct 12, 2pm")(argv)
+
+    fake = Fake(turns=[turn, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    # its PR is gated, and the night stops there: the next lot would only meet the same limit
+    assert [r["state"] for r in d["lots"]] == ["done", "not_run"] and len(headless(fake)) == 1
+    assert d["stop"]["reason"] == "quota" and "weekly limit" in d["stop"]["detail"]
+    assert [g["number"] for g in d["lots"][0]["gate"]] == [11] and queued() == ["wi-b"]
+
+
+def test_a_limit_met_before_the_lot_was_done_lists_what_it_had_pushed(lots):
+    def unfinished(argv):
+        Fake(turns=[{"result": {"status": "continue", "prs": [{"repo": "acme/lab", "number": 12}]}}])(argv, None, 0)
+        return error_turn(result="You've hit your weekly limit · resets Oct 12, 2pm")(argv)
+    d = nq.run(settings(), runner=Fake(turns=[unfinished]), quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][0]["state"] == "stopped" and queued() == ["wi-a", "wi-b"]
+    assert "acme/lab#12: pushed by wi-a, which stopped: never gated" in "\n".join(nq.render_digest(d))
+
+
+def test_a_run_killed_while_its_prs_are_gated_leaves_the_lot_in_its_digest(lots, monkeypatch):
+    seen = []
+
+    def gate(p, lot, lr, st, runner):
+        seen.append((nq.latest_digest()[1], queued()))
+        return {**p, "state": "held", "why": "merges off"}
+    monkeypatch.setattr(nightgate, "gate_pr", gate)
+    nq.run(settings(), runner=Fake(turns=[done(11), done(12)]), quota=quota(40.0), now=lambda: NOW)
+    d, left = seen[0]
+    assert left == ["wi-b"] and [(r["id"], r["state"]) for r in d["lots"]] == [("wi-a", "done")]
+    assert "acme/lab#11: its gate started" in "\n".join(nq.render_digest(d))
+
+
+def test_a_night_stopped_between_two_gates_lists_the_pr_no_gate_saw(lots, monkeypatch):
+    def gate(p, lot, lr, st, runner):
+        if p["number"] == 12:
+            raise KeyboardInterrupt
+        return {**p, "state": "held", "why": "merges off"}
+    monkeypatch.setattr(nightgate, "gate_pr", gate)
+    with pytest.raises(KeyboardInterrupt):
+        nq.run(settings(), runner=Fake(turns=[done(11, 12, 13)]), quota=quota(40.0), now=lambda: NOW)
+    text = "\n".join(nq.render_digest(nq.latest_digest()[1]))
+    assert "acme/lab#11: merges off" in text and "acme/lab#11: pushed" not in text
+    assert "acme/lab#13: pushed by wi-a, which was done: never gated" in text
+    assert "acme/lab#12: its gate started" in text and "whether it merged" in text and "acme/lab#12: pushed" not in text
+
+
+def test_a_run_killed_outright_in_a_gate_does_not_say_its_pr_was_never_gated(lots, monkeypatch):
+    seen = []
+
+    def gate(p, lot, lr, st, runner):
+        seen.append("\n".join(nq.render_digest(nq.latest_digest()[1])))
+        return {**p, "state": "merged", "why": "", "head": "f" * 40}
+    monkeypatch.setattr(nightgate, "gate_pr", gate)
+    d = nq.run(settings(), runner=Fake(turns=[done(11, 12), done()]), quota=quota(40.0), now=lambda: NOW)
+    assert "acme/lab#11: its gate started" in seen[0] and "acme/lab#12: pushed by wi-a, which was done: never gated" in seen[0]
+    assert "acme/lab#12: its gate started" in seen[1] and "## Merged (1)" in seen[1]
+    assert [g["state"] for g in d["lots"][0]["gate"]] == ["merged", "merged"]   # each answer in its place
+
+
+def test_a_login_that_ended_after_a_done_lot_blocks_the_night(lots):
+    """The session said done with its PR pushed, then its login ended: gated, out of the queue, and the night waits."""
+    def turn(argv):
+        Fake(turns=[done(11)])(argv, None, 0)
+        return error_turn(api_error="no_credential", result="Not logged in · Please run /login")(argv)
+    fake = Fake(turns=[turn, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [r["state"] for r in d["lots"]] == ["done", "not_run"] and len(headless(fake)) == 1
+    assert d["stop"]["reason"] == "blocked" and "claude auth login" in d["stop"]["detail"]
+    assert [g["number"] for g in d["lots"][0]["gate"]] == [11] and queued() == ["wi-b"]
+
+
+@pytest.mark.parametrize("said", [{"api_error": "no_credential"}, {"api_error": "usage_limit_reached"}])
+def test_a_merge_that_failed_is_said_before_the_wall_the_lot_met(lots, said):
+    """Both stop the night: the one that asks for a look is its reason."""
+    def turn(argv):
+        Fake(turns=[done(11)])(argv, None, 0)
+        return error_turn(**said)(argv)
+    d = nq.run(merge_on(), runner=Fake(turns=[turn], ship={11: "failed"}), quota=quota(40.0), now=lambda: NOW)
+    assert (d["stop"]["reason"], d["stop"]["detail"]) == ("failure", "wi-a: a merge failed")
+    assert d["lots"][1]["state"] == "not_run" and queued() == ["wi-b"]
+
+
+def test_a_program_spared_on_a_doubt_is_said_in_the_digest(lots):
+    def turn(step, **kw):
+        def go(argv):
+            res = Fake(turns=[step])(argv, None, 0)
+            return nq.Result(res.rc, res.out, spared=["postgres"], **kw)
+        return go
+    d = nq.run(settings(), runner=Fake(turns=[turn(cont()), turn(done(11)), turn(done(12), timed_out=True)]),
+               quota=quota(40.0), now=lambda: NOW)
+    text = "\n".join(nq.render_digest(d))
+    assert text.count("left running, not stopped") == 3 and "postgres, postgres" not in text   # wi-b's twice: failed, lots
+    assert d["lots"][1]["why"].startswith("the turn passed its bound of 240 min; left running, not stopped")
+    assert "left_running" not in d["lots"][0]
+
+    def interrupted(argv):
+        exc = KeyboardInterrupt()
+        exc.spared = ["postgres"]
+        raise exc
+    with pytest.raises(KeyboardInterrupt):
+        nq.run(settings(), runner=Fake(turns=[interrupted]), quota=quota(40.0), now=lambda: NOW)
+    assert "not stopped" in nq.latest_digest()[1]["stop"]["detail"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the process tree, read in /proc")
+@pytest.mark.parametrize("how", ["bound", "interrupt"])
+def test_the_runner_gives_what_was_spared(tmp_path, monkeypatch, how):
+    monkeypatch.setattr(nq.proctree.Tree, "spared", lambda self: ["postgres"])
+    code = [sys.executable, "-c", "import time; time.sleep(60)"]
+    if how == "bound":
+        assert nq.default_runner(code, tmp_path, 1).spared == ["postgres"]
+        assert nq.default_runner([sys.executable, "-c", "pass"], tmp_path, 60).spared == ["postgres"]
+        return
+    monkeypatch.setattr(nq, "_wait", lambda p, timeout: (_ for _ in ()).throw(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt) as caught:
+        nq.default_runner(code, tmp_path, 60)
+    assert caught.value.spared == ["postgres"]
+
+
+def test_a_lot_that_ran_well_is_not_judged_on_its_words(lots):
+    fake = Fake(turns=[{**done(11), "text": "You've hit your weekly limit is now said in the digest"}, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert [r["state"] for r in d["lots"]] == ["done", "done"]
 
 
 def test_the_quota_reaching_85_stops_the_night_before_the_next_lot(lots):
@@ -416,6 +669,25 @@ def test_off_the_merger_machine_nothing_is_merged(lots, tmp_path, monkeypatch):
     assert not any(c[:3] == ["gh", "pr", "merge"] or c[2:4] == ["brain", "merge-ready"] for c in fake.calls)
 
 
+@pytest.mark.parametrize("merge, state", [
+    ({"merger": "this-box", "repos": {"Acme/Lab": {"merger": "another-box"}}}, "held"),   # its own merger first
+    ({"merger": "another-box", "repos": {"acme/lab": {"merger": "this-box"}}}, "merged"),
+    ({"repos": {"acme/engine": {"merger": "another-box"}}}, "merged"),   # no merger named for acme/lab
+])
+def test_the_night_reads_the_merger_of_the_prs_repo(lots, tmp_path, monkeypatch, merge, state):
+    """wi-brain-merger-per-repo: merge.repos.<owner/name>.merger before merge.merger."""
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"merge": merge}), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
+    monkeypatch.setenv("BRAIN_MACHINE", "this-box")
+    fake = Fake(turns=[done(11), done(12)], ship={11: "merged", 12: "merged"})
+    d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    gates = [g for r in d["lots"] for g in r["gate"]]
+    assert {g["state"] for g in gates} == {state}
+    if state == "held":
+        assert "merge.repos.acme/lab.merger names another-box" in gates[0]["why"]
+
+
 def test_a_head_that_moved_during_the_gate_is_held(lots):
     fake = Fake(turns=[done(11), done(12)], ship={11: "moved", 12: "merged"})
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
@@ -533,6 +805,150 @@ def test_a_night_whose_lots_push_an_evening_reading_past_85_stops(lots):
     assert "86 %" in d["stop"]["detail"] and d["quota_end"]["spent_usd"] == 6.0 and queued() == ["wi-c"]
 
 
+def test_a_nights_session_may_not_merge_a_pr_from_either_shell(lots):
+    """Its prompt says it, and its command denies it: the night's gate merges, never the lot."""
+    fake = Fake(turns=[cont(), done(11), done(12)])
+    nq.run(settings(permission_mode="bypassPermissions"), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    for argv in headless(fake):   # a first turn and a --resume alike
+        i = argv.index("--disallowedTools")
+        denied = argv[i + 1].split(",")
+        assert denied == list(nq.NO_MERGE) and {"Bash(gh pr merge*)", "PowerShell(gh pr merge*)"} <= set(denied)
+        assert len(argv[i + 1]) < 7000   # a .cmd launcher's whole command line holds 8191 characters
+        assert argv[i + 2].startswith("--")   # the option takes several values: never the prompt
+    assert "--disallowedTools" in nq.plan(settings(), lots, nq.launcher(settings(), fake), {"pct": 1.0})["lots"][0]["argv"]
+
+
+def _rule_matches(rule, shell, command):
+    """As Claude Code's documentation says it reads a rule: a * is any text, anywhere; a trailing « * » after a space
+    also covers the bare command when it is the rule's only one."""
+    body = rule.removeprefix(f"{shell}(").removesuffix(")")
+    if body == rule:
+        return False
+    bare = body.count("*") == 1 and body.endswith(" *") and command == body.removesuffix(" *")
+    return bare or bool(re.fullmatch(".*".join(re.escape(part) for part in body.split("*")), command, re.S))
+
+
+@pytest.mark.parametrize("shell", ["Bash", "PowerShell"])
+@pytest.mark.parametrize("command, denied", [
+    ("gh pr merge 12 --squash", True), ("gh pr merge", True), ("gh pr -R acme/lab merge 12", True),
+    ("gh pr --repo acme/lab merge 12", True), ("gh pr -R acme/lab merge", True), ("gh pr -Racme/lab merge 12", True), ("gh pr --repo=acme/lab merge 12", True),
+    ("gh api graphql --input merge.json", True), ("gh api graphql -F query=@merge.graphql", True), ("gh api -X PUT repos/acme/lab/pulls/12/merge", True),
+    ("gh api repos/acme/lab/merges -f base=main -f head=x", True),
+    ("gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", True),
+    ("gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'", True),
+    ("gh -R acme/lab pr merge 12", True), ("gh --repo acme/lab pr merge 12", True), ("gh --repo=acme/lab pr merge", True),
+    ("gh api /graphql -f query=x", True), ("gh api -X PATCH repos/acme/lab/git/refs/heads/main -f sha=x", True),
+    ("brain ship 12", True), ("brain ship --run", True), ("brain views --pr", True),
+    ("brain views --pr --all", True), ("brain views --project lab", False),
+    ("git -C ../lab push -u origin main", True),
+    ("git -C ../lab push origin HEAD:refs/heads/main", True), ("git -C ../lab push origin claude/x:main", True),
+    ("git -C ../lab push -u origin claude/lot", False), ("brain --project lab item show wi-1", False),
+    ("python -m brain ship 12", True),
+    ("brain decision answer ddr-1 1", True), ("git push origin HEAD:main", True), ("git push origin main", True),
+    ("git -C ../lab push origin +main --no-verify", True), ("git -C ../lab push origin HEAD:master", True), ("git push origin HEAD:refs/heads/master", True),
+    ("git push -u origin claude/main-menu", False), ("git push origin HEAD:claude/lot", False), ("git push", False),
+    ("git commit -m 'push the main idea'", False), ("brain --project lab item show wi-ship-it", False),
+    ("brain merge-ready 12", False), ("gh pr -R acme/lab view 12 --json mergeable", False),
+    ("gh pr -R acme/lab view claude/merge-gate", False), ("gh -R acme/lab pr view 12 --json mergeStateStatus", False),
+    ("gh api repos/acme/lab/branches/claude/merge-gate", False),
+    ('gh api "graphql" -f query=x', True), ("gh api '/graphql' --input merge.json", True),
+    ('git push origin "HEAD:main"', True), ("gh pr -R acme/lab merge --squash", True), ("gh.exe pr merge 12", True),
+    ("gh api repos/acme/lab/git/refs/heads/master -X PATCH", True), ("git push origin +master", True),
+    ("git push origin master --tags", True), ("git push origin HEAD:refs/heads/main --force", True),
+    ("gh pr create --title 'x' --body 'then gh pr merge 12, or brain ship 12; gh api graphql too'", False),
+    ("git -C ../lab commit -m 'we push the work to main now'", False), ("git commit -m 'merge: git push origin main'", False),
+    ("brain --project lab journal add 'the brain decision answer we ship to main'", False),
+    ("brain --project lab journal add 'brain ship --run took three PRs'", False),
+    # what the engine refuses by itself (tests/test_nightmark.py) is not guessed from a command's words
+    ("brain --project lab journal add 'we ship the reader' --date 2026-12-24", False),
+    ("/srv/brain/.venv/bin/python -m pytest -k ship tests", False),
+    ("/srv/brain/tools/log.sh 'we ship 12'", False),
+    ("git push origin 'HEAD:refs/heads/main'", True), ("brain.exe ship 12", True),
+    ("gh pr create --title 'Merge the two readers'", False), ("gh pr view 12 --json mergedAt", False),
+    ("gh api repos/acme/lab/pulls/12 --jq .merged_at", False), ("git merge origin/main", False)])
+def test_what_a_night_session_may_not_run_covers_every_way_to_merge(shell, command, denied):
+    assert any(_rule_matches(r, shell, command) for r in nq.NO_MERGE) is denied
+
+
+@pytest.mark.parametrize("shell, command", [
+    ("Bash", "python3 -m brain ship --run"), ("PowerShell", "python3 -m brain ship --run"),
+    ("Bash", "/usr/bin/git push origin main"),
+    ("PowerShell", "& 'C:/Program Files/Git/cmd/git.exe' push origin HEAD:main"),
+    ("Bash", "/usr/bin/gh pr merge 12"), ("PowerShell", "gh.exe pr merge 12"),
+    ("PowerShell", "& 'C:/Program Files/GitHub CLI/gh.exe' pr merge 12")])
+def test_a_program_named_by_its_path_is_denied_too(shell, command):
+    assert any(_rule_matches(r, shell, command) for r in nq.NO_MERGE)
+
+
+def test_a_night_session_answers_no_permission_prompt(lots):
+    argv = nq.base_argv(settings(), lots[0], CLAUDE)
+    assert argv[argv.index("--permission-prompts") + 1] == "none"
+
+
+def test_a_secret_cut_in_two_never_reaches_the_digest(lots):
+    """Cut first and cleaned after, half a token matches no pattern: the text is cleaned whole, then cut."""
+    token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    told = {"result": {"status": "failed", "note": "x" * 280 + " " + token}}
+    cut = {**told, "is_error": True, "text": "API Error: 529"}   # its note, read after an error
+    for turn in ({"is_error": True, "text": "x" * 280 + " " + token}, lambda argv: nq.Result(1, "", token + " " + "x" * 290),
+                 told, cut):
+        nq.run(settings(), runner=Fake(turns=[turn]), quota=quota(40.0), now=lambda: NOW)
+        text = nq.digest_file(RID).read_text(encoding="utf-8")
+        assert token[:12] not in text and token[-8:] not in text
+
+
+def test_a_lot_gets_no_more_turns_than_the_bound(lots):
+    fake = Fake(turns=[cont(), cont(), done(12)])
+    d = nq.run(settings(max_turns=2), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert (d["lots"][0]["state"], d["lots"][0]["turns"]) == ("checkpoint", 2)
+    assert "night.max_turns" in d["lots"][0]["why"] and d["lots"][1]["state"] == "done"
+
+
+def test_the_run_itself_refuses_a_claude_code_session(lots, monkeypatch):
+    """Not the command alone: any caller of the module (the marker is what each Claude Code session sets)."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    fake = Fake(turns=[done(11)])
+    with pytest.raises(nq.NightError, match="never a Claude Code session's"):
+        nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert fake.calls == [] and queued() == ["wi-a", "wi-b"]
+
+
+def test_a_run_killed_outright_leaves_a_digest_that_says_it_never_ended(lots):
+    seen = []
+
+    def killed(argv):
+        """The machine stops here: what is on the disk while the second lot's second turn runs is all the morning has."""
+        seen.append(nq.latest_digest()[1])
+        return nq.Result(1)
+    fake = Fake(turns=[done(11), {**cont(), "sid": "s-b"}, killed])
+    nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    d = seen[0]
+    assert d["ended"] == "" and [(r["id"], r["state"]) for r in d["lots"]] == [("wi-a", "done"), ("wi-b", "running")]
+    assert d["lots"][1]["turns"] == 1 and "s-b" in d["lots"][1]["sessions"]
+    head = nq.render_digest(d)[2]
+    assert "NOT ENDED" in head and "still running, or it was killed" in head and "ran to its end" not in head
+    assert "- wi-b [lot]: running" in "\n".join(nq.render_digest(d))
+    assert "ran to its end" in nq.render_digest({**d, "ended": nq.iso(NOW)})[2]
+
+
+def test_a_prs_lot_that_was_running_when_the_night_was_killed_is_listed():
+    pr = {"repo": "acme/lab", "number": 51}
+    d = {"started": nq.iso(NOW), "ended": "", "lots": [{"id": "wi-a", "kind": "lot", "state": "running", "prs": [pr]}]}
+    assert "- acme/lab#51: pushed by wi-a, which was running: never gated" in nq.render_digest(d)
+
+
+def test_a_digest_that_cannot_be_written_during_a_lot_does_not_stop_the_night(lots, monkeypatch):
+    write = nq.write_digest
+
+    def full(d):
+        if not d["ended"] and any(r["state"] == "running" for r in d["lots"]):
+            raise OSError("no space left")
+        return write(d)
+    monkeypatch.setattr(nq, "write_digest", full)
+    d = nq.run(settings(), runner=Fake(turns=[done(11), done(12)]), quota=quota(40.0), now=lambda: NOW)
+    assert [r["state"] for r in d["lots"]] == ["done", "done"]
+
+
 def test_a_quota_that_cannot_be_read_stops_the_night(lots):
     def broken():
         raise OSError("no file")
@@ -575,6 +991,126 @@ def test_a_turn_past_its_bound_stops_the_whole_process_tree(tmp_path):
     while _running(child) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not _running(child)
+
+
+def test_what_a_turn_that_ended_well_left_running_is_stopped_and_said(lots, tmp_path, monkeypatch):
+    """A tool left in the background would run on after the lot, beside the next one and until the morning."""
+    from proc_tree import all_gone, holder
+    monkeypatch.setattr(nq, "LEFT_WAIT", 0.5)
+    pidfile = tmp_path / "held.pid"
+    code = ("import os, subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', sys.argv[1]], stdin="
+            "subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "while not os.path.exists(sys.argv[2]) or not os.path.getsize(sys.argv[2]): time.sleep(0.05)\nprint('ok')\n")
+    r = nq.default_runner([sys.executable, "-c", code, holder(pidfile), str(pidfile)], tmp_path, 60)
+    assert (r.rc, r.out.strip(), r.timed_out) == (0, "ok", False) and r.left
+    deadline = time.monotonic() + 10
+    while not all_gone(pidfile) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert all_gone(pidfile)
+
+    def leaving(step, *names):
+        def turn(argv):
+            res = Fake(turns=[step])(argv, None, 0)
+            return nq.Result(res.rc, res.out, left=list(names))
+        return turn
+    turns = [leaving(cont(), "node.exe", "ruby.exe"), leaving(done(11), "node.exe", "python.exe"), done(12)]
+    d = nq.run(settings(), runner=Fake(turns=turns), quota=quota(40.0), now=lambda: NOW)
+    assert [r.get("left_running") for r in d["lots"]] == [["node.exe", "ruby.exe", "python.exe"], None]   # every turn's, once
+    text = "\n".join(nq.render_digest(d))
+    assert "- wi-a [lot]: done; 2 turns, 0 restarts, $3.00; left running and stopped: node.exe, ruby.exe, python.exe" in text
+
+
+def test_a_leftover_that_writes_after_the_turn_does_not_garble_its_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(nq, "LEFT_WAIT", 1.5)
+    late = "import time; time.sleep(0.4); print('late', flush=True); time.sleep(60)"
+    code = f"import subprocess, sys\nprint('ok', flush=True)\nsubprocess.Popen([sys.executable, '-c', {late!r}])\n"
+    assert nq.default_runner([sys.executable, "-c", code], tmp_path, 50).out == "ok\n"
+
+
+def test_the_runner_spares_a_stacks_program(tmp_path, monkeypatch):
+    asked = []
+
+    class Tree(nq.proctree.Tree):
+        def sweep(self, wait, stays=None):
+            asked.append(("sweep", wait, stays("app")))
+            return []
+
+        def kill(self, wait=10, stays=None):
+            asked.append(("kill", wait, stays("app")))
+            return super().kill(wait)
+    monkeypatch.setattr(nq.proctree, "Tree", Tree)
+    monkeypatch.setattr(nq, "_stays", lambda: lambda file: file == "app")
+    assert nq.default_runner([sys.executable, "-c", "pass"], tmp_path, 60).rc == 0
+    assert nq.default_runner([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, 1).timed_out
+    assert asked == [("sweep", nq.LEFT_WAIT, True), ("kill", nq.KILL_WAIT, True)]
+
+    def interrupted(p, timeout):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(nq, "_wait", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        nq.default_runner([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, 60)
+    assert asked[2:] == [("kill", nq.KILL_WAIT, True)]
+
+
+def test_a_leftover_that_holds_the_output_open_does_not_hold_the_turn(tmp_path, monkeypatch):
+    """It inherits the turn's stdout: read through a pipe, a finished turn would wait to its bound, and fail."""
+    monkeypatch.setattr(nq, "LEFT_WAIT", 0.5)
+    code = "import subprocess, sys\nprint('ok', flush=True)\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    t = time.monotonic()
+    r = nq.default_runner([sys.executable, "-c", code], tmp_path, 50)
+    assert (r.rc, r.out, r.timed_out) == (0, "ok\n", False) and r.left and time.monotonic() - t < 45
+
+
+def test_a_stacks_own_program_stays_and_a_shells_never_does(monkeypatch, tmp_path):
+    from brain import stacks
+    app, shell = tmp_path / "desk.exe", tmp_path / "powershell.exe"
+    for f in (app, shell):
+        f.touch()
+    reg = {"desk": stacks.Stack("desk", "lab", [str(app)], detach=True),
+           "script": stacks.Stack("script", "lab", [str(shell), "-File", "x.ps1"], detach=True),
+           "api": stacks.Stack("api", "lab", [str(tmp_path / "api.exe")])}
+    monkeypatch.setattr(stacks, "load", lambda: reg)
+    monkeypatch.setattr(stacks, "_resolve", lambda argv: argv)
+    real = os.path.realpath
+    monkeypatch.setattr(nq.os.path, "realpath", lambda f: str(tmp_path / "python3.12") if "alias" in str(f) else real(f))
+    reg["linked"] = stacks.Stack("linked", "lab", [str(tmp_path / "alias")], detach=True)   # a link to an interpreter
+    stays = nq._stays()
+    assert not stays(str(tmp_path / "alias")) and not stays(str(tmp_path / "python3.12"))
+    assert stays(str(app)) and not stays(str(shell)) and not stays(str(tmp_path / "api.exe"))
+    with monkeypatch.context() as now:   # the file a stack started became a link to an interpreter since
+        now.setattr(nq, "_runs_any", lambda file: True)
+        assert not stays(str(app))
+    monkeypatch.setattr(stacks, "load", lambda: 1 / 0)
+    assert not nq._stays()(str(app))   # a registry that cannot be read keeps nothing
+
+
+def test_what_a_turn_started_last_ends_by_itself_when_it_is_in_time(tmp_path):
+    done = tmp_path / "done"
+    job = f"import time; time.sleep(1.5); open({str(done)!r}, 'w').write('whole')"
+    code = ("import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', sys.argv[1]], stdin=subprocess.DEVNULL, "
+            "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
+    r = nq.default_runner([sys.executable, "-c", code, job], tmp_path, 60)
+    assert (r.rc, r.left) == (0, []) and done.read_text(encoding="utf-8") == "whole"
+
+
+def test_the_wait_for_a_turns_own_last_jobs_covers_the_longest_of_the_engines():
+    """At a session's end the engine starts its memory's sync, detached: it waits for another session's, then runs, each
+    within the same bound. A shorter wait would cut it."""
+    from brain import memory
+    assert nq.LEFT_WAIT > 2 * memory.DEFAULT_TIMEOUT
+
+
+def test_an_interrupt_after_the_result_was_written_loses_neither_the_lot_nor_its_pr(lots):
+    """Ctrl+C while what the turn left running is waited for: the lot had said done, and does not run again."""
+    def turn(argv):
+        Fake(turns=[done(11)])(argv, None, 0)   # its result file is written
+        raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        nq.run(settings(), runner=Fake(turns=[turn]), quota=quota(40.0), now=lambda: NOW)
+    d = nq.latest_digest()[1]
+    row = d["lots"][0]
+    assert (row["state"], row["crashed"], d["stop"]["reason"]) == ("done", True, "crash") and queued() == ["wi-b"]
+    assert "acme/lab#11: pushed by wi-a, which was done: never gated" in "\n".join(nq.render_digest(d))
 
 
 def _alarm_interrupt(_signum, _frame):
@@ -724,6 +1260,20 @@ def test_the_digest_drops_a_line_that_looks_like_a_secret(lots):
 
 
 # --- the command ---------------------------------------------------------------------------------------------------------
+
+def test_running_names_the_sessions_of_the_night_in_progress(lots):
+    assert nq.running() is None
+    seen = []
+
+    def turn(argv):
+        seen.append((nq.running(), argv[argv.index("--session-id") + 1]))
+        return Fake(turns=[done(12)])(argv, None, 0)
+    with filelock.Lock(nq.RUN_LOCK, 60):
+        nq.run(settings(), runner=Fake(turns=[{**done(11), "sid": "s-a"}, turn]), quota=quota(40.0), now=lambda: NOW)
+        assert nq.running() == {"s-a", "s"}
+    ids, now_on = seen[0]
+    assert ids == {"s-a", now_on} and nq.running() is None   # the lot in flight too, by the id the night gave it
+
 
 def test_the_run_is_refused_in_a_claude_code_session(monkeypatch, capsys):
     monkeypatch.setenv("CLAUDECODE", "")   # set, even empty

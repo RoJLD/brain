@@ -328,12 +328,12 @@ GIT_RUNNING_SHORT = {"grep": ("-O",), "rebase": ("-x",), "ls-remote": ("-u",), "
 GIT_RUNNERS = {"bisect": "run", "submodule": "foreach", "filter-branch": "", "filter-repo": "", "mergetool": "",
                "update-ref": ""}
 # What git may run in the checkout that holds config.json while the floor is on: reads, fetch, push (judged on its
-# own), worktree, branch and tag (they leave its files alone); git config and git remote only to read, git pull only
-# of its upstream, main or master of a remote (brain.floorenv.checkout, pull).
+# own), worktree, branch, tag and merge-tree (they leave its files alone); git config and git remote only to read, git
+# pull only of its upstream, main or master of a remote (brain.floorenv.checkout, pull).
 CHECKOUT_SAFE = {"status", "log", "diff", "show", "fetch", "rev-parse", "ls-files", "ls-tree", "ls-remote",
                  "cat-file", "blame", "grep", "describe", "for-each-ref", "show-ref", "rev-list", "merge-base",
                  "shortlog", "name-rev", "check-ignore", "count-objects", "var", "help", "version", "push",
-                 "worktree", "branch", "tag"}
+                 "worktree", "branch", "tag", "merge-tree"}
 # git's subcommands the floor never reads as an alias (a word not here is looked up in alias.*).
 GIT_BUILTIN = {*CHECKOUT_SAFE, "config", "remote", "add", "commit", "pull", "init", "clone", "send-pack",
                "symbolic-ref", "update-ref",

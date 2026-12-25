@@ -85,7 +85,7 @@ class Entry:
 class Choice:
     base: str
     components: dict = field(default_factory=dict)
-    source: str = "built-in"   # machine ($BRAIN_HOME/profile.json), config (config.json tier), built-in
+    source: str = "built-in"   # machine ($BRAIN_HOME/profile.json), recipe (config.json hosts), config (tier), built-in
     machine: str = ""
     applied: str = ""
     computed_from: dict = field(default_factory=dict)
@@ -226,11 +226,15 @@ def check(root: Path | None) -> list[str]:
             errs += _shape(name, s.tier, f"stack {name!r} ({s.project})", stack=True)
     except stacks.StackError:
         pass
-    tier = config.load(root).data.get("tier")
+    from . import machine
+    data = config.load(root).data
     groups = _groups(root)
-    for eid in (tier.get("components") or {}) if isinstance(tier, dict) else {}:
-        if eid not in reg and eid not in groups:
-            errs.append(f"{config.FILE}: tier.components names {eid!r}, no capability, stack or module of that name")
+    named = {"tier": data.get("tier"), **{f"hosts.{n}.profile": h.get("profile") for n, h in machine.hosts(data).items()
+                                          if isinstance(h, dict)}}
+    for where, tier in named.items():
+        comps = tier.get("components") if isinstance(tier, dict) else None
+        errs += [f"{config.FILE}: {where}.components names {eid!r}, no capability, stack or module of that name"
+                 for eid in (comps if isinstance(comps, dict) else {}) if eid not in reg and eid not in groups]
     return errs
 
 
@@ -326,8 +330,25 @@ def machine_file() -> Path:
     return paths.brain_home() / MACHINE_FILE
 
 
-def _config_components(root: Path | None) -> dict:
-    tier = config.load(root).data.get("tier")
+def _declared_tier(root: Path | None, strict: bool = True) -> tuple[dict | None, str]:
+    """(config.json's profile for this machine, where it comes from): its recipe's, ``hosts.<machine>.profile``
+    (brain.launch), else ``tier``, every machine's. TierError for a recipe's profile of another kind, never a guess;
+    without ``strict`` that profile is left out instead."""
+    from . import launchrecipe, machine
+    data = config.load(root).data
+    host = machine.hosts(data).get(probe.machine())
+    if isinstance(host, dict) and "profile" in host:
+        why = launchrecipe.profile_error(host["profile"])
+        if not why:
+            return host["profile"], "recipe"
+        if strict:
+            raise TierError(f"{config.FILE} hosts.{probe.machine()}.profile: {why}")
+    tier = data.get("tier")
+    return (tier if isinstance(tier, dict) else None), "config"
+
+
+def _config_components(root: Path | None, strict: bool = True) -> dict:
+    tier, _ = _declared_tier(root, strict)
     comps = tier.get("components") if isinstance(tier, dict) else None
     return {str(k): bool(v) for k, v in comps.items()} if isinstance(comps, dict) else {}
 
@@ -352,9 +373,10 @@ def _groups(root: Path | None) -> dict[str, list[str]]:
         return {}
 
 
-def choice(root: Path | None) -> Choice:
-    """This machine's choice: $BRAIN_HOME/profile.json (written for this machine), else config.json's tier, else the
-    built-in base."""
+def choice(root: Path | None, strict: bool = True) -> Choice:
+    """This machine's choice: $BRAIN_HOME/profile.json (written for this machine), else its recipe's profile
+    (config.json hosts.<machine>.profile), else config.json's tier, else the built-in base. A recipe's profile of
+    another kind is a TierError, left out without ``strict``."""
     name = probe.machine()
     warnings = []
     f = machine_file()
@@ -374,14 +396,14 @@ def choice(root: Path | None) -> Choice:
                 # the machine's override merged key by key over config.json's components (a key it names wins;
                 # one it does not name keeps the brain's default, the infra-node switch say: R25)
                 own = {str(k): bool(v) for k, v in (data.get("components") or {}).items()}
-                inherited, groups = _config_components(root), _groups(root)
+                inherited, groups = _config_components(root, strict), _groups(root)
                 return Choice(data["base"], {**expand(inherited, groups), **expand(own, groups)}, "machine", name,
                               str(data.get("applied") or ""), data.get("computed_from") or {}, warnings, own,
                               inherited, groups)
-    tier = config.load(root).data.get("tier")
-    if isinstance(tier, dict) and tier.get("base", BUILT_IN) in ("lite", "default"):
-        comps, groups = _config_components(root), _groups(root)
-        return Choice(tier.get("base", BUILT_IN), expand(comps, groups), "config", name, warnings=warnings,
+    tier, source = _declared_tier(root, strict)
+    if tier is not None and tier.get("base", BUILT_IN) in ("lite", "default"):
+        comps, groups = _config_components(root, strict), _groups(root)
+        return Choice(tier.get("base", BUILT_IN), expand(comps, groups), source, name, warnings=warnings,
                       own={}, inherited=comps, groups=groups)
     return Choice(BUILT_IN, {}, "built-in", name, warnings=warnings, own={})
 
@@ -501,7 +523,8 @@ def write(ch: Choice) -> tuple[Path, bool]:
 
 def label(ch: Choice) -> str:
     """'default (Défaut, built-in)' and its overrides: '+gitnexus -tui'."""
-    src = {"machine": f"{MACHINE_FILE}", "config": f"{config.FILE} tier", "built-in": "built-in"}[ch.source]
+    src = {"machine": f"{MACHINE_FILE}", "config": f"{config.FILE} tier", "recipe": f"{config.FILE} hosts",
+           "built-in": "built-in"}[ch.source]
     over = " ".join(("+" if v else "-") + k for k, v in sorted(ch.components.items()))
     return f"{ch.base} ({NAMES[ch.base]}, {src})" + (f" {over}" if over else "")
 
@@ -530,7 +553,7 @@ def outside(root: Path | None, reg: dict) -> dict[str, str]:
     DOWN. Never raises: on any error, every stack counts as in the profile (as before profiles)."""
     try:
         entries = stack_entries(reg)
-        ch = choice(root)
+        ch = choice(root, strict=False)   # a wrong recipe is for the commands that use it to say, not a false DOWN
         on, _ = active(entries, ch)
     except Exception:  # noqa: BLE001 - the profile never stops a health check
         return {}
@@ -577,7 +600,7 @@ def doctor(root: Path | None, quick: bool = False, doc: dict | None = None) -> d
         "facts": facts,
         "sources": sourced,
         "identity": ident,
-        "warnings": ch.warnings + warnings + provider_errors + _unguarded(root) + _temp_full(),
+        "warnings": ch.warnings + warnings + provider_errors + _unguarded(root) + _temp_full() + _seat_in_use(os.environ),
         "errors": errors,
     }
     return doc
@@ -591,6 +614,17 @@ def _temp_full() -> list[str]:
         return tempsweep.warnings()
     except Exception as exc:   # the doctor reports, it never breaks
         return [f"temp: the temp filesystem could not be read ({type(exc).__name__})"]
+
+
+def _seat_in_use(env) -> list[str]:
+    """The Claude account in use when it is not the default seat's (brain.seat.beside_default), as doctor's warning; never
+    raised."""
+    from . import seat
+    try:
+        use = seat.beside_default(env)
+        return [f"seat: {use.said()}"] if use and use.said() else []
+    except Exception as exc:   # the doctor reports, it never breaks
+        return [f"seat: the Claude account in use cannot be read ({type(exc).__name__})"]
 
 
 def _unguarded(root: Path | None) -> list[str]:

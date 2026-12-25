@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from brain import cli, governor, projects, transcript
+from brain import cli, filelock, governor, paths, projects, transcript
 
 NOW = datetime(2026, 11, 4, 9, 0, tzinfo=timezone.utc)
 RESETS = "2026-11-09T12:00:00Z"
@@ -312,6 +312,91 @@ def test_the_parallel_sessions_cap(ada, brain_home):
     assert hook("Agent", ada.lab) is None   # a subagent is not a session
 
 
+def session(brain_home, sid, entrypoint="sdk-cli", wrote=NOW - timedelta(minutes=1), ended=False, turns=0, pad=""):
+    """A Claude Code session as this machine sees it: its start in the ledger, its transcript, last written at
+    ``wrote``, the record its last turn left (``turns``: how many ended), and its end once it ``ended``."""
+    f = paths.projects_dir() / "C--lab" / f"{sid}.jsonl"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"type": "summary", "pad": pad}) + "\n" + json.dumps(
+        {"type": "user", "entrypoint": entrypoint, "message": {"content": 'say "entrypoint":"sdk-cli"'}}) + "\n",
+        encoding="utf-8")
+    os.utime(f, (wrote.timestamp(), wrote.timestamp()))
+    events = [{"at": iso(wrote - timedelta(minutes=5)), "event": "session_start", "session_id": sid,
+               "transcript": f"C--lab/{sid}.jsonl"}]
+    if ended:
+        events.append({"at": iso(wrote), "event": "session_end", "session_id": sid})
+    if ended or turns:
+        r = brain_home / "sessions" / f"{sid}.json"
+        r.parent.mkdir(exist_ok=True)
+        r.write_text(json.dumps({"v": 1, "id": sid, "surface": entrypoint}), encoding="utf-8")
+        os.utime(r, (wrote.timestamp(), wrote.timestamp()))
+    with open(brain_home / "ledger" / "events-2026-11.jsonl", "a", encoding="utf-8") as fh:
+        fh.writelines(json.dumps(e) + "\n" for e in events)
+
+
+def test_the_headless_sessions_running_now_are_said_and_take_no_place_under_the_cap(ada, brain_home):
+    """The app shows none of them, and the cap counts the app's sessions as it did: a start that passed still passes."""
+    ada({"sessions": 3})
+    app_session(ada, "a", "Lab: fit the model")
+    session(brain_home, "cli-a", "claude-desktop")             # the app's own: counted once
+    session(brain_home, "ide", "claude-vscode")                # an editor's: a person's, as before
+    session(brain_home, "killed", wrote=NOW - timedelta(hours=2))   # it left no end, and has written nothing since
+    for i in range(8):
+        session(brain_home, f"short-{i}", ended=True)
+    assert count() == (1, 0)
+    session(brain_home, "p-1")
+    session(brain_home, "p-2", "sdk-py", pad="x" * 70_000)      # a long text before its first message
+    assert count() == (1, 2) and hook(START, ada.lab, title="x") is None
+    ada({"sessions": 1})
+    reason = hook(START, ada.lab, title="x")[1]
+    assert "1 session(s) running in parallel, the cap is 1" in reason
+    assert "2 headless one(s) run beside them, not counted in the cap" in reason
+    shown = "\n".join(governor.render(governor.report(str(ada.lab), NOW)))
+    assert "1 running, 0 brainstorm(s) open (from app); 2 headless beside, not counted in the cap" in shown
+
+
+def count(now=NOW):
+    """(the sessions under the cap, the headless ones beside them)."""
+    s = governor.sessions_now(now, governor.DEFAULTS)
+    return s["running"], s["headless"]
+
+
+def test_the_lot_a_night_runs_is_one_headless_session(ada, brain_home):
+    """The night's lock says it runs, and its digest which sessions are its own."""
+    app_session(ada, "a", "Lab: fit the model")
+    (brain_home / "night").mkdir()
+    digest = brain_home / "night" / "digest-2026-11-03T010000Z.json"
+    digest.write_text(json.dumps({"v": 1, "lots": [{"id": "wi-a", "state": "done", "sessions": ["n-1"]},
+                                                   {"id": "wi-b", "state": "running", "sessions": ["n-2"]}]}),
+                      encoding="utf-8")
+    assert count() == (1, 0)   # that night is over: no lock
+    with filelock.Lock("night", ttl=60):
+        assert count() == (1, 1)
+        for sid in ("n-1", "n-2"):
+            session(brain_home, sid)
+        assert count() == (1, 1)
+        digest.write_text("{", encoding="utf-8")   # unreadable: never fewer
+        assert count()[1] >= 1
+
+
+def test_without_the_app_the_records_count_as_before(ada, brain_home, monkeypatch):
+    monkeypatch.delenv("LOCALAPPDATA")
+    session(brain_home, "ide", "claude-vscode", turns=1)   # its record: what this mode counts
+    session(brain_home, "done", "claude-vscode", turns=1, ended=True)
+    session(brain_home, "p-1")
+    assert governor.sessions_now(NOW, governor.DEFAULTS)["source"] == "records"
+    assert count() == (2, 1)
+    session(brain_home, "p-2", turns=1)   # its first turn ended: its record is counted, as before, and not twice
+    assert count() == (3, 1)
+    with filelock.Lock("night", ttl=60):
+        assert count() == (3, 2)
+        (brain_home / "night").mkdir()
+        lots = [{"id": "wi-a", "state": "running", "sessions": ["p-1", "p-2"]}]
+        (brain_home / "night" / "digest-2026-11-03T010000Z.json").write_text(json.dumps({"v": 1, "lots": lots}),
+                                                                             encoding="utf-8")
+        assert count() == (2, 1)   # its lot's turns wrote a record: the night is beside, not in the count too
+
+
 def test_the_cap_follows_the_weeks_room(ada, brain_home):
     ada({"warn": 99, "critical": 99.5})
     reading(brain_home, 90)
@@ -482,6 +567,14 @@ def test_the_decision_takes_under_50_ms_with_a_cached_reading(ada, brain_home):
     forecast(brain_home, 61)
     for sid in "abcdef":
         app_session(ada, sid, f"Session {sid}")
+    for month in ("2026-10", "2026-11"):   # two full months of session events, one session in ten never ended
+        with open(brain_home / "ledger" / f"events-{month}.jsonl", "w", encoding="utf-8") as fh:
+            for i in range(700):
+                ev = {"at": f"{month}-{1 + i // 200:02}T08:00:00Z", "session_id": f"{month}-{i:032}",
+                      "transcript": f"C--lab/{month}-{i:032}.jsonl", "cwd": "C:/lab"}
+                fh.write(json.dumps({**ev, "event": "session_start"}) + "\n")
+                if i % 10:
+                    fh.write(json.dumps({**ev, "event": "session_end"}) + "\n")
     payload = {"tool_name": START, "cwd": str(ada.lab), "tool_input": {"title": "Brainstorm: x"}}
     governor.decide(payload, NOW)   # builds the settings and the app sessions' caches
     best = min(_timed(lambda: governor.decide(payload, NOW)) for _ in range(5))

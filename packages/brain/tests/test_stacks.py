@@ -1,12 +1,14 @@
 import http.server
 import io
 import json
+import re
 import socket
 import threading
+from pathlib import Path
 
 import pytest
 
-from brain import cli, stacks
+from brain import cli, codeindex, projects, stacks
 
 REGISTRY = """\
 infra:
@@ -421,3 +423,79 @@ def test_health_sh_end_to_end_reports_a_watched_stack_down_and_is_silent_once_up
     assert "1 watched stack(s) down" in json.loads(down.stdout)["hookSpecificOutput"]["additionalContext"]
     up = run(0)
     assert up.returncode == 0 and up.stdout == ""
+
+
+def test_the_docs_page_names_every_key_of_a_stack():
+    page = (Path(__file__).resolve().parents[1] / "docs/stacks.md").read_text(encoding="utf-8")
+    rows = set(re.findall(r"^\| `([a-z_.]+)` \|", page, re.M))
+    keys = (stacks.KEYS - {"index"}) | stacks.TIER_KEYS | {f"index.{k}" for k in codeindex.INDEX_KEYS}
+    assert rows == keys | {"placement.data"}
+
+
+def _page_rows() -> dict[str, tuple[str, str]]:
+    """{key: (default, what it does)} of docs/stacks.md's tables with a Default column."""
+    page = (Path(__file__).resolve().parents[1] / "docs/stacks.md").read_text(encoding="utf-8")
+    rows = [[c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]] for line in page.splitlines()
+            if re.match(r"\| `[a-z_.]+` \|", line)]
+    return {r[0].strip("`"): (r[1], r[2]) for r in rows if len(r) == 3}
+
+
+KETTLE = {"start": ["a"], "health": {"cmd": ["b"]}, "index": {"api": "http://127.0.0.1:1", "container": "c"}}
+
+
+def _kettle(decl):
+    return stacks._stack("kettle", projects.Project("tea", Path("/m/tea"), []), decl)
+
+
+def test_the_docs_page_gives_the_defaults_the_engine_uses():
+    """wi-brain-stacks-page-lows: a default that changes in the engine changes on the page."""
+    rows, s = _page_rows(), _kettle(KETTLE)
+    ix = codeindex._indexer(s)
+    used = {"timeout": s.timeout, "watch": s.watch, "detach": s.detach, "placement": s.placement,
+            "placement.data": s.data, "index.store": ix.store, "index.timeout": ix.timeout,
+            "index.embeddings": ix.embeddings}
+    said = {k: v[0].strip("`") for k, v in rows.items()}
+    assert {k: type(v)(json.loads(said[k])) if not isinstance(v, str) else said[k] for k, v in used.items()} == used
+    none = {"stop": s.stop, "logs": s.logs, "depends_on": s.depends_on, "secrets": s.secrets, "open": s.open,
+            "bundle": s.bundle}
+    assert {k for k, v in said.items() if v == "none"} == set(none) and not any(none.values())
+    assert said["cwd"] == "the project's root" and s.cwd == Path("/m/tea")
+    required = {k for k, v in said.items() if v == "required"}
+    assert required == {"start", "health", "index.api", "index.container"}
+    for key in required:
+        decl = json.loads(json.dumps(KETTLE))
+        (decl["index"] if key.startswith("index.") else decl).pop(key.removeprefix("index."))
+        with pytest.raises((stacks.StackError, codeindex.CodeIndexError)):
+            codeindex._indexer(_kettle(decl))
+    assert set(rows) == set(used) | set(none) | required | {"cwd"}   # no row is left unread
+
+
+def test_the_docs_page_names_the_sub_keys_of_health_and_of_placement():
+    """The engine's refusal names the sub-keys it takes; the page's rows name the same."""
+    rows = _page_rows()
+    for key, listed in (("health", set(re.findall(r"`(\w+)`", rows["health"][1]))),
+                        ("placement", set(re.findall(r"(\w+):", re.search(r"`\{(.*?)\}`", rows["placement"][1])[1])))):
+        with pytest.raises(stacks.StackError) as exc:
+            _kettle({**KETTLE, key: {"colour": "red"}})
+        assert set(re.findall(r"\w+", str(exc.value).split("mapping of ")[1])) - {"and", "or"} == listed
+    values = re.search(r"data: ([^}]*)", rows["placement"][1])[1]
+    assert set(re.findall(r"\w+", values)) == stacks.DATA and stacks.PLACEMENTS == {"local"}
+    assert all(f"`{x}`" in " ".join(rows["placement.data"]) or x in rows["placement.data"][1] for x in stacks.DATA)
+
+
+def test_a_mistake_under_index_stops_what_the_docs_page_says(tmp_path, monkeypatch, capsys):
+    """wi-brain-stacks-page-lows: brain health alone does not read it; with --all or code-index it exits 2."""
+    text = ("tea:\n  root: {root}\n  stacks:\n    kettle:\n      start: [a]\n      health: {{cmd: [b]}}\n"
+            "      index: {index}\n").format
+    (tmp_path / "tea").mkdir()
+    root = (tmp_path / "tea").as_posix()
+    monkeypatch.setattr(stacks, "check", lambda s: "")
+    index = "{api: 'http://127.0.0.1:1', container: c, colour: red}"
+    _registry(tmp_path, monkeypatch, text=text(root=root, index=index))
+    assert cli.main(["health"]) == 0 and cli.main(["health", "kettle"]) == 0
+    for argv in (["health", "code-index"], ["health", "--all"], ["--project", "tea", "health"], ["index"]):
+        capsys.readouterr()
+        assert cli.main(argv) == 2, argv
+        assert "unknown key(s) colour" in capsys.readouterr().err, argv
+    _registry(tmp_path, monkeypatch, text=text(root=root, index="gitnexus"))   # not a mapping: no stack is read
+    assert cli.main(["health"]) == 2 and "index is a mapping" in capsys.readouterr().err

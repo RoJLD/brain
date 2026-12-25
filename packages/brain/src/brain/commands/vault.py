@@ -20,9 +20,10 @@ RUNS_VIA = {   # brain perf --usage: how a subcommand that may never run from th
     "vault seal": "on demand: an owner's gesture of the vault's setup, rotation or recovery (docs/vault.md)",
 }
 USAGE = """\
-  brain vault status [--json]   adapters (age, gpg), the keystore, this machine's device key (public facts), every
-                 recipient with its fingerprint and last canary, the last seal per store, and the steps left to the
-                 owner with their exact commands
+  brain vault status [--json]   adapters (age, gpg), the keystore and why it is that one (chosen by itself;
+                 BRAIN_KEYSTORE overrides it), this machine's device key (public facts, what seals it, why it does not
+                 open), every recipient with its fingerprint and last canary, the last seal per store, and the steps
+                 left to the owner with their exact commands
   brain vault seal STORE [PATH...] [--out FILE] [--adapter age|gpg]   seal a store (its declared content, or the
                  paths) client-side to its recipients, public keys only, unattended; refuses a resident or secret
                  store and fewer than two recipients; a manifest beside the sealed file
@@ -47,8 +48,9 @@ USAGE = """\
                  sealed again, the old copy kept until the new one opens; run again, it finishes a run cut short;
                  --key: another machine's or holder's new public key
   brain vault device init [--name N] [--adapter age|gpg] [--rotate]   this machine's device key, created straight
-                 into the OS keystore; prints its public half only; --rotate replaces it and keeps the previous one
-                 until forget-previous (the owner's terminal only)
+                 into the OS keystore (a Linux without a desktop: systemd-creds, with a TPM2); prints its public half
+                 only; refused over a key that is there but does not open; --rotate replaces it and keeps the previous
+                 one until forget-previous (the owner's terminal only)
   brain vault device forget-previous   end a rotation once config.json declares the new key and nothing waits on a
                  re-seal: the previous key is deleted from the keystore (the owner's terminal only)
   brain vault open FILE [--out DIR] [--identity FILE|-]   open a sealed file with the device key, a key file or a
@@ -165,7 +167,7 @@ def _daily_time(text: str) -> str:
 def register(sub, ctx) -> None:
     va = sub.add_parser("vault", help="seal stores to public recipients; the device key, the canaries, the drill "
                                       "(brain.vault)").add_subparsers(dest="vault_cmd", required=True)
-    vs = va.add_parser("status", help="adapters, keystore, device key, recipients, last canaries and seals, the "
+    vs = va.add_parser("status", help="adapters, the keystore and why, device key, recipients, last canaries and seals, the "
                                       "steps left to the owner")
     vs.add_argument("--json", action="store_true", help="stable keys")
     vl = va.add_parser("seal", help="seal a store to its recipients (public keys only, unattended)")

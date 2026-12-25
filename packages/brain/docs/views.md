@@ -67,7 +67,8 @@ on any branch but the default one; `wi-brain-lot-views-unstaged`): its clean ste
 views are staged and fails on one still staged (`git reset -q -- <view>`), a view changed in the working tree only
 is not a change left out of HEAD, and its views step passes when `brain refresh` rewrote only views. It names the
 views the branch's commits change since the base (each one meets the default branch's next views in the merge
-driver), and tells a branch behind its base `brain views --reset && git merge <base>`. A repo with no graph store
+driver), and tells a branch that has to merge its base (a conflict, a file both sides changed, the push guard's rule;
+merely behind is no reason) `brain views --reset && git merge <base>`. A repo with no graph store
 (the engine's, whose views are fixtures and docs) commits its views as any file.
 
 `brain views` lists the tracked views, where the checkout stands, those changed or staged here, and those the merge
@@ -106,7 +107,11 @@ brain --root <path> views --write --commit   # brain sync's writes, the audit vi
 # push the branch and merge it the project's way (a views-only PR), then remove the worktree
 ```
 
-`--write` runs what `brain refresh` runs (sync, then check) for each store of the project at that root, then
+`--write` runs what `brain refresh` runs (sync, then check) for each store of the projects registered at that root
+(the other stores their edges name, and the registry of modules another store keeps, are read in that worktree too,
+at its commit, when their project is registered at that checkout or in a folder of it, not in the main checkout,
+which may lag behind: `brain.projects.seen_from`; the registry check still reads them where the registry names
+them), then
 `brain audit --write` when the root keeps `notes/audit.md` (`--no-audit`: not), clears the merge driver's marks once
 it passes, and lists every file it changed: the views and what sync derives with them (the features' statuses from
 merged PRs, a spec turned active, a default taken). `--commit` commits those files alone (`git commit --only`): a file
@@ -170,9 +175,9 @@ Who calls it:
   into (`brain --root <main checkout> views --pr --json`); a views step that fails makes the run's exit 1 and says
   why (`views` in its `--json`). Its catch-up merges of main into a PR leave the PR no view of its own: the views a
   refresh or the merge changed are put back as main has them before the catch-up commit (`brain.views.take_base`);
-- the answers lane (`brain decision answer --captured`): its commits leave the views out (the in-branch flow too),
-  its retries put them back at HEAD before merging main, and once its PR merged it runs the writer
-  (`views` in the PR's result);
+- the answers lane (`brain decision answer --captured`): its commits hold the DDRs it answered alone (the in-branch
+  flow too): no view, no rendered plugin file, not even a carried stub (below); its retries put the views back at HEAD
+  before merging main, and once its PR merged it runs the writer (`views` in the PR's result);
 - a coordinator merging by hand (`gh pr merge`): `brain views --pr` after its batch of merges.
 
 A lot's PR carries no view: `brain gate` unstages them, and a branch's `brain check` never asks for them. One
@@ -182,7 +187,8 @@ edges come out the same on the branch and after its merge, docs/premises.md).
 `brain adr new` writes hand edges (`decided_by`) that name the new ADR's stub, so a PR that left it to the writer would
 merge a graph that does not load until the writer runs. `--unstage` leaves it staged, the gate asks to commit it as
 any change and never names it among the views a branch committed, a catch-up's `take_base` keeps the branch's (the
-merge's refresh holds both sides' stubs), and the answers lane commits it. The price: two PRs that each add an ADR
+merge's refresh holds both sides' stubs); the answers lane alone leaves it out, for an answer adds no ADR and no
+setting. The price: two PRs that each add an ADR
 both append to that file, and GitHub, which runs no merge driver, shows the second one conflicting until it is caught
 up (`brain views --reset`, `git merge origin/<default>`, `brain refresh`, then commit the stub it rewrote). Starting
 the writer as a scheduled task or a service after every push to main is the owner's decision; nothing here does it.

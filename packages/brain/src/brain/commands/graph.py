@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import __version__, config, jsonld, lensgraph, projects, stateio
-from ._common import _print_json, _project, _store, _store_label
+from ._common import _personal_refused, _print_json, _project, _store, _store_label
 
 ORDER = 195   # its place in brain --help's list of commands (brain.commands), after brain graphs and workspace
 USAGE_ORDER = 225   # its usage lines' place in brain --help's epilog, after brain graphs and workspace
@@ -23,7 +23,8 @@ USAGE = """\
                  PROV-O), each node once with its @type, fields and props, each edge a property of its source pointing
                  at an @id (an edge's props left out, counted); --select ids, aliases or type:T (comma separated or
                  repeated) and the nodes --hops edges away; --out writes the file whole (else stdout). A store above
-                 the ceiling (private by default; never confidential, sealed or secret) is refused (exit 2)
+                 the ceiling (private by default; never confidential, sealed or secret) is refused (exit 2), and one of
+                 the personal sphere too, unless --personal in the owner's own terminal
   brain graph export --format lens | --to ADAPTER [--ttl-hours H] [...]   --format lens: the store as one lens
                  document (brain-graph-lens v 1, docs/graph-export.md): {lens, nodes, relationships, meta}, the shape a
                  graph gateway serves (GitNexus' web view reads it), meta.freshness the store's declared age (its last
@@ -146,10 +147,47 @@ def _write(fmt: str, doc: dict, out) -> int:
     return 0
 
 
+def _outside_sphere(args, root: Path, store: Path, project: str) -> set[str]:
+    """The personal sphere's node ids a written graph leaves out (FE-3, as brain serve); :class:`jsonld.Refused` when
+    the store itself is of that sphere. Nothing with --personal. A registry that cannot be read refuses (fail
+    closed)."""
+    from .. import scopes
+    if args.personal:
+        return set()
+    try:
+        reg = projects.load(root)
+        sphere = scopes.personal_sphere(root, reg)
+        tree = scopes.load(root) if sphere.stores else None
+        # the main checkout's copies and the worktree's (brain.projects.seen_from, which the foreign nodes are read
+        # from): an id only the tip holds is left out too (fail closed)
+        ids = (scopes.personal_ids(reg, tree) | scopes.personal_ids(projects.seen_from(root, store), tree)
+               if tree is not None else set())
+    except Exception as exc:   # noqa: BLE001 - whatever stops the rule from being read stops the export
+        raise jsonld.Refused(f"the personal sphere cannot be read ({exc}): the store is not exported") from None
+    if project in sphere.names or sphere.holds(store):
+        raise jsonld.Refused("a store of the personal sphere is not written out (--personal writes it, in the owner's "
+                             "own terminal)")
+    return ids
+
+
+def _without_ids(g, ids: set[str]) -> int:
+    """``g`` without the other stores' nodes of ``ids``, their edges and the props that name one; how many nodes."""
+    from research_graph.model import store_of
+
+    from .. import scopes
+    gone = [n for n in g if n in ids and store_of(g, n)] if ids else []
+    g.remove_nodes_from(gone)
+    for n in g if ids else ():
+        g.nodes[n]["props"] = scopes.scrub(g.nodes[n].get("props"), ids)
+    return len(gone)
+
+
 def cmd_export(args, root: Path) -> int:
     from research_graph.loader import ValidationError, load_store
 
     from .. import crossstore
+    if args.personal and _personal_refused("brain graph export --personal"):
+        return 2
     store = _store(args, root)
     project = _project(args, root)
     label = _store_label(root, store)
@@ -161,6 +199,7 @@ def cmd_export(args, root: Path) -> int:
                 and not store.is_relative_to(root.resolve()) and not _owner(root, store)):
             raise jsonld.Refused(f"{label}: no registered project lists this store, so its class floor is unknown: "
                                  "name its project (--project P)")
+        private = _outside_sphere(args, root, store, project.name if project else "")
         cfg = config.load(root)
         cls, why = jsonld.store_class(cfg, store, project.name if project else "")
         said = _refusal(cls, why, ceiling, args)
@@ -172,10 +211,15 @@ def cmd_export(args, root: Path) -> int:
             if said:
                 raise jsonld.Refused(f"{label}: its edges name nodes of {other}: {said}")
         try:
+            # strict, unlike a read (brain.reads): a document has no key to say an edge was left out of it
             g = load_store(store, foreign=crossstore.foreign_nodes(root, store))
         except ValidationError as exc:
             raise jsonld.ExportError(f"{label}: does not load: {'; '.join(exc.errors[:3])} (brain check says why)") \
                 from None
+        masked = _without_ids(g, private)
+        if masked:
+            print(f"brain graph export: {masked} node(s) of the personal sphere left out, with their edges",
+                  file=sys.stderr)
         header = {"engine": __version__, "project": project.name if project else "", "store": label, "class": cls}
         if fmt == "lens":
             doc, left_out = lensgraph.document(g, store, select_terms=args.select, hops=args.hops, header=header,
@@ -221,6 +265,9 @@ def register(sub, ctx) -> None:
                                                   "default: stdout")
     ex.add_argument("--ceiling", choices=list(jsonld.CEILINGS), default=jsonld.DEFAULT_CEILING,
                     help="the highest class of a store this export lets out (default private; never above)")
+    ex.add_argument("--personal", action="store_true",
+                    help="write a store of the personal sphere, and the nodes of it the edges name (the owner's own "
+                         "terminal; refused in an agent's session)")
     im = gr.add_parser("import", help="an import adapter's records into a generated store of its own "
                                       "(docs/graph-import.md)")
     im.add_argument("adapter", metavar="ADAPTER", help="the import adapter's id (config.json knowledge.adapters)")

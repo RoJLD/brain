@@ -2,6 +2,7 @@
 process tree stopped there, exit 124), and three lines out: PASSED, FAILED or TIMEOUT with the counts and the log, the
 failed tests' ids, the next command. pytest runs for real on a small repo."""
 
+import contextlib
 import json
 import time
 from pathlib import Path
@@ -103,18 +104,20 @@ def test_the_next_command_keeps_the_runs_own_flags(tmp_path):
 
 def test_an_interrupted_run_stops_pytest_and_its_tree(tmp_path, monkeypatch):
     """Ctrl+C or a kill of brain while pytest runs in its own process group: its tree is stopped, never left."""
-    from brain import targeted
+    from brain import proctree, targeted
     stopped = []
 
-    class Proc:
-        pid = 4242
+    class Tree(contextlib.nullcontext):
+        def __init__(self, *a, **k):
+            super().__init__()
+            self.child = self
 
         def wait(self, timeout=None):
-            if not stopped:
-                raise KeyboardInterrupt
-            return 1
-    monkeypatch.setattr(targeted.subprocess, "Popen", lambda *a, **k: Proc())
-    monkeypatch.setattr("brain.formats._kill_tree", lambda proc: stopped.append(proc.pid))
+            raise KeyboardInterrupt
+
+        def kill(self, wait):
+            stopped.append(4242)
+    monkeypatch.setattr(proctree, "Tree", Tree)
     log = tmp_path / "pytest.log"
     with pytest.raises(KeyboardInterrupt):
         targeted.run_logged(tmp_path, ["tests/test_a.py"], log, 60)

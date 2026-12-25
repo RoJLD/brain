@@ -44,7 +44,7 @@ from pathlib import Path
 import yaml
 from research_graph import layers as rg_layers
 
-from . import __version__, classes, filelock, graphs, paths, projects
+from . import __version__, classes, filelock, graphs, paths, projects, scopes
 
 V = 1
 INDEX_V = 1   # the index's own shape: a change of it rebuilds every store's rows
@@ -64,6 +64,10 @@ KEYS = {"document": ("v", "query", "scope", "engine", "notice", "hits", "stores"
         "hit": ("id", "type", "layer", "store", "project", "title", "snippet", "score", "open"),
         "store": ("project", "store", "class", "nodes", "rebuilt"),
         "skipped": ("project", "store", "class", "why")}
+
+
+PERSONAL = ("of the personal sphere: left out of a search across projects (brain graphs search --all --personal, in the "
+            "owner's own terminal)")
 
 
 class SearchError(ValueError):
@@ -488,16 +492,18 @@ def left_out(s: Store, confidential: bool) -> dict | None:
 
 def search(root: Path, scope: list[projects.Project], words: str, *, every: bool = False, layer: str | None = None,
            confidential: bool = False, limit: int = LIMIT, engine: str | None = None,
-           wait: float = LOCK_WAIT) -> dict:
+           wait: float = LOCK_WAIT, without: scopes.Sphere = scopes.NO_SPHERE) -> dict:
     """The hits for ``words`` in the stores of ``scope`` (``every``: the scope is --all), the index refreshed first for
     the stores that changed. Raises :class:`SearchError` when ``words`` holds no word, :class:`Busy` when another
-    search holds the index past ``wait`` seconds (the cockpit waits a few: its quit is never held up)."""
+    search holds the index past ``wait`` seconds (the cockpit waits a few: its quit is never held up). ``without``: the
+    personal sphere (brain.scopes), its stores neither indexed nor searched, named in ``skipped``."""
     ts = terms(words)
     if not ts:
         raise SearchError("brain graphs search: no word to search (letters or digits)")
     engine = engine or ("fts5" if fts5_available() else "scan")
     classify = classifier(root)
-    stores = scope_stores(root, scope, classify)
+    kept, hidden = _apart(scope, without)
+    stores = [s for s in scope_stores(root, kept, classify) if not without.holds(s.path)]
     by_key = {s.key: s for s in stores}
     with opened(engine, wait) as con:
         rebuilt = refresh(con, stores, classify)
@@ -509,7 +515,18 @@ def search(root: Path, scope: list[projects.Project], words: str, *, every: bool
     return {**doc, "hits": [_hit(by_key[row[0]], row) for row in found],   # the stores searched only (skipped: why)
             "stores": [{"project": by_key[k].project, "store": by_key[k].label, "class": by_key[k].cls,
                         "nodes": counts.get(k, 0), "rebuilt": rebuilt[k]} for k in searched],
-            "skipped": [x for x in (left_out(s, confidential) for s in stores) if x]}
+            "skipped": [x for x in (left_out(s, confidential) for s in stores) if x] + hidden}
+
+
+def _apart(scope: list[projects.Project], without: scopes.Sphere) -> tuple[list[projects.Project], list[dict]]:
+    """(the projects of ``scope`` outside ``without``, the ``skipped`` entry of each store ``without`` holds, nothing
+    of it read: no class, no count)."""
+    kept = [p for p in scope if p.name not in without.names]
+    hidden = [(p.name, graphs._rel(Path(s), p.root)) for p in scope for s in [*projects.stores_of(p), *p.overlays]
+              if p.name in without.names or without.holds(s)]
+    # a store outside its reader's root (an overlay) by its folder's name: never the path of the sphere's project
+    return kept, [{"project": name, "store": Path(label).name if Path(label).is_absolute() else label, "class": None,
+                   "why": PERSONAL} for name, label in hidden]
 
 
 def _query(con: sqlite3.Connection, engine: str, keys: list[str], ts: list[str], layer: str | None,

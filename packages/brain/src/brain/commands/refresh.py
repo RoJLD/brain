@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .. import engineclone, skew, tidy
-from ._common import _scope
+from ._common import _on_main, _scope
 from ._stores import _each_store, _merge_marks
 
 ORDER = 280   # its place in brain --help's list of commands (brain.commands)
@@ -57,15 +57,20 @@ def cmd_refresh(args, root: Path) -> int:
     """The engine clone's fast-forward, tidy's merged-and-clean part, then sync --write, the records and queue views,
     kanban --write, then check, for each store of each project in scope. A main checkout on main or master is only
     checked (its generated files are refreshed from a worktree), unless --on-main. --all ends with the registry and the ids (check_registry). Once it
-    passes, the views the merge driver kept from one side here are regenerated: their marks are cleared."""
+    passes, the views the merge driver kept from one side here are regenerated: their marks are cleared, but for the
+    views it does not write (_merge_marks), and none in a main checkout it only checked."""
     if skew.refuse(root, "refresh", args.force):   # another engine than config.json engine.pin: nothing written
         return 1
     scope = _scope(args, root, root_shared=True)
     _clone(args, root)
     _tidy(args, root, scope)
     rc = _each_store(args, root, sync=True, check=True, scope=scope)
-    if not rc:
-        _merge_marks(root, "regenerated", clear=True)
+    checked = "" if args.on_main else _on_main(root)
+    if checked:
+        _merge_marks(root, f"only checked here, a main checkout on {checked}: brain refresh --on-main, or brain views "
+                           "--write in a worktree, regenerates them")
+    elif not rc:
+        _merge_marks(root, "regenerated", clear=True, scope=scope)
     return rc
 
 

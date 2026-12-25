@@ -9,6 +9,14 @@
   "--store",
   "<paths>"
  ],
+ "leftovers file": [
+  "--pr",
+  "--project",
+  "--skip",
+  "--take",
+  "--write",
+  "<notes>"
+ ],
  "leftovers line": [
   "--project",
   "--store",

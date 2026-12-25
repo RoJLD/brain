@@ -96,7 +96,7 @@ def decision_stubs(
                     {
                         "id": frag.id if frag is not None else f"{ntype.lower()}-{date}-{slug}",
                         "type": ntype,
-                        "title": (title or f"{ntype} {date}")[:90],
+                        "title": title or f"{ntype} {date}",   # whole: a view cuts what it shows
                         "status": "active",
                         "anchor": f"{rel}#{date}-{slug}",
                     }
@@ -432,7 +432,8 @@ def render_edges(edges: list[dict]) -> str:
 
 def _fmt(node: dict) -> str:
     parts = [f"id: {node['id']}", f"type: {node['type']}"]
-    parts.append('title: "{}"'.format(str(node["title"]).replace('"', "'")))
+    title = str(node["title"]).replace("\\", "\\\\").replace('"', "'")   # a double-quoted YAML scalar
+    parts.append(f'title: "{title}"')
     parts.append(f"status: {node['status']}")
     if node.get("level"):
         parts.append(f"level: {node['level']}")

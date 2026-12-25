@@ -159,7 +159,8 @@ def infer_resets(readings: list[dict], window: str, at: datetime) -> datetime | 
 
 def reading_account(day: str, env=None, cfg_usage=None) -> str:
     """The account a reading is taken on (get_usage reads the session's own account): brain.provenance's order with
-    the shell's environment (``BRAIN_ACCOUNT``, the seat ``BRAIN_SEAT`` picks, this machine's default seat, then
+    the shell's environment (``BRAIN_ACCOUNT``, the seat ``BRAIN_SEAT`` picks, the one that keeps the Claude account
+    the session runs on, this machine's default seat, then
     config.json ``usage.accounts`` on ``day``); '' when none is known."""
     from . import provenance
 

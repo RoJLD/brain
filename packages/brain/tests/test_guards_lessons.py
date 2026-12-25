@@ -109,6 +109,25 @@ def test_a_chained_check_and_push_is_told_to_split(pub):
     assert not _refused(pub, "git push origin main")  # stamped: the next call's push passes
 
 
+@pytest.mark.parametrize("tool, joined", [
+    ("Bash", "{check} && {push}"), ("Bash", "{check}; {push}"), ("Bash", "{check}\n{push}"),
+    ("Bash", "{check} | tail -3 && {push}"), ("PowerShell", "{check}; {push}"),
+    ("PowerShell", "{check}\n{push}")])
+@pytest.mark.parametrize("program", ["brain", "python -m brain"])
+def test_the_split_is_told_however_the_check_and_the_push_are_joined(pub, tool, joined, program):
+    """The guard judges the whole call before its first part runs (lesson les-brain-guard-judges-chain-early): the
+    refusal says to split it, else the same call is tried again; a check after the push would not have helped."""
+    check, push = f'{program} check --public --repo "{pub}" --history', "git push origin main"
+
+    def said(command):
+        p = {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(pub)}
+        return [reason for g, _, reason, _ in guards.refusals(p) if g == "public"]
+    (chained,) = said(joined.format(check=check, push=push))
+    assert chained.endswith(guards.CHAIN_HINT)
+    (after,) = said(joined.format(check=push, push=check))
+    assert guards.CHAIN_HINT not in after
+
+
 # --- the heredoc warning ---
 
 def _hook(command, windows=True):

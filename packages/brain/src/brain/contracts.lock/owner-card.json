@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/owner-card.schema.json",
+ "v": 1,
+ "where": "notes/owner/card.yaml, the owner's card (brain.owner)"
+}

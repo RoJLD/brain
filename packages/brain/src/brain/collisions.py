@@ -9,7 +9,9 @@ worktree its uncommitted changes too (``git status --porcelain``, untracked file
 when it is on another branch or has uncommitted changes. The session of a worktree is the desktop app's
 (brain.tidy's reading of its leases and session files): live, archived, gone or unknown. A file the merge driver
 resolves (``git check-attr merge`` says ``brain``: the views, the logs, the graph's YAML) is listed apart and never
-counts as a collision: two branches meet there at no cost (wi-brain-generated-merge).
+counts as a collision: two branches meet there at no cost (wi-brain-generated-merge). In a repo whose git config
+defines no such driver, git merges these files as text: they count as any other. A renamed file counts by both its
+names, since a branch that edits it under the old one meets the rename.
 
 **Stale branches.** A branch or worktree idle :data:`STALE_DAYS` days (no commit on its tip, no uncommitted file
 written since) with no live session behind it is stale: it is hidden from the collisions, the overlaps and the items'
@@ -41,7 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import projects, resume, tidy
+from . import mergedriver, projects, resume, tidy
 
 FILE_NAME = re.compile(r"(?<![\w/.-])((?:\w[\w.-]*/)*\w[\w-]*\.(?:py|md|ps1|psm1|sh|ya?ml|json|jsonl|toml|txt|ts|js|cfg|ini))"
                        r"(?![\w-])")
@@ -123,13 +125,15 @@ def _lines(repo, *args: str) -> list[str]:
     return [x for x in tidy._out(repo, *args).splitlines() if x.strip()]
 
 
+def _changed(repo, base: str, tip: str) -> list[str]:
+    """The files ``tip`` changes since its merge base with ``base``, a renamed one by both its names."""
+    return [x for x in tidy._out(repo, "diff", "--name-only", "--no-renames", "-z", f"{base}...{tip}").split("\0") if x]
+
+
 def _status_paths(worktree: str) -> list[str]:
-    out = []
-    for line in tidy._out(worktree, "status", "--porcelain", "--untracked-files=all").splitlines():
-        if len(line) > 3:
-            path = line[3:].split(" -> ")[-1].strip().strip('"')
-            out.append(path)
-    return out
+    """The uncommitted files of a worktree, a renamed one by both its names."""
+    rows = tidy._out(worktree, "status", "--porcelain", "--no-renames", "-z", "--untracked-files=all").split("\0")
+    return [x[3:] for x in rows if len(x) > 3]
 
 
 def _tip_time(repo, ref: str) -> float:
@@ -162,20 +166,17 @@ def mark_stale(branches: list[Branch], now: float, days: int = STALE_DAYS) -> li
 
 
 def _driver_paths(repo, paths: list[str]) -> set[str]:
-    """The paths whose merge attribute is the brain driver's."""
-    if not paths:
+    """The paths whose merge attribute is the brain driver's; none where the repo's git config defines no such driver
+    (git then merges them as text, whatever the attribute says)."""
+    if not paths or not tidy._out(repo, "config", "--get", f"merge.{mergedriver.NAME}.driver").strip():
         return set()
     try:
-        r = subprocess.run(["git", "-C", str(repo), "check-attr", "--stdin", "merge"],  # bytes: LF on Windows too
-                           input="".join(f"{x}\n" for x in paths).encode("utf-8"), capture_output=True, timeout=60)
+        r = subprocess.run(["git", "-C", str(repo), "check-attr", "-z", "--stdin", "merge"],
+                           input="".join(f"{x}\0" for x in paths).encode("utf-8"), capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return set()
-    out = set()
-    for line in r.stdout.decode("utf-8", "replace").splitlines():
-        path, _, rest = line.rpartition(": merge: ")
-        if rest.strip() == "brain":
-            out.add(path)
-    return out
+    said = r.stdout.decode("utf-8", "replace").split("\0")   # path, attribute, value
+    return {path for path, value in zip(said[::3], said[2::3], strict=False) if value == mergedriver.NAME}
 
 
 def branches_of(p: projects.Project, state: list | None = None) -> tuple[list[Branch], list[str]]:
@@ -201,7 +202,7 @@ def branches_of(p: projects.Project, state: list | None = None) -> tuple[list[Br
             dirty = _status_paths(wt.path)
             if wt.main and wt.branch == default and not dirty:
                 continue
-            committed = _lines(path, "diff", "--name-only", f"{base}...{wt.head}") if wt.head else []
+            committed = _changed(path, base, wt.head) if wt.head else []
             if not state:
                 state.append(tidy.app_state())
             known, sid = tidy.session_state(wt.path, state[0])
@@ -214,7 +215,7 @@ def branches_of(p: projects.Project, state: list | None = None) -> tuple[list[Br
             if b in seen or b == default:
                 continue
             out.append(_branch(p.name, name, folders.get(name, Path(path).name), b, path,
-                               _lines(path, "diff", "--name-only", f"{base}...{b}"), [],
+                               _changed(path, base, b), [],
                                active=_tip_time(path, f"refs/heads/{b}")))
     return out, errors
 
