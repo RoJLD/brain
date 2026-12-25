@@ -58,8 +58,8 @@ def test_the_engines_packs_are_software_and_research_and_carry_the_clauses_of_do
     assert [c.id for c in cat.clauses["hardware-cad"]] == hw
     assert [c.id for c in cat.done_clauses(["hardware"])][-3:] == hw
     # the clauses moved from the catalog into the packs: an item's definition of done is unchanged
-    assert [c.id for c in cat.clauses["software"]] == ["pr", "test", "same-pr-docs", "scout", "worktree"]
-    assert [c.id for c in cat.done_clauses(["cli"])][-5:] == ["pr", "test", "same-pr-docs", "scout", "worktree"]
+    assert [c.id for c in cat.clauses["software"]] == ["pr", "test", "same-pr-docs", "scout", "drawing", "worktree"]
+    assert [c.id for c in cat.done_clauses(["cli"])][-6:] == ["pr", "test", "same-pr-docs", "scout", "drawing", "worktree"]
     assert "done" not in (typologies._read()["entries"]["software"])
 
 
@@ -179,7 +179,7 @@ def test_brain_typologies_packs_lists_the_engines_and_the_brains(brain, capsys):
     out = capsys.readouterr().out
     assert "software (engine): for software; not taken" in out
     assert "writing (packs.yaml): for creation; taken for other" in out
-    assert "  done: pr, test, same-pr-docs, scout, worktree" in out
+    assert "  done: pr, test, same-pr-docs, scout, drawing, worktree" in out
     assert _run(brain, "--json", "packs") == 0
     rows = {r["id"]: r for r in json.loads(capsys.readouterr().out)["packs"]}
     assert rows["research"]["layers"] == ["research"] and rows["writing"]["projects"] == ["other"]

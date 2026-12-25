@@ -33,6 +33,8 @@ packs:
       - {id: same-pr-docs, text: "the same PR updates the README, the docs, the runbook, the CHANGELOG and the script's help for
           any change of its behaviour, its commands, its configuration, its setup or its data"}
       - {id: scout, text: "the modules it touches left at the standard: brain audit --diff's NEW and LEFT lines fixed"}
+      - {id: drawing, text: "a screen that has a validated drawing is built from it, put beside it, and what it does not take yet
+          is listed: tests that compare the app with itself do not show a loss"}
       - {id: worktree, text: "its worktree removed and its session archived once merged and verified"}
     doors:
       - {id: persisted-format, text: "a format persisted on disk or exchanged (a store, a registry, a contract)"}

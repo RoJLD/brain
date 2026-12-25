@@ -232,6 +232,16 @@ brain test --changed --slot-wait 600    # wait 10 minutes at most for the worker
   glob; a glob that matches a file is never stale, whether or not that file has a finding to waive. The trend leaves
   it out of its past weeks: today's globs against a past week's tree would count a file added since as stale then,
   and its fix as a fall of the debt.
+- `screen.drawing` (info, on a touched sheet; ruleset 16; `brain.drawings`): a repo that describes its screens as files
+  (`screens/<screen>.screen.json`, a trial format, `v` 0) says in each sheet's `drawing` which picture the owner
+  validated (`views`, each an `image` of the repo and its `sha256`), what the screen has not taken from it (`gaps`,
+  `[]` when nothing) and the comparison (`compared`: `on`, `by`, `verdict` `proposed` or `accepted`, and per view the
+  `drawing`'s hash, the screen's `image` and `sha256`; `drawn`, `{path: sha256}`, the files that draw the screen as they
+  were then, hashed with LF line ends), or `{none: why}`. The check says what is missing: no drawing named, a picture
+  absent or not the one hashed, no list of gaps, no comparison, one a session proposed and nobody accepted, one the
+  drawing or the files that draw the screen have outlived. A screen not built (`written`, `missing`) is asked for its
+  pictures alone, one being redone (`redo`) for its gaps too. It is a signal: never counted as debt, never refused. It
+  does not judge the pictures, and the scout says it on a touched sheet alone: the full audit reads them all.
 - `feature.tests` (P2, never in the scout): a `have` or `partial` feature with code in the repo (a module or a
   script its CodeRefs name, whichever repo owns the feature; a data file is no code a test imports) that no test
   module of the repo is `tested_by`, by the links derived now.
