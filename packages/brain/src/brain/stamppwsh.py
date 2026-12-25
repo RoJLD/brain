@@ -106,9 +106,15 @@ def _arguments(text: str, bare: str) -> list[str]:
 
 def _folder(call, at: int) -> str:
     """The folder the call is in at a place of its text."""
-    d = call.cwd
-    for m in re.finditer(rf"(?i)(?:^|[;\n{{]\s*)(?:cd|chdir|sl|set-location|pushd|push-location)\s+(?:-\w+\s+)*({_ITEM})", call.text):
-        d = absolute(m[1].strip("'\""), d) if m.end() <= at else d
+    d, before = call.cwd, []
+    for m in re.finditer(rf"(?i)(?:^|[;\n{{]\s*)(?:(cd|chdir|sl|set-location)|(pushd|push-location)|popd|pop-location)(?![\w-])(?:[ \t]+(?:-\w+[ \t]+)*({_ITEM}))?", call.text):
+        if m.end() > at:
+            break
+        if m[1] or m[2]:
+            before += [d] if m[2] else []
+            d = absolute(m[3].strip("'\""), d) if m[3] else absolute("~", d) if m[1] else d
+        else:
+            d = before.pop() if before else d
     return d
 
 
