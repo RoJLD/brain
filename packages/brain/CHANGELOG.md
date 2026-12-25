@@ -122,8 +122,11 @@ files (the public stamps of step 3, the caches, the search index) are made again
   --all` runs each alone. One model of the projects' own (every item and milestone named `<project>:<id>`), one
   capacity for the scope, counted once, one scheduler order over every project, and an item that waits on another
   project's open item (`after_external`, an external gate) dated after it; the result is a forecast with, under
-  `joint`, each project's range from the same futures and the links resolved. A module only: no command runs it
-  yet, and no file or option of the command line changes (`wi-brain-forecast-joint`).
+  `joint`, each project's range from the same futures and the links resolved (`wi-brain-forecast-joint`).
+- `brain forecast --scope <node>` runs the joint forecast on a scope-tree node that holds several projects (`global`
+  too): its projects simulated together, each project's range from the same futures and the links resolved in the
+  text and under `joint` in `--json`, the result kept in `<BRAIN_HOME>/forecast/@scope/<node>/latest.json`. `--all`
+  still runs each project alone (`wi-brain-forecast-joint`; docs/gates.md, « What reads them »).
 - `brain launch` has a `claude` step: whether Claude Code is logged in on the machine and until when (with the days left
   once they are under 14), with `claude auth login` as the gesture when it is not. It never reads the account or a key,
   and asks for nothing where the desktop app brings its own login ([`docs/launch.md`](docs/launch.md)).
