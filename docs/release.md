@@ -414,7 +414,7 @@ steps for that version; in general:
   terminal). The release that adds it is installed with the installer's `-Apply` by hand. By hand, the same: `<installer> -Apply` (its plan first), then restart the
   sessions. The mechanical part is one command, run in a branch of that brain with the tag's engine:
   `brain release pin vX.Y.Z [--planning ROOT]` (default: the brain checkout holding the current folder) prints the
-  plan (`--json` as data) and `--write` writes it, refused on the brain's default branch: `engine.pin` moved in `config.json` (its keys, order, indent, line endings and BOM kept),
+  plan (`--json` as data) and `--write` writes it, refused on the brain's default branch: `engine.pin` moved in `config.json` (its keys, order, indent, one-line arrays, line endings and BOM kept),
   the engine stores its `classes:` block leaves at their default added there (`brain classes --suggest`'s lines, the
   running engine's), the adapter plugin's shim `PIN` line when the brain keeps one; it lists the tag's Upgrade steps
   since the pin that name `config.json` (read from the code host; the standard install step aside), to make by hand, and the brain's open PRs whose title

@@ -117,6 +117,18 @@ def test_write_keeps_the_files_format_and_a_second_run_writes_nothing(brain):
     assert not again.writes() and again.stores == {} and again.shim_line.startswith("same     shim")
 
 
+def test_write_keeps_a_one_line_array_on_its_line(brain):
+    """wi-brain-release-pin-json-reflow: the pin PR's diff of config.json holds the pin and the stores only."""
+    line = '  "repos": {"owner/planning": {"review_exempt": ["docs/**", "notes/**"]}},'
+    f = brain / "config.json"
+    f.write_text("\n".join(["{", line, *json.dumps(CONFIG, indent=2).splitlines()[1:], ""]), encoding="utf-8")
+    before = f.read_text(encoding="utf-8").splitlines()
+    release.pin_write(release.pin_plan(brain, "v0.5.1", opener=_opener, runner=_gh([])))
+    after = f.read_text(encoding="utf-8").splitlines()
+    assert line in after
+    assert [x for x in before if x not in after] == ['    "pin": "v0.5.0",']
+
+
 def test_a_config_moved_since_the_plan_is_not_written(brain):
     p = release.pin_plan(brain, "v0.5.1", opener=_opener, runner=_gh([]))
     f = brain / "config.json"
