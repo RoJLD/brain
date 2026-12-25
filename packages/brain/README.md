@@ -844,8 +844,8 @@ the model's inputs (`brain.forecast_inputs`), the futures and their event queue 
 `brain.forecast_settings`; `brain.forecast` keeps every name they had there, the saved files and the entry points.
 `brain.forecast_joint` makes one model of several projects' and runs the same steps on it: the projects of a
 scope-tree node simulated together (one capacity counted once, one order, an item that waits on another project's
-open item dated after it, each project's range from the same futures). No command runs it yet: `brain forecast --all`
-still runs each project alone.
+open item dated after it, each project's range from the same futures). `brain forecast --scope <node>` runs it
+(docs/gates.md, « What reads them »); `--all` still runs each project alone.
 
 Before it, `brain wave close-merged X.Y.Z [--repo NAME]... [--repo-dir D]... [--since REF] [--until REF] [--write]
 [--json]` closes the items the merged PRs deliver (brain.closemerged, zero token, git only): the PRs merged on each
