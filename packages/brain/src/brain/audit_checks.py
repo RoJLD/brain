@@ -408,8 +408,13 @@ def screen_drawing(ctx: dict) -> list[dict] | str:
     if not paths:
         return NO_SHEETS
     t.prefetch(paths)
+
+    def read(path: str) -> bytes | None:
+        if (t.size(path) or 0) > drawings.FILE_MAX:
+            raise drawings.TooBig(path)
+        return t.data(path)
     return [finding(name, "screen.drawing", p, "; ".join(bad), "")
-            for p in paths if (bad := drawings.of_text(t.text(p), t.data))]
+            for p in paths if (bad := drawings.of_text(t.text(p), read))]
 
 
 PENDING = {

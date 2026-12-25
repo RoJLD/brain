@@ -34,6 +34,14 @@ VERSION = 0
 NOT_BUILT = ("written", "missing")   # a sheet's status: the screen is not in service, nothing to compare yet
 VERDICTS = ("proposed", "accepted")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+OID = re.compile(rb"^oid sha256:([0-9a-f]{64})\r?$", re.M)   # a Git LFS pointer's: the sha256 of the file it stands for
+SHEET_MAX = 1024 * 1024       # characters of a sheet that are parsed (a real one: a few thousand)
+FILE_MAX = 32 * 1024 * 1024   # bytes of a picture, or of a file that draws the screen, that are read
+OVER = f"over {FILE_MAX // 1024 ** 2} MiB, not read"
+
+
+class TooBig(ValueError):
+    """A file over :data:`FILE_MAX`: a ``read`` raises it instead of reading the file."""
 
 
 def sheets(files) -> list[str]:
@@ -45,16 +53,29 @@ def _dict(v) -> dict:
     return v if isinstance(v, dict) else {}
 
 
+def _sha(data: bytes) -> str:
+    """The sha256 of a file of the repo. One kept in Git LFS is a small pointer in the commit (and in a checkout made
+    without its content): the hash that pointer names, '' when it names none."""
+    from . import public   # here: brain close imports this module and never reads a picture
+    if len(data) < public.LFS_READ and public.lfs_pointer(data):
+        oid = OID.search(data)
+        return oid.group(1).decode("ascii") if oid else ""
+    return hashlib.sha256(data).hexdigest()
+
+
 def _picture(where: str, view, read) -> str:
     """What is wrong with a declared picture ``{image, sha256}`` ('' when the file is there and is the one hashed)."""
     view = _dict(view)
     image, sha = view.get("image"), view.get("sha256")
     if not isinstance(image, str) or not image or not isinstance(sha, str) or not SHA256.match(sha):
         return f"{where} needs an image (a file of the repo) and its sha256"
-    data = read(image)
+    try:
+        data = read(image)
+    except TooBig:
+        return f"{where}: {image} is {OVER}"
     if data is None:
         return f"{where}: {image} is not in the repo"
-    return "" if hashlib.sha256(data).hexdigest() == sha else f"{where}: {image} is not the picture its sha256 names"
+    return "" if _sha(data) == sha else f"{where}: {image} is not the picture its sha256 names"
 
 
 def _compared(drawing: dict, views: dict, read) -> list[str]:
@@ -86,13 +107,18 @@ def _moved(done: dict, read) -> list[str]:
     drawn = done.get("drawn")
     if not isinstance(drawn, dict):
         return []
-    late = []
+    late, big = [], []
     for path, sha in sorted(drawn.items()):
-        data = read(path)
-        if data is None or hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest() != sha:
+        try:
+            data = read(path)
+        except TooBig:
+            big.append(path)
+            continue
+        if data is None or _sha(data.replace(b"\r\n", b"\n")) != sha:
             late.append(path)
-    more = f" and {len(late) - 3} more" if len(late) > 3 else ""
-    return [f"what draws the screen changed since it was compared: {', '.join(late[:3])}{more}"] if late else []
+    return [f"{what}: {', '.join(some[:3])}" + (f" and {len(some) - 3} more" if len(some) > 3 else "")
+            for what, some in (("what draws the screen changed since it was compared", late),
+                               (f"what draws the screen is {OVER}", big)) if some]
 
 
 def _gaps(drawing: dict) -> list[str]:
@@ -106,9 +132,9 @@ def _gaps(drawing: dict) -> list[str]:
 
 def problems(doc, read) -> list[str]:
     """What a sheet lacks for its screen to be believed faithful to its drawing. ``read(path)`` gives the bytes of a
-    file of the repo, None when it holds none. A sheet of another version is not judged. A screen not built yet is
-    asked for its drawing's pictures alone; one being redone (``redo``) for its gaps too; any other for an accepted
-    comparison as well."""
+    file of the repo, None when it holds none, and raises :class:`TooBig` for one it did not read. A sheet of another
+    version is not judged. A screen not built yet is asked for its drawing's pictures alone; one being redone
+    (``redo``) for its gaps too; any other for an accepted comparison as well."""
     if not isinstance(doc, dict) or doc.get("v") != VERSION or isinstance(doc.get("v"), bool):
         return []
     drawing, status = doc.get("drawing"), doc.get("status")
@@ -130,10 +156,14 @@ def problems(doc, read) -> list[str]:
 
 def of_text(text: str | None, read) -> list[str]:
     """:func:`problems` of a sheet as written."""
+    if len(text or "") > SHEET_MAX:
+        return [f"it is over {SHEET_MAX} characters, not read"]
     try:
         doc = json.loads(text or "")
     except ValueError:
         return ["it is not JSON"]
+    except RecursionError:
+        return ["it is nested too deep to be read"]
     return problems(doc, read)
 
 
