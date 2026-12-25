@@ -3,6 +3,13 @@
 The repo's two distributions share one tag series: a tag `vX.Y.Z` is both `research-graph` X.Y.Z and `brain` X.Y.Z
 (`packages/brain/CHANGELOG.md` for the brain command).
 
+## 0.13.0 — 2026-12-25
+
+### Fixes
+
+- `research_graph.yamlio.loads` can read a date that does not exist as its text (`bad_dates_as_text`), for `brain
+  merge-check`; every other reader refuses it as before (`wi-brain-merge-check-both-lows`).
+
 ## 0.12.1 — 2026-12-23
 
 ### Added
