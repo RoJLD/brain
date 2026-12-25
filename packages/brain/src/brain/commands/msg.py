@@ -20,8 +20,12 @@ USAGE = """\
                  to the message keys of the machines it reaches (config.json coordination.stream.keys) and the
                  vault's recovery key; refused when it holds a secret or speaks as the owner; appended to this
                  machine's stream (machines/<machine>), pushed when coordination.stream syncs
+                 --to project:NAME (a Claude project, those alone): a file on the courier's branch, in clear, neither
+                 signed nor sealed (config.json coordination.courier); refused when it cannot leave at once
+  brain msg projects [--json]   the Claude projects known, from the courier's branch as last fetched
   brain msg reply ID [--kind answer|note] [--body ... ] [--json]   a reply in the message's thread, to its author's
-                 seat (an answer marks it answered; --to when that seat is held back by the screen)
+                 seat (an answer marks it answered; --to when that seat is held back by the screen); to a message of
+                 the courier, a file of the courier to the project that wrote it
   brain msg ack ID [--handled | --answered | --open] [--json]   a status line: the latest wins at read (to its
                  author's seat, to all when that seat is held back)
   brain msg inbox [--all] [--owner] [--fetch] [--json]   the messages addressed to this session (its seat, machine,
@@ -103,9 +107,35 @@ def _notify_owner(rec: dict, cfg, root: Path) -> None:
         pass
 
 
+def _leave(rec: dict, st: stream.Store, cfg, as_json: bool) -> int:
+    """A message to Claude projects, pushed to the courier's branch and said to travel in clear."""
+    courier.send(st, rec, cfg.data)
+    if as_json:
+        print(json.dumps({"message": {k: v for k, v in rec.items() if k != "body"}, "sealed_to": [],
+                          "sync": stream.Sync(pushed=True).as_dict()}, ensure_ascii=False, indent=1))
+    else:
+        print(f"{rec['kind']} {rec['id']} to {', '.join(msg.recipient_text(r) for r in rec['to'])}, by the courier, "
+              "in clear and not signed: pushed")
+    return 0
+
+
+def _to_project(spec: str) -> dict | None:
+    """``--to project:NAME``'s recipient; None for another kind."""
+    kind, _, name = spec.strip().partition(":")
+    return {"kind": "project", "id": name.strip()} if kind.strip().lower() == "project" else None
+
+
 def _send(args, root: Path) -> int:
     cfg = _cfg(root)
     who = msg.me()
+    named = [_to_project(t) for t in args.to or []]
+    if any(named):
+        if not all(named):
+            raise msg.MsgError("a Claude project reads the courier, the others the signed stream: write two messages")
+        if args.item or args.thread or args.msg_project:
+            raise msg.MsgError("the courier carries no --item, --thread nor --project: name them in the text")
+        rec = courier.build(who, named, args.kind, args.subject, _body(args), cfg_data=cfg.data)
+        return _leave(rec, _store(cfg, root), cfg, args.json)
     to = [msg.parse_to(t) for t in args.to or []]
     rec = msg.build(who, to=to, kind=args.kind, subject=args.subject or "", body=_body(args),
                     thread=args.thread or "", item=args.item or "", project=args.msg_project or "", cfg_data=cfg.data)
@@ -140,6 +170,37 @@ def _author_seat(m: msg.Message, b: msg.Board, cfg_data: dict | None) -> str:
     return "" if "from.seat" in held else str(frm.get("seat") or "")
 
 
+def _reply_project(args, parent: msg.Message, b: msg.Board, who: msg.Me, st: stream.Store, cfg) -> int:
+    """The reply to a project's message, left on the courier's branch; an answer marks it answered here, by this
+    machine's own signed status line (the project's file moves no state)."""
+    name = parent.rec["from"].get("project")
+    shown, held = msg.shown_headers(parent, b, cfg.data)
+    if not name or "from.project" in held or not shown.get("subject"):
+        raise msg.MsgError("its author or its subject is held back, or a machine wrote it: write a new message with "
+                           "--to")
+    rec = courier.build(who, [{"kind": "project", "id": name}], args.kind, shown["subject"], _body(args), parent.id,
+                        cfg.data)
+    _leave(rec, st, cfg, args.json)
+    if args.kind == "answer":
+        line = msg.build(who, to=[{"kind": "all"}], kind="status", status="answered", reply_to=parent.id,
+                         origins=b.thread_origins(parent), cfg_data=cfg.data)
+        stream.append(st, "msg", who.writer(), line, f"msg {line['id']} status")
+        stream.push(st)
+    return 0
+
+
+def _projects(args, root: Path) -> int:
+    cfg = _cfg(root)
+    names = courier.projects(_store(cfg, root), cfg.data)
+    declared = bool(courier.settings(cfg.data)[0])
+    if args.json:
+        print(json.dumps({"v": 1, "declared": declared, "projects": names}, ensure_ascii=False, indent=1))
+    else:
+        print("\n".join(names) or ("brain msg: no Claude project known (brain msg fetch reads the courier)" if declared
+                                   else "brain msg: no courier declared (config.json coordination.courier)"))
+    return 0
+
+
 def _reply(args, root: Path) -> int:
     cfg = _cfg(root)
     who = msg.me()
@@ -147,8 +208,7 @@ def _reply(args, root: Path) -> int:
     b = msg.board(st, cfg.data)
     parent = _find(b, args.id)
     if parent.sig == courier.SIG and not args.to:
-        raise msg.MsgError("a Claude project wrote it through the courier: it has no seat and reads no stream; answer "
-                           "in that project, then brain msg ack (or name other recipients with --to)")
+        return _reply_project(args, parent, b, who, st, cfg)
     seat = _author_seat(parent, b, cfg.data)
     to = [{"kind": "seat", "id": seat}] if seat else []
     if args.to:
@@ -423,7 +483,8 @@ def _key(args, root: Path) -> int:
 
 
 HANDLERS = {"send": _send, "reply": _reply, "ack": _ack, "inbox": _inbox, "read": _read, "thread": _thread,
-            "list": _list, "fetch": _fetch, "push": _push, "key": _key}
+            "list": _list, "fetch": _fetch, "push": _push, "key": _key,
+            "projects": _projects}
 
 
 def run(args, root: Path) -> int:
@@ -451,7 +512,8 @@ def register(sub, ctx) -> None:
     s = p.add_subparsers(dest="msg_cmd")
     send = s.add_parser("send", help="a message from this session's seat")
     send.add_argument("--to", action="append", metavar="KIND:ID", required=True,
-                      help=f"a recipient, repeatable: {', '.join(msg.TO_KINDS)} (owner and all alone)")
+                      help=f"a recipient, repeatable: {', '.join(msg.TO_KINDS)} (owner and all alone), or "
+                           "project: a Claude project, by the courier")
     send.add_argument("--subject", required=True, help="the thread's topic, a header in clear (200 characters)")
     send.add_argument("--kind", choices=READ_KINDS, default="note")
     send.add_argument("--item", help="the linked item (also the thread unless --thread)")
@@ -491,6 +553,8 @@ def register(sub, ctx) -> None:
     fe = s.add_parser("fetch", help="read every machine's stream from the remote")
     fe.add_argument("--quiet", action="store_true")
     fe.add_argument("--json", action="store_true")
+    pr = s.add_parser("projects", help="the Claude projects a message can go to, by the courier")
+    pr.add_argument("--json", action="store_true")
     pu = s.add_parser("push", help="push this machine's stream")
     pu.add_argument("--json", action="store_true")
     k = s.add_parser("key", help="this machine's message key")

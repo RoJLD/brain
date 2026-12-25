@@ -338,7 +338,7 @@ def _courier_surface() -> dict:
     """What a writer of a brain.courier/v1 file (a Claude project's script) keeps writing (brain.courier): the keys of
     its first line, their kinds, its recipients' kinds."""
     from . import courier
-    return {"keys": list(courier.FIELDS), "kinds": list(courier.KINDS), "to_kinds": list(courier.TO_KINDS),
+    return {"keys": list(courier.FIELDS), "kinds": list(courier.KINDS), "to_kinds": list(courier.TO_KINDS), "from": list(courier.FROM),
             "head": courier.HEAD.pattern}
 
 

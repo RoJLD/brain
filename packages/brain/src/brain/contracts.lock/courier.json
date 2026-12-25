@@ -2,6 +2,12 @@
  "kind": "format",
  "schema": "",
  "surface": {
+  "from": [
+   "agent",
+   "client",
+   "project",
+   "machine"
+  ],
   "head": "<!-- brain\\.courier/v(\\d+) (\\{.*\\}) -->",
   "keys": [
    "v",

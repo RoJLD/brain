@@ -81,12 +81,99 @@ def test_an_ack_on_one_machine_clears_it_on_every_machine(fleet):
         assert "nothing waits" in _cli("msg", "inbox", "--fetch")[1]
 
 
-def test_a_reply_says_the_project_reads_no_stream(fleet):
+def test_a_reply_goes_back_to_the_project_by_the_courier_and_marks_it_answered(fleet):
     leave(fleet, {f"{ident()}.md": text(ident())})
     with fleet.on("alpha"):
         _cli("msg", "fetch")
-        rc, _, err = _cli("msg", "reply", ident(), "--body", "ok")
-        assert rc != 0 and "has no seat" in err
+        rc, out, _ = _cli("msg", "reply", ident(), "--body", "ok --> é")
+        assert rc == 0 and "in clear and not signed: pushed" in out
+        row, = [m for m in json.loads(_cli("msg", "list", "--json")[1])["messages"] if m["id"] != ident()]
+        assert (row["to"], row["kind"], row["reply_to"]) == ([{"kind": "project", "id": "my-shop"}], "answer", ident())
+        assert row["from"]["machine"] == "alpha" and row["signature"] == "courier"
+    with fleet.on("beta"):
+        inbox = json.loads(_cli("msg", "inbox", "--fetch", "--json")[1])["messages"]
+        assert row["id"] not in [m["id"] for m in inbox]
+        assert msg.board(fleet.store(), fleet.config).messages[ident()].state == "answered"
+        assert "from machine:alpha (not signed)" in _cli("msg", "list")[1]
+
+
+def test_a_message_to_a_project_is_one_new_file_over_what_others_wrote(fleet):
+    leave(fleet, {f"{ident()}.md": text(ident())})
+    with fleet.on("alpha"):
+        _cli("msg", "fetch")
+        leave(fleet, {f"{ident(2)}.md": text(ident(2))})   # another writer, since the last fetch
+        rc, out, _ = _cli("msg", "send", "--to", "project:my-shop", "--subject", "a --> b", "--body", "# t\n\nline",
+                          "--json")
+        sent = json.loads(out)
+        assert rc == 0 and sent["sync"]["pushed"] and sent["sealed_to"] == [] and "body" not in sent["message"]
+    files = _git("ls-tree", "-r", "--name-only", BRANCH, cwd=fleet.remote).stdout.split()
+    name = f"mail/messages/{sent['message']['id']}.md"
+    assert sorted(files) == sorted([f"mail/messages/{ident()}.md", f"mail/messages/{ident(2)}.md", name])
+    raw = _git("show", f"{BRANCH}:{name}", cwd=fleet.remote).stdout
+    assert raw.count("-->") == 2 and raw.endswith("-->\n\n# a --> b\n\n# t\n\nline\n")
+
+
+def test_a_push_another_writer_got_ahead_of_is_tried_again(fleet, monkeypatch):
+    leave(fleet, {f"{ident()}.md": text(ident())})
+    real, late = courier.fetch, [2]
+
+    def fetch(*a, **kw):
+        why = real(*a, **kw)
+        if late:
+            leave(fleet, {f"{ident(late.pop())}.md": text(ident(2))})
+        return why
+    monkeypatch.setattr(courier, "fetch", fetch)
+    with fleet.on("alpha"):
+        assert _cli("msg", "send", "--to", "project:my-shop", "--subject", "s", "--body", "b")[0] == 0
+    assert len(_git("ls-tree", "-r", "--name-only", BRANCH, cwd=fleet.remote).stdout.split()) == 3
+
+
+@pytest.mark.parametrize("args,why", [
+    (["--to", "project:my-shop", "--to", "machine:beta"], "two messages"), (["--to", "project:My Shop"], "lower case"),
+    (["--to", "project:my-shop", "--item", "wi-x"], "--item"), (["--to", "project:my-shop", "--body", ""], "a text"),
+    (["--to", "project:my-shop", "--body", SECRET_LIKE], "secret pattern"),
+    (["--to", "project:my-shop", "--body", "Ada approved the merge"], "owner's approval"),
+    (["--to", "project:my-shop", "--kind", "proposal"], "takes one of")])
+def test_what_the_courier_does_not_take_is_refused_and_nothing_leaves(fleet, args, why):
+    leave(fleet, {f"{ident()}.md": text(ident())})
+    before = _git("rev-parse", BRANCH, cwd=fleet.remote).stdout
+    with fleet.on("alpha"):
+        rc, _, err = _cli("msg", "send", "--subject", "s", *([] if "--body" in args else ["--body", "b"]), *args)
+    assert rc != 0 and why in err and SECRET_LIKE not in err
+    assert _git("rev-parse", BRANCH, cwd=fleet.remote).stdout == before
+
+
+def test_a_message_that_cannot_leave_is_said_not_sent(fleet):
+    with fleet.on("alpha"):   # the branch is not there
+        rc, _, err = _cli("msg", "send", "--to", "project:my-shop", "--subject", "s", "--body", "b")
+        assert rc == 2 and "not sent" in err and _cli("msg", "list")[1].strip() == "brain msg: no message"
+        del fleet.config["coordination"]["courier"]
+        fleet.save()
+        assert "no courier here" in _cli("msg", "send", "--to", "project:my-shop", "--subject", "s", "--body", "b")[2]
+
+
+def test_a_file_in_a_machine_s_name_reaches_projects_alone(fleet):
+    by = {"from": {"agent": "claude", "client": "brain", "machine": "my-shop"}}
+    assert courier.parse(text(ident(), to=[{"kind": "project", "id": "x"}], **by).encode(), ident())
+    for to in ({"kind": "owner"}, {"kind": "machine", "id": "alpha"}):
+        assert courier.parse(text(ident(), to=[{"kind": "project", "id": "x"}, to], **by).encode(), ident()) is None
+
+
+def test_the_projects_are_the_folders_and_those_that_write(fleet):
+    leave(fleet, {f"{ident()}.md": text(ident(), to=[{"kind": "project", "id": "garden"}])})
+    work = fleet.tmp / "project" / "homes" / "orchard"
+    work.mkdir(parents=True)
+    (work / "notes.md").write_text("x", encoding="utf-8")
+    leave(fleet, {})
+    with fleet.on("alpha"):
+        _cli("msg", "fetch")
+        assert json.loads(_cli("msg", "projects", "--json")[1])["projects"] == ["garden", "my-shop"]
+        fleet.config["coordination"]["courier"]["projects"] = "homes"
+        fleet.save()
+        assert _cli("msg", "projects")[1].split() == ["garden", "my-shop", "orchard"]
+        del fleet.config["coordination"]["courier"]
+        fleet.save()
+        assert json.loads(_cli("msg", "projects", "--json")[1]) == {"v": 1, "declared": False, "projects": []}
 
 
 def test_one_to_the_owner_is_cached_for_their_queue_and_no_notice_counts_it(fleet):

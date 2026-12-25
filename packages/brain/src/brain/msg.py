@@ -702,7 +702,7 @@ def board(st: stream.Store, cfg_data: dict | None = None) -> Board:
     out.skipped += bad
     for rec in left:
         if rec["id"] not in out.messages:
-            out.messages[rec["id"]] = Message(rec, "", rec["from"]["project"], sig=courier.SIG,
+            out.messages[rec["id"]] = Message(rec, "", rec["from"].get("project", ""), sig=courier.SIG,
                                               sig_why="a message of the courier is never signed")
     for msg in sorted(out.messages.values(), key=_order):
         parent = out.messages.get(msg.rec.get("reply_to") or "")
