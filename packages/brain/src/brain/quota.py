@@ -52,7 +52,7 @@ seat, which moves with the account in use. While only one account is named, ever
               more than ``LOOSE_SHARE`` of it beside the account's own cost is not converted either: a rate over the
               account's dollars alone would inflate every dollar it is then applied to. Nor is one with less than
               ``GUARD_MIN_USD`` of its own: a rate drawn from too little spending never lowers a cap. A reading that
-              names none is said and not converted; in the account's own window, the latest one is the percent now when it is
+              names none is said and not converted; in the account's own window, the latest is the percent now when it is
               higher.
   not known   the session's own account: every reading and every session count, as with one account, and it is said.
 
