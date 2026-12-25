@@ -1044,6 +1044,49 @@ def test_a_worktree_with_a_submodule_checked_out_is_not_watched(tmp_path):
     assert "submodule" in nq.read_origins([lot])["wi-real"].unwatched()
 
 
+def test_a_submodule_whose_name_is_not_ascii_is_seen(tmp_path):
+    """git quotes such a path unless it is asked for NUL-separated ones."""
+    lot, wt = _worktree(tmp_path)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{head},modul\u00e9"], cwd=wt, check=True)
+    (wt / "modul\u00e9" / ".git").mkdir(parents=True)
+    assert "submodule" in nq.read_origins([lot])["wi-real"].unwatched()
+
+
+def test_a_worktree_with_an_untracked_repository_in_it_is_not_watched(tmp_path):
+    """git status names it as one folder, whatever changes inside."""
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    subprocess.run(["git", "init", "-q", "inner"], cwd=wt, check=True, capture_output=True)
+    (wt / "inner" / "x.py").write_text("one\n", encoding="utf-8")
+    assert "its worktree changed" in nq._not_as_queued(lot, then, nq.default_runner)   # put there by another lot
+    assert "another repository" in nq.read_origins([lot])["wi-real"].unwatched()       # there before the night
+
+
+def test_an_ignored_file_is_compared_by_its_content(tmp_path):
+    """Its size and its time can be put back."""
+    lot, wt = _worktree(tmp_path)
+    (wt / ".gitignore").write_text(".mcp.json\n.env\n", encoding="utf-8")
+    env = wt / ".env"
+    env.write_text("one\n", encoding="utf-8")
+    then, was = nq.read_origins([lot])["wi-real"], env.stat()
+    assert nq._not_as_queued(lot, then, nq.default_runner) == ""
+    env.write_text("two\n", encoding="utf-8")
+    os.utime(env, ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert env.stat().st_mtime_ns == was.st_mtime_ns and env.stat().st_size == was.st_size
+    assert "its worktree changed" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_file_that_cannot_be_read_is_compared_by_its_size_and_time(tmp_path, monkeypatch):
+    """A database another program holds, on Windows."""
+    f = tmp_path / "held.db"
+    f.write_bytes(b"one")
+    monkeypatch.setattr(Path, "open", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("held")))
+    before = nq._content(f)
+    os.utime(f, ns=(1, 1))
+    assert before and nq._content(f) != before
+
+
 def test_the_plan_says_a_lot_that_the_night_cannot_watch(lots):
     fake = Fake()
     fake.branch = "HEAD"

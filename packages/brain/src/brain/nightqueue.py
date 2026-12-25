@@ -765,7 +765,7 @@ class Origins:
     def unwatched(self) -> str:
         """Why the night cannot tell which pull requests the lot merges, so does not run it ('' when it can)."""
         return "its worktree is on no branch, or git cannot read it" if not (self.branch and self.base) else \
-            "its worktree's status cannot be read, or a submodule is checked out in it" if self.files is None or self.config is None else \
+            "its worktree's status cannot be read, or a submodule or another repository is in it" if self.files is None or self.config is None else \
             "its worktree's origin is not readable as a GitHub repo (its URL, then gh repo view)" if not self.repo else ""
 
 
@@ -801,13 +801,27 @@ LOADED = ("CLAUDE*.md", ".mcp.json", ".claude/*.json", ".claude/*.md", *(f".clau
                                                                          ("agents", "commands", "hooks", "rules", "skills")))
 
 
+def _content(f: Path) -> str:
+    """A file's contents in one hash, read in parts; its size and time when it cannot be read (a database held open)."""
+    h = hashlib.sha256()
+    try:
+        with f.open("rb") as fh:
+            for part in iter(lambda: fh.read(1 << 20), b""):
+                h.update(part)
+    except OSError:
+        now = f.stat()
+        return f"unread {now.st_size} {now.st_mtime_ns}"
+    return h.hexdigest()
+
+
 def _files(lot: dict, git: Callable[..., "str | None"]) -> str | None:
-    """The worktree's files that differ from its commit, untracked ones too, with those a session loads and what hides a
-    file from git, in one hash of their contents; an ignored one by its size and time alone (a build, a virtual
-    environment as one folder). None when git cannot say, or when a submodule is checked out: its files are its own."""
+    """The worktree's files that differ from its commit, untracked and ignored ones too, with those a session loads and
+    what hides a file from git, in one hash of their contents; a folder ignored whole (a build, a virtual environment) by
+    its name alone. None when git cannot say, or when a submodule is checked out or an untracked repository is there: git
+    says nothing of their files."""
     cwd = Path(lot["cwd"])
-    staged = git("ls-files", "-s")
-    if staged is None or any((cwd / x.split("\t")[-1] / ".git").exists() for x in staged.splitlines()
+    staged = git("ls-files", "-s", "-z")   # -z: a path is never quoted
+    if staged is None or any((cwd / x.split("\t", 1)[-1] / ".git").exists() for x in staged.split("\0")
                              if x.startswith("160000 ")):
         return None
     status, flags = git("status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching",
@@ -815,19 +829,16 @@ def _files(lot: dict, git: Callable[..., "str | None"]) -> str | None:
     if status is None or flags is None:
         return None
     entries = status.split("\0")
-    names = {x[3:] for x in entries if not x.startswith("!! ")} | set(entries)   # a rename's old name has no status
+    if any(x.startswith("?? ") and x.endswith("/") for x in entries):   # every file is listed, but a repository's
+        return None
+    names = {x[3:] for x in entries} | set(entries)   # a rename's old name has no status
     found = {cwd / n for n in names if n} | {f for pattern in LOADED for f in cwd.glob(pattern)}
     hidden = git("rev-parse", "--git-path", "info/exclude") or ""
     said = [status, flags, staged]
-    for x in entries:
-        with contextlib.suppress(OSError, ValueError):
-            if x.startswith("!! ") and (cwd / x[3:]).is_file():
-                now = (cwd / x[3:]).stat()
-                said.append(f"{x} {now.st_size} {now.st_mtime_ns}")
     for f in [*sorted(found), cwd / hidden]:
         with contextlib.suppress(OSError, ValueError):
             if f.is_file():
-                said += [str(f), f.read_bytes()]
+                said += [str(f), _content(f)]
     return _sha(*said)
 
 

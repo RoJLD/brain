@@ -52,14 +52,14 @@ RESETS_AT`), the queue empty, no lot ready (a brief or a worktree missing, a bud
 cannot watch).
 
 **One worktree a lot, on its branch, with its origin on GitHub.** Before its first session, the night reads each ready
-lot's branch, commit, origin, git configuration, brief and changed files (by their content, with what a session loads:
-`CLAUDE*.md`, `.mcp.json`, `.claude/`), in memory. An origin whose URL names no GitHub repo (an
+lot's branch, commit, origin, git configuration, brief and changed, untracked or ignored files (by their content, with
+what a session loads: `CLAUDE*.md`, `.mcp.json`, `.claude/`), in memory. An origin whose URL names no GitHub repo (an
 SSH host's alias) is named by `gh repo view`. A lot on no branch, or whose origin still names no repo, does not run: which
 pull requests it merges could not be asked. Nor does a lot whose brief, worktree or git configuration changed since the night began, or that
 was made ready since: another lot's session may have done it. It stays queued, and the digest says why. So the second of
-two lots on one worktree is skipped. A lot whose worktree has a
-submodule checked out does not run. Inside a folder that git ignores whole (a virtual environment, a build), nothing is
-compared.
+two lots on one worktree is skipped. A lot whose worktree has a submodule checked out, or another repository that git
+does not track, does not run: git says nothing of their files. Inside a folder that git ignores whole (a virtual
+environment, a build), nothing is compared.
 
 ## The night: the run
 
