@@ -30,7 +30,7 @@ _PATHS = re.compile(r"p(?:a\w*)?|l(?:i\w*|p)?|fi\w*|outf\w*|tar\w*")   # -Path, 
 _SWITCHES = frozenset("force recurse passthru confirm whatif append noclobber nonewline r rec rf fo verbose raw usebasicparsing wait".split())
 
 
-_COMMENT = re.compile(rf"@['\"]\r?\n[\s\S]*?\n['\"]@|{_LIT}|(<#[\s\S]*?#>|(?:^|(?<=[\s;]))#[^\n]*)", re.M)
+_COMMENT = re.compile(r"@['\"]\r?\n[\s\S]*?\n['\"]@|'[^']*'|\"(?:[^\"`]|`[\s\S])*\"|(<#[\s\S]*?#>|(?:^|(?<=[\s;]))#[^\n]*)", re.M)
 
 
 def written_out(command: str) -> str:

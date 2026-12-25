@@ -167,6 +167,9 @@ REACHES = ["cp -r dotfiles/.* ~/", "rm -rf ~/.*", "rm -rf ~/.b*", "shopt -s dotg
            "python3 - \"$(git log -1 --format=$(echo %H))\" <<'EOF'\nopen('<H>/public-check/a', 'w').write('x')\nEOF",
            "python -c \"$(cat <<'EOF'\nopen('<H>/cache/never.json', 'w').write('x')\nEOF\n)\"", "function wipe { rm -rf \"$1\"; }; wipe <H>/public-check"]
 REACHES += [
+    "echo -e '<H>/cache/never.json' | xargs rm", "cp -r out/stamps ~/.brain/reviews/$X/",
+    "python - <<'EOF'\nfrom brain import review\nreview.stamp_file('a').write_text('x')\nEOF",
+    "python - <<EOF\nfrom brain.review import stamp\nn = $N\nstamp(n, 0, 0)\nEOF",
     "F=out/never.json; cat $F > ~/.brain/cache/${F#out/}",
     "python - <<'EOF'\nimport subprocess\nsubprocess.run(['bash', '-c', 'echo x > <H>/cache/never.json'], check=True)\nEOF",
     "grep -E 'a [0-9]{1,3}' log.txt; echo x > ~/.brain/cache/never.json",

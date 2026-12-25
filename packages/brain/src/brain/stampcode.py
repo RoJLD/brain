@@ -251,8 +251,8 @@ class Python:
             return self._filled(held[0])
         if name in ("get", "getenv") and base in ("os.environ", "os"):
             return self._environ(node.args)
-        if name in ("brain_home", "stamp_path", "home", "cwd", "getcwd"):
-            return [{"brain_home": "$BRAIN_HOME", "stamp_path": "$BRAIN_HOME/public-check/x", "home": "~"}.get(name, ".")]
+        if name in ("brain_home", "stamp_path", "stamp_file", "home", "cwd", "getcwd"):
+            return [{"brain_home": "$BRAIN_HOME", "stamp_path": "$BRAIN_HOME/public-check/x", "stamp_file": "$BRAIN_HOME/public-check/x", "home": "~"}.get(name, ".")]
         if base == "tempfile":
             return ["/tmp/x"]
         if name in _JOINS:   # join(*parts): each of them
@@ -365,7 +365,7 @@ def writes(lang: str, code: str, argv: list[str], kind, command, only: bool = Fa
             return "a code too long to follow"
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             pass   # a template, another Python's syntax: by name
-    named = None if only else _NAMED.search(code) or lang == "python" and _CALLED.search(code)
+    named = lang == "python" and re.search(r"\bstamp(?:_path|_file)?\s*\(", code) if only else _NAMED.search(code) or lang == "python" and _CALLED.search(code)
     return named[0][:40] if named else ""
 
 

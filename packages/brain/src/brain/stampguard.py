@@ -179,7 +179,8 @@ _ROOTED = re.compile(r"[\"']?(?:[\\/~]|[A-Za-z]:|\$\{?(?:BRAIN_)?HOME\b|\$\(\s*(
 _NAME = re.compile(r"\W*basename\b")   # $(basename "$f"): a name, no folder
 _FUNCTION = re.compile(r"[\w-]\s*\(\)\s*\{|\bfunction\s+[\w-]+\s*\{")   # one the call defines: its $1 is whatever it is given
 _PATTERN = re.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+(?!--(?:files?|reg)|-\w*[efg])-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
-_SOUGHT = re.compile(rf"(?i)(\s-(?:e|regexp|pattern|[ci]?(?:not)?(?:match|like|replace))(?:\s+|=))(?:{_QUOTED})")
+_SOUGHT = {"bash": re.compile(rf"(\b(?:[ef]?grep|rg|ag|ack|sed)\b[^|;&\n]*?\s-(?:e|-regexp)(?:\s+|=))(?:{_QUOTED})"),
+           "ps": re.compile(rf"(?i)(\s-(?:pattern|[ci]?(?:not)?(?:match|like|replace))\s+)(?:{_QUOTED})")}
 _BRANCHES = frozenset("checkout switch restore stash merge pull reset clean revert cherry-pick rebase".split())   # their words are git's
 # The variables a shell sets by itself, none of them a path of the call's
 SHELL_SETS = frozenset("""RANDOM SECONDS LINENO HOSTNAME HOSTTYPE MACHTYPE OSTYPE UID EUID PPID BASHPID SHLVL IFS PIPESTATUS EPOCHSECONDS
@@ -389,7 +390,8 @@ class Call:
 
     def holds(self, text: str, d: str) -> bool:
         """Whether a text (a substitution, a statement, a list) names a proof or a folder that holds one, or runs in one."""
-        text = _SOUGHT.sub(r"\1", _PATTERN.sub(r"\1 ", text))   # grep -l '~/.brain/public-check' docs: what it looks for, not where
+        text = _PATTERN.sub(r"\1 ", text)
+        text = _SOUGHT[self.shell].sub(r"\1", text) if self.shell in _SOUGHT else text   # grep -l '~/.brain/public-check' docs: what it looks for, not where
         if text_kind(text) >= HOLDER or self.path_kind(d) >= HOLDER:
             return True
         if any(self.kind(f"${v}", d) >= UNREAD for v in re.findall(r"\$(?!env:)(\w+)", text) if self._sources(v)):

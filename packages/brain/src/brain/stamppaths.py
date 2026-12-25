@@ -252,7 +252,7 @@ class Home:
             return False
         if not start:
             return real == os.path.normcase(os.path.join(self.real, "reviews")) and bool(re.fullmatch(r"(?:[\\/][\w.-]*\w)+", rest)) and \
-                not rest.lower().endswith(".json")
+                not re.search(r"(?i)\.json$|^[\\/]stamps\b", rest)
         names = {os.path.relpath(k, real).split(os.sep)[0] for k in kept if g._under(k, real) and k != real}
         plain = start.rstrip(". ") if os.name == "nt" else start   # Windows drops them: « cache. » is cache
         return bool(names) and not any(n.startswith(plain) or start.startswith(f"{n}:") or os.path.splitext(n)[1] and start.startswith(f"{n}.") for n in names)
