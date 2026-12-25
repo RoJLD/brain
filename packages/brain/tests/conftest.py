@@ -76,14 +76,18 @@ def clear_leftovers(monkeypatch) -> list[str]:
 
 def _empty_git_files() -> str:
     """The run's global git configuration: no setting but the user's default ignore and attributes files
-    ($XDG_CONFIG_HOME/git/ignore, git/attributes, which git reads without a setting) pointed at an empty file."""
+    ($XDG_CONFIG_HOME/git/ignore, git/attributes, which git reads without a setting) pointed at an empty file, and no
+    upkeep in the background: a commit or a stash in a clone starts ``git maintenance run --auto --detach``, which a
+    recent git (2.56) lets remove its objects/maintenance.lock after the commit has returned, so a folder a test has
+    just dated old reads as written now. Here and not in a clone's own configuration: every repository gets it."""
     paths = []
     for suffix in (".gitconfig", ".empty"):
         fd, path = tempfile.mkstemp(prefix="brain-tests-", suffix=suffix)
         os.close(fd)
         paths.append(path)
     empty = Path(paths[1]).as_posix()
-    Path(paths[0]).write_text(f"[core]\n\texcludesFile = {empty}\n\tattributesFile = {empty}\n", encoding="utf-8")
+    Path(paths[0]).write_text(f"[core]\n\texcludesFile = {empty}\n\tattributesFile = {empty}\n"
+                              "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n", encoding="utf-8")
     _GIT_FILES[:] = paths
     return paths[0]
 
@@ -208,6 +212,8 @@ def brain_home(tmp_path, monkeypatch):
     monkeypatch.setattr(tagsig, "repo_url", lambda repo: (tmp_path / "no-network" / repo).as_uri())
     from brain import guards  # nor asks GitHub a PR's state at an archive: no gh unless the test fakes one
     monkeypatch.setattr(guards, "gh_exe", lambda: None)
+    from brain import tidy   # nor whose PR a review's worktree is on
+    monkeypatch.setattr(tidy, "pr_list", lambda repo: None)
     from brain import public  # nor a branch's open PR for the public check
 
     monkeypatch.setattr(public, "gh_prs", lambda *args: [])
@@ -240,6 +246,18 @@ def views_strict(tmp_path, monkeypatch):
     cfg.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
     return cfg
+
+
+# Git Bash looks for /tmp as it starts, before the script's first line; once in a while a Windows runner does not find
+# it, bash says so and runs the script as usual: not the hook's word
+NO_TMP = [f"{bash}: warning: could not find /tmp, please create!\n" for bash in ("bash.exe", "/usr/bin/bash")]
+
+
+def hook_stderr(out: subprocess.CompletedProcess) -> str:
+    """What a hook run by bash said on stderr: all of it, '' when it is nothing but Git Bash's one line about /tmp
+    (:data:`NO_TMP`); that line with anything else beside it is returned whole."""
+    said = out.stderr.decode("utf-8", "replace") if isinstance(out.stderr, bytes) else out.stderr
+    return "" if said in NO_TMP else said
 
 
 def run_git(cwd, *args):

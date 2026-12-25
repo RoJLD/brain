@@ -818,8 +818,9 @@ class Cockpit:
     def _read_agenda(self, files: tuple | None, stores: dict | None, failed: set, probe: bool = False) -> set[str]:
         """The agenda panel, when the graph files (``files``: their signature) or the day changed, and at each probe (a
         task may wait on an item of a project out of the scope), from the graphs the file panels read (``stores``). None when one did not load: each store is then read apart, once for these files,
-        and a broken one says its error beside the others' tasks. A failed read keeps its last content and is tried
-        again at the next tick."""
+        and a broken one says its error beside the others' tasks. When every project says one, nothing was read: the
+        panel is in ``failed``, to be drawn again. A failed read keeps its last content and is tried again at the next
+        tick."""
         day = agenda.today()
         was, now = self.agenda_of, (day, files, stores is not None)
         if now == was and not probe:
@@ -840,7 +841,12 @@ class Cockpit:
             if p["error"] != agenda.NOT_HERE:
                 self._counted(p["project"], None if p["error"] else agendatab.due({"projects": [p]}), not p["missing"])
         read = self._read_ok(set(AGENDA_READ))
-        return set() if same else read   # a probe that found the same tasks draws nothing again
+        if same:   # a probe that found the same tasks draws nothing again
+            return set()
+        if doc["projects"] and all(p["error"] for p in doc["projects"]):   # drawn again for its errors, but no graph
+            failed |= read                                                 # was read: « files read » keeps its time
+            return set()
+        return read
 
     def _counted(self, name: str, n: int | None, whole: bool = True) -> None:
         """A project's count for the scope selector; None: it has none, and global's says so (« 3+ due »). Not
@@ -866,6 +872,8 @@ class Cockpit:
         try:
             here = [p for p in self.choices.values() if p.root.is_dir()]
             without = agenda.unseen(self.root)
+            held = agenda._unseen_items(without, self.root)
+            among = projects.roots(self.root, without.names, without.here)
             cat, day = typologies.load(config.load(self.root)), agenda.today()
         except Exception:  # the last counts kept, tried again at the next quiet tick; the agenda panel says the error
             self.due_owed = True
@@ -876,18 +884,23 @@ class Cockpit:
         for p in here:
             mine = agenda.seen(p, without)
             gone = agenda.missing(mine)
-            unknown = p.name in without.names or bool(mine.stores and len(gone) == len(mine.stores))
-            self._counted(p.name, None if unknown else self._due_of(mine, cat, day), not gone)
+            unknown = (held is None or projects.holder(p, among, without.names) in without.names
+                       or bool(mine.stores and len(gone) == len(mine.stores)))
+            self._counted(p.name, None if unknown else self._due_of(mine, cat, day, held), not gone)
 
-    def _due_of(self, p: projects.Project, cat: typologies.Catalog, day: date) -> int | None:
+    def _due_of(self, p: projects.Project, cat: typologies.Catalog, day: date, held: list[agenda.Slice]) -> int | None:
+        """The tasks of ``p`` overdue or due on ``day``, but those ``held`` keeps in its stores, which the Agenda tab
+        leaves out too; None when a store cannot be read."""
         files = [f for s in p.stores for f in _files(s / "nodes")]
-        key = (signature(files), cat, p.lifecycle)   # which items are tasks changes with the catalogue
+        key = (signature(files), cat, p.lifecycle, held)   # which items are tasks changes with the catalogue
         try:
+            agenda.listed(p.stores)
             if self.due_nodes.get(p.name, (None,))[0] != key:
                 nodes: dict[str, dict] = {}   # by id, as the panels read a project's stores (status._store)
                 for s in p.stores:
                     nodes.update(resume._nodes(s) if (s / "nodes").is_dir() else {})
-                self.due_nodes[p.name] = (key, agenda.open_tasks(nodes.values(), cat, p.lifecycle))
+                st, _ = agenda.split(p, resume.Store(nodes, []), held)
+                self.due_nodes[p.name] = (key, agenda.open_tasks(st.nodes.values(), cat, p.lifecycle))
             return agenda.due_count(self.due_nodes[p.name][1], cat, p.lifecycle, day)
         except Exception:  # a broken store: no count
             return None

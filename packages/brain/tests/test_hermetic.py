@@ -184,12 +184,14 @@ def test_an_owners_opt_in_survives_the_clearing_aside():
 
 def test_git_reads_an_empty_global_configuration(tmp_path):
     """A user's diff.noprefix, alias or hook path never reaches a test: git sees no system file and a global one that
-    only points its default ignore and attributes files ($XDG_CONFIG_HOME/git/ignore: *.log, say) at an empty one."""
+    only points its default ignore and attributes files ($XDG_CONFIG_HOME/git/ignore: *.log, say) at an empty one, and
+    turns git's background upkeep off."""
     res = subprocess.run(["git", "config", "--list", "--show-scope"], cwd=tmp_path, capture_output=True, text=True,
                          timeout=60)
     lines = [line.split("\t", 1) for line in res.stdout.splitlines() if line.strip()]
     assert not [x for x in lines if x[0] == "system"], res.stdout
     found = dict(x[1].split("=", 1) for x in lines if x[0] == "global")
+    assert (found.pop("maintenance.auto", ""), found.pop("gc.auto", "")) == ("false", "0"), res.stdout
     assert set(found) == {"core.excludesfile", "core.attributesfile"}, res.stdout
     assert found["core.attributesfile"] == found["core.excludesfile"]
     assert Path(found["core.excludesfile"]).read_text(encoding="utf-8") == ""

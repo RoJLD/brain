@@ -430,7 +430,7 @@ def test_a_line_on_a_machine_branch_that_names_another_machine_is_refused(fleet)
 # --- the stream: push, merge, offline, a public remote ---
 
 def test_a_push_the_remote_refuses_merges_both_sides_lines(fleet, tmp_path):
-    with fleet.on("alpha") as home:
+    with fleet.on("alpha"):
         st = fleet.store()
         stream.append(st, "beat", "w1", stream.beat_record("alpha/claude-code/main", at="2026-12-10T09:00:00Z"))
         assert stream.push(st).pushed

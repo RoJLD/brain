@@ -599,6 +599,10 @@ class _Landing:
 
     def start(self) -> Landed | None:
         """The repo, its default branch, its remote, the merge method; the earlier views PRs left open named."""
+        from . import nightmark
+        night = nightmark.refusal("brain views --pr") if self.merge else ""
+        if night:
+            return self.end("failed", False, night)
         p = self.git(self.root, "rev-parse", "--show-toplevel")
         if p.returncode or not p.stdout.strip():
             return self.end("failed", False, f"{self.root} is not a git checkout")

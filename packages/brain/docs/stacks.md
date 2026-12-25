@@ -16,8 +16,11 @@ acme:
 
 A name is lowercase letters, digits, `.`, `_` and `-`, unique across every project of the registry (`code-index` is
 reserved). `start` and one health check are required. **An unknown key of a stack, of its `health` or of its
-`placement` refuses the whole registry of stacks**: `brain up`, `down` and `health` exit 2 until it is removed. A
-mistake in the tier keys or under `index` does not: `brain check --all` and `brain index` say it.
+`placement`, or an `index` that is not a mapping, refuses the whole registry of stacks**: `brain up`, `down` and
+`health` exit 2 until it is fixed. A mistake in the tier keys does not: `brain check --all` says it. A mistake under
+`index` (an unknown key, no `api` or no `container`, a second stack that declares one) stops only what reads the code
+index: `brain index`, `brain health code-index`, `brain health --all` and `brain --project NAME health` exit 2, and
+`brain check --all` refuses it.
 
 ## Running it
 

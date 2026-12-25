@@ -86,7 +86,7 @@ def register(sub, ctx) -> None:
     pf.add_argument("--json", action="store_true", help="the report as JSON: the machines brick's inventory fields, "
                                                         "then a brain block")
     pf.add_argument("--quick", action="store_true", help=f"no probe that starts a program ({', '.join(probe.SLOW)})")
-    pfs = pf.add_subparsers(dest="profile_cmd")
+    pfs = pf.add_subparsers(dest="profile_cmd", help="none: this machine's report")
     pfl = pfs.add_parser("list", help="each profile's entries, Recommandé computed for this machine")
     pfw = pfs.add_parser("show", help="one profile's entries: class, requirements, cost, fallback and state")
     pfw.add_argument("name", choices=tiers.PROFILES)

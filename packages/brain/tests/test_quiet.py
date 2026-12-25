@@ -155,7 +155,7 @@ def test_the_alerts_pass_keeps_recording_while_quiet(tmp_path, monkeypatch, fake
     import re
     imports = " ".join(re.findall(r"^\s*from \. import (.*)$", inspect.getsource(quiet), re.M))
     assert not {"schedule", "alerts"} & set(re.findall(r"\w+", imports))
-    cfg = _cfg(tmp_path, monkeypatch, LEVELS)
+    _cfg(tmp_path, monkeypatch, LEVELS)
     p = projects.get("demo")
     quiet.start(timedelta(hours=2))
     data = {"projects": [{"project": "demo", "found": True, "alerts": [

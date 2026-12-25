@@ -70,7 +70,8 @@ def cmd_alerts(args, root: Path) -> int:
 
 def _report(args, root: Path, scope: list) -> int:
     data = alerts.run(scope, quick=args.quick, root=root)
-    sent = alerts.notify_pass(data, {p.name: p for p in scope}, dry_run=args.dry_run) if args.notify else None
+    sent = (alerts.notify_pass(data, {p.name: p for p in scope}, dry_run=args.dry_run, root=root) if args.notify
+            else None)
     if args.notify and not args.dry_run and not args.quick:   # brain check's hygiene line (wi-brain-check-hygiene-cache)
         from .. import tidy   # here: the scheduled pass alone needs it
         for line in tidy.hygiene_refresh(scope):

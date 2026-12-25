@@ -424,7 +424,7 @@ def test_usage_ledger_corrupt_or_wrong_shape_is_set_aside_not_lost(brain_home):
 
 
 def test_usage_ledger_v_is_its_format_not_the_scanner(brain_home, monkeypatch):
-    f = _write(usage.ledger_file(), json.dumps({"v": usage.LEDGER_V, "rows": {"a": {"v": 1}}}))
+    _write(usage.ledger_file(), json.dumps({"v": usage.LEDGER_V, "rows": {"a": {"v": 1}}}))
     monkeypatch.setattr(usage, "SCAN_V", usage.SCAN_V + 1)  # a better scanner rescans rows, the file stays writable
     assert usage.ledger(write=True).writable and usage.load() == {"a": {"v": 1}}
 

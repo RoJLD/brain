@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 import test_claims
 from brain import budget, claims, claimstart, midsession
-from conftest import run_git
+from conftest import hook_stderr, run_git
 from test_capture import PLUGIN, _bash
 from test_claims import SID_A, SID_B, _remote_refs
 from test_midsession import _age
@@ -499,7 +499,7 @@ def test_the_bash_fast_path_leaves_for_an_item_until_the_session_was_judged(tmp_
         env = dict(os.environ, BRAIN_HOME=str(brain_home), BRAIN_PYTHON=fake.as_posix(), CLAUDE_PLUGIN_ROOT=str(PLUGIN))
         out = subprocess.run([bash, str(PLUGIN / "hooks" / "midsession.sh")], input=json.dumps(payload),
                              capture_output=True, text=True, env=env, timeout=60)
-        assert out.returncode == 0 and out.stderr == ""
+        assert out.returncode == 0 and hook_stderr(out) == ""
         return ran.read_text(encoding="utf-8").count("ran") if ran.exists() else 0
     assert runs(plain) == 0                                    # the fast path
     assert runs({**plain, "prompt": "Build wi-a."}) == 1       # an item named: Python judges its claim
@@ -541,7 +541,7 @@ def test_the_tool_hook_leaves_its_fast_path_while_the_outcome_waits_and_says_it_
                    BRAIN_BUDGET_WATCH=watch)
         out = subprocess.run([bash, str(PLUGIN / "hooks" / "budget.sh")], input=json.dumps(payload),
                              capture_output=True, text=True, env=env, timeout=60)
-        assert out.returncode == 0 and out.stderr == ""
+        assert out.returncode == 0 and hook_stderr(out) == ""
         return json.loads(out.stdout) if out.stdout else {}
 
     def started() -> int:

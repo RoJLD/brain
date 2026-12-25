@@ -367,10 +367,14 @@ table, for what RFC 5545 asks of the dates:
   no `RRULE`: its next occurrence is another item.
 - An id two projects share is written once, the second said. A date outside its grammar is not written, an `every`
   outside it only as `X-BRAIN-EVERY`; their task is.
-- Nothing confidential or stricter is written: a project under such a class floor, every store it lists, wherever else
-  it is listed, the items it keeps in another project's store (`backlog:`), and a store `config.json` classes so. No
-  file is written while the strict checks (an unknown key is an error, in every mode) find one in `config.json`, the
-  registry or the scope tree, nor while a store of the scope does not parse.
+- A status the table has no word for (a milestone's `active`, say) is not written, and its task is named.
+- Nothing confidential or stricter is written: a project under such a class floor, every store it lists or that is
+  inside its root or a checkout its `repos:` or `production:` name (a project registered deeper, or at the same root,
+  keeps those it lists; a checkout named so that an entry is registered at is that entry's), the items it keeps in another project's store (`backlog:`), and a store `config.json` classes
+  so ([README](../README.md), « The tasks in a calendar », says what the registry cannot place). No file is written while the strict checks (an unknown key is an error, in every mode, and
+  so is a key written twice) find one in `config.json`, the registry or the scope tree, nor while a store of the scope
+  does not parse, nor, when a project or a store of the scope is not here, over an export that holds tasks no store of
+  this machine holds.
 
 The import, and the adapters of a service (CalDAV, Todoist, TickTick), are not built.
 
@@ -561,6 +565,7 @@ over. Each class keeps (`stateio.LOG_RETENTION`, this month counted):
 | starts | `usage/starts.jsonl`, `usage/starts-YYYY-MM[-n].jsonl` (the governor's brainstorm starts, read for 10 minutes; and its stream starts, let through or asked about, while `usage.guard.wave_quota` is on: `"stream": true`, `name`, `asked`, read for a minute) | 2 months |
 | quota | `usage/quota.jsonl`, `usage/quota-YYYY-MM[-n].jsonl` (`brain usage quota --observe`'s readings) | 12 months |
 | notify | `notify/YYYY-MM.jsonl` (the notifications' audit: one file per month already; the older months go at a month's first line) | 6 months |
+| tidy | `ledger/tidy.log`, `ledger/tidy-YYYY-MM[-n].log` (what each `brain tidy --apply` removed, kept at its last look or failed to remove: a time, then the command's own line; for the owner to read, no program reads it) | 3 months |
 
 An `errors.log.1` left by an older engine (which cut errors.log at 1 MB into that one file) stays as it is. A reader
 of a rotated log's history reads its files in order (`stateio.log_files`: the monthly files by month, then the live
@@ -620,7 +625,8 @@ a file without a format line (an older engine's) or with its own; another format
 Two marks are written and read by bash alone, empty files whose presence is the fact (wi-brain-hook-timeout-trace):
 `<BRAIN_HOME>/session-rules/<session>.ok`, written by `inject-rules.sh` once it printed the rules, and
 `<session>.seen`, written by `budget.sh` at the session's first tool call, when it checks the first and says a missing
-one to the session. Nothing reads them later; a folder without them (a machine whose inject-rules predates 0.7.1) is
+one to the session. (`<BRAIN_HOME>/announce/<session>.temp` is Python's alone: the filling filesystems the session was
+told of, brain.tempfull.) Nothing reads the two later; a folder without them (a machine whose inject-rules predates 0.7.1) is
 not checked.
 
 `inject-rules.sh` reads the contract's `rule` lines instead of the first `"rules"` array in config.json's text (which

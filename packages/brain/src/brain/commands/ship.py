@@ -49,7 +49,9 @@ USAGE = """\
                         run again on a tree whose proof ran the whole of it. Each test run goes on several
                         processes when pytest-xdist is there (half the logical processors, 8 at most); a run
                         red on several runs once more on one process, which decides (it stays red when that
-                        one finds no test slot or does not answer)
+                        one finds no test slot or does not answer). When the run is over, each merged PR's three
+                        closest open items that it does not name, from its project's planning store (delivered too? a
+                        reader says; nothing is closed: brain.mergednear), silent without one
 """
 
 
@@ -106,7 +108,7 @@ def _run(args) -> int:
         lines = ship.plan(args.batch, args.train)
         _out(args, {"dry_run": True, "plan": lines}, lines)
         return 0
-    from .. import merger
+    from .. import merger, nightmark
 
     def say(line: str) -> None:
         """A progress line, flushed: a run read through a file or a pipe shows each step as it ends. A reader that is
@@ -119,6 +121,9 @@ def _run(args) -> int:
             _to_nowhere(out)
         except OSError:
             pass
+    night = nightmark.refusal("brain ship --run")   # before the ship requests are read and queued
+    if night:
+        return _fail(args, night)
     elsewhere = merger.merges_nothing()   # central mode (wi-brain-ship-lock-repo): the merger alone runs
     if elsewhere:
         return _fail(args, f"the merger does not run here: {elsewhere}")
@@ -142,6 +147,12 @@ def _run(args) -> int:
         print("brain ship: nothing queued")
     if rep.stopped:
         print(f"brain ship: {rep.stopped}", file=sys.stderr)
+    try:   # the lock released, the report given: it slows no train, and nothing here changes the run's answer
+        from .. import mergednear
+        for line in mergednear.lines(rep.done):
+            say(line)
+    except Exception:  # noqa: BLE001 - a hint after the merges, its import too (a run may update its own checkout)
+        pass
     return 0 if rep.ok else 1
 
 

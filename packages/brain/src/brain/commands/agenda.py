@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import agenda, config, graph, typologies
+from .. import agenda, config, gestures, graph, typologies
 from ._common import _print_json, _scope
 
 ORDER = 27   # its place in brain --help's list of commands (brain.commands), after brain today
@@ -85,8 +85,10 @@ def show(what: str, args, root: Path, collect=None, lines=agenda.lines) -> int:
 
 
 def _ics(args, root: Path) -> int:
-    """The scope's tasks into a file: exit 1 when nothing was written (no task, a store that does not parse,
-    a doubt on what is confidential), 2 when refused."""
+    """The scope's tasks into a file: exit 1 when nothing was written (no task, a store that does not parse, one that is
+    not here and whose tasks the export before holds, a doubt on what is confidential, a scope or a registry that is not
+    read), 2 when refused."""
+    import yaml
     from .. import classes, vtodo
     if args.json:
         print("brain agenda: --ics writes a calendar file: it has no --json", file=sys.stderr)
@@ -97,23 +99,37 @@ def _ics(args, root: Path) -> int:
         return 2
     try:
         doc = vtodo.collect(_scope(args, root), root)
-    except (typologies.CatalogError, graph.GraphError, classes.ClassError) as exc:
-        return _nothing(str(exc), path)
+    except (typologies.CatalogError, graph.GraphError, classes.ClassError, yaml.YAMLError, OSError, ValueError) as exc:
+        return _nothing(" ".join(str(exc).split()), path)
+    except SystemExit as exc:   # a scope that names nothing
+        if not isinstance(exc.code, str):
+            raise
+        return _nothing(exc.code.removeprefix("brain: "), path)
     if doc["left_out"] and not doc["seen"] and not doc["kept"]:
         return _refused("brain agenda")
     for note in vtodo.notes(doc):
         print(f"brain agenda: {note}", file=sys.stderr)
     if doc["broken"]:
         return _nothing("a store does not parse, the file would be partial", path)
+    lost = vtodo.lost(doc, path, root) if path else []
+    if lost:
+        named = "" if gestures.agent_session() else f" ({', '.join(lost[:5])}{', ...' if len(lost) > 5 else ''})"
+        return _nothing(f"{len(lost)} task(s) of the export before are in no store of this machine{named}, where a "
+                        f"project or a store of the scope is missing: the file may be partial (delete {path} to write it "
+                        "without them)", path)
     return _written(doc["tasks"], path) if doc["tasks"] else _nothing("no task to export", path)
 
 
 def _nothing(why: str, path: Path | None) -> int:
-    old = path is not None and path.exists()
-    print(f"brain agenda: {why}, nothing written" + (f"; {path} still holds the export before, its titles in clear: "
-                                                     "delete it if they must not stay there" if old else ""),
-          file=sys.stderr)
+    print(f"brain agenda: {why}, nothing written{_before(path)}", file=sys.stderr)
     return 1
+
+
+def _before(path: Path | None) -> str:
+    """What the export before still holds when none replaced it; '' without one."""
+    if path is None or not path.exists():
+        return ""
+    return f"; {path} still holds the export before, its titles in clear: delete it if they must not stay there"
 
 
 def _written(found: list[dict], path: Path | None) -> int:
@@ -126,7 +142,7 @@ def _written(found: list[dict], path: Path | None) -> int:
     try:
         stateio.write_atomic(path, text, vtodo.mode(path))
     except OSError as exc:
-        print(f"brain agenda: {path} not written: {exc}", file=sys.stderr)
+        print(f"brain agenda: {path} not written: {exc}{_before(path)}", file=sys.stderr)
         return 1
     print(f"{len(found)} task(s) written to {path} (their titles in clear: keep it out of a public folder)")
     return 0
