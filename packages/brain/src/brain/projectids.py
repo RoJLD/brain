@@ -1,11 +1,12 @@
-"""Project ids, the doctrine (spec-brain-project-ids: ID-1 to ID-3): a project's registry key is its **id**, frozen at
-birth; its name is a label; the names it had are aliases that resolve to it; a project that ends leaves a tombstone.
+"""Project ids, the doctrine (spec-brain-project-ids: ID-1 to ID-3): a project's registry key is its **id**; its name
+is a label; the names and keys it had are aliases that resolve to it; a project that ends leaves a tombstone.
 
 - **The id.** The key of an entry of ``projects.yaml`` (and of a container of ``scopes.yaml``): kebab-case from a
   letter, 2 to 40 characters (:data:`ID`), unique across projects, containers and every alias, never reused once
-  retired (the entry stays, as a tombstone). A rename changes ``title`` or ``label``, never the key: records, ledgers,
-  ``BRAIN_HOME`` files and ``--project`` lines keep naming it. A key that is not kebab-case today is a warning, never an
-  error: it is frozen as it is (``brain project add`` mints kebab-case ones only).
+  retired (the entry stays, as a tombstone). ``title`` and ``label`` change by an edit; the key by ``brain project
+  rename`` alone (brain.projectrename), which leaves the old one as an alias: records, ledgers, ``BRAIN_HOME`` files
+  and ``--project`` lines keep naming it, and their readers ask :func:`names`. A key that is not kebab-case today is a
+  warning, never an error (``brain project add`` mints kebab-case ones only).
 - **Lineage** (wi-brain-project-lineage, ID-2): ``lineage``, a list of events, each one kind of
   :data:`LINEAGE_KINDS` (``merged_into: <id>``, ``split_into: [<id>, ...]``, ``split_from: <id>``, ``became: <a
   process, a procedure, a schedule>``) with its date ``at`` and its decision ``adr``: where a project went, event by
@@ -68,6 +69,17 @@ def aliases(entry) -> list[str]:
     """The aliases an entry declares, as strings (an entry of another shape: none; check() says why)."""
     value = entry.get("aliases") if isinstance(entry, dict) else None
     return [a for a in value if isinstance(a, str) and a] if isinstance(value, list) else []
+
+
+def names(project: str, root: Path | None = None) -> frozenset[str]:
+    """``project``'s key and its aliases: every name an append-only ledger may hold it under, written before a rename.
+    The key alone when the registry cannot be read (its own check says why): a reader never fails for it."""
+    from . import projects
+    try:
+        entry = projects.raw(root).get(project)
+    except Exception:  # noqa: BLE001 - whatever a hand-written registry holds
+        entry = None
+    return frozenset([project, *aliases(entry)])
 
 
 def other_names(entry) -> list[str]:

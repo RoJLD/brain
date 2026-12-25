@@ -191,6 +191,19 @@ def answering(index: dict, name: str) -> set[str]:
             if aliases.fold(nid) == key or key in {aliases.fold(a) for a in aliases.of(node.get("props"))}}
 
 
+def former_ids(store: Path) -> dict[str, str]:
+    """{alias: its node's id} of the store's hand-written nodes, each as it is spelled: what a generator that reads a
+    text nobody rewrites (a record, a doc) finds a renamed node with (brain item rename). An alias two nodes hold, or
+    that is a node's id, names none."""
+    from research_graph import aliases
+    index = node_index(store, generated=False)
+    held: dict[str, set[str]] = {}
+    for nid, (_, node) in index.items():
+        for a in aliases.of(node.get("props")):
+            held.setdefault(a, set()).add(nid)
+    return {a: next(iter(ids)) for a, ids in held.items() if len(ids) == 1 and a not in index}
+
+
 def canonical(store: Path, ref: str, index: dict | None = None, doing: str = "written to") -> str:
     """The id ``ref`` names in ``store``: itself when a node holds it, or when no node or two answer to it (the caller
     says it is unknown); else the one node whose id or alias it is, case and separators folded, with a notice on stderr
@@ -607,8 +620,9 @@ def set_item(store: Path, nid: str, assignments: list[str]) -> dict:
             key, value = a.split("=", 1)
             key = key.strip()
             if key == "id":
-                raise GraphError(f"{node['id']}: an id is frozen once written (wi-brain-node-aliases): keep it, and "
-                                 f"give the new name as an alias: brain item alias add {node['id']} NAME")
+                raise GraphError(f"{node['id']}: an id is frozen but for brain item rename {node['id']} NEW, which keeps "
+                                 "the old one as an alias (one more name: brain item alias add "
+                                 f"{node['id']} NAME)")
             if key in ("aliases", "props.aliases"):
                 raise GraphError(f"{node['id']}: props.aliases is a list, written by brain item alias add|rm")
             if key in ("status", "title", "anchor", "type"):

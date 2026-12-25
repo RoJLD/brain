@@ -127,7 +127,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping
 
-from . import faults, graph, notify, paths, projects, quiet, stateio, timing
+from . import faults, graph, notify, paths, projectids, projects, quiet, stateio, timing
 
 if TYPE_CHECKING:
     from .alertgaps import Gaps   # imported when a project is read: it is made of this module's parts
@@ -570,12 +570,13 @@ def _events_in(f: Path, project: str) -> tuple[list[dict], str]:
     except OSError as exc:
         return [], f"{f.name}: {type(exc).__name__}"
     out = []
+    called = projectids.names(project)   # an event written before a rename holds the old key
     for line in text.split("\n"):   # not splitlines: a message may hold a line separator (U+2028) as it is
         try:
             ev = json.loads(line)
         except ValueError:
             continue
-        if isinstance(ev, dict) and ev.get("project") == project and _ts(ev.get("at")):
+        if isinstance(ev, dict) and ev.get("project") in called and _ts(ev.get("at")):
             out.append(ev)
     return out, ""
 

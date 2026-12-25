@@ -53,7 +53,7 @@ def test_add_refuses_a_name_another_node_answers_to(store, capsys):
 def test_an_id_is_frozen_and_aliases_are_written_by_their_command(store, capsys):
     root = _root(store)
     rc, _, err = _run(capsys, root, "item", "set", "wi-one", "id=wi-uno")
-    assert rc == 1 and "an id is frozen once written" in err and "brain item alias add wi-one NAME" in err
+    assert rc == 1 and "brain item rename wi-one NEW" in err and "brain item alias add wi-one NAME" in err
     rc, _, err = _run(capsys, root, "item", "set", "wi-one", "props.aliases=x")
     assert rc == 1 and "written by brain item alias add|rm" in err
     assert "wi-uno" not in _work(store) and "aliases" not in _work(store)

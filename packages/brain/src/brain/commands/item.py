@@ -6,8 +6,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .. import (config, crossstore, drawings, gestures, graph, milestones, neighbours, priorities, projects, ranking,
-                reads, schema, typologies)
+from .. import (config, crossstore, drawings, gestures, graph, milestones, neighbours, noderename, priorities, projects,
+                ranking, reads, schema, typologies)
 from ._common import _kv, _print_json, _project, _read_stores, _store
 
 ORDER = 20   # its place in brain --help's list of commands (brain.commands)
@@ -56,10 +56,15 @@ USAGE = """\
                  store's id (a store of the registry: research_graph shows it with its store's label)
   brain item unlink FROM TO   remove the curated edge between two nodes (re-typing one: unlink, then link)
   brain item alias add ID NAME... | rm ID NAME   the other names a node answers to (props.aliases): a node's id is
-                 frozen once written (brain item set ID id=... is refused), so a changed name becomes an alias; add
+                 frozen but for brain item rename, which leaves the old one here (set ID id=... is refused); add
                  refuses a name another node answers to (its id or an alias, case and separators folded), rm one that
                  a node, an edge or a DDR still names. Every brain item command, brain adr show and brain spec show
                  read an alias as its node's id, with a notice; an edge names the id (brain check refuses an alias)
+  brain item rename ID NEW [--write]   a hand-written node (an item, a spec, a feature, a milestone, a rule...) given
+                 another id of the same kind: the plan, then --write. The edges and the props of ids that name it are
+                 rewritten in every store of this checkout, its own files moved; its old id stays as an alias, never
+                 reused, so the docs, the logs and the records that name it still lead to it. A wave is renamed by
+                 brain wave rename, a project by brain project rename; a generated node's id is its source's
 """
 
 
@@ -426,6 +431,12 @@ def register(sub, ctx) -> None:
     ar = al.add_parser("rm", help="take a name away: refused while a node, an edge or a DDR still names it")
     ar.add_argument("id")
     ar.add_argument("name", metavar="NAME")
+    rn = it.add_parser("rename", help="give a node another id: its edges and the props that name it follow, its old id "
+                                      "stays as an alias; a plan, then --write")
+    rn.add_argument("id", help="the node's id, or one of its aliases")
+    rn.add_argument("new", metavar="NEW", help="its new id, of the same kind (wi-..., spec-...); a name it had may be "
+                                               "taken back")
+    rn.add_argument("--write", action="store_true", help="write it (default: the plan)")
     cl = it.add_parser("close", help="close a node as done or dropped, with what proves it: --pr or --evidence")
     cl.add_argument("id", help="the node's id, or one of its aliases")
     cl.add_argument("--pr", help='e.g. "brain #13": required to close as done an item that takes a PR clause (brain '
@@ -456,6 +467,26 @@ def cmd_alias(args, root: Path) -> int:
     return 0
 
 
+def cmd_rename(args, root: Path) -> int:
+    """``brain item rename``: a node given another id, its old one kept as an alias (brain.noderename)."""
+    try:
+        p = noderename.plan(root, _store(args, root), args.id, args.new)
+        if args.write:
+            noderename.write(p)
+    except graph.GraphError as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        return 1
+    print(f"rename: {p.old} -> {p.new}; {p.old} stays its alias: it still resolves and no other node may take it")
+    for name, n in p.counts.items():
+        print(f"  {name}: {n} entr{'y' if n == 1 else 'ies'}")
+    for src, dst in p.moves:
+        print(f"  {src.parent.name}/{src.name} -> {dst.name}")
+    for where in p.elsewhere:
+        print(f"  to write there, by its own PR: {where} still name(s) {p.old} (an edge names the id)")
+    print("written; then brain sync and brain check" if args.write else "plan only: --write writes it")
+    return 0
+
+
 def run(args, root: Path) -> int:
-    return {"show": cmd_show, "clauses": cmd_clauses, "priority": cmd_priority,
+    return {"show": cmd_show, "clauses": cmd_clauses, "priority": cmd_priority, "rename": cmd_rename,
             "alias": cmd_alias}.get(args.item_cmd, cmd_item)(args, root)

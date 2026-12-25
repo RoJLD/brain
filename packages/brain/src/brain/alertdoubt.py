@@ -25,6 +25,7 @@ import json
 from datetime import datetime, timedelta
 from typing import Mapping
 
+from . import projectids
 from .alertgaps import Gaps
 from .alerts import EXPIRED, Alert, Config, Events, _event_key, _iso, _runs, _start, _ts, clean_key, state_dir
 
@@ -39,6 +40,7 @@ def closed_until(project: str) -> dict[str, datetime]:
     opening no later than that is closed. One that expired was not resolved. Unreadable, the history says nothing."""
     out: dict[str, datetime] = {}
     opened: dict[str, datetime] = {}
+    called = projectids.names(project)   # an event written before a rename holds the old key
     for f in sorted(state_dir().glob("alert-*.jsonl")):
         try:
             lines = f.read_text(encoding="utf-8", errors="replace").split("\n")
@@ -49,7 +51,7 @@ def closed_until(project: str) -> dict[str, datetime]:
                 ev = json.loads(line)
             except ValueError:
                 continue
-            at = _ts(ev.get("at")) if isinstance(ev, dict) and ev.get("project") == project else None
+            at = _ts(ev.get("at")) if isinstance(ev, dict) and ev.get("project") in called else None
             if at is None:
                 continue
             key = clean_key(str(ev.get("key") or ""))

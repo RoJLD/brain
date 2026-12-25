@@ -65,7 +65,7 @@ An entry with a ``status`` other than ``active`` is a **tombstone** (brain.proje
 ID-2): the entry of a project that ended (merged, split, became-process, archived), kept so that its id and aliases
 are never reused and its records still resolve. It holds title, label, status, aliases, parent, classes and access
 only; :func:`load` never returns it, :func:`get` says why, :func:`tombstones` lists them. The key **narrows**: a status
-this engine does not know is never read as a live project. A project's key is its **id**, frozen at birth; ``aliases``
+this engine does not know is never read as a live project. A project's key is its **id** (brain project rename); ``aliases``
 are the names it had (``--project`` resolves one with a notice) and ``label`` a short display name; brain.projectids
 checks them.
 
@@ -180,8 +180,8 @@ KEYS = {
     "aliases": "the names it had or people type, a list of ids (kebab-case from a letter): --project and a scope "
                "reference resolve one to its id with a notice; unique across every id and alias of the registry and "
                "the scope tree, never reused (brain.projectids)",
-    "label": "a short display name (title stays the one line saying what it is); its key is its id, frozen at "
-             "birth: a rename changes the title or the label, never the key (brain.projectids)",
+    "label": "a short display name (title stays the one line saying what it is); its key is its id: it "
+             "changes by brain project rename alone, which keeps the old one in aliases (brain.projectids)",
     "status": "active (the default), or the fate of a project that ended: merged, split, became-process, archived; "
               "an entry of another status is a tombstone of title, label, status, aliases, parent, classes, access, "
               "lineage and repos (read for their names only: the deny feed, its Project node) only, which no "

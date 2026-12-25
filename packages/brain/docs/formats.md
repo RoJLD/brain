@@ -167,7 +167,7 @@ manual run of 0.2.8 on such a store passed).
 
 ### Node aliases (the store)
 
-A node's id is frozen once written; the other names it answers to are **`props.aliases`**, a list of strings, on a
+A node's id changes by `brain item rename` alone, which leaves the old one here; the other names it answers to are **`props.aliases`**, a list of strings, on a
 node of any type (`research_graph.aliases`, wi-brain-node-aliases; a one-way door of the graph's schema: its name, its
 type, its fold and its per-store uniqueness):
 
@@ -184,6 +184,8 @@ type, its fold and its per-store uniqueness):
 - **Compatibility**: it is a prop, so no file changes shape. An engine before it keeps `aliases` as an unknown prop and
   reads the store as before (it only does not resolve them); this engine reads every older store unchanged (no node
   had the prop). `brain wave rename` writes the old id there as well as in `renamed_from`, which stays the provenance.
+  A store or a registry after a rename holds nothing new: an older engine reads it, and resolves the old names as far
+  as it knows aliases; its `brain sync` leaves out a record's or a doc's edge given by an old id until it is updated.
 
 ### Setting ids (the store)
 
