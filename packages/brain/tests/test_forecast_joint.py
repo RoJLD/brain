@@ -2,12 +2,42 @@
 (spec-brain-psychohistory §4.1: dates do not sum; one capacity, one order, the links between stores resolved).
 Fictitious names only."""
 
-from brain import forecast, forecast_joint, forecast_sim
+import json
+
+from brain import cli, forecast, forecast_joint, forecast_sim
 
 import test_forecast
+import test_scopes
 from test_forecast import model
 
+_tree = test_scopes._tree
+brain = test_scopes.brain   # the fixture, shared with test_scopes
 project = test_forecast.project   # the forecast's store and ledger fixture
+
+
+def test_cli_forecast_scope_runs_the_node_together_and_all_stays_each_alone(brain, monkeypatch, capsys):
+    brain("alpha: {root: ., parent: pro}\nbeta: {root: ../beta, parent: acme}\ngamma: {root: ../gamma}\n")
+    _tree(brain.root)
+    seen = {}
+
+    def gather(node, projs, led, now):
+        seen.update(node=node, projects=[p.name for p in projs])
+        return _two()[0]
+    monkeypatch.setattr(forecast_joint, "gather", gather)
+    root = str(brain.root)
+    assert cli.main(["--root", root, "forecast", "--scope", "pro", "--runs", "30", "--no-scan", "--json"]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert seen["node"] == "pro" and sorted(seen["projects"]) == ["alpha", "beta"]
+    assert res["project"] == "scope:pro" and res["runs"] == 30 and len(res["joint"]["ranges"]) == 2
+    kept = forecast_joint.paths.brain_home() / "forecast" / "@scope" / "pro" / "latest.json"
+    assert json.loads(kept.read_text(encoding="utf-8"))["joint"]["node"] == "pro"
+    assert cli.main(["--root", root, "forecast", "--scope", "pro", "--runs", "30", "--no-scan"]) == 0
+    out = capsys.readouterr().out
+    assert "Simulated together under pro" in out and "UNCALIBRATED" in out
+    assert "this machine's ledger only" in out   # the limits are said with the ranges, never a date alone
+    seen.clear()
+    cli.main(["--root", root, "forecast", "--all", "--runs", "30", "--no-scan"])   # each alone: no joint model
+    assert not seen
 
 
 def _shared(m):
@@ -104,7 +134,7 @@ def test_the_same_seed_gives_the_same_joint_forecast_and_its_text_says_what_is_l
     text = "\n".join(forecast.render(a) + forecast_joint.lines(a))
     assert "brain forecast scope:pro" in text and "UNCALIBRATED" in text
     assert "Simulated together under pro: 2 project(s), one capacity, one order" in text
-    assert "links between projects resolved: 0" in text and "not in this batch:" in text
+    assert "links between projects resolved: 0" in text and "limits of this batch:" in text
     assert a["joint"]["left_out"] == list(forecast_joint.LEFT_OUT)
 
 

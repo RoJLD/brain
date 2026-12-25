@@ -49,7 +49,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable
 
-from . import claims, closemerged, features, graph, milestones, notes, tidy, typologies
+from . import claims, closemerged, drawings, features, graph, milestones, notes, tidy, typologies
 
 REF = re.compile(r"^\s*(?:(?P<repo>[\w.-]+)\s+)?#?(?P<n>\d+)\s*$")
 OPEN = ("todo", "doing", "blocked", "pending")   # an open member keeps its milestone from being reached
@@ -149,6 +149,7 @@ class Plan:
     project: str = ""        # the project whose claim of the item the merge releases ('' : none looked for)
     root: Path | None = None   # the brain whose config.json says whether claims are on
     claims: list[str] = field(default_factory=list)          # the claim step's lines (brain.claims.release_on_merge)
+    drawing: str = ""        # the item's mockup nobody compared (brain.drawings.close_note), '' when none
     checkout: Checkout | None = None   # where --write would record it, when that is not the place (checkout_of)
 
     @property
@@ -173,7 +174,7 @@ class Plan:
                 "fragments": self.fragments, "other_fragments": self.other_fragments,
                 "milestones": [{"id": m.id, "title": m.title, "trigger": m.trigger, "open": m.open}
                                for m in self.milestones],
-                "tidy": steps, "tidy_note": self.tidy_note, "claims": self.claims, "problems": self.problems,
+                "drawing": self.drawing, "tidy": steps, "tidy_note": self.tidy_note, "claims": self.claims, "problems": self.problems,
                 "checkout": asdict(self.checkout) if self.checkout else None}
 
 
@@ -294,6 +295,7 @@ def plan(store: Path, item: str, pr: PR, repo_dir: Path | None, *, outcome: str 
     p.outcome = " ".join((outcome or pr.title).split())
     closed = {**node, "status": "done", "props": {**props, "pr": p.refs, "done": f"{pr.day} {p.outcome}".strip()}}
     p.line = graph.close_line(closed if p.closes else node)
+    p.drawing = drawings.close_note(node) if p.closes else ""
     _features(p, index, store, default_repo)
     _fragments(p)
     _milestones(p, store)
@@ -531,6 +533,7 @@ def render(p: Plan, written: list[str] | None = None) -> list[str]:
     lines += [f"feature named, unknown: {f}" for f in p.features_unknown]
     lines += [f"feature left: {f} ({why})" for f, why in p.features_left]
     lines.append(_fragment_line(p))
+    lines += [p.drawing] if p.drawing else []
     lines += [_milestone_line(p, m) for m in p.milestones]
     lines += [p.tidy_note] if p.tidy_note else []
     tail = ("written; then brain sync and brain check" if written is not None
