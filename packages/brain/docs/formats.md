@@ -875,7 +875,8 @@ it). The states are the text's:
   stack declared in the registry itself keeps its row, its project cloned here or not. The code index and the machine's
   own checks (`vault`, `spool`, `session-archive`, `ipc`, `branches`, the graph adapters) are not stacks: they are not
   run, `--all` included, and one named with `--json` is refused (exit 2). A named stack's dependencies are checked as
-  the text checks them: an unknown one or a cycle is exit 2.
+  the text checks them: an unknown one or a cycle is exit 2, said in the text's words, or by one fixed sentence when
+  the fault is reached through the personal sphere.
 - **The personal sphere** (LIFE-3, the rule of `brain serve` and `brain graphs --all`: `brain.scopes.personal_sphere`)
   is left out, whatever the scope: what reads a document is not always the owner (a build keeps it in a file, an
   agent's session runs it). Its tree is built over the registry the stacks are read from, and it fails closed: a

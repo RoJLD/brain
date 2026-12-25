@@ -66,7 +66,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -317,17 +317,23 @@ def _declaration(p: projects.Project) -> dict:
 def _aside(root: Path | None, without: frozenset[str], reg: dict[str, Stack]) -> dict[str, Stack]:
     """``reg`` and the stacks of ``without``'s projects, for what the text also takes from them and the document
     must not lose: the stacks they bring into this machine's profile, the dependencies they answer. Never checked,
-    never given a row; each project read alone, one that does not load giving none, said nowhere, and a name ``reg``
-    holds kept as ``reg``'s."""
+    never given a row; each stack read alone, one that does not load (or a file that does not) giving none, said
+    nowhere, and a name ``reg`` holds kept as ``reg``'s."""
     out = dict(reg)
     for p in projects.load(root).values() if without else []:
         if p.name not in without:
             continue
         try:
-            mine = {str(n): _stack(str(n), p, d) for n, d in _declaration(p).items()}
+            decl = _declaration(p)
         except Exception:  # noqa: BLE001 - nothing of the personal sphere is said, its faults included
             continue
-        out.update({n: s for n, s in mine.items() if n not in out})
+        for n, d in decl.items():
+            if str(n) in out:
+                continue
+            try:
+                out[str(n)] = _stack(str(n), p, d)
+            except Exception:  # noqa: BLE001 - as above: one stack that does not load costs its siblings nothing
+                continue
     return out
 
 
@@ -644,7 +650,9 @@ def profile_off(reg: dict[str, Stack], root: Path | None = None) -> dict[str, st
 def _chosen(reg: dict[str, Stack], names: list[str], every: bool, full: dict[str, Stack] | None = None) -> list[Stack]:
     """The stacks a health check reads: the named ones, else the watched ones, or every one. An unknown name is an
     error, and so are an unknown dependency of a named stack and a cycle, checked over ``full`` when given (brain
-    health --json: :func:`_aside`, so that a dependency on the personal sphere is none), said in ``reg``'s words."""
+    health --json: :func:`_aside`, so that a dependency on the personal sphere is none). A fault the stacks of ``reg``
+    hold is said in their words; one reached through the personal sphere by one fixed sentence, which tells nothing of
+    the stacks it declares."""
     if names:
         if full is None or any(n not in reg for n in names):
             plan(reg, names)
@@ -652,7 +660,10 @@ def _chosen(reg: dict[str, Stack], names: list[str], every: bool, full: dict[str
             try:
                 plan(full, names)
             except StackError:
-                plan(reg, names)   # its message names no stack the personal sphere alone declares
+                # the personal sphere's stacks as ends of the road: what fails then fails outside it
+                plan({**{n: replace(s, depends_on=[]) for n, s in full.items() if n not in reg}, **reg}, names)
+                raise StackError(f"{', '.join(names)}: a dependency through the personal sphere does not resolve "
+                                 "(brain health, in the owner's own terminal, says which)") from None
         return [reg[n] for n in names]
     return [s for s in reg.values() if every or s.watch]
 
@@ -772,14 +783,14 @@ def left_out(root: Path | None = None, project: str | None = None, without: froz
     (:func:`unreached`); a stacks file in a root this machine does not hold (:func:`uncloned`); an entry the registry
     does not load. Each why passes the secret scan, as a row's does."""
     from . import ready, secretscan
-    away, far, out = uncloned(root), _unreached(root), []
+    away, far, loaded, out = uncloned(root), _unreached(root), set(projects.load(root)), []
     for name, entry in _registry(root).items():
         if project not in (None, str(name)) or not isinstance(entry, dict) or not projects.lifted(entry).get("stacks"):
             continue
         name = str(name)
         why = PERSONAL if name in without else f"{far[name]}: its stacks are not read" if name in far else \
             "its root is not on this machine: its stacks are not read" if name in away else \
-            projects.unloaded(name, root)
+            "" if name in loaded else projects.unloaded(name, root)   # read once: unloaded reads the whole registry
         if why:
             out.append({"project": name, "why": secretscan.clean_text(ready.plain(why))[0]})
     return out

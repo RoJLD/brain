@@ -579,15 +579,51 @@ def test_a_project_of_the_personal_sphere_is_named_by_the_fixed_line_whatever_el
         assert (rc, err) == (0, "") and json.loads(out)["left_out"] == [{"project": name, "why": stacks.PERSONAL}]
 
 
-def test_a_name_is_an_adapter_s_by_the_stacks_the_document_reads(tmp_path, monkeypatch, capsys):
-    """Whether a name is a graph adapter's is told by the stacks read, so the personal sphere's file changes nothing."""
+BAD_SIBLING = "    bad: {{start: [a], health: {{cmd: [b]}}, timeout: abc}}\n"   # a stack that does not load
+
+
+@pytest.mark.parametrize("sphere", [PERSONAL_LIFE, PERSONAL_LIFE + BAD_SIBLING])
+def test_a_name_is_an_adapter_s_by_the_stacks_the_document_reads(tmp_path, monkeypatch, capsys, sphere):
+    """Whether a name is a graph adapter's is told by the stacks read, so the personal sphere's declarations, sound or
+    not, change nothing."""
     from brain import graphadapters
-    _sphere(tmp_path, monkeypatch, PERSONAL_VAULT)
-    seen = []
-    monkeypatch.setattr(graphadapters, "names", lambda root, read=None: seen.append(read) or {graphadapters.CHECK})
+    assert "jsonld" in graphadapters.names(None)
+    _sphere(tmp_path, monkeypatch, sphere)
     Fake(monkeypatch, up={"docker", "gitnexus"})
-    assert _json(capsys, "gitnexus")[0] == 0
-    assert [set(r) for r in seen] == [{"docker", "gitnexus"}]   # the vault's stacks file, missing, was never asked
+    assert cli.main(["health", "jsonld", "--json"]) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and "--json gives the stacks' states only; jsonld: without --json" in err
+
+
+def test_one_stack_of_the_sphere_that_does_not_load_costs_its_siblings_nothing(tmp_path, monkeypatch, capsys):
+    """kettle still brings docker into the profile, and still answers a dependency, beside a sibling that is broken."""
+    toaster = "toast:\n  root: {tmp}/toast\n  stacks:\n    toaster: {{start: [t], health: {{cmd: [t-check]}}, " \
+              "depends_on: [kettle]}}\n"
+    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE.replace("watch: true", "depends_on: [docker], watch: true")
+            + BAD_SIBLING, toaster)
+    Fake(monkeypatch, up={"gitnexus"})
+    monkeypatch.setattr(stacks, "profile_off", lambda reg, root=None: {} if "kettle" in reg else
+                        {"docker": "outside this machine's profile"})
+    rc, doc = _json(capsys, "--all")
+    assert rc == 1 and _states(doc)["docker"] == "DOWN"
+    assert _json(capsys, "toaster")[1]["stacks"][0]["id"] == "toaster"
+
+
+def test_a_dependency_fault_through_the_sphere_is_said_without_its_stacks(tmp_path, monkeypatch, capsys):
+    """A cycle through kettle, or kettle's own unknown dependency: exit 2 as in the text, by one fixed sentence that
+    neither calls kettle unknown nor names what it needs; a fault outside the sphere keeps its own words."""
+    sphere = PERSONAL_LIFE.replace("watch: true", "depends_on: [toaster, flour], watch: true")
+    toaster = "toast:\n  root: {tmp}/toast\n  stacks:\n    toaster: {{start: [t], health: {{cmd: [t-check]}}, " \
+              "depends_on: [kettle]}}\n    egg: {{start: [t], health: {{cmd: [t-check]}}, depends_on: [hen]}}\n" \
+              "    hen: {{start: [t], health: {{cmd: [t-check]}}, depends_on: [egg]}}\n"
+    _sphere(tmp_path, monkeypatch, sphere, toaster)
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    assert cli.main(["health", "toaster"]) == 2 and "dependency cycle" in capsys.readouterr().err   # the text
+    assert cli.main(["health", "toaster", "--json"]) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and "toaster: a dependency through the personal sphere does not resolve" in err
+    assert "unknown" not in err and "flour" not in err
+    assert cli.main(["health", "egg", "--json"]) == 2 and "dependency cycle: egg -> hen -> egg" in capsys.readouterr().err
 
 
 def test_a_why_of_left_out_passes_the_secret_scan(tmp_path, monkeypatch, capsys):

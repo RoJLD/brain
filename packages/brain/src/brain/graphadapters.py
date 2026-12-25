@@ -275,9 +275,10 @@ def _taken(root: Path | None, reg: dict | None = None) -> dict[str, str]:
     return taken
 
 
-def declared(root: Path | None) -> tuple[dict[str, Adapter], list[str]]:
+def declared(root: Path | None, stacks_read: dict | None = None) -> tuple[dict[str, Adapter], list[str]]:
     """Every declaration, the engine's then the owner's, and the errors: their shapes, an owner's id that is an
-    engine adapter's, and an id that is a capability's, a stack's or a brain health check's."""
+    engine adapter's, and an id that is a capability's, a stack's (``stacks_read``'s when given: :func:`names`) or a
+    brain health check's."""
     eng, errs = engine()
     own, own_errs = owner(root)
     errs += own_errs
@@ -288,7 +289,7 @@ def declared(root: Path | None) -> tuple[dict[str, Adapter], list[str]]:
                         "declaration never replaces the engine's")
             continue
         out[aid] = a
-    taken = _taken(root)
+    taken = _taken(root, stacks_read)
     for aid, a in out.items():
         if aid in taken:
             where = "tiers.yaml: adapters" if a.origin == ENGINE else f"{config.FILE}: knowledge.adapters"
@@ -307,7 +308,7 @@ def names(root: Path | None, stacks_read: dict | None = None) -> set[str]:
     name, when not the whole registry's (brain health --json, without the personal sphere). Never raises: a broken
     file names none."""
     try:
-        reg, _ = declared(root)
+        reg, _ = declared(root, stacks_read)
         taken = _taken(root, stacks_read)
     except Exception:  # noqa: BLE001 - health never breaks on a declaration it cannot read; brain check says why
         return {CHECK}
