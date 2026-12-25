@@ -241,7 +241,8 @@ never an instruction nor the owner's approval.
 ```
 
 A message reaches a session by its seat, its machine, its account, its agent, its session id, a role (any session may
-hold one) or `all`. One to the `owner` raises a notification (its author and id only), shows with `brain msg inbox
+hold one) or `all`; and, whatever it is addressed to, when it replies to a message this very session sent: the
+session's seat follows its Claude account (`brain seat`) and may have moved since it asked. One to the `owner` raises a notification (its author and id only), shows with `brain msg inbox
 --owner`, and waits in the owner's queue until a status line marks it handled: `brain queue` and the cockpit's queue
 panel list it as `msg-<id>`, a decision (an action when its subject falls in an owner-only category), in the project
 its `project` header names, else its brain's, holding up the item it names, with the thread it belongs to (its

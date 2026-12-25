@@ -2774,20 +2774,42 @@ than the machine's repos, or a token with no expiry, is a gesture left. Nothing 
 
 **The seat** (`brain.seat`, wi-brain-seat-identity): where an agent works, `{machine, harness, account}`, written
 `<machine>/<harness>/<account>` (`box1/claude-code/main`). `machine.json` holds an additive `seats` list, the accounts
-that work on this machine, each `{account, harness, provider, plan, default}`: the account an alias the owner
+that work on this machine, each `{account, harness, provider, plan, default, login}`: the account an alias the owner
 chooses (never an e-mail address nor an account id), the harness `claude-code` when it names none. The default seat
 is the entry marked `default`, else the only one; a session takes it unless `BRAIN_SEAT` picks another (an account
 alias, `<harness>/<account>`, or the whole seat; a seat of another machine, or one this machine does not declare, is
-no seat, never the default in its stead). `brain seat` prints this machine's seats and the session's (`--json`:
-`machine`, `file`, `seats`, `session`); `brain seat set ACCOUNT [--harness H] [--provider P] [--plan LABEL]
-[--default] [--remove]` prints the plan, and `--apply` writes `machine.json` (every other key kept; refused when the
+no seat, never the default in its stead) or another seat keeps the Claude account it runs on (below). `brain seat`
+prints this machine's seats and the session's (`--json`: `machine`, `file`, `seats`, `session`); `brain seat
+set ACCOUNT [--harness H] [--provider P] [--plan LABEL] [--login cli|DIGEST] [--default] [--remove]` prints the plan, and `--apply` writes `machine.json` (every other key kept; refused when the
 file changed since the plan), the owner's gesture: refused from an agent's shell, it names the command to run in the
 owner's own terminal. A session record carries the seat (`seat`, with its `account`), a quota reading its `account`
 (`brain usage quota --observe`); a record or a reading from before seats reads as this machine's default seat.
 
+**The seat follows the Claude account in use** (wi-brain-seat-account-detect). A seat may keep its account's `login`, a
+sha256 of the account's id, never the id: comparing is all it is for. A session then takes the seat whose `login` is
+the account it runs on, before the default, and its records, quota readings, claims and messages follow (not the usage
+guard's lift, which is the machine's, under its default seat). A session whose seat moves keeps its own claims and the
+answers to its own questions. The
+desktop app says a session's account in its environment, over SSH too; a session of the `claude` CLI
+or of an editor is on the CLI's login, which on the same machine may be another account.
+
+1. In a session of the app, `brain seat` prints the owner's line: `brain seat set '@ACCOUNT' --login <digest> --apply`.
+2. In your own terminal, type it with your alias of that account in place of `@ACCOUNT` (without `--apply`, the plan).
+3. For the account of the CLI's own login, if you use it too: `brain seat set <alias> --login cli --apply`; `claude auth
+   status` says whose it is, and the plan says whether an account is that one.
+
+`brain seat set` without `--login` keeps no account (the terminal it runs in cannot tell the app's), and keeps the one
+the seat has. A seat with no `login` reads as before. Beside a default seat that keeps one, a session on an account no
+seat keeps still counts as the default seat's and is refused nothing, but the SessionStart health hook says so, once a
+day for each account, with the line that settles it; `brain seat`, `brain doctor` and the seat step of `brain launch`
+say it too, and say when the account in use is another seat's than the default; with `BRAIN_SEAT` set they say nothing
+of it. A `claude` started inside an app's session is on an account not known (the default seat), unless both are on the
+same one. What cannot be told (a token in `CLAUDE_CODE_OAUTH_TOKEN`, an `apiKeyHelper`, that `claude` over SSH, taken
+for the app's session) is `BRAIN_SEAT`'s to say.
+
 ```json
 {"v": 1, "name": "box1", "anchor": "...", "local_id": "...", "since": "...",
- "seats": [{"account": "main", "provider": "anthropic", "plan": "Max", "default": true},
+ "seats": [{"account": "main", "provider": "anthropic", "plan": "Max", "default": true, "login": "<64 hex digits>"},
            {"account": "ide", "harness": "cursor"}]}
 ```
 
@@ -2855,8 +2877,8 @@ The outcome is claimed (renewed by the Stop hook, released by `brain claim
 named: do not build it, tell whoever started the session), or not taken (why, and the `brain claim` line to run). A
 session the owner starts by hand claims nothing this way (the next paragraph is its net). A session forked or handed
 over from another claims nothing (a turn is in its transcript), and one cleared (`/clear`: a new session id) is told
-its item is held by its former self: `brain claim ITEM --release` (a session of the seat releases its claims by
-name), then `brain claim ITEM`, settle both. Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`);
+its item is held by its former self: `brain claim ITEM --release` (a session releases by name the claims of its own
+machine and harness, whichever of the machine's accounts they were taken on), then `brain claim ITEM`, settle both. Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`);
 the bash fast path starts Python for a payload that names a `wi-` id until then, with claims off too (one hook run and
 one mark per such session), and once more while a claim's outcome waits (`budget.sh` too, at the main thread's next
 tool call; a subagent's call, its own `agent_id` before `tool_input` in the payload, keeps the fast path, and Python
@@ -3816,7 +3838,8 @@ else from the model's id (`us.anthropic.claude-...` or an ARN: bedrock; `claude-
 anthropic). The account is an **alias the owner chooses**, set in config.json `usage.accounts` (the one in force from
 each `since` day, an entry that names the session's `harness` first), or named by `BRAIN_ACCOUNT` in the session's
 environment (an owner running two accounts on one machine, or switching within a day), or given by the session's
-seat (« The seat » above: the one `BRAIN_SEAT` picks, else this machine's default seat, which comes before
+seat (« The seat » above: the one `BRAIN_SEAT` picks, else the one that keeps the Claude account the session runs on,
+else this machine's default seat, which comes before
 `usage.accounts`: config.json is the same on every machine, `machine.json` is this machine's); its plan is the
 entry's `plan`, else the seat's, else `usage.plans`. The record's `seat` is `<machine>/<harness>/<account>` once
 the account is known. `since` is a UTC day (YYYY-MM-DD), compared with the UTC day the session started: without
@@ -3824,7 +3847,9 @@ the account is known. `since` is a UTC day (YYYY-MM-DD), compared with the UTC d
 alias is never an e-mail address nor an account id: such a value is never written (the hook ignores it, takes
 config.json's account and says so in `errors.log`, without the value), an SR or a config.json that holds one is
 refused by its schema, and a ledger row that would carry one (a later scanner's, another harness's adapter) shows as
-`(masked)`. Nothing reads Claude Code's account files or its telemetry. `brain record sr` and `brain record backfill`
+`(masked)`. Nothing reads Claude Code's telemetry nor its credentials. Of its state file (`.claude.json`) one field is
+read, the id of the account the CLI is logged in with, to compare its digest with the one a seat keeps (« The seat
+follows the Claude account in use »); the id is never kept, printed nor logged. `brain record sr` and `brain record backfill`
 take what the session's snapshot captured (the Stop hook's, from the session's environment), and a record backfill
 rebuilds keeps the values it had. A report reads a ledger row's own fields first, then the snapshot's, then
 config.json and the model.

@@ -25,8 +25,9 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT
 # OTEL_EXPORTER_OTLP_HEADERS may carry the machine's token: none reaches a test
 FAMILIES = ("BRAIN_", "CLAUDE", "GIT_", "RESEARCH_GRAPH_", "OTEL_")
 # a token that would reach the owner's GitHub account, the repo gh writes to (brain.publictext), the editor a test would
-# open on the owner's screen
-CLEARED = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_REPO", "EDITOR", "VISUAL"})
+# open on the owner's screen, the credentials that say a session is not on the claude CLI's login (brain.seat)
+CLEARED = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_REPO", "EDITOR", "VISUAL",
+                     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"})
 RUNNER = frozenset({"BRAIN_TEST_ROOT", "BRAIN_TEST_WORKERS"})   # the suite's own knobs, read by this file alone
 PINNED = frozenset({"BRAIN_HOME", "BRAIN_SELFTIME", "BRAIN_NOTIFY", "BRAIN_STRICT", "BRAIN_PERMISSIONS",
                     "BRAIN_CONFIG", "CLAUDE_CONFIG_DIR", "LOCALAPPDATA", "CLAUDE_CODE_TMPDIR",

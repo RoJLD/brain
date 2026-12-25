@@ -95,7 +95,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `memory-sync` | `$BRAIN_HOME/memory-sync` | sealed | truth-local | the memory export's state, alerts and backups |
 | `schedules` | `$BRAIN_HOME/schedules` | sealed | truth-local | the scheduled tasks this machine installed |
 | `alerts` | `$BRAIN_HOME/alerts` | sealed | truth-local | the alerts already raised |
-| `machine.json` | `$BRAIN_HOME/machine.json` | sealed | truth-local | this machine's first sight: name, OS install anchor (a sha256), local id |
+| `machine.json` | `$BRAIN_HOME/machine.json` | sealed | truth-local | this machine's first sight: name, OS install anchor (a sha256), local id; its seats, each with a sha256 of its Claude account's id when it keeps one |
 | `facts.json` | `$BRAIN_HOME/facts.json` | sealed | derived | the machine's last facts with their source |
 | `content` | `$BRAIN_HOME/content` | sealed | derived | the snapshot of the brain's rules at main's commit, and the compiled content's work folders (brain.compiled) |
 | `compiled` | `$BRAIN_HOME/compiled` | sealed | derived | the compiled content the session start injects, each level within its budget |
@@ -192,7 +192,10 @@ is read through a closed list of keys:
   e-mail address in most files) are never read and never reach a store: a test of the engine holds every reader to
   the list and scans what they write;
 - **the app's worktrees** (`git-worktrees.json`): each worktree's `path` and `leasedBy`;
-- **the notes a family of sessions shares** (`side-session-notes`): read whole by `brain resume` and the briefs.
+- **the notes a family of sessions shares** (`side-session-notes`): read whole by `brain resume` and the briefs;
+- **Claude Code's state file** (`~/.claude.json`, or `$CLAUDE_CONFIG_DIR`'s): `accountUuid` in `oauthAccount`, the
+  account of the CLI's login, to compare its digest with the one a seat keeps (`brain.seat`). The id is never kept,
+  printed nor logged, and the names, the address, the projects, the servers and the keys beside it are never looked at.
 
 ## The vault: the owner's steps, once per machine
 

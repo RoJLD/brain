@@ -17,7 +17,7 @@ role (« you are the coordinator », « tu es le coordinateur »: it hands items
 third layer (brain.sameitem) is its net. The item must be open (not done nor dropped) in the graph of the project of
 the session's folder, as ``brain claim`` reads it there, and the session's transcript must hold no turn yet
 (brain.succession.first_prompt; no transcript: nothing, fail closed): a session forked or handed over from another
-claims nothing (its predecessor's claim, of the same seat, is released by name, ``brain claim ITEM --release``, then
+claims nothing (its predecessor's claim, of the same machine, is released by name, ``brain claim ITEM --release``, then
 taken again), and one cleared (``/clear``, a new session id) is told its item is held by its former self, which the
 same two commands settle. Claimed as ``brain claim``
 claims (brain.claims.take): this seat, this session (the payload's ``session_id``), its folder's branch, the note
@@ -240,9 +240,10 @@ def not_taken(t: Target, why: str) -> str:
 
 def held_line(project: str, item: str, why: str, seat: str = "") -> str:
     """What a session whose task's item another worker holds is told: not to build it, and how the holder is found."""
-    same = f" If the holder is a session of this seat (`{seat}`) this one takes over from, `brain claim {item} " \
-           f"--release` releases it (a seat's session may release its claims by name), then `brain claim {item}`." \
-        if seat and seat in why else ""
+    here = claims.place(seat)
+    same = f" If the holder is a session of this machine (`{here}`) this one takes over from, `brain claim {item} " \
+           f"--release` releases it (a session may release by name a claim of its own machine and harness, whichever " \
+           f"the account), then `brain claim {item}`." if here and f"{here}/" in why else ""
     return (f"Brain: {project}/{item}, this session's task, is held by another worker ({why}). Do not build it: two "
             f"machines on one item lose a lot. Tell whoever started this session; `brain claims` names the holder, "
             f"and `brain claim {item} --break` takes down a claim whose lease has run out.{same}")

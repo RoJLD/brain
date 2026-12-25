@@ -727,6 +727,16 @@ def addressed(m: Message, who: Me, owner: bool = False) -> str:
     return ""
 
 
+def answers(rec: dict, asked: dict | None, who: Me) -> str:
+    """How ``rec`` reaches ``who`` as the reply to a message this very session sent (``asked``, its header), whatever
+    seat it is addressed to: the session's may have moved since it asked, with its Claude account (brain.seat); ''
+    when it is not one."""
+    frm = (asked or {}).get("from")
+    if not who.session or not isinstance(frm, dict) or frm.get("session") != who.session:
+        return ""
+    return next((recipient_text(r) for r in rec.get("to") or [] if isinstance(r, dict)), "")
+
+
 def own(frm: dict, who: Me) -> bool:
     """Whether a message's ``from`` is ``who`` itself: its session, or, outside a session, its seat's own command
     line (a sender with no session on the same seat)."""
@@ -736,14 +746,15 @@ def own(frm: dict, who: Me) -> bool:
 
 
 def inbox(b: Board, who: Me, owner: bool = False, include_handled: bool = False) -> list[tuple[Message, str]]:
-    """The messages addressed to ``who`` that are not handled and not its own, newest first."""
+    """The messages addressed to ``who``, or that reply to one it sent, not handled and not its own, newest first."""
     out = []
     for m in b.messages.values():
         if not include_handled and m.state == "handled":
             continue
         if own(m.rec.get("from") or {}, who):
             continue
-        how = addressed(m, who, owner)
+        asked = b.messages.get(m.rec.get("reply_to") or "")
+        how = addressed(m, who, owner) or answers(m.rec, asked.rec if asked else None, who)
         if how:
             out.append((m, how))
     return sorted(out, key=lambda x: _order(x[0]), reverse=True)
@@ -824,8 +835,11 @@ def inbox_file() -> Path:
 
 def save_inbox(st: stream.Store, b: Board, root: Path | None, fetch_minutes: int = stream.FETCH_MINUTES) -> None:
     """The headers of every message not handled (never a body), for the SessionStart hook: per store, with the
-    store's root and fetch period (0: the hook starts no fetch)."""
+    store's root and fetch period (0: the hook starts no fetch). Beside the newest of them, the message each replies
+    to, handled or older: :func:`notice` tells by it the answer to a session's own question."""
     rows = sorted((m for m in b.messages.values() if m.state != "handled"), key=_order)[-INBOX_MAX:]
+    kept = {m.id for m in rows}
+    rows += [b.messages[i] for i in sorted({str(m.rec.get("reply_to") or "") for m in rows} - kept) if i in b.messages]
     try:
         data = json.loads(inbox_file().read_text(encoding="utf-8"))
         data = data if isinstance(data, dict) and data.get("v") == 1 else {}
@@ -835,7 +849,7 @@ def save_inbox(st: stream.Store, b: Board, root: Path | None, fetch_minutes: int
     stores[st.key] = {"root": str(root) if root else "", "machine": st.machine, "sync": st.sync,
                       "at": stream.iso(), "fetch_minutes": fetch_minutes,
                       "messages": [{**{k: m.rec[k] for k in ("id", "at", "from", "to", "kind", "subject", "item",
-                                                             "project") if k in m.rec},
+                                                             "project", "reply_to") if k in m.rec},
                                     "subject": b.subject_of(m), "thread": b.thread_of(m), "state": m.state,
                                     "signature": m.sig, **({"thread_from": t} if (t := thread_from(m, b)) else {})}
                                    for m in rows]}
@@ -890,6 +904,7 @@ def notice(env=None, now_: datetime | None = None) -> tuple[str, list[str]]:
         if not isinstance(entry, dict):
             continue
         who.machine = str(entry.get("machine") or "")
+        sent = {str(h.get("id")): h for h in entry.get("messages") or [] if isinstance(h, dict)}
         for h in entry.get("messages") or []:
             if not isinstance(h, dict) or h.get("state") == "handled":
                 continue
@@ -897,7 +912,7 @@ def notice(env=None, now_: datetime | None = None) -> tuple[str, list[str]]:
                 continue   # a line whose signature is not verified here never reaches the session's start
             if own(h.get("from") or {}, who):
                 continue
-            how = addressed(Message(h, "", ""), who)
+            how = addressed(Message(h, "", ""), who) or answers(h, sent.get(str(h.get("reply_to") or "")), who)
             if how:
                 waiting.append((str(h.get("at") or ""), h, how))
         period = entry.get("fetch_minutes")
