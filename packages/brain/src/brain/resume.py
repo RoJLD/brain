@@ -114,8 +114,16 @@ def read_store(store: Path) -> tuple[dict[str, dict], list[dict]]:
     if not snapshots.active():
         return build()
     from . import __version__
-    key = f"{os.path.normcase(os.path.abspath(store))}|brain {__version__}"
-    return snapshots.cached("nodes", key, snapshots.store_sources(store), build, code=[__file__, graph.__file__])
+
+    def decode(data):
+        version, found = data
+        if version != __version__:
+            raise ValueError(f"written by brain {version}")   # a miss: built again and written over
+        return found
+    # the engine's version is in the snapshot, not in its key: the key names the file, and a store sealed after an
+    # upgrade must find the one to remove
+    return snapshots.cached("nodes", os.path.normcase(os.path.abspath(store)), snapshots.store_sources(store), build,
+                            lambda found: (__version__, found), decode, code=[__file__, graph.__file__])
 
 
 def _priority(node: dict) -> str:

@@ -299,6 +299,13 @@ def app_index(cached: bool = True, unread: list[str] | None = None) -> dict[str,
     file and neither reads nor writes the cache. ``unread`` takes the name of each file that does not parse, that is
     not of the session it is named after, or whose session another account folder holds too: the index may miss a
     session, or who started it."""
+    metas = _app_metas(cached, unread)
+    return None if metas is None else {m["host_id"]: m for m in metas if m.get("host_id")}
+
+
+def _app_metas(cached: bool, unread: list[str] | None) -> list[dict] | None:
+    """The picked keys of each of the app's session files, in the files' order (:func:`app_index`): a session two
+    account folders hold is there twice."""
     dirs = app_dirs()
     if not dirs:
         return None
@@ -317,20 +324,22 @@ def app_index(cached: bool = True, unread: list[str] | None = None) -> dict[str,
         met.add(f.stem)
     if cached and fresh != cache:
         _write_json(cache_f, fresh)
-    return {h["meta"]["host_id"]: h["meta"] for h in fresh.values() if h["meta"].get("host_id")}
+    return [h["meta"] for h in fresh.values()]
 
 
 def app_known() -> dict[str, str] | None:
     """{a Claude Code session's id (its transcript's name): ``archived`` or ``live``} of the sessions the app has on
-    this machine, from :func:`app_index` (its cache: a file is parsed again only when it changed); None when the app is
-    not here: neither a session file nor a worktree register."""
+    this machine, through :func:`app_index`'s cache (a file is parsed again only when it changed); None when the app is
+    not here: neither a session file nor a worktree register. A session two account folders hold under two transcripts
+    keeps both, each with the state its last file gives, as brain.tidy.app_state."""
     unread: list[str] = []
-    index = app_index(unread=unread) or {}
-    if not index and not unread:
+    metas = [m for m in _app_metas(True, unread) or [] if m.get("host_id")]
+    if not metas and not unread:
         base = os.environ.get("LOCALAPPDATA")
         if not base or not any(Path(base).glob(APP_WORKTREES)):
             return None
-    return {str(m["session"]): "archived" if m.get("archived") else "live" for m in index.values() if m.get("session")}
+    state = {m["host_id"]: "archived" if m.get("archived") else "live" for m in metas}
+    return {str(m["session"]): state[m["host_id"]] for m in metas if m.get("session")}
 
 
 # --- the ledger's SessionStart events ---

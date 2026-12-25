@@ -93,10 +93,19 @@ def _unreadable() -> tuple[type[BaseException], ...]:
     return graph._yaml().YAMLError, OSError, ValueError
 
 
+_missed: list[str] = []   # what _ids and edges left out for an OSError: a lock of a moment changes no size nor time
+
+
+def _miss(where: Path, exc: BaseException) -> None:
+    if isinstance(exc, OSError):   # a file that does not parse is left out for as long as it does not change
+        _missed.append(str(where))
+
+
 def _ids(store: Path) -> set[str]:
     try:
         return set(projects.node_ids(store))
-    except _unreadable():
+    except _unreadable() as exc:
+        _miss(store, exc)
         return set()
 
 
@@ -107,7 +116,8 @@ def edges(store: Path) -> list[dict]:
     for f in files:
         try:
             out += [e for e in graph.load_yaml_list(f) if isinstance(e, dict)]
-        except _unreadable():
+        except _unreadable() as exc:
+            _miss(f, exc)
             continue
     return out
 
@@ -149,19 +159,31 @@ def foreign_nodes(root: Path | None, store: Path) -> dict | None:
 def _kept(kind: str, root: Path | None, store: Path, build):
     """``build(others)`` (``others``: :func:`_others`, None when not read yet). Within a command's snapshot index
     (research_graph.snapshots), read from its snapshot of this ``kind`` while the store's files and the other stores'
-    node files are unchanged and the registry names the same stores."""
+    node files are unchanged and the registry names the same stores. An answer built while a file could not be read
+    (:data:`_missed`) is given and not kept. A registry that does not load fails only an answer that needs it."""
     try:
         from research_graph import snapshots
     except ImportError:   # a pinned research-graph older than this engine: no snapshot
         return build(None)
     if not snapshots.active() or not (store / "nodes").is_dir():
         return build(None)
-    others = _others(root, store)
+    try:
+        others = _others(root, store)
+    except Exception:  # noqa: BLE001 - build reads the registry itself when an edge leaves the store, and raises then
+        return build(None)
     sources = snapshots.store_sources(store) + [(str(s / "nodes"), "*.yaml") for _, s in others]
-    key = f"{_key(store)}|{snapshots.digest([(label, _key(s), str(s)) for label, s in others])}"
+    # the holders are given as paths: how each is spelled is part of the answer
+    names = [(label, _key(s), str(s)) if kind == "holders" else (label, _key(s)) for label, s in others]
     from research_graph import loader
     code = [__file__, loader.__file__, projects.__file__]   # an engine edited in place rebuilds it
-    return snapshots.cached(kind, key, sources, lambda: build(others), code=code)
+    before = len(_missed)
+
+    def encode(answer):
+        if len(_missed) > before:
+            raise OSError(f"not kept, not read: {', '.join(_missed[before:])}")   # snapshots.cached then writes nothing
+        return answer
+    return snapshots.cached(kind, f"{_key(store)}|{snapshots.digest(names)}", sources, lambda: build(others), encode,
+                            code=code)
 
 
 def _foreign_nodes(root: Path | None, store: Path, others: list[tuple[str, Path]] | None = None) -> dict | None:

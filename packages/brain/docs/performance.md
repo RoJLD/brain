@@ -179,6 +179,11 @@ YAML cache, behind the same class gate):
   an engine edited in place rebuilds. A store's snapshot keeps another store's node by its id alone: its type,
   title, status and store are put back from the loader's `foreign` on each read, so no other store's text is
   written with it.
+- **The engine's version.** `nodes` keeps it inside the snapshot: another version's is a miss, written over, and a
+  store sealed after an upgrade finds the file to remove. `records` and `store` keep versions in the key that names
+  the file: what an earlier engine wrote is not found again, and leaves with the sweep.
+- **A file that could not be read** (a lock of a moment on Windows): `holders` and `foreign` give the answer without it,
+  as before, and do not keep it, since a lock changes neither the size nor the time.
 - **Racy writes.** A snapshot is written only when every source is older than 2 s: a later write to a source then
   always moves its time, even on a coarse clock. A result read from younger files is built and used, not written;
   one whose sources changed while it was built is not written either.

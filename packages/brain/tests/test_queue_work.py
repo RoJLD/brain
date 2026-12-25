@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from brain import cli, crossstore, paths, queue, resume, sessions, tidy, yamlcache
+from brain import cli, crossstore, governor, graph, paths, queue, resume, sessions, tidy, yamlcache
 
 snapshots = pytest.importorskip("research_graph.snapshots",
                                 reason="a research_graph older than this engine (the pinned one): no read index")
@@ -283,6 +283,9 @@ def _text(brain, capsys, *argv: str) -> str:
 @pytest.mark.parametrize("argv", [("next",), ("next", "--json"), ("resume", "--offline"), ("queue",),
                                   ("queue", "--explain"), ("queue", "--all")], ids=" ".join)
 def test_what_reads_a_store_prints_the_same_bytes(brain, capsys, monkeypatch, argv):
+    # brain next prints the machine's memory, which moves between two runs
+    monkeypatch.setattr(governor, "memory_info", lambda: {"committed": 50.0, "available_gb": 16.0,
+                                                          "commit_free_gb": 32.0})
     with monkeypatch.context() as m:
         m.setenv(yamlio.CACHE_ENV, "0")   # every file of the store read, as before
         want = _text(brain, capsys, *argv)
@@ -361,6 +364,67 @@ def test_two_queues_writing_the_cache_at_once_leave_a_whole_one(brain):
     assert [p.returncode for p in runs] == [0, 0]
     assert len({name.split("-")[0] for name in queue._load_unmarked()}) == 1
     assert [f.name for f in queue.unmarked_file().parent.iterdir() if f.suffix == ".tmp"] == []
+
+
+@pytest.mark.parametrize("name", ["work.yaml", "wi-0.yaml"], ids=["another store's node", "its own edge"])
+@pytest.mark.parametrize("answer", [crossstore.engine_args, crossstore.foreign_nodes])
+def test_a_file_locked_for_a_moment_is_not_kept_as_an_answer(brain, monkeypatch, name, answer):
+    home, store = brain["home"], brain["nodes"].parent
+    folder = store / "edges" if name == "wi-0.yaml" else home.parent / "parent" / "notes" / "graph" / "nodes"
+    want = answer(home, store)
+    assert want
+    real = graph.load_yaml_file
+
+    def locked(path):
+        if Path(path) == folder / name:
+            raise PermissionError(13, "locked by another program", str(path))
+        return real(path)
+    with snapshots.disk_index(paths.brain_home() / "cache" / "index", lambda p: True):
+        with monkeypatch.context() as m:
+            m.setattr(graph, "load_yaml_file", locked)
+            assert not answer(home, store)   # the tolerant read, as without the index
+        assert answer(home, store) == want
+        assert _snapshots("holders") + _snapshots("foreign")   # and this one is kept
+        assert answer(home, store) == want
+
+
+def test_a_store_sealed_after_an_upgrade_leaves_no_snapshot_of_the_engine_before(brain, monkeypatch):
+    import brain as engine
+    store, index = brain["nodes"].parent, paths.brain_home() / "cache" / "index"
+    want = resume.Store.load(store)
+    with snapshots.disk_index(index, lambda p: True):
+        resume.Store.load(store)
+        monkeypatch.setattr(engine, "__version__", "999.0.0")
+        snapshots.stats.update(hits=0)
+        assert resume.Store.load(store) == want and snapshots.stats["hits"] == 0   # another engine's: not read
+        assert len(_snapshots("nodes")) == 1                                       # written over, not beside
+        assert resume.Store.load(store) == want and snapshots.stats["hits"] == 1
+        monkeypatch.setattr(engine, "__version__", "999.1.0")
+    with snapshots.disk_index(index, lambda p: False):   # sealed since
+        assert resume.Store.load(store) == want
+    assert _snapshots("nodes") == []
+
+
+def test_a_session_two_account_folders_hold_keeps_both_its_transcripts(brain, capsys, monkeypatch):
+    other = brain["app"].parents[3] / "acct2" / "claude-code-sessions" / "a" / "b"
+    other.mkdir(parents=True)
+    (other / "local_1.json").write_text(json.dumps(   # local_1 is « archived » in the first folder
+        {"sessionId": "local_1", "cliSessionId": "again", "cwd": brain["cwd"], "isArchived": True}), encoding="utf-8")
+    st = tidy.app_state()
+    known = sessions.app_known()
+    assert known == {c: "archived" if st.sessions[a]["archived"] else "live" for c, a in st.cli.items()}
+    assert known["archived"] == known["again"] == "archived"
+    doc = _run(brain, capsys)
+    assert doc["expired"] == 1 and doc == _keeping_nothing(brain, capsys, monkeypatch)
+
+
+def test_a_broken_registry_fails_no_read_that_does_not_need_it(brain):
+    home, store = brain["home"], brain["nodes"].parent
+    (store / "edges" / "wi-0.yaml").write_text("- {from: wi-0, to: wi-1, type: depends_on}\n", encoding="utf-8")
+    Path(os.environ["BRAIN_PROJECTS"]).write_text("home: {root: [\n", encoding="utf-8")
+    assert crossstore.engine_args(home, store) == []   # its edges name only its own ids
+    with snapshots.disk_index(paths.brain_home() / "cache" / "index", lambda p: True):
+        assert crossstore.engine_args(home, store) == [] and crossstore.foreign_nodes(home, store) is None
 
 
 def test_a_cache_that_cannot_be_written_costs_a_read_never_an_error(brain, capsys, monkeypatch):
