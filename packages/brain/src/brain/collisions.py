@@ -18,6 +18,10 @@ written since) with no live session behind it is stale: it is hidden from the co
 waits behind one count (``brain collisions --stale`` shows it again; ``brain tidy --app`` proposes the removals). A
 live session keeps its branch shown however old it is.
 
+**The projects the store hosts** (``backlog:`` in the registry, brain.hosted): their repos' branches are read too, since
+they deliver this store's items. One meets an item by a CodeRef of its repo, or by its name; by a file the item only
+names (``cli.py``), when the item is of that project's slice.
+
 **What an item will touch** (its predicted surface), from the graph:
 
 - the CodeRefs of the features it ``delivers`` (``implemented_by``), as ``code:<repo>:<path>``;
@@ -43,7 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import mergedriver, projects, resume, tidy
+from . import hosted, mergedriver, projects, resume, tidy
 
 FILE_NAME = re.compile(r"(?<![\w/.-])((?:\w[\w.-]*/)*\w[\w-]*\.(?:py|md|ps1|psm1|sh|ya?ml|json|jsonl|toml|txt|ts|js|cfg|ini))"
                        r"(?![\w-])")
@@ -346,19 +350,24 @@ def _named_after(nid: str, project: str, branch: str) -> bool:
     return any(c and (tail == c or tail.startswith(c + "-")) for c in {short, short.removeprefix(f"{project}-")})
 
 
-def _touches(item: Item, b: Branch) -> list[str]:
+def _touches(item: Item, b: Branch, named: bool = True) -> list[str]:
+    """The files of ``b`` the item will touch; without ``named`` (a hosted project's branch, an item outside its slice),
+    those a CodeRef of its repo says alone: a bare name is the host's own file."""
     hit = []
     for f in b.files:
-        if any(repo in ("", b.folder, b.repo) and f == path for repo, path in item.paths):
+        if any(repo in (("", b.folder, b.repo) if named else (b.folder, b.repo)) and f == path
+               for repo, path in item.paths):
             hit.append(f)
-        elif any(f == n or f.endswith("/" + n) for n in item.names):
+        elif named and any(f == n or f.endswith("/" + n) for n in item.names):
             hit.append(f)
     return hit
 
 
-def items_of(p: projects.Project, branches: list[Branch], frontier: bool = False) -> list[Item]:
+def items_of(p: projects.Project, branches: list[Branch], frontier: bool = False,
+             guests: dict[str, hosted.Scope] | None = None) -> list[Item]:
     """The startable items of ``p`` (todo, nothing they depend on open; P0/P1 unless ``frontier``), each with its
-    surface and the branches it would meet."""
+    surface and the branches it would meet: ``p``'s and those of the projects its stores host (``guests``, by name)."""
+    guests = guests or {}
     out: list[Item] = []
     for store in p.stores or [p.root / "notes" / "graph"]:
         if not (store / "schema.yaml").is_file():
@@ -370,11 +379,12 @@ def items_of(p: projects.Project, branches: list[Branch], frontier: bool = False
             paths, names = surface(n, st)
             it = Item(n["id"], str(n.get("title") or ""), resume._priority(n), paths, names)
             for b in branches:
-                if b.project != p.name:
+                guest = guests.get(b.project)
+                if b.project != p.name and (guest is None or projects._norm(guest.store) != projects._norm(store)):
                     continue
-                if b.branch and _named_after(n["id"], p.name, b.branch):
+                if b.branch and any(_named_after(n["id"], name, b.branch) for name in {p.name, b.project}):
                     it.on.append(b.label)
-                hit = _touches(it, b)
+                hit = _touches(it, b, guest is None or guest.keep(n))
                 if hit:
                     it.waits.append({"branch": b.label, "repo": b.repo, "worktree": b.worktree, "session": b.session,
                                      "state": b.state, "files": hit})
@@ -382,17 +392,31 @@ def items_of(p: projects.Project, branches: list[Branch], frontier: bool = False
     return out
 
 
+def _guests_of(p: projects.Project) -> dict[str, tuple[projects.Project, hosted.Scope]]:
+    """The projects ``p``'s stores host, by name (brain.hosted.guests); none for a project hosted itself."""
+    if hosted.declared(p) is not None:
+        return {}
+    return {g.name: (g, sc) for store in projects.stores_of(p)
+            for g, sc in hosted.guests(store, p.registry_dir or p.root)}
+
+
 def report(projs: list[projects.Project], frontier: bool = False, stale: bool = False,
            now: float | None = None) -> Report:
-    """The collisions of ``projs``; the stale branches (:func:`mark_stale`) hidden behind ``Report.stale`` unless
-    ``stale``."""
+    """The collisions of ``projs``, their items crossed with the branches of the projects they host too; the stale
+    branches (:func:`mark_stale`) hidden behind ``Report.stale`` unless ``stale``."""
     at = datetime.now(timezone.utc) if now is None else datetime.fromtimestamp(now, timezone.utc)
     rep = Report([p.name for p in projs], at.strftime("%Y-%m-%d %H:%M UTC"))
     state: list = []
-    for p in projs:
+    read: dict[str, list[Branch]] = {}
+
+    def branches(p: projects.Project) -> list[Branch]:
+        """``p``'s branches, read and reported once, whether asked for itself or as a host's guest."""
+        if p.name in read:
+            return read[p.name]
+        read[p.name] = []
         if not p.root.is_dir():
             rep.errors.append(f"{p.name}: {p.root} not found")
-            continue
+            return []
         bs, errs = branches_of(p, state)
         idle = mark_stale(bs, at.timestamp())
         if not stale:
@@ -400,7 +424,18 @@ def report(projs: list[projects.Project], frontier: bool = False, stale: bool = 
             bs = [b for b in bs if not b.stale]
         rep.branches += bs
         rep.errors += errs
-        rep.items += items_of(p, bs, frontier)
+        read[p.name] = bs
+        return bs
+    for p in projs:
+        bs = list(branches(p))
+        if not p.root.is_dir():
+            continue
+        guests = _guests_of(p)
+        have = {projects._norm(path) for _, path, _ in tidy._repos(p)} if guests else set()
+        for g, _ in guests.values():
+            both = {name for name, path, _ in tidy._repos(g) if projects._norm(path) in have}   # a repo both list
+            bs += [b for b in branches(g) if b.repo not in both]
+        rep.items += items_of(p, bs, frontier, {name: sc for name, (_, sc) in guests.items()})
     return rep
 
 

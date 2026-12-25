@@ -88,6 +88,7 @@ def test_a_merged_item_leaves_the_lots_and_satisfies_what_waits_on_it(root, engi
     assert ("Merged, to close (1): wi-views (engine #1); out of the lots, counted done; "
             "brain wave close-merged 1.1.0 --write") in text
     assert "merged outside the wave, satisfied as prerequisites (1): wi-outside" in text
+    assert "  a title alone names, close-merged leaves open (1): wi-outside" in text and wp.merged["titled"] == ["wi-outside"]   # close-merged does not close it
     assert wp.as_dict()["merged"]["items"] == {"wi-views": ["engine #1"]}
     assert ", 1 merged to close apart; round 1:" in lots.summary(wp)[0]
 
@@ -202,8 +203,8 @@ def test_a_merged_item_that_still_holds_work_stays_open(root, engine, registry, 
                                  "wi-debt": "standing: no merge closes it"}
     text = "\n".join(lots.render(wp))
     assert "  merged, work left, kept open (3): wi-cli-help (left: after the pin: the install), " in text
-    assert ("brain item close each (brain wave close-merged 1.1.0 --write would close the kept ones too, with their "
-            "work left)") in text
+    assert "out of the lots, counted done; brain wave close-merged 1.1.0 --write" in text   # it leaves the kept open
+    assert "wi-blank" in text and "kept ones too" not in text
     assert cli.main(["--root", str(root), "next"]) == 0
     out = capsys.readouterr().out
     assert "  merged, work left, kept open (3): wi-cli-help, wi-blank, wi-debt" in out
@@ -213,22 +214,22 @@ def test_a_merged_item_that_still_holds_work_stays_open(root, engine, registry, 
 
 
 def test_a_standing_batch_merged_does_not_count_the_next_waves_one_done(root, engine, registry, capsys):
-    """The next wave's standing item a merged batch maps stays open, listed apart; close-merged --write would close
-    it too (its plan has no kept filter), so the advice is to close each by hand."""
+    """The next wave's standing item a merged batch maps stays open, listed apart, and close-merged leaves it open too
+    (one test for both, closemerged.kept_open): the advice is its --write."""
     _hold_work(root, debt_wave="wave-1.2.0")
     _pr(engine, 4, "wi-debt: batch 1", {"changes/wi-debt-1.md": "section: Changes\n\n- debt\n"}, "2030-01-06")
     said, found = lots.merged_of(waves.load(root / "notes" / "graph", root), "wave-1.1.0", [("engine", engine)])
     assert "wi-debt" not in found and "wi-debt" not in said["outside"] and said["kept"] == {}
     assert said["kept_outside"] == {"wi-debt": "standing: no merge closes it"}
     cm = closemerged.plan(root / "notes" / "graph", [("engine", engine)], "1.1.0", root=root)
-    assert "wi-debt" in cm.to_close   # what the advice must not hide
+    assert "wi-debt" not in cm.to_close and cm.kept == {"wi-debt": "standing: no merge closes it"}
     text = "\n".join(lots.render(_plan(root, [("engine", engine)])))
-    assert "brain wave close-merged 1.1.0 --write would close the kept ones too" in text
+    assert "counted done; brain wave close-merged 1.1.0 --write" in text
     assert "  merged, work left, kept open outside the wave (1): wi-debt (standing: no merge closes it)" in text
     assert "  merged, work left, kept open (" not in text
     assert cli.main(["--root", str(root), "next"]) == 0
     out = capsys.readouterr().out
-    assert "(brain item close each (brain wave close-merged 1.1.0 --write would close the kept ones too" in out
+    assert "wi-views (brain wave close-merged 1.1.0 --write)" in out
     assert "  merged, work left, kept open outside the wave (1): wi-debt" in out
 
 
@@ -259,7 +260,6 @@ def test_a_merged_life_item_is_left_open_to_its_owner(root, engine, registry, mo
     assert cli.main(base + ["wave", "plan", "1.1.0"]) == 0
     text = capsys.readouterr().out
     assert "  merged, left to its owner, open: wi-views: its life clause" in text and "after wi-views" in text
-    assert "kept ones too" not in text
     assert cli.main(base + ["next"]) == 0
     out = capsys.readouterr().out
     assert "  merged, left to their owner, open (" in out and "wi-views [" in out
@@ -277,11 +277,10 @@ def test_an_owners_item_that_still_holds_work_does_not_change_the_closing_advice
     assert wp.units["wi-blank"].outside == ["wi-outside"]   # a prerequisite outside the wave, still to meet
     text = "\n".join(lots.render(wp))
     assert "wi-views (engine #1); out of the lots, counted done; brain wave close-merged 1.1.0 --write" in text
-    assert "kept ones too" not in text and lots.all_kept(wp.merged) == {}
+    assert wp.merged["titled"] == []   # wi-views by its fragment; the owner's item is not one to close
     assert next_cmd._merged_line(wp.merged)[0].endswith("wi-views (brain wave close-merged 1.1.0 --write)")
     wp = _plan(root, [("engine", engine)])   # the engine's catalog alone: an unknown kind, kept for its work left
     assert wp.merged["owner"] == {} and set(wp.merged["kept_outside"]) == {"wi-outside"}
-    assert "kept ones too" in "\n".join(lots.render(wp))   # close-merged --write would close this one
 
 
 def test_the_commands_read_the_brains_own_catalog(root, engine, registry, monkeypatch, capsys):
@@ -378,4 +377,4 @@ def test_a_repo_with_no_fragment_folder_maps_nothing_in_the_overlay(root, engine
     assert wp.merged["skipped"]["planning"].startswith("no changelog fragment folder at ")
     assert "engine" in wp.merged["ranges"]
     cm = closemerged.plan(root / "notes" / "graph", [("planning", planning)], "1.1.0", root=root)
-    assert [p.ref for p in cm.to_close["wi-cli-fix"]] == ["planning #7"]
+    assert cm.to_close == {} and [p.ref for p in cm.named["wi-cli-fix"]] == ["planning #7"]   # said, never closed

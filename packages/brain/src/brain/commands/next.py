@@ -76,6 +76,10 @@ def _unread(exc: Exception) -> str:
     return f"the merged items could not be read ({exc}): they count open"
 
 
+def _unread_repo(why: str) -> str:
+    return f"the merges of a project's repos could not be read ({why}): what merged there counts open"
+
+
 def _repos(args, root: Path, pl: waves.Plan, errors: list[str]) -> list[projects.Repo]:
     """The project's repos, for the current wave's merges and forecast: none, and nothing said, without a pending wave;
     none when they cannot be resolved (a bad ``repos:`` entry, a production checkout on another drive), said in
@@ -186,11 +190,14 @@ def cmd_next(args, root: Path) -> int:
     pl = ready.link(planclaims.mark(waves.load(store, root), view), root, store, gate)
     scope.narrow(pl)
     # why the merged items were not read, on stderr and in --json (as brain next --all's)
-    errors = [f"the merges of a project's repos could not be read ({why}): what merged there counts open"
-              for why in scope.unread] if scope.hosted else []   # its other repos are read
+    errors = [_unread_repo(why) for why in scope.unread] if scope.hosted else []   # its other repos are read
     # a hosted slice's repos with no wave pending too: its open items' merges are read then
-    repos = [(r.name, r.path) for r in (scope.repos if scope.hosted else _repos(args, root, pl, errors))]
-    read, kinds = _typed(scope, root, repos, errors)
+    own = scope.repos if scope.hosted else _repos(args, root, pl, errors)
+    repos = [(r.name, r.path) for r in own]
+    # the merges are read in the repos of the projects the store hosts too, as brain wave plan reads them
+    every, unread = hosted.with_guests(own, store, root) if scope.hosted or waves.pending_waves(pl) else (own, [])
+    errors += [_unread_repo(why) for why in unread if why not in scope.unread]
+    read, kinds = _typed(scope, root, [(r.name, r.path) for r in every], errors)
     merged = _merged(pl, read, kinds)
     for line in errors:
         print(f"brain next: {line}", file=sys.stderr)

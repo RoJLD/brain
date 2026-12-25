@@ -330,6 +330,39 @@ def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str],
                  [*unread, *up.unread])
 
 
+def guests(store: Path, root: Path | None = None) -> list[tuple[projects.Project, Scope]]:
+    """The registered projects whose backlog is a slice of ``store``, at any depth of their chain, each with its scope,
+    in the registry's order (wi-brain-hosted-repos-overlay): whose repos deliver the store's items beside its owner's. One
+    whose backlog cannot be resolved is in no store (``brain check --all`` says it)."""
+    want, out = projects._norm(store), []
+    for p in projects.load(root).values():
+        if declared(p) is None:
+            continue
+        try:
+            sc = scope_of(p, root, present=False)
+        except HostedError:
+            continue
+        if projects._norm(sc.store) == want:
+            out.append((p, sc))
+    return out
+
+
+def with_guests(repos: list, store: Path, root: Path | None = None) -> tuple[list, list[str]]:
+    """(``repos``, then those of the projects ``store`` hosts (:func:`guests`) not listed yet, by checkout; why some are
+    left out: a bad ``repos:`` entry, or a repo whose name another one read holds, since « <repo> #N » names one)."""
+    out, unread = list(repos), []
+    for p, _ in guests(store, root):
+        own, why = _repos(p)
+        unread += why
+        for r in _merged_repos(out, own)[len(out):]:
+            if any(r.name == x.name for x in out):
+                unread.append(f"project {p.name}: its repo {r.name} ({r.path}) is not read: another repo read here has "
+                              "that name (name: in its repos: entry)")
+            else:
+                out.append(r)
+    return out, unread
+
+
 def _in_store(p: projects.Project, host: projects.Project, ref: str, where: dict, seen: list[str],
               present: bool = True) -> Scope:
     """``in: <host>:<store>``: one of the host's own stores, relative to its root."""
