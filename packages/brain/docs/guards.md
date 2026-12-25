@@ -1582,13 +1582,25 @@ whether the guard read the target or could not. It has four parts, one per thing
 parser; in another language, code that has to do with a proof and names a writer is refused, wherever it writes). A name the code
 gives two values counts for both: give the write a name of its own, or a plain path, when it is refused.
 
+**Refused out of caution**, though nothing there may be a proof: a plain path in the call passes.
+
+- `H=$(command)` then `"$H/.brain/..."`: any command may give the user's folder; `mktemp`, `git rev-parse --show-toplevel` and `pwd` are read;
+- a relative write after a `cd` into a folder of the home whose name a command gives (`cd ~/.brain/reviews/$(git rev-parse HEAD)`), and what
+  follows it in the call; a name the call writes out (`SHA=abc`) is read;
+- after `cd -`, which is still read as the folder it leaves;
+- a home of the session's own made by moving `HOME`, `USERPROFILE` or `BRAIN_HOME` in the call: hold its path in another variable;
+- in PowerShell, `*` copied or moved into the user's folder itself (`Copy-Item dist\* $HOME`): its `*` names what opens with a dot too;
+- a range in braces in the user's folder (`rm ~/{1..3}`), read as `~/`;
+- a search's pattern with no quotes, given to what edits the files it finds (`grep -rl .brain/public-check docs | xargs sed -i ...`).
+
 **When the guard cannot judge**: a tool edit whose path names one, or a shell command that names one, or a folder that holds
 one, with a program that writes, is refused on an internal error, out of time, and by `guard.sh` alone when no Python
 imports the engine (`proof_write`), as a commit or a push is.
 
 **Its cost.** Over 352,597 real calls, on a machine under load, the median is 1.6 ms and the 95th centile 6.2 ms; loading the check adds
 about 15 ms to a hook that starts Python. `guard.sh` starts it for a call that names the home, its `cache/` or its `reviews/`,
-whatever its program is.
+whatever its program is. Its time grows with the square of a script that gives two new names on each of its hundreds of lines (17 s for 800), and of
+a heredoc whose end is not found: past the deadline, it is a call the guard cannot judge (above).
 
 **The trust boundary.** The stamps lie on a disk the session's account can write, unsigned: the guard is the lock, and it
 holds against a mistake and a direct forgery, not against a program. What it does not stop, by design:
@@ -1609,16 +1621,18 @@ still pass there):
 - a program the guards' tables do not know as a writer, given a proof's path (`gzip`, `patch`, `sqlite3`, `aws s3 cp`,
   `robocopy` held in a variable), and a file that an option or the program of a reader writes (`openssl -out`, `diff
   --output`, `git diff --output`, `sed 'w FILE'`, `awk '{print > FILE}'`, `fd -x`, `find -L ... -delete`);
-- in Python, a writer by another name or a library's own (`map(os.remove, ...)`, `from os import *`, `getattr`, `os.open`,
+- in Python, a writer by another name or a library's own (`brain.stateio.write_state`, `map(os.remove, ...)`, `from os import *`, `getattr`, `os.open`,
   `zipfile`, `urlretrieve`), and code that is evaluated; in PowerShell, .NET's objects (`New-Object IO.StreamWriter`,
   `$file.Delete()`, `CopyTo`), a function or a filter that takes the pipe;
-- a write by another name of the file: a hard link made earlier, a drive (`subst`, `New-PSDrive`) or a link to a folder over
+- a write by another name of the file: a hard link or a link to the home made in an earlier call and named with no separator, or in code (`tar -C way`, `open('way/...')`), a drive (`subst`, `New-PSDrive`) or a link to a folder over
   the home used in the same call, a glob on the home's own name, a `find` that starts over the home (`find ~ -path '*/.brain/*'`), a `\\?\` path;
 - a folder unpacked or merged over the whole user folder (`tar -C ~`, `cp -r x/. ~`);
 - what a command only registers: `alias`, `trap`, `Set-Alias`, a git alias, `core.worktree`, `GIT_WORK_TREE`;
 - code or a command held in a variable (`CODE=$(cat <<EOF`, `$cmd FILE`) or built for a shell (`bash -c "$(cat <<EOF`), a path or a command another program makes out of a text
   (`ls | sed 's/^/rm /' | sh`), one a file lists (`rm $(cat list)`), a member named to a pipe (`| % Delete`), the new name of a
   piped `Rename-Item`, `set --`;
+- a relative path from another folder of the home, inside code or up from a loop's (`open('../cache/never.json', 'w')` run in `handover/`);
+- a function whose body is in brackets (`f() ( ... )`), given a proof;
 - a folder reached by a detour: `cd -`, `cd A || cd B`, `env -C`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`;
 - a spelling made to hide: `$'\x2e'`, extended globs, GNU's shortened long options, `cmd`'s `for %i` and `%P%`, typographic
   quotes, COM and reflection, a writer renamed in Perl, Ruby, PHP or JavaScript;

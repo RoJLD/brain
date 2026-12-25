@@ -34,12 +34,15 @@ proof_names='[\\/"'"'"'](public-check|merge-ready)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-
 proof_after='([^a-z0-9_.\\/-]|\\[nrt"]|$|[\\/]+([^a-z0-9_.\\/-]|$|(cache|reviews)([^a-z0-9_.-]|$)))'
 proof_home='(\.brain|brain_home[}"'"'"']*)'"$proof_after"
 
-# proof_near TEXT: whether a text in lower case names a proof, or a folder that holds one: the home itself, its cache/ or its
+# proof_near TEXT: whether a text names a proof, in any case (nocasematch: the bash 3.2 of macOS cannot lower one), or a folder that holds one: the home itself, its cache/ or its
 # reviews/, by « .brain », BRAIN_HOME or the folder's own name (what the call then writes by a relative name lands there).
 proof_near() {
-  local own=${BRAIN_HOME:-}
-  own=${own%[\\/]}; own=${own##*[\\/]}; own=${own,,}
-  [[ $1 =~ $proof_names || $1 =~ $proof_home ]] || [[ -n $own && $1 =~ [\\/]"$own"$proof_after ]]
+  local own=${BRAIN_HOME:-} found=1
+  own=${own%[\\/]}; own=${own##*[\\/]}
+  shopt -s nocasematch
+  if [[ $1 =~ $proof_names || $1 =~ $proof_home ]] || [[ -n $own && $1 =~ [\\/]"$own"$proof_after ]]; then found=0; fi
+  shopt -u nocasematch
+  return $found
 }
 
 needs_python() {
@@ -56,7 +59,7 @@ needs_python() {
   done
   case "$rest" in *git*) return 0 ;; esac
   [[ -n $reads && $rest =~ --output|--open-files-in-pager|[[:space:]]-O ]] && return 0
-  proof_near "${2,,}" && return 0   # its folder (cwd) is read too: Python, whatever its program is
+  proof_near "$2" && return 0   # its folder (cwd) is read too: Python, whatever its program is
   redirect=${text//[0-9*]>&[0-9]/}
   redirect=${redirect//>&[0-9]/}
   for discard in '/dev/null' ' /dev/null' '$null' ' $null'; do redirect=${redirect//">$discard"/}; done
@@ -156,13 +159,19 @@ proof_write() {
   local value='"'"$field"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
   [[ $2 =~ $value ]] || return 1
   if [ "$1" = "edit" ]; then text=${BASH_REMATCH[2]}; else text=${BASH_REMATCH[1]}; fi
-  text=${text,,}
-  [ "$1" = "edit" ] && { [[ $text =~ $proof_names ]]; return; }
+  if [ "$1" = "edit" ]; then
+    shopt -s nocasematch
+    [[ $text =~ $proof_names ]] && found=0
+    shopt -u nocasematch
+    return $found
+  fi
   proof_near "$text" || return 1
   text=${text//[0-9]>&[0-9]/}
   for discard in '/dev/null' ' /dev/null' '$null' ' $null'; do text=${text//">$discard"/}; done
   local writers='>|(^|[^a-z0-9_.-]|\\[nrt])(rm|rmdir|unlink|shred|tee|touch|mkdir|truncate|mv|cp|ln|install|rsync|scp|chmod|chown|sed|perl|ruby|php|node|python[0-9.]*|py|awk|gawk|dd|tar|bsdtar|unzip|7za?|patch|curl|wget|find|xargs|git|bash|sh|zsh|pwsh|powershell|cmd|mklink|subst|robocopy|xcopy|copy|move|del|erase|rd|ri|md|ni|sc|ac|clc|cpi|mi|rni|ren|(set|add|clear)-content|out-file|tee-object|export-[a-z]+|(new|remove|rename|copy|move)-item|expand-archive|new-psdrive)([^a-z0-9_-]|$)|\[(system\.)?io\.|\.(moveto|copyto|replace|delete)[[:space:]]*\('
+  shopt -s nocasematch
   [[ $text =~ $writers ]] && found=0
+  shopt -u nocasematch
   return $found
 }
 

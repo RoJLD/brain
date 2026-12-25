@@ -136,6 +136,18 @@ PASSES = ["cp dist/* ~/", "mv ~/Downloads/* ~/", "rm -rf ~/*", "rm -rf ~/{a,b}",
           "python - <<'EOF'\nimport os\nhome, out = os.path.expanduser('~/.brain'), 'out.txt'\nopen(out, 'w').write(str(os.listdir(home)))\nEOF",
           "git commit -m \"$(cat <<'EOF'\nrm -rf <H>/public-check\nEOF\n)\"", "function show { ls -la \"$1\"; }; show <H>/public-check"]
 PASSES += [
+    'T=$(pwd)/scratch; mkdir -p "$T/.brain/public-check"; BRAIN_HOME="$T/.brain" pytest -q',
+    'SHA=abc; cd ~/.brain/reviews/$SHA && echo x > review.md',
+    'N=handover; cd ~/.brain/$N && echo x > a.md',
+    'for d in handover night; do cd ~/.brain/$d && echo x > a.md; done',
+    'PR=559; cd ~/.brain/reviews/pr-$PR && echo x > note.md',
+    'SHA=abc; cd ~/.brain/reviews/$SHA && cat packet.md; cd /c/src/repo && echo x > out.txt',
+    'SHA=abc; (cd ~/.brain/reviews/$SHA && ls) > a.txt',
+    'LAB=/tmp/lab-$$; H=$LAB/.brain; mkdir -p "$H/cache"',
+    'LAB=/tmp/lab-$(date +%s); H=$LAB/.brain; mkdir -p "$H/cache" && rm -rf "$H"',
+    'T=$(mktemp -d); mkdir -p "$T/.brain/cache"; echo \'{}\' > "$T/.brain/cache/never.json"',
+    'LAB=$(mktemp -d); H=$LAB/.brain; mkdir -p "$H/cache"; echo x > $H/cache/never.json',
+    'ROOT=$(git rev-parse --show-toplevel); mkdir -p "$ROOT/.tmp/.brain/cache"',
     "find ~/.brain/reviews/stamps -name '*.json' -exec sh -c 'jq . \"$1\" > /tmp/$(basename \"$1\")' _ {} \\;",
     "python - <<'EOF'\nimport subprocess\nbody = 'The guard refuses `rm -rf ~/.brain/cache` now.'\nsubprocess.run(['gh', 'pr', 'comment', '12', '--body', body], check=True)\nEOF",
     "python - <<'EOF'\nfrom pathlib import Path\ntexts = {p: p.read_text() for p in Path('docs').rglob('*.md')}\nfor p, t in texts.items():\n    p.write_text(t.replace('~/.brain/cache', 'X'))\nEOF",
@@ -167,6 +179,26 @@ REACHES = ["cp -r dotfiles/.* ~/", "rm -rf ~/.*", "rm -rf ~/.b*", "shopt -s dotg
            "python3 - \"$(git log -1 --format=$(echo %H))\" <<'EOF'\nopen('<H>/public-check/a', 'w').write('x')\nEOF",
            "python -c \"$(cat <<'EOF'\nopen('<H>/cache/never.json', 'w').write('x')\nEOF\n)\"", "function wipe { rm -rf \"$1\"; }; wipe <H>/public-check"]
 REACHES += [
+    'f=$PWD/out/never.json; cp $f ~/.brain/cache/',
+    'f=out/$N/never.json; cp "$f" ~/.brain/cache',
+    'D=/tmp/lab-$$; f=$D/governor.json; mv $f ~/.brain/cache/',
+    'cd ~; T=$(pwd)/.brain; echo x > $T/cache/never.json',
+    'N=cache; cd ~/.brain/$N && echo x > never.json',
+    'N=stamps; cd ~/.brain/reviews/$N && echo x > a.json',
+    'for d in handover cache; do cd ~/.brain/$d && echo x > never.json; done',
+    'cd ~/.brain/$(echo cache) && echo x > never.json',
+    'cd ~/.brain/$N && echo x > never.json',
+    'N=handover; cd ~/.brain/$N && echo x > ../cache/never.json',
+    'for d in handover night; do cd ~/.brain/$d && echo x > ../cache/never.json; done',
+    'for d in handover night; do cd ~/.brain/$d && cp a.json ../cache/never.json; done',
+    'H="$(cd ~ && pwd)"; echo ok > "$H/.brain/public-check/ada/engine/abc"',
+    'H="$(cd ~ && pwd)"; cd "$H/.brain" && rm -rf public-check',
+    'H=$(echo ~); rm -rf "$H/.brain/public-check"',
+    'H=$(echo ~); rm -rf "$H/.brain"',
+    'H=$(python -c "import os; print(os.path.expanduser(\'~\'))"); cp a.json "$H/.brain/reviews/stamps/abc.json"',
+    'H=$(node -p "require(\'os\').homedir()"); echo x > "$H/.brain/cache/never.json"',
+    'U=$HOME; H=$U/.brain; C=$H/cache; echo x > $C/never.json',
+    'R=$(cat r); H=$R/.brain; echo x > $H/cache/never.json',
     "echo x > ~/.brain/reviews/$X/ada/engine/abc", "python - <<'EOF'\nfrom brain import mergetogether as m\nm.stamps(m.check([1]))\nprint('review')\nEOF",
     "echo -e '<H>/cache/never.json' | xargs rm", "cp -r out/stamps ~/.brain/reviews/$X/",
     "python - <<'EOF'\nfrom brain import review\nreview.stamp_file('a').write_text('x')\nEOF",
@@ -224,7 +256,19 @@ def test_powershell_beside_the_proofs(lab):
               f"$s = git rev-parse HEAD\nNew-Item -ItemType Directory -Force \"$HOME{sep}.brain{sep}reviews{sep}$s\"", f"gci $HOME{sep}.brain{sep}cache | % {{ $t = Join-Path out $_.Name; cp $_ $t }}",
               "Select-String -Path docs/*.md -Pattern '~/.brain/public-check' -List | ForEach-Object { (Get-Content $_.Path) -replace '~/.brain/public-check', 'X' | Set-Content $_.Path }",
               "[IO.File]::WriteAllText([io.path]::combine($HOME, '.brain', 'handover', 'x.md'), 'x')"]
+    beside += [text.replace("<s>", sep) for text in (   # the review of 547c92aa, points 0 and 9
+        "$sha = 'abc'\ncd ~<s>.brain<s>reviews<s>$sha\nSet-Content review.md x", "$S = 'C:<s>src<s>out'; $h = \"$S<s>home<s>.brain\"; Set-Content \"$h<s>config.json\" '{}'",
+        "$lab = \"$env:TEMP<s>lab\"; $h = \"$lab<s>.brain\"; New-Item -ItemType Directory -Force \"$h<s>cache\" | Out-Null",
+        "$lab = Join-Path $env:TEMP 'lab'; $h = Join-Path $lab '.brain'; New-Item -ItemType Directory -Force \"$h<s>cache\" | Out-Null",
+        "$S = 'C:<s>src<s>out'; $h = \"$S<s>home<s>.brain\"; Remove-Item -Recurse -Force $h", "$b = \"C:<s>backup\"; $d = \"$b<s>.brain\"; Copy-Item -Recurse $HOME<s>.brain<s>reviews \"$d<s>reviews\"",
+        "$h = \"$PWD<s>lab<s>.brain\"; New-Item -ItemType Directory -Force \"$h<s>cache\" | Out-Null")]
     assert _wrong("PowerShell", beside, work, False) == []
+    home = [text.replace("<s>", sep) for given in ("[Environment]::GetFolderPath('UserProfile')", "(Resolve-Path ~).Path", "(Get-Item $HOME).FullName", "$env:USERPROFILE") for text in (
+        f"$h = {given}; Set-Content \"$h<s>.brain<s>cache<s>never.json\" x", f"$h = {given}; Remove-Item -Recurse \"$h<s>.brain<s>public-check\"",
+        f"$h = {given}; [IO.File]::WriteAllText(\"$h<s>.brain<s>cache<s>never.json\", 'x')", f"$h = {given}; cd \"$h<s>.brain\"; Remove-Item -Recurse public-check",
+        f"$u = {given}; $h = \"$u<s>.brain\"; $c = \"$h<s>cache\"; Set-Content \"$c<s>never.json\" x")]
+    home += [text.replace("<s>", sep) for text in ("$h = \"$x<s>.brain\"; Set-Content \"$h<s>cache<s>never.json\" x", "cd ~<s>.brain; $h = \"$PWD<s>cache\"; Set-Content \"$h<s>never.json\" x", "$f = \"$PWD<s>out<s>never.json\"; Copy-Item $f ~<s>.brain<s>cache")]
+    assert _wrong("PowerShell", home, work, True) == []
     assert _wrong("PowerShell", [f"$s = git rev-parse HEAD\nSet-Content \"$HOME{sep}.brain{sep}reviews{sep}$s{sep}a.json\" x"], work, True) == []
 
 
@@ -244,6 +288,10 @@ def test_a_long_code_is_followed_in_time_or_refused(lab):
         t = time.process_time()
         assert _wrong("Bash", [f"python - <<'EOF'\n{code}\nEOF".replace("<H>", lab.as_posix())], str(lab.parent.parent / "work"), want) == []
         assert time.process_time() - t < 6
+    url = "https://$RELEASE_HOST/$REPO_OWNER/$REPO_NAME/$RELEASE_TAG/$TOOL_NAME-$TOOL_VERSION-$PLATFORM.tar.gz?raw=1"
+    t = time.process_time()
+    assert _wrong("Bash", [f'URL="{url}"; ls "$BRAIN_HOME"; curl -L "$URL" -o $URL'], str(lab.parent.parent / "work"), False) == []
+    assert time.process_time() - t < 2
 
 
 def test_a_refusal_says_whether_it_read_the_target(lab):

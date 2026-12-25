@@ -4,6 +4,7 @@ commands alone. Every call here is only judged, never run, on the temporary BRAI
 
 import json
 import os
+import re
 import subprocess
 
 import pytest
@@ -585,6 +586,24 @@ def test_what_is_kept_is_what_the_engine_reads(home):
     src = "".join((paths.Path(m.__file__)).read_text(encoding="utf-8") for m in (governor, privatetext))
     for name in ("governor.json", "governor-app.json", "private-text.json"):
         assert f'"{name}"' in src and name in stamppaths.CACHE
+
+
+def test_guard_sh_holds_to_the_bash_of_macos():
+    """/bin/bash is 3.2 there: it has no ${x,,} nor ${x^^}, and drops the line that holds one."""
+    text = (PLUGIN / "hooks" / "guard.sh").read_text(encoding="utf-8")
+    assert re.findall(r"\$\{\w+(?:,,?|\^\^?)\}", text) == []
+
+
+@pytest.mark.parametrize("command,near", [("RM ~/.BRAIN/Public-Check/a", True), ("rm ~/.brain/cache/NEVER.json", True), ("echo x > /X/Engine-Home/cache/y", True), ("rm out/a.txt", False)])
+def test_guard_sh_reads_a_proof_in_any_case(tmp_path, command, near):
+    """What proof_near and proof_write say, sourced, of a call in capitals."""
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    call = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/x"})
+    script = f". '{(PLUGIN / 'hooks' / 'guard.sh').as_posix()}'; proof_near \"$1\" && echo near; proof_write shell \"$1\" && echo write; [[ A == a ]] && echo caseless; true"
+    out = subprocess.run([sh, "-c", script, "_", call], capture_output=True, text=True, env={**os.environ, "BRAIN_HOME": "/x/engine-home/"}, timeout=60).stdout.split()
+    assert out == (["near", "write"] if near else [])
 
 
 def test_a_long_call_costs_little(work, home):
