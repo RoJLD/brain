@@ -88,7 +88,8 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
    gated: its repo must be the worktree's `origin` and its branch the one the worktree was on, both as they were before the
    night's first session (queue the lot with its worktree on its branch), never a fork's; its head must be a commit of that branch
    made since then; any other is held ("not the lot's"), as is each PR of a lot whose
-   worktree changed between the night's start and its own (two lots on one worktree: the second's). A PR the lot
+   worktree changed between the night's start and its own (two lots on one worktree: the second's). A
+   lot that was not ready when the night began does not run, even made ready since. A PR the lot
    merged itself, against its brief, is flagged in the digest with its one-way-door check, and a door found there
    stops the night. Held for the morning, whatever `night.merge` says, when its repo is not in `night.repos` (the
    repos the standing authorization covers without conditions the night cannot check; none by default), when its lot

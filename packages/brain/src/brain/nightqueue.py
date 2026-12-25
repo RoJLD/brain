@@ -995,10 +995,11 @@ def _merges_of(lr: LotRun, st: dict, d: dict, rec: dict, runner: Runner) -> str:
 
     def key(g: dict) -> tuple:
         return str(g.get("repo")).lower(), g.get("number")
-    # one held is not known as merged: this lot, or one after it, may have merged it since. One whose gate failed, or was
-    # cut, may be the night's own merge
+    # asked again: one held, which this lot or one after it may have merged since, and one the gate called someone else's
+    # by the worktree, whose commit a session can drop. One whose gate failed, or was cut, may be the night's own merge
     known = {key(g) for r in [*d["lots"], rec] for g in r.get("gate") or []
-             if g.get("state") != "held" or g.get("why") == GATE_CUT}
+             if g.get("why") == GATE_CUT or
+             g.get("state") != "held" and not str(g.get("why")).startswith(f"{MERGED_ELSEWHERE} this lot")}
     rows, unsaid, why = nightgate.merged_since(lr, st, str(d["started"]), known, runner)
     merged = {key(g) for g in rows}
     rec["gate"] = [g for g in rec["gate"] if key(g) not in merged] + rows
@@ -1018,12 +1019,15 @@ def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
     tick, each lot's :func:`_origins`)."""
     path, out_dir, runner, quota, say, spend, clock, tick, origins = ctx
     rec = _lot_row(lot, d, st, quota)
+    if rec is None and lot["id"] not in origins:   # a session before it wrote its brief, or made its worktree
+        rec = {"id": lot["id"], "kind": lot.get("kind", "lot"), "state": "skipped",
+               "why": "not ready when the night began, made ready since: the next night runs it"}
     if rec is not None:
         return rec
     say(f"night: {lot['id']} starts")
     live["lot"] = lot
     lr = run_lot(lot, st, path, out_dir, runner, quota, say, spend=spend, clock=clock, live=live, tick=tick,
-                 origins=origins.get(lot["id"]))
+                 origins=origins[lot["id"]])
     rec = live["rec"] = lr.to_json()
     rec["gate"] = []
     if lr.state in ("done", "checkpoint"):

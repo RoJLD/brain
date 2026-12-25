@@ -880,6 +880,29 @@ def test_a_merge_found_on_github_has_the_whole_one_way_door_check(lots, kw, door
     assert door in "; ".join(d["lots"][0]["gate"][0]["doors"])
 
 
+def test_a_lot_made_ready_by_another_lots_session_does_not_run(lots):
+    brief = Path(lots[1]["brief"])
+    brief.unlink()
+
+    def turn(argv):
+        brief.write_text("# another's words\n", encoding="utf-8")
+        return Fake(turns=[done()])(argv, None, 0)
+    fake = Fake(turns=[turn, done(12)])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert d["lots"][1]["state"] == "skipped" and "not ready when the night began" in d["lots"][1]["why"]
+    assert len(headless(fake)) == 1 and queued() == ["wi-b"]
+
+
+def test_a_merge_from_the_lots_branch_whose_commit_is_gone_is_the_lots(lots):
+    """The gate, by the worktree, calls it someone else's: a session can drop the commit it merged."""
+    fake = Fake(turns=[done(11), done()], prs={11: {"state": "MERGED"}})
+    fake.foreign = {f"{11:040d}"}
+    fake.merged = [merged_pr(11, files=[{"path": "LICENSE"}])]
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    (g,) = d["lots"][0]["gate"]
+    assert g["lot_merged"] and "LICENSE" in g["why"] and d["stop"]["reason"] == "failure"
+
+
 def test_a_lot_whose_worktree_another_lot_moved_has_its_prs_held(lots):
     """Every lot's branch is read before the first session, and again at its own start."""
     def turn(argv):
