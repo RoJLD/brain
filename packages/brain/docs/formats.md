@@ -850,11 +850,20 @@ it). The states are the text's:
   | `true` | it passed (always so for `OK` and `STALE`); the connection was refused, at its own address or at the one it redirects to; an HTTP error was answered; the command ended with an error of its own |
   | `false` | nothing was asked: its tool or its folder is missing (a shell's 126 and 127 too), its address cannot be asked, its bundle is not applied; or no answer came that could be read: none in time, the connection closed or reset, something else than HTTP, a certificate refused, the command killed |
 
+  An `OK` row means « it runs », never « it is up to date »: a stack whose containers could not be compared with its
+  compose file is `OK` too, `known` `true` (it answered), its `why` saying what failed. A reader does not learn that it
+  was not compared by matching the text of `why`, which is prose and may hold an address or a path; if a reader needs
+  it as data, that is an additive key, asked for then.
+
   The first check that does not pass decides, in the order declared (the addresses, then the command), and the others are
   not asked. No answer in time is `false` though the check ran: a stopped local service refuses the connection, at once
   on Linux and after about two seconds on Windows, within the three an address is given, so a silence tells a slow or
   stuck stack sooner than a stopped one. A command's own error is taken at its word: a `health.cmd` that also fails for
-  another reason (no right on Docker's socket) reads as a fault.
+  another reason (no right on Docker's socket) reads as a fault, and so does a wrapper's own code for a time out or a
+  kill (`timeout`'s 124, a shell's 128 and more, `curl`'s 28): only the shell's 126 and 127 (cmd.exe's 9009) say that
+  nothing ran. A refusal met through a redirect to another scheme is read as one where Python keeps it as the cause
+  (3.14 does). A host with two addresses (`localhost` on IPv4 and IPv6) is read by the last one tried: a stack stuck
+  on the first, with nothing listening on the second, reads as refused.
 - **What is not known never reads as running.** A check that raises is `DOWN` with its reason, and so is one still
   waiting after a minute (`brain.stacks.READ_LIMIT`); the other stacks keep their rows. The text has no such net: there,
   an answer that is not HTTP or a missing folder still stops the whole command. A reader treats a stack without a row,
@@ -865,19 +874,27 @@ it). The states are the text's:
   this `machine` does not hold, or the registry does not load their entry (`brain check --all` names its fault). A
   stack declared in the registry itself keeps its row, its project cloned here or not. The code index and the machine's
   own checks (`vault`, `spool`, `session-archive`, `ipc`, `branches`, the graph adapters) are not stacks: they are not
-  run, `--all` included, and one named with `--json` is refused (exit 2). A named stack is read alone: its dependencies
-  are not checked, as the text does.
+  run, `--all` included, and one named with `--json` is refused (exit 2). A named stack's dependencies are checked as
+  the text checks them: an unknown one or a cycle is exit 2.
 - **The personal sphere** (LIFE-3, the rule of `brain serve` and `brain graphs --all`: `brain.scopes.personal_sphere`)
   is left out, whatever the scope: what reads a document is not always the owner (a build keeps it in a file, an
-  agent's session runs it). A project of it has no row, its stacks file is not even read (an error in it stops nothing
-  and says nothing), and `left_out` names it with one fixed reason, `brain.stacks.PERSONAL`: no stack's name, state or
-  detail. `--project` with such a project gives no row and that line; one of its stacks named is an unknown stack
-  (exit 2). `brain health`, in the owner's own terminal, still reads every sphere.
+  agent's session runs it). Its tree is built over the registry the stacks are read from, and it fails closed: a
+  project whose place it cannot tell, or that it does not hold, counts as personal. A project of it has no row, its
+  stacks are never checked, and `left_out` names it with one fixed reason, `brain.stacks.PERSONAL`: no stack's name,
+  state or detail, nor what else is the matter with its entry. Its declarations still count, unseen, where the text
+  counts them: a stack it brings into this machine's profile is not `OFF`, and a dependency on one of its stacks is no
+  error. A declaration of it that does not load stops nothing and is said nowhere, and a stack name it shares with
+  another project is no error here. `--project` with such a project gives no row and that line, its entry not looked
+  up; a stack named with it, or one of its stacks named alone, is refused (exit 2). Whether a name is a graph adapter's
+  is told by the stacks the document reads. `brain health`, in the owner's own terminal, still reads every sphere.
 - **Its exit codes** are the text's for the stacks it gives a row: 0 when every one is `OK` or `OFF`, 1 when one is
   `DOWN` or `STALE` (the document is there), 2 when there is no document (no registry, one that cannot be read, an
   unknown stack or project): stdout is then empty and stderr says why. Where the text stops on such a registry with a
   traceback, or reads a missing one as no stack declared, `--json` exits 2; a stack of the personal sphere that is down
-  sets the text's exit code, never the document's. An empty stdout is no reading, whatever the exit code.
+  sets the text's exit code, never the document's. One case is outside `brain health`: before any command, `brain`
+  itself reads the registry to resolve `--project` (and, when config.json names no owner, to name its store), and a
+  registry it cannot parse stops it there with a traceback, exit 1 and an empty stdout, as for every command. So a
+  reader trusts stdout, never the exit code alone: an empty stdout is no reading, whatever the exit code.
 - **What `why` may hold**: a local address, a path, a line of a command's output. It is for a person, never parsed; a
   line that looks like a secret is dropped (`brain.secretscan`), and a reader that publishes leaves `why` out.
 

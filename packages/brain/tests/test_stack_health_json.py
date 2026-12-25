@@ -294,6 +294,27 @@ def test_only_a_refusal_is_a_verdict_among_the_connection_errors(monkeypatch, re
     assert why and isinstance(why, stacks.Untold) is not known
 
 
+def _wrapped(outer: Exception, cause: BaseException | None, context: BaseException | None = None) -> Exception:
+    outer.__cause__, outer.__context__ = cause, context
+    return outer
+
+
+@pytest.mark.parametrize("exc, known", [
+    # a redirect to ftp:// whose port refuses: urllib says « ftp error: ... », raised from the refusal
+    (_wrapped(urllib.error.URLError("ftp error: [Errno 111] Connection refused"), ConnectionRefusedError(111, "r")),
+     True),
+    # a refusal only met on the way, while another error is the answer (two addresses tried): not a verdict
+    (_wrapped(urllib.error.URLError(TimeoutError("timed out")), None, ConnectionRefusedError(111, "r")), False),
+    (_wrapped(urllib.error.URLError("ftp error: timed out"), TimeoutError("timed out")), False)])
+def test_a_refusal_is_read_where_it_was_raised_from(monkeypatch, exc, known):
+    class Opener:
+        def open(self, url, timeout):
+            raise exc
+    monkeypatch.setattr(stacks.urllib.request, "build_opener", lambda *handlers: Opener())
+    why = stacks._probe_url("http://127.0.0.1:1/", 1)
+    assert why and isinstance(why, stacks.Untold) is not known
+
+
 def test_the_first_check_that_does_not_pass_decides(tmp_path, monkeypatch, capsys):
     """As the text: the order declared, the rest not asked; a silence first is not known, though the next refuses."""
     _registry(tmp_path, monkeypatch, text=f"lab: {{root: '{tmp_path.as_posix()}', stacks: {{"
@@ -350,6 +371,7 @@ def test_the_scope_says_what_was_asked(tmp_path, monkeypatch, capsys, brain_home
 
 def test_one_project_s_document_holds_its_stacks_alone(tmp_path, monkeypatch, capsys):
     _registry(tmp_path, monkeypatch, "bare: {root: x}\n")
+    monkeypatch.setattr(stacks.Stack, "watch", True)   # every stack watched: bare's document still holds none of them
     Fake(monkeypatch, up={"docker"})
     rc, doc = _json(capsys, "--project", "infra")   # app's stack is down: not infra's exit code
     assert rc == 0 and (doc["scope"], _states(doc)) == ("project", {"docker": "OK"})
@@ -446,20 +468,24 @@ def test_the_text_still_reads_every_sphere(tmp_path, monkeypatch, capsys):
     assert (rc, doc["stacks"], doc["left_out"]) == (0, [], [{"project": "life", "why": stacks.PERSONAL}])
 
 
-def test_a_stacks_file_of_the_personal_sphere_is_never_read_so_its_error_says_nothing(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("text", ["safe-of-aunt-ida: {start: [open\n", "- safe-of-aunt-ida\n", None])
+def test_a_stacks_file_of_the_personal_sphere_that_does_not_load_stops_nothing_and_says_nothing(tmp_path, monkeypatch,
+                                                                                                capsys, text):
     _sphere(tmp_path, monkeypatch, PERSONAL_VAULT)
     ops = tmp_path / "vault" / "ops"
     ops.mkdir(parents=True)
-    (ops / "stacks.yaml").write_text("safe-of-aunt-ida: {start: [open\n", encoding="utf-8")
+    if text is not None:
+        (ops / "stacks.yaml").write_text(text, encoding="utf-8")
     Fake(monkeypatch, up={"docker", "gitnexus"})
-    rc = cli.main(["health", "--all", "--json"])
-    out, err = capsys.readouterr()
-    doc = json.loads(out)
-    assert rc == 0 and err == "" and _states(doc) == {"docker": "OK", "gitnexus": "OK"}
-    assert doc["left_out"] == [{"project": "vault", "why": stacks.PERSONAL}]
-    assert not re.search(r"aunt|ops|stacks\.yaml|confidential|does not load", out)
+    for argv in (["--all"], ["gitnexus"], ["--project", "vault"]):
+        rc = cli.main(["health", *argv, "--json"])
+        out, err = capsys.readouterr()
+        doc = json.loads(out)
+        assert rc == 0 and err == "" and set(_states(doc)) <= {"docker", "gitnexus"}
+        assert doc["left_out"] == [{"project": "vault", "why": stacks.PERSONAL}]
+        assert not re.search(r"aunt|ops|stacks\.yaml|confidential|does not load|not found", out)
     assert cli.main(["health", "--all"]) == 2   # the text reads it, and stops on it, as before
-    assert "vault: stacks file" in capsys.readouterr().err
+    assert "vault: stacks" in capsys.readouterr().err
 
 
 def test_a_stack_of_the_personal_sphere_named_is_unknown_to_the_document(tmp_path, monkeypatch, capsys):
@@ -468,19 +494,109 @@ def test_a_stack_of_the_personal_sphere_named_is_unknown_to_the_document(tmp_pat
     assert cli.main(["health", "kettle", "--json"]) == 2
     out, err = capsys.readouterr()
     assert out == "" and "unknown stack(s) kettle (declared: docker, gitnexus)" in err   # its siblings never named
+    for name in ("kettle", "gitnexus", "nothing-here"):   # with --project of the sphere, any name is refused
+        assert cli.main(["health", "--project", "life", name, "--json"]) == 2
+        out, err = capsys.readouterr()
+        assert out == "" and "--json reads no stack of life, of the personal sphere" in err
 
 
-def test_a_dependency_on_the_personal_sphere_costs_its_dependant_nothing(tmp_path, monkeypatch, capsys):
-    """The document reads what is named, never the stacks it needs: one of them in the personal sphere is no error."""
+def test_a_dependency_on_the_personal_sphere_is_checked_as_the_text_checks_it(tmp_path, monkeypatch, capsys):
+    """A named stack's dependencies are checked over every declaration, the personal sphere's unseen, as the text
+    does: one of the sphere is no error, an unknown one or a cycle is, in the words of the stacks read."""
     toaster = "toast:\n  root: {tmp}/toast\n  stacks:\n    toaster: {{start: [t], health: {{cmd: [t-check]}}, " \
-              "depends_on: [kettle]}}\n"
+              "depends_on: [kettle]}}\n    bread: {{start: [t], health: {{cmd: [t-check]}}, depends_on: [flour]}}\n" \
+              "    egg: {{start: [t], health: {{cmd: [t-check]}}, depends_on: [hen]}}\n" \
+              "    hen: {{start: [t], health: {{cmd: [t-check]}}, depends_on: [egg]}}\n"
     _sphere(tmp_path, monkeypatch, PERSONAL_LIFE, toaster)
     Fake(monkeypatch, up={"docker", "gitnexus"})
     rc, doc = _json(capsys, "toaster")
     assert rc == 0 and _states(doc) == {"toaster": "OK"} and _known(doc) == {"toaster": True}
     assert cli.main(["health", "toaster"]) == 0 and capsys.readouterr().out == "toaster OK\n"   # the text, as before
-    assert cli.main(["health", "toaster", "--json"]) == 0 and "kettle" not in capsys.readouterr().out
+    for name, why in (("bread", "depends on unknown stack 'flour'"), ("egg", "dependency cycle: egg -> hen -> egg")):
+        assert cli.main(["health", name]) == 2 and why in capsys.readouterr().err   # the text
+        assert cli.main(["health", name, "--json"]) == 2   # the document, the same
+        out, err = capsys.readouterr()
+        assert out == "" and why in err
     assert cli.main(["health", "nothing-here", "--json"]) == 2 and capsys.readouterr().out == ""
+
+
+def test_a_stack_the_personal_sphere_brings_into_the_profile_keeps_the_text_s_state(tmp_path, monkeypatch, capsys):
+    """kettle, in the profile, needs docker: the text reads docker DOWN, not OFF, and so does the document."""
+    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE.replace("watch: true", "depends_on: [docker], watch: true"))
+    Fake(monkeypatch, up={"gitnexus"})
+    on_by_kettle = lambda root, reg: {n: "outside this machine's profile" for n in reg   # noqa: E731
+                                      if n == "docker" and "kettle" not in reg}
+    monkeypatch.setattr(stacks, "profile_off", lambda reg, root=None: on_by_kettle(root, reg))
+    assert cli.main(["health", "docker"]) == 1 and capsys.readouterr().out.startswith("docker DOWN")
+    rc, doc = _json(capsys, "--all")
+    assert rc == 1 and _states(doc) == {"docker": "DOWN", "gitnexus": "OK"}
+    assert "kettle" not in json.dumps(doc)
+
+
+def test_the_sphere_is_that_of_the_registry_the_stacks_come_from(tmp_path, monkeypatch, capsys):
+    """No --root: the configuration's folder holds an older registry without life, the pointer names the one with it.
+    The tree is built over the registry the stacks are read from, and a project it does not hold fails closed."""
+    from brain import paths
+    brain, older = tmp_path / "brain", tmp_path / "older"
+    for d in (brain, older):
+        d.mkdir()
+        (d / "config.json").write_text("{}\n", encoding="utf-8")
+    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE)
+    (brain / "projects.yaml").write_text((tmp_path / "projects.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (older / "projects.yaml").write_text("infra: {root: x}\n", encoding="utf-8")
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    monkeypatch.setenv("BRAIN_CONFIG", str(older / "config.json"))
+    paths.brain_home().mkdir(parents=True, exist_ok=True)
+    (paths.brain_home() / "personal.json").write_text(json.dumps({"root": str(brain)}), encoding="utf-8")
+    assert projects.registry_file() == brain / "projects.yaml"
+    Fake(monkeypatch, up={"docker", "gitnexus"}, fail={"kettle-check": (1, "the kettle is cold")})
+    assert stacks.hidden() == {"life"}
+    rc, doc = _json(capsys, "--all")
+    assert rc == 0 and "kettle" not in _states(doc) and doc["left_out"] == [{"project": "life", "why": stacks.PERSONAL}]
+
+
+def test_a_project_the_scope_tree_cannot_place_fails_closed(tmp_path, monkeypatch, capsys):
+    """A parent nothing declares: its place is unknown, so it counts as personal (brain.scopes.personal)."""
+    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE.replace("parent: personal", "parent: nowhere-declared"))
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    rc, doc = _json(capsys, "--all")
+    assert rc == 0 and set(_states(doc)) == {"docker", "gitnexus"}
+    assert doc["left_out"] == [{"project": "life", "why": stacks.PERSONAL}]
+
+
+def test_a_project_of_the_personal_sphere_is_named_by_the_fixed_line_whatever_else_holds(tmp_path, monkeypatch,
+                                                                                         capsys):
+    """Its root not on this machine, its entry not loaded: only the fixed line, never what is the matter with it."""
+    far = "far: {{root: {tmp}/not-cloned, parent: personal, stacks: ops/stacks.yaml}}\n"
+    typo = "typo: {{root: t, parent: personal, access: raed, stacks: {{one: {{start: [a], health: {{cmd: [b]}}}}}}}}\n"
+    _sphere(tmp_path, monkeypatch, far, typo)
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    rc, doc = _json(capsys, "--all")
+    assert rc == 0 and doc["left_out"] == [{"project": n, "why": stacks.PERSONAL} for n in ("far", "typo")]
+    for name in ("far", "typo"):   # --project of it: not looked up, so nothing of its entry is said
+        rc = cli.main(["health", "--project", name, "--json"])
+        out, err = capsys.readouterr()
+        assert (rc, err) == (0, "") and json.loads(out)["left_out"] == [{"project": name, "why": stacks.PERSONAL}]
+
+
+def test_a_name_is_an_adapter_s_by_the_stacks_the_document_reads(tmp_path, monkeypatch, capsys):
+    """Whether a name is a graph adapter's is told by the stacks read, so the personal sphere's file changes nothing."""
+    from brain import graphadapters
+    _sphere(tmp_path, monkeypatch, PERSONAL_VAULT)
+    seen = []
+    monkeypatch.setattr(graphadapters, "names", lambda root, read=None: seen.append(read) or {graphadapters.CHECK})
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    assert _json(capsys, "gitnexus")[0] == 0
+    assert [set(r) for r in seen] == [{"docker", "gitnexus"}]   # the vault's stacks file, missing, was never asked
+
+
+def test_a_why_of_left_out_passes_the_secret_scan(tmp_path, monkeypatch, capsys):
+    token = "ghp_" + "a1B2" * 9   # the shape of a key, made up: gitleaks:allow
+    _registry(tmp_path, monkeypatch, f"odd: {{root: o, access: {token}, stacks: {{one: {{start: [a], health: "
+              "{cmd: [b]}}}}\n")
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    rc, doc = _json(capsys, "--all")
+    assert rc == 0 and [p["project"] for p in doc["left_out"]] == ["odd"] and token not in json.dumps(doc)
 
 
 def test_the_profile_is_the_asked_root_s(tmp_path, monkeypatch, capsys):
@@ -493,8 +609,21 @@ def test_the_profile_is_the_asked_root_s(tmp_path, monkeypatch, capsys):
 
 
 def test_a_time_is_utc_and_the_wait_for_one_check_is_the_minute_the_page_says():
+    import time
     from datetime import datetime, timedelta, timezone
-    at = datetime.strptime(stacks._now(), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    was = os.environ.get("TZ")
+    if hasattr(time, "tzset"):   # a zone far from UTC, so that a local time labelled Z is caught on a UTC runner
+        os.environ["TZ"] = "UTC-09:30"
+        time.tzset()
+    try:
+        at = datetime.strptime(stacks._now(), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    finally:
+        if was is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = was
+        if hasattr(time, "tzset"):
+            time.tzset()
     assert abs(datetime.now(timezone.utc) - at) < timedelta(seconds=30)
     assert stacks.READ_LIMIT == 60
 

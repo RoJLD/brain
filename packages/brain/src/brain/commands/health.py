@@ -48,8 +48,9 @@ USAGE = """\
                                   pass is never OK. Stacks only: the code index and the machine's own checks (vault,
                                   spool, session-archive, ipc, branches, adapters) are not run and not in it, nor in
                                   its exit code: 0 every stack OK or OFF, 1 one DOWN or STALE, 2 no document. The
-                                  personal sphere's stacks are never read: their project is in left_out, by one fixed
-                                  reason (brain health without --json, in the owner's own terminal, reads them)
+                                  personal sphere's stacks are never checked nor shown: their project is in left_out,
+                                  by one fixed reason (brain health without --json, in the owner's own terminal,
+                                  reads them)
 """
 
 # The machine's own checks, each named by its CHECK and run with --all: health(cfg, named=...) -> exit code.
@@ -63,8 +64,10 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
     --all, the session archive's last run when session-archive is named or with --all, the local services'
     loopback and token when ipc is named or with --all, the unmerged idle branches (brain.branches) when branches is
     named or with --all, the graph adapters' declarations (brain.graphadapters) when one is named, adapters is
-    named, or with --all. ``--json``: the stacks alone, as one document (brain.stacks.reading)."""
-    adapters = [n for n in args.stacks if n in graphadapters.names(root)] if args.stacks else []
+    named, or with --all. ``--json``: the stacks alone, as one document (brain.stacks.reading); a name is read as an
+    adapter's by the stacks the document reads, never by the personal sphere's."""
+    read = stacks.load(root, stacks.hidden(root)) if args.json and args.stacks else None
+    adapters = [n for n in args.stacks if n in graphadapters.names(root, read)] if args.stacks else []
     names = [n for n in args.stacks if n not in (codeindex.CHECK, branches.CHECK,
                                                  *(m.CHECK for m in MACHINE_CHECKS), *adapters)]
     if args.json:
@@ -88,9 +91,10 @@ def cmd_health(args, root: Path | None, project: str | None) -> int:
 
 def _document(args, root: Path | None) -> int:
     """``--json``: whatever keeps the document from being printed (a registry that cannot be parsed, an unknown
-    project) is said on stderr and exits 2, so that 1 always comes with a document."""
+    project) is said on stderr and exits 2, so that 1 always comes with a document. A project of the personal sphere
+    is not looked up: whatever the registry says of it stays out (brain.stacks.hidden)."""
     try:
-        if args.project:
+        if args.project and args.project not in stacks.hidden(root):
             projects.get(args.project, root)
         return cmd_health(args, root, args.project)
     except (Exception, SystemExit) as exc:  # noqa: BLE001 - no document, whatever the reason: said, never a verdict

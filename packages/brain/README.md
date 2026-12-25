@@ -1081,7 +1081,7 @@ brain health jsonld | adapters                 # a graph adapter's declaration (
                                                # knowledge.adapters) against this machine: its requirements, its
                                                # fallback, its state folder (docs/tiers.md)
 brain health [STACK]... [--all] --json         # the stacks' states as data (OK, DOWN, STALE, OFF), known or not, why
-                                               # and when read; starts nothing, reads no stack of the personal
+                                               # and when read; starts nothing, shows no stack of the personal
                                                # sphere (docs/formats.md, « Out: the stacks' health »)
 brain item show ID [--history] [--json]        # its organ (its module, by hand or derived from its links), props in
                                                # full, edges both ways, the ids its props name, its blockers,
