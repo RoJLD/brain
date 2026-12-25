@@ -37,6 +37,7 @@ from .stamppaths import (
     absolute,
     concerns,
     engine,
+    home_rx,
     text_kind,
     top,
 )
@@ -268,8 +269,10 @@ class Call:
         sure = not re.search(r"(?i)\bpop(?:d|-location)\b|\|\||[({]\s*(?:cd|chdir|pushd|sl|(?:set|push)-location)\b", text)
 
         def there(word: str) -> str:
-            self.went.append((self, _spelled(word)))
-            return f"__there{len(self.went) - 1}" + "/_" * _STEPS
+            went = (self, _spelled(word))
+            if went not in self.went:   # cd "$S", ten times over: one folder
+                self.went.append(went)
+            return f"__there{self.went.index(went)}" + "/_" * _STEPS
 
         def goes(m: re.Match) -> str:
             nonlocal sure
@@ -314,7 +317,8 @@ class Call:
                 d = absolute((m[1] or "~").strip("'\""), d)
                 out.append(d)
             self.memo["folders"] = list(dict.fromkeys(out))[:40]
-        return [d for d in self.memo["folders"] if not (m := _THERE.fullmatch(d)) or int(m[2]) not in self.busy]
+        # one whose name comes from another ($S/a, S being $PWD), two deep: past it, those the call writes out
+        return [d for d in self.memo["folders"] if not (m := _THERE.fullmatch(d)) or len(self.busy) < 2 and int(m[2]) not in self.busy]
 
     # the gate
 
@@ -323,11 +327,17 @@ class Call:
         in or a word of it is one, whatever the spelling, or it names the engine's writer of a stamp."""
         if self.given or any(map(concerns, {self.command, self.text})) or engine(self.command):
             return True
-        if any(self.path_kind(d) >= HOLDER for d in {d for _, d, *_ in [*self.acts, *self.cmds]}):
+        if any(self._leads(d, HOLDER) for d in {d for _, d, *_ in [*self.acts, *self.cmds]}):
             return True
         if _CWD in self.text and any(map(self.home.inside, self._folders())):   # T=$PWD/.. run in ~/.brain/handover
             return True
         return any(self._near_words(words, d) for words, d, *_ in [*self.acts, *self.cmds])
+
+    def _leads(self, path: str, floor: int) -> bool:
+        """Whether a path is a proof or a holder. One no one can read (cd "$1" in a function) is no sign of the home by itself: only
+        in a call that names it, or runs in it, or that a call near it nests."""
+        kind = self.path_kind(path)
+        return kind >= floor and (kind != UNREAD or self.over is not None or bool(home_rx().search(self.command)) or self.home.inside(self.cwd))
 
     def _near_words(self, words: list[str], d: str) -> bool:
         prog = g._prog(words[0])
@@ -336,7 +346,7 @@ class Call:
             if len(w) > 1024 or "\n" in w or "://" in w or not re.search(r"[\\/~:]", w):
                 continue
             for path in self._static(w, d):
-                if self.path_kind(path) >= floor:
+                if self._leads(path, floor):
                     return True
         return False
 

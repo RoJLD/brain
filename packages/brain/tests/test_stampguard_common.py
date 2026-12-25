@@ -237,6 +237,7 @@ REACHES += [
     'pushd ~; pushd /tmp; pushd; rm -rf .brain/cache',
     'cd /c/src; pushd ~; popd; cd -; rm -rf .brain/cache',   # a way back that is not sure: what spells .brain is unread
     'cd ~; cd /tmp; (cd /c/src && ls); cd -; rm -rf .brain/cache',
+    'pushd ~/.brain/tmp-$$; rm -rf ../cache; popd',
     "cd ~/.brain/handover && python -c \"import os; os.system('echo x>../cache/never.json')\"",
     "cd ~/.brain/handover && python -c \"import os; os.system('rm ../cache/never.json')\"",
     'cd; echo x > .brain/cache/never.json',
@@ -371,6 +372,22 @@ def test_a_repository_s_top_is_the_folder_that_holds_its_git(lab):
     assert _wrong("Bash", calls, str(work), False) == []
 
 
+def test_a_folder_no_one_can_read_is_no_sign_of_the_home(lab):
+    """A function that goes to its "$1" is an everyday script: it is judged when the call names the home, or runs in it."""
+    work = str(lab.parent.parent / "work")
+    calls = ['go() { r=$1; git clone -q https://example.org/$r.git $r; git -C $r fetch -q; }; go a; go b',
+             'build() { D="$1"; rm -rf "$D"; mkdir -p "$D"; cd "$D"; echo x > docs/base.json; }; build /tmp/a',
+             'run() { d=$1; (cd $d && pytest -q > ../out_$d.txt 2>&1); }; run a',
+             '. ./env.sh; cd $W; run() { name=$1; pytest -q > $TMPDIR/../run/$name.log; }; run a',
+             'each() { cd "$1" && mkdir -p cache && echo x > cache/a.json; }; each /tmp/a']
+    assert _wrong("Bash", calls, work, False) == []
+    held = ["cd ~/.brain/$N && bash -c 'echo x > never.json'",
+            'f() { cd "$1"; echo x > never.json; }; f ~/.brain/cache']
+    assert _wrong("Bash", held, work, True) == []
+    assert _wrong("Bash", ['cd ../$X && echo x > never.json', 'f() { cd "$1"; echo x > never.json; }; f ../cache'], str(lab / "handover"), True) == []
+    assert _wrong("Bash", ["cd $X && echo x > out.txt"], str(lab / "handover"), False) == []
+
+
 def test_a_cd_back_to_a_folder_whose_name_wants_quotes(lab):
     odd = lab.parent.parent / "R&D (x) work"
     odd.mkdir()
@@ -398,6 +415,16 @@ def test_a_long_code_is_followed_in_time_or_refused(lab):
     t = time.process_time()
     assert _wrong("Bash", [f'URL="{url}"; ls "$BRAIN_HOME"; curl -L "$URL" -o $URL'], str(lab.parent.parent / "work"), False) == []
     assert time.process_time() - t < 2
+
+
+def test_folders_named_from_one_another_are_followed_in_time(lab):
+    """S=$PWD, then cd "$S/a", cd "$S"... many times over: each folder may be any of the others."""
+    import time
+    steps = "\n".join(f'cd "$S/x{k}"; git commit -qm x{k}; cd "$S"; echo x > out{k}.txt' for k in range(25))
+    for want, last in ((False, "ls"), (False, "ls ~/.brain/cache"), (True, "echo x > ~/.brain/cache/never.json")):
+        t = time.process_time()
+        assert _wrong("Bash", [f'S="$PWD"\n{steps}\n{last}'], str(lab.parent.parent / "work"), want) == []
+        assert time.process_time() - t < 6
 
 
 def test_a_refusal_says_whether_it_read_the_target(lab):
