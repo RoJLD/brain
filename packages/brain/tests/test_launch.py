@@ -426,8 +426,11 @@ def test_an_answer_given_to_nobody_is_no_login(box, entry, platform, helper):
 @pytest.mark.parametrize("user, state, clones", [
     ((0, NO_EXPIRY, ""), "done", True),                                                    # a token with no expiry
     ((1, NO_EXPIRY.replace("200 OK", "403 Forbidden"), "gh: (HTTP 403)"), "done", True),   # an app's token: somebody
+    # the hour's anonymous requests are spent: nobody is refused so too
+    ((1, NO_EXPIRY.replace("200 OK", "403 Forbidden").replace("\n\n", "\nX-Ratelimit-Remaining: 0\n\n", 1),
+      "gh: API rate limit exceeded (HTTP 403)"), "unknown", False),
     ((1, NO_EXPIRY.replace("200 OK", "502 Bad Gateway"), "gh: (HTTP 502)"), "unknown", False),
-    (None, "unknown", False)], ids=["token", "app", "502", "slow"])
+    (None, "unknown", False)], ids=["token", "app", "spent", "502", "slow"])
 def test_who_the_login_is_when_nothing_else_says_it(box, user, state, clones):
     t = box["tools"]
     t.gh, t.helper, t.user = (0, NO_EXPIRY, ""), True, user
@@ -1223,8 +1226,34 @@ def test_hooks_that_do_not_read_are_said_and_never_written_over(box):
     assert "to write" not in s["clones"].line and f.read_text(encoding="utf-8") == "mine\n"
 
 
-@pytest.mark.parametrize("where", ["global", "repo", pytest.param("off", marks=pytest.mark.skipif(
-    os.name != "posix", reason="/dev/null is POSIX's"))])
+@pytest.mark.parametrize("old", [True, False], ids=["older", "missing"])
+def test_a_hook_that_is_a_link_is_said_as_it_is_and_a_dead_one_is_to_do(box, old):
+    """git runs nothing for a link that leads nowhere: « keeps its own pre-push hook » and done were said."""
+    from brain import prepush
+    run_apply(box)
+    f, target = hook(box["repos"] / "lab"), box["tmp"] / "dotfiles-pre-push"
+    if old:
+        target.write_text(prepush.HOOK + "# older\n", encoding="utf-8")
+        target.chmod(0o755)
+    f.unlink()
+    try:
+        f.symlink_to(target)
+    except OSError:
+        pytest.skip("no right to make a link here")
+    _, steps = run_apply(box)
+    s = steps["clones"]
+    assert f"a link to {target}" in s.line and "keeps its own" not in s.line, s.line
+    assert f.is_symlink() and target.exists() is old
+    if old:
+        assert s.state == "done" and "an older hook of the brain's" in s.line, s.line
+        return
+    assert (s.who, s.state) == ("owner", "todo") and "lab: no hook runs there" in s.line, s.line
+    assert s.commands[0] == f"rm {f}" and s.commands[1].endswith("--apply")
+    f.unlink()          # the first line; the second is the brain's
+    assert run_apply(box)[1]["clones"].state == "done" and f.is_file()
+
+
+@pytest.mark.parametrize("where", ["global", "repo", "off"])
 def test_a_hooks_folder_that_is_not_the_checkout_s_own_is_left_to_the_owner(box, where):
     """core.hooksPath: a folder every repo of the owner shares, one in the work tree, or none at all."""
     shared = box["tmp"] / "dotfiles"

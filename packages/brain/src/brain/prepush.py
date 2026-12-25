@@ -83,11 +83,19 @@ class Plan:
     repo: str
     file: str = ""
     state: str = ""   # ok, write, update, foreign, error
-    error: str = ""
+    error: str = ""   # for a foreign one, what the link is that keeps the brain's from being written; '' for another hook
+
+    @property
+    def dead(self) -> bool:
+        """The hook is a link that leads nowhere: git runs none."""
+        return self.state == "foreign" and bool(self.error) and not Path(self.file).exists()
 
     def line(self, applied: bool) -> str:
         if self.state == "error":
             return f"prepush  {self.repo}: {self.error}"
+        if self.state == "foreign" and self.error:
+            return (f"prepush  {self.repo}: refused, its pre-push hook ({self.file}) is {self.error}: nothing is written "
+                    "through a link (take the link out, or set right what it leads to, and run this again)")
         if self.state == "foreign":
             return (f"prepush  {self.repo}: refused, its pre-push hook is not the brain's ({self.file}): nothing "
                     "changed there (chain it by hand, or move it aside and run this again)")
@@ -114,7 +122,9 @@ def plan(repo: Path) -> Plan:
     try:
         current = f.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     except FileNotFoundError:
-        return Plan(str(repo), f.as_posix(), "foreign" if f.is_symlink() else "write")
+        if f.is_symlink():
+            return Plan(str(repo), f.as_posix(), "foreign", f"a link to {os.readlink(f)}, which is missing")
+        return Plan(str(repo), f.as_posix(), "write")
     except OSError as exc:
         return Plan(str(repo), f.as_posix(), "error", error=f"{f.as_posix()}: {exc}")
     if MARKER not in current:
@@ -122,7 +132,10 @@ def plan(repo: Path) -> Plan:
     runs = os.name != "posix" or os.access(f, os.X_OK)
     if current == HOOK and runs:
         return Plan(str(repo), f.as_posix(), "ok")
-    return Plan(str(repo), f.as_posix(), "foreign" if f.is_symlink() else "update")
+    if f.is_symlink():
+        what = "an older hook of the brain's" if current != HOOK else "the brain's hook, not executable"
+        return Plan(str(repo), f.as_posix(), "foreign", f"a link to {os.readlink(f)}, {what}")
+    return Plan(str(repo), f.as_posix(), "update")
 
 
 def apply(p: Plan) -> None:

@@ -29,7 +29,9 @@ def unhooked(plan: projectclone.Plan) -> tuple[list[tuple[str, prepush.Plan]], l
             continue
         p = prepush.plan(path)
         if p.state == "foreign":
-            said.append(f"{t.rel} keeps its own pre-push hook")
+            said.append(f"{t.rel}: no hook runs there, its pre-push hook is {p.error}" if p.dead else
+                        f"{t.rel}: its pre-push hook is {p.error}: nothing is written through a link" if p.error else
+                        f"{t.rel} keeps its own pre-push hook")
         elif p.file and _switched_off(Path(p.file).parent):
             said.append(f"{t.rel} has its hooks switched off (core.hooksPath is {Path(p.file).parent.as_posix()}, no folder): "
                         "nothing keeps a push off main there")
@@ -44,9 +46,18 @@ def unhooked(plan: projectclone.Plan) -> tuple[list[tuple[str, prepush.Plan]], l
     return lacking, said
 
 
+def dead_links(plan: projectclone.Plan) -> list[prepush.Plan]:
+    """The checkouts whose own pre-push hook is a link that leads nowhere: the owner's to take out, then the hook is
+    written. In a folder shared by other repos it is said alone (:func:`unhooked`), as any hook is there."""
+    plans = [(path, prepush.plan(path)) for t in plan.targets if t.state != projectclone.CLONE
+             and ((path := where(plan, t)) / ".git").exists()]
+    return [p for path, p in plans if p.dead and _own_folder(path, Path(p.file))]
+
+
 def _switched_off(hooks: Path) -> bool:
-    """``hooks`` is there and is no folder (/dev/null, by habit): git runs no hook, and none can be written."""
-    return hooks.exists() and not hooks.is_dir()
+    """``hooks`` is no folder (/dev/null, by habit, which Python on Windows says is not there): git runs no hook, and none
+    can be written."""
+    return hooks.as_posix() == "/dev/null" or hooks.exists() and not hooks.is_dir()
 
 
 def _own_folder(checkout: Path, hook: Path) -> bool:

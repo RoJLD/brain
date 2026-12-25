@@ -138,13 +138,15 @@ def _link(hook: Path, target: Path) -> None:
 
 
 @pytest.mark.parametrize("old", [prepush.HOOK + "# older\n", None], ids=["older", "broken"])
-def test_a_hook_that_is_a_link_is_never_written_through(clone, tmp_path, old):
+def test_a_hook_that_is_a_link_is_never_written_through(clone, tmp_path, capsys, old):
     """What it points to is outside the checkout: the owner's file, changed or made through the link."""
     hook, target = clone / ".git" / "hooks" / "pre-push", tmp_path / "dotfiles-pre-push"
     if old:
         target.write_text(old, encoding="utf-8")
     _link(hook, target)
     assert prepush.plan(clone).state == "foreign" and prepush.install([clone], do_apply=True) == 1
+    said = capsys.readouterr().out      # why: not « is not the brain's », which an older one is
+    assert f"a link to {target}" in said and ("older" if old else "missing") in said and "not the brain's" not in said, said
     assert hook.is_symlink() and (target.read_text(encoding="utf-8") == old if old else not target.exists())
 
 

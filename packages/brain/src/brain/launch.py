@@ -537,8 +537,9 @@ def _nobody(c: Ctx, gh: str, env: Mapping[str, str]) -> tuple[bool | None, str]:
     asks without one; ``rate_limit`` answers anybody, ``user`` refuses nobody (401), and alone (an app's token: 403). Its
     status alone is read: the rest is the account's."""
     rc, out, _, why = _ask_gh(c, gh, env, "-i", "user")
-    status = _headers(out)[0]
-    if status in (200, 401, 403):
+    status, headers = _headers(out)
+    spent = status == 403 and headers.get("x-ratelimit-remaining") == "0"   # nobody's requests of the hour, maybe
+    if status in (200, 401, 403) and not spent:
         return status == 401, ""
     return None, why or f"GitHub did not say whose the login is (exit {rc}" + (f", HTTP {status})" if status else ")")
 
@@ -874,6 +875,11 @@ def _clones(c: Ctx) -> Step:
         return Step("clones", BRAIN, FAILED, said[2:], plan_cmd)
     said += "".join(f"; {x}" for x in left)
     if not todo and not bare:
+        dead = launchclones.dead_links(plan)
+        if dead:   # the link is the owner's, and nothing is written through it
+            words = ["brain", "prepush", "install", *(w for p in dead for w in ("--repo", p.repo)), "--apply"]
+            return Step("clones", OWNER, TODO, f"a pre-push hook that leads nowhere, to take out before the brain's is "
+                        f"written{said}", [c.typed(["rm", *(str(Path(p.file)) for p in dead)]), c.typed(words)])
         engine = launchclones.own_setup(c.root, c.cfg, plan)
         if engine is not None:
             return Step("clones", OWNER, TODO, f"{engine.name} was cloned after your brain's own installer ran, which sets "
