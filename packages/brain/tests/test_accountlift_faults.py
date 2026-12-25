@@ -883,6 +883,34 @@ def test_the_owners_variable_waits_for_no_fetch(two, monkeypatch):  # noqa: F811
     assert two.hook("beta") is None and len(two.fetches) == 1
 
 
+def noted(fl, at):
+    """A fetch of beta's noted at ``at``, on the clock that stamps the files."""
+    note = store_home(fl, "beta") / "allow-fetch"
+    note.parent.mkdir(parents=True)
+    note.write_text("", encoding="utf-8")
+    os.utime(note, (at, at))
+    return note
+
+
+@pytest.mark.parametrize("ms", [10, 16, 20])
+def test_a_fetch_noted_a_hair_after_now_was_just_asked_for(two, monkeypatch, ms):  # noqa: F811
+    """Windows before Python 3.13: time.time() moves by 15.6 ms steps, so a note written a moment ago is stamped ahead
+    of it. No second fetch, and the first one is waited for no longer than WAIT. The hook's clock is stopped here."""
+    now, waits = time.time(), []
+    noted(two, now + ms / 1000)
+    monkeypatch.setattr(accountlift, "time", SimpleNamespace(time=lambda: now, monotonic=time.monotonic))
+    monkeypatch.setattr(accountlift, "WAIT", 3.0)
+    monkeypatch.setattr(accountlift.Account, "_came", lambda self, left: waits.append(left))
+    assert two.hook("beta")[0] == "deny" and two.fetches == [] and waits == [3.0]
+
+
+def test_a_note_far_ahead_of_a_clock_set_back_stops_no_fetch(two):  # noqa: F811
+    note = noted(two, time.time() + 3600)
+    assert two.hook("beta")[0] == "deny" and len(two.fetches) == 1
+    assert note.stat().st_mtime < time.time() + 60   # noted again, at the time it is now: the minute counts from it
+    assert two.hook("beta")[0] == "deny" and len(two.fetches) == 1
+
+
 def test_a_brain_of_one_machine_fetches_nothing(fleet):  # noqa: F811
     fleet.key("alpha")
     assert fleet.hook("alpha")[0] == "deny" and fleet.fetches == []

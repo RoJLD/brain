@@ -349,7 +349,9 @@ _VALUE_RE = re.compile(r'\s*(?:"((?:[^"\\]|\\\\)*)"|((?:[^"\\;#]|\\\\)*))\s*(?:[
 def _git_folders(d: Path) -> tuple[Path, Path, Path]:
     """(the top folder of the checkout ``d`` is in, its git folder, the one that holds its configuration), read in the
     files alone: a worktree, a submodule and a git folder kept apart have a ``.git`` file. OSError or ValueError when
-    they do not say it."""
+    they do not say it, and for a folder that is gone: the checkout around it is another one."""
+    if not d.is_dir():
+        raise FileNotFoundError(f"no folder {d}")
     d = d.resolve()
     top = next((p for p in (d, *d.parents) if (p / ".git").exists() or (p / "HEAD").is_file()), d)
     if not (top / ".git").exists():   # a bare repo, maybe inside another one's checkout, or no repo at all
@@ -448,7 +450,8 @@ def _head(d: Path) -> dict[str, str]:
     folder's files, at once; asked of git when they do not say both (refs kept in another format)."""
     try:
         _, own, shared = _git_folders(d)
-        head = (own / "HEAD").read_text(encoding="utf-8").strip()
+        to = os.readlink(own / "HEAD").replace(os.sep, "/") if (own / "HEAD").is_symlink() else ""   # core.preferSymlinkRefs
+        head = f"ref: {to}" if to.startswith("refs/") else (own / "HEAD").read_text(encoding="utf-8").strip()
         name = head.removeprefix("ref: ")
         sha = head if name == head else _ref(shared, name)
     except (OSError, ValueError):
@@ -632,9 +635,18 @@ def _quiet_push(op: dict) -> str | None:
     return branch if local and local == tracking else None
 
 
-def _by_hand(op: dict) -> str:
-    """The options that record a quiet push by hand."""
-    return "--kind push" + (f" --branch {shlex.quote(op['to'])}" if op.get("to") else "")
+def _repo_by_hand(d: Path) -> str:
+    """The --repo of a command that records an action of ``d`` by hand, which the record needs: the name known by now or
+    the one in the checkout's files (git was too slow), else OWNER/NAME, for the reader to fill in."""
+    waits = _WAITS.get()
+    name = (waits.names.get(str(d)) if waits else "") or name_in_files(d) or "OWNER/NAME"
+    return f"--repo {shlex.quote(name)}"
+
+
+def _by_hand(op: dict, repo: str = "") -> str:
+    """The options that record a quiet push by hand, into ``repo`` when git printed it."""
+    return (f"--repo {shlex.quote(repo)}" if repo else _repo_by_hand(op["dir"])) + " --kind push" + (
+        f" --branch {shlex.quote(op['to'])}" if op.get("to") else "")
 
 
 def _pushed_sha(op: dict, branch: str) -> str:
@@ -663,7 +675,7 @@ def _push(op: dict, output: str, git_op: dict, at: str, meta: dict, source: str,
             return []
         repo = repo or ((_named if source == "hook" else repo_name)(op["dir"]) if op["dir"] else "")
     except GitTimeout as exc:
-        raise GitTimeout(str(exc), lost=_by_hand(op) if quiet else "") from exc
+        raise GitTimeout(str(exc), lost=_by_hand(op, repo) if quiet else "") from exc
     if not repo:
         return []
     branch = pushed or (refs[0].split(" -> ")[-1] if refs else "")
@@ -721,7 +733,7 @@ def _tag(op: dict, at: str, meta: dict, source: str, tuid: str) -> list[dict]:
             return []
         repo = _named(op["dir"])
     except GitTimeout as exc:   # the live hook alone records a tag
-        raise GitTimeout(str(exc), lost=f"--kind tag --tag {shlex.quote(name)}") from exc
+        raise GitTimeout(str(exc), lost=f"{_repo_by_hand(op['dir'])} --kind tag --tag {shlex.quote(name)}") from exc
     return [make_ar("tag", f"{_key(repo)}-{slug(name, 32)}", at, meta, source, tuid, repo=repo, tag=name, sha=sha)]
 
 

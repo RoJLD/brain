@@ -9,6 +9,7 @@ import sys
 import time
 
 import pytest
+from conftest import hook_stderr
 from test_capture import PLUGIN, _bash
 
 from brain import budget, transcript, usage
@@ -196,7 +197,7 @@ def test_hook_script_fast_path(session, tmp_path, brain_home):
                    **env_extra)
         out = subprocess.run([bash, str(PLUGIN / "hooks" / "budget.sh")], input=payload, capture_output=True,
                              text=True, env=env, timeout=60)
-        assert out.returncode == 0 and out.stderr == ""
+        assert out.returncode == 0 and hook_stderr(out) == ""
         return out.stdout
 
     def runs():
