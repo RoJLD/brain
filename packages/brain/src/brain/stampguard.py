@@ -279,7 +279,7 @@ class Call:
             if len(been) > 1 and sure and (re.fullmatch(r"-|\$\{?OLDPWD\}?", word) or not m[1] and self.shell == "bash" and m[0].endswith("pushd")):
                 word, sure = been[-2], self.shell == "bash"   # PowerShell's second « cd - » goes further back
                 been.append(word)
-                return head + (there(word) if re.search(r"[$`]", word) else f'"{word}"' if " " in word else word)
+                return head + (there(word) if re.search(r"[$`]", word) else word if re.fullmatch(r"[\w./:~\\@+-]+", word) else f'"{word}"')
             word = _LAST if re.match(r"-$|~[-\d]", word) else f"${word}" if word[:1] == "(" else word or "~"
             been.append(word if re.match(r"[\\/~$`]|[A-Za-z]:", word) else f"{been[-1]}/{word}")
             return head + there(word) if m[1] and re.search(r"[$`]", word) else m[0]

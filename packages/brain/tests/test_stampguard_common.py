@@ -371,6 +371,13 @@ def test_a_repository_s_top_is_the_folder_that_holds_its_git(lab):
     assert _wrong("Bash", calls, str(work), False) == []
 
 
+def test_a_cd_back_to_a_folder_whose_name_wants_quotes(lab):
+    odd = lab.parent.parent / "R&D (x) work"
+    odd.mkdir()
+    assert _wrong("Bash", ["cd ~/.brain; cd -; echo x > never.json; rm -rf public-check"], str(odd), False) == []
+    assert _wrong("Bash", ["cd ~/.brain; cd -; echo x > never.json; cd ~/.brain; rm -rf public-check"], str(odd), True) == []
+
+
 def test_powershell_lets_a_glob_name_what_opens_with_a_dot(lab):
     work = str(lab.parent.parent / "work")
     assert _wrong("PowerShell", [f"Remove-Item ~{SEP}* -Recurse -Force", f"Copy-Item dotfiles{SEP}* ~{SEP}.brain -Recurse"], work, True) == []
