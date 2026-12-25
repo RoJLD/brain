@@ -83,11 +83,19 @@ class Plan:
     repo: str
     file: str = ""
     state: str = ""   # ok, write, update, foreign, error
-    error: str = ""
+    error: str = ""   # for a foreign one, what the link is that keeps the brain's from being written; '' for another hook
+
+    @property
+    def dead(self) -> bool:
+        """The hook is a link that leads nowhere: git runs none."""
+        return self.state == "foreign" and bool(self.error) and not Path(self.file).exists()
 
     def line(self, applied: bool) -> str:
         if self.state == "error":
             return f"prepush  {self.repo}: {self.error}"
+        if self.state == "foreign" and self.error:
+            return (f"prepush  {self.repo}: refused, its pre-push hook ({self.file}) is {self.error}: nothing is written "
+                    "through a link (take the link out, or set right what it leads to, and run this again)")
         if self.state == "foreign":
             return (f"prepush  {self.repo}: refused, its pre-push hook is not the brain's ({self.file}): nothing "
                     "changed there (chain it by hand, or move it aside and run this again)")
@@ -97,26 +105,45 @@ class Plan:
         return f"prepush  {self.repo}: pre-push hook {verb}" + ("" if applied else " (--apply)")
 
 
+def _plain(path: str) -> str:
+    r"""``path`` as its owner writes it: ``os.readlink`` on Windows gives its long form (``\\?\C:\x``,
+    ``\\?\UNC\server\share``)."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path.removeprefix("\\\\?\\")
+
+
 def plan(repo: Path) -> Plan:
     """What install would do in ``repo``: ok (the hook is there), write (none), update (the brain's, older or not
-    executable: git would skip it), foreign (another hook, a program or a text of any encoding: left), error (not a git
-    checkout, or one that git or the system does not let read)."""
+    executable: git would skip it), foreign (another hook, a program or a text of any encoding, or a link to anything but
+    the brain's hook as it is, which a write would change where it points: left), error (not a git checkout, or one that
+    git or the system does not let read)."""
     r = _git(repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
     if r.returncode:
         why = next((ln.strip() for ln in r.stderr.splitlines() if ln.strip()), "")   # another user's checkout, say
         none = not why or "not a git repository" in why
         return Plan(str(repo), state="error", error="not a git checkout" if none else why)
-    f = Path(r.stdout.strip()) / NAME
+    first, _, rest = r.stdout.strip().partition("\n")
+    if first.startswith("--path-format"):   # git before 2.31 prints the option back, then the path from ``repo``
+        first = str(Path(repo).absolute() / rest.strip())
+    f = Path(first) / NAME
     try:
         current = f.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     except FileNotFoundError:
+        if f.is_symlink():
+            return Plan(str(repo), f.as_posix(), "foreign", f"a link to {_plain(os.readlink(f))}, which is missing")
         return Plan(str(repo), f.as_posix(), "write")
     except OSError as exc:
         return Plan(str(repo), f.as_posix(), "error", error=f"{f.as_posix()}: {exc}")
     if MARKER not in current:
         return Plan(str(repo), f.as_posix(), "foreign")
     runs = os.name != "posix" or os.access(f, os.X_OK)
-    return Plan(str(repo), f.as_posix(), "ok" if current == HOOK and runs else "update")
+    if current == HOOK and runs:
+        return Plan(str(repo), f.as_posix(), "ok")
+    if f.is_symlink():
+        what = "an older hook of the brain's" if current != HOOK else "the brain's hook, not executable"
+        return Plan(str(repo), f.as_posix(), "foreign", f"a link to {_plain(os.readlink(f))}, {what}")
+    return Plan(str(repo), f.as_posix(), "update")
 
 
 def apply(p: Plan) -> None:

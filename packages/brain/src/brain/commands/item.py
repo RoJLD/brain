@@ -6,8 +6,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .. import (config, crossstore, gestures, graph, milestones, neighbours, priorities, projects, ranking, reads,
-                schema, typologies)
+from .. import (config, crossstore, drawings, gestures, graph, milestones, neighbours, priorities, projects, ranking,
+                reads, schema, typologies)
 from ._common import _kv, _print_json, _project, _read_stores, _store
 
 ORDER = 20   # its place in brain --help's list of commands (brain.commands)
@@ -46,10 +46,12 @@ USAGE = """\
                  version, a DDR...) (wi-brain-done-by-typology); a done
                  item that takes a clause whose evidence this engine does not know (a later engine's) is refused;
                  it prints the journal's line for brain journal add, its PR or its evidence; with --pr, the brain
-                 close line that removes the PR's merged worktree and branch (it closes the rest in one command)
+                 close line that removes the PR's merged worktree and branch (it closes the rest in one command); an
+                 item with a mockup nobody compared (props.mockup, no mockup_compared nor mockup_gaps) gets a line
   brain item clauses ID [--json]   the item's definition of done: the generic sentence, then the clauses of its
-                 typologies (the software pack's: a PR, a test, the docs in the same PR, the scout, the worktree); a
-                 clause whose evidence this engine does not know is listed with a note (strict mode, CI: an error)
+                 typologies (the software pack's: a PR, a test, the docs in the same PR, the scout, the
+                 validated drawing, the worktree); a clause whose evidence this engine does not know is listed with a
+                 note (strict mode, CI: an error)
   brain item link FROM TYPE TO [--prop k=v]...   an edge (with props: enforced_by's scope); one end may be another
                  store's id (a store of the registry: research_graph shows it with its store's label)
   brain item unlink FROM TO   remove the curated edge between two nodes (re-typing one: unlink, then link)
@@ -98,6 +100,8 @@ def cmd_item(args, root: Path) -> int:
     print(f"{args.item_cmd}: {node['id']} [{node['status']}]; then brain sync and brain check")
     if args.item_cmd == "close":   # the journal's line, its proof a PR or the evidence (wi-brain-evidence-views)
         print(f"journal line (brain journal add): {graph.close_line(node)}")
+        if args.status == "done" and (note := drawings.close_note(node)):
+            print(note)
         if args.pr and args.status == "done":   # the worktree clause (wi-brain-tidy-at-close): brain close removes it
             last = args.pr.split(",")[-1].strip()
             print(f"worktree: brain close {node['id']} --pr \"{last}\" --write removes the PR's merged worktree and "

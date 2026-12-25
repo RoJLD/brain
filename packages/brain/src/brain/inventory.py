@@ -212,7 +212,22 @@ class Tree:
             self.text(path)
         return self.files.get(path, "")
 
-    def text(self, path: str) -> str | None:
+    def size(self, path: str) -> int | None:
+        """The file's size in bytes, its content not read; None when the tree does not hold it."""
+        if path not in self.files:
+            return None
+        sha = self.files[path]
+        if sha in _BLOBS:
+            return len(_BLOBS[sha])
+        if self.work and not sha:
+            try:
+                return (self.repo / path).stat().st_size
+            except OSError:
+                return None
+        return int(git(self.repo, "cat-file", "-s", sha))
+
+    def data(self, path: str) -> bytes | None:
+        """The file's bytes; None when the tree does not hold it."""
         if path not in self.files:
             return None
         sha = self.files[path]
@@ -225,7 +240,11 @@ class Tree:
             _BLOBS[sha] = data
         if sha not in _BLOBS:
             _cat(self.repo, [sha])
-        return _BLOBS[sha].decode("utf-8", "replace").lstrip("\ufeff")
+        return _BLOBS[sha]
+
+    def text(self, path: str) -> str | None:
+        data = self.data(path)
+        return None if data is None else data.decode("utf-8", "replace").lstrip("\ufeff")
 
 
 def wanted(path: str) -> bool:

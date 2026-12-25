@@ -1,6 +1,7 @@
 """brain wave close-merged (wi-brain-close-from-fragments, brain.closemerged): the PRs merged since the last release
 tag, read from git alone, each mapped to its items by the changelog fragment it added or an id in its title; the plan,
-then --write closes them with their PR, outcome and merge date. Fixtures only: a repo built here, the tests' Ada."""
+then --write closes those a fragment is named after, with their PR, outcome and merge date (an item a title alone names,
+or one that still holds work, is said and left open: wi-brain-wave-close-merged-finished-only). Fixtures only: a repo built here, the tests' Ada."""
 
 import json
 import os
@@ -103,7 +104,8 @@ def test_the_plan_maps_fragments_and_titles_and_lists_the_rest(root, engine):
     assert p.ranges == {"engine": "v1.0.0 (2030-01-01)..HEAD"}   # no origin here: the HEAD
     assert [x.number for x in p.prs] == [1, 2, 3, 4, 5]   # the direct commit merged no PR; the tag's past is not read
     assert {i: [x.ref for x in v] for i, v in p.to_close.items()} == {
-        "wi-start": ["engine #1", "engine #5"], "wi-doing": ["engine #2"], "wi-next": ["engine #3"]}
+        "wi-start": ["engine #1"], "wi-next": ["engine #3"]}   # by a fragment alone: #5 only names wi-start
+    assert {i: [x.ref for x in v] for i, v in p.named.items()} == {"wi-doing": ["engine #2"]}
     assert list(p.closed) == ["wi-done"]
     assert p.outside == ["wi-next"]
     assert [x.number for x in p.unmapped] == [4]
@@ -115,22 +117,24 @@ def test_write_closes_with_the_prs_the_titles_and_the_merge_date(root, engine, c
     base = ["--root", str(root), "wave", "close-merged", "1.1.0", "--repo-dir", str(engine)]
     assert cli.main(base) == 0
     out = capsys.readouterr().out
-    assert 'to close: wi-start --pr "engine #1, engine #5" --outcome "The start (fragment); Start again (wi-start)"' \
-        in out
+    assert 'to close: wi-start --pr "engine #1" --outcome "The start (fragment)"' in out
+    assert "named by a merged pull request, not closed: wi-doing (engine #2)" in out
     assert "to close: wi-next (not in this wave)" in out and "names no item: engine #4 Release chores" in out
     assert "no merged PR: wi-waits" in out and "not written: --write" in out
     assert _nodes(root)["wi-start"]["status"] == "todo"
     assert cli.main(base + ["--write"]) == 0
-    assert "3 item(s) closed, 1 already closed, 2 with no merged PR; written" in capsys.readouterr().out
+    assert ("2 item(s) closed, 1 already closed, 0 with work left, 1 named only, 2 with no merged PR; written"
+            in capsys.readouterr().out)
     nodes = _nodes(root)
     assert nodes["wi-start"]["status"] == "done"
-    assert nodes["wi-start"]["props"]["pr"] == "engine #1, engine #5"
-    assert nodes["wi-start"]["props"]["done"] == "2030-01-07 The start (fragment); Start again (wi-start)"
-    assert nodes["wi-doing"]["props"]["done"].startswith("2030-01-04 Fix wi-doing")
+    assert nodes["wi-start"]["props"]["pr"] == "engine #1"
+    assert nodes["wi-start"]["props"]["done"] == "2030-01-03 The start (fragment)"
+    assert nodes["wi-doing"]["status"] == "doing" and not nodes["wi-doing"].get("props")   # named only: left open
     assert nodes["wi-done"]["props"] == {"pr": "engine #0"}   # already closed: untouched
     assert cli.main(base + ["--json"]) == 0   # closed now: nothing left to close
     data = json.loads(capsys.readouterr().out)
-    assert data["close"] == {} and set(data["closed"]) == {"wi-start", "wi-doing", "wi-next", "wi-done"}
+    assert data["close"] == {} and set(data["closed"]) == {"wi-start", "wi-next", "wi-done"}
+    assert data["named"]["wi-doing"][0]["pr"] == "engine #2" and data["kept"] == {}
 
 
 def test_a_tagged_release_reads_up_to_its_tag(root, engine):
@@ -191,10 +195,10 @@ def test_the_wave_by_its_id_a_revert_and_an_earlier_pr_kept(root, engine, capsys
     nodes.write_text(text.replace('title: "Start", props: {priority: P1}',
                                   'title: "Start", props: {priority: P1, pr: "engine #0"}'), encoding="utf-8")
     p = closemerged.plan(root / "notes" / "graph", [("engine", engine)], "wave-1.1.0")
-    assert p.version == "1.1.0" and "wi-doing" not in p.to_close   # its only PR was reverted
+    assert p.version == "1.1.0" and "wi-doing" not in p.named   # its only PR was reverted
     assert p.reverted == {"engine #2": "engine #9"} and 9 not in [x.number for x in p.unmapped]
     assert "wi-doing" in p.waiting
-    assert closemerged.refs(p, "wi-start") == "engine #0, engine #1, engine #5"
+    assert closemerged.refs(p, "wi-start") == "engine #0, engine #1"
     assert cli.main(["--root", str(root), "wave", "close-merged", "wave-1.1.0", "--repo-dir", str(engine)]) == 0
     assert "reverted: engine #2 by engine #9" in capsys.readouterr().out
 
@@ -209,7 +213,7 @@ def test_write_is_refused_while_a_repo_is_not_read(root, engine, tmp_path, capsy
     assert cli.main(base + ["--write"]) == 1
     assert "nothing written" in capsys.readouterr().err and _nodes(root)["wi-start"]["status"] == "todo"
     named = ["--root", str(root), "wave", "close-merged", "1.1.0", "--repo-dir", str(engine), "--repo", "core"]
-    assert cli.main(named) == 0 and 'to close: wi-start --pr "core #1, core #5"' in capsys.readouterr().out
+    assert cli.main(named) == 0 and 'to close: wi-start --pr "core #1"' in capsys.readouterr().out
 
 
 def test_several_repos_read_side_by_side_answer_in_their_order(root, engine, tmp_path):
@@ -222,4 +226,50 @@ def test_several_repos_read_side_by_side_answer_in_their_order(root, engine, tmp
     assert [x.ref for x in p.prs] == [x.ref for name, _ in repos for x in alone[name].prs]
     assert list(p.ranges.items()) == [(n, alone[n].ranges[n]) for n, _ in repos if n in alone[n].ranges]
     assert list(p.skipped) == ["none"] and p.skipped["none"] == alone["none"].skipped["none"]
-    assert [x.ref for x in p.to_close["wi-doing"]] == ["one #2", "two #2", "three #2"]
+    assert [x.ref for x in p.to_close["wi-start"]] == ["one #1", "two #1", "three #1"]
+
+
+def _props(root, item: str, props: str) -> None:
+    """``item``'s props in the store, as flow YAML."""
+    f = root / "notes" / "graph" / "nodes" / "work.yaml"
+    lines = []
+    for line in f.read_text(encoding="utf-8").splitlines():
+        if line.startswith("- {id: " + item + ","):
+            line = line.split(", props:")[0].rstrip("}") + ", props: {" + props + "}}"
+        lines.append(line)
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize("props, why", [
+    ('left: "the install"', "left: the install"),
+    ('left_2030_01_04: "the docs page"', "left: the docs page"),
+    ('left_before_release: "the install"', "left: the install"),
+    ('left_removed_x: "the docs"', "left: the docs"),
+    ('open: "which machine?"', "open: which machine?"),
+    ('open_questions: "one or two?"', "open: one or two?"),
+    ('external_blocker: "Ada signs"', "waits on: Ada signs"),
+    ('progress_2030_01_04: "the first half merged; left: the second one"', "left: the second one"),
+    ("audit_repo: engine", "standing: no merge closes it"),
+])
+def test_an_item_that_still_holds_work_is_left_open_and_said(root, engine, capsys, props, why):
+    _props(root, "wi-start", props)
+    base = ["--root", str(root), "wave", "close-merged", "1.1.0", "--repo-dir", str(engine)]
+    assert cli.main(base + ["--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["kept"] == {"wi-start": why} and set(data["close"]) == {"wi-next"}
+    assert "wi-start" not in data["waiting"]   # a merged PR names it: it is not « no merged PR »
+    assert cli.main(base + ["--write"]) == 0
+    assert f"work left, not closed: wi-start ({why})" in capsys.readouterr().out
+    assert _nodes(root)["wi-start"]["status"] == "todo" and _nodes(root)["wi-next"]["status"] == "done"
+
+
+@pytest.mark.parametrize("props", ['opened_2030_01_04: "by Ada"', 'left: ""',
+                                   'progress_2030_01_04: "all merged, nothing left"',
+                                   'progress_2030_01_04: "all merged; left: nothing"',
+                                   'progress_2030_01_04: "left: the rest", progress_2030_01_05: "the rest merged"',
+                                   'open_before_2030_01_04: "which?"',
+                                   'open_question_answered: "yes"', 'open_moved_2030_01_04: "to wi-next"'])
+def test_a_record_that_leaves_nothing_holds_nothing(root, engine, props):
+    _props(root, "wi-start", props)
+    p = closemerged.plan(root / "notes" / "graph", [("engine", engine)], "1.1.0", root=root)
+    assert "wi-start" in p.to_close and p.kept == {}

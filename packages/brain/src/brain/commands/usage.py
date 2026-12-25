@@ -56,7 +56,9 @@ USAGE = """\
                  sessions have left, how many startable P0/P1 items fit, and the advice (open waves, only P0/P1,
                  none); written to $BRAIN_HOME/usage/quota.json for the cockpit. The conversion uses the readings of
                  the plan in force only (config.json usage.plans); until it has 3 converted readings it says
-                 "uncalibrated", leaves the week unconverted and estimates the 5h window from its latest reading
+                 "uncalibrated", leaves the week unconverted and estimates the 5h window from its latest reading. With
+                 several accounts named on the machine, it reads the session's own: another's readings and spending
+                 are left out, spending that names no account counts, and an "account" line says both
   brain usage guard [--json]   the usage governor (brain.governor, the PreToolUse hook on start_session, Agent and
                  Workflow): the quota windows it reads, the sessions running and the brainstorms open on this
                  machine, the two memory measures (committed memory, available RAM), the caps (config.json usage.guard, lowered by the project's usage:)

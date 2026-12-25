@@ -26,6 +26,25 @@
 # first Python run writes it.
 { . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; brain_python() { return 1; }; brain_config() { :; }; floor_setting() { :; }; }; } 2>/dev/null  # brain_t0, selftime_bash, brain_python, brain_config, floor_setting
 
+# The proofs of the brain's home (brain/stampguard.py's FOLDERS and CACHE; tests/test_stampguard.py checks the two against
+# each other) as a path or a string names them, in the hook's JSON (a backslash is doubled): a call that names one starts
+# Python whatever its program is, and proof_write reads them when no Python can.
+proof_names='[\\/"'"'"'](public-check|merge-ready)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_.-])(public-check|merge-ready)[\\/"'"'"']|reviews[\\/]+stamps([^A-Za-z0-9_-]|$)|cache[\\/]+(never\.json|node-clis\.txt|private-text\.json|governor(-app)?\.json|sessions-app\.json)|\.brain[\\/]+cache[\\/]+(yaml|index)([^A-Za-z0-9_-]|$)'
+
+proof_after='([^a-z0-9_.\\/-]|\\[nrt"]|$|[\\/]+([^a-z0-9_.\\/-]|$|(cache|reviews)([^a-z0-9_.-]|$)))'
+proof_home='(\.brain|brain_home[}"'"'"']*)'"$proof_after"
+
+# proof_near TEXT: whether a text names a proof, in any case (nocasematch: the bash 3.2 of macOS cannot lower one), or a folder that holds one: the home itself, its cache/ or its
+# reviews/, by « .brain », BRAIN_HOME or the folder's own name (what the call then writes by a relative name lands there).
+proof_near() {
+  local own=${BRAIN_HOME:-} found=1
+  own=${own%[\\/]}; own=${own##*[\\/]}
+  shopt -s nocasematch
+  if [[ $1 =~ $proof_names || $1 =~ $proof_home ]] || [[ -n $own && $1 =~ [\\/]"$own"$proof_after ]]; then found=0; fi
+  shopt -u nocasematch
+  return $found
+}
+
 needs_python() {
   [ "$1" = "shell" ] || return 0
   case "$2" in *'gh '*) return 0 ;; esac
@@ -40,12 +59,13 @@ needs_python() {
   done
   case "$rest" in *git*) return 0 ;; esac
   [[ -n $reads && $rest =~ --output|--open-files-in-pager|[[:space:]]-O ]] && return 0
+  proof_near "$2" && return 0   # its folder (cwd) is read too: Python, whatever its program is
   redirect=${text//[0-9*]>&[0-9]/}
   redirect=${redirect//>&[0-9]/}
   for discard in '/dev/null' ' /dev/null' '$null' ' $null'; do redirect=${redirect//">$discard"/}; done
   case "$redirect" in *'>'*) return 0 ;; esac
   local before='(^|[^A-Za-z0-9_.-]|\\[nrt])'
-  local writers="$before"'(rm|rmdir|unlink|shred|tee|touch|mkdir|truncate|mv|cp|ln|install|rsync|scp|chmod|chown|chgrp|sort|curl|perl|ruby|awk|gawk|dd|tar|bsdtar|unzip|patch|wget|find|xargs|py|node|bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|iex|invoke-expression|set-content|add-content|clear-content|out-file|tee-object|export-csv|export-clixml|new-item|remove-item|rename-item|copy-item|move-item|start-transcript|expand-archive|compress-archive|invoke-webrequest|invoke-restmethod|sc|ac|clc|epcsv|ni|md|ri|rd|del|erase|rni|ren|cpi|copy|mi|move|iwr|irm|rename|mklink|xcopy|robocopy|setenvironmentvariable)([^A-Za-z0-9_-]|$)|python|\[(system\.)?io\.|\.(moveto|copyto|replace|delete|setaccesscontrol|setvalue|createsubkey|opensubkey|environment)[[:space:]]*\(|wscript\.shell|'"$before"'sed[^|;&]*[[:space:]]-(-in-place|[A-Za-z]*i)'
+  local writers="$before"'(rm|rmdir|unlink|shred|tee|touch|mkdir|truncate|mv|cp|ln|install|rsync|scp|chmod|chown|chgrp|sort|curl|perl|ruby|awk|gawk|dd|tar|bsdtar|unzip|patch|wget|find|xargs|py|node|bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|iex|invoke-expression|set-content|add-content|clear-content|out-file|tee-object|export-csv|export-clixml|new-item|remove-item|rename-item|copy-item|move-item|start-transcript|expand-archive|compress-archive|invoke-webrequest|invoke-restmethod|sc|ac|clc|epcsv|ni|md|ri|rd|del|erase|rni|ren|cpi|copy|mi|move|iwr|irm|rename|mklink|xcopy|robocopy|new-psdrive|subst|mount|bindfs|7za?|cpio|pax|setenvironmentvariable)([^A-Za-z0-9_-]|$)|python|\[(system\.)?io\.|\.(moveto|copyto|replace|delete|setaccesscontrol|setvalue|createsubkey|opensubkey|environment)[[:space:]]*\(|wscript\.shell|'"$before"'sed[^|;&]*[[:space:]]-(-in-place|[A-Za-z]*i)'
   # (.NET's [Environment]::SetEnvironmentVariable is a writer: it may set a variable the floor reads, FLOOR_ENV.)
   # The owner and power guards' programs (brain/guards.py: _owner_command, _power_command and their tables), the
   # --arm flag, the programs that decrypt (age, rage, gpg, sops, secret-tool, systemd-creds, security, Get-Secret,
@@ -124,6 +144,33 @@ commits_or_pushes() {
   local gitcp="${edge}git(\.exe)?([^A-Za-z0-9_.-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?(commit|push)([^A-Za-z0-9_-]|$)"
   shopt -s nocasematch
   [[ $text =~ $gitcp ]] && found=0 || found=1
+  shopt -u nocasematch
+  return $found
+}
+
+# proof_write KIND JSON: whether the call writes a proof of the brain's home (a green public check's stamp, a review's, a
+# merge check's, a cache a guard answers from): an edit whose path names one, or a shell command that names one, or a
+# folder that holds some (proof_near), and a program that writes, or a > that is no discard. Refused when the guards cannot judge it (no Python that imports brain,
+# out of time), as brain/stampguard.py's named; wider than the guards on purpose.
+proof_write() {
+  local field=command text found=1 discard
+  [ "$1" = "edit" ] && field='(file_path|notebook_path)'
+  [[ $1 == shell || $1 == edit ]] || return 1
+  local value='"'"$field"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  [[ $2 =~ $value ]] || return 1
+  if [ "$1" = "edit" ]; then text=${BASH_REMATCH[2]}; else text=${BASH_REMATCH[1]}; fi
+  if [ "$1" = "edit" ]; then
+    shopt -s nocasematch
+    [[ $text =~ $proof_names ]] && found=0
+    shopt -u nocasematch
+    return $found
+  fi
+  proof_near "$text" || return 1
+  text=${text//[0-9]>&[0-9]/}
+  for discard in '/dev/null' ' /dev/null' '$null' ' $null'; do text=${text//">$discard"/}; done
+  local writers='>|(^|[^a-z0-9_.-]|\\[nrt])(rm|rmdir|unlink|shred|tee|touch|mkdir|truncate|mv|cp|ln|install|rsync|scp|chmod|chown|sed|perl|ruby|php|node|python[0-9.]*|py|awk|gawk|dd|tar|bsdtar|unzip|7za?|patch|curl|wget|find|xargs|git|bash|sh|zsh|pwsh|powershell|cmd|mklink|subst|robocopy|xcopy|copy|move|del|erase|rd|ri|md|ni|sc|ac|clc|cpi|mi|rni|ren|(set|add|clear)-content|out-file|tee-object|export-[a-z]+|(new|remove|rename|copy|move)-item|expand-archive|new-psdrive)([^a-z0-9_-]|$)|\[(system\.)?io\.|\.(moveto|copyto|replace|delete)[[:space:]]*\('
+  shopt -s nocasematch
+  [[ $text =~ $writers ]] && found=0
   shopt -u nocasematch
   return $found
 }
@@ -228,8 +275,8 @@ out_of_time() {
   elif [ "$1" = "tool" ] && [[ $2 =~ $archive ]]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"brain guard: out of time: %s, so archive_session asks the owner'"'"'s card."}}\n' "$took"
   elif { [ "$1" = "tool" ] && [[ $2 =~ $settings ]]; } || scheduled_tool "$1" "$2" || commits_or_pushes "$1" "$2" ||
-       owner_gesture "$1" "$2"; then
-    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push, an owner'"'"'s gesture, a scheduled task or a session'"'"'s security setting is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
+       owner_gesture "$1" "$2" || proof_write "$1" "$2"; then
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: out of time, retry: %s, and a commit, a push, an owner'"'"'s gesture, a scheduled task, a session'"'"'s security setting or a write into the proofs of the brain'"'"'s home is not let through unchecked. Retry it: the next run is usually faster (brain perf --categories shows the slow runs)."}}\n' "$took"
   fi
   return 0
 }
@@ -374,5 +421,8 @@ commits_or_pushes "${1:-}" "$input" && { refuse_cannot_run "$why"; exit 0; }
 if owner_gesture "${1:-}" "$input" || scheduled_tool "${1:-}" "$input"; then   # T29: the owner's, never unjudged
   why=${why//\\/\\\\}; why=${why//\"/\\\"}
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so an owner'"'"'s gesture or a scheduled task is refused: run brain update (or the installer, install.ps1 -Apply), then retry, or run it in your own terminal."}}\n' "$why"
+elif proof_write "${1:-}" "$input"; then
+  why=${why//\\/\\\\}; why=${why//\"/\\\"}
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so a write into the proofs of the brain'"'"'s home (its stamps, the guards'"'"' caches) is refused: run brain update (or the installer, install.ps1 -Apply), then retry."}}\n' "$why"
 fi
 exit 0

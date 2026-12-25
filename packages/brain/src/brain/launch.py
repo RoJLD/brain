@@ -21,7 +21,8 @@ by the command that exists already, and **the checks** (the rules a session star
 **What it never does.** It runs on the machine it settles and reaches no other one. It runs no ``sudo``. The GitHub
 token is typed by the owner into ``gh auth login --with-token``: this module never reads, stores, prints or passes
 one. It reads the login's state from the headers GitHub answers ``gh api rate_limit`` with (its scopes: an account's
-login has some, a fine-grained token none; its expiry), and prints no other word of that answer. The Claude login is
+login has some, a fine-grained token none; its expiry), and prints no other word of that answer. An answer with neither
+may be the one GitHub gives to nobody: the status of ``gh api user`` tells. The Claude login is
 Claude Code's own (``claude auth login``): this module reads two fields of ``claude auth status``, logged in or not and
 until when, and never the account, nor a key. A credential written
 in the registry's ``origin`` URL is another matter: the clones keep that URL (brain.projectclone; docs/launch.md). A notification topic
@@ -108,6 +109,9 @@ NO_LOGIN = "no GitHub login here"
 SOON = timedelta(days=14)
 CLAUDE_SETUP = "https://code.claude.com/docs/en/setup"
 TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new"
+# what the brain writes with it: a push, a pull request, the review's status on its head (brain review stamp --pr).
+# start.sh, preflight.sh and docs/launch.md say the same (a test compares them)
+TOKEN_RIGHTS = "Contents, Pull requests and Commit statuses read and write"
 LINGER = Path("/var/lib/systemd/linger")      # systemd keeps a user's lingering as a file there
 SYSTEMD = Path("/run/systemd/system")         # there when systemd is the init
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -344,8 +348,8 @@ def _headers(out: str) -> tuple[int | None, dict[str, str]]:
 
 
 def github_repos(c: Ctx) -> tuple[list[str], int]:
-    """(the GitHub repos, owner/name, this machine works on: the registry's own and its recipe's, a checkout that is here
-    by its own remote, one still to clone by the remote brain projects clone would give it; how many more it holds whose
+    """(the GitHub repos, owner/name, this machine works on: the registry's own, first, and its recipe's, a checkout that
+    is here by its own remote, one still to clone by the remote brain projects clone would give it; how many more it holds whose
     remote names none on github.com: an ssh alias, another host, no remote)."""
     from . import projectclone as pc
     urls = []
@@ -360,7 +364,7 @@ def github_repos(c: Ctx) -> tuple[list[str], int]:
         urls, origin = list(c.recipe.projects), ""      # none of them can be named
     origin = origin or pc._origin(c.root)               # no registry: the brain's own repo
     if origin or not urls:
-        urls.append(origin or c.root.name)
+        urls.insert(0, origin or c.root.name)
     found = {u: _GITHUB.match(pc.redact(u)) for u in urls}
     return list(dict.fromkeys(m.group("slug") for m in found.values() if m)), sum(1 for m in found.values() if not m)
 
@@ -369,11 +373,14 @@ def _github(c: Ctx) -> Step:
     want = c.recipe.github or ("login" if c.windows else "")
     token = want == "token" or (not want and not c.windows)
     mine = github_repos(c)
-    repos = ", ".join(mine[0]) or "this machine's repos"
+    first = [r for r in mine[0] if _owner(r) == _owner(mine[0][0])]
+    repos, more = ", ".join(first) or "this machine's repos", [r for r in mine[0] if r not in first]
+    if more:
+        repos += f", or else {', '.join(more)} (a token covers one owner's repos; a public one needs none)"
     # the token never shows as it is typed: read -s on POSIX, gh's own masked prompt on Windows
     how = ([TYPE_TOKEN] if token and not c.windows else ["gh auth login", "gh auth setup-git"])
-    make = (f"a fine-grained token you create at {TOKEN_PAGE}: an expiry, only {repos}, Contents and Pull requests "
-            "read and write; " + ("the line below, in bash, asks for it, showing nothing: paste it once, Enter" if not c.windows else
+    make = (f"a fine-grained token you create at {TOKEN_PAGE}: an expiry, only {repos}, {TOKEN_RIGHTS}; "
+            + ("the line below, in bash, asks for it, showing nothing: paste it once, Enter" if not c.windows else
                                   "gh asks for it: « Paste an authentication token »") if token else
             "your GitHub login, typed by you")
 
@@ -424,9 +431,9 @@ def _named(c: Ctx, gh: str, env: Mapping[str, str], slug: str) -> tuple[str | No
     return "" if rc and "HTTP 404" in err else None, rc is not None
 
 
-def _lacking(c: Ctx, gh: str, env: Mapping[str, str], slugs: list[str]) -> tuple[list[str], set[str], str]:
+def _lacking(c: Ctx, gh: str, env: Mapping[str, str], slugs: list[str]) -> tuple[list[str], set[str], list[str]]:
     """(those of ``slugs``, the machine's repos GitHub's list lacks, that the token does not read; the names, lowercase,
-    of the others; why it is not known, '' when it is)."""
+    of the others; those GitHub did not answer for)."""
     lacking, names, unsaid = [], set(), []
     for n, slug in enumerate(slugs):
         name, ended = _named(c, gh, env, slug)
@@ -439,44 +446,73 @@ def _lacking(c: Ctx, gh: str, env: Mapping[str, str], slugs: list[str]) -> tuple
             names.add(name.lower())
         else:
             lacking.append(slug)
-    return lacking, names, f"GitHub did not say whether the token reads {', '.join(unsaid)}" if unsaid else ""
+    return lacking, names, unsaid
 
 
-def _strangers(lacking: list[str], names: list[str]) -> list[str]:
-    """Those of ``lacking`` that no list of this token can hold: a fine-grained token covers one owner's repos, the owner
-    of ``names``, those it reads (else of the first it lacks)."""
-    owner = (names or lacking or ["/"])[0].split("/")[0].lower()
-    return [r for r in lacking if r.split("/")[0].lower() != owner]
+def _owner(slug: str) -> str:
+    return slug.split("/")[0].lower()
+
+
+def _due_owner(due: list[str], its: str, home: str, reads_mine: bool) -> str:
+    """The owner this machine's token is to be made for: the registry's (``home``) when it is one of ``due``, the owners of
+    the repos the token lacks, since no recipe leaves the registry out; else the token's own, ``its``, when it reads
+    something of the machine's (``reads_mine``) or lacks only a line of its list; else the first due."""
+    if home in due:
+        return home
+    return its if its and (reads_mine or its in due) else due[0]
+
+
+def _advice(lacking: list[str], names: list[str], held: list[str], home: str, unnamed: int) -> tuple[str, str]:
+    """(what to do about ``lacking``, the machine's repos the token does not read, when its list on GitHub is not enough,
+    '' when it is; the condition on which that list is enough, '' for none). A fine-grained token covers one owner's
+    repos: the owner of ``names``, all it reads. ``held`` are the machine's own among these, ``home`` the registry's own
+    repo, ``unnamed`` how many of the machine's have no name to compare."""
+    if not lacking:
+        return "", ""
+    shown = {_owner(r): r.split("/")[0] for r in reversed(lacking)}     # as the machine's remotes write it
+    its = _owner(names[0]) if names else ""
+    owner = _due_owner([_owner(r) for r in lacking], its, _owner(home), bool(held or unnamed))
+    out = ", ".join(r for r in [*lacking, *held] if _owner(r) != owner)
+    other = its not in ("", owner)
+    said = f"it is for another owner's repos: make one whose resource owner is {shown[owner]}" if other else ""
+    if out:
+        said += (f"{'; ' if said else ''}a fine-grained token covers one owner's repos: {out} cannot be in "
+                 f"{'that' if other else 'this'} one's list; take its project out of this machine's recipe, or its repo to "
+                 "the same owner")
+    return said, "" if its else f", if its resource owner is {shown[owner]}"
 
 
 def _reach(c: Ctx, gh: str, env: Mapping[str, str],
-           mine: tuple[list[str], int]) -> tuple[str, list[str], str, list[str]]:
+           mine: tuple[list[str], int]) -> tuple[str, list[str], str, tuple[str, str]]:
     """(what the token reads beyond ``mine``, this machine's repos (:func:`github_repos`), '' for nothing; those of
-    ``mine`` it does not read; why one or the other is not known, '' when both are; those of the second that its list
-    cannot hold, :func:`_strangers`). One call, one page: GitHub's list of
+    ``mine`` it does not read; why one or the other is not known, '' when both are; what to do about the second,
+    :func:`_advice`). One call, one page: GitHub's list of
     the private repos the token reads, its length first, so that an answer cut short or of another shape is never an
-    empty list. How many are others is said, never which. A repo of the machine's that cannot be named may be any one of
-    the list. A public repo is read by any login: none is counted, not even one the token may write; so a repo of the
-    machine's that the list lacks (the public engine, say) is asked for by its name."""
+    empty list. How many are others is said, never which. A repo of the machine's that cannot be named, or that GitHub did
+    not answer for (renamed there, maybe), may be any one of the list. A public repo is read by any login: none is
+    counted, not even one the token may write; so a repo of the machine's that the list lacks (the public engine, say) is
+    asked for by its name."""
     rc, out, _, why = _ask_gh(c, gh, env, f"user/repos?visibility=private&per_page={_PAGE}", "--jq",
                               "arrays | length, .[].full_name")
     count, *names = out.splitlines() or [""]
     if rc != 0 or count != str(len(names)) or not all(_SLUG.fullmatch(n) for n in names):   # nothing of it is shown
-        return "", [], why or f"GitHub did not say which private repos the token reads (exit {rc})", []
+        return "", [], why or f"GitHub did not say which private repos the token reads (exit {rc})", ("", "")
     (named, unnamed), full = mine, len(names) >= _PAGE
     there = {n.lower() for n in names}
-    lacking, renamed, unsaid = _lacking(c, gh, env, [r for r in named if r.lower() not in there])
-    extra = len([n for n in names if n.lower() not in {r.lower() for r in named} | renamed])
-    strangers = _strangers(lacking, names)
-    if extra > unnamed:
-        more = " or more" if full or unnamed else ""
-        return f"reads {extra - unnamed}{more} private repo(s) that are not this machine's", lacking, unsaid, strangers
+    lacking, renamed, silent = _lacking(c, gh, env, [r for r in named if r.lower() not in there])
+    unsaid = f"GitHub did not say whether the token reads {', '.join(silent)}" if silent else ""
+    own = {r.lower() for r in named} | renamed
+    extra, maybe = len([n for n in names if n.lower() not in own]), unnamed + len(silent)
+    advice = _advice(lacking, names, [n for n in names if n.lower() in own], named[0] if named else "", unnamed)
+    if extra > maybe:
+        more = " or more" if full or maybe else ""
+        return f"reads {extra - maybe}{more} private repo(s) that are not this machine's", lacking, unsaid, advice
     if extra:
         return "", lacking, unsaid or (
             f"the token reads {extra} private repo(s) that may be this machine's or not: {unnamed} of its own have no "
-            "remote on github.com to tell them by; give each its URL there (git remote set-url origin URL)"), strangers
+            "remote on github.com to tell them by; give each its URL there (git remote set-url origin URL)"), advice
     return "", lacking, unsaid or (
-        f"the token reads {_PAGE} private repos or more: only the first {_PAGE} were compared" if full else ""), strangers
+        f"the token reads {_PAGE} private repos or more: only the first {_PAGE} were compared" if full else ""), advice
 
 
 def _login(c: Ctx, want: str, mine: tuple[list[str], int]) -> tuple[str, str, int | None, str, bool]:
@@ -494,6 +530,18 @@ def _login(c: Ctx, want: str, mine: tuple[list[str], int]) -> tuple[str, str, in
         rows = [r for r in rows if r[1] != NO_LOGIN]
         rows.append((*_held(c, gh, c.env, f"of {name}, set in this shell,", want, mine), name))
     return (*min(rows, key=lambda r: (TODO, UNKNOWN, DONE).index(r[0])), len(rows) == 1)
+
+
+def _nobody(c: Ctx, gh: str, env: Mapping[str, str]) -> tuple[bool | None, str]:
+    """(whether GitHub answers gh as nobody, None when it did not say; why). gh, holding a login that does not read,
+    asks without one; ``rate_limit`` answers anybody, ``user`` refuses nobody (401), and alone (an app's token: 403). Its
+    status alone is read: the rest is the account's."""
+    rc, out, _, why = _ask_gh(c, gh, env, "-i", "user")
+    status, headers = _headers(out)
+    spent = status == 403 and headers.get("x-ratelimit-remaining") == "0"   # nobody's requests of the hour, maybe
+    if status in (200, 401, 403) and not spent:
+        return status == 401, ""
+    return None, why or f"GitHub did not say whose the login is (exit {rc}" + (f", HTTP {status})" if status else ")")
 
 
 def _held(c: Ctx, gh: str, env: Mapping[str, str], where: str, want: str,
@@ -515,24 +563,29 @@ def _held(c: Ctx, gh: str, env: Mapping[str, str], where: str, want: str,
     if status != 200 or rc != 0:   # nothing of the answer is shown: it is another program's text
         return UNKNOWN, (f"gh did not say whether the login works (exit {rc}"
                          + (f", HTTP {status}" if status else "") + ")"), rc
-    c.logged = True
     scoped = "x-oauth-scopes" in headers   # an account's login or a classic token; a fine-grained one has no scopes
     raw = headers.get("github-authentication-token-expiration", "")
+    if not scoped and not raw:   # a token with no expiry, or nobody
+        nobody, why = _nobody(c, gh, env)
+        if nobody is None:
+            return UNKNOWN, why, rc
+        if nobody:
+            return TODO, (f"gh asks GitHub without the login {where}, which it cannot read (its keyring, locked or not "
+                          "reached from this session, say)"), rc
+    c.logged = True
     said = _said_of_login(c, scoped, raw, want)
     if want == "login" or not want and not c.linux:
         return DONE, said, rc
     if scoped:
         return TODO, f"the login {where} reaches the whole account" + (
             "" if want else f" (your own PC? Say so: config.json hosts.{c.me}.github: login)"), rc
-    others, lacking, why, strangers = _reach(c, gh, env, mine)
+    others, lacking, why, (advice, provided) = _reach(c, gh, env, mine)
     lacks = f"does not read {', '.join(lacking)} (not in its list of repos, or no repo of that name)" if lacking else ""
     wrong = " and ".join(w for w in (others, lacks, "" if raw else "has no expiry") if w)
     if wrong:   # said together: one new token settles them all
         edit = "correcting" if others and lacks else "cutting" if others else "adding it to"
-        more = why or (f"{edit} its list of repos on GitHub is enough" if raw else "")
-        if strangers:
-            more = (f"a fine-grained token covers one owner's repos: {', '.join(strangers)} cannot be in this one's list; "
-                    "take its project out of this machine's recipe, or its repo to the same owner")
+        more = "; ".join(w for w in (advice, why) if w) or (
+            f"{edit} its list of repos on GitHub is enough{provided}" if raw else "")
         return TODO, f"the token {where} {wrong}" + (f" ({more})" if more else ""), rc
     return (UNKNOWN, why, rc) if why else (DONE, f"{said}; it reads no other private repo", rc)
 
@@ -822,6 +875,12 @@ def _clones(c: Ctx) -> Step:
         return Step("clones", BRAIN, FAILED, said[2:], plan_cmd)
     said += "".join(f"; {x}" for x in left)
     if not todo and not bare:
+        dead = launchclones.dead_links(plan)
+        if dead:   # the link is the owner's, and nothing is written through it
+            words = ["brain", "prepush", "install", *(w for p in dead for w in ("--repo", p.repo)), "--apply"]
+            return Step("clones", OWNER, TODO, f"a pre-push hook that leads nowhere, to take out before the brain's is "
+                        f"written{said}",   # a line for each: PowerShell's rm takes one path
+                        [*(c.typed(["rm", str(Path(p.file))]) for p in dead), c.typed(words)])
         engine = launchclones.own_setup(c.root, c.cfg, plan)
         if engine is not None:
             return Step("clones", OWNER, TODO, f"{engine.name} was cloned after your brain's own installer ran, which sets "
@@ -833,11 +892,14 @@ def _clones(c: Ctx) -> Step:
     if bare:   # the plan, then what writes it
         words = ["brain", "prepush", "install", *(w for _, p in bare for w in ("--repo", p.repo))]
         plan_cmd = [*(plan_cmd if todo else []), c.typed(words), c.typed([*words, "--apply"])]
-    if not c.logged and any(t.remote.startswith("https://github.com/") for t in todo):
-        return Step("clones", BRAIN, WAITS, f"{line}; after the GitHub login", plan_cmd)
+    waits = not c.logged and any(t.remote.startswith("https://github.com/") for t in todo)
+    if waits:
+        line += "; the clones come after the GitHub login"
+        if not bare:
+            return Step("clones", BRAIN, WAITS, line, plan_cmd)
 
     def apply() -> tuple[int, str]:
-        rows = pc.apply(plan)
+        rows = [] if waits else pc.apply(plan)   # the checkouts that are here need no login for their hook
         rc, hooks = launchclones.write_hooks(plan)   # after a clone that failed too: the others are here
         return (1 if any(not r["done"] for r in rows) else rc), "; ".join(
             [*(f"{r['rel']}: {r['line']}" for r in rows), *hooks])
