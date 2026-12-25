@@ -383,7 +383,7 @@ class Call:
             self.lost = False
             gone = re.findall(r"(?i)(?:^|[;&|(\n{]\s*)(?:cd|chdir|pushd|sl|set-location|push-location)\s+(?:-(?:Literal)?Path\s+)?((?:\([^)\n]*\)|\"(?:[^\"\\]|\\.)*\"|\$\([^)]*\)|[^\s;&|)'\"])+)", self.text)
             for w in (w.strip('"') for w in gone):
-                if at := re.search(r"[$`]", _known(w)):   # ~/.brain/backup-$(date): in the home, whatever its name
+                if at := re.search(r"[$`]", _known(w)):   # a computed name in a folder of the home: in it, whatever the name
                     over = re.match(r".*[\\/]", _known(w)[:at.start()])
                     self.lost = self.lost or self.kind(w, self.cwd) >= HOLDER or bool(over) and self.path_kind(absolute(over[0], self.cwd)) >= HOLDER
         return self.lost
