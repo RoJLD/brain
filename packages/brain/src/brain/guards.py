@@ -186,7 +186,9 @@ Soft deadline by category (wi-brain-guard-soft-deadline, the owner's decision of
 So :func:`main` judges the call in a worker thread and waits for it no longer than the call's deadline, counted from
 guard.sh's first line (BRAIN_HOOK_T0): config.json ``guards.deadlines`` by category, else DEADLINES (shell 17 s, edit
 5 s, tool 6 s, shell:commit and shell:push 25 s; shell:git and shell:gh read shell's, read, archive and remote-control
-tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. Out of time, the category's fail mode decides (DEADLINE_FAIL):
+tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. It follows the machine, longer only (wi-brain-guard-deadline-follows-load):
+the machine's own measured value for the category when it is larger (measured_deadlines), and DEADLINE_MAX_S when the
+start alone took more than half of the deadline (the machine is saturated now). Out of time, the category's fail mode decides (DEADLINE_FAIL):
 closed for shell:commit and shell:push (refused: out of time, retry; the secrets and public checks did not finish),
 for an owner's gesture of the registry (:func:`protected`, found once the call is parsed), for a session's security
 settings and the desktop app's scheduled-tasks tool, ask for archive_session (the owner's card), open for every other
@@ -5673,6 +5675,54 @@ def deadline(cat: str, guards_cfg: dict | None = None) -> float:
     return DEADLINES["tool"]
 
 
+# The deadlines this machine's own run times ask for, derived by brain.hooktiming.remeasure (brain sync and refresh, once
+# a day): {"v": 1, "at": ISO time, "since_days", "runs": {category: n}, "deadlines": {category: seconds}}. They only
+# lengthen a deadline, within DEADLINE_MAX_S, so a session that wrote the file could not open a call sooner.
+MEASURED_V = 1
+MEASURED_MAX_AGE_S = 14 * 86400   # an older measure says nothing of the machine now
+MEASURED_AHEAD_S = 3600           # nor one dated later than this from now (a clock set back)
+MEASURED_MAX_BYTES = 65536
+
+
+def measured_file() -> Path:
+    return paths.brain_home() / "cache" / "guard-deadlines.json"
+
+
+def measured_deadlines(now: float | None = None) -> dict[str, float]:
+    """{category: seconds} of the machine's own measure (measured_file); {} when there is none, or none to trust: not
+    a plain file, too large, unreadable, of another ``v``, undated, too old or dated ahead. Never raises."""
+    try:
+        f = measured_file()
+        st = f.stat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MEASURED_MAX_BYTES:   # a pipe would block the guard
+            return {}
+        data = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("v") != MEASURED_V or not isinstance(data.get("deadlines"), dict):
+            return {}
+        at = datetime.fromisoformat(data["at"])
+        age = (time.time() if now is None else now) - at.timestamp()
+        if at.tzinfo is None or not -MEASURED_AHEAD_S <= age <= MEASURED_MAX_AGE_S:
+            return {}
+        return {c: float(min(v, DEADLINE_MAX_S)) for c, v in data["deadlines"].items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
+    except Exception:  # noqa: BLE001 - a derived file never breaks the guard: the configured deadlines stand
+        return {}
+
+
+def deadline_now(cat: str, guards_cfg: dict | None = None, measured: dict[str, float] | None = None,
+                 started: float = 0.0) -> tuple[float, str]:
+    """(the deadline of ``cat`` for this run, its source): the configured one (:func:`deadline`: "config"), the
+    machine's own when it is larger ("measured"), DEADLINE_MAX_S when the ``started`` seconds spent before the guard's
+    Python ran took more than half of that ("saturated"). Never below the configured one."""
+    limit, source = deadline(cat, guards_cfg), "config"
+    own = (measured or {}).get(cat, 0.0)
+    if own > limit:
+        limit, source = own, "measured"
+    if started > limit / 2 and limit < DEADLINE_MAX_S:
+        limit, source = DEADLINE_MAX_S, "saturated"
+    return limit, source
+
+
 def _is_shell(payload: dict) -> bool:
     tool = str(payload.get("tool_name") or "")
     return tool in SHELL_TOOLS or bool(TERMINAL_TOOL.match(tool))
@@ -5740,8 +5790,10 @@ class _Clock:
         # guard.sh's start (epoch seconds) is brought onto it once
         now = time.perf_counter()
         t0 = selftime.hook_t0()
-        self.start = now - max(0.0, time.time() - t0) if t0 is not None else now
+        self.started = max(0.0, time.time() - t0) if t0 is not None else 0.0   # bash, the interpreter, the imports
+        self.start = now - self.started
         self.conf = guards_cfg
+        self.measured = measured_deadlines()   # the machine's own, read once per run
         self.payload: dict | None = None
         self.category: str | None = None
         self.refused: str | None = None   # the refusal the worker found, set before its ledger write
@@ -5781,13 +5833,16 @@ class _Clock:
                 self._cond.notify_all()
 
     def limit(self) -> float:
-        """The deadline as known now: the category's; a shell call not parsed yet, the longest of the shell's; a call
-        not read yet, DEADLINE_MAX_S."""
-        if self.category:
-            return deadline(self.category, self.conf)
-        if self.payload is not None and _is_shell(self.payload):
-            return max(deadline(c, self.conf) for c in SHELL_CATEGORIES)
-        return DEADLINE_MAX_S
+        """The deadline as known now, in seconds (:meth:`limit_source`)."""
+        return self.limit_source()[0]
+
+    def limit_source(self) -> tuple[float, str]:
+        """(The deadline as known now, its source, :func:`deadline_now`): the category's; a shell call not parsed yet,
+        the longest of the shell's; a call not read yet, DEADLINE_MAX_S."""
+        cats = (self.category,) if self.category else SHELL_CATEGORIES \
+            if self.payload is not None and _is_shell(self.payload) else ()
+        return max((deadline_now(c, self.conf, self.measured, self.started) for c in cats), key=lambda x: x[0],
+                   default=(DEADLINE_MAX_S, "config"))
 
     def wait(self) -> bool:
         """Whether the worker finished within the deadline (re-read each time the worker says more)."""
@@ -5825,7 +5880,7 @@ def _floor_now(wait: float = RECORD_WAIT_S) -> str:
 
 def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     with clock._cond:
-        cat, payload, limit, refused = clock.category, clock.payload, clock.limit(), clock.refused
+        cat, payload, (limit, source), refused = clock.category, clock.payload, clock.limit_source(), clock.refused
         guarded = clock.protected
     written = clock.out.getvalue()
     if written.endswith("\n"):   # the worker had answered, its ledger write or notes still running: its answer
@@ -5841,7 +5896,10 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     except Exception:  # noqa: BLE001
         plugin, owner = "brain", "the owner"
     what = cat or ("shell" if isinstance(payload, dict) and _is_shell(payload) else "unread")
-    took = f"its checks of this {what} call took more than its {limit:g} s deadline (config.json guards.deadlines)"
+    whence = {"measured": "measured from this machine's own run times: brain perf --categories",
+              "saturated": f"the longest: the machine is saturated, the guard's start alone took {clock.started:.1f} s",
+              }.get(source, "config.json guards.deadlines")
+    took = f"its checks of this {what} call took more than its {limit:g} s deadline ({whence})"
     if mode == "closed":
         why = ("and while the locked floor is on (or config.json cannot be read) no call is let through unchecked"
                if floor_state != "off" and fail_mode(cat, payload, clock.conf, guarded=guarded) != "closed"

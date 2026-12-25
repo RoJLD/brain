@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 import types
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from test_capture import _bash
@@ -201,11 +202,12 @@ def test_config_tightens_a_category_and_sets_its_deadline(short, tmp_path, monke
 
 
 def test_the_clock_starts_at_guard_sh(brain_home, tmp_path, monkeypatch, release):
-    """BRAIN_HOOK_T0 (guard.sh's first line): a commit 24.5 s into its 25 s has half a second left."""
-    monkeypatch.setenv("BRAIN_HOOK_T0", f"{time.time() - 24.5:.6f}")
+    """BRAIN_HOOK_T0 (guard.sh's first line): a commit whose start alone took 26.5 s has half a second left
+    of the 27 s a saturated machine is given."""
+    monkeypatch.setenv("BRAIN_HOOK_T0", f"{time.time() - 26.5:.6f}")
     _slow(monkeypatch, release, "check_branches")
     hso, took = _run(payload("Bash", tmp_path, command="git commit -m x"))
-    assert hso["permissionDecision"] == "deny" and "25 s deadline" in hso["permissionDecisionReason"]
+    assert hso["permissionDecision"] == "deny" and "27 s deadline" in hso["permissionDecisionReason"]
     assert took < 3
 
 
@@ -323,10 +325,11 @@ def test_main_without_config_or_thread_still_judges(short, tmp_path, monkeypatch
 
 
 def test_guard_py_leaves_at_once_out_of_time(brain_home, tmp_path):
-    """The hook's own entry, end to end: a commit whose 25 s ran out before its Python started is refused at once."""
+    """The hook's own entry, end to end: a commit whose time ran out before its Python started (past the
+    27 s ceiling, what a start that slow is given) is refused at once."""
     import sys
     env = {k: v for k, v in os.environ.items() if k != "BRAIN_SELFTIME"}
-    env.update(BRAIN_HOOK_T0=f"{time.time() - 26:.6f}", BRAIN_SELFTIME="0")
+    env.update(BRAIN_HOOK_T0=f"{time.time() - 27.5:.6f}", BRAIN_SELFTIME="0")
     out = subprocess.run([sys.executable, "-X", "utf8", "-I", str(PLUGIN / "hooks" / "guard.py"), "shell"],
                          input=json.dumps(payload("Bash", tmp_path, command="git commit -m x")), capture_output=True,
                          text=True, env=env, timeout=60)
@@ -482,3 +485,123 @@ def test_guard_sh_records_its_out_of_time_run(tmp_path):
            for x in f.read_text(encoding="utf-8").splitlines()]
     assert [(e["task"], e["category"]) for e in evs] == [("hook guard shell [out of time]", "out-of-time")]
     assert hooktiming.category_of(type("R", (), {"category": "", "task": evs[0]["task"]})()) == "out-of-time"
+
+
+# --- the deadline follows the machine (wi-brain-guard-deadline-follows-load) -------------------------------------------
+
+def _measure(deadlines, at=None, **more):
+    f = guards.measured_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    at = at or datetime.now(timezone.utc)
+    f.write_text(json.dumps({"v": 1, "at": at.isoformat(), "deadlines": deadlines, **more}), encoding="utf-8")
+    return f
+
+
+def _ledger(home, task, category, seconds, n, end=None):
+    """``n`` runs of ``seconds`` of the hook ``task`` in the machine's engine ledger."""
+    end = end or datetime.now(timezone.utc) - timedelta(hours=1)
+    f = home / "ledger" / "engine" / f"exec-{end:%Y-%m-%d}.jsonl"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with f.open("a", encoding="utf-8") as fh:
+        for _ in range(n):
+            fh.write(json.dumps({"kind": "exec", "task": task, "category": category, "duration_s": seconds,
+                                 "end": end.isoformat(), "exit": 0}) + "\n")
+
+
+def test_the_machines_measure_only_lengthens(brain_home):
+    own = {"tool": 13.0, "edit": 3.0, "shell:commit": 27.0}
+    assert guards.deadline_now("tool", {}, own) == (13, "measured")
+    assert guards.deadline_now("edit", {}, own) == (5, "config")                       # shorter: ignored
+    assert guards.deadline_now("tool", {"deadlines": {"tool": 20}}, own) == (20, "config")
+    assert guards.deadline_now("archive", {}, own) == (6, "config")                    # its own runs only
+    assert guards.deadline_now("tool", {}, own, started=6.4) == (13, "measured")
+    assert guards.deadline_now("tool", {}, own, started=6.6) == (27, "saturated")
+    assert guards.deadline_now("tool", {}, {}, started=3.1) == (27, "saturated")
+    assert guards.deadline_now("shell:commit", {}, own, started=20) == (27, "measured")   # nothing past the ceiling
+
+
+def test_a_measure_not_to_trust_is_ignored(brain_home):
+    now = datetime.now(timezone.utc)
+    assert guards.measured_deadlines() == {}
+    _measure({"tool": 13, "edit": 900, "shell": "x", "read": True, "archive": -1, "shell:git": float("nan")})
+    assert guards.measured_deadlines() == {"tool": 13, "edit": guards.DEADLINE_MAX_S}
+    for at in (now - timedelta(days=15), now + timedelta(days=1), now.replace(tzinfo=None)):
+        _measure({"tool": 13}, at=at)
+        assert guards.measured_deadlines() == {}
+    _measure({"tool": 13}, v=2)
+    assert guards.measured_deadlines() == {}
+    f = _measure({"tool": 13}, pad="x" * guards.MEASURED_MAX_BYTES)
+    assert guards.measured_deadlines() == {}
+    for text in ("", "[]", "{", '{"v": 1, "deadlines": {"tool": 13}}', '{"v": 1, "at": 3, "deadlines": {}}'):
+        f.write_text(text, encoding="utf-8")
+        assert guards.measured_deadlines() == {}
+    f.unlink()
+    f.mkdir()   # not a plain file
+    assert guards.measured_deadlines() == {}
+
+
+def test_remeasure_writes_the_machines_own_once_a_day(brain_home):
+    now = datetime.now(timezone.utc)
+    assert not hooktiming.remeasure() and not guards.measured_file().exists()   # no run: no file
+    _ledger(brain_home, "hook guard tool", "tool", 6.1, 40)
+    _ledger(brain_home, "hook guard edit", "edit", 9.0, hooktiming.MIN_RUNS - 1)      # too few
+    _ledger(brain_home, "hook guard shell", "shell", 11.0, 40, now - timedelta(days=9))   # too old
+    _ledger(brain_home, "hook budget", "other", 9.0, 40)                               # not the guard
+    _ledger(brain_home, "hook guard shell [out of time]", "out-of-time", 28.0, 40)     # guard.sh's own run
+    assert hooktiming.remeasure()
+    data = json.loads(guards.measured_file().read_text(encoding="utf-8"))
+    assert data["deadlines"] == {"tool": 13} and data["runs"] == {"tool": 40} and data["since_days"] == 7
+    assert guards.measured_deadlines() == {"tool": 13}
+    _ledger(brain_home, "hook guard tool", "tool", 12.0, 40)
+    assert not hooktiming.remeasure()                      # measured less than a day ago
+    old = time.time() - 90000
+    os.utime(guards.measured_file(), (old, old))
+    assert hooktiming.remeasure() and guards.measured_deadlines() == {"tool": 24}
+
+
+def test_sync_and_refresh_measure(monkeypatch):
+    import argparse
+
+    from brain.commands import refresh, sync
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def measured():
+        seen.append(1)
+        raise Stop
+    monkeypatch.setattr(hooktiming, "remeasure", measured)
+    for mod, run in ((sync, sync.cmd_sync), (refresh, refresh.cmd_refresh)):
+        monkeypatch.setattr(mod.skew, "refuse", lambda *_a: False)
+        with pytest.raises(Stop):
+            run(argparse.Namespace(force=False, all=False), None)
+    assert len(seen) == 2
+
+
+def test_a_run_takes_the_measured_deadline_and_says_so(short, monkeypatch, release, tmp_path):
+    monkeypatch.setattr(guards, "DEADLINES", {k: 0.2 for k in guards.DEADLINES})
+    _measure({"shell:commit": 1.5})
+    _slow(monkeypatch, release, "check_secrets")
+    out, took = _run(payload("Bash", tmp_path, command="git commit -m x"))
+    assert out["permissionDecision"] == "deny" and took >= 1.4
+    assert "1.5 s deadline (measured from this machine's own run times" in out["permissionDecisionReason"]
+
+
+def test_a_saturated_start_gets_the_longest_deadline_and_still_refuses(short, monkeypatch, release, tmp_path):
+    monkeypatch.setattr(guards, "DEADLINE_MAX_S", 4.0)
+    monkeypatch.setenv("BRAIN_HOOK_T0", f"{time.time() - 1.5:.6f}")   # over half of the 2 s
+    _slow(monkeypatch, release, "check_secrets")
+    out, took = _run(payload("Bash", tmp_path, command="git commit -m x"))
+    assert out["permissionDecision"] == "deny" and took >= 2.0
+    assert "4 s deadline (the longest: the machine is saturated" in out["permissionDecisionReason"]
+
+
+def test_perf_shows_the_deadlines_in_force(brain_home):
+    now = datetime.now(timezone.utc)
+    assert hooktiming.report([], 0, now, now)["measured"] == []
+    _measure({"tool": 13, "edit": 5})
+    rep = hooktiming.report([], 0, now, now)
+    assert [(m["category"], m["deadline_s"], m["source"]) for m in rep["measured"]] == [("edit", 5, "config"),
+                                                                                        ("tool", 13, "measured")]
+    assert any("in force" in line for line in hooktiming.render(rep))

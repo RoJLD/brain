@@ -61,6 +61,8 @@ def cmd_refresh(args, root: Path) -> int:
     views it does not write (_merge_marks), and none in a main checkout it only checked."""
     if skew.refuse(root, "refresh", args.force):   # another engine than config.json engine.pin: nothing written
         return 1
+    from .. import hooktiming
+    hooktiming.remeasure()   # the guard's deadlines from this machine's own run times, once a day
     scope = _scope(args, root, root_shared=True)
     _clone(args, root)
     _tidy(args, root, scope)
