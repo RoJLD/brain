@@ -7,10 +7,8 @@ import shutil
 
 import pytest
 
-from brain.commands import forecast as forecast_command
-
-
 from brain import cli, cost, forecast, forecast_joint, forecast_sim
+from brain.commands import forecast as forecast_command
 
 import test_forecast
 import test_scopes
