@@ -5,13 +5,16 @@ text, and a variable, an alias or a script gets past them; :func:`refusal` is as
 of the call does not count.
 
 Who asks: ``brain ship PR`` (the queue, the ship request), ``brain ship --run`` and its trains, ``brain views --pr``
-unless ``--no-merge``, ``brain decision answer`` (ID, ``--batch``, ``--captured``), ``brain queue done`` and an answer
-written by ``brain record ddr`` or brought in by its ``--import``. ``brain night run --apply`` refuses any session's marker by itself. A command of the
-engine that merges, or that records an owner's answer, asks here too.
+unless ``--no-merge``, ``brain decision answer`` (ID, ``--batch``, ``--captured``), ``brain queue done``, an answer
+written by ``brain record ddr`` or brought in by its ``--import``, and the owner's actions (brain.detail.refused:
+``brain queue apply``, ``brain release tag``). ``brain night run --apply`` refuses any session's marker by itself. A
+command of the engine that merges, or that records an owner's answer, asks here too.
 
 A session that cleared its marker is still known while the night runs, where the parents of a process can be read (Linux,
-Windows): it descends from the process that holds the night's lock. The run's own gate is that process: it is never
-marked, nor below itself. What the engine does not run (``git push``, ``gh``, ``curl``) never comes here.
+Windows): it descends from the process that holds the night's lock, told by its number and its start, or, where it sees
+no lock that it can read (a BRAIN_HOME of its own), from one whose command is ``brain night run --apply``. The run's own
+gate is that process: it is never marked, nor below itself. What the engine does not run (``git push``, ``gh``,
+``curl``) never comes here.
 
 What is meant to outlive a lot, a stack it brought up (brain.stacks, brain.xerj), is started without the marker
 (brain.proctree.outlives), so that no service is taken for a night's session. Standard library only.
@@ -20,6 +23,7 @@ What is meant to outlive a lot, a stack it brought up (brain.stacks, brain.xerj)
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 VAR, VALUE = "BRAIN_AGENT_SESSION", "night"
 
@@ -39,8 +43,63 @@ def refusal(what: str, env=None) -> str:
 
 def _below_the_run() -> bool:
     from . import filelock, nightqueue, proctree
-    lock = filelock.Lock(nightqueue.RUN_LOCK, 0)
-    holder = lock.holder()
-    if not holder or holder.get("host") != filelock.host() or lock.stale(holder):
-        return False
-    return holder.get("pid") in proctree.ancestors(os.getpid())
+    above = proctree.ancestors(os.getpid())
+    holder = filelock.Lock(nightqueue.RUN_LOCK, 0).holder()
+    pid = holder.get("pid")
+    if pid in above:
+        then, now = str(holder.get("pstart") or ""), filelock.proc_start(pid)
+        same = then == now if then and now else holder.get("host") == filelock.host()   # no start read: its host's word
+        if same:
+            return True
+    return any(_is_run(_command(p)) for p in above) and not _is_run(_command(os.getpid()))
+
+
+def _is_run(argv: list[str]) -> bool:
+    """``argv`` is ``brain night run --apply``, word by word: a prompt or a shell's line that names it is one word."""
+    at = next((i for i in range(1, len(argv)) if argv[i:i + 2] == ["night", "run"]), 0)
+    return at > 0 and "--apply" in argv[at:] and \
+        any(Path(a.replace("\\", "/")).stem.lower() == "brain" for a in argv[:at])
+
+
+def _command(pid: int) -> list[str]:
+    """The words of a process's command line; [] when it cannot be read."""
+    if os.name == "nt":
+        return _windows_command(pid)
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")[:-1]
+    except OSError:
+        return []
+
+
+def _windows_command(pid: int) -> list[str]:
+    import ctypes
+    from ctypes import wintypes as w
+    k32, ntdll, shell = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll"), ctypes.WinDLL("shell32")
+    k32.OpenProcess.restype, k32.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
+    k32.CloseHandle.argtypes, k32.LocalFree.argtypes = [w.HANDLE], [ctypes.c_void_p]
+    ntdll.NtQueryInformationProcess.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.ULONG, ctypes.c_void_p]
+    shell.CommandLineToArgvW.restype = ctypes.POINTER(w.LPWSTR)
+    shell.CommandLineToArgvW.argtypes = [w.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+
+    class Text(ctypes.Structure):   # UNICODE_STRING: its characters follow it in the buffer
+        _fields_ = [("length", w.USHORT), ("room", w.USHORT), ("chars", ctypes.c_void_p)]
+    handle = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return []
+    buf = ctypes.create_string_buffer(0x10000 + ctypes.sizeof(Text))
+    try:   # 60: ProcessCommandLineInformation (Windows 8.1 and later)
+        if ntdll.NtQueryInformationProcess(handle, 60, buf, len(buf), None) != 0:
+            return []
+    finally:
+        k32.CloseHandle(handle)
+    text = Text.from_buffer(buf)
+    if not text.length:   # CommandLineToArgvW would give this process's own program
+        return []
+    n = ctypes.c_int(0)
+    words = shell.CommandLineToArgvW(ctypes.wstring_at(text.chars, text.length // 2), ctypes.byref(n))
+    if not words:
+        return []
+    try:
+        return [words[i] for i in range(n.value)]
+    finally:
+        k32.LocalFree(words)

@@ -47,14 +47,14 @@ digest; each run named by :func:`run_id`). For each ready lot, in order:
 3. the merge gate (brain.nightgate), per PR of the result: held for the morning when its lot stopped checkpointed,
    when it is a draft or not open, when gh lists 100 files or more, when it touches a one-way door (a
    contract lock, a schema, a licence, a version, tag or pin PR, a ``Contract:`` line, the lot's own word,
-   ``night.hold`` globs), when ``night.merge`` is off (the default), or off the merger machine; else that PR alone is
+   ``night.hold`` globs), when ``night.merge`` is off (the default), or off the declared merger; else that PR alone is
    merged: ``brain merge-ready`` (the standing ADR's conditions: the review stamp with no finding open, every CI
    check green at the head, the public check's stamp), then ``gh pr merge --match-head-commit``, never ``brain ship
    --run``. A PR the gate refuses is held; a merge that did not land stops the run.
 
-Only a PR the lot made is gated (its worktree's branch and head commit), only in ``night.repos``; one the lot merged
-itself is flagged (a one-way door there stops the run). A lot that ran to its end leaves the queue before its PRs are
-gated (it never runs twice). The digest (:func:`write_digest`), ``<BRAIN_HOME>/night/digest-<run id>.json`` (``v``
+Only a PR the lot made is gated (the branch its worktree was on when it started, :func:`branch_of`, and a commit of that
+branch), only in ``night.repos``; one the lot merged itself is flagged (a one-way door there stops the run). A lot that
+ran to its end leaves the queue before its PRs are gated (it never runs twice). The digest (:func:`write_digest`), ``<BRAIN_HOME>/night/digest-<run id>.json`` (``v``
 1, every string through brain.secretscan) and its Markdown beside it, is written
 at each turn's start (the lot's row ``running``), after each lot and at the end, a crash included (its stop
 ``crash``): one with no end is a run still going, or killed outright, and its first line says so; ``brain night
@@ -107,19 +107,23 @@ QUEUE_LOCK, QUEUE_LOCK_TTL, QUEUE_LOCK_WAIT = "night-queue", 30, 30   # seconds;
 # --pr, which merge their own PR; a push to the main branch. A rule reads the command's whole text, a PR's body included: each
 # starts with the program and names its options, so that ordinary work is not refused for its words, and some spellings
 # get past (a quoted « main », git.exe, a variable, an alias, a script). The engine's own commands refuse by themselves in a
-# night's session, however they are called (brain.nightmark): theirs are the plain spellings alone, told before the call. For
-# git and gh these rules are all there is. The gate flags a merged PR that the lot's result names
+# night's session, however they are called (brain.nightmark): theirs are the plain spellings alone, told before the call, and
+# an engine called by its path, maybe one from before the marker (with an option before the verb it still gets past: a rule
+# for it would refuse a journal's text). brain views --pr --no-merge merges nothing, and passes. For git and gh these rules
+# are all there is. The gate flags a merged PR that the lot's result names
 _GH = [" pr merge*", " -R* pr merge*", " --repo* pr merge*", " pr -R* merge", " pr -R* merge *", " pr --repo* merge",
        " pr --repo* merge *", " api *pulls/*/merge*", " api */merges*", " api *git/refs/heads/main*",
        " api *git/refs/heads/master*", " api *graphql*"]
-_BRAIN = [" ship*", " decision answer*", " views --pr", " views --pr *"]
+_BRAIN = [" ship*", " decision answer*", " views --pr"]
 _PROGRAMS = ("brain", "brain.exe", "python -m brain", "python3 -m brain")
+_BASH_PATHS = ("/*/brain", "/*/brain.exe", "/*/python -m brain", "/*/python3 -m brain", "/*/python.exe -m brain")
+_PWSH_PATHS = ("& *brain.exe'", "& *python.exe' -m brain", "C:*brain.exe", "C:*python.exe -m brain")
 _GIT = [f" push*{form}" for b in ("main", "master") for form in (f" {b}", f" {b} *", f":{b}*", f"+{b}*", f"heads/{b}*")]
 _GIT_C = [f" -C * push* origin {ref}" for b in ("main", "master") for ref in (f"{b}*", f"+{b}*", f"*:{b}", f"*heads/{b}")]
 _DENIED = {"Bash": ((("gh", "gh.exe", "/*/gh*"), _GH), (("git", "/*/git*"), _GIT),
-                    (("git",), _GIT_C), (_PROGRAMS, _BRAIN)),
+                    (("git",), _GIT_C), (_PROGRAMS + _BASH_PATHS, _BRAIN)),
            "PowerShell": ((("gh", "gh.exe", "& *gh.exe*"), _GH), (("git", "& *git.exe*"), _GIT),
-                          (("git",), _GIT_C), (_PROGRAMS, _BRAIN))}
+                          (("git",), _GIT_C), (_PROGRAMS + _PWSH_PATHS, _BRAIN))}
 NO_MERGE = tuple(f"{shell}({program}{rest})" for shell, denied in _DENIED.items() for programs, rests in denied
                  for program in programs for rest in rests)
 
@@ -134,7 +138,7 @@ class Result:
     out: str = ""
     err: str = ""
     timed_out: bool = False
-    left: list = field(default_factory=list)   # the programs it left running, stopped once it had ended
+    left: list = field(default_factory=list)   # the programs it left running, stopped after it, or with it at its bound
     spared: list = field(default_factory=list)   # those left running that may be a stack's (brain.proctree.Tree.spared)
 
 
@@ -162,8 +166,10 @@ def default_runner(argv: list, cwd: Path | None, timeout: float, env: dict | Non
                 return Result(rc, *said, left=tree.sweep(LEFT_WAIT, stays), spared=tree.spared())
             except subprocess.TimeoutExpired:
                 with _shielded():
+                    ran = {name for pid, (_, name, _) in tree.left(stays).items() if pid != tree.child.pid}
                     tree.kill(KILL_WAIT, stays)
-                return Result(124, _text(out), _text(err), timed_out=True, spared=tree.spared())
+                return Result(124, _text(out), _text(err), timed_out=True, spared=tree.spared(),
+                              left=sorted(ran - {"conhost.exe"}, key=str.lower))
             except BaseException as exc:   # Ctrl+C, or a signal the command turned into Interrupted: no session runs on
                 with _shielded():
                     tree.kill(KILL_WAIT, stays)
@@ -635,6 +641,7 @@ class LotRun:
     # the night's spend, shared by its lots: (when, $) per turn, which effective_quota adds to the reading
     spend: list = field(default_factory=list, repr=False)
     clock: Callable[[], datetime] = field(default=_now, repr=False)
+    branch: str = field(default="", repr=False)   # its worktree's before its first turn, for the gate (branch_of)
     prs: list[dict] = field(default_factory=list)
     one_way_door: bool = False
     note: str = ""
@@ -731,6 +738,13 @@ def _count(res: dict, run: LotRun) -> None:
         run.sessions.append(sid)
 
 
+def branch_of(cwd: Path, runner: Runner) -> str:
+    """The branch the worktree ``cwd`` is on; '' when it is on none (a detached head) or cannot be read."""
+    b = runner(["git", "-C", str(cwd), "rev-parse", "--abbrev-ref", "HEAD"], paths.brain_home(), 60)
+    name = b.out.strip() if b.rc == 0 else ""
+    return "" if name == "HEAD" else name
+
+
 def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = default_runner,
             quota: Callable[[], dict] = quota_now, say: Callable[[str], None] = lambda _l: None,
             spend: list | None = None, clock: Callable[[], datetime] = _now, live: dict | None = None,
@@ -741,6 +755,7 @@ def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = defa
     s = _Session(lot, st, path, out_dir, runner, say)
     s.run.spend = spend if spend is not None else s.run.spend
     s.run.clock = clock
+    s.run.branch = branch_of(s.cwd, runner)
     if live is not None:
         live["run"] = s.run
     argv = s.argv("--session-id", lot_prompt(lot, s.result))
@@ -935,7 +950,7 @@ def _in_flight(live: dict, why: str) -> dict:
                                                                              "kind": lot.get("kind", "lot")})
     state = rec.get("state")
     return {**rec, "state": "crashed" if state in (None, "running") else state, "crashed": True,
-            "why": rec.get("why") or why}
+            "why": "; ".join(x for x in (rec.get("why"), why) if x)}
 
 
 def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
@@ -949,6 +964,7 @@ def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
     return read
 
 
+MERGED_ELSEWHERE = "merged already, not by"   # how the gate's why starts when neither the night nor the lot merged it
 GATE_CUT = "its gate started and has said nothing yet: if this night has ended or was stopped, look whether it merged"
 
 
@@ -1046,15 +1062,17 @@ def _states(rows: list[dict], *states: str) -> list[dict]:
 
 
 def summary(d: dict) -> dict:
-    """The digest's sections: merged (by the night), merged by a lot itself (against its brief), held, the PRs no gate
-    saw (their lot failed, stopped or still ran, or the night ended between two of them), failed, the lots that wait
-    (checkpointed, stopped), not run."""
+    """The digest's sections: merged (by the night), merged by a lot itself (against its brief), merged by someone else
+    (:data:`MERGED_ELSEWHERE`), held, the PRs no gate saw (their lot failed, stopped or still ran, or the night ended
+    between two of them), failed, the lots that wait (checkpointed, stopped), not run."""
     lots = d.get("lots") or []
     gates = [g for r in lots for g in r.get("gate") or []]
     by_lot = [g for g in gates if g.get("lot_merged")]
     ungated = [{**p, "lot": r.get("id"), "lot_state": r.get("state")} for r in lots for p in r.get("prs") or []
                if not any((g.get("repo"), g.get("number")) == (p.get("repo"), p.get("number")) for g in r.get("gate") or [])]
-    return {"merged": [g for g in _states(gates, "merged") if not g.get("lot_merged")], "lot_merged": by_lot,
+    others = [g for g in _states(gates, "merged") if str(g.get("why") or "").startswith(MERGED_ELSEWHERE)]
+    return {"merged": [g for g in _states(gates, "merged") if not g.get("lot_merged") and g not in others],
+            "lot_merged": by_lot, "merged_elsewhere": others,
             "held": _states(gates, "held"), "ungated": ungated,
             "failed": _states(lots, "failed", "crashed") + _states(gates, "failed"),
             "checkpoint": _states(lots, "checkpoint", "stopped"), "not_run": _states(lots, "not_run", "skipped")}
@@ -1098,12 +1116,14 @@ def render_digest(d: dict) -> list[str]:
         [f"- {r['id']} {'checkpointed' if r.get('state') == 'checkpoint' else r.get('state')}: {r.get('why')}"
          for r in s["checkpoint"]]
     by_lot = [f"- {g['repo']}#{g['number']}: {g['why']}" for g in s["lot_merged"]]
+    others = [f"- {g['repo']}#{g['number']}: {g['why']}" for g in s["merged_elsewhere"]]
     note = [f"The queue: {d['queue_note']}. The next night would run them again: brain night remove ID", ""] \
         if d.get("queue_note") else []
     return [*_digest_head(d), *note,
             f"## Merged ({len(s['merged'])})",
             *([f"- {g['repo']}#{g['number']} {g.get('head', '')[:8]}".rstrip() for g in s["merged"]] or ["- none"]),
             *(["", f"## Merged by a lot itself, against its brief ({len(by_lot)})", *by_lot] if by_lot else []),
+            *(["", f"## Merged by someone else ({len(others)})", *others] if others else []),
             "", f"## Waiting on the owner ({len(waiting)})", *(waiting or ["- none"]),
             "", f"## Failed ({len(s['failed'])})",
             *([f"- {_pr_name(x)}: {x.get('why')}" for x in s["failed"]] or ["- none"]),
