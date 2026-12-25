@@ -7,6 +7,9 @@ import shutil
 
 import pytest
 
+from brain.commands import forecast as forecast_command
+
+
 from brain import cli, cost, forecast, forecast_joint, forecast_sim
 
 import test_forecast
@@ -171,8 +174,58 @@ def test_a_store_two_projects_list_is_simulated_once_and_the_second_is_named(pro
     m = forecast_joint.gather("pro", [project, twin], led, test_forecast.NOW)
     assert m["joint"]["projects"] == ["demo"] and len(m["items"]) == len(alone["items"])
     res = forecast_joint.run(m, 30)
-    assert res["joint"]["left_out"][0] == "twin: its store is demo's, its items are counted there"
+    assert res["joint"]["left_out"][0] == "twin: its store notes/graph is demo's, its items are counted there"
     assert "Simulated together under pro: 1 project(s)" in "\n".join(forecast_joint.lines(res))
+
+
+def test_a_project_whose_first_store_is_shared_gives_its_next_one(project):
+    """[S1] and [S1, S2]: S1 once under the first, S2 under the second, its sessions in the capacity; a link that names
+    the second project finds its item in either. In the other order, S2 is not simulated, and that is said."""
+    P = test_forecast.projects.Project
+    own = _second_store(project, "second").stores[0]
+    work = own / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("wi-", "wi-s2-"), encoding="utf-8")
+    edges = own / "edges" / "work.yaml"
+    edges.write_text(edges.read_text(encoding="utf-8").replace("wi-", "wi-s2-"), encoding="utf-8")
+    both = P(name="both", root=project.root, stores=[*project.stores, own])
+    other = _second_store(project, "other")
+    nodes = other.stores[0] / "nodes" / "work.yaml"
+    text = nodes.read_text(encoding="utf-8").replace("acme wi-z", "both:wi-p1")
+    nodes.write_text(text + '- {id: wi-far, type: WorkItem, status: todo, title: "Far", props: {theme: "3.9", '
+                     'after_external: "both:wi-s2-p1"}}\n', encoding="utf-8")
+    rows = [*test_forecast.rows(), test_forecast.row("s5", "2026-11-02", ["wi-s2-h1"], 5.0)]
+    for r in rows:
+        r["folder"] = str(project.root)
+    projs = [project, both, other]
+    m = forecast_joint.gather("pro", projs, test_forecast.cost.Ledger(rows, projs), test_forecast.NOW)
+    ids = {i["id"] for i in m["items"]}
+    assert m["joint"]["projects"] == ["demo", "both", "other"] and {"demo:wi-p1", "both:wi-s2-p1"} <= ids
+    assert "both:wi-p1" not in ids
+    assert {(x["item"], x["after"]) for x in m["joint"]["linked"]} == {
+        ("other:wi-ext", "demo:wi-p1"), ("other:wi-far", "both:wi-s2-p1")}
+    assert m["joint"]["left_out"] == ["both: its store notes/graph is demo's, its items are counted there"]
+    day = next(d for d in m["capacity"]["days"] if d["day"] == "2026-11-02")
+    assert day["hours"] == 9.0   # s4's 4 h and s5's 5 h, which served an item of the second store
+    m = forecast_joint.gather("pro", [both, project], test_forecast.ledger(project), test_forecast.NOW)
+    assert m["joint"]["left_out"] == [
+        "both: its store second/graph is not simulated: a forecast reads one store of a project",
+        "demo: its store notes/graph is both's, its items are counted there"]
+
+
+def test_the_command_says_what_a_chain_leaves_out_and_a_folder_that_is_missing(brain, monkeypatch, capsys):
+    brain("alpha: {root: ., parent: pro}\nbeta: {root: ../beta, parent: acme}\ngamma: {root: ../gamma}\n")
+    _tree(brain.root)
+    m = _two()[0]
+    m["joint"]["left_out"] = ["twin: its store notes/graph is alpha's, its items are counted there"]
+    monkeypatch.setattr(forecast_joint, "gather", lambda *_: m)
+    said = ["--root", str(brain.root), "forecast", "--scope", "pro", "--runs", "20", "--no-scan", "--critical"]
+    for more, code in (([], 0), (["twin:ms-a"], 2)):   # the refusal of a milestone says where its items are
+        assert cli.main([*said, *more]) == code
+        assert "twin: its store notes/graph is alpha's" in capsys.readouterr().err
+    away = test_forecast.projects.Project(name="away", root=brain.root / "nowhere", stores=[])
+    monkeypatch.setattr(forecast_command, "_scope", lambda *_: [away])
+    assert cli.main(["--root", str(brain.root), "forecast", "--no-scan"]) == 1
+    assert "brain forecast away: its folder is not on this machine" in capsys.readouterr().err
 
 
 def test_a_link_that_names_the_second_project_of_a_store_is_resolved_under_the_first(project):
@@ -198,7 +251,7 @@ def test_a_project_the_joint_forecast_cannot_read_is_said(project, tmp_path):
             "shop: a hosted project, its items are read only as acme's"]
     assert res["joint"]["left_out"] == [*said, *forecast_joint.LEFT_OUT]
     text = "\n".join(forecast_joint.lines(res))
-    assert "not simulated, 3 project(s):" in text and all(f"\n    {x}" in text for x in said)
+    assert "not simulated under its own name:" in text and all(f"\n    {x}" in text for x in said)
     assert "limits of this batch: " + forecast_joint.LEFT_OUT[0] in text   # apart from the projects
     with pytest.raises(forecast.ForecastError, match="no project with a graph store.*away.*bare: no graph store"):
         forecast_joint.gather("pro", [away, bare], led, test_forecast.NOW)

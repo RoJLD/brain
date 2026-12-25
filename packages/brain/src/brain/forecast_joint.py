@@ -22,9 +22,9 @@ them, which the same simulation and summary read (:func:`brain.forecast_sim.simu
 The result is a forecast as ``brain forecast --json`` gives one (the same keys: the scope's backlog, every milestone,
 every item, under the same honesty bar), named ``scope:<node>``, plus ``joint``: the node, each project's own range
 from the same futures (its latest dated item in each), the links resolved, and what is left out (``left_out``): each
-project of the scope not simulated under its own name, with why (its folder is not on this machine, no graph store, a
-hosted project, or the store of a project read before it: a store two projects list is counted once, under the
-first), then this batch's limits.
+project or store of the scope not simulated under its own name, with why (a folder not on this machine, no graph store,
+a hosted project, a store read under a project before it, or a second store: each project gives one, its first that no
+project before it gave), then this batch's limits.
 
 ``brain forecast --scope <node>`` runs it on a node that holds several projects (brain.commands.forecast).
 
@@ -36,10 +36,11 @@ so the joint forecast is not judged yet and stays uncalibrated.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import cost, crossstore, gates, paths, projects, resume, stateio
+from . import cost, crossstore, gates, paths, projects, stateio
 from .forecast_inputs import _capacity_of, _digest, _ratios
 from .forecast_inputs import gather as gather_one
 from .forecast_settings import RUNS, SEED, ForecastError, settings
@@ -59,26 +60,27 @@ def name(project: str, nid: str) -> str:
     return f"{project}:{nid}" if nid else ""
 
 
-def _ref(why: str, same: dict[str, str]) -> str:
-    """The ``<project>:<id>`` a reason « after another project: … » names, its first word as the model alone reads it
-    (brain.gates.parse_ref); '' for any other reason. A project whose store is another one's (``same``) is named as
-    that one."""
+def _ref(why: str, known: set[str], same: dict[str, list[str]]) -> str:
+    """The item of the scope (``known``) a reason « after another project: … » names, by its first word as the model
+    alone reads it (brain.gates.parse_ref); '' for none. It is looked for under the projects that hold a store of the
+    one named (``same``) first: a link is read in a project's first store."""
     ref = gates.parse_ref(why.split(":", 1)[1]) if why.startswith(OTHER + ":") else None
-    return name(same.get(ref[0], ref[0]), ref[1]) if ref else ""
+    names = [name(p, ref[1]) for p in (*same.get(ref[0], ()), ref[0])] if ref else []
+    return next((n for n in names if n in known), "")
 
 
-def _gates(project: str, held: list[dict], known: set[str], same: dict[str, str]) -> list[dict]:
+def _gates(project: str, held: list[dict], known: set[str], same: dict[str, list[str]]) -> list[dict]:
     """A node's prepared gates in the joint model: a calendar counted from an item names it in full; an external gate
     the scope resolves (its item is in ``known``) is left out: the dependency replaces it."""
     out = []
     for g in held:
-        if _ref(str(g.get("undated") or ""), same) in known:
+        if _ref(str(g.get("undated") or ""), known, same):
             continue
         out.append({**g, "after": name(project, g["after"])} if g.get("after") else dict(g))
     return out
 
 
-def _item(project: str, row: dict, known: set[str], linked: list[dict], same: dict[str, str]) -> dict:
+def _item(project: str, row: dict, known: set[str], linked: list[dict], same: dict[str, list[str]]) -> dict:
     """One item's row in the joint model; ``linked`` gains the link the scope resolves."""
     nid = name(project, row["id"])
     out = {**row, "id": nid, "project": project, "milestone": name(project, row.get("milestone") or ""),
@@ -88,8 +90,8 @@ def _item(project: str, row: dict, known: set[str], linked: list[dict], same: di
         return out
     out["deps"] = [name(project, d) for d in row["deps"]]
     out["gates"] = _gates(project, row.get("gates") or [], known, same)
-    ref = _ref(row.get("why") or "", same)
-    if ref and ref in known and ref != nid:
+    ref = _ref(row.get("why") or "", known, same)
+    if ref and ref != nid:
         out["why"] = ""
         out["deps"] = sorted(set(out["deps"]) | {ref})
         linked.append({"item": nid, "after": ref})
@@ -136,7 +138,7 @@ def _each(models: list[dict], key: str):
             yield m["project"], x
 
 
-def _rows(models: list[dict], same: dict[str, str]) -> tuple[dict, list[dict]]:
+def _rows(models: list[dict], same: dict[str, list[str]]) -> tuple[dict, list[dict]]:
     """(the joint model's items, deferred items, milestones, reached milestones and past, the links resolved)."""
     known = {name(p, i["id"]) for key in ("items", "deferred") for p, i in _each(models, key)}
     linked: list[dict] = []
@@ -156,11 +158,11 @@ def _inputs(models: list[dict], model: dict) -> dict:
 
 
 def merge(node: str, models: list[dict], shared: dict, roots: list[str] | None = None,
-          same: dict[str, str] | None = None) -> dict:
+          same: dict[str, list[str]] | None = None) -> dict:
     """One model of the projects' ``models`` (each as :func:`brain.forecast_inputs.gather` returns it), for scope
     ``node``. ``shared``: what is measured once for the scope: ``capacity``, ``ratios``, ``usd_ratios``,
-    ``history``. ``roots``: each model's project root (its own name when not given). ``same``: {a project left out
-    because its store is another one's: that one}, so that a link which names the first still finds its item."""
+    ``history``. ``roots``: each model's project root (its own name when not given). ``same``: {a project:
+    those that hold a store it lists too}, so that a link which names the first still finds its item."""
     names = [m["project"] for m in models]
     roots = roots or names
     rows, linked = _rows(models, same or {})
@@ -173,14 +175,41 @@ def merge(node: str, models: list[dict], shared: dict, roots: list[str] | None =
     return model
 
 
-def _unread(p: projects.Project, holder: str) -> str:
-    """Why a project of the scope is not simulated under its own name (``holder``: the one that gave its store)."""
-    if holder:
-        return f"its store is {holder}'s, its items are counted there"
+def _stores(p: projects.Project) -> dict[str, Path]:
+    """{key: store} of the project's stores with a schema, in its order ({} when its folder is not here)."""
+    return {crossstore._key(s): s for s in p.stores if (s / "schema.yaml").is_file()} if p.root.is_dir() else {}
+
+
+def _unread(p: projects.Project, first: dict[str, str]) -> list[str]:
+    """What of a project of the scope is not simulated under its name, and why, a line each; ``first``: each store
+    read -> the project it is counted under."""
+    stores = _stores(p)
     if not p.root.is_dir():
-        return "its folder is not on this machine"
-    host = str((p.backlog or {}).get("in") or "").partition(":")[0].strip()
-    return f"a hosted project, its items are read only as {host}'s" if host else "no graph store"
+        return [f"{p.name}: its folder is not on this machine"]
+    if not stores:
+        host = str((p.backlog or {}).get("in") or "").partition(":")[0].strip()
+        return [f"{p.name}: " + (f"a hosted project, its items are read only as {host}'s" if host else
+                                 "no graph store")]
+    return [f"{p.name}: its store {crossstore._rel(store, p.root)} is " + (
+                f"{first[key]}'s, its items are counted there" if key in first else
+                "not simulated: a forecast reads one store of a project")
+            for key, store in stores.items() if first.get(key) != p.name]
+
+
+def _shares(projs: list[projects.Project]) -> tuple[list[projects.Project], dict[str, list[str]], list[str]]:
+    """(the projects that give a store, each with the one it gives first; each project's holders of a store it lists
+    too; what is not simulated, and why): each store of the scope is given once, by the first project that can."""
+    read: list[projects.Project] = []
+    first: dict[str, str] = {}        # a store given -> the project it is counted under
+    same: dict[str, list[str]] = {}
+    for p in projs:
+        stores = _stores(p)
+        same[p.name] = [first[key] for key in stores if key in first]
+        key = next((k for k in stores if k not in first), "")
+        if key:
+            first[key] = p.name
+            read.append(replace(p, stores=[stores[key]]) if same[p.name] else p)
+    return read, same, [line for p in projs for line in _unread(p, first)]
 
 
 def _from_scope(model: dict, project: str, led: cost.Ledger, pool: list[dict]) -> dict:
@@ -208,32 +237,22 @@ def _from_scope(model: dict, project: str, led: cost.Ledger, pool: list[dict]) -
 def gather(node: str, projs: list[projects.Project], led: cost.Ledger, now: datetime) -> dict:
     """The joint model of ``projs`` under scope ``node``: each project gathered with the ledger joined to it alone
     (its estimates, as ``brain forecast`` alone, or the scope's when its own history is too short), the capacity and
-    the error ratios measured on ``led``, the ledger joined to all of them. A project that cannot be read, or whose
-    store another one of the scope gave already (its
-    items are the first one's, as in brain.backlog), is left out and named in ``joint.left_out``; none left:
-    ForecastError."""
-    models, roots, out = [], [], []
-    first: dict[str, str] = {}   # a store read -> the project it is counted under
-    same: dict[str, str] = {}    # a project whose store is another one's -> that one
-    pool = cost.history(led)
-    for p in projs:
-        store = resume.graph_store(p) if p.root.is_dir() else None
-        key = crossstore._key(store) if store else ""
-        if not store or key in first:
-            out.append(f"{p.name}: {_unread(p, first.get(key, ''))}")
-            same.update({p.name: first[key]} if store else {})
-            continue
-        first[key] = p.name
-        models.append(_from_scope(gather_one(p, cost.Ledger(led.rows, [p]), now), p.name, led, pool))
-        roots.append(str(p.root))
-    if not models:
+    the error ratios measured on ``led``, the ledger joined to all of them. A project gives its first store that no
+    project before it gave: a store two projects list is simulated once, its items the first one's. A project or a
+    store not simulated is named in ``joint.left_out``; none simulated: ForecastError."""
+    read, same, out = _shares(projs)
+    if not read:
         raise ForecastError(f"scope {node}: no project with a graph store ({'; '.join(out)})")
+    if any(same[p.name] for p in read):   # one read from another store than its first: its sessions are counted too
+        led = cost.Ledger(led.rows, read)
+    pool = cost.history(led)
+    models = [_from_scope(gather_one(p, cost.Ledger(led.rows, [p]), now), p.name, led, pool) for p in read]
     starts = [m["flow"]["start"] for m in models if m["flow"].get("start")]
     shared = {"capacity": _capacity_of(led, {"start": min(starts)} if starts else {},
                                        now.astimezone(timezone.utc).date()),
               "ratios": _ratios(cost.backtests(led, "active_s")), "usd_ratios": _ratios(cost.backtests(led)),
               "history": len(pool)}
-    model = merge(node, models, shared, roots, same)
+    model = merge(node, models, shared, [str(p.root) for p in read], same)
     if out:
         model["joint"]["left_out"] = out
     return model
@@ -280,6 +299,12 @@ def _range(r: dict) -> str:
     return span + (f" for its {r['dated']} dated item(s)" if r.get("part") else "")
 
 
+def away_lines(res: dict) -> list[str]:
+    """The projects and the stores of the scope not simulated under their name, each with why; [] when all are."""
+    away = [x for x in res["joint"]["left_out"] if x not in LEFT_OUT]
+    return ["  not simulated under its own name:", *(f"    {x}" for x in away)] if away else []
+
+
 def lines(res: dict) -> list[str]:
     """The joint part of the text: each project's range from the same futures, the links
     the scope resolved, the projects not simulated and why, and this first batch's limits."""
@@ -290,8 +315,6 @@ def lines(res: dict) -> list[str]:
         out.append(f"  {r['project']:<{width}}  {r['open']:>4} open, {r['undated']:>4} undated  {_range(r)}")
     out.append(f"  links between projects resolved: {len(j['linked'])}"
                + "".join(f"\n    {x['item']} after {x['after']}" for x in j["linked"][:10]))
-    away = [x for x in j["left_out"] if x not in LEFT_OUT]
-    if away:
-        out.append(f"  not simulated, {len(away)} project(s):" + "".join(f"\n    {x}" for x in away))
+    out += away_lines(res)
     out.append("  limits of this batch: " + "; ".join(x for x in j["left_out"] if x in LEFT_OUT))
     return out
