@@ -58,7 +58,7 @@ USAGE = """\
                  --write, the plan; left open and said: an item with work left (props.left, open, external_blocker, a
                  progress that says « left: », a standing one), one that a PR's title alone names; the wave's open
                  items no merged PR names listed; a revert takes its PR out; the repos of the projects the store hosts
-                 read too, and a repo without the waves' tags from the day the wave before was reached; --write
+                 read too, from the day the wave before was reached; --write
                  refused while a repo is not read (zero token, git only, as last fetched)
   brain wave check X.Y.Z [--tag vX.Y.Z]   the closure rule alone (release_check.py --store runs it on a version PR,
                  with its last tag): exit 1 while the wave holds an open item neither carried nor dropped, or is not
@@ -197,7 +197,7 @@ def _slice_repos(args, root: Path, scope) -> list[tuple[str, Path]]:
     :func:`brain.commands._common._repos`); then those of the projects the store hosts (brain.hosted.with_guests). What
     is not resolved is said on stderr, once."""
     own = scope.repos if scope.hosted else _project_repos(args, root)
-    repos, unread = hosted.with_guests(own, scope.store, root)
+    repos, unread = hosted.with_guests(own, scope.store, root, sliced=scope.hosted)
     for why in dict.fromkeys([*(scope.unread if scope.hosted else []), *unread]):
         print(f"brain: {why}", file=sys.stderr)
     return [(r.name, r.path) for r in repos]
@@ -443,8 +443,8 @@ def register(sub, ctx) -> None:
                                                      "--repo-dir, their names, in order")
     wm.add_argument("--repo-dir", action="append", help="a checkout to read instead of the project's repos "
                                                          "(repeatable)")
-    wm.add_argument("--since", help="the ref to read from (default: the last release tag before X.Y.Z; in a repo "
-                                       "that does not tag the waves' releases, the day the wave before was reached)")
+    wm.add_argument("--since", help="the ref to read from (default: the last release tag before X.Y.Z; in a "
+                                       "hosted project's repo, the day the wave before was reached)")
     wm.add_argument("--until", help="the ref to read to (default: vX.Y.Z when tagged, else origin's default branch "
                                        "as last fetched, else HEAD)")
     wm.add_argument("--write", action="store_true", help="close them (without: the plan)")

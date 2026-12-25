@@ -195,7 +195,8 @@ def cmd_next(args, root: Path) -> int:
     own = scope.repos if scope.hosted else _repos(args, root, pl, errors)
     repos = [(r.name, r.path) for r in own]
     # the merges are read in the repos of the projects the store hosts too, as brain wave plan reads them
-    every, unread = hosted.with_guests(own, store, root) if scope.hosted or waves.pending_waves(pl) else (own, [])
+    every, unread = hosted.with_guests(own, store, root, sliced=scope.hosted) \
+        if scope.hosted or waves.pending_waves(pl) else (own, [])
     errors += [_unread_repo(why) for why in unread if why not in scope.unread]
     read, kinds = _typed(scope, root, [(r.name, r.path) for r in every], errors)
     merged = _merged(pl, read, kinds)

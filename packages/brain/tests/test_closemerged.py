@@ -262,7 +262,10 @@ def test_an_item_that_still_holds_work_is_left_open_and_said(root, engine, capsy
 
 
 @pytest.mark.parametrize("props", ['opened_2030_01_04: "by Ada"', 'left: ""',
-                                   'progress_2030_01_04: "all merged, nothing left"'])
+                                   'progress_2030_01_04: "all merged, nothing left"',
+                                   'progress_2030_01_04: "all merged; left: nothing"',
+                                   'progress_2030_01_04: "left: the rest", progress_2030_01_05: "the rest merged"',
+                                   'open_question_answered: "yes"', 'open_moved_2030_01_04: "to wi-next"'])
 def test_a_record_that_leaves_nothing_holds_nothing(root, engine, props):
     _props(root, "wi-start", props)
     p = closemerged.plan(root / "notes" / "graph", [("engine", engine)], "1.1.0", root=root)

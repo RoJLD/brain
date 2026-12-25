@@ -109,12 +109,79 @@ def test_close_merged_reads_the_hosted_repos_and_closes_their_items(reg, capsys)
 
 
 def test_a_hosted_repos_own_version_tags_do_not_stand_for_the_waves(reg, capsys):
-    """shop tags its own versions: v0.9.0 is below the wave's 1.0.1, and is no release of acme's."""
+    """shop tags its own versions: v0.9.0 is below the wave's 1.0.1, and its v1.0.0 is no release of acme's."""
     run_git(reg / "shop", "tag", "v0.9.0", "HEAD~3")
+    run_git(reg / "shop", "tag", "v1.0.0", "HEAD")
     run_git(reg / "shop", "tag", "v1.0.1", "HEAD~2")
     data = _json(capsys, ["--project", "acme", "wave", "close-merged", "1.0.1", "--json"])
     assert set(data["close"]) == {"wi-shop-a", "wi-shop-waved"}
     assert data["ranges"]["shop"].startswith("2030-01-05..")
+
+
+def test_a_linked_worktree_of_the_host_reads_the_hosted_repos_too(reg, capsys):
+    wt = reg / "wt"
+    run_git(reg / "acme", "worktree", "add", "-q", "-b", "lane", str(wt))
+    for command in (["wave", "plan"], ["next"]):
+        data = _json(capsys, ["--root", str(wt), *command, "--json"])
+        assert set(data["merged"]["ranges"]) == {"acme", "shop", "kiosk"}
+        assert data["merged"]["items"] == {"wi-shop-waved": ["shop #3"]}
+    f = reg / "brain" / "projects.yaml"   # shop lists its host's repo: the same one, whatever checkout is read
+    f.write_text(f.read_text("utf-8").replace("{root: ../shop,", "{root: ../shop, repos: [., ../acme],"), "utf-8")
+    assert cli.main(["--root", str(wt), "wave", "close-merged", "1.0.1", "--write"]) == 0
+    assert "is not read" not in capsys.readouterr().err
+
+
+def test_a_projects_own_repos_are_read_by_their_tags_as_before(reg):
+    """The day is the hosted repos' alone: an own repo with no tag is not read, one with an older tag is from it."""
+    wp = waves.load(reg / "acme" / "notes" / "graph", reg / "acme")
+    ov = closemerged.overlay(wp, [("shop", reg / "shop")], "1.0.1")
+    assert ov.ranges == {} and "no release tag before 1.0.1" in ov.skipped["shop"]
+    run_git(reg / "shop", "tag", "v0.9.0", "HEAD~3")
+    ov = closemerged.overlay(wp, [("shop", reg / "shop")], "1.0.1")
+    assert ov.ranges["shop"].startswith("v0.9.0 (") and "wi-shop-b" in ov.to_close
+
+
+def test_since_reads_a_hosted_repo_by_day_when_it_holds_no_such_ref(reg, capsys):
+    base = ["--project", "acme", "wave", "close-merged", "1.0.1", "--since", "v1.0.0"]
+    data = _json(capsys, base + ["--json"])
+    assert data["ranges"]["acme"].startswith("v1.0.0 (") and data["ranges"]["shop"].startswith("2030-01-05..")
+    assert data["skipped"] == {}
+
+
+def test_open_with_no_pending_wave_reads_what_merged_since_the_last_one(reg):
+    work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text("".join(x for x in work.read_text("utf-8").splitlines(True) if "wave-s2" not in x), "utf-8")
+    edges = reg / "acme" / "notes" / "graph" / "edges" / "work.yaml"
+    edges.write_text("".join(x for x in edges.read_text("utf-8").splitlines(True) if "wave-s2" not in x), "utf-8")
+    store = reg / "acme" / "notes" / "graph"
+    repos, _ = hosted.with_guests([], store)
+    wp = lots.plan(store, reg / "acme", repos=[(r.name, r.path) for r in repos], open_=True)
+    assert set(wp.merged["items"]) == {"wi-shop-a", "wi-shop-waved"}
+
+
+def test_next_all_reads_the_projects_every_store_hosts_and_a_host_with_bad_repos(reg, capsys):
+    f = reg / "brain" / "projects.yaml"
+    shutil.copytree(reg / "acme" / "notes" / "graph", reg / "acme" / "plan" / "graph")
+    good = f.read_text("utf-8")
+    f.write_text(good.replace("{root: ../acme}", "{root: ../acme, repos: [3]}"), "utf-8")
+    text = json.dumps(_json(capsys, ["--root", str(reg / "acme"), "next", "--all", "--json"]))
+    assert "repos[0]" in text and '"wi-shop-waved"' not in text
+    f.write_text(good.replace("{root: ../acme}", "{root: ../acme, stores: [empty/graph, plan/graph]}")
+                 .replace("in: acme,", "in: 'acme:plan/graph',"), "utf-8")
+    empty = reg / "acme" / "empty" / "graph"
+    empty.mkdir(parents=True)
+    (empty / "schema.yaml").write_text(SCHEMA, "utf-8")
+    text = json.dumps(_json(capsys, ["--root", str(reg / "acme"), "next", "--all", "--json"]))
+    assert '"wi-shop-b"' in text and '"wi-shop-waved"' not in text
+
+
+def test_a_repo_the_host_and_a_hosted_project_both_list_is_told_once(reg):
+    f = reg / "brain" / "projects.yaml"
+    f.write_text(f.read_text("utf-8").replace("{root: ../acme}", "{root: ../acme, repos: [., ../shop]}"), "utf-8")
+    run_git(reg / "shop", "checkout", "-q", "-b", "claude/till")
+    _commit(reg / "shop", {"till.py": "y\n"}, "work")
+    rep = collisions.report([projects.get("acme")], frontier=True, stale=True)
+    assert [b.label for b in rep.branches if b.label == "claude/till"] == ["claude/till"] and rep.overlaps() == {}
 
 
 def test_a_closed_waves_range_ends_the_day_it_was_reached(reg, capsys):
@@ -124,7 +191,7 @@ def test_a_closed_waves_range_ends_the_day_it_was_reached(reg, capsys):
         'status: reached, title: "Wave s2", props: {kind: wave, seq: 2, shipped_as: 1.0.1, reached: "2030-01-06: x"}'),
         encoding="utf-8")
     wp = waves.load(reg / "acme" / "notes" / "graph", reg / "acme")
-    ov = closemerged.overlay(wp, [("shop", reg / "shop")], "1.0.1")
+    ov = closemerged.overlay(wp, [(hosted.GuestName("shop"), reg / "shop")], "1.0.1")
     assert set(ov.to_close) == {"wi-shop-a"} and ov.ranges["shop"].startswith("2030-01-05..2030-01-06 ")
 
 

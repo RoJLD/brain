@@ -164,8 +164,7 @@ holds the standard steps for the whole release, and a PR's fragment adds only it
   be read. It leaves open, and says, an item that still holds work (`props.left`, `props.open`,
   `props.external_blocker`, a `progress` that says « left: », a standing one) and one that a title alone names: close
   by hand those that are finished. Read the plan before `--write`: a fragment may be a part's, its rest recorded
-  nowhere. The repos of the projects the store hosts are read too, and a repo without the waves' tags from the day the
-  wave before was reached. It lists the items already closed, the PRs and fragments that name no item and the wave's open items no
+  nowhere. The repos of the projects the store hosts are read too, from the day the wave before was reached. It lists the items already closed, the PRs and fragments that name no item and the wave's open items no
   merged PR names: those are carried or dropped next. Fetch first: the default branch is read as last fetched.
 - **The version PR closes its wave** (the closure rule). Where a store plans the releases as waves (a Milestone of
   kind wave whose release is a label, `packages/brain/docs/formats.md`, « Milestone kinds »), the wave of this

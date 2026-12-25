@@ -40,7 +40,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import projects, waves
+from . import paths, projects, waves
 
 KEY = "backlog"
 KEYS = ("in", "where")
@@ -49,6 +49,11 @@ LEAVES = {"repo": ("repo", "repos"), "module": ("module",)}   # a leaf clause ->
 JOINS = ("any", "all")
 CLAUSES = (*LEAVES, *JOINS)
 WHERE_KEYS = tuple(LEAVES)   # what --where K=V accepts
+
+
+class GuestName(str):
+    """The name of a repo read as a hosted project's: its tags, if any, are its own versions, never the releases of the
+    waves of the store that hosts it (brain.closemerged.span reads it by day)."""
 
 
 class HostedError(ValueError):
@@ -331,10 +336,11 @@ def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str],
 
 
 def guests(store: Path, root: Path | None = None) -> list[tuple[projects.Project, Scope]]:
-    """The registered projects whose backlog is a slice of ``store``, at any depth of their chain, each with its scope,
-    in the registry's order (wi-brain-hosted-repos-overlay): whose repos deliver the store's items beside its owner's. One
-    whose backlog cannot be resolved is in no store (``brain check --all`` says it)."""
-    want, out = projects._norm(store), []
+    """The registered projects whose backlog is a slice of ``store``, at any depth of their chain, each with its scope
+    (its ``store`` the one asked), in the registry's order (wi-brain-hosted-repos-overlay): whose repos deliver the
+    store's items beside its owner's. A store read in a linked worktree is its main checkout's (brain.projects.places).
+    One whose backlog cannot be resolved is in no store (``brain check --all`` says it)."""
+    want, out = {projects._norm(x) for x in projects.places(store)}, []
     for p in projects.load(root).values():
         if declared(p) is None:
             continue
@@ -342,24 +348,37 @@ def guests(store: Path, root: Path | None = None) -> list[tuple[projects.Project
             sc = scope_of(p, root, present=False)
         except HostedError:
             continue
-        if projects._norm(sc.store) == want:
-            out.append((p, sc))
+        if want & {projects._norm(x) for x in projects.places(sc.store)}:
+            out.append((p, replace(sc, store=store)))
     return out
 
 
-def with_guests(repos: list, store: Path, root: Path | None = None) -> tuple[list, list[str]]:
-    """(``repos``, then those of the projects ``store`` hosts (:func:`guests`) not listed yet, by checkout; why some are
-    left out: a bad ``repos:`` entry, or a repo whose name another one read holds, since « <repo> #N » names one)."""
-    out, unread = list(repos), []
+def _place(repo) -> str:
+    """What tells a repo from another: its main checkout, whichever of its worktrees is named."""
+    return projects._norm(paths.main_checkout(repo.path) or repo.path)
+
+
+def with_guests(repos: list, store: Path, root: Path | None = None, sliced: bool = False) -> tuple[list, list[str]]:
+    """(``repos``, then those of the projects ``store`` hosts (:func:`guests`) not listed yet, by main checkout, named by
+    a :class:`GuestName`; why some are left out: a bad ``repos:`` entry, or a repo whose name another one read holds,
+    since « <repo> #N » names one). ``sliced``: ``repos`` are a hosted slice's (:attr:`Scope.repos`), whose own are a
+    hosted project's too."""
+    out, unread, at = list(repos), [], {}
     for p, _ in guests(store, root):
+        at = at or {_place(r): k for k, r in enumerate(out)}
         own, why = _repos(p)
         unread += why
-        for r in _merged_repos(out, own)[len(out):]:
-            if any(r.name == x.name for x in out):
+        for r in own:
+            place, guest = _place(r), replace(r, name=GuestName(r.name))
+            if place in at:
+                if sliced and at[place] < len(repos):
+                    out[at[place]] = guest
+            elif any(r.name == x.name for x in out):
                 unread.append(f"project {p.name}: its repo {r.name} ({r.path}) is not read: another repo read here has "
                               "that name (name: in its repos: entry)")
             else:
-                out.append(r)
+                at[place] = len(out)
+                out.append(guest)
     return out, unread
 
 

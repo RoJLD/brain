@@ -856,15 +856,15 @@ outcome and its merge's date. The fragments are those of `changes/` and `package
 `<item>.md` or `<item>-<section>.md`; a revert PR (`Revert "<title>"`) takes the PR it reverts out. Two kinds of
 open items are left open and said: « work left, not closed », an item that still holds work whatever merged (a step left,
 `props.left` or `left_<date>`; a question, `props.open` or `open_questions`; a gesture awaited,
-`props.external_blocker`; a `progress` record that says « left: ... »; a standing item); and « named by a merged pull
+`props.external_blocker`; a last `progress` record that says « left: ... », which a later one releases; a standing item); and « named by a merged pull
 request, not closed », an item that a title alone names, since the PR that files an item or does a part of it names it
 too (`--json`: `kept`, `named`). A fragment of a part whose rest no prop records still closes its item: read the plan
 before `--write`. The repos read are the project's, then those of the projects its store hosts (« Hosted projects »). A
-repo that does not hold the tag of what the wave before shipped as (no tag, or its own versions) is read from the day
-that wave was reached (`props.reached`), that day included, to the day its own wave was, when the store holds that day;
-the plan's range says so (« by day »). It also lists the
+hosted project's repo, whose tags are its own versions if it has any, is read from the day the wave before was reached
+(`props.reached`), that day included, to the day this one was, when the store holds that day; the plan's range says so
+(« by day »), and a `--since` or `--until` it does not hold leaves it read so. It also lists the
 items already closed, the PRs and fragments that name no item, and the wave's open items that no merged PR names;
-`--write` is refused while a repo could not be read (no tag and no such day: `--since`, or leave it out with `--repo`).
+`--write` is refused while a repo could not be read (no tag, no such day: `--since`, or leave it out with `--repo`).
 The default branch is read as last fetched. A rebase merge leaves no trace of its PR and is not read.
 
 The version PR closes its wave (`docs/release.md`, « 1. Before the version PR »): `brain wave close X.Y.Z --carry-to
@@ -903,8 +903,8 @@ project's filter, V a name or names comma-separated, repeatable, every one holdi
 project's slice; a hosted project (`backlog:` in the registry, « Hosted projects ») is planned from its host's store,
 filtered, and `--json` carries the `scope` read (project, store, host, chain, where). First, the items merged but not closed count as done:
 `brain wave close-merged`'s mapping (`brain.closemerged.overlay`, git only: the PRs merged in the project's repos and those of the projects its store
-hosts since the last tag before the wave's release, or since the day the wave before was reached in a repo without the
-waves' tags, each mapped to its items by the changelog fragment it adds or an item id in its
+hosts since the last tag before the wave's release, or since the day the wave before was reached in a hosted project's
+repo, each mapped to its items by the changelog fragment it adds or an item id in its
 title) takes them out of the lots, the rounds and the quick-win slot's candidates and makes them satisfied
 prerequisites, the wave's own listed in the plan's head (« Merged, to close (N) », with the `close-merged --write` that
 closes them; a narrowed plan, a hosted slice or `--where`, says to close each by hand instead, since close-merged acts

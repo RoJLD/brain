@@ -2,8 +2,8 @@
 (wi-brain-close-from-fragments; packages/brain/README.md and docs/release.md, « 1. Before the version PR »).
 
 Zero token and git only: in each repo of the project, the pull requests merged on its default branch (as last
-fetched) since the repo's last release tag before X.Y.Z, or, in a repo that does not tag the waves' releases (a hosted
-project's, most often), since the day the wave before was reached (:func:`span`). They are read with ``git log
+fetched) since the repo's last release tag before X.Y.Z, or, in the repo of a project the store hosts (brain.hosted),
+since the day the wave before was reached (:func:`span`). They are read with ``git log
 --first-parent``: a merge commit ``Merge pull request #N from ...`` whose body's first line is the PR's title, or a
 squash commit ``Title (#N)``. Each is mapped to the items it delivers:
 
@@ -35,7 +35,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from . import graph, typologies, waves
+from . import graph, hosted, typologies, waves
 
 MERGE = re.compile(r"^Merge pull request #(\d+) from \S+")
 SQUASH = re.compile(r"^(?P<title>.*\S)\s+\(#(?P<n>\d+)\)$")
@@ -46,8 +46,9 @@ SUFFIX = re.compile(r"^(?:upgrade|added|fixes|changes|\d+)$")   # <item>-<suffix
 CLOSED = ("done", "dropped")
 NO_LEDGER = "no changelog fragment folder"   # a repo the overlay leaves out by design, not one git could not read
 DAY =re.compile(r"^\d{4}-\d{2}-\d{2}")   # a props.reached: its day, then what closed it
-LEFT = re.compile(r"^(left|open)(?:_|$)", re.I)   # props.left, left_<date>, open, open_questions; not opened_<date>
-PROGRESS_LEFT = re.compile(r"\bleft:\s*(\S.*)", re.I | re.S)   # « the first half merged; left: the second one »
+# props.left, left_<date>, open, open_questions; not opened_<date>, nor a question answered, moved or of a day before
+LEFT = re.compile(r"^(left|open)(?:$|_(?!.*(?:answered|moved|before)))", re.I)
+PROGRESS_LEFT = re.compile(r"\bleft:\s*(?!(?:nothing|none|rien)\b)(\S.*)", re.I | re.S)   # « the first half merged; left: the second one »
 SEP = "\x1f"   # between a commit's fields in git log's output
 END = "\x1e"   # after each commit
 
@@ -78,9 +79,8 @@ class MergedPR:
 
 @dataclass(frozen=True)
 class Days:
-    """What the store's waves say of a release's range, for a repo that does not tag them: what the wave before
-    shipped as, the day it was reached (props.reached), the day the release's own was ('' while it is open)."""
-    before: str = ""
+    """What the store's waves say of a release's range, for a hosted project's repo, which does not tag them: the day the
+    wave before was reached (props.reached), the day the release's own was ('' while it is open)."""
     first: str = ""
     last: str = ""
 
@@ -161,36 +161,46 @@ def _default_end(repo: Path) -> str:
 
 
 def days_of(wp: waves.Plan, wid: str) -> Days:
-    """The :class:`Days` of the wave ``wid``: none for the first one, nor without a wave."""
-    at = wp.live.index(wid) if wid in wp.live else 0
-    if not at:
-        return Days()
-
+    """The :class:`Days` of the wave ``wid``: none for the first one, nor without a wave. The open items of a plan with
+    no pending wave (brain.hosted.with_open) are read from the day the last one was reached on."""
     def day(w: str) -> str:
         m = DAY.match(str((wp.nodes[w].get("props") or {}).get("reached") or ""))
         return m.group() if m and wp.status(w) == "reached" else ""
-    before = wp.live[at - 1]
-    return Days(wp.shipped(before), day(before), day(wid))
+    if wid not in wp.live:
+        return Days()
+    if waves.OPEN_WAVE in wp.nodes and not waves.pending_waves(wp):
+        return Days(day(wid))
+    at = wp.live.index(wid)
+    return Days(day(wp.live[at - 1]), day(wid)) if at else Days()
 
 
 def span(repo: Path, version: str, since: str = "", until: str = "", days: Days | None = None) -> tuple[str, str, str]:
     """(from, to, the range in words): the last release tag before ``version`` (``since`` instead) to its own tag when
-    it is cut, else the default branch (``until`` instead). A repo without the tag of what the wave before shipped as
-    does not tag the waves' releases (no tag at all, or its own versions): it is read by ``days``, when the store holds
-    that day, from the commit before it (that day's merges read, for either wave) to the end of the day the wave was
-    reached. ``from`` is '' for a repo younger than that day: its whole history."""
+    it is cut, else the default branch (``until`` instead). ``days``: a hosted project's repo, whose tags are its own
+    versions if it has any, read from the commit before that day (that day's merges read, for either wave) to the end of
+    the day the wave was reached; ``from`` is '' for a repo younger than that day, its whole history. A ``since`` or an
+    ``until`` it does not hold is another repo's, and leaves it read by day."""
     key = waves.release_key(version)
     if key is None:
         raise CloseError(f"{version}: not a release X.Y.Z")
     tags = release_tags(repo)
-    if not since and days and days.first and waves.release_key(days.before) not in tags:
-        return _span_by_day(repo, days, until)
+    if days and days.first:
+        since, until = _held(repo, since), _held(repo, until)
+        if not since:
+            return _span_by_day(repo, days, until)
     start = since or next((tags[k] for k in sorted(tags, reverse=True) if k < key), "")
     if not start:
-        raise CloseError(f"{repo.name}: no release tag before {version} (--since REF), and the store holds no day the "
-                         "wave before it was reached (props.reached)")
+        raise CloseError(f"{repo.name}: no release tag before {version} (--since REF)")
     end = until or tags.get(key) or _default_end(repo)
     return start, end, f"{start} ({_git(repo, 'log', '-1', '--format=%cs', start).strip()})..{end}"
+
+
+def _held(repo: Path, ref: str) -> str:
+    """``ref`` when ``repo`` holds that commit, else ''."""
+    try:
+        return ref if ref and _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") else ""
+    except CloseError:
+        return ""
 
 
 def _span_by_day(repo: Path, days: Days, until: str) -> tuple[str, str, str]:
@@ -201,7 +211,7 @@ def _span_by_day(repo: Path, days: Days, until: str) -> tuple[str, str, str]:
     end, last = tip, "" if until else days.last
     if last:   # nothing by that day: an empty range
         end = next((sha for sha, day in line if day <= last), start or line[-1][0])
-    return start, end, f"{days.first}..{last or tip} (by day: no tag of {days.before or 'the wave before'})"
+    return start, end, f"{days.first}..{last or tip} (by day: a hosted project's repo)"
 
 
 def merged_prs(repo: Path, name: str, start: str, end: str) -> list[MergedPR]:
@@ -369,7 +379,7 @@ def kept_open(props: dict) -> str:
     """Why an open item a merged PR maps stays open, in the overlay and in close-merged ('' when it does not): a
     standing item, a step recorded as left (``left``, ``left_<date>``: kept doing after its PR merged, for a step after
     the pin or an install), a question (``open``, ``open_questions``), a gesture it waits on (``external_blocker``), or
-    a ``progress`` record that says « left: ... »."""
+    a last ``progress`` record (by its date) that says « left: ... »."""
     if standing(props):
         return "standing: no merge closes it"
     found = {}
@@ -377,8 +387,9 @@ def kept_open(props: dict) -> str:
         text, m = _text(raw), LEFT.match(str(key))
         if m and text:
             found.setdefault(m.group(1).lower(), text)
-        elif str(key).lower().startswith("progress") and PROGRESS_LEFT.search(text):
-            found["progress"] = PROGRESS_LEFT.search(text).group(1)   # the last one written
+    last = max((k for k, v in props.items() if str(k).lower().startswith("progress") and v), default="", key=str)
+    said = PROGRESS_LEFT.search(_text(props.get(last)))
+    found["progress"] = said.group(1) if said else ""
     found["external_blocker"] = _text(props.get("external_blocker"))
     for key, what in (("left", "left"), ("open", "open"), ("external_blocker", "waits on"), ("progress", "left")):
         value = found.get(key)
@@ -432,7 +443,7 @@ def _read_repo(name: str, path: Path, version: str, since: str, until: str, ledg
                days: Days | None = None) -> tuple[bool, list[MergedPR], str]:
     """(True, its merged PRs, its range) of one repo, or (False, [], why it was not read)."""
     try:
-        start, end, said = span(path, version, since, until, days)
+        start, end, said = span(path, version, since, until, days if isinstance(name, hosted.GuestName) else None)
         if ledger and not has_fragment_folder(path, end):
             return False, [], (f"{NO_LEDGER} at {end}: its PR titles name the items they file, "
                                "not what merged")

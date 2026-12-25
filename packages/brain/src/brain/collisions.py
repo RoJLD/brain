@@ -47,7 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import hosted, mergedriver, projects, resume, tidy
+from . import hosted, mergedriver, paths, projects, resume, tidy
 
 FILE_NAME = re.compile(r"(?<![\w/.-])((?:\w[\w.-]*/)*\w[\w-]*\.(?:py|md|ps1|psm1|sh|ya?ml|json|jsonl|toml|txt|ts|js|cfg|ini))"
                        r"(?![\w-])")
@@ -407,36 +407,44 @@ def report(projs: list[projects.Project], frontier: bool = False, stale: bool = 
     at = datetime.now(timezone.utc) if now is None else datetime.fromtimestamp(now, timezone.utc)
     rep = Report([p.name for p in projs], at.strftime("%Y-%m-%d %H:%M UTC"))
     state: list = []
-    read: dict[str, list[Branch]] = {}
+    read: dict[str, tuple[list[Branch], list[str]]] = {}
+    asked = {p.name for p in projs}
 
-    def branches(p: projects.Project) -> list[Branch]:
-        """``p``'s branches, read and reported once, whether asked for itself or as a host's guest."""
-        if p.name in read:
-            return read[p.name]
-        read[p.name] = []
-        if not p.root.is_dir():
-            rep.errors.append(f"{p.name}: {p.root} not found")
-            return []
-        bs, errs = branches_of(p, state)
-        idle = mark_stale(bs, at.timestamp())
+    def told(p: projects.Project, bs: list[Branch], errs: list[str]) -> list[Branch]:
+        """Report ``bs``; the ones shown."""
+        idle = [b for b in bs if b.stale]
         if not stale:
             rep.stale += idle
             bs = [b for b in bs if not b.stale]
         rep.branches += bs
         rep.errors += errs
-        read[p.name] = bs
         return bs
+
+    def branches(p: projects.Project) -> tuple[list[Branch], list[str]]:
+        """``p``'s branches and what could not be read, read once, whether asked for itself or as a host's guest."""
+        if p.name not in read:
+            read[p.name] = branches_of(p, state) if p.root.is_dir() else ([], [f"{p.name}: {p.root} not found"])
+            mark_stale(read[p.name][0], at.timestamp())
+        return read[p.name]
     for p in projs:
-        bs = list(branches(p))
+        mine = told(p, *branches(p))
         if not p.root.is_dir():
             continue
-        guests = _guests_of(p)
-        have = {projects._norm(path) for _, path, _ in tidy._repos(p)} if guests else set()
+        guests, met = _guests_of(p), list(mine)
+        have = _places(p) if guests else {}
         for g, _ in guests.values():
-            both = {name for name, path, _ in tidy._repos(g) if projects._norm(path) in have}   # a repo both list
-            bs += [b for b in branches(g) if b.repo not in both]
-        rep.items += items_of(p, bs, frontier, {name: sc for name, (_, sc) in guests.items()})
+            theirs, errs = branches(g)
+            both = {name for place, name in _places(g).items() if place in have}   # a repo already read here
+            have = {**_places(g), **have}
+            theirs = [b for b in theirs if b.repo not in both]
+            met += [b for b in theirs if stale or not b.stale] if g.name in asked else told(g, theirs, errs)
+        rep.items += items_of(p, met, frontier, {name: sc for name, (_, sc) in guests.items()})
     return rep
+
+
+def _places(p: projects.Project) -> dict[str, str]:
+    """Each git repository of ``p`` by its main checkout -> its name."""
+    return {projects._norm(paths.main_checkout(path) or path): name for name, path, _ in tidy._repos(p)}
 
 
 def item_line(rep: Report, nid: str) -> list[str]:
