@@ -499,7 +499,8 @@ def test_a_submodule_whose_repository_is_away_keeps_the_clone(clone, make_repo, 
     shutil.move(sub / ".git", tmp_path / "kept-elsewhere")
     (sub / ".git").write_text("gitdir: ../.git/modules/gone\n", encoding="utf-8")
     age(lot)
-    assert "what git cannot read" in judged().why
+    assert judged().why == "a git worktree is in it: c/sub"   # in doubt, before git is asked
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
 
 
 def test_a_repository_with_no_remote_is_scratch_unless_its_config_is_strange(clone, mark):  # noqa: F811

@@ -216,8 +216,7 @@ def _unsaid(path: str) -> str:
     busy = next((what for name, what in BUSY.items() if os.path.exists(os.path.join(gitdir, name))), "")
     if busy:
         return f"{busy} is in progress"
-    hidden = [x[2:] for x in listed.split("\0")
-              if x and (x[0] == "S" or x[0].islower()) and os.path.lexists(os.path.join(path, x[2:]))]
+    hidden = keeps.hidden(listed, path)
     return f"git is told not to look at {len(hidden)} file(s) in it: {_few(hidden)}" if hidden else ""
 
 
@@ -625,11 +624,20 @@ def _gone_stays(wt: Worktree, repo: Path, production: bool) -> str:
         return "; a production checkout's: git worktree prune is the owner's"
     if wt.locked:
         return ", locked"
-    if not keeps.surely_gone(wt.path):
-        return ", the one above it missing or empty: a disk not mounted, maybe"
+    doubt = _maybe_there(wt.path)
+    if doubt:
+        return doubt
     if not wt.branch and not held(repo, wt.head):
         return ", and no branch holds its commit"
     return ""
+
+
+def _maybe_there(path: str) -> str:
+    """Why the missing worktree ``path`` may still be somewhere, '' when it was surely removed (brain.keeps)."""
+    new = keeps.renamed(path)
+    if new:
+        return f", renamed {new} by hand: git worktree repair {new}"
+    return "" if keeps.surely_gone(path) else ", the one above it missing or with no other folder: a disk not mounted, maybe"
 
 
 def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: float,
@@ -661,7 +669,7 @@ def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: 
         st.holds = tempsweep.holds()
     pid = st.holds.holder(wt.path)   # without a process table, by Claude Code's own records alone
     if pid:   # a live session's process works there, whatever the app's files say (none on Linux)
-        return f"held by process {pid}", False
+        return st.holds.says(pid), False
     strange = _stranger(repo, wt.path)   # before the first git run in it
     if strange:
         return strange, False
@@ -883,8 +891,9 @@ def _changed(s: Step, rp: RepoPlan) -> str:
     if not why and s.head and _out(s.target, "rev-parse", "HEAD").strip() != s.head:
         why = "its HEAD moved since the plan"
     if not why:
-        pid = tempsweep.holds().holder(s.target)
-        why = f"held by process {pid}" if pid else ""
+        h = tempsweep.holds()
+        pid = h.holder(s.target)
+        why = h.says(pid) if pid else ""
     return why or (ignored_refusal(s.target) if rp.keep_ignored else "")
 
 
@@ -896,8 +905,9 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None,
     gone: set[str] = set()
     # first: the last worktree removed beside one leaves an empty folder, which reads as a disk that is away
     for s in rp.of("prune", True):   # one by one: git worktree prune would forget those that stay too
-        if not keeps.surely_gone(s.target):
-            lines.append(f"kept {s.target}: its folder is back, or the one above it is empty")
+        why = "its folder is back" if os.path.lexists(s.target) else _maybe_there(s.target)
+        if why:
+            lines.append(f"kept {s.target}: {why.removeprefix(', ')}")
             continue
         ok, msg = _run(rp.path, "worktree", "remove", s.target)
         lines.append(f"pruned {s.target}, whose folder is gone" if ok else f"failed: git worktree remove {s.target}: {msg}")
