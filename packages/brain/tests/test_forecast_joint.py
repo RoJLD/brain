@@ -3,6 +3,9 @@
 Fictitious names only."""
 
 import json
+import shutil
+
+import pytest
 
 from brain import cli, forecast, forecast_joint, forecast_sim
 
@@ -138,8 +141,15 @@ def test_the_same_seed_gives_the_same_joint_forecast_and_its_text_says_what_is_l
     assert a["joint"]["left_out"] == list(forecast_joint.LEFT_OUT)
 
 
+def _second_store(project, name="twin"):
+    """A project at the same root with a store of its own: a copy of ``project``'s."""
+    store = project.root / name / "graph"
+    shutil.copytree(project.stores[0], store)
+    return test_forecast.projects.Project(name=name, root=project.root, stores=[store])
+
+
 def test_gather_reads_each_store_and_measures_the_capacity_once(project):
-    twin = test_forecast.projects.Project(name="twin", root=project.root, stores=project.stores)
+    twin = _second_store(project)
     led = test_forecast.ledger(project)
     alone = forecast.gather(project, led, test_forecast.NOW)
     m = forecast_joint.gather("pro", [project, twin], led, test_forecast.NOW)
@@ -149,3 +159,74 @@ def test_gather_reads_each_store_and_measures_the_capacity_once(project):
     assert {i["id"].split(":")[0] for i in m["items"]} == {"demo", "twin"}
     res = forecast_joint.run(m, 60)
     assert res["runs"] == 60 and res["joint"]["ranges"][0]["dated"] == forecast.run(alone, 60)["backlog"]["dated"]
+    assert res["joint"]["left_out"] == list(forecast_joint.LEFT_OUT)   # every project simulated: the limits alone
+    assert "not simulated" not in "\n".join(forecast_joint.lines(res))
+
+
+def test_a_store_two_projects_list_is_simulated_once_and_the_second_is_named(project):
+    """As the backlog counts it (brain.backlog): its items are the first project's."""
+    twin = test_forecast.projects.Project(name="twin", root=project.root, stores=project.stores)
+    led = test_forecast.ledger(project)
+    alone = forecast.gather(project, led, test_forecast.NOW)
+    m = forecast_joint.gather("pro", [project, twin], led, test_forecast.NOW)
+    assert m["joint"]["projects"] == ["demo"] and len(m["items"]) == len(alone["items"])
+    res = forecast_joint.run(m, 30)
+    assert res["joint"]["left_out"][0] == "twin: its store is demo's, its items are counted there"
+    assert "Simulated together under pro: 1 project(s)" in "\n".join(forecast_joint.lines(res))
+
+
+def test_a_link_that_names_the_second_project_of_a_store_is_resolved_under_the_first(project):
+    P = test_forecast.projects.Project
+    other = _second_store(project, "other")
+    work = other.stores[0] / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("acme wi-z", "twin:wi-p1"), encoding="utf-8")
+    twin = P(name="twin", root=project.root, stores=project.stores)
+    m = forecast_joint.gather("pro", [project, twin, other], test_forecast.ledger(project), test_forecast.NOW)
+    assert m["joint"]["linked"] == [{"item": "other:wi-ext", "after": "demo:wi-p1"}]
+
+
+def test_a_project_the_joint_forecast_cannot_read_is_said(project, tmp_path):
+    P = test_forecast.projects.Project
+    (tmp_path / "bare").mkdir()
+    away = P(name="away", root=tmp_path / "nowhere", stores=[])
+    bare = P(name="bare", root=tmp_path / "bare", stores=[])
+    shop = P(name="shop", root=tmp_path / "bare", stores=[],
+             backlog={"in": "acme:notes/graph", "where": {"repo": "shop"}})
+    led = test_forecast.ledger(project)
+    res = forecast_joint.run(forecast_joint.gather("pro", [away, project, bare, shop], led, test_forecast.NOW), 30)
+    said = ["away: its folder is not on this machine", "bare: no graph store",
+            "shop: a hosted project, its items are read only as acme's"]
+    assert res["joint"]["left_out"] == [*said, *forecast_joint.LEFT_OUT]
+    text = "\n".join(forecast_joint.lines(res))
+    assert "not simulated, 3 project(s):" in text and all(f"\n    {x}" in text for x in said)
+    assert "limits of this batch: " + forecast_joint.LEFT_OUT[0] in text   # apart from the projects
+    with pytest.raises(forecast.ForecastError, match="no project with a graph store.*away.*bare: no graph store"):
+        forecast_joint.gather("pro", [away, bare], led, test_forecast.NOW)
+
+
+def test_critical_takes_a_milestone_s_short_name_in_a_scope_unless_two_projects_have_it():
+    beta = model(project="beta")
+    beta["milestones"][0]["id"] = "ms-beta-b"
+    for i in beta["items"]:
+        i["milestone"] = "ms-beta-b"
+    alpha = model(project="alpha")
+    res = forecast_joint.run(forecast_joint.merge("pro", [alpha, beta], _shared(alpha)), 50)
+    assert forecast.group_of(res, "alpha:ms-a")[0] == "alpha:ms-a"
+    assert forecast.group_of(res, "ms-a")[0] == forecast.group_of(res, "a")[0] == "alpha:ms-a"
+    assert forecast.group_of(res, "b")[0] == "beta:ms-beta-b" and forecast.group_of(res, "nope") is None
+    assert "alpha:ms-a:" in "\n".join(forecast.critical_lines(res, "ms-a"))
+    both = forecast_joint.run(_two()[0], 50)
+    with pytest.raises(forecast.ForecastError, match="several milestones: alpha:ms-a, beta:ms-a"):
+        forecast.critical_lines(both, "ms-a")
+
+
+@pytest.mark.parametrize("told", ["", " (the schema it reads, once the review is done)", " the schema it reads"])
+def test_a_link_longer_than_80_characters_still_dates_its_item(project, told):
+    other = _second_store(project, "other")
+    long = "wi-" + "a-long-name-" * 7 + "end"
+    nodes = [s / "nodes" / "work.yaml" for s in (project.stores[0], other.stores[0])]
+    nodes[0].write_text(nodes[0].read_text(encoding="utf-8").replace("wi-p1,", f"{long},"), encoding="utf-8")
+    nodes[1].write_text(nodes[1].read_text(encoding="utf-8").replace("acme wi-z", f"demo:{long}{told}"),
+                        encoding="utf-8")
+    m = forecast_joint.gather("pro", [project, other], test_forecast.ledger(project), test_forecast.NOW)
+    assert m["joint"]["linked"] == [{"item": "other:wi-ext", "after": f"demo:{long}"}]
