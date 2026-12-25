@@ -860,15 +860,24 @@ it). The states are the text's:
   an answer that is not HTTP or a missing folder still stops the whole command. A reader treats a stack without a row,
   a missing or cut document, a higher `v` and a row too old for it as not read, never as running nor as stopped.
 - **What it covers.** `scope` says what was asked: `all` (`--all`), `watched` (no name), `project` (`--project P`),
-  `named`. `left_out` names the projects that declare stacks of which none has a row, and why: their stacks file is in
-  a root this `machine` does not hold, or the registry does not load their entry (`brain check --all` names its fault).
-  A stack declared in the registry itself keeps its row, its project cloned here or not. The code index and the
-  machine's own checks (`vault`, `spool`, `session-archive`, `ipc`, `branches`, the graph adapters) are not stacks:
-  they are not run, `--all` included, and one named with `--json` is refused (exit 2).
-- **Its exit codes** are the text's for the same stacks: 0 when every one is `OK` or `OFF`, 1 when one is `DOWN` or
-  `STALE` (the document is there), 2 when there is no document (no registry, one that cannot be read, an unknown stack
-  or project): stdout is then empty and stderr says why. Where the text stops on such a registry with a traceback, or
-  reads a missing one as no stack declared, `--json` exits 2. An empty stdout is no reading, whatever the exit code.
+  `named`. `left_out` names the projects that declare stacks of which none has a row, and why: they are of the personal
+  sphere (below), their root does not answer (a share out of reach: not surely gone), their stacks file is in a root
+  this `machine` does not hold, or the registry does not load their entry (`brain check --all` names its fault). A
+  stack declared in the registry itself keeps its row, its project cloned here or not. The code index and the machine's
+  own checks (`vault`, `spool`, `session-archive`, `ipc`, `branches`, the graph adapters) are not stacks: they are not
+  run, `--all` included, and one named with `--json` is refused (exit 2). A named stack is read alone: its dependencies
+  are not checked, as the text does.
+- **The personal sphere** (LIFE-3, the rule of `brain serve` and `brain graphs --all`: `brain.scopes.personal_sphere`)
+  is left out, whatever the scope: what reads a document is not always the owner (a build keeps it in a file, an
+  agent's session runs it). A project of it has no row, its stacks file is not even read (an error in it stops nothing
+  and says nothing), and `left_out` names it with one fixed reason, `brain.stacks.PERSONAL`: no stack's name, state or
+  detail. `--project` with such a project gives no row and that line; one of its stacks named is an unknown stack
+  (exit 2). `brain health`, in the owner's own terminal, still reads every sphere.
+- **Its exit codes** are the text's for the stacks it gives a row: 0 when every one is `OK` or `OFF`, 1 when one is
+  `DOWN` or `STALE` (the document is there), 2 when there is no document (no registry, one that cannot be read, an
+  unknown stack or project): stdout is then empty and stderr says why. Where the text stops on such a registry with a
+  traceback, or reads a missing one as no stack declared, `--json` exits 2; a stack of the personal sphere that is down
+  sets the text's exit code, never the document's. An empty stdout is no reading, whatever the exit code.
 - **What `why` may hold**: a local address, a path, a line of a command's output. It is for a person, never parsed; a
   line that looks like a secret is dropped (`brain.secretscan`), and a reader that publishes leaves `why` out.
 

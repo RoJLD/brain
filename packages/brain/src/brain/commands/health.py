@@ -47,7 +47,9 @@ USAGE = """\
                                   read, a missing tool), why and at (when it was read, UTC); a check that does not
                                   pass is never OK. Stacks only: the code index and the machine's own checks (vault,
                                   spool, session-archive, ipc, branches, adapters) are not run and not in it, nor in
-                                  its exit code: 0 every stack OK or OFF, 1 one DOWN or STALE, 2 no document
+                                  its exit code: 0 every stack OK or OFF, 1 one DOWN or STALE, 2 no document. The
+                                  personal sphere's stacks are never read: their project is in left_out, by one fixed
+                                  reason (brain health without --json, in the owner's own terminal, reads them)
 """
 
 # The machine's own checks, each named by its CHECK and run with --all: health(cfg, named=...) -> exit code.

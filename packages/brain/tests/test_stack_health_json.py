@@ -386,6 +386,103 @@ def test_a_project_whose_stacks_are_not_read_is_left_out_by_name(tmp_path, monke
     assert [p["project"] for p in _json(capsys, "--project", "far")[1]["left_out"]] == ["far"]
 
 
+@pytest.mark.parametrize("says_no", [False, True])
+def test_a_root_that_does_not_answer_is_left_out_with_its_reason(tmp_path, monkeypatch, capsys, says_no):
+    """A share that does not answer is no project gone: its stacks have no row, and the reader is told so."""
+    from test_alerts_unread import _dead
+    far = tmp_path / "far"
+    far.mkdir()
+    (far / "stacks.yaml").write_text("toaster: {start: [a], health: {cmd: [b]}}\n", encoding="utf-8")
+    _registry(tmp_path, monkeypatch, f"far: {{root: {far.as_posix()}, stacks: stacks.yaml}}\n")
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    with monkeypatch.context() as m:
+        _dead(m, far, says_no)
+        rc, doc = _json(capsys, "--all")
+    assert rc == 0 and _states(doc) == {"docker": "OK", "gitnexus": "OK"}
+    assert doc["left_out"] == [{"project": "far", "why": "its root does not answer (OSError): its stacks are not read"}]
+
+
+# The personal sphere (LIFE-3): a data output leaves it out, as brain serve and brain graphs --all do.
+
+PERSONAL_LIFE = """\
+life:
+  root: {tmp}/life
+  parent: personal
+  stacks:
+    kettle: {{start: [kettle-up], health: {{cmd: [kettle-check]}}, watch: true}}
+"""
+PERSONAL_VAULT = "vault: {{root: {tmp}/vault, classes: {{floor: confidential}}, stacks: ops/stacks.yaml}}\n"
+
+
+def _sphere(tmp_path, monkeypatch, *extra) -> None:
+    """The registry with the projects ``extra`` adds, and a scope tree that declares the sphere personal."""
+    _registry(tmp_path, monkeypatch, "".join(e.format(tmp=tmp_path.as_posix()) for e in extra))
+    tree = tmp_path / "scopes.yaml"
+    tree.write_text("v: 1\nscopes:\n  personal: {type: sphere, title: Personal}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_SCOPES", str(tree))
+
+
+@pytest.mark.parametrize("argv, rows", [(["--all"], {"docker", "gitnexus"}), ([], set()), (["gitnexus"], {"gitnexus"}),
+                                        (["--project", "life"], set())])
+def test_a_stack_of_the_personal_sphere_has_no_row_and_its_project_one_fixed_line(tmp_path, monkeypatch, capsys, argv,
+                                                                                    rows):
+    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE)
+    fake = Fake(monkeypatch, up={"docker", "gitnexus"})
+    assert stacks.hidden() == {"life"}
+    rc, doc = _json(capsys, *argv)
+    assert rc == 0 and set(_states(doc)) == rows
+    assert doc["left_out"] == [{"project": "life", "why": stacks.PERSONAL}]
+    assert "kettle" not in json.dumps(doc) and not any("kettle" in c[1] for c in fake.calls)   # never checked
+    assert _json(capsys, "--project", "app")[1]["left_out"] == []   # app's reading is app's alone
+
+
+def test_the_text_still_reads_every_sphere(tmp_path, monkeypatch, capsys):
+    """brain health, in the owner's own terminal, is not a data output: its lines and its exit code stay as they were."""
+    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE)
+    Fake(monkeypatch, up={"docker", "gitnexus"}, fail={"kettle-check": (1, "the kettle is cold")})
+    assert cli.main(["health"]) == 1
+    assert capsys.readouterr().out == "kettle DOWN: kettle-check exited 1: the kettle is cold\n"
+    rc, doc = _json(capsys)   # the same machine, the same stacks: the document has nothing to fail on
+    assert (rc, doc["stacks"], doc["left_out"]) == (0, [], [{"project": "life", "why": stacks.PERSONAL}])
+
+
+def test_a_stacks_file_of_the_personal_sphere_is_never_read_so_its_error_says_nothing(tmp_path, monkeypatch, capsys):
+    _sphere(tmp_path, monkeypatch, PERSONAL_VAULT)
+    ops = tmp_path / "vault" / "ops"
+    ops.mkdir(parents=True)
+    (ops / "stacks.yaml").write_text("safe-of-aunt-ida: {start: [open\n", encoding="utf-8")
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    rc = cli.main(["health", "--all", "--json"])
+    out, err = capsys.readouterr()
+    doc = json.loads(out)
+    assert rc == 0 and err == "" and _states(doc) == {"docker": "OK", "gitnexus": "OK"}
+    assert doc["left_out"] == [{"project": "vault", "why": stacks.PERSONAL}]
+    assert not re.search(r"aunt|ops|stacks\.yaml|confidential|does not load", out)
+    assert cli.main(["health", "--all"]) == 2   # the text reads it, and stops on it, as before
+    assert "vault: stacks file" in capsys.readouterr().err
+
+
+def test_a_stack_of_the_personal_sphere_named_is_unknown_to_the_document(tmp_path, monkeypatch, capsys):
+    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE)
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    assert cli.main(["health", "kettle", "--json"]) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and "unknown stack(s) kettle (declared: docker, gitnexus)" in err   # its siblings never named
+
+
+def test_a_dependency_on_the_personal_sphere_costs_its_dependant_nothing(tmp_path, monkeypatch, capsys):
+    """The document reads what is named, never the stacks it needs: one of them in the personal sphere is no error."""
+    toaster = "toast:\n  root: {tmp}/toast\n  stacks:\n    toaster: {{start: [t], health: {{cmd: [t-check]}}, " \
+              "depends_on: [kettle]}}\n"
+    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE, toaster)
+    Fake(monkeypatch, up={"docker", "gitnexus"})
+    rc, doc = _json(capsys, "toaster")
+    assert rc == 0 and _states(doc) == {"toaster": "OK"} and _known(doc) == {"toaster": True}
+    assert cli.main(["health", "toaster"]) == 0 and capsys.readouterr().out == "toaster OK\n"   # the text, as before
+    assert cli.main(["health", "toaster", "--json"]) == 0 and "kettle" not in capsys.readouterr().out
+    assert cli.main(["health", "nothing-here", "--json"]) == 2 and capsys.readouterr().out == ""
+
+
 def test_the_profile_is_the_asked_root_s(tmp_path, monkeypatch, capsys):
     _registry(tmp_path, monkeypatch)
     Fake(monkeypatch)

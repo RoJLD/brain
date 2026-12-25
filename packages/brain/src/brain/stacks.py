@@ -263,11 +263,14 @@ def not_applied(s: Stack) -> str:
     return f"bundle {s.bundle} not applied (brain bundle plan {s.bundle}, then brain bundle apply {s.bundle})"
 
 
-def load(root: Path | None = None) -> dict[str, Stack]:
+def load(root: Path | None = None, without: frozenset[str] = frozenset()) -> dict[str, Stack]:
     """Every stack of the registry's projects, in declaration order; a project whose stacks file is in a root not on
-    this machine is left out (:func:`uncloned`)."""
+    this machine is left out (:func:`uncloned`), and so is each project of ``without``, its declaration not even read
+    (brain health --json and the personal sphere: :func:`hidden`)."""
     out: dict[str, Stack] = {}
     for p in projects.load(root).values():
+        if p.name in without:
+            continue
         decl = p.stacks
         if isinstance(decl, str) and not _here(p.root):   # a project cloned elsewhere: its stacks are not run here
             continue
@@ -305,7 +308,12 @@ def _here(root: Path) -> bool:
 
 def unreached(root: Path | None = None) -> list[str]:
     """Those of :func:`uncloned` whose root is not surely gone: it does not answer (``name: why``)."""
-    out = []
+    return [f"{name}: {why}" for name, why in _unreached(root).items()]
+
+
+def _unreached(root: Path | None = None) -> dict[str, str]:
+    """:func:`unreached` as {project: why}."""
+    out = {}
     for p in projects.load(root).values():
         try:
             if isinstance(p.stacks, str):
@@ -313,7 +321,7 @@ def unreached(root: Path | None = None) -> list[str]:
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError as exc:
-            out.append(f"{p.name}: its root does not answer ({type(exc).__name__})")
+            out[p.name] = f"its root does not answer ({type(exc).__name__})"
     return out
 
 
@@ -594,10 +602,14 @@ def profile_off(reg: dict[str, Stack], root: Path | None = None) -> dict[str, st
     return tiers.outside(root, reg)
 
 
-def _chosen(reg: dict[str, Stack], names: list[str], every: bool) -> list[Stack]:
-    """The stacks a health check reads: the named ones, else the watched ones, or every one."""
+def _chosen(reg: dict[str, Stack], names: list[str], every: bool, deps: bool = True) -> list[Stack]:
+    """The stacks a health check reads: the named ones, else the watched ones, or every one. An unknown name is an
+    error, and so is an unknown dependency of a named stack unless ``deps`` is False (brain health --json reads the
+    named stacks alone, and a dependency on the personal sphere is unknown to it by design)."""
     if names:
-        plan(reg, names)  # unknown names are an error
+        unknown = [n for n in names if n not in reg]
+        if unknown or deps:
+            plan(reg, names)
         return [reg[n] for n in names]
     return [s for s in reg.values() if every or s.watch]
 
@@ -694,38 +706,58 @@ def _registry(root: Path | None) -> dict:
     return data or {}
 
 
-def left_out(root: Path | None = None, project: str | None = None) -> list[dict]:
-    """The projects (``project`` alone when given) that declare stacks of which none is read here, and why: a stacks
-    file in a root this machine does not hold (:func:`uncloned`), an entry the registry does not load."""
-    away, out = uncloned(root), []
+# The personal sphere (LIFE-3; brain.scopes, the rule of brain serve and brain graphs --all): a data output leaves its
+# projects out, since what reads one is not always the owner. brain health, in the owner's own terminal, reads them.
+PERSONAL = ("of the personal sphere: brain health --json reads none of its stacks (brain health, in the owner's own "
+            "terminal, does)")
+
+
+def hidden(root: Path | None = None) -> frozenset[str]:
+    """The projects whose stacks brain health --json never reads: the personal sphere's (brain.scopes
+    ``personal_sphere``, its stores not needed here). The scope tree is read without failing: a place it cannot tell
+    counts as personal."""
+    from . import scopes
+    return scopes.personal_sphere(root, {}).names
+
+
+def left_out(root: Path | None = None, project: str | None = None, without: frozenset[str] = frozenset()) -> list[dict]:
+    """The projects (``project`` alone when given) that declare stacks of which none is read here, and why: one of
+    ``without`` (:func:`hidden`), by a fixed reason that says nothing else of it; a root that does not answer
+    (:func:`unreached`); a stacks file in a root this machine does not hold (:func:`uncloned`); an entry the registry
+    does not load."""
+    away, far, out = uncloned(root), _unreached(root), []
     for name, entry in _registry(root).items():
         if project not in (None, str(name)) or not isinstance(entry, dict) or not projects.lifted(entry).get("stacks"):
             continue
-        why = "its root is not on this machine: its stacks are not read" if name in away else \
+        name = str(name)
+        why = PERSONAL if name in without else f"{far[name]}: its stacks are not read" if name in far else \
+            "its root is not on this machine: its stacks are not read" if name in away else \
             projects.unloaded(name, root)
         if why:
-            out.append({"project": str(name), "why": why})
+            out.append({"project": name, "why": why})
     return out
 
 
-def reading(reg: dict[str, Stack], names: list[str], scope: str, root: Path | None = None,
-            project: str | None = None) -> dict:
+def reading(reg: dict[str, Stack], names: list[str] | None, scope: str, root: Path | None = None,
+            project: str | None = None, without: frozenset[str] = frozenset()) -> dict:
     """The document ``brain health --json`` prints: a row per stack read, what was asked (``scope``, one of
     :data:`SCOPES`) and the projects whose stacks are not read here, so that a stack without a row is never guessed.
-    ``names``: the stacks of a ``named`` or ``project`` scope."""
+    ``names``: the stacks of a ``named`` or ``project`` scope, None when none may be read (a project of ``without``,
+    the projects :func:`load` left out of ``reg``)."""
     from . import machine
-    left = left_out(root, project)
-    chosen = [] if scope == "project" and not names else _chosen(reg, names, scope == "all")
+    left = left_out(root, project, without)
+    chosen = [] if names is None or (scope == "project" and not names) else \
+        _chosen(reg, names, scope == "all", deps=False)
     off = profile_off(reg, root) if chosen else {}
     return {"v": HEALTH_V, "machine": machine.name(), "scope": scope,
             "stacks": [row(s, off.get(s.name, "")) for s in chosen],
             "left_out": left}
 
 
-def health_json(reg: dict[str, Stack], names: list[str], scope: str, root: Path | None = None,
-                project: str | None = None, out=None) -> int:
-    """Print :func:`reading`; the exit code is the text's for the same stacks."""
-    doc = reading(reg, names, scope, root, project)
+def health_json(reg: dict[str, Stack], names: list[str] | None, scope: str, root: Path | None = None,
+                project: str | None = None, out=None, without: frozenset[str] = frozenset()) -> int:
+    """Print :func:`reading`; the exit code is the text's for the stacks it gives a row."""
+    doc = reading(reg, names, scope, root, project, without)
     print(json.dumps(doc, ensure_ascii=False, indent=1), file=out or sys.stdout, flush=True)
     return max((_rc(r["state"]) for r in doc["stacks"]), default=0)
 
@@ -751,11 +783,15 @@ def of_project(reg: dict[str, Stack], project: str, names: list[str]) -> list[st
 def main(cmd: str, names: list[str], every: bool = False, root: Path | None = None, force: bool = False,
          project: str | None = None, as_json: bool = False) -> int:
     """``brain up / down / health``; ``project`` (``--project``) narrows them to its stacks, every one of them when
-    none is named (their dependencies still start first); ``as_json``: health as one document (:func:`reading`)."""
+    none is named (their dependencies still start first); ``as_json``: health as one document (:func:`reading`),
+    without the personal sphere's stacks (:func:`hidden`)."""
     try:
-        reg = load(root)
+        without = hidden(root) if cmd == "health" and as_json else frozenset()
+        reg = load(root, without)
         scope = "named" if names else "project" if project else "all" if every else "watched"
         names = expand(reg, names)
+        if project in without:
+            return health_json(reg, None, scope, root, project, without=without)
         if project:
             names = of_project(reg, project, names)
             if not names and not as_json:
@@ -766,7 +802,7 @@ def main(cmd: str, names: list[str], every: bool = False, root: Path | None = No
         if cmd == "down":
             return down(reg, names)
         if as_json:
-            return health_json(reg, names, scope, root, project)
+            return health_json(reg, names, scope, root, project, without=without)
         return health(reg, names, every, root=root)
     except StackError as exc:
         print(f"brain {cmd}: {exc}", file=sys.stderr)
