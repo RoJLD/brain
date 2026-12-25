@@ -16,7 +16,7 @@ import re
 
 from . import guards as g
 from . import stamppaths
-from .stamppaths import HOLDER, UNKNOWN, UNREAD
+from .stamppaths import HOLDER, OUT, PROOF, UNKNOWN, UNREAD
 
 NAME = "$__unread_name"   # a file's name no one can read: it holds no folder
 MOST = 64   # the values of one expression: past it, no one knows
@@ -32,13 +32,18 @@ _CALLS = {**dict.fromkeys(("remove", "unlink", "rmdir", "mkdir", "makedirs", "tr
 # A path's own method that writes it (True: it takes a folder, and its argument is a path too)
 _METHODS = {**dict.fromkeys(("write_text", "write_bytes", "touch", "unlink", "rmdir", "mkdir", "chmod"), False),
             **dict.fromkeys(("rename", "replace", "symlink_to", "hardlink_to"), True)}
+_MODE = re.compile(r"[rbtU+]*[wax+][rwaxbtU+]*")   # a mode that writes; another text is a member's name (a zip's open)
 _FUNCTIONS = re.compile(r"write_(?:atomic|json|text|bytes)")   # the engine's own (brain.stateio): (path, what it writes)
 _COMMANDS = re.compile(r"system|popen|exec\w+|spawn\w+|Popen|run|call|check_call|check_output|getoutput")
 # What gives back the path it is given, what joins its arguments, what lists a folder's files
 _SAME = frozenset("""str expanduser expandvars abspath realpath resolve absolute fspath normpath as_posix sorted list tuple set reversed iter
-    next strip enumerate items values keys split splitlines with_suffix with_name""".split())
+    next strip enumerate items values keys split splitlines""".split())
 _JOINS = frozenset(("join", "joinpath", "Path", "PurePath", "PosixPath", "WindowsPath"))
 _LISTS = frozenset(("glob", "iglob", "rglob", "iterdir", "scandir", "walk"))
+
+
+class TooLong(Exception):
+    """A code whose names lead to one another past STEPS."""
 
 
 class Python:
@@ -88,7 +93,7 @@ class Python:
             for k, t in enumerate(target.elts):
                 self._give(t, value.elts[k] if same else value)
         elif isinstance(target, ast.Subscript):
-            self._give(target.value, value)   # out['x'] = ...
+            self._give(target.value, ast.Dict([target.slice], [value]))   # out['x'] = ...
         elif isinstance(target, ast.Name):
             self.gives.setdefault(target.id, []).append(value)
 
@@ -103,28 +108,37 @@ class Python:
         for name, value in given:
             self.gives.setdefault(name, []).append(value)
 
-    def _items(self, node: ast.AST, deep: int = 0) -> list[ast.AST] | None:
-        """The items of the list an expression makes, or of those a name is given (a table's .items(), its pairs); None for no list."""
+    def _items(self, node: ast.AST, seen: tuple[str, ...] = ()) -> list[ast.AST] | None:
+        """The items of the list an expression makes, or of those a name is given (a table's .items(), its pairs; a zip's); None
+        for no list."""
+        self._step()
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "items":
             held = node.func.value
             tables = self.gives.get(held.id, []) if isinstance(held, ast.Name) else [held]
-            return [ast.Tuple([k, v]) for t in tables if isinstance(t, ast.Dict) for k, v in zip(t.keys, t.values, strict=True) if k] or None
-        given = self.gives.get(node.id, []) if isinstance(node, ast.Name) and deep < 4 else \
-            [node.left, node.right] if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) else []
-        found = [(v, self._items(v, deep + 1)) for v in given]
+            pairs = [x for t in tables for x in (zip(t.keys, t.values, strict=True) if isinstance(t, ast.Dict) else [(t.key, t.value)] if isinstance(t, ast.DictComp) else ())]
+            return [ast.Tuple([k, v]) for k, v in pairs if k] or None
+        if isinstance(node, ast.Call) and self._callee(node.func) == ("", "zip"):
+            lists = [self._items(a, seen) for a in node.args]
+            return [ast.Tuple(list(x)) for x in zip(*lists, strict=False)] if lists and None not in lists else None
+        name = node.id if isinstance(node, ast.Name) and node.id not in seen else ""
+        given = self.gives.get(name, []) if name else [node.left, node.right] if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) else []
+        found = [(v, self._items(v, (*seen, name))) for v in given]
         if any(items is not None for _, items in found):
             return [x for v, items in found for x in ([v] if items is None else items)]
         return node.elts if isinstance(node, (ast.List, ast.Tuple)) else None
+
+    def _step(self) -> None:
+        self.steps += 1
+        if self.steps > STEPS:
+            raise TooLong
 
     # what an expression is worth
 
     def values(self, node: ast.AST | None) -> list[str]:
         """The paths, or the texts, an expression may be, each part no one can read as UNKNOWN."""
-        self.steps += 1
-        if self.steps > STEPS:
-            raise ValueError("a code too long to follow")   # writes() reads it by its writers' names
+        self._step()
         read = getattr(self, f"_{type(node).__name__.lower()}", None)
-        out = list(dict.fromkeys(read(node) if read else [UNKNOWN]))
+        out = list(dict.fromkeys(v if len(v) < 100_000 else UNKNOWN for v in (read(node) if read else [UNKNOWN])))
         return out if len(out) <= MOST else [*out[:MOST], UNKNOWN]
 
     def _union(self, nodes) -> list[str]:
@@ -166,6 +180,9 @@ class Python:
     def _listcomp(self, node) -> list[str]:
         return self.values(node.elt)
 
+    def _dictcomp(self, node) -> list[str]:
+        return self._union([node.key, node.value])
+
     def _formattedvalue(self, node) -> list[str]:
         return self.values(node.value)
 
@@ -177,7 +194,7 @@ class Python:
 
     _tuple = _set = _list
     _generatorexp = _setcomp = _listcomp
-    _namedexpr = _formattedvalue
+    _namedexpr = _starred = _formattedvalue
 
     def _name(self, node) -> list[str]:
         given = self.gives.get(node.id)
@@ -188,15 +205,16 @@ class Python:
             return self.asking[node.id]
         if node.id not in self.known:
             over, self.cut, self.asking[node.id] = self.cut, set(), []
-            for _ in range(3):   # p = p / 'x': what p is without it, then with it, then with the next one
-                self.asking[node.id] = list(dict.fromkeys(self._union(given)))[:MOST]
+            for _ in range(4):   # p = p / 'x': what p is without it, then with it, then with the next one
+                out = list(dict.fromkeys(self._union(given)))
+                self.asking[node.id] = out if len(out) <= MOST else [*out[:MOST - 1], UNKNOWN]
                 if node.id not in self.cut:
                     break
-            out, asked = self.asking.pop(node.id) or [UNKNOWN], self.cut - {node.id}
+            out, asked = self.asking.pop(node.id), self.cut - {node.id}
             self.cut = over | asked
             if asked:   # read inside another name's own value: not settled yet
                 return out
-            self.known[node.id] = out
+            self.known[node.id] = out or [UNKNOWN]
         return self.known[node.id]
 
     def _attribute(self, node) -> list[str]:
@@ -205,8 +223,11 @@ class Python:
         if self._dotted(node) == "sys.executable":
             return ["python"]
         if node.attr in ("name", "stem"):
-            return [NAME if UNKNOWN in v else re.split(r"[\\/]", v)[-1] or NAME for v in self.values(node.value)]
-        return [UNKNOWN]
+            return self._last(node.value)
+        return ["/dev/null"] if self._dotted(node) == "os.devnull" else [UNKNOWN]
+
+    def _last(self, node) -> list[str]:
+        return [NAME if UNKNOWN in v else re.split(r"[\\/]", v)[-1] or NAME for v in self.values(node)]
 
     def _subscript(self, node) -> list[str]:
         base = self._dotted(node.value)
@@ -230,16 +251,25 @@ class Python:
             return self._filled(held[0])
         if name in ("get", "getenv") and base in ("os.environ", "os"):
             return self._environ(node.args)
-        if name in ("brain_home", "home", "cwd", "getcwd"):
-            return [{"brain_home": "$BRAIN_HOME", "home": "~"}.get(name, ".")]
+        if name in ("brain_home", "stamp_path", "home", "cwd", "getcwd"):
+            return [{"brain_home": "$BRAIN_HOME", "stamp_path": "$BRAIN_HOME/public-check/x", "home": "~"}.get(name, ".")]
         if base == "tempfile":
             return ["/tmp/x"]
-        if name in _JOINS:
-            return self._product(self._path, [*held, *node.args]) if held or node.args else ["."]
+        if name in _JOINS:   # join(*parts): each of them
+            parts = [x for a in node.args for x in ((self._items(a.value) or [ast.Constant(UNKNOWN)]) if isinstance(a, ast.Starred) else [a])]
+            return self._product(self._path, [*held, *parts]) if held or parts else ["."]
+        if name in ("map", "filter", "zip", "chain"):
+            return self._union(node.args[1:] if name in ("map", "filter") else node.args)
+        if name == "glob" and held and node.args:
+            return self._product(self._path, [*held, node.args[0]])
+        if name in ("with_name", "with_suffix") and held and node.args:
+            return self._product(lambda x: f"{os.path.dirname(x[0])}/{x[1]}" if name == "with_name" else os.path.splitext(x[0])[0] + x[1], [*held, node.args[0]])
         if name in _LISTS:   # glob.glob('x/*'): the pattern itself
             return self._union(node.args[:1]) if base == "glob" else [f"{v}/{UNKNOWN}" for v in self._union(held or node.args[:1]) or ["."]]
         if name == "dirname":
             return [os.path.dirname(v) for v in self._union(node.args[:1])]
+        if name == "basename" and node.args:
+            return self._last(node.args[0])
         return self._union(held or node.args[:1]) if name in _SAME else [UNKNOWN]
 
     # what a call is
@@ -260,10 +290,12 @@ class Python:
 
     # what the code writes
 
-    def writes(self) -> str:
-        """The first writing call whose target may be a proof, or is one no one can read; '' for none."""
+    def writes(self, only: bool = False) -> str:
+        """The first writing call whose target may be a proof, or is one no one can read; '' for none (``only``: a proof alone, in
+        a code that names the engine's writer of a stamp and nothing else of the home)."""
         calls = [n for n in self.nodes if isinstance(n, ast.Call)]
-        folders = ["", *(v for n in calls if self._callee(n.func)[1] == "chdir" for v in self._union(n.args[:1]))]
+        went = [v for n in calls if self._callee(n.func)[1] == "chdir" for v in self._union(n.args[:1])]
+        near = ["", *(d for d in went if UNKNOWN in d or self.kind(d, "") != OUT)]   # a name with no « .. » is no proof from any other
         if self.engine and any(self._callee(n.func)[1] == "stamp" for n in calls):
             return "the engine's writer of a stamp"
         for node in calls:
@@ -273,10 +305,12 @@ class Python:
                     return what
                 continue
             targets, takes = self._targets(node, base, name)
-            for value in (v for t in targets for v in self.values(t) or [UNKNOWN]):
-                kind = UNREAD if value.startswith(UNKNOWN) else max(
-                    self.kind(f"./{value}" if value.startswith(NAME) else value, d) for d in folders)   # in cache/, a name may be a proof's
-                if kind >= UNREAD or kind == HOLDER and takes:
+            made = "/x" if name in ("mkdir", "makedirs") else ""   # a folder: what it would hold
+            for value in (v + made for t in targets for v in self.values(t) or [UNKNOWN]):
+                value = f"./{value}" if value.startswith(NAME) else value   # in cache/, a name may be a proof's
+                folders = ("",) if re.match(r"[\\/~$]|[A-Za-z]:", value) else ["", *went] if ".." in value else near
+                kind = UNREAD if value.startswith(UNKNOWN) else max(self.kind(value, d) for d in folders)
+                if kind >= (PROOF if only else UNREAD) or kind == HOLDER and takes:
                     return f"{name} of {value.replace(UNKNOWN, '...')[:80]}"
         return ""
 
@@ -287,12 +321,12 @@ class Python:
         held = [node.func.value] if isinstance(node.func, ast.Attribute) and not base else []
         if name == "open" and base != "os":
             mode = named.get("mode") or next(iter(args[0 if held else 1:]), None)
-            writes = mode is not None and any(re.search(r"[wax+]", v) or UNKNOWN in v for v in self.values(mode))
+            writes = mode is not None and any(_MODE.fullmatch(v) or UNKNOWN in v for v in self.values(mode))
             return (held or given[:1] or [node]) if writes else [], False
         if base in ("os", "shutil") and name in _CALLS:
             at, takes = _CALLS[name]
             return given[at] or [node], takes
-        if held and name in _METHODS and (name not in ("rename", "replace") or len(given) == 1):   # a text's replace takes two
+        if held and name in _METHODS and (name not in ("rename", "replace") or len(given) == 1 and not isinstance(given[0], ast.Starred)):   # a text's takes two
             return [*held, *(given if _METHODS[name] else [])], _METHODS[name]
         return (given[:1], False) if base and _FUNCTIONS.fullmatch(name) else ([], False)
 
@@ -305,7 +339,8 @@ class Python:
         return next((what for t in texts if (what := self.command(f"cd {folder} && {t}" if folder else t))), "")
 
     def _word(self, node: ast.AST) -> str:
-        return " ".join(v if re.fullmatch(r"[\w./:$~=-]+", v) else '"' + v.replace('"', '\\"') + '"' for v in self.values(node))
+        """An argument as a shell's word: what a list gives runs in no shell, so its `...` is text."""
+        return " ".join(v if re.fullmatch(r"[\w./:$~=-]+", v) else "'" + v.replace("'", "'\\''") + "'" for v in self.values(node))
 
 
 # --- the other languages, by their writers' names: node, perl, ruby, php --------------------------------------------------------
@@ -314,23 +349,29 @@ _NAMED = re.compile(r"\b(?:(?:write|append|copy)File|createWriteStream|file_put_
                     r"cp|mv|mkdir|touch|truncate|symlink|copy|move|exec\w*|spawn|system|shell_exec|passthru|subprocess|qx)(?:Sync)?\s*(?=[(\"'$])|"
                     r"\bFile\.(?:write|delete)|\bopen\b[^;\n]*['\"]\s*(?:>|\+?[wa][b+]*['\"])")
 
+# Python that does not parse: its own calls too
+_CALLED = re.compile(r"\b(?:os|shutil|subprocess)\.(?:" + "|".join(sorted({*_CALLS, "run", "call"})) + r")\b|\b(?:copyfile|copy2|copytree|makedirs|"
+                     r"write_(?:atomic|json)|Popen|check_\w+)\s*\(")
+
 
 # --- the entry -----------------------------------------------------------------------------------------------------------------
 
-def writes(lang: str, code: str, argv: list[str], kind, command) -> str:
-    """The writing call of ``code`` that may reach a proof, '' for none (see Python for ``kind`` and ``command``)."""
+def writes(lang: str, code: str, argv: list[str], kind, command, only: bool = False) -> str:
+    """The writing call of ``code`` that may reach a proof, '' for none (see Python for ``kind``, ``command`` and ``only``)."""
     if lang == "python":
         try:
-            return Python(code, argv, kind, command).writes()
-        except (SyntaxError, ValueError, RecursionError):
+            return Python(code, argv, kind, command).writes(only)
+        except TooLong:
+            return "a code too long to follow"
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
             pass   # a template, another Python's syntax: by name
-    named = _NAMED.search(code)
+    named = None if only else _NAMED.search(code) or lang == "python" and _CALLED.search(code)
     return named[0][:40] if named else ""
 
 
 def concerns(code: str, argv: list[str], kind) -> bool:
     """Whether code has to do with a proof or a folder that holds one: its text names the home so, a path it spells or one it
-    is given is one, or it names the engine's writer of a stamp."""
-    if stamppaths.concerns(code) or stamppaths.engine(code) or any(kind(a, "") >= HOLDER for a in argv):
+    is given is one."""
+    if stamppaths.concerns(code) or any(kind(a, "") >= HOLDER for a in argv):
         return True
     return any(kind(x[2], "") >= HOLDER for x in g.LITERAL.finditer(code) if re.search(r"[\\/]", x[2]) and len(x[2]) < 300)

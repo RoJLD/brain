@@ -1490,7 +1490,7 @@ session types, under each usual way to name the home, refused on a proof and fre
 
 **Passes**: reading them (`cat`, `ls`, `grep`, `Get-Content`, a script given their folder), a copy or an archive made out of
 them, a file beside them whose name is computed but opens as none of theirs (`x.json.bak-$(date +%F)`), a review's packet
-under a computed head (`reviews/$SHA/review.md`: any file there that is no `.json`), a text that names them (a commit message, a document, a search), the same folder names elsewhere (a repo's own
+under a computed head (`reviews/$SHA/` and what it holds that is no `.json`), a text that names them (a commit message, a document, a search), the same folder names elsewhere (a repo's own
 `cache/index`), the rest of the home, the removal of `cache/yaml` and `cache/index` (computed again), and the engine's own
 commands, which write there with no path in their words. A stamp made by mistake is replaced by its command (`brain review
 stamp`, `brain check --public --history`); one that must go is the owner's to remove, in their own terminal, or with
@@ -1501,7 +1501,8 @@ folder that holds some: the home itself, `cache/`, `reviews/`. About four calls 
 to edit another file whose text names one. In those the rule is one: *each write must have a target the guard reads as
 elsewhere*. A target it cannot read is refused: a variable the call never gives a value, a path the code computes. What
 writes is what the guards' own tables know. A `find` that removes or edits counts for the folder it starts from, whatever
-its `-name` lets through: start it from the folder it is for (`find ~/.brain/handover -name '*.tmp' -delete`). It has four parts, one per thing read: paths (`brain.stamppaths`), commands
+its `-name` lets through: start it from the folder it is for (`find ~/.brain/handover -name '*.tmp' -delete`). The refusal says
+whether the guard read the target or could not. It has four parts, one per thing read: paths (`brain.stamppaths`), commands
 (`brain.stampguard`), PowerShell's cmdlets and .NET (`brain.stamppwsh`), inline code (`brain.stampcode`: Python by its own
 parser; in another language, code that has to do with a proof and names a writer is refused, wherever it writes). A name the code
 gives two values counts for both: give the write a name of its own, or a plain path, when it is refused.
@@ -1537,10 +1538,10 @@ still pass there):
   `zipfile`, `urlretrieve`), and code that is evaluated; in PowerShell, .NET's objects (`New-Object IO.StreamWriter`,
   `$file.Delete()`, `CopyTo`), a function or a filter that takes the pipe;
 - a write by another name of the file: a hard link made earlier, a drive (`subst`, `New-PSDrive`) or a link to a folder over
-  the home used in the same call, a glob on the home's own name, a `\\?\` path;
+  the home used in the same call, a glob on the home's own name, a `find` that starts over the home (`find ~ -path '*/.brain/*'`), a `\\?\` path;
 - a folder unpacked or merged over the whole user folder (`tar -C ~`, `cp -r x/. ~`);
 - what a command only registers: `alias`, `trap`, `Set-Alias`, a git alias, `core.worktree`, `GIT_WORK_TREE`;
-- code or a command held in a variable (`CODE=$(cat <<EOF`, `$cmd FILE`), a path or a command another program makes out of a text
+- code or a command held in a variable (`CODE=$(cat <<EOF`, `$cmd FILE`) or built for a shell (`bash -c "$(cat <<EOF`), a path or a command another program makes out of a text
   (`ls | sed 's/^/rm /' | sh`), one a file lists (`rm $(cat list)`), a member named to a pipe (`| % Delete`), the new name of a
   piped `Rename-Item`, `set --`;
 - a folder reached by a detour: `cd -`, `cd A || cd B`, `env -C`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`;

@@ -8,6 +8,7 @@ statement names one, or a folder that holds one: PowerShell calls that do are ra
 
 from __future__ import annotations
 
+import bisect
 import os
 import re
 
@@ -29,8 +30,13 @@ _PATHS = re.compile(r"p(?:a\w*)?|l(?:i\w*|p)?|fi\w*|outf\w*|tar\w*")   # -Path, 
 _SWITCHES = frozenset("force recurse passthru confirm whatif append noclobber nonewline r rec rf fo verbose raw usebasicparsing wait".split())
 
 
+_COMMENT = re.compile(rf"@['\"]\r?\n[\s\S]*?\n['\"]@|{_LIT}|(<#[\s\S]*?#>|(?:^|(?<=[\s;]))#[^\n]*)", re.M)
+
+
 def written_out(command: str) -> str:
-    """``command`` with a Join-Path as the path it makes, and $_ under a name the hook's own environment does not hold."""
+    """``command`` without its comments, a Join-Path as the path it makes, and $_ under a name the hook's own environment does
+    not hold."""
+    command = _COMMENT.sub(lambda m: "" if m[1] else m[0], command)
     text = re.sub(r"(?i)\$\{(env:)?(\w+)\}", r"$\1\2", re.sub(r"`\r?\n", " ", command))
     text = re.sub(r"\\(?=['\"])", "/", re.sub(r"\$_(?!\w)", "$PSItem", text))   # 'C:\x\': no escape, where the guards' reader sees one
     for _ in range(3):
@@ -47,32 +53,37 @@ def writes(call) -> str:
     """What a PowerShell call (brain.stampguard's Call) writes, moves or removes of a proof, '' for nothing."""
     text = call.text
     bare = re.sub(rf"@['\"]\r?\n[\s\S]*?\n['\"]@|{_LIT}", lambda m: "\0" * len(m[0]), text)
+    starts = _starts(bare)
     for m in WRITER.finditer(bare):
-        start, stop = _statement(bare, m.start())
+        start, stop = _statement(bare, m.start(), starts)
         words = _arguments(text[m.end():stop], bare[m.end():stop])
         if what := Cmdlet(call, (m[1] or ">").lower(), words, text[start:m.start()], _folder(call, m.start())).writes():
             return what
     for m in _DOTNET.finditer(bare):
-        if what := _member(call, m, text, text[_statement(bare, m.start())[0]:m.start()]):
+        if what := _member(call, m, text, text[_statement(bare, m.start(), starts)[0]:m.start()]):
             return what
     return ""
 
 
-def _statement(bare: str, at: int) -> tuple[int, int]:
-    """(where the statement that holds the place ``at`` starts, where the arguments of what stands there end): to the ;
-    or the line before it outside every bracket, to a pipe, a ;, a line's end or the bracket that closes its own."""
-    depth, start, stop = 0, 0, len(bare)
-    for k, c in enumerate(bare[:at]):
-        depth = max(0, depth + (c in "({") - (c in ")}"))
-        if not depth and (c == ";" or c == "\n" and not bare[:k].rstrip().endswith("|") and not bare[k:].lstrip().startswith("|")):
-            start = k + 1
+def _starts(bare: str) -> list[int]:
+    """Where each statement starts: after a ; or a line's end outside every bracket, but in a pipeline cut over lines."""
+    depth, out = 0, [0]
+    for m in re.finditer(r"[({]|[)}]|;|(?<!\|)(?<!\|[ \t\r])\n(?!\s*\|)", bare):
+        depth = max(0, depth + (m[0] in "({") - (m[0] in ")}"))
+        if not depth and m[0] in ";\n":
+            out.append(m.end())
+    return out
+
+
+def _statement(bare: str, at: int, starts: list[int]) -> tuple[int, int]:
+    """(where the statement that holds the place ``at`` starts, where the arguments of what stands there end): to a pipe, a ;,
+    a line's end or the bracket that closes its own."""
     depth = 0
-    for k in range(at, len(bare)):
-        depth += (bare[k] in "({") - (bare[k] in ")}")
-        if depth < 0 or not depth and bare[k] in ";|\n":
-            stop = k
-            break
-    return start, stop
+    for m in re.compile(r"[({]|[)}]|[;|\n]").finditer(bare, at):
+        depth += (m[0] in "({") - (m[0] in ")}")
+        if depth < 0 or not depth and m[0] in ";|\n":
+            return starts[bisect.bisect_right(starts, at) - 1], m.start()
+    return starts[bisect.bisect_right(starts, at) - 1], len(bare)
 
 
 def _arguments(text: str, bare: str) -> list[str]:
@@ -110,7 +121,9 @@ class Cmdlet:
 
     def __init__(self, call, name: str, words: list[str], before: str, d: str):
         self.call, self.name, self.before, self.d = call, name, before, d
-        opened = [k for k, c in enumerate(before) if c == "{" and before.count("{", k) > before.count("}", k)]
+        opened: list[int] = []
+        for m in re.finditer(r"[{}]", before):
+            opened.append(m.start()) if m[0] == "{" else opened and opened.pop()
         self.piped = before[:opened[-1]] if opened else before   # what gives the block, or the cmdlet, its $_
         self.cmdlet = _ALIASES.get(name, name)
         self.named: dict[str, str] = {}   # a parameter: its value
@@ -143,6 +156,8 @@ class Cmdlet:
         else:
             given = given or (self.pos if self.cmdlet == "remove-item" else self.pos[:1])
             given = [f"{_unquoted(x)}/{_unquoted(n)}" for x in given or ["."] for n in self._value("name")] or given
+            if self.cmdlet == "new-item" and any(v.lower().startswith("dir") for v in (*self._value("itemtype", 2), *self._value("type"))):
+                given = [f"{_unquoted(x)}/x" for x in given]   # a folder: what it would hold
         return self._first(given) if given else self._piped()
 
     def _piped(self) -> str:

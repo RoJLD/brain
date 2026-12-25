@@ -22,6 +22,7 @@ REBUILT = ("cache/yaml", "cache/index")   # their removal only makes the next co
 # home, cache/, reviews/), a path the guard cannot read which may be a proof, a proof.
 OUT, OVER, HOLDER, UNREAD, PROOF = range(5)
 UNKNOWN = "$__unknown"   # what a call computes, as a word: a variable the check finds no value for
+SEAM = "\x01"   # where a name in braces ends, before a character of a name: ${T}_list.txt
 
 
 def engine(text: str) -> bool:
@@ -58,13 +59,21 @@ def text_kind(text: str) -> int:
     return max((_parts_kind(_parts(text, m.end())) for m in home_rx().finditer(text)), default=OUT)
 
 
-_JOINING = re.compile(r"\b(?:join|joinpath|resolve|Path|PurePath|Combine)\s*\(")
+_JOINING = re.compile(r"(?i)\b(?:join|joinpath|resolve|Path|PurePath|Combine|catfile)\s*\(")
 
 
 def _joins(text: str, at: int) -> bool:
-    """Whether the comma at ``at`` is between the parts of a path: in join(a, b), not in « home, sha = '~/.brain', 'x' »."""
-    opened = [m.end() for m in _JOINING.finditer(text, max(0, at - 400), at)]
-    return any(text.count(")", e, at) <= text.count("(", e, at) for e in opened)
+    """Whether the comma at ``at`` is between the parts of a path: in join(a, b) or [a, b].join('/'), not in « home, sha =
+    '~/.brain', 'x' »."""
+    for m in _JOINING.finditer(text, max(0, at - 400), at):
+        depth = 0
+        for c in text[m.end():at]:
+            depth += (c == "(") - (c == ")")
+            if depth < 0:
+                break   # it closed before
+        else:
+            return True
+    return bool(re.match(r"[^\[\]\n]*\]\s*\.join\(", text[at:at + 400]))
 
 
 def concerns(text: str) -> bool:
@@ -128,6 +137,7 @@ def asked(path: str) -> bool:
 def absolute(word: str, d: str) -> str:
     """``word`` as an absolute path from the folder ``d`` (guards._path). « v:refname » is a path of the drive V: to Windows,
     which asks that drive for its folder: a word of a drive that is no local disk stays a name of ``d``."""
+    word = word.replace(SEAM, "")
     if os.name == "nt" and re.match(r"[A-Za-z]:(?![\\/])", word) and not asked(word):
         word = "./" + word[2:]
     return g._path(word, d)
@@ -238,16 +248,22 @@ class Home:
         read, then ``rest``, is no proof: none opens so (x.json.bak-$(date)). One computed whole is a review's packet when it holds
         a file that is no stamp (reviews/$SHA/review.md): the stamps' readers take the .json files alone."""
         kept, real, start = self.kept(), g._real(folder), os.path.normcase(start)
+        if re.search(r"[*?\[]", folder + start):
+            return False
         if not start:
-            return real == os.path.normcase(os.path.join(self.real, "reviews")) and bool(re.fullmatch(r"[\\/][\w.-]*\w", rest)) and \
+            return real == os.path.normcase(os.path.join(self.real, "reviews")) and bool(re.fullmatch(r"(?:[\\/][\w.-]*\w)+", rest)) and \
                 not rest.lower().endswith(".json")
         names = {os.path.relpath(k, real).split(os.sep)[0] for k in kept if g._under(k, real) and k != real}
-        return not re.search(r"[*?\[]", start) and not any(n.startswith(start) or os.path.splitext(n)[1] and start.startswith(f"{n}.") for n in names)
+        plain = start.rstrip(". ") if os.name == "nt" else start   # Windows drops them: « cache. » is cache
+        return bool(names) and not any(n.startswith(plain) or start.startswith(f"{n}:") or os.path.splitext(n)[1] and start.startswith(f"{n}.") for n in names)
 
     def globbed(self, path: str, dots: bool = True) -> int:
         """What a glob may name: compared with each proof part by part, then with the folders over it. Without ``dots`` (bash),
         a part that does not open with a dot names nothing that does: ~/* is not ~/.brain."""
-        parts, best = re.split(r"[\\/]+", os.path.normcase(os.path.abspath(path))), OUT
+        path = os.path.abspath(path)
+        if (cut := re.search(r"[^\\/]*[*?\[]", path)) and asked(path):   # the folder before it, by its own name: a link, an 8.3 one
+            path = os.path.join(g._real(path[:cut.start()]), path[cut.start():])
+        parts, best = re.split(r"[\\/]+", os.path.normcase(path)), OUT
         for k in self.kept():
             own = re.split(r"[\\/]+", k)
             if all(fnmatch.fnmatchcase(a, b) and (dots or a[:1] != "." or b[:1] == ".") for a, b in zip(own, parts, strict=False)):

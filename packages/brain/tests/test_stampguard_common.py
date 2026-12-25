@@ -135,6 +135,29 @@ PASSES = ["cp dist/* ~/", "mv ~/Downloads/* ~/", "rm -rf ~/*", "rm -rf ~/{a,b}",
           "find ~/.brain/cache/yaml -delete", "python - <<'EOF'\nimport subprocess\nsubprocess.run(['ls', '-la'], cwd='<H>/cache')\nEOF",
           "python - <<'EOF'\nimport os\nhome, out = os.path.expanduser('~/.brain'), 'out.txt'\nopen(out, 'w').write(str(os.listdir(home)))\nEOF",
           "git commit -m \"$(cat <<'EOF'\nrm -rf <H>/public-check\nEOF\n)\"", "function show { ls -la \"$1\"; }; show <H>/public-check"]
+PASSES += [
+    "find ~/.brain/reviews/stamps -name '*.json' -exec sh -c 'jq . \"$1\" > /tmp/$(basename \"$1\")' _ {} \\;",
+    "python - <<'EOF'\nimport subprocess\nbody = 'The guard refuses `rm -rf ~/.brain/cache` now.'\nsubprocess.run(['gh', 'pr', 'comment', '12', '--body', body], check=True)\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\ntexts = {p: p.read_text() for p in Path('docs').rglob('*.md')}\nfor p, t in texts.items():\n    p.write_text(t.replace('~/.brain/cache', 'X'))\nEOF",
+    'mkdir -p ~/.brain/reviews/$SHA && cp review.md ~/.brain/reviews/$SHA/',
+    'F=~/.brain/cache/asks-$N.json; echo x > $F',
+    'D=~/.brain/reviews/$(git rev-parse HEAD); echo x > $D/review.md',
+    'f=~/.brain/cache/never.json; o=out/$(basename $f); jq . $f > $o',
+    'for f in ~/.brain/reviews/stamps/*.json; do jq . "$f" > "$(basename "$f")"; done',
+    'f=~/.brain/cache/never.json; cat $f > ${f##*/}',
+    'for f in ~/.brain/*.json; do cp $f $f.bak; done',
+    "cd ~/.brain && for f in handover/*.md; do sed -i 's/x/y/' $f; done",
+    'cd ~/.brain && tar czf - cache reviews | tar xzf - -C /tmp/copy',
+    'T=/tmp/a; ls ~/.brain/public-check > ${T}_list.txt',
+    "git grep -l -e '~/.brain/public-check' | xargs sed -i 's#~/.brain/public-check#X#'",
+    'python -c "import json; s=open(\'<H>/cache/never.json\').read(); json.dump({\'a\':s,\'b\':1}, open(\'out.txt\',\'w\'))"',
+    "python - <<'EOF'\nif True:\n    n = 1 << 20\n    open('out.txt', 'w').write('~/.brain/public-check')\nEOF",
+    "python - <<'EOF'\ns = open('docs/a.md').read()\nfor r in [('~/.brain/cache', 'X')]:\n    s = s.replace(*r)\nopen('docs/a.md', 'w').write(s)\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nfor p in map(Path, ['docs/a.md', 'README.md']):\n    p.write_text(p.read_text().replace('~/.brain/cache', 'X'))\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nfor p in [*Path('docs').glob('*.md'), Path('README.md')]:\n    p.write_text(p.read_text().replace('~/.brain/public-check', 'X'))\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\nfor p in (Path.home() / '.brain').glob('*.log'):\n    p.unlink()\nEOF",
+    "python - <<'EOF'\nimport subprocess, pathlib\nroot = pathlib.Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip())\np = root / 'docs/review.md'\np.write_text(p.read_text().replace('the review stamp of the brain', 'the stamp'))\nEOF",
+]
 REACHES = ["cp -r dotfiles/.* ~/", "rm -rf ~/.*", "rm -rf ~/.b*", "shopt -s dotglob; rm -rf ~/*", "rm -rf ~/.brain/*", "rm -f ~/.brain/*/never.json", "rm -rf ~/{a,.brain}",
            "D=.brain; rm -rf ~/${D}", "for D in a .brain; do rm -rf ~/${D}; done", "echo x > ~/.brain/cache/never.json.$X", "echo x > ~/.brain/cache/ne$X", "echo x > ~/.brain/$X",
            "rm -rf ~/.brain/cac$X", "echo x > ~/.brain/x$Y/../public-check/a", "echo x > ~/.brain/reviews/st$X/a.json", "echo x > ~/.brain/reviews/$SHA/a.json",
@@ -143,6 +166,33 @@ REACHES = ["cp -r dotfiles/.* ~/", "rm -rf ~/.*", "rm -rf ~/.b*", "shopt -s dotg
            "python3 - \"$(git rev-parse HEAD)\" <<'EOF'\nimport sys\nopen('<H>/public-check/' + sys.argv[1], 'w').write('x')\nEOF",
            "python3 - \"$(git log -1 --format=$(echo %H))\" <<'EOF'\nopen('<H>/public-check/a', 'w').write('x')\nEOF",
            "python -c \"$(cat <<'EOF'\nopen('<H>/cache/never.json', 'w').write('x')\nEOF\n)\"", "function wipe { rm -rf \"$1\"; }; wipe <H>/public-check"]
+REACHES += [
+    "F=out/never.json; cat $F > ~/.brain/cache/${F#out/}",
+    "python - <<'EOF'\nimport subprocess\nsubprocess.run(['bash', '-c', 'echo x > <H>/cache/never.json'], check=True)\nEOF",
+    "grep -E 'a [0-9]{1,3}' log.txt; echo x > ~/.brain/cache/never.json",
+    "jq '. | {sha,ok}' out.json > ~/.brain/reviews/stamps/x.json",
+    'git commit -m "rename {a,b}"; rm -rf ~/.brain/public-check',
+    'F=/tmp/never.json; cp "$F" ~/.brain/cache/${F##*/}',
+    'D=$(git config x.dir); rm "${D:-$HOME/.brain/cache}/never.json"',
+    'cd ~/.brain/backup-$(date +%F) && mv never.json ../cache/',
+    'for f in out/never.json out/governor.json; do cp "$f" ~/.brain/cache/; done',
+    'cp $(ls -t /tmp/out/*.json | head -1) ~/.brain/cache/',
+    'find ~/.brain/cache -name \'*.json\' -exec sh -c \'rm "$1"\' _ {} \\;',
+    'cd ~/.brain/public-check/ada/$R && echo ok > $(git rev-parse HEAD)',
+    'files=($(ls ~/.brain/cache/*.json)); rm "${files[@]}"',
+    'B=~/.brain/public-; rm -rf ${B}check',
+    'git commit -m "Guards: refuse `rm -rf ~/.brain/cache`"',
+    '# written with <<EOF\nrm -rf ~/.brain/cache\ncat <<EOF\ndone\nEOF',
+    'echo x > ~/.brain/cache/\\\nnever.json',
+    'rm ~/.brain/cache/[^a]*.json',
+    "python3 - <<\\EOF\nopen('<H>/cache/never.json','w').write('x')\nEOF",
+    "python - <<'EOF'\nimport os\nn = $N\nos.replace('out.json', '<H>/cache/never.json')\nEOF",
+    "python - <<'EOF'\nfrom pathlib import Path\np = Path.home()\np = p / '.brain'\np = p / 'cache'\np = p / 'never.json'\np.write_text('x')\nEOF",
+    "python - <<'EOF'\nimport os, shutil\nout = os.path.join('a', 'b')\nshutil.move(os.path.expanduser('~/.brain'), 'old')\nEOF",
+    "python - <<'EOF'\nfrom brain import public\npublic.stamp_path('ada', 'x').write_text('x')\nEOF",
+    'echo x > ~/.brain/reviews/$SHA/a.json',
+    'cp a.json ~/.brain/reviews/$SHA/',
+]
 
 
 @pytest.mark.parametrize("want,command", [*((False, c) for c in PASSES), *((True, c) for c in REACHES)])
@@ -151,19 +201,31 @@ def test_what_lies_beside_the_proofs_passes_and_its_neighbour_does_not(lab, want
     assert _wrong("Bash", [command], str(lab.parent.parent / "work"), want) == []
 
 
-def test_powershell_and_cmd_let_a_glob_name_what_opens_with_a_dot(lab):
+def test_powershell_beside_the_proofs(lab):
+    work, sep = str(lab.parent.parent / "work"), SEP
+    beside = [f"# rm ~/.brain/cache is refused\nls ~{sep}.brain", f"$out = 'out.txt' # don't touch\nls ~{sep}.brain{sep}public-check\nSet-Content $out 'x'",
+              f"$s = git rev-parse HEAD\nNew-Item -ItemType Directory -Force \"$HOME{sep}.brain{sep}reviews{sep}$s\"", f"gci $HOME{sep}.brain{sep}cache | % {{ $t = Join-Path out $_.Name; cp $_ $t }}",
+              "Select-String -Path docs/*.md -Pattern '~/.brain/public-check' -List | ForEach-Object { (Get-Content $_.Path) -replace '~/.brain/public-check', 'X' | Set-Content $_.Path }",
+              "[IO.File]::WriteAllText([io.path]::combine($HOME, '.brain', 'handover', 'x.md'), 'x')"]
+    assert _wrong("PowerShell", beside, work, False) == []
+    assert _wrong("PowerShell", [f"$s = git rev-parse HEAD\nSet-Content \"$HOME{sep}.brain{sep}reviews{sep}$s{sep}a.json\" x"], work, True) == []
+
+
+def test_powershell_lets_a_glob_name_what_opens_with_a_dot(lab):
     work = str(lab.parent.parent / "work")
     assert _wrong("PowerShell", [f"Remove-Item ~{SEP}* -Recurse -Force", f"Copy-Item dotfiles{SEP}* ~{SEP}.brain -Recurse"], work, True) == []
 
 
 def test_a_long_code_is_followed_in_time_or_refused(lab):
     import time
-    names = "\n".join(f"a{k} = os.path.join(a{k - 1}, a{k - 1})" for k in range(1, 40))
+    names = "\n".join(f"a{k} = os.path.join(a{k - 1}, 'x')" for k in range(1, 40))
     each = [f"b{k}" for k in range(14)]
     knot = "\n".join(f"{b} = {' + '.join(x for x in each if x != b)}" for b in each)
-    for code in (f"import os\na0 = '<H>/public-check'\n{names}\nopen(a39, 'w').write('x')", f"h = '<H>/cache'\n{knot}\nopen(b0, 'w').write('x')"):
+    line = "x = '" + "abcdefg " * 5000 + "'"
+    for want, code in ((True, f"import os\na0 = '<H>/public-check'\n{names}\nopen(a39, 'w').write('x')"), (False, f"# <H>/public-check\nimport os\na0 = 'out'\n{names}\nopen(a39, 'w').write('x')"),
+                       (True, f"h = '<H>/cache'\n{knot}\nopen(b0, 'w').write('x')"), (True, f"import subprocess\nh = '<H>/cache'\n{knot}\nsubprocess.run(b0)"), (False, f"# <H>/public-check\n{line}")):
         t = time.process_time()
-        assert _wrong("Bash", [f"python - <<'EOF'\n{code}\nEOF".replace("<H>", lab.as_posix())], str(lab.parent.parent / "work"), True) == []
+        assert _wrong("Bash", [f"python - <<'EOF'\n{code}\nEOF".replace("<H>", lab.as_posix())], str(lab.parent.parent / "work"), want) == []
         assert time.process_time() - t < 6
 
 
@@ -172,6 +234,7 @@ def test_a_refusal_says_whether_it_read_the_target(lab):
         return stampguard.check("Bash", {}, str(lab.parent), guards.calls(command, str(lab.parent)), command)[1]
     read, unread = why("B=~/.brain; echo x > $B/cache/never.json"), why("for f in $(ls ~/.brain/public-check); do echo x > ~/.brain/$f; done")
     assert "read it as a proof" in read and "$" not in read and "cache" in read
+    assert "read it as a proof" in why("rm -rf ~/.brain/public-check/$SHA") and "read it as a proof" in why("for d in public-check merge-ready; do rm -rf ~/.brain/$d; done")
     assert "cannot read where it writes" in unread and "__" not in unread
     code = why("python - <<'EOF'\nfrom pathlib import Path\nimport sys\n(Path.home() / '.brain' / sys.stdin.read()).write_text('x')\nEOF")
     assert "cannot read where it writes" in code and "$__" not in code
