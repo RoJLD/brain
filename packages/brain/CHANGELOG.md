@@ -35,7 +35,8 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
    posted on the pull request too, so that another machine's merge gate reads it. Without the permission the command
    exits 1: the stamp is written on this machine, and a merger on another one does not see it. Once it is added, run the
    same command again. In an organization's repo, also name the reviewer's login in `merge.review_signers`
-   (`config.json`): the default, the repo's owner, matches no one there.
+   (`config.json`): the default, the repo's owner, matches no one there. The list replaces that default for every repo:
+   keep the owner's login in it.
 6. **Run the brain's check as its CI does**, once, if a CI runs `brain check --all`: `BRAIN_STRICT=1 brain check --all`
    (PowerShell: `$env:BRAIN_STRICT = '1'; brain check --all; Remove-Item Env:BRAIN_STRICT`). It now refuses, everywhere,
    a scope tree that `config.json` names and that is missing; and in CI a key written twice, an empty `classes:`, a
