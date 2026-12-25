@@ -237,6 +237,11 @@ class Home:
             return HOLDER if g._under(real, self.real) else OVER
         return OVER if g._under(self.real, real) else OUT
 
+    def inside(self, path: str) -> bool:
+        """Whether ``path`` is the home or in it."""
+        self.kept()
+        return g._under(g._real(path), self.real)
+
     def rebuilt(self, path: str) -> bool:
         """Whether ``path`` is one of the caches (or in one) whose removal costs a computation and lifts nothing."""
         self.kept()

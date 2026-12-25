@@ -177,6 +177,8 @@ def _ps_text(command: str) -> str:
 WHOLE = frozenset("""cp mv rm rsync install copy move del erase rd rmdir ri remove-item cpi copy-item mi move-item""".split())
 _ROOTED = re.compile(r"[\"']?(?:[\\/~]|[A-Za-z]:|\$\{?(?:BRAIN_)?HOME\b|\$\(\s*(?:mktemp|pwd|cd|git rev-parse --show-toplevel)\b)")   # a whole path
 _APART = re.compile(r"(?i)\$\(\s*mktemp\b|\$\(\s*git (?:-C \S+ )?rev-parse --show-toplevel\b|\bGetTempPath\(|\bNew-TemporaryFile\b")
+_GOES = re.compile(r"(?i)(?:^|[;&|(\n{]\s*)(?:(?:cd|chdir|pushd|sl|(?:set|push)-location)(?![\w-])(?:[ \t]+(?:-(?:Literal)?Path\s+)?"
+                   r"((?:\([^)\n]*\)|\"(?:[^\"\\]|\\.)*\"|'[^']*'|\$\([^)]*\)|[^\s;&|)'\"])+))?|(?:popd|pop-location)(?![\w-]))")   # and where to
 _NAME = re.compile(r"\W*basename\b")   # $(basename "$f"): a name, no folder
 _FUNCTION = re.compile(r"[\w-]\s*\(\)\s*\{|\bfunction\s+[\w-]+\s*\{")   # one the call defines: its $1 is whatever it is given
 _PATTERN = re.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+(?!--(?:files?|reg)|-\w*[efg])-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
@@ -208,7 +210,8 @@ class Call:
         self.words: dict[tuple[str, str], int] = {}
         self.asking: set[str] = set()   # the variables whose value is being read
         self.lost: bool | None = None
-        self.beside = False   # in a folder of the home whose name the call gives: « .. » leads from there to a proof
+        self.beside = False   # in a folder of the home the guards' reader does not follow: « .. » leads from there to a proof
+        self.unsure = False   # in a folder no one can tell: a relative path that spells .brain may be the home's
         self.memo: dict[tuple, object] = {}   # what the text says of a name, and whether it names a proof: kept until it changes
         self.fed: list[str] | None = None
         self.deep = self.tries = 0
@@ -268,9 +271,14 @@ class Call:
                     return self._kind(word.replace(m[0], one, 1), d)
                 finally:
                     self.deep -= 1
-        if not re.match(r"[\\/~]|[A-Za-z]:", word) and (self._lost() or self.beside and ".." in word) and not self._rooted(word):
+        if self._adrift(word):
             return UNREAD
         return self._unresolved(word, d, at.start()) if at else self.path_kind(absolute(word, d))
+
+    def _adrift(self, word: str) -> bool:
+        """Whether a relative word may lead to a proof from where the call is, when the guard cannot tell where that is."""
+        return not re.match(r"[\\/~]|[A-Za-z]:", word) and (
+            self._lost() or self.beside and ".." in word or self.unsure and text_kind(word) >= HOLDER) and not self._rooted(word)
 
     def _rooted(self, word: str) -> bool:
         """Whether a word is a whole path, wherever the call is: by its own start, or by what gives the variable it opens with."""
@@ -340,20 +348,24 @@ class Call:
         word = _known(sources[0].strip()) if len(sources) == 1 and len(sources[0]) < 500 else ""
         word = word[1:-1] if re.fullmatch(_QUOTED, word) else word
         here = re.match(r"(?i)\$pwd\b|\$\(\s*pwd\s*\)", word)   # the call's own folder, when it goes nowhere else
-        if here and not re.search(r"(?i)(?:^|[\s;&|({])(?:cd|chdir|pushd|sl|set-location|push-location)\s", self.text):
+        if here and not re.search(r"(?i)(?:^|[\s;&|({])(?:cd|chdir|pushd|popd|sl|(?:set|push|pop)-location)(?![\w-])", self.text):
             word = self.cwd + word[here.end():]
         first = re.match(r"\$(\w+)[\\/]", word)
         if first and not (self._values(first[1]) or self._one(first[1]) or self._elsewhere(first[1])):
             return ""
         return word if re.fullmatch(rf"(?:\$\w+)?[\w.~:@+-]*[\\/](?:[\w./~:@+\\-]|\$\w+(?!\w)|\${_INNER})*", word) else ""
 
+    @staticmethod
+    def _apart(source: str) -> bool:
+        """Whether a command's text gives a temporary folder or a repository's top, and says nothing of the user's folder."""
+        return bool(_APART.search(source)) and not re.search(r"(?i)~|home|userprofile|\.brain", source)
+
     def _elsewhere(self, name: str) -> bool:
         """Whether what the call gives a variable is known to lie out of the home: a temporary folder, a repository's top, a path
         written out. Any other command may give the user's folder: $(cd ~ && pwd), GetFolderPath('UserProfile')."""
         def out(source: str) -> bool:
             word = _known(source.strip()).strip("'\"")
-            return bool(_APART.search(word)) and not re.search(r"(?i)~|home|userprofile|\.brain", word) or \
-                bool(re.fullmatch(r"[\w./:~,@+\\-]+", word)) and self.path_kind(absolute(word, self.cwd)) == OUT
+            return self._apart(source) or bool(re.fullmatch(r"[\w./:~,@+\\-]+", word)) and self.path_kind(absolute(word, self.cwd)) == OUT
         sources = self._sources(name)
         return bool(sources) and all(map(out, sources))
 
@@ -401,19 +413,27 @@ class Call:
         return list(dict.fromkeys([*out, *re.findall(rf"\$\{{{n}:?[-=]([^{{}}]+)\}}", self.plain if out else "")]))
 
     def _lost(self) -> bool:
-        """Whether the call goes into a folder of the home by a name the guards' reader does not follow (cd "$(...)"): what it
-        then writes by a relative name is unread."""
+        """Whether the call goes into a folder that holds a proof by a name the guards' reader does not follow (cd "$(...)"): what
+        it then writes by a relative name is unread. Tells too whether it is beside the proofs, or in a folder no one can tell: a
+        cd with no folder, cd -, popd, a loop's, a command's. One more doubt is a refusal, not one more case to follow."""
         if self.lost is None:
             self.lost = False
-            gone = re.findall(r"(?i)(?:^|[;&|(\n{]\s*)(?:cd|chdir|pushd|sl|set-location|push-location)\s+(?:-(?:Literal)?Path\s+)?((?:\([^)\n]*\)|\"(?:[^\"\\]|\\.)*\"|\$\([^)]*\)|[^\s;&|)'\"])+)", self.text)
-            for w in (w.strip('"') for w in gone):
-                if at := re.search(r"[$`]", _known(w)):   # a computed name in a folder of the home: in it, whatever the name
-                    over = re.match(r".*[\\/]", _known(w)[:at.start()])
-                    inside = bool(over) and self.path_kind(absolute(over[0], self.cwd)) >= HOLDER
-                    given = not re.search(r"[$`]", re.sub(r"\$(\w+)", lambda m: "" if self._values(m[1]) else m[0], _known(w)))
-                    self.lost = self.lost or self.kind(w, self.cwd) >= HOLDER or inside and not given
-                    self.beside = self.beside or inside and given
+            for w in (_known((m[1] or "").strip("'\"")) for m in _GOES.finditer(self.text)):
+                whole = bool(re.match(r"[\\/~$]|[A-Za-z]:", w))
+                self.lost = self.lost or not whole and (self.beside and ".." in w or self.unsure and text_kind(w) >= HOLDER)   # cd ~/.brain/$d && cd ..
+                if at := re.search(r"[$`]", w):   # a computed name in a folder of the home: in it, whatever the name
+                    over = re.match(r".*[\\/]", w[:at.start()])
+                    given = not re.search(r"[$`]", re.sub(r"\$(\w+)", lambda m: "" if self._values(m[1]) else m[0], w))
+                    self.lost = self.lost or self.kind(w, self.cwd) >= HOLDER or bool(over) and not given and self.path_kind(absolute(over[0], self.cwd)) >= HOLDER
+                    self.beside = self.beside or bool(over) and self.home.inside(absolute(over[0], self.cwd))
+                self.unsure = self.unsure or self.beside or not self._sure(w)
         return self.lost
+
+    def _sure(self, folder: str) -> bool:
+        """Whether the guards' reader follows a cd into ``folder``, or knows that it leads elsewhere."""
+        names = re.findall(r"\$(\w+)", folder)
+        return folder[:1] not in ("", "-") and (not re.search(r"[$`]", folder) or self._apart(folder) or not re.search(r"[$`]", re.sub(r"\$\w+", "", folder)) and all(
+            len(self._values(n)) == 1 or self._one(n) or self._elsewhere(n) or not self._sources(n) and _in_environment(n) for n in names))
 
     def holds(self, text: str, d: str) -> bool:
         """Whether a text (a substitution, a statement, a list) names a proof or a folder that holds one, or runs in one."""
@@ -591,7 +611,7 @@ class Call:
         if prog in ("robocopy", "xcopy") and len(pos) > 1:   # SRC DST: what SRC holds lands in DST
             return self.lands(prog, [f"{pos[0]}/"], pos[1], d, True)
         dest, sources = (target, pos) if target else (pos[-1] if pos else "", pos[:-1])
-        if dest and (self._lost() or self.beside and ".." in dest) and not re.match(r"[\\/~]|[A-Za-z]:", dest) and not self._rooted(dest):
+        if dest and self._adrift(dest):
             return f"{prog} into {dest}"
         if self.shell == "bash" and prog in g.WRITERS:   # as the guards' own table of options reads them: -rt DIR, -m 644, --exclude X
             found = [t.what if isinstance(t, g.Unresolved) else str(t) for _, t in g.writes(words, d, "bash")]
@@ -647,7 +667,8 @@ class Call:
                     kind = UNREAD   # find ~/.brain/cache -exec sh -c 'rm "$1"' _ {} +
             else:
                 kind, text = self.path_kind(str(target) + made), str(target)
-                kind = UNREAD if self._lost() and g._under(text, os.path.abspath(d)) else kind
+                kind = UNREAD if self._lost() and g._under(text, os.path.abspath(d)) or (self.beside or self.unsure) and any(
+                    self._adrift(w) for w in words[1:] if re.match(r"[\w.-]+[\\/]", w)) else kind
             if what == "find -delete" and kind == PROOF and self.home.rebuilt(text):
                 continue
             if kind >= UNREAD or kind == HOLDER and prog in ("curl", "wget", "scp", "find"):
@@ -691,7 +712,10 @@ class Call:
             return ""   # they write git's own folder
         if sub in _BRANCHES:   # a commit's name, a message: no path; a file it names by a folder is one
             args = [a for a in args if re.match(r"[~/\\.]|[A-Za-z]:", a) and not re.search(r"\s", a)]
-        args = [*args, *g._option_values(words, ("-C", "--work-tree"))]   # one it cannot resolve: git -C "$d"
+        given = g._option_values(words, ("-C", "--work-tree"))
+        if hit := next((a for a in args if text_kind(a) >= HOLDER and not all(map(self._sure, given))), ""):
+            return f"git {sub} in {hit}"   # git -C "$(echo ~)" checkout -- .brain/cache/never.json
+        args = [*args, *given]   # one it cannot resolve: git -C "$d"
         hit = folder if self.path_kind(folder) >= HOLDER or self._lost() else next((a for a in args if self.kind(a, folder) >= HOLDER), "")
         return f"git {sub} in {hit}" if hit else ""
 

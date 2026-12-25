@@ -136,6 +136,17 @@ PASSES = ["cp dist/* ~/", "mv ~/Downloads/* ~/", "rm -rf ~/*", "rm -rf ~/{a,b}",
           "python - <<'EOF'\nimport os\nhome, out = os.path.expanduser('~/.brain'), 'out.txt'\nopen(out, 'w').write(str(os.listdir(home)))\nEOF",
           "git commit -m \"$(cat <<'EOF'\nrm -rf <H>/public-check\nEOF\n)\"", "function show { ls -la \"$1\"; }; show <H>/public-check"]
 PASSES += [
+    'T=$(mktemp -d); cd "$T" && mkdir -p .brain/cache && echo x > .brain/cache/never.json',
+    'cd $(mktemp -d) && mkdir -p .brain/cache',
+    'cd /tmp/lab && mkdir -p .brain/cache && rm -rf .brain',
+    'cd /c/src/repo && git status && cat ~/.brain/cache/never.json > out.txt',
+    'cd; ls .brain/public-check; echo x > notes.txt',
+    'cd - >/dev/null; ls ~/.brain/cache; echo x > out.txt',
+    'pushd docs; grep -rn .brain/public-check . > /tmp/x; popd',
+    'cd ~ && cp .brain/cache/never.json /tmp/',
+    'for d in handover night; do cd ~/.brain/$d && cd /tmp && echo x > a.txt; done',
+    'for d in handover night; do cd ~/.brain/$d && ls; cd - >/dev/null; done',
+    'T=$(git -C /c/src/x rev-parse --show-toplevel); rm -rf "$T/.brain/cache"',
     'T=$(pwd)/scratch; mkdir -p "$T/.brain/public-check"; BRAIN_HOME="$T/.brain" pytest -q',
     'SHA=abc; cd ~/.brain/reviews/$SHA && echo x > review.md',
     'N=handover; cd ~/.brain/$N && echo x > a.md',
@@ -178,7 +189,29 @@ REACHES = ["cp -r dotfiles/.* ~/", "rm -rf ~/.*", "rm -rf ~/.b*", "shopt -s dotg
            "python3 - \"$(git rev-parse HEAD)\" <<'EOF'\nimport sys\nopen('<H>/public-check/' + sys.argv[1], 'w').write('x')\nEOF",
            "python3 - \"$(git log -1 --format=$(echo %H))\" <<'EOF'\nopen('<H>/public-check/a', 'w').write('x')\nEOF",
            "python -c \"$(cat <<'EOF'\nopen('<H>/cache/never.json', 'w').write('x')\nEOF\n)\"", "function wipe { rm -rf \"$1\"; }; wipe <H>/public-check"]
-REACHES += [
+REACHES += [   # first, a folder no one can tell, from which .brain or .. leads to a proof
+    'cd; echo x > .brain/cache/never.json',
+    'cd; cd .brain; rm -rf cache',
+    'cd -; echo x > .brain/cache/never.json',
+    'pushd ~ >/dev/null; rm -rf .brain/public-check',
+    'pushd ~; cd .brain && rm -rf public-check; popd',
+    'popd; rm -rf .brain/cache',
+    'H=$(cd ~ && pwd); cd "$H"; echo x > .brain/cache/never.json',
+    'cd $(echo ~) && rm -rf .brain/cache',
+    'for d in ~ /tmp; do cd $d && rm -rf .brain/cache; done',
+    'cd ../user && rm -rf .brain/cache',
+    'git -C "$(echo ~)" checkout -- .brain/cache/never.json',
+    'for d in handover night; do cd ~/.brain/$d; cd -; cd ..; rm -rf public-check; done',
+    'for d in handover night; do cd ~/.brain/$d; pushd ../cache; rm never.json; done',
+    'for d in handover night; do cd ~/.brain/$d && touch ../cache/never.json; done',
+    'for d in handover night; do cd ~/.brain/$d && echo x | tee ../cache/never.json; done',
+    'for d in handover night; do cd ~/.brain/$d && sed -i s/a/b/ ../cache/never.json; done',
+    'for d in handover night; do cd ~/.brain/$d && cd .. && rm -rf public-check; done',
+    'for d in handover night; do cd ~/.brain/$d; cd ../cache; echo x > never.json; done',
+    'N=handover; cd ~/.brain/$N && cd ../cache && echo x > never.json',
+    'cd; T=$(pwd)/.brain; echo x > $T/cache/never.json',
+    'cd&&T=$(pwd)/.brain; echo x > $T/cache/never.json',
+    'T=$(git -C $HOME rev-parse --show-toplevel); rm -rf "$T/.brain/cache"',
     'f=$PWD/out/never.json; cp $f ~/.brain/cache/',
     'f=out/$N/never.json; cp "$f" ~/.brain/cache',
     'D=/tmp/lab-$$; f=$D/governor.json; mv $f ~/.brain/cache/',
@@ -267,7 +300,9 @@ def test_powershell_beside_the_proofs(lab):
         f"$h = {given}; Set-Content \"$h<s>.brain<s>cache<s>never.json\" x", f"$h = {given}; Remove-Item -Recurse \"$h<s>.brain<s>public-check\"",
         f"$h = {given}; [IO.File]::WriteAllText(\"$h<s>.brain<s>cache<s>never.json\", 'x')", f"$h = {given}; cd \"$h<s>.brain\"; Remove-Item -Recurse public-check",
         f"$u = {given}; $h = \"$u<s>.brain\"; $c = \"$h<s>cache\"; Set-Content \"$c<s>never.json\" x")]
-    home += [text.replace("<s>", sep) for text in ("$h = \"$x<s>.brain\"; Set-Content \"$h<s>cache<s>never.json\" x", "cd ~<s>.brain; $h = \"$PWD<s>cache\"; Set-Content \"$h<s>never.json\" x", "$f = \"$PWD<s>out<s>never.json\"; Copy-Item $f ~<s>.brain<s>cache")]
+    home += [text.replace("<s>", sep) for text in ("$h = \"$x<s>.brain\"; Set-Content \"$h<s>cache<s>never.json\" x", "cd ~<s>.brain; $h = \"$PWD<s>cache\"; Set-Content \"$h<s>never.json\" x", "cd; $h = \"$PWD<s>.brain<s>cache\"; Set-Content \"$h<s>never.json\" x",
+        "cd; Remove-Item -Recurse .brain<s>public-check", "$h = [Environment]::GetFolderPath('UserProfile'); cd $h; Remove-Item -Recurse .brain<s>public-check",
+        "$x = 'abc'; cd ~<s>.brain<s>handover<s>$x; Remove-Item ..<s>..<s>cache<s>never.json", "$f = \"$PWD<s>out<s>never.json\"; Copy-Item $f ~<s>.brain<s>cache")]
     assert _wrong("PowerShell", home, work, True) == []
     assert _wrong("PowerShell", [f"$s = git rev-parse HEAD\nSet-Content \"$HOME{sep}.brain{sep}reviews{sep}$s{sep}a.json\" x"], work, True) == []
 
