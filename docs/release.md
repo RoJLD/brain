@@ -158,10 +158,13 @@ holds the standard steps for the whole release, and a PR's fragment adds only it
 - The items named for this release are merged, each reviewed, CI green on Windows (the `brain` job) included.
 - **The merged PRs close their items first**: `brain wave close-merged X.Y.Z` reads, in each repo of the project,
   the PRs merged since the last release tag (git alone: GitHub's merge or squash commits on the default branch),
-  maps each to its items by the changelog fragment it added (`changes/<item>.md`, or a slug that starts with the
-  item's id) or an item id in its title, and plans each open item's close (`--pr "<repo> #N"`, the PR's title as
-  the outcome, dated by its merge; a revert takes its PR out); `--write` closes them, refused while a repo could not
-  be read. It lists the items already closed, the PRs and fragments that name no item and the wave's open items no
+  maps each to its items by the changelog fragment it added (`changes/<item>.md`, or `<item>-<section>.md`) or an item
+  id in its title, and plans the close of each open item a fragment is named after (`--pr "<repo> #N"`, the PR's title
+  as the outcome, dated by its merge; a revert takes its PR out); `--write` closes them, refused while a repo could not
+  be read. It leaves open, and says, an item that still holds work (`props.left`, `props.open`,
+  `props.external_blocker`, a `progress` that says « left: », a standing one) and one that a title alone names: close
+  by hand those that are finished. Read the plan before `--write`: a fragment may be a part's, its rest recorded
+  nowhere. The repos of the projects the store hosts are read too, from the day the wave before was reached. It lists the items already closed, the PRs and fragments that name no item and the wave's open items no
   merged PR names: those are carried or dropped next. Fetch first: the default branch is read as last fetched.
 - **The version PR closes its wave** (the closure rule). Where a store plans the releases as waves (a Milestone of
   kind wave whose release is a label, `packages/brain/docs/formats.md`, « Milestone kinds »), the wave of this
