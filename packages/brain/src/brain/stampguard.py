@@ -611,7 +611,7 @@ class Call:
         for what, target in g.writes(words, d, "bash" if plain else sh):
             if re.search(r"\$(?:_|PSItem)(?!\w)", getattr(target, "what", "")) and (prog in g.PS_WRITERS or prog in g.PS_ALIASES):
                 continue   # stamppwsh knows what the pipe gives
-            made = "/x" if prog in ("mkdir", "md") or prog in ("new-item", "ni") and re.search(r"(?i)\sdir", " ".join(words)) else ""   # a folder: what it would hold
+            made = "/x.d" if prog in ("mkdir", "md") or prog in ("new-item", "ni") and re.search(r"(?i)\sdir", " ".join(words)) else ""   # a folder: what it would hold
             if isinstance(target, g.Unresolved):
                 if target.what in ("its input", "a path the code computes", "its encoded command"):
                     continue   # a pipeline's (stamppwsh), inline code's (_code)

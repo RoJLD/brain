@@ -1492,7 +1492,7 @@ session types, under each usual way to name the home, refused on a proof and fre
 
 **Passes**: reading them (`cat`, `ls`, `grep`, `Get-Content`, a script given their folder), a copy or an archive made out of
 them, a file beside them whose name is computed but opens as none of theirs (`x.json.bak-$(date +%F)`), a review's packet
-under a computed head (`reviews/$SHA/` and what it holds that is no `.json`), a text that names them (a commit message, a document, a search), the same folder names elsewhere (a repo's own
+under a computed head (`reviews/$SHA/` and the files it holds with an extension, `.json` aside), a text that names them (a commit message, a document, a search), the same folder names elsewhere (a repo's own
 `cache/index`), the rest of the home, the removal of `cache/yaml` and `cache/index` (computed again), and the engine's own
 commands, which write there with no path in their words. A stamp made by mistake is replaced by its command (`brain review
 stamp`, `brain check --public --history`); one that must go is the owner's to remove, in their own terminal, or with

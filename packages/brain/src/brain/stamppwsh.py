@@ -157,7 +157,7 @@ class Cmdlet:
             given = given or (self.pos if self.cmdlet == "remove-item" else self.pos[:1])
             given = [f"{_unquoted(x)}/{_unquoted(n)}" for x in given or ["."] for n in self._value("name")] or given
             if self.cmdlet == "new-item" and any(v.lower().startswith("dir") for v in (*self._value("itemtype", 2), *self._value("type"))):
-                given = [f"{_unquoted(x)}/x" for x in given]   # a folder: what it would hold
+                given = [f"{_unquoted(x)}/x.d" for x in given]   # a folder: what it would hold
         return self._first(given) if given else self._piped()
 
     def _piped(self) -> str:

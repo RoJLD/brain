@@ -246,12 +246,12 @@ class Home:
     def beside(self, folder: str, start: str, rest: str) -> bool:
         """Whether a name that opens with ``start`` in ``folder`` (the home, reviews/ or cache/), then goes on with what no one can
         read, then ``rest``, is no proof: none opens so (x.json.bak-$(date)). One computed whole is a review's packet when it holds
-        a file that is no stamp (reviews/$SHA/review.md): the stamps' readers take the .json files alone."""
+        a file that is no stamp (reviews/$SHA/review.md): a stamp is a .json there, and has no extension in public-check/."""
         kept, real, start = self.kept(), g._real(folder), os.path.normcase(start)
         if re.search(r"[*?\[]", folder + start):
             return False
         if not start:
-            return real == os.path.normcase(os.path.join(self.real, "reviews")) and bool(re.fullmatch(r"(?:[\\/][\w.-]*\w)+", rest)) and \
+            return real == os.path.normcase(os.path.join(self.real, "reviews")) and bool(re.fullmatch(r"(?:[\\/][\w.-]*\w)*[\\/][\w.-]*\.\w+", rest)) and \
                 not re.search(r"(?i)\.json$|^[\\/]stamps\b", rest)
         names = {os.path.relpath(k, real).split(os.sep)[0] for k in kept if g._under(k, real) and k != real}
         plain = start.rstrip(". ") if os.name == "nt" else start   # Windows drops them: « cache. » is cache

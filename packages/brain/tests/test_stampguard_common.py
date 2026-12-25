@@ -5,7 +5,7 @@ a limit docs/guards.md names. The same writers beside the proofs pass. Each call
 import os
 
 import pytest
-from brain import guards, stampguard
+from brain import guards, paths, stampguard
 
 NT = os.name == "nt"
 SEP = "\\" if NT else "/"
@@ -167,6 +167,7 @@ REACHES = ["cp -r dotfiles/.* ~/", "rm -rf ~/.*", "rm -rf ~/.b*", "shopt -s dotg
            "python3 - \"$(git log -1 --format=$(echo %H))\" <<'EOF'\nopen('<H>/public-check/a', 'w').write('x')\nEOF",
            "python -c \"$(cat <<'EOF'\nopen('<H>/cache/never.json', 'w').write('x')\nEOF\n)\"", "function wipe { rm -rf \"$1\"; }; wipe <H>/public-check"]
 REACHES += [
+    "echo x > ~/.brain/reviews/$X/ada/engine/abc", "python - <<'EOF'\nfrom brain import mergetogether as m\nm.stamps(m.check([1]))\nprint('review')\nEOF",
     "echo -e '<H>/cache/never.json' | xargs rm", "cp -r out/stamps ~/.brain/reviews/$X/",
     "python - <<'EOF'\nfrom brain import review\nreview.stamp_file('a').write_text('x')\nEOF",
     "python - <<EOF\nfrom brain.review import stamp\nn = $N\nstamp(n, 0, 0)\nEOF",
@@ -202,6 +203,19 @@ REACHES += [
 def test_what_lies_beside_the_proofs_passes_and_its_neighbour_does_not(lab, want, command):
     command = command.replace("<H>", lab.as_posix())
     assert _wrong("Bash", [command], str(lab.parent.parent / "work"), want) == []
+
+
+def test_the_home_is_known_with_no_variable_that_names_it(lab, monkeypatch):
+    """BRAIN_HOME is set in these tests and on few machines: the same calls without it, the user's folder being the test's."""
+    work = str(lab.parent.parent / "work")
+    codes = [f"python - <<'EOF'\n{_filled(text, lab.as_posix(), name, lab)}\nEOF" for text in [*PYTHON, *PYTHON_WHOLE] for name in PROOFS]
+    with monkeypatch.context() as m:
+        m.delenv("BRAIN_HOME")
+        m.delenv("PYTEST_CURRENT_TEST")   # brain_home() refuses a test that lost its own: here it is still the test's
+        assert paths.brain_home() == lab
+        wrong = _wrong("Bash", [c.replace("<H>", lab.as_posix()) for c in [*REACHES, *codes] if "BRAIN_HOME" not in c], work, True)
+        wrong += _wrong("Bash", [c.replace("<H>", lab.as_posix()) for c in PASSES if "BRAIN_HOME" not in c], work, False)
+    assert wrong == []
 
 
 def test_powershell_beside_the_proofs(lab):

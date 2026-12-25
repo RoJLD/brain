@@ -15,7 +15,7 @@ import os
 import re
 
 from . import guards as g
-from . import stamppaths
+from . import paths, stamppaths
 from .stamppaths import HOLDER, OUT, PROOF, UNKNOWN, UNREAD
 
 NAME = "$__unread_name"   # a file's name no one can read: it holds no folder
@@ -251,8 +251,10 @@ class Python:
             return self._filled(held[0])
         if name in ("get", "getenv") and base in ("os.environ", "os"):
             return self._environ(node.args)
-        if name in ("brain_home", "stamp_path", "stamp_file", "home", "cwd", "getcwd"):
-            return [{"brain_home": "$BRAIN_HOME", "stamp_path": "$BRAIN_HOME/public-check/x", "stamp_file": "$BRAIN_HOME/public-check/x", "home": "~"}.get(name, ".")]
+        if name in ("brain_home", "stamp_path", "stamp_file"):   # the home itself: most machines set no BRAIN_HOME
+            return [paths.brain_home().as_posix() + ("" if name == "brain_home" else "/public-check/x")]
+        if name in ("home", "cwd", "getcwd"):
+            return ["~" if name == "home" else "."]
         if base == "tempfile":
             return ["/tmp/x"]
         if name in _JOINS:   # join(*parts): each of them
@@ -296,7 +298,7 @@ class Python:
         calls = [n for n in self.nodes if isinstance(n, ast.Call)]
         went = [v for n in calls if self._callee(n.func)[1] == "chdir" for v in self._union(n.args[:1])]
         near = ["", *(d for d in went if UNKNOWN in d or self.kind(d, "") != OUT)]   # a name with no « .. » is no proof from any other
-        if self.engine and any(self._callee(n.func)[1] == "stamp" for n in calls):
+        if self.engine and any(name == "stamp" or name == "stamps" and base.endswith("mergetogether") for base, name in (self._callee(n.func) for n in calls)):
             return "the engine's writer of a stamp"
         for node in calls:
             base, name = self._callee(node.func)
@@ -305,7 +307,7 @@ class Python:
                     return what
                 continue
             targets, takes = self._targets(node, base, name)
-            made = "/x" if name in ("mkdir", "makedirs") else ""   # a folder: what it would hold
+            made = "/x.d" if name in ("mkdir", "makedirs") else ""   # a folder: what it would hold
             for value in (v + made for t in targets for v in self.values(t) or [UNKNOWN]):
                 value = f"./{value}" if value.startswith(NAME) else value   # in cache/, a name may be a proof's
                 folders = ("",) if re.match(r"[\\/~$]|[A-Za-z]:", value) else ["", *went] if ".." in value else near
@@ -365,7 +367,7 @@ def writes(lang: str, code: str, argv: list[str], kind, command, only: bool = Fa
             return "a code too long to follow"
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             pass   # a template, another Python's syntax: by name
-    named = lang == "python" and re.search(r"\bstamp(?:_path|_file)?\s*\(", code) if only else _NAMED.search(code) or lang == "python" and _CALLED.search(code)
+    named = lang == "python" and re.search(r"\bstamps?(?:_path|_file)?\s*\(", code) if only else _NAMED.search(code) or lang == "python" and _CALLED.search(code)
     return named[0][:40] if named else ""
 
 
