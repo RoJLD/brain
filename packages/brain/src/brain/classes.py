@@ -281,8 +281,8 @@ APP_TEXT_KEYS = ("lastTurnReport", "pendingSystemReminder", "promptAppendSnapsho
                  "spawnSeed")
 APP_SESSION_KEYS = frozenset({"sessionId", "cliSessionId", "title", "createdAt", "lastActivityAt", "isArchived",
                               "completedTurns", "model", "effort", "branch", "lineageDetached", "spawnedFrom", "prs",
-                              "cwd"})
-APP_SPAWN_KEYS = frozenset({"sessionId", "taskId", "name", "sideSession"})
+                              "cwd", "autoArchiveExempt", "displayParentSessionId", "sshConfig"})
+APP_SPAWN_KEYS = frozenset({"sessionId", "taskId", "name", "sideSession", "userFork"})
 SOURCES = {
     "app-sessions": Source("$LOCALAPPDATA/Claude-Data/*/claude-code-sessions",
                            "the desktop app's metadata of each session: both ids, the parent, the dates, the state",
