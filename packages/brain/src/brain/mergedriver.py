@@ -271,16 +271,22 @@ def marked(cwd=None) -> list[str]:
         return []
 
 
-def clear(cwd=None) -> list[str]:
-    """Forget the marks (brain refresh regenerated the views); returns what was marked."""
+def clear(cwd=None, only=None) -> list[str]:
+    """Forget the marks of the views a command regenerated (``only``: these paths; None: every one); returns those
+    it forgot."""
     was = marked(cwd)
+    gone = [p for p in was if only is None or p in only]
     f = marker_file(cwd)
-    if f and was:
+    if f and gone:
+        left = [p for p in was if p not in gone]
         try:
-            f.unlink()
+            if left:
+                f.write_text("".join(p + "\n" for p in left), encoding="utf-8")
+            else:
+                f.unlink()
         except OSError:
             pass
-    return was
+    return gone
 
 
 def view(path: str, ours: bytes, theirs: bytes, cwd=None) -> tuple[bytes, str]:

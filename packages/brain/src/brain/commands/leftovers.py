@@ -1,24 +1,30 @@
 """``brain leftovers``: what a lot's note leaves to whoever continues, each point named by a node of the graph
 (brain.leftovers, wi-brain-lot-leftovers-harvest): check a note, a folder or a session's notes, print a report's
-first line, sweep a coordinator's notes folder. Machine-wide: no root."""
+first line, sweep a coordinator's notes folder; machine-wide, no root. ``brain leftovers file`` (brain.followups,
+wi-brain-report-followups) writes what a note leaves to no node as proposed items, in the store of the root."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
 from pathlib import Path
 
-from .. import leftovers
+from .. import followups, graph, itemtwins, leftovers, modules
+from . import item
+from ._common import _store
 
 ORDER = 546   # its place in brain --help's list of commands (brain.commands): after brain handover
-PHASE = "early"   # its handlers: early only, before any root is resolved (brain.commands)
+PHASE = "both"   # its handlers: early for the checks (no root), then run with the root for file (brain.commands)
 USAGE_ORDER = 546   # its usage lines' place in brain --help's epilog, after brain handover's
+FAILED = 3   # brain leftovers file's exit when a write failed (1: a point still waits; 2: nothing was tried)
 RUNS_VIA = {   # brain perf --usage: how a subcommand that may never run from the CLI is reached (brain.adoption)
     "leftovers check": "wired: the close-item procedure, before a lot's report; the archive gate runs its library in "
                        "the guard (config.json guards.archive_leftovers)",
     "leftovers line": "wired: the close-item procedure, a lot's report's first line",
     "leftovers sweep": "on demand: a coordinator before archiving its lots",
+    "leftovers file": "on demand: a coordinator given a lot's report",
 }
 USAGE = """\
   brain leftovers check [PATH...] [--session ID] [--archive] [--draft] [--store DIR]... [--json]   every point of
@@ -34,6 +40,15 @@ USAGE = """\
   brain leftovers sweep [--coordinator ID] [--draft] [--store DIR]... [--json]   the check over a coordinator's
                  shared notes folder (default: this session's, CLAUDE_CODE_HOST_SESSION_ID), now points counted:
                  what to file before archiving its lots
+  brain leftovers file NOTE... [--write] [--take ID[=ANOTHER-ID]]... [--skip ID]... [--pr REF]   each point a note
+                 leaves to no node, as one proposed item: its id (or a slug), its first sentence as title, the priority
+                 proposed (never validated), the size, the module and where it comes from, what the point does not give
+                 said missing; a point with no id at its start and no priority waits for --take, as does one that an
+                 open or closed item, a branch not merged yet or another point says already; the plan writes nothing,
+                 --write writes through brain item add; ID as the plan prints it, [NAME:][LINE:] before it to tell two
+                 points apart; --pr with one note only; exit 0 when nothing is left, 1 while a point waits, is broken,
+                 unread or left on a closed node (--write has written the others), 2 on a note, a choice or an option it
+                 refuses (nothing written), 3 when a write failed (what is on the disk is said)
 """
 
 
@@ -95,13 +110,80 @@ def _sweep(args) -> int:
     return _out(args, leftovers.check([folder], _known(args)), True)
 
 
-def early(args) -> int:
-    """Exit 2 on what cannot be read: a path, a note, no session."""
+def early(args) -> int | None:
+    """Exit 2 on what cannot be read: a path, a note, no session. ``file`` goes on to :func:`run`, with the root."""
+    if args.leftovers_cmd == "file":
+        return None
     try:
         return {"check": _check, "line": _line, "sweep": _sweep}[args.leftovers_cmd](args)
     except (leftovers.LeftoversError, OSError) as exc:
         print(f"brain leftovers {args.leftovers_cmd}: {exc}", file=sys.stderr)
         return 2
+
+
+def _notes(paths: list[str]) -> list[tuple[str, str]]:
+    """(the name the plan gives it, its text) of each note, once; two notes of one name keep their paths."""
+    files = {Path(p).resolve(): p for p in reversed(paths)}
+    names = [f.name for f in files]
+    out = []
+    for f, typed in reversed(files.items()):
+        if not f.is_file():
+            raise followups.FollowupError(f"not a file: {typed}")
+        if f.stat().st_size > leftovers.MAX_NOTE_BYTES:
+            raise followups.FollowupError(f"{typed}: over {leftovers.MAX_NOTE_BYTES // 1024 // 1024} MiB: not read")
+        out.append((f.name if names.count(f.name) == 1 else typed, f.read_text(encoding="utf-8-sig", errors="replace")))
+    return out
+
+
+def _add(args, root: Path, p: followups.Point) -> int:
+    """One item written by ``brain item add`` itself: its parser and its handler, so its checks and its proposals."""
+    parser = argparse.ArgumentParser(prog="brain")
+    item.register(parser.add_subparsers(dest="cmd"), None)
+    props = [f"--prop={k}={v}" for k, v in followups.props(p, args.pr or "").items()]
+    add = parser.parse_args(["item", "add", p.id, f"--title={p.title}", *props])
+    for k in ("store", "project", "project_obj", "root"):
+        setattr(add, k, getattr(args, k, None))
+    return item.run(add, root)
+
+
+def _write(args, root: Path, store: Path, new: list) -> int:
+    """Each new item, in order; the first one refused stops the rest, and what is on the disk is said."""
+    for p in new:
+        try:
+            refused = _add(args, root, p)
+        except (graph.GraphError, OSError, ValueError, *graph.unreadable()) as exc:
+            print(f"brain leftovers file: {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
+            refused = 1
+        if refused:
+            held = leftovers.known_ids([store])   # read from the bytes: a file cut half-way is named, not parsed
+            print(f"brain leftovers file: stopped at {p.id} ({p.ref}); written: "
+                  f"{', '.join(o.id for o in new if o.id in held) or 'none'}; not written: "
+                  f"{', '.join(o.id for o in new if o.id not in held) or 'none'}", file=sys.stderr)
+            return FAILED
+    print(f"{len(new)} item(s) written, each a proposal; name in its note the id of a point that had none")
+    return 0
+
+
+def run(args, root: Path) -> int:
+    """``brain leftovers file``: the plan, then with --write each new item."""
+    try:
+        notes, store = _notes(args.notes), _store(args, root)
+        if args.pr and len(notes) > 1:
+            raise followups.FollowupError("--pr names the pull request of one note: run each note on its own")
+        registry = modules.registry(store, root)
+        known = None if registry is None else {str(m["id"]) for m in registry}
+        plan = followups.plan(notes, itemtwins.load(store, root), known, args.take or [], args.skip or [])
+    except (followups.FollowupError, OSError, *graph.unreadable()) as exc:
+        print(f"brain leftovers file: {exc}", file=sys.stderr)
+        return 2
+    if itemtwins.main_checkout(store):
+        print(f"note: {store} is in the main checkout: what --write leaves there, uncommitted, can block its next pull "
+              "(a worktree on a branch of its own is the place)")
+    print("\n".join(followups.lines(plan, args.write)))
+    new = plan.of("new")
+    if args.write and new and _write(args, root, store, new):
+        return FAILED
+    return 1 if plan.left else 0
 
 
 def register(sub, ctx) -> None:
@@ -123,3 +205,12 @@ def register(sub, ctx) -> None:
     sw.add_argument("--draft", action="store_true", help="print a brain item add per unresolved point, to review")
     sw.add_argument("--store", action="append", metavar="DIR", help="a graph store to read instead")
     sw.add_argument("--json", action="store_true", help="the report (format leftovers/v1)")
+    fi = sp.add_parser("file", help="what a note leaves to no node, as proposed items: the plan, --write to write them")
+    fi.add_argument("notes", nargs="+", metavar="NOTE", help="a lot's report or note (Markdown)")
+    fi.add_argument("--write", action="store_true", help="write the new items (brain item add); without it, the plan")
+    fi.add_argument("--take", action="append", metavar="[[NAME:]LINE:]ID[=ANOTHER-ID]",
+                    help="file the point that waits under that id, as the plan prints it; under another id when given "
+                         "(repeatable)")
+    fi.add_argument("--skip", action="append", metavar="[[NAME:]LINE:]ID", help="leave that point out (repeatable)")
+    fi.add_argument("--pr", metavar="REF", help="the pull request that left the points, said in each item's origin "
+                                                "(one note only)")

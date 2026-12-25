@@ -7,5 +7,5 @@ section: Fixes
   runs the check itself. A finding in a commit pushed earlier now refuses the branch's next push too, and `brain gate`
   says to make the branch again without it. Two clones get no stamp, the check saying the way out: a shallow one (`git
   fetch --unshallow`), and one where the remote's default branch is unknown (`git remote set-branches --add origin
-  main && git fetch origin`). A git that does not answer about a stamp's base is a refusal, no longer a traceback, and
-  that refusal names a base branch with its slashes (`wi-brain-public-stamp-says-its-range`).
+  main && git fetch origin`). When git does not answer about a stamp's base, that stamp does not count either: the gate
+  runs the check itself (`wi-brain-public-stamp-says-its-range`).

@@ -565,7 +565,7 @@ def _row_lines(r: dict) -> list[str]:
     if r["kind"] == "declared":
         state = ("installed " + str(r["installed"].get("at", ""))) if r["installed"] else (
             "not installed (brain schedule install --apply, or install.ps1 -Apply)" if r["here"]
-            else "not for this machine")
+            else "not for this machine" + (f" (machines: {', '.join(r['machines'])})" if r["machines"] else ""))
         head = f"{r['name']} ({r['project']}): brain {shlex.join(r['command'])}, {r['when']}: {state}"
     else:
         head = f"{r['name']} ({r['project']}, found in the scheduler): {r['when']}"

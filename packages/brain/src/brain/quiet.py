@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import re
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping
@@ -125,11 +125,14 @@ def holds(level: str, quiet_hours: str = "", now: datetime | None = None) -> boo
 
 def held() -> list[dict]:
     try:
-        text = (folder() / HELD).read_text(encoding="utf-8")
+        return _rows((folder() / HELD).read_text(encoding="utf-8"))
     except OSError:
         return []
+
+
+def _rows(text: str) -> list[dict]:
     out = []
-    for line in text.splitlines():
+    for line in text.split("\n"):   # not splitlines: a message may hold a line separator (U+2028) as it is
         try:
             row = json.loads(line)
         except ValueError:
@@ -139,14 +142,31 @@ def held() -> list[dict]:
     return out
 
 
-def _write_held(rows: list[dict]) -> None:
+def _take_off(sent: list[dict]) -> None:
+    """Take the rows ``sent`` off the held file as it is now, each as many times as it was sent: a message held since
+    they were read stays, an equal one too. Under the folder's lock, which :func:`hold` takes before it opens the
+    file: a writer that waits finds the new one. Raises OSError, the file as it was."""
     f = folder() / HELD
-    if not rows:
-        f.unlink(missing_ok=True)
-        return
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-    os.replace(tmp, f)
+    gone = Counter(_same(r) for r in sent)
+    with timing.locked(f.parent):
+        try:
+            rows = _rows(f.read_text(encoding="utf-8"))
+        except FileNotFoundError:   # another end of the quiet took them all
+            return
+        keep = []
+        for r in rows:
+            if gone[_same(r)]:
+                gone[_same(r)] -= 1
+            else:
+                keep.append(r)
+        if keep:
+            stateio.write_atomic(f, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
+        else:
+            stateio._unlink(f)   # waits for a reader that has it open (Windows)
+
+
+def _same(row: dict) -> str:
+    return json.dumps(row, ensure_ascii=False, sort_keys=True)
 
 
 def hold(msg, now: datetime) -> None:
@@ -154,22 +174,63 @@ def hold(msg, now: datetime) -> None:
     folder().mkdir(parents=True, exist_ok=True)
     row = {"at": _iso(now), "project": msg.project, "level": msg.level, "source": msg.source, "key": msg.key,
            "title": msg.heading(), "body": msg.body.strip()[:600], **({"via": msg.via} if msg.via else {})}
-    timing.append(folder() / HELD, row)   # under the folder's lock: notify.send may run in several sessions
+    # under the folder's lock (notify.send may run in several sessions), the file opened under it: _take_off replaces it
+    timing.append_text(folder() / HELD, timing.line(row), replaced=True)
 
 
 def summary_text(rows: list[dict]) -> tuple[str, str]:
     """(level, body) of one project's held notifications: the highest level among them, then one line each (the latest
-    of a key), the oldest first."""
-    latest: dict[tuple, dict] = {}
-    for r in rows:
-        latest[(r.get("level"), r.get("key") or r.get("title"))] = r
-    kept = sorted(latest.values(), key=lambda r: str(r.get("at")))
+    of a key at a level), the oldest first. Past MAX_LINES, the keys whose last word has the highest level are named,
+    then the latest: an alert that closed is at info by then, and its lines are shown or left out together."""
+    latest: dict[tuple, tuple[int, dict]] = {}   # in the order they were held, which no clock set back can turn round
+    for i, r in enumerate(rows):
+        latest[(r.get("level"), r.get("key") or r.get("title"))] = (i, r)
+    about: dict[object, list[tuple[int, dict]]] = {}
+    for (_, what), row in sorted(latest.items(), key=lambda x: x[1][0]):
+        about.setdefault(what, []).append(row)
+    shown: list[tuple[int, dict]] = []
+    for mine in sorted(about.values(), key=lambda x: (RANK.get(x[-1][1].get("level"), 0), x[-1][0]), reverse=True):
+        room = MAX_LINES - len(shown)
+        if len(mine) > room:   # one still open is named by its last line alone
+            mine = mine[-1:] if room and RANK.get(mine[-1][1].get("level"), 0) else []
+        shown += mine
+    kept = [r for _, r in latest.values()]
     level = max((r.get("level", "info") for r in kept), key=lambda x: RANK.get(x, 0), default="info")
     lines = [f"- {str(r.get('at', ''))[11:16]}Z {r.get('level')}: "
-             f"{(str(r.get('body') or r.get('title')).splitlines() or [''])[0][:160]}" for r in kept[:MAX_LINES]]
-    if len(kept) > MAX_LINES:
-        lines.append(f"- and {len(kept) - MAX_LINES} more")
+             f"{(str(r.get('body') or r.get('title')).splitlines() or [''])[0][:160]}" for _, r in sorted(shown, key=lambda x: x[0])]
+    if len(kept) > len(shown):
+        lines.append(f"- and {len(kept) - len(shown)} more")
     return level, f"{len(rows)} held during the quiet:\n" + "\n".join(lines)
+
+
+def _replaced(now: datetime) -> set[tuple]:
+    """The held messages of the alerts that one of the same key has followed out, as (project, key, the time held), from
+    the notify audit; none when it cannot be read. The order of its lines tells, not their times: a clock set back would
+    make an older message the newer one, and what is held, dropped for it, is said by no one else."""
+    from . import notify
+    try:
+        lines = notify.history(now)
+    except OSError:
+        return set()
+    waiting: dict[tuple, set] = {}
+    out: set[tuple] = set()
+    for line in lines:
+        if not isinstance(line, dict) or line.get("source") != "alerts" or not line.get("key"):
+            continue
+        what = (line.get("project"), line["key"])
+        if line.get("outcome") == "held":
+            waiting.setdefault(what, set()).add(line.get("at"))
+            out.discard((*what, line.get("at")))   # held again at the same time: that one waits
+        elif line.get("outcome") == "sent":
+            out |= {(*what, at) for at in waiting.pop(what, ())}
+    return out
+
+
+def _fresh(rows: list[dict], replaced: set[tuple]) -> list[dict]:
+    """The held rows less the alerts' that a message of their key has followed out (a critical one passes a quiet): told
+    after it, « resolved » would be the last word on an alert that is open."""
+    return [r for r in rows if r.get("source") != "alerts"
+            or (r.get("project"), r.get("key"), r.get("at")) not in replaced]
 
 
 def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = False,
@@ -183,12 +244,13 @@ def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = F
     rows = held()
     if not rows:
         return []
-    keep, lines = [], []
+    sent, lines, replaced = [], [], _replaced(now)
     by: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
         by.setdefault((str(r.get("project")), str(r.get("via") or "")), []).append(r)
     for (named, via), mine in by.items():
-        level, body = summary_text(mine)
+        fresh = _fresh(mine, replaced)
+        level, body = summary_text(fresh or mine)
         project = notify.carrier(registry, via or named, level)
         name = named or f"{via or 'no project named'} (a pointer)"
         try:
@@ -197,21 +259,27 @@ def release(registry: Mapping, *, now: datetime | None = None, dry_run: bool = F
             cfg = None
         if cfg is None:
             lines.append(f"quiet: {name}: {len(mine)} held, project not in the registry (kept)")
-            keep += mine
             continue
         if active(cfg.quiet_hours, now):
-            keep += mine
             continue
-        msg = notify.Message(named, level, body, f"{len(mine)} held during the quiet", source="quiet")
+        if not fresh:
+            lines.append(f"quiet: {name}: {len(mine)} held, a newer message of each has left: no summary")
+            sent += [] if dry_run else mine
+            continue
+        msg = notify.Message(named, level, body, f"{len(fresh)} held during the quiet", source="quiet")
         if not named:
             msg = dataclasses.replace(msg, source="", host="", via=via)
         res = notify.send(cfg, msg, dry_run=dry_run, force=True, now=now, env=env,
                           queue=False)   # a summary that fails stays held: the next pass sends it again
-        lines.append(f"quiet: {name}: summary of {len(mine)} held: {res.status}")
-        if dry_run or res.status in ("failed", "off", "dry-run"):   # the last two: $BRAIN_NOTIFY
-            keep += mine
-    if not dry_run:
-        _write_held(keep)
+        lines.append(f"quiet: {name}: summary of {len(fresh)} held: {res.status}")
+        if not dry_run and res.status not in ("failed", "off", "dry-run"):   # the last two: $BRAIN_NOTIFY
+            sent += mine
+    if sent:
+        try:
+            _take_off(sent)
+        except OSError as exc:   # the sum-up left: said, and the pass goes on
+            lines.append(f"quiet: {len(sent)} held could not be taken off ({type(exc).__name__}: {exc}): the next pass "
+                         "sums them up again")
     return lines
 
 

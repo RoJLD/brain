@@ -502,7 +502,9 @@ def test_a_repos_name_is_never_guessed(git_repo, tmp_path, monkeypatch):
             except actions.GitTimeout:
                 files_say[name] = None
     assert files_say == {**{k: git_says[k] for k in known}, **dict.fromkeys(unsure)}
-    assert set(git_says.values()) == {"RoJLD/demo", "repo", "New/demo", "b/two"}
+    # An empty url clears the ones above it from git 2.46 on; an older git still gives the first one.
+    assert git_says.pop("reset") in ("b/two", "RoJLD/demo")
+    assert set(git_says.values()) == {"RoJLD/demo", "repo", "New/demo"}
     config.write_text(base + known["plain"], encoding="utf-8")
     for elsewhere in (tmp_path, mirror):   # outside any checkout; a bare repo inside another one's
         with actions.waiting(total=20), pytest.raises(actions.GitTimeout):

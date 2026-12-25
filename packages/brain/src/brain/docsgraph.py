@@ -283,12 +283,13 @@ def entries_at(top: Path, prefix: str, rev: str, generated: bool = False) -> dic
     return entries_at_revs(top, prefix, [rev], generated).get(rev, {})
 
 
-def with_taken_over(now: dict[str, str], before: set[str], generated: Callable[[], dict[str, str]]) -> dict[str, str]:
-    """``now``, the hand files' entries, with those of ``before`` that a generated file holds today: a node a generator
-    took over still exists. ``generated`` reads these files: called only when a node left the hand files."""
-    gone = before - set(now)
+def with_taken_over(entries: dict[str, str], ids: set[str], generated: Callable[[], dict[str, str]]) -> dict[str, str]:
+    """``entries``, the hand files' at one time, with those of ``ids`` (the nodes the hand files hold at the other time)
+    that a generated file held then: a node a generator took over still exists, and one it handed back did already.
+    ``generated`` reads these files: called only when the hand files lack one of ``ids``."""
+    gone = ids - set(entries)
     taken = generated() if gone else {}
-    return {**now, **{nid: taken[nid] for nid in gone if nid in taken}}
+    return {**entries, **{nid: taken[nid] for nid in gone if nid in taken}}
 
 
 def first_parents(top: Path) -> list[tuple[datetime, str]]:
@@ -395,21 +396,29 @@ def _read_files(cat: Catalogue, roots: dict[str, Path]) -> None:
 
 # --- staleness --------------------------------------------------------------------------------------------------------
 
-def mark_stale(cat: Catalogue, store: Path) -> None:
+def mark_stale(cat: Catalogue, store: Path, root: Path | None = None) -> None:
     """Set each hand-written, committed, unedited doc's stale sections: a cited node that changed (:func:`changed`)
     since the store as of the doc's last commit (one created since counts), a declared parent committed after it, or
-    being edited. A doc of the store's own repo is compared with the store at its own last commit (merged by a merge
-    commit too); a doc of another repo with the store's last first-parent commit made before its last commit."""
+    being edited; and warn of a removed node it still names once its citation is gone (:func:`_warn_removed`; ``root``:
+    the brain's, whose registry names the other stores). A doc of the store's own repo is compared with the store at its
+    own last commit (merged by a merge commit too); a doc of another repo with the store's last first-parent commit made
+    before its last commit."""
     top, prefix = store_location(store)
     todo = [d for d in cat.docs.values() if not d.exempt and not d.dirty and d.last is not None]
     chain = first_parents(top) if any(d.top != top for d in todo) else []
     rev_of = {d.key: d.sha if d.top == top else rev_at(chain, d.last) for d in todo}
     at = entries_at_revs(top, prefix, sorted(set(rev_of.values()) - {""}))
     now, generated = entries_now(store), cache(lambda: entries_now(store, generated=True))
+    generated_at = cache(lambda rev: entries_at(top, prefix, rev, generated=True))
+    elsewhere = cache(lambda: _elsewhere(root, store))
     for d in todo:
-        then = at.get(rev_of[d.key])
+        rev = rev_of[d.key]
+        then = at.get(rev)
         if then is not None:
-            _stale_sections(d, then, with_taken_over(now, set(then), generated))
+            after = with_taken_over(now, set(then), generated)
+            cited = set().union(*d.cites.values()) & set(now)
+            _stale_sections(d, with_taken_over(then, cited, lambda rev=rev: generated_at(rev)), after)
+            _warn_removed(cat, d, set(then) - set(after), elsewhere)
         _stale_parents(cat, d)
 
 
@@ -423,19 +432,62 @@ def _stale_parents(cat: Catalogue, d: Doc) -> None:
             d.stale.append((sec, f"its declared parent {p.path} changed after its last commit"))
 
 
+def _removed(d: Doc, gone: set[str]) -> dict[str, set[str]]:
+    """The nodes of ``gone`` (removed since ``d``'s last commit) each section of ``d`` still names by id, read from its
+    text: the links graph drops the citation of a node the store no longer has (``brain sync``), the text does not."""
+    ids = {nid for nid in gone if "-" in nid or ":" in nid}   # the ids brain.links reads in a text
+    if not ids or d.top is None:
+        return {}
+    try:
+        text = (d.top / d.path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    return {f"doc:{d.repo}:{d.path}" + (f"::{s.key}" if s.key else ""): ids & links._tokens(s.text)
+            for s in links.sections(d.path, text)}
+
+
+def _elsewhere(root: Path | None, store: Path) -> set[str]:
+    """The ids the registry's other stores hold (brain.crossstore): a node moved to one of them is not removed. Empty
+    when the registry does not load (the node is then named, as one removed)."""
+    from . import crossstore
+    try:
+        return set(crossstore.registry_ids(root, store))
+    except (*graph.unreadable(), graph.GraphError):
+        return set()
+
+
+def _few(ids: list[str]) -> str:
+    return ", ".join(ids[:5]) + (f" (+{len(ids) - 5})" if len(ids) > 5 else "")
+
+
 def _stale_sections(d: Doc, then: dict[str, str], now: dict[str, str]) -> None:
     """The sections of ``d`` that cite a node that :func:`changed` since ``then`` (the store at its last commit)."""
     for sec in d.sections:
         hit = sorted(nid for nid in d.cites.get(sec, ()) if changed(then.get(nid), now.get(nid)))
         if hit:
-            more = f" (+{len(hit) - 5})" if len(hit) > 5 else ""
-            d.stale.append((sec, f"cites {', '.join(hit[:5])}{more}, changed after its last commit "
-                                 f"({d.last.date().isoformat()})"))
+            d.stale.append((sec, f"cites {_few(hit)}, changed after its last commit ({d.last.date().isoformat()})"))
+
+
+def _warn_removed(cat: Catalogue, d: Doc, gone: set[str], elsewhere: Callable[[], set[str]]) -> None:
+    """One warning of ``brain check`` for ``d`` when sections of it still name a node of ``gone`` they no longer cite
+    (:func:`_removed`), unless another store holds the node (``elsewhere``, read only then): the first section, how
+    many more, and the nodes. Never in the view: the answer varies with the projects on the machine, and the view is a
+    function of the store's repo (:func:`_row`)."""
+    left = {sec: ids - d.cites.get(sec, set()) for sec, ids in _removed(d, gone).items() if sec in d.sections}
+    if any(left.values()):
+        left = {sec: ids - elsewhere() for sec, ids in left.items()}
+    named = [sec for sec in left if left[sec]]
+    if named:
+        name = d.path if d.repo == cat.repo else f"{d.repo}: {d.path}"
+        more = f" (+{len(named) - 1})" if len(named) > 1 else ""
+        cat.warnings.append(f"doc.stale: {name} § {d.titles.get(named[0], named[0]).split(' § ', 1)[-1]}{more}: names "
+                            f"{_few(sorted(set().union(*left.values())))}, removed from the store after its last "
+                            f"commit ({d.last.date().isoformat()}): re-read it")
 
 
 def catalogue(root: Path, store: Path, repo: str, roots: dict[str, Path] | None = None) -> Catalogue:
     cat = load(root, store, repo, roots)
-    mark_stale(cat, store)
+    mark_stale(cat, store, root)
     return cat
 
 
@@ -499,18 +551,26 @@ def is_stale_view(root: Path, view: str, text: str) -> bool:
 
 # --- the scout: docs to re-read ---------------------------------------------------------------------------------------
 
-def reread(top: Path, store_prefix: str, base_rev: str, new_rev: str, touched: set[str], cat: Catalogue) -> list[dict]:
-    """The scout's info lines: each doc a change does not touch whose sections cite a node the change edits (it
-    :func:`changed` between the base and the change, in the store at ``store_prefix`` of the repo at ``top``)."""
+def _edited(top: Path, store_prefix: str, base_rev: str, new_rev: str, cat: Catalogue) -> set[str]:
+    """The nodes that :func:`changed` between the base and the change (``new_rev``, the working tree when ''), in the
+    store at ``store_prefix`` of the repo at ``top``."""
     before = entries_at(top, store_prefix, base_rev)
     if not before:   # git could not read the base's store (or it had none): nothing is judged against it
-        return []
+        return set()
     store = top / store_prefix if store_prefix else top
 
     def read(generated: bool = False) -> dict[str, str]:
         return entries_at(top, store_prefix, new_rev, generated) if new_rev else entries_now(store, generated)
     after = with_taken_over(read(), set(before), lambda: read(generated=True))
-    edited = {nid for nid in set(before) | set(after) if changed(before.get(nid), after.get(nid))}
+    cited = {nid for d in cat.docs.values() for ids in d.cites.values() for nid in ids}
+    before = with_taken_over(before, cited & set(after), lambda: entries_at(top, store_prefix, base_rev, generated=True))
+    return {nid for nid in set(before) | set(after) if changed(before.get(nid), after.get(nid))}
+
+
+def reread(top: Path, store_prefix: str, base_rev: str, new_rev: str, touched: set[str], cat: Catalogue) -> list[dict]:
+    """The scout's info lines: each doc a change does not touch whose sections cite a node the change edits
+    (:func:`_edited`)."""
+    edited = _edited(top, store_prefix, base_rev, new_rev, cat)
     out = []
     for d in sorted(cat.docs.values(), key=lambda x: x.key):
         if d.exempt or (d.repo == cat.repo and d.path in touched):

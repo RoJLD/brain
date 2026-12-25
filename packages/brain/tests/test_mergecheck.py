@@ -217,7 +217,8 @@ def test_what_main_alone_added_inside_a_field_both_changed_is_lost(repo, make_re
     ("props: {open: [q0]}", "props: {open: [q0, ours]}", "props: {open: []}", "props: {open: [q0, ours]}"),
     ("props: {cost: {est: 1}}", "props: {cost: {est: 2, real: 2}}", "props: {cost: {est: 3}}",
      "props: {cost: {est: 2, real: 2}}"),                                                         # the same key
-    ("props: {open: [q0]}", "props: {open: ours}", "props: {open: [q0, mains]}", "props: {open: ours}"),   # rewritten
+    ("props: {open: [q0]}", "props: {open: ours}", "props: {open: [q0, mains]}",
+     'props: {open: "ours; mains"}'),                                                             # rewritten as a text
     ("props: {cost: {est: 1}}", "props: {cost: {est: 1, real: 2}}", "props: {cost: {est: 1, main_est: 3}}",
      "props: {cost: {est: 1, real: 2, main_est: 3}}"),                                            # both keys kept
     ("props: {cost: {est: 1, k: 1}}", "props: {cost: {est: 1, k: 2}}", "props: {cost: {est: 1, k: 3}}",

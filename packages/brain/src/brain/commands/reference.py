@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import asof, config, reference, skew
+from .. import actions, asof, config, mergedriver, reference, skew
 from ._common import _root_repo, _store, _store_label
 
 ORDER = 46   # its place in brain --help's list of commands (brain.commands)
@@ -115,6 +115,16 @@ def _asof(args, root: Path) -> int:
     return 1 if kept else 0
 
 
+def _written(base: Path, files: dict) -> tuple:
+    """reference.write's answer, the merge driver's marks of its pages cleared, one no longer rendered included,
+    when ``base`` is the docs/reference of its own repository (--out may name another folder)."""
+    done = reference.write(base, files)
+    repo = actions.git(base, "rev-parse", "--show-toplevel")
+    if repo and (Path(repo) / reference.DIR).resolve() == base.resolve():
+        mergedriver.clear(base, {p for p in mergedriver.marked(base) if p.startswith(f"{reference.DIR}/")})
+    return done
+
+
 def cmd_reference(args, root: Path) -> int:
     if args.asof:
         return _asof(args, root)
@@ -136,7 +146,7 @@ def cmd_reference(args, root: Path) -> int:
         return 1
     if skew.refuse_view(root, "reference --write", args.force, f"the committed {reference.DIR}"):
         return 1
-    changed, kept = reference.write(base, files)
+    changed, kept = _written(base, files)
     for p in kept:
         print(f"brain: {base / p} is not generated (no '{reference.MARKER}'): kept, not overwritten", file=sys.stderr)
     print(f"reference: {len(changed)} file(s) written in {base}" if changed else "reference: unchanged")

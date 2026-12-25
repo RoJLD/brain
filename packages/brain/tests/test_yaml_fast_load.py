@@ -25,6 +25,14 @@ def test_no_module_parses_yaml_on_its_own():
     assert not bad, bad
 
 
+def test_a_research_graph_older_than_the_engine_still_loads(monkeypatch):
+    """Only the reader that asks for a date kept as text needs the loader that knows it."""
+    from research_graph import yamlio
+    real = yamlio.loads
+    monkeypatch.setattr(yamlio, "loads", lambda text: real(text))
+    assert graph.load_yaml("- {id: wi-a}\n") == [{"id": "wi-a"}]
+
+
 def test_a_store_file_is_a_fresh_copy_each_time(tmp_path):
     f = tmp_path / "work.yaml"
     f.write_text("- {id: wi-a, status: todo}\n", encoding="utf-8")

@@ -217,3 +217,115 @@ def test_the_default_base_is_the_newer_of_main_and_origin_main(make_repo, tmp_pa
     assert rc == 0 and ("test.module", "src/lab/merged.py") not in tags
     rc, tags, data = _scout(capsys, lab, "main")                   # a base named: as asked
     assert data["base_ref"] == "main" and tags[("test.module", "src/lab/merged.py")] == "NEW"
+
+
+ADRS = {**LAB, "docs/decisions.md": "# Decisions\n\n## 2026-01-02 — The core\n\nIt lives in src/lab/core.py.\n",
+        "docs/decisions/adr-2026-02-03-the-core-again.md": "## 2026-02-03 — The core again\n\nsrc/lab/core.py stays.\n",
+        "docs/decisions/README.md": "How to write one; see src/lab/core.py.\n",
+        "docs/decisions-guide.md": "What was decided on src/lab/core.py.\n"}
+
+
+def _dead(tags):
+    return {u: t for (c, u), t in tags.items() if c == "doc.dead-ref"}
+
+
+def test_a_moved_module_an_old_decision_names_blocks_nothing_and_a_living_page_still_does(make_repo, tmp_path,
+                                                                                          monkeypatch, capsys):
+    """wi-brain-scout-dead-ref-append-only: the declared log and its dated entries only, never a page beside them."""
+    lab = _setup(make_repo, tmp_path, monkeypatch, ADRS, extra=", decisions: docs/decisions.md")
+    run_git(lab, "mv", "src/lab/core.py", "src/lab/heart.py")
+    living = {"docs/guide.md#src/lab/core.py": "NEW", "docs/decisions/README.md#src/lab/core.py": "NEW",
+              "docs/decisions-guide.md#src/lab/core.py": "NEW"}
+    assert _dead(_scout(capsys, lab)[1]) == living
+    _append(lab, "docs/decisions.md", "\n## 2026-03-04 — The heart\n\nsrc/lab/core.py becomes src/lab/heart.py.\n")
+    _, tags, data = _scout(capsys, lab)
+    assert _dead(tags) == {**living, "docs/decisions.md#src/lab/core.py": "info"}   # touched: said, never blocking
+    [f] = [f for f in data["findings"] if f["unit"] == "docs/decisions.md#src/lab/core.py"]
+    assert f["severity"] == "info" and "history" in f["why"] and not f["fix"]
+
+
+def test_a_log_no_project_declares_is_a_page_like_any_other(make_repo, tmp_path, monkeypatch, capsys):
+    lab = _setup(make_repo, tmp_path, monkeypatch, ADRS)   # its log is the default, notes/decisions.md
+    run_git(lab, "mv", "src/lab/core.py", "src/lab/heart.py")
+    assert _dead(_scout(capsys, lab)[1])["docs/decisions.md#src/lab/core.py"] == "NEW"
+
+
+def test_a_decision_that_names_what_its_own_change_moves_is_history(make_repo, tmp_path, monkeypatch, capsys):
+    lab = _setup(make_repo, tmp_path, monkeypatch, {**LAB, "docs/decisions.md": "# Decisions\n"},
+                 extra=", decisions: docs/decisions.md")
+    run_git(lab, "mv", "src/lab/core.py", "src/lab/heart.py")
+    _append(lab, "docs/decisions.md", "\n## ADR-2: The heart (2026-03-04)\n\nsrc/lab/core.py (python -m lab.core) "
+                                      "becomes src/lab/heart.py.\n")
+    got = _dead(_scout(capsys, lab)[1])
+    assert got.pop("docs/guide.md#src/lab/core.py") == "NEW"
+    assert got == {"docs/decisions.md#src/lab/core.py": "info", "docs/decisions.md#-m lab.core": "info"}
+
+
+def test_a_dead_reference_a_change_writes_in_a_decision_is_still_new(make_repo, tmp_path, monkeypatch, capsys):
+    """The entry is not merged yet: a path that never was, a typo, is corrected there."""
+    lab = _setup(make_repo, tmp_path, monkeypatch, ADRS, extra=", decisions: docs/decisions.md")
+    _append(lab, "docs/decisions.md", "\n## 2026-03-04 — A typo\n\nSee src/lab/cor.py; run python -m lab.cor.\n")
+    (lab / "docs" / "decisions" / "adr-2026-03-05-another.md").write_text("src/lab/coer.py\n", encoding="utf-8")
+    rc, tags, _ = _scout(capsys, lab)
+    assert rc == 1 and _dead(tags) == {"docs/decisions.md#src/lab/cor.py": "NEW",
+                                       "docs/decisions.md#-m lab.cor": "NEW",
+                                       "docs/decisions/adr-2026-03-05-another.md#src/lab/coer.py": "NEW"}
+    make_repo.commit(lab, {}, date="2026-10-02T12:00:00Z")   # merged as it was: history from then on
+    run_git(lab, "branch", "-f", "main")
+    run_git(lab, "checkout", "-q", "-b", "next")
+    _append(lab, "docs/decisions.md", "\n## 2026-03-06 — Another\n\nNo path here.\n")
+    assert _dead(_scout(capsys, lab)[1]) == {"docs/decisions.md#src/lab/cor.py": "info",
+                                             "docs/decisions.md#-m lab.cor": "info"}
+    _append(lab, "docs/decisions.md", "\nIt runs src/lab/cor.py.\n")   # an old mistake written again: this change's
+    assert _dead(_scout(capsys, lab)[1])["docs/decisions.md#src/lab/cor.py"] == "NEW"
+
+
+def test_what_a_declared_log_says_outside_its_dated_entries_is_a_living_page(make_repo, tmp_path, monkeypatch, capsys):
+    """Its preamble, or a whole page declared as the log that holds no dated entry (a strategy page)."""
+    page = ("# Strategy (2026-01-01)\n\n## 1. Vision (2026-01-01)\n\nsrc/lab/core.py.\n\n```\n## 2026-01-01 in a fence\n```\n"
+            "python -m lab.core\n")
+    log = ("# Decisions\n\nHow to run: src/lab/core.py.\n\n## 2026-01-02 — A\n\n### Why\n\nsrc/lab/cli.py.\n\n"
+           "```\n# src/lab/cli.py\n```\nsrc/lab/cli.py.\n\n## Notes\n\npython -m lab.core\n")
+    lab = _setup(make_repo, tmp_path, monkeypatch, {**LAB, "docs/vision.md": page, "docs/log.md": log},
+                 extra=", decisions: [docs/log.md, docs/vision.md]")
+    run_git(lab, "mv", "src/lab/core.py", "src/lab/heart.py")
+    run_git(lab, "mv", "src/lab/cli.py", "src/lab/main.py")
+    got = _dead(_scout(capsys, lab)[1])
+    assert {u: t for u, t in got.items() if "guide" not in u} == {
+        f"docs/{d}.md#{ref}": "NEW" for d in ("vision", "log") for ref in ("src/lab/core.py", "-m lab.core")}
+
+
+def test_a_module_a_new_entry_runs_was_there_only_if_the_base_could_run_it(make_repo, tmp_path, monkeypatch, capsys):
+    """A file whose path merely ends the same way is not the module, nor is a package with no __main__.py."""
+    lab = _setup(make_repo, tmp_path, monkeypatch, {**LAB, "vendor/old/lab/tool.py": GUARD,
+                                                    "src/lab/kit/__init__.py": "", "docs/decisions.md": "# Decisions\n"},
+                 extra=", decisions: docs/decisions.md")
+    _append(lab, "docs/decisions.md", "\n## 2026-03-04 — A tool\n\nRun python -m lab.tool, then python -m lab.kit.\n")
+    assert _dead(_scout(capsys, lab)[1]) == {"docs/decisions.md#-m lab.tool": "NEW",
+                                             "docs/decisions.md#-m lab.kit": "NEW"}
+
+
+def test_the_entry_that_records_a_moved_folder_is_not_blocked(make_repo, tmp_path, monkeypatch, capsys):
+    """config.json moved: src/lab/ -> src/bench/, the files moved by the change that writes the entry."""
+    from brain import moves
+    lab = _setup(make_repo, tmp_path, monkeypatch, {**LAB, "docs/decisions.md": "# Decisions\n"},
+                 extra=", decisions: docs/decisions.md")
+    monkeypatch.setattr(moves, "table", lambda cfg=None: [moves.Move("src/lab/", "src/bench/", "2026-03-04"),
+                                                          moves.Move("src/gone/", "src/bench/", "2026-03-04")])
+    run_git(lab, "mv", "src/lab", "src/bench")
+    _append(lab, "docs/decisions.md", "\n## 2026-03-04 — The bench\n\nWhat was in src/lab/old.py moves.\n"
+                                      "And src/gone/x.py.\n")
+    got = {u: t for u, t in _dead(_scout(capsys, lab)[1]).items() if u.startswith("docs/decisions.md")}
+    assert got["docs/decisions.md#src/lab/"] == "info" and got["docs/decisions.md#src/gone/"] == "NEW"
+
+
+def test_a_log_renamed_or_split_into_entries_keeps_its_history(make_repo, tmp_path, monkeypatch, capsys):
+    gone = "# Decisions\n\n## 2026-01-02 — The core\n\nIt lives in src/lab/gone.py.\n"
+    lab = _setup(make_repo, tmp_path, monkeypatch, {**LAB, "docs/decisions.md": gone}, extra=", decisions: docs/adr.md")
+    run_git(lab, "mv", "docs/decisions.md", "docs/adr.md")
+    _append(lab, "docs/adr.md", "\n## 2026-03-04 — Another\n\nNo path here.\n")
+    assert _dead(_scout(capsys, lab)[1]) == {"docs/adr.md#src/lab/gone.py": "info"}
+    (lab / "docs" / "adr").mkdir()
+    (lab / "docs" / "adr" / "ADR-2026-01-02-the-core.md").write_text("It lives in src/lab/gone.py.\n", encoding="utf-8")
+    (lab / "docs" / "adr.md").write_text("# Decisions\n", encoding="utf-8")
+    assert _dead(_scout(capsys, lab)[1]) == {"docs/adr/ADR-2026-01-02-the-core.md#src/lab/gone.py": "info"}

@@ -173,7 +173,7 @@ def test_a_relayed_answer_is_marked_unsigned_then_signed_by_the_owner(brain, tmp
     assert errors == [] and len(warnings) == 1
     assert ddr["id"] in warnings[0] and "unsigned" in warnings[0] and "(ask-tool)" in warnings[0]
     assert identity.marks(brain) == {ddr["id"]: "unsigned"}
-    assert f"(unsigned, relayed by session" in decisions.view(brain, "demo")
+    assert "(unsigned, relayed by session" in decisions.view(brain, "demo")
     require_signed(brain)
     assert identity.check(brain)[0] == warnings                            # the opt-in: the same findings, errors
 

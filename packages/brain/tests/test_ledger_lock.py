@@ -52,9 +52,9 @@ def spy(monkeypatch):
     seen: list[tuple[str, int]] = []
     real = timing.append_text
 
-    def append_text(f, text):
+    def append_text(f, text, **kw):
         seen.append((Path(f).name, text.count("\n")))
-        return real(f, text)
+        return real(f, text, **kw)
 
     monkeypatch.setattr(timing, "append_text", append_text)
     return seen

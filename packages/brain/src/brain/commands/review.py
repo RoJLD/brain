@@ -143,7 +143,7 @@ def _swept(args, repo: Path, head: str) -> None:
         return
     from .. import tempsweep
     try:
-        for line in tempsweep.sweep_review(args.pr, _slug(repo), head=head, note=args.note):
+        for line in tempsweep.sweep_review(args.pr, _slug(repo), head=head, note=args.note, checkout=repo):
             print(f"review: {line}")
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"brain review: the review's scratch folder was not swept: {exc}", file=sys.stderr)
