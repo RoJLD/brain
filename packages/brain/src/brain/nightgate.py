@@ -1,7 +1,7 @@
 """The night queue's merge gate (brain.nightqueue, wi-brain-night-queue-v1), at zero token: for each PR a lot's
 result names, first whether it is merged already (the lot merged it itself when its head commit is in the lot's
-worktree: flagged, with its one-way-door check), then whether it is the lot's own (the branch its worktree was on when
-the lot started, and a commit of that branch), whether the night holds it for the morning (a repo outside
+worktree: flagged, with its one-way-door check), then whether it is the lot's own (its worktree's repo and the branch it
+was on when the lot started, a commit made on that branch since), whether the night holds it for the morning (a repo outside
 ``night.repos``, unfinished, a draft or not open, a file list gh may have cut, a one-way door, merges off, no merger
 declared or not this machine), and else that PR alone is merged: ``brain merge-ready`` (the standing merge
 authorization's conditions), then ``gh pr merge --match-head-commit``, never ``brain ship --run`` (which takes the whole
@@ -100,17 +100,25 @@ def _merged_already(info: dict, lot: dict, run: LotRun, st: dict, runner: Runner
 
 
 def _not_the_lots(info: dict, lot: dict, run: LotRun, runner: Runner) -> str:
-    """Why a PR the lot's result names is not the lot's ('' when it is): its branch must be the one the lot's worktree
-    was on before its first turn (``run.branch``: a session can switch its worktree to another's), and its head a
-    commit of that branch (a session can fetch any commit)."""
+    """Why a PR the lot's result names is not the lot's ('' when it is): its repo and its branch must be those of the
+    lot's worktree before its first turn (a session can switch its worktree, and its remote), never a fork's branch of
+    the same name, and its head a commit of that branch, made from where it was then (a session can fetch any
+    commit)."""
     head = str(info.get("headRefOid") or "")
+    if not run.repo or run.repo.lower() != str(info.get("repo") or "").lower():
+        return (f"not the lot's: its repo {info.get('repo')} is not its worktree's when the lot started "
+                f"({run.repo or 'unreadable'})")
+    if info.get("isCrossRepository") is not False:
+        return "not the lot's: its branch is a fork's, or gh does not say"
     if not run.branch or run.branch != info.get("headRefName"):
         return (f"not the lot's: its branch {info.get('headRefName')!r} is not the branch its worktree was on when the "
                 f"lot started ({run.branch or 'none, or unreadable'})")
-    c = runner(["git", "-C", lot["cwd"], "merge-base", "--is-ancestor", head, f"refs/heads/{run.branch}"],
-               paths.brain_home(), 60) if head else None
-    if c is None or c.rc != 0:
-        return f"not the lot's: its head {head[:8] or '?'} is not a commit of that branch in the lot's worktree"
+    for old, new, why in ((head, f"refs/heads/{run.branch}", "is not a commit of that branch in the lot's worktree"),
+                          (run.base, head, "does not come from where that branch was when the lot started")):
+        c = runner(["git", "-C", lot["cwd"], "merge-base", "--is-ancestor", old, new], paths.brain_home(), 60) \
+            if old and new else None
+        if c is None or c.rc != 0:
+            return f"not the lot's: its head {head[:8] or '?'} {why}"
     return ""
 
 
@@ -137,7 +145,7 @@ def _not_mergeable(info: dict, run: LotRun, st: dict) -> str:
 def _pr_info(pr: dict, runner: Runner) -> tuple[dict, str]:
     """(gh pr view's JSON, '') or ({}, why it could not be read)."""
     v = runner(["gh", "pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json",
-                "number,title,headRefName,headRefOid,body,files,state,isDraft"], paths.brain_home(), 120)
+                "number,title,headRefName,headRefOid,body,files,state,isDraft,isCrossRepository"], paths.brain_home(), 120)
     info = _json_result(v.out) if v.rc == 0 else {}
     if info:
         info["repo"] = pr["repo"]

@@ -192,6 +192,7 @@ def test_any_other_session_is_as_before(monkeypatch, brain_home, ddr, value):
 
 def test_the_nights_own_gate_is_not_marked_only_the_lots_sessions_are(tmp_path, monkeypatch):
     """The run's process merges what the gate lets through: it starts the sessions with the marker, never itself."""
+    from brain import nightmark
     from test_nightqueue import CLAUDE, NOW, Fake, done, merge_on, quota
     (tmp_path / "config.json").write_text(json.dumps({"merge": {"merger": "this-box"}}), encoding="utf-8")
     monkeypatch.setenv("BRAIN_CONFIG", str(tmp_path / "config.json"))
@@ -206,9 +207,11 @@ def test_the_nights_own_gate_is_not_marked_only_the_lots_sessions_are(tmp_path, 
     class Spy(Fake):
         def __call__(self, argv, cwd, timeout, env=None):
             seen.append(("-p" in argv, (os.environ if env is None else env).get(VAR)))
+            assert nightmark.the_run or argv[1:] in (["--version"], ["auth", "status"])
             return super().__call__(argv, cwd, timeout, env)
     d = nq.run(merge_on(), runner=Spy(turns=[done(11)], ship={11: "merged"}), quota=quota(40.0), now=lambda: NOW)
     assert [g["state"] for g in d["lots"][0]["gate"]] == ["merged"]
+    assert not nightmark.the_run
     assert {mark for turn, mark in seen if turn} == {NIGHT}
     assert {mark for turn, mark in seen if not turn} == {None} and len(seen) > 4
 
@@ -291,6 +294,18 @@ def test_a_session_that_moves_its_brain_home_is_known_by_the_runs_command(tmp_pa
                    encoding="utf-8")
     said, _ = play(tmp_path, [sys.executable, str(run), *words], **{VAR: None, "BRAIN_HOME": str(tmp_path / "elsewhere")})
     assert said.returncode == 0 and ("under the night's run" in said.stdout) is known, said.stderr
+
+
+@READS_PARENTS
+def test_a_session_does_not_pass_for_the_run_by_its_own_command_line(tmp_path):
+    (tmp_path / "engine").mkdir()
+    run = tmp_path / "engine" / "brain.py"
+    words = ["brain", "night", "run", "--apply"]
+    run.write_text("import subprocess, sys\n"
+                   f"print(subprocess.run([sys.executable, '-c', {ASK!r}, *{words!r}], capture_output=True, text=True).stdout)\n",
+                   encoding="utf-8")
+    said, _ = play(tmp_path, [sys.executable, str(run), *words[1:]], **{VAR: None, "BRAIN_HOME": str(tmp_path / "x")})
+    assert "under the night's run" in said.stdout, said.stderr
 
 
 @pytest.mark.parametrize("argv, is_run", [

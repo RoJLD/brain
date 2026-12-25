@@ -26,6 +26,8 @@ import os
 from pathlib import Path
 
 VAR, VALUE = "BRAIN_AGENT_SESSION", "night"
+the_run = False   # this very process runs the night (brain.nightqueue.run): never told from a command line, which
+# a session writes
 
 
 def environment(env=None) -> dict:
@@ -42,6 +44,8 @@ def refusal(what: str, env=None) -> str:
 
 
 def _below_the_run() -> bool:
+    if the_run:   # its launcher (a venv's brain.exe) has its command line
+        return False
     from . import filelock, nightqueue, proctree
     above = proctree.ancestors(os.getpid())
     holder = filelock.Lock(nightqueue.RUN_LOCK, 0).holder()
@@ -51,7 +55,7 @@ def _below_the_run() -> bool:
         same = then == now if then and now else holder.get("host") == filelock.host()   # no start read: its host's word
         if same:
             return True
-    return any(_is_run(_command(p)) for p in above) and not _is_run(_command(os.getpid()))
+    return any(_is_run(_command(p)) for p in above)
 
 
 def _is_run(argv: list[str]) -> bool:

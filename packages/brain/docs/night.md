@@ -85,8 +85,9 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
    - a **lot** stops checkpointed: the morning decides its expansion (the brief's budget steps).
 3. **The merge gate**, per PR of the result. Its commands run from `<BRAIN_HOME>`, and the engine's isolated from the
    folder it runs in (`python -I`), so that no file of the lot stands in for the engine's. Only a PR the lot made is
-   gated: its branch must be the one the lot's worktree was on when the lot started (queue the lot with its worktree on
-   its branch), and its head a commit of that branch; any other is held ("not the lot's"). A PR the lot
+   gated: its repo must be the worktree's `origin` and its branch the one the worktree was on, both as they were when the
+   lot started (queue the lot with its worktree on its branch), never a fork's; its head must be a commit of that branch
+   that comes from where the branch was then; any other is held ("not the lot's"). A PR the lot
    merged itself, against its brief, is flagged in the digest with its one-way-door check, and a door found there
    stops the night. Held for the morning, whatever `night.merge` says, when its repo is not in `night.repos` (the
    repos the standing authorization covers without conditions the night cannot check; none by default), when its lot

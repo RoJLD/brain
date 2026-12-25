@@ -52,8 +52,8 @@ digest; each run named by :func:`run_id`). For each ready lot, in order:
    check green at the head, the public check's stamp), then ``gh pr merge --match-head-commit``, never ``brain ship
    --run``. A PR the gate refuses is held; a merge that did not land stops the run.
 
-Only a PR the lot made is gated (the branch its worktree was on when it started, :func:`branch_of`, and a commit of that
-branch), only in ``night.repos``; one the lot merged itself is flagged (a one-way door there stops the run). A lot that
+Only a PR the lot made is gated (from its worktree's own repo and the branch it was on when it started, :func:`_origins`,
+a commit made on that branch since), only in ``night.repos``; one the lot merged itself is flagged (a one-way door there stops the run). A lot that
 ran to its end leaves the queue before its PRs are gated (it never runs twice). The digest (:func:`write_digest`), ``<BRAIN_HOME>/night/digest-<run id>.json`` (``v``
 1, every string through brain.secretscan) and its Markdown beside it, is written
 at each turn's start (the lot's row ``running``), after each lot and at the end, a crash included (its stop
@@ -641,7 +641,10 @@ class LotRun:
     # the night's spend, shared by its lots: (when, $) per turn, which effective_quota adds to the reading
     spend: list = field(default_factory=list, repr=False)
     clock: Callable[[], datetime] = field(default=_now, repr=False)
-    branch: str = field(default="", repr=False)   # its worktree's before its first turn, for the gate (branch_of)
+    # its worktree's before its first turn, for the gate (_origins): its branch, that branch's commit, its repo
+    branch: str = field(default="", repr=False)
+    base: str = field(default="", repr=False)
+    repo: str = field(default="", repr=False)
     prs: list[dict] = field(default_factory=list)
     one_way_door: bool = False
     note: str = ""
@@ -738,11 +741,17 @@ def _count(res: dict, run: LotRun) -> None:
         run.sessions.append(sid)
 
 
-def branch_of(cwd: Path, runner: Runner) -> str:
-    """The branch the worktree ``cwd`` is on; '' when it is on none (a detached head) or cannot be read."""
-    b = runner(["git", "-C", str(cwd), "rev-parse", "--abbrev-ref", "HEAD"], paths.brain_home(), 60)
-    name = b.out.strip() if b.rc == 0 else ""
-    return "" if name == "HEAD" else name
+def _origins(cwd: Path, runner: Runner) -> tuple[str, str, str]:
+    """(the branch the worktree ``cwd`` is on, its commit, its origin's owner/name), read before the session can change
+    them; '' for a detached head and for what cannot be read."""
+    from . import public
+
+    def git(*args: str) -> str:
+        r = runner(["git", "-C", str(cwd), *args], paths.brain_home(), 60)
+        return r.out.strip() if r.rc == 0 else ""
+    branch = git("rev-parse", "--abbrev-ref", "HEAD")
+    return ("" if branch == "HEAD" else branch, git("rev-parse", "HEAD"),
+            public.repo_slug(git("remote", "get-url", "origin")) or "")
 
 
 def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = default_runner,
@@ -755,7 +764,7 @@ def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = defa
     s = _Session(lot, st, path, out_dir, runner, say)
     s.run.spend = spend if spend is not None else s.run.spend
     s.run.clock = clock
-    s.run.branch = branch_of(s.cwd, runner)
+    s.run.branch, s.run.base, s.run.repo = _origins(s.cwd, runner)
     if live is not None:
         live["run"] = s.run
     argv = s.argv("--session-id", lot_prompt(lot, s.result))
@@ -920,6 +929,7 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
         row["sessions"] = [*row["sessions"], *([sid] if sid and sid not in row["sessions"] else [])]
         with contextlib.suppress(OSError):   # said when the lot's row is written, or at the end
             write_digest({**d, "lots": [*d["lots"], row]})
+    nightmark.the_run = True
     try:
         for lot in lots:
             live.clear()
@@ -933,6 +943,7 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
             d["lots"].append(_in_flight(live, d["stop"]["detail"]))
         raise
     finally:
+        nightmark.the_run = False
         ran = {r.get("id") for r in _states(d["lots"], "done", "checkpoint")}
         ran = [x for x in lots if x.get("id") in ran]
         if any(x in ran for x in lots_of(load_queue(aside=False))):   # another writer held the queue then: a lot left

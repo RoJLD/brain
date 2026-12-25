@@ -79,13 +79,15 @@ class Fake:
     def _other(self, argv):
         if argv[0] == "git":
             if "rev-parse" in argv:
-                return nq.Result(0, self.branch + "\n")
+                return nq.Result(0, (self.branch if "--abbrev-ref" in argv else "b" * 40) + "\n")
+            if "get-url" in argv:
+                return nq.Result(0, "https://github.com/Acme/lab.git\n")
             return nq.Result(1 if self.foreign & {a.split("^")[0] for a in argv} else 0)
         if argv[:3] == ["gh", "pr", "view"]:
             n = int(argv[3])
             info = {"number": n, "title": f"Lot change {n}", "headRefName": BRANCH,
                     "headRefOid": f"{n:040d}", "body": "", "files": [{"path": "packages/brain/src/brain/x.py"}],
-                    "state": "OPEN", "isDraft": False, **self.prs.get(n, {})}
+                    "state": "OPEN", "isDraft": False, "isCrossRepository": False, **self.prs.get(n, {})}
             return nq.Result(0, json.dumps(info))
         if argv[:3] == ["gh", "repo", "view"]:
             return nq.Result(0, json.dumps({"mergeCommitAllowed": True, "squashMergeAllowed": False}))
@@ -527,13 +529,22 @@ def test_a_crash_keeps_its_reason_beside_what_was_left_running(lots):
 
 
 @pytest.mark.skipif(not (os.name == "nt" or sys.platform.startswith("linux")), reason="the tree's processes, named")
-def test_a_turn_stopped_at_its_bound_names_the_tools_that_ran(tmp_path):
-    tool = "import time; time.sleep(60)"
-    code = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {tool!r}]); time.sleep(60)"
+def test_a_turn_stopped_at_its_bound_names_the_tools_that_ran(tmp_path, monkeypatch):
+    ready = tmp_path / "ready"
+    tool = f"import time; open({str(ready)!r}, 'w').close(); time.sleep(120)"
+    code = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {tool!r}]); time.sleep(120)"
     base = getattr(sys, "_base_executable", "") or sys.executable   # not a venv's launcher, which starts another
-    r = nq.default_runner([base, "-c", code], tmp_path, 4)
+
+    def bound(p, timeout):   # reached once the tool runs, however slow the machine
+        end = time.monotonic() + 90
+        while not ready.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        raise subprocess.TimeoutExpired("x", timeout)
+    monkeypatch.setattr(nq, "_wait", bound)
+    r = nq.default_runner([base, "-c", code], tmp_path, 60)
     assert r.timed_out and any("python" in name.lower() for name in r.left)
-    alone = nq.default_runner([base, "-c", tool], tmp_path, 2)
+    ready.unlink()
+    alone = nq.default_runner([base, "-c", tool], tmp_path, 60)
     assert alone.timed_out and alone.left == []   # the session itself is not something it left
 
 
@@ -1325,6 +1336,9 @@ def test_a_lot_that_takes_anothers_branch_does_not_make_its_pr_its_own(tmp_path)
     others = commit("theirs")
     git("checkout", "-q", "main")
     git("checkout", "-qb", BRANCH)
+    old = commit("before the night")
+    commit("prepared")
+    git("remote", "add", "origin", "https://github.com/acme/lab.git")
     (tmp_path / "b.md").write_text("# b\n", encoding="utf-8")
     nq.add(nq.make_lot("wi-a", str(wt), str(tmp_path / "b.md"), now=NOW))
     heads = {}
@@ -1336,13 +1350,18 @@ def test_a_lot_that_takes_anothers_branch_does_not_make_its_pr_its_own(tmp_path)
     def turn(argv):
         heads["own"] = commit("mine")
         git("checkout", "-q", "claude/other")
+        git("remote", "set-url", "origin", "https://github.com/acme/other.git")
         fake.prs = {11: {"headRefName": "claude/other", "headRefOid": others}, 12: {"headRefOid": heads["own"]},
-                    13: {"headRefOid": others}}   # 13: a branch of the lot's name, another's commit
-        return Fake(turns=[done(11, 12, 13)])(argv, None, 0)
+                    13: {"headRefOid": others},   # 13: a branch of the lot's name, another's commit
+                    14: {"headRefOid": heads["own"], "isCrossRepository": True}, 15: {"headRefOid": old}}
+        step = done(11, 12, 13, 14, 15)
+        step["result"]["prs"].append({"repo": "acme/other", "number": 12})
+        return Fake(turns=[step])(argv, None, 0)
     fake = RealGit(turns=[turn])
     d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
-    theirs, own, mixed = (g["why"] for g in d["lots"][0]["gate"])
+    theirs, own, mixed, fork, before, elsewhere = (g["why"] for g in d["lots"][0]["gate"])
     assert "not the lot's" in theirs and "not a commit of that branch" in mixed
+    assert "a fork's" in fork and "where that branch was" in before and "its repo acme/other is not" in elsewhere
     assert "not the lot's" not in own and "night.repos" in own
 
 
