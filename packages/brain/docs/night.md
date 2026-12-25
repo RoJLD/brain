@@ -57,7 +57,9 @@ lot's branch, commit, origin, git configuration, brief and changed files (by the
 SSH host's alias) is named by `gh repo view`. A lot on no branch, or whose origin still names no repo, does not run: which
 pull requests it merges could not be asked. Nor does a lot whose brief, worktree or git configuration changed since the night began, or that
 was made ready since: another lot's session may have done it. It stays queued, and the digest says why. So the second of
-two lots on one worktree is skipped. Another file that git ignores (a virtual environment, a build) is not compared.
+two lots on one worktree is skipped. A lot whose worktree has a
+submodule checked out does not run. Inside a folder that git ignores whole (a virtual environment, a build), nothing is
+compared.
 
 ## The night: the run
 

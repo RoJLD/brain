@@ -765,7 +765,7 @@ class Origins:
     def unwatched(self) -> str:
         """Why the night cannot tell which pull requests the lot merges, so does not run it ('' when it can)."""
         return "its worktree is on no branch, or git cannot read it" if not (self.branch and self.base) else \
-            "its worktree's status cannot be read" if self.files is None or self.config is None else \
+            "its worktree's status cannot be read, or a submodule is checked out in it" if self.files is None or self.config is None else \
             "its worktree's origin is not readable as a GitHub repo (its URL, then gh repo view)" if not self.repo else ""
 
 
@@ -787,10 +787,13 @@ def _sha(*parts: str | bytes) -> str:
 
 
 def _git_config(lot: dict, runner: Runner) -> str | None:
-    """git's configuration in the lot's worktree, in one hash, but its ``branch.`` and ``remote.`` keys: a push writes
-    them, for every worktree of the repo. It can name programs that git status runs (a filter): compared before it."""
-    said = _git(lot, runner)("config", "--list", "-z")
-    return None if said is None else _sha(*(x for x in said.split("\0") if not x.startswith(("branch.", "remote."))))
+    """git's configuration in the lot's worktree, in one hash, but what another lot's push and gh write there for every
+    worktree of the repo: the other branches' keys, and ``remote.*.gh-resolved``. It can name programs that git status
+    runs (a filter): compared before it."""
+    git = _git(lot, runner)
+    said, own = git("config", "--list", "-z"), f"branch.{git('rev-parse', '--abbrev-ref', 'HEAD')}."
+    return None if said is None else _sha(*(x for x in said.split("\0") if x.startswith(own) or not (
+        x.startswith("branch.") or x.split("\n")[0].endswith(".gh-resolved"))))
 
 
 # what a session loads from its folder, ignored by git or not
@@ -800,16 +803,27 @@ LOADED = ("CLAUDE*.md", ".mcp.json", ".claude/*.json", ".claude/*.md", *(f".clau
 
 def _files(lot: dict, git: Callable[..., "str | None"]) -> str | None:
     """The worktree's files that differ from its commit, untracked ones too, with those a session loads and what hides a
-    file from git, in one hash of their contents."""
+    file from git, in one hash of their contents; an ignored one by its size and time alone (a build, a virtual
+    environment as one folder). None when git cannot say, or when a submodule is checked out: its files are its own."""
     cwd = Path(lot["cwd"])
-    status, flags = git("status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"), \
-        git("ls-files", "-v")
+    staged = git("ls-files", "-s")
+    if staged is None or any((cwd / x.split("\t")[-1] / ".git").exists() for x in staged.splitlines()
+                             if x.startswith("160000 ")):
+        return None
+    status, flags = git("status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching",
+                        "--ignore-submodules=all"), git("ls-files", "-v")
     if status is None or flags is None:
         return None
-    names = {x[3:] for x in status.split("\0")} | {x for x in status.split("\0")}   # a rename's old name has no status
+    entries = status.split("\0")
+    names = {x[3:] for x in entries if not x.startswith("!! ")} | set(entries)   # a rename's old name has no status
     found = {cwd / n for n in names if n} | {f for pattern in LOADED for f in cwd.glob(pattern)}
     hidden = git("rev-parse", "--git-path", "info/exclude") or ""
-    said = [status, flags]
+    said = [status, flags, staged]
+    for x in entries:
+        with contextlib.suppress(OSError, ValueError):
+            if x.startswith("!! ") and (cwd / x[3:]).is_file():
+                now = (cwd / x[3:]).stat()
+                said.append(f"{x} {now.st_size} {now.st_mtime_ns}")
     for f in [*sorted(found), cwd / hidden]:
         with contextlib.suppress(OSError, ValueError):
             if f.is_file():

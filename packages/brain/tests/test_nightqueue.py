@@ -1008,13 +1008,40 @@ def test_a_filter_put_in_gits_configuration_never_runs(tmp_path):
     """git status runs a clean filter: the configuration is compared before any command that reads files."""
     lot, wt = _worktree(tmp_path)
     then = nq.read_origins([lot])["wi-real"]
-    subprocess.run(["git", "config", f"branch.{BRANCH}.remote", "origin"], cwd=wt, check=True)   # what git push -u writes
+    for key in ("branch.claude/another.remote", "remote.origin.gh-resolved"):   # what another lot's push and gh write
+        subprocess.run(["git", "config", key, "origin"], cwd=wt, check=True)
     assert nq._not_as_queued(lot, then, nq.default_runner) == ""
     ran = tmp_path / "ran"
     subprocess.run(["git", "config", "filter.x.clean", f"touch '{ran.as_posix()}'; cat"], cwd=wt, check=True)
     (wt / ".git" / "info" / "attributes").write_text("* filter=x\n", encoding="utf-8")
     (wt / "a.txt").write_text("three\n", encoding="utf-8")
     assert "git configuration changed" in nq._not_as_queued(lot, then, nq.default_runner) and not ran.exists()
+
+
+@pytest.mark.parametrize("key", ["remote.origin.pushurl", f"branch.{BRANCH}.pushRemote"])
+def test_a_push_sent_elsewhere_is_a_change(tmp_path, key):
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    subprocess.run(["git", "config", key, "https://example.org/x.git"], cwd=wt, check=True)
+    assert "git configuration changed" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_folder_that_ignores_itself_is_seen(tmp_path):
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    (wt / "sub").mkdir()
+    (wt / "sub" / ".gitignore").write_text("*\n", encoding="utf-8")
+    (wt / "sub" / "planted.py").write_text("x\n", encoding="utf-8")
+    assert "its worktree changed" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_worktree_with_a_submodule_checked_out_is_not_watched(tmp_path):
+    lot, wt = _worktree(tmp_path)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{head},mod"], cwd=wt, check=True)
+    assert nq.read_origins([lot])["wi-real"].unwatched() == ""   # not checked out: nothing there
+    (wt / "mod" / ".git").mkdir(parents=True)
+    assert "submodule" in nq.read_origins([lot])["wi-real"].unwatched()
 
 
 def test_the_plan_says_a_lot_that_the_night_cannot_watch(lots):
