@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from . import crossstore, graph, links, notes, records, waves
 
@@ -47,15 +47,21 @@ def memoized(cache: dict):
 
 def load(root: Path, store: Path):
     """The store's graph, with the other stores' nodes its edges name (from :func:`memoized`'s cache when one is
-    given and holds it)."""
-    from research_graph.loader import ValidationError, load_store
+    given and holds it). An edge whose end is in no store is left out, counted and named on stderr, once per load
+    (research_graph's load_lenient); brain check still refuses the store."""
+    import sys
+
+    from research_graph.loader import ValidationError, left_out_note, load_lenient
     key = (str(root), str(store))
     if _memo is not None and key in _memo:
         return _memo[key]
     try:
-        g = load_store(store, foreign=crossstore.foreign_nodes(root, store))
+        g = load_lenient(store, foreign=crossstore.foreign_nodes(root, store))
     except ValidationError as exc:
         raise ReadError(f"{store}: does not load: {'; '.join(exc.errors[:3])} (brain check says why)") from None
+    note = left_out_note(g, store)
+    if note:
+        print(f"brain: {note}", file=sys.stderr)
     if _memo is not None:
         _memo[key] = g
     return g
@@ -334,20 +340,55 @@ def _node_entry(stores: list[Path], ref: str):
     return None
 
 
+def inside(root: Path, rel: str) -> Path | None:
+    """The file ``rel`` names under ``root``, its links and ``..`` parts followed: the path that was checked, no link
+    left in it, so it is the one to open. None when it leads out of the root. A path with a root, a drive or a share is
+    refused by its text, on every system, and never followed: joined to ``root`` it would replace it, and a share would
+    be asked for."""
+    text = PureWindowsPath(rel)   # reads /x, \\x, C:x, C:/x and //host/share as Windows does, on a POSIX system too
+    if text.drive or text.root:
+        return None
+    try:
+        path = (root / rel).resolve()
+        return path if path.is_relative_to(root.resolve()) else None
+    except (OSError, ValueError, RuntimeError):   # a name the system refuses, a loop of links
+        return None
+
+
+def _in_project(root: Path, ref: str, rel: str) -> Path:
+    """:func:`inside`, else a ReadError that says the same whether a file is there or not."""
+    _not_the_owners(ref, rel)
+    path = inside(root, rel)
+    if path is None:
+        raise ReadError(f"{ref}: no such file in the project")
+    return path
+
+
+def _not_the_owners(ref: str, path, root: Path | None = None) -> None:
+    """A ReadError when ``path`` is the owner's card or in their dossier: as it is written, and with ``root`` by its
+    links too (brain.owner.holds)."""
+    from . import owner
+    if owner.holds(path, root) if root else owner.named(path):
+        raise ReadError(f"{ref}: the owner's card and dossier are no spec: brain owner show (docs/owner.md)")
+
+
 def spec_file(root: Path, stores: list[Path], ref: str) -> tuple[Path, str]:
     """(the spec's file, the section a Doc id names) of a Spec or Doc node id, a Doc id (doc:<repo>:<path>::<key>)
-    or a path."""
+    or a path. An id and a relative path stay in the project (:func:`inside`); a full path, or one with a ``..`` part,
+    is read as it is: a person types it in a terminal, and brain mcp serve refuses both (brain.mcpserver.spec_ref)."""
     m = DOC_ID.match(ref)
     if m:
-        return root / m.group(1), m.group(2) or ""
+        return _in_project(root, ref, m.group(1)), m.group(2) or ""
     hit = _node_entry(stores, ref)
     if hit:
         anchor = str(hit[1].get("anchor") or "")
         if not anchor:
             raise ReadError(f"{ref}: a {hit[1].get('type')} with no anchor (no file to read)")
-        return root / anchor.split("#", 1)[0], ""
-    path = Path(ref) if Path(ref).is_absolute() else root / ref
-    if path.is_file():
+        return _in_project(root, ref, anchor.split("#", 1)[0]), ""
+    _not_the_owners(ref, ref)
+    typed = Path(ref)
+    path = root / typed if typed.is_absolute() or ".." in typed.parts else inside(root, ref)
+    if path is not None and path.is_file():
         return path, ""
     raise ReadError(f"{ref}: no Spec or Doc node of the project's stores, and no such file")
 
@@ -393,10 +434,13 @@ def spec_show(root: Path, stores: list[Path], ref: str, sec: str = "", toc: bool
     """{file, section, title, text, toc}: the whole spec, its section ``sec`` (or the one a Doc id names), or with
     ``toc`` its headings only."""
     path, from_id = spec_file(root, stores, ref)
+    _not_the_owners(ref, path, root)
     if not path.is_file():
         raise ReadError(f"{ref}: {path} is not on this machine")
     text = notes.read(path)[0]
-    out = {"file": _rel(root, path), "section": "", "title": "", "text": "", "toc": []}
+    real = root.resolve()   # inside gives a path with its links followed, the root's too
+    out = {"file": _rel(real if path.is_relative_to(real) else root, path), "section": "", "title": "", "text": "",
+           "toc": []}
     if toc:
         out["toc"] = headings(text)
         return out

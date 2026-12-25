@@ -64,6 +64,13 @@ still written, so that the root's check stays green after the sync: the render o
 A store that does not load for another reason only (an edge to an alias of its own node, an unknown edge type, a YAML
 error, a missing file) is synced as before, and its check says why.
 
+An id that only a worktree's own stores hold is not a partial machine's case. In a linked worktree of a registered
+checkout (the one writer of the views runs in one, at origin's tip), the stores of the projects registered at that
+checkout are read in the worktree, at its commit (`brain.projects.seen_from`), not from the main checkout, which lags
+behind it until it is pulled: an edge to a spec the tip added resolves there, and only the absent projects' ids are
+left to the rules above (an engine that read the main checkout's copies there called such an edge an « unknown
+target », the store's sync failed, and `brain views --write --commit` committed nothing).
+
 ## A repo whose checkout is not here: its previous links kept
 
 The links graph (`brain.links`, `notes/graph/{nodes,edges}/_generated_links.yaml`) holds the Doc, Test and Workflow
@@ -129,7 +136,8 @@ plan     2 to clone: brain projects clone --apply clones them (git clone, each o
 ```
 
 - **What is planned**: each project the registry loads (never one the brain only reads, a tombstone, a mount or the
-  notes home), or `--project`'s alone: its root, then its `repos:`. A production checkout (`production:`) is where a
+  notes home), or `--project`'s alone; when the machine's entry names its projects (`hosts.<machine>.projects`), those
+  and the registry's own alone, said in a `projects` line. For each: its root, then its `repos:`. A production checkout (`production:`) is where a
   service runs, a placement rather than a clone: it is not planned.
 - **here**: a folder is at the path. It is left alone, whatever it holds (a checkout on another branch, a shallow
   clone, a plain folder): the command never pulls, switches or replaces.
@@ -151,8 +159,8 @@ plan     2 to clone: brain projects clone --apply clones them (git clone, each o
 - **Credentials**: the command types none and stores none; the clone uses git's own (an SSH key, a credential
   helper, a token the owner set). A machine that should reach only some repos holds a credential limited to them.
 
-The machine's other declarations (its role, the projects it holds, its harnesses) are added to the same `hosts` entry
-by the launch's own commands; until then the plan covers the whole registry, or `--project`'s.
+The machine's other declarations (the projects it holds, its harnesses, its schedules) sit in the same `hosts` entry,
+its recipe: `brain launch` settles the machine from it, these clones included ([launch.md](launch.md), « Stage 2 »).
 
 ## What this does not decide
 

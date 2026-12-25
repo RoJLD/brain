@@ -137,10 +137,11 @@ OPTIONAL_HOOKS = {"readhint.sh": ("hints", "read"),
 
 
 def _own_config(src: neutral.Source) -> dict:
-    """This brain's config.json (not another brain's found above it), {} when it has none."""
+    """This brain's config.json as this checkout holds it (not another brain's found above it, nor its main
+    checkout's), {} when it has none."""
     from . import config
-    cfg = config.load(src.root)
-    return cfg.data if cfg.file is not None and cfg.root.resolve() == src.root.resolve() else {}
+    cfg = config.own(src.root)
+    return cfg.data if cfg else {}
 
 
 def _opted_in(data: dict, keys: tuple[str, ...]) -> bool:
@@ -173,10 +174,7 @@ def claude_hooks_json(text: str, src: neutral.Source) -> str:
 def _claude_names(src: neutral.Source) -> tuple[str, dict[str, str]]:
     """(the marketplace's name, {pack id: plugin name}): config.json adapters.claude names the marketplace and the core
     plugin, packs.yaml the others (its own names when config.json has none)."""
-    from . import config
-    cfg = config.load(src.root)
-    mine = cfg.file is not None and cfg.root.resolve() == src.root.resolve()   # this brain's config.json, not another
-    claude = ((cfg.data.get("adapters") or {}).get("claude") or {}) if mine else {}
+    claude = (_own_config(src).get("adapters") or {}).get("claude") or {}
     market = str(claude.get("marketplace") or src.marketplace.get("name") or "")
     names = {}
     for p in src.packs:
@@ -187,11 +185,7 @@ def _claude_names(src: neutral.Source) -> tuple[str, dict[str, str]]:
 def name_errors(src: neutral.Source) -> list[str]:
     """packs.yaml's Claude names against config.json adapters.claude (the installer, the guards and the linter read
     config.json): one name each."""
-    from . import config
-    cfg = config.load(src.root)
-    if cfg.file is None or cfg.root.resolve() != src.root.resolve():
-        return []
-    claude = (cfg.data.get("adapters") or {}).get("claude") or {}
+    claude = (_own_config(src).get("adapters") or {}).get("claude") or {}
     out = []
     if claude.get("marketplace") and src.marketplace.get("name") not in (None, claude["marketplace"]):
         out.append(f"{neutral.PACKS}: marketplace.name {src.marketplace['name']!r}, config.json adapters.claude "

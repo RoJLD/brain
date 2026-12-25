@@ -26,6 +26,18 @@ Two writers, both zero-token hooks (``capture.sh``):
 Only the session's own recorded processes are stopped, never another session's or the owner's (the ADR). The file is
 the record the performance observatory's sampler reads (wi-brain-perf-observatory) and that the session's master may
 use to stop the same ids. Format: docs/formats.md « Truth-local files » (``sessions/<id>.background.jsonl``).
+
+**awaited** (wi-brain-background-wait) says what a session whose turn has ended still waits for: a command, an agent, a
+workflow or a monitor it left to the background, since when, and how long the same kind took it before. Its
+transcript alone says it, zero token: the launch in the tool's result, the end in the task's notification (one that
+carries a ``<status>``; a monitor's event does not, and one is over once its own time limit has passed), which a quick command's launch may follow, or in a TaskStop. The record above cannot: it holds a command's
+start, never an agent, and no end. An agent written to after its end runs again. What the session's process took with it
+is not awaited: the session ended or started again since (its SessionStart hook, the ledger's events), the machine did, the
+reaper stopped the task, or its recorded process is gone. On Windows, where no process is recorded, a session that crashed
+says nothing of it: its tasks read as awaited until it starts again, or a day has gone.
+
+What is shown of a command are words of a closed vocabulary (:func:`_shown`): the programs it runs, their subcommands, and
+the names of the script files it runs.
 """
 
 from __future__ import annotations
@@ -35,12 +47,14 @@ import os
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
-from . import paths, secretscan
+from . import paths, secretscan, shellread
 
 SUFFIX = ".background.jsonl"
 V = 1                 # each line's v
@@ -51,6 +65,9 @@ LSOF_S = 2.0          # lsof's own deadline, where /proc is not there (the recor
 PS_S = 0.5            # each ps call's, where /proc is not there (the reaper runs inside SessionEnd's 2 s)
 PLAN_S = 1.0          # the reaper plans this long at most, then stops what it found: the hook has 2 s
 SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")   # a session id as a file name, never a path
+WAIT_READ = 16 * 1024 * 1024   # how far back a transcript is read for a launch, and for the earlier runs of its kind
+WAIT_S = 24 * 3600.0           # a session silent for longer than this waits for nothing: its transcript is not read
+WHAT_MAX = 80                  # an awaited command's characters shown
 
 
 def file_for(session_id: str) -> Path | None:
@@ -272,6 +289,312 @@ def read(session_id: str) -> list[dict]:
         if isinstance(rec, dict):
             out.append(rec)
     return out
+
+
+# --- awaited: what a session's transcript says it still waits for ---------------------------------------------------
+
+_LAUNCH = (b"ackgroundTaskId", b"async_launched", b'"agentId"', b'"Monitor"')   # a result that names a task
+_MARKS = (*_LAUNCH, b"<task-notification>", b'"TaskStop"', b'"KillShell"', b'"SendMessage"', b'"SessionStart"')
+_QUOTED_RE = re.compile(r"<(summary|event|result)>.*?(?:</\1>|\Z)", re.S)   # what a notification quotes: never read
+# a notification's own head: its task, then its status, never what its result or its event quotes
+_NOTE_RE = re.compile(r"<task-notification>\s*<task-id>([^<]+)</task-id>(?:\s*<(?!status>|summary>|event>|result>)[a-z-]+>"
+                      r"[^<]*</[a-z-]+>)*\s*<status>(\w+)</status>")
+# a secret's name in a description, inside an identifier too (DB_PASSWORD, accessToken), or a word shaped like a secret:
+# what stands beside the name may be its value. « Tokens » alone are most often a model's; « key » needs its own word.
+_SECRET_NAME_RE = re.compile(
+    r"password|passwd|passphrase|passcode|passkey|pwd|pgpass|mots?[ _-]?de[ _-]?passe|jeton|secret|credential|bearer|"
+    r"token(?!i[sz])(?!s(?![a-z])(?!\s*[=:]))|(?:api|private|access|ssh|signing|master|encryption|host|deploy)[ _-]?key|"
+    r"(?<![^\W_])(?:mdp|keys?|cl[ée]s?|pw|creds?)(?![^\W_])|_pass(?![a-z])|pass\s*=|"
+    r"(?<![^\W_])(?:pass|otp|pin)(?:\s*[:=]|\s+(?:is|est)\b|\s+\d{4})|\bpass\s+(?=\S*[a-z])(?=\S*\d)\S{6}|://[^/\s]*@|\b(?=\w*\d)(?=\w*[a-z])\w{16,}|"
+    r"(?<![\w/.-])[\w.-]+:(?=\S*(?:\d[a-z]|[a-z]\d))[^\s/:]{8,}", re.I)   # name:value, letters and digits mixed
+SAID_MAX = 400          # a description's characters read: 80 are shown, and a secret across that cut is whole here
+CLOCK_S = 300.0         # a task launched this little before the machine's start may be after it: its clock was set
+NOTES_MAX = 64 * 1024   # a notification's characters read: its head comes first
+SPREAD = 3   # the earlier runs of a kind whose longest took this many times the shortest: a range is said, no usual time
+_NEW_PROCESS = ("startup", "resume", "fork")   # a SessionStart that is another process; a compaction or a /clear is not
+
+
+# What an awaited command shows is words of a closed vocabulary (the programs, their subcommands) and script files' names,
+# whatever the shell makes of the line: a word that is not one of them is never printed, so no way of writing a password,
+# a token, a header or a URL can show it. And only where the command runs them: a folder's name, an option's value or a
+# file read is no program.
+PROGRAMS = frozenset("""ansible aws az bash biome black brain bun cargo claude cmake conda copy cp ctest curl deno docker
+    dotnet du duckdb eslint ffmpeg find gcloud gh git go gradle gunzip gzip helm hugo java jest jq just kubectl lsof make mv mvn
+    mypy mysql mysqldump next node nox npm npx openssl perl pg_dump pip playwright pnpm podman poetry powershell pre-commit
+    prettier psql pwsh py pyright pytest python python3 rclone redis-cli restic robocopy rsync ruby ruff rustc scp sh sleep sops
+    sqlite3 ssh sshpass start-sleep tar terraform tesseract tox tsc tsx unzip uv uvicorn uvx vault vite vitest wget xargs yarn
+    zip zsh""".split())
+FILTERS = frozenset("awk cat cut findstr grep head less ls rg sed select-string sort tail tee tr uniq wc".split())
+SUBCOMMANDS = frozenset("""add all api apply audit bench build cache check checks ci claim clean clone close comment commit
+    compose create dev digest docs down e2e exec export fetch fmt format gate get health import index init install integration
+    issue item lint list log logs login logout merge night plan pr preview pull push rebase refresh release render rerun restore
+    review run scan serve sessions ship show src start status stop submodule sync tag test tests train typecheck unit up update
+    usage vet view views watch workflow worktree branch checkout config decision diff handover journal ls-files ls-remote
+    merge-base msg next queue reset rev-parse stash switch""".split())
+INTERPRETERS = frozenset("bash bun deno node perl powershell pwsh py python python3 ruby sh tsx zsh pytest".split())   # they run a file
+LAUNCHERS = frozenset("npx uvx".split())        # they run the program they name; so do `uv run` and its like
+RUNNERS = frozenset("uv poetry npm pnpm yarn bun".split())
+# the options stepped over to reach what a program is told to do, those that take a value and those that do not; any
+# other one ends what is shown: the word after it may be its value
+VALUED = {"git": ("-c",), "gh": ("-r", "--repo"), "brain": ("--project", "--root", "--store"), "docker": ("-f", "--context"),
+          "npm": ("--prefix",), "pnpm": ("-c", "--dir", "--filter"), "python": ("-w", "-x"), "pytest": ("-n",),
+          "powershell": ("-executionpolicy",), "pwsh": ("-executionpolicy",)}
+FLAGS = frozenset("-u -b -i -e -l -q -v -vv -s -x -eu -ex -file -noprofile -noninteractive -nologo".split())
+A_COMMAND = "a command"        # one of which nothing may be shown
+_SCRIPT_RE = re.compile(r"[\w][\w.-]{0,40}\.(?:py|sh|ps1|js|mjs|cjs|ts|cmd|bat)")
+_NUMBER_RE = re.compile(r"[\d.]+[smhd]?")
+READ_MAX = 60_000              # a command's characters read
+
+
+def _past(name: str, args: list[str]) -> list[str]:
+    """``args`` past the program's known options (:data:`VALUED`, :data:`FLAGS`), up to the first other word."""
+    valued = VALUED.get("python" if name.startswith("py") and name != "pytest" else name, ())
+    while args and (args[0].lower() in valued or name in INTERPRETERS and args[0].lower() in FLAGS):
+        args = args[2 if args[0].lower() in valued else 1:]
+    return args
+
+
+def _line(words: list[str]) -> list[str]:
+    """What one simple command runs, in known words: its program, then the known words that say what it does; the name of
+    a script file where one runs; [] when its program is not known."""
+    file, name = re.split(r"[\\/]", words[0])[-1], shellread.name_of(words[0])
+    if _SCRIPT_RE.fullmatch(file):
+        return [file]
+    if name not in PROGRAMS or name in FILTERS:
+        return [name] if name in FILTERS else []
+    said, args = [name], _past(name, words[1:])
+    if name.startswith("py") and args[:1] == ["-m"]:
+        said, args = [name, "-m"], args[1:]
+        return said + (_line(args) if args and args[0].lower() in PROGRAMS else [a for a in args[:1] if a in SUBCOMMANDS])
+    if name in LAUNCHERS:
+        return said + (_line(args) if args else [])
+    while args and args[0].lower() in SUBCOMMANDS:
+        said.append(args[0].lower())
+        args = args[1:]
+        if name in RUNNERS and said[-1] in ("run", "exec"):
+            ran = shellread.runs(shellread.without(args, shellread.RUN_VALUED))
+            if ran and (inner := _line(ran)):
+                return said + inner
+    file = re.split(r"[\\/]", args[0])[-1] if args and name in INTERPRETERS else ""
+    return said + ([file] if _SCRIPT_RE.fullmatch(file) else [])
+
+
+def _shown(command: str, powershell: bool = False) -> str:
+    """What a command runs: ``python -m pytest tests``, ``uv run pytest``, ``psql``, ``run.sh``, the filters of a pipe left
+    out; :data:`A_COMMAND` when none of its programs is known."""
+    said = [w for w in map(_line, shellread.ran(str(command)[:READ_MAX], powershell)[0]) if w]
+    said = [w for w in said if w[0] not in FILTERS] or said
+    return _cut(", ".join(dict.fromkeys(" ".join(w) for w in said))) or A_COMMAND
+
+
+def _like(command: str, powershell: bool = False) -> list[str]:
+    """What the runs of one kind of command share: its words without its options, its numbers (but a sleep's) and the
+    folders it goes to (``pytest tests``, with -q or -n 4); the whole of one that carries a text (a here-document).
+    Compared here, never shown nor written: they hold what the command holds."""
+    out = [w for words in shellread.ran(str(command)[:READ_MAX], powershell)[0] if words[0] not in ("cd", "pushd", "Set-Location")
+           for w in words if not w.startswith("-") and (words[0].lower().endswith("sleep") or not _NUMBER_RE.fullmatch(w))]
+    return [*out, str(command)] if re.search(r"<<|@['\"]\s*\n", str(command)) else out
+
+
+def _cut(text: str) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= WHAT_MAX else text[:WHAT_MAX - 1].rstrip() + "…"
+
+
+def _said(text: str, kind: str) -> str:
+    """A description its author wrote (an agent's, a monitor's), on one line, secrets out; ``kind`` alone when it says a
+    secret's name beside something."""
+    text = " ".join(str(text)[:SAID_MAX].split())
+    return kind if _SECRET_NAME_RE.search(text) else _cut(secretscan.clean_text(text)[0]) or kind
+
+
+def _launched(name: str, inp: dict, res: dict) -> dict | None:
+    """The task a call's result says it launched: {task, kind, what, like}, ``like`` what the earlier runs of the same
+    kind share (:func:`_like`, the agent's type, the workflow's name); None for any other call."""
+    from .usage_shell import SHELL_TOOLS
+    if name in SHELL_TOOLS and res.get("backgroundTaskId"):
+        cmd, its = str(inp.get("command") or ""), name == "PowerShell"
+        return {"task": str(res["backgroundTaskId"]), "kind": "command", "what": _shown(cmd, its), "like": _like(cmd, its)}
+    if name == "Monitor" and res.get("taskId"):
+        what = _said(inp["description"], "a monitor") if inp.get("description") else _shown(inp.get("command") or "")
+        limit = res.get("timeoutMs") if not res.get("persistent") else None   # over then, and no status says so
+        return {"task": str(res["taskId"]), "kind": "monitor", "what": what, "like": [],
+                **({"limit_s": limit / 1000} if isinstance(limit, (int, float)) else {})}
+    ran = res.get("status") == "completed" and name in ("Agent", "Task")   # in the foreground: a message may resume it
+    if res.get("status") != "async_launched" and not ran:
+        return None
+    if res.get("agentId"):
+        kind = str(inp.get("subagent_type") or "agent")
+        return {"task": str(res["agentId"]), "kind": "agent", "like": [kind], "name": str(inp.get("name") or ""),
+                "what": _said(f"{kind}: {inp.get('description') or res.get('description') or ''}".rstrip(": "), kind),
+                **({"status": "foreground"} if ran else {})}
+    flow = str(res.get("workflowName") or inp.get("name") or "")
+    return {"task": str(res["taskId"]), "kind": "workflow", "what": _said(flow, "a workflow"),
+            "like": [flow] if flow else []} if res.get("taskId") and not ran else None
+
+
+def _notes(rec: dict) -> list[tuple[str, str]]:
+    """(task, status) of each notification a record brings of a task that ended: queued while the session worked, or
+    its next prompt; never a text that quotes one."""
+    if rec.get("type") == "queue-operation":
+        text = rec.get("content") if rec.get("operation") == "enqueue" else ""
+    else:
+        origin, msg = rec.get("origin"), rec.get("message")
+        said = rec.get("type") == "user" and isinstance(origin, dict) and origin.get("kind") == "task-notification"
+        text = msg.get("content") if said and isinstance(msg, dict) else ""
+    if not isinstance(text, str) or not text.lstrip().startswith("<task-notification>"):
+        return []
+    head = _NOTE_RE.match(_QUOTED_RE.sub("", text.lstrip()[:NOTES_MAX]))   # its own, the first: one it quotes ends nothing
+    return [head.groups()] if head else []
+
+
+def runs(records: list[dict]) -> list[dict]:
+    """Every background task the records launched, in order: {task, kind, what, like, at, end, status}, ``end`` '' for
+    one whose end they do not hold."""
+    from .sessionwork import blocks
+    calls: dict[str, tuple[str, dict]] = {}
+    out: list[dict] = []
+    early: dict[str, tuple[str, str]] = {}   # a task notified before its launch's record: a command done at once
+    at = ""
+
+    def close(task: str, status: str) -> None:
+        for r in out:
+            if not r["end"] and task and task in (r["task"], r.get("name")):
+                r.update(end=at, status=status)
+
+    def answered(name: str, inp: dict, res: dict) -> None:
+        if name in ("TaskStop", "KillShell"):
+            for task in {str(d.get(k) or "") for d in (res, inp) for k in ("task_id", "shell_id")}:
+                close(task, "stopped")
+        elif name == "SendMessage" and res.get("success") is not False:
+            old = next((r for r in reversed(out) if r["kind"] == "agent" and inp.get("to")
+                        and inp["to"] in (r["task"], r.get("name"))), None)
+            if old and old["end"]:   # an agent written to after its end runs again
+                done = bool(res.get("inlineHandback"))   # it has answered already, in the call's own result
+                out.append({**old, "at": at, "end": at if done else "", "status": "answered" if done else ""})
+        elif new := _launched(name, inp, res):
+            end, status = early.pop(new["task"], (at, new["status"]) if new.get("status") else ("", ""))
+            out.append({**new, "at": at, "end": end, "status": status})
+
+    for rec in records:
+        at = str(rec.get("timestamp") or at)
+        hook = rec.get("attachment") if isinstance(rec.get("attachment"), dict) else {}
+        if hook.get("hookEvent") == "SessionStart" and str(hook.get("hookName")).split(":")[-1] in _NEW_PROCESS:
+            for r in out:
+                if not r["end"] and r["at"][:19] <= at[:19]:   # an async hook's record may be written an hour late
+                    r.update(end=at, status="gone")
+        for task, status in _notes(rec):
+            if not any(r["task"] == task for r in out):
+                early[task] = (at, status)
+            close(task, status)
+        for b in blocks(rec):
+            if b.get("type") == "tool_use":
+                inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                calls[str(b.get("id"))] = (str(b.get("name")), inp)
+            elif b.get("type") == "tool_result" and not b.get("is_error"):
+                res = rec.get("toolUseResult")
+                answered(*calls.get(str(b.get("tool_use_id")), ("", {})), res if isinstance(res, dict) else {})
+    return out
+
+
+def _seconds(start: str, end: str) -> float:
+    from . import transcript
+    a, b = ((t if t.tzinfo else t.replace(tzinfo=timezone.utc)) if t else None
+            for t in map(transcript.parse_ts, (start, end)))
+    return max(0.0, (b - a).total_seconds()) if a and b else 0.0
+
+
+def _process_ended(session_id: str, now: float | None = None) -> str:
+    """When the session's process last ended or another one took it up, by the ledger's events ('' when it did not)."""
+    from . import sessions
+    return max((str(e.get("at") or "") for e in sessions._session_events(time.time() if now is None else now)
+                if e["session_id"] == session_id and (e.get("event") == "session_end"
+                                                      or e.get("source") in _NEW_PROCESS)), default="")
+
+
+def _booted(now: float) -> float:
+    """When this machine started, 0 when unknown: what ran before it is gone, whatever no notification said."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            ticks = ctypes.windll.kernel32.GetTickCount64
+            ticks.restype = ctypes.c_ulonglong
+            return now - ticks() / 1000
+        return now - float(Path("/proc/uptime").read_text(encoding="ascii").split()[0])
+    except (OSError, ValueError, IndexError, AttributeError):
+        return 0.0
+
+
+def _lost(rec: dict) -> bool:
+    """A recorded process that is gone: another boot's, not alive, or its pid another process's since. A start that
+    cannot be read says nothing."""
+    pid, boot = rec.get("pid"), boot_id()
+    if sys.platform == "win32" or not isinstance(pid, int) or not 1 < pid < 2 ** 31:   # no pid is recorded there
+        return False
+    if rec.get("boot") and boot and rec["boot"] != boot or not alive(pid):
+        return True
+    start = start_of(pid)
+    return bool(start and rec.get("start") and start != rec["start"])
+
+
+def _over(session_id: str, now: float) -> tuple[str, set[str]]:
+    """(the time before which every task of the session is over, the tasks whose own record says they are): its process
+    ended or started again, or the machine did (:data:`CLOCK_S` before its start, a clock being set meanwhile); the
+    reaper stopped the task, or its recorded process is gone."""
+    booted = _booted(now) - CLOCK_S
+    boot = datetime.fromtimestamp(booted, timezone.utc).isoformat()[:19] if booted > 0 else ""
+    recs = read(session_id)
+    return max(_process_ended(session_id, now)[:19], boot), {
+        str(r.get("task")) for r in recs if r.get("event") == "stopped" or r.get("event") == "started" and _lost(r)}
+
+
+def awaited(session_id: str, now: float | None = None, most: int = WAIT_READ) -> list[dict]:
+    """What the session's background tasks still run, the oldest first: [{task, kind, what, since, for_s}], and
+    ``usual_s``, ``range_s`` and ``runs`` (the median, the shortest and longest, of how many) once a task of the same kind
+    has completed in it. Read of a session whose turn has ended; [] without a transcript here, or when it was last
+    written over :data:`WAIT_S` ago. Its last ``most`` bytes are read: a task launched before them is not seen."""
+    f = paths.find_transcript(session_id) if session_id else None
+    try:
+        if f is None or (time.time() if now is None else now) - f.stat().st_mtime > WAIT_S:
+            return []
+    except OSError:
+        return []
+    from . import sessionwork
+    every = runs(sessionwork.with_calls(sessionwork.lines_back(f, most=most), _MARKS))
+    left = [r for r in every if not r["end"]]
+    if left:
+        since, gone = _over(session_id, time.time() if now is None else now)
+        left = [r for r in left if r["at"][:19] > since and r["task"] not in gone]
+    at = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).isoformat()
+    left = [r for r in left if _seconds(r["at"], at) <= r.get("limit_s", float("inf"))]
+    out = []
+    for r in left:
+        took = [s for x in every if r["like"] and x["status"] == "completed"
+                and (x["kind"], x["like"]) == (r["kind"], r["like"]) and (s := _seconds(x["at"], x["end"])) > 0]
+        out.append({"task": r["task"], "kind": r["kind"], "what": r["what"], "since": r["at"],
+                    "for_s": int(_seconds(r["at"], at)),
+                    **({"usual_s": int(statistics.median(took)), "range_s": [int(min(took)), int(max(took))],
+                        "runs": len(took)} if took else {})})
+    return out
+
+
+def shown_state(r: dict) -> str:
+    """A session's state as brain sessions prints it: ``waiting`` for an idle one with a background task awaited (its
+    row's ``background``), whose ``state`` stays idle for the programs that read it."""
+    return "waiting" if r.get("background") else r["state"]
+
+
+def wait_text(w: dict) -> str:
+    """An awaited task in words: ``command `pytest tests`, since 14:02 UTC (12 min; usually 15 min, 3 runs)``."""
+    from .cockpit import ago
+    usual = ""
+    if w.get("runs"):
+        low, high = w["range_s"]
+        usual = f"; {ago(high)} the time before" if w["runs"] == 1 else \
+            f"; {ago(low)} to {ago(high)} before, {w['runs']} runs" if high > SPREAD * low else \
+            f"; usually {ago(w['usual_s'])}, {w['runs']} runs"
+    what = f"`{w['what']}`" if w["kind"] == "command" else w["what"]
+    return f"{w['kind']} {what}, since {w['since'][11:16]} UTC ({ago(w['for_s'])}{usual})"
 
 
 # --- reap ----------------------------------------------------------------------------------------------------------

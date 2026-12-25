@@ -9,7 +9,7 @@ Your brain is yours: it lives in a folder and a git repo of your own, in your ow
 sends nothing anywhere (no telemetry, no account); its machine-local state lives in `~/.brain`. You hold your own keys.
 
 Read this page at the tag you install, `https://github.com/RoJLD/brain/blob/<tag>/docs/install.md` (for instance
-[`blob/v0.12.0`](https://github.com/RoJLD/brain/blob/v0.12.0/docs/install.md)): `main` may already describe commands
+[`blob/v0.12.1`](https://github.com/RoJLD/brain/blob/v0.12.1/docs/install.md)): `main` may already describe commands
 that your tag does not have.
 
 ## Windows
@@ -18,26 +18,33 @@ that your tag does not have.
 
 | Tool | Why | Install |
 |---|---|---|
-| Python 3.10 or later | the `brain` command | `winget install Python.Python.3.12`, or python.org (tick *Add python.exe to PATH*) |
+| Python 3.10 or later | the `brain` command | `winget install Python.Python.3.12`, or python.org (tick *Add python.exe to PATH*), or uv's: `uv python install 3.12` |
 | Git for Windows | your brain is a git repo; its bash runs the Claude Code hooks | `winget install Git.Git` |
 | Claude Code (optional) | the rules injected into each session, the guards | see Anthropic's Claude Code docs |
 
 Open a new PowerShell window afterwards, and check:
 
 ```powershell
-py -3 --version        # Python 3.10 or later
+python --version       # Python 3.10 or later; with uv: uv python find 3.12
 git --version
 ```
+
+The installer asks each Python its version and takes the first that is 3.10 or later and can make a venv: `-Python <path>` when you give
+one, else the `python` and `python3` on the PATH, uv's (`uv python find`, uv itself on the PATH or in `~\.local\bin`),
+then those the `py` launcher lists. Its plan names the one it took and where it found it (`create   venv ... (from
+Python 3.12.13, uv: ...)`) and says each one it passed over (`skip ...`). A Python only uv installed is enough: it need
+not be on the PATH, and `py -3.12` need not start it (uv registers it under a tag of its own,
+`py -V:Astral/CPython3.12.13`). Keep it installed afterwards: the venv runs on it (`uv python uninstall` would break it).
 
 ### 2. The brain command
 
 The installer makes a venv of its own in `~/.brain\venv` (where the hooks look for it), copies the `brain` launcher
 into `~/.brain\bin` and adds that folder alone to your user PATH. It prints a plan first; `-Apply` does it. Run it
-from the tag you were given (here v0.12.0), then put the clone back on its default branch:
+from the tag you were given (here v0.12.1), then put the clone back on its default branch:
 
 ```powershell
 git clone https://github.com/RoJLD/brain.git "$HOME\brain"
-git -C "$HOME\brain" switch --detach v0.12.0
+git -C "$HOME\brain" switch --detach v0.12.1
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain\packages\brain\installer\install.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\brain\packages\brain\installer\install.ps1" -Apply
 git -C "$HOME\brain" switch -
@@ -57,14 +64,14 @@ the extras it wants in the same run: the default profile's is `tui`, the cockpit
 installs none). Open a new PowerShell window, then:
 
 ```powershell
-brain --version        # brain 0.12.0
+brain --version        # brain 0.12.1
 ```
 
 Without the installer, the same by hand (the venv must be `~/.brain\venv` for the hooks to find it):
 
 ```powershell
-py -3 -m venv "$HOME\.brain\venv"
-& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.12.0#subdirectory=packages/brain"
+python -m venv "$HOME\.brain\venv"        # with uv's Python: & (uv python find 3.12) -m venv "$HOME\.brain\venv"
+& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.12.1#subdirectory=packages/brain"
 & "$HOME\.brain\venv\Scripts\brain.exe" --version
 ```
 
@@ -146,9 +153,11 @@ cannot push to production checkouts, publish a repo, commit a secret or do an ac
 in your queue instead (`brain queue`). After an engine upgrade, `brain sync` renders the plugin again.
 
 Optional: `install.ps1 -Personal "$HOME\my-brain"` (a plan; `-Apply` to do it) adds the engine's narrow allow rules
-for its own commands to your Claude Code settings and copies the brain's memory notes. Read its plan first. Its
-`-Apply` ends with `brain release verify`, the brain's own tests included (minutes; `-NoTests` leaves them out); a check
-that fails is said and recorded, and the install stays.
+for its own commands to your Claude Code settings and copies the brain's memory notes into the project folders this
+machine has (`~/.claude/projects/<project>`; another machine's project is said, `skip     memory ...`, and no folder is
+created for it: the memory sync brings its notes once you open the project here, and `BRAIN_MEMORY_MAP` names a project
+whose folder differs). Read its plan first. Its `-Apply` ends with `brain release verify`, the brain's own tests
+included (minutes; `-NoTests` leaves them out); a check that fails is said and recorded, and the install stays.
 
 **Before the first session**, check three things. They are your user environment variables (System settings, or
 `[Environment]::SetEnvironmentVariable('NAME', 'value', 'User')` in PowerShell), set once; open a new window after.
@@ -194,6 +203,9 @@ sudo apt-get update
 sudo apt-get install -y python3 python3-venv git curl
 ```
 
+Where the system's Python is older than 3.10, has no `python3-venv`, or is not there, uv's is enough
+(`uv python install 3.12`): the installer looks for it as on Windows, uv itself on the PATH or in `~/.local/bin`.
+
 For the installer, PowerShell from Microsoft's repository (optional):
 
 ```bash
@@ -213,12 +225,12 @@ echo 'export BRAIN_MACHINE=my-server' >> ~/.profile
 
 With the installer (a plan, then `-Apply`): its venv in `~/.brain/venv`, the `brain` command linked into
 `~/.local/bin`, which Ubuntu's `~/.profile` puts on the PATH at the next login once the folder exists. The clone is
-the Windows section's: full, in `~/brain`, the installer run from the tag (here v0.12.0), the clone then back on its
+the Windows section's: full, in `~/brain`, the installer run from the tag (here v0.12.1), the clone then back on its
 default branch:
 
 ```bash
 git clone https://github.com/RoJLD/brain.git ~/brain
-git -C ~/brain switch --detach v0.12.0
+git -C ~/brain switch --detach v0.12.1
 pwsh -NoProfile -File ~/brain/packages/brain/installer/install.ps1
 pwsh -NoProfile -File ~/brain/packages/brain/installer/install.ps1 -Apply
 git -C ~/brain switch -
@@ -230,7 +242,7 @@ By hand, without `pwsh`:
 
 ```bash
 python3 -m venv ~/.brain/venv
-~/.brain/venv/bin/pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.12.0#subdirectory=packages/brain"
+~/.brain/venv/bin/pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.12.1#subdirectory=packages/brain"
 mkdir -p ~/.local/bin && ln -sf ~/.brain/venv/bin/brain ~/.local/bin/brain
 exec bash -l               # Ubuntu's ~/.profile puts ~/.local/bin on the PATH once it exists
 brain --version
@@ -310,6 +322,22 @@ loginctl enable-linger "$USER"
 brain schedule list        # every scheduled task, declared or found, and the alerts pass's last run (SILENT after two cadences)
 ```
 
+### 6. What is left on this machine: `brain launch`
+
+Sections 3 to 5 hold gestures that are easy to miss on a second machine. `brain launch` reads the machine and says
+which are done and which are left, with the exact command of each: the lingering session, the GitHub login or token,
+git's identity, the seat, the notification topic; then what it does itself with `--apply`, in your own terminal: the
+sibling clones, the schedules, the projects' own install commands.
+
+```bash
+brain launch               # the plan: changes nothing
+brain launch --apply       # yours: does the brain's steps, then reads everything again
+```
+
+What the machine should be is its entry in your `config.json`, `hosts.<machine>`: the projects it holds, its
+harnesses, whether it runs schedules, the kind of GitHub credential, the install commands
+([packages/brain/docs/launch.md](../packages/brain/docs/launch.md), « Stage 2 »). It runs on Windows too.
+
 ### macOS
 
 Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and sections 3 to 4, git's identity included.
@@ -334,8 +362,11 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
 - **The tag's signature** (from 0.3.2): `brain update` and the installer check the tag with `git verify-tag` before
   installing it, and say `verify   vX.Y.Z: signed by ...` or why not. `brain update` reads the `releaser` keys of your
   `members.yaml` (else `allowed_signers`); the installer reads `allowed_signers` only, the file
-  `brain identity allowed-signers --write` generates from those keys. With no key to check against they say so and
-  install anyway; `config.json` `engine.verify_tags: true` makes them refuse a tag they cannot verify
+  `brain identity allowed-signers --write` generates from those keys. A brain that names no releaser of its own
+  copies the engine's published file beside its `config.json`: [`allowed_signers`](../allowed_signers), at the root of
+  the engine's repository ([`SECURITY.md`](../SECURITY.md), « Verifying a release », which also says how to verify a
+  tag by hand before any install). With no key to check against they say so and install anyway; `config.json`
+  `engine.verify_tags: true` makes them refuse a tag they cannot verify
   ([`packages/brain/docs/identity.md`](../packages/brain/docs/identity.md), « Signed releases »).
 - **The dependencies by hash** (from 0.9.0): the installer and `brain update` read the tag's lock
   (`packages/brain/locks`, at the commit the signature verified), install it with `pip install --require-hashes`,
@@ -350,7 +381,7 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
   has closed, and opens the cockpit again.
 - **Upgrade by hand** (0.2.2, and any version where `brain update --help` fails): the same `pip install` with the new
   tag, in the venv, for instance
-  `& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain[tui] @ git+https://github.com/RoJLD/brain.git@v0.12.0#subdirectory=packages/brain"`
+  `& "$HOME\.brain\venv\Scripts\python.exe" -m pip install "brain[tui] @ git+https://github.com/RoJLD/brain.git@v0.12.1#subdirectory=packages/brain"`
   (or `install.ps1 -Apply` from the clone at that tag, which also swaps the launcher: with a brain of your own it
   installs `engine.pin`, so move the pin first), then `brain --version`, `engine.pin` moved and committed as above,
   then `brain sync` in your brain.

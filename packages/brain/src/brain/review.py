@@ -156,7 +156,8 @@ def _readme(p: Packet) -> str:
     lines = [f"# Review packet: {p.head[:12]} (base {p.base[:12]})", "",
              "Written by `brain review prep` at zero token. The procedure is the engine's docs/review.md:", "",
              "1. One agent per lens below, in parallel, each given `diff.patch`, `files/` and `scout.txt`, asked "
-             "for findings with a file, a line and a concrete failure scenario.",
+             "for findings with a file, a line and a concrete failure scenario. Copies and mutants go under "
+             "`~/.cache/brain-tmp/review-<pr>/<owner>-<repo>/`, never in the scratchpad: the stamp with `--pr` sweeps that folder.",
              "2. Deduplicate the findings (same defect, same place).",
              "3. Two skeptics per distinct finding, each asked to refute it; keep what neither refutes. The "
              "evidence rule: a negative claim (nothing calls it, untested, no other reader, never reached) stands "
@@ -673,3 +674,100 @@ def check(head: str, repo: Path | None = None) -> dict | None:
         head = _git(repo, "rev-parse", "--verify", f"{head}^{{commit}}").strip()
     f = stamp_file(head)
     return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+
+
+# --- the stamp on GitHub: a commit status a merger on another machine reads (wi-brain-ship-stamps-across-machines)
+
+STATUS_CONTEXT = "brain/review"   # the commit status's context; never a CI check (brain.mergeready.ci_checks)
+STATUS_TIMEOUT = 120
+_STATUS_DESC = re.compile(r"^reviewed: (\d+) finding\(s\), (\d+) fixed, (\d+) contested, (\d+) open$")
+
+
+def status_description(rec: dict) -> str:
+    """The status's description: the counts only (on a public repo the note, the lenses and the item stay local)."""
+    return (f"reviewed: {int(rec.get('findings') or 0)} finding(s), {int(rec.get('fixed') or 0)} fixed, "
+            f"{int(rec.get('contested') or 0)} contested, {int(rec.get('open') or 0)} open")
+
+
+def _gh_api(args: list[str], cwd: Path | None, what: str) -> str:
+    exe = shutil.which("gh")
+    if not exe:
+        raise ReviewError(f"{what}: gh is not on the PATH")
+    try:
+        r = subprocess.run([exe, "api", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           cwd=cwd, timeout=STATUS_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ReviewError(f"{what}: {exc}") from None
+    if r.returncode != 0:
+        raise ReviewError(f"{what}: {(r.stderr or r.stdout).strip()[:200] or f'exit {r.returncode}'}")
+    return r.stdout
+
+
+def post_status(slug: str, head: str, rec: dict, cwd: Path | None = None) -> None:
+    """The stamp ``rec`` of ``head`` posted on GitHub as the commit status :data:`STATUS_CONTEXT` of the repo
+    ``slug`` (gh api): success when no finding is left open, else failure; :class:`ReviewError` when gh cannot.
+    GitHub lets only a user with write access to the repo post one: the merger trusts the poster's login
+    (merge.review_signers), not the text."""
+    state = "failure" if int(rec.get("open") or 0) else "success"
+    _gh_api(["-X", "POST", f"repos/{slug}/statuses/{head}", "-f", f"state={state}", "-f",
+             f"context={STATUS_CONTEXT}", "-f", f"description={status_description(rec)}"], cwd,
+            f"the review status of {head[:12]} on {slug}")
+
+
+def review_statuses(slug: str, head: str, cwd: Path | None = None) -> list[dict]:
+    """The commit statuses of ``head`` in ``slug`` whose context is :data:`STATUS_CONTEXT`, each {state, description,
+    created_at, creator: the poster's login}; :class:`ReviewError` when gh cannot read them."""
+    out = _gh_api(["--paginate", f"repos/{slug}/commits/{head}/statuses", "--jq",
+                   f'.[] | select(.context == "{STATUS_CONTEXT}") | '
+                   '{state, description, created_at, creator: (.creator.login // "")}'], cwd,
+                  f"the review statuses of {head[:12]} on {slug}")
+    rows = []
+    for line in out.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            raise ReviewError(f"the review statuses of {head[:12]} on {slug}: not JSON: {line[:120]}") from None
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def status_review(slug: str, head: str, signers, cwd: Path | None = None, read=None) -> tuple[dict | None, str]:
+    """(the review GitHub records for ``head``, how; or None, why not): the latest :data:`STATUS_CONTEXT` status
+    posted by a login of ``signers`` (any case), its counts read back from its description. A status by anyone else
+    is not trusted (only users with write access to the repo can post one, but the merger trusts its signers only);
+    one whose description does not parse is unreadable. ``read`` (default :func:`review_statuses`) is injectable.
+    Never raises: statuses that cannot be read is a why."""
+    want = {str(s).lower() for s in signers if str(s).strip()}
+    try:
+        rows = (read or review_statuses)(slug, head, cwd)
+    except ReviewError as exc:
+        return None, f"GitHub's review status could not be read ({exc})"
+    if not rows:
+        return None, ""
+    top, why = _latest_signed(rows, want)
+    return _status_counts(top, head) if top else (None, why)
+
+
+def _latest_signed(rows: list[dict], want: set[str]) -> tuple[dict | None, str]:
+    """(the latest status posted by a login of ``want``, '') or (None, who posted the others)."""
+    mine = sorted((r for r in rows if str(r.get("creator") or "").lower() in want),
+                  key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    if mine:
+        return mine[0], ""
+    who = sorted({str(r.get("creator") or "?") for r in rows})
+    return None, (f"a {STATUS_CONTEXT} status by {', '.join(who)}, not a signer (config.json "
+                  f"merge.review_signers: {', '.join(sorted(want)) or 'none'})")
+
+
+def _status_counts(top: dict, head: str) -> tuple[dict | None, str]:
+    """A signer's status read back as a stamp: its counts from its description, its state agreeing with them."""
+    m = _STATUS_DESC.match(str(top.get("description") or ""))
+    if not m:
+        return None, f"the {STATUS_CONTEXT} status by {top.get('creator')} does not say its counts"
+    findings, fixed, contested, left = (int(x) for x in m.groups())
+    if str(top.get("state") or "") not in ("success", "failure") or (top.get("state") == "success") != (left == 0):
+        return None, f"the {STATUS_CONTEXT} status by {top.get('creator')} says {top.get('state')} with {left} open"
+    return ({"head": head, "findings": findings, "fixed": fixed, "contested": contested, "open": left,
+             "by": str(top.get("creator") or "")},
+            f"GitHub's {STATUS_CONTEXT} status by {top.get('creator')}")

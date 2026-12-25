@@ -19,7 +19,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from . import classes, config, keystore, vault
+from . import classes, config, vault
 from .vault import VaultError
 
 
@@ -248,7 +248,7 @@ def forget_previous(cfg: config.Config, found: dict[str, vault.Adapter] | None =
     """End a rotation: delete the previous device key from the keystore, once config.json declares the new one and
     neither a sealed file of this machine nor an app's secret still waits on a re-seal. One cut between the keystore
     and device.json is finished by running it again."""
-    ks = keystore.backend()
+    ks = vault.machine_keystore()
     dev = vault.device()
     prev = dev.get("previous")
     if ks is None or not prev:

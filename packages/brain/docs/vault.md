@@ -87,6 +87,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `adapters` | `$BRAIN_HOME/adapters` | sealed | derived | the graph adapters' state, one folder per adapter: a target's id table, rebuilt when lost ([tiers.md](tiers.md#graph-adapters)) |
 | `announce` | `$BRAIN_HOME/announce` | sealed | truth-local | the decisions already announced to a session |
 | `handover` | `$BRAIN_HOME/handover` | sealed | truth-local | the hand-over notes and their mirror, who took which (`successions.json`), the cockpit's launch scripts |
+| `owner` | `$BRAIN_HOME/owner` | sealed | truth-local | this machine's switch of the push-back (`pushback.json`, [owner.md](owner.md#the-push-back)) |
 | `inbox` | `$BRAIN_HOME/inbox` | sealed | log | the owner's messages to sessions |
 | `features` | `$BRAIN_HOME/features` | sealed | derived | the feature stores' indexes |
 | `notes-index` | `$BRAIN_HOME/notes-index` | sealed | derived | the notes home's search index, one per home (`brain notes find`) |
@@ -94,7 +95,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `memory-sync` | `$BRAIN_HOME/memory-sync` | sealed | truth-local | the memory export's state, alerts and backups |
 | `schedules` | `$BRAIN_HOME/schedules` | sealed | truth-local | the scheduled tasks this machine installed |
 | `alerts` | `$BRAIN_HOME/alerts` | sealed | truth-local | the alerts already raised |
-| `machine.json` | `$BRAIN_HOME/machine.json` | sealed | truth-local | this machine's first sight: name, OS install anchor (a sha256), local id |
+| `machine.json` | `$BRAIN_HOME/machine.json` | sealed | truth-local | this machine's first sight: name, OS install anchor (a sha256), local id; its seats, each with a sha256 of its Claude account's id when it keeps one |
 | `facts.json` | `$BRAIN_HOME/facts.json` | sealed | derived | the machine's last facts with their source |
 | `content` | `$BRAIN_HOME/content` | sealed | derived | the snapshot of the brain's rules at main's commit, and the compiled content's work folders (brain.compiled) |
 | `compiled` | `$BRAIN_HOME/compiled` | sealed | derived | the compiled content the session start injects, each level within its budget |
@@ -114,6 +115,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `inventory` | `$BRAIN_HOME/inventory` | sealed | truth-local | the machines the read projects declare, by the closed list of fields, pinned at a commit (`brain machines pin`) |
 | `views` | `$BRAIN_HOME/views` | sealed | derived | the renderings as of a point, never in a repo (`brain reference --asof`: `reference/<project>/<point>/`) |
 | `public-check` | `$BRAIN_HOME/public-check` | sealed | derived | the public check's stamps |
+| `launch` | `$BRAIN_HOME/launch` | sealed | derived | the last `brain launch --apply`'s report (`report.json`), whose gestures left `brain queue` lists |
 | `reviews` | `$BRAIN_HOME/reviews` | sealed | truth-local | the reviews' findings and stamps |
 | `ship` | `$BRAIN_HOME/ship` | sealed | truth-local | the local merge queue: the PRs queued per repo, their state and reason (`brain ship`, `queue.json`) |
 | `claims` | `$BRAIN_HOME/claims` | sealed | truth-local | the claims this machine took and has not released, for the Stop hook's renewal (`brain claim`, `held.json`; the remote's `refs/claims` hold the truth) |
@@ -186,12 +188,15 @@ is read through a closed list of keys:
 - **the desktop app's session metadata** (`$LOCALAPPDATA/Claude-Data/*/claude-code-sessions`, read by the session
   tree, the governor, `brain tidy` and the SessionStart capture): `sessionId`, `cliSessionId`, `title`, `createdAt`,
   `lastActivityAt`, `isArchived`, `completedTurns`, `model`, `effort`, `branch`, `lineageDetached`, `prs` (counted),
-  `cwd`, and in `spawnedFrom` its `sessionId`, `taskId`, `name` and `sideSession`. The keys that hold texts
+  `cwd`, `autoArchiveExempt`, `displayParentSessionId`, `sshConfig` (that it is there, never what it holds), and in `spawnedFrom` its `sessionId`, `taskId`, `name`, `sideSession` and `userFork`. The keys that hold texts
   (`lastTurnReport`, `pendingSystemReminder`, `promptAppendSnapshot`, `remoteMcpServersConfig`, `spawnSeed`, and an
   e-mail address in most files) are never read and never reach a store: a test of the engine holds every reader to
   the list and scans what they write;
 - **the app's worktrees** (`git-worktrees.json`): each worktree's `path` and `leasedBy`;
-- **the notes a family of sessions shares** (`side-session-notes`): read whole by `brain resume` and the briefs.
+- **the notes a family of sessions shares** (`side-session-notes`): read whole by `brain resume` and the briefs;
+- **Claude Code's state file** (`~/.claude.json`, or `$CLAUDE_CONFIG_DIR`'s): `accountUuid` in `oauthAccount`, the
+  account of the CLI's login, to compare its digest with the one a seat keeps (`brain.seat`). The id is never kept,
+  printed nor logged, and the names, the address, the projects, the servers and the keys beside it are never looked at.
 
 ## The vault: the owner's steps, once per machine
 
@@ -206,8 +211,9 @@ in clear is a false sense of safety.
    brain vault device init
    ```
    The key goes straight into the OS keystore (Windows: Credential Manager, entry `brain-vault/device`, kept on this
-   machine only; macOS: the login keychain; Linux: the Secret Service; a container: a file the owner mounts,
-   `BRAIN_VAULT_IDENTITY_FILE`). The command prints only the public `age1...` recipient and the line that declares
+   machine only; macOS: the login keychain; Linux: a desktop's Secret Service, else `systemd-creds` with a TPM2; a
+   container: a file the owner mounts, `BRAIN_VAULT_IDENTITY_FILE`: [how it is chosen](#the-keystore-is-chosen-by-itself)).
+   The command prints only the public `age1...` recipient and the line that declares
    it; `$BRAIN_HOME/vault/device.json` keeps the public facts.
 3. **The recovery key**, created by you alone, offline if you can (no network, no sync, no terminal transcript):
    ```
@@ -305,6 +311,7 @@ its digest in `state.json`, then opens the one this machine's device key can ope
 | `vault OK (N recipient(s), device X (age, wincred), last sealed: ...)` | every canary sealed within 26 h, this machine's opened | 0 |
 | `vault FAIL (...): canary X: never sealed / sealed N h ago / error` | the proof stopped: run the canary, read its error | 1 |
 | `vault FAIL (...): the device key X is missing from the keystore` | the keystore lost it: see "A lost or exposed key" | 1 |
+| `vault FAIL (...): the device key X does not open: ...` | it is there, but its keystore does not open it or is not here: see "A lost or exposed key" | 1 |
 | `vault FAIL (...): 1 recipient(s): a sealed store needs 2 at least` | declare the recovery key | 1 |
 | `vault warning: no device key on this machine` | step 2 not done here | 0 |
 | `vault warning: recovery: never drilled` | the yearly drill is due | 0 |
@@ -312,7 +319,7 @@ its digest in `state.json`, then opens the one this machine's device key can ope
 | `vault warning: age 1.4 makes post-quantum keys by default ...` | a classic vault: plan the move before the next new key | 0 |
 | `vault warning: age 1.2 knows no post-quantum key ...` | a post-quantum vault: install age 1.3 or later here | 0 |
 
-`brain vault status` shows the adapters, the keystore, this machine's device, every recipient with its fingerprint and
+`brain vault status` shows the adapters, the keystore and why it is that one, this machine's device, every recipient with its fingerprint and
 its last proof, the last seal of each store, and **next (yours)**: the steps above still to do, with their commands.
 
 ## Sealing and opening
@@ -509,15 +516,58 @@ That this machine's key opens what is sealed to it is the daily canary's proof (
    machine secrets come from its own installers (the hub's bus: `bus\install.ps1 -Apply` draws its passwords).
 
 **Where each machine keeps its key.** The vault seals to public keys, so machines with and without a TPM mix in one
-brain: where each keeps its private half is its own business, and `brain vault status` says which keystore it uses.
+brain: where each keeps its private half is its own business, and `brain vault status` says which keystore it uses
+and why.
 
 | Machine | Keystore |
 |---|---|
 | Windows | `wincred` (Credential Manager, DPAPI, this machine only) |
 | macOS | `keychain` |
 | Linux with a desktop | `secret-service` (`secret-tool`: GNOME Keyring, KWallet) |
-| Linux with a TPM2, without a desktop | `systemd-creds` (systemd 256 or later, `systemd-creds --user`): the key encrypted into `$BRAIN_HOME/vault/creds/device.cred`, bound to the TPM when there is one, else to systemd's host key; chosen with `BRAIN_KEYSTORE` set to `systemd-creds` before `brain vault device init` until it is proven on a real TPM |
-| Linux without a desktop nor a TPM, a container | `file`: `BRAIN_VAULT_IDENTITY_FILE`, a key file readable by you only (mode 600) on an encrypted disk |
+| Linux with a TPM2, without a desktop | `systemd-creds` (systemd 256 to 263, `systemd-creds --user`): the key encrypted into `$BRAIN_HOME/vault/creds/device.cred`, bound to the TPM2 and to systemd's host key |
+| Linux without a desktop nor a TPM2, a container | none by itself: `file`, with `BRAIN_VAULT_IDENTITY_FILE` naming a key file readable by you only (mode 600) on an encrypted disk (the vault's key only, not the message keys), or `systemd-creds` on the host key alone, named with `BRAIN_KEYSTORE` |
+
+#### The keystore is chosen by itself
+
+No variable to set. In this order:
+
+1. `BRAIN_KEYSTORE`, when set, names it: your override (`wincred`, `keychain`, `secret-service`, `systemd-creds`,
+   `keyring`).
+2. `BRAIN_VAULT_IDENTITY_FILE`, when set: the file you mount.
+3. **The keystore this machine's key was created in** (`device.json`; `stream/key.json` for the message keys). A key is
+   never looked for elsewhere because a desktop is closed or a program was installed since, and a key made with
+   `BRAIN_KEYSTORE` set is found once the variable is gone.
+4. For a first key, the system's own: Credential Manager, the keychain; on Linux the Secret Service when a desktop is
+   there, then `systemd-creds` when systemd is 256 to 263 and can use a TPM2, then the Python `keyring` package when it
+   has a desktop's keyring behind it (not the Secret Service just refused for having no keyring to write to).
+5. None: the commands that need a key stop, and say what is missing.
+
+"A desktop is there" means that a Secret Service answers **and** has a keyring to write to, or that a graphical session
+can create one (`DISPLAY`, `WAYLAND_DISPLAY`). `secret-tool` installed on a server is not a desktop: no service answers
+it, or one that can keep nothing (gnome-keyring without a session).
+
+**Without a TPM2, nothing is chosen for you.** systemd would then seal the key with its host key alone
+(`/var/lib/systemd/credential.secret`), a file of the same disk: whoever holds the disk, or a backup of it, holds both.
+And it says nothing: `systemd-creds` exits 0 either way, and drops `--with-key` for an ordinary user. So the brain reads
+the header of each entry it has just made, and refuses one sealed without the TPM2, unless `BRAIN_KEYSTORE` names
+`systemd-creds`: that accepts the host key, on an encrypted disk for instance. `brain vault status` says which one seals
+the device key, and what else binds it: a signed PCR policy, and from systemd 262 the chip's storage root key pinned
+into the entry (`TPM2 and host key (pinned SRK)`). `systemd-analyze has-tpm2` (`systemd-creds has-tpm2` before systemd
+257) says what systemd lacks to use a chip: often the `libtss2` libraries.
+
+**A systemd newer than the brain knows.** The brain knows the header of each kind of entry systemd 256 to 263 writes
+(`src/shared/creds-util.h`); systemd 262 gave a user's entry with the TPM2 a new id. On a newer systemd it does not
+choose `systemd-creds` by itself, since it could not tell that the TPM2 seals a key there; `brain vault status` says so.
+A key already there keeps opening. A new entry under a header the brain does not know is refused as such, and the entry
+it would replace is left as it is; `BRAIN_KEYSTORE` naming `systemd-creds` accepts it, as it accepts the host key alone.
+A brain that knows that systemd's headers chooses it again.
+
+**Going back to 0.12.0 or before** on such a machine: those engines look in `systemd-creds` only when `BRAIN_KEYSTORE`
+names it, and say "no keystore" or "no device key" otherwise. Set `BRAIN_KEYSTORE` to `systemd-creds` there, and make no
+new key: the one you have opens.
+
+`systemd-creds` works without a session and without a terminal: a user timer opens the key, once lingering is on
+(`loginctl enable-linger`) so that the timer runs while you are logged out.
 
 ## Once a year: the drill
 
@@ -646,6 +696,19 @@ already waiting there keeps the keys it was sealed to.
   its key: the lost machine's disk encryption is what protects it.
 - **An exposed device key**: rotate it (above). On a machine that is gone, remove its recipient and delete its keystore
   entry (Windows: `cmdkey /delete:brain-vault/device`).
+- **A device key that does not open** (`brain vault status` and `brain health vault` say why). It is not a lost key
+  yet: nothing is created over it.
+  - A Secret Service that does not answer, or a locked keyring (a timer, ssh): open the desktop's session, then retry.
+  - A `systemd-creds` entry: it opens only on the machine, with the chip and for the user that made it. A TPM2 cleared
+    in the firmware, a disk moved to another machine, `/var/lib/systemd/credential.secret` lost or a user whose id
+    changed is the end of that key. The `libtss2` libraries removed, or the chip turned off: put them back, and it
+    opens again. An entry sealed by systemd 256 or 257 is also bound to the Secure Boot state
+    (PCR 7): undo a change of its settings or keys, and it opens again.
+  - Once you give it up, delete its entry yourself (`$BRAIN_HOME/vault/creds/device.cred`, and `device-previous.cred`
+    if there is one; `stream-msg.cred`, `stream-msg-previous.cred` and `stream-sign.cred` for the message keys, then
+    `brain msg key init`), then `brain vault device init`, and declare the new key (`brain vault recipient add <name> --kind
+    device --age age1... --host <name> --replace --write`, a PR). What was sealed to the old key opens with the
+    recovery key, or on another machine among its recipients.
 - **The recovery key exposed or lost**: create a new one (step 3; `age-keygen -pq` when `brain vault status` says the
   vault's keys are post-quantum, `age-keygen -pq=false` when they are classic and age is 1.4 or later) and declare it (`recipient add recovery --kind
   recovery --age age1... --replace --write`, a PR), then `brain vault canary` and drill it (`brain vault drill

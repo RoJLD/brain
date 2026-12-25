@@ -72,7 +72,8 @@ brain retro --wave 0.3.2
   item it led to is done; it turns regressed), files an item proposal: `wi-<slug>` for `les-<slug>`,
   `priority_proposed` P1, P2 or P3 by its severity, `led_to` from the lesson, the fix to choose in the order a script,
   a hook, a template, a rule last. An open item whose title is close to the lesson's (the same measure) is linked `led_to`
-  instead of a new one. The ideation board (an Idea node instead of an item) will take this over once it exists.
+  instead of a new one. When a new one is filed, the three open items closest to it are printed (`brain.neighbours`, as
+  `brain item add` does): that measure misses a twin said in other words. The ideation board (an Idea node instead of an item) will take this over once it exists.
 - **A catch.** `seen --caught` says the net stopped it before any harm: a guard refused the push, a check failed
   before the merge. It counts `caught` and `last_caught` apart and leaves `seen` and `last_seen` alone. It never turns
   the lesson regressed and never files a proposal. A catch is the fix working (wi-brain-merge-stale-main-3: two
@@ -101,7 +102,14 @@ it (the sessions that closed it, named its PRs, its id in their title or brief).
 | waits | time waiting for a message, compactions |
 | tokens | the cost against the recorded estimate (else the backtest's), the context peak against the brief's budget |
 | the owner | questions to the owner and the time until the answers |
-| PRs | the item's PRs and the pushes to their branch after they were opened and before they merged (rework) |
+| PRs | the item's PRs and the pushes to their branch after they were opened and before they merged (rework), the close procedure's own left out |
+
+**The close procedure's own pushes are no rework** (`wi-brain-retro-own-pushes`). In a PR of the repo that holds the
+item's store, a push whose every commit touches only the project's stores and journals (a journal's fragments
+included) records the close: the item ticked, the retro, a lesson. It is left out, so an item with no rework shows 0.
+Every other push counts: a mixed commit, a merge of main, an empty commit made to run the CI again, a decision log, a
+forced push that takes commits away, and any push whose commits this checkout does not hold. A PR that is itself about the records (a backlog edit) is judged by
+the same paths: its review fixes are left out too.
 
 Its friction points are the conflicts, guard refusals, failed test runs, failing streaks, rework pushes and
 compactions, plus one when the cost is over its estimate by more than x1.5. The known lessons of the signals that

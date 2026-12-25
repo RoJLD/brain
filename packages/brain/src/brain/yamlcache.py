@@ -6,9 +6,12 @@ A file's class is the strictest of (as brain.jsonld's ``store_class`` reads a st
 - config.json ``classes.stores``: the first store whose glob matches the file's path relative to the config's repo,
   and relative to the repo that holds the file (a worktree of a project's repo is classed as its main checkout:
   ``records/ddr/**`` is confidential in either);
-- the store declared by the deepest machine path that holds it (``$BRAIN_HOME/...``, ``~/...``: sealed ones);
+- the store declared by the deepest machine path that holds it (``$BRAIN_HOME/...``, ``~/...``: sealed ones), a file of
+  a worktree read at its place in the main checkout too (wi-brain-cache-worktree-of-sealed-path);
 - the class floor (brain.classes ``floor``, along the scope tree) of every registered project whose repo holds the
-  file (its root's, or one of its stores'; a worktree counts as its main checkout).
+  file (its root's, or one of its stores'; a worktree counts as its main checkout). A root or a store in no git
+  checkout is its own place: its floor holds every file under it, and a glob is read from such a root as from a repo
+  (wi-brain-sealed-caches-without-git).
 
 A file no store classes is private, as in brain.jsonld (and every file, on a machine with no config.json at all). It
 fails closed: when a config.json is named or found but cannot be read, when its classes are malformed, or when the
@@ -34,6 +37,10 @@ CEILING = "private"   # the strictest class a YAML cache entry may hold
 INDEX_CEILING = "confidential"   # the read index's (the owner, 2026-12-15), in a folder of class sealed or stricter
 INDEX_FOLDER_MIN = "sealed"      # the loosest class the index's folder may have for INDEX_CEILING to hold
 _FAIL = "sealed"      # the class of what cannot be read: never on disk
+# how file_class reads the classes, part of the fingerprint: raise it when a file's class may come out stricter than
+# before, so that a snapshot an older engine wrote is asked about again (2: a project in no git checkout, a worktree of
+# a repo under a sealed machine path)
+RULES = 2
 
 
 def gate(root: Path | None) -> Callable[[str], bool]:
@@ -99,7 +106,7 @@ def _classifier(root: Path | None, index: Path | None) -> tuple[Callable[[str], 
     """(a file's class, None when it cannot be read; the read index's ceiling; the fingerprint of a verdict, see
     :func:`gates`). Classes that cannot be read: every file None and no fingerprint (fail closed)."""
     try:
-        from . import classes, config
+        from . import classes, config, projects
         cfg = config.load(root)
         if cfg.error:   # a config.json found but unreadable (or behind its engine): its classes are unknown
             raise ValueError(cfg.error)
@@ -108,7 +115,8 @@ def _classifier(root: Path | None, index: Path | None) -> tuple[Callable[[str], 
             raise ValueError(problems[0])
         cfg_root = Path(cfg.root).resolve()
         machines = machine_bases(declared)
-        floors = repo_floors(cfg, root)
+        loaded = projects.load(root)
+        floors, plain = repo_floors(cfg, root, loaded), _plain_roots([p.root for p in loaded.values()])
         ceiling = INDEX_CEILING if index is not None and _rank(folder_class(index, machines)) >= _rank(
             INDEX_FOLDER_MIN) else CEILING
     except Exception:  # noqa: BLE001 - classes unknown: nothing on disk (fail closed)
@@ -119,14 +127,15 @@ def _classifier(root: Path | None, index: Path | None) -> tuple[Callable[[str], 
     def classify(path: str) -> str | None:
         if path not in seen:
             try:
-                seen[path] = file_class(Path(path), declared, cfg_root, machines, floors, memo)
+                seen[path] = file_class(Path(path), declared, cfg_root, machines, floors, memo, plain)
             except Exception:  # noqa: BLE001 - a class that cannot be read: memory only
                 seen[path] = None
         return seen[path]
 
     import hashlib
     base = repr(([(d.name, d.cls, list(d.globs), list(d.machine)) for d in declared],
-                 [(str(b), c) for b, c in machines], sorted(floors.items()), str(cfg_root), ceiling, CEILING))
+                 [(str(b), c) for b, c in machines], sorted(floors.items()), str(cfg_root), ceiling, CEILING,
+                 RULES))
 
     def fingerprint(folders) -> str | None:
         try:
@@ -134,7 +143,7 @@ def _classifier(root: Path | None, index: Path | None) -> tuple[Callable[[str], 
             for f in folders:
                 d = _resolved_dir(Path(f))
                 top, main = repo_of(d)
-                places.append((str(d), str(top), str(main)))
+                places.append((str(d), str(top), str(main), [str(r) for r in plain(d)] if top is None else []))
             return hashlib.blake2b(repr((base, places)).encode("utf-8"), digest_size=16).hexdigest()
         except Exception:  # noqa: BLE001 - no fingerprint: each file is asked about
             return None
@@ -151,50 +160,60 @@ def folder_class(folder: Path, machines: list[tuple[Path, str]]) -> str:
 
 
 def machine_bases(declared: list) -> list[tuple[Path, str]]:
-    """Each declared machine path ($BRAIN_HOME/..., ~/...), expanded and resolved once, and its store's class; one
-    whose home cannot be found matches nothing (brain.jsonld.machine_store)."""
+    """Each declared machine path ($BRAIN_HOME/..., ~/...), expanded and resolved once, and its store's class
+    (brain.classes.machine_bases)."""
     from . import classes
-    out = []
-    for s in declared:
-        for m in s.machine:
-            try:
-                out.append((classes.expand(m).resolve(), s.cls))
-            except (OSError, RuntimeError):
-                continue
-    return out
+    return [(base, s.cls) for base, s in classes.machine_bases(declared)]
 
 
 def file_class(f: Path, declared: list, cfg_root: Path, machines: list[tuple[Path, str]],
-               floors: dict[str, str], memo: dict | None = None) -> str:
+               floors: dict[str, str], memo: dict | None = None,
+               plain: Callable[[Path], list[Path]] = lambda folder: []) -> str:
     """The strictest class of the file ``f``: its declared stores' (the globs, read against the config's repo and
-    its own; the deepest machine path that holds it) and its repo's floor. ``memo``, kept by the caller for one
-    ``machines`` list, holds the machine paths that hold each folder."""
+    its own, or outside any checkout the project roots ``plain`` gives, :func:`_plain_roots`; the deepest machine path
+    that holds it, and that holds the same file in the main checkout when ``f`` is in a worktree) and the floors over
+    its folder (:func:`_floors_over`). ``memo``, kept by the caller for one ``machines``, ``floors`` and ``plain``,
+    holds what each folder decides."""
     from . import classes
     p = _resolved(f)
-    top, main = repo_of(p.parent)
-    rels = {rel for base in (cfg_root, top) if base is not None and (rel := _rel(p, base)) is not None}
-    found = [s.cls for rel in rels if (s := classes.store_of(declared, rel) if declared else None) is not None]
-    # a machine path holds the file when it holds its folder, or is the file itself
     folder = str(p.parent)
-    above = memo.get(folder) if memo is not None else None
-    if above is None:
-        above = [(len(base.parts), cls) for base, cls in machines if _rel(p.parent, base) is not None]
+    known = memo.get(folder) if memo is not None else None
+    if known is None:
+        top, main = repo_of(p.parent)
+        places = [p.parent] if main == top else [p.parent, main / p.parent.relative_to(top)]
+        known = ([b for b in (cfg_root, top) if b is not None and _rel(p.parent, b) is not None]
+                 + (plain(p.parent) if top is None else []),
+                 # a machine path holds the file when it holds its folder, or is the file itself (below)
+                 [(d, [(len(base.parts), cls) for base, cls in machines if _rel(d, base) is not None])
+                  for d in places],
+                 _floors_over(p.parent, main, floors))
         if memo is not None:
-            memo[folder] = above
+            memo[folder] = known
+    bases, places, over = known
+    rels = {rel for base in bases if (rel := _rel(p, base)) is not None}
+    found = [s.cls for rel in rels
+             if (s := classes.store_of(declared, rel, p.parents[rel.count("/")]) if declared else None) is not None]
     names = memo.get("\0names") if memo is not None else None
     if names is None:   # each machine path's last name, case-folded once
         names = [(os.path.normcase(base.name), base, cls) for base, cls in machines]
         if memo is not None:
             memo["\0names"] = names
     name = os.path.normcase(p.name)
-    holders = above + [(len(base.parts), cls) for last, base, cls in names if last == name and _rel(p, base) == "."]
-    if holders:
-        found.append(max(holders)[1])   # the deepest machine path's store, as brain.jsonld reads it
-    if main is not None and str(main) in floors:
-        found.append(floors[str(main)])
+    for d, above in places:
+        holders = above + [(len(base.parts), cls) for last, base, cls in names
+                           if last == name and _rel(d / p.name, base) == "."]
+        if holders:
+            found.append(max(holders)[1])   # the deepest machine path's store, as brain.jsonld reads it
     # the strictest; a tenant's store wins a tie with confidential (it ranks as confidential but is sealed to its own
     # recipients: never on disk, whatever else classes the file)
-    return max(found, key=lambda c: (_rank(c), c.startswith("tenant:")), default="private")
+    return max(found + over, key=lambda c: (_rank(c), c.startswith("tenant:")), default="private")
+
+
+def _floors_over(folder: Path, main: Path | None, floors: dict[str, str]) -> list[str]:
+    """The floors (:func:`repo_floors`) whose place holds ``folder`` or ``main``, its main checkout (None outside
+    any): by path, so a project in no git checkout keeps its floor, over a checkout inside its folder too."""
+    return [cls for place, cls in floors.items()
+            if any(_rel(d, Path(place)) is not None for d in (folder, main) if d is not None)]
 
 
 # a folder's resolved path, once per process: a store's hundreds of files share a few folders, and Path.resolve() is a
@@ -229,15 +248,16 @@ def _rel(p: Path, base: Path) -> str | None:
     return "/".join(pp[len(bp):]) or "."
 
 
-def repo_floors(cfg, root: Path | None) -> dict[str, str]:
-    """{a repo's main checkout: the strictest class floor of the registered projects whose root or a store is in it}
-    (brain.classes ``floor``, the scope tree read once); a project whose floor cannot be read gives its repo the class
-    of what cannot be read (sealed). Raises when the registry or the scope tree cannot be read."""
+def repo_floors(cfg, root: Path | None, loaded: dict | None = None) -> dict[str, str]:
+    """{a repo's main checkout, or a root or store in no checkout: the strictest class floor of the registered projects
+    whose root or a store is in it} (brain.classes ``floor``, the scope tree read once); a project whose floor cannot be
+    read gives its repo the class of what cannot be read (sealed). ``loaded``: the registry, when the caller read it.
+    Raises when the registry or the scope tree cannot be read."""
     from . import classes, projects, scopes
     classes.scope_nodes(cfg)   # raises on a scopes.yaml that cannot be read (fail closed)
     tree = scopes.load(cfg.root, cfg)
     out: dict[str, str] = {}
-    for name, project in projects.load(root).items():
+    for name, project in (projects.load(root) if loaded is None else loaded).items():
         try:
             floor = _floor(tree, name)
         except Exception:  # noqa: BLE001 - a floor that cannot be read: its repo stays in memory
@@ -255,6 +275,19 @@ def repo_floors(cfg, root: Path | None) -> dict[str, str]:
             if key not in out or _rank(floor) > _rank(out[key]):
                 out[key] = floor
     return out
+
+
+def _plain_roots(roots: list[Path]) -> Callable[[Path], list[Path]]:
+    """``plain(folder)``: those of the registered projects' ``roots`` that hold ``folder``, a folder in no git
+    checkout: a glob is read from each as from a checkout's top. They are resolved at the first such folder: a command
+    whose YAML files are all in checkouts pays nothing."""
+    known: list[Path] = []
+
+    def plain(folder: Path) -> list[Path]:
+        if not known:
+            known.extend(sorted({Path(r).resolve() for r in roots}))
+        return [r for r in known if _rel(folder, r) is not None]
+    return plain
 
 
 def _floor(tree, project: str) -> str:

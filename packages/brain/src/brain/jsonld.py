@@ -89,6 +89,24 @@ def _rank(cls: str) -> int:
     return classes.RANK["confidential"] if cls.startswith(classes.TENANT) else classes.RANK[cls]
 
 
+def _strictest(stores):
+    """The declared store of the strictest class among ``stores`` (None left out), the first of equal ones; None for
+    none."""
+    best = None
+    for s in stores:
+        if s is not None and (best is None or _rank(s.cls) > _rank(best.cls)):
+            best = s
+    return best
+
+
+def _in_main_checkout(p: Path) -> Path | None:
+    """The same folder as ``p`` (resolved) in the main checkout, when ``p`` is in a linked git worktree; else None."""
+    from . import paths
+    top = paths.worktree_top(p)
+    main = paths.linked_main(top)
+    return None if main is None else main / p.relative_to(top)
+
+
 def store_files(store: Path) -> list[Path]:
     """The files a load reads: schema.yaml, edges.yaml, nodes/*.yaml, edges/*.yaml."""
     out = [store / "schema.yaml", store / "edges.yaml"]
@@ -97,33 +115,80 @@ def store_files(store: Path) -> list[Path]:
     return [f for f in out if f.is_file()]
 
 
-def machine_store(declared: list, path: Path):
-    """The declared store whose machine path ($BRAIN_HOME/..., ~/..., expanded and resolved) is the deepest one that
-    holds ``path`` (resolved), None when none does."""
-    from . import classes
-    best, depth = None, -1
-    for s in declared:
-        for m in s.machine:
-            try:
-                x = classes.expand(m).resolve()
-            except (OSError, RuntimeError):   # a home folder that cannot be found: this path matches nothing
+class Declared:
+    """config.json's declared stores (``classes.stores``) ready to class many files: each machine path expanded and
+    resolved once, here, and each folder once, at its first file (a store's thousands of files share a few folders;
+    Path.resolve is a system call per component on Windows)."""
+
+    def __init__(self, cfg):
+        from . import classes
+        self.stores, _ = classes.stores(cfg)
+        self.root = Path(cfg.root).resolve()
+        self.machine: dict[Path, object] = {}   # a machine path -> its store (of two stores of one path, the first)
+        for base, s in classes.machine_bases(self.stores):
+            self.machine.setdefault(base, s)
+        from . import paths
+        top = paths.worktree_top(self.root)   # config.json read in a linked worktree: its twin paths in the main one
+        self._config_wt = (top, paths.linked_main(top)) if top is not None else (None, None)
+        self._folders: dict[Path, list[tuple[Path, str | None, object, bool]]] = {}
+
+    def _twins(self, own: Path) -> list[Path]:
+        """The same folder as ``own`` in the other checkouts of its repo that this config classes: in the main
+        checkout when ``own`` is in a linked worktree, in the config's worktree when the config is read in a linked
+        worktree and ``own`` is in that worktree's main checkout (a store brain.projects.seen_from still reads there)."""
+        out = []
+        same = _in_main_checkout(own)
+        if same is not None:
+            out.append(same)
+        top, main = self._config_wt
+        base = same if same is not None else own   # another worktree's file: through the main checkout first
+        if main is not None and not own.is_relative_to(self.root) and base.is_relative_to(main):
+            twin = top / base.relative_to(main)
+            if twin != own:
+                out.append(twin)
+        return out
+
+    def _folder(self, d: Path) -> list[tuple[Path, str | None, object, bool]]:
+        """The places of ``d``, each (resolved, its path in the config's repo or None outside it, the machine store
+        that holds it, whether a place no store declares counts): ``d`` itself, which always counts, then its twins in
+        the other checkouts of its repo (:meth:`_twins`): the worktree may sit beside the checkout or inside it
+        (``<repo>/.claude/worktrees/<name>``, where its own path matches no glob). A twin in the config's repo counts
+        like ``d``; one outside it counts only by a machine path that holds it (``~/...``). :meth:`store_of` classes a
+        file at each place and keeps the strictest, so an export from a worktree, and the stores
+        brain.projects.seen_from reads there, never fall below the class of the same file in another checkout, nor
+        below private by default."""
+        if d not in self._folders:
+            own = d.resolve()
+            self._folders[d] = [(p, p.relative_to(self.root).as_posix() if p.is_relative_to(self.root) else None,
+                                 next((self.machine[x] for x in (p, *p.parents) if x in self.machine), None),
+                                 p == own or p.is_relative_to(self.root))
+                                for p in (own, *self._twins(own))]
+        return self._folders[d]
+
+    def store_of(self, f: Path):
+        """(the file's label, the declared store that classes it or None): the first store whose glob matches its
+        path in the config's repo, or the store of the deepest machine path that holds it ($BRAIN_HOME/..., ~/...),
+        in or out of the repo, the stricter of the two. A file is classed so at its own place and at its twins in the
+        other checkouts of its repo (:meth:`_folder`), the strictest kept, a place no store declares counting as
+        private: None (private by default) when that is the strictest."""
+        from . import classes
+        if f.is_symlink():   # a link is classed where its file is
+            f = f.resolve()
+        found, labels = [], []
+        for folder, inside, held, counts in self._folder(f.parent):
+            p = folder / f.name
+            rel = "" if inside is None else f.name if inside == "." else f"{inside}/{f.name}"
+            s = classes.store_of(self.stores, rel, p.parents[rel.count("/")]) if rel and self.stores else None
+            m = self.machine.get(p, held)   # a machine path that is the file itself is deeper than any folder's
+            c = _strictest([s, m])
+            if c is None and not counts:   # a twin outside the config's repo that no machine path holds
                 continue
-            if (x == path or x in path.parents) and len(x.parts) > depth:
-                best, depth = s, len(x.parts)
-    return best
-
-
-def file_store(declared: list, root: Path, f: Path):
-    """(the file's label, the declared store that classes it or None): the first store whose glob matches its path in
-    the repo at ``root``, or the store of the deepest machine path that holds it, the stricter of the two."""
-    from . import classes
-    p = f.resolve()
-    rel = p.relative_to(root).as_posix() if p.is_relative_to(root) else ""
-    s = classes.store_of(declared, rel) if rel and declared else None
-    m = machine_store(declared, p) if declared else None   # declared by a machine path ($BRAIN_HOME/..., ~/...)
-    if m is not None and (s is None or _rank(m.cls) > _rank(s.cls)):   # in or out of the repo: the stricter
-        s = m
-    return rel or p.as_posix(), s
+            found.append(c)
+            labels.append(rel or p.as_posix())
+        best = _strictest(found)
+        if best is not None and None in found and _rank(best.cls) < _rank("private"):
+            best = None   # an undeclared place is private: never let a lower class through
+        return labels[found.index(best)], best   # the place that decides (the first undeclared one for None)
 
 
 def store_class(cfg, store: Path, project: str) -> tuple[str, str]:
@@ -133,12 +198,11 @@ def store_class(cfg, store: Path, project: str) -> tuple[str, str]:
     the scope tree (brain.classes.floor). A floor that cannot be read raises :class:`Refused`: the ceiling fails
     closed."""
     from . import classes
-    declared, _ = classes.stores(cfg)
-    root = Path(cfg.root).resolve()
+    declared = Declared(cfg)
     best, why = "private", "it holds no file: private by default"
     first = True
     for f in store_files(store):
-        label, s = file_store(declared, root, f)
+        label, s = declared.store_of(f)
         cls = s.cls if s is not None else "private"
         if first or _rank(cls) > _rank(best):
             best = cls

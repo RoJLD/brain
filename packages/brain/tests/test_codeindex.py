@@ -239,6 +239,7 @@ def test_status_and_health_follow_the_branch(tmp_path, monkeypatch, repos):
     rc, lines = _lines(codeindex.run, [])
     assert lines[0] == "alpha MISSING: GitNexus no longer lists it (its volume reset?); brain index alpha"
     assert lines[1].startswith("beta STALE: dev is 2 commits past the index")
+    assert [codeindex.behind(ln) for ln in lines] == [0, 2]   # the count brain alerts reads from the state's own words
 
 
 def test_stale_reindexes_only_what_is_behind(tmp_path, monkeypatch, repos):

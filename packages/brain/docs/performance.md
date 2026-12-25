@@ -57,6 +57,46 @@ The commands that stay up waiting (`brain serve`, `brain mcp serve`, `brain tui`
 ship`) are neither judged nor load. Only brain runs are seen: what else kept the machine busy is in its history (`brain
 sample --tick`).
 
+## What ran at the peak: `python -m brain.perfmachine`
+
+```
+python -m brain.perfmachine [--day YYYY-MM-DD | --since 7d] [--host HOST] [--top N] [--json]
+```
+
+It answers « what are we doing when the machine is at its highest? »: the samples of `brain sample --tick` joined by
+time with the exec, events, guards and token ledgers (`brain.perfmachine`, `wi-brain-perf-machine-join`), for today by
+default. Local, read only, at zero token, in UTC. On a loaded machine it takes about 9 s for a day and 10 to 25 s for 28
+days: even for one day it reads the last 28 days of the exec ledger and of the raw samples, so it grows with what they
+hold.
+
+- **What is known comes first**: the samples, the time they cover, the gaps of more than 15 min, and each ledger. What
+  is not known is said, and is `null` in `--json`, never 0: a ledger that is not there (« no guards ledger for
+  2026-12 », listed in `missing`), a peak on a day or in a month the ledger has no file for (its `absent`) or before
+  its first line, a measure a sample lacks, the tokens after the token ledger's last write (« token ledger as of
+  10:30 »).
+- **A peak** is the samples within a tenth of the period's highest value, those 5 min apart or less taken as one, for
+  the CPU and for the committed memory. The longest come first, and the one with the highest value is always shown. The
+  line follows the period, so a quiet day has its peaks too.
+- **Its label** says what ran. CPU: the owners of the samples (suites, sessions, brain commands, MCP servers, other
+  programs) in % of the whole machine, all its cores, the three biggest and the others' sum, for example `pytest
+  (session lot-x) 61 %, brain check x2 12 %, unattributed 9 %`. Memory: what grew against its usual, `mcp node 12.0 GiB
+  (usually 1.5)`. Under it: the brain runs of 1 s or more alive in the peak, the sessions active, started and ended, the
+  guard's runs and decisions, and the tokens of the hours it touches (the token ledger knows the hour, not the minute).
+- **`mostly unattributed`** comes first when more is unattributed than all the named owners hold together. A sample
+  names the processes alive when it is taken: one that started and ended between two samples is in the machine's CPU and
+  in no owner. A suite's git and Python children are such, so a peak under a suite often reads so.
+- **Load or code**, for each command whose median is 1 s or more. `load`: its runs with 70 % of CPU or more, by the
+  samples that cover them, over the quiet median of their own version. `code`: the quiet median of the period's
+  version over an earlier one's, over 28 days. The words and the thresholds are those of the section above, `unknown`
+  under 5 runs included. When the runs the samples cover are too few for a side, the others join them, told by how many
+  other brain runs were alive, and its factor carries a `*` (`by: ledger` in `--json`); a run the samples saw on a busy
+  machine is never a quiet one. The runs no sample covers are counted, and the slow commands no run of which succeeded.
+
+One machine at a time: the samples and runs of another host are counted and left out (`--host` reads it). The events,
+the guards and the tokens name no host, so they are joined with this machine's own samples only. No command line, path
+or reason is printed; a session is its short name or the first 8 characters of its id. A run still going is in no
+ledger yet, so today's last peak may lack it. Exit 2 on a bad `--day` or `--since`.
+
 ## What is lazy
 
 - **The command registry** (`brain.commands._registry.module_of`): a command line imports its own command module
@@ -88,15 +128,18 @@ types a safe YAML load gives and refuses every other class: an entry is data, ne
 or written is skipped, never an error. The cache is disposable (deleting the folder costs one full parse), versioned,
 and off under `RESEARCH_GRAPH_YAML_CACHE=0`; nothing opens it but a command (no environment variable names a folder).
 
-**Only files of class private or below go to disk** (`brain.yamlcache`): a file's class is the strictest of
-config.json `classes.stores` (its glob read against the config's repo and against the repo that holds the file, so a
-worktree of a project's repo is classed as its main checkout; the deepest machine path that holds it, as
-`$BRAIN_HOME/...` or `~/...`) and of the class floor of every registered project whose repo holds it, as
-`brain.jsonld` reads a store's class. A confidential, sealed, resident, secret or tenant file stays in memory for the
-process, and the entry it may have left from before is removed. It fails closed: a config.json named or found but
-unreadable, malformed classes, an unreadable registry or scope tree keep every file in memory; a project whose floor
-cannot be read keeps its repo's files in memory. On the owner's records, `records/ddr/**` is confidential: `brain
-item show` re-parses its 826 DDR files on each run, which is most of what is left of its time.
+**Only files of class private or below go to disk** (`brain.yamlcache`): a file's class is the strictest of config.json
+`classes.stores` (its glob read against the config's repo and against the repo that holds the file, so a worktree of a
+project's repo is classed as its main checkout; the deepest machine path that holds it, as `$BRAIN_HOME/...` or `~/...`,
+or that holds the same file in the main checkout of its worktree) and of the class floor of every registered project
+whose repo holds it, as `brain.jsonld` reads a store's class. Where a project's root, or a store of its own, is in no
+git checkout, that folder stands for the repo: the floor holds the files under it, a checkout inside it included, and a
+glob is read from such a root too, for a file in no checkout. A link is classed where it leads. A confidential, sealed,
+resident, secret or tenant file stays in memory for the process, and the entry it may have left from before is removed
+when the file is read again. It fails closed: a config.json named or found but unreadable, malformed classes, an
+unreadable registry or scope tree keep every file in memory; a project whose floor cannot be read keeps its repo's files
+in memory. On the owner's records, `records/ddr/**` is confidential: `brain item show` re-parses its 826 DDR files on
+each run, which is most of what is left of its time.
 
 **The folder is bounded**: the first write of each process sweeps it, removing the entries not rewritten for 30
 days, then the oldest ones until it holds at most 256 MiB (`yamlio.DISK_MAX_BYTES`; every worktree of a project adds
@@ -121,7 +164,7 @@ YAML cache, behind the same class gate):
 | Snapshot | Built by | Its sources |
 |---|---|---|
 | `store` | `research_graph.loader.load_store` (a store with its own schema) | schema.yaml, edges.yaml, `nodes/*.yaml`, `edges/*.yaml`; the loader's own module files |
-| `foreign` | `brain.crossstore.foreign_nodes` (the other stores' nodes a store's edges name) | the store's files and every other registered store's `nodes/*.yaml`; the registry's list of stores in its key |
+| `foreign` | `brain.crossstore.foreign_nodes` (the other stores' nodes a store's edges name) | the store's files and every other registered store's `nodes/*.yaml`, as the store's checkout sees them (a linked worktree's own, `brain.projects.seen_from`); the registry's list of stores in its key |
 | `records` | `brain.records.load`, one per kind (`ddr`, `sr`, `ar`) | `records/ddr/*.yaml`, `records/sr/*/*.yaml`, `records/ar/*.jsonl`; the records and schema modules |
 
 - **Valid while unchanged.** A snapshot is read only when its sources' **stamp** is the one it was made from: every
@@ -151,7 +194,8 @@ YAML cache, behind the same class gate):
   the snapshot it may have left is removed. The YAML cache keeps its ceiling, private: a confidential file's parse
   never goes to `cache/yaml`, only the built result to `cache/index`. Every source file is classed when a snapshot
   is written; the snapshot keeps the gate's fingerprint (a digest of the declared classes, the machine paths, the
-  floors, the ceiling and each source folder resolved with its repo), and a read of the same files under the same
+  floors, the ceiling, the version of the rules that read them (`brain.yamlcache.RULES`) and each source folder resolved
+  with its repo), and a read of the same files under the same
   fingerprint takes that verdict instead of classing each file again; any change of the classes classes them anew,
   and a refusal removes the snapshot. When the DDRs' snapshot is refused, `brain
   item show` reads their bytes and parses only the ones that hold the item's id (`brain.records.ddrs_holding`: a
@@ -233,3 +277,32 @@ now made per folder. What still breaks the budget:
   head), the spec questions through `research_graph pending` (about 1 s), the transcripts' listing (about 1 s).
 - **`next`**: the lots module's imports (about 0.5 s), the merged-PR overlay's git runs (about 0.6 s, now side by side
   across repos), `waves.load` read twice.
+
+## Measured (2026-12-23): what a guard asks of the machine
+
+A guard is a new process for each call, so it derives everything again: on a loaded machine the commit and push guards
+ran out of their 27 s (`wi-brain-guard-push-deadline-under-load`). In December's ledger, 23 of 393 did. What cost was
+not Python but the processes it started: 131 git runs for one commit, 56 of them about one folder that is not on the
+machine. Two changes:
+
+- the checkout of a folder and its main one come from the file system (`brain.paths.git_place`) for a plain checkout
+  and a linked worktree; git answers for any other shape, with one of its variables set, or for another account's
+  folder;
+- the archive guard parses only the records of a transcript that may count (`brain.asks._counts`). It reads the end of
+  the file first, and the whole of it when no tail settles the answer: nothing in the last 64 MB sets or clears a
+  question, or the last one there closes a turn that a program started.
+
+Cold processes, main and the change in turn, on 22 cores. « Loaded »: 89 % of CPU, beside a suite of 4 workers and
+other work; « quieter »: 80 to 83 %, no suite. An idle measure is still to be taken.
+
+| Guard | Load | Before | After | Git runs |
+|---|---|---|---|---|
+| a commit in a public repo | quieter | 12.2 s | 5.1 s | 131, then 14 |
+| the push of a new branch | quieter | 6.4, 7.8 s | 2.7, 2.9 s | 122, then 32 |
+| a push refused at once | loaded | 12.3, 14.5, 22.4 s | 1.5, 2.8, 3.5 s | 37, then 3 |
+| an archive's question, a transcript of 433 MB | loaded | 12.6, 14.2 s | 0.2, 0.3 s; 2.5, 2.9 s read whole | |
+
+The private ids a public repo refuses are read from the stores' files at each commit (2.6 to 3.6 s of a commit for
+1,970 node files), not kept between processes: a session could write such a cache, and nothing after the commit guard
+would catch what a forged one hides. What else is left of a commit is gitleaks (1 s, 11 to 16 s loaded) and the guard's
+own git runs. The archive guard still parses every session file of the desktop app (3.6 s for 234 files, loaded).

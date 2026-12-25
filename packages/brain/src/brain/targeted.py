@@ -381,6 +381,9 @@ def run(top: Path, tests: list[str], python: str = "", workers: str = "", extra:
     return worst
 
 
+REAP_S = 30.0   # how long a stopped pytest is waited for
+
+
 def run_logged(top: Path, tests: list[str], log: Path, deadline: float, python: str = "", workers: str = "",
                extra: list[str] | None = None, said: float | None = None) -> tuple[int, bool]:
     """pytest on ``tests``, its whole output (stdout and stderr) appended to ``log``, every pytest configuration's run
@@ -389,8 +392,9 @@ def run_logged(top: Path, tests: list[str], log: Path, deadline: float, python: 
     ``said``: the deadline the log names (the run's whole one, when a wait for a test slot spent part of it)."""
     import time
 
+    from . import proctree
     end = time.monotonic() + max(1.0, float(deadline))
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     worst = 0
     with log.open("a", encoding="utf-8", newline="\n") as out:
         for cwd, cmd in commands(top, tests, python, workers, extra):
@@ -401,34 +405,25 @@ def run_logged(top: Path, tests: list[str], log: Path, deadline: float, python: 
                 out.write("--- not run: the deadline was reached ---\n")
                 return 124, True
             try:
-                proc = subprocess.Popen(cmd, cwd=cwd, env=_env(extra), stdout=out, stderr=subprocess.STDOUT,
-                                        stdin=subprocess.DEVNULL, **group)
+                tree = proctree.Tree(cmd, cwd=cwd, env=_env(extra), stdout=out, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.DEVNULL, **group)
             except (OSError, ValueError) as exc:
                 out.write(f"--- pytest did not start: {exc} ---\n")
                 return 127, False
-            try:
-                rc = proc.wait(timeout=left)
-            except subprocess.TimeoutExpired:
-                _stop(proc)
-                out.write(f"\n--- stopped at the deadline ({int(deadline if said is None else said)} s): its process "
-                          "tree killed ---\n")
-                return 124, True
-            except BaseException:   # an interrupt (Ctrl+C, a kill of brain): pytest in its own group would outlive it
-                _stop(proc)
-                out.write("\n--- interrupted: its process tree killed ---\n")
-                raise
+            with tree:
+                try:
+                    rc = tree.child.wait(timeout=left)
+                except subprocess.TimeoutExpired:
+                    tree.kill(REAP_S)
+                    out.write(f"\n--- stopped at the deadline ({int(deadline if said is None else said)} s): its "
+                              "process tree killed ---\n")
+                    return 124, True
+                except BaseException:   # an interrupt (Ctrl+C, a kill of brain): pytest in its own group outlives it
+                    tree.kill(REAP_S)
+                    out.write("\n--- interrupted: its process tree killed ---\n")
+                    raise
             worst = max(worst, exit_code(rc))
     return worst, False
-
-
-def _stop(proc: subprocess.Popen) -> None:
-    """pytest's process tree stopped (brain.formats._kill_tree), then reaped for 30 s at most."""
-    from .formats import _kill_tree
-    _kill_tree(proc)
-    try:
-        proc.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        pass
 
 
 def exit_code(rc: int) -> int:

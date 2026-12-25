@@ -299,6 +299,36 @@ def _entries_surface() -> dict:
     return {k: list(v) for k, v in hubentries.KEYS.items()}
 
 
+def _owner_v() -> int:
+    from . import owner
+    return owner.V
+
+
+def _owner_surface() -> dict:
+    """What a reader of brain owner sections --json, and of the owner's files, keeps reading (brain.owner): the keys,
+    the reaches, each field's class and reach, the dossier's reach, each section's floor and Anthropos extension. The
+    values are the vocabulary itself, frozen: a floor lowered, a reach widened or a section renamed shows here. A title
+    is prose, left out."""
+    from . import owner
+    return {**{f"keys.{k}": list(v) for k, v in owner.KEYS.items()}, "reaches": list(owner.REACHES),
+            "fields": {k: list(v) for k, v in owner.FIELDS.items()},
+            "dossier": {"reach": owner.DOSSIER_REACH},
+            "sections": {s.id: [s.floor, s.anthropos or None] for s in owner.SECTIONS}}
+
+
+def _allow_v() -> int:
+    from . import accountlift
+    return accountlift.V
+
+
+def _allow_surface() -> dict:
+    """What another machine's reader of a brain.allow/v1 line keeps reading (brain.accountlift): its keys, the checks
+    it may name, the keys of each allow of a check, its signature's namespace."""
+    from . import accountlift, governor
+    return {"keys": list(accountlift.FIELDS), "kind": accountlift.KIND, "checks": list(governor.ACCOUNT),
+            "lift_keys": list(accountlift.LIFT_FIELDS), "namespace": accountlift.NAMESPACE}
+
+
 def _next_all_surface() -> dict:
     """What a reader of brain next --all --json keeps reading (brain.backlog): its keys by object, the states and the
     bands of what an item frees; the projects and the items are the stores' data."""
@@ -355,6 +385,13 @@ def _registry() -> tuple[Contract, ...]:
         _schema_contract("standards", "format", "a standards catalog"),
         _schema_contract("modules", "format", "modules.yaml"),
         _schema_contract("loops", "format", "loops.yaml (brain.loops)"),
+        _schema_contract("owner-card", "format", "notes/owner/card.yaml, the owner's card (brain.owner)"),
+        _schema_contract("owner-dossier", "format", "notes/owner/dossier/<section>.yaml, a section of the owner's "
+                         "dossier (brain.owner)"),
+        Contract("owner-sections", "output", "brain owner sections --json: the dossier's frozen section ids with their "
+                 "floor and their Anthropos extension, the card's fields with their class and reach, the dossier's "
+                 "reach (its v)",
+                 _owner_v, _owner_surface),
         _schema_contract("permissions", "format", "permissions.yaml"),
         _schema_contract("reference", "format", "docs/reference.yaml"),
         _schema_contract("notes", "format", "a note's front matter"),
@@ -367,6 +404,8 @@ def _registry() -> tuple[Contract, ...]:
                          "(brain.sampletick)"),
         _schema_contract("msg", "format", "a message line, streams/msg/<writer>.jsonl on a machine's branch "
                          "machines/<machine> (brain.msg/v1)"),
+        Contract("allow-line", "format", "a line of the account's lift of the usage guard, streams/allow/owner.jsonl "
+                 "on a machine's branch machines/<machine> (brain.allow/v1)", _allow_v, _allow_surface),
         Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
                  _schema_surface("docgraph"), "schemas/docgraph.schema.json"),
         Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),

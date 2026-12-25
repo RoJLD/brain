@@ -176,7 +176,9 @@ def test_brain_loops_lists_checks_writes_and_prints_json(tmp_path, capsys):
     (tmp_path / "loops.yaml").write_text(GOOD, encoding="utf-8")
     assert cli.main(["--root", str(tmp_path), "loops"]) == 0
     out = capsys.readouterr().out
-    assert out.index("night-queue") < out.index("weekly-digest")   # meso before macro
+    # The table's rows only: a run past 2026-12-21 also prints the missed-loop warning, which names weekly-digest first.
+    rows = [line.split()[1] for line in out.splitlines() if line.startswith(("micro ", "meso ", "macro "))]
+    assert rows.index("night-queue") < rows.index("weekly-digest")   # meso before macro
     assert cli.main(["--root", str(tmp_path), "loops", "--check"]) == 0
     assert "2 loop(s), 0 error(s)" in capsys.readouterr().out
     assert cli.main(["--root", str(tmp_path), "loops", "--write"]) == 0

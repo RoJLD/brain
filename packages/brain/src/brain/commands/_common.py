@@ -48,22 +48,83 @@ def _project(args, root: Path) -> projects.Project:
     return (store and projects.lister(Path(store).resolve(), root)) or resume.project_for(root)
 
 
+def _personal_refused(what: str) -> bool:
+    """Whether ``what``, which lets the personal sphere out, is refused here: said on stderr in an agent's session
+    (brain.gestures.agent_session), allowed in the owner's own terminal."""
+    from .. import config, gestures
+    marker = gestures.agent_session()
+    if marker:
+        print(f"{what} is {config.name_of()}'s, in their own terminal: refused in an agent's session ({marker} is "
+              "set)", file=sys.stderr)
+    return bool(marker)
+
+
+def _given_store(args, root: Path) -> Path:
+    """--store's path: a relative one is the named project's (``--project``: under its root) when that holds a store
+    there, else the working folder's. Every project may hold ``notes/graph``: read from the working folder, it would be
+    another project's store under the named one's id, class and floor."""
+    own = root / args.store
+    if getattr(args, "project_obj", None) and (own / "schema.yaml").is_file():
+        return own.resolve()
+    return Path(args.store).resolve()
+
+
 def _store(args, root: Path) -> Path:
     if getattr(args, "store", None):
-        return Path(args.store).resolve()
+        return _given_store(args, root)
     return projects.stores_of(_project(args, root))[0]
+
+
+def _plan_scope(args, root: Path):
+    """The slice of a store a planning command reads (brain.hosted.Scope: brain wave plan, propose, placements, next):
+    brain.hosted.for_command; exit 2, with the reason, when it cannot be resolved."""
+    from .. import hosted
+    given = _given_store(args, root) if getattr(args, "store", None) else None
+    try:
+        p = _project(args, root)
+    except SystemExit:
+        if given is None:
+            raise
+        p = None   # a store no registered project names: read whole, as before
+    try:
+        return hosted.for_command(p, root, given, getattr(args, "where", None))
+    except hosted.HostedError as exc:
+        print(f"brain: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+
+
+def _hosted_refused(args, root: Path, what: str) -> bool:
+    """Whether ``what`` (a wave command that acts on whole waves) is refused for a hosted project named without
+    --store (brain.hosted.refusal, said on stderr; the caller exits 2)."""
+    from .. import hosted
+    try:
+        p = None if getattr(args, "store", None) else _project(args, root)
+    except SystemExit:
+        return False
+    if p is None or hosted.declared(p) is None:
+        return False
+    print(hosted.refusal(p, root, what), file=sys.stderr)
+    return True
 
 
 def _read_stores(args, root: Path) -> list[Path]:
     """The stores a read command searches (brain.reads): --store, else the project's stores that hold a schema."""
     if getattr(args, "store", None):
-        return [Path(args.store).resolve()]
+        return [_given_store(args, root)]
     return [s for s in projects.stores_of(_project(args, root)) if (s / "schema.yaml").is_file()]
 
 
 def _print_json(data) -> None:
     import json
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
+
+
+def _kinds(scope, root: Path):
+    """What the typologies of ``scope``'s items (:func:`_plan_scope`) are read with (brain.typologies.Kinds): the
+    lifecycle of the project whose store it is, a hosted slice's its host's, and the brain's catalog, as brain wave
+    close-merged reads them there. CatalogError, a ValueError, on a broken install."""
+    from .. import config, typologies
+    return typologies.Kinds(scope.lifecycle, typologies.load(config.load(root)))
 
 
 def _repos(args, root: Path) -> list[projects.Repo]:

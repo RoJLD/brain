@@ -1,5 +1,6 @@
 """How the suite itself runs (conftest's own hooks, wi-brain-test-speed-2)."""
 
+import ast
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -147,3 +148,36 @@ def test_pytest_asks_brain_test_workers_before_xdist(pytestconfig, monkeypatch):
     assert ask(config=pytestconfig) == 3
     monkeypatch.delenv("BRAIN_TEST_WORKERS")
     assert ask(config=pytestconfig) == 5
+
+
+def test_only_git_bashs_own_line_about_tmp_is_not_the_hooks_word():
+    """conftest.hook_stderr: '' for nothing, or for that one line, in text or in bytes; anything else comes back
+    whole, that line included, so a hook that says a word still fails its test."""
+    def said(err):
+        return conftest.hook_stderr(SimpleNamespace(stderr=err))
+    tmp = "bash.exe: warning: could not find /tmp, please create!\n"
+    for quiet in ("", tmp, "/usr/bin/bash" + tmp[len("bash.exe"):]):
+        assert said(quiet) == said(quiet.encode()) == "", quiet
+    for word in ("a word\n", tmp + "a word\n", "a word\n" + tmp, tmp + tmp, tmp.strip() + " and more\n",
+                 "bash.exe: warning: setlocale: LC_ALL: cannot change locale\n", "zsh" + tmp[len("bash.exe"):]):
+        assert said(word) == said(word.encode()) == word, word
+
+
+def _translated_crlf(source: str) -> list[int]:
+    """The lines of ``source`` that write a text holding a carriage return through write_text without ``newline``."""
+    return [n.lineno for n in ast.walk(ast.parse(source))
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "write_text"
+            and not any(k.arg == "newline" for k in n.keywords)
+            and any(isinstance(c, ast.Constant) and isinstance(c.value, str) and "\r" in c.value for c in ast.walk(n))]
+
+
+def test_no_fixture_writes_crlf_through_text_mode():
+    """On Windows text mode writes "\\r\\n" as "\\r\\r\\n", so a CRLF fixture written with write_text holds a blank line
+    per line there, which Linux never shows (lesson les-brain-crlf-fixture-text-mode): write_bytes, or newline=""."""
+    assert _translated_crlf('p.write_text("a\\r\\n")\np.write_text(f"{x}\\r\\n", encoding="utf-8")\n') == [1, 2]
+    for sound in ('p.write_text("a\\r\\n", newline="")', 'p.write_bytes(b"a\\r\\n")', 'p.write_text("a\\n")'):
+        assert _translated_crlf(sound) == [], sound
+    here = Path(__file__).resolve().parent
+    found = {f.name: lines for folder in (here, here.parents[2] / "tests") for f in sorted(folder.rglob("*.py"))
+             if (lines := _translated_crlf(f.read_text(encoding="utf-8")))}
+    assert not found, f"a CRLF fixture goes through write_bytes, or write_text(..., newline=''): {found}"

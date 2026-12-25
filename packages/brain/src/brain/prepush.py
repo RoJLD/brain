@@ -98,21 +98,25 @@ class Plan:
 
 
 def plan(repo: Path) -> Plan:
-    """What install would do in ``repo``: ok (the hook is there), write (none), update (the brain's, older), foreign
-    (another hook: left), error (not a git checkout)."""
+    """What install would do in ``repo``: ok (the hook is there), write (none), update (the brain's, older or not
+    executable: git would skip it), foreign (another hook, a program or a text of any encoding: left), error (not a git
+    checkout, or one that git or the system does not let read)."""
     r = _git(repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
     if r.returncode:
-        return Plan(str(repo), state="error", error="not a git checkout")
+        why = next((ln.strip() for ln in r.stderr.splitlines() if ln.strip()), "")   # another user's checkout, say
+        none = not why or "not a git repository" in why
+        return Plan(str(repo), state="error", error="not a git checkout" if none else why)
     f = Path(r.stdout.strip()) / NAME
     try:
-        current = f.read_text(encoding="utf-8")
+        current = f.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     except FileNotFoundError:
         return Plan(str(repo), f.as_posix(), "write")
-    except (OSError, UnicodeDecodeError) as exc:
+    except OSError as exc:
         return Plan(str(repo), f.as_posix(), "error", error=f"{f.as_posix()}: {exc}")
     if MARKER not in current:
         return Plan(str(repo), f.as_posix(), "foreign")
-    return Plan(str(repo), f.as_posix(), "ok" if current == HOOK else "update")
+    runs = os.name != "posix" or os.access(f, os.X_OK)
+    return Plan(str(repo), f.as_posix(), "ok" if current == HOOK and runs else "update")
 
 
 def apply(p: Plan) -> None:

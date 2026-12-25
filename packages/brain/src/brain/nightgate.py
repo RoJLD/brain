@@ -140,12 +140,12 @@ MERGE_METHODS = (("mergeCommitAllowed", "--merge"), ("squashMergeAllowed", "--sq
 
 def _merge_one(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> tuple[str, str]:
     """This PR alone merged: (merged, held or failed, why). Never ``brain ship --run``, which would also merge the
-    queue's other entries and, on the merger, the ship requests of every repo. On a machine that is not the merger
-    (config.json merge.merger) nothing is merged. ``brain merge-ready`` gates it (open, fresh, merge-check, CI green
+    queue's other entries and, on the merger, the ship requests of every repo. On a machine that is not the PR's
+    repo's merger (config.json merge.repos.<owner/name>.merger, else merge.merger) nothing is merged. ``brain merge-ready`` gates it (open, fresh, merge-check, CI green
     at the head, the review stamp with no finding open, the public check's stamp), then ``gh pr merge
     --match-head-commit`` merges that head only, and the PR is read back: merged, or a failure (the night stops)."""
     from . import merger
-    elsewhere = merger.elsewhere()
+    elsewhere = merger.elsewhere(repo=str(pr.get("repo") or ""))   # the repo's own merger, else the brain-wide one
     refused = f"not the merger: {elsewhere}" if elsewhere else _gate_refusal(pr, head, lot, st, runner)
     if refused:
         return "held", refused

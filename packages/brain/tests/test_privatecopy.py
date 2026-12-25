@@ -10,7 +10,7 @@ import subprocess
 import pytest
 from conftest import run_git
 
-from brain import cli, config, denylist, mergeready, privatecopy, public
+from brain import cli, config, denylist, features, mergeready, privatecopy, public, readme
 
 SUBJECT = "Pruning ladder: the tall row is ORD-031, not ORD-029 (the cider lot holds 029)"
 SENTENCE = ("The north gate stays shut from October to March, since the deer found the young pear trees "
@@ -72,16 +72,17 @@ def test_a_name_changed_in_the_middle_hides_nothing_around_it(ada, make_repo):
 def test_a_document_s_sentence_is_refused_in_a_file_a_message_and_a_pr(ada, make_repo, monkeypatch, tmp_path, capsys):
     make_repo.commit(ada.engine, {"docs/a.md": "# A\n\nIntro.\n" + SENTENCE.replace(" since", "\nsince").upper() + "\n"},
                      msg=f"Pour slower\n\n{SENTENCE}")
-    assert sorted(findings(ada)) == [("copied", "<message>", 3), ("copied", "docs/a.md", 4)]
+    commits = [("copied", "<message>", 3), ("copied", "docs/a.md", 4)]
+    assert sorted(findings(ada)) == commits
     body = tmp_path / "body.md"
     body.write_text(f"Fixes the pour.\n\n{SENTENCE}\n", encoding="utf-8")
-    run_git(ada.engine, "update-ref", "refs/remotes/origin/feat/pour", "HEAD")   # the commits pushed: the body is left
-    assert findings(ada, pr_body=body.read_text(encoding="utf-8")) == [("copied", "<PR body>", 3)]
+    run_git(ada.engine, "update-ref", "refs/remotes/origin/feat/pour", "HEAD")   # the commits pushed: still read
+    assert sorted(findings(ada, pr_body=body.read_text(encoding="utf-8"))) == [("copied", "<PR body>", 3), *commits]
     assert cli.main(["check", "--public", "--repo", str(ada.engine), "--history", "--pr-body", str(body)]) == 1
     assert "<PR body>:3: copied: 12 words or more of a document of orchard" in capsys.readouterr().out
     monkeypatch.setattr(public, "gh_prs", lambda repo, slug, branch: [
         {"number": 7, "title": "Pour slower", "body": f"Why.\n{SENTENCE}\nby Ada"}] if branch == "feat/pour" else [])
-    assert sorted(findings(ada)) == [("copied", "<PR 7>", 2), ("denied", "<PR 7>", 3)]
+    assert sorted(findings(ada)) == [("copied", "<PR 7>", 2), *commits, ("denied", "<PR 7>", 3)]
 
 
 def test_a_pr_s_contract_line_may_name_its_decision(ada, make_repo):
@@ -304,6 +305,70 @@ def test_the_merge_gate_reads_the_pr_s_text_the_same_way(ada, slug, ok):
     mergeready._public(g, {"title": "Pour slower", "body": f"Why.\n{SENTENCE}"}, config.load(), ada.engine, "origin")
     body = next(c for c in g.checks if c["check"] == "body")
     assert body["ok"] is ok and ("body line 2: 12 words or more of a document of orchard" in body["detail"]) is not ok
+
+
+# --- the fixed lines of the engine's own renders, the same in every repo ------------------------------------------
+
+def _readme(repo: str, title: str, what: str) -> str:
+    """A README as brain docs render writes it, with no features and no quoted command."""
+    return readme.render({"title": title, "what": what, "why": f"{title}, every day.", "start": [f"Open {repo}."]},
+                         readme.Facts(repo), config.load().root)
+
+
+def _matrix(repo: str, title: str, domain: str, is_public: bool) -> str:
+    """A FEATURES.md as brain features render writes it, its one feature had: the same counts in both repos."""
+    return features.render(features.build([[{"id": f"feat-{repo}-one", "type": "Feature", "status": "have",
+                                             "title": title, "props": {"domain": domain}}]], [], repo),
+                           repo, public=is_public)
+
+
+@pytest.fixture
+def rendered(ada, make_repo):
+    """Ada's orchard with both generated files; the public engine has none on its main yet: a first push."""
+    make_repo.commit(ada.orchard, {"README.md": _readme("orchard", "Orchard", SENTENCE),
+                                   "FEATURES.md": _matrix("orchard", "Press the apples", "press", False)})
+    return ada
+
+
+def test_the_first_push_of_a_generated_readme_passes(rendered, make_repo, capsys):
+    text = _readme("engine", "Engine", "A graph engine.")
+    assert text.splitlines()[0] == readme.BANNER
+    make_repo.commit(rendered.engine, {"README.md": text})
+    assert findings(rendered) == []
+    assert cli.main(["check", "--public", "--repo", str(rendered.engine), "--history"]) == 0
+    assert "green: stamped" in capsys.readouterr().out
+
+
+def test_the_first_push_of_a_generated_matrix_passes(rendered, make_repo):
+    text = _matrix("engine", "Pour by weight", "pour", True)
+    assert {features.LEGEND, features.DOMAIN_HEAD} <= set(text.splitlines())
+    make_repo.commit(rendered.engine, {"FEATURES.md": text})
+    assert findings(rendered) == []
+
+
+def test_a_private_passage_beside_a_generated_line_is_refused(rendered, make_repo):
+    make_repo.commit(rendered.engine, {"README.md": f"{readme.BANNER}\n{SENTENCE}\n",
+                                       "FEATURES.md": f"{features.LEGEND}\n{SENTENCE}\n{features.DOMAIN_HEAD}\n"})
+    assert sorted(findings(rendered)) == [("copied", "FEATURES.md", 2), ("copied", "README.md", 2)]
+
+
+@pytest.mark.parametrize("line", [readme.BANNER, features.LEGEND, features.DOMAIN_HEAD])
+@pytest.mark.parametrize("shape", ["{line} {text}", "{text} {line}"])
+def test_a_private_passage_on_a_generated_line_is_refused(ada, make_repo, line, shape):
+    """The orchard holds no generated file here: what is found is the passage, not the engine's line."""
+    make_repo.commit(ada.engine, {"README.md": shape.format(line=line, text=SENTENCE) + "\n"})
+    assert findings(ada) == [("copied", "README.md", 1)]
+
+
+def test_a_line_that_is_not_exactly_the_banner_is_compared(rendered, make_repo):
+    make_repo.commit(rendered.engine, {"README.md": readme.BANNER.replace("<!-- ", "").replace(" -->", "") + "\n"})
+    assert findings(rendered) == [("copied", "README.md", 1)]
+
+
+def test_every_other_check_still_reads_a_generated_line(rendered, make_repo):
+    rendered.write(public={"deny": {"people": ["Ada"], "repos": ["readme.yaml"]}})
+    make_repo.commit(rendered.engine, {"README.md": f"{readme.BANNER}\n"})
+    assert findings(rendered) == [("denied", "README.md", 1)]
 
 
 # --- a machine another registry names, before config.json hosts declares it --------------------------------------

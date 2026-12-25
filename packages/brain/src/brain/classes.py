@@ -47,7 +47,7 @@ import os
 import re
 import stat
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import boundary, config, paths, projects
@@ -149,6 +149,8 @@ ENGINE_STORES = {
     "handover": Known("$BRAIN_HOME/handover", "sealed", "truth-local",
                       "the hand-over notes and their mirror, who took which (successions.json: "
                       "brain.handoverclaim), the cockpit's launch scripts"),
+    "owner": Known("$BRAIN_HOME/owner", "sealed", "truth-local",
+                   "this machine's switch of the push-back (pushback.json: brain owner pushback)"),
     "inbox": Known("$BRAIN_HOME/inbox", "sealed", "log", "the owner's messages to sessions"),
     "features": Known("$BRAIN_HOME/features", "sealed", "derived", "the feature stores' indexes (sqlite)"),
     "notes-index": Known("$BRAIN_HOME/notes-index", "sealed", "derived",
@@ -200,6 +202,8 @@ ENGINE_STORES = {
                    "the renderings as of a point, never in a repo (brain reference --asof: reference/<project>/<point>)"),
     "public-check": Known("$BRAIN_HOME/public-check", "sealed", "derived",
                           "the public check's stamps, per repo and commit"),
+    "launch": Known("$BRAIN_HOME/launch", "sealed", "derived",
+                    "the last brain launch --apply's report (report.json), whose gestures left brain queue lists"),
     "reviews": Known("$BRAIN_HOME/reviews", "sealed", "truth-local", "the reviews' findings and stamps"),
     "ship": Known("$BRAIN_HOME/ship", "sealed", "truth-local",
                   "the local merge queue: the PRs queued per repo, their state and reason (brain ship, queue.json)"),
@@ -280,8 +284,13 @@ APP_TEXT_KEYS = ("lastTurnReport", "pendingSystemReminder", "promptAppendSnapsho
                  "spawnSeed")
 APP_SESSION_KEYS = frozenset({"sessionId", "cliSessionId", "title", "createdAt", "lastActivityAt", "isArchived",
                               "completedTurns", "model", "effort", "branch", "lineageDetached", "spawnedFrom", "prs",
-                              "cwd"})
-APP_SPAWN_KEYS = frozenset({"sessionId", "taskId", "name", "sideSession"})
+                              "cwd", "autoArchiveExempt", "displayParentSessionId", "sshConfig"})
+APP_SPAWN_KEYS = frozenset({"sessionId", "taskId", "name", "sideSession", "userFork"})
+# Claude Code's own state file (wi-brain-seat-account-detect): brain.seat.cli_login reads the account's id of the CLI's
+# login, compares its digest, and keeps neither the id nor anything else; the rest names people, folders and servers.
+CLAUDE_STATE_TEXT_KEYS = ("emailAddress", "displayName", "fullName", "organizationName", "primaryApiKey",
+                          "customApiKeyResponses", "projects", "mcpServers")
+
 SOURCES = {
     "app-sessions": Source("$LOCALAPPDATA/Claude-Data/*/claude-code-sessions",
                            "the desktop app's metadata of each session: both ids, the parent, the dates, the state",
@@ -292,6 +301,11 @@ SOURCES = {
     "app-notes": Source("$LOCALAPPDATA/Claude-Data/*/side-session-notes",
                         "the notes a family of sessions shares: read whole by brain resume and the briefs, never "
                         "written"),
+    "claude-state": Source("~/.claude.json",
+                           "Claude Code's state file ($CLAUDE_CONFIG_DIR's when it is set): the account of the CLI's "
+                           "login, compared by its digest, never kept",
+                           frozenset({"oauthAccount"}), {"oauthAccount": frozenset({"accountUuid"})},
+                           CLAUDE_STATE_TEXT_KEYS),
 }
 
 
@@ -437,8 +451,20 @@ def classify(declared: list[Store], files: list[str]) -> tuple[dict[str, list[st
     return by, orphans
 
 
-def store_of(declared: list[Store], path: str) -> Store | None:
-    """The store that classes a repo path (/-separated, relative) or a machine path ($BRAIN_HOME/..., ~/...)."""
+def of_dossier(store: Store, path: str, root: Path | None = None) -> Store:
+    """``store``, or for a file of the owner's dossier whose section has a stricter class (brain.owner.class_at, read in
+    the repo ``root``) that class, without what the store lets out (``to``, ``waive``): the looser store that holds the
+    folder does not speak for it, one declared for the section does."""
+    from . import owner   # it imports this module
+    cls = owner.class_at(path, root)
+    if cls is None or RANK[cls] <= store.rank:
+        return store
+    return replace(store, name=f"{store.name}, {path}", cls=cls, to=[], waive={})
+
+
+def store_of(declared: list[Store], path: str, root: Path | None = None) -> Store | None:
+    """The store that classes a repo path (/-separated, relative) or a machine path ($BRAIN_HOME/..., ~/...); a section
+    of the owner's dossier is held to its own class (:func:`of_dossier`; ``root``: the repo ``path`` is in)."""
     if is_machine(path):
         target = expand(path)
         for s in declared:
@@ -449,8 +475,21 @@ def store_of(declared: list[Store], path: str) -> Store | None:
         return None
     for s in declared:
         if any(r.match(path) for r in s.regexes):
-            return s
+            return of_dossier(s, path, root)
     return None
+
+
+def machine_bases(declared: list[Store]) -> list[tuple[Path, Store]]:
+    """Each declared machine path, expanded and resolved, with its store, in their order; one whose home cannot be
+    found matches nothing. A reader of many files asks once and compares paths (brain.jsonld, brain.yamlcache)."""
+    out = []
+    for s in declared:
+        for m in s.machine:
+            try:
+                out.append((expand(m).resolve(), s))
+            except (OSError, RuntimeError):
+                continue
+    return out
 
 
 def default_stores(declared: list[Store]) -> list[Store]:
@@ -617,6 +656,14 @@ def check(root: Path | None = None, cfg: config.Config | None = None) -> Report:
                     f"store {s.name} ({s.cls}): {len(clear)} tracked file(s) go to {rep.remote} in clear, which its "
                     + ("class forbids" if allowed == "never" else f"class allows {allowed} only"),
                     " (untrack them, seal them, or waive it with its reason)")
+        for f in clear if rep.remote else ():
+            held = of_dossier(s, f, cfg.root)
+            allowed = how(held.cls, rep.remote)
+            if held is not s and allowed != "clear":   # whatever s says or waives: it does not speak for the section
+                rep.errors.append(f"{f} ({held.cls}) goes to {rep.remote} in clear, which its class "
+                                  + ("forbids" if allowed == "never" else f"allows {allowed} only")
+                                  + ": seal it (docs/owner.md), or declare a store of its own class for it, which may "
+                                  "waive it with its reason")
     for s in declared:   # an engine secret store stays secret, whatever holds or re-declares it
         held = sorted(r.name for r in secret_roots() for x in map(expand, s.machine)
                       if (x == r or x in r.parents) and s.cls != "secret")
@@ -960,11 +1007,11 @@ def _show_paths(cfg, which: list[str]) -> int:
         print(f"error: {e}")
     every = effective(declared)
     for p in which:
-        s = store_of(every, p)
+        s = store_of(every, p, cfg.root)
         if s is None:
             print(f"{p}: no store: no class")
         else:
-            own = any(s is d for d in declared)
+            own = bool(s.regexes) or any(s is d for d in declared)   # only a declared store has globs
             print(f"{p}: {s.name} ({s.cls}" + (")" if own else ", by default: undeclared)"))
     return 1 if errs else 0
 

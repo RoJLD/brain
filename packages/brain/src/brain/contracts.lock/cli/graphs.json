@@ -3,6 +3,7 @@
   "--all",
   "--atlas",
   "--json",
+  "--personal",
   "--project"
  ],
  "graphs pin": [
@@ -19,6 +20,7 @@
   "--json",
   "--layer",
   "--limit",
+  "--personal",
   "--project",
   "<words>"
  ]

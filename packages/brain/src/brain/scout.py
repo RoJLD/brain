@@ -9,7 +9,8 @@ calibration).
 
 NEW: a finding the base did not have, in any repo of the project: only the change can have made it (a deleted or
 renamed module a doc runs or a CodeRef names, a deleted test, a dangling CodeRef added, a console script declared,
-an emptied folder a doc still names). LEFT: a finding the base had, on a unit the change touches (the changed modules
+an emptied folder a doc still names; in an entry of a declared decision log, never rewritten, only a dead
+reference the change itself writes: brain.audit_measure._history). LEFT: a finding the base had, on a unit the change touches (the changed modules
 and scripts and their commands, the changed docs for doc.dead-ref, the README or pyproject.toml for readme.exists,
 the files a CodeRef names); a test's edit touches no module. A light touch (Python equal once imports and docstrings
 are dropped, whitespace only elsewhere, a pure rename) never makes a LEFT finding block. Blocking: every NEW finding,
@@ -360,7 +361,8 @@ def main(args, root: Path | None) -> int:
     if not registered:
         p.stores = []
     base_dirs = {x.split("/")[0] for x in base_tree.files if "/" in x}   # a folder the change empties still counts
-    new = audit.measure(p, cfgs, {**trees, c.name: new_tree}, extra_dirs={c.name: base_dirs})
+    new = audit.measure(p, cfgs, {**trees, c.name: new_tree}, extra_dirs={c.name: base_dirs},
+                        bases={c.name: base_tree})
     base = audit.measure(p, cfgs, {**trees, c.name: base_tree})
     rows = changed(top, base_rev, new_rev)
     touched = _touched(top, rows, base_tree, new_tree, new_rev, new["facts"][c.name].units)

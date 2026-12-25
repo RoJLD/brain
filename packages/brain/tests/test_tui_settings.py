@@ -18,6 +18,17 @@ def _cursor_on(app, key):
     table.move_cursor(row=[k.value for k in table.rows].index(key))
 
 
+async def _opened(app, pilot, kind=None):
+    """Enter on the setting under the cursor, then its dialog's field, once the dialog is whole: the screen is on the
+    stack before its widgets are mounted, and on a slow machine Enter's own wait can end in between."""
+    await pilot.press("enter")
+    for _ in range(200):
+        if isinstance(app.screen, tui_screens.SettingScreen) and app.screen.is_mounted:
+            return app.screen.query_one("#setting-value", kind)
+        await pilot.pause(0.05)
+    raise AssertionError("the setting's dialog did not open in 10 s")
+
+
 def test_the_settings_tab_edits_the_cockpit_and_only_names_the_brain_s_commands():
     """wi-brain-tui-settings: the comma opens the Settings tab, its pages on the left; Enter on a Cockpit setting edits it
     in tui.json and applies it now, a wrong value is refused; on a brain setting it says the command, nothing written."""
@@ -31,33 +42,28 @@ def test_the_settings_tab_edits_the_cockpit_and_only_names_the_brain_s_commands(
         rows = _settings(app)
         assert rows["tz"] == "local" and rows["refresh"] == "2 s" and rows["titles.queue"] == "Ada's queue"
         _cursor_on(app, "tz")
-        await pilot.press("enter")
-        assert isinstance(app.screen, tui_screens.SettingScreen)
-        app.screen.query_one("#setting-value", Select).value = "utc"
+        (await _opened(app, pilot, Select)).value = "utc"
         await pilot.click("#save")
         await pilot.pause(0.1)
         assert app.settings["tz"] == "utc" and cockpit.load_state()["settings"]["tz"] == "utc"
         assert _settings(app)["tz"] == "utc" and app.sub_title.endswith("| UTC")
         _cursor_on(app, "refresh")
-        await pilot.press("enter")
-        app.screen.query_one("#setting-value", Input).value = "100ms"
+        (await _opened(app, pilot, Input)).value = "100ms"
         await pilot.press("enter")  # submitted: refused, nothing changes
         await pilot.pause(0.1)
         assert app.refresh_s == 2.0 and "refresh" not in cockpit.load_state()["settings"]
         assert ("refresh", "'100ms': between 250 ms and 1440 min") in notified
-        await pilot.press("enter")
-        app.screen.query_one("#setting-value", Input).value = "5s"
+        (await _opened(app, pilot, Input)).value = "5s"
         await pilot.press("enter")
         await pilot.pause(0.1)
         assert app.refresh_s == 5.0 and cockpit.load_state()["settings"]["refresh"] == 5.0
         _cursor_on(app, "titles.queue")
-        await pilot.press("enter")
-        app.screen.query_one("#setting-value", Input).value = "Ma file"
+        (await _opened(app, pilot, Input)).value = "Ma file"
         await pilot.press("enter")
         await pilot.pause(0.1)
         assert cockpit.load_state()["settings"]["titles"] == {"queue": "Ma file"}
         assert "1 Ma file" in _bar(app)  # applied at once
-        await pilot.press("enter")
+        await _opened(app, pilot)
         await pilot.click("#default")  # back to its default: the key removed
         await pilot.pause(0.1)
         assert "titles" not in cockpit.load_state()["settings"] and "1 Ada's queue" in _bar(app)
@@ -167,24 +173,22 @@ def test_a_default_saved_unchanged_stays_unset_and_the_pages_follow_the_language
         await pilot.pause(0.1)
         for key in ("titles.queue", "refresh", "theme"):
             _cursor_on(app, key)
-            await pilot.press("enter")
+            await _opened(app, pilot)
             await pilot.click("#save")
             await pilot.pause(0.1)
         state = cockpit.load_state().get("settings") or {}
         assert "titles" not in state and "refresh" not in state and "theme" not in state
         _cursor_on(app, "theme")
-        await pilot.press("enter")
-        app.screen.query_one("#setting-value", Select).value = "nord"
+        (await _opened(app, pilot, Select)).value = "nord"
         await pilot.click("#save")
         await pilot.pause(0.1)
         assert app.theme == "nord" and cockpit.load_state()["settings"]["theme"] == "nord"
-        await pilot.press("enter")
+        await _opened(app, pilot)
         await pilot.click("#default")
         await pilot.pause(0.1)
         assert app.theme == "textual-dark" and "theme" not in cockpit.load_state()["settings"]  # not written back
         _cursor_on(app, "lang")
-        await pilot.press("enter")
-        app.screen.query_one("#setting-value", Select).value = "fr"
+        (await _opened(app, pilot, Select)).value = "fr"
         await pilot.click("#save")
         await pilot.pause(0.1)
         pages = app.query_one("#settings-pages", tui_settings.SettingsPages)

@@ -30,7 +30,7 @@ DEFAULTS = {"registry": "projects.yaml", "rules": [], "memory": "memory", "recor
 PATH_KEYS = ("registry", "memory", "records", "source")   # declared paths that must exist (and each of rules)
 DENY = ("people", "users", "hosts", "repos", "paths")
 # public's keys the public checks read, and their type (config.schema.json): another type is unexpected (COMPAT-4)
-PUBLIC_KEYS = {"repos": list, "deny": dict, "allow": dict, "patterns": dict, "refuse": dict, "deny_from_tree": bool,
+PUBLIC_KEYS = {"repos": list, "deny": dict, "allow": dict, "patterns": dict, "refuse": dict, "deny_from_tree": bool, "message_guard": bool,
                "derive": list, "public_names": dict}
 NO_OWNER = "the owner"
 # The names of the Claude rendering (adapters.claude) when config.json gives none: the engine's own, no person's.
@@ -43,6 +43,7 @@ class Config:
     root: Path                   # the personal brain's root: the file's folder, else the repo acted on
     data: dict = field(default_factory=dict)
     error: str = ""              # why the file could not be read (check() reports it)
+    repeated: list[str] = field(default_factory=list)   # the keys written twice in one object (check() reports them)
 
     def get(self, key: str):
         return self.data.get(key, DEFAULTS.get(key))
@@ -66,6 +67,18 @@ def load(root: Path | None = None) -> Config:
     if not f or not f.is_file():
         return Config(None, Path(root or os.getcwd()).resolve(), error=f"{f} not found" if f else "")
     return _read(f)
+
+
+def own(root: Path) -> Config | None:
+    """The config.json of the checkout at ``root`` itself, None when it holds none. :func:`load` looks in
+    ``$BRAIN_PERSONAL`` before the repo acted on: from another checkout of the brain (a linked worktree) it returns
+    the main checkout's, which the render took for another brain's, dropping every hook this one turns on
+    (wi-brain-captured-no-merge-scope)."""
+    cfg = load(root)
+    if cfg.file is not None and cfg.root.resolve() == Path(root).resolve():
+        return cfg
+    f = Path(root) / FILE
+    return _read(f) if f.is_file() else None
 
 
 def anchored(cfg: Config | None = None) -> Config | None:
@@ -95,13 +108,21 @@ def base_file() -> Path | None:
 
 
 def _read(f: Path) -> Config:
-    try:
-        data = json.loads(f.read_text(encoding="utf-8-sig"))   # a BOM, as Windows PowerShell 5.1 writes, is read
+    repeated: list[str] = []
+
+    def pairs(found: list[tuple[str, object]]) -> dict:
+        out = dict(found)
+        if len(out) < len(found):
+            keys = [k for k, _ in found]
+            repeated.extend(k for k in out if keys.count(k) > 1)
+        return out
+    try:   # a BOM, as Windows PowerShell 5.1 writes, is read
+        data = json.loads(f.read_text(encoding="utf-8-sig"), object_pairs_hook=pairs)
     except (OSError, ValueError) as exc:
         return Config(f, f.parent.resolve(), error=f"{f.name}: not readable JSON ({exc})")
     if not isinstance(data, dict):
         return Config(f, f.parent.resolve(), error=f"{f.name}: an object, got {type(data).__name__}")
-    return _upcast(Config(f, f.parent.resolve(), data))
+    return _upcast(Config(f, f.parent.resolve(), data, repeated=repeated))
 
 
 def _upcast(cfg: Config) -> Config:
@@ -242,6 +263,12 @@ def claude(cfg: Config) -> dict[str, str]:
     return {k: str(given.get(k) or v) for k, v in CLAUDE.items()}
 
 
+def message_guard(cfg: Config) -> bool:
+    """public.message_guard: the owner's opt-in to the guard on the texts written to a public repo (public:message)."""
+    pub = cfg.data.get("public")
+    return isinstance(pub, dict) and pub.get("message_guard") is True
+
+
 def deny_from_tree(cfg: Config) -> bool:
     """public.deny_from_tree: the owner's opt-in to a public.deny.repos generated from the scope tree."""
     pub = cfg.data.get("public")
@@ -322,6 +349,7 @@ def check_config(cfg: Config, notes: list[str] | None = None) -> list[str]:
     errors = [e.replace("config", FILE, 1) for e in found]
     for u in unknown:
         schema.tolerate(u.replace("config", FILE, 1), strict=False, notes=notes)
+    errors += repeated_errors(cfg, notes)
     errors += _path_errors(cfg)
     ident = cfg.data.get("identity")
     if isinstance(ident, dict) and isinstance(ident.get("owner"), str):
@@ -329,13 +357,20 @@ def check_config(cfg: Config, notes: list[str] | None = None) -> list[str]:
             if who != ident["owner"]:
                 errors.append(f"{FILE}: identity.owner {ident['owner']!r}, but {store}/schema.yaml says owner: {who}")
     # what the schema cannot say of a probe: each kind's keys, durations, the program
-    from . import automation, depprobes, machines, runmodes, typologies
+    from . import automation, depprobes, launch, machines, runmodes, typologies
     errors += depprobes.check(cfg)
+    errors += launch.check(cfg)   # the machines' recipes: the projects and the install commands they name
     errors += machines.check(cfg)   # an inventory provider's id, its units, a path named after an address or a key
     errors += typologies.check(cfg)   # a brain's labels and own ids of the typology catalog
     errors += automation.check(cfg)   # the automation levels: the floor, an id or level this engine does not know
     errors += runmodes.check(cfg)   # a run mode's session cap above the usage guard's
     return errors
+
+
+def repeated_errors(cfg: Config, notes: list[str] | None = None) -> list[str]:
+    """The keys config.json writes twice in one object: an error in strict mode, a note in read mode."""
+    return [e for k in cfg.repeated for e in schema.tolerate(f"{FILE}: the key {k!r} is {schema.REPEATED}",
+                                                             notes=notes, hint="a note here;")]
 
 
 def _path_errors(cfg: Config) -> list[str]:

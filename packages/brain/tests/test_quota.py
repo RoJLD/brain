@@ -121,7 +121,7 @@ def test_the_session_hour_counts_the_agents(projects_dir, week):
         _prompt(f"2026-11-02T{h:02d}:00:00Z", "go") for h in range(10, 14)] + [
         _asst(f"2026-11-02T{h:02d}:00:05Z", f"b{h}", [], out=100_000) for h in range(10, 14)])
     alone = quota.session_hour([usage.scan(boss)], NOW)
-    agent = _write(projects_dir / "p" / "boss" / "subagents" / "workflows" / "wf_1" / "agent-x.jsonl", [
+    _write(projects_dir / "p" / "boss" / "subagents" / "workflows" / "wf_1" / "agent-x.jsonl", [
         _asst(f"2026-11-02T{h:02d}:10:00Z", f"x{h}", [], out=300_000) for h in range(10, 14)])
     assert usage.scan(boss)["agents"]["workflows"]["wf_1"]["agents"] == 1   # the agent is read as its session's
     with_agents = quota.session_hour([usage.scan(boss)], NOW)

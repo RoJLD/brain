@@ -30,8 +30,9 @@ order, at most N cars (8 by default):
    green by the bisection) is merged, and the cars after it go back to the queue for the next train. A proof that
    cannot run (a tool missing, no answer in time, a scratch worktree refused) sends the train's cars one by one.
 
-Each car merged joins ship's batch of its repo and base: the full suite every ``--batch`` merges, its confirmed
-bisection and the red base stand as they are; the claims of the items a merge closed are released; the views are
+Each car merged joins ship's batch of its repo and base: the full suite every ``--batch`` merges (not run again on a
+tree whose proof ran the whole of it, brain.ship.Merger.proved), its confirmed bisection and the red base stand as they
+are; the claims of the items a merge closed are released; the views are
 written once per repo after the run (brain.views, the one writer). Each car's merge-ready stamp names the train and
 the proved commit (``together``). The train's external calls go through the merger's runner, so its tests fake git,
 gh and pytest; the integration runs git itself (``integrate`` is injectable).
@@ -88,10 +89,11 @@ class TrainReport:
 
 def ci_proved(rollup) -> bool:
     """Whether the head's checks prove it: at least one concluded with success (a check run's SUCCESS, a status's
-    SUCCESS); a rollup all skipped or neutral is green for the gate, not a proof for the train."""
+    SUCCESS); a rollup all skipped or neutral is green for the gate, not a proof for the train. The statuses brain
+    posts itself (the review stamp, brain.mergeready.ci_checks) prove nothing."""
     if not isinstance(rollup, list):
         return False
-    for c in rollup:
+    for c in mergeready.ci_checks(rollup):
         if not isinstance(c, dict):
             continue
         state = c.get("state") if c.get("__typename") == "StatusContext" else c.get("conclusion")
@@ -139,9 +141,7 @@ class Trains:
         self.m._done(e, status, why)
 
     def _tree(self, top: Path, commit: str) -> str:
-        r = self.m._git(top, "rev-parse", "--verify", f"{commit}^{{tree}}")
-        sha = r.out.strip().splitlines()[-1] if r.ok and r.out.strip() else ""
-        return sha if ship.SHA.fullmatch(sha) else ""
+        return self.m.tree(top, commit)
 
     def _fetch(self, top: Path, remote: str, base: str) -> str:
         self.m._git(top, "fetch", "--quiet", remote, f"+refs/heads/{base}:refs/remotes/{remote}/{base}")
@@ -237,18 +237,17 @@ class Trains:
                 if not r.ok:
                     return FAIL, f"brain refresh (the views regenerated, the store checked): {r.why()}"
                 m._git(scratch, "reset", "--hard", "--quiet")   # the views as the cars have them: the writer's job
-                m._git(scratch, "clean", "-fdq")
+                m._git(scratch, "clean", "-ffdxq")
             d = m._git(scratch, "diff", "--name-only", "--no-renames", base_ref, "HEAD")
             files = [f for f in d.out.splitlines() if f.strip()] if d.ok else []
             if files and all(_is_view(scratch, f) for f in files):
                 return PASS, f"{len(files)} generated view(s) only: no test"
-            r = m.runner(m._brain("test", "--changed", base_ref, "--repo-dir", str(scratch), "--strict"), scratch,
-                         ship.TEST_TIMEOUT, env=m._env(scratch))
+            r = m.tests(scratch, base_ref, sha)
             if r.rc in (124, 127):
                 return ERROR, f"the targeted tests: {r.why()}"
             if not r.ok:
                 return FAIL, f"the targeted tests (brain test --changed --strict): {r.why()}"
-            return PASS, "the targeted tests green"
+            return PASS, "the whole suite green" if sha in m.whole else "the targeted tests green"
         finally:
             m._remove(top, scratch)
 
@@ -302,6 +301,7 @@ class Trains:
             self._fetch(top, remote, base)
             got, want = self._tree(top, oid), self._tree(top, proved)
             self._merged(car, oid, expected, together, rep)
+            m.proved(top, oid, proved)
             if not got or got != want:
                 rep.stopped = (f"#{car.pr}'s merge {oid[:8]} is not the proved tree "
                                f"({got[:8] or 'unreadable'} against {want[:8] or 'unreadable'})")
@@ -331,7 +331,7 @@ class Trains:
             with contextlib.suppress(OSError):
                 mergeready.stamp(g, together)
         self._finished(e, "merged", f"in a train of {len(together['train'])}, proved once at "
-                                    f"{together['proved'][:8]}")
+                                    f"{together['proved'][:8]}{mergeready.by_eye(g)}")
         ship.update(e["repo"], e["pr"], head=car.head, merged=oid, train=together)
         rep.merged.append(car.pr)
         m._claims(e, top, oid)

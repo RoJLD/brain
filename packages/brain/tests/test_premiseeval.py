@@ -334,6 +334,304 @@ def test_changed_reads_config_json_along_git(tmp_path, monkeypatch, lab):
     assert t["state"] == "met" and "2026-03-01" in t["evidence"]
 
 
+# --- a node of another store (wi-brain-premise-cross-store-unknown) ----------------------------------------------
+
+BOIL = "cfg:tea:config:kettle.degrees"
+
+
+@pytest.fixture
+def tea(lab, tmp_path):
+    """A second project of the registry, its own store: an open item, a done one, a Setting, a config.json."""
+    root, store = tmp_path / "tea", tmp_path / "tea" / "notes" / "graph"
+    (store / "nodes").mkdir(parents=True)
+    (store / "edges").mkdir()
+    (store / "schema.yaml").write_text((lab[1] / "schema.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (store / "edges.yaml").write_text("", encoding="utf-8")
+    (store / "nodes" / "work.yaml").write_text(
+        "- {id: wi-tea-open, type: WorkItem, status: todo, title: Open, props: {value: 5}}\n"
+        "- {id: wi-tea-done, type: WorkItem, status: done, title: Done}\n", encoding="utf-8")
+    (store / "nodes" / "_generated_settings.yaml").write_text(
+        f"- {{id: '{BOIL}', type: Setting, status: active, title: config.json kettle.degrees, "
+        "props: {key: kettle.degrees, file: config.json, source: config.json, value: 90}}\n", encoding="utf-8")
+    (root / "config.json").write_text(json.dumps({"v": 1, "kettle": {"degrees": 90}}), encoding="utf-8")
+    (tmp_path / "projects.yaml").write_text(f"lab: {{root: {lab[0].as_posix()}}}\ntea: {{root: {root.as_posix()}}}\n",
+                                            encoding="utf-8")
+    return root, store
+
+
+def _states(lab, today="2026-06-01"):
+    root, store = lab
+    return {t["to"]: (t["state"], t["evidence"]) for t in premiseeval.report(store, root, "lab", today)["triggers"]}
+
+
+@pytest.mark.parametrize("to, props, state", [
+    ("wi-tea-done", {"when": "done"}, "met"), ("wi-tea-open", {"when": "done"}, "not met"),
+    ("wi-tea-open", {"when": "above:4"}, "met"), (BOIL, {"when": "below:80"}, "not met")])
+def test_a_revisit_trigger_on_another_stores_node_is_read_there(lab, tea, to, props, state):
+    root, store = lab
+    assert brain("decision", "premise", "add", CUPS, "--revisit-when", to, "--when", props["when"]) == 0   # accepted
+    assert _states(lab)[to][0] == state
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert len(premiseeval.write(store, root, "lab", doc)["filed"]) == (1 if state == "met" else 0)
+
+
+def test_what_rests_on_another_stores_setting_or_assumption_is_listed(lab, tea):
+    root, store = lab
+    premises.assume(tea[1], "tea", "the kettle is open", slug="kettle", cls="checkable",
+                    check="v1:node wi-tea-open in todo", status="unknown")
+    premises.assume(tea[1], "tea", "tea is hot", slug="hot", cls="checkable", status="unknown",
+                    check="v1:config kettle.degrees > 80")   # its own project's config.json, never lab's
+    for to, props in (("asm-tea-kettle", {}), ("asm-tea-hot", {}), (BOIL, {"holds": "100"}), ("wi-tea-open", {})):
+        premises.add(store, CUPS, premises.REST, to, props, foreign={to: "tea"})
+    got = {k: v[0] for k, v in _states(lab).items()}
+    assert got == {"asm-tea-kettle": "not met", "asm-tea-hot": "not met", BOIL: "met"}   # an item: not read, as here
+    graph.set_item(tea[1], "wi-tea-open", ["status=done"])
+    assert _states(lab)["asm-tea-kettle"] == ("met", "asm-tea-kettle is broken")
+    assert graph.node_index(tea[1])["asm-tea-kettle"][1]["status"] == "unknown"   # read, never written there
+
+
+def test_a_check_names_another_stores_node(lab, tea):
+    c = ctx(lab)
+    assert premiseeval.evaluate("v1:node wi-tea-open in todo", c).state == "holds"
+    assert premiseeval.evaluate("v1:node wi-tea-done in todo", c).state == "broken"
+    assert premiseeval.evaluate("v1:measure node:wi-tea-open/value < 3", c).state == "broken"
+
+
+def test_a_setting_of_another_project_changed_along_its_own_history(lab, tea, monkeypatch):
+    root, store = lab
+    git_init(tea[0])
+    for day, degrees in (("2025-12-20", 90), ("2026-03-01", 95)):
+        (tea[0] / "config.json").write_text(json.dumps({"v": 1, "kettle": {"degrees": degrees}}), encoding="utf-8")
+        run_git(tea[0], "add", "-A")
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"{day}T10:00:00+00:00")
+        run_git(tea[0], "commit", "-q", "-m", day)
+    premises.add(store, CUPS, premises.REVISIT, BOIL, {"when": "changed"}, foreign={BOIL: "tea"})
+    state, said = _states(lab)[BOIL]
+    assert state == "met" and "2026-03-01" in said
+
+
+def test_a_node_whose_store_is_not_here_stays_unknown_and_says_why(lab, tea, tmp_path):
+    """The dangerous error: a premise no one can evaluate here, read as fine."""
+    root, store = lab
+    nid = assume(store, "tea-open", "v1:node wi-tea-open in todo", status="holds")
+    for to, etype, props in (("wi-tea-done", premises.REVISIT, {"when": "done"}), ("asm-tea-x", premises.REST, {}),
+                             (BOIL, premises.REST, {"holds": "90"})):
+        premises.add(store, CUPS, etype, to, props, foreign={to: "tea"})
+    tea[0].rename(tmp_path / "elsewhere")
+    got = _states(lab)
+    assert {k: v[0] for k, v in got.items()} == {"wi-tea-done": "unknown", "asm-tea-x": "unknown", BOIL: "unknown"}
+    assert all("on this machine (not read: tea:notes/graph)" in said for _, said in got.values())
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert [(a["id"], a["state"], a["status"], a["changed"]) for a in doc["assumptions"]] == [
+        (nid, "unknown", "holds", False)] and premiseeval.to_file(doc) == []
+    rows = premiseeval.alert_rows([store], root, "lab")
+    assert len(rows) == 4 and all("not on" in r["unknown"] or "not a node" in r["unknown"] for r in rows)
+
+
+def test_a_store_that_does_not_load_or_an_id_two_stores_hold_is_unknown(lab, tea, tmp_path):
+    c = ctx(lab)
+    work = tea[1] / "nodes" / "work.yaml"
+    text = work.read_text(encoding="utf-8")
+    work.write_text("- {id: wi-tea-open, type: [unclosed\n", encoding="utf-8")
+    r = premiseeval.evaluate("v1:node wi-tea-open in todo", c)
+    assert r.state == "unknown" and "not read: tea:notes/graph" in r.evidence
+    work.write_text(text, encoding="utf-8")
+    twin = tmp_path / "cup" / "notes" / "graph"
+    (twin / "nodes").mkdir(parents=True)
+    (twin / "schema.yaml").write_text((tea[1] / "schema.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (twin / "nodes" / "work.yaml").write_text(text.replace("status: todo", "status: done"), encoding="utf-8")
+    with (tmp_path / "projects.yaml").open("a", encoding="utf-8") as f:
+        f.write(f"cup: {{root: {(tmp_path / 'cup').as_posix()}}}\n")
+    r = premiseeval.evaluate("v1:node wi-tea-open in todo", ctx(lab))
+    assert r.state == "unknown" and "held by 2 other stores" in r.evidence
+
+
+def test_a_malformed_node_of_another_store_never_stops_the_pass(lab, tea):
+    root, store = lab
+    work = tea[1] / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("{value: 5}", "[value, 5]"), encoding="utf-8")
+    premises.add(store, CUPS, premises.REVISIT, "wi-tea-open", {"when": "above:4"}, foreign={"wi-tea-open": "tea"})
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
+    (tea[1] / "nodes" / "assumptions.yaml").write_text(
+        "- {id: asm-tea-list, type: Assumption, status: holds, title: L, props: [a, b]}\n"
+        "- {id: asm-tea-text, type: Assumption, status: broken, title: T, props: a text}\n", encoding="utf-8")
+    for nid in ("asm-tea-list", "asm-tea-text"):
+        premises.add(store, CUPS, premises.REST, nid, {}, foreign={nid: "tea"})
+    assert {k: v[0] for k, v in _states(lab).items()} == {
+        "wi-tea-open": "unknown", "wi-later": "met", "asm-tea-list": "not met", "asm-tea-text": "met"}
+
+
+@pytest.fixture
+def garden(lab, tea, tmp_path):
+    """tea in the personal sphere: what it says never enters lab's records."""
+    (tmp_path / "projects.yaml").write_text(
+        f"lab: {{root: {lab[0].as_posix()}}}\ntea: {{root: {tea[0].as_posix()}, parent: personal}}\n",
+        encoding="utf-8")
+    work = tea[1] / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("{value: 5}", "{value: 5, note: a private sentence}"),
+                    encoding="utf-8")
+    return tea
+
+
+def test_a_node_of_the_personal_sphere_is_judged_and_never_quoted(lab, garden):
+    root, store = lab
+    premises.assume(garden[1], "tea", "hot", slug="hot", cls="checkable", check="v1:config kettle.degrees > 95")
+    mine = [assume(store, "tea-open", "v1:node wi-tea-open in done"),
+            assume(store, "tea-many", "v1:measure node:wi-tea-open/value > 6"),
+            assume(store, "tea-note", "v1:measure node:wi-tea-open/note > 6")]
+    for to, etype, props in (("wi-tea-done", premises.REVISIT, {"when": "done"}),
+                             ("wi-tea-open", premises.REVISIT, {"when": "above:4"}),
+                             (BOIL, premises.REST, {"holds": "100"}), ("asm-tea-hot", premises.REST, {})):
+        premises.add(store, CUPS, etype, to, props, foreign={to: "tea"})
+    assert _states(lab) == {to: ("met", f"{to}: read in its own store")
+                            for to in ("wi-tea-done", "wi-tea-open", BOIL, "asm-tea-hot")}
+    said = [r.get("message") or r["unknown"] for r in premiseeval.alert_rows([store], root, "lab")]
+    doc = premiseeval.report(store, root, "lab", "2026-06-01")
+    assert [(a["id"], a["state"]) for a in doc["assumptions"]] == [(mine[1], "broken"), (mine[2], "unknown"),
+                                                                    (mine[0], "broken")]
+    assert premiseeval.measure("node:wi-tea-open/value", ctx(lab)) == (None, "wi-tea-open: read in its own store")
+    assert len(premiseeval.write(store, root, "lab", doc)["filed"]) == 4
+    written = [f.read_text(encoding="utf-8") for f in (*(root / "records" / "ddr").glob("*.yaml"),
+                                                       store / "nodes" / "assumptions.yaml")]
+    for text in (*said, *written, json.dumps(doc)):
+        assert "private sentence" not in text and "= 90" not in text and "= 5" not in text and "is todo" not in text \
+            and "is done" not in text and "is broken" not in text
+
+
+def test_a_project_of_the_personal_sphere_quotes_its_own_and_an_unread_store_is_not_named(lab, garden, tmp_path):
+    root, store = garden
+    other = premiseeval.context(store, root, "tea", "2026-06-01")
+    assert premiseeval.evaluate("v1:node wi-tea-open in todo", other).evidence.startswith("wi-tea-open is todo")
+    assert premiseeval.evaluate("v1:node wi-now in todo", other).evidence.startswith("wi-now is todo")   # lab's
+    garden[0].rename(tmp_path / "elsewhere")
+    said = premiseeval.evaluate("v1:node wi-tea-open in todo", ctx(lab)).evidence
+    assert "a store of the personal sphere" in said and "notes/graph" not in said
+
+
+SPHERES = "v: 1\nscopes:\n  pro: {type: sphere, title: Work}\n  personal: {type: sphere, title: Personal}\n"
+
+
+def _registry_text(lab, tea, parent, more=""):
+    return (f"lab: {{root: {lab[0].as_posix()}, parent: {parent}{more}}}\n"
+            f"tea: {{root: {tea[0].as_posix()}, parent: personal}}\n")
+
+
+@pytest.mark.parametrize("parent, more, scopes_text, quoted", [
+    ("pro", "", SPHERES, False),
+    ("pro", "", "v: 1\nscopes: {pro: [unclosed\n", False),   # a tree that does not read
+    ("pro", "", None, False),                                # no scopes.yaml: every parent unknown
+    ("por", "", SPHERES, False),                             # a parent mistyped
+    ("pro", ", classes: {floor: confidential}", SPHERES, False),
+    ("personal", "", SPHERES, True),                         # certainly personal: it reads its own sphere
+    ("personal", "", None, False)])
+def test_only_a_project_of_the_sphere_for_certain_quotes_a_personal_node(lab, garden, tmp_path, monkeypatch, parent,
+                                                                         more, scopes_text, quoted):
+    """scopes.personal says yes to a doubt because it hides; here that yes would copy a private value."""
+    root, store = lab
+    (tmp_path / "projects.yaml").write_text(_registry_text(lab, garden, parent, more), encoding="utf-8")
+    if scopes_text:
+        (tmp_path / "scopes.yaml").write_text(scopes_text, encoding="utf-8")
+        monkeypatch.setenv("BRAIN_SCOPES", str(tmp_path / "scopes.yaml"))
+    premises.add(store, CUPS, premises.REST, BOIL, {"holds": "100"}, foreign={BOIL: "tea"})
+    state, said = _states(lab)[BOIL]
+    assert state == "met" and said == (f"{BOIL} = 90 (holds 100)" if quoted else f"{BOIL}: read in its own store")
+    assert premiseeval.measure("node:wi-tea-open/value", ctx(lab))[0] == (5.0 if quoted else None)
+    premiseeval.write(store, root, "lab", premiseeval.report(store, root, "lab", "2026-06-01"))
+    [ddr] = (root / "records" / "ddr").glob("*.yaml")
+    assert ("= 90" in ddr.read_text(encoding="utf-8")) is quoted
+
+
+def test_a_project_with_its_own_config_json_never_lifts_the_veil(lab, garden, tmp_path, brain_home, monkeypatch):
+    """Its config.json hides the brain's, so the brain's scopes.yaml is not found and its place reads unknown."""
+    root, store = lab
+    me = tmp_path / "me"
+    me.mkdir()
+    (me / "config.json").write_text(json.dumps({"v": 1}), encoding="utf-8")
+    (me / "scopes.yaml").write_text(SPHERES, encoding="utf-8")
+    (me / "projects.yaml").write_text(_registry_text(lab, garden, "pro"), encoding="utf-8")
+    brain_home.mkdir(exist_ok=True)
+    (brain_home / "personal.json").write_text(json.dumps({"root": me.as_posix()}), encoding="utf-8")
+    monkeypatch.delenv("BRAIN_CONFIG")
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    assert (root / "config.json").is_file()
+    r = premiseeval.evaluate("v1:node wi-tea-open in todo", ctx(lab))
+    assert (r.state, r.evidence) == ("holds", "wi-tea-open: read in its own store")
+
+
+def test_a_crossed_trigger_on_an_own_assumption_that_measures_a_personal_node(lab, garden):
+    root, store = lab
+    nid = assume(store, "tea-many", "v1:measure node:wi-tea-open/value < 9")
+    premises.add(store, CUPS, premises.REVISIT, nid, {"when": "above:4"})
+    assert _states(lab)[nid] == ("met", "wi-tea-open: read in its own store (above:4)")
+
+
+def test_a_sphere_that_cannot_be_read_veils_every_other_store(lab, tea, monkeypatch):
+    from brain import scopes
+
+    def broken(root, reg=None):
+        raise ValueError("no tree")
+    monkeypatch.setattr(scopes, "personal_sphere", broken)
+    r = premiseeval.evaluate("v1:node wi-tea-open in todo", ctx(lab))
+    assert (r.state, r.evidence) == ("holds", "wi-tea-open: read in its own store")
+
+
+def test_a_prop_that_is_no_number_is_not_quoted_and_a_masked_setting_is_unknown(lab):
+    root, store = lab
+    graph.set_item(store, "wi-now", ["props.value=a long sentence"])
+    assert premiseeval.measure("node:wi-now/value", ctx(lab)) == (None, "wi-now value is not a number")
+    gen = store / "nodes" / "_generated_settings.yaml"
+    gen.write_text(gen.read_text(encoding="utf-8").replace("value: 12", "value: <masked>"), encoding="utf-8")
+    premises.add(store, CUPS, premises.REST, DEPTH, {"holds": "12"})
+    assert _states(lab)[DEPTH] == ("unknown", f"{DEPTH}: masked")
+
+
+def test_another_stores_check_is_read_on_the_days_and_the_network_of_the_pass(lab, tea):
+    """--today and --offline hold for the other store's Assumptions too."""
+    import subprocess
+    root, store = lab
+    calls = []
+
+    def runner(argv, timeout):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "PUBLIC\n", "")
+    for slug, check in (("spring", "v1:date < 2026-06-01"), ("shown", "v1:visibility acme/tea == private")):
+        premises.assume(tea[1], "tea", slug, slug=slug, cls="checkable", check=check)
+        premises.add(store, CUPS, premises.REST, f"asm-tea-{slug}", {}, foreign={f"asm-tea-{slug}": "tea"})
+
+    def states(today, offline):
+        doc = premiseeval.report(store, root, "lab", today, offline=offline, runner=runner)
+        return {t["to"]: t["state"] for t in doc["triggers"]}
+    assert states("2026-05-31", True) == {"asm-tea-spring": "not met", "asm-tea-shown": "unknown"} and calls == []
+    assert states("2026-06-01", False) == {"asm-tea-spring": "met", "asm-tea-shown": "met"} and len(calls) == 1
+
+
+@pytest.mark.parametrize("registered, state", [(True, "met"), (False, "unknown")])
+def test_a_store_two_projects_list_is_judged_on_its_own_projects_history(lab, tea, tmp_path, monkeypatch, registered,
+                                                                         state):
+    root, store = lab
+    hub = tmp_path / "hub"
+    for repo, late in ((hub, 90), (tea[0], 95)):
+        git_init(repo)
+        for day, degrees in (("2025-12-20", 90), ("2026-03-01", late)):
+            (repo / "config.json").write_text(json.dumps({"day": day, "kettle": {"degrees": degrees}}),
+                                              encoding="utf-8")
+            run_git(repo, "add", "-A")
+            monkeypatch.setenv("GIT_COMMITTER_DATE", f"{day}T10:00:00+00:00")
+            run_git(repo, "commit", "-q", "-m", day)
+    (tmp_path / "projects.yaml").write_text(
+        f"lab: {{root: {root.as_posix()}}}\nhub: {{root: {hub.as_posix()}, stores: [../tea/notes/graph]}}\n"
+        + (f"tea: {{root: {tea[0].as_posix()}}}\n" if registered else ""), encoding="utf-8")
+    premises.add(store, CUPS, premises.REVISIT, BOIL, {"when": "changed"}, foreign={BOIL: "tea"})
+    assert _states(lab)[BOIL][0] == state   # hub's config.json did not change: never « not met » from there
+
+
+def test_a_pass_that_names_its_own_nodes_only_reads_no_other_store(lab, tea, monkeypatch):
+    root, store = lab
+    premises.add(store, CUPS, premises.REVISIT, "wi-later", {"when": "done"})
+    monkeypatch.setattr(projects, "seen_from", lambda *a: pytest.fail("the registry was read"))
+    assert _states(lab)["wi-later"][0] == "met"
+
+
 # --- what it lists ---------------------------------------------------------------------------------------------
 
 def test_judgement_assumptions_are_listed_by_review_by(lab):
@@ -421,6 +719,38 @@ def test_the_alerts_pass_shows_what_a_sync_would_write(lab):
     assert not list((root / "records" / "ddr").glob("*.yaml"))   # read only
     assert graph.node_index(store)[nid][1]["status"] == "unknown"
     assert alerts.of_project(p, premise_rows=None) == [a for a in found if a.source != "premise"]
+
+
+def test_a_check_the_pass_cannot_evaluate_is_unknown_and_raises_nothing(lab):
+    """Offline, no one can say whether a repo is public: the alert it had, if any, is not closed (brain.alerts.Gaps)."""
+    root, store = lab
+    nid = assume(store, "repo-public", "v1:visibility acme/lab == public")
+    premises.add(store, CUPS, premises.REVISIT, nid, {"when": "above:3"})
+    p = projects.load()["lab"]
+    rows = alerts.premise_rows(p)
+    assert {r["subject"] for r in rows if r["unknown"]} == {nid, CUPS} and not any("message" in r for r in rows)
+    assert not [a for a in alerts.of_project(p, premise_rows=rows) if a.source == "premise"]
+    was = {rows[0]["key"]: {"level": "info", "message": "m", "source": "premise"}}
+    assert [a.key for a in alerts.of_project(p, premise_rows=rows, last_open=was)] == [rows[0]["key"]]
+
+
+@pytest.mark.parametrize("says_no", [False, True])
+def test_a_store_on_a_share_that_does_not_answer_is_not_an_empty_one(lab, monkeypatch, says_no):
+    """``is_file`` raises there before Python 3.14, and answers no since; ``stat`` raises on each."""
+    root, store = lab
+    p, schema = projects.load()["lab"], store / "schema.yaml"
+    stores, real, stat = projects.stores_of(p), Path.is_file, Path.stat
+
+    def dead(self, *a, **k):
+        if self == schema:
+            raise OSError(1231, "the network location cannot be reached")
+        return stat(self, *a, **k)
+    monkeypatch.setattr(projects, "stores_of", lambda p: stores)
+    monkeypatch.setattr(Path, "stat", dead)
+    monkeypatch.setattr(Path, "is_file", lambda self: False if says_no and self == schema else real(self)
+                        if self != schema else dead(self))
+    (row,) = alerts.premise_rows(p)
+    assert row["key"] == "premise:unreadable" and "cannot be reached" in row["message"]
 
 
 def test_a_store_that_cannot_be_read_is_an_alert_not_a_crash(lab):

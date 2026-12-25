@@ -124,7 +124,7 @@ def pin_of(root: Path, runner: Runner = subprocess.run, offline: bool = False) -
     pin = engine_of(config_of(root)).get("pin")
     local = pin if isinstance(pin, str) and pin else None
     branch = _local_default(root, runner) or ("" if offline else release._default_branch(root, runner)) or "main"
-    rc, out, err = _run(runner, ["git", "-C", str(root), "show", f"origin/{branch}:config.json"])
+    rc, out, err = _run(runner, ["git", "-C", str(root), "show", f"origin/{branch}:./config.json"])
     if rc != 0:
         return None, local, err.strip() if rc is None else f"git show origin/{branch}:config.json failed"
     try:

@@ -24,7 +24,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from research_graph import layers as rg_layers
 
-from . import graphs, projects
+from . import graphs, projects, scopes
 
 ATLAS = 1
 PREFIX = "graph:"   # the hub's id grammar, <kind>:<namespace>/<local> (atlas_version 1): kind graph, namespace project
@@ -391,11 +391,12 @@ def _cross(entry: dict, edges: list[tuple[str, str, str]], own: set[str], owners
 
 # --- the atlas ------------------------------------------------------------------------------------------------------
 
-def build(root: Path, scope: list[projects.Project], every: bool) -> dict:
+def build(root: Path, scope: list[projects.Project], every: bool, without: scopes.Sphere = scopes.NO_SPHERE) -> dict:
     """The atlas of ``scope``'s graphs (``every``: --all): brain.graphs' registry with the additive keys; a read
-    project's pinned graph and lens registries add its entries and their relations (brain.atlaspin)."""
+    project's pinned graph and lens registries add its entries and their relations (brain.atlaspin). ``without``: see
+    :func:`brain.graphs.registry`."""
     from . import atlaspin
-    reg = graphs.registry(root, scope, every, measure=True)
+    reg = graphs.registry(root, scope, every, measure=True, without=without)
     cat = rg_layers.catalogue()
     owners: dict[str, str] = {}   # each node id the atlas read: the store that holds it (the first, when two do)
     known: dict[str, str] = {}    # and its type there, for every store's from/to (topology)

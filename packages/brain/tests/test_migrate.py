@@ -101,7 +101,7 @@ def test_each_format_is_its_owners_file_and_version():
               "memory-sync": ("brain.memory", "STATE_V"), "machine": ("brain.machine", "V"),
               "spool": ("brain.spool", "INDEX_V"), "session-archive": ("brain.sessionarchive", "INDEX_V"),
               "claims": ("brain.claims", "HELD_V"), "night": ("brain.nightqueue", "V"),
-              "successions": ("brain.handoverclaim", "V")}
+              "successions": ("brain.handoverclaim", "V"), "pushback": ("brain.pushback", "V")}
     assert set(consts) | {"config", "net", "outbox", "ship"} == set(migrations.BY_ID)
     for fid, (mod, attr) in consts.items():
         assert migrations.BY_ID[fid].known() == getattr(importlib.import_module(mod), attr), fid

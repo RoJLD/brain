@@ -1,7 +1,8 @@
 """The engine's own CI workflows (wi-brain-harness-negative-controls): a step that writes a command substitution to
 GITHUB_OUTPUT tests first that it is not empty. An empty output is no error to the shell: compat-prev once found no
-tag and went on, green, testing nothing (the skeptic review of brain #52). This checks the engine's .github/workflows
-only, so no user repository is newly refused."""
+tag and went on, green, testing nothing (the skeptic review of brain #52). And ci.yml cancels the run of a pull
+request's replaced head, never one of main or a tag (wi-brain-ci-cancel-superseded). This checks the engine's
+.github/workflows only, so no user repository is newly refused."""
 
 import re
 from pathlib import Path
@@ -187,3 +188,82 @@ def test_a_suite_job_without_textual_is_named():
     for run in ("pytest packages/brain -m docker", "pytest packages/brain -m 'docker'",
                 "pytest packages/brain/tests/test_x.py", "pytest"):   # docker only, one file, the root's suite
         assert suite_jobs_without_textual(job("pip install pytest", run)) == [], run
+
+
+# --- the runs a push replaces (wi-brain-ci-cancel-superseded) -------------------------------------------------------
+
+def _value(expr: str, github: dict):
+    """A workflow expression made of ``github.`` paths, quoted strings, ``||`` and ``==``: all ci.yml's block uses."""
+    if "||" in expr:
+        return next((v for v in (_value(x, github) for x in expr.split("||")) if v), None)
+    if "==" in expr:
+        left, right = (_value(x, github) for x in expr.split("=="))
+        return left == right
+    expr = expr.strip()
+    if expr.startswith("'"):
+        return expr.strip("'")
+    assert re.fullmatch(r"github(\.\w+)+", expr), f"an expression this test does not read: {expr}"
+    value = github
+    for key in expr.split(".")[1:]:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def _concurrency(block: dict, github: dict) -> tuple[str, bool]:
+    """(the group, whether it cancels the run in progress there) of a run, as GitHub evaluates the block."""
+    group = re.sub(r"\$\{\{(.*?)\}\}", lambda m: str(_value(m.group(1), github) or ""), str(block["group"]))
+    cancel = block.get("cancel-in-progress", False)
+    if isinstance(cancel, str):
+        cancel = bool(_value(cancel.strip().removeprefix("${{").removesuffix("}}"), github))
+    return group, cancel
+
+
+def _pr_run(run_id: int, number: int, action: str) -> dict:
+    return {"event_name": "pull_request", "run_id": run_id, "ref": f"refs/pull/{number}/merge",
+            "event": {"action": action, "pull_request": {"number": number}}}
+
+
+def _push_run(run_id: int, ref: str) -> dict:
+    return {"event_name": "push", "run_id": run_id, "ref": ref, "event": {}}
+
+
+def concurrency_faults(block: dict) -> list[str]:
+    """What the block gets wrong: a replaced head's run left going, or a run cancelled that must keep its result."""
+    opened, pushed, reopened, other = (_concurrency(block, _pr_run(i, number, action)) for i, (number, action) in
+                                       enumerate([(7, "opened"), (7, "synchronize"), (7, "reopened"),
+                                                  (8, "synchronize")], 1))
+    found = []
+    if pushed != (opened[0], True):
+        found.append("a push to a pull request leaves the replaced head's run going")
+    if other[0] == pushed[0]:
+        found.append("two pull requests share a group")
+    if reopened[0] == pushed[0] and reopened[1]:
+        found.append("a pull request reopened on the same head cancels that head's own run")
+    for name, ref in (("main", "refs/heads/main"), ("a tag", "refs/tags/v1.2.3")):
+        groups = [_concurrency(block, _push_run(i, ref))[0] for i in (5, 6)]
+        if groups[0] == groups[1]:   # a shared group cancels a queued run, cancel-in-progress or not
+            found.append(f"two runs of {name} share a group")
+        if set(groups) & {opened[0], pushed[0], other[0]}:
+            found.append(f"a run of {name} shares a pull request's group")
+    return found
+
+
+def test_a_push_cancels_the_replaced_heads_run_and_never_one_of_main_or_a_tag():
+    data = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+    assert concurrency_faults(data["concurrency"]) == []
+    assert not [j for j, spec in data["jobs"].items() if "concurrency" in spec]   # no job with a rule of its own
+
+
+@pytest.mark.parametrize("group, cancel, fault", [
+    ("ci-${{ github.ref }}", True, "two runs of main share a group"),
+    ("ci-${{ github.ref }}", "${{ github.event_name == 'pull_request' }}", "two runs of a tag share a group"),
+    ("ci-${{ github.run_id }}", True, "a push to a pull request leaves the replaced head's run going"),
+    ("ci-${{ github.event.pull_request.number || github.run_id }}", False,
+     "a push to a pull request leaves the replaced head's run going"),
+    ("ci-${{ github.event.pull_request.number || github.run_id }}", True,
+     "a pull request reopened on the same head cancels that head's own run"),
+    ("ci-${{ github.event_name }}", True, "two pull requests share a group"),
+    ("ci", True, "a run of main shares a pull request's group"),
+])
+def test_a_concurrency_block_that_cancels_too_much_or_nothing_is_named(group, cancel, fault):
+    assert fault in concurrency_faults({"group": group, "cancel-in-progress": cancel})

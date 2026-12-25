@@ -2,6 +2,7 @@
 and dispatches; brain audit flags a command outside the registry (check cmd.registry)."""
 
 import argparse
+import re
 import types
 from pathlib import Path
 
@@ -47,6 +48,19 @@ def test_the_help_of_every_parser_formats_and_a_second_build_is_the_same(monkeyp
     epilog = cli.build_parser().epilog
     assert epilog.startswith("  brain record sr ") and "\n\nThe repo acted on is --root" in epilog
     assert epilog.index("  brain features list") < epilog.index("  brain modules [--write]")   # USAGE_ORDER, not ORDER
+
+
+@pytest.mark.parametrize("line", ["item add", "item set", "item close", "doctor", "lessons"])
+def test_a_command_and_each_of_its_arguments_say_what_they_do(line):
+    """brain --help and brain <command> --help list a parser or an argument without help by its bare name."""
+    parser, listed = cli.build_parser(), {}
+    for word in line.split():
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        parser = sub.choices[word]
+        # an entry's metavar is its name, then its aliases: "profile (doctor)"
+        listed = {name: c.help for c in sub._choices_actions for name in re.findall(r"[\w-]+", c.metavar)}
+    assert listed.get(line.split()[-1]), f"brain {line}: no help line in the list of commands"
+    assert [a.option_strings or a.dest for a in parser._actions if not a.help] == []
 
 
 # Before the registry, cli._dispatch ran these before any root was resolved (a hook, a machine-wide command, a repo
@@ -173,3 +187,89 @@ def test_the_engines_own_registry_passes_its_audit_check():
     rf = inventory.collect(inventory.work_tree(root), "brain")
     assert [f["unit"] for f in audit.registry_findings("brain", rf)] == []
     assert inventory.facts(rf.tree, "packages/brain/src/brain/commands/__init__.py").discovers
+
+
+# --- the command lines of the docs and procedures ---
+
+ENGINE = Path(__file__).resolve().parents[3]
+# What a doc names that is not a command of this engine, on purpose: a design not built, or the example of a plugin
+NOT_COMMANDS = {
+    "adopt": "S6's publication of a machine's heartbeat, not built", "concept": "a later release's (docs/concepts.md)",
+    "config migrate": "the design's name for brain migrate", "context": "the graph RAG, not built",
+    "demo": "the example of a plugged project", "hello": "the example of a command module",
+    "library": "the reference library, not built", "loop": "no runner yet (docs/loops.md)",
+    "my-alerter": "the example of a task that would fail", "notes sync": "a later item's",
+    "spec context": "the source it will read is said (docs/revisit.md)", "template": "a later item's migration"}
+
+
+def _command_lines(text: str):
+    """The brain command lines of a Markdown text: a code block's lines and the inline code that starts with brain."""
+    fence = re.compile(r"^\s*```[^\n]*\n(.*?)^\s*```", re.S | re.M)
+    for m in fence.finditer(text):
+        for line in re.sub(r"\\\n\s*", " ", m.group(1)).splitlines():
+            if line.strip().startswith("brain "):
+                yield re.split(r"\s+#\s|\s{3,}", line.strip())[0]
+    for m in re.finditer(r"`(brain [^`]+)`", fence.sub("", text)):
+        yield " ".join(m.group(1).split())
+
+
+def _drift(line: str, parser: argparse.ArgumentParser) -> str:
+    """What ``line`` (a command or its synopsis) names that the parser does not know: a command, or an option of
+    neither the command, those above it nor those under it; "" when it knows them all. A value is not judged."""
+    line = re.sub(r"\"[^\"]*\"|'[^']*'|\$\([^)]*\)", "Q", line)
+    line = re.split(r"\s(?:&&|\|\||;|>)\s|;\s|\s\|\s(?![\[-])", line)[0]
+    options, path, valued = {}, [], False
+
+    def subcommands(p):
+        return next((a.choices for a in p._actions if isinstance(a, argparse._SubParsersAction)), {})
+
+    def add(p):
+        options.update({o: a for a in p._actions for o in a.option_strings})
+    add(parser)
+    for word in line.split()[1:]:
+        if valued:
+            valued = False
+        elif word in options:
+            valued = options[word].nargs is None
+        elif word in subcommands(parser):
+            parser = subcommands(parser)[word]
+            path.append(word)
+            add(parser)
+        elif subcommands(parser) and re.fullmatch(r"[a-z][a-z-]+", word):
+            return " ".join([*path, word])
+        elif not word.startswith(("-", "[")):
+            break
+    under = [parser]
+    while under:
+        p = under.pop()
+        add(p)
+        under += subcommands(p).values()
+    wrong = [o for o in re.findall(r"(?<![\w-])--[a-z][\w-]*", line)
+             if not any(known.startswith(o) for known in options)]   # argparse takes an option's prefix
+    return " ".join([*path, *wrong]) if wrong else ""
+
+
+def test_drift_reads_a_command_and_its_synopsis():
+    p = cli.build_parser()
+    for line in ("brain lesson list --json", "brain --project lab graphs --json", "brain item add|link",
+                 "brain journal last [N] [--titles] [--json]", "brain check --public && git push --tags",
+                 'brain journal add --title "a --word" "x"', "brain msg key [init [--rotate] | add MACHINE AGE1...]"):
+        assert _drift(line, p) == "", line
+    assert _drift("brain lots", p) == "lots" and _drift("brain notes sync --apply", p) == "notes sync"
+    assert _drift("brain lesson list [--jsn]", p) == "lesson list --jsn"
+
+
+def test_every_command_line_of_the_docs_and_procedures_is_the_parsers():
+    """A command line in prose is never run, so it drifts from the parser (lesson les-brain-doc-cli-drift): each
+    names a command and options that exist, or what NOT_COMMANDS says is not built."""
+    files = [ENGINE / "README.md", ENGINE / "SECURITY.md", ENGINE / "CONTRIBUTING.md", *(ENGINE / "docs").glob("*.md"),
+             ENGINE / "packages" / "brain" / "README.md", *(ENGINE / "packages" / "brain" / "docs").rglob("*.md"),
+             *(Path(cli.__file__).parent / "procedures").rglob("*.md")]
+    parser, read, found = cli.build_parser(), 0, []
+    for f in sorted(files):
+        for line in _command_lines(f.read_text(encoding="utf-8")):
+            read += 1
+            wrong = _drift(line, parser)
+            if wrong and not any(wrong == n or wrong.startswith(n + " ") for n in NOT_COMMANDS):
+                found.append(f"{f.relative_to(ENGINE).as_posix()}: `{line}`: {wrong}")
+    assert read > 1000 and not found, "\n".join(found)

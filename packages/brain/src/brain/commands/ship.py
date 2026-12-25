@@ -16,15 +16,16 @@ USAGE = """\
                         once under <BRAIN_HOME>/ship/queue.json (its repo's main checkout, its title and branch as gh
                         reads them; gh down, it is queued all the same; a PR of another repo than the checkout's
                         remote refused), its place said, exit 0; the session stops. No --project nor --root: the
-                        checkout is --repo-dir or here. With config.json merge.merger naming another machine (central
-                        mode): a ship request instead, the label brain-ship on the PR, which the merger's run reads
+                        checkout is --repo-dir or here. With config.json naming another machine the PR's repo's
+                        merger (central mode: merge.repos.<owner/name>.merger, else merge.merger): a ship request
+                        instead, the label brain-ship on the PR, which that merger's run reads
   brain ship --list [--json]   the queue as a Markdown table (or JSON), the red bases, the merger's lock when held
   brain ship --run [--batch N] [--train [N]] [--force] [--no-wait] [--dry-run] [--json]   the merger: the lock
                         <BRAIN_HOME>/locks/ship.lock
                         (exit 1 and its holder when another merger holds it; a stale one broken), then each queued PR
                         in order: the merge gate (its fresh check answered by the catch-up, a no-CI repo's ci by the
                         local checks below; a CI check still running on the head, nothing else blocking, awaited for
-                        config.json merge.ci_wait_seconds at most, default 600, then refused naming it; --no-wait:
+                        config.json merge.ci_wait_seconds at most, default 2700, then refused naming it; --no-wait:
                         refused at once; a fork PR or a branch that is the base refused), main merged in, the
                         views regenerated once and brain check (then put back as main has them: the PR carries
                         none), merge-check, the targeted tests (--strict); a
@@ -34,15 +35,23 @@ USAGE = """\
                         suite once, a confirmed bisection naming the culprit when it fails, the base marked red (its
                         PRs wait; --force ships them) and the run stops. Once its merges are done, brain views --pr
                         once per repo with a graph store it merged into (the one writer of main's views). With
-                        merge.merger: refused on any other machine; on the merger, the registry's ship requests
-                        (label brain-ship) queued first. --dry-run: the plan, nothing run. Exit 1 when a PR failed
-                        or waits, or the views were not written. --train [N] (8): the merge train first, per repo and
+                        merge.merger: refused on any other machine that no merge.repos.<owner/name>.merger names; on
+                        a merger, a queued PR of a repo whose merger is another machine refused, and the ship
+                        requests (label brain-ship) of the registry's repos it merges queued first. --dry-run: the
+                        plan, nothing run. Exit 1 when a PR failed or waits, or the views were not written.
+                        --train [N] (8): the merge train first, per repo and
                         base: the queued PRs gated (fresh left to the proof; a CI with no success, skipped or neutral
                         only, goes one by one), integrated on the base's tip as GitHub merges them (a conflicting one
                         goes one by one), proved once on the train's head (the views and the store, the targeted
                         tests --strict) and merged together at their own heads, no push and no CI run per PR, the tip
                         and each merged tree checked; a red proof bisects to the guilty PR (failed), the prefix before
-                        it merged, the rest the next train; then one by one what no train took
+                        it merged, the rest the next train; then one by one what no train took. The full suite is not
+                        run again on a tree whose proof ran the whole of it. Each test run goes on several
+                        processes when pytest-xdist is there (half the logical processors, 8 at most); a run
+                        red on several runs once more on one process, which decides (it stays red when that
+                        one finds no test slot or does not answer). When the run is over, each merged PR's three
+                        closest open items that it does not name, from its project's planning store (delivered too? a
+                        reader says; nothing is closed: brain.mergednear), silent without one
 """
 
 
@@ -80,20 +89,50 @@ def _list(args) -> int:
     return 0
 
 
+def _to_nowhere(out) -> None:
+    """``out``'s file descriptor pointed at the null device: what is said next, and Python's flush at its exit, no
+    longer meet the reader that left."""
+    import contextlib
+    import os
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(fd, out.fileno())
+        finally:
+            os.close(fd)
+
+
 def _run(args) -> int:
     from .. import filelock, ship
     if args.dry_run:
         lines = ship.plan(args.batch, args.train)
         _out(args, {"dry_run": True, "plan": lines}, lines)
         return 0
-    from .. import merger
-    say = (lambda line: print(line, file=sys.stderr)) if args.json else print
-    elsewhere = merger.elsewhere()   # central mode (wi-brain-ship-lock-repo): the merger alone runs
+    from .. import merger, nightmark
+
+    def say(line: str) -> None:
+        """A progress line, flushed: a run read through a file or a pipe shows each step as it ends. A reader that is
+        gone (``| head``) never stops the merger between a merge and its record, nor does a disk full for a moment (the
+        queue file holds the results)."""
+        out = sys.stderr if args.json else sys.stdout
+        try:
+            print(line, file=out, flush=True)
+        except (BrokenPipeError, ValueError):
+            _to_nowhere(out)
+        except OSError:
+            pass
+    night = nightmark.refusal("brain ship --run")   # before the ship requests are read and queued
+    if night:
+        return _fail(args, night)
+    elsewhere = merger.merges_nothing()   # central mode (wi-brain-ship-lock-repo): the merger alone runs
     if elsewhere:
         return _fail(args, f"the merger does not run here: {elsewhere}")
     try:
-        if merger.name():   # the merger: the other machines' ship requests queued first, from GitHub
-            n = merger.requests(ship.run, merger.registry_repos(say), say)
+        if merger.central():   # a merger: its repos' ship requests queued first, from GitHub; the others' refused
+            for e, why in merger.foreign(ship.entries()):
+                ship.update(e["repo"], e["pr"], status="refused", reason=f"not this machine's: {why}")
+                say(f"brain ship: {e['repo']}#{e['pr']}: REFUSED: {why}")
+            n = merger.requests(ship.run, merger.mine(merger.registry_repos(say)), say)
             if n:
                 say(f"brain ship: {n} ship request(s) queued ({merger.LABEL})")
         rep = ship.merge_queue(args.batch, say=say, force=args.force, train=args.train,
@@ -108,6 +147,12 @@ def _run(args) -> int:
         print("brain ship: nothing queued")
     if rep.stopped:
         print(f"brain ship: {rep.stopped}", file=sys.stderr)
+    try:   # the lock released, the report given: it slows no train, and nothing here changes the run's answer
+        from .. import mergednear
+        for line in mergednear.lines(rep.done):
+            say(line)
+    except Exception:  # noqa: BLE001 - a hint after the merges, its import too (a run may update its own checkout)
+        pass
     return 0 if rep.ok else 1
 
 
@@ -124,7 +169,14 @@ def _ask(args) -> int:
 
 def _queue(args) -> int:
     from .. import merger, ship
-    if merger.elsewhere():   # central mode on another machine: a ship request, nothing queued here
+    repo = ""
+    if merger.central():   # the PR's repo, by git alone: its own merger (merge.repos.<repo>.merger) first
+        try:
+            repo = merger.repo_of(args.pr, Path(args.repo_dir or ".").resolve(), args.slug or "",
+                                  args.remote or "origin")
+        except _errors():
+            pass   # the brain-wide merger's answer; the request or the queue below says what is wrong
+    if merger.elsewhere(repo=repo):   # central mode on another machine: a ship request, nothing queued here
         return _ask(args)
     try:
         e, added, (at, total), warnings = ship.queue_pr(args.pr, Path(args.repo_dir or ".").resolve(),

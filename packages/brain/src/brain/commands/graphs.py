@@ -10,14 +10,15 @@ import json
 import sys
 from pathlib import Path
 
-from .. import atlas, atlaspin, graphs, graphsearch, projectids
-from ._common import _scope, _whole
+from .. import atlas, atlaspin, graphs, graphsearch, projectids, scopes
+from ._common import _personal_refused, _scope, _whole
 
 ORDER = 193   # its place in brain --help's list of commands (brain.commands), after brain projects
 USAGE_ORDER = 223   # its usage lines' place in brain --help's epilog
 USAGE = """\
-  brain graphs [--project P | --all] [--json]   every graph of the project (--all: of every project, then those the
-                 brain only reads) in one list, at zero token, writing nothing (docs/graphs.md): each store's layers
+  brain graphs [--project P | --all [--personal]] [--json]   every graph of the project (--all: of every project,
+                 then those the brain only reads; the personal sphere's left out, as brain serve does, unless --personal
+                 in the owner's own terminal) in one list, at zero token, writing nothing (docs/graphs.md): each store's layers
                  grouped by speciality (development, decisions, operations, research, knowledge; a word outside
                  them as written, then the layers that say none), each with its version, written or generated,
                  node and edge counts, the last commit of their files, query and impact entries, what reads them,
@@ -47,17 +48,31 @@ USAGE = """\
 """
 
 
+def _without(args, root: Path) -> scopes.Sphere:
+    """What a read of every project leaves out: the personal sphere (the rule of brain serve, FE-3) unless --personal;
+    nothing for one project, which the caller named or stands in."""
+    if not getattr(args, "all", False) or args.personal:
+        return scopes.NO_SPHERE
+    return scopes.personal_sphere(root)
+
+
 def cmd_graphs(args, root: Path) -> int:
+    if args.personal and _personal_refused("brain graphs --personal"):
+        return 2
     if getattr(args, "graphs_cmd", None) == "search":
         return cmd_search(args, root)
     if getattr(args, "graphs_cmd", None) == "pin":
         return cmd_pin(args, root)
     scope = _scope(args, root)
+    without = _without(args, root)
+    if without.names:
+        print(f"brain graphs: {len(without.names)} project(s) of the personal sphere left out: "
+              f"{', '.join(sorted(without.names))} (--personal lists them, in the owner's own terminal)", file=sys.stderr)
     if getattr(args, "atlas", False):
-        reg = atlas.build(root, scope, bool(args.all))
+        reg = atlas.build(root, scope, bool(args.all), without)
         text = atlas.lines
     else:
-        reg = graphs.registry(root, scope, bool(args.all))
+        reg = graphs.registry(root, scope, bool(args.all), without=without)
         text = graphs.lines
     if args.json:
         print(json.dumps(reg, ensure_ascii=False, indent=1, sort_keys=True))
@@ -95,7 +110,8 @@ def cmd_search(args, root: Path) -> int:
     scope = _scope(args, root)
     try:
         doc = graphsearch.search(root, scope, " ".join(args.words), every=bool(getattr(args, "all", False)),
-                                 layer=args.layer, confidential=args.confidential, limit=args.limit)
+                                 layer=args.layer, confidential=args.confidential, limit=args.limit,
+                                 without=_without(args, root))
     except graphsearch.SearchError as exc:
         raise SystemExit(str(exc)) from None
     if doc["notice"]:   # once per call, whatever the output
@@ -116,6 +132,8 @@ def register(sub, ctx) -> None:
                                                          "shape of its edge types and the relations between graphs")
     gr.add_argument("--json", action="store_true", help="stable keys (v 1; with --atlas, plus atlas 1; "
                                                         "docs/graphs.md)")
+    gr.add_argument("--personal", action="store_true", help="with --all: the projects of the personal sphere too (the "
+                                                            "owner's own terminal; refused in an agent's session)")
     # its search subcommand makes graphs a parent: --project after it is declared here (brain.cli adds it to leaves)
     gr.add_argument("--project", default=argparse.SUPPRESS, help="a registered project (same as brain --project)")
     gsub = gr.add_subparsers(dest="graphs_cmd", required=False, metavar="{search,pin}")
@@ -131,6 +149,8 @@ def register(sub, ctx) -> None:
     # SUPPRESS: given before the subcommand (brain graphs --json search x), the parent's value stays
     gs.add_argument("--all", action="store_true", default=argparse.SUPPRESS, help="every registered project's stores")
     gs.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="stable keys (v 1; docs/graphs.md)")
+    gs.add_argument("--personal", action="store_true", default=argparse.SUPPRESS,
+                    help="with --all: the personal sphere's stores too (the owner's own terminal)")
     gp = gsub.add_parser("pin", help="pin an access: read project's graph and lens registries from a local clone at a "
                                      "commit (git show only) to $BRAIN_HOME/atlas/<project>.json (brain.atlaspin)")
     gp.add_argument("project_name", metavar="PROJECT", help="an access: read project of the registry")

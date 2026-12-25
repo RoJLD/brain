@@ -51,7 +51,7 @@ import yaml
 from research_graph import layers as rg_layers
 from research_graph import yamlio
 
-from . import cbm, codebackends, codeindex, docjoin, neutral, projects, xerj
+from . import cbm, codebackends, codeindex, docjoin, neutral, projects, scopes, xerj
 
 V = 1
 GENERATED = "_generated_"   # a node or edge file brain sync regenerates
@@ -476,13 +476,16 @@ def sources(project: projects.Project, owns_root: bool) -> list[dict]:
 
 # --- the registry -------------------------------------------------------------------------------------------------
 
-def project_entry(project: projects.Project, root: Path, read_only_docs: set[str], measure: bool = False) -> dict:
+def project_entry(project: projects.Project, root: Path, read_only_docs: set[str], measure: bool = False,
+                  without: scopes.Sphere = scopes.NO_SPHERE) -> dict:
     """One project's graphs. ``read_only_docs``: the docgraph documents left to their read project's entry;
-    ``measure``: see :func:`store_entry`."""
+    ``measure``: see :func:`store_entry`; ``without``: see :func:`registry`."""
     owns_root = not project.shares_root_with
     # the files are read in this thread (the YAML memo is not shared across threads); only git runs side by side
-    stores = [store_entry(s, project.root, measure=measure) for s in projects.stores_of(project)]
-    stores += [store_entry(o, project.root, read_only=True, measure=measure) for o in project.overlays]
+    stores = [store_entry(s, project.root, measure=measure) for s in projects.stores_of(project)
+              if not without.holds(s)]
+    stores += [store_entry(o, project.root, read_only=True, measure=measure) for o in project.overlays
+               if not without.holds(o)]
     docs = ([d for d in docgraph_documents(project.root, measure) if d["name"] not in read_only_docs]
             if owns_root else [])
     return {"name": project.name, "title": project.title, "root": project.root.as_posix(), "access": "write",
@@ -496,9 +499,11 @@ def read_only_entry(r: projects.ReadOnly, docs: list[dict]) -> dict:
             "code_index": [], "docgraph": docs, "sources": []}
 
 
-def registry(root: Path, scope: list[projects.Project], every: bool, measure: bool = False) -> dict:
+def registry(root: Path, scope: list[projects.Project], every: bool, measure: bool = False,
+             without: scopes.Sphere = scopes.NO_SPHERE) -> dict:
     """The registry of ``scope``'s graphs; ``every`` (--all) adds the projects the brain only reads; ``measure``:
-    see :func:`store_entry` (brain.atlas reads it)."""
+    see :func:`store_entry` (brain.atlas reads it); ``without``: the personal sphere (brain.scopes), its projects and
+    its stores, shared or overlaid by another project, left out."""
     _clear()
     read_only = projects.readonly(root) if every else {}
     pinned: dict[str, list[dict]] = {}
@@ -506,8 +511,8 @@ def registry(root: Path, scope: list[projects.Project], every: bool, measure: bo
         for d in docgraph_documents(root, measure):
             if d["name"] in read_only:
                 pinned.setdefault(d["name"], []).append(d)
-    out = [project_entry(p, root, set(read_only), measure) for p in scope]
-    out += [read_only_entry(r, pinned.get(name, [])) for name, r in read_only.items()]
+    out = [project_entry(p, root, set(read_only), measure, without) for p in scope if p.name not in without.names]
+    out += [read_only_entry(r, pinned.get(name, [])) for name, r in read_only.items() if name not in without.names]
     return {"v": V, "scope": "all" if every else "project", "projects": out}
 
 

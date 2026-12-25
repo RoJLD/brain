@@ -110,7 +110,8 @@ def test_the_past_bar_runs_from_the_first_session_to_the_done_day():
     assert planbands.past_cells(sep, "2026-11-24T08:00+00:00", 1.0) == "  ✓ Sep 13"
 
 
-def test_the_chart_has_its_columns_and_marks_the_chain_when_asked(st):
+def test_the_chart_has_its_columns_and_marks_the_chain_when_asked(st, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")   # the glyphs, whatever terminal runs the suite
     lv = _bands(st)["levels"]["demo:ms-demo-core"]
     head, rows = planbands.item_chart(lv, FCI["as_of"], 140, chain=True)
     assert head[0].startswith("critical (most futures): ") and "est. h" in head[1] and "crit." in head[1]
@@ -144,7 +145,8 @@ def test_find_level_takes_an_id_a_short_name_or_the_charts_name(st):
     assert planbands.find_level(b, "demo", "nope") is None
 
 
-def test_brain_tui_once_zoom_prints_the_item_level(st, store, capsys):
+def test_brain_tui_once_zoom_prints_the_item_level(st, store, capsys, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")   # the glyphs, whatever terminal runs the suite
     root = store.parents[1]
     forecast.folder(root.name).mkdir(parents=True, exist_ok=True)
     fc = {**FCI, "project": root.name}

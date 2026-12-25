@@ -29,15 +29,17 @@ app's file of it names this session's transcript (:func:`host_for`: a nested ``c
 A session's role is computed, never stored: ``master`` (it started sessions), ``sub`` (a session started it),
 ``relay`` (both), ``solo``. Its state: ``archived`` (the app's), ``ended`` (its SessionEnd event), else the cockpit's
 reading of its transcript's tail (``running``, ``asking``, ``idle``, ``stale``); ``live`` is any state but archived and
-ended. ``show`` says what a message to it would meet before one is sent (18 of 70 messages went to sessions archived
+ended. An idle session that left a task to the background is printed ``waiting``, with what it waits for, since when and
+its usual duration (brain.background.awaited; ``background`` in the JSON, its ``state`` still idle). ``show`` says what a message to it would meet before one is sent (18 of 70 messages went to sessions archived
 since, §9.3).
 
 The child's report (wi-brain-child-report): at the end of each turn the Stop hook writes
 ``<BRAIN_HOME>/sessions/<session>.report.json`` (:func:`write_report`): its PRs and the head of its branch, the items
-and DDRs it names, whether it waits on someone (the wrap-up marked blocked, a question pending) and on what, what
-comes next (the wrap-up's question, else the plan's next step), its recap. ``brain sessions tree`` prints it under
-each child, so a master learns what its children did without paging their transcripts; ``show ID --report`` prints
-the child's last final message in full, read from its transcript on demand and never stored.
+it names, each with its role (brain.sessionwork: delivered, acted, assigned or only mentioned), its DDRs, whether it
+waits on someone (the wrap-up marked blocked, a question pending) and on what, what comes next (the wrap-up's question,
+else the plan's next step), its recap. ``brain sessions tree`` prints it under each child, so a master learns what its
+children did without paging their transcripts; ``show ID --report`` prints the child's last final message in full, read
+from its transcript on demand and never stored.
 
 A master's budget (:func:`budget_of`): its brief's context budget, else ``usage.master_budget`` in config.json, else
 the model's window (:data:`MODEL_WINDOW`); a session that is not a master and has no brief has none.
@@ -54,15 +56,19 @@ from pathlib import Path
 
 from . import acks, paths, secretscan, stateio, transcript
 
+# brain.background and brain.sessionwork are imported where they are used: the guards load this module at each tool call
 HOST_ENV = "CLAUDE_CODE_HOST_SESSION_ID"
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
 APP_GLOB = "Claude-Data/*/claude-code-sessions/*/*"
+APP_WORKTREES = "Claude-Data/*/git-worktrees.json"
 # The closed list of keys read from an app's session file (spec §3.1, §3.7): {our name: its key}; spawnedFrom's own
 # keys below. Every other key is never read, never copied.
 APP_KEYS = {"host_id": "sessionId", "session": "cliSessionId", "title": "title", "created": "createdAt",
             "active": "lastActivityAt", "archived": "isArchived", "turns": "completedTurns", "model": "model",
-            "effort": "effort", "branch": "branch", "detached": "lineageDetached"}
-SPAWN_KEYS = {"parent": "sessionId", "task": "taskId", "name": "name", "side": "sideSession"}
+            "effort": "effort", "branch": "branch", "detached": "lineageDetached", "exempt": "autoArchiveExempt",
+            "under": "displayParentSessionId", "remote": "sshConfig"}
+MARKS = ("exempt", "fork", "remote")   # read as there or not, whatever their shape: never their content
+SPAWN_KEYS = {"parent": "sessionId", "task": "taskId", "name": "name", "side": "sideSession", "fork": "userFork"}
 HOST_RE = re.compile(r"^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LOCAL_RE = re.compile(r"\blocal_[0-9a-f][0-9a-f-]{7,35}\b")
 MODEL_WINDOW = 1_000_000  # a master without a brief: the model's window (892k reached without compaction, §3.2)
@@ -71,7 +77,6 @@ LIVE = ("running", "asking", "idle", "stale", "unknown")
 REPORT_TEXT = 600  # the recap and the waits kept in a report, at most (characters)
 _DDR_RE = re.compile(r"\bddr-\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*[a-z0-9]")
 _ITEM_RE = re.compile(r"\bwi-[a-z0-9][a-z0-9-]*[a-z0-9]")
-_PR_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 WRAP_UP = "mcp__ccd_turn__wrap_up"
 
 
@@ -175,6 +180,7 @@ def pick(data: dict) -> dict:
     if isinstance(prs, list):
         out["prs"] = len(prs)
     out["archived"] = bool(out.get("archived"))
+    out.update({k: out[k] is not False for k in MARKS if k in out})
     return {k: v for k, v in out.items() if isinstance(v, (str, int, float, bool))}
 
 
@@ -199,7 +205,8 @@ def app_work(host_id: str) -> dict | None:
     """What a session leaves open, from its own app file (the guard's archive case, brain.guards.archive):
     ``{prs: [(repo, number, state)], cwd}``, each PR's state as the app last saw it, upper case (OPEN, MERGED, CLOSED;
     '' when missing, and an entry that is not a mapping is ('', '', '')), ``cwd`` its folder ('' when missing),
-    ``folders`` its cwd and, when the file has one, its ``worktreePath`` (the folder the app removes); None
+    ``folders`` its cwd and, when the file has one, its ``worktreePath``, ``worktree`` that ``worktreePath`` alone, the
+    one folder the app removes with the session (None when the file has none, '' when it cannot be read); None
     when the file cannot be read, names another id, or its prs is not a list. Only these keys are read, never a text."""
     f = app_file(host_id)
     try:
@@ -218,7 +225,30 @@ def app_work(host_id: str) -> dict | None:
     folders = [cwd if isinstance(cwd, str) else ""]
     if wt is not None:   # the worktree the app removes, when it says so: checked too
         folders.append(wt if isinstance(wt, str) else "")
-    return {"prs": out, "cwd": folders[0], "folders": list(dict.fromkeys(folders))}
+    return {"prs": out, "cwd": folders[0], "folders": list(dict.fromkeys(folders)),
+            "worktree": None if wt is None else folders[-1]}
+
+
+def app_worktrees(host_id: str) -> tuple[list[str], bool]:
+    """(the worktrees the desktop app's own registers (``git-worktrees.json``, one per account folder) lease to a
+    session: what its archive may remove beside its app file's ``worktreePath``; whether that is all: False when a
+    register is there and cannot be read, or a row of it has a shape this engine does not know)."""
+    base = os.environ.get("LOCALAPPDATA")
+    out, whole = [], True
+    for f in sorted(Path(base).glob(APP_WORKTREES)) if base else []:
+        data = _read_json(f)
+        rows = data.get("worktrees") if isinstance(data, dict) else None
+        if not isinstance(rows, dict):
+            rows, whole = {}, False
+        for w in rows.values():
+            if not isinstance(w, dict) or not isinstance(w.get("leasedBy"), str):
+                whole = False
+            elif w["leasedBy"] == host_id:
+                if isinstance(w.get("path"), str) and w["path"].strip():
+                    out.append(w["path"])
+                else:
+                    whole = False
+    return out, whole
 
 
 def _stat(f: Path) -> list | None:
@@ -263,23 +293,28 @@ def app_cache() -> Path:
     return paths.brain_home() / "cache" / "sessions-app.json"
 
 
-def app_index(cached: bool = True) -> dict[str, dict] | None:
+def app_index(cached: bool = True, unread: list[str] | None = None) -> dict[str, dict] | None:
     """{host_id: picked keys} of every session the app has on this machine; None when the app is not here. A file is
     parsed again only when its size or mtime changed (:func:`app_cache`); ``cached=False`` (the guards) parses every
-    file and neither reads nor writes the cache."""
+    file and neither reads nor writes the cache. ``unread`` takes the name of each file that does not parse, that is
+    not of the session it is named after, or whose session another account folder holds too: the index may miss a
+    session, or who started it."""
     dirs = app_dirs()
     if not dirs:
         return None
     cache_f = app_cache()
     cache = _read_json(cache_f) if cached else None
     cache = cache if isinstance(cache, dict) else {}
-    fresh = {}
+    fresh, met = {}, set()
     for f in (f for d in dirs for f in sorted(d.glob("local_*.json"))):   # sorted: children started together keep
         # one order on every system (a directory lists in its own order on Linux)
         st = _stat(f)
         hit = _picked(f, st, cache) if st else None
         if hit:
             fresh[str(f)] = hit
+        if unread is not None and (f.stem in met or not hit or hit["meta"].get("host_id") != f.stem):
+            unread.append(f.name)
+        met.add(f.stem)
     if cached and fresh != cache:
         _write_json(cache_f, fresh)
     return {h["meta"]["host_id"]: h["meta"] for h in fresh.values() if h["meta"].get("host_id")}
@@ -526,6 +561,7 @@ def message_advice(state: str) -> str:
     return {"running": "live, working: a message waits in its queue until its turn ends",
             "asking": "live, waiting on the owner's answer: a message is read once the question is answered",
             "idle": "live, idle: a message starts its next turn",
+            "waiting": "live, its turn ended to wait for a background task: a message wakes it before the task does",
             "stale": "live but silent for 15 minutes or more (a long command, a prompt, or a dead process)",
             "archived": "archived: a message would be lost; write to the session that took over, or unarchive it",
             "ended": "ended: a message would be lost",
@@ -623,17 +659,6 @@ def last_text(records: list[dict]) -> str:
     return ""
 
 
-def _report_prs(sr: dict, final: str) -> list[dict]:
-    """The session record's PRs, then the GitHub PR links its last message names."""
-    prs = [{k: p[k] for k in ("repo", "number", "url", "state") if p.get(k)} for p in sr.get("prs") or []]
-    numbers = {str(p.get("number")) for p in prs}
-    for repo, num in _PR_RE.findall(final):
-        if num not in numbers:
-            prs.append({"repo": repo, "number": int(num)})
-            numbers.add(num)
-    return prs
-
-
 def _waits(wrap: dict, turn_: str, plan_steps: list[dict]) -> tuple[bool, str, str]:
     """(blocked, what it waits on, what comes next): the wrap-up marked blocked or a question pending wait on
     someone; next is the wrap-up's question, else the plan's next step."""
@@ -651,21 +676,21 @@ def build_report(session: str, records: list[dict], sr: dict, meta: dict, plan_s
     """The child's report from what is already on disk (zero token): the last wrap-up, the SR, the session's own
     ids, its plan, its pending DDRs, the items its brief names (the budget watch's) and its ``unacked`` messages
     (brain.acks); texts cut to :data:`REPORT_TEXT` characters and secret-scanned."""
-    from . import cockpit
+    from . import cockpit, sessionwork
     wrap, final, turn_ = last_wrap_up(last_turn(records)), last_text(records), cockpit.turn(records)
     plan_steps = plan_steps or []
     named = " ".join([str(wrap.get("recap") or ""), str(wrap.get("ask") or ""), final])
     blocked, waits, nxt = _waits(wrap, turn_, plan_steps)
     done = sum(1 for s in plan_steps if s.get("status") == "completed")
+    work = sessionwork.report_work(session, records, sr, final, brief_items or [],
+                                   [*(sr.get("items") or []), *_ITEM_RE.findall(named)], str(meta.get("host_id") or ""))
     rep = {"v": 1, "session": session, "at": at or transcript.iso(datetime.now(timezone.utc)),
            **{k: meta.get(k) for k in ("host_id", "parent", "name")}, "turn": turn_, "blocked": blocked,
-           "branch": sr.get("branch"), "head": head, "prs": _report_prs(sr, final),
-           "items": list(dict.fromkeys([*(brief_items or []), *(sr.get("items") or []),
-                                        *_ITEM_RE.findall(named)]))[:20],
+           "branch": sr.get("branch"), "head": head, **work,
            "ddrs": list(dict.fromkeys([*(ddrs_pending or []), *_DDR_RE.findall(named)]))[:20],
            "waits_on": _cut(waits), "next": _cut(nxt), "recap": _cut(wrap.get("recap") or ""),
            "plan": f"{done}/{len(plan_steps)}" if plan_steps else "", "unacked": (unacked or [])[:10]}
-    return secretscan.clean({k: v for k, v in rep.items() if v or k in ("turn", "blocked")})[0]
+    return secretscan.clean({k: v for k, v in rep.items() if v or k in ("turn", "blocked", "roles", "work")})[0]
 
 REPORT_V = 1  # sessions/<id>.report.json's v (brain.stateio)
 
@@ -698,6 +723,7 @@ def _context(sid: str, role: str) -> tuple[int | None, int | None, dict]:
 def row(tree: Tree, key: str, now: float | None = None, states: dict[str, str] | None = None) -> dict:
     """One session as ``brain sessions`` and the cockpit show it: both ids, name, title, role, parent, kids
     (live/started), state, context against its budget, and its report."""
+    from . import background, sessionwork
     node, kids = tree.nodes[key], tree.children.get(key, [])
     states = _states(tree, [key, *kids], {} if states is None else states, now)
     role, sid = tree.role(key), node.get("session") or ""
@@ -708,8 +734,9 @@ def row(tree: Tree, key: str, now: float | None = None, states: dict[str, str] |
                 "parent_name": tree.parent_name(key) if out["parent"] else "",
                 "kids_live": sum(1 for k in kids if is_live(states[k])), "kids": len(kids),
                 "context": used, "budget": budget, "ctx_pct": _pct(used, budget)})
-    rep = read_report(sid) if sid else {}
-    return {**out, "report": rep} if rep else out
+    rep = sessionwork.current(read_report(sid), out["host_id"]) if sid else {}
+    waits = background.awaited(sid, now) if states[key] == "idle" else []
+    return {**out, **({"background": waits} if waits else {}), **({"report": rep} if rep else {})}
 
 
 def _states(tree: Tree, keys: list[str], states: dict[str, str], now: float | None) -> dict[str, str]:
@@ -735,9 +762,10 @@ def ids_text(r: dict) -> str:
     return f"{r['host_id'] or '(no app id)'} / {r['session'] or '(no transcript id)'}"
 
 
-def report_lines(rep: dict, indent: str = "    ") -> list[str]:
-    """A child's report in a few lines."""
-    out = []
+def report_lines(rep: dict, indent: str = "    ", every: bool = False) -> list[str]:
+    """A child's report in a few lines; ``every``: each item it worked on, by role (brain sessions show)."""
+    from . import sessionwork
+    out, items = [], "" if every else sessionwork.items_text(rep)
     head = []
     if rep.get("prs"):
         head.append("PR " + ", ".join(f"{(p.get('repo') or '').split('/')[-1]}#{p.get('number')}" for p in rep["prs"]))
@@ -745,12 +773,13 @@ def report_lines(rep: dict, indent: str = "    ") -> list[str]:
         head.append(f"head {rep['head']}")
     if rep.get("plan"):
         head.append(f"plan {rep['plan']}")
-    if rep.get("items"):
-        head.append("items " + ", ".join(rep["items"][:5]) + (" …" if len(rep["items"]) > 5 else ""))
+    if items:
+        head.append(items)
     if rep.get("ddrs"):
         head.append("DDRs " + ", ".join(rep["ddrs"][:3]) + (" …" if len(rep["ddrs"]) > 3 else ""))
     if head:
         out.append(indent + "; ".join(head))
+    out += sessionwork.role_lines(rep, indent) if every else []
     if rep.get("waits_on"):
         out.append(f"{indent}waits on: {rep['waits_on']}")
     if rep.get("next"):
@@ -773,6 +802,7 @@ def tree_lines(tree: Tree, roots: list[str], now: float | None = None, reports: 
                archived: bool = False) -> list[str]:
     """The families under ``roots``, each child with its report; an archived branch with no live session is counted,
     not drawn, unless ``archived``."""
+    from . import background
     states: dict[str, str] = {}
     out: list[str] = []
 
@@ -781,7 +811,8 @@ def tree_lines(tree: Tree, roots: list[str], now: float | None = None, reports: 
         pad = "  " * depth
         name = r["name"] or (r["title"][:40] if r["title"] else "")
         out.append(f"{pad}- {short(r['host_id']) or '-':<14} {short(r['session']) or '-':<8} {r['role']:<6} "
-                   f"{r['state']:<8} ctx {ctx_text(r):>5} kids {kids_text(r):<5} {name}")
+                   f"{background.shown_state(r):<8} ctx {ctx_text(r):>5} kids {kids_text(r):<5} {name}")
+        out.extend(f"{pad}    waits for {background.wait_text(w)}" for w in r.get("background") or [])
         if reports and r.get("report") and depth:
             out.extend(report_lines(r["report"], pad + "    "))
         hidden = 0
@@ -826,12 +857,14 @@ def _numbers(r: dict) -> str:
 
 def show_lines(tree: Tree, key: str, now: float | None = None) -> list[str]:
     """``brain sessions show``: one session, its ids, state and what a message would meet, its family, its report."""
+    from . import background, sessionwork
     states: dict[str, str] = {}
     r = row(tree, key, now, states)
     out = [f"{r['name'] or r['title'] or short(r['host_id'] or r['session'])}",
            f"  ids       app {r['host_id'] or '(none)'}; transcript {r['session'] or '(none)'}",
            f"  title     {r['title'] or '-'}",
-           f"  state     {r['state']}: {message_advice(r['state'])}",
+           f"  state     {background.shown_state(r)}: {message_advice(background.shown_state(r))}",
+           *(f"  waits for {background.wait_text(w)}" for w in r.get("background") or []),
            f"  role      {r['role']}" + (f"; task {r['task']}" if r["task"] else ""),
            f"  context   {ctx_text(r)}{_numbers(r)}"]
     p = tree.nodes.get(tree.nodes[key].get("parent_key") or "") or {}
@@ -839,9 +872,9 @@ def show_lines(tree: Tree, key: str, now: float | None = None) -> list[str]:
             f"from {r['parent_source']})"] if r["parent"] else []
     kids = [row(tree, k, now, states) for k in tree.children.get(key, [])]
     out += [f"  children  {r['kids_live']} live of {r['kids']}"] if kids else []
-    out += [f"    - {k['host_id'] or '-'} {short(k['session']) or '-':<8} {k['state']:<8} {k['name'] or k['title'][:50]}"
-            for k in kids]
-    out += ["  report", *report_lines(r["report"], "    ")] if r.get("report") else []
+    out += [f"    - {k['host_id'] or '-'} {short(k['session']) or '-':<8} {background.shown_state(k):<8} {k['name'] or k['title'][:50]}"
+            + (f": {text}" if (text := sessionwork.items_text(k.get("report") or {})) else "") for k in kids]
+    out += ["  report", *report_lines(r["report"], "    ", every=True)] if r.get("report") else []
     return out
 
 
@@ -889,10 +922,11 @@ def recent_rows(tree: Tree, hours: float, every: bool = False, now: float | None
 
 
 def list_lines(rows: list[dict], hours: float) -> list[str]:
+    from . import background
     if not rows:
         return [f"no session active in the last {hours:g} h (--all: every session)"]
     out = [f"{'app id':<14} {'transcr.':<8} {'role':<6} {'state':<8} {'ctx':>5} {'kids':<5} {'parent':<20} name | title"]
-    out += [f"{short(r['host_id']) or '-':<14} {short(r['session']) or '-':<8} {r['role']:<6} {r['state']:<8} "
+    out += [f"{short(r['host_id']) or '-':<14} {short(r['session']) or '-':<8} {r['role']:<6} {background.shown_state(r):<8} "
             f"{ctx_text(r):>5} {kids_text(r):<5} {r['parent_name'][:20] or '-':<20} {r['name'] or '-'} | {r['title'][:60]}"
             for r in rows]
     return out

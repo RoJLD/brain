@@ -424,7 +424,7 @@ def test_usage_ledger_corrupt_or_wrong_shape_is_set_aside_not_lost(brain_home):
 
 
 def test_usage_ledger_v_is_its_format_not_the_scanner(brain_home, monkeypatch):
-    f = _write(usage.ledger_file(), json.dumps({"v": usage.LEDGER_V, "rows": {"a": {"v": 1}}}))
+    _write(usage.ledger_file(), json.dumps({"v": usage.LEDGER_V, "rows": {"a": {"v": 1}}}))
     monkeypatch.setattr(usage, "SCAN_V", usage.SCAN_V + 1)  # a better scanner rescans rows, the file stays writable
     assert usage.ledger(write=True).writable and usage.load() == {"a": {"v": 1}}
 
@@ -748,6 +748,19 @@ def test_a_symlinked_settings_file_is_written_through_its_link(tmp_path):
     assert not [p for p in (home, real.parent) for q in p.iterdir() if q.name.endswith(".tmp")]
     stateio.write_atomic(link, "{}\n")   # every writer of the module goes through the link the same way
     assert link.is_symlink() and real.read_text(encoding="utf-8") == "{}\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="permission bits")
+def test_a_kept_mode_wins_over_the_one_given_which_is_a_new_files(tmp_path):
+    f = tmp_path / "s.json"
+
+    def written(*args, **kw):
+        stateio.write_atomic(f, "a", *args, **kw)
+        return f.stat().st_mode & 0o777
+    assert written(0o600, keep_mode=True) == 0o600   # no file yet: nothing to keep
+    f.chmod(0o640)
+    assert written(0o600, keep_mode=True) == 0o640
+    assert written(0o600) == 0o600   # alone, the mode given is the file's
 
 
 # --- the log class ---

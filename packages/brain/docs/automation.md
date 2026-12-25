@@ -155,6 +155,24 @@ session at every level, as before (the owner guard, brain.gestures); its level i
 (spec § 3.1). **The harness's** (`merge-go`, `workflow-launch`) are its own confirmations. **The floor** stays refused
 at every level.
 
+## The archive's scope
+
+`automation.archive_scope`, beside `levels`, says whose finished sessions a coordinator archives:
+
+| Value | Whose |
+|---|---|
+| `children` (the default, as before the key) | those it started, and its predecessor at a hand-over |
+| `chain` | also those started by a coordinator it relieved, through any number of hand-overs |
+
+It widens the family, never a condition (docs/guards.md « The archive case »), and the level of `session-archive`
+still says who confirms: `chain` spares the card at `auto` only. It is the owner's, like the levels: `brain config set`
+refuses it, their merge of config.json sets it. It is read through the same layers: a config.json that `$BRAIN_CONFIG`
+names never widens it, the machine file only narrows it (`{"v": 1, "archive_scope": "children"}`), and a file that
+cannot be read, or a value this engine does not know, reads `children`. `brain automation explain session-archive`,
+`brain config --keys` and the cockpit's settings (Permissions) show it. An engine before the key reads it with a note
+and keeps its levels, but its strict check (`brain config --check` in CI) refuses it: the key lands once the brain's CI
+runs a release that holds it.
+
 ## The gestures
 
 The Commands column is each gesture's `commands`, the engine's commands that run it; a gesture the app runs (an
@@ -178,10 +196,12 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `queue-apply` | terminal | ask | ask | | `brain queue apply` |
 | `uninstall` | terminal | manual | manual | | `brain uninstall --apply` |
 | `task-owner` | terminal | manual | manual | | `brain task add`, `brain task done`, `brain task defer` (an agent proposes a task by a pull request, never ticks, moves or drops one) |
+| `owner-profile` | terminal | manual | manual | | `brain owner set`, `brain owner pushback` (an agent proposes a change of the card as a decision, `brain owner propose`, never the push-back's) |
 | `handover-root` | terminal | manual | manual | security-settings | `brain handover root` |
 | `remote-control` | harness | manual | manual | security-settings | |
 | `permission-mode` | harness | manual | manual | security-settings | |
 | `schedule-install` | terminal | manual | manual | scheduled | `brain schedule install --apply` |
+| `launch-apply` | terminal | manual | manual | scheduled | `brain launch --apply` |
 | `otel-headers` | harness | manual | manual | keys | `brain ipc otel-headers` |
 | `vault-open` | terminal | manual | manual | keys | `brain vault open` |
 | `vault-drill` | terminal | manual | manual | keys | `brain vault drill` |
@@ -191,7 +211,7 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `secrets-env` | launcher | manual | manual | keys | `brain secrets env` (a launch's own call, each opening logged; never a session's tool call) |
 | `secrets-import` | terminal | manual | manual | keys | `brain secrets import` |
 | `secrets-reseal` | terminal | manual | manual | keys | `brain secrets reseal --apply` |
-| `decrypt` | terminal | manual | manual | keys | `age -d`, `gpg -d`, `sops -d`, `sops decrypt`, `sops exec-env`, `sops exec-file`, `secret-tool lookup`, `secret-tool search`, `security find-generic-password -w`, `security find-internet-password -w`, `get-secret`, `get-storedcredential` (no agent decrypts: T05) |
+| `decrypt` | terminal | manual | manual | keys | `age -d`, `gpg -d`, `sops -d`, `sops decrypt`, `sops exec-env`, `sops exec-file`, `secret-tool lookup`, `secret-tool search`, `systemd-creds decrypt`, `security find-generic-password -w`, `security find-internet-password -w`, `get-secret`, `get-storedcredential` (no agent decrypts: T05) |
 | `elevated` | elevated | manual | manual | elevated | `brain floor lock --apply`, `brain floor unlock --apply` |
 | `rules-text` | terminal | manual | manual | rules | |
 | `automation-raise` | terminal | manual | manual | raise | |

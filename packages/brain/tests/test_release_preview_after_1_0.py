@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 from brain import nextrelease
-from test_release_check import (AR_SCHEMA, BOUNDARY, CONFIG_SCHEMA, MOVED, OTHER, STORE_SCHEMA, commit, git,
+from test_release_check import (AR_SCHEMA, BOUNDARY, CONFIG_SCHEMA, MOVED, OTHER, STORE_SCHEMA, commit,
                                 release_check, repo, stable_repo, write)  # noqa: F401
 from test_release_forecast import FRAGMENTS, STEP, engine, main_branch, merge, preview_json  # noqa: F401
 from test_release_preview import branch, preview

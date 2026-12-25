@@ -80,7 +80,7 @@ from .msgguard import (
     shown_how,
     shown_seat,
 )
-from .msgseal import KEYSTORE_KEY, MsgError, open_body, seal
+from .msgseal import KEYSTORE_KEY, PREVIOUS_KEY, MsgError, key_file, key_status, open_body, read_keys, seal
 
 SCHEMA = "brain.msg/v1"
 V = 1
@@ -100,7 +100,6 @@ SIG_NAMESPACE = "brain-msg"          # the sshsig namespace: a message signature
 SIG_ALG = "ssh-ed25519"
 SSH_PUB = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?$")
 VERIFIED = "verified.json"           # per store: the signatures already checked, by the line's digest and key
-KEY_FILE = "key.json"
 INBOX = "inbox.json"
 INBOX_MAX = 200
 AGENTS = {"claude-code": "claude", "claude-desktop": "claude", "cursor": "cursor", "antigravity": "antigravity",
@@ -171,11 +170,6 @@ def refuse_text(subject: str, body: str, cfg_data: dict | None = None) -> None:
 
 
 # --- the keys ---
-
-def key_file() -> Path:
-    from . import paths
-    return paths.brain_home() / "stream" / KEY_FILE
-
 
 def _sign_list(value) -> list[str] | None:
     """``sign``'s public keys (one, or a list: a rotated key kept so the lines it signed still verify), None when
@@ -265,21 +259,55 @@ def seal_keys(to: list[dict], sender_machine: str, cfg_data: dict | None) -> dic
     return out
 
 
-def key_status() -> dict:
-    """This machine's message key, public facts only ({} without one)."""
-    try:
-        data = json.loads(key_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 def _sign_keygen(machine_name: str) -> tuple[str, str]:
     """(the keystore value: base64 of a fresh 32-byte ed25519 seed, its ``ssh-ed25519 AAAA...`` public line), made in
     memory (brain.ed25519): the private key is never written to a file."""
     from . import ed25519
     seed = _secrets.token_bytes(32)
     return base64.b64encode(seed).decode("ascii"), ed25519.public_line(ed25519.public_key(seed))
+
+
+def _store_keys(ks, writes: list[tuple[str, str]]) -> None:
+    """Each key written, all or none: one that fails puts back what the others replaced. A MsgError (2) says whether
+    the keystore is as it was."""
+    from . import keystore
+    old: dict[str, str | None] = {}
+    try:
+        for name, value in writes:
+            try:
+                old[name] = ks.get(name)
+            except keystore.KeystoreError:     # a previous key that opens no more: nothing to put back
+                pass
+            ks.set(name, value)
+    except BaseException as exc:
+        back = True
+        for name, value in reversed(old.items()):     # the previous entry last: it may hold the only old key
+            try:
+                if value is None:
+                    ks.delete(name)
+                elif ks.get(name) != value:
+                    ks.set(name, value)
+            except (keystore.KeystoreError, OSError):
+                back = False
+                break
+        if not isinstance(exc, (keystore.KeystoreError, OSError)):
+            raise
+        raise MsgError(f"this machine's message keys were not made: {exc}; the keystore " + (
+            "is as it was" if back else f"could not be put back, and the old key may be under {PREVIOUS_KEY}: run it "
+                                        "again once the keystore answers"), 2) from None
+    finally:
+        old.clear()
+
+
+def _previous_is_declared(ad, ks, current: str, declared: str) -> bool:
+    """A rotation killed between its writes: ``current`` is a key nobody was told of, the previous entry is key.json's.
+    It is kept: writing ``current`` over it would lose what was sealed to the declared key."""
+    from . import keystore, vault
+    try:
+        prev = ks.get(PREVIOUS_KEY)
+        return bool(declared and prev) and ad.derive(current) != declared and ad.derive(prev) == declared
+    except (keystore.KeystoreError, vault.VaultError):
+        return False
 
 
 def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
@@ -291,23 +319,27 @@ def key_init(machine_name: str, rotate: bool = False, adapter=None) -> dict:
     verify)."""
     from . import keystore, vault
     vault.human_only("brain msg key init")
-    ks = keystore.backend()
+    ks, (current, current_sign) = read_keys(KEYSTORE_KEY, SIGN_KEY)
     if ks is None:
-        raise MsgError("no keystore on this machine (brain vault status says which it looks for)", 2)
-    current, current_sign = ks.get(KEYSTORE_KEY), ks.get(SIGN_KEY)
+        raise MsgError(keystore.none_here(), 2)
     if (current or current_sign) and not rotate:
         where = key_status().get("public") or f"its public key in {key_file().as_posix()}"
         raise MsgError(f"this machine has a message key already ({where}): --rotate replaces it")
+    if not current and key_status().get("public") and ks.unsure(KEYSTORE_KEY):
+        raise MsgError(f"{key_file().as_posix()} names message keys the keystore ({ks.name}) does not show: they may be "
+                       "behind a locked keyring, and new ones would replace them. Unlock it, then run this again; once "
+                       "you give those keys up, delete that file first", 2)
     ad = adapter or msgseal._age()
     ident, public = ad.keygen(f"message key {machine_name}")
     sign_value, sign_public = _sign_keygen(machine_name)
     old = key_status()
     try:
-        if current:
-            ks.set(KEYSTORE_KEY + "-previous", current)
-        ks.set(KEYSTORE_KEY, ident)
-        ks.set(SIGN_KEY, sign_value)
+        writes = [(KEYSTORE_KEY, ident), (SIGN_KEY, sign_value)]
+        if current and not _previous_is_declared(ad, ks, current, old.get("public") or ""):
+            writes.insert(0, (PREVIOUS_KEY, current))
+        _store_keys(ks, writes)
     finally:
+        writes = []
         ident = current = sign_value = current_sign = None
     facts = {"v": 1, "machine": machine_name, "public": public, "sign": sign_public, "keystore": ks.name,
              "created": now().strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -344,18 +376,18 @@ def payload(rec: dict) -> bytes:
                       separators=(",", ":")).encode("utf-8")
 
 
-def sign(rec: dict, machine_name: str) -> dict:
-    """The ``sig`` of a line: an SSH signature (namespace brain-msg) with this machine's ed25519 seed, read from the
+def sign(rec: dict, machine_name: str, namespace: str = SIG_NAMESPACE) -> dict:
+    """The ``sig`` of a line: an SSH signature (namespace brain-msg; another kind of line its own, so that neither
+    verifies as the other) with this machine's ed25519 seed, read from the
     keystore and used in memory (brain.ed25519): never written to a file. MsgError without the key."""
-    from . import ed25519, keystore
-    ks = keystore.backend()
-    value = ks.get(SIGN_KEY) if ks is not None else None
+    from . import ed25519
+    value = read_keys(SIGN_KEY)[1][0]
     if not value:
         raise MsgError("no signing key on this machine: brain msg key init, in the owner's own terminal (a message "
                        "is signed by its machine)", 2)
     try:
         seed = base64.b64decode(value, validate=True)
-        data = ed25519.sshsig_sign(seed, SIG_NAMESPACE, payload(rec))
+        data = ed25519.sshsig_sign(seed, namespace, payload(rec))
     except (ValueError, ed25519.SigError):
         raise MsgError("this machine's signing key in the keystore is not an ed25519 seed: brain msg key init "
                        "--rotate, in the owner's own terminal", 2) from None
@@ -367,12 +399,13 @@ def sign(rec: dict, machine_name: str) -> dict:
 SIG_STATES = ("verified", "unsigned", "bad", "unknown-key")
 
 
-def verify(rec: dict, machine_name: str, keys: dict[str, dict], cache: dict | None = None) -> tuple[str, str]:
+def verify(rec: dict, machine_name: str, keys: dict[str, dict], cache: dict | None = None,
+           namespace: str = SIG_NAMESPACE) -> tuple[str, str]:
     """(the state of a line's signature, why) for a line read on the branch of ``machine_name``: ``verified``,
     ``unsigned`` (no ``sig``), ``bad`` (a signature that does not verify, or one by another machine's key than its
     branch's) or ``unknown-key`` (no signing key declared for that machine here: flagged, never trusted). Checked in
     memory (brain.ed25519), the same SSH signature ``ssh-keygen -Y verify -n brain-msg`` checks. ``cache`` ({digest:
-    state}) keeps what was already checked."""
+    state}) keeps what was already checked, for one ``namespace`` (its digest does not hold it)."""
     from . import ed25519
     s = rec.get("sig")
     if not isinstance(s, dict) or not isinstance(s.get("data"), str):
@@ -395,7 +428,7 @@ def verify(rec: dict, machine_name: str, keys: dict[str, dict], cache: dict | No
             publics.append(ed25519.parse_public_line(line))
         except ed25519.SigError:
             continue
-    ok = ed25519.sshsig_verify(s["data"], SIG_NAMESPACE, body, publics)
+    ok = ed25519.sshsig_verify(s["data"], namespace, body, publics)
     state = "verified" if ok else "bad"
     if cache is not None:
         cache[digest] = state
@@ -694,6 +727,16 @@ def addressed(m: Message, who: Me, owner: bool = False) -> str:
     return ""
 
 
+def answers(rec: dict, asked: dict | None, who: Me) -> str:
+    """How ``rec`` reaches ``who`` as the reply to a message this very session sent (``asked``, its header), whatever
+    seat it is addressed to: the session's may have moved since it asked, with its Claude account (brain.seat); ''
+    when it is not one."""
+    frm = (asked or {}).get("from")
+    if not who.session or not isinstance(frm, dict) or frm.get("session") != who.session:
+        return ""
+    return next((recipient_text(r) for r in rec.get("to") or [] if isinstance(r, dict)), "")
+
+
 def own(frm: dict, who: Me) -> bool:
     """Whether a message's ``from`` is ``who`` itself: its session, or, outside a session, its seat's own command
     line (a sender with no session on the same seat)."""
@@ -703,14 +746,15 @@ def own(frm: dict, who: Me) -> bool:
 
 
 def inbox(b: Board, who: Me, owner: bool = False, include_handled: bool = False) -> list[tuple[Message, str]]:
-    """The messages addressed to ``who`` that are not handled and not its own, newest first."""
+    """The messages addressed to ``who``, or that reply to one it sent, not handled and not its own, newest first."""
     out = []
     for m in b.messages.values():
         if not include_handled and m.state == "handled":
             continue
         if own(m.rec.get("from") or {}, who):
             continue
-        how = addressed(m, who, owner)
+        asked = b.messages.get(m.rec.get("reply_to") or "")
+        how = addressed(m, who, owner) or answers(m.rec, asked.rec if asked else None, who)
         if how:
             out.append((m, how))
     return sorted(out, key=lambda x: _order(x[0]), reverse=True)
@@ -791,8 +835,11 @@ def inbox_file() -> Path:
 
 def save_inbox(st: stream.Store, b: Board, root: Path | None, fetch_minutes: int = stream.FETCH_MINUTES) -> None:
     """The headers of every message not handled (never a body), for the SessionStart hook: per store, with the
-    store's root and fetch period (0: the hook starts no fetch)."""
+    store's root and fetch period (0: the hook starts no fetch). Beside the newest of them, the message each replies
+    to, handled or older: :func:`notice` tells by it the answer to a session's own question."""
     rows = sorted((m for m in b.messages.values() if m.state != "handled"), key=_order)[-INBOX_MAX:]
+    kept = {m.id for m in rows}
+    rows += [b.messages[i] for i in sorted({str(m.rec.get("reply_to") or "") for m in rows} - kept) if i in b.messages]
     try:
         data = json.loads(inbox_file().read_text(encoding="utf-8"))
         data = data if isinstance(data, dict) and data.get("v") == 1 else {}
@@ -802,7 +849,7 @@ def save_inbox(st: stream.Store, b: Board, root: Path | None, fetch_minutes: int
     stores[st.key] = {"root": str(root) if root else "", "machine": st.machine, "sync": st.sync,
                       "at": stream.iso(), "fetch_minutes": fetch_minutes,
                       "messages": [{**{k: m.rec[k] for k in ("id", "at", "from", "to", "kind", "subject", "item",
-                                                             "project") if k in m.rec},
+                                                             "project", "reply_to") if k in m.rec},
                                     "subject": b.subject_of(m), "thread": b.thread_of(m), "state": m.state,
                                     "signature": m.sig, **({"thread_from": t} if (t := thread_from(m, b)) else {})}
                                    for m in rows]}
@@ -857,6 +904,7 @@ def notice(env=None, now_: datetime | None = None) -> tuple[str, list[str]]:
         if not isinstance(entry, dict):
             continue
         who.machine = str(entry.get("machine") or "")
+        sent = {str(h.get("id")): h for h in entry.get("messages") or [] if isinstance(h, dict)}
         for h in entry.get("messages") or []:
             if not isinstance(h, dict) or h.get("state") == "handled":
                 continue
@@ -864,7 +912,7 @@ def notice(env=None, now_: datetime | None = None) -> tuple[str, list[str]]:
                 continue   # a line whose signature is not verified here never reaches the session's start
             if own(h.get("from") or {}, who):
                 continue
-            how = addressed(Message(h, "", ""), who)
+            how = addressed(Message(h, "", ""), who) or answers(h, sent.get(str(h.get("reply_to") or "")), who)
             if how:
                 waiting.append((str(h.get("at") or ""), h, how))
         period = entry.get("fetch_minutes")

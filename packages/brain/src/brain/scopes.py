@@ -276,8 +276,14 @@ def check(root: Path | None = None, cfg: config.Config | None = None) -> tuple[l
     warnings: list[str] = []
     errors += _types_errors(cfg, tree)
     data, f, _ = raw(cfg)
+    named = os.environ.get(ENV) or cfg.data.get("scopes")
+    if f is None and isinstance(named, str) and named:   # read as no tree: every floor it declares is lost
+        by = ENV if os.environ.get(ENV) else config.FILE
+        errors.append(f"the scope tree {named!r}, named by {by}, is no file here")
     if f is not None and not tree.problems:
         errors += _file_errors(data, f, tree)
+        errors += [e for k in graph.repeated_keys(f.read_text(encoding="utf-8"))
+                   for e in schema.tolerate(f"{f.name}: the key {k} is {schema.REPEATED}", hint="a note here;")]
     try:
         named_global = GLOBAL in projects.raw(root if root is not None else cfg.root)
     except Exception:  # noqa: BLE001 - as in _registry_nodes: projects.check reports a registry it cannot read
@@ -523,12 +529,41 @@ def facets(tree: Tree, nid: str) -> dict:
     return out
 
 
+def _stray_floors(data: dict) -> list[str]:
+    """The keys of a node, other than ``classes``, that hold a class floor: one indented under ``rules`` or ``vault``,
+    say, which nothing reads."""
+    from .classes import CLASSES
+
+    def floor_in(value) -> bool:
+        seen, todo = set(), [value]
+        while todo:
+            x = todo.pop()
+            if not isinstance(x, (dict, list)) or id(x) in seen:   # an alias may hold itself
+                continue
+            seen.add(id(x))
+            if isinstance(x, dict):
+                inner = x.get("classes")
+                if isinstance(x.get("floor"), str) and x["floor"] in CLASSES:
+                    return True
+                if isinstance(inner, dict) and "floor" in inner:   # a mistyped class too
+                    return True
+            todo += x.values() if isinstance(x, dict) else x
+        return False
+    return [str(k) for k, x in data.items() if k != "classes" and floor_in(x)]
+
+
 def _floor_errors(tree: Tree) -> list[str]:
     from .classes import CLASSES, RANK
     errors = []
     for n in tree.nodes.values():   # a container's floor (scopes.yaml), or a project's own (projects.yaml, DENY-1)
+        errors += [e for key in _stray_floors(n.data) for e in schema.tolerate(
+            f"{_where(n)}: a class floor under {key}: is not read (it goes beside it: classes: {{floor: <class>}})",
+            hint="a note here;")]
         cls = n.data.get("classes")
         if cls is None:
+            if "classes" in n.data:
+                errors += schema.tolerate(f"{_where(n)}: classes: is empty, it sets no floor (classes is {{floor: "
+                                          "<class>}, or no key at all)", hint="a note here;")
             continue
         if not isinstance(cls, dict) or set(map(str, cls)) - {"floor"}:
             errors.append(f"{_where(n)}: classes is {{floor: <class>}}")
@@ -567,7 +602,7 @@ def resolve(tree: Tree, ref: str, here: str = "") -> str:
     ref = _alias(tree, ref)
     if ref not in tree.nodes:
         raise ScopeError(f"--scope {ref}: no node of that id (brain scopes shows the tree; known: "
-                         f"{', '.join(sorted(tree.nodes)) or 'none'})")
+                         f"{known(tree, sorted(tree.nodes))})")
     return ref
 
 
@@ -756,6 +791,108 @@ def view_stale(root: Path, cfg: config.Config | None = None) -> bool:
 
 
 # --- public.deny.repos generated from the tree (wi-brain-deny-from-tree) ---
+
+# --- the personal sphere (FE-3): what brain serve, brain graphs --all and brain graph export leave out ----------------
+
+PERSONAL_SPHERE = "personal"   # the sphere of a person's own life (DEFAULT_SPHERES)
+CONFIDENTIAL = "confidential"  # a class floor this strict or stricter counts like the personal sphere
+
+
+def personal(tree: Tree, name: str) -> bool:
+    """Whether project ``name`` belongs to the personal sphere: under the tree's sphere ``personal``, or with a class
+    floor (its own or inherited) of confidential or stricter. The one rule of every read that crosses projects or
+    leaves the owner's terminal. A project whose place is unknown is taken for one (fail closed): its chain ends at a
+    node nothing declares (scopes.yaml missing or not read, a parent mistyped) or turns in a cycle."""
+    from .classes import RANK
+    if PERSONAL_SPHERE in (name, *tree.chain(name)) or unplaced(tree, name):
+        return True
+    cls, _ = floor(tree, name)
+    return bool(cls) and RANK.get(cls, 0) >= RANK[CONFIDENTIAL]
+
+
+def unplaced(tree: Tree, name: str) -> bool:
+    """Whether the place of ``name`` is unknown: its chain ends at a node nothing declares or turns in a cycle."""
+    chain = tree.chain(name)
+    top = tree.nodes.get(chain[-1]) if chain else None
+    return bool(chain) and (top is None or top.parent != GLOBAL)
+
+
+def in_personal(tree: Tree, name: str) -> bool:
+    """Whether ``name`` is under the declared sphere ``personal`` for certain, for a read that this grants:
+    :func:`personal` answers yes to a doubt, and to a confidential floor in any sphere, because it hides."""
+    return PERSONAL_SPHERE in tree.chain(name) and not tree.problems and not unplaced(tree, name)
+
+
+def withheld(tree: Tree, name: str) -> bool:
+    """Whether what ``name`` holds never leaves the brain in clear: a class floor of confidential or stricter anywhere
+    along its chain, a floor that is no class, a place that is unknown. A declaration of another shape is passed over
+    when the tree is read: a caller that writes asks :func:`check` first."""
+    from .classes import CLASSES, RANK
+    return unplaced(tree, name) or any(c not in CLASSES or RANK[c] >= RANK[CONFIDENTIAL]
+                                       for _, c in floors(tree, name))
+
+
+def known(tree: Tree | None, names) -> str:
+    """The ids an error lists for a name it does not find. In an agent's session those of the personal sphere are
+    counted, never named (LIFE-3); without a tree none is named there."""
+    from . import gestures
+    names = list(names)
+    told = names if not gestures.agent_session() else [n for n in names if tree and not personal(tree, n)]
+    rest = [f"{len(names) - len(told)} of the personal sphere"] if len(told) < len(names) else []
+    return ", ".join([*told, *rest]) or "none"
+
+
+def personal_ids(reg: dict, tree: Tree) -> set[str]:
+    """The ids the stores of the personal sphere's projects (``reg``: the registry's) hold: never in an answer, even
+    as another store's foreign node (a cross-store edge) or an alias."""
+    from . import crossstore
+    return {nid for n, p in reg.items() if personal(tree, n) for s in p.stores for nid in crossstore._ids(s)}
+
+
+@dataclass(frozen=True)
+class Sphere:
+    """The personal sphere's projects (the read-only ones too) and their stores, for a read that leaves them out:
+    :func:`personal_sphere`'s; empty, it leaves out nothing. ``here``: the project the session that reads works in
+    (brain.agenda ``unseen``), '' for none."""
+    names: frozenset[str] = frozenset()
+    stores: frozenset[str] = frozenset()
+    here: str = ""
+
+    def holds(self, store: Path) -> bool:
+        """Whether a project of the sphere lists ``store`` as its own (another project may share or overlay it)."""
+        return bool(self.stores) and projects._norm(Path(store).resolve()) in self.stores
+
+
+NO_SPHERE = Sphere()
+
+
+def personal_sphere(root: Path | None, reg: dict | None = None) -> Sphere:
+    """The personal sphere of the brain at ``root`` (``reg``: its registry, when already read)."""
+    tree = load(root)
+    reg = projects.load(root) if reg is None else reg
+    names = frozenset(n for n, node in tree.nodes.items() if node.is_project and personal(tree, n))
+    return Sphere(names, frozenset(projects._norm(Path(s).resolve()) for n in names & set(reg)
+                                   for s in projects.stores_of(reg[n])))
+
+
+def _names(value, ids: set[str]) -> bool:
+    """Whether ``value`` is one of ``ids``, or a mapping whose own values name one (a row, an edge, a neighbour)."""
+    if isinstance(value, str):
+        return value in ids
+    return isinstance(value, dict) and any(isinstance(v, str) and v in ids for v in value.values())
+
+
+def scrub(obj, ids: set[str]):
+    """``obj`` without what names a node of ``ids``: a list loses such an element, a mapping such a value (None in its
+    place) or key, at every depth. The personal sphere's nodes reach a graph as another store's foreign nodes."""
+    if not ids:
+        return obj
+    if isinstance(obj, list):
+        return [scrub(v, ids) for v in obj if not _names(v, ids)]
+    if isinstance(obj, dict):
+        return {k: None if isinstance(v, str) and v in ids else scrub(v, ids) for k, v in obj.items() if k not in ids}
+    return obj
+
 
 PRIVATE = "private"   # a floor at this class or stricter marks its subtree private
 

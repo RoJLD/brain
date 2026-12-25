@@ -209,7 +209,8 @@ brain test --changed --slot-wait 600    # wait 10 minutes at most for the worker
   would not let it delete the file.
 - **No queue**: takers poll; a large ask (at least half of `-n 12` free) can lose to small ones until its wait ends.
 - **Who takes**: `brain test`; `brain gate` and `brain ship` through it (their tests step runs `brain test`), and
-  `brain ship`'s full suite every N one worker itself. A pytest started by hand takes nothing.
+  `brain ship`'s full suite every N takes its own (half the logical processors, 8 at most). A pytest
+  started by hand takes nothing.
 - **Fails open**: a pool that cannot be used (BRAIN_HOME on a network share, a folder that cannot be written) runs the
   tests without a slot, said once.
 

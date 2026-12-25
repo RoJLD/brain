@@ -61,6 +61,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -243,16 +244,26 @@ def _ok(r: subprocess.CompletedProcess, what: str) -> str:
 
 @dataclass(frozen=True)
 class Store:
-    """The planning repo (its checkout) and the remote its claims live on."""
+    """The planning repo (its checkout) and the remote its claims live on; ``timeout``, each git call's bound, and
+    ``deadline`` (time.monotonic(), 0: none), when its network calls (push, fetch) must all be done: the first
+    prompt's claim (brain.claimstart, its detached job) bounds them all; a local call (hash-object, get-url...) keeps
+    ``timeout``, so a claim whose push landed late is recorded, not said lost."""
     repo: Path
     remote: str = "origin"
+    timeout: float = GIT_TIMEOUT
+    deadline: float = 0.0
 
     def __post_init__(self):
         if not REMOTE_RE.fullmatch(self.remote or ""):   # never a git option: it is a positional of push and fetch
             raise ClaimError(f"{self.remote!r} is not a remote's name (letters, digits, '.', '_', '-')", 2)
 
+    def git(self, *args: str, **kw) -> subprocess.CompletedProcess:
+        net = self.deadline and args[:1] in (("push",), ("fetch",))
+        left = self.deadline - time.monotonic() if net else self.timeout
+        return git(self.repo, *args, timeout=max(min(self.timeout, left), 0.1), **kw)
+
     def url(self) -> str:
-        r = git(self.repo, "remote", "get-url", self.remote)
+        r = self.git("remote", "get-url", self.remote)
         return _ok(r, f"git remote get-url {self.remote}")
 
     def key(self) -> str:
@@ -263,11 +274,12 @@ class Store:
         return f"{MIRROR}/{re.sub(r'[^A-Za-z0-9._-]', '_', self.remote)}"
 
 
-def planning_store(store_dir: Path, remote: str = "origin", root: Path | None = None) -> Store:
+def planning_store(store_dir: Path, remote: str = "origin", root: Path | None = None,
+                   timeout: float = GIT_TIMEOUT, deadline: float = 0.0) -> Store:
     """The planning repo of a graph store: the git checkout that holds it (``root``: the brain whose config.json
     says which repos are public)."""
-    top = _ok(git(store_dir, "rev-parse", "--show-toplevel"), "git rev-parse (the planning repo)")
-    st = Store(Path(top), remote)
+    top = _ok(git(store_dir, "rev-parse", "--show-toplevel", timeout=timeout), "git rev-parse (the planning repo)")
+    st = Store(Path(top), remote, timeout, deadline)
     _private(st, root)
     return st
 
@@ -283,15 +295,15 @@ def _private(st: Store, root: Path | None = None) -> None:
 
 def _commit(st: Store, c: Claim) -> str:
     """The claim commit of ``c`` (a root commit, one file), written in the planning repo's objects: its sha."""
-    blob = _ok(git(st.repo, "hash-object", "-w", "--stdin",
+    blob = _ok(st.git("hash-object", "-w", "--stdin",
                    data=json.dumps(c.payload(), ensure_ascii=False, indent=1, sort_keys=False) + "\n"),
                "git hash-object")
-    tree = _ok(git(st.repo, "mktree", data=f"100644 blob {blob}\t{FILE}\n"), "git mktree")
+    tree = _ok(st.git("mktree", data=f"100644 blob {blob}\t{FILE}\n"), "git mktree")
     name, mail = AUTHOR
     when = c.at or iso(_now())
     env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": mail, "GIT_COMMITTER_NAME": name,
            "GIT_COMMITTER_EMAIL": mail, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": iso(_now())}
-    return _ok(git(st.repo, "commit-tree", "--no-gpg-sign", tree, "-m", f"claim {c.project}/{c.item} by {c.seat}",
+    return _ok(st.git("commit-tree", "--no-gpg-sign", tree, "-m", f"claim {c.project}/{c.item} by {c.seat}",
                    env=env), "git commit-tree")
 
 
@@ -300,7 +312,7 @@ def _push(st: Store, ref: str, new: str, expect: str) -> str:
     : only if it is absent). '' when done, else why the remote refused (the ref moved: held, renewed or gone).
     ClaimError (exit 2) when the push did not reach the remote or failed otherwise."""
     spec = f"{new}:{ref}" if new else f":{ref}"
-    r = git(st.repo, "push", "--porcelain", f"--force-with-lease={ref}:{expect}", st.remote, spec)
+    r = st.git("push", "--porcelain", f"--force-with-lease={ref}:{expect}", st.remote, spec)
     mine = _status_line(r.stdout, ref)
     if mine.startswith("=") and new and not expect:   # the very same claim commit (one second, one payload)
         return "already exists (up to date)"            # is there already: not created by this push
@@ -332,7 +344,7 @@ def _status_line(out: str, ref: str) -> str:
 
 def fetch(st: Store) -> None:
     """One fetch of the remote's ``refs/claims/*`` into the local mirror (pruned: a released claim goes)."""
-    r = git(st.repo, "fetch", "--no-tags", "--prune", "--quiet", "--no-write-fetch-head", st.remote,
+    r = st.git("fetch", "--no-tags", "--prune", "--quiet", "--no-write-fetch-head", st.remote,
             f"+{NS}/*:{st.mirror()}/*")
     if r.returncode != 0:
         text = (r.stderr or r.stdout or "").strip()
@@ -342,12 +354,12 @@ def fetch(st: Store) -> None:
 
 def local(st: Store) -> list[Claim]:
     """The claims of the local mirror, as the last fetch left it (no network)."""
-    out = _ok(git(st.repo, "for-each-ref", "--format=%(objectname) %(refname)", f"{st.mirror()}/"),
+    out = _ok(st.git("for-each-ref", "--format=%(objectname) %(refname)", f"{st.mirror()}/"),
               "git for-each-ref")
     rows = [ln.split(" ", 1) for ln in out.splitlines() if " " in ln]
     if not rows:
         return []
-    r = git(st.repo, "cat-file", "--batch", data="".join(f"{sha}:{FILE}\n" for sha, _ in rows), raw=True)
+    r = st.git("cat-file", "--batch", data="".join(f"{sha}:{FILE}\n" for sha, _ in rows), raw=True)
     blobs = _batch(r.stdout if r.returncode == 0 else b"")
     claims = []
     blobs = (blobs + [None] * len(rows))[:len(rows)]   # a blob cat-file did not print reads as unreadable
@@ -554,8 +566,8 @@ def _take_one(st: Store, project: str, item: str, *, seat: str, lot: str, sessio
     if holder is None:
         raise ClaimError(f"the remote {st.remote} refused {c.ref} ({why}) and holds no claim of it: claims fail "
                          "closed", 2)
-    if session and holder.seat == seat and holder.session == session:   # this session's already
-        return renew(st, project, [item], seat=seat, lease=lease, now=now)[0], False
+    if own(holder, seat, session):   # this session's already: the lot named
+        return renew(st, project, [item], seat=seat, lease=lease, now=now, session=session, lot=lot or None)[0], False
     raise ClaimError(f"{project}/{item} is claimed by {_who(holder, now)}: nothing claimed")
 
 
@@ -581,24 +593,47 @@ def _undo(st: Store, taken: list[Claim]) -> None:
     _cache_clear(st)
 
 
+def place(seat: str) -> str:
+    """``<machine>/<harness>`` of a seat, '' for what is not one: where its sessions run, whichever the account."""
+    return seat.rpartition("/")[0]
+
+
+def own(c: Claim, seat: str, session: str) -> bool:
+    """Whether ``c`` is this very session's: its session id, known, at the same :func:`place`. The account of its seat
+    may have moved since it was taken (a seat given its Claude account, the app switched to another:
+    brain.seat.session_login): the session is still the worker that took it."""
+    return bool(session) and c.session == session and place(c.seat) == place(seat)
+
+
+def _elsewhere(c: Claim, seat: str) -> str:
+    """What releases a claim another place holds: from this machine, the line that takes its seat; else its lease. The
+    holder is another writer's text: it goes into a command to paste only once it is a seat whole."""
+    from .seat import SEAT_RE
+    there, here = c.seat.split("/"), seat.split("/")
+    if SEAT_RE.fullmatch(c.seat) and there[0] == here[0]:
+        return f"`BRAIN_SEAT={'/'.join(there[1:])} brain claim {c.item} --release` releases it from this machine"
+    return "brain claim --break, once its lease has run out"
+
+
 def _mine(st: Store, project: str, items: list[str] | None, seat: str, session: str = "") -> list[Claim]:
-    """The remote's claims of ``project`` that ``items`` name, each this seat's (a coordinator of the seat may
-    release a lot's claims by name); with ``items`` None, this session's own claims (the seat and a known session
-    id: two sessions of one seat are two workers, one never takes the other's down unnamed). ClaimError (1) for one
-    held by another seat or absent, or for no ITEM and no session id."""
+    """The remote's claims of ``project`` that ``items`` name, each held at this seat's :func:`place` (a coordinator
+    releases a lot's claims by name, a successor its predecessor's, the owner's terminal any of them, whichever of the
+    machine's accounts each is on); with ``items`` None, this session's own claims (:func:`own`: two sessions of one
+    seat are two workers, one never takes the other's down unnamed). ClaimError (1) for one held at another place or
+    absent, or for no ITEM and no session id."""
     if items is None and not session:
         raise ClaimError("no session id here (CLAUDE_CODE_SESSION_ID): name the items")
     claims = [c for c in read(st) if c.project == project]
     if items is None:
-        return [c for c in claims if c.seat == seat and c.session == session]
+        return [c for c in claims if own(c, seat, session)]
     out = []
     for item in items:
         c = _find(claims, project, check_name("item", item))
         if c is None:
             raise ClaimError(f"{project}/{item} is not claimed")
-        if c.seat != seat:
+        if place(c.seat) != place(seat):
             raise ClaimError(f"{project}/{item} is claimed by {c.seat or 'an unknown seat'}, not by {seat}: "
-                             "brain claim --break, once its lease has run out")
+                             f"{_elsewhere(c, seat)}")
         out.append(c)
     return out
 
@@ -610,10 +645,12 @@ def _held_lease(st: Store, ref: str) -> timedelta:
 
 
 def renew(st: Store, project: str, items: list[str] | None, *, seat: str, lease: timedelta | None = None,
-          now: datetime | None = None, session: str = "", expect: dict | None = None) -> list[Claim]:
+          now: datetime | None = None, session: str = "", expect: dict | None = None,
+          lot: str | None = None) -> list[Claim]:
     """Push the lease of this seat's claims forward (this session's own when ``items`` is None), each moved from the
     sha it holds, its session kept; the lease each was taken with unless ``lease`` says another. ``expect`` ({ref:
-    sha}) renews only a claim still at that sha (the hook's)."""
+    sha}) renews only a claim still at that sha (the hook's); ``lot`` names the lot (``brain claim ITEM --lot L`` on
+    a claim this session took at its first prompt), else it is kept."""
     now = now or _now()
     if lease is not None and lease <= timedelta(0):
         raise ClaimError("a lease is longer than zero")
@@ -625,7 +662,8 @@ def renew(st: Store, project: str, items: list[str] | None, *, seat: str, lease:
             if old.v > V:   # its fields may mean something else: never rewritten by this engine
                 raise ClaimError(f"{old.ref} is claim/v{old.v}, written by a newer engine: brain update", 2)
             span = lease or _held_lease(st, old.ref)
-            new = Claim(old.project, old.item, old.seat, lot=old.lot, session=old.session, branch=old.branch,
+            new = Claim(old.project, old.item, old.seat, lot=old.lot if lot is None else lot, session=old.session,
+                        branch=old.branch,
                         at=old.at, lease_until=iso(now + span), note=old.note, v=old.v, extra=dict(old.extra))
             new.sha = _commit(st, new)
             why = _push(st, new.ref, new.sha, old.sha)

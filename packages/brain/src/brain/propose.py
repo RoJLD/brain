@@ -5,7 +5,8 @@ nothing and refuses nothing; the coordinator composes the waves from it (``brain
 part_of``, ``brain wave plan``).
 
 **Inputs.** The store's open items (brain.waves), with the items merged but not closed counted done
-(brain.closemerged's mapping through :func:`brain.lots.merged_of`, git only); their ``depends_on`` edges; their
+(brain.closemerged's mapping through :func:`brain.lots.merged_of`, git only: what still holds work and a life item
+stay open); their ``depends_on`` edges; their
 placements (brain.placement: ``props.place``, else the free text's placement words); their rank (brain.ranking: the
 owner's priority, the owner's order, value over effort); their size in points (:data:`POINTS`); the lot cutter of
 ``brain wave plan`` (brain.lots: weighted surfaces, hot files, lot and chain caps).
@@ -56,7 +57,7 @@ import statistics
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import collisions, lots, placement, resume, waves
+from . import collisions, lots, placement, resume, typologies, waves
 
 FORMAT = 1
 POINTS = lots.POINTS   # a size's points (the roadmap's lots: an L is four S), the lot ceiling's
@@ -109,12 +110,14 @@ def points(plan: waves.Plan, nid: str) -> int:
     return POINTS.get(size, POINTS[DEFAULT_SIZE])
 
 
-def capacity(plan: waves.Plan, items: int | None = None, pts: int | None = None) -> dict:
+def capacity(plan: waves.Plan, items: int | None = None, pts: int | None = None, seen: bool = True) -> dict:
     """A window's capacity: ``items`` and ``pts`` when given, else the median of what the last reached waves closed
-    (their done items and their points), else the defaults; ``basis`` says which."""
-    seen_items, seen_pts, n = _seen(plan)
+    (their done items and their points), else the defaults; ``basis`` says which. ``seen`` false (a hosted slice: the
+    host's waves were never its own, brain.hosted): the defaults, its share of them measuring nothing."""
+    seen_items, seen_pts, n = _seen(plan) if seen else (None, None, 0)
     basis = "given" if items is not None or pts is not None else (
-        f"the median of the last {n} reached wave(s)" if n else "the defaults (no reached wave)")
+        f"the median of the last {n} reached wave(s)" if n else "the defaults (no reached wave)" if seen else
+        "the defaults (a hosted slice: its host's waves are not its own)")
     n_items = items or seen_items or DEFAULT_ITEMS
     return {"items": n_items, "points": pts or seen_pts or DEFAULT_POINTS, "basis": basis,
             "quick_wins": max(1, round(n_items * waves.QUICKWIN_SHARE))}
@@ -180,8 +183,10 @@ def _waves_text(ns) -> str:
 class _Fill:
     """The fill of the windows: where each item goes, what is left out and why, the questions."""
 
-    def __init__(self, plan: waves.Plan, pls: dict[str, placement.Placement], windows: list[int], cap: dict):
+    def __init__(self, plan: waves.Plan, pls: dict[str, placement.Placement], windows: list[int], cap: dict,
+                 fixed: dict[str, int] | None = None):
         self.plan, self.pls, self.windows, self.cap = plan, pls, windows, cap
+        self.fixed = dict(fixed or {})   # a hosted slice: its host's items composed in a wave, at its place (never drafted)
         self.at: dict[str, int] = {p.item: p.pin for p in pls.values()   # a standing item: the batch, never a place
                                    if p.status == "composed" and p.pin and not _standing(plan, p.item)}
         self.out: dict[str, str] = {}
@@ -269,7 +274,7 @@ class _Fill:
     def unmet(self, i: str, k: int) -> str:
         """Why ``i`` may not go in wave ``k`` for its prerequisites ('': it may)."""
         for d, strict in _prereqs(self.plan, self.pls, i):
-            w = self.at.get(d)
+            w = self.where(d)
             if w is None or w > k or (strict and w == k):
                 return (f"after: {d} not placed in a wave before s{k}" if strict
                         else f"dependency: {d} not placed before s{k}")
@@ -279,8 +284,12 @@ class _Fill:
 
     def _chain(self, i: str, k: int, seen: frozenset = frozenset()) -> int:
         """The longest chain of items in wave ``k`` that ends at ``i`` (a cycle, of composed items, followed once)."""
-        here = [d for d in self.plan.blockers(i) if self.at.get(d) == k and d not in seen and d != i]
+        here = [d for d in self.plan.blockers(i) if self.where(d) == k and d not in seen and d != i]
         return 1 + max((self._chain(d, k, seen | {i}) for d in here), default=0)
+
+    def where(self, i: str) -> int | None:
+        """The wave place of ``i``: drafted or composed, else its host's composed place (a hosted slice), else None."""
+        return self.at.get(i, self.fixed.get(i))
 
     def fits(self, k: int, i: str, force: bool = False) -> bool:
         used = self.placed[k]
@@ -319,7 +328,7 @@ class _Fill:
         return out
 
     def _split(self, i: str, t: str) -> list[str]:
-        wi, wt = self.at.get(i), self.at.get(t)
+        wi, wt = self.where(i), self.where(t)   # a host's partner composed in a wave: at its place
         if wi == wt:
             return []   # together, or neither drafted (each listed out with its reason)
         if wi is None:
@@ -514,9 +523,7 @@ def _start(plan: waves.Plan, start: str) -> str:
     pend = [w for w in plan.waves if plan.status(w) == "pending"]
     if pend:
         return pend[-1]
-    if not plan.waves:
-        raise ValueError("no wave in the store (brain wave add)")
-    return plan.waves[-1]
+    return plan.waves[-1] if plan.waves else ""   # a store with no wave: drafted from the first place
 
 
 def _next_release(label: str, minor: bool) -> str:
@@ -725,20 +732,25 @@ def _join(group: list):
 
 def propose(store: Path, root: Path | None = None, n: int = 3, start: str = "", repos=None,
             items: int | None = None, pts: int | None = None, at_once: int | None = None, project: str = "",
-            read_merged: bool = True) -> Proposal:
-    """The draft of the ``n`` waves after ``start`` (see the module's docstring)."""
+            read_merged: bool = True, kinds: typologies.Kinds | None = None, scope=None) -> Proposal:
+    """The draft of the ``n`` waves after ``start`` (see the module's docstring). ``kinds`` tells a life item, which
+    a merged PR leaves open to its owner (:func:`brain.lots.merged_of`). ``scope`` (brain.hosted.Scope): the
+    project's slice of the store alone is drafted (brain.hosted.Scope.narrow), in the store's wave places until it
+    plans waves of its own; a store with no wave is drafted from the first place, with no release to count from."""
     plan = waves.load(store, root)
+    if scope is not None:
+        scope.narrow(plan)
     wid = _start(plan, start)
     merged: list[str] = []
     if repos and read_merged:
-        merged = sorted(i for i in lots.merged_of(plan, wid, repos)[1] if not _standing(plan, i))   # a batch merged
-        # leaves a standing item standing
+        found = lots.merged_of(plan, wid, repos, kinds)[1]
+        merged = sorted(i for i in found if not _standing(plan, i))   # a batch merged leaves a standing item standing
         plan = lots.as_done(plan, merged)
     pls = placement.placements(plan)
     base = placement._Ctx.of(plan).pos.get(wid, len(plan.waves))
     windows = list(range(base + 1, base + 1 + max(1, n)))
-    cap = capacity(plan, items, pts)
-    fill = _Fill(plan, pls, windows, cap)
+    cap = capacity(plan, items, pts, seen=not (scope is not None and scope.hosted))
+    fill = _Fill(plan, pls, windows, cap, _fixed(plan))
     standing, every = _open(plan)
     fill.run(fill.exclude([i for i in every if pls[i].status != "composed"], every))
     caps = lots.caps_in_force(root, project, at_once)
@@ -747,8 +759,19 @@ def propose(store: Path, root: Path | None = None, n: int = 3, start: str = "", 
     drafted = _waves(plan, st, pls, fill, wid, standing, caps["at_once"], cap, ceiling)
     out = _out(plan, fill)
     questions = _questions(pls, fill)
-    return Proposal(plan.label(wid) or wid, cap, drafted, out, questions, _checks(plan, fill, pls), merged,
-                    _eras(plan, pls, fill), _risks(drafted, cap))
+    return Proposal(plan.label(wid) or wid, cap, drafted, out, questions, _checks(plan, fill, pls),
+                    [i for i in merged if plan.is_item(i)], _eras(plan, pls, fill), _risks(drafted, cap))
+
+
+def _fixed(plan: waves.Plan) -> dict[str, int]:
+    """A hosted slice's context (brain.hosted): its host's open items composed in a wave, at that wave's place; a
+    slice item that waits on one is drafted after it. {} for a whole store."""
+    if plan.scope is None:
+        return {}
+    host = [k for k, n in plan.nodes.items() if n.get("type") == "WorkItem" and not plan.is_item(k)
+            and plan.status(k) in waves.OPEN]
+    pls = placement.placements(plan, host) if host else {}
+    return {k: p.pin for k, p in pls.items() if p.status == "composed" and p.pin}
 
 
 def _open(plan: waves.Plan) -> tuple[list[str], list[str]]:
@@ -816,9 +839,9 @@ def _order_checks(plan: waves.Plan, fill: _Fill, pls) -> list[str]:
     while one is in no drafted wave (a pin's; a composed item is the plan's fact: a question says it)."""
     drafted = {i: k for i, k in fill.at.items() if pls[i].status != "composed"}
     return [f"{i} (s{k}) {'not after' if strict else 'before'} its prerequisite {d} "
-            + (f"(s{fill.at[d]})" if d in fill.at else "(in no drafted wave)")
+            + (f"(s{fill.where(d)})" if fill.where(d) is not None else "(in no drafted wave)")
             for i, k in drafted.items() for d, strict in _prereqs(plan, pls, i)
-            if d not in fill.at or fill.at[d] > k or (strict and fill.at[d] == k)]
+            if fill.where(d) is None or fill.where(d) > k or (strict and fill.where(d) == k)]
 
 
 def _twice(fill: _Fill) -> list[str]:
@@ -883,7 +906,8 @@ def _ids_of(w, path: Path) -> set[str]:
 
 def render(prop: Proposal, every: bool = False) -> list[str]:
     cap = prop.capacity
-    lines = [f"brain wave propose: {len(prop.waves)} wave(s) after {prop.start}, at zero token, writes nothing; "
+    after = f"after {prop.start}" if prop.start else "from the first place (the store has no wave)"
+    lines = [f"brain wave propose: {len(prop.waves)} wave(s) {after}, at zero token, writes nothing; "
              f"capacity {cap['items']} items and {cap['points']} points a wave ({cap['basis']}), "
              f"{cap['quick_wins']} place(s) kept for quick wins"]
     if prop.merged:
@@ -908,7 +932,7 @@ def render(prop: Proposal, every: bool = False) -> list[str]:
 
 def _wave_lines(w: Wave) -> list[str]:
     s = w.size
-    out = [f"{w.id} ({w.release or '?'}, {w.kind}): {s['items']}/{s['of_items']} items, "
+    out = [f"{w.id} ({w.release or 'no release yet'}, {w.kind}): {s['items']}/{s['of_items']} items, "
            f"{s['points']}/{s['of_points']} points" + (f"; doors: {', '.join(w.doors)} (an ADR with Scope and Target "
                                                        "compatibility each)" if w.doors else "")]
     if w.standing:

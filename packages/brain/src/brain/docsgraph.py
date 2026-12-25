@@ -8,10 +8,11 @@ node belongs to, the links declared between docs, and staleness, at zero token.
   comes from its path and its first lines (a ``GENERATED`` marker, a dated name).
 - **Declared links**: a hand edge ``depends_on`` from a Doc section to another (the store's own edges files), with
   ``props.reason``: a dependency the text does not cite. One without a reason is a warning.
-- **Staleness** (``doc.stale``): a hand-written doc whose cited node changed after the doc's last commit (the node's
-  entry in the store's YAML, compared as text with the store as of that commit), or whose declared parent's last
-  commit is later than its own. A doc with uncommitted changes is being edited: never stale. Generated docs and dated
-  specs are exempt (a spec is history). Section level: each stale section is named.
+- **Staleness** (``doc.stale``): a hand-written doc whose cited node changed after the doc's last commit (its status,
+  its title or its existence, :func:`changed`, against the store as of that commit: a priority or a progress note is
+  no reason to re-read), or whose declared parent's last commit is later than its own. A doc with uncommitted changes
+  is being edited: never stale. Generated docs and dated specs are exempt (a spec is history). Section level: each
+  stale section is named.
 
 The view ``docs_graph.md`` (beside the store's other views, written by ``brain sync``), ``brain check``'s warnings,
 the scout's ``doc.reread`` lines (``brain audit --diff``: a change edits a node a doc it does not touch cites) and
@@ -23,8 +24,10 @@ from __future__ import annotations
 import posixpath
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import cache, lru_cache
 from pathlib import Path
 
 from . import graph, links, mergedriver
@@ -34,7 +37,7 @@ KINDS = ("tutorial", "how-to", "reference", "explanation", "generated", "dated-s
 EXEMPT = ("generated", "dated-spec")
 DECLARED = re.compile(r"<!--\s*doc:(?P<body>[^>]*?)-->")
 PAIR = re.compile(r"(\w+)=(\S+)")
-DATED_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}")
+DATED_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}")   # a file's, or a folder's (docs/trials/2026-11-03-x/)
 HEAD_LINES = 6
 GIT_TIMEOUT = 60
 CHUNK = 200   # paths per git command line
@@ -95,15 +98,15 @@ def declared(text: str) -> dict[str, str]:
 
 def kind_of(path: str, text: str) -> str:
     """A doc's kind: its declaration, else generated (a GENERATED marker in its first lines), dated-spec (a spec of
-    docs/specs, or a file named by its date: a record of that day), how-to (a runbook, an install or release page),
-    tutorial, reference (docs/reference, a formats or schema page), else explanation."""
+    docs/specs, or a file, or a folder above it, named by its date: a record of that day), how-to (a runbook, an
+    install or release page), tutorial, reference (docs/reference, a formats or schema page), else explanation."""
     kind = declared(text).get("kind", "")
     if kind in KINDS:
         return kind
     if "GENERATED" in "\n".join(text.splitlines()[:HEAD_LINES]):
         return "generated"
     name = posixpath.basename(path).lower()
-    if links.is_spec(path) or DATED_NAME.match(name):
+    if links.is_spec(path) or any(DATED_NAME.match(part) for part in path.split("/")):
         return "dated-spec"
     low = path.lower()
     if "runbook" in low or "how-to" in low or "howto" in low or name in ("install.md", "release.md"):
@@ -173,13 +176,35 @@ def entries_of(text: str) -> dict[str, str]:
     return {nid: _norm(t) for nid, t in got.items} if got else {}
 
 
-def _hand_files(nodes_dir: Path) -> list[Path]:
-    return sorted(p for p in nodes_dir.glob("*.yaml") if not p.name.startswith("_generated"))
+@lru_cache(maxsize=4096)
+def _facts(entry: str) -> tuple[str, str] | None:
+    """The status and the title of a node's entry; None when its text does not load."""
+    try:
+        data = graph.load_yaml(entry)
+    except Exception:  # noqa: BLE001 - not loadable: its text is compared
+        return None
+    node = data[0] if isinstance(data, list) and len(data) == 1 else None
+    return (str(node.get("status")), str(node.get("title"))) if isinstance(node, dict) else None
 
 
-def entries_now(store: Path) -> dict[str, str]:
+def changed(then: str | None, now: str | None) -> bool:
+    """Whether a node changed for the docs that cite it, from its entry's text then and now (None: no such node): its
+    existence, its status or its title. Its other props, its layout and its comments change nothing a doc says of it;
+    an entry that does not load is compared as text."""
+    if then is None or now is None or then == now:
+        return then != now
+    before, after = _facts(then), _facts(now)
+    return before is None or after is None or before != after
+
+
+def _hand_files(nodes_dir: Path, generated: bool = False) -> list[Path]:
+    """The store's hand files, or (``generated``) the ones its generators write."""
+    return sorted(p for p in nodes_dir.glob("*.yaml") if p.name.startswith("_generated") == generated)
+
+
+def entries_now(store: Path, generated: bool = False) -> dict[str, str]:
     out: dict[str, str] = {}
-    for f in _hand_files(store / "nodes"):
+    for f in _hand_files(store / "nodes", generated):
         out.update(entries_of(f.read_text(encoding="utf-8")))
     return out
 
@@ -227,17 +252,17 @@ def _batch(top: Path, specs: list[str]) -> dict[str, str | None] | None:
     return out
 
 
-def _names_at(top: Path, nodes_dir: str, rev: str) -> list[str]:
-    """The store's hand node files at ``rev`` (a file since split or renamed included)."""
+def _names_at(top: Path, nodes_dir: str, rev: str, generated: bool = False) -> list[str]:
+    """The store's hand node files at ``rev`` (a file since split or renamed included), or its generated ones."""
     return [posixpath.basename(p) for p in _git(top, "ls-tree", "--name-only", rev, f"{nodes_dir}/").splitlines()
-            if p.endswith(".yaml") and not posixpath.basename(p).startswith("_generated")]
+            if p.endswith(".yaml") and posixpath.basename(p).startswith("_generated") == generated]
 
 
-def entries_at_revs(top: Path, prefix: str, revs: list[str]) -> dict[str, dict[str, str]]:
+def entries_at_revs(top: Path, prefix: str, revs: list[str], generated: bool = False) -> dict[str, dict[str, str]]:
     """The node entries of the store's hand files at each of ``revs`` (their names read at each rev, the files in one
     cat-file for all, a blob parsed once). A rev git cannot read is left out: nothing is judged against it."""
     nodes_dir = f"{prefix}/nodes" if prefix else "nodes"
-    specs = [f"{rev}:{nodes_dir}/{n}" for rev in revs for n in _names_at(top, nodes_dir, rev)]
+    specs = [f"{rev}:{nodes_dir}/{n}" for rev in revs for n in _names_at(top, nodes_dir, rev, generated)]
     texts = _batch(top, specs)
     if texts is None:
         return {}
@@ -253,9 +278,18 @@ def entries_at_revs(top: Path, prefix: str, revs: list[str]) -> dict[str, dict[s
     return out
 
 
-def entries_at(top: Path, prefix: str, rev: str) -> dict[str, str]:
-    """The node entries of the store's hand files at ``rev`` ({} when git cannot read it)."""
-    return entries_at_revs(top, prefix, [rev]).get(rev, {})
+def entries_at(top: Path, prefix: str, rev: str, generated: bool = False) -> dict[str, str]:
+    """The node entries of the store's hand files (or its generated ones) at ``rev`` ({} when git cannot read it)."""
+    return entries_at_revs(top, prefix, [rev], generated).get(rev, {})
+
+
+def with_taken_over(entries: dict[str, str], ids: set[str], generated: Callable[[], dict[str, str]]) -> dict[str, str]:
+    """``entries``, the hand files' at one time, with those of ``ids`` (the nodes the hand files hold at the other time)
+    that a generated file held then: a node a generator took over still exists, and one it handed back did already.
+    ``generated`` reads these files: called only when the hand files lack one of ``ids``."""
+    gone = ids - set(entries)
+    taken = generated() if gone else {}
+    return {**entries, **{nid: taken[nid] for nid in gone if nid in taken}}
 
 
 def first_parents(top: Path) -> list[tuple[datetime, str]]:
@@ -362,19 +396,29 @@ def _read_files(cat: Catalogue, roots: dict[str, Path]) -> None:
 
 # --- staleness --------------------------------------------------------------------------------------------------------
 
-def mark_stale(cat: Catalogue, store: Path) -> None:
-    """Set each hand-written, committed, unedited doc's stale sections: a cited node whose entry differs from the
-    store's as of the doc's last commit (a node created since counts), a declared parent committed after it, or
-    being edited. A doc of the store's own repo is compared with the store at its own last commit (merged by a merge
-    commit too); a doc of another repo with the store's last first-parent commit made before its last commit."""
+def mark_stale(cat: Catalogue, store: Path, root: Path | None = None) -> None:
+    """Set each hand-written, committed, unedited doc's stale sections: a cited node that changed (:func:`changed`)
+    since the store as of the doc's last commit (one created since counts), a declared parent committed after it, or
+    being edited; and warn of a removed node it still names once its citation is gone (:func:`_warn_removed`; ``root``:
+    the brain's, whose registry names the other stores). A doc of the store's own repo is compared with the store at its
+    own last commit (merged by a merge commit too); a doc of another repo with the store's last first-parent commit made
+    before its last commit."""
     top, prefix = store_location(store)
-    now = entries_now(store)
     todo = [d for d in cat.docs.values() if not d.exempt and not d.dirty and d.last is not None]
     chain = first_parents(top) if any(d.top != top for d in todo) else []
     rev_of = {d.key: d.sha if d.top == top else rev_at(chain, d.last) for d in todo}
     at = entries_at_revs(top, prefix, sorted(set(rev_of.values()) - {""}))
+    now, generated = entries_now(store), cache(lambda: entries_now(store, generated=True))
+    generated_at = cache(lambda rev: entries_at(top, prefix, rev, generated=True))
+    elsewhere = cache(lambda: _elsewhere(root, store))
     for d in todo:
-        _stale_sections(d, at.get(rev_of[d.key]), now)
+        rev = rev_of[d.key]
+        then = at.get(rev)
+        if then is not None:
+            after = with_taken_over(now, set(then), generated)
+            cited = set().union(*d.cites.values()) & set(now)
+            _stale_sections(d, with_taken_over(then, cited, lambda rev=rev: generated_at(rev)), after)
+            _warn_removed(cat, d, set(then) - set(after), elsewhere)
         _stale_parents(cat, d)
 
 
@@ -388,21 +432,62 @@ def _stale_parents(cat: Catalogue, d: Doc) -> None:
             d.stale.append((sec, f"its declared parent {p.path} changed after its last commit"))
 
 
-def _stale_sections(d: Doc, then: dict[str, str] | None, now: dict[str, str]) -> None:
-    """The sections of ``d`` that cite a node whose entry now differs from ``then`` (the store at its last commit)."""
-    if then is None:
-        return
+def _removed(d: Doc, gone: set[str]) -> dict[str, set[str]]:
+    """The nodes of ``gone`` (removed since ``d``'s last commit) each section of ``d`` still names by id, read from its
+    text: the links graph drops the citation of a node the store no longer has (``brain sync``), the text does not."""
+    ids = {nid for nid in gone if "-" in nid or ":" in nid}   # the ids brain.links reads in a text
+    if not ids or d.top is None:
+        return {}
+    try:
+        text = (d.top / d.path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    return {f"doc:{d.repo}:{d.path}" + (f"::{s.key}" if s.key else ""): ids & links._tokens(s.text)
+            for s in links.sections(d.path, text)}
+
+
+def _elsewhere(root: Path | None, store: Path) -> set[str]:
+    """The ids the registry's other stores hold (brain.crossstore): a node moved to one of them is not removed. Empty
+    when the registry does not load (the node is then named, as one removed)."""
+    from . import crossstore
+    try:
+        return set(crossstore.registry_ids(root, store))
+    except (*graph.unreadable(), graph.GraphError):
+        return set()
+
+
+def _few(ids: list[str]) -> str:
+    return ", ".join(ids[:5]) + (f" (+{len(ids) - 5})" if len(ids) > 5 else "")
+
+
+def _stale_sections(d: Doc, then: dict[str, str], now: dict[str, str]) -> None:
+    """The sections of ``d`` that cite a node that :func:`changed` since ``then`` (the store at its last commit)."""
     for sec in d.sections:
-        changed = sorted(nid for nid in d.cites.get(sec, ()) if nid in now and then.get(nid) != now[nid])
-        if changed:
-            more = f" (+{len(changed) - 5})" if len(changed) > 5 else ""
-            d.stale.append((sec, f"cites {', '.join(changed[:5])}{more}, changed after its last commit "
-                                 f"({d.last.date().isoformat()})"))
+        hit = sorted(nid for nid in d.cites.get(sec, ()) if changed(then.get(nid), now.get(nid)))
+        if hit:
+            d.stale.append((sec, f"cites {_few(hit)}, changed after its last commit ({d.last.date().isoformat()})"))
+
+
+def _warn_removed(cat: Catalogue, d: Doc, gone: set[str], elsewhere: Callable[[], set[str]]) -> None:
+    """One warning of ``brain check`` for ``d`` when sections of it still name a node of ``gone`` they no longer cite
+    (:func:`_removed`), unless another store holds the node (``elsewhere``, read only then): the first section, how
+    many more, and the nodes. Never in the view: the answer varies with the projects on the machine, and the view is a
+    function of the store's repo (:func:`_row`)."""
+    left = {sec: ids - d.cites.get(sec, set()) for sec, ids in _removed(d, gone).items() if sec in d.sections}
+    if any(left.values()):
+        left = {sec: ids - elsewhere() for sec, ids in left.items()}
+    named = [sec for sec in left if left[sec]]
+    if named:
+        name = d.path if d.repo == cat.repo else f"{d.repo}: {d.path}"
+        more = f" (+{len(named) - 1})" if len(named) > 1 else ""
+        cat.warnings.append(f"doc.stale: {name} § {d.titles.get(named[0], named[0]).split(' § ', 1)[-1]}{more}: names "
+                            f"{_few(sorted(set().union(*left.values())))}, removed from the store after its last "
+                            f"commit ({d.last.date().isoformat()}): re-read it")
 
 
 def catalogue(root: Path, store: Path, repo: str, roots: dict[str, Path] | None = None) -> Catalogue:
     cat = load(root, store, repo, roots)
-    mark_stale(cat, store)
+    mark_stale(cat, store, root)
     return cat
 
 
@@ -466,15 +551,26 @@ def is_stale_view(root: Path, view: str, text: str) -> bool:
 
 # --- the scout: docs to re-read ---------------------------------------------------------------------------------------
 
-def reread(top: Path, store_prefix: str, base_rev: str, new_rev: str, touched: set[str], cat: Catalogue) -> list[dict]:
-    """The scout's info lines: each doc a change does not touch whose sections cite a node the change edits (its entry
-    differs between the base and the change, in the store at ``store_prefix`` of the repo at ``top``)."""
+def _edited(top: Path, store_prefix: str, base_rev: str, new_rev: str, cat: Catalogue) -> set[str]:
+    """The nodes that :func:`changed` between the base and the change (``new_rev``, the working tree when ''), in the
+    store at ``store_prefix`` of the repo at ``top``."""
     before = entries_at(top, store_prefix, base_rev)
     if not before:   # git could not read the base's store (or it had none): nothing is judged against it
-        return []
-    after = entries_at(top, store_prefix, new_rev) if new_rev else entries_now(top / store_prefix if store_prefix
-                                                                                  else top)
-    edited = {nid for nid in set(before) | set(after) if before.get(nid) != after.get(nid)}
+        return set()
+    store = top / store_prefix if store_prefix else top
+
+    def read(generated: bool = False) -> dict[str, str]:
+        return entries_at(top, store_prefix, new_rev, generated) if new_rev else entries_now(store, generated)
+    after = with_taken_over(read(), set(before), lambda: read(generated=True))
+    cited = {nid for d in cat.docs.values() for ids in d.cites.values() for nid in ids}
+    before = with_taken_over(before, cited & set(after), lambda: entries_at(top, store_prefix, base_rev, generated=True))
+    return {nid for nid in set(before) | set(after) if changed(before.get(nid), after.get(nid))}
+
+
+def reread(top: Path, store_prefix: str, base_rev: str, new_rev: str, touched: set[str], cat: Catalogue) -> list[dict]:
+    """The scout's info lines: each doc a change does not touch whose sections cite a node the change edits
+    (:func:`_edited`)."""
+    edited = _edited(top, store_prefix, base_rev, new_rev, cat)
     out = []
     for d in sorted(cat.docs.values(), key=lambda x: x.key):
         if d.exempt or (d.repo == cat.repo and d.path in touched):

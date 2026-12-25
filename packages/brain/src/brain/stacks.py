@@ -52,6 +52,7 @@ apply`` renders the bundle, so it declares no cwd, start, stop or logs. Until th
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -65,7 +66,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import graph, paths, projects
+from . import graph, paths, proctree, projects
 
 KEYS = {"depends_on", "cwd", "start", "stop", "health", "logs", "timeout", "detach", "watch", "placement", "index",
         "bundle", "secrets", "open"}
@@ -128,13 +129,17 @@ def _no_window() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+def _env(extra: dict | None) -> dict | None:
+    """This process's environment and ``extra``, a variable it gives as None taken out; None without ``extra``."""
+    return {k: v for k, v in {**os.environ, **extra}.items() if v is not None} if extra else None
+
+
 def _run(argv: list[str], cwd: Path | None, timeout: float, env: dict | None = None) -> tuple[int | None, str]:
     """(exit code, stdout and stderr) of ``argv``; exit code None when it did not finish within ``timeout``. ``env``:
     variables added to this process's environment for that command only (a stack's secrets)."""
     try:
         p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=timeout, stdin=subprocess.DEVNULL, creationflags=_no_window(),
-                           env={**os.environ, **env} if env else None)
+                           timeout=timeout, stdin=subprocess.DEVNULL, creationflags=_no_window(), env=_env(env))
     except subprocess.TimeoutExpired:
         return None, ""
     return p.returncode, (p.stdout or "") + (p.stderr or "")
@@ -147,7 +152,7 @@ def _spawn(argv: list[str], cwd: Path | None, env: dict | None = None) -> None:
     if os.name == "nt":
         kw = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
     subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     close_fds=True, env={**os.environ, **env} if env else None, **kw)
+                     close_fds=True, env=_env(env), **kw)
 
 
 _clock = time.monotonic
@@ -241,13 +246,17 @@ def load(root: Path | None = None) -> dict[str, Stack]:
     out: dict[str, Stack] = {}
     for p in projects.load(root).values():
         decl = p.stacks
-        if isinstance(decl, str) and not p.root.is_dir():   # a project cloned elsewhere: its stacks are not run here
+        if isinstance(decl, str) and not _here(p.root):   # a project cloned elsewhere: its stacks are not run here
             continue
         if isinstance(decl, str):
             f = p.root / decl
             if not f.is_file():
                 raise StackError(f"project {p.name}: stacks file {f} not found")
-            decl = graph.load_yaml_file(f) or {}
+            try:
+                decl = graph.load_yaml_file(f) or {}
+            except graph.unreadable() as exc:
+                raise StackError(f"project {p.name}: stacks file {f} does not load: "
+                                 f"{' '.join(str(exc).split())}") from None
         if not isinstance(decl or {}, dict):
             raise StackError(f"project {p.name}: stacks is a mapping or a file name")
         for name, d in (decl or {}).items():
@@ -259,7 +268,30 @@ def load(root: Path | None = None) -> dict[str, Stack]:
 
 def uncloned(root: Path | None = None) -> list[str]:
     """The projects whose stacks file sits in a root this machine does not hold: :func:`load` leaves them out."""
-    return [p.name for p in projects.load(root).values() if isinstance(p.stacks, str) and not p.root.is_dir()]
+    return [p.name for p in projects.load(root).values() if isinstance(p.stacks, str) and not _here(p.root)]
+
+
+def _here(root: Path) -> bool:
+    """Whether a project's root is on this machine; no for one on a share that does not answer, on every Python
+    (``is_dir`` raises there before 3.14)."""
+    try:
+        return root.is_dir()
+    except OSError:
+        return False
+
+
+def unreached(root: Path | None = None) -> list[str]:
+    """Those of :func:`uncloned` whose root is not surely gone: it does not answer (``name: why``)."""
+    out = []
+    for p in projects.load(root).values():
+        try:
+            if isinstance(p.stacks, str):
+                p.root.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            out.append(f"{p.name}: its root does not answer ({type(exc).__name__})")
+    return out
 
 
 def plan(reg: dict[str, Stack], names: list[str]) -> list[Stack]:
@@ -377,6 +409,8 @@ def _start(s: Stack, deadline: float) -> str:
     if not argv:
         return f"start command not found: {s.start[0]}"
     env = _open_secrets(s)
+    held = bool(env)
+    env = {**env, **proctree.outlives(os.environ)}   # a stack outlives the night's lot that brings it up
     if s.detach:
         try:
             if env:
@@ -389,7 +423,6 @@ def _start(s: Stack, deadline: float) -> str:
             env = {}
         return ""
     left = max(deadline - _clock(), 1.0)
-    held = bool(env)
     code, out = _run(argv, s.cwd, left, env) if env else _run(argv, s.cwd, left)
     env = {}
     if code is None:
@@ -415,13 +448,24 @@ def _hashes(text: str) -> dict[str, str]:
     return dict(ln.split(None, 1) for ln in text.splitlines() if len(ln.split()) == 2)
 
 
+UNCOMPARED = "Compose does not say whether its containers follow the compose file"
+
+
 def drift(s: Stack, cmd_timeout: float = CMD_TIMEOUT) -> str:
     """Why the containers of a Compose stack differ from its compose file, else '' (also when it is not a Compose
     stack or Compose cannot tell)."""
+    why = _compare(s, cmd_timeout)
+    return "" if why == UNCOMPARED else why
+
+
+def _compare(s: Stack, cmd_timeout: float = CMD_TIMEOUT) -> str:
+    """:func:`drift`, and :data:`UNCOMPARED` for a Compose stack whose Compose did not answer."""
     base = _compose(s)
-    argv = _resolve(base) if base else None
-    if not argv:
+    if not base:
         return ""
+    argv = _resolve(base)
+    if not argv:
+        return UNCOMPARED
     code, out = _run([*argv, "config", "--hash", "*"], s.cwd, cmd_timeout)
     want = _hashes(out) if code == 0 else {}
     mine = [a for a in s.start[s.start.index("up", 2) + 1:] if not a.startswith("-")]
@@ -430,7 +474,7 @@ def drift(s: Stack, cmd_timeout: float = CMD_TIMEOUT) -> str:
     code, out = _run([*argv, "ps", "-a", "--format", '{{.Service}} {{.Label "com.docker.compose.config-hash"}}'],
                      s.cwd, cmd_timeout)
     if not want or code != 0:
-        return ""
+        return UNCOMPARED
     have = _hashes(out)
     changed = sorted(n for n in want if have.get(n) != want[n])
     return (f"{', '.join(changed)} differ{'s' if len(changed) == 1 else ''} from the compose file; "
@@ -523,6 +567,7 @@ def health(reg: dict[str, Stack], names: list[str], every: bool = False, out=Non
     off = profile_off(reg, root)
     for s in chosen:
         st, why = state(s, off.get(s.name, ""))
+        why = "" if st == "OK" else why   # an OK stack that Compose could not compare answers all the same
         print(f"{s.name} {st}: {why}" if why else f"{s.name} {st}", file=out, flush=True)
         rc = rc or (0 if st in ("OK", "OFF") else 1)
     return rc
@@ -530,12 +575,13 @@ def health(reg: dict[str, Stack], names: list[str], every: bool = False, out=Non
 
 def state(s: Stack, off: str = "") -> tuple[str, str]:
     """OK, DOWN, STALE (a Compose stack whose containers differ from its compose file) or OFF (not up, and outside
-    this machine's profile: ``off`` says why), and why: the line brain health prints, which brain status reads too."""
+    this machine's profile: ``off`` says why), and why: the line brain health prints, which brain status reads too. An
+    OK stack has a why when Compose could not compare it (:data:`UNCOMPARED`)."""
     why = check(s)
     if why:
         return ("OFF", off) if off else ("DOWN", why)
-    stale = drift(s)
-    return ("STALE", stale) if stale else ("OK", "")
+    stale = _compare(s)
+    return ("STALE", stale) if stale and stale != UNCOMPARED else ("OK", stale)
 
 
 def expand(reg: dict[str, Stack], names: list[str]) -> list[str]:
@@ -581,18 +627,61 @@ def main(cmd: str, names: list[str], every: bool = False, root: Path | None = No
 # The SessionStart hook: the watched stacks that are down, within a fixed budget, and a silent alerts pass (the
 # dead-man of brain.schedule); silent when all is well.
 
-def watched_down(reg: dict[str, Stack], budget: float = HOOK_BUDGET) -> list[str]:
+def watched_down(reg: dict[str, Stack], budget: float = HOOK_BUDGET, told=None) -> list[str]:
+    """The watched stacks that are down, « - name (project): why » each, within ``budget`` seconds in all. ``told``
+    (:func:`_told`): whether the caller may be told of a project; the down stacks of the others are checked last and
+    only counted, on a line of their own."""
     end = _clock() + budget
-    rows = []
     off = profile_off(reg) if any(s.watch for s in reg.values()) else {}
-    for s in (s for s in reg.values() if s.watch and s.name not in off):
+    named = {s.name: told is None or bool(told(s.project)) for s in reg.values() if s.watch and s.name not in off}
+    rows, others = [], 0
+    for name in sorted(named, key=lambda n: not named[n]):   # stable: the registry's order in each half
         left = end - _clock()
         if left <= 0:
             break
+        s = reg[name]
         why = check(s, min(HOOK_URL_TIMEOUT, left), min(HOOK_CMD_TIMEOUT, left))
-        if why:
+        if why and named[name]:
             rows.append(f"- {s.name} ({s.project}): {why}")
-    return rows
+        others += bool(why) and not named[name]
+    return rows + ([f"{others} watched stack(s) of the personal sphere down (brain health, in the owner's terminal, "
+                    "says which)."] if others else [])
+
+
+def _down_report(rows: list[str]) -> list[str]:
+    """What the hook says of :func:`watched_down`'s rows: the named stacks with the command that starts them, then the
+    count of the others."""
+    down = [r for r in rows if r.startswith("- ")]
+    names = " ".join(r[2:].split(" ", 1)[0] for r in down)
+    said = [f"{len(down)} watched stack(s) down. `brain up {names}` starts them (allowed without a prompt); `brain "
+            "health --all` shows every stack.\n" + "\n".join(down)] if down else []
+    return said + [r for r in rows if r not in down]
+
+
+def _told(cwd: str | Path):
+    """Whether a session in ``cwd`` may be told a project's name, by its name (LIFE-3): not that of a project of the
+    personal sphere (brain.scopes ``personal``), which says what the sphere holds, unless the session works in it.
+    brain health lists every stack. The tree is read at the first name asked, the session's project (git runs) at the
+    first personal one."""
+    from . import scopes, workspace
+    tree = functools.cache(scopes.load)
+    here = functools.cache(lambda: workspace.session_project(cwd))
+    return lambda name: not scopes.personal(tree(), name) or (here() is not None and here().name == name)
+
+
+def _silent_pass(told) -> str:
+    """The line of a silent alerts pass (brain.schedule ``hook_line``); without the schedule's name when a project of
+    the personal sphere declares it and the session does not work there (``told``, :func:`_told`): the alarm stays, its
+    details are left out."""
+    from . import projects, schedule
+    reg = projects.load()
+    line = schedule.hook_line(reg)
+    if not line:
+        return ""
+    if all(told(n) for n in reg):
+        return line
+    return schedule.hook_line({n: p for n, p in reg.items() if told(n)}) or (
+        "The alerts pass is silent on this machine (brain schedule list, in the owner's terminal, says which).")
 
 
 def hook_contract_notes() -> list[str]:
@@ -614,25 +703,37 @@ def hook_contract_notes() -> list[str]:
     return out
 
 
-def hook_main(argv: list[str], stdin=None) -> int:
-    """SessionStart hook: the down watched stacks as additionalContext; nothing when all is well. Never fails: an
-    error goes to <BRAIN_HOME>/ledger/errors.log."""
+def _filling(sid: str) -> tuple[list[str], object]:
+    """(/tmp or the home disk filling, what to call once it is printed): brain.tempfull (wi-brain-temp-full-alert), a
+    stat per filesystem."""
     try:
-        # the hook's JSON, as bytes (a codepage decode can fail): nothing in it is needed
-        stdin.read() if stdin is not None else getattr(sys.stdin, "buffer", sys.stdin).read()
+        from . import tempfull
+        full, printed = tempfull.notice(sid, start=True)
+        return ([full] if full else []), printed
+    except Exception as exc:  # noqa: BLE001 - one report's error never drops the others
         from .capture import _log_error
-        parts = []
+        _log_error("temp-full", exc)
+        return [], None
+
+
+def hook_main(argv: list[str], stdin=None) -> int:
+    """SessionStart hook: the down watched stacks as additionalContext, those the session's folder may be told of
+    (:func:`_told`), and first /tmp or the home disk filling (brain.tempfull); nothing when all is well. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
+    try:
+        from .capture import _log_error
+        from .midsession import read_payload
         try:
-            rows = watched_down(load())
-            if rows:
-                names = " ".join(r[2:].split(" ", 1)[0] for r in rows)
-                parts.append(f"{len(rows)} watched stack(s) down. `brain up {names}` starts them (allowed without a "
-                             "prompt); `brain health --all` shows every stack.\n" + "\n".join(rows))
+            payload = read_payload(stdin)
+        except ValueError:   # not JSON: the hook's own folder
+            payload = {}
+        cwd = str(payload.get("cwd") or ".")
+        (parts, printed), told = _filling(str(payload.get("session_id") or "")), _told(cwd)
+        try:
+            parts.extend(_down_report(watched_down(load(), HOOK_BUDGET, told)))
         except Exception as exc:  # noqa: BLE001 - one report's error never drops the other
             _log_error("stacks-health", exc)
         try:
-            from . import projects, schedule
-            silent = schedule.hook_line(projects.load())
+            silent = _silent_pass(told)
             if silent:
                 parts.append(silent)
         except Exception as exc:  # noqa: BLE001
@@ -649,6 +750,11 @@ def hook_main(argv: list[str], stdin=None) -> int:
                 parts.append(f"The public and secrets guards refuse every git commit and git push: {why}")
         except Exception as exc:  # noqa: BLE001
             _log_error("guards-health", exc)
+        try:   # a Claude account no seat keeps (wi-brain-seat-account-detect)
+            from . import seat
+            parts.extend(f"brain seat: {said}" for said in seat.notice(os.environ))
+        except Exception as exc:  # noqa: BLE001
+            _log_error("seat-account", exc)
         try:
             parts.extend(hook_contract_notes())
         except Exception as exc:  # noqa: BLE001
@@ -658,6 +764,9 @@ def hook_main(argv: list[str], stdin=None) -> int:
             event = argv[0] if argv else "SessionStart"
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},
                              ensure_ascii=True))
+            sys.stdout.flush()
+            if printed:   # remembered once out: a hook killed before says it again at the next look
+                printed()
     except BaseException as exc:  # noqa: BLE001 - a hook never breaks a session start, SystemExit included
         from .capture import _log_error
         _log_error("stacks-health", exc)

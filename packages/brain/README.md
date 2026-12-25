@@ -42,7 +42,7 @@ What it does, every command reading files and git, never a model:
   logged, idempotent);
 - **the machine**: its profile (`brain profile`, alias `brain doctor`: Lite, Default, Recommended, Custom), what runs
   for the Brain costs (`brain resources`: CPU, memory, disk, network, the sessions' processes, the containers, the
-  stores, the tokens today and the quota), stacks started on demand (`brain up|down|health`), permissions rendered for
+  stores, the tokens today and the quota), stacks started on demand (`brain up|down|health`; their keys: [`docs/stacks.md`](docs/stacks.md)), permissions rendered for
   Claude Code (`brain permissions`);
 - **Claude Code**: the hooks and guards under `src/brain/adapters/claude/hooks/` (rules injection, capture, the
   PreToolUse guards: production checkouts, the owner's own actions, a session's Remote Control and permission mode,
@@ -63,7 +63,7 @@ Python 3.10 or later. The command depends on PyYAML and on `research-graph` at t
 knowledge; the repo's root README, « Graph templates: layers »).
 
 ```bash
-pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.12.0#subdirectory=packages/brain"
+pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.12.1#subdirectory=packages/brain"
 ```
 
 On Windows, `installer/install.ps1` does it in a venv of its own (`~/.brain/venv`, `BRAIN_HOME`), puts the `brain`
@@ -85,7 +85,9 @@ Before it, on a bare Linux machine (a server, an SSH host, a container): `sh pac
 stage 0 of a launch, needs only a shell. It lists what the machine lacks with the command for each (one root line for the system
 packages, PowerShell and `gh` in your home without sudo, each archive checked against a sha256 the script pins), prints
 your gestures in order (sudo, the GitHub login, the installer, git's identity, the seat, the alerts pass), and changes
-nothing; exit 0 when nothing required is missing ([`docs/launch.md`](docs/launch.md)).
+nothing; exit 0 when nothing required is missing ([`docs/launch.md`](docs/launch.md)). On a machine with no GitHub login
+yet, `sh packages/brain/installer/start.sh --repo OWNER/REPO` chains its home installs, that login, your brain's
+clone, the Claude login and the preflight: a plan, then `--apply` (« The first start » there).
 
 ### Uninstall
 
@@ -162,18 +164,24 @@ install, the commits pip recorded are checked against the one the signed tag nam
 
 The cockpit (`brain tui`) runs once per machine (`<BRAIN_HOME>/locks/cockpit.lock`: a second interactive cockpit is
 refused, `--once`, `--json` and `--detail` read beside it). It has one tab per question, each on its key: `0` the overview, `1` the queue, `2` the sessions,
-`3` the frontier, `4` the milestones, `G` the graphs, `8` health (alerts on top; audit debt, stacks and index, and the
+`3` the frontier, `4` the milestones, `T` the agenda, `G` the graphs, `8` health (alerts on top; audit debt, stacks and index, and the
 exec times), the comma the settings. The Graphs tab (`brain.graphtab`) lists every graph layer and external graph of
 the scope as `brain graphs --json` does (`--all` when the scope is every project), read at each probe: one row per
 store layer, code index repo and backend, documentation graph, and store that cannot be read, with its state, nodes,
 edges, last commit and readers; a stale one in yellow, an error in red, a state it does not know as it is. Enter opens
 its counts, freshness, the commands that write and regenerate it and every reader (docs/graphs.md, « In the cockpit »).
-The overview shows one card per tab, what counts in it in a few lines: the band now, the sessions asking, the nearest
+The Agenda tab (`brain.agendatab`) lists the owner's open tasks of the scope as `brain today` does (« The agenda »
+below), one row each with its sphere: overdue in red, due today in yellow. Its filters show the tasks that wait, are
+held or come later (`bucket`) or one sphere (`sphere`), and hide rows, never counts: its title counts every sphere, and
+the project selector says after each project its tasks overdue or due today (« garden · 3 due »), global's being every
+project's (« 3+ due » when a project could not be counted). A store that cannot be read is named in the title, beside
+the other projects' tasks. Enter opens the task's item.
+The overview shows one card per tab, what counts in it in a few lines: the band now, the tasks due, the sessions asking, the nearest
 milestones, what can start, the open alerts. Enter or a click opens its tab, already filtered as the card says, whatever your
 filters and search (a filter that is not saved and goes when you leave the tab); the arrows move between the cards.
 Ideas (`5`), lessons (`6`) and features (`7`) arrive with their items, and until then their key says so; until the
 resources tab comes, `9` opens the resources' detail (`brain resources`, below). The bar shows what waits in each tab, in digits and signs: « 1 Ada's queue 3 » the band now, « 2
-Sessions 1! » the sessions asking, « 8 Health 2 » the open alerts. A click on it, `ctrl+pageup` and
+Sessions 1! » the sessions asking, « T Agenda 3 » the tasks overdue or due today, « 8 Health 2 » the open alerts. A click on it, `ctrl+pageup` and
 `ctrl+pagedown` also change tab, and Escape goes back one step at a time: the search, a full view, then the overview. A tab with several views says so in its toolbar:
 `v` or a click changes it, and the overview's other views are the grid of every panel, where open alerts take a whole
 row, and the digest; the health tab's other view, Impact, is `brain impact --diff` of the branch of the checkout the
@@ -184,11 +192,13 @@ p10–p90; each item's state (`●` doing, `○` todo, `⊘` blocked, `◌` defe
 action, `⇢` another project) and band; the done items folded under « ✓ N done », the items of no milestone (no wave)
 last. On the waves axis a pending wave's open items sit in its lots, by round, as `brain wave plan` cuts them (lots
 that share no file but hot ones, rounds at the caps in force), the items carried in first among the rest; each item
-shows the wave it was carried from (`↩`), its PR (`props.pr`) and the live session whose report names it. `f` keeps the
-P0 and P1 items alone, each lot's and group's count of what it still holds. The dates are the last `brain forecast`'s
-(`<BRAIN_HOME>/forecast/<project>/latest.json`,
-re-read when it changes), never recomputed and UNCALIBRATED until judged; without one, « no forecast yet: brain forecast ». `←`/`→`
-fold, Enter opens an item's detail or a milestone's row in Trajectories, and the axis is kept with the tab's view. Its
+shows the wave it was carried from (`↩`), its PR (`props.pr`) and the live session whose report names it. On both axes
+an open item then says what it waits on (`after wi-x`), its prerequisites read as `brain next` reads them
+([docs/next-all.md](docs/next-all.md)); what could not be read is in the heading. `f` keeps the P0 and P1 items alone,
+each lot's and group's count of what it still holds. The dates are the last `brain forecast`'s
+(`<BRAIN_HOME>/forecast/<project>/latest.json`, re-read when it changes), never recomputed and UNCALIBRATED until
+judged; without one, « no forecast yet: brain forecast ». `←`/`→` fold, Enter opens an item's detail or a milestone's
+row in Trajectories, and the axis is kept with the tab's view. Its
 third view, Trajectories, is the Gantt as bands (`brain.planbands`): one row per milestone, era and wave the same
 forecast dates, sorted by its median, `▒` from p10 to p80, `░` from p80 to p90 and `█` at the median, the band stopped
 at the 6-week horizon with `▸` where it goes on (no date beyond it: the order only); after it the gates (`◆` go/no-go,
@@ -218,7 +228,7 @@ tab, and with `--once` or `--plain` prints its panels alone (the overview: its c
 `--axis` the tree's: `brain tui --once --tab milestones --view tree --axis waves`, `brain tui --once --tab milestones
 --view trajectories`, and `--zoom <milestone>` its item level: `brain tui --once --tab milestones --view trajectories
 --zoom wave-s7`, `brain tui --once --tab milestones --view path`.
-Under 120 columns or 30 rows the bar is reduced to its numbers (`0 1 Ada's queue 3 2 3 4 8`), the cards take
+Under 120 columns or 30 rows the bar is reduced to its numbers (`0 1 Ada's queue 3 2 3 4 T G 8`), the cards take
 one column, the grid is not offered and the health frames stack. The last tab and each tab's view are kept
 in `<BRAIN_HOME>/tui.json`.
 
@@ -490,7 +500,11 @@ graph gives the same file.
 
 A feature's status comes from the merged PRs that declare it in their title or body (`feat-brain-x: have`): `brain
 sync` (and `brain features sync`) reads the last merged PRs of each repo of the project and sets the status, with the
-PR as evidence (`status_pr`, `status_merged`), once per PR. Only a PR of a repo that delivers the feature sets it: the
+PR as evidence (`status_pr`, `status_merged`), once per PR. These stamps belong to the default branch's one writer: on
+another branch, or on a detached HEAD, both commands leave the statuses as they are and say so, and `brain views --pr`
+writes them after the merge (`brain views --write` too, while HEAD is at the default branch's tip). A store with no
+remote takes main, else master, as the default branch; where none is found, or outside git, they are written as
+before. Only a PR of a repo that delivers the feature sets it: the
 repos of its CodeRefs (`implemented_by`), else its `repo` prop, else the repo that holds the store (as `FEATURES.md`
 reads a feature with no `repo`); with none known, no PR sets it. A records PR of the planning repo that quotes an
 engine feature's declaration sets nothing, and never replaces the engine PR's evidence. The sync never moves a status
@@ -499,6 +513,13 @@ a `brain features set`. A feature whose `status_pr` is a PR of another repo, sta
 own repo's last PR that declares its status or a later one; with none, it is left as it is. `brain close --pr` applies
 the same rule to the PR it closes with: the features it leaves are listed as `feature left: <id> (<why>)`, the JSON
 key `features_left`.
+
+`brain features link <feature> --code <path>` (`brain features add` too) makes the CodeRef in the repo that has the
+file: the repo of the feature's code first, then the one that lists it (its `repo` prop, which `link` needs), then
+the project's other checkouts. A file no checkout has yet (its PR still open) goes to the repo of the feature's code
+(of several, the one with the most of its folders) or, for a feature with no code, to the checkout with the most of
+them. When the first repo to look in is not cloned here, it takes the path unchecked. Both come with a warning that
+names the CodeRef made; `code:<repo>:<path>` names the repo outright.
 
 ### The technical reference
 
@@ -707,6 +728,37 @@ release the brain pins (`engine.pin`): until a tag that holds the pull request i
 or in none, whose last prerequisite was met in the last 3 days (`brain.ready`); the alerts pass carries them at level
 info (source `ready`).
 
+**Open items that look finished** (`brain.deaditems`): `brain next` names them, in a wave or in none, and closes none.
+*Delivered, to close* (`--json`: `delivered`): the item waits for a release alone (`props.external_blocker`) and the
+pinned one holds the engine pull requests it records and every one its blocker names; or it has no blocker, is not
+`blocked` and every pull request of its `props.pr` is merged, in the engine or in a registered project's repo. The
+item's own pull request is the one its `props.pr`, `props.merged` or `props.merged_<date>` records: one that the blocker
+alone names is what it waits for, not its delivery. One doubt keeps an item out:
+
+- a word in one of these records, a `merged` prop beside `props.pr` too, besides references, dates, commits and
+  « merged » (« 1 of 3 », « then the docs »), a pull request there that did not arrive, or a `props.pr_2`; a `merged`
+  prop may also say « on <the owner>'s word », by a name of config.json's `identity`, and nothing around it;
+- a step in the blocker besides those from a merge to an install: one release awaited (« the engine release that carries
+  `<repo> #<n>` »), its tag, its pin PR, the install on each machine; a version later than the pin (the pin itself after
+  « next » or « after »), a day after the pinned tag's;
+- `props.needs`, `waiting_for`, `gate`, `after_external`, `external_note`, `every`, `start` or `scheduled`, a key that
+  starts with `left` or `open`, an open lot of `props.lots`, a standing debt item; `props.done` or `dropped` on an open
+  item, which was reopened on purpose;
+- a pending DDR, a prerequisite not met, an open item that is part of it, a claim another worker holds, a wait on the
+  owner said in prose only, as `brain check` warns of it;
+- a pull request taken out since (a line of a commit that says « revert », « back out » or « roll back » names it, its
+  merge commit or a commit of its branch), or whose repo is not known here (a bare `#12`).
+
+The line of a released item shows the start of its blocker: the install it asks for on each machine is not read, check
+it, then `brain item close`. *To look at* (`look_at`), as often wrong as right: a brainstorm whose answers are recorded
+(`props.decided*`), a parent whose `props.lots` lists items alone, all closed; `props.left` takes it off the list. An
+item only its owner closes (a life item) is in neither, nor, in an agent's session, an item of the personal sphere.
+
+**The closest open items at creation** (`brain.neighbours`): `brain item add`, and a lesson that becomes an item, print
+the three open work items whose titles share the rarest words with the new one's, so that a double is seen where it is
+born. Nothing is refused nor linked: most often the neighbour is a parent, a sibling or the next step. An agent's
+session is shown no title of the personal sphere, here and after a merge; when that cannot be told, nothing is said.
+
 **Ageing** (`brain.ageing`): in `brain next`, an open P2 or P3 item (its priority confirmed or proposed) climbs a
 quarter of a priority band for each full week of age beyond 14 days, one band at most (`GRACE_DAYS`, `PER_WEEK`,
 `CAP`). A P3 at the cap ranks among the P2s by its score; a P2 at the cap reaches the P1s' band and ranks after every
@@ -746,6 +798,17 @@ P2 » or « kept against the proposal »), after which the item leaves the backf
 backfill's proposal: a new `--backfill --write` refreshes it, and takes it away where the score now agrees; an item
 carrying another module's proposal is left.
 
+**Milestones proposed, then validated** (`wi-brain-milestone-at-creation`). `brain item add` without `--milestone`
+(and without a `milestone_proposed` prop) proposes a milestone for a new open item when its links point to one: the
+pending milestone (never a wave or an era) that holds the most items of its spec, else the most of its `depends_on`
+neighbours, else the most items of its theme. It writes `props.milestone_proposed` and `props.milestone_reason`, and
+attaches nothing. The owner validates with `brain milestone apply --only ID --write`, or gives another with
+`--only ID --set ID=MS --write`; without `--only`, every other proposal is applied too. Such a proposal is a guess:
+`apply` clears it, attaching nothing, once the item is closed or placed, or the milestone no longer pending, and
+`brain milestone suggest --only ID --write` moves it to what the links say now, or clears it when they say nothing
+any more (without `--only`, it also proposes for the other open items in no milestone). `suggest` never changes a
+proposal that was given by hand.
+
 What holds a node without being work is written as data, `props.gate` ([`docs/gates.md`](docs/gates.md)): a calendar
 count of days (from a date or an item's end, with a reset rule), a counter to reach (`ddr.answered`, `items.done`, or
 one's own pace), another project's item (`<project>:<id>`), a machine with its ready range, a Go/NoGo. `brain
@@ -758,6 +821,13 @@ The brain's loops are data too, `loops.yaml` at its root ([`docs/loops.md`](docs
 gesture an ADR decided in advance) and last run, with the measured-loop fields for one that optimises. The loops stay
 code; `brain loops` lists them, `brain check` refuses one without a stop condition or a budget, `brain sync` renders
 `notes/loops_graph.md`, and a macro loop two periods past its last run raises an alert (source `loop`).
+
+What a session knows of its owner is data too ([`docs/owner.md`](docs/owner.md)): a short card in the personal brain,
+`notes/owner/card.yaml`, each field with the reach that says which sessions receive it (an employer's project gets the
+level and the way of working, never the goals), and a dossier of 14 sections, one file each, read on demand by the
+sessions of their personal sphere only. `brain owner show` prints the card, and with `--reach personal` the dossier's
+sections, `brain owner check` refuses what breaks their formats, and no command that reads
+the dossier prints a confidential section's lines. The engine holds the formats and the section ids; the values stay in the owner's repos.
 
 `brain forecast --critical [<milestone>]` prints the critical chains its futures found: for each group (the backlog,
 each milestone, era and wave), the chain of items whose ends set its finish in the most futures, each item with its
@@ -772,6 +842,10 @@ done day of each done or doing member of an open milestone. The forecast runs in
 the model's inputs (`brain.forecast_inputs`), the futures and their event queue (`brain.forecast_sim`), the result
 (`brain.forecast_summary`) and the text (`brain.forecast_text`), with the settings they share in
 `brain.forecast_settings`; `brain.forecast` keeps every name they had there, the saved files and the entry points.
+`brain.forecast_joint` makes one model of several projects' and runs the same steps on it: the projects of a
+scope-tree node simulated together (one capacity counted once, one order, an item that waits on another project's
+open item dated after it, each project's range from the same futures). No command runs it yet: `brain forecast --all`
+still runs each project alone.
 
 Before it, `brain wave close-merged X.Y.Z [--repo NAME]... [--repo-dir D]... [--since REF] [--until REF] [--write]
 [--json]` closes the items the merged PRs deliver (brain.closemerged, zero token, git only): the PRs merged on each
@@ -812,19 +886,30 @@ another wave's former id, or a name another node answers to, is refused); and `b
 release a value names (`0.2.9 (decided ...)` is 0.2.9) from `--from` on, the earlier releases (already tagged) listed
 and left out, the other values (letters, free text) listed for the owner to place.
 
-`brain wave plan [X.Y.Z] [--at-once N] [--workers N] [--hot NAME]... [--include-merged | --no-merged] [--json]` composes a wave's
-lots at zero token (default: the current wave; `brain.lots`). First, the items merged but not closed count as done:
+`brain wave plan [X.Y.Z | --open] [--where K=V]... [--at-once N] [--workers N] [--hot NAME]... [--include-merged | --no-merged] [--json]` composes a wave's
+lots at zero token (default: the current wave; `brain.lots`). `--open` cuts the lots of the open items that sit in no
+wave instead (`brain.hosted.with_open`): no release label, no quick-win or starvation slot and no carry-with (there are
+no places to fill), the merges read since the last tag before the current wave's release; `--json` says `open: true`
+and its `id` is `wave-open`, a set no store holds. `--where K=V` (K `repo` or `module`, an exact match as a hosted
+project's filter, V a name or names comma-separated, repeatable, every one holding) narrows the plan within the
+project's slice; a hosted project (`backlog:` in the registry, « Hosted projects ») is planned from its host's store,
+filtered, and `--json` carries the `scope` read (project, store, host, chain, where). First, the items merged but not closed count as done:
 `brain wave close-merged`'s mapping (`brain.closemerged.overlay`, git only: the PRs merged in the project's repos since
 the last tag before the wave's release, each mapped to its items by the changelog fragment it adds or an item id in its
 title) takes them out of the lots, the rounds and the quick-win slot's candidates and makes them satisfied
 prerequisites, the wave's own listed in the plan's head (« Merged, to close (N) », with the `close-merged --write` that
-closes them) and the others as prerequisites satisfied; a repo that cannot be read (no tag before the release, not a
+closes them; a narrowed plan, a hosted slice or `--where`, says to close each by hand instead, since close-merged acts
+on the whole wave) and the others as prerequisites satisfied; a repo that cannot be read (no tag before the release, not a
 repo, git failing) maps nothing and is said, its items open, as are those of a PR merged by rebase (no trace on the
 branch); so does a repo with no changelog fragment folder (a planning repo, whose PR titles name the items they file),
 which `close-merged` itself still reads. A merged item that still holds work stays open, listed as « merged, work left,
 kept open » with why: a standing item (`props.audit_repo` or `props.standing`), a step left (`props.left`) or a
 gesture awaited (`props.external_blocker`), another wave's apart (« kept open outside the wave », e.g. its standing debt item a fragment of a batch maps); while one is kept, of this wave or another, the plan says to close the others by hand, as
-`close-merged --write` would close the kept ones too. `--include-merged` keeps them in the lots, said merged;
+`close-merged --write` would close the kept ones too. A merged item that takes the owner's clause (a life item: its
+`props.typology`, else its project's `lifecycle.typologies`) stays open too, a prerequisite still to meet, listed as
+« merged, left to its owner, open » with the owner's command (`--json`: `merged.owner`); `close-merged` leaves it open
+as well, so the closing advice stays the same. `brain next`, `brain next --all` and `brain wave propose` read the same
+mapping. `--include-merged` keeps them in the lots, said merged;
 `--no-merged` reads no PR. Then each open item's predicted surface, weighted (`brain.collisions.weighted`): **strong** what says what it edits (a file, or a `brain.x`
 module read as `brain/x.py`, that its title, `props.where`, `props.size_reason` or `props.files` name; the CodeRefs of
 a feature it delivers with 6 CodeRefs or fewer; what a surface hook adds), **weak** what only stands near it (a file its
@@ -848,8 +933,8 @@ parted still share that code file and may run in one round, an accepted and visi
 lots' order (an ordering edge would turn a cluster of 20 items into 20 rounds; its cure is the monolith
 candidate's split item). Each lot says its
 points and the budget its brief starts under (400k up to 2 points, 600k up to 4, 800k up to 8, else 1M); `brain wave
-propose` and `brain plan views` cut under the same ceiling. A code file 4 items or more say they edit is a **monolith
-candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
+propose` and the cockpit's plan views cut under the same ceiling. A code file 4 items or more say they edit is a
+**monolith candidate**: the plan proposes its split item (`brain item add wi-<project>-split-<folder>-<name> ...`).
 **Carry-with**: a startable item of size S created over 14 days ago, in no wave or a later one, whose strong code
 entries all lie inside what the lot's items say they edit (their strong entries) is carried with the first lot it fits within the ceiling (« carried with », the
 command that moves it into the wave). Beside the quick-win slot, a **starvation slot** keeps `wave_plan.starvation_share`
@@ -871,8 +956,12 @@ lots, and the plan says how many streams fit now: this session's live streams un
 round's lots, each at the sum of its items' recorded estimates (`props.cost_estimate`; none: the median session's),
 under `ask_over_pct` at the week's reset (docs/guards.md, « The wave quota gate »). `brain next` shows the current
 wave's first round, and that line; it counts the merged items done too (its wave's counts, its startable and open
-groups), said in one line, and the ones kept open in another. Its lots leave the hot files by history aside (one
-`git log --numstat` a repo on every call: `brain wave plan` reads them).
+groups), said in one line, and the ones kept open, or left to their owner, in others. When the typology catalog
+cannot be read (a broken install), no life item can be told: `brain next` goes on with every merged item counted open
+and says so on stderr (`--json`: `errors`), as `brain next --all` does in its own `errors`, while `brain wave plan` and
+`propose` stop with the reason, unless they read no merge. `brain next` says a bad entry in the project's `repos:`, or
+a production checkout on another drive than its root (no relative path leads to it), the same way. Its lots leave the hot files by history aside (one `git log --numstat` a repo on every call: `brain wave plan`
+reads them).
 
 `brain wave retro WAVE [--repo NAME]... [--repo-dir D]... [--since DAY] [--until DAY] [--seen] [--all] [--json]`
 measures a wave at its close, at zero token (`brain.waveretro`, [docs/wave-retro.md](docs/wave-retro.md)): over the
@@ -902,7 +991,8 @@ a composed item waits on, those due before an era's
 exit, then by rank (`brain.ranking`), each after its open prerequisites (or stacked in the same wave within a chain
 of 3; an item its placement is `after`, in an earlier wave), within its placement's waves (a choice: one of its
 waves), within a capacity in items and points (S 1, M 2, L 4, XL 8: given, else what the last reached waves closed),
-a fifth of the places kept for quick wins; the items merged but not closed count done. Each wave gets its release (a
+a fifth of the places kept for quick wins; the items merged but not closed count done, but those that still hold work
+and the life items, left to their owner. Each wave gets its release (a
 minor when it holds a one-way door; a pending wave already composed keeps the plan's), its standing batches, its lots
 and rounds (`brain wave plan`'s cutter, gathered into six sessions at most), its size against the capacity and what
 waits on the owner; then the eras' due items, the items left out, the questions (a `with` pair split among them), the
@@ -997,6 +1087,16 @@ brain item show ID [--history] [--json]        # its organ (its module, by hand 
 brain items [--status S]... [--all] [--priority P]... [--wave X.Y.Z|ID] [--milestone M]... [--prop K[=TEXT]]...
             [--text WORDS] [--type T]... [--repo R] [--limit N] [--json]
 brain journal last [N] [--titles] [--json]     # the last N dated entries (default 1; 0: all)
+brain leftovers file lot-bench.md [--write] [--take ID[=ANOTHER-ID]] [--skip ID]   # what a report leaves to no
+                                               # node, as proposed items: the plan with each point's closest items,
+                                               # then one item per new point (docs/leftovers.md)
+brain today [--project P | --scope REF | --all] [--json]   # the owner's tasks: overdue, due, scheduled, then the
+                                               # next actions by area, per sphere and project
+brain agenda --week [--project P | --scope REF | --all] [--json]   # the same over seven days
+brain agenda --review [--project P | --scope REF | --all] [--json]   # the weekly review: the notes inbox, overdue,
+                                               # goals with no next action, waits over seven days, the icebox monthly
+brain agenda --ics FILE [--project P | --scope REF | --all]   # the tasks as an iCalendar file for a calendar
+                                               # application to read (- prints it), nothing confidential in it
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
@@ -1009,6 +1109,15 @@ brain machines pin PROVIDER --from CLONE --ref REF
 brain next --all | --scope REF [--top N] [--explain] [--json]   # every project's wave and items by state, then the
                                                # whole backlog by size and effect, the small ones first
                                                # (docs/next-all.md)
+brain owner show [--reach everywhere|own|personal] [--section ID] | check | sections [--json]
+                                               # the owner's card as a session at that reach receives it, then (at
+                                               # personal only) their dossier's sections by state, a confidential one's
+                                               # lines never printed; check: both formats; sections: the frozen ids,
+                                               # floors and reaches (docs/owner.md)
+brain owner set priority.now "open the second tea house"   # the owner's gesture: a field of the card, in place
+brain owner pushback snooze 3d                 # the owner's gesture, on this machine: on, off, snooze a while
+brain owner propose priority.now "hire a baker" --why "the lease is signed"   # what a session may do: ask, a
+                                               # decision in the owner's queue
 brain review-owed [--json]                     # the PRs merged without their review round, still to review
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```
@@ -1039,12 +1148,113 @@ brain task done wi-water-the-plants   # evidence owner; its next occurrence: wi-
 brain task defer wi-renew-the-passport --to 2026-12-20   # its scheduled day; --start, --due move the others
 ```
 
+**The agenda** (`wi-brain-life-agenda`, `brain.agenda`). `brain today` lists the open tasks at zero token, writing
+nothing, each once: overdue, due today, scheduled today (or before, and still open), then the next actions grouped by
+area; `brain agenda --week` does the same over seven days. The tasks that wait on someone (`waiting_for`), are blocked,
+are not started and behind an item not done (in any project's store), or come later are counted, not listed. A date
+outside the grammar of the task fields is named, never dropped in silence. An area is the id written on the task: no project
+lists its areas yet. A code item's `due` is a deadline of the work, not a task, and `brain queue` stays what waits on a
+decision:
+
+```bash
+brain today                          # the folder's project
+brain today --scope personal         # the projects under a node of the scope tree, each with its sphere
+brain agenda --week --all --json     # every project over seven days, as data (v 1)
+```
+
+A project with no graph to read here (its work lives in another project's store, or its store's folder is missing) has
+unknown tasks, never none: its line says so. When a store is missing beside others, their tasks are listed and
+« no graph to read at <store>: its tasks are unknown » follows them. Among several projects, one with nothing to say is
+not shown, and the last lines name those not on this machine and those with no graph; one of these with a store left
+out (below) is shown in its place instead, with both reasons. The Agenda tab's title says « no
+graph here, tasks unknown: <projects> », and the project selector « 3+ due » where a count is not the whole one. In
+`--json` each project holds `missing` (its stores with no graph here), `error` (why nothing of it was read, '' when it
+was), `unread` (the items with a date outside the grammar), `left_out` (how many of its stores the caller does not see)
+and `tasks_left_out` (how many open tasks of its stores are those of a project the caller does not see, by that
+project's `backlog:`).
+
+The owner's own terminal and cockpit show every sphere. In an agent's session `brain today`, `brain agenda` and the
+Agenda tab show no task of the personal sphere (the sphere `personal`, or a class floor of confidential or stricter)
+but those of the project it works in: they say how many projects were left out, never which, and `--project` or
+`--scope` on that sphere alone is refused (exit 2). A store that several projects list counts one point for the project
+whose first store it is and one for the project whose root holds it most closely: it belongs to the one with the most
+points, to each on a tie, and a session is not shown it when one of these is of that sphere. So a session is shown a
+store that a project of that sphere lists second, in another project's root, and one inside that sphere's roots that
+only another project lists; the calendar file (below) holds neither when that sphere's project is confidential. The cockpit's other panels keep every project of its scope. The
+SessionStart hooks name nothing of that sphere: the workspace banner is the session's own project's, and the health report counts the down watched stacks that
+personal projects declare (`brain health` lists them) and says a silent alerts pass of theirs without its name.
+
+**The weekly review** (`wi-brain-life-review`, `brain.lifereview`). `brain agenda --review` prints what is stuck or late,
+at zero token, writing nothing: the notes that wait in the notes home's `inbox/`; the tasks overdue; the goals with no
+next action (an open milestone of the owner's none of whose open items can move: each waits on someone, is blocked or
+is behind an item not done); the tasks that have waited on the same person or event for more than seven days; and, in
+the first seven days of a month, the tasks put aside (status `deferred`), to thaw, keep or drop. It ends with the count
+of the week ahead, and its first line says how many projects could not be read. How long a task has waited is read from
+the store's git history, on the branch checked out: a store with no history to read there (no repository, a store git
+ignores or that has moved since, a shallow clone), or a wait not committed yet (`brain task` commits nothing), gives
+« waiting since an unknown day ». An item another project's store holds is not seen as a
+goal's action. In an agent's session the inbox is read from a project of the personal sphere only, and an item left out
+because it is another project's by its `backlog:` still counts for its goal, so that no goal is said stuck for it. An
+inbox folder that cannot be read has unknown notes, never none. On the owner's yes,
+an agent may propose next actions, five at most in one pull request; it never ticks, moves or drops a task:
+
+```bash
+brain agenda --review --scope personal   # the review of a sphere
+brain agenda --review --all --json       # as data: each project's goals, waiting (old: true, false, null) and icebox
+```
+
+Beside what `brain agenda --week --json` holds, that document has `review` (its version, 1), `inbox` (`notes`, and
+`state`: `read`, `none` for a brain with no notes home, `away` for one not on this machine, `unread` for a folder that
+cannot be read, `unseen` in a session that is not shown it) and `turn` (whether the icebox is listed).
+
+**The tasks in a calendar** (`wi-brain-tasks-interop`, `brain.vtodo`). `brain agenda --ics FILE` writes the tasks of the
+scope as an iCalendar file, for a calendar or a task application to read ([docs/formats.md](docs/formats.md), « Task
+fields », holds the mapping). It is one way: a task is ticked in the brain, and the next export says so. The file holds
+the titles in clear: a new one is readable by its owner alone (on Windows, by whoever may read its folder), and what is
+confidential or stricter is left out and said (a project under such a class floor; every store it lists or that is
+inside its root or a checkout its `repos:` or `production:` name, wherever else it is listed; the items it keeps in
+another project's store, by its `backlog:`; a store `config.json` classes so). A task whose status a calendar has no
+word for is named too.
+
+All of it, for the file and for a session, is told by the places the registry names. Two projects keep a store of
+their own inside a confidential root: one registered deeper, and one registered at the same root, for the stores it
+lists. A checkout that `repos:` or `production:` names and that an entry is registered at is that entry's, whoever else
+names it. With no entry registered at it, a checkout that a confidential project and another both name stays in the
+brain, and so does a folder of another project that a confidential one names: the file leaves it out. A session is shown
+it all the same when the project it works in names it too, or holds it in its root. The session's own project is told
+otherwise: a session that works in a checkout a project names in `repos:` or `production:` may be that project's, a
+confidential one included, and is then shown its tasks ([docs/typologies.md](docs/typologies.md), « At session start »).
+
+A folder of a linked worktree goes by its place in the main checkout too, and a folder the registry does not name shows
+none of a hosted project's items, for it may be a copy of the host. What the registry cannot place is read as what it is
+there: a clone of a confidential project that no entry names, or one registered under another name; a worktree
+whose main checkout git does not give (a submodule's, a bare repository's, one made with `--separate-git-dir`, one
+whose main checkout has moved); a folder renamed on a worktree's branch; a store reached through a symbolic link in a
+confidential root.
+
+FILE is replaced only when it is an export of this command (exit 2 otherwise).
+Exit 1: nothing was written, for one of these reasons, and the command says when an export before stays as it was (a
+`--project` that is unknown, or named while the registry cannot be read, ends it before it looks at FILE):
+
+- there is no task, or the scope, the registry or FILE's folder cannot be used;
+- the file would be partial: a store does not parse, or a project or a store of the scope is not on this machine and the
+  export before holds tasks that no store of this machine holds (delete FILE to write it without them);
+- `BRAIN_STRICT=1 brain check --all` finds an error in `config.json`'s keys, its classes, the registry or the scope tree,
+  and what is confidential cannot be told (any error refuses, one that touches no class too: the choice is not to guess
+  which matters).
+
+Keep FILE out of a git checkout, where `git add` would take the titles:
+
+```bash
+brain agenda --ics ~/Documents/tasks.ics --scope personal
+```
+
 Once its PR is merged, `brain close ID --pr "repo #N" [--write]` walks the rest of the definition of done at zero
 token (brain.closing): from the PR as `gh pr view` gives it, the item closed done with the PR (after the refs its
 `props.pr` holds) and its merge's date, the PR's title as the outcome unless `--outcome`; the journal's line at the
 end of today's entry (a new one titled `--journal-title`, default `<ID> closed`, when today has none); the features
-the PR's title or body names with a status (`feat-x: have`, or a feature's `public_id`) set as `brain features
-sync-prs` sets them, a feature whose `status_merged` is that merge or later left as it is; the changelog fragment
+the PR's title or body names with a status (`feat-x: have`, or a feature's `public_id`) set as `brain sync`
+sets them, a feature whose `status_merged` is that merge or later left as it is; the changelog fragment
 checked (a fragment of the PR named after the item, `<ID>.md` or `<ID>-<section>.md`: none is said, never refused);
 each milestone the item is `part_of` that it leaves with no open member, listed with its trigger (reaching it stays a
 judgement: `brain item set MS status=reached`); the item's claim released when claims are on (« The release on
@@ -1053,8 +1263,8 @@ and the worktrees on it, where the PR's merge stands for tidy's 24-hour idle rul
 add` that no session of the desktop app knows goes at once, and the head branch counts as merged when its tip is on
 the head commit the PR merged (`headRefOid`: a squash or rebase merge leaves no ancestry). Never an unmerged branch or
 a tip with commits the PR did not merge, a dirty or locked worktree, one an open session holds, one holding files git
-ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; caches and virtual
-environments aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
+ignores and `git worktree remove` would delete with them (a `.env`, local data, outputs; what a command rebuilds
+aside: the paths are named), or the one the shell stands in: the plan names the `cd` out of it, then the
 same command removes it; `--no-tidy` leaves them. Once a worktree goes, the temp folders of its Claude Code sessions
 (`<temp root>/<slug>/<session id>`) go too, with no idle rule, unless a process holds them (« The temp folders »
 below). Its lot's copy under `~/.cache/brain-tmp` (the head branch's last part, without the app's `-<hex>` and a
@@ -1062,7 +1272,10 @@ leading `brain-`) goes only once no worktree on the PR's head stays (one kept fo
 brain tidy's idle rule (nothing written in it for 48 h): the lot may still be working in another repo. `brain item close --pr` prints that `brain close` line. The plan
 first, `--write` applies it, refused (exit 2) while the PR is not merged or the item is unknown; an item already closed
 is left as it is and gets no journal line, its features still set. `--pr N` alone reads the repo of the current folder
-(`--repo NAME` another; `--repo-dir D` a checkout outside the registry).
+(`--repo NAME` another; `--repo-dir D` a checkout outside the registry). When the close would be recorded in the main
+checkout of the repo that holds the graph store, or in a checkout behind origin's default branch, the plan opens with a
+WARNING and the way out: a fresh worktree, or the merge that comes first. The WARNING refuses
+nothing, and a run that records nothing has none.
 
 `brain items --wave` takes a wave's release or id: the items whose wave it is now (carried in included), and those in
 no wave whose free-text `props.wave` names that release. `brain spec show --section` takes a heading's number (`2.1`),
@@ -1360,6 +1573,9 @@ never shown (wi-brain-msg-header-screen, wi-brain-msg-clear-headers-screen); the
 same. `brain msg ack ID` takes it out on every machine; `brain queue done` refuses it and names that command
 (wi-brain-msg-owner-queue).
 
+`brain queue add --blocking` says that it holds up work: it is sent through the notification channels at once
+(`brain notify`), as a blocking decision is.
+
 `brain queue add` writes the action or the permission as a DDR whose id is unique across the registry: `ddr-<date>-`,
 the project's name, then the title's slug (`ddr-2026-12-07-beta-ada-s-alone-install-install-ps1-apply`), so that
 two projects putting the same command to the owner on one day (the guard's « Ada's alone (install): install.ps1
@@ -1406,9 +1622,18 @@ The session that asks the owner records the answers, in one PR per batch (wi-bra
    captured. A question the session wrote by hand stays an ad-hoc DDR of the capture (pending when unanswered).
 3. `brain decision answer --captured` records this session's captured answers: a worktree of the project's main
    checkout on `claude/answers-<stamp>` from origin's default branch, the answers written, `brain refresh --offline`,
-   one commit, one PR (`gh`), then merged; when the merge is refused because main moved, it merges main, takes main's
-   side of the generated files, refreshes again, pushes and retries (`--retries`, default 3; `--no-merge` stops at
-   the PR). A record that conflicts stops it. A decision answered meanwhile is left (`--again` replaces it). A
+   one commit, one PR (`gh`), then merged; when the merge is refused because main moved, it merges main, refreshes
+   again, pushes and retries (`--retries`, default 3; `--no-merge` stops at the PR). The commit holds the DDRs it
+   answered and nothing else: whatever else the refresh rewrote (a view, a rendered plugin file, `contract.txt`, a
+   generated graph file, another DDR) is left out of it, and put back but for the views. It refuses before anything
+   is written when the running engine is not the `engine.pin` its refresh checks, naming the `config.json` it read
+   (`$BRAIN_PERSONAL`'s checkout, which may have a pin to pull). An asking branch behind the default one is recorded
+   on all the same. An answer whose DDR the default branch removed or renamed cannot be recorded there, and merging
+   that branch would not help: that one alone is said, its DDR named and the answer given repeated, the command exits
+   non-zero, and the capture is retired, the answer kept in its ledger line (ask it again on the DDR that replaces
+   it). A run stopped for another reason says that reason alone and leaves it captured; so does a removal that git
+   could not confirm (« not on the default branch yet »). A record that conflicts stops it. A
+   decision answered meanwhile is left (`--again` replaces it). A
    capture names its DDR by its full id: one neither the default branch nor the asking checkout holds yet (asked on
    a branch not merged, recorded from elsewhere) is left captured and said, the others recorded; a DDR whose id
    merely contains it is never answered instead.
@@ -1449,7 +1674,9 @@ from the default branch while the answer by hand waits on a branch; a capture of
 owner answered again since) is left for `--captured`. `--dry-run` there prints the DDR as it would be written (with
 `--batch`, each answer) after every check, and writes nothing: no DDR, no view, no ledger row.
 
-`--batch` is strict: a value is an option's exact label (any case, `(Recommandé)` ignored) or its number; a shortened
+`--batch` is strict: a value is an option's exact label (any case, `(Recommandé)` ignored in the answer and in the
+DDR's own labels) or its number, a JSON number (`2`, not `"2"`); two options that the marker alone tells apart are
+refused by their label, and take the number. A shortened
 label is refused with the label it shortens, and the owner's own text is marked as such, `{"other": "..."}`. Its file
 may start with a BOM (UTF-8, or UTF-16 from Windows PowerShell's `>`). In an agent's session (`CLAUDECODE`),
 `brain decision answer`, `--batch` and `brain record ddr` (an answer by `--id ID --answer/--other`, or one a `--file`
@@ -1534,36 +1761,44 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   of its own at the tip, the writer, its PR opened and merged at its head, again from a moved tip; `brain ship --run`
   and the answers lane run it after their merges, and their own commits carry no view.
 - **`brain merge-check`**: after `git merge origin/main`, the base fetched again and nothing main brought since the
-  merge base lost: the lines main added to the journals, decision logs (and their fragments), edge files and
-  CHANGELOGs (as content, in any order), the fields main changed on the graph's nodes, the nodes main has (a removal
-  by the branch passes; a node or an edge moved to another file of its store is followed there); exit 1
-  when the branch is behind or lost something. The push guard `merges:stale` runs it on each pushed branch whose merge
-  of main is not on the remote yet, against a fresh main, and refuses a file the merge resolved against a main that
-  has moved on it since (docs/merge-driver.md).
-- **`brain gate`** (brain.gate): the pre-push checks of a branch in one call, before `git push`: clean (nothing left
-  out of HEAD, untracked files included), `brain merge-check` against the base (`--base`, origin's default branch
-  by default; a remote one fetched again), the review's stamp for HEAD with no finding open (none for a change whose
-  every file config.json `merge.repos.<owner/name>.review_exempt` covers), a graph store's views regenerated and checked
-  (`brain refresh --offline`; a file it rewrote fails: commit it), `brain audit --diff` (0 NEW, 0 LEFT), the public check's stamp for a public repo's HEAD
-  (`brain check --public --history` when it has none) and the targeted tests (`brain test --changed`, `--strict`).
-  Each step runs even when one before it failed (`--fail-fast` stops; `--skip STEP` skips one: INCOMPLETE, exit 1);
-  its log goes to `<temp>/brain-gate/<run>/<n>-<step>.log` (or `--logs DIR`; the newest 20 runs kept) and three lines
-  answer: what passed (and the logs' folder), what failed and why, the next command. Exit 0 only when every step that
-  applies passes; `--python` runs the tests and `-n N` gives them xdist workers (the brain steps run with the engine
-  running the gate); `--json` for the report. On a branch of a repo with a graph store the views stay out of the
-  commits ([docs/views.md](docs/views.md), `wi-brain-lot-views-unstaged`): the clean step runs `brain views --unstage`
-  on the views `git add` staged and fails on one still staged, a view changed in the working tree only is no change
-  left out (nor one refresh rewrote), the views the branch committed since the base are named, and a branch behind
-  its base is told `brain views --reset && git merge BASE`.
+  merge base lost: the lines main added to the journals, decision logs (and their fragments), edge files and CHANGELOGs
+  (as content, in any order), the fields main alone changed on the graph's nodes (one the branch changed too is listed
+  apart, to check by eye, and fails nothing, but for what main alone added or changed inside it, and for one whose
+  merge holds the merge base's value again; one the branch moved on after the merge is by eye too), the nodes main has (a
+  removal by the branch passes; a node or an edge moved to another file of its store is followed there); exit 1 when the
+  branch is behind or lost something. The push guard `merges:stale` runs it on each pushed branch whose merge of main is
+  not on the remote yet, against a fresh main, and refuses a file the merge resolved against a main that has moved on it
+  since (docs/merge-driver.md).
+- **`brain gate`** (brain.gate): the pre-push checks of a branch in one call, before `git push`: clean (nothing left out
+  of HEAD, untracked files included), `brain merge-check` against the base (`--base`, origin's default branch by
+  default; a remote one fetched again; a branch behind it is told to merge it only for a conflict, a file both sides
+  changed or the push guard's rule: merely behind, it passes and is told so), the review's stamp for HEAD with no
+  finding open (none for a change whose every file config.json `merge.repos.<owner/name>.review_exempt` covers), a graph
+  store's views regenerated and checked (`brain refresh --offline`; a file it rewrote fails: commit it), `brain audit
+  --diff` (0 NEW, 0 LEFT), the public check's stamp for a public repo's HEAD (`brain check --public --history` when it
+  has none), in the engine's repo the contract check its CI makes (`brain contracts check` from the merge base: a
+  changed contract with no `Contract:` line, in a commit or in the open pull request's body, is told and fails nothing
+  here; the CI's check fails without it) and the targeted tests (`brain test --changed`, `--strict`). Each step runs
+  even when one before it failed (`--fail-fast` stops; `--skip STEP` skips one: INCOMPLETE, exit 1); its log goes to
+  `<temp>/brain-gate/<run>/<n>-<step>.log` (or `--logs DIR`; the newest 20 runs kept) and three lines answer: what
+  passed (and the logs' folder), what failed and why, then `to see:` what a passed step has to tell, the next command.
+  Exit 0 only when every step that applies passes; `--python` runs the tests and `-n N` gives them xdist workers (the
+  brain steps run with the engine running the gate); `--json` for the report. On a branch of a repo with a graph store
+  the views stay out of the commits ([docs/views.md](docs/views.md), `wi-brain-lot-views-unstaged`): the clean step runs
+  `brain views --unstage` on the views `git add` staged and fails on one still staged, a view changed in the working
+  tree only is no change left out (nor one refresh rewrote), the views the branch committed since the base are named,
+  and a branch that has to merge its base is told `brain views --reset && git merge BASE`.
 - **`brain merge-ready PR`**: the merge gate, before `gh pr merge`: the PR open and not a draft, main not moved under
   a file it touches since their merge base, `brain merge-check` on a head that merged main, every CI check green on
   the head (one failed blocks at once; one still running, nothing else blocking, is awaited for config.json
-  `merge.ci_wait_seconds` at most, default 600, read again every `merge.ci_poll_seconds`, default 20, then blocks
+  `merge.ci_wait_seconds` at most, default 2700, read again every `merge.ci_poll_seconds`, default 20, then blocks
   naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
-  block only `brain ship`'s local checks answer), the review's stamp for the head with no finding open (none for a PR
+  block only `brain ship`'s local checks answer), the review's stamp for the head (or its `brain/review` commit status) with no finding open (none for a PR
   whose every file `merge.repos.<owner/name>.review_exempt` covers: records, docs, views), the public check's stamp
-  for a public repo, nothing private in the PR's title and body (a private repo's: no secret, names allowed); exit 0, a
-  stamp and the head to merge (`gh pr merge --match-head-commit`),
+  for a public repo, whose range must hold every commit of the PR beyond its base (none such on this machine: the gate
+  runs the check itself on those commits and stamps the head), nothing private in the PR's title and body (a private repo's: no secret, names allowed), and,
+  with claims on, no earlier open PR naming an item its changelog fragments name (`same-item`, « One item, one open
+  PR »); exit 0, a stamp and the head to merge (`gh pr merge --match-head-commit`),
   else the list of what blocks
   ([`docs/merge-driver.md`](docs/merge-driver.md)). `--with PR...` checks PRs merged together: each through the gate,
   then all merged on the base by `git merge-tree` with the repo's merge driver, the merge order and the PR GitHub
@@ -1583,7 +1818,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   it is git's own merge of main into the reviewed head). Then `gh pr merge --match-head-commit` and the PR read back,
   and, with claims on, the claims of the items its merge closed released (« The release on merge »).
   A PR that fails is marked with its reason and the next goes on; every `--batch N` PRs merged per repo and base (5),
-  the full suite runs once, a confirmed bisection names the culprit when it fails, and the base's PRs wait until
+  the full suite runs once (unless a proof of the run passed the whole of it on the same tree), a confirmed bisection
+  names the culprit when it fails, and the base's PRs wait until
   `brain ship --run --force`. `brain ship --list [--json]` shows the queue, `brain ship --run --dry-run` the plan.
   The merger is a command:
   starting it as a service is the owner's decision ([`docs/merge-driver.md`](docs/merge-driver.md), « The merge
@@ -1593,7 +1829,12 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   --run` refuses to start, `brain merge-ready` warns that the merge is the merger's, and the guard refuses `gh pr
   merge` (`merges:merger`). The merger's `brain ship --run` first queues the open PRs labelled `brain-ship` of each
   GitHub repo of the registry it has a checkout of (a new one; a failed or refused one again once the PR changed
-  since), then ships as above. Without `merge.merger`, each machine merges as before.
+  since), then ships as above. Without `merge.merger`, each machine merges as before. **A merger per repo**
+  (wi-brain-merger-per-repo): `merge.repos.<owner/name>.merger` names the machine that merges that repo, before
+  `merge.merger`; so one machine runs the engine's train while another merges the brain's own repo. `brain ship PR`
+  and `brain merge-ready` judge by the PR's repo, the night holds a PR its machine does not merge, `brain ship --run`
+  starts on a machine some repo names (a queued PR of a repo merged elsewhere refused, naming its merger) and reads
+  the ship requests of the repos it merges. The guard still reads `merge.merger` alone.
 - **`brain lot check [SESSION] [--branch B]... [--keep B]... [--repo-dir D]... [--scratch GLOB]... [--lot NAME]
   [--offline] [--json]`** (brain.lotcheck): whether a finished lot (a session a coordinator started; default: this
   one) can be archived, read only. From the desktop app's file of the session (its worktree and branch, the branches
@@ -1608,9 +1849,13 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   crossed with each startable item's predicted surface (its features' CodeRefs, its module, the files it names): the
   items that can start now, and those that wait on a branch and its session. A branch or worktree idle 7 days (no
   commit on its tip, no uncommitted file written since) with no live session is hidden from all of it behind one
-  count; `--stale` shows it again (`brain tidy --app` proposes the removals; `--json` lists them under `stale`).
+  count; `--stale` shows it again (`brain tidy` proposes the removals; `--json` lists them under `stale`). The files the
+  merge driver resolves are no collision where the repo's git config defines it; a renamed file counts by both its names.
 - **`brain brief ITEM [--class C] [--budget B] [--coordinator ID]`**: a sub-session's brief from the graph: the item
-  and its subgraph, its collisions, the class's model and effort (config.json `brief.classes`), the budget, the cost
+  and its subgraph, its prerequisites still open or not released yet (read as `brain next` reads them), for a brainstorm
+  (its title starts with the word, or its id ends with `-brainstorm`) its context (`python -m brain.speccontext
+  <item|words>`, which also runs alone: the lessons, the backlog's neighbours, the features, the vision's parts and the
+  decisions in force), its collisions, the class's model and effort (config.json `brief.classes`), the budget, the cost
   estimate, the model of each agent role (config.json `brief.agent_models`, default `verify` on `sonnet`), while `usage.guard.wave_quota` is set the streams that fit now for the coordinator (its live streams
   under `max_streams`, the streams at the item's estimate under `ask_over_pct` at the week's reset), the coordinator's
   id (`--coordinator`; else, for a lot that briefs its own task (the item on its task's first line, as when it
@@ -1633,7 +1878,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   gathered at zero token; the lens agents and two skeptics per distinct finding read it; the stamp, keyed by the
   head's full sha, keeps the counts (given, or with `--note` alone the note's finding lines': a refuted one never
   open), the note's finding lines and the PR, item and wave, and answers the merge gate; it is refused while the
-  worktree holds a change HEAD lacks, and with `--pr` (a GitHub remote) unless the head is the PR's pushed head; the
+  worktree holds a change HEAD lacks, and with `--pr` (a GitHub remote) unless the head is the PR's pushed head,
+  and with `--pr` there it is also posted on the head as the commit status `brain/review` (its counts only), which a
+  merge gate on another machine trusts from a login of `merge.review_signers` (default: the repo's owner); the
   error score counts each PR's confirmed findings by severity, lens and root cause, per wave, and says
   whether the reviews may lighten (the findings per PR fallen over two waves in a row). **`brain review rounds PR`**
   lists a PR's review rounds (one per head stamped with `--pr`, the same note on the next head a re-stamp of its
@@ -1656,6 +1903,13 @@ report, `<BRAIN_HOME>/sessions/<id>.report.json`: its PRs and its branch's head,
 waits on (a wrap-up marked blocked, a question), what comes next (the wrap-up's question, else the plan's next step)
 and its recap.
 
+Each item of a report has a role (`brain.sessionwork`), read at zero token: **delivered** (a merged pull request the
+session opened: it closed the item with it, or its title ends with it, « … (wi-x) »), **acted** (a `brain item` write
+that succeeded), **assigned** (its brief names it, or it claimed it) or only **mentioned**. In doubt an item is acted,
+never delivered: an item left to do is not, nor one whose last write does not show what it left (`| tail -1`), nor one
+closed with a `--pr` that the command line does not say. « Merged » is the desktop app's word, or in the cockpit's
+detail the graph's. The items worked on come first and are never cut.
+
 - **`brain sessions [--hours H] [--all] [--json]`**: the sessions active in the last 24 h with both ids, role
   (`master`, `sub`, `relay`, `solo`), parent, children live/started, state and context against its budget (the
   brief's; a master's without one: config.json `usage.master_budget`, else the model's window, 1M). The options may
@@ -1665,10 +1919,18 @@ and its recap.
   their transcripts (archived branches counted, `--all` draws them). A session detached to the top level
   (`lineageDetached`, a hand-over's session living on) heads its own family; a parent the app's file no longer names
   does not come back from the ledger or the brief hash (the briefs give a parent only to a session the app does not
-  know). A report's wait and recap come from the wrap-up of its last turn only.
+  know). A report's wait and recap come from the wrap-up of its last turn only. The first five items worked on are
+  printed with their role, then how many more, and how many are only mentioned.
 - **`brain sessions show ID [--report]`**: one session by either id (a prefix of 8 or more) or its short name, its
-  family, and what a message would meet: live and working (it waits in the queue), idle (it starts a turn), archived
+  family with each child's items, every item it worked on by role, and what a message would meet: live and working (it
+  waits in the queue), idle (it starts a turn), waiting (it wakes the session before its background task does), archived
   (lost). `--report` prints its last final message in full, read from its transcript, never stored.
+- **`waiting`** (`brain.background`): the three commands above print it instead of `idle` for a session whose turn ended
+  with a background task still running; `tree` and `show` add « waits for » and the task: a command, an agent, a
+  workflow or a monitor, since when, and how long the same one took before in that session. Of a command only the
+  programs, their subcommands and the script files the Brain knows are shown (`python -m pytest tests`, `run.sh`): any
+  other word may be a secret. `--json` keeps `state` at `idle` and adds `background` (`task`, `kind`, `what`, `since`,
+  `for_s`, and `usual_s`, `range_s`, `runs` when a time is known). A server left running reads as a wait too.
 - **`brain sessions self [--json]`**: this session's own app id (`local_...`, from `$CLAUDE_CODE_HOST_SESSION_ID`,
   read as the stamps read it: only when the app's file of that id names this transcript), the one a report to its
   coordinator is signed with, never the coordinator's nor the shared notes folder's (`brain brief` says so). Exit 1
@@ -1733,15 +1995,22 @@ coordinator's own `brain resume` (its last section: « Stalled children ») name
 been silent 3 hours or more and at most 7 days, waits on no one (no question pending, no wrap-up marked blocked: the
 owner's queue shows those) and holds unfinished work: modified or untracked files in its folder (the app's worktree,
 else the folder its transcript last ran in, else its SessionStart's), commits on no remote branch (`git rev-list HEAD
---not --remotes`), or a PR the app (or its last report) saw open. Warn when it stopped mid-turn, on an API error or a
-usage refusal (the client's `<synthetic>` message, which the cockpit reads as idle) or has no transcript here; info
-when its turn ended cleanly (it waits on a message: a merge, an answer); a project's `alerts: levels: {child: ...}`
-sets another level (declare it only once every machine and CI run the release that carries this source: an older engine refuses an
-unknown source).
+--not --remotes`), or a PR the app (or its last report) saw open. When it stopped mid-turn, on an API error or a usage
+refusal (the client's `<synthetic>` message, which the cockpit reads as idle) or has no transcript here: error with
+commits or files that are nowhere but in its folder, warn with its work pushed and a PR open. Info when its turn ended
+cleanly (it waits on a message: a merge, an answer). `alerts: levels: {child: ...}` of the brain's own project sets one
+level for all of them (declare it only once every machine and CI run the release that carries this source: an older
+engine refuses an unknown source).
 On a host whose app runs on another machine (a remote session's host), the app's archive flag is not on disk: a
 child whose `SessionEnd` the ledger holds counts as archived, since the archive stops its process and a crash or a
 hang leaves none (a later SessionStart reopens it). Zero token, no network, read only: it never writes the app's files
 and never resumes a session; the line says to message the child or take its work over.
+
+**A green PR no one merges** (`brain.greenprs`, source `green-pr`, one alert, key `green-prs`). The open PRs of the
+registry's repos that are green, reviewed and without conflict: warn once one has waited an hour, each with its wait and
+whose word it needs; info when none is known to wait and a repo could not be read. `brain alerts` asks gh (a repo that was
+read not again for half an hour); with `--quick`, and in the views, the last readings stand; a project's `levels:
+{green-pr: ...}` sets another level.
 
 ### The coordinators' hand-over
 
@@ -1865,6 +2134,10 @@ relayed. `brain leftovers` (machine-wide, zero token) checks it:
   `Left: none`.
 - **`brain leftovers sweep [--coordinator ID] [--draft] [--json]`**: the check over a coordinator's shared notes folder
   (default this session's), `now` points counted: what to file before archiving its lots.
+- **`brain leftovers file NOTE... [--write] [--take ID[=ANOTHER-ID]] [--skip ID] [--pr REF]`**: each point left to no node
+  becomes one proposed item, by `brain item add`, in the checkout it runs in; without `--write`, the plan. A point with no
+  id at its start and no priority waits for `--take`, by the id the plan prints, as does one that an open or closed item,
+  an unmerged branch or another point says already ([`docs/leftovers.md`](docs/leftovers.md)).
 
 With config.json `guards.archive_leftovers` at `refuse` (or `ask`), the guard refuses an `archive_session` (or asks
 the owner's card) while a note its target wrote leaves a point to no item ([`docs/guards.md`](docs/guards.md), « The
@@ -1899,8 +2172,25 @@ night never types, reads or stores a key, and refuses to start without a login).
   schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; not the merger machine) or merged
   alone: `brain merge-ready` for that PR, then `gh pr merge --match-head-commit` (never `brain ship --run`, which takes
   the whole queue). A PR merged already is checked first, by its head commit in the lot's worktree. The first failure (a session's error, a timeout that stops its process tree, no result, a merge the
-  merger did not do) stops the night; a lot that ran leaves the queue at once, and the digest is written after each
-  lot and on a crash.
+  merger did not do) stops the night; so do, as no failure of the lot, the account's usage limit (`quota`) and a login
+  that ended (`blocked`, until the owner logs in), the lot left in the queue unless it had said it was done. A lot that
+  ran leaves the queue at once, and the digest is written after each lot and on a crash. An edit of the queue, by a
+  session's `brain night add` or by the run, holds the lock `night-queue`, so neither loses the other's.
+- **A night's session merges nothing and answers nothing**, two ways. Claude Code is told to deny it `gh pr merge`, `gh
+  api` on a merge or on the main branch, a `git push` to the main branch and the plain spellings of the engine's own
+  merges: these rules read a command's text, and a variable, an alias, a script or `curl` gets past them, so for `git`,
+  `gh` and any other program they are a reminder, not a lock (a protected main branch is one). And the session carries
+  `BRAIN_AGENT_SESSION=night`, under which the engine refuses by itself, however it is called (`brain.nightmark`): `brain
+  ship PR`, `brain ship --run` with its trains, `brain views --pr` (but `--no-merge`), `brain decision answer` (an ID,
+  `--batch`, `--captured`; a `--dry-run` still says), `brain queue done`, an answer in `brain record ddr` and its `--import`, and `brain night
+  run --apply`. While the night runs, a session that cleared the variable is still known on Linux and Windows, by the run
+  above it; a program that left its parents and its environment both, or on macOS the environment alone, is not. A stack
+  the lot brings up is started without the variable; a terminal that kept it is told to open a new one.
+- **What a turn leaves running** is stopped: at the turn's bound, on an interrupt, and 630 seconds after it ended by
+  itself; the digest names it. On Linux each program that carries the turn's mark goes, with all below it and below the
+  session, one that cleared its environment included while the program that started it runs. A stack brought up by
+  `brain up` stays. One below the session whose environment cannot be read may be either: it is not stopped, and the
+  digest names it (« left running, not stopped »).
 - **`brain night digest [--date YYYY-MM-DD] [--json]`**: the morning digest, `<BRAIN_HOME>/night/digest-<run id>.json`
   (`v` 1, the run id its start in UTC) and its Markdown, its lines through the secret patterns: merged, merged by a
   lot itself, waiting on the owner (held PRs, a failed or stopped lot's PRs never gated, checkpointed or stopped
@@ -2098,7 +2388,8 @@ A project's `schedules:` entry in the registry declares the brain commands a mac
 {command, every, at, days, at_logon, machines, timeout, enabled, visible, floor}}`, with `days` the days `at` runs on
 (`days: [mon]` is weekly, none is every day), `visible: true` for a console window (hidden by default) and `floor` for
 a collector, whose data cannot be recovered: the slowest cadence its `every` may take (an engine before 0.5.1
-refuses these two keys: declare them once every machine runs 0.5.1); the alerts pass, say:
+refuses these two keys: declare them once every machine runs 0.5.1); the alerts pass, say (what it reads and leaves,
+for a tool that would take its place: [docs/alerts.md](docs/alerts.md)):
 
 ```yaml
 brain:
@@ -2207,7 +2498,10 @@ there are `checkout:<repo>` at warn (a project's `levels: {checkout: ...}` chang
 last session whose working folder it was (the ledger's SessionStart events), since sessions write in worktrees and a
 file left in a main checkout trips the next pull or merge there. Ignored files and `.claude/worktrees/` (the worktrees
 Claude Code makes inside a main checkout) do not count. A checkout git cannot read is the same key at info, or keeps
-its last known alert when it was dirty, so a slow pass neither resolves it nor raises it again. One checkout spanned
+its last known alert when it was dirty, so a slow pass neither resolves it nor raises it again. So it goes for every
+source: one that was not read (the scheduler that does not answer, a stacks file gone, an audit that fails, a declared
+event path that is not mounted, `--quick`) keeps its alerts as the last pass left them, and an error is named (`not read
+stack: ...`, `unread` in the JSON); one that was read and holds nothing closes them. One checkout spanned
 by several projects is read once and alerts once, in the project whose root it is, else the first project that lists
 it. Zero token: git only.
 
@@ -2239,7 +2533,8 @@ delivery of it drops the queued copy, and a newer message of the same project an
 it. A timeout or a reset is not queued: the message may have arrived, and nothing is sent twice. Every alerts pass
 (`brain alerts --notify`, after its own sends) sends what is due again through the project's routes as they are
 then, waiting 5 minutes, then twice as long each time (at most 6 h, with full jitter); an entry is given up after 12
-tries or 7 days, said in the pass's lines. A pass leaves as they are the entries of projects outside its scope and
+tries or 7 days, said in the pass's lines. A pass leaves as they are the entries of projects outside its scope (a
+pointer about a rule or a note names no project: it goes with the pass of the project that asked) and
 every entry while `$BRAIN_NOTIFY` is `off` or `dry-run`; an outbox a newer brain wrote is not replayed. A refusal (a
 wrong token, an HTTP 401) is not queued: sending it again would not help. An open alert is not queued either, since
 the pass already sends a failed one again, nor the quiet mode's summary, which stays held. `brain notify status` says
@@ -2255,11 +2550,54 @@ lots filled it and froze them. `brain tidy` lists both kinds (`brain.tempsweep`)
 them, at zero token: a folder goes when no process holds it (its command line or its environment's
 `CLAUDE_CODE_SESSION_ID` names it or its session id, so an open session stays however long it has been idle; its
 working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept), the desktop
-app does not say its session is open, and nothing in it was written in the last 48 h, unless its session's folder is
-gone (the `cwd` its transcript names: the worktree removed). Never a symbolic link followed, never a folder that is not
-named by a session id. `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders
-with no idle rule, its lot's copy by the idle rule. No scheduled pass runs it:
-that is the owner's to decide; the command is ready for one.
+app does not say its session is open, and nothing in it was written in the last 48 h, its session's worktree removed or
+not (`brain close` alone drops that rule, for the PR's own). A plain `claude` with no child process is known by Claude
+Code's own record of it (`~/.claude/sessions/<pid>.json`, read only); one without a record keeps every session folder
+of the folder it was started in (`wi-brain-tidy-live-scratchpad`). Where there is no `/proc`, those records still keep the worktree a live session was
+started in.
+
+Which folders go: under the Claude Code temp folder, only one named by a session id; under `~/.cache/brain-tmp`, any
+folder, whatever its name (it is the lots' and the reviews' own place: keep nothing else there), `pytest` aside, whose
+runs are judged one by one (below). Never a symbolic link followed. Either stays, and the plan names it, when it holds
+(`brain.keeps`):
+
+- what nothing rebuilds: a `.env` (`prod.env`, `.env.local`; a published example aside), a key (`*.pem`, `*.key`,
+  `id_ed25519`, `credentials*.json`...), a database (`*.db`, `*.sqlite`, a folder of that name too), a folder that cannot
+  be read or lies on another filesystem;
+- a git worktree, one whose folder or repo moved included;
+- a git repository with changes, commits or a stash its remotes do not have, its submodules' included. One with no remote at all is scratch, as the
+  files beside it (the tests' own repositories): give one worth keeping a remote, or another place;
+- a git repository, with a remote or none, whose own config sets a key that no ordinary clone has (`brain.gittrust`,
+  `wi-brain-tidy-git-config-trust`): nobody vouched for it, and a config can name a command that git starts (a
+  `filter.<x>.clean` for `git status`, a partial clone's `core.sshCommand`). It is read as data, git is not run there,
+  and the plan names the key: `it sets filter.lfs.clean` after a `git lfs install --local`, for example. Your own
+  `~/.gitconfig` is yours: a filter in it changes nothing. A partial clone and one whose config is another folder's
+  (`commondir`) stay the same way;
+- only dates in the future.
+
+The folders are judged before any worktree goes, and `--apply` removes no other; it looks again just before each removal,
+at who holds the folder, at what it holds and at what was written since. `brain tidy --json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp
+folders"`, a step per folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none).
+
+`brain close --write` sweeps the PR's own (above): its removed worktrees' session folders with no idle rule, its
+lot's copy by the idle rule. `brain review stamp --pr N` sweeps the review's, `~/.cache/brain-tmp/review-<N>/<owner>-<repo>`, at once
+([docs/review.md](docs/review.md), « Copies and mutants »).
+
+**Each hour, by itself** (`wi-brain-tidy-scheduled`). The brain's entry in its registry (`projects.yaml`):
+
+```yaml
+brain:
+  schedules:
+    tidy-hourly: {command: tidy --all --apply, every: 1h, timeout: 30m}
+```
+
+`brain schedule install` prints its plan and the owner's `--apply` arms it (« Schedules and the alerts pass » above).
+It asks for neither `--remote` nor `--include-ignored`, so it removes no remote branch and no worktree that holds what
+nothing rebuilds. Each `brain tidy --apply`, by hand or by the task, writes what it removed, kept at its last look or
+failed to remove in `<BRAIN_HOME>/ledger/tidy.log`, a dated line each as it happens, so a pass that is stopped leaves
+what it did; « nothing to remove » when it had nothing to do: it ran. Three months are kept. A repo it could not plan is
+a `failed` line, and the exit code is 1. On Linux the whole output is in the journal too: `journalctl --user -u
+brain-tidy-hourly`.
 
 pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its last three runs in
 `/tmp/pytest-of-<user>/pytest-<n>`, but a killed run keeps its `.lock` and stays for days: one held some 300 000
@@ -2279,8 +2617,40 @@ hand-placed one under `.claude/` (plans, commands, `.claude/worktrees/`) include
 `<folder>` the app cut on it stays (its session may have switched to a branch of its own), and a worktree a process
 works in stays whatever the app's files say (on Linux the app writes none tidy reads).
 
-`brain doctor` warns when a temp root's filesystem passes 70 % of its space or inodes, or when 95 % of the swap is in
-use.
+What git ignores no longer keeps a finished worktree when a command rebuilds all of it
+(`wi-brain-worktree-rebuildable-ignored`; one list for `brain tidy`, `brain refresh` and `brain close`):
+
+| Goes with the worktree | Unless it holds |
+|---|---|
+| a tool's cache: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `htmlcov`, `.coverage`, `.ipynb_checkpoints`, `.eslintcache`, `.parcel-cache`, `.turbo`, `.gradle`, `.nyc_output`, `.pytype`, `*.pyc`, `*.egg-info`, `.DS_Store`, `Thumbs.db` | (not searched) |
+| a virtual environment, whatever its name: a folder with a `pyvenv.cfg` | anything at its top that `venv` does not put there; below, a `.env`, a key, a database, a repository's `.git` |
+| a tool's own folder: `node_modules`, `.tox`, `.nox` | a `.env`, a key, a database, a repository's `.git` |
+
+Any other ignored path keeps the worktree, and the plan names it (a folder of another name goes only when all it holds
+is on the list, as a moved package's folder where a `__pycache__` is left). A build folder (`build`, `dist`, `target`) is
+not on it: archives, results and notes are left there by hand, and no rule tells them from the tool's files. The archive guard ([docs/guards.md](docs/guards.md)) still reads names alone.
+
+A clean `git status` leaves things out, so a worktree also stays with a file git is told not to look at
+(`skip-worktree`, `assume-unchanged`), a rebase, a merge, a cherry-pick or a bisect in progress, submodules (git would refuse), or,
+detached, with a commit made in it that no branch holds. A commit amended or rebased away on a branch is not looked for.
+When git does not answer one of these questions, the worktree stays. git forgets a worktree whose folder is gone only
+when the folder above holds something else (an empty one may be the mount point of a disk that is away) and a branch
+holds its commit.
+
+A review's worktree, detached on a PR's head that no branch holds any more, goes too once that PR is merged or closed
+(`wi-brain-review-scratch-swept`): GitHub keeps the commit. `brain tidy` asks `gh pr list` once per repo, and only when
+such a worktree is there, clean, idle for 24 h and held by nothing; without an answer, or while an open PR holds the
+commit, it stays. `brain refresh` and the checks never ask. Just before each removal, a worktree whose HEAD moved or
+that a process entered since the plan stays.
+
+`brain doctor` warns when the filesystem of a temp root or of the home folder passes 70 % of its space or inodes, or
+when 95 % of the swap is in use. A session hears the first by itself (`wi-brain-temp-full-alert`): one line at its start
+or resume, for `/tmp` and the home disk, and one after a tool call when it happens meanwhile, once per session (calls
+made at the same moment may each say it), then again as 85 % and 95 % are passed; past 95 %, a disk too full to remember it repeats it. The shares are `df`'s: what root keeps
+for itself counts as used. The look is a stat per filesystem, made when the budget watch's hook runs: every ten
+minutes at the latest while tools are called (it costs one Python start then; `BRAIN_BUDGET_WATCH=0` turns the looks
+after a tool call off, not the one at the start). A subagent is not told: the main thread's next call is. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
+the hooks' own file.
 
 ## Branches: health, delete at merge, archive
 
@@ -2326,7 +2696,8 @@ config.json's `branches` section, every key optional:
 `brain quiet --for 2h` silences the notifications below `critical` for that long (90m, 2h, 1d; at most 7d); a
 `critical` one still goes through. What was held (`<BRAIN_HOME>/notify/held.jsonl`) is summed up in one message per
 project, through that project's routes, when the quiet ends: `brain quiet --off`, or the first alerts pass after the
-end. A project may also declare hours, in local time and across midnight if need be:
+end. The pointers to a blocking question about your rules or notes have a sum-up of their own, which names no project.
+A project may also declare hours, in local time and across midnight if need be:
 
 ```yaml
 brain:
@@ -2337,7 +2708,8 @@ brain:
 Quiet silences notifications and nothing else: no task is paused, no scheduled task is disabled, no window opens or
 closes, so a collector, whose data cannot be recovered, runs on and the alerts pass keeps recording what it finds.
 `brain quiet` alone, `brain status` and the cockpit's health card show the state: until when, the declared hours, how
-many are held. A summary that fails to send stays held for the next pass.
+many are held. A summary that fails to send, or that a pass finds switched off (`$BRAIN_NOTIFY`), stays held for the
+next pass.
 
 ## Where the brain is found
 
@@ -2401,22 +2773,53 @@ checkout is in. `brain projects clone` plans each project's root and repo resolv
 skipped) and `--apply` clones what is missing, each a normal clone on its remote's default branch; a repo already
 there is left alone ([docs/partial-machine.md](docs/partial-machine.md)).
 
+**The machine settled** (`brain.launch`, wi-brain-launch-recipe): `brain launch` reads the machine's recipe, its entry
+in `config.json` `hosts` (`profile`, `projects`, `harnesses`, `schedules`, `github`, `item`, `install`, beside
+`repos_root`), then the machine, and says what is left: the owner's gestures with their exact commands (the lingering
+session, the GitHub token typed into `gh`, the Claude login, the plugin, git's identity, the seat, the notification
+topic), what `brain launch --apply`, the owner's, does (the profile, the clones, the schedules, the projects' own
+install commands) and the checks (the rules a session starts with, `brain doctor`). On a server, a GitHub login wider
+than the machine's repos, or a token with no expiry, is a gesture left. Nothing is remembered from one run to the next
+([docs/launch.md](docs/launch.md), « Stage 2 »).
+
 **The seat** (`brain.seat`, wi-brain-seat-identity): where an agent works, `{machine, harness, account}`, written
 `<machine>/<harness>/<account>` (`box1/claude-code/main`). `machine.json` holds an additive `seats` list, the accounts
-that work on this machine, each `{account, harness, provider, plan, default}`: the account an alias the owner
+that work on this machine, each `{account, harness, provider, plan, default, login}`: the account an alias the owner
 chooses (never an e-mail address nor an account id), the harness `claude-code` when it names none. The default seat
 is the entry marked `default`, else the only one; a session takes it unless `BRAIN_SEAT` picks another (an account
 alias, `<harness>/<account>`, or the whole seat; a seat of another machine, or one this machine does not declare, is
-no seat, never the default in its stead). `brain seat` prints this machine's seats and the session's (`--json`:
-`machine`, `file`, `seats`, `session`); `brain seat set ACCOUNT [--harness H] [--provider P] [--plan LABEL]
-[--default] [--remove]` prints the plan, and `--apply` writes `machine.json` (every other key kept; refused when the
+no seat, never the default in its stead) or another seat keeps the Claude account it runs on (below). `brain seat`
+prints this machine's seats and the session's (`--json`: `machine`, `file`, `seats`, `session`); `brain seat
+set ACCOUNT [--harness H] [--provider P] [--plan LABEL] [--login cli|DIGEST] [--default] [--remove]` prints the plan, and `--apply` writes `machine.json` (every other key kept; refused when the
 file changed since the plan), the owner's gesture: refused from an agent's shell, it names the command to run in the
 owner's own terminal. A session record carries the seat (`seat`, with its `account`), a quota reading its `account`
 (`brain usage quota --observe`); a record or a reading from before seats reads as this machine's default seat.
 
+**The seat follows the Claude account in use** (wi-brain-seat-account-detect). A seat may keep its account's `login`, a
+sha256 of the account's id, never the id: comparing is all it is for. A session then takes the seat whose `login` is
+the account it runs on, before the default, and its records, quota readings, claims and messages follow (not the usage
+guard's lift, which is the machine's, under its default seat). A session whose seat moves keeps its own claims and the
+answers to its own questions. The
+desktop app says a session's account in its environment, over SSH too; a session of the `claude` CLI
+or of an editor is on the CLI's login, which on the same machine may be another account.
+
+1. In a session of the app, `brain seat` prints the owner's line: `brain seat set '@ACCOUNT' --login <digest> --apply`.
+2. In your own terminal, type it with your alias of that account in place of `@ACCOUNT` (without `--apply`, the plan).
+3. For the account of the CLI's own login, if you use it too: `brain seat set <alias> --login cli --apply`; `claude auth
+   status` says whose it is, and the plan says whether an account is that one.
+
+`brain seat set` without `--login` keeps no account (the terminal it runs in cannot tell the app's), and keeps the one
+the seat has. A seat with no `login` reads as before. Beside a default seat that keeps one, a session on an account no
+seat keeps still counts as the default seat's and is refused nothing, but the SessionStart health hook says so, once a
+day for each account, with the line that settles it; `brain seat`, `brain doctor` and the seat step of `brain launch`
+say it too, and say when the account in use is another seat's than the default; with `BRAIN_SEAT` set they say nothing
+of it. A `claude` started inside an app's session is on an account not known (the default seat), unless both are on the
+same one. What cannot be told (a token in `CLAUDE_CODE_OAUTH_TOKEN`, an `apiKeyHelper`, that `claude` over SSH, taken
+for the app's session) is `BRAIN_SEAT`'s to say.
+
 ```json
 {"v": 1, "name": "box1", "anchor": "...", "local_id": "...", "since": "...",
- "seats": [{"account": "main", "provider": "anthropic", "plan": "Max", "default": true},
+ "seats": [{"account": "main", "provider": "anthropic", "plan": "Max", "default": true, "login": "<64 hex digits>"},
            {"account": "ide", "harness": "cursor"}]}
 ```
 
@@ -2455,6 +2858,58 @@ push or a git failure is exit 2 with the reason. A planning remote that config.j
 api` write of a `git/refs/claims` ref are refused (check `claims`, [docs/guards.md](docs/guards.md)); the pre-push
 hook lets any push under `refs/claims/` through. Set `coordination.claims` once every machine runs this release: an
 older engine checking config.json strictly (CI) refuses the key.
+
+**The claim taken by the work's start** (`brain.claimstart`, wi-brain-no-double-work). A claim a session must
+remember to take is a claim a lot started from a hand-written brief never takes (two machines built one item on
+2026-12-19). So, with claims on, a lot's first prompt starts it: the UserPromptSubmit hook (`midsession.sh`) reads the
+item of a lot's task, and only a lot's: a session another session started (the app's « Background (from the session
+that started this one) » and « Task: », or its `CLAUDE_CODE_CHILD_SESSION`), or a prompt that is a brief `brain
+brief` wrote (« # Brief — wi-x »). The item is the first `wi-` id of the task's first paragraph that names an id (a
+greeting or a spec before it skipped, a glob `wi-x-*` never), none when that paragraph gives the session a
+coordinator's role (« you are the coordinator ») or asks for a review (it starts with « review », « audit »,
+« verify »). When the item is open in the graph of the project of the session's folder (the registered project at
+its root or the one that lists the repo, else the folder's own) and the transcript holds no turn yet, it is claimed as
+`brain claim` claims: this seat, this session, its branch, the note « taken at the session's first prompt ». The
+claim is taken detached (wi-brain-claimstart-detached), as the Stop hook's renewal is: the prompt waits on none of
+the claim's git calls (no push nor fetch), it starts the job, and the session is told the claim is being taken in the
+background and how `brain claims --fresh` reads meanwhile (this session listed: its own; another holder: do not build
+it; none yet: the job has not landed). The job's network calls are bounded by 120 s in all, sized as four of `brain
+claim`'s 30 s calls; a job that cannot start is said at once, as not taken. A claim the prompt waited on (6.5 s,
+under the hook's 10 s) fitted an idle machine and failed on all 7 loaded runs measured, a push alone taking 5 to 7 s.
+The job leaves its line in `<BRAIN_HOME>/announce/<session>.claim-outcome`, a file of the hook's own (no contract,
+no other reader), which the first prompt or tool call after it says once, then removes (one older than the session's
+`<session>.claim` is ignored). The tool hook, `budget.sh`, says it too (wi-brain-claim-outcome-posttooluse), with
+the budget notices due at that call in one message: a lot started by another session or a brief has its task as its
+only prompt and then runs on tool calls, so it hears the outcome within one tool call of the job's end; a subagent's
+call (the payload's own `agent_id`) leaves it to the main thread's, and `BRAIN_BUDGET_WATCH=0` does not silence it.
+The outcome is claimed (renewed by the Stop hook, released by `brain claim
+--release` or the merge that closes it; `brain claim ITEM --lot L` names the lot), held by another worker (the holder
+named: do not build it, tell whoever started the session), or not taken (why, and the `brain claim` line to run). A
+session the owner starts by hand claims nothing this way (the next paragraph is its net). A session forked or handed
+over from another claims nothing (a turn is in its transcript), and one cleared (`/clear`: a new session id) is told
+its item is held by its former self: `brain claim ITEM --release` (a session releases by name the claims of its own
+machine and harness, whichever of the machine's accounts they were taken on), then `brain claim ITEM`, settle both. Each session is judged once (`<BRAIN_HOME>/announce/<session>.claim`);
+the bash fast path starts Python for a payload that names a `wi-` id until then, with claims off too (one hook run and
+one mark per such session), and once more while a claim's outcome waits (`budget.sh` too, at the main thread's next
+tool call; a subagent's call, its own `agent_id` before `tool_input` in the payload, keeps the fast path, and Python
+settles a payload bash cannot tell). The place is the first prompt because it is the one start every lot passes,
+token-free: `brain brief` runs in the coordinator (another session) and not for a hand-written brief, the session's
+start has no task yet, and the worktree's name and branch are the app's, which name no item.
+
+**One item, one open PR** (`brain.sameitem`, wi-brain-no-double-work). The net for a session that did not claim:
+with claims on, a pull request opened while another open PR of the repo names an item its branch names is refused
+(the guard's `merges:same-item`, [docs/guards.md](docs/guards.md): `gh pr create` and its alias `gh pr new`, `gh
+api`'s POST on `.../pulls`), and `brain merge-ready` blocks a PR when an open PR with a lower number names one of its
+items (`same-item`: the earlier one merges, the later waits; once it merges, the later's fragment meets main's and
+`fresh` asks for the merge of main). A PR names an item by a changelog fragment it adds (`changes/<item>.md`,
+`<item>-<suffix>.md`; the mapping `brain wave close-merged` trusts), never by its title or body; a fragment named by
+a slug, or no fragment, names none, and such a PR is not seen. `brain merge-ready` reads the project's graph to know
+which stems are items (`wi-x-2` is an item of its own, not wi-x's second fragment); the guard, without it, counts
+`wi-x.md` and `wi-x-2.md` as one item, never `wi-x-2.md` and `wi-x-3.md`. A PR stacked on the other's branch
+(`--base <its branch>`) is not counted. The open PRs are read by `gh pr list` (100 at most): what cannot be read lets
+the opening through (the gate still stands) and blocks `brain merge-ready` (fail closed). The gate stands only where
+the merge goes through it (`brain merge-ready`, `brain ship`); the guard runs where the hooks run. Claims off,
+nothing is read and nothing changes.
 
 **The planner reads claims** (`brain.planclaims`, wi-brain-claims-planner; spec-brain-multi-seat § 3.2). With claims
 on, `brain next`, `brain wave plan` and `brain brief` read the project's claims through `brain claims`' cached list
@@ -2500,7 +2955,8 @@ out, ends the claim then.
 **Messages between agents and seats** (`brain msg`, `brain stream`; `brain.msg`, `brain.stream`; wi-brain-agent-threads,
 wi-brain-seat-stream, wi-brain-cross-account-channel; [docs/messages.md](docs/messages.md)). Each machine writes one
 branch of the planning repo's remote, `machines/<machine>`, and reads the others' by a fetch: one append-only JSONL file
-per writer and kind (`streams/msg/<writer>.jsonl`, `streams/beat/<writer>.jsonl`), kept here in a private bare repo
+per writer and kind (`streams/msg/<writer>.jsonl`, `streams/beat/<writer>.jsonl`, and `streams/allow/owner.jsonl`, the
+owner's lift of the usage guard for the account, written by `brain usage allow` alone), kept here in a private bare repo
 (`<BRAIN_HOME>/stream/<key>/repo.git`), pushed as a fast-forward (a branch moved on the remote is merged in, each file
 the union of both sides' lines). A message is a `brain.msg/v1` line: its headers in clear (`from`, stamped from the
 session's seat; `to`; `kind`; `subject`, `thread`, `item`; `at`), its body sealed with age to the message keys of the
@@ -2661,14 +3117,62 @@ holds `title` and `access` only, no command loads or names it (`--project` refus
 `brain projects`, `brain status --all` and `brain check --all` count it. Only `read` is read only: any other value
 than `read` or `write` is invalid, named as such by `brain check --all`, `--project` and the rules' scopes and packs,
 and the entry is never loaded (it needs brain 0.3.0 or later on every machine: an older brain loads it as a full
-project). Several projects may share a root: the first
+project). Several projects may share a root (a hosted project aside: « Hosted projects »): the first
 registered owns it (its records, its decision queue, its rendered files, its repo for `brain audit`), and each next
 one declares its own store, journal and decision log (the defaults are the owner's: until it does, it is not loaded,
 and `brain check --all` says what to declare). A first entry the brain skips for its `access` value (a typo, or
-`access: read` with a `root:` still there) keeps owning its root, so the next one never takes it over. Its board and roadmap sit beside its store (`prog/graph` writes
-`prog/kanban_graph.md`), as do those of a project's second store. At such a root, `brain sync`, `check` and `refresh`
+`access: read` with a `root:` still there) keeps owning its root, so the next one never takes it over; a hosted entry
+the brain skips never does, since it writes nothing there. A sharer's board and roadmap sit beside its store
+(`prog/graph` writes `prog/kanban_graph.md`), as do those of a project's second store. At such a root, `brain sync`, `check` and `refresh`
 cover every project registered there, and `--store prog/graph` runs as the project that lists that store.
 `examples/projects.yaml` has both.
+
+### Hosted projects: a backlog in another project's store
+
+A project whose items live in another project's store declares it (`brain.hosted`), instead of a store of its own:
+
+```yaml
+kiosk:
+  root: ../kiosk
+  backlog: {in: my-project, where: {any: [{repo: kiosk}, {module: K1}]}}
+```
+
+- `in` names the host, a registered project (an id or an alias), or `<project>:<store>` for one of its stores
+  (relative to its root). A host may be hosted itself: the scope is resolved up the chain at any depth, every level's
+  filter holding, so a sub-project of a hosted project plans the slice of its slice; a chain that comes back on itself
+  is refused.
+- `where` is the filter, a clause of one key (grammar 1): `{repo: NAME}` (an item whose `props.repo` or `props.repos`
+  names it), `{module: ID}` (`props.module`), each a name or a list of names, `{any: [...]}` and `{all: [...]}`. A prop
+  may hold several values, comma-separated or as a list; each is compared whole and without case, never as a
+  substring (`module: K1` does not take `K10`).
+- The grammar narrows: a clause this engine does not know is a note of `brain check --all` in read mode (an error in
+  strict mode, as in CI) and refuses the project wherever it is resolved, since skipping a clause would widen or narrow
+  the slice in silence. A later engine's clause lands in a registry once every machine runs that engine; an engine
+  before this key notes the key and plans nothing for the project, as before.
+- A hosted project declares no `stores:` (`brain check --all` refuses both) and has a root of its own: at a root
+  another project is registered at (one skipped for its `access` value included), it is not loaded, whichever entry
+  comes first, nor is any other hosted entry there (none of them owns that root, so the project that does is never
+  refused for them; `brain check --all` names each one), since its store there would be the other's.
+- `brain check --all` also resolves each host chain: a host that is not a loaded project, or a chain that comes back
+  on itself, is an error there (a host store missing on the machine that checks is left to the planner's refusal).
+
+`brain wave plan`, `brain wave propose`, `brain wave placements` and `brain next` read a project through this scope:
+its own store, or its host's store with its filter (a filtered `brain.waves.Plan`: the cutter, the ranking and the
+placements unchanged; a prerequisite outside the slice is still read, never planned), its host's records, claims and
+`config.json`, its own repos then its hosts'. The host's lifecycle types the slice's items, as its `close-merged` reads
+them: a merged item of a life host stays open to its owner. A project of the chain whose repos cannot be
+resolved (a bad `repos:` entry, a production checkout on another drive) is said, and what merged in its repos alone
+counts open. The host's items stay the context: a slice item placed after or with a
+host item keeps that placement, and `propose` drafts a slice item that depends on a host item the host placed in a
+wave after that wave. A backlog that cannot be resolved (a bad entry, a host not loaded, a cycle, a chain that ends
+at no store) is refused, exit 2, with why; a project without a backlog reads its own store as before. `--store PATH`
+reads that store in place of the scope's, the project's filter kept. `brain next` on a hosted slice says the scope in
+its first line (`--json`: `scope`, and `host`), points at the host for its waves (`brain --project <host> next`), and
+shows the lots of the slice's open items in no wave (as `brain wave plan --open` cuts them, its merges read the same
+way) when the host's current wave holds none of them; its priority lane and its review debts are the slice's alone.
+The host's waves stay the host's: `brain wave add`, `close`, `check`, `close-merged`, `rename`, `import` and `retro`,
+which act on whole waves, refuse a hosted project (exit 2) and name the last host of its chain; its own waves come
+later. Every other command still reads a project's own stores.
 
 ### Project ids: aliases, labels, tombstones
 
@@ -2827,7 +3331,10 @@ A container has a `type`, and `title`, `parent` (default global) and `status` (`
 government, association, unit, office, team, folder, project, tenant); `config.json` `scope_types` renames one
 (`{"unit": {"en": "Department"}}`, the id kept), adds one, and may say which `children` a type accepts. `brain check
 --all` (and a brain's own root) refuses an unknown parent, a cycle, an id used by a project and a container, an unknown
-type or one its parent does not accept, and a class floor under an ancestor's (a guard only tightens); it warns past six
+type or one its parent does not accept, a class floor under an ancestor's (a guard only tightens), and a tree that
+`config.json` or `BRAIN_SCOPES` names and that is missing; it notes, and refuses in strict mode, what would read as no
+floor (a key written twice, in `projects.yaml` and `config.json` too, an empty `classes:`, a floor indented under another
+key) and a registered store that holds nodes and no `schema.yaml`, which nothing checks; it warns past six
 levels. `brain scopes [--scope REF] [--depth N] [--archived] [--lang fr] [--types] [--json]` prints the tree with the
 projects under each node; with `--json`, each node carries its class floor (wi-brain-scopes-json-floor): `floor`, its
 own `classes.floor` as declared (`null` without one), and `floor_effective` and `floor_from`, the strictest floor along
@@ -2949,7 +3456,7 @@ a records worktree, that ADR reaches the store only once the records PR merges, 
 then fails the check above. So a fragment's lines are also matched, with the same matcher, against the ADRs of the
 registered projects' decision logs in every worktree of their repos that the store does not hold yet: `brain check
 --public` refuses such a line as `graph` (`... (not in the store yet: written in <worktree>)`), in the tree and,
-with `--history`, in the commits to push, so the push guard refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
+with `--history`, in the branch's commits, so the push guard refuses the engine PR's push; `python packages/brain/installer/changelog.py check` (and `release_check.py`) refuses a
 fragment line that repeats an ADR of the store or of a worktree, naming the ADR and asking for a rewording (and any
 other id the check above refuses). A scientific decision log is not read (the check refuses no SDR), nor the logs of
 a project with a store pushed with the public repo; a fragment under `public.allow` is read by neither check. With no
@@ -2967,7 +3474,9 @@ nothing under `machines/` and `memory/`, the folders committed in clear: the com
 scan even when gitleaks (which honours the mark) is on the PATH, and `brain check --public` refuses there too. A
 blocking decision about the owner's rules or notes (`brain decision ask --rule FILE#SECTION --note PATH`, stored as
 `links.rules` and `links.notes`) is notified as a pointer only, « A blocking decision waits for you »: never its
-question, options, a rule's text, its id, its project or the host.
+question, options, a rule's text, its id, its project or the host. When it cannot leave at once it waits as any other
+message does, in the outbox or for the end of a quiet; the project that asked is kept beside it on this machine, to
+send it through that project's routes, and is never sent.
 
 **The private text before a tag.** `brain check --public --private-text` also compares the tracked files with the
 personal brain's own text, its rules (`config.json` `rules`) and its notes (the Markdown under `memory`), by windows of
@@ -2979,8 +3488,18 @@ through (wi-brain-private-text-prepush): the lines the push's commits add that t
 machine's rules and notes, each passage named by file, line and source (never its text) in the session's context, so
 it is reworded in its PR rather than before the tag; nothing is refused, and a scan that fails lets the push go.
 
+**The commits the public check reads** (`wi-brain-public-stamp-says-its-range`). `brain check --public --history` reads
+every commit of HEAD beyond the remote's default branch as last fetched, those already pushed on the branch included
+(the whole history before a first push), and its stamp says that range. So a finding in a commit pushed earlier refuses
+the branch's next push too: a commit on top never clears it, the branch is made again without it. Two clones give no
+range, so nothing is stamped and the check exits 1. A shallow one, whose history is cut: `git fetch --unshallow`. One
+where the remote's default branch is unknown (a clone or a fetch of one branch): `git remote set-branches --add origin
+main && git fetch origin`; for a default branch that is not `main`, its name there, then `git remote set-head origin
+--auto`. After the remote renames its default branch, `origin/HEAD` still names the old one, so the check reads more
+commits than the branch's own, never fewer: `git fetch --prune origin && git remote set-head origin --auto`.
+
 **The text of a private repo, and every machine's name** (`wi-brain-public-check-host-and-private-text`,
-brain.privatecopy). `brain check --public --history` also compares what the commits to push add, their messages and the
+brain.privatecopy). `brain check --public --history` also compares what those commits add, their messages and the
 title and body of the branch's open PR (read by gh; `--pr-body FILE` reads them before the PR is opened) with the
 private repos of the registry that are on this machine, and refuses, as a `copied` finding, 8 words or more of one of
 their commit subjects and 12 or more of one of their documents (docs/guards.md, « Text copied from a private repo »).
@@ -3016,7 +3535,16 @@ decision log, and an edge of it to an ADR or SDR stub its first store derives (a
 `notes/decisions.md`) resolves there, accepted by `brain sync` and `brain check` since 0.3.2 (0.3.0 and 0.3.1
 refused it). `brain check --all` reads every edge of every store and refuses one whose end is in no
 store of the registry on this machine (the store's own check refuses it too, as before), and counts the edges between
-stores; a brain's own root, checking its registry without `--all`, warns of it.
+stores; a brain's own root, checking its registry without `--all`, warns of it. In a linked worktree of a registered
+checkout (the one writer of the views runs in one at origin's tip), the other stores a store's edges name
+(`--foreign-store`, the foreign nodes, the ids `brain item link` accepts) and the registry of modules another store
+keeps are those of the worktree, at its commit, for the projects registered at that checkout or in a folder of it
+(`brain.projects.seen_from`): not the main checkout's copies, which lag behind it while it is not pulled (an id only
+the tip holds was an « unknown target » there, and a status changed on the tip was the main checkout's on the board).
+A store the worktree lacks and the main checkout holds untracked (ignored, a repo of its own) is read in the main
+checkout, under the label it has there; one the main checkout tracks is not at the worktree's commit and is not read.
+The other projects' stores are read where the registry names them, and so are every store for `brain check --all` and
+the registry check.
 
 A CodeRef (`code:<repo>:<path>`) names a repo by its name or its checkout's folder. An active one whose repo no
 project of the registry lists in its `repos:` (cloned here or not) is never measured: `brain check --all` refuses it,
@@ -3158,6 +3686,11 @@ and takes the other verdicts out; in an agent's
 session `brain refresh` and `brain release apply` pull the engine clone at `auto` only. A gesture of the owner's
 terminal stays refused to a session at every level.
 
+**The archive's scope** (wi-brain-archive-auto-never-seen): `automation.archive_scope` at `chain` lets a coordinator
+archive the finished sessions of the coordinators it relieved too, inside the same conditions; by default,
+`children`, only those it started and its predecessor
+([docs/automation.md](docs/automation.md#the-archives-scope), [docs/guards.md](docs/guards.md#the-archive-case)).
+
 **The machine's token** (`brain.tokenguard`, [docs/guards.md](docs/guards.md#the-machines-token)): under config.json
 `guards.refuse_token_read: true` (off by default), the owner guard (check `token`) refuses a session's `Read`, `Grep`,
 tool edit or shell call that reaches `<BRAIN_HOME>/ipc/token` (or `$BRAIN_IPC_TOKEN_FILE`), as it refuses `brain ipc
@@ -3261,10 +3794,14 @@ Two of the PreToolUse hooks keep the owner's say over how sessions run (the runb
   `brain usage allow [--check NAME] [--hours H]` in the owner's own terminal (the guards refuse it to a session),
   which lifts the memory and session caps by default, a quota threshold or the wave quota gate's checks
   (`streams`, `wave_quota`) only by `--check`, a stale reading never; each allow and its end go to the guards ledger; or
-  `BRAIN_GUARD_ALLOW=usage` (`usage:CHECK` for one). Its decision takes under 50 ms for `Agent`, `Task` and
-  `Workflow`, and for `start_session` with the wave quota gate off; with it on, a `start_session` also reads the app's
-  sessions, the transcript folders once and the children's tails: ~40-70 ms measured on a machine of 204 app sessions
-  and a master of 5 children, bounded at 2 s.
+  `BRAIN_GUARD_ALLOW=usage` (`usage:CHECK` for one). An allow holds on the machine it is typed on; with
+  `usage.guard.allow_scope` `"account"`, its quota checks (`critical`, `warn`, `wave_quota`) and `--hours 0` hold on
+  the brain's other machines of the same account too, sent through the seat stream, signed, for 24 hours at most
+  ([`docs/guards.md`](docs/guards.md), « One lift for the account's machines »). Its decision takes under 50 ms for
+  `Agent`, `Task` and `Workflow`, and for `start_session` with the wave quota gate off (with `allow_scope` `"account"`
+  and only while a quota check holds, about 0.2 s more, and up to 3 s when it waits for a fetch, 5 s in all, a locked
+  ledger apart); with that gate on, a `start_session` also reads the app's sessions, the transcript folders once and the
+  children's tails: ~40-70 ms measured on a machine of 204 app sessions and a master of 5 children, bounded at 2 s.
 
 The quota conversion (`brain usage quota`) is per plan: only the readings of the plan in force (config.json
 `usage.plans`) count, and until the plan has 3 converted readings it says "uncalibrated", does not convert the week and
@@ -3311,7 +3848,8 @@ else from the model's id (`us.anthropic.claude-...` or an ARN: bedrock; `claude-
 anthropic). The account is an **alias the owner chooses**, set in config.json `usage.accounts` (the one in force from
 each `since` day, an entry that names the session's `harness` first), or named by `BRAIN_ACCOUNT` in the session's
 environment (an owner running two accounts on one machine, or switching within a day), or given by the session's
-seat (« The seat » above: the one `BRAIN_SEAT` picks, else this machine's default seat, which comes before
+seat (« The seat » above: the one `BRAIN_SEAT` picks, else the one that keeps the Claude account the session runs on,
+else this machine's default seat, which comes before
 `usage.accounts`: config.json is the same on every machine, `machine.json` is this machine's); its plan is the
 entry's `plan`, else the seat's, else `usage.plans`. The record's `seat` is `<machine>/<harness>/<account>` once
 the account is known. `since` is a UTC day (YYYY-MM-DD), compared with the UTC day the session started: without
@@ -3319,7 +3857,9 @@ the account is known. `since` is a UTC day (YYYY-MM-DD), compared with the UTC d
 alias is never an e-mail address nor an account id: such a value is never written (the hook ignores it, takes
 config.json's account and says so in `errors.log`, without the value), an SR or a config.json that holds one is
 refused by its schema, and a ledger row that would carry one (a later scanner's, another harness's adapter) shows as
-`(masked)`. Nothing reads Claude Code's account files or its telemetry. `brain record sr` and `brain record backfill`
+`(masked)`. Nothing reads Claude Code's telemetry nor its credentials. Of its state file (`.claude.json`) one field is
+read, the id of the account the CLI is logged in with, to compare its digest with the one a seat keeps (« The seat
+follows the Claude account in use »); the id is never kept, printed nor logged. `brain record sr` and `brain record backfill`
 take what the session's snapshot captured (the Stop hook's, from the session's environment), and a record backfill
 rebuilds keeps the values it had. A report reads a ledger row's own fields first, then the snapshot's, then
 config.json and the model.
@@ -3352,6 +3892,15 @@ budget watch's states are written through `brain.stateio` (a backup beside each,
 to it): [docs/formats.md](docs/formats.md) gives each file's policy and each log's retention. With `config.json`
 `integrity.sidecars: true` (or `BRAIN_STATE_INTEGRITY=1`; off by default) each of these files gets a sha256 sidecar
 (`<name>.sha256`), checked at each load: a file that rotted is set aside with a note.
+
+An action the capture hook could not confirm because git was too slow (20 s for a call's lookups) is a line of
+`ledger/errors.log` too, with what to do. A commit it could name is recorded without its items; `brain record
+backfill` completes it from a checkout that has the commit, unless `brain record ar --import` recorded it first. One
+it could not name, the backfill finds in the transcript when its message is in the command. A tag, or a push git
+printed nothing for, is in no transcript: check that it was made, then record it by hand (`brain record ar --kind
+tag|push --repo OWNER/NAME ...`). The backfill gives git longer; its report counts what git is still too slow for
+(`git too slow: ...`) and leaves it to the next run. A registered repo that never answers holds back no other repo's
+commit, as long as its own files name it.
 
 **The engine times itself** (`brain.selftime`, local only, zero token). Every `brain` command and every hook writes
 one exec event (task `brain <command> [<subcommand>]` or `hook <name>`, a bash-only run marked `[bash]`, the engine's
@@ -3497,7 +4046,10 @@ that do not verify as warnings, as errors under `config.json` `identity.require_
 
 The `releaser` role's keys verify the engine's release tags: `brain identity allowed-signers --write` generates
 `allowed_signers` beside `config.json` (namespace `git`), which `brain update` and the installer read before an
-install ([docs/identity.md](docs/identity.md), « Signed releases »).
+install ([docs/identity.md](docs/identity.md), « Signed releases »). The engine publishes its releasers' file at the
+root of its repository: a brain that names no releaser of its own copies it beside its `config.json`, and anyone
+verifies a tag by hand
+with it ([`SECURITY.md`](../../SECURITY.md)).
 
 ```
 brain identity check | unsigned [--write DIR] [--json] | payload ID | attach SIG|DIR... | allowed-signers [--write [FILE]]

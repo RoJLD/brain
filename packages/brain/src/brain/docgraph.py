@@ -24,7 +24,7 @@ from . import schema
 ID = "docgraph/v1"
 KIND = "docgraph"          # its name in brain.schema.SCHEMAS
 VERSION = 1
-ID_RE = re.compile(r"^docgraph/v(\d+)$")
+ID_RE = re.compile(r"^docgraph/v([0-9]{1,6})\Z")   # bounded, as brain.catalogue's: a 5,000-digit version is no crash
 
 NODE_TYPES = ("decision", "document", "milestone", "criterion", "item", "change", "test", "threat", "module",
               "owner-decision", "finding", "need")

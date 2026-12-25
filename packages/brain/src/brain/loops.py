@@ -130,6 +130,9 @@ def problems(loop: dict, i: int = 0) -> list[str]:
     return out
 
 
+LEFT_UNREAD = "(its loops are left unread)"
+
+
 def judge(data, strict: bool | None = None) -> Report:
     """The report of a loops file's data (:func:`read` without the file)."""
     rep = Report(present=True)
@@ -138,7 +141,7 @@ def judge(data, strict: bool | None = None) -> Report:
         return rep
     refused = schema.newer(FILE, data.get("v"), FORMAT)
     if refused:   # a newer brain's file: its meaning may have changed, so none of it is read
-        rep.warnings.append(f"{refused} (its loops are left unread)")
+        rep.warnings.append(f"{refused} {LEFT_UNREAD}")
         return rep
     data = _texts(data)
     _schema_findings(data, schema.mode() == schema.STRICT if strict is None else strict, rep)

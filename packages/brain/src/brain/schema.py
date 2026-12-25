@@ -19,6 +19,8 @@ import json
 import os
 import re
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -27,7 +29,9 @@ KINDS = ("ddr", "sr", "ar")
 SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules", "status", "permissions",
                      "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus",
                      "workspace", "sample", "sample-hour", "brain-api", "msg", "ack", "loops",
-                     "lifecycle-report", "machines")  # ack: a line of the acks ledger (brain.acks)
+                     "lifecycle-report", "machines", "owner-card",
+                     "owner-dossier")  # ack: a line of the acks ledger (brain.acks)
+# owner-card: the owner's card, notes/owner/card.yaml; owner-dossier: a section of their dossier (brain.owner);
 # loops: a brain's loops.yaml (brain.loops); lifecycle-report: the document a brick's lifecycle verb prints
 # (brain.lifecycle, lifecycle.report/v1);
 # machines: the machines of the read projects, brain machines --json (brain.machines, machines/v1);
@@ -128,7 +132,9 @@ def load(kind: str) -> dict:
 def mode() -> str:
     """The mode a check reads files in: :data:`STRICT` in CI (``CI`` set, as GitHub Actions does: the engine there is
     the pin) or with ``BRAIN_STRICT=1``; :data:`READ` elsewhere, or with ``BRAIN_STRICT=0`` (an older engine reading a
-    newer one's data: a rollback)."""
+    newer one's data: a rollback). Within :func:`strictly`, :data:`STRICT` whatever these say."""
+    if _STRICTLY.get():
+        return STRICT
     forced = os.environ.get("BRAIN_STRICT", "").strip().lower()
     if forced:
         return READ if forced in _OFF else STRICT
@@ -136,6 +142,18 @@ def mode() -> str:
 
 
 _OFF = ("0", "false", "no", "off", "n", "f")
+_STRICTLY: ContextVar[bool] = ContextVar("brain_schema_strictly", default=False)
+
+
+@contextmanager
+def strictly():
+    """Read in strict mode whatever the environment says: for a gate that must not pass on a doubt, where a key it does
+    not know (a mistyped ``classes:``) is no longer a note but an error."""
+    token = _STRICTLY.set(True)
+    try:
+        yield
+    finally:
+        _STRICTLY.reset(token)
 
 
 def known_v(kind: str) -> int:
@@ -152,13 +170,18 @@ def newer(where: str, v, known: int = 1) -> str:
     return ""
 
 
-def tolerate(message: str, strict: bool | None = None, notes: list[str] | None = None) -> list[str]:
+REPEATED = "written twice: only the last one is read"   # a key of an owner-edited file
+
+
+def tolerate(message: str, strict: bool | None = None, notes: list[str] | None = None,
+             hint: str = "kept: a newer brain's key?") -> list[str]:
     """An unknown key in an owner-edited file: ``[message]`` (an error) in strict mode; in read mode ``[]``, the key
     being a newer brain's, kept and not refused: the note goes to ``notes`` when a loader collects them (a hook prints
-    nothing), else to stderr. ``strict`` overrides :func:`mode`."""
+    nothing), else to stderr. ``strict`` overrides :func:`mode`. ``hint``: what the note says of it, for something no
+    newer brain explains (a key written twice)."""
     if (mode() == STRICT) if strict is None else strict:
         return [message]
-    note = f"{message} (kept: a newer brain's key? strict in CI)"
+    note = f"{message} ({hint} strict in CI)"
     if notes is not None:
         notes.append(note)
     elif note not in _NOTED:

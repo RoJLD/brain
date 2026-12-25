@@ -26,7 +26,8 @@ USAGE = """\
                  merge --match-head-commit); it stops at the first failure or at the
                  quota stop (the reading plus the night's own spend; unknown stops it too); the digest written after
                  each lot; exit 1 when it stopped on a failure or was blocked, 130 on SIGTERM, SIGHUP or Ctrl+C (the
-                 session's tree stopped, the digest written, then the lock released)
+                 session's tree stopped, the digest written, then the lock released). In a night's session brain ship,
+                 views --pr, decision answer and queue done refuse (BRAIN_AGENT_SESSION=night)
   brain night digest [--date YYYY-MM-DD] [--json]   the morning digest (<BRAIN_HOME>/night/digest-<run id>.json and
                  .md; --date: that UTC day's newest run): merged, waiting on {owner}, failed, each lot
 """

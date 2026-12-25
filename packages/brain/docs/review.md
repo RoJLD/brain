@@ -58,6 +58,30 @@ the lines that concern it; a line no test holds is a finding.
 4. Each kept finding is fixed with a test that fails before the fix, or contested with evidence in a PR comment. A
    scope finding is fixed by taking the change out of the PR into a follow-up item.
 
+**Copies and mutants** (`wi-brain-review-scratch-swept`). Whatever a review copies, breaks or runs on the side goes
+under one folder, `~/.cache/brain-tmp/review-<pr>/<owner>-<repo>/` (`$XDG_CACHE_HOME/brain-tmp` when set), never in the
+session's scratchpad: that one lies in `/tmp`, often a tmpfs in RAM, and a live session's folder is never swept.
+
+```bash
+R=~/.cache/brain-tmp/review-123/acme-eng
+mkdir -p $R/head $R/tmp
+cp -r src tests pyproject.toml $R/head/                  # a plain copy of what you need: break it as you like
+git worktree add --detach $R/tree HEAD                   # when the tests need git: leave it clean
+cd $R/head && TMPDIR=$R/tmp python -m pytest tests/...   # TMPDIR on that command alone, never exported
+```
+
+`brain review stamp --pr 123` sweeps it once the review is recorded, with no idle rule: a second round makes its
+copies again. A git worktree in it goes by git, when it is one of the repository stamped, clean, detached on the stamped
+head or on a commit a branch holds, and holds nothing git ignores that a command does not rebuild. The whole folder stays, and the stamp says why,
+while a process works in it or has it as its `TMPDIR`, the stamp's own shell included (leave it first), while no process
+table can be read (Windows, macOS), or when it holds such a worktree that must stay, a clone with work of its own, a
+`.env`, a key, a database, or the stamp's own note (keep that one in the packet's folder). What lies in `review-<pr>/`
+beside it (another repo's review) is left and named. A repo that tracks a file of such a name (a fixture's `app.db`, a
+test key) keeps its plain copies too: remove those by hand, or use the worktree. Two reviews of one PR on one machine share the folder: the first
+stamp sweeps both's copies. A review never stamped leaves its folder to `brain tidy`, as any lot's copy (48 h without a
+write). A review's worktree made elsewhere, detached on the PR's head, goes with `brain tidy --apply` once the PR is
+merged or closed (README.md, « The temp folders »).
+
 ## 3. The stamp
 
 ```bash
@@ -80,8 +104,21 @@ GitHub, unless the head is the PR's pushed head as `gh pr view` reads it (gh tha
 worktree counts as a change HEAD lacks.
 
 The stamp is keyed by the head's full sha, in `<BRAIN_HOME>/reviews/stamps/`: a push after the review is a new head,
-reviewed again. Its counts are the error score's record (`wi-brain-review-error-score`), and `brain review check` is
-the merge gate's question (`wi-brain-merge-gate`). `--pr` names the PR (with the repo's `owner/name` from its origin
+reviewed again. That file is one machine's; with `--pr` in a repo whose origin is on GitHub, the stamp is also posted
+on the PR's head as the commit status `brain/review` (`gh api`), so that a merger on another machine reads it
+(wi-brain-ship-stamps-across-machines, the multi-seat design's one merger judging every PR). The status says the
+counts only, « reviewed: 3 finding(s), 3 fixed, 0 contested, 0 open », with `success` when none is left open and
+`failure` otherwise: the note, the lenses and the item stay on the machine, as a public repo publishes the status.
+When gh cannot post it, the command says so and exits 1, the local stamp written. The merge gate reads the status only
+when it holds no stamp of its own for the head (« The review » in [merge-driver.md](merge-driver.md)), and trusts the
+latest one posted by a login of `config.json` `merge.review_signers` (default: the repo's owner, a user's login: a
+repo an organization owns names its signers there, or no status is trusted). Only a user with write access to the
+repo can post a commit status, the same right as pushing to it: forging one costs what forging a local stamp costs.
+The status is never a CI check (`brain.mergeready.ci_checks`): the CI's green, its wait and the train's proof leave it
+out. A later stamp of the same head that is not posted (no `--pr`, or gh failing) leaves the earlier status as it
+was: stamp again with `--pr` so that the status says the latest review. The local stamp's counts are the error
+score's record (`wi-brain-review-error-score`), and `brain review check` is the question the merge gate asks of this
+machine's stamps (`wi-brain-merge-gate`): it does not read the status, which only the gate does. `--pr` names the PR (with the repo's `owner/name` from its origin
 remote, else its folder's name), so that a PR stamped on several heads counts once, by its latest stamp: a head
 stamped again after a fix carries the whole review's counts, not what is left of it. A stamp without `--pr` is one
 review of one head (the command says so when `--item` comes without it). `--item` names the item it delivers, whose
@@ -128,7 +165,8 @@ brain review-owed settle wi-x --pr "lab #12" --evidence "review run 7: 3 finding
 A PR merged before its review round owes one. The session that merges it marks it on the item the PR delivers
 (`props.review_owed`), and `brain next` shows it, the item closed or not, until the review run after the merge is
 recorded (`props.review_settled`: the PR, the day, the evidence). The mark is in the graph, so every machine reads it.
-It is given, never guessed: a stamp is one machine's file, and a missing one does not say that a PR was not reviewed.
+It is given, never guessed: a stamp is one machine's file (and a status, on GitHub, only with `--pr`), and a
+missing one does not say that a PR was not reviewed.
 `settle` refuses a PR the item does not owe.
 
 ### The rounds and the stop rule
