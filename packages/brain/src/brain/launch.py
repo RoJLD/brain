@@ -879,7 +879,8 @@ def _clones(c: Ctx) -> Step:
         if dead:   # the link is the owner's, and nothing is written through it
             words = ["brain", "prepush", "install", *(w for p in dead for w in ("--repo", p.repo)), "--apply"]
             return Step("clones", OWNER, TODO, f"a pre-push hook that leads nowhere, to take out before the brain's is "
-                        f"written{said}", [c.typed(["rm", *(str(Path(p.file)) for p in dead)]), c.typed(words)])
+                        f"written{said}",   # a line for each: PowerShell's rm takes one path
+                        [*(c.typed(["rm", str(Path(p.file))]) for p in dead), c.typed(words)])
         engine = launchclones.own_setup(c.root, c.cfg, plan)
         if engine is not None:
             return Step("clones", OWNER, TODO, f"{engine.name} was cloned after your brain's own installer ran, which sets "

@@ -280,9 +280,10 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   no push to `main`, whatever the harness. A checkout of the recipe that has none, made by hand or by a run cut in the
   middle, is `todo`: `brain launch --apply` writes it, or that command with its own `--apply`, even while the clones wait
   for the GitHub login. A pre-push hook of another tool is left as it is, and said; so is a hook that is a link to
-  anything but the brain's hook as it is, with where it leads: a write would change the file it points to. A link that
-  leads nowhere is `todo` and yours: git runs no hook there. The step prints the line that takes it out, then the one that
-  writes the brain's.
+  anything but the brain's hook as it is: a write would change the file it points to. The step says where the link leads
+  when that is missing, or a hook of the brain's. In the checkout's own git folder, a link that leads nowhere is `todo`
+  and yours: git runs no hook there. The step prints a line that takes out each one, then the one that writes the
+  brain's. In another hooks folder it is said alone.
   - It is written in the checkout's own git folder alone. Where `core.hooksPath` names another folder (one that all your
     repos share, one in the work tree), and for a linked worktree, nothing is written: the step names the file, says
     whether an older hook of the brain's is there, and it is yours to write. Where it names no folder (`/dev/null`), the

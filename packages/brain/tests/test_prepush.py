@@ -150,6 +150,15 @@ def test_a_hook_that_is_a_link_is_never_written_through(clone, tmp_path, capsys,
     assert hook.is_symlink() and (target.read_text(encoding="utf-8") == old if old else not target.exists())
 
 
+@pytest.mark.parametrize("given, shown", [
+    ("\\\\?\\C:\\dotfiles\\pre-push", "C:\\dotfiles\\pre-push"),
+    ("\\\\?\\UNC\\server\\share\\pre-push", "\\\\server\\share\\pre-push"),
+    ("\\\\server\\share\\pre-push", "\\\\server\\share\\pre-push"),
+    ("../dotfiles/pre-push", "../dotfiles/pre-push")])
+def test_where_a_link_leads_is_said_as_its_owner_writes_it(given, shown):
+    assert prepush._plain(given) == shown
+
+
 def test_a_link_to_the_brain_s_own_hook_is_fine(clone, tmp_path):
     hook, target = clone / ".git" / "hooks" / "pre-push", tmp_path / "dotfiles-pre-push"
     hook.replace(target)

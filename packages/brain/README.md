@@ -1739,7 +1739,7 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   (`git rev-parse --git-path hooks`: `core.hooksPath` honoured, shared by its worktrees). It refuses a push to `main`
   or `master` (an update, a creation or a deletion) and a non-fast-forward update of any other ref, except under
   `refs/claims/` (the claims' compare-and-swap); a new ref and the deletion of another pass. Without `--apply` the
-  plan; another tool's `pre-push` hook is never overwritten, nor a hook that is a link written through (exit 1, with where it leads). The installer runs it on every clone the brain
+  plan; another tool's `pre-push` hook is never overwritten, nor a hook that is a link written through (exit 1; it says where the link leads when that is missing or a hook of the brain's). The installer runs it on every clone the brain
   writes, and `brain init` in a new brain that is already a git checkout; the memory sync's own git folder is left
   alone (it moves its `memory/<machine>/<date>` branch with a lease). `git push --no-verify` skips a client-side
   hook, hence the audit: `brain check --history [--since DAY]`, on the merger, flags each first-parent commit of the

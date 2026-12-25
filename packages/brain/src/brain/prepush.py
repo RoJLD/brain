@@ -105,6 +105,14 @@ class Plan:
         return f"prepush  {self.repo}: pre-push hook {verb}" + ("" if applied else " (--apply)")
 
 
+def _plain(path: str) -> str:
+    r"""``path`` as its owner writes it: ``os.readlink`` on Windows gives its long form (``\\?\C:\x``,
+    ``\\?\UNC\server\share``)."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path.removeprefix("\\\\?\\")
+
+
 def plan(repo: Path) -> Plan:
     """What install would do in ``repo``: ok (the hook is there), write (none), update (the brain's, older or not
     executable: git would skip it), foreign (another hook, a program or a text of any encoding, or a link to anything but
@@ -123,7 +131,7 @@ def plan(repo: Path) -> Plan:
         current = f.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     except FileNotFoundError:
         if f.is_symlink():
-            return Plan(str(repo), f.as_posix(), "foreign", f"a link to {os.readlink(f)}, which is missing")
+            return Plan(str(repo), f.as_posix(), "foreign", f"a link to {_plain(os.readlink(f))}, which is missing")
         return Plan(str(repo), f.as_posix(), "write")
     except OSError as exc:
         return Plan(str(repo), f.as_posix(), "error", error=f"{f.as_posix()}: {exc}")
@@ -134,7 +142,7 @@ def plan(repo: Path) -> Plan:
         return Plan(str(repo), f.as_posix(), "ok")
     if f.is_symlink():
         what = "an older hook of the brain's" if current != HOOK else "the brain's hook, not executable"
-        return Plan(str(repo), f.as_posix(), "foreign", f"a link to {os.readlink(f)}, {what}")
+        return Plan(str(repo), f.as_posix(), "foreign", f"a link to {_plain(os.readlink(f))}, {what}")
     return Plan(str(repo), f.as_posix(), "update")
 
 

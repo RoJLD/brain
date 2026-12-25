@@ -1229,6 +1229,7 @@ def test_hooks_that_do_not_read_are_said_and_never_written_over(box):
 @pytest.mark.parametrize("old", [True, False], ids=["older", "missing"])
 def test_a_hook_that_is_a_link_is_said_as_it_is_and_a_dead_one_is_to_do(box, old):
     """git runs nothing for a link that leads nowhere: « keeps its own pre-push hook » and done were said."""
+    import shlex
     from brain import prepush
     run_apply(box)
     f, target = hook(box["repos"] / "lab"), box["tmp"] / "dotfiles-pre-push"
@@ -1248,9 +1249,19 @@ def test_a_hook_that_is_a_link_is_said_as_it_is_and_a_dead_one_is_to_do(box, old
         assert s.state == "done" and "an older hook of the brain's" in s.line, s.line
         return
     assert (s.who, s.state) == ("owner", "todo") and "lab: no hook runs there" in s.line, s.line
-    assert s.commands[0] == f"rm {f}" and s.commands[1].endswith("--apply")
-    f.unlink()          # the first line; the second is the brain's
-    assert run_apply(box)[1]["clones"].state == "done" and f.is_file()
+    second = hook(box["repos"] / "engine")
+    for links in ([f], [f, second]):    # a line for each: PowerShell's rm takes one path
+        if second in links:
+            second.unlink()
+            second.symlink_to(target)
+        *out, last = [shlex.split(x) for x in launch._clones(ctx(box)).commands]
+        assert [w[0] for w in out] == ["rm"] * len(links) and all(len(w) == 2 for w in out), out
+        # the same folder, whatever the spelling: git may write a short Windows name in full
+        assert all(Path(w[1]).name == x.name and Path(w[1]).parent.samefile(x.parent) for w, x in zip(out, links))
+        assert last[-1] == "--apply" and last.count("--repo") == len(links), last
+    f.unlink()          # the lines that are the owner's; the last is the brain's
+    second.unlink()
+    assert run_apply(box)[1]["clones"].state == "done" and f.is_file() and second.is_file()
 
 
 @pytest.mark.parametrize("where", ["global", "repo", "off"])
