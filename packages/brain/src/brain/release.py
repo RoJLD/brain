@@ -25,9 +25,10 @@ shell: a theme with quotes, ``$`` or ``%`` reaches the script as typed.
 ``--write`` writes its files, in a branch of that brain (refused on its default branch: origin/HEAD, else asked of
 the remote, and main or master). The brain is ``--planning``, else ``--root``, else the checkout holding the current
 folder (a pin branch's worktree), else the personal brain. The shim is written first, then ``config.json``, each
-atomically, each said as it is written: a failure between them is told, and a rerun plans what is left.
+atomically, each said as it is written: a failure between them is told, and a rerun plans what is left. The steps
+after them (the features' statuses, the ADR and journal skeletons, ``brain sync``) are :mod:`brain.pinpass`'s.
 
-- **pin**: ``config.json`` ``engine.pin`` moved to the tag (brain.update.rewrite_json: its keys, order, indent, line
+- **pin**: ``config.json`` ``engine.pin`` moved to the tag (brain.update.rewrite_json: its keys, order, layout, line
   endings and BOM kept); a tag before the pin is refused (a rollback is the owner's: docs/release.md « Rollback »);
 - **stores**: for a brain that declares ``classes:``, the engine stores it leaves at their default
   (``brain classes --suggest``'s lines), added to ``classes.stores`` in the same write; they are this engine's, so the
@@ -40,7 +41,7 @@ atomically, each said as it is written: a failure between them is told, and a re
 - **waiting**: the brain's open PRs (``gh pr list``) whose title or body names the version: the lot PRs that waited
   for the tag.
 
-Then by hand: ``brain sync`` with the new engine, the ADR, the journal, the PR.
+Then by hand: the Upgrade steps, what the skeletons leave TODO, the PR.
 """
 
 from __future__ import annotations
@@ -98,6 +99,7 @@ class Step:
     state: str = "todo"               # todo, same, skip
     argv: list[str] = field(default_factory=list)   # the program a --write runs ([] for the file edits)
     edits: list[Edit] = field(default_factory=list)
+    call: Callable[[], str] | None = None           # what a --write calls here instead (ValueError or OSError: failed)
 
 
 def current_version(repo: Path) -> str:
@@ -197,17 +199,44 @@ def plan(repo: Path, version: str, theme: str, *, planning: Path | None = None, 
     return prev, steps
 
 
-def _run(argv: list[str], repo: Path, runner: Runner) -> tuple[int, str]:
-    r = runner(argv, cwd=str(repo), capture_output=True, text=True, encoding="utf-8", errors="replace")
+def _run(argv: list[str], repo: Path, runner: Runner, env: dict | None = None) -> tuple[int, str]:
+    r = runner(argv, cwd=str(repo), capture_output=True, text=True, encoding="utf-8", errors="replace",
+               **({"env": env} if env else {}))
     return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
 
 
-def apply(repo: Path, steps: list[Step], runner: Runner = subprocess.run) -> list[dict]:
-    """Each step run in order; the first that fails stops the rest (they are said, not run)."""
-    out, failed = [], False
+def _called(call: Callable[[], str]) -> dict:
+    try:
+        return {"outcome": "done", "output": call()}
+    except (ValueError, OSError) as exc:
+        return {"outcome": "failed", "output": str(exc)}
+
+
+class _Rows(list):
+    """The outcomes, each also given to ``say`` as its step ends."""
+
+    def __init__(self, say: Callable[[dict], object] | None):
+        super().__init__()
+        self.say = say
+
+    def append(self, row: dict) -> None:
+        super().append(row)
+        if self.say:
+            self.say(row)
+
+
+def apply(repo: Path, steps: list[Step], runner: Runner = subprocess.run, *, env: dict | None = None,
+          say: Callable[[dict], object] | None = None) -> list[dict]:
+    """Each step run in order; the first that fails stops the rest (they are said, not run). ``env``: the programs'
+    environment, this one when None; ``say`` is given each outcome as its step ends."""
+    out, failed = _Rows(say), False
     for st in steps:
         if failed or st.state != "todo":
             out.append({"step": st.name, "outcome": "not run" if failed and st.state == "todo" else st.state})
+            continue
+        if st.call:
+            out.append({"step": st.name, **_called(st.call)})
+            failed = out[-1]["outcome"] != "done"
             continue
         if st.edits:
             for e in st.edits:
@@ -215,9 +244,9 @@ def apply(repo: Path, steps: list[Step], runner: Runner = subprocess.run) -> lis
                     fh.write(e.text)
             out.append({"step": st.name, "outcome": "done"})
             continue
-        code, text = _run(st.argv, repo, runner)
+        code, text = _run(st.argv, repo, runner, env)
         out.append({"step": st.name, "outcome": "done" if code == 0 else f"failed (exit {code})",
-                    "output": text[-1500:]})
+                    "output": text if say and code == 0 else text[-1500:]})   # said: its warnings are looked for
         if st.name == "check" and code == 0:
             pcode, ptext = _run([*st.argv, "--preview"], repo, runner)
             out.append({"step": "preview", "outcome": "done" if pcode == 0 else f"failed (exit {pcode})",
@@ -285,11 +314,11 @@ TAG = re.compile(r"v\d+\.\d+\.\d+")
 SHIM = "plugins/{plugin}/brain/__init__.py"
 SHIM_PIN = re.compile(r'^(PIN = ")([^"]*)(")', re.M)
 DEFAULT_BRANCHES = {"main", "master"}
-PIN_BY_HAND = ["brain sync with the new engine (a venv at the tag: sync refuses another engine than the pin), in this "
-               "branch, so the hooks it renders go in the same PR",
-               "the Upgrade steps listed above that name config.json, then the ADR of the pin (brain adr new) and the "
-               "journal entry (brain journal add); then the pin PR, merged after its checks (docs/release.md, « 4. "
-               "The pin and the machines »)"]
+PIN_BY_HAND = ["the Upgrade steps listed above that name config.json, then the same command again: it renders what they "
+               "move (with the tag's engine, a venv at the tag: brain sync refuses another than the pin)",
+               "the TODO of the pin's ADR and journal entry (a step skipped above: brain adr new, brain journal add), "
+               "and the features' statuses read again; then the pin PR, merged after its checks (docs/release.md, "
+               "« 4. The pin and the machines »)"]
 
 
 @dataclass
@@ -298,6 +327,10 @@ class PinPlan:
     file: Path                                      # the planning brain's config.json
     prev: str                                       # the pin it holds
     tag: str
+    repo: str = ""                                  # the engine's repo, owner/name
+    base: str = ""                                  # the pin this branch moves from: prev, or once config.json is at
+    #                                                 the tag the default branch's ('' when it cannot be read)
+    lines: list[str] | None = None                  # the CHANGELOG's sections after base (None: not read)
     stores: dict = field(default_factory=dict)      # the classes.stores lines to add
     stores_note: str = ""                           # why none is added, when that is not "none missing"
     shim: Path | None = None                        # the shim whose PIN line moves (None: none, or at the tag)
@@ -326,17 +359,31 @@ def pin_plan(root: Path, tag: str, *, opener=None, runner: Runner = subprocess.r
     if update.version_of(tag) < update.version_of(prev):
         raise ReleaseError(f"{tag} is before the pin {prev}: a rollback is the owner's, by hand "
                            "(docs/release.md#rollback)")
-    p = PinPlan(root=cfg.root, file=cfg.file, prev=prev, tag=tag, engine=__version__)
+    repo = eng.get("repo") if isinstance(eng.get("repo"), str) else update.ENGINE_REPO
+    p = PinPlan(root=cfg.root, file=cfg.file, prev=prev, tag=tag, repo=repo, engine=__version__)
     p.stores, p.stores_note = _missing_stores(cfg)
     _shim(p, cfg)
-    repo = eng.get("repo") if isinstance(eng.get("repo"), str) else update.ENGINE_REPO
-    lines = update.changelog(repo, tag, prev, opener=opener) if update.version_of(tag) > update.version_of(prev) else []
-    if lines is None:
+    p.base = prev if prev != tag else _left_pin(cfg.root, runner)
+    old = update.version_of(p.base)
+    p.lines = update.changelog(repo, tag, p.base, opener=opener) if old and update.version_of(tag) > old else []
+    if p.lines is None:
         p.upgrade_note = f"the CHANGELOG at {tag} could not be read: read its Upgrade section by hand"
     else:
-        p.upgrade = config_steps(lines)
+        p.upgrade = config_steps(p.lines)
     p.waiting, p.waiting_note = waiting_prs(cfg.root, tag, runner)
     return p
+
+
+def _left_pin(root: Path, runner: Runner) -> str:
+    """The pin the branch moves from once its config.json is at the tag (an interrupted run, or a second one): the
+    default branch's, as last fetched, else HEAD's; '' when git reads none."""
+    from . import releaseapply, releasestatus
+    default = releasestatus._local_default(root, runner) or "main"
+    for ref in dict.fromkeys((f"origin/{default}", default, "main", "master", "HEAD")):
+        pin = releaseapply._head_pin(root, runner, ref)
+        if pin is not None:
+            return pin
+    return ""
 
 
 def _config_of(root: Path):
@@ -542,8 +589,10 @@ def pin_lines(p: PinPlan) -> list[str]:
     return out
 
 
-def _pin_data(p: PinPlan) -> dict:
-    return {"root": str(p.root), "pin": p.prev, "tag": p.tag, "stores": p.stores, "stores_note": p.stores_note,
+def _pin_data(p: PinPlan, steps: list[Step]) -> dict:
+    return {"root": str(p.root), "pin": p.prev, "tag": p.tag, "base": p.base,
+            "steps": [{"step": s.name, "state": s.state, "line": s.line} for s in steps],
+            "stores": p.stores, "stores_note": p.stores_note,
             "shim": p.shim_line, "upgrade": p.upgrade, "upgrade_note": p.upgrade_note, "waiting": p.waiting,
             "waiting_note": p.waiting_note, "engine": p.engine}
 
@@ -564,27 +613,33 @@ def planning_root(args, cwd: Path | None = None) -> Path | None:
 
 
 def main_pin(args) -> int:
+    from . import pinpass
     root = planning_root(args)
     try:
         if root is None:
             raise ReleaseError("no planning brain: --planning names it (or --root, or a personal brain)")
         p = pin_plan(root, args.tag)
+        steps = pinpass.steps(p)
         if args.json:   # the plan as data: nothing written
-            print(json.dumps(_pin_data(p), indent=2))
+            print(json.dumps(_pin_data(p, steps), indent=2))
             return 0
-        branch = pin_branch(p.root) if args.write and p.writes() else ""
+        todo = p.writes() or any(st.state == "todo" for st in steps)
+        branch = pin_branch(p.root) if args.write and todo else ""
     except (ReleaseError, OSError) as exc:
         print(f"brain release pin: {exc}", file=sys.stderr)
         return 2
-    print("\n".join(pin_lines(p)))
-    if args.write and p.writes():
+    print("\n".join([*pin_lines(p), *(st.line for st in steps), *filter(None, [pinpass.resumed(p, steps)])]))
+    code = 0
+    if args.write and todo:
         try:
             pin_write(p, say=print)
+            code = pinpass.run(p, steps)
             print(f"branch   {branch}: commit them with the rest of the pin PR")
         except (ValueError, OSError) as exc:
             print(f"brain release pin: {exc}", file=sys.stderr)
             return 1
     elif not args.write:
-        print("plan only: --write writes config.json and the shim, in a pin branch of the planning brain")
+        print("plan only: --write writes config.json and the shim, then runs the steps in this order, in a pin branch of "
+              "the planning brain")
     print("\n".join(f"by hand  {x}" for x in PIN_BY_HAND))
-    return 0
+    return code

@@ -418,7 +418,23 @@ steps for that version; in general:
   the engine stores its `classes:` block leaves at their default added there (`brain classes --suggest`'s lines, the
   running engine's), the adapter plugin's shim `PIN` line when the brain keeps one; it lists the tag's Upgrade steps
   since the pin that name `config.json` (read from the code host; the standard install step aside), to make by hand, and the brain's open PRs whose title
-  or body names the version (the lot PRs that waited for the tag). `brain sync`, the ADR and the journal stay by hand.
+  or body names the version (the lot PRs that waited for the tag). `--write` then runs the rest of the pin PR's
+  mechanical part (wi-brain-pin-pr-one-pass, `brain.pinpass`), in this order, stopping at the first step that fails:
+
+  | Step | What it writes | Done when |
+  |---|---|---|
+  | features | the statuses the CHANGELOG's sections after the old pin give: a feature whose delivering items they name is `have` once all its items are done, `partial` while one is left; a status written there (`feat-x: have`) as it is. Never lowered, never a `no`, only a feature the engine's repo delivers; what is named and not moved is listed with why | the pin's record is written |
+  | adr | « Engine pinned at vX.Y.Z »: the facts filled, the why, the revisit and the target compatibility TODO | an ADR's title says « pinned at vX.Y.Z » |
+  | journal | its entry under the same title, with the Upgrade steps to make; what the owner runs next TODO | an entry's title says it |
+  | sync | `brain sync --offline`: the plugins, the agents' files, the views, `FEATURES.md`, `docs/reference/` once the brain keeps it | run each time (it writes only what moved) |
+
+  An interrupted run resumes by the same command: each step reads on disk whether it is done (nothing else is
+  recorded), the plan says `resume   from <step>`, a failed run `stopped  at <step>`, and the old pin is then read on
+  the default branch as last fetched. Keep « pinned at vX.Y.Z » in the two titles, else the next run writes them again.
+  Run it with the tag's engine: `brain sync` refuses another, so an older engine writes the pin and the records, stops
+  at sync, and the tag's resumes there. A status the review lowers after the records stands. By hand: the
+  Upgrade steps that name `config.json` (then the command again, to render what they move), the TODOs, the statuses
+  read again, the commits, the PR.
 - **Each install verifies the tag** first, against the brain's `allowed_signers`: `verify   vX.Y.Z: signed by <you>`
   in the plan of `brain update` and of the installer, else why not; with `engine.verify_tags` on, an unsigned tag is
   refused there, and so is a rollback to one (every tag up to v0.3.1): turn it off first to roll back. The check runs

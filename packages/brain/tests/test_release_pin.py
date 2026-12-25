@@ -77,6 +77,8 @@ def _opener(url, timeout):
 
 def _gh(prs):
     def run(argv, **kw):
+        if argv[0] == "git":   # a brain outside git: no default branch to read the old pin from
+            return subprocess.CompletedProcess(argv, 128, "", "not a git repository")
         assert argv[:3] == ["gh", "pr", "list"]
         return subprocess.CompletedProcess(argv, 0, json.dumps(prs), "")
     return run
