@@ -316,3 +316,64 @@ def test_a_new_account_keeps_the_machines_median_session(project, box):
     note(box, *OLD, *NEW)
     live = quota.run(led, [project], NOW, plans=PLANS)["live"]
     assert live["median_session_usd"] == 30.0 and live["sessions"] == 1 and live["left_usd"] == 26.0
+
+
+# --- the second review's cases ---
+
+def bare(at, pct, resets=NEW_RESET, window="week"):
+    return {**reading(at, pct, resets), "window": window}
+
+
+def test_a_forecast_with_no_conversion_keeps_the_readings_time(box):
+    """Its percent is the reading's: the pace runs from the reading, not from the forecast."""
+    own = reading("2026-11-06T05:05:00Z", 94.0, NEW_RESET, "new")
+    rows = [sess("s-x", "2026-11-05T01:00", 29, 30.0), sess("s-old", "2026-11-04T01:00", 1, 2.0, "old")]
+    fc = fc_of(rows, [*(bare(f"2026-11-06T0{h}:00:00Z", 80.0 + 3 * h) for h in (1, 2, 3, 4)), own], "new")
+    assert fc["conversion"] is None and fc["guard"]["near"]
+    week = figures(box, own, {**fc, "now": "2026-11-06T05:55:00Z"})["windows"]["week"]
+    assert week["at"] == "2026-11-06T05:05:00Z" and week["pct"] > 95.0
+
+
+def test_unnamed_readings_of_the_weeks_before_still_bound_the_guard(box):
+    own = reading("2026-11-06T05:30:00Z", 90.0, NEW_RESET, "new")
+    before = [bare(f"2026-10-30T0{h}:00:00Z", 40.0 + h, "2026-11-02T12:00:00Z") for h in (1, 2, 3)]
+    rows = [sess("s-x", "2026-10-28T01:00", 40, 30.0), sess("s-new", "2026-11-06T01:00", 5, 20.0, "new")]
+    assert figures(box, own, fc_of(rows, [*before, *OLD[:1], own], "new"))["usd_per_pct"] > 0
+    off = [{**r, "resets": "2026-11-03T12:00:00Z"} for r in before]   # another day of the week: another account's
+    assert figures(box, own, fc_of(rows, [*off, *OLD[:1], own], "new"))["usd_per_pct"] is None
+
+
+@pytest.mark.parametrize("who", ["new", "old"])
+def test_a_5h_forecast_leaves_the_guard_the_weeks_figures(box, who):
+    five = [{**reading(f"2026-11-06T0{h}:00:00Z", 10.0 * h, "2026-11-06T06:30:00Z", who), "window": "5h"}
+            for h in (3, 4, 5)]
+    week, five_h = fc_of(ROWS, [*OLD, *LATE, *five], who), fc_of(ROWS, [*OLD, *LATE, *five], who, window="5h")
+    assert five_h["guard"]["strict"] == week["guard"]["strict"]
+    q = figures(box, bare("2026-11-06T05:30:00Z", 70.0), five_h)
+    assert q["figures"] == week["guard"]["strict"]
+    mine = figures(box, reading("2026-11-06T05:30:00Z", 70.0, NEW_RESET, "new"), fc_of(
+        ROWS, [*OLD, *LATE, *five], "new", window="5h"))
+    assert mine["usd_per_pct"] == pytest.approx(10.0)   # the week's, never the 5-hour window's
+
+
+def test_a_5h_pace_with_no_weekly_conversion_never_reads_lower(box):
+    """No weekly conversion at all: the pooled rates of the 5-hour window bound the guard, as with one account."""
+    five = [{**reading(f"2026-11-06T0{h}:00:00Z", 10.0 * h, "2026-11-06T06:30:00Z", "idle"), "window": "5h"}
+            for h in (3, 4, 5)]
+    rows = [sess("s-b", "2026-11-05T05:00", 25, 100.0, "busy"), sess("s-i", "2026-11-04T05:00", 5, 20.0, "idle")]
+    q = figures(box, bare("2026-11-06T05:05:00Z", 93.0), fc_of(rows, five, "idle", window="5h"))
+    assert q["windows"]["week"]["pct"] > 95.0 and wavegate.inputs(q)["pct_h"] is None
+
+
+def test_an_unnamed_reading_is_the_percent_when_the_account_has_none_this_week():
+    before = [reading(f"2026-11-02T0{h}:00:00Z", 10.0 * h, "2026-11-02T12:00:00Z", "new") for h in (6, 7, 8)]
+    rows = [*ROWS, sess("s-n0", "2026-11-02T01:00", 8, 50.0, "new")]
+    for own in (before, before[:1]):   # converted, then too few to convert
+        fc = fc_of(rows, [*OLD, *own, bare("2026-11-06T05:30:00Z", 92.0)], "new")
+        assert fc["pct_now"] >= 92.0 and fc["level"] != "room" and fc["estimated"] is False
+
+
+def test_an_unnamed_5h_reading_is_not_dropped_in_silence():
+    fc = fc_of(ROWS, [*OLD, *NEW, bare("2026-11-06T05:30:00Z", 95.0, "2026-11-06T08:00:00Z", "5h")], "new")
+    assert fc["window_5h"]["read_pct"] == 95.0 and "the 5h window is about" in fc["advice"]
+    assert "a reading with no account" in "\n".join(quota.render(fc))

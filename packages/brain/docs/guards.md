@@ -1288,7 +1288,7 @@ the digest's and the forecast's history and the changed-items reader all read gi
   account, only if it is not lower than the reading. On a machine that names several accounts, its $ per % and its pace
   are read alike: for a reading of another account, or when one names none, the strictest known (the lowest $ per %, the
   highest pace) count instead, so an account not known never loosens a threshold. An account with too few readings of
-  its own, and none unnamed in its window, has no $ per %: `sessions` is then the configured cap alone;
+  its own, counting those that name none and reset with it, has no $ per %: `sessions` is then the configured cap alone;
 - the sessions: the desktop app's session files (`%LOCALAPPDATA%/Claude-Data/*/claude-code-sessions`, read only),
   else the session records `<BRAIN_HOME>/sessions/*.json`;
 - the machine's two memory measures: its committed memory (Windows: what it promised, RAM plus page file, in % of its

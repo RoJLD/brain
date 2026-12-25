@@ -106,8 +106,8 @@ def inputs(q: dict) -> dict:
                 and abs(s_resets - governor._dt(week["resets"])) < timedelta(minutes=5))
     pct_h = _field(status, "pace", "pct_h", 0)
     ppu = _field(status, "conversion", "pct_per_usd")
-    if q.get("figures"):   # rates of the reading's account, or the strictest known: whatever window the forecast is of
-        pct_h, ppu, same = q["figures"]["pct_h"], None, True
+    if q.get("figures"):   # the rates of the reading's account, or the strictest known: whichever week the forecast is of
+        pct_h, ppu, same = q["figures"]["pct_h"], None, status.get("window") == "week"
     return {"pct_h": pct_h if same else None,
             "pct_per_usd": ppu or (1 / q["usd_per_pct"] if q.get("usd_per_pct") else None),
             "median_session_usd": _field(status, "live", "median_session_usd")}

@@ -314,8 +314,8 @@ def _stands_in(status: dict, r: dict) -> bool:
 
 def _figures(status: dict, r: dict) -> dict | None:
     """{usd_per_pct, pct_h} (None when not known) for the reading ``r`` when the last forecast's machine names several
-    accounts (its ``guard`` figures, brain.quota): the forecast's own for a reading of its account, or those of its
-    window when that account has too few readings; for any other reading the strictest known, so that neither another
+    accounts (its ``guard`` figures, brain.quota): a weekly forecast's own for a reading of its account, or those with
+    the unnamed readings that reset with it when that account has too few; for any other reading the strictest known, so that neither another
     account's forecast nor one of no known account loosens a cap. None with one account: the forecast is read as is."""
     guard = status.get("guard")
     if not isinstance(guard, dict):
@@ -324,7 +324,7 @@ def _figures(status: dict, r: dict) -> dict | None:
            "pct_h": (status.get("pace") or {}).get("pct_h")}
     if not (status.get("account") and status["account"] == r.get("account")):
         own = guard.get("strict")
-    elif not own["usd_per_pct"]:
+    elif status.get("window") != "week" or not own["usd_per_pct"]:
         own = guard.get("near")
     own = own if isinstance(own, dict) else {}
     return {k: float(v) if isinstance(v := own.get(k), (int, float)) and not isinstance(v, bool) and v >= least else None
@@ -367,7 +367,10 @@ def quota_now(now: datetime, lim: dict) -> dict:
             s_at, s_resets = _dt(status.get("now")), _dt(status.get("resets"))
             if s_at and s_resets and s_resets > now and s_at > at and abs(s_resets - _dt(r["resets"])) < \
                     timedelta(minutes=5) and _stands_in(status, r):
-                pct, at, how = float(status["pct_now"]), s_at, "forecast"
+                if isinstance(status.get("guard"), dict) and not status.get("conversion"):
+                    pct = max(pct, float(status["pct_now"]))   # nothing converted since: the pace runs from the reading
+                else:
+                    pct, at, how = float(status["pct_now"]), s_at, "forecast"
         base = pct   # as read at ``at``, before the pace: brain.wavegate projects from it
         pace = (status.get("pace") or {}).get("pct_h") if w == "week" else None
         figures = _figures(status, r) if w == "week" else None
