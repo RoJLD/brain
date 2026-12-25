@@ -1,0 +1,32 @@
+{
+ "blob": [],
+ "blob free": [
+  "--apply",
+  "--project"
+ ],
+ "blob get": [
+  "--identity",
+  "--out",
+  "--project",
+  "<pointer>"
+ ],
+ "blob put": [
+  "--json",
+  "--pointer",
+  "--project",
+  "--replace",
+  "<files>",
+  "<store>"
+ ],
+ "blob send": [
+  "--json",
+  "--project"
+ ],
+ "blob status": [
+  "--json",
+  "--project"
+ ],
+ "blob verify": [
+  "--project"
+ ]
+}

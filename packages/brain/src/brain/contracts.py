@@ -406,6 +406,8 @@ def _registry() -> tuple[Contract, ...]:
                          "machines/<machine> (brain.msg/v1)"),
         Contract("allow-line", "format", "a line of the account's lift of the usage guard, streams/allow/owner.jsonl "
                  "on a machine's branch machines/<machine> (brain.allow/v1)", _allow_v, _allow_surface),
+        Contract("blob-pointer", "format", "a big file's pointer, a tracked *.blob.yaml, and the mark of its remote "
+                 "(brain.blob)", _blob_v, _blob_surface),
         Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
                  _schema_surface("docgraph"), "schemas/docgraph.schema.json"),
         Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),
@@ -463,6 +465,16 @@ def _registry() -> tuple[Contract, ...]:
             out.append(Contract(f"state-{f.id}", "format", f.where(), _migrated(f.id),
                                 lambda f=f: {"path": f.path, "reads": sorted(f.reads)}))
     return tuple(out)
+
+
+def _blob_v() -> int:
+    from . import blob
+    return blob.POINTER_V
+
+
+def _blob_surface() -> dict:
+    from . import blob
+    return {"keys": list(blob.POINTER_KEYS), "suffix": blob.SUFFIX, "backend": blob.BACKEND, "mark": blob.MARK}
 
 
 def _const_line(module: str, name: str) -> str:

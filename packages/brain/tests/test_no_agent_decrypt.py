@@ -72,6 +72,7 @@ def owner(tmp_path, monkeypatch):
 def test_the_registry_lists_every_decrypting_command():
     names = {g.name for g in DECRYPTING}
     assert {f"brain {w} {f}".strip() for w, f in VAULT_DECRYPTS.items()} <= names
+    assert "brain blob get" in names
     assert set(OTHERS) <= names | {"gpg --decrypt-files"}
     for g in DECRYPTING:   # refused always, as a key's gesture the owner can queue, a floor gesture of the catalogue
         assert g.guard == "always" and g.category == "keys", g.name
