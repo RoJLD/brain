@@ -94,17 +94,21 @@ def _merged_already(info: dict, lot: dict, run: LotRun, st: dict, runner: Runner
     if c is not None and c.rc != 0:
         return {"state": "merged", "why": f"{MERGED_ELSEWHERE} this lot (its head {head[:8]} is not in the lot's "
                                           "worktree)"}
+    return _lot_merged(info, run, st, "merged by the lot itself, against its brief")
+
+
+def _lot_merged(info: dict, run: LotRun, st: dict, why: str) -> dict:
+    """The gate's word on a PR the lot merged: ``why``, with its one-way-door check."""
     doors = one_way(info, run.one_way_door, st.get("hold") or [])
     files = info.get("files") or []
     if len(files) >= FILES_CUT:
         doors.append(f"{len(files)} files: gh may have cut the list, a one-way door cannot be ruled out")
     return {"state": "merged", "lot_merged": True, "doors": doors,
-            "why": "merged by the lot itself, against its brief" + (
-                ": a one-way door merged without the owner's word: " + "; ".join(doors) if doors else
-                " (no one-way door found)")}
+            "why": why + (": a one-way door merged without the owner's word: " + "; ".join(doors) if doors else
+                          " (no one-way door found)")}
 
 
-def merged_since(run: LotRun, since: str, known: set, runner: Runner) -> tuple[list[dict], str, str]:
+def merged_since(run: LotRun, st: dict, since: str, known: set, runner: Runner) -> tuple[list[dict], str, str]:
     """(the gate's rows of the pull requests of the lot's branch merged since ``since``, the night's start, but the
     ``known`` ones; why the night stops for them, '' when it does not; what to say of the lot). GitHub is asked, with
     the repo and the branch read before the first session (threat T45): a session can merge past the rules that deny it,
@@ -126,14 +130,11 @@ def merged_since(run: LotRun, since: str, known: set, runner: Runner) -> tuple[l
         key = (run.repo.lower(), x["number"])
         if key in known or str(x.get("mergedAt") or since) < since:   # both in UTC, to the second
             continue
-        doors = one_way(x, run.one_way_door)
         if key not in named:
             unsaid.append(f"{run.repo}#{x['number']}")
-        rows.append({"repo": named.get(key, run.repo), "number": x["number"], "state": "merged", "head": str(x.get("headRefOid") or ""),
-                     "lot_merged": True, "doors": doors,
-                     "why": "merged by the lot itself, against its brief" if key in named else
-                     "merged from the lot's branch during the night, and its result does not name it"})
-        rows[-1]["why"] += (": a one-way door merged without the owner's word: " + "; ".join(doors)) if doors else ""
+        rows.append({"repo": named.get(key, run.repo), "number": x["number"], "head": str(x.get("headRefOid") or ""),
+                     **_lot_merged(x, run, st, "merged by the lot itself, against its brief" if key in named else
+                                   "merged from the lot's branch during the night, and its result does not name it")})
     return rows, (f"{', '.join(unsaid)} merged from its branch, and its result does not name it" if unsaid else ""), ""
 
 
@@ -143,6 +144,8 @@ def _not_the_lots(info: dict, lot: dict, run: LotRun, runner: Runner) -> str:
     the same name, and its head a commit of that branch, made from where it was then (a session can fetch any
     commit)."""
     head = str(info.get("headRefOid") or "")
+    if run.moved:   # by a lot before it: whose commits its branch holds is not known
+        return "not known to be the lot's: its worktree changed between the night's start and its own"
     if head and head == run.base:
         return f"not the lot's: its head {head[:8]} was there before the lot started, nothing new to merge"
     if not run.repo or run.repo.lower() != str(info.get("repo") or "").lower():

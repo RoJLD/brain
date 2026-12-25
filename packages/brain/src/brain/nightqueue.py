@@ -647,6 +647,7 @@ class LotRun:
     branch: str = field(default="", repr=False)
     base: str = field(default="", repr=False)
     repo: str = field(default="", repr=False)
+    moved: bool = field(default=False, repr=False)   # those three changed between the night's start and its own
     prs: list[dict] = field(default_factory=list)
     one_way_door: bool = False
     note: str = ""
@@ -767,7 +768,9 @@ def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = defa
     s = _Session(lot, st, path, out_dir, runner, say)
     s.run.spend = spend if spend is not None else s.run.spend
     s.run.clock = clock
-    s.run.branch, s.run.base, s.run.repo = origins or _origins(s.cwd, runner)
+    here = _origins(s.cwd, runner)
+    s.run.branch, s.run.base, s.run.repo = origins or here
+    s.run.moved = bool(origins) and origins != here
     if live is not None:
         live["run"] = s.run
     argv = s.argv("--session-id", lot_prompt(lot, s.result))
@@ -948,7 +951,7 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
         if live.get("lot"):
             d["lots"].append(_in_flight(live, d["stop"]["detail"]))
         if live.get("run"):   # a second interrupt here ends the question, not the digest: written below
-            _merges_of(live["run"], d, d["lots"][-1], runner)
+            _merges_of(live["run"], st, d, d["lots"][-1], runner)
         raise
     finally:
         nightmark.the_run = False
@@ -983,15 +986,22 @@ def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
     return read
 
 
-def _merges_of(lr: LotRun, d: dict, rec: dict, runner: Runner) -> str:
+def _merges_of(lr: LotRun, st: dict, d: dict, rec: dict, runner: Runner) -> str:
     """The lot's row given the merged pull requests of its branch that no gate's row of the night has, as GitHub says
     them (brain.nightgate.merged_since), whatever the lot's result says and however it ended. Why the night stops for
     them ('' when it does not): one that the result does not name, or no answer from GitHub."""
     from . import nightgate
     rec.setdefault("gate", [])
-    known = {(str(g.get("repo")).lower(), g.get("number")) for r in [*d["lots"], rec] for g in r.get("gate") or []}
-    rows, unsaid, why = nightgate.merged_since(lr, str(d["started"]), known, runner)
-    rec["gate"] += rows
+
+    def key(g: dict) -> tuple:
+        return str(g.get("repo")).lower(), g.get("number")
+    # one held is not known as merged: this lot, or one after it, may have merged it since. One whose gate failed, or was
+    # cut, may be the night's own merge
+    known = {key(g) for r in [*d["lots"], rec] for g in r.get("gate") or []
+             if g.get("state") != "held" or g.get("why") == GATE_CUT}
+    rows, unsaid, why = nightgate.merged_since(lr, st, str(d["started"]), known, runner)
+    merged = {key(g) for g in rows}
+    rec["gate"] = [g for g in rec["gate"] if key(g) not in merged] + rows
     if why:
         rec["why"] = "; ".join(x for x in (rec.get("why"), why) if x)
     return unsaid
@@ -1024,7 +1034,7 @@ def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
             rec["gate"].append({**p, "state": "held", "why": GATE_CUT})   # what a run stopped in this gate leaves
             tick("")
             rec["gate"][-1] = nightgate.gate_pr(p, lot, lr, st, runner)
-    unsaid = _merges_of(lr, d, rec, runner)
+    unsaid = _merges_of(lr, st, d, rec, runner)
     d["stop"] = _stop_after(lot, lr, rec["gate"], unsaid) or d["stop"]
     return rec
 
