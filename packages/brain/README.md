@@ -2799,7 +2799,8 @@ prints this machine's seats and the session's (`--json`: `machine`, `file`, `sea
 set ACCOUNT [--harness H] [--provider P] [--plan LABEL] [--login cli|DIGEST] [--default] [--remove]` prints the plan, and `--apply` writes `machine.json` (every other key kept; refused when the
 file changed since the plan), the owner's gesture: refused from an agent's shell, it names the command to run in the
 owner's own terminal. A session record carries the seat (`seat`, with its `account`), a quota reading its `account`
-(`brain usage quota --observe`); a record or a reading from before seats reads as this machine's default seat.
+(`brain usage quota --observe`); a record or a reading from before seats reads as this machine's default seat
+(the quota forecast alone does not guess it, once the machine names several accounts).
 
 **The seat follows the Claude account in use** (wi-brain-seat-account-detect). A seat may keep its account's `login`, a
 sha256 of the account's id, never the id: comparing is all it is for. A session then takes the seat whose `login` is
@@ -3816,6 +3817,29 @@ Two of the PreToolUse hooks keep the owner's say over how sessions run (the runb
 The quota conversion (`brain usage quota`) is per plan: only the readings of the plan in force (config.json
 `usage.plans`) count, and until the plan has 3 converted readings it says "uncalibrated", does not convert the week and
 estimates the 5-hour window from its latest reading and the ledger's cost since.
+
+It is per account too (`wi-brain-quota-pools`, a first slice): the forecast, its conversion and its pace read the
+readings and the sessions of one account, the one of the session that runs it (its seat's, above). While one account
+is named on the machine, the figures are the same as before (two warnings may show: see the end). With several, an
+`account` line says what was set apart:
+
+- another account's readings and spending are left out, and an account with fewer than 3 converted readings says so: it
+  never borrows another's conversion, pace or reset (`--observe` without `--resets` neither);
+- a session whose account is not known (no session record names it, nor an entry of `usage.accounts` with a `since`)
+  counts in the percent and the pace, never in the conversion, and its cost is said; a reading beside more than a tenth
+  of such spending is not converted, nor a weekly one beside less than $100 of the account's own. A session still
+  labelled with the old account after a switch is left out: until its next record the percent now may read low, and the
+  percent per $, with the guard's cap, too strict;
+- a reading that names no account (one from before seats) is not converted, and said; in the account's own window, the
+  latest is the percent now when it is higher than the account's own;
+- when the session's own account is not known, every account counts, as before, and the line names them.
+
+The advice, which `brain status` and `brain wave plan` repeat, says whose forecast it is.
+
+A seat that keeps no `login` gives a new account the name of the default seat. The readings show it when two of them
+give two resets while a window still ran, or when the percent falls inside one window: a `windows` or a `fell` line
+and the advice say so, and the level stays as it is. `brain seat set ... --login` (above) tells the accounts apart
+from then on; the readings noted before keep their name. The forecasts of several machines are not summed yet.
 
 The token ledger (`brain usage`) reads each session's subagents and workflow agents with it
 (`<session>/subagents/agent-<id>.jsonl` and `<session>/subagents/workflows/<run>/agent-<id>.jsonl`): their cost is in
