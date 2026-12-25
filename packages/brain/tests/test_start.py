@@ -107,6 +107,24 @@ def test_the_plan_says_a_server_takes_a_limited_token_first(bare):
     assert [ln for ln in lines if ln in order] == order
 
 
+@pytest.mark.parametrize("args", [(), ("--apply",)])
+def test_the_usage_s_own_example_is_refused_before_anything_runs(bare, args):
+    r = bare.run("--repo", "OWNER/REPO", *args)
+    assert r.returncode == 2 and "in place of OWNER/REPO" in r.stderr and not bare.log.exists()
+
+
+def test_the_plan_says_that_gh_is_missing_and_has_no_home_install(bare):
+    """--apply stopped there, after a plan that said there was nothing to install."""
+    bare.preflight(END, 1)
+    (bare.bin / "gh").unlink()
+    out = bare.run("--repo", "ada/my-brain").stdout
+    said = next(ln for ln in out.splitlines() if "gh is missing" in ln)
+    assert "package manager" in said and out.index(said) < out.index("== Yours")
+    # its home install is among the lines to paste: nothing more to say
+    bare.preflight("== 2. In your home, no sudo: gh 1.2.3 ==\necho gh_1.2.3_linux_amd64.tar.gz\n\n" + END, 1)
+    assert "gh is missing" not in bare.run("--repo", "ada/my-brain").stdout
+
+
 def test_the_line_that_applies_is_this_run_s_own(bare):
     where = f"{bare.home}/it's my brain"
     out = bare.run("--repo", "ada/my-brain", "--personal", where, "--machine", "box1").stdout
