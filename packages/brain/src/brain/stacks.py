@@ -750,6 +750,11 @@ def hook_main(argv: list[str], stdin=None) -> int:
                 parts.append(f"The public and secrets guards refuse every git commit and git push: {why}")
         except Exception as exc:  # noqa: BLE001
             _log_error("guards-health", exc)
+        try:   # a Claude account no seat keeps (wi-brain-seat-account-detect)
+            from . import seat
+            parts.extend(f"brain seat: {said}" for said in seat.notice(os.environ))
+        except Exception as exc:  # noqa: BLE001
+            _log_error("seat-account", exc)
         try:
             parts.extend(hook_contract_notes())
         except Exception as exc:  # noqa: BLE001

@@ -76,7 +76,7 @@ class View:
 
     def kind(self, c: claims.Claim) -> str:
         """``mine`` (this session's), ``stale`` (its lease ran out) or ``held`` (another worker's, live)."""
-        if self.seat and self.session and c.seat == self.seat and c.session == self.session:
+        if self.seat and claims.own(c, self.seat, self.session):
             return "mine"
         return "stale" if c.stale(self.now) else "held"
 

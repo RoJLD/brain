@@ -548,11 +548,11 @@ def _over(session_id: str, now: float) -> tuple[str, set[str]]:
         str(r.get("task")) for r in recs if r.get("event") == "stopped" or r.get("event") == "started" and _lost(r)}
 
 
-def awaited(session_id: str, now: float | None = None) -> list[dict]:
+def awaited(session_id: str, now: float | None = None, most: int = WAIT_READ) -> list[dict]:
     """What the session's background tasks still run, the oldest first: [{task, kind, what, since, for_s}], and
     ``usual_s``, ``range_s`` and ``runs`` (the median, the shortest and longest, of how many) once a task of the same kind
     has completed in it. Read of a session whose turn has ended; [] without a transcript here, or when it was last
-    written over :data:`WAIT_S` ago."""
+    written over :data:`WAIT_S` ago. Its last ``most`` bytes are read: a task launched before them is not seen."""
     f = paths.find_transcript(session_id) if session_id else None
     try:
         if f is None or (time.time() if now is None else now) - f.stat().st_mtime > WAIT_S:
@@ -560,7 +560,7 @@ def awaited(session_id: str, now: float | None = None) -> list[dict]:
     except OSError:
         return []
     from . import sessionwork
-    every = runs(sessionwork.with_calls(sessionwork.lines_back(f, most=WAIT_READ), _MARKS))
+    every = runs(sessionwork.with_calls(sessionwork.lines_back(f, most=most), _MARKS))
     left = [r for r in every if not r["end"]]
     if left:
         since, gone = _over(session_id, time.time() if now is None else now)

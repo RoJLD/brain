@@ -58,10 +58,14 @@ def cmd_record_sr(args, root: Path) -> int:
     return 0
 
 
+def _imported(args) -> str:
+    return "dry run: would import" if args.dry_run else "imported"
+
+
 def cmd_record_ar(args, root: Path) -> int:
     if args.import_:
-        counts = records.import_ledger(root, ("ar",), args.session or "", args.since or "")
-        print(f"imported {counts['ar']} AR(s) from {paths.ledger_dir()}")
+        counts = records.import_ledger(root, ("ar",), args.session or "", args.since or "", args.dry_run)
+        print(f"{_imported(args)} {counts['ar']} AR(s) from {paths.ledger_dir()}")
         return 0
     if args.from_transcript or (args.session and not args.kind):
         path = _transcript_for(argparse.Namespace(transcript=args.from_transcript, session=args.session))
@@ -138,8 +142,8 @@ def cmd_record_ddr(args, root: Path) -> int:
         night = nightmark.refusal("brain record ddr --import")   # a captured decision may carry its answer
         if night:
             raise SystemExit(f"brain: {night}")
-        counts = records.import_ledger(root, ("ddr",), args.session or "", args.since or "")
-        print(f"imported {counts['ddr']} DDR(s) from {paths.ledger_dir()}")
+        counts = records.import_ledger(root, ("ddr",), args.session or "", args.since or "", args.dry_run)
+        print(f"{_imported(args)} {counts['ddr']} DDR(s) from {paths.ledger_dir()}")
         return 0
     now = args.at or _now()
     if args.id:  # stamp an existing DDR: answer, read, applied, archived
@@ -164,8 +168,10 @@ def cmd_record_ddr(args, root: Path) -> int:
         if args.archive:
             ddr["archived"] = {"at": now, "session": args.session or "unknown"}
             ddr["status"] = "archived"
-        out = records.write(root, "ddr", ddr, replace=True)
-        print(f"updated {out.relative_to(root).as_posix()} ({ddr['status']})")
+        out = records.write(root, "ddr", ddr, replace=True, dry_run=args.dry_run)
+        name = out.relative_to(root).as_posix()
+        print(f"dry run: {name} would be {ddr['status']}, nothing written" if args.dry_run else
+              f"updated {name} ({ddr['status']})")
         return 0
     if args.file:
         ddr = yaml.safe_load(Path(args.file).read_text(encoding="utf-8"))

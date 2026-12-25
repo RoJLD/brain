@@ -3,7 +3,9 @@
 kiosk whose items live in alpha's store, lab that is read only."""
 
 import json
+import os
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -187,6 +189,27 @@ def test_git_that_fails_leaves_the_items_open_and_is_said(brain, monkeypatch):
     assert any(e.startswith("alpha: the merges of alpha could not be read (git ") for e in d["errors"])
     monkeypatch.setattr(lots, "merged_of", lambda *a: ({"skipped": {"alpha": f"{closemerged.NO_LEDGER} at HEAD"}}, {}))
     assert data(brain)["errors"] == []   # a planning repo, left out by design
+
+
+def test_a_production_checkout_on_another_drive_is_said_and_the_others_are_read(brain, monkeypatch, capsys):
+    """On Windows os.path.relpath raises between a root on C: and a checkout on D:: brain next --all and --scope say
+    whose merged items were not read, and list every project."""
+    (brain / "projects.yaml").write_text(REGISTRY.replace("{root: .}", "{root: ., production: ../far}"),
+                                         encoding="utf-8")
+    relpath = os.path.relpath
+
+    def drives(path, *start):
+        if Path(path).name == "far":
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+        return relpath(path, *start)
+    monkeypatch.setattr(os.path, "relpath", drives)
+    d = data(brain)
+    assert d["errors"] == ["alpha: the merged items could not be read (path is on mount 'D:', start on mount 'C:')"]
+    rows = by(d["projects"], "project")
+    assert rows["alpha"]["open"] == 9 and rows["beta"]["open"] == 3
+    for argv in (["next", "--all"], ["next", "--scope", "global"]):
+        assert cli.main(argv) == 0, argv
+        assert "not read: alpha: the merged items could not be read (path is on mount 'D:'" in capsys.readouterr().out
 
 
 def test_an_item_another_worker_holds_is_claimed_and_claims_that_fail_are_said(brain, monkeypatch):

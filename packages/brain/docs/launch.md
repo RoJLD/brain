@@ -262,7 +262,7 @@ all, not even its plan (`unknown`): the owner guard cannot see what a declared c
 | `engine` | yours | the engine is not behind the brain's pin |
 | `hooks` | yours, the installer's `-Apply` | Claude Code holds the core plugin with its hooks |
 | `git` | yours | `user.name` and `user.email` are set |
-| `seat:<harness>` | yours, an account | `brain seat` declares one for the harness |
+| `seat:<harness>` | yours, an account | `brain seat` declares one for the harness, and, when the default seat keeps its Claude account (`--login`), the account in use here is one a seat keeps: this session's, else the `claude` CLI's login; the line says when it is another seat's than the default |
 | `topic` | yours, a key | a login shell, which is what a timer starts, finds the notification channel's variables set |
 | `profile`, `clones`, `schedules`, `install:<name>` | the brain's, `--apply` | the machine is as the recipe says; each checkout has the pre-push hook (below) |
 | `rules` | checked | the installed plugin's own SessionStart hook, run as Claude Code runs it, gives the brain's rules |

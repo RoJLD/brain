@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from . import defaults, graph, paths, schema, secretscan
+from . import defaults, graph, notes, paths, schema, secretscan
 
 RECORDS_DIR = "records"
 HEADERS = {
@@ -150,10 +150,10 @@ def append_ars(root: Path, ars: list[dict], have: set[str] | None = None) -> lis
     return written
 
 
-def write(root: Path, kind: str, rec: dict, replace: bool = False) -> Path | None:
+def write(root: Path, kind: str, rec: dict, replace: bool = False, dry_run: bool = False) -> Path | None:
     """Validate and write one record; None when an AR with that id is already there. A rewrite keeps the fields of
     the file it replaces that this engine does not know, and never replaces a record a newer brain wrote. A DDR is
-    refused under config.json engine.min (brain.skew.below_min)."""
+    refused under config.json engine.min (brain.skew.below_min). ``dry_run``: the same answer, nothing written."""
     if kind == "ddr":
         from . import skew
 
@@ -178,16 +178,19 @@ def write(root: Path, kind: str, rec: dict, replace: bool = False) -> Path | Non
                 rec, carry = keep_unknown(kind, old, rec)
     rec = validate(kind, rec, carry)
     path = record_path(root, kind, rec)
+    if kind == "ar" and rec["id"] in ar_ids(root):
+        return None
+    if kind != "ar" and path.exists() and not replace:
+        raise SystemExit(f"brain: {path.relative_to(root)} exists (use --replace to rewrite it)")
+    if dry_run:
+        return path
     path.parent.mkdir(parents=True, exist_ok=True)
     if kind == "ar":
-        if rec["id"] in ar_ids(root):
-            return None
         with open(path, "a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
         return path
-    if path.exists() and not replace:
-        raise SystemExit(f"brain: {path.relative_to(root)} exists (use --replace to rewrite it)")
-    path.write_text(HEADERS[kind] + _dump_yaml(rec), encoding="utf-8", newline="\n")
+    # a DDR there already is written in place: the mid-session hook takes a move into its folder for a new decision
+    notes.write(path, HEADERS[kind] + _dump_yaml(rec), in_place=kind == "ddr" and path.exists())
     return path
 
 
@@ -352,16 +355,18 @@ def ledger_records(kind: str, session: str = "", since: str = "") -> list[dict]:
     return out
 
 
-def import_ledger(root: Path, kinds=("ar", "ddr"), session: str = "", since: str = "") -> dict[str, int]:
+def import_ledger(root: Path, kinds=("ar", "ddr"), session: str = "", since: str = "",
+                  dry_run: bool = False) -> dict[str, int]:
+    """The ledger's records written to the repo; {kind: how many}. ``dry_run``: how many would be, nothing written."""
     counts = {}
     for kind in kinds:
-        n = 0
+        got: set[str] = set()   # the ids written, or that would be
         for rec in ledger_records(kind, session, since):
-            if kind == "ddr" and record_path(root, "ddr", rec).exists():
+            if kind == "ddr" and (record_path(root, "ddr", rec).exists() or rec["id"] in got):
                 continue
-            if write(root, kind, rec) is not None:
-                n += 1
-        counts[kind] = n
+            if write(root, kind, rec, dry_run=dry_run) is not None:
+                got.add(rec["id"])
+        counts[kind] = len(got)
     return counts
 
 

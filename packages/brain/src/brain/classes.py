@@ -281,8 +281,13 @@ APP_TEXT_KEYS = ("lastTurnReport", "pendingSystemReminder", "promptAppendSnapsho
                  "spawnSeed")
 APP_SESSION_KEYS = frozenset({"sessionId", "cliSessionId", "title", "createdAt", "lastActivityAt", "isArchived",
                               "completedTurns", "model", "effort", "branch", "lineageDetached", "spawnedFrom", "prs",
-                              "cwd"})
-APP_SPAWN_KEYS = frozenset({"sessionId", "taskId", "name", "sideSession"})
+                              "cwd", "autoArchiveExempt", "displayParentSessionId", "sshConfig"})
+APP_SPAWN_KEYS = frozenset({"sessionId", "taskId", "name", "sideSession", "userFork"})
+# Claude Code's own state file (wi-brain-seat-account-detect): brain.seat.cli_login reads the account's id of the CLI's
+# login, compares its digest, and keeps neither the id nor anything else; the rest names people, folders and servers.
+CLAUDE_STATE_TEXT_KEYS = ("emailAddress", "displayName", "fullName", "organizationName", "primaryApiKey",
+                          "customApiKeyResponses", "projects", "mcpServers")
+
 SOURCES = {
     "app-sessions": Source("$LOCALAPPDATA/Claude-Data/*/claude-code-sessions",
                            "the desktop app's metadata of each session: both ids, the parent, the dates, the state",
@@ -293,6 +298,11 @@ SOURCES = {
     "app-notes": Source("$LOCALAPPDATA/Claude-Data/*/side-session-notes",
                         "the notes a family of sessions shares: read whole by brain resume and the briefs, never "
                         "written"),
+    "claude-state": Source("~/.claude.json",
+                           "Claude Code's state file ($CLAUDE_CONFIG_DIR's when it is set): the account of the CLI's "
+                           "login, compared by its digest, never kept",
+                           frozenset({"oauthAccount"}), {"oauthAccount": frozenset({"accountUuid"})},
+                           CLAUDE_STATE_TEXT_KEYS),
 }
 
 

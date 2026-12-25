@@ -47,9 +47,10 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   without a name; brain handover root and a write into its file are the owner's); each one passes logged as
   decision allowed (asked at level ask) with its case. The desktop app's archive_session
   (wi-brain-coordinator-handover-no-prompt, archive) passes the guard's conditions only for a finished session the
-  caller started or its predecessor at a hand-over, with no child blocking, its PRs merged or closed and its folder
-  clean (logged with its case, child or predecessor); any other call, and an error, gets ask: the card no allow rule
-  lifts. Inside the conditions of both, the gesture's automation level decides (brain.automation.enforce: manual
+  caller started or its predecessor at a hand-over, with no child blocking, its PRs merged or closed and its worktree
+  clean (logged with its case, child or predecessor), and, under config.json automation.archive_scope chain, one a
+  coordinator the caller relieved started, when nothing of it is in doubt (case chain); any other call, and an error,
+  gets ask: the card no allow rule lifts. Inside the conditions of both, the gesture's automation level decides (brain.automation.enforce: manual
   refused, ask the guard's ask, auto allowed with no card). Both
   read the app's session files at the call, never the index's cache, and a session's write into those files, their
   folders, that cache or a transcript is refused (app_files); git runs on the target's folder with no program of its repo
@@ -1987,10 +1988,10 @@ def _coordinator(node: dict, titles: bool = False) -> bool:
                 titles and COORDINATOR_TITLE.match(str(node.get("title") or "")))
 
 
-def handover_note(host_id: str, now: float | None = None) -> Path | None:
+def handover_note(host_id: str, now: float | None = None, age_s: float = HANDOVER_NOTE_S) -> Path | None:
     """The session's hand-over note: a ``*.md`` (a regular file, no link) in <BRAIN_HOME>/handover/ written in the
-    last HANDOVER_NOTE_S whose first app id, in its opening (HANDOVER_HEAD characters), is the session's; None
-    without one. A note that names it after another id (its successor's, which names its predecessor) is not its own."""
+    last ``age_s`` (HANDOVER_NOTE_S) whose first app id, in its opening (HANDOVER_HEAD characters), is the session's;
+    None without one. A note that names it after another id (its successor's, which names its predecessor) is not its own."""
     import stat
     import time
 
@@ -2004,7 +2005,7 @@ def handover_note(host_id: str, now: float | None = None) -> Path | None:
     except OSError:
         return None
     for f, st in sorted(files, key=lambda x: -x[1].st_mtime):
-        if not stat.S_ISREG(st.st_mode) or not (-CLOCK_SKEW_S <= now - st.st_mtime <= HANDOVER_NOTE_S) or \
+        if not stat.S_ISREG(st.st_mode) or not (-CLOCK_SKEW_S <= now - st.st_mtime <= age_s) or \
                 st.st_size > HANDOVER_MAX:
             continue
         try:
@@ -2102,13 +2103,14 @@ def successors(caller: str, index: dict, meta, now: float | None = None) -> list
     return [h for h, m in sorted(index.items()) if m.get("parent") == caller and ok(meta(h))]
 
 
-def app_caller(payload: dict):
+def app_caller(payload: dict, unread: list[str] | None = None):
     """(the caller's app id, the app's index, its :func:`app_reader`, the caller's app file) for a hook's payload, else why not (a str): the
     app's files absent, the payload's transcript in none or in two of them, the environment's app id another, or the
     caller's own file unreadable or naming another transcript. Read from the desktop app's own files only, each parsed
-    now: never the index's cache (sessions.app_cache), which a session may write (review of the PR, F7)."""
+    now: never the index's cache (sessions.app_cache), which a session may write (review of the PR, F7). ``unread``
+    takes the names of the app's files that cannot be read (sessions.app_index)."""
     from . import sessions
-    index = sessions.app_index(cached=False)
+    index = sessions.app_index(cached=False, unread=unread)
     if index is None:
         return "the desktop app's session files are not on this machine"
     sid = str(payload.get("session_id") or "")
@@ -2127,7 +2129,8 @@ def app_caller(payload: dict):
 
 
 def remote_control(payload: dict, now: float | None = None) -> tuple[str | None, str]:
-    """(case, why) for a set_remote_control call: ``archive`` (off on a finished session the caller started),
+    """(case, why) for a set_remote_control call: ``archive`` (off on a finished session the caller started, or one
+    of the caller's chain that :func:`archive` would let it archive now),
     ``handover-on`` (on for the coordinator the caller started to succeed it) or ``handover-off`` (off on the caller
     itself at that handover, its successor detached), else None and why it is none of them. Read at zero token from
     the desktop app's own session files (brain.sessions.app_index and app_meta: who started whom, the names,
@@ -2141,8 +2144,8 @@ def remote_control(payload: dict, now: float | None = None) -> tuple[str | None,
     enabled, target = inp.get("enabled"), inp.get("session_id")
     if not isinstance(enabled, bool) or not isinstance(target, str) or not target.strip():
         return None, "its session_id or enabled cannot be read"
-    target = target.strip()
-    found = app_caller(payload)
+    target, unread = target.strip(), []
+    found = app_caller(payload, unread)
     if isinstance(found, str):
         return None, found
     caller, index, meta, me = found
@@ -2175,7 +2178,13 @@ def remote_control(payload: dict, now: float | None = None) -> tuple[str | None,
     if not node:
         return None, f"{json.dumps(target[:80], ensure_ascii=False)} is not in the desktop app's session files"
     if not mine(node):
-        return None, f"{target} was not started by this session"
+        why = f"{target} was not started by this session"
+        # off in the archive's scope, but only where the archive passes: a session keeps no way to turn it on again
+        if enabled or target == me.get("parent") or not chain_scope():
+            return None, why
+        left = _chain_why(caller, target, node, index, meta, unread) or _chain_left(target, node, index, meta, now)
+        return (None, f"{why}: {left}") if left else \
+            ("archive", f"off on {target}, a finished session a coordinator it relieved started, before archiving it")
     st = state(node)
     if enabled:
         if not _coordinator(node):
@@ -2216,7 +2225,16 @@ GH_TOTAL_S = 4   # every gh call of one archive_session together, at most, gate 
 GH_MARGIN_S = 1.0   # left to the guard before the archive call's soft deadline (DEADLINES: out of time, the card)
 GH_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$")   # owner/name as the app writes it, never an option
 ARCHIVE_BOUND = ("a finished session this one started, or its predecessor at a hand-over, with no child blocking, its "
-                 "PRs merged or closed and its folder clean")
+                 "PRs merged or closed and its worktree clean")
+CHAIN_BOUND = ("a finished session this one or a coordinator it relieved started, or its predecessor at a hand-over, "
+               "with no child blocking, its PRs merged or closed and its worktree clean")
+# The chain (config.json automation.archive_scope: chain; wi-brain-archive-auto-never-seen). What only holds a session
+# back reads wide: a coordinator's word anywhere in a name or a title (a lot about one gets the card).
+COORDINATOR_WORD = re.compile(r"(?i)coordinat(?:or|eur|rice|ion)|coordonnat")   # refusals only
+COORDINATOR_OPENS = re.compile(r"(?i)^\W*(?:(?:brain|the|le|la)\W+)?(?:coordinat(?:or|eur|rice|ion)|coordonnat)")
+CHAIN_MAX = 500   # the hand-overs read up a chain, at most
+OWNER_RECENT_S = 3600   # a session of the chain the owner wrote to this recently is theirs still: the card
+CHAIN_READ = 64 * 1024 * 1024   # a transcript of the chain is read whole for the tasks it awaits; one over this: the card
 GIT_SAFE = ("-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "submodule.recurse=false",
             "-c", f"core.hooksPath={os.devnull}")
 # What the target repo's own config may declare that runs a program during git status and that no -c switches off: a
@@ -2300,9 +2318,9 @@ def folder_why(cwd, deadline: float | None = None) -> str:
     (:func:`_git_timeout`: the archive case gives GIT_TOTAL_S to every folder together), and only once the repo's
     config declares no filter nor include and it has no submodule (:func:`_git_runs_why`)."""
     if not isinstance(cwd, str) or not cwd.strip():
-        return "its folder cannot be read from its app file"
+        return "its worktree cannot be read from its app file"
     if not os.path.isabs(cwd):
-        return f"its folder {json.dumps(cwd[:200], ensure_ascii=False)} is not an absolute path"
+        return f"its worktree {json.dumps(cwd[:200], ensure_ascii=False)} is not an absolute path"
     if not os.path.lexists(cwd):
         return ""
     if not os.path.isdir(cwd):
@@ -2351,17 +2369,21 @@ def _ignored_why(cwd: str, env: dict, deadline: float | None = None, safe: tuple
 def archive(payload: dict, now: float | None = None) -> tuple[str | None, str]:
     """(case, why) for an archive_session call: ``child`` (a finished session the caller started, not a coordinator)
     or ``predecessor`` (the Brain coordinator or chain root that started the caller, whose live detached coordinator
-    successor the caller is: brain handover check's predecessor line), else None and why it is neither. Both need the
+    successor the caller is: brain handover check's predecessor line) or, with config.json automation.archive_scope at
+    ``chain``, ``chain`` (a finished session, no coordinator, that a coordinator the caller relieved started:
+    :func:`relieved`), else None and why it is none of them. Each needs the
     target finished (idle or ended), none of its children blocking (each archived or detached: the app archives a
-    finished one with it), every PR of its app file merged or closed, and its folder clean or gone (:func:`folder_why`).
+    finished one with it), every PR of its app file merged or closed, and the worktrees the app may remove with it
+    (:func:`_removed_with`) clean or gone (:func:`folder_why`); ``chain`` also that nothing of it is in doubt, whether
+    the two gates are on or not (:func:`_chain_left`).
     Read from the desktop app's own files and git, as :func:`remote_control`; what cannot be read is no pass."""
     from . import sessions
     target = (payload.get("tool_input") or {}).get("session_id")
     if not isinstance(target, str) or not sessions.HOST_RE.match(target.strip()):
         return None, "its session_id is not another session's app id (local_<uuid>): a session's own archive is the " \
                      "owner's"
-    target = target.strip()
-    found = app_caller(payload)
+    target, unread = target.strip(), []
+    found = app_caller(payload, unread)
     if isinstance(found, str):
         return None, found
     caller, index, meta, _ = found
@@ -2372,24 +2394,38 @@ def archive(payload: dict, now: float | None = None) -> tuple[str | None, str]:
         return None, f"{target} is not in the desktop app's session files"
     if node.get("archived"):
         return None, f"{target} is archived already"
-    case, why = _archive_family(caller, target, node, index, meta, now)
+    case, why = _archive_family(caller, target, node, index, meta, now, unread)
     if case:
-        why = _archive_left(target, node, index, meta, now)
+        why = (_chain_left if case == "chain" else _archive_left)(target, node, index, meta, now)
     if not case or why:
         return None, why
-    what = "a finished session it started" if case == "child" else "its predecessor, at the hand-over"
-    return case, f"{target}, {what}: no child blocking, its PRs merged or closed, its folder clean or gone"
+    what = {"child": "a finished session it started", "predecessor": "its predecessor, at the hand-over",
+            "chain": "a finished session a coordinator it relieved started"}[case]
+    return case, (f"{target}, {what}: no child blocking, its PRs merged or closed, its worktree clean or gone"
+                  f"{_passed_over(target)}")
 
 
-def _archive_family(caller: str, target: str, node: dict, index: dict, meta, now) -> tuple[str | None, str]:
-    """(``child`` or ``predecessor``, '') when ``target`` (its app file ``node``) is of the caller's family, else
-    (None, why not)."""
+def _passed_over(target: str) -> str:
+    """The real question the archive gate let pass because the archive was its wrap-up's one button (brain.asks,
+    ``offer``), for the ledger's row; '' when there is none, or the gate is off and read nothing."""
+    ask = _ask_of(target) if archive_waits_on() else None
+    return f"; its wrap-up asked « {ask['text']} » above its archive button, unanswered" if ask and ask.get("offer") \
+        else ""
+
+
+def _archive_family(caller: str, target: str, node: dict, index: dict, meta, now, unread) -> tuple[str | None, str]:
+    """(``child``, ``predecessor`` or ``chain``, '') when ``target`` (its app file ``node``) is of the caller's family,
+    else (None, why not)."""
     if node.get("parent") == caller:
         if _coordinator(node, titles=True):
             return None, f"{target} is a coordinator: its own successor archives it at the hand-over"
         return "child", ""
     if target != meta(caller).get("parent"):
-        return None, f"{target} was not started by this session, nor is it the coordinator that started it"
+        why = f"{target} was not started by this session, nor is it the coordinator that started it"
+        if not chain_scope():
+            return None, why
+        held = _chain_why(caller, target, node, index, meta, unread)
+        return (None, f"{why}, nor of its chain: {held}") if held else ("chain", "")
     if not (_coordinator(node) or chain_root(target, node)):
         return None, (f"{target}, which started this session, is not a Brain coordinator (the name its starter gave "
                       "it) nor a chain root the owner marked")
@@ -2402,9 +2438,157 @@ def _archive_family(caller: str, target: str, node: dict, index: dict, meta, now
     return "predecessor", ""
 
 
+def chain_scope() -> bool:
+    """Whether config.json's automation.archive_scope is ``chain`` (brain.automation.archive_scope, which never raises
+    and reads the narrowest scope where it cannot read)."""
+    return automation.archive_scope() == "chain"
+
+
+def _may_coordinate(m: dict) -> bool:
+    """Whether a session may be a coordinator, for a refusal only: by its name, or by a name or a title that opens as
+    one's. A fork of the owner's is a copy, not one a coordinator started."""
+    return not m.get("fork") and (_coordinator(m, titles=True) or
+                                  any(COORDINATOR_OPENS.match(str(m.get(k) or "")) for k in ("name", "title")))
+
+
+def _says_coordinator(m: dict) -> bool:
+    """Whether a session's name or title holds a coordinator's word anywhere, for a refusal only."""
+    return any(COORDINATOR_WORD.search(str(m.get(k) or "")) for k in ("name", "title"))
+
+
+def relieved(caller: str, meta, index: dict) -> tuple[list[str], str]:
+    """(the coordinators ``caller`` relieved, its predecessor first, up through any number of hand-overs; why the walk
+    stops after the last). Read in the desktop app's own files alone, never in a note, which a session writes. A
+    successor is a coordinator by name (given by its starter), detached, no fork of the owner's, and the only
+    coordinator its starter started: of two, one may be another area's, and no file says which (of one detached, the
+    word anywhere in its name or title is enough: another area names its own as it likes). Its starter is a
+    coordinator by name or a chain root, and archived: a live one may be at work between two turns."""
+    out: list[str] = []
+    cur, me = caller, meta(caller)
+    while len(out) < CHAIN_MAX:
+        up = str(me.get("parent") or "")
+        if out and not up:
+            return out, f"{cur} is the first of the chain"
+        if not up or me.get("fork") or not _coordinator(me):
+            return out, f"{cur} is not a Brain coordinator that another started (the name its starter gave it)"
+        if me.get("detached") is not True:
+            return out, f"{cur} is not detached from {up}, which started it: no hand-over"
+        others = [h for h, m in index.items() if m.get("parent") == up and h != cur and (
+            _may_coordinate(m) or m.get("detached") and not m.get("fork") and _says_coordinator(m))]
+        if others:
+            return out, f"{up} started another coordinator than {cur} ({others[0]}): which one relieved it is not said"
+        m = meta(up)
+        if not (_coordinator(m) or chain_root(up, m)):
+            return out, (f"{up}, which started {cur}, is not a Brain coordinator (the name its starter gave it) nor a "
+                         "chain root the owner marked")
+        if up in out:
+            return out, f"{up} comes twice in the chain"
+        if not m.get("archived"):
+            return out, f"{up} is not archived yet: archive it first, at the hand-over"
+        out.append(up)
+        cur, me = up, m
+    return out, f"more than {CHAIN_MAX} hand-overs"
+
+
+def _chain_why(caller: str, target: str, node: dict, index: dict, meta, unread: list[str]) -> str:
+    """'' when ``target`` (its app file ``node``) is a session, no coordinator, that a coordinator ``caller`` relieved
+    started (:func:`relieved`), else why not. Held back too: a session the owner forked (its file names the session
+    it was forked from as its starter), one kept from the app's own archive (``autoArchiveExempt``), one that ran on
+    another machine, one the owner nested under a session of no coordinator of the chain (``displayParentSessionId``),
+    and any while one of the app's files cannot be read (``unread``): it may be the other coordinator, or a child."""
+    if _says_coordinator(node) or any(m.get("parent") == target and _may_coordinate(m) for m in index.values()):
+        return f"{target} is a coordinator (its name, its title, or one it started): its own successor archives it"
+    if not node.get("parent") or node.get("fork"):
+        return f"{target} was started by the owner"
+    if node.get("exempt"):
+        return f"{target} is kept from the app's automatic archive"
+    if node.get("remote"):
+        return f"{target} ran on another machine: what its worktree holds cannot be seen from here"
+    chain, stop = relieved(caller, meta, index)
+    if node["parent"] not in chain:
+        return stop
+    if node.get("under") and node["under"] not in (caller, *chain):
+        return f"{target} was placed under {node['under']}, which is not of this chain"
+    return f"the app's file(s) {', '.join(unread[:3])} cannot be read: who started whom is not sure" if unread else ""
+
+
+def _chain_left(target: str, node: dict, index: dict, meta, now) -> str:
+    """:func:`_archive_left` for a session of the chain, which its archiver did not start and may know nothing of: a
+    doubt holds it too (:func:`_chain_waits`), and so does a transcript written to since this run's first look at it,
+    the last step before the pass (each condition was read once, some by a gate before this case)."""
+    seen = _first_look(target)
+    why = _archive_left(target, node, index, meta, now) or _chain_waits(target, now)
+    if why:
+        return why
+    return "" if seen is not None and seen == _written(target) else f"{target} was written to while it was judged"
+
+
+def _written(target: str) -> tuple[int, int] | None:
+    """(size, time) of ``target``'s transcript now, None when it cannot be read or is not here."""
+    from . import asks
+    _, f = asks.of_host(target)
+    try:
+        st = f.stat() if f is not None else None
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns) if st else None
+
+
+def _first_look(target: str) -> tuple[int, int] | None:
+    """:func:`_written` at this guard run's first reading of ``target``, a gate's included (kept on its _Clock, as
+    :func:`_gh_run`); now, outside a run."""
+    clock = getattr(_local, "clock", None)
+    if clock is None:
+        return _written(target)
+    if not hasattr(clock, "looks"):
+        clock.looks = {}
+    if target not in clock.looks:
+        clock.looks[target] = _written(target)
+    return clock.looks[target]
+
+
+def _chain_waits(target: str, now) -> str:
+    """'' when nothing of ``target`` is in doubt, else what: it waits on the owner (the gate's conditions,
+    :func:`waits_of`, then a question only the owner's own message answers, brain.asks.waiting); they wrote to it less
+    than OWNER_RECENT_S ago; a background task of its own runs; a proposal card, a wakeup or a cron stands
+    (brain.standing); its notes leave a point to no item, its hand-over note read whatever its age. Held whether
+    config.json turns the two gates on or not. A note it cannot read holds it, and an error is the caller's to turn into
+    no pass."""
+    import time
+
+    from . import asks, background, sessions, standing, transcript
+    owner, now = config.name_of(), time.time() if now is None else now
+    waits = waits_of(target)
+    if waits:
+        return f"{target} waits on {owner}: {'; '.join(waits)}"
+    sid, f = asks.of_host(target)
+    if f is None:
+        return f"{target}'s transcript is not on this machine"
+    ask, spoke = asks.waiting(f)
+    if ask:
+        return f"{target} waits on {owner}: {_ask_text(ask, owner)}"
+    at = transcript.parse_ts(spoke)
+    if spoke is not None and (at is None or now - at.timestamp() < OWNER_RECENT_S):
+        return f"{owner} wrote to it less than {OWNER_RECENT_S // 3600} h ago (or when is not said): {target}"
+    if f.stat().st_size > CHAIN_READ:
+        return f"{target}'s transcript is over {CHAIN_READ // 1024 // 1024} MiB: the tasks it awaits cannot be read"
+    tasks = background.awaited(sid, most=CHAIN_READ)
+    if tasks:
+        return f"{target} waits on {len(tasks)} background task(s) of its own, whose end would wake it"
+    stands = standing.of(f, now)
+    if stands:
+        return f"{target} still has {'; '.join(stands[:5])}"
+    if not sessions.app_worktrees(target)[1]:
+        return "the app's register of worktrees cannot be read"
+    n, text, unread = leftovers_of(target, float("inf"))
+    if n or unread:
+        return f"{target}'s note(s) leave {n} point(s) to no item: {text}" if n else f"{target}'s note(s): {unread}"
+    return ""
+
+
 def _archive_left(target: str, node: dict, index: dict, meta, now) -> str:
-    """'' when ``target`` leaves nothing behind (finished, no child blocking, its PRs merged or closed, its folder
-    clean or gone), else what it leaves."""
+    """'' when ``target`` leaves nothing behind (finished, no child blocking, its PRs merged or closed, the worktrees
+    :func:`_removed_with` names clean or gone), else what it leaves."""
     from . import sessions, succession
     st = sessions.state_of(node, {}, now)
     if st not in RC_FINISHED:
@@ -2421,7 +2605,44 @@ def _archive_left(target: str, node: dict, index: dict, meta, now) -> str:
     if left:
         named = ", ".join(f"{r or '?'}#{n or '?'} ({s or 'no state'})" for r, n, s in left[:5])
         return f"{target} has {len(left)} PR(s) neither merged nor closed: {named}"
-    return folders_why(work["folders"])
+    return folders_why(_removed_with(target, work))
+
+
+def _removed_with(target: str, work: dict) -> list[str]:
+    """The folders the app may remove with the session: its file's ``worktreePath``, the worktrees the app's own
+    register leases to it (brain.sessions.app_worktrees), and the linked worktree it ran in, whatever the register says
+    of that one (:func:`_ran_in_worktree`). While that register cannot be read whole, its folder too, whatever it is."""
+    from . import sessions
+    leased, whole = sessions.app_worktrees(target)
+    own = [] if work["worktree"] is None else [work["worktree"]]
+    own += [f for f in leased if f not in own]
+    if not whole:
+        return [*own, *(f for f in work["folders"] if f not in own)]
+    ran = _ran_in_worktree(work["cwd"])
+    return own if ran is None or ran and any(f and _same(ran, f) for f in own) else [*own, ran]
+
+
+def _ran_in_worktree(cwd: str) -> str | None:
+    """The linked worktree the folder ``cwd`` is in, by its path or by where it leads (a junction, a link), ``cwd``
+    itself when it cannot tell (none given, not absolute); None for a plain folder, a main checkout or a folder that is
+    gone."""
+    if not cwd.strip() or not os.path.isabs(cwd):
+        return cwd
+    if not os.path.lexists(cwd):
+        return None
+    return _linked_top(cwd) or _linked_top(os.path.realpath(cwd))
+
+
+def _linked_top(d: str) -> str | None:
+    """The folder at or above ``d`` whose ``.git``, the nearest, is a file (``git worktree add``'s, or a submodule's);
+    None when it is a folder, or there is none."""
+    while True:
+        git, up = os.path.join(d, ".git"), os.path.dirname(d)
+        if os.path.lexists(git):
+            return None if os.path.isdir(git) else d
+        if up == d:
+            return None
+        d = up
 
 
 def gh_exe() -> str | None:
@@ -2511,7 +2732,8 @@ def archive_ask(why: str) -> dict:
     allow rule lifts."""
     cfg = config.load()
     reason = (f"{config.claude(cfg)['plugin']} guard: archive_session is left to {config.owner(cfg)}'s approval: "
-              f"{why}. Without a card it passes only for {ARCHIVE_BOUND}.")
+              f"{why}. Without a card it passes only for "
+              f"{CHAIN_BOUND if chain_scope() else ARCHIVE_BOUND}.")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
                                    "permissionDecisionReason": " ".join(reason.split("\n"))}}
 
@@ -2535,17 +2757,18 @@ def archive_waits_on(cfg=None) -> bool:
     return isinstance(section, dict) and section.get(WAITS_KEY) is True
 
 
-def _pending_ddrs_of(sid: str, host: str) -> list[str]:
+def _pending_ddrs_of(sid: str, host: str, unread: list | None = None) -> list[str]:
     """The DDRs the session (transcript ``sid`` or app id ``host``) asked that are still pending in the records of the
     registered projects (``records/ddr``, what ``brain queue`` lists): a file is parsed only when its bytes name one
-    of the two ids."""
+    of the two ids. A file that cannot be read, or that names one and is no YAML, goes to ``unread``."""
     from . import projects
     roots = {p.root for p in projects.load().values()}
-    found = (_pending_ddr(f, sid, host) for r in sorted(roots) for f in sorted((r / "records" / "ddr").glob("*.yaml")))
+    files = (f for r in sorted(roots) for f in sorted((r / "records" / "ddr").glob("*.yaml")))
+    found = [_pending_ddr(f, sid, host, unread) for f in files]
     return sorted({i for i in found if i})
 
 
-def _pending_ddr(f, sid: str, host: str) -> str:
+def _pending_ddr(f, sid: str, host: str, unread: list | None = None) -> str:
     """The id of DDR file ``f`` when it is pending and was asked by ``sid`` or ``host``, else ''; parsed only when its
     bytes name one of them."""
     from yaml import YAMLError
@@ -2555,7 +2778,9 @@ def _pending_ddr(f, sid: str, host: str) -> str:
         if not any(k in f.read_bytes() for k in keys):
             return ""
         d = graph.load_yaml_file(f)
-    except (OSError, ValueError, YAMLError):
+    except (OSError, ValueError, YAMLError) as exc:
+        if unread is not None:
+            unread.append(f"{f.name} ({type(exc).__name__})")
         return ""
     if not isinstance(d, dict) or d.get("status") != "pending":
         return ""
@@ -2564,34 +2789,78 @@ def _pending_ddr(f, sid: str, host: str) -> str:
     return str(d.get("id") or f.stem) if mine else ""
 
 
-def archive_waits(payload: dict) -> str:
-    """What the session an archive_session call targets waits on from the owner, '' when nothing (or when the target
-    is no app id: the archive case says why). Read from the desktop app's own file (a PR it holds open confirmed with
-    GitHub, :func:`prs_open`), the session's transcript and the registered projects' DDR records; none of them is a
+def waits_of(target: str) -> list[str]:
+    """What the session ``target`` waits on from the owner, one line each, [] when nothing (:func:`_waits_read`), read
+    once per guard run."""
+    return _once_a_run("waits", target, _waits_read)
+
+
+def _once_a_run(what: str, target: str, read):
+    """``read(target)``, once per guard run (kept on its _Clock, as :func:`_gh_run`): a gate's answer serves the chain
+    case. What raised is not kept, so the next asks again."""
+    clock = getattr(_local, "clock", None)
+    if clock is None:
+        return read(target)
+    if not hasattr(clock, "answers"):
+        clock.answers = {}
+    if (what, target) not in clock.answers:
+        _first_look(target)   # before the reading: what is written after it is seen by the chain case
+        clock.answers[(what, target)] = read(target)
+    return clock.answers[(what, target)]
+
+
+def _ask_of(target: str) -> dict | None:
+    """The question ``target``'s transcript still waits on (brain.asks.of_session, an ``offer`` included), read once
+    per guard run."""
+    from . import asks
+    return _once_a_run("ask", target, asks.of_session)
+
+
+def _ask_text(ask: dict, owner: str) -> str:
+    """A question of brain.asks, as a refusal or a card says it."""
+    from . import asks
+    what = {"wrap-up": "the question of its wrap-up", "question": "its question tool, still open",
+            "closing": "the question that ends its last message",
+            "said": "a question in what it wrote"}.get(ask["kind"], "its question")
+    return (f"{what}, « {asks.cut(ask['text'], 200)} » ({ask['at'][:16].replace('T', ' ')} UTC), has no answer from "
+            f"{owner} since")
+
+
+def _waits_read(target: str) -> list[str]:
+    """:func:`waits_of`'s reading: the desktop app's own file (a PR it holds open confirmed with GitHub,
+    :func:`prs_open`), the session's transcript and the registered projects' DDR records; none of them is a
     session-written cache."""
     from . import asks, sessions
-    target = (payload.get("tool_input") or {}).get("session_id")
-    if not isinstance(target, str) or not sessions.HOST_RE.match(target.strip()):
-        return ""
-    target = target.strip()
     owner = config.name_of()
-    sid, f = asks.of_host(target)
-    waits = []
-    ask = asks.pending(f) if f is not None else None
-    if ask:
-        what = {"wrap-up": "the question of its wrap-up", "question": "its question tool, still open",
-                "closing": "the question that ends its last message"}.get(ask["kind"], "its question")
-        waits.append(f"{what}, « {asks.cut(ask['text'], 200)} » ({ask['at'][:16].replace('T', ' ')} UTC), has no "
-                     f"answer from {owner} since")
+    sid, _ = asks.of_host(target)
+    waits, unread = [], []
+    ask = _ask_of(target)
+    if ask and not ask.get("offer"):   # one above the archive button alone passes, named in the ledger (_passed_over)
+        waits.append(_ask_text(ask, owner))
     work = sessions.app_work(target) or {"prs": []}
     open_prs = [f"{r or '?'}#{n or '?'}" for r, n, s in prs_open(work["prs"])]
     if open_prs:
         waits.append(f"its PR(s) {', '.join(open_prs[:5])} neither merged nor closed")
-    ddrs = _pending_ddrs_of(sid, target)
+    ddrs = _pending_ddrs_of(sid, target, unread)
     if ddrs:
         waits.append(f"the DDR(s) it asked {', '.join(ddrs[:5])} still pending")
+    if unread and not waits:   # never « nothing » from what was not read: the gate goes on, the chain case asks
+        raise OSError(f"what {target} waits on cannot be read: {'; '.join(unread[:3])}")
+    return waits
+
+
+def archive_waits(payload: dict) -> str:
+    """What the session an archive_session call targets waits on from the owner, '' when nothing (or when the target
+    is no app id: the archive case says why), :func:`waits_of`'s."""
+    from . import sessions
+    target = (payload.get("tool_input") or {}).get("session_id")
+    if not isinstance(target, str) or not sessions.HOST_RE.match(target.strip()):
+        return ""
+    target = target.strip()
+    waits = waits_of(target)
     if not waits:
         return ""
+    owner = config.name_of()
     return (f"{target} waits on {owner}: " + "; ".join(waits) + f". Relay it to {owner} and archive once it is "
             f"answered (an answer relayed by message clears its question at its next wrap-up), the PR merged or "
             f"closed, the DDR answered (brain queue lists them); or {owner} archives it in the app, or lifts this "
@@ -2620,29 +2889,59 @@ def archive_leftovers_mode(cfg=None) -> str:
     return v if v in LEFTOVERS_MODES else ""
 
 
+def leftovers_of(target: str, note_s: float = HANDOVER_NOTE_S) -> tuple[int, str, str]:
+    """What the session ``target``'s notes leave (:func:`_leftovers_read`), its hand-over note counted when it is
+    ``note_s`` old at most; read once per guard run, an old note apart."""
+    if note_s > HANDOVER_NOTE_S and handover_note(target, age_s=note_s) == handover_note(target):
+        note_s = HANDOVER_NOTE_S   # no older note: the gate's answer holds
+    return _once_a_run(f"leftovers {note_s}", target, lambda t: _leftovers_read(t, note_s))
+
+
+def _leftovers_read(target: str, note_s: float = HANDOVER_NOTE_S) -> tuple[int, str, str]:
+    """(how many points the notes the session ``target`` wrote leave to no item, the first named; the notes that cannot
+    be read), (0, '', '') when nothing. A point that names only pull requests (``owner/repo#N``, or their address) is
+    settled once GitHub, or this run's earlier answer, holds each merged or closed (:func:`prs_open`: one deadline for
+    them and the target's own); without an answer it stays."""
+    from . import leftovers
+    lost, files = [], []
+    try:
+        files = leftovers.notes_of_session(target, strict=True)
+    except (OSError, ValueError) as exc:   # its hand-over note is still read: the gate judges what it can
+        lost.append(f"its transcript cannot be read ({type(exc).__name__})")
+    own = handover_note(target, age_s=note_s)   # brain handover write's note: written by the command, in no Write call
+    if own is not None and all(not _same(str(own), str(f)) for f in files):
+        files.append(own)
+    if not files:
+        return 0, "", "; ".join(lost)
+    notes = leftovers.check(files)
+    unread = "; ".join([*lost, *(f"{Path(n.path).name}: {n.error}" for n in notes if n.error)])
+    notes = [n for n in notes if not n.error]
+    for n in notes:
+        if n.unsaid:   # the gate goes on, as for a note it cannot read; the chain case asks
+            lost = f"{Path(n.path).name}: « {n.unsaid[0]} » says something in no point"
+            unread = f"{unread}; {lost}" if unread else lost
+        n.points = [p for p in n.points if not (leftovers.names_only_prs(p) and
+                                                not prs_open([(repo, number, "") for repo, number in p.prs]))]
+    rep = leftovers.report(notes, now_open=True)
+    left = rep["unresolved"] + rep["now"]
+    return left, leftovers.summary(notes, now_open=True) if left else "", unread
+
+
 def archive_leftovers(payload: dict) -> str:
     """What the notes the session an archive_session call targets wrote leave to no item, '' when nothing (no note,
     every point named, or a target that is no app id: the archive case says why). The notes are the files its
     transcript's Write calls created in a shared notes folder (brain.leftovers.notes_of_session); what exists is read
     from the registered stores' bytes, within the hook's deadline."""
-    from . import leftovers, sessions
+    from . import sessions
     target = (payload.get("tool_input") or {}).get("session_id")
     if not isinstance(target, str) or not sessions.HOST_RE.match(target.strip()):
         return ""
     target = target.strip()
-    files = leftovers.notes_of_session(target)
-    own = handover_note(target)   # brain handover write's note: written by the command, in no Write call
-    if own is not None and all(not _same(str(own), str(f)) for f in files):
-        files.append(own)
-    if not files:
-        return ""
-    notes = [n for n in leftovers.check(files) if not n.error]   # a note it cannot read refuses nothing
-    rep = leftovers.report(notes, now_open=True)
-    if rep["ok"]:
+    n, text, _ = leftovers_of(target)   # a note it cannot read refuses nothing
+    if not n:
         return ""
     owner = config.name_of()
-    n = rep["unresolved"] + rep["now"]
-    return (f"{target}'s note(s) leave {n} point(s) to no item: {leftovers.summary(notes, now_open=True)}. File each "
+    return (f"{target}'s note(s) leave {n} point(s) to no item: {text}. File each "
             f"(brain item add, brain lesson add, brain decision ask) and name its id in the point, tick a now point "
             f"[x] once handled, or write none (brain leftovers check --session {target} lists them, --draft drafts "
             f"the items); or {owner} archives it in the app, or lifts this check with "

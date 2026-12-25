@@ -65,7 +65,7 @@ DOMAIN_HEAD = "| Domain | " + " | ".join(STATUSES) + " |"
 NODES = "nodes/features.yaml"
 CODE_NODES = "nodes/code.yaml"
 EDGES = "edges/features.yaml"
-INDEX_VERSION = 2   # 2: the searched text folded (_fold)
+INDEX_VERSION = 3   # 2: the searched text folded (_fold); 3: a property's name is no word of it (_text)
 HEAD_WEIGHT = 2.0   # a word of the id or the title, against one of the links and props, in the search's rank
 PR_STATUS = re.compile(r"(?<![\w-])(feat-[a-z0-9][a-z0-9-]*[a-z0-9])\s*(?::|=|->|→)\s*(have|partial|planned|no)\b")
 PR_LIMIT = 200
@@ -543,7 +543,7 @@ def _plan(store: Path, index: dict, fid: str, repo: str, code=(), tests=(), docs
           parent: str = "", items=()) -> tuple[list[str], list[dict]]:
     """(the CodeRefs to create, the new edges) for a feature's links, every one checked before anything is written;
     ``fid`` may be a feature still to be written."""
-    if code and not repo:
+    if not repo and not all(ref.startswith("code:") for ref in code):
         raise FeatureError(f"{fid}: no repo prop, so a short CodeRef has no repo (give code:<repo>:<path>)")
     want = [{"from": fid, "to": code_id(ref, repo), "type": "implemented_by"} for ref in code]
     make = [e["to"] for e in want if e["to"] not in index]
@@ -842,8 +842,9 @@ def index_path(store: Path, project: str = "") -> Path:
 
 
 def _text(v) -> str:
+    """The values a property holds, as words; never a key's name: ``domain`` or ``status_merged`` is on every feature."""
     if isinstance(v, dict):
-        return " ".join(f"{k} {_text(x)}" for k, x in v.items())
+        return " ".join(_text(x) for x in v.values())
     if isinstance(v, (list, tuple)):
         return " ".join(_text(x) for x in v)
     return "" if v is None else str(v)

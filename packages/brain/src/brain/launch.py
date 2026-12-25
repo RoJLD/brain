@@ -103,7 +103,6 @@ TYPE_NAME_PWSH = ("$n = Read-Host 'Your name on the commits (Enter keeps the one
                   "if ($n) { git config --global user.name $n }; if ($e) { git config --global user.email $e } }; "
                   "$n = git config --global user.name; $e = git config --global user.email; "
                   "if ($n -and $e) { $n; $e } else { 'not done: git needs both' }")
-ANY_ACCOUNT = "@ACCOUNT"      # the seat's example: no alias holds an @, so brain seat refuses it as it is printed
 GH_TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")      # gh takes the first one set, before the login it holds
 NO_LOGIN = "no GitHub login here"
 SOON = timedelta(days=14)
@@ -676,15 +675,25 @@ def _seats(c: Ctx) -> list[Step]:
     for h in c.recipe.harnesses:
         mine = [s for s in have if s.harness == h]
         if mine:
-            out.append(Step(f"seat:{h}", OWNER, DONE, ", ".join(map(str, mine))))
+            out.append(_declared_seat(c, h, mine, seat.beside_default(c.env, have) if h == CLAUDE else None))
             continue
-        words = ["brain", "seat", "set", ANY_ACCOUNT, *([] if h == CLAUDE else ["--harness", h]),
+        words = ["brain", "seat", "set", seat.ANY_ACCOUNT, *([] if h == CLAUDE else ["--harness", h]),
                  *(["--default"] if first else [])]
         first = False
         out.append(Step(f"seat:{h}", OWNER, TODO, f"no seat for {h}: the account it works on, by an alias of yours in "
-                        f"place of {ANY_ACCOUNT}, the @ included (never an e-mail address; as printed, it is refused)",
+                        f"place of {seat.ANY_ACCOUNT}, the @ included (never an e-mail address; as printed, it is refused)",
                         [c.typed(words), c.typed([*words, "--apply"])]))
     return out
+
+
+def _declared_seat(c: Ctx, harness: str, mine: list, use) -> Step:
+    """The step of a harness that has a seat. An account in use that another seat than the default keeps is a fact (one
+    machine, two accounts); one that no seat keeps, beside a default that keeps another, is a gesture left."""
+    said = use.said() if use else ""
+    if use and use.unkept:
+        return Step(f"seat:{harness}", OWNER, TODO, use.nobody().rstrip(":"),
+                    [c.typed(use.words()), c.typed([*use.words(), "--apply"])])
+    return Step(f"seat:{harness}", OWNER, DONE, ", ".join(map(str, mine)) + (f"; {said}" if said else ""))
 
 
 def login_file(home: Path | None = None) -> Path:
