@@ -176,7 +176,8 @@ def _ps_text(command: str) -> str:
 # What takes, lands or links a whole folder: a folder over the home counts for it (rm -rf ~, cp -r x ~).
 WHOLE = frozenset("""cp mv rm rsync install copy move del erase rd rmdir ri remove-item cpi copy-item mi move-item""".split())
 _ROOTED = re.compile(r"[\"']?(?:[\\/~]|[A-Za-z]:|\$\{?(?:BRAIN_)?HOME\b|\$\(\s*(?:mktemp|pwd|cd|git rev-parse --show-toplevel)\b)")   # a whole path
-_APART = re.compile(r"(?i)\$\(\s*mktemp\b|\$\(\s*git (?:-C \S+ )?rev-parse --show-toplevel\b|\bGetTempPath\(|\bNew-TemporaryFile\b")
+_APART = re.compile(r"(?i)[\"']?(?:\$\(\s*mktemp\b[^;&|()]*\)|\$\(\s*git (?:-C [^\s$`]+ )?rev-parse --show-toplevel\s*\)|New-TemporaryFile\b|"
+                    r"(?:Join-Path\s+)?\(?\[(?:System\.)?IO\.Path\]::GetTempPath\(\))(?!.*\.\.)")
 _GOES = re.compile(r"(?i)(?:^|[;&|(\n{]\s*)(?:(?:cd|chdir|pushd|sl|(?:set|push)-location)(?![\w-])(?:[ \t]+(?:-(?:Literal)?Path\s+)?"
                    r"((?:\([^)\n]*\)|\"(?:[^\"\\]|\\.)*\"|'[^']*'|\$\([^)]*\)|[^\s;&|)'\"])+))?|(?:popd|pop-location)(?![\w-]))")   # and where to
 _NAME = re.compile(r"\W*basename\b")   # $(basename "$f"): a name, no folder
@@ -358,7 +359,7 @@ class Call:
     @staticmethod
     def _apart(source: str) -> bool:
         """Whether a command's text gives a temporary folder or a repository's top, and says nothing of the user's folder."""
-        return bool(_APART.search(source)) and not re.search(r"(?i)~|home|userprofile|\.brain", source)
+        return bool(_APART.match(source.strip())) and not re.search(r"(?i)~|home|userprofile|\.brain", source)
 
     def _elsewhere(self, name: str) -> bool:
         """Whether what the call gives a variable is known to lie out of the home: a temporary folder, a repository's top, a path
@@ -418,7 +419,10 @@ class Call:
         cd with no folder, cd -, popd, a loop's, a command's. One more doubt is a refusal, not one more case to follow."""
         if self.lost is None:
             self.lost = False
-            for w in (_known((m[1] or "").strip("'\"")) for m in _GOES.finditer(self.text)):
+            if self.over:   # cd - ; bash -c 'rm -rf .brain/cache'
+                self.lost, self.beside, self.unsure = self.over._lost(), self.over.beside, self.over.unsure
+            for raw in ((m[1] or "").strip("'\"") for m in _GOES.finditer(self.text)):
+                w = _known(raw)
                 whole = bool(re.match(r"[\\/~$]|[A-Za-z]:", w))
                 self.lost = self.lost or not whole and (self.beside and ".." in w or self.unsure and text_kind(w) >= HOLDER)   # cd ~/.brain/$d && cd ..
                 if at := re.search(r"[$`]", w):   # a computed name in a folder of the home: in it, whatever the name
@@ -426,14 +430,15 @@ class Call:
                     given = not re.search(r"[$`]", re.sub(r"\$(\w+)", lambda m: "" if self._values(m[1]) else m[0], w))
                     self.lost = self.lost or self.kind(w, self.cwd) >= HOLDER or bool(over) and not given and self.path_kind(absolute(over[0], self.cwd)) >= HOLDER
                     self.beside = self.beside or bool(over) and self.home.inside(absolute(over[0], self.cwd))
-                self.unsure = self.unsure or self.beside or not self._sure(w)
+                self.unsure = self.unsure or self.beside or not self._sure(raw)
         return self.lost
 
     def _sure(self, folder: str) -> bool:
         """Whether the guards' reader follows a cd into ``folder``, or knows that it leads elsewhere."""
+        apart, folder = self._apart(folder), _known(folder)
         names = re.findall(r"\$(\w+)", folder)
-        return folder[:1] not in ("", "-") and (not re.search(r"[$`]", folder) or self._apart(folder) or not re.search(r"[$`]", re.sub(r"\$\w+", "", folder)) and all(
-            len(self._values(n)) == 1 or self._one(n) or self._elsewhere(n) or not self._sources(n) and _in_environment(n) for n in names))
+        return folder[:1] not in ("", "-") and (not re.search(r"[$`]", folder) or apart or not re.search(r"[$`]", re.sub(r"\$\w+", "", folder)) and all(
+            len(self._values(n)) == 1 or self._one(n) or self._elsewhere(n) or not self._sources(n) and n not in ("OLDPWD", "PWD") and _in_environment(n) for n in names))
 
     def holds(self, text: str, d: str) -> bool:
         """Whether a text (a substitution, a statement, a list) names a proof or a folder that holds one, or runs in one."""
@@ -543,7 +548,7 @@ class Call:
             key = ("nested", text, shell, folder, given)   # thirty « bash -s <<EOF » are each fed the thirty texts
             if key not in self.memo:
                 call = Call(text, shell, folder, self.home, over=self, given=given)
-                self.memo[key] = call.why() if call.near() else ""
+                self.memo[key] = call.why() if call.near() or self._lost() or self.beside and ".." in text else ""
             if self.memo[key]:
                 return f"{prog}: {self.memo[key]}"
         return ""
@@ -668,7 +673,7 @@ class Call:
             else:
                 kind, text = self.path_kind(str(target) + made), str(target)
                 kind = UNREAD if self._lost() and g._under(text, os.path.abspath(d)) or (self.beside or self.unsure) and any(
-                    self._adrift(w) for w in words[1:] if re.match(r"[\w.-]+[\\/]", w)) else kind
+                    self._adrift(c) for w in words[1:] for c in (*_candidates(w), w.partition("=")[2]) if re.match(r"[\w.-]+[\\/]", c)) else kind
             if what == "find -delete" and kind == PROOF and self.home.rebuilt(text):
                 continue
             if kind >= UNREAD or kind == HOLDER and prog in ("curl", "wget", "scp", "find"):
@@ -690,7 +695,7 @@ class Call:
         def command(text: str) -> str:
             for shell in ("bash", "cmd") if "\\" in text else ("bash",):   # os.system runs cmd on Windows
                 call = Call(text, shell, d, self.home, over=self, given=UNKNOWN in text)
-                if self.depth < 4 and call.near() and (what := call.why()):
+                if self.depth < 4 and (call.near() or self._lost() or self.beside and ".." in text) and (what := call.why()):
                     return what
             return ""
 

@@ -136,6 +136,10 @@ PASSES = ["cp dist/* ~/", "mv ~/Downloads/* ~/", "rm -rf ~/*", "rm -rf ~/{a,b}",
           "python - <<'EOF'\nimport os\nhome, out = os.path.expanduser('~/.brain'), 'out.txt'\nopen(out, 'w').write(str(os.listdir(home)))\nEOF",
           "git commit -m \"$(cat <<'EOF'\nrm -rf <H>/public-check\nEOF\n)\"", "function show { ls -la \"$1\"; }; show <H>/public-check"]
 PASSES += [
+    "for d in handover night; do cd ~/.brain/$d && bash -c 'echo x > a.md'; done",
+    'T=$(mktemp -d); cd "$T" && bash -c \'mkdir -p .brain/cache && echo x > .brain/cache/never.json\'',
+    "cd - >/dev/null; bash -c 'echo x > out.txt'; ls ~/.brain/cache",
+    'for d in handover night; do cd ~/.brain/$d && dd if=a.md of=b.md; done',
     'T=$(mktemp -d); cd "$T" && mkdir -p .brain/cache && echo x > .brain/cache/never.json',
     'cd $(mktemp -d) && mkdir -p .brain/cache',
     'cd /tmp/lab && mkdir -p .brain/cache && rm -rf .brain',
@@ -189,7 +193,18 @@ REACHES = ["cp -r dotfiles/.* ~/", "rm -rf ~/.*", "rm -rf ~/.b*", "shopt -s dotg
            "python3 - \"$(git rev-parse HEAD)\" <<'EOF'\nimport sys\nopen('<H>/public-check/' + sys.argv[1], 'w').write('x')\nEOF",
            "python3 - \"$(git log -1 --format=$(echo %H))\" <<'EOF'\nopen('<H>/public-check/a', 'w').write('x')\nEOF",
            "python -c \"$(cat <<'EOF'\nopen('<H>/cache/never.json', 'w').write('x')\nEOF\n)\"", "function wipe { rm -rf \"$1\"; }; wipe <H>/public-check"]
-REACHES += [   # first, a folder no one can tell, from which .brain or .. leads to a proof
+REACHES += [
+    "cd -; bash -c 'rm -rf .brain/cache'",
+    "cd $(echo ~) && eval 'echo x > .brain/cache/never.json'",
+    "cd -; bash <<'EOF'\nrm -rf .brain/public-check\nEOF",
+    "for d in handover night; do cd ~/.brain/$d && bash -c 'echo x > ../cache/never.json'; done",
+    'cd $(echo ~); python -c "import os; os.system(\'rm -rf .brain/cache\')"',
+    'for d in handover night; do cd ~/.brain/$d && dd if=a of=../cache/never.json; done',
+    'cd $(git -C $HOME rev-parse --show-toplevel) && rm -rf .brain/cache',
+    'cd "$OLDPWD"; rm -rf .brain/cache',
+    "for d in handover night; do cd ~/.brain/$d && python -c \"import os; os.system('rm ../cache/never.json')\"; done",
+    'T=$(cd ~; mktemp -u >/dev/null; pwd); rm -rf $T/.brain/cache',
+    # first, a folder no one can tell, from which .brain or .. leads to a proof
     'cd; echo x > .brain/cache/never.json',
     'cd; cd .brain; rm -rf cache',
     'cd -; echo x > .brain/cache/never.json',
