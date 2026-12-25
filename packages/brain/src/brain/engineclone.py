@@ -30,7 +30,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -119,16 +119,25 @@ def find(root: Path | None = None, cfg=None) -> tuple[Path | None, str]:
     return found, (f"{note}: the registry's checkout of {repo} instead" if note and found else note)
 
 
+def _checkouts(p) -> list[Path]:
+    """The folders of a registered project's repos; none with a bad ``repos:`` entry. A production checkout on another
+    drive than the root (Windows: no relative path leads to it, a plain ValueError) is taken as declared."""
+    from . import projects
+    for one, apart in ((p, []), (replace(p, production=[]), p.production)):
+        try:
+            return [*(Path(r.path) for r in projects.repos_of(one)), *apart]
+        except projects.RepoError:
+            return []
+        except ValueError:
+            continue
+    return []
+
+
 def _registered(cfg, repo: str, root: Path | None) -> Path | None:
     """The first checkout of the registry's projects whose origin is ``repo`` (owner/name, any case)."""
     from . import projects, public
     for p in projects.load(root or cfg.root).values():
-        try:
-            repos = projects.repos_of(p)
-        except projects.RepoError:
-            continue
-        for r in repos:
-            path = Path(r.path)
+        for path in _checkouts(p):
             if not path.is_dir():
                 continue
             try:

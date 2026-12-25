@@ -425,7 +425,7 @@ def _overlay(b: Backlog, part: Part, claims: dict[str, dict]) -> None:
         repos = [(r.name, r.path) for r in projects.repos_of(p)]
         kinds = typologies.Kinds(p.lifecycle, typologies.load(config.load(b.root)))   # the stores of a part are its own
         merged = lots.merged_of(part.plan, pend[0], repos, kinds)
-    except (projects.RepoError, typologies.CatalogError, RuntimeError, OSError) as exc:
+    except (ValueError, RuntimeError, OSError) as exc:   # RepoError, CatalogError, a path on another Windows drive
         b.errors.append(f"{p.name}: the merged items could not be read ({' '.join(str(exc).split())[:160]})")
         return
     b.errors += [f"{p.name}: the merges of {repo} could not be read ({' '.join(str(why).split())[:160]}): its items "

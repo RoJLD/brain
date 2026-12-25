@@ -450,6 +450,22 @@ def test_an_interrupt_during_the_write_in_place_loses_nothing(lab, monkeypatch, 
     assert f"cut short, and not put back (I/O error): its whole content is in {copy.name}" in capsys.readouterr().err
 
 
+def test_an_interrupt_once_the_write_in_place_is_whole_keeps_it(lab, monkeypatch, capsys):
+    """Every edge is there: nothing is put back, no copy is left, and the interrupt goes on."""
+    tries = []
+
+    def interrupted(path, data, write):
+        tries.append(data)
+        write(path, data)
+        raise KeyboardInterrupt
+    _held_open(monkeypatch, lab, interrupted)
+    group = [{"from": "wi-one", "to": NEW, "type": "decided_by"}]
+    with pytest.raises(KeyboardInterrupt):
+        adr._append(lab, group, "edges/work.yaml", "2026-11-05: x", {NEW: "ADR"}, 0.0)
+    assert _edges(lab) == [("wi-one", "decided_by", NEW)] and len(tries) == 1 and _no_leftover(lab)
+    assert capsys.readouterr().err == ""
+
+
 def test_a_second_interrupt_names_the_whole_copy(lab, monkeypatch, capsys):
     def interrupted(path, data, write):
         write(path, b"")

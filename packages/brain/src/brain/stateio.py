@@ -388,11 +388,12 @@ def _unlink(path: Path, tries: int = 20, pause: float = 0.05) -> None:
             time.sleep(pause)
 
 
-def write_atomic(path: Path, text: str, mode: int | None = None, *, keep_mode: bool = False) -> None:
+def write_atomic(path: Path, text: str, mode: int | None = None, *, keep_mode: bool = False, tries: int = 20) -> None:
     """``text`` into ``path`` through a temporary file beside it, synced, then moved over it. A symbolic link is
     written through (the file it points to, a temporary file beside that one): the link stays a link. ``keep_mode``:
     with the permissions of the file it replaces (an owner's file kept at 0600), never on Windows. ``mode``: with these
-    ones, where ``keep_mode`` keeps none (both given: a new file's). The umask's otherwise. Under
+    ones, where ``keep_mode`` keeps none (both given: a new file's). The umask's otherwise. ``tries``: how many times
+    the move is tried (:func:`_replace`). Under
     ``BRAIN_FAULT`` write:disk-full or write:killed (brain.faults), the write fails or the process ends before the
     move: the file is left as it was."""
     path = Path(path)
@@ -420,7 +421,7 @@ def write_atomic(path: Path, text: str, mode: int | None = None, *, keep_mode: b
                 os.fsync(fh.fileno())
             if fault == "killed":   # whole and synced, never moved: what a kill leaves
                 faults.killed(path)
-            _replace(tmp, path)
+            _replace(tmp, path, tries)
     finally:
         if tmp.exists():
             try:

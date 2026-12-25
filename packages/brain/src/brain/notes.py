@@ -1,6 +1,7 @@
 """Append-only edits of a project's markdown logs: ``brain journal add`` (notes/journal.md) and ``brain adr new``
-(notes/decisions.md), and the text I/O that keeps a file's line endings, used by every brain edit; their dated
-sections read back for ``brain journal last`` and ``brain adr show`` (brain.reads).
+(notes/decisions.md), and the text I/O that keeps a file's line endings and replaces it in one step (:func:`write`),
+used by every brain edit; their dated sections read back for ``brain journal last`` and ``brain adr show``
+(brain.reads).
 
 A file keeps its line endings (a CRLF checkout stays CRLF) and only grows: each write checks that the old text, less
 its trailing blank lines, is a prefix of the new one. A line that matches a secret pattern is refused.
@@ -14,16 +15,20 @@ alone.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
 import re
 import secrets as _secrets
+import stat
+import sys
 import textwrap
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from research_graph import fragments as frags
 
-from . import actions, secretscan
+from . import actions, secretscan, shutdown, stateio
 
 WIDTH = 118
 _DAY_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2})\b")
@@ -43,8 +48,74 @@ def read(path: Path) -> tuple[str, str]:
     return raw.replace("\r\n", "\n"), ("\r\n" if "\r\n" in raw else "\n")
 
 
-def write(path: Path, text: str, nl: str = "\n") -> None:
-    path.write_bytes(text.replace("\n", nl).encode("utf-8"))
+# A disk that takes no more, or fails: a write in place would be cut there too. Any other refusal to replace a file (a
+# reader holds it open, on Windows; its folder takes no new file; it is mounted by itself, in a container; its name
+# leaves no room for a longer one) says nothing of writing over it.
+_DISK = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO})
+
+
+def write(path: Path, text: str, nl: str = "\n", in_place: bool = False) -> None:
+    """``text`` into ``path``, its lines ended by ``nl``, in one step (brain.stateio.write_atomic): a write refused, cut
+    or interrupted leaves the file as it was. A symbolic link is written through, and the file keeps its mode and its
+    group. One that cannot be replaced, or whose replacement would be another file (:func:`_replaceable`), is written in
+    place, at once: what another program saved while we waited would be lost under a text that does not hold it. So is
+    any file with ``in_place``, for a folder whose readers watch its own time, which a move changes."""
+    path = Path(os.path.realpath(path)) if path.is_symlink() else path
+    text = text.replace("\n", nl)
+    old = False if in_place else _replaceable(path)
+    if old is not False:
+        try:
+            with shutdown.critical():   # the new file and its group: a signal waits for both
+                stateio.write_atomic(path, text, keep_mode=True, tries=1)
+                if old and os.name != "nt" and path.stat().st_gid != old.st_gid:
+                    with contextlib.suppress(OSError):
+                        os.chown(path, -1, old.st_gid)
+            return
+        except OSError as exc:
+            if exc.errno in _DISK:
+                raise
+    _in_place(path, text.encode("utf-8"))
+
+
+def _replaceable(path: Path) -> os.stat_result | None | bool:
+    """The stat of the file a new one may take the place of, None when there is none yet. False when ``path`` is to be
+    written as it is: a file of another user, of a group this one is not in, with an access list (its own, or one its
+    folder gives to each new file) or several names, no regular file; or one the plain write refuses, and says why (a
+    folder that is not there, a read-only file)."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return None if path.parent.is_dir() else False
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1 or not os.access(path, os.W_OK):
+        return False
+    if os.name != "nt" and (st.st_uid != os.geteuid() or st.st_gid not in (os.getegid(), *os.getgroups())):
+        return False
+    if hasattr(os, "listxattr"):   # Linux
+        for held, name in ((path, "system.posix_acl_access"), (path.parent, "system.posix_acl_default")):
+            with contextlib.suppress(OSError):
+                if name in os.listxattr(held):
+                    return False
+    return st
+
+
+def _in_place(path: Path, data: bytes) -> None:
+    """``data`` written over ``path``; its old content is put back when the write is cut short. What holds anything but
+    the start of ``data`` then, or was refused as it opened, is another writer's: left."""
+    old = path.read_bytes() if path.is_file() and os.access(path, os.R_OK) else None
+    with shutdown.critical():
+        try:
+            path.write_bytes(data)
+        except BaseException as exc:
+            if old is None or isinstance(exc, OSError) and exc.filename is not None:   # open() names its file
+                raise
+            try:
+                if data.startswith(path.read_bytes()):
+                    path.write_bytes(old)
+            except OSError as left:
+                print(f"brain: {path}: cut short, and not put back ({left.strerror or left})", file=sys.stderr)
+            raise
 
 
 def _append(path: Path, old: str, new: str, nl: str) -> None:
