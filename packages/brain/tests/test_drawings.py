@@ -7,7 +7,7 @@ import json
 import pytest
 from conftest import run_git
 
-from brain import audit, cli, closing, drawings
+from brain import audit, cli, closing, drawings, inventory
 
 DRAWN, BUILT = b"\x89PNG the drawing", b"\x89PNG the screen"
 FILES = {"screens/maquettes/a.png": DRAWN, "screens/compares/a.png": BUILT}
@@ -92,6 +92,42 @@ def test_a_malformed_sheet_is_said_never_raised():
     assert drawings.problems([], FILES.get) == []
 
 
+def test_a_sheet_nested_past_the_parser_s_depth_is_said_never_raised():
+    deep = "[" * 200_000 + "]" * 200_000
+    assert drawings.of_text(deep, FILES.get) == ["it is nested too deep to be read"]
+
+
+def test_a_sheet_or_a_file_past_the_cap_is_said_and_not_read():
+    assert "characters, not read" in drawings.of_text(" " * (drawings.SHEET_MAX + 1), FILES.get)[0]
+
+    def read(path):
+        if path in ("screens/maquettes/a.png", "web/a.js"):
+            raise drawings.TooBig(path)
+        return FILES.get(path)
+    done = {**_sheet()["drawing"]["compared"], "drawn": {"web/a.js": "0" * 64}}
+    assert drawings.problems(_sheet(compared=done), read) == [
+        "drawing computer: screens/maquettes/a.png is over 32 MiB, not read",
+        "what draws the screen is over 32 MiB, not read: web/a.js"]
+
+
+def test_a_picture_kept_in_git_lfs_is_judged_by_its_pointer():
+    """The full audit reads the commit's blob, git-lfs's pointer: its oid is the picture's sha256."""
+    def pointer(data):
+        return f"version https://git-lfs.github.com/spec/v1\noid sha256:{_sha(data)}\nsize {len(data)}\n".encode()
+    kept = {path: pointer(data) for path, data in FILES.items()}
+    assert _said(_sheet(), kept) == ""
+    late = {**kept, "screens/maquettes/a.png": pointer(b"\x89PNG another drawing")}
+    assert "not the picture its sha256 names" in _said(_sheet(), late)
+    odd = {**kept, "screens/maquettes/a.png": b"version https://git-lfs.github.com/spec/v1\nsize 3\n"}
+    assert "not the picture its sha256 names" in _said(_sheet(), odd)   # a pointer that names no picture
+
+
+def test_a_code_file_that_quotes_a_pointer_is_hashed_as_it_is():
+    done = _sheet()["drawing"]["compared"]
+    code = f"version https://git-lfs.github.com/spec/v1\noid sha256:{_sha(b'x')}\n".encode() + b"#" * 2000
+    assert _said(_sheet(compared={**done, "drawn": {"web/a.js": _sha(code)}}), {**FILES, "web/a.js": code}) == ""
+
+
 def test_only_the_sheets_of_the_folder_are_read():
     assert drawings.sheets(["screens/b.screen.json", "screens/a.screen.json", "screens/old/c.screen.json",
                             "screens/jeux.json", "web/screens/d.screen.json"]) == ["screens/a.screen.json",
@@ -121,6 +157,23 @@ def test_the_audit_signals_the_screens_and_counts_no_debt(lab, capsys):
     cli.main(["--project", "demo", "audit"])
     assert "signal screen.drawing 1 screen(s)" in capsys.readouterr().out
     assert audit.CHECKS["screen.drawing"].severity == "info" and audit.RULESET >= 16
+
+
+def test_the_full_audit_never_reads_a_picture_past_the_cap(lab, monkeypatch, capsys):
+    """By the size git gives; the scout, which reads each touched file for itself, judges by the disk's."""
+    monkeypatch.setattr(drawings, "FILE_MAX", 5)
+    monkeypatch.setattr(inventory, "_BLOBS", {})   # else a picture another test read is known already
+    cli.main(["--project", "demo", "audit", "--json"])
+    repo = json.loads(capsys.readouterr().out)["projects"][0]["repos"][0]
+    why = {f["unit"]: f["why"] for f in repo["findings"] if f["check"] == "screen.drawing"}
+    assert "maquettes/a.png is over" in why["screens/a.screen.json"]
+    assert not set(FILES.values()) & set(inventory._BLOBS.values())
+    run_git(lab, "checkout", "-q", "-b", "feature")
+    (lab / "screens/maquettes/a.png").write_bytes(b"\x89PNG another drawing")
+    (lab / "screens/a.screen.json").write_text(json.dumps(_sheet("ok", gaps=None)), encoding="utf-8")
+    cli.main(["audit", "--diff", "--repo-dir", str(lab), "--json"])
+    (mine,) = [f for f in json.loads(capsys.readouterr().out)["findings"] if f["check"] == "screen.drawing"]
+    assert "maquettes/a.png is over" in mine["why"]
 
 
 def test_the_scout_says_it_on_a_touched_sheet_and_asks_for_nothing(lab, capsys):
