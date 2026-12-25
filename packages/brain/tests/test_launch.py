@@ -592,6 +592,34 @@ def test_a_token_made_for_the_wrong_owner_is_to_make_again(box, reads, hidden, s
     assert s.state == "todo" and all(w in s.line for w in says) and not any(w in s.line for w in silent), s.line
 
 
+@pytest.mark.parametrize("due, its, reads_mine, owner", [
+    (["org", "ada"], "org", True, "ada"),       # the registry's, whatever the token reads
+    (["org"], "bob", False, "org"),             # it reads nothing of the machine's
+    (["org"], "bob", True, "bob"),              # it does, or it may: a repo of the machine's that has no name
+    (["eve", "org"], "org", False, "org"),      # a line of its list is missing
+    (["eve", "org"], "", False, "eve")])
+def test_the_owner_a_token_is_to_be_made_for(due, its, reads_mine, owner):
+    assert launch._due_owner(due, its, "ada", reads_mine) == owner
+
+
+def test_a_token_that_may_read_a_repo_with_no_name_is_not_said_to_be_another_s(box):
+    of_two_owners(box)
+    run_git(box["repos"], "init", "-q", "engine")
+    run_git(box["repos"] / "engine", "remote", "add", "origin", "git@work-alias:bob/engine.git")
+    t = box["tools"]
+    t.gh, t.helper, t.reads, t.hidden = (0, TOKEN, ""), True, listed("bob/x"), {"org/lab": NOT_FOUND}
+    s = launch._github(ctx(box))
+    assert s.state == "todo" and "another owner's repos:" not in s.line and "org/lab cannot be in this one's" in s.line, s.line
+
+
+def test_the_registry_s_own_repo_comes_first_wherever_the_registry_lists_it(box):
+    """Its owner is the one the token is made for."""
+    of_two_owners(box)
+    home, rest = REGISTRY.split("lab:\n", 1)
+    (box["repos"] / "reg" / "projects.yaml").write_text(f"lab:\n{rest}{home}", encoding="utf-8")
+    assert launch.github_repos(ctx(box))[0] == ["ada/reg", "org/lab", "ada/engine"]
+
+
 def test_two_owners_are_never_asked_of_one_token_and_a_repo_without_an_answer_is_said(box):
     of_two_owners(box)
     t = box["tools"]
