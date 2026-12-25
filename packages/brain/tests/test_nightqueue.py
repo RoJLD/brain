@@ -969,6 +969,54 @@ def test_an_origin_by_an_ssh_alias_is_named_by_gh(lots):
     assert all("nameWithOwner" not in argv for argv, _cwd in fake.where[first:])   # before the first session
 
 
+def test_an_alias_whose_repo_is_not_the_one_gh_names_is_not_watched(lots):
+    """gh repo view gives the default repo of the folder, an upstream before origin."""
+    fake = Fake(turns=[])
+    fake.remote, fake.slug = "git@github-work:ada/lab.git", nq.Result(0, '{"nameWithOwner": "acme/lab"}\n')
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert headless(fake) == [] and "not readable as a GitHub repo" in d["stop"]["detail"]
+
+
+def _worktree(tmp_path) -> tuple[dict, Path]:
+    """A lot with a real git worktree, one file modified, one untracked, one ignored."""
+    wt = tmp_path / "real"
+    wt.mkdir()
+    (wt / "a.txt").write_text("a\n", encoding="utf-8")
+    (wt / ".gitignore").write_text(".mcp.json\n", encoding="utf-8")
+    ident = ["-c", "user.name=ada", "-c", "user.email=ada@example.org", "-c", "commit.gpgsign=false"]
+    for a in (["init", "-q", "-b", BRANCH], ["add", "."], [*ident, "commit", "-qm", "x"],
+              ["remote", "add", "origin", "https://github.com/acme/lab.git"]):
+        subprocess.run(["git", *a], cwd=wt, check=True, capture_output=True)
+    for name in ("a.txt", "new.txt", ".mcp.json"):
+        (wt / name).write_text("one\n", encoding="utf-8")
+    (tmp_path / "real.md").write_text("# b\n", encoding="utf-8")
+    lot = nq.make_lot("wi-real", str(wt), str(tmp_path / "real.md"), now=NOW)
+    nq.add(lot)
+    return lot, wt
+
+
+@pytest.mark.parametrize("name", ["a.txt", "new.txt", ".mcp.json"])
+def test_a_file_that_was_dirty_already_is_compared_by_its_content(tmp_path, name):
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    assert then.unwatched() == "" and nq._not_as_queued(lot, then, nq.default_runner) == ""
+    (wt / name).write_text("two\n", encoding="utf-8")
+    assert "its worktree changed" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_filter_put_in_gits_configuration_never_runs(tmp_path):
+    """git status runs a clean filter: the configuration is compared before any command that reads files."""
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    subprocess.run(["git", "config", f"branch.{BRANCH}.remote", "origin"], cwd=wt, check=True)   # what git push -u writes
+    assert nq._not_as_queued(lot, then, nq.default_runner) == ""
+    ran = tmp_path / "ran"
+    subprocess.run(["git", "config", "filter.x.clean", f"touch '{ran.as_posix()}'; cat"], cwd=wt, check=True)
+    (wt / ".git" / "info" / "attributes").write_text("* filter=x\n", encoding="utf-8")
+    (wt / "a.txt").write_text("three\n", encoding="utf-8")
+    assert "git configuration changed" in nq._not_as_queued(lot, then, nq.default_runner) and not ran.exists()
+
+
 def test_the_plan_says_a_lot_that_the_night_cannot_watch(lots):
     fake = Fake()
     fake.branch = "HEAD"

@@ -757,22 +757,69 @@ class Origins:
     branch: str = ""    # the branch its worktree is on, '' for a detached head
     base: str = ""      # that branch's commit
     remote: str = ""    # its origin's URL
-    files: str | None = None   # git status --porcelain, None when it cannot be read
+    config: str | None = None  # git's configuration there (:func:`_git_config`), None when it cannot be read
+    files: str | None = None   # what differs from that commit, by content (:func:`_files`), None when it cannot be read
     brief: str = ""     # its brief's sha256
     repo: str = ""      # its origin's owner/name
 
     def unwatched(self) -> str:
         """Why the night cannot tell which pull requests the lot merges, so does not run it ('' when it can)."""
         return "its worktree is on no branch, or git cannot read it" if not (self.branch and self.base) else \
-            "its worktree's status cannot be read" if self.files is None else \
+            "its worktree's status cannot be read" if self.files is None or self.config is None else \
             "its worktree's origin is not readable as a GitHub repo (its URL, then gh repo view)" if not self.repo else ""
+
+
+def _git(lot: dict, runner: Runner) -> Callable[..., "str | None"]:
+    """git in the lot's worktree, with no hook, no monitor and no index written; None on an error."""
+    def git(*args: str) -> str | None:
+        r = runner(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
+                    "-C", str(lot["cwd"]), *args], paths.brain_home(), 60)
+        return r.out.strip("\n") if r.rc == 0 and not r.timed_out else None   # a status starts with a space
+    return git
+
+
+def _sha(*parts: str | bytes) -> str:
+    h = hashlib.sha256()
+    for p in parts:
+        raw = p.encode("utf-8", "surrogatepass") if isinstance(p, str) else p
+        h.update(b"%d:" % len(raw) + raw)
+    return h.hexdigest()
+
+
+def _git_config(lot: dict, runner: Runner) -> str | None:
+    """git's configuration in the lot's worktree, in one hash, but its ``branch.`` and ``remote.`` keys: a push writes
+    them, for every worktree of the repo. It can name programs that git status runs (a filter): compared before it."""
+    said = _git(lot, runner)("config", "--list", "-z")
+    return None if said is None else _sha(*(x for x in said.split("\0") if not x.startswith(("branch.", "remote."))))
+
+
+# what a session loads from its folder, ignored by git or not
+LOADED = ("CLAUDE*.md", ".mcp.json", ".claude/*.json", ".claude/*.md", *(f".claude/{d}/**/*" for d in
+                                                                         ("agents", "commands", "hooks", "rules", "skills")))
+
+
+def _files(lot: dict, git: Callable[..., "str | None"]) -> str | None:
+    """The worktree's files that differ from its commit, untracked ones too, with those a session loads and what hides a
+    file from git, in one hash of their contents."""
+    cwd = Path(lot["cwd"])
+    status, flags = git("status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"), \
+        git("ls-files", "-v")
+    if status is None or flags is None:
+        return None
+    names = {x[3:] for x in status.split("\0")} | {x for x in status.split("\0")}   # a rename's old name has no status
+    found = {cwd / n for n in names if n} | {f for pattern in LOADED for f in cwd.glob(pattern)}
+    hidden = git("rev-parse", "--git-path", "info/exclude") or ""
+    said = [status, flags]
+    for f in [*sorted(found), cwd / hidden]:
+        with contextlib.suppress(OSError, ValueError):
+            if f.is_file():
+                said += [str(f), f.read_bytes()]
+    return _sha(*said)
 
 
 def _origins(lot: dict, runner: Runner) -> Origins:
     """The lot's :class:`Origins` as they are now, but its ``repo``."""
-    def git(*args: str) -> str | None:
-        r = runner(["git", "-c", "core.fsmonitor=false", "-C", str(lot["cwd"]), *args], paths.brain_home(), 60)
-        return r.out.strip() if r.rc == 0 and not r.timed_out else None
+    git = _git(lot, runner)
     branch = git("rev-parse", "--abbrev-ref", "HEAD") or ""
     try:
         brief = hashlib.sha256(Path(lot["brief"]).read_bytes()).hexdigest()
@@ -780,7 +827,7 @@ def _origins(lot: dict, runner: Runner) -> Origins:
         brief = ""
     return Origins("" if branch == "HEAD" else branch, git("rev-parse", "HEAD") or "",
                    git("remote", "get-url", "origin") or "",
-                   git("status", "--porcelain", "--untracked-files=all"), brief)
+                   _git_config(lot, runner), _files(lot, git), brief)
 
 
 def read_origins(lots: list[dict], runner: Runner = default_runner) -> dict[str, Origins]:
@@ -796,6 +843,9 @@ def read_origins(lots: list[dict], runner: Runner = default_runner) -> dict[str,
         if o.remote and not repo:
             v = runner(["gh", "repo", "view", "--json", "nameWithOwner"], Path(lot["cwd"]), 60)
             repo = str(_json_result(v.out).get("nameWithOwner") or "") if v.rc == 0 else ""
+            # gh names the folder's default repo, an upstream before origin: only origin's own is the lot's
+            if not re.search(rf"[:/]{re.escape(repo)}(?:\.git)?/?$", o.remote, re.I):
+                repo = ""
         out[lot["id"]] = dataclasses.replace(o, repo=repo if REPO_RE.match(repo or "") else "")
     return out
 
@@ -805,6 +855,8 @@ def _not_as_queued(lot: dict, then: Origins | None, runner: Runner) -> str:
     on ('' when it runs)."""
     if then is None:
         return "not ready when the night began, made ready since: the next night runs it"
+    if _git_config(lot, runner) != then.config:   # first: another git command could run what it names
+        return "its git configuration changed since the night began: look at it before another night"
     now = dataclasses.replace(_origins(lot, runner), repo=then.repo)
     if now.brief != then.brief:
         return "its brief changed since the night began: read it before another night"
