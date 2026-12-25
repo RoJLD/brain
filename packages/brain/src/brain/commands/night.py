@@ -72,8 +72,8 @@ def _plan(args) -> int:
     from .. import nightqueue as nq
     st = nq.settings()
     now = nq._now()
-    p = nq.plan(st, nq.lots_of(nq.load_queue(aside=False)), nq.launcher(st),
-                nq.effective_quota(nq.quota_now(now), [], now))
+    lots = nq.lots_of(nq.load_queue(aside=False))
+    p = nq.plan(st, lots, nq.launcher(st), nq.effective_quota(nq.quota_now(now), [], now), origins=nq.read_origins(lots))
     print(json.dumps(p, indent=1, ensure_ascii=False) if args.json else "\n".join(nq.render_plan(p)))
     return 0 if p["ok"] else 1
 

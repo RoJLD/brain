@@ -41,13 +41,33 @@ ledger (brain.usage) has every session's cost at API prices by UTC hour; from th
               The stop is the run mode in force's (config.json ``run_modes``, brain.runmodes; default ``WARN``, 85,
               the standing ADR's, which only moves the P0/P1 line).
 
+One account (wi-brain-quota-pools, its first slice): the forecast, its conversion and its pace read one account's
+readings and sessions, the one :func:`reading_account` gives the session that computes it. A session's account is the
+one its snapshot captured, else config.json ``usage.accounts``' entry since a day (:func:`label`), never the default
+seat, which moves with the account in use. While only one account is named, everything is read as its own. With several:
+
+  another's   its readings and sessions are left out, their cost said; an account with too few readings says so.
+  no account  a session that names none counts in the percent and the pace, never in the conversion (it would lower the
+              percent per dollar): the spending is never hidden, and its cost is said. A reading whose window holds
+              more than ``LOOSE_SHARE`` of it beside the account's own cost is not converted either: a rate over the
+              account's dollars alone would inflate every dollar it is then applied to. Nor is one with less than
+              ``GUARD_MIN_USD`` of its own: a rate drawn from too little spending never lowers a cap. A reading that
+              names none is said and not converted; in the account's own window, the latest is the percent now when
+              it is higher.
+  not known   the session's own account: every reading and every session count, as with one account, and it is said.
+
+One name whose readings give two resets while a window still ran, or whose percent fell inside one, is said too: two
+accounts under one name (a seat that keeps no login, brain.seat), or a window that moved or was given back. The
+forecast keeps its ``account`` and, with several, the ``guard``'s own figures (:func:`_guard_figures`): the usage
+governor's thresholds never loosen through an account it cannot tell.
+
 ``brain usage quota`` prints it, ``brain status`` gives its line, and each computation writes
 ``<BRAIN_HOME>/usage/quota.json`` (the forecast and its line): the cockpit's to read, as its panels re-read a file
 that changed.
 
 Known limits: the ledger is this machine's, while sessions on another machine spend the same quota: the conversion
 overstates the percent per dollar while they run. The per-model weekly windows (Fable) are not converted: the hourly
-buckets are not split by model.
+buckets are not split by model. A session that ran on two accounts counts whole for the last one it captured.
 """
 
 from __future__ import annotations
@@ -60,13 +80,16 @@ import statistics
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import config, cost, paths, projects, resume, stateio, timing, usage
+from . import config, cost, paths, projects, provenance, resume, stateio, timing, usage
 
 WINDOWS = {"week": timedelta(days=7), "5h": timedelta(hours=5)}
 FACTOR_DAYS = 28
 MIN_USD = 5.0  # a reading over less cost since its window started gives no conversion
 CAL_MIN = 3  # converted readings of the plan in force before its conversion counts as calibrated
 PACE_HOURS = 24
+LOOSE_SHARE = 0.1  # with several accounts: the spending that names none, over the account's own, a conversion stands
+GUARD_MIN_USD = 100.0  # with several accounts: the cost in a reading's window before one account's rate is drawn
+FELL = 2.0  # points a percent loses inside one window before it is said (a point is a rounding)
 LIVE_MIN = 15
 SKEW = timedelta(minutes=5)  # a reading this far after now is a clock's skew, not the future; two resets this close
 # are the same (get_usage gives 2026-11-09T12:00:00.433Z, then 11:59:59.654Z)
@@ -162,8 +185,6 @@ def reading_account(day: str, env=None, cfg_usage=None) -> str:
     the shell's environment (``BRAIN_ACCOUNT``, the seat ``BRAIN_SEAT`` picks, the one that keeps the Claude account
     the session runs on, this machine's default seat, then
     config.json ``usage.accounts`` on ``day``); '' when none is known."""
-    from . import provenance
-
     if cfg_usage is None:
         cfg_usage = config.load().data.get("usage")
     return provenance.resolve("", day, cfg_usage, env=os.environ if env is None else env).get("account", "")
@@ -182,7 +203,11 @@ def observe(pct: float, window: str = "week", at: datetime | None = None, resets
         raise QuotaError(f"{pct}: a percent between 0 and 100")
     if at > now + SKEW:
         raise QuotaError(f"{iso(at)}: a reading in the future")
-    resets = resets or infer_resets(load_readings(), window, at)
+    acct = account if account is not None else reading_account(iso(at)[:10])
+    if resets is None:
+        noted = load_readings()
+        named = named_accounts(noted, config.load().data.get("usage"))
+        resets = infer_resets(of_account(noted, acct, named), window, at)
     if resets is not None:
         resets = (resets + timedelta(seconds=30)).replace(second=0, microsecond=0)  # to the nearest minute
     if resets is None:
@@ -192,7 +217,6 @@ def observe(pct: float, window: str = "week", at: datetime | None = None, resets
                          f"{WINDOWS[window]}")
     rec = {"v": 1, "at": iso(at), "window": window, "pct": float(pct), "resets": iso(resets),
            "plan": usage.plan_of(iso(at)[:10], plans), "host": socket.gethostname()}
-    acct = account if account is not None else reading_account(iso(at)[:10])
     if acct:
         rec["account"] = acct
     f = readings_file()
@@ -200,6 +224,133 @@ def observe(pct: float, window: str = "week", at: datetime | None = None, resets
     stateio.rotate_log(f, now, keep=stateio.LOG_RETENTION["quota"])
     timing.append(f, rec)
     return rec
+
+
+# --- the accounts ---
+
+def account_of(r: dict) -> str:
+    """The account a reading or a labelled row names, '' for none (or for what is not an alias)."""
+    return provenance.safe_alias(r.get("account"))
+
+
+def _config_accounts(cfg_usage) -> list[dict]:
+    return [a for a in provenance.accounts(cfg_usage) if a["harness"] in ("", provenance.HARNESS)]
+
+
+def named_accounts(readings: list[dict], cfg_usage=None) -> set[str]:
+    """The accounts this machine names: its readings', its Claude Code seats', config.json ``usage.accounts``'."""
+    from . import seat
+
+    return ({account_of(r) for r in readings} | {a["alias"] for a in _config_accounts(cfg_usage)}
+            | {s.account for s in seat.declared() if s.harness == provenance.HARNESS}) - {""}
+
+
+def of_account(readings: list[dict], account: str, named: set[str]) -> list[dict]:
+    """The readings of ``account``: every one when it is not known or when ``named`` holds no other."""
+    if not account or not named - {account}:
+        return readings
+    return [r for r in readings if account_of(r) == account]
+
+
+def label(rows: list[dict], readings: list[dict], now: datetime, account: str, cfg_usage=None) -> list[dict]:
+    """``rows`` (copies) with the account each ran on: its own, what its session captured, else the entry of config.json
+    ``usage.accounts`` since a day, unless today's entry is not ``account`` (the owner's dates are behind: a session
+    with no snapshot yet would pass for another's); none is guessed from the default seat. Only when the machine names
+    several accounts (:func:`named_accounts`), and only for the rows a conversion can reach (a snapshot is a file per
+    session); else ``rows`` as they are."""
+    if len(named_accounts(readings, cfg_usage) | ({account} - {""})) < 2:
+        return rows
+    dated = [a for a in _config_accounts(cfg_usage) if a["since"]]
+    if account and provenance.account_on(iso(now)[:10], dated).get("alias") != account:
+        dated = []
+    lo = now - timedelta(days=FACTOR_DAYS) - WINDOWS["week"]
+    out = []
+    for r in rows:
+        own = account_of(r)
+        if not own and (_dt(r.get("end")) or now) >= lo:
+            own = provenance.captured(str(r.get("session_id") or "")).get("account") or provenance.account_on(
+                str(r.get("start") or "")[:10], dated).get("alias", "")
+        out.append({**r, "account": own})
+    return out
+
+
+def _shares(rows: list[dict], readings: list[dict], account: str,
+            named=()) -> tuple[list[dict], list[dict], list[dict], bool]:
+    """(the rows that count, those the conversion reads, the readings used, whether an account was set apart: one the
+    rows, the readings or ``named`` name)."""
+    others = {account_of(r) for r in [*rows, *readings]} | set(named)
+    others -= {account, ""}
+    if not account or not others:
+        return rows, rows, readings, False
+    return ([r for r in rows if account_of(r) in (account, "")], [r for r in rows if account_of(r) == account],
+            [r for r in readings if account_of(r) == account], True)
+
+
+def _set_apart(rows: list[dict], readings: list[dict], account: str, start: datetime, now: datetime) -> dict:
+    """What the forecast of ``account`` left out or could not attribute, for :func:`render`: the others' cost since
+    ``start`` and readings, and those that name no account."""
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        by.setdefault(account_of(r), []).append(r)
+    noted = [account_of(r) for r in readings]
+    names = sorted({*by, *noted} - {account, ""})
+    return {"since": iso(start), "others": {a: round(usage.cost_between(by.get(a, []), start, now), 2) for a in names},
+            "others_readings": {a: noted.count(a) for a in names},
+            "loose_usd": round(usage.cost_between(by.get("", []), start, now), 2), "loose_readings": noted.count("")}
+
+
+def two_windows(readings: list[dict], window: str) -> dict | None:
+    """{at, resets, was_at, was_resets}: the first reading of the weekly window in force when an earlier reading gave
+    another reset, not reached yet; None otherwise, or when the two name two accounts. One account's window resets at
+    one time, so they are two accounts under one name, or the window moved."""
+    rs = [(_dt(r["at"]), _dt(r.get("resets")), account_of(r)) for r in readings if r["window"] == window == "week"]
+    rs = [x for x in rs if x[0] and x[1]]
+    was = next((x for x in reversed(rs) if abs(x[1] - rs[-1][1]) > SKEW), None)
+    if was is None or len({was[2], rs[-1][2]} - {""}) > 1:
+        return None
+    at, resets, _ = next(x for x in rs[rs.index(was) + 1:] if abs(x[1] - rs[-1][1]) <= SKEW)
+    if at >= was[1]:   # the earlier window had ended: the next one, as usual
+        return None
+    return {"at": iso(at), "resets": iso(resets), "was_at": iso(was[0]), "was_resets": iso(was[1])}
+
+
+def fell(readings: list[dict], resets: datetime | None) -> dict | None:
+    """{at, pct, was_at, was_pct}: the last time a weekly percent lost more than ``FELL`` points between two readings of
+    one name in the window that ends at ``resets``; None when it never did. A window only fills up, so they are two
+    accounts under one name, or the provider gave some of it back."""
+    last: dict[str, dict] = {}
+    out = None
+    for r in readings:
+        at = _dt(r.get("resets"))
+        if r["window"] != "week" or resets is None or at is None or abs(at - resets) > SKEW:
+            continue
+        was = last.get(account_of(r))
+        if was and r["pct"] < was["pct"] - FELL:
+            out = {"at": r["at"], "pct": r["pct"], "was_at": was["at"], "was_pct": was["pct"]}
+        last[account_of(r)] = r
+    return out
+
+
+def _attributed(rows: list[dict], own: list[dict], start: datetime, end: datetime, least: float = 0.0) -> bool:
+    """Whether [start, end) can give the rate of the account whose rows are ``own``, ``rows`` holding those that name no
+    account too: these at most ``LOOSE_SHARE`` of its own cost, itself ``least`` dollars at least."""
+    if rows is own and not least:
+        return True
+    mine = usage.cost_between(own, start, end)
+    return mine >= least and usage.cost_between(rows, start, end) - mine <= LOOSE_SHARE * mine
+
+
+def _convertible(readings: list[dict], rows: list[dict], own: list[dict], window: str, now: datetime,
+                 least: float = 0.0) -> list[dict]:
+    """The readings of ``window`` in the last ``FACTOR_DAYS`` that a conversion over ``own`` can use
+    (:func:`_attributed`)."""
+    out = []
+    for r in readings:
+        at, resets = _dt(r.get("at")), _dt(r.get("resets"))
+        if r["window"] == window and at and resets and at >= now - timedelta(days=FACTOR_DAYS) and _attributed(
+                rows, own, resets - WINDOWS[window], at, least):
+            out.append(r)
+    return out
 
 
 # --- conversion ---
@@ -231,11 +382,64 @@ def calibrate(rows: list[dict], readings: list[dict], window: str, now: datetime
             "readings": out}
 
 
+def _rates(own: list[dict], counted: list[dict], readings: list[dict], now: datetime, plan: str, plans,
+           window: str = "week", least: float = 0.0) -> dict | None:
+    """{usd_per_pct, pct_h} of the week (or ``window``): the conversion of ``readings`` over ``own`` and the pace of
+    ``counted``; None under ``CAL_MIN`` converted readings (:func:`_convertible`, ``least`` dollars of own cost)."""
+    cal = calibrate(own, _convertible(readings, counted, own, window, now, least), window, now, plan, plans)
+    if cal is None or cal["n"] < CAL_MIN:
+        return None
+    usd = usage.cost_between(counted, now - timedelta(hours=PACE_HOURS), now)
+    return {"usd_per_pct": round(cal["usd_per_pct"], 6), "pct_h": round(usd / PACE_HOURS * cal["pct_per_usd"], 3)}
+
+
+def _same_phase(r: dict, resets: datetime) -> bool:
+    """Whether the weekly reading ``r`` resets a whole number of weeks from ``resets``: one account's windows do."""
+    at = _dt(r.get("resets"))
+    if at is None:
+        return False
+    off = (at - resets) % WINDOWS["week"]
+    return min(off, WINDOWS["week"] - off) <= SKEW
+
+
+def _guard_figures(rows: list[dict], readings: list[dict], account: str, now: datetime, plan: str, plans,
+                   window: str) -> dict:
+    """What the usage governor reads when the machine names several accounts (brain.governor): ``strict``, the lowest $
+    per % and the highest pace among every account pooled (the figures of a machine that tells none apart) and each
+    account alone, for a reading that is not the forecast's; ``near``, for the forecast's own account when it has
+    too few readings, those that name none and reset with it (this week's or one before) counted with them. Always the
+    week's, whatever the forecast's ``window``: when no week converts, ``strict`` falls back to the pooled rates of that
+    window, which a machine that tells no account apart would read. None each when nothing converts, and no rate but
+    the week's pooled one is drawn from less than ``GUARD_MIN_USD`` in a reading's window (an account that spends mostly
+    on another machine, a new one). ``pooled``: the $ per % of every account pooled, under which no cap falls to 0."""
+    weekly = [r for r in readings if r["window"] == "week"]
+    resets = infer_resets([r for r in weekly if account_of(r) == account], "week", now) if account else None
+
+    def of(*who: str) -> list[dict]:
+        return [r for r in rows if account_of(r) in who]
+
+    pooled = _rates(rows, rows, weekly, now, plan, plans)
+    every = [pooled] + [
+        _rates(of(a), of(a, ""), [r for r in weekly if account_of(r) == a], now, plan, plans, least=GUARD_MIN_USD)
+        for a in sorted({account_of(r) for r in weekly} - {""})]
+    if not any(every):
+        pooled = _rates(rows, rows, readings, now, plan, plans, window, least=GUARD_MIN_USD)
+        every = [pooled]
+    known = [x for x in every if x]
+    near = [r for r in weekly if account_of(r) in (account, "") and _same_phase(r, resets)] if resets else []
+    mine = of(account, "")
+    return {"strict": {"usd_per_pct": min(x["usd_per_pct"] for x in known), "pct_h": max(x["pct_h"] for x in known)}
+            if known else None, "near": _rates(mine, mine, near, now, plan, plans, least=GUARD_MIN_USD),
+            "pooled": pooled and pooled["usd_per_pct"]}
+
+
 def estimate_5h(rows: list[dict], readings: list[dict], now: datetime, plan: str | None = None,
-                plans=None) -> dict | None:
+                plans=None, own: list[dict] | None = None) -> dict | None:
     """The 5-hour window in force estimated from its latest reading of ``plan``: the reading's percent plus the
     ledger's cost since, at the percent per dollar that reading itself gave (its percent over the cost since the
-    window started; without ``MIN_USD`` of it, the reading alone). None without a reading in force."""
+    window started, of the rows ``own`` when given: its account's; without ``MIN_USD`` of it, or beside too much that
+    names no account, :func:`_attributed`, the reading alone).
+    None without a reading in force."""
     span = WINDOWS["5h"]
     best = None
     for r in readings:
@@ -249,9 +453,10 @@ def estimate_5h(rows: list[dict], readings: list[dict], now: datetime, plan: str
     if best is None:
         return None
     r, at, resets = best
-    spent = usage.cost_between(rows, resets - span, at)
+    spent = usage.cost_between(rows if own is None else own, resets - span, at)
     since = usage.cost_between(rows, min(at, now), now)
-    f = r["pct"] / spent if spent >= MIN_USD and r["pct"] > 0 else None
+    clean = own is None or _attributed(rows, own, resets - span, at)
+    f = r["pct"] / spent if spent >= MIN_USD and r["pct"] > 0 and clean else None
     return {"pct_now": round(min(100.0, r["pct"] + (since * f if f else 0.0)), 1), "read_pct": r["pct"],
             "at": r["at"], "resets": iso(resets), "since_usd": round(since, 2), "converted": f is not None}
 
@@ -281,11 +486,17 @@ def estimator(led: cost.Ledger):
     return est
 
 
-def live_of(led: cost.Ledger, now: datetime, est) -> dict:
-    """The live sessions (a row that moved in the last ``LIVE_MIN`` minutes), their cost of the last hour and what
-    their items have left."""
-    live = [r for r in led.rows if (_dt(r.get("end")) or now - timedelta(days=1)) >= now - timedelta(minutes=LIVE_MIN)]
-    week = [r.get("cost") or 0.0 for r in led.rows if r not in live and usage.in_window(
+def live_of(led: cost.Ledger, now: datetime, est, rows: list[dict] | None = None) -> dict:
+    """The live sessions (a row that moved in the last ``LIVE_MIN`` minutes) of ``rows`` (the ledger's when None),
+    their cost of the last hour and what their items have left."""
+    rows = led.rows if rows is None else rows
+
+    def is_live(r: dict) -> bool:
+        return (_dt(r.get("end")) or now - timedelta(days=1)) >= now - timedelta(minutes=LIVE_MIN)
+
+    live = [r for r in rows if is_live(r)]
+    # a session's typical cost is a price in dollars: the whole ledger's, whichever account paid
+    week = [r.get("cost") or 0.0 for r in led.rows if not is_live(r) and usage.in_window(
         r, str((now - timedelta(days=7)).date()), "")]
     median = statistics.median(week) if week else 0.0
     left, items = 0.0, []
@@ -301,7 +512,7 @@ def live_of(led: cost.Ledger, now: datetime, est) -> dict:
         else:
             left += max(0.0, median - (r.get("cost") or 0.0))
     return {"sessions": len(live), "items": items, "last_hour_usd": round(usage.cost_between(
-        led.rows, now - timedelta(hours=1), now), 2), "left_usd": round(left, 2), "median_session_usd": round(median, 2)}
+        rows, now - timedelta(hours=1), now), 2), "left_usd": round(left, 2), "median_session_usd": round(median, 2)}
 
 
 def queue_of(led: cost.Ledger, projs: list[projects.Project], skip: list[str], est) -> list[dict]:
@@ -351,24 +562,39 @@ def session_hour(rows: list[dict], now: datetime, days: int = SESSION_HOUR_DAYS)
 # --- the forecast ---
 
 def forecast(rows: list[dict], readings: list[dict], now: datetime, window: str = "week", live: dict | None = None,
-             queue: list[dict] | None = None, plans=None, stop: dict | None = None) -> dict:
+             queue: list[dict] | None = None, plans=None, stop: dict | None = None, account: str = "",
+             named=()) -> dict:
     """The window's percent now, at the reset at the last ``PACE_HOURS`` hours' pace, the live sessions' and the
     queue's share, and the advice (``LEVELS``). Only the readings of the plan in force (``plans``: config.json
     ``usage.plans``) are used; below ``CAL_MIN`` converted ones the conversion is uncalibrated (``uncalibrated``)
     and a weekly forecast gives the 5-hour window's estimate (``window_5h``) instead. ``stop``: {pct, mode, set},
-    the quota stop (default :func:`quota_stop`'s)."""
+    the quota stop (default :func:`quota_stop`'s). ``account``: the one it is for ('' when not known): when the
+    ``rows`` (:func:`label`), the readings or ``named`` (:func:`named_accounts`) name another, only its own count, and
+    what names none (the module's docstring)."""
     plan = usage.plan_of(iso(now)[:10], plans)
-    every = readings  # the weekly reset is the account's, whatever the plan: only the conversion is the plan's
+    all_rows, everyone = rows, readings
+    noted = [r for r in readings if r["window"] == window]
+    rows, own, readings, apart = _shares(rows, readings, account, named)
+    every = readings  # the account's: so is the weekly reset, whatever the plan; only the conversion is the plan's
     readings = [r for r in readings if not plan or plan_of_reading(r, plans) == plan]
     fc: dict = {"window": window, "now": iso(now), "plan": plan, "readings": len(
         [r for r in readings if r["window"] == window])}
-    cal = calibrate(rows, readings, window, now, plan, plans)
+    if account:
+        fc["account"] = account
+    since = now - timedelta(days=FACTOR_DAYS)
+    recent = [r for r in readings if r["window"] == window and (_dt(r["at"]) or now) >= since]
+    least = GUARD_MIN_USD if window == "week" else 0.0   # a 5-hour window holds less, and bounds no cap
+    clean = _convertible(recent, rows, own, window, now, least) if apart else recent
+    cal = calibrate(own, clean, window, now, plan, plans)
     n_cal = cal["n"] if cal else 0
     if n_cal < CAL_MIN:
         cal = None
-    fc["uncalibrated"] = None if cal else {"plan": plan, "n": n_cal, "needed": CAL_MIN}
+    fc["uncalibrated"] = None if cal else {"plan": plan, "n": n_cal, "needed": CAL_MIN} | (
+        {"account": account} if apart else {}) | ({"set_aside": len(recent) - len(clean)} if recent != clean else {})
     if fc["uncalibrated"] and window == "week":
-        fc["window_5h"] = estimate_5h(rows, readings, now, plan, plans)
+        w5 = estimate_5h(rows, readings, now, plan, plans, own)
+        bare = estimate_5h(rows, [r for r in everyone if apart and not account_of(r)], now, plan, plans)
+        fc["window_5h"] = dict(bare, no_account=True) if bare and (not w5 or bare["pct_now"] > w5["pct_now"]) else w5
     fc["conversion"] = cal and {k: (round(v, 6) if isinstance(v, float) else v) for k, v in cal.items()
                                 if k != "readings"} | {"readings": [
                                     {k: r[k] for k in ("at", "pct", "resets", "usd", "host") if k in r}
@@ -381,6 +607,19 @@ def forecast(rows: list[dict], readings: list[dict], now: datetime, window: str 
                and abs((_dt(r.get("resets")) or now) - resets) <= SKEW
                and (_dt(r["at"]) or now) <= now + SKEW]
     fc["resets"], fc["hours_left"] = iso(resets), round((resets - now).total_seconds() / 3600, 1) if resets else None
+    names = sorted(({account_of(r) for r in [*all_rows, *noted]} | set(named)) - {""})
+    if apart:
+        fc["accounts"] = _set_apart(all_rows, noted, account, (resets or now) - WINDOWS[window], now)
+    elif not account and len(names) > 1:
+        fc["accounts"] = {"unknown": names}
+    if "accounts" in fc:
+        fc["guard"] = _guard_figures(all_rows, everyone, account, now, plan, plans, window)
+    moved = two_windows(every, window)
+    if moved:
+        fc["two_windows"] = moved
+    less = fell(every, resets) if window == "week" else None
+    if less:
+        fc["fell"] = less
     pct = None
     if current:
         r = max(current, key=lambda x: x["at"])
@@ -393,6 +632,16 @@ def forecast(rows: list[dict], readings: list[dict], now: datetime, window: str 
         pct = spent * f
         fc["reading"] = None
         fc["estimated"] = True
+    # the latest reading of this window, when it names no account and says more than the account's own: never hidden
+    loose = [r for r in noted if not account_of(r) and _dt(r["at"]) <= now + SKEW
+             and r["at"] > ((fc.get("reading") or {}).get("at") or "")
+             and _dt(r.get("resets")) and abs(_dt(r["resets"]) - resets) <= SKEW] if apart and resets else []
+    r = max(loose, key=lambda x: x["at"], default=None)
+    if r and r["pct"] > (pct or 0.0):
+        since = usage.cost_between(rows, min(_dt(r["at"]), now), now)
+        pct = r["pct"] + (since * f if f else 0.0)
+        fc["reading"] = {"at": r["at"], "pct": r["pct"], "since_usd": round(since, 2)}
+        fc["estimated"], fc["accounts"]["loose_used"] = False, True
     fc["pct_now"] = round(pct, 1) if pct is not None else None
     if f:
         usd = usage.cost_between(rows, now - timedelta(hours=PACE_HOURS), now)
@@ -405,7 +654,7 @@ def forecast(rows: list[dict], readings: list[dict], now: datetime, window: str 
                 full = now + timedelta(hours=max(0.0, 100 - pct) / pace["pct_h"])
                 pace["full_at"] = iso(full) if full < resets else None
         fc["pace"] = pace
-    fc["session_hour"] = session_hour(rows, now)
+    fc["session_hour"] = session_hour(all_rows, now)   # a price in dollars, whichever account pays it
     if live is not None:
         fc["live"] = dict(live, left_pct=round(live["left_usd"] * f, 1) if f else None)
     if queue is not None:
@@ -443,15 +692,33 @@ def quota_stop(root: Path | None = None) -> dict:
 
 
 def advice(fc: dict) -> tuple[str, str]:
+    """(level, words) of the forecast; the words say whose it is when the machine names several accounts, and when it
+    may mix two under one name (the level stays)."""
+    level, words = _advice(fc)
+    accounts = fc.get("accounts") or {}
+    if accounts.get("unknown"):
+        words += "; every account counted, this session's account is not known"
+    elif accounts and not (fc.get("uncalibrated") or {}).get("account"):   # an uncalibrated one names its account
+        words += f"; for {fc.get('account')} only, other accounts left out"
+    less = fc.get("fell")
+    doubts = (["two weekly windows under one account's name"] if fc.get("two_windows") else []) + (
+        [f"the percent fell from {less['was_pct']:.0f} to {less['pct']:.0f} % in one window"] if less else [])
+    return level, words + (f"; not sure: {' and '.join(doubts)}, see brain usage quota" if doubts else "")
+
+
+def _advice(fc: dict) -> tuple[str, str]:
     pace, pct = fc.get("pace") or {}, fc.get("pct_now")
     un = fc.get("uncalibrated")
     if un and "at_reset" not in pace:
         w5 = fc.get("window_5h")
         est = (f"; the 5h window is about {w5['pct_now']:.0f} % (estimated from its {w5['read_pct']:.0f} % reading)"
                if w5 else "; read get_usage, then brain usage quota --observe N --resets T")
-        return "unknown", (f"uncalibrated: {un['plan'] or 'this plan'} has {un['n']} of {un['needed']} converted "
+        return "unknown", (f"uncalibrated: {_whose(un, 'this plan')} has {un['n']} of {un['needed']} converted "
                            f"readings, the {fc['window']} window is not converted (a reading needs "
-                           f"${MIN_USD:g} of ledger cost since its window started to convert){est}")
+                           f"${MIN_USD:g} of ledger cost since its window started to convert"
+                           + (f"; {un['set_aside']} set aside: under ${GUARD_MIN_USD:g} of the account's own cost "
+                              "beside them, or too much that names no account" if un.get("set_aside") else "")
+                           + f"){est}")
     if pct is None or "at_reset" not in pace:
         return "unknown", ("read get_usage, then brain usage quota --observe N --resets T" if not fc["readings"]
                            else "a reading needs $%g of ledger cost since its window started to convert" % MIN_USD
@@ -468,6 +735,41 @@ def advice(fc: dict) -> tuple[str, str]:
     q = fc.get("queue")
     return "room", ("room for waves" + (f": about {q['fit']} of the {q['items']} startable P0/P1 item(s) fit"
                                         if q and q["items"] else ""))
+
+
+def _whose(un: dict, plan: str) -> str:
+    """The plan an uncalibrated conversion is of, on its account when another was set apart."""
+    return (un["plan"] or plan) + (f" on {un['account']}" if un.get("account") else "")
+
+
+def _account_lines(fc: dict) -> list[str]:
+    """What the forecast left out, could not attribute or cannot tell apart; [] with one account."""
+    a, two, less, out = fc.get("accounts") or {}, fc.get("two_windows"), fc.get("fell"), []
+    if a.get("unknown"):
+        out.append("  account   this session's account is not known: the readings and the spending of every account "
+                   f"are counted ({', '.join(a['unknown'])}); brain seat says why")
+    elif a:
+        parts = [f"{usage.usd(usd)} of {name} left out" + (
+            f", {a['others_readings'][name]} reading(s) of {name} too" if a["others_readings"][name] else "")
+            for name, usd in a["others"].items()]
+        if a["loose_usd"]:
+            parts.append(f"{usage.usd(a['loose_usd'])} that names no account counted, but not in the conversion")
+        if a["loose_readings"]:
+            parts.append(f"{a['loose_readings']} reading(s) with no account not converted" + (
+                ", the latest is the percent now" if a.get("loose_used") else ""))
+        out.append(f"  account   {fc['account']}: {'; '.join(parts)} (spending since "
+                   f"{a['since'].replace('T', ' ')[:16]} UTC)")
+    if two:
+        t = {k: v.replace("T", " ")[:16] for k, v in two.items()}
+        out.append(f"  windows   the reading of {t['at']} gives another reset ({t['resets']}) than the one of "
+                   f"{t['was_at']}, whose window ran to {t['was_resets']} UTC: two accounts under one name, or a "
+                   "window that moved; the percent per $ and the pace may mix them (a seat that keeps its login "
+                   "tells them apart: brain seat)")
+    if less:
+        out.append(f"  fell      from {less['was_pct']:.0f} % ({less['was_at'].replace('T', ' ')[:16]} UTC) to "
+                   f"{less['pct']:.0f} % ({less['at'].replace('T', ' ')[:16]} UTC) with one reset: two accounts under "
+                   "one name, or the provider gave some back; the percent per $ and the pace may mix them")
+    return out
 
 
 def line(fc: dict) -> str:
@@ -495,14 +797,17 @@ def render(fc: dict) -> list[str]:
     if fc.get("resets"):
         h = fc["hours_left"] or 0
         out.append(f"  reset     {when(_dt(fc['resets']))}, in {int(h // 24)} d {h % 24:.0f} h")
+    out += _account_lines(fc)
     c = fc.get("conversion")
     u = fc.get("uncalibrated")
     if u:
-        out.append(f"  convert   uncalibrated: {u['plan'] or 'the plan in force'} has {u['n']} of {u['needed']} "
-                   f"converted reading(s) (readings of other plans are not used)")
+        out.append(f"  convert   uncalibrated: {_whose(u, 'the plan in force')} has {u['n']} of {u['needed']} "
+                   f"converted reading(s) (readings of other plans{' or accounts' if u.get('account') else ''} are not "
+                   "used)")
     w5 = fc.get("window_5h")
     if w5:
-        out.append(f"  5h window about {w5['pct_now']:.0f} % (read {w5['read_pct']:.0f} % at "
+        out.append(f"  5h window about {w5['pct_now']:.0f} % ("
+                   f"{'a reading with no account, ' if w5.get('no_account') else ''}read {w5['read_pct']:.0f} % at "
                    f"{w5['at'].replace('T', ' ')[:16]} UTC, {usage.usd(w5['since_usd'])} spent since), resets "
                    f"{w5['resets'].replace('T', ' ')[:16]} UTC")
     if c:
@@ -563,15 +868,18 @@ def load_status() -> dict:
 
 def run(led: cost.Ledger, projs: list[projects.Project], now: datetime, window: str = "week",
         plan: bool = True, plans=None) -> dict:
-    """The forecast for ``led`` (every row: the quota is the account's) with the live sessions and ``projs``' queue
-    when ``plan``, written to ``quota.json``."""
+    """The forecast for ``led`` (every project's rows: the quota is the account's) with the live sessions and
+    ``projs``' queue when ``plan``, written to ``quota.json``."""
     readings = load_readings()
+    account = reading_account(iso(now)[:10], cfg_usage=led.cfg_usage)
+    named = named_accounts(readings, led.cfg_usage)
+    rows = label(led.rows, readings, now, account, led.cfg_usage)
     live = queue = None
     if plan:
         est = estimator(led)
-        live = live_of(led, now, est)
-        queue = queue_of(led, projs, live["items"], est)
-    fc = forecast(led.rows, readings, now, window, live, queue, plans)
+        live = live_of(led, now, est, _shares(rows, readings, account, named)[0])
+        queue = queue_of(led, projs, live_of(led, now, est)["items"], est)   # an item served on any account is taken
+    fc = forecast(rows, readings, now, window, live, queue, plans, account=account, named=named)
     try:
         save_status(fc)
     except OSError:
@@ -585,7 +893,11 @@ def status_of(projs: list[projects.Project], root: Path | None, now: datetime, q
     try:
         plans = usage.plans_from(config.load(root).get("usage")) if root else None
         if quick:
-            fc = forecast(list(usage.load().values()), load_readings(), now, plans=plans)
+            cfg_usage, readings = config.load(root).data.get("usage"), load_readings()
+            account = reading_account(iso(now)[:10], cfg_usage=cfg_usage)
+            rows = label(list(usage.load().values()), readings, now, account, cfg_usage)
+            fc = forecast(rows, readings, now, plans=plans, account=account,
+                          named=named_accounts(readings, cfg_usage))
             save_status(fc)
             return fc
         return run(cost.load(projs, root, refresh=False), projs, now, plans=plans)

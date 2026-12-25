@@ -648,10 +648,13 @@ def test_the_read_hook_is_opt_in(machine, tmp_path):
 
 def test_prefilter_reads_the_home_only_under_the_key(machine, tmp_path, monkeypatch):
     from test_guards import _needs_python
-    shapes = ["ls ~/.brain/ledger", "cat ~/.BRAIN/cache/x.md", "grep -r x \"$BRAIN_HOME\""]
-    assert all(_needs_python(shapes))
+    shapes = ["ls ~/.brain/ledger", "cat ~/.BRAIN/ledger/x.md", "grep -r x \"$BRAIN_HOME/ledger\""]
+    proofs = ["cat ~/.BRAIN/cache/x.md", "grep -r x \"$BRAIN_HOME\""]
+    assert all(_needs_python(shapes + proofs))
     _off(tmp_path, monkeypatch, False)
     assert not any(_needs_python(shapes))   # the key off: the home named starts no Python
+    # but where it holds the proofs of the brain's home (brain.stampguard): any program may write there by a relative name
+    assert all(_needs_python(proofs))
 
 
 def test_prefilter_starts_python_for_the_shell_shapes(machine, tmp_path):

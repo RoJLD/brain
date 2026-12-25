@@ -24,9 +24,12 @@ USAGE = """\
                  --suggest; this engine's stores), the adapter plugin's shim PIN line when it keeps one, the tag's
                  Upgrade steps since the pin that name config.json (to read; the standard install step aside), and
                  its open PRs naming the version (the lot PRs that waited for the tag); --write writes the shim then
-                 config.json, refused on the brain's default branch; --json prints the plan, writes nothing; then by
-                 hand: brain sync with the new engine, the ADR, the journal (docs/release.md, « 4. The pin and the
-                 machines »)
+                 config.json, refused on the brain's default branch, then runs in order, stopping at the first that
+                 fails: the features' statuses the release's changelog gives, the skeletons of the pin's ADR and
+                 journal entry (their judgement TODO), brain sync (the plugins, the agents' files, the views, the
+                 reference; the tag's engine only); the same command resumes a run that stopped and says from where;
+                 --json prints the plan, writes nothing; then by hand: the Upgrade steps, the TODOs, the PR
+                 (docs/release.md, « 4. The pin and the machines »)
   brain release status [X.Y.Z] [--planning ROOT] [--store DIR] [--offline] [--json]   where a release stands, at
                  zero token: its wave closed, the version PR merged, the tag cut and signed, the pin PR merged, the
                  engine installed and verified on this machine, each done, pending or unknown; this machine's proof
@@ -83,7 +86,9 @@ def register(sub, ctx) -> None:
     pin.add_argument("tag", help="the release tag to pin, vX.Y.Z")
     pin.add_argument("--planning", help="the brain whose pin moves (default: --root, else the brain checkout "
                                          "holding this folder, else the personal brain)")
-    pin.add_argument("--write", action="store_true", help="write config.json and the shim (in a pin branch)")
+    pin.add_argument("--write", action="store_true", help="write config.json and the shim (in a pin branch), then "
+                                                          "the features' statuses, the ADR and journal skeletons and "
+                                                          "brain sync; again: resumes where it stopped")
     pin.add_argument("--json", action="store_true", help="the plan as JSON; nothing written")
     st = rel.add_parser("status", help="where a release stands: wave, version PR, tag, pin PR, install, verify; "
                                         "the next step and its owner (brain.releasestatus)")
