@@ -33,7 +33,8 @@ sh ~/brain-engine/packages/brain/installer/start.sh --repo OWNER/REPO --apply
 **On a server or a container, a limited token comes before `--apply`.** `gh`'s own login, in your browser, gives the
 machine your whole account. The plan numbers what to paste, one line at a time: the root line, the home installs, the
 PATH, the line that asks for the token (« The GitHub token » below), then `--apply`, which finds that login done. It
-says the same again just before it opens the browser: Ctrl-C there, then the lines it prints.
+says the same again just before it opens the browser: Ctrl-C there, then the lines it prints. Where `gh` is missing and
+has no home install (another system or processor), the plan says so first: it is your package manager's.
 
 (`git clone -n`, then the checkout: `git clone --branch` of a signed tag warns that it « is not a commit », which reads as
 a failure and is none. After a tag mistyped, the same line with the right one is enough.)
@@ -142,7 +143,7 @@ from any folder (`git -C` would otherwise read it inside the engine's clone).
 It never prints a secret: a token, a topic or git's email are said set or not, never shown. The printed commands
 carry no trailing comment and no `<placeholder>` (a pasted `<x>` is a redirection, a `#` in zsh an argument). Each is one
 line that works as it is printed, or refuses: what to replace is in capitals and is no value its reader takes
-(`@ACCOUNT` is no alias; `OWNER/REPO` is no repo of GitHub's, so its clone fails), and what git would take for a value is asked for.
+(`@ACCOUNT` is no alias; `start.sh` refuses `OWNER/REPO`, and a clone of it fails), and what git would take for a value is asked for.
 
 ## Stage 2: `brain launch`
 
@@ -277,17 +278,23 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   is named after them (`1 failed: clones`), and so is one that did not answer (`not read: linger`).
 - **The clones' hooks.** A clone made by `--apply` gets the pre-push hook at once, by the writer of `brain prepush install`:
   no push to `main`, whatever the harness. A checkout of the recipe that has none, made by hand or by a run cut in the
-  middle, is `todo`: `brain launch --apply` writes it, or that command with its own `--apply`. A pre-push hook of another tool is left as it is, and said.
+  middle, is `todo`: `brain launch --apply` writes it, or that command with its own `--apply`, even while the clones wait
+  for the GitHub login. A pre-push hook of another tool is left as it is, and said; so is a hook that is a link to
+  anything but the brain's hook as it is: a write would change the file it points to.
   - It is written in the checkout's own git folder alone. Where `core.hooksPath` names another folder (one that all your
-    repos share, one in the work tree, `/dev/null`), and for a linked worktree, nothing is written: the step names the
-    file, and it is yours to write. Hooks that do not read are said and left.
+    repos share, one in the work tree), and for a linked worktree, nothing is written: the step names the file, says
+    whether an older hook of the brain's is there, and it is yours to write. Where it names no folder (`/dev/null`), the
+    hooks are switched off: the step says so. Hooks that do not read are said and left.
   - Your brain's own installer (`config.json` `engine.installer`) may write more in the checkouts it finds: a
     `post-checkout` hook, say, with the settings it copies. It ran before the engine's clone was there. When the
-    registry's checkout has such a hook and the engine's clone beside it has none, the step is yours: the installer's
+    registry's checkout has such a hook (its first comment is in the installer's text) and the engine's clone beside it has none, the step is yours: the installer's
     plan, then its `-Apply`.
 - **The GitHub token.** You paste it into the line the step prints, in bash: `read -rs` shows nothing as you do, the pipe
   gives it to `gh auth login --with-token`, and `gh` keeps it (on Windows, `gh auth login` asks for it, masked).
-  Make it for the repos the step names, with Contents and Pull requests read and write.
+  Make it for the repos the step names, with Contents, Pull requests and Commit statuses read and write.
+  - Commit statuses is for `brain review stamp --pr`, which posts the review on the pull request's head: without it GitHub
+    refuses, and the command ends with 1. A token made before does not say what it lacks, and `brain launch` cannot tell:
+    add the permission on the token's GitHub page, which needs no new paste.
   - An empty paste, or one that does not start with `github_pat_`, is asked again: given an empty token, `gh` opens its
     browser login, which reaches every repo of your account. If a code or a browser page appears, stop there: it is
     that login.
@@ -302,8 +309,10 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   - The machine's repos are the registry's own and those of its recipe's `projects`, by each checkout's own remote. The
     step says how many others the token reads, never which. It names the machine's own that the token does not read:
     a clone or a pull of these would fail later. GitHub answers the same for a repo that does not exist. A checkout
-    that is here with no remote is not asked for. A fine-grained token covers one owner's repos: the step says which of
-    the machine's cannot be in its list.
+    that is here with no remote is not asked for.
+  - A fine-grained token covers one owner's repos, its « resource owner ». The step says which of the machine's cannot be
+    in its list. For a token made for another owner than the machine's, it says which owner to make the next one for: the
+    registry's, unless that repo is public.
   - Either correct the token's list on its GitHub page, which needs no new paste, or declare the project the machine does
     hold.
   - A checkout whose remote still has a repo's old name is found by its new one.
@@ -311,12 +320,16 @@ tool slow, down or answering something else: never taken for done) or `failed`.
     change it: the step then asks you to take the variable out.
   - Public repos are not counted, not even one the token may write: any login reads them.
   - The step is `unknown` when GitHub does not say what the token reads, and when the repos in question may be the
-    machine's: a checkout whose remote names no repo on github.com (an ssh alias, another host) may be any of them.
+    machine's: one GitHub did not answer for (renamed there, maybe), or a checkout whose remote names no repo on
+    github.com (an ssh alias, another host), may be any of them. For the second,
     `git remote set-url origin URL`, with its URL on github.com, settles it.
   - The login git uses clones as soon as it works, whatever is left to do about it.
 - **What it reads of the login.** `brain launch` does not read, store or print the token `gh` holds. It asks GitHub
   through `gh` (`gh api -i rate_limit`) and reads two headers of the answer: an account's login has scopes, a
-  fine-grained token none; a token with an expiry says its date, and the plan says so 14 days before. Where a token is
+  fine-grained token none; a token with an expiry says its date, and the plan says so 14 days before. An answer with
+  neither may be the one GitHub gives to anybody: `gh` asks without a login when it cannot read the one it holds (a
+  keyring locked, or out of this session's reach). `gh api user` then tells, by its status alone: refused (401), the step
+  is `todo` and the clones wait. Where a token is
   due, it also asks for the list of the private repos the token reads (`gh api user/repos`), then, one by one, for the
   machine's own repos that this list lacks (`gh api repos/OWNER/REPO`): a public one answers, a private one does not.
 - **The Claude login.** `claude auth login` is Claude Code's own, in your browser: the step reads from `claude auth

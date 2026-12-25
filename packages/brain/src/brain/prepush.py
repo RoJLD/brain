@@ -99,24 +99,30 @@ class Plan:
 
 def plan(repo: Path) -> Plan:
     """What install would do in ``repo``: ok (the hook is there), write (none), update (the brain's, older or not
-    executable: git would skip it), foreign (another hook, a program or a text of any encoding: left), error (not a git
-    checkout, or one that git or the system does not let read)."""
+    executable: git would skip it), foreign (another hook, a program or a text of any encoding, or a link to anything but
+    the brain's hook as it is, which a write would change where it points: left), error (not a git checkout, or one that
+    git or the system does not let read)."""
     r = _git(repo, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
     if r.returncode:
         why = next((ln.strip() for ln in r.stderr.splitlines() if ln.strip()), "")   # another user's checkout, say
         none = not why or "not a git repository" in why
         return Plan(str(repo), state="error", error="not a git checkout" if none else why)
-    f = Path(r.stdout.strip()) / NAME
+    first, _, rest = r.stdout.strip().partition("\n")
+    if first.startswith("--path-format"):   # git before 2.31 prints the option back, then the path from ``repo``
+        first = str(Path(repo).absolute() / rest.strip())
+    f = Path(first) / NAME
     try:
         current = f.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n")
     except FileNotFoundError:
-        return Plan(str(repo), f.as_posix(), "write")
+        return Plan(str(repo), f.as_posix(), "foreign" if f.is_symlink() else "write")
     except OSError as exc:
         return Plan(str(repo), f.as_posix(), "error", error=f"{f.as_posix()}: {exc}")
     if MARKER not in current:
         return Plan(str(repo), f.as_posix(), "foreign")
     runs = os.name != "posix" or os.access(f, os.X_OK)
-    return Plan(str(repo), f.as_posix(), "ok" if current == HOOK and runs else "update")
+    if current == HOOK and runs:
+        return Plan(str(repo), f.as_posix(), "ok")
+    return Plan(str(repo), f.as_posix(), "foreign" if f.is_symlink() else "update")
 
 
 def apply(p: Plan) -> None:
