@@ -243,6 +243,8 @@ def _props(root, item: str, props: str) -> None:
 @pytest.mark.parametrize("props, why", [
     ('left: "the install"', "left: the install"),
     ('left_2030_01_04: "the docs page"', "left: the docs page"),
+    ('left_before_release: "the install"', "left: the install"),
+    ('left_removed_x: "the docs"', "left: the docs"),
     ('open: "which machine?"', "open: which machine?"),
     ('open_questions: "one or two?"', "open: one or two?"),
     ('external_blocker: "Ada signs"', "waits on: Ada signs"),
@@ -265,6 +267,7 @@ def test_an_item_that_still_holds_work_is_left_open_and_said(root, engine, capsy
                                    'progress_2030_01_04: "all merged, nothing left"',
                                    'progress_2030_01_04: "all merged; left: nothing"',
                                    'progress_2030_01_04: "left: the rest", progress_2030_01_05: "the rest merged"',
+                                   'open_before_2030_01_04: "which?"',
                                    'open_question_answered: "yes"', 'open_moved_2030_01_04: "to wi-next"'])
 def test_a_record_that_leaves_nothing_holds_nothing(root, engine, props):
     _props(root, "wi-start", props)

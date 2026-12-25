@@ -297,8 +297,9 @@ def _check(args, root: Path, store: Path) -> int:
 def _repos(args, root: Path, store: Path | None = None, unread: list[str] | None = None) -> list[tuple[str, Path]]:
     """The (name, checkout) pairs close-merged and retro read: --repo-dir's, else the project's repos (--repo's alone
     when given), with ``store`` (close-merged's) those of the projects it hosts too (brain.hosted.with_guests: what it
-    leaves out goes to ``unread``). The --repo-dirs are named by --repo, one name each in the same order, else as the registry names their
-    main checkout (a worktree's main checkout counts), else by that main checkout's folder."""
+    leaves out goes to ``unread``). The --repo-dirs are named by --repo, one name each in the same order, else as the
+    registry names their main checkout (a worktree's main checkout counts), else by that main checkout's folder; a
+    hosted project's stays one (brain.hosted.GuestName), whatever names it."""
     try:
         found = projects.repos_of(_project(args, root))
         if store is not None:
@@ -308,9 +309,15 @@ def _repos(args, root: Path, store: Path | None = None, unread: list[str] | None
     except (projects.RepoError, SystemExit):
         declared = []
     if args.repo_dir:
-        if args.repo and len(args.repo) == len(args.repo_dir):
-            return [(n.lower(), Path(d).resolve()) for n, d in zip(args.repo, args.repo_dir, strict=True)]
         names = {projects._repo_folder(Path(p)).lower(): n for n, p in declared}
+        if args.repo and len(args.repo) == len(args.repo_dir):
+            by_name = {str(n): n for n, _ in declared}
+
+            def named(n: str, d: Path) -> str:
+                known = names.get(projects._repo_folder(d).lower(), by_name.get(n))
+                return hosted.GuestName(n) if isinstance(known, hosted.GuestName) else n
+            return [(named(n.lower(), Path(d).resolve()), Path(d).resolve())
+                    for n, d in zip(args.repo, args.repo_dir, strict=True)]
         out = []
         for d in args.repo_dir:
             folder = projects._repo_folder(Path(d).resolve()).lower()
@@ -323,8 +330,11 @@ def _repos(args, root: Path, store: Path | None = None, unread: list[str] | None
 def _close_merged(args, root: Path, store: Path) -> int:
     unread: list[str] = []   # a hosted project's repos left out: its items would read « no merged PR »
     repos = _repos(args, root, store, unread)
-    if args.repo or args.repo_dir:   # the repos to read are named: nothing else is missed
+    if args.repo_dir:   # the repos to read are named: nothing else is missed
         unread = []
+    elif args.repo:   # but one of the names
+        missed = sorted({n.lower() for n in args.repo} - {str(n) for n, _ in repos})
+        unread = [f"--repo {n}: not a repo read here" for n in missed] + (unread if missed else [])
     for why in unread:
         print(f"brain wave close-merged: {why}" + ("; nothing written (--repo names those to read)" if args.write
                                                     else ""), file=sys.stderr)

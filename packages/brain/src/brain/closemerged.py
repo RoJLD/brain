@@ -33,6 +33,7 @@ from __future__ import annotations
 import re
 import subprocess
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path, PurePosixPath
 
 from . import graph, hosted, typologies, waves
@@ -46,8 +47,8 @@ SUFFIX = re.compile(r"^(?:upgrade|added|fixes|changes|\d+)$")   # <item>-<suffix
 CLOSED = ("done", "dropped")
 NO_LEDGER = "no changelog fragment folder"   # a repo the overlay leaves out by design, not one git could not read
 DAY =re.compile(r"^\d{4}-\d{2}-\d{2}")   # a props.reached: its day, then what closed it
-# props.left, left_<date>, open, open_questions; not opened_<date>, nor a question answered, moved or of a day before
-LEFT = re.compile(r"^(left|open)(?:$|_(?!.*(?:answered|moved|before)))", re.I)
+# props.left, left_<date>, open, open_questions; not opened_<date>, nor one answered, moved or of before a day
+LEFT = re.compile(r"^(left|open)(?:$|_(?!(?:.*_)?(?:(?:answered|moved)(?:_|$)|before_\d)))", re.I)
 PROGRESS_LEFT = re.compile(r"\bleft:\s*(?!(?:nothing|none|rien)\b)(\S.*)", re.I | re.S)   # « the first half merged; left: the second one »
 SEP = "\x1f"   # between a commit's fields in git log's output
 END = "\x1e"   # after each commit
@@ -161,17 +162,21 @@ def _default_end(repo: Path) -> str:
 
 
 def days_of(wp: waves.Plan, wid: str) -> Days:
-    """The :class:`Days` of the wave ``wid``: none for the first one, nor without a wave. The open items of a plan with
-    no pending wave (brain.hosted.with_open) are read from the day the last one was reached on."""
+    """The :class:`Days` of the wave ``wid``, from the nearest earlier wave that was reached and says its day (a wave
+    planned after the current one has a pending one before it); none when none does, nor without a wave. The open items
+    of a plan with no pending wave (brain.hosted.with_open) are read from the day the last one was reached on."""
     def day(w: str) -> str:
         m = DAY.match(str((wp.nodes[w].get("props") or {}).get("reached") or ""))
-        return m.group() if m and wp.status(w) == "reached" else ""
+        try:
+            return date.fromisoformat(m.group()).isoformat() if m and wp.status(w) == "reached" else ""
+        except ValueError:   # 2026-13-45
+            return ""
     if wid not in wp.live:
         return Days()
     if waves.OPEN_WAVE in wp.nodes and not waves.pending_waves(wp):
         return Days(day(wid))
-    at = wp.live.index(wid)
-    return Days(day(wp.live[at - 1]), day(wid)) if at else Days()
+    before = reversed(wp.live[:wp.live.index(wid)])
+    return Days(next((d for d in map(day, before) if d), ""), day(wid))
 
 
 def span(repo: Path, version: str, since: str = "", until: str = "", days: Days | None = None) -> tuple[str, str, str]:
@@ -179,20 +184,25 @@ def span(repo: Path, version: str, since: str = "", until: str = "", days: Days 
     it is cut, else the default branch (``until`` instead). ``days``: a hosted project's repo, whose tags are its own
     versions if it has any, read from the commit before that day (that day's merges read, for either wave) to the end of
     the day the wave was reached; ``from`` is '' for a repo younger than that day, its whole history. A ``since`` or an
-    ``until`` it does not hold is another repo's, and leaves it read by day."""
+    ``until`` it does not hold is another repo's, and leaves it read by day; without that day it is not read, rather than
+    by its own tags in silence, and one of them never ends its range."""
     key = waves.release_key(version)
     if key is None:
         raise CloseError(f"{version}: not a release X.Y.Z")
     tags = release_tags(repo)
-    if days and days.first:
+    if days is not None:
         since, until = _held(repo, since), _held(repo, until)
+        if not since and not days.first:
+            raise CloseError(f"{repo.name}: a hosted project's repo, and no wave before {version} holds the day it was "
+                             "reached (props.reached; or --since REF)")
         if not since:
             return _span_by_day(repo, days, until)
     start = since or next((tags[k] for k in sorted(tags, reverse=True) if k < key), "")
     if not start:
         raise CloseError(f"{repo.name}: no release tag before {version} (--since REF)")
-    end = until or tags.get(key) or _default_end(repo)
-    return start, end, f"{start} ({_git(repo, 'log', '-1', '--format=%cs', start).strip()})..{end}"
+    end = until or (tags.get(key) if days is None else "") or _default_end(repo)
+    said = " (its own tag)" if days is not None and {start, end} & set(tags.values()) else ""
+    return start, end, f"{start} ({_git(repo, 'log', '-1', '--format=%cs', start).strip()})..{end}{said}"
 
 
 def _held(repo: Path, ref: str) -> str:

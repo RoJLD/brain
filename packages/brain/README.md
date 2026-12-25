@@ -861,8 +861,9 @@ request, not closed », an item that a title alone names, since the PR that file
 too (`--json`: `kept`, `named`). A fragment of a part whose rest no prop records still closes its item: read the plan
 before `--write`. The repos read are the project's, then those of the projects its store hosts (« Hosted projects »). A
 hosted project's repo, whose tags are its own versions if it has any, is read from the day the wave before was reached
-(`props.reached`), that day included, to the day this one was, when the store holds that day; the plan's range says so
-(« by day »), and a `--since` or `--until` it does not hold leaves it read so. It also lists the
+(`props.reached`; the nearest earlier wave that says its day), that day included, to the day this one was; the plan's
+range says so (« by day »), and a `--since` or `--until` it does not hold leaves it read so. When no earlier wave says
+its day, it is not read, and said. It also lists the
 items already closed, the PRs and fragments that name no item, and the wave's open items that no merged PR names;
 `--write` is refused while a repo could not be read (no tag, no such day: `--since`, or leave it out with `--repo`).
 The default branch is read as last fetched. A rebase merge leaves no trace of its PR and is not read.

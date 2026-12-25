@@ -195,13 +195,69 @@ def test_a_closed_waves_range_ends_the_day_it_was_reached(reg, capsys):
     assert set(ov.to_close) == {"wi-shop-a"} and ov.ranges["shop"].startswith("2030-01-05..2030-01-06 ")
 
 
+THIRD = '- {id: wave-s3, type: Milestone, status: pending, title: "Wave s3", props: {kind: wave, seq: 3}}\n'
+
+
+@pytest.mark.parametrize("tagged", [False, True])
+def test_the_second_pending_wave_reads_a_hosted_repo_from_the_last_day_reached(reg, capsys, tagged):
+    """No wave just before it was reached: the nearest earlier one was, whatever tags the hosted repo has."""
+    work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text("utf-8") + THIRD, encoding="utf-8")
+    if tagged:
+        run_git(reg / "shop", "tag", "v1.0.0", "HEAD~1")   # its own version, between two merges
+    data = _json(capsys, ["--project", "acme", "wave", "plan", "1.0.2", "--json"])["merged"]
+    assert data["ranges"]["shop"].startswith("2030-01-05..") and "shop" not in data["skipped"]
+    assert set(data["outside"]) == {"wi-shop-a", "wi-shop-waved"}
+
+
+@pytest.mark.parametrize("day", ["2026-13-45", "20-01-05", "20200105", ""])
+def test_a_reached_value_that_is_no_day_is_not_read_as_one(reg, day):
+    work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text("utf-8").replace("2030-01-05: closed by brain wave close", day), encoding="utf-8")
+    run_git(reg / "shop", "tag", "v0.9.0", "HEAD~1")
+    wp = waves.load(reg / "acme" / "notes" / "graph", reg / "acme")
+    ov = closemerged.overlay(wp, [(hosted.GuestName("shop"), reg / "shop")], "1.0.1")
+    assert ov.ranges == {} and "no wave before 1.0.1 holds the day it was reached" in ov.skipped["shop"]
+
+
+def test_a_named_checkout_of_a_hosted_repo_is_read_by_day_too(reg, capsys):
+    run_git(reg / "shop", "tag", "v1.0.0", "HEAD~1")
+    base = ["--project", "acme", "wave", "close-merged", "1.0.1", "--repo-dir", str(reg / "shop"), "--json"]
+    alone = _json(capsys, base)
+    for name in ("shop", "till"):   # its declared name, or another one given to it
+        both = _json(capsys, base + ["--repo", name])
+        assert set(both["close"]) == set(alone["close"]) == {"wi-shop-a", "wi-shop-waved"}
+        assert both["ranges"][name] == alone["ranges"]["shop"] and both["ranges"][name].startswith("2030-01-05..")
+    own = _json(capsys, ["--project", "acme", "wave", "close-merged", "1.0.1", "--repo-dir", str(reg / "acme"),
+                         "--repo", "acme", "--json"])
+    assert own["ranges"]["acme"].startswith("v1.0.0 (")
+
+
+def test_a_ref_that_is_a_hosted_repos_own_tag_is_said_and_never_ends_its_range(reg, capsys):
+    run_git(reg / "shop", "tag", "v0.9.0", "HEAD~3")
+    run_git(reg / "shop", "tag", "v1.0.1", "HEAD~2")
+    data = _json(capsys, ["--project", "acme", "wave", "close-merged", "1.0.1", "--repo", "shop", "--since", "v0.9.0",
+                          "--json"])
+    assert "its own tag" in data["ranges"]["shop"] and "wi-shop-waved" in data["close"]
+
+
+def test_a_repo_asked_by_name_and_not_read_refuses_the_write(reg, capsys):
+    f = reg / "brain" / "projects.yaml"
+    f.write_text(f.read_text("utf-8").replace("{root: ../shop,", "{root: ../shop, repos: [3],"), encoding="utf-8")
+    base = ["--project", "acme", "wave", "close-merged", "1.0.1", "--repo", "acme", "--repo", "shop"]
+    assert cli.main(base) == 0
+    err = capsys.readouterr().err
+    assert "--repo shop: not a repo read here" in err and "project shop: repos[0]" in err
+    assert cli.main(base + ["--write"]) == 1 and "nothing written" in capsys.readouterr().err
+
+
 def test_no_day_in_the_store_and_no_tag_is_said_and_refuses_the_write(reg, capsys):
     work = reg / "acme" / "notes" / "graph" / "nodes" / "work.yaml"
     work.write_text(work.read_text("utf-8").replace(', reached: "2030-01-05: closed by brain wave close"', ""),
                     encoding="utf-8")
     base = ["--project", "acme", "wave", "close-merged", "1.0.1"]
     assert cli.main(base + ["--write"]) == 1
-    assert "shop: no release tag before 1.0.1 (--since REF)" in capsys.readouterr().err
+    assert "shop: a hosted project's repo, and no wave before 1.0.1 holds the day" in capsys.readouterr().err
     data = _json(capsys, base + ["--repo", "shop", "--since", "HEAD~1", "--json"])   # the existing flag answers
     assert set(data["close"]) == {"wi-shop-waved"}
 
