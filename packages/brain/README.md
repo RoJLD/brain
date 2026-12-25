@@ -2571,7 +2571,9 @@ runs are judged one by one (below). Never a symbolic link followed. Either stays
   `wi-brain-tidy-git-config-trust`): nobody vouched for it, and a config can name a command that git starts (a
   `filter.<x>.clean` for `git status`, a partial clone's `core.sshCommand`). It is read as data, git is not run there,
   and the plan names the key: `it sets filter.lfs.clean` after a `git lfs install --local`, for example. Your own
-  `~/.gitconfig` is yours: a filter in it changes nothing. A partial clone and one whose config is another folder's
+  `~/.gitconfig` is yours: a filter in it changes nothing, and one written `python -m MODULE` takes no module of the
+  folder (Python 3.11 and later). A repository whose `HEAD`, `index` or `info/attributes`, say, is a pipe, a device or a
+  link stays, git not run. A partial clone and one whose config is another folder's
   (`commondir`) stay the same way;
 - only dates in the future.
 
@@ -2652,7 +2654,8 @@ or resume, for `/tmp` and the home disk, and one after a tool call when it happe
 made at the same moment may each say it), then again as 85 % and 95 % are passed; past 95 %, a disk too full to remember it repeats it. The shares are `df`'s: what root keeps
 for itself counts as used. The look is a stat per filesystem, made when the budget watch's hook runs: every ten
 minutes at the latest while tools are called (it costs one Python start then; `BRAIN_BUDGET_WATCH=0` turns the looks
-after a tool call off, not the one at the start). A subagent is not told: the main thread's next call is. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
+after a tool call off, not the one at the start). A subagent is not told: the main thread is, within a
+minute. A disk that does not answer is waited for two seconds. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
 the hooks' own file.
 
 ## Branches: health, delete at merge, archive

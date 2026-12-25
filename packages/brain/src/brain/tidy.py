@@ -624,7 +624,7 @@ def _gone_stays(wt: Worktree, repo: Path, production: bool) -> str:
         return "; a production checkout's: git worktree prune is the owner's"
     if wt.locked:
         return ", locked"
-    doubt = _maybe_there(wt.path)
+    doubt = maybe_there(wt.path)
     if doubt:
         return doubt
     if not wt.branch and not held(repo, wt.head):
@@ -632,7 +632,7 @@ def _gone_stays(wt: Worktree, repo: Path, production: bool) -> str:
     return ""
 
 
-def _maybe_there(path: str) -> str:
+def maybe_there(path: str) -> str:
     """Why the missing worktree ``path`` may still be somewhere, '' when it was surely removed (brain.keeps)."""
     new = keeps.renamed(path)
     if new:
@@ -905,7 +905,7 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None,
     gone: set[str] = set()
     # first: the last worktree removed beside one leaves an empty folder, which reads as a disk that is away
     for s in rp.of("prune", True):   # one by one: git worktree prune would forget those that stay too
-        why = "its folder is back" if os.path.lexists(s.target) else _maybe_there(s.target)
+        why = "its folder is back" if os.path.lexists(s.target) else maybe_there(s.target)
         if why:
             lines.append(f"kept {s.target}: {why.removeprefix(', ')}")
             continue

@@ -33,7 +33,7 @@ HARMLESS = re.compile(
     r"|(?:branch|user|color|advice)\..+"
     r"|(?:commit|tag)\.gpgsign|gc\.auto|maintenance\.(?:auto|strategy)|index\.(?:version|sparse)|push\.(?:default"
     r"|autosetupremote|followtags)|pull\.(?:rebase|ff)|fetch\.(?:prune|prunetags|parallel|writecommitgraph)"
-    r"|worktree\.userelativepaths|rerere\.enabled"
+    r"|worktree\.userelativepaths|rerere\.enabled|receive\.denynonfastforwards"   # the last, git init --shared's
     r"|init\.defaultbranch", re.DOTALL)
 SUBMODULE_UPDATES = ("checkout", "rebase", "merge", "none")   # or a command, after a !
 REF_STORES = ("files", "reftable")   # extensions.refStorage may also name a place, on another machine perhaps
@@ -41,6 +41,11 @@ REF_STORES = ("files", "reftable")   # extensions.refStorage may also name a pla
 # allows no protocol at all
 NO_NETWORK = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+# a filter of the owner's own config, ``python -m MODULE``, runs in the found folder: it takes no module lying there
+OWN_MODULES = {"PYTHONSAFEPATH": "1"}
+# what git reads whole in a repository, to its end: a pipe or a device there would hold it, or fill its memory
+READ_WHOLE = ("HEAD", "index", "packed-refs", "shallow", "info/attributes", "info/exclude", "info/grafts",
+              "info/sparse-checkout")
 TIMEOUT_S = 60
 SMALL = 1 << 16   # bytes of a .git file or a list of alternates
 STORES = 20       # how many stores of objects one may borrow from, one through the other
@@ -64,7 +69,7 @@ def small(path: str, most: int = SMALL) -> bytes:
 
 def _run(args: list[str], cwd: str) -> str:
     r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, timeout=TIMEOUT_S, stdin=subprocess.DEVNULL,
-                       env={**os.environ, **NO_NETWORK, **NO_PROMPT})
+                       env={**os.environ, **NO_NETWORK, **NO_PROMPT, **OWN_MODULES})
     if r.returncode:
         raise OSError(f"git {args[0]} failed")
     return os.fsdecode(r.stdout)   # a path in it is looked for on the disk: no byte of it is replaced
@@ -128,11 +133,20 @@ def _borrowed(gitdir: str) -> bool:
     return False
 
 
+def _plain(gitdir: str) -> None:
+    """OSError when one of READ_WHOLE is there and is no plain file, or is behind a link: git writes none so."""
+    for name in READ_WHOLE:
+        path = os.path.join(gitdir, name)
+        if linked(gitdir, name) or os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
+            raise OSError(f"{path} is no plain file")
+
+
 def distrust(gitdir: str, submodule: bool = False) -> str:
     """Why git is not to be run in the repository ``gitdir``, '' when nothing in it is out of the ordinary; read as
     data, with none of its commands started. OSError when it cannot be read."""
     if os.path.lexists(os.path.join(gitdir, "commondir")):   # git would read that one's config, not this one's
         return "a config that is another folder's (commondir)"
+    _plain(gitdir)
     if _borrowed(gitdir):
         return "a list of alternates: it borrows its objects from another machine"
     found = _settings(os.path.join(gitdir, "config")) + _settings(os.path.join(gitdir, "config.worktree"))

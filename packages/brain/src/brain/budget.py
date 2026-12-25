@@ -607,6 +607,18 @@ def expire(session: str) -> None:
         pass
 
 
+def soon(session: str) -> None:
+    """Make a tool call check within DUE_S: what waits for the main thread, at a subagent's call. Not at the next one:
+    each of the subagents' would start Python until the main thread's comes."""
+    mark = state_dir() / f"{session}.mark"
+    try:
+        if _SID_RE.match(session or ""):
+            at = min(mark.stat().st_mtime, time.time() + DUE_S)
+            os.utime(mark, (at, at))
+    except OSError:
+        pass
+
+
 def read_payload(stdin=None) -> dict:
     raw = stdin.read() if stdin is not None else getattr(sys.stdin, "buffer", sys.stdin).read()
     if isinstance(raw, bytes):   # the real stdin: UTF-8 bytes; a text stream in its place has no buffer
@@ -616,7 +628,22 @@ def read_payload(stdin=None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+DUE_S = 60          # a line that waits for the main thread is looked for again this long after a subagent's call
+LOOK_WAIT_S = 2.0   # how long the hook waits for the disks: one that is away answers after the hook's own timeout
+
+
 def _disks(sid: str, agent: bool) -> tuple[str | None, object]:
+    """:func:`_look`, waited for LOOK_WAIT_S at most, in a thread that dies with the hook: killed while it waits, the
+    hook would lose the budget's notice, already marked given."""
+    import threading
+    got: list = []
+    look = threading.Thread(target=lambda: got.append(_look(sid, agent)), daemon=True)
+    look.start()
+    look.join(LOOK_WAIT_S)
+    return got[0] if got else ("", None)
+
+
+def _look(sid: str, agent: bool) -> tuple[str | None, object]:
     """(the line of a filling disk, '' when none, None when one is due and a subagent calls; what to call once it is
     printed): brain.tempfull.notice."""
     try:
@@ -659,7 +686,7 @@ def hook_main(argv: list[str], stdin=None) -> int:
                 _log_error("budget-watch", exc)
             full, printed = _disks(sid, bool(data.get("agent_id")))   # after the budget: a slow disk never keeps it
             if full is None:   # a subagent is not told: check()'s mark must not hide it from the main thread
-                expire(sid)
+                soon(sid)
         text = "\n".join(x for x in (said, full, out) if x)
         if text:
             event = argv[0] if argv else str(data.get("hook_event_name") or "PostToolUse")

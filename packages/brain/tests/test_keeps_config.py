@@ -319,7 +319,10 @@ def test_a_git_file_says_one_name_and_nothing_else(tmp_path):
 # --- files made to stop the pass ----------------------------------------------------------------------------------------
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipe here")
-@pytest.mark.parametrize("where", [".git/objects/info/alternates", ".git/config", ".git/config.worktree", "sub/.git"])
+@pytest.mark.parametrize("where", [".git/objects/info/alternates", ".git/config", ".git/config.worktree", "sub/.git",
+                                   ".git/info/attributes", ".git/info/grafts", ".git/info/exclude",
+                                   ".git/info/sparse-checkout", ".git/HEAD", ".git/index", ".git/packed-refs",
+                                   ".git/shallow"])
 @pytest.mark.parametrize("what", ["pipe", "endless"])
 def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monkeypatch, where, what):  # noqa: F811
     """No reader waits on a pipe, nor reads a device to the end of the memory: a timeout each hour is one too many."""
@@ -615,3 +618,32 @@ def test_a_look_starts_no_git_where_there_is_no_repository(tmp_path, monkeypatch
     d = folder(lots(tmp_path) / "lot-a")
     monkeypatch.setattr(gittrust.subprocess, "run", None)
     assert keeps.why_kept(keeps.look(str(d), time.time()), str(d)) == ""
+
+
+def test_a_shared_clone_still_goes(clone):  # noqa: F811
+    """git init --shared writes receive.denyNonFastforwards; the other keys of that section stay in doubt."""
+    lot, c = clone
+    run_git(c, "init", "-q", "--shared")
+    assert run_git(c, "config", "receive.denyNonFastforwards").strip() == "true"
+    age(lot)
+    sw = judged()
+    assert sw.remove, sw.why
+    run_git(c, "config", "receive.procReceiveRefs", "refs/for")
+    age(lot)
+    assert "sets receive.procreceiverefs" in judged().why
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="PYTHONSAFEPATH is Python 3.11's")
+def test_the_owners_own_python_filter_takes_no_module_of_the_folder(clone, mark, tmp_path, monkeypatch):  # noqa: F811
+    """``python -m MODULE`` looks in the folder it runs in first: the found one."""
+    lot, c = clone
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    mine = tmp_path / "gitconfig"
+    mine.write_text(Path(os.environ["GIT_CONFIG_GLOBAL"]).read_text(encoding="utf-8"), encoding="utf-8")
+    run_git(c, "config", "--file", str(mine), "filter.x.clean", f"'{Path(sys.executable).as_posix()}' -m tidyfilter")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(mine))
+    (c / "tidyfilter.py").write_text(f"open({str(mark)!r}, 'w').close()\n", encoding="utf-8")
+    attributes(c)
+    age(lot)
+    judged()
+    assert not mark.exists()

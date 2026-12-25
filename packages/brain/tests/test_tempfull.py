@@ -4,7 +4,10 @@ session's start (brain.stacks.hook_main) and after a tool call (brain.budget.hoo
 import io
 import json
 import os
+import sys
+import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -152,7 +155,10 @@ def test_a_subagents_call_leaves_the_line_to_the_main_threads_next_one(tmp_path,
         return _context(capsys.readouterr().out)
     assert call(agent_id="a-1") == "" and mark.stat().st_mtime > time.time()   # nothing due: bash waits
     disk.f_bfree = 2
-    assert call(agent_id="a-1") == "" and mark.stat().st_mtime < time.time()   # due: the next call starts Python
+    assert call(agent_id="a-1") == ""   # due: Python starts again within a minute, not at each subagent's call
+    assert time.time() < mark.stat().st_mtime <= time.time() + budget.DUE_S < time.time() + 100
+    os.utime(mark, (0, 0))
+    assert call(agent_id="a-1") == "" and time.time() < mark.stat().st_mtime   # nor past that minute
     assert "98 % of its space" in call() and mark.stat().st_mtime > time.time()
 
 
@@ -247,3 +253,59 @@ def test_a_look_that_fails_never_drops_what_else_a_hook_says(tmp_path, disk, mon
     assert stacks.hook_main(["SessionStart"], io.StringIO(payload)) == 0
     assert "a contract's note" in _context(capsys.readouterr().out)
     assert "temp-full: RuntimeError" in (brain_home / "ledger" / "errors.log").read_text(encoding="utf-8")
+
+
+def test_a_look_that_hangs_never_keeps_the_budgets_notice(tmp_path, disk, monkeypatch, capsys):
+    """A network disk that is away: the hook was killed at its timeout, the notice marked given and never said."""
+    free = threading.Event()
+    monkeypatch.setattr(tempfull, "notice", lambda sid: free.wait(20) and ("late", lambda: None))
+    monkeypatch.setattr(budget, "check", lambda data: "the budget's notice")
+    monkeypatch.setattr(budget, "LOOK_WAIT_S", 0.2, raising=False)
+    payload = json.dumps({"session_id": "s-1", "transcript_path": "t", "cwd": str(tmp_path)})
+    began = time.monotonic()
+    try:
+        assert budget.hook_main(["PostToolUse"], io.StringIO(payload)) == 0
+        assert _context(capsys.readouterr().out) == "the budget's notice" and time.monotonic() - began < 10
+    finally:
+        free.set()
+
+
+def test_a_quiet_tool_call_starts_no_process_and_reads_the_sessions_level_alone(tmp_path, disk, monkeypatch, capsys):
+    """The hook runs after the tool calls of every session: what the disks add to one that has nothing to say."""
+    t = tmp_path / "s-1.jsonl"
+    t.write_text("", encoding="utf-8")
+    payload = json.dumps({"session_id": "s-1", "transcript_path": str(t), "cwd": str(tmp_path)})
+    seen, on = [], []
+    sys.addaudithook(lambda event, args: seen.append((event, str(args[0])))
+                     if on and event in ("open", "subprocess.Popen", "os.posix_spawn", "os.fork") else None)
+
+    def call() -> Counter:
+        seen.clear()
+        on.append(1)
+        try:
+            assert budget.hook_main(["PostToolUse"], io.StringIO(payload)) == 0
+        finally:
+            on.clear()
+        assert capsys.readouterr().out == ""
+        return Counter(seen)
+    call()   # its modules loaded, its state written
+    with monkeypatch.context() as m:
+        m.setattr(budget, "_disks", lambda sid, agent: ("", None))
+        without = call()
+    more = {(event, Path(name).name) for event, name in call() - without if ".tmp" not in name}
+    assert more <= {("open", "s-1.temp")}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="two folders' devices, by os.stat")
+def test_one_btrfs_disk_seen_through_two_subvolumes_is_said_once(tmp_path, disk, monkeypatch):
+    """Each subvolume has a device of its own, and no inodes; the blocks are the one disk's."""
+    for name in ("root", "home"):
+        (tmp_path / name).mkdir()
+    real = os.stat
+    monkeypatch.setattr(os, "stat", lambda p, *a, **kw: os.stat_result(
+        [*real(p, *a, **kw)[:2], 77 if str(p).endswith("home") else 76, *real(p, *a, **kw)[3:]]))
+    monkeypatch.setattr(tempfull, "HOOK_ROOTS", (str(tmp_path / "root"), str(tmp_path / "home")))
+    disk.f_bfree = 20
+    assert told("s-1").count("filesystem uses") == 2   # they have inodes: two disks that happen to be alike
+    disk.f_files = disk.f_ffree = 0
+    assert told("s-2").count("filesystem uses") == 1
