@@ -3,6 +3,7 @@ the ECC and battery probes, engine.min."""
 
 import hashlib
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -192,6 +193,70 @@ def test_the_agent_report_counts_only_when_infra_node_is_on_and_recent(box, tmp_
     late = now + timedelta(days=2)
     flat, sourced, errors = machine.facts({"cpu_cores": 4}, cfg, infra_node=True, now=late)
     assert flat["cpu_cores"] == 4 and "older than 24 h" in errors[0]
+
+
+def _emitted(tmp_path, doc, at=None):
+    """The agent report of box1, written at ``at`` (its file's date); the config that names it."""
+    f = tmp_path / "box1.json"
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    if at:
+        os.utime(f, (at.timestamp(), at.timestamp()))
+    return {"inventory": {"agent_json": {"path": str(tmp_path / "{machine}.json")}}}
+
+
+LOCAL = {"os": "windows", "cpu_cores": 4, "memory_gb": 8.0, "gpu": True, "gpu_vram_gb": 6.0, "disk_free_gb": 120.0,
+         "container_runtime": True, "docker_server": True, "kube_context": True, "python": True}
+
+
+def _other_emitter(**inventory):
+    """Another emitter's document: no brain block, no date."""
+    return {"schema": "machines.status/v1", "health": "ok", "inventory": {
+        "cpu": {"model": "Example CPU", "cores": 16, "avx2": True, "avx512": False},
+        "memory": {"total_bytes": 32 * probe.GIB, "free_bytes": None}, "gpus": [],
+        "inference": {"backend": "cpu", "available": ["cpu"]}, "load": {"load1": None},
+        "platform": {"os": "windows", "distro": "", "version": "", "arch": "amd64"}, **inventory}}
+
+
+def test_another_emitters_report_is_dated_by_its_file_and_hides_nothing_it_does_not_measure(box, tmp_path):
+    now = datetime(2026, 11, 11, 13, 0, tzinfo=timezone.utc)
+    cfg = _emitted(tmp_path, _other_emitter(), now - timedelta(hours=1))
+    flat, sourced, errors = machine.facts(LOCAL, cfg, infra_node=True, now=now)
+    assert errors == [] and (flat["cpu_cores"], flat["memory_gb"]) == (16, 32.0)
+    assert {k for k, s in sourced.items() if s["source"] == "agent"} == \
+        {"os", "arch", "cpu_cores", "memory_gb", "gpu", "gpu_vram_gb"}
+    assert flat["gpu"] is False   # healthy, and no GPU listed: measured
+    assert (flat["disk_free_gb"], flat["container_runtime"], flat["docker_server"], flat["kube_context"]) == \
+        (120.0, True, True, True)
+    flat, _, errors = machine.facts(LOCAL, cfg, infra_node=True, now=now + timedelta(days=2))
+    assert flat["cpu_cores"] == 4 and "older than 24 h" in errors[0]
+
+
+def test_a_measure_the_report_could_not_take_falls_to_the_local_probe(box, tmp_path):
+    def read(doc):
+        return machine.facts(LOCAL, _emitted(tmp_path, doc), infra_node=True)[0]
+
+    flat = read({**_other_emitter(), "health": "degraded"})   # no GPU listed and degraded: unknown
+    assert (flat["gpu"], flat["gpu_vram_gb"]) == (True, 6.0)
+    flat = read(_other_emitter(gpus=[{"vendor": "nvidia", "name": "Example GPU", "vram_bytes": None}]))
+    assert (flat["gpu"], flat["gpu_vram_gb"]) == (True, 6.0)
+    flat = read(_other_emitter(cpu={"model": "", "cores": 0}, memory={"total_bytes": None, "free_bytes": None}))
+    assert (flat["cpu_cores"], flat["memory_gb"]) == (4, 8.0)
+
+
+@pytest.mark.parametrize("change, note", [
+    ({"inventory": {**_other_emitter()["inventory"], "platform": {"os": "linux", "arch": "amd64"}}},
+     "taken on linux, this machine runs windows"),
+    ({"at": "yesterday"}, "no date that can be read"), ({"at": "2026-11-11T12:00:00"}, "no date that can be read"),
+    ({"inventory": []}, "not a brain.status/v1 document"), ({"inventory": {"cpu": 4}}, "not a brain.status/v1 document")])
+def test_a_report_that_is_not_this_machines_or_not_readable_is_refused_and_said(box, tmp_path, change, note):
+    flat, _, errors = machine.facts(LOCAL, _emitted(tmp_path, {**_other_emitter(), **change}), infra_node=True)
+    assert flat["cpu_cores"] == 4 and note in errors[0]
+
+
+def test_no_report_is_said(box, tmp_path):
+    cfg = {"inventory": {"agent_json": {"path": str(tmp_path / "{machine}.json")}}}
+    flat, _, errors = machine.facts(LOCAL, cfg, infra_node=True)
+    assert flat["cpu_cores"] == 4 and errors[0].endswith("box1.json: no report")
 
 
 @pytest.mark.parametrize("codes, dimms, battery, ecc", [

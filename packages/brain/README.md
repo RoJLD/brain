@@ -2945,7 +2945,9 @@ Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` no
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a
 battery, flattens `ecc`, `battery` and `encrypted` (BRAIN_HOME's volume), and prints each fact's source, the first that
 knows it: an infra agent's recent report (`inventory.agent_json`, only when the `infra-node` capability is on: off by
-default, `brain profile set --with infra-node`), the local probe, a nodes file another tool keeps (`inventory.nodes_file`:
+default, `brain profile set --with infra-node`; a document with no `brain` block, another emitter's, is dated by its
+file, what a report does not measure is left to the next source, and one taken on another system is refused), the
+local probe, a nodes file another tool keeps (`inventory.nodes_file`:
 read at a git ref of a local checkout, never its working copy, through a table of field paths; a version it does not
 know is refused loudly), the facts declared in `config.json` `hosts.<name>`, else unknown. `<BRAIN_HOME>/facts.json`
 keeps the last ones with their source. A machine's `profile.json` overrides `config.json` `tier.components` key by
