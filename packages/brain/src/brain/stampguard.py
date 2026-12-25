@@ -160,6 +160,7 @@ def _written_out(command: str) -> str:
     text = re.sub(r"\$\(\s*dirname\s+(\"?)([^()\"\n]+)\1\s*\)", r"\2/..", text)
     bare = _bare(text)
     text = _ARRAY.sub(lambda m: m[0] if bare[m.start(2)] == "\0" else f"{m[1]}:", text)   # an array's values: _sources reads the command itself
+    text = re.sub(r"\bfor[ \t]+(\w+)[ \t]+do(?=\s)", r"for \1; do", text)
     for _ in range(3):
         text = _THEN.sub(r"\1", text)
     bare = _bare(text)
@@ -456,9 +457,12 @@ class Call:
         sources = self._sources(name)
         if not sources and self.over and self.over._sources(name):
             return self.over._told(name)
-        n = re.escape(name)
-        passed = name.isdigit() or name in "@*" or f"${name}" == UNKNOWN or any(_PASSED.fullmatch(s.strip()) for s in sources) or bool(re.search(
-            rf"(?i)(?:\bfunction\s+[\w-]+\s*|\bparam\s*)\([^)]*\${n}\b" if self.shell == "ps" else rf"\bfor\s+{n}\s*(?:;|\n)\s*do\b", self.command))
+        n = re.escape(name.removeprefix("__"))
+        if self.shell == "ps":   # function F($X), param([Parameter(Mandatory)]$X)
+            listed = any(re.search(rf"(?i)\${n}(?!\w)", m[1]) for m in re.finditer(rf"(?i)(?:\bfunction\s+[\w-]+\s*|\bparam\s*){_INNER}", self.command))
+        else:   # for X; do: what the function is given
+            listed = bool(re.search(rf"\bfor\s+{n}[\s;]+do\b", self.command))
+        passed = listed or name.isdigit() or name in "@*" or f"${name}" == UNKNOWN or any(_PASSED.fullmatch(s.strip()) for s in sources)
         return bool(sources) and self._var(name) >= UNREAD or passed and (self.given or self._speaks())
 
     def _speaks(self) -> bool:

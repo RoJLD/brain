@@ -441,12 +441,12 @@ def test_a_name_no_one_can_read_in_the_user_s_folder(lab):
 
 # How a call gives X (<b> what it does with it), how it is called with <v>; then how a word spells it
 GIVEN = ["<b>", "X=$(basename \"$PWD\"); <b>", "X=\"$(cat name)\"; <b>", "clean() { local X=$1; <b>; }; clean <v>", "clean() { local a=$1 X=\"$2\"; <b>; }; clean q <v>",
-         "clean() { local -r X=\"${1}\"; <b>; }; clean <v>", "function clean { X=$1; shift; <b>; }; clean <v>", "clean() { for X in \"$@\"; do <b>; done; }; clean <v>", "clean() { for X; do <b>; done; }; clean <v>",
+         "clean() { local -r X=\"${1}\"; <b>; }; clean <v>", "function clean { X=$1; shift; <b>; }; clean <v>", "clean() { for X in \"$@\"; do <b>; done; }; clean <v>", "clean() { for X; do <b>; done; }; clean <v>", "clean() { for X do <b>; done; }; clean <v>",
          "export X=$(cat name); <b>", "readonly X=$APP; <b>", "X=${1:-app}; <b>", "X=${APP:-app}; <b>", "for X in $(cat names); do <b>; done", "xs=($(cat names)); for X in \"${xs[@]}\"; do <b>; done",
          "while IFS= read -r X; do <b>; done < names", "while read -r a X; do <b>; done < names", "if [ -n \"$1\" ]; then X=$1; else X=app; fi; <b>", "bash -c 'X=$1; <b>' _ <v>", "X=$(cat name); export X; bash -c '<b>'"]
 SPELT = ["$X", "${X}", "${X:-app}", "${X%/}", "${X#./}", "${X,,}"]
 UNDER = ["rm -rf ~/<x>/dist", "rm -rf \"$HOME/<x>/dist\"", "rm -rf \"$HOME\"/\"<x>\"/node_modules", "rm -f \"$HOME/${X}-old.log\"", "D=\"$HOME/<x>\"; rm -rf \"$D/dist\""]
-PWSH_GIVEN = ["<b>", "function Clean($X) { <b> }; Clean <v>", "function Clean { param([string]$X) <b> }; Clean <v>", "function Clean { $X = $args[0]; <b> }; Clean <v>", "$X = (Get-Item .).Name; <b>",
+PWSH_GIVEN = ["<b>", "function Clean($X) { <b> }; Clean <v>", "function Clean { param([string]$X) <b> }; Clean <v>", "function Clean { param([Parameter(Mandatory)][string]$X) <b> }; Clean <v>", "function Clean { $X = $args[0]; <b> }; Clean <v>", "$X = (Get-Item .).Name; <b>",
               "foreach ($X in Get-Content names) { <b> }", "$xs = @(Get-Content names); foreach ($X in $xs) { <b> }", "$X = $env:APP; <b>"]
 PWSH_UNDER = ["Remove-Item -Recurse \"$HOME<s><x><s>dist\"", "Remove-Item \"$HOME<s>${X}-old.log\"", "Remove-Item -Recurse (Join-Path $HOME \"<x><s>dist\")", "$D = Join-Path $HOME <x>; Remove-Item -Recurse \"$D<s>dist\""]
 
