@@ -7,14 +7,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import cost, forecast, usage
+from .. import cost, forecast, forecast_joint, usage
 from ._common import _scope, _whole
 
 ORDER = 180   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 530   # its usage lines' place in brain --help's epilog
 CHAINS = "\0every"   # --critical alone: every group's chain
 USAGE = """\
-  brain forecast [--project P | --all] [--runs N] [--seed S] [--items] [--critical [M]] [--no-scan] [--json]
+  brain forecast [--project P | --all | --scope NODE] [--runs N] [--seed S] [--items] [--critical [M]] [--no-scan] [--json]
                  when each milestone
                  and the whole backlog will be done: a Monte Carlo of futures (a shared estimate error from the
                  backtests, a lognormal per item from its p25-p75, the capacity of past days, the proposals' keep rate,
@@ -29,18 +29,54 @@ USAGE = """\
                  name, backlog or -) with its items' index, start and end; --json reproducible (seed, input digests,
                  code version; per item its start, hours and critical, per group its chain, the past of the done and
                  doing items); every run keeps <BRAIN_HOME>/forecast/<project>/latest.json (brain status --quick
-                 reads it)
+                 reads it); --scope NODE (a scope-tree node that holds several projects, global included): its
+                 projects simulated together in one run (one capacity, one order, an item that waits on another
+                 project's open item dated after it), each project's range from the same futures, kept in
+                 <BRAIN_HOME>/forecast/@scope/<node>/latest.json; --all stays each project alone
 """
 
 
 def cmd_forecast(args, root: Path) -> int:
     """brain forecast (brain.forecast): the project here or --project's, or each project with --all (each alone:
-    the joint simulation is wi-brain-scope-rollups'); each run keeps latest.json."""
+    --scope on a node that holds several simulates them together, brain.forecast_joint); each run keeps
+    latest.json."""
     if args.runs < 1:
         raise SystemExit("brain forecast: --runs needs one future at least")
     projs = _scope(args, root)
     led = cost.load(projs, root, refresh=not args.no_scan)
     now = usage.now_utc()
+    if getattr(args, "scope", None) and len(projs) > 1:
+        return _joint(args, projs, led, now)
+    out = _each(args, projs, led, now)
+    if args.json:
+        print(forecast.as_json(out[0] if len(out) == 1 and not args.all else out))
+    elif args.critical is not None and out:
+        return _critical(out, None if args.critical == CHAINS else args.critical)
+    else:
+        print("\n\n".join("\n".join(forecast.render(res, args.items)) for res in out))
+    return 0 if out else 1
+
+
+def _joint(args, projs, led, now) -> int:
+    """--scope on a node that holds several projects: one simulation of them all (brain.forecast_joint), kept in
+    <BRAIN_HOME>/forecast/@scope/<node>/latest.json."""
+    try:
+        res = forecast_joint.run(forecast_joint.gather(args.scope_node, projs, led, now), args.runs, args.seed)
+    except forecast.ForecastError as exc:
+        print(f"brain forecast --scope {args.scope}: {exc}", file=sys.stderr)
+        return 1
+    forecast_joint.save(res)
+    if args.json:
+        print(forecast.as_json(res))
+    elif args.critical is not None:
+        return _critical([res], None if args.critical == CHAINS else args.critical)
+    else:
+        print("\n".join(forecast.render(res, args.items) + forecast_joint.lines(res)))
+    return 0
+
+
+def _each(args, projs, led, now) -> list[dict]:
+    """Each project's forecast, alone, kept in its latest.json; one that cannot be forecast is said and left out."""
     out = []
     for p in projs:
         if not p.root.is_dir():
@@ -53,13 +89,7 @@ def cmd_forecast(args, root: Path) -> int:
             continue
         forecast.save(res)
         out.append(res)
-    if args.json:
-        print(forecast.as_json(out[0] if len(out) == 1 and not args.all else out))
-    elif args.critical is not None and out:
-        return _critical(out, None if args.critical == CHAINS else args.critical)
-    else:
-        print("\n\n".join("\n".join(forecast.render(res, args.items)) for res in out))
-    return 0 if out else 1
+    return out
 
 
 def _critical(out: list[dict], ref: str | None) -> int:
@@ -80,6 +110,8 @@ def register(sub, ctx) -> None:
     fo = sub.add_parser("forecast", help="when each milestone and the whole backlog will be done: p10-p90 from a Monte "
                                          "Carlo of futures, under the honesty bar (zero token)")
     fo.add_argument("--all", action="store_true", help="every registered project, each alone")
+    fo.add_argument("--scope", help="the projects of a node's subtree in the scope tree (brain scopes), simulated "
+                                     "together when it holds several: an id, a path of ids, global, . or ..")
     fo.add_argument("--runs", type=_whole, default=forecast.RUNS, help=f"futures (default {forecast.RUNS})")
     fo.add_argument("--seed", type=int, default=forecast.SEED, help=f"the draws' seed (default {forecast.SEED}): the "
                                                                     "same inputs and seed give the same numbers")
