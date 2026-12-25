@@ -160,11 +160,11 @@ def pin_check(p: ApplyPlan, runner: Runner, offline: bool) -> tuple[bool, str]:
     return True, f"pin      {p.pin}, as on the default branch"
 
 
-def _head_pin(root: Path, runner: Runner) -> str | None:
-    """engine.pin of the config.json HEAD holds ('' when it names none); None when git cannot say (no repository, a
+def _head_pin(root: Path, runner: Runner, ref: str = "HEAD") -> str | None:
+    """engine.pin of the config.json HEAD (or ``ref``) holds ('' when it names none); None when git cannot say (no repository, a
     config.json it does not track)."""
     from . import releasestatus
-    rc, text, _ = releasestatus._run(runner, ["git", "-C", str(root), "show", "HEAD:./config.json"])
+    rc, text, _ = releasestatus._run(runner, ["git", "-C", str(root), "show", f"{ref}:./config.json"])
     if rc != 0:
         return None
     try:
