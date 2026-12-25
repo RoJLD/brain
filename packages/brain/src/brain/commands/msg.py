@@ -182,10 +182,13 @@ def _reply_project(args, parent: msg.Message, b: msg.Board, who: msg.Me, st: str
                         cfg.data)
     _leave(rec, st, cfg, args.json)
     if args.kind == "answer":
-        line = msg.build(who, to=[{"kind": "all"}], kind="status", status="answered", reply_to=parent.id,
-                         origins=b.thread_origins(parent), cfg_data=cfg.data)
-        stream.append(st, "msg", who.writer(), line, f"msg {line['id']} status")
-        stream.push(st)
+        try:
+            line = msg.build(who, to=[{"kind": "all"}], kind="status", status="answered", reply_to=parent.id,
+                             origins=b.thread_origins(parent), cfg_data=cfg.data)
+            stream.append(st, "msg", who.writer(), line, f"msg {line['id']} status")
+            stream.push(st)
+        except (msg.MsgError, stream.StreamError) as e:   # the answer has left: failing here would have it sent twice
+            print(f"brain msg: the answer has left, but {parent.id} is not marked answered here: {e}", file=sys.stderr)
     return 0
 
 

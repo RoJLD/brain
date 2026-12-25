@@ -97,6 +97,18 @@ def test_a_reply_goes_back_to_the_project_by_the_courier_and_marks_it_answered(f
         assert "from machine:alpha (not signed)" in _cli("msg", "list")[1]
 
 
+def test_an_answer_that_left_is_no_failure_when_it_cannot_be_marked(fleet, monkeypatch):
+    leave(fleet, {f"{ident()}.md": text(ident())})
+    with fleet.on("alpha"):
+        _cli("msg", "fetch")
+
+        def no_key(*a, **kw):
+            raise stream.StreamError("no signing key")
+        monkeypatch.setattr(stream, "append", no_key)
+        rc, _, err = _cli("msg", "reply", ident(), "--body", "ok")
+        assert rc == 0 and "has left" in err and "no signing key" in err
+
+
 def test_a_message_to_a_project_is_one_new_file_over_what_others_wrote(fleet):
     leave(fleet, {f"{ident()}.md": text(ident())})
     with fleet.on("alpha"):
