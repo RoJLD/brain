@@ -848,16 +848,25 @@ open item dated after it, each project's range from the same futures). `brain fo
 (docs/gates.md, « What reads them »); `--all` still runs each project alone.
 
 Before it, `brain wave close-merged X.Y.Z [--repo NAME]... [--repo-dir D]... [--since REF] [--until REF] [--write]
-[--json]` closes the items the merged PRs deliver (brain.closemerged, zero token, git only): the PRs merged on each
+[--json]` closes the items the merged PRs finish (brain.closemerged, zero token, git only): the PRs merged on each
 repo's default branch since the last release tag before X.Y.Z (up to its own tag once cut), each mapped to its
 items by the changelog fragment it added (`changes/<item>.md`, `<item>-upgrade.md`) or an item id in its title;
-each open one closed done with `--pr "<repo> #N"` (after the refs its `props.pr` holds), the PR's title as the
+each open one a fragment is named after closed done with `--pr "<repo> #N"` (after the refs its `props.pr` holds), the PR's title as the
 outcome and its merge's date. The fragments are those of `changes/` and `packages/<name>/changes/`, named
-`<item>.md` or `<item>-<section>.md`; a revert PR (`Revert "<title>"`) takes the PR it reverts out. It lists the
+`<item>.md` or `<item>-<section>.md`; a revert PR (`Revert "<title>"`) takes the PR it reverts out. Two kinds of
+open items are left open and said: « work left, not closed », an item that still holds work whatever merged (a step left,
+`props.left` or `left_<date>`; a question, `props.open` or `open_questions`; a gesture awaited,
+`props.external_blocker`; a last `progress` record that says « left: ... », which a later one releases; a standing item); and « named by a merged pull
+request, not closed », an item that a title alone names, since the PR that files an item or does a part of it names it
+too (`--json`: `kept`, `named`). A fragment of a part whose rest no prop records still closes its item: read the plan
+before `--write`. The repos read are the project's, then those of the projects its store hosts (« Hosted projects »). A
+hosted project's repo, whose tags are its own versions if it has any, is read from the day the wave before was reached
+(`props.reached`; the nearest earlier wave that says its day), that day included, to the day this one was; the plan's
+range says so (« by day »), and a `--since` or `--until` it does not hold leaves it read so. When no earlier wave says
+its day, it is not read, and said. It also lists the
 items already closed, the PRs and fragments that name no item, and the wave's open items that no merged PR names;
-`--write` is refused while a repo could not be read (no tag: `--since`, or leave it out with `--repo`). The default
-branch is read as last fetched. A rebase merge leaves no trace of its PR and is not read, and a title that only
-mentions an item closes it too: the fragment is the mapping to trust.
+`--write` is refused while a repo could not be read (no tag, no such day: `--since`, or leave it out with `--repo`).
+The default branch is read as last fetched. A rebase merge leaves no trace of its PR and is not read.
 
 The version PR closes its wave (`docs/release.md`, « 1. Before the version PR »): `brain wave close X.Y.Z --carry-to
 X.Y.Z+1 [--drop ID]... [--write]` closes the wave of that release, or the current wave when the release jumped (X.Y.Z
@@ -894,8 +903,9 @@ and its `id` is `wave-open`, a set no store holds. `--where K=V` (K `repo` or `m
 project's filter, V a name or names comma-separated, repeatable, every one holding) narrows the plan within the
 project's slice; a hosted project (`backlog:` in the registry, « Hosted projects ») is planned from its host's store,
 filtered, and `--json` carries the `scope` read (project, store, host, chain, where). First, the items merged but not closed count as done:
-`brain wave close-merged`'s mapping (`brain.closemerged.overlay`, git only: the PRs merged in the project's repos since
-the last tag before the wave's release, each mapped to its items by the changelog fragment it adds or an item id in its
+`brain wave close-merged`'s mapping (`brain.closemerged.overlay`, git only: the PRs merged in the project's repos and those of the projects its store
+hosts since the last tag before the wave's release, or since the day the wave before was reached in a hosted project's
+repo, each mapped to its items by the changelog fragment it adds or an item id in its
 title) takes them out of the lots, the rounds and the quick-win slot's candidates and makes them satisfied
 prerequisites, the wave's own listed in the plan's head (« Merged, to close (N) », with the `close-merged --write` that
 closes them; a narrowed plan, a hosted slice or `--where`, says to close each by hand instead, since close-merged acts
@@ -903,9 +913,10 @@ on the whole wave) and the others as prerequisites satisfied; a repo that cannot
 repo, git failing) maps nothing and is said, its items open, as are those of a PR merged by rebase (no trace on the
 branch); so does a repo with no changelog fragment folder (a planning repo, whose PR titles name the items they file),
 which `close-merged` itself still reads. A merged item that still holds work stays open, listed as « merged, work left,
-kept open » with why: a standing item (`props.audit_repo` or `props.standing`), a step left (`props.left`) or a
-gesture awaited (`props.external_blocker`), another wave's apart (« kept open outside the wave », e.g. its standing debt item a fragment of a batch maps); while one is kept, of this wave or another, the plan says to close the others by hand, as
-`close-merged --write` would close the kept ones too. A merged item that takes the owner's clause (a life item: its
+kept open » with why, by `close-merged`'s own test: a standing item (`props.audit_repo` or `props.standing`), a step
+left (`props.left`), a question (`props.open`) or a gesture awaited (`props.external_blocker`), another wave's apart (« kept open outside the wave », e.g. its standing debt item a fragment of a batch maps); `close-merged --write` leaves it open too. An item that a title alone names counts done here,
+so that merged work is not started again, but `close-merged` does not close it: the plan names it (« a title alone
+names », `--json`: `merged.titled`), to be closed by hand once checked. A merged item that takes the owner's clause (a life item: its
 `props.typology`, else its project's `lifecycle.typologies`) stays open too, a prerequisite still to meet, listed as
 « merged, left to its owner, open » with the owner's command (`--json`: `merged.owner`); `close-merged` leaves it open
 as well, so the closing advice stays the same. `brain next`, `brain next --all` and `brain wave propose` read the same
@@ -1739,7 +1750,7 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   (`git rev-parse --git-path hooks`: `core.hooksPath` honoured, shared by its worktrees). It refuses a push to `main`
   or `master` (an update, a creation or a deletion) and a non-fast-forward update of any other ref, except under
   `refs/claims/` (the claims' compare-and-swap); a new ref and the deletion of another pass. Without `--apply` the
-  plan; another tool's `pre-push` hook is never overwritten (exit 1). The installer runs it on every clone the brain
+  plan; another tool's `pre-push` hook is never overwritten, nor a hook that is a link written through (exit 1; it says where the link leads when that is missing or a hook of the brain's). The installer runs it on every clone the brain
   writes, and `brain init` in a new brain that is already a git checkout; the memory sync's own git folder is left
   alone (it moves its `memory/<machine>/<date>` branch with a lease). `git push --no-verify` skips a client-side
   hook, hence the audit: `brain check --history [--since DAY]`, on the merger, flags each first-parent commit of the
@@ -1843,7 +1854,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   crossed with each startable item's predicted surface (its features' CodeRefs, its module, the files it names): the
   items that can start now, and those that wait on a branch and its session. A branch or worktree idle 7 days (no
   commit on its tip, no uncommitted file written since) with no live session is hidden from all of it behind one
-  count; `--stale` shows it again (`brain tidy` proposes the removals; `--json` lists them under `stale`). The files the
+  count; `--stale` shows it again (`brain tidy` proposes the removals; `--json` lists them under `stale`). The branches of
+  the projects the store hosts are read too (`docs/merge-driver.md`). The files the
   merge driver resolves are no collision where the repo's git config defines it; a renamed file counts by both its names.
 - **`brain brief ITEM [--class C] [--budget B] [--coordinator ID]`**: a sub-session's brief from the graph: the item
   and its subgraph, its prerequisites still open or not released yet (read as `brain next` reads them), for a brainstorm
@@ -2160,10 +2172,11 @@ night never types, reads or stores a key, and refuses to start without a login).
   to write its result file (`done`, `continue` or `failed`, its PRs, whether one touches a one-way door); `continue`
   gets another turn while its context stays under `night.restart_at` (0.6) of its budget (an unknown context counts
   as past it); past it a coordinator writes its hand-over note and a fresh successor carries on
-  (`night.max_restarts`), a lot stops checkpointed. Only a PR the lot made (its worktree's branch and head commit) is
-  gated; one the lot merged itself is flagged, and a one-way door there stops the night. Each PR is held for the
+  (`night.max_restarts`), a lot stops checkpointed. Only a PR the lot made (the branch its worktree was on when the
+  lot started, and a commit of that branch) is gated; one the lot merged itself is flagged, and a one-way door there stops the
+  night, as does a merge from the lot's branch, asked of GitHub, that its result does not name. Each PR is held for the
   morning (merges off, a repo not in `night.repos`, a checkpointed lot, a draft, a one-way door: a contract lock, a
-  schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; not the merger machine) or merged
+  schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; not the machine declared the merger) or merged
   alone: `brain merge-ready` for that PR, then `gh pr merge --match-head-commit` (never `brain ship --run`, which takes
   the whole queue). A PR merged already is checked first, by its head commit in the lot's worktree. The first failure (a session's error, a timeout that stops its process tree, no result, a merge the
   merger did not do) stops the night; so do, as no failure of the lot, the account's usage limit (`quota`) and a login
@@ -2176,9 +2189,11 @@ night never types, reads or stores a key, and refuses to start without a login).
   `gh` and any other program they are a reminder, not a lock (a protected main branch is one). And the session carries
   `BRAIN_AGENT_SESSION=night`, under which the engine refuses by itself, however it is called (`brain.nightmark`): `brain
   ship PR`, `brain ship --run` with its trains, `brain views --pr` (but `--no-merge`), `brain decision answer` (an ID,
-  `--batch`, `--captured`; a `--dry-run` still says), `brain queue done`, an answer in `brain record ddr` and its `--import`, and `brain night
-  run --apply`. While the night runs, a session that cleared the variable is still known on Linux and Windows, by the run
-  above it; a program that left its parents and its environment both, or on macOS the environment alone, is not. A stack
+  `--batch`, `--captured`; a `--dry-run` passes the marker, but shows only an answer that the session's own question tool
+  captured), `brain queue done`, an answer in `brain record ddr` and its `--import`, the owner's actions (`brain queue
+  apply`, `brain release tag`), and `brain night run --apply`. While the night runs, a session that cleared the variable is
+  still known on Linux and Windows, by the run above it (the process that holds the night's lock, else its command line); a
+  program that left its parents and its environment both, or on macOS the environment alone, is not. A stack
   the lot brings up is started without the variable; a terminal that kept it is told to open a new one.
 - **What a turn leaves running** is stopped: at the turn's bound, on an interrupt, and 630 seconds after it ended by
   itself; the digest names it. On Linux each program that carries the turn's mark goes, with all below it and below the
@@ -2787,7 +2802,8 @@ prints this machine's seats and the session's (`--json`: `machine`, `file`, `sea
 set ACCOUNT [--harness H] [--provider P] [--plan LABEL] [--login cli|DIGEST] [--default] [--remove]` prints the plan, and `--apply` writes `machine.json` (every other key kept; refused when the
 file changed since the plan), the owner's gesture: refused from an agent's shell, it names the command to run in the
 owner's own terminal. A session record carries the seat (`seat`, with its `account`), a quota reading its `account`
-(`brain usage quota --observe`); a record or a reading from before seats reads as this machine's default seat.
+(`brain usage quota --observe`); a record or a reading from before seats reads as this machine's default seat
+(the quota forecast alone does not guess it, once the machine names several accounts).
 
 **The seat follows the Claude account in use** (wi-brain-seat-account-detect). A seat may keep its account's `login`, a
 sha256 of the account's id, never the id: comparing is all it is for. A session then takes the seat whose `login` is
@@ -3154,7 +3170,11 @@ kiosk:
 its own store, or its host's store with its filter (a filtered `brain.waves.Plan`: the cutter, the ranking and the
 placements unchanged; a prerequisite outside the slice is still read, never planned), its host's records, claims and
 `config.json`, its own repos then its hosts'. The host's lifecycle types the slice's items, as its `close-merged` reads
-them: a merged item of a life host stays open to its owner. A project of the chain whose repos cannot be
+them: a merged item of a life host stays open to its owner. The other way round, `brain wave plan`, `brain wave
+propose`, `brain next` (`--all` too), `brain wave close-merged` and `brain collisions` on a store read the repos of every project it hosts, at any
+depth (`brain.hosted.guests`): what merged there closes the store's items, its additive files count hot, and its
+branches are crossed with them. A hosted project's repo whose name another repo read holds is left out and said, since
+`<repo> #N` must name one: give it a `name:`. `brain wave retro` still reads the project's own repos. A project of the chain whose repos cannot be
 resolved (a bad `repos:` entry, a production checkout on another drive) is said, and what merged in its repos alone
 counts open. The host's items stay the context: a slice item placed after or with a
 host item keeps that placement, and `propose` drafts a slice item that depends on a host item the host placed in a
@@ -3680,6 +3700,12 @@ and takes the other verdicts out; in an agent's
 session `brain refresh` and `brain release apply` pull the engine clone at `auto` only. A gesture of the owner's
 terminal stays refused to a session at every level.
 
+**The proofs of the brain's home** (`brain.stampguard`,
+[docs/guards.md](docs/guards.md#the-proofs-of-the-brains-home)): the owner guard (check `override`) refuses a session's
+tool edit or shell call that writes, moves, removes or links a stamp the push guard and the merge gate read in
+`<BRAIN_HOME>` (`public-check/`, `reviews/stamps/`, `merge-ready/`) or a cache a guard answers from (`cache/never.json`,
+`cache/yaml/`...). Reading them is free; `brain check --public --history`, `brain review` and `brain merge-ready` write them.
+
 **The archive's scope** (wi-brain-archive-auto-never-seen): `automation.archive_scope` at `chain` lets a coordinator
 archive the finished sessions of the coordinators it relieved too, inside the same conditions; by default,
 `children`, only those it started and its predecessor
@@ -3800,6 +3826,29 @@ Two of the PreToolUse hooks keep the owner's say over how sessions run (the runb
 The quota conversion (`brain usage quota`) is per plan: only the readings of the plan in force (config.json
 `usage.plans`) count, and until the plan has 3 converted readings it says "uncalibrated", does not convert the week and
 estimates the 5-hour window from its latest reading and the ledger's cost since.
+
+It is per account too (`wi-brain-quota-pools`, a first slice): the forecast, its conversion and its pace read the
+readings and the sessions of one account, the one of the session that runs it (its seat's, above). While one account
+is named on the machine, the figures are the same as before (two warnings may show: see the end). With several, an
+`account` line says what was set apart:
+
+- another account's readings and spending are left out, and an account with fewer than 3 converted readings says so: it
+  never borrows another's conversion, pace or reset (`--observe` without `--resets` neither);
+- a session whose account is not known (no session record names it, nor an entry of `usage.accounts` with a `since`)
+  counts in the percent and the pace, never in the conversion, and its cost is said; a reading beside more than a tenth
+  of such spending is not converted, nor a weekly one beside less than $100 of the account's own. A session still
+  labelled with the old account after a switch is left out: until its next record the percent now may read low, and the
+  percent per $, with the guard's cap, too strict;
+- a reading that names no account (one from before seats) is not converted, and said; in the account's own window, the
+  latest is the percent now when it is higher than the account's own;
+- when the session's own account is not known, every account counts, as before, and the line names them.
+
+The advice, which `brain status` and `brain wave plan` repeat, says whose forecast it is.
+
+A seat that keeps no `login` gives a new account the name of the default seat. The readings show it when two of them
+give two resets while a window still ran, or when the percent falls inside one window: a `windows` or a `fell` line
+and the advice say so, and the level stays as it is. `brain seat set ... --login` (above) tells the accounts apart
+from then on; the readings noted before keep their name. The forecasts of several machines are not summed yet.
 
 The token ledger (`brain usage`) reads each session's subagents and workflow agents with it
 (`<session>/subagents/agent-<id>.jsonl` and `<session>/subagents/workflows/<run>/agent-<id>.jsonl`): their cost is in

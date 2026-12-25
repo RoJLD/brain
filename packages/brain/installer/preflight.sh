@@ -488,7 +488,8 @@ gesture "$(mark $gh_ok)" "the GitHub login (a secret: typed by you, never stored
 if [ "$gh_ok" = no ]; then
     say "on your own PC:             gh auth login && gh auth setup-git"
     say "on a server or a container: a fine-grained token limited to this machine's repos, with an expiry, created by you"
-    say "                            on github.com; then, in bash, the line below: paste the token when it asks (nothing shows),"
+    say "                            on github.com, Contents, Pull requests and Commit statuses read and write; then, in bash,"
+    say "                            the line below: paste the token when it asks (nothing shows),"
     say "                            Enter; it asks again until it gets such a token, then says which login is in place"
     # the same line as brain launch's (launch.py TYPE_TOKEN, which says why; a test compares them)
     cat <<'EOF'

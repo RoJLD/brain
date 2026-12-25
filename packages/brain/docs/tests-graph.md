@@ -241,7 +241,9 @@ brain test --changed --slot-wait 600    # wait 10 minutes at most for the worker
   absent or not the one hashed, no list of gaps, no comparison, one a session proposed and nobody accepted, one the
   drawing or the files that draw the screen have outlived. A screen not built (`written`, `missing`) is asked for its
   pictures alone, one being redone (`redo`) for its gaps too. It is a signal: never counted as debt, never refused. It
-  does not judge the pictures, and the scout says it on a touched sheet alone: the full audit reads them all.
+  does not judge the pictures, and the scout says it on a touched sheet alone: the full audit reads them all. A picture
+  kept in Git LFS is judged by the hash its pointer names, its content not fetched. A picture or a drawn file over
+  32 MiB, and a sheet over 1,048,576 characters or nested too deep, are said and not judged.
 - `feature.tests` (P2, never in the scout): a `have` or `partial` feature with code in the repo (a module or a
   script its CodeRefs name, whichever repo owns the feature; a data file is no code a test imports) that no test
   module of the repo is `tested_by`, by the links derived now.
