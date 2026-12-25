@@ -1052,6 +1052,9 @@ brain item show ID [--history] [--json]        # its organ (its module, by hand 
 brain items [--status S]... [--all] [--priority P]... [--wave X.Y.Z|ID] [--milestone M]... [--prop K[=TEXT]]...
             [--text WORDS] [--type T]... [--repo R] [--limit N] [--json]
 brain journal last [N] [--titles] [--json]     # the last N dated entries (default 1; 0: all)
+brain leftovers file lot-bench.md [--write] [--take ID[=ANOTHER-ID]] [--skip ID]   # what a report leaves to no
+                                               # node, as proposed items: the plan with each point's closest items,
+                                               # then one item per new point (docs/leftovers.md)
 brain today [--project P | --scope REF | --all] [--json]   # the owner's tasks: overdue, due, scheduled, then the
                                                # next actions by area, per sphere and project
 brain agenda --week [--project P | --scope REF | --all] [--json]   # the same over seven days
@@ -2090,6 +2093,10 @@ relayed. `brain leftovers` (machine-wide, zero token) checks it:
   `Left: none`.
 - **`brain leftovers sweep [--coordinator ID] [--draft] [--json]`**: the check over a coordinator's shared notes folder
   (default this session's), `now` points counted: what to file before archiving its lots.
+- **`brain leftovers file NOTE... [--write] [--take ID[=ANOTHER-ID]] [--skip ID] [--pr REF]`**: each point left to no node
+  becomes one proposed item, by `brain item add`, in the checkout it runs in; without `--write`, the plan. A point with no
+  id at its start and no priority waits for `--take`, by the id the plan prints, as does one that an open or closed item,
+  an unmerged branch or another point says already ([`docs/leftovers.md`](docs/leftovers.md)).
 
 With config.json `guards.archive_leftovers` at `refuse` (or `ask`), the guard refuses an `archive_session` (or asks
 the owner's card) while a note its target wrote leaves a point to no item ([`docs/guards.md`](docs/guards.md), « The
