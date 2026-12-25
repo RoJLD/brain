@@ -649,7 +649,7 @@ def test_a_duration_is_checked(tmp_path, monkeypatch):
 
 
 def test_grant_writes_the_duration_and_the_provenance(tmp_path, monkeypatch):
-    root = _brain(tmp_path, monkeypatch)
+    _brain(tmp_path, monkeypatch)
     line, _ = permissions.grant(None, rule="Bash(make lint)", selectors={"project": "mine"}, why="the linter, for a week",
                                 days=7, today="2026-11-02", origin="perm-1", asked_by="sess-1", for_=["wi-a", "ms-b"],
                                 by="Ada, 2026-11-02")

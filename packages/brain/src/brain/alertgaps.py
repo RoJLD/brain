@@ -19,6 +19,8 @@ from typing import Callable, Mapping
 from .alerts import (NOT_COUNTED, OPEN_TEXTS, RANK, Alert, Config, Events, _event_key, _iso, _of_error, _runs, _told,
                      _ts, clean_key)   # brain.alerts imports this module when it reads
 
+BY_ABSENCE = ("missed", "unproven", "unmeasured")   # a task's alerts that say a run, or a recent one, is not there
+
 
 class Gaps:
     """What one project's run could not read, by source, and which of the last pass's open alerts that leaves unknown:
@@ -147,7 +149,10 @@ def event_gaps(gaps: Gaps, cfg: Config, events: Events) -> None:
 
     def no_run_since(key: str, was: dict) -> bool:
         t = cfg.tasks.get(was.get("subject") or "")
-        return t is not None and bool(t.ledger) and not ran(was, _runs(t, events.rows), good=False)
+        runs = _runs(t, events.rows) if t is not None and t.ledger else None
+        if runs and key.rpartition(":")[2] in BY_ABSENCE:   # judged on them: more runs would only take it away
+            return False
+        return runs is not None and not ran(was, runs, good=False)
 
     why = "; ".join(events.unread)
     gaps.add("events", why, unknown)
@@ -169,7 +174,7 @@ def measured_gaps(gaps: Gaps, stacks_rows, index_rows, failed: Mapping[str, str]
     """The stacks and the code index, not read whole (``failed``: why, a registry error), or one of them half read: a
     stack that answers while Compose does not say whether its containers follow the compose file, a repo indexed at its
     head while GitNexus does not say whether it still lists it. Only the alert that half would tell of stays."""
-    from . import codeindex, stacks
+    from . import codeindex, stackreads, stacks
 
     if not isinstance(stacks_rows, list):
         gaps.add("stack", failed.get("stack", ""))
@@ -182,6 +187,10 @@ def measured_gaps(gaps: Gaps, stacks_rows, index_rows, failed: Mapping[str, str]
             if r.get("state") == "OK" and mark in str(r.get("why") or ""):
                 gaps.add(source, f"{r[name]}: {mark}", lambda key, was, one=clean_key(f"{source}:{r[name]}"), half=half:
                          key == one and half in was["message"], said=False)
+    for r in stacks_rows if isinstance(stacks_rows, list) else []:   # a stack that is not read may need it
+        if r.get("state") == "OFF" and stackreads.UNSURE in str(r.get("why") or ""):
+            gaps.add("stack", f"{r['name']}: OFF, but {stackreads.UNSURE}",
+                     lambda key, was, one=clean_key(f"stack:{r['name']}"): key == one)
 
 
 def audit_gaps(gaps: Gaps, measured, base: dict | None, failed: Mapping[str, str]) -> None:

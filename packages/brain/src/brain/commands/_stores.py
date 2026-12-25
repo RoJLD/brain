@@ -18,7 +18,7 @@ from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisio
                 gates, graph, links, lint, loops, markers, milestones, modulemap, modules, neutral, notes, ownerwaits,
                 partial,
                 permissions, pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
-                render, scopes, settingnodes,
+                render, schema, scopes, settingnodes,
                 sizing, skew, specs, staleplacement,
                 stacks, techgraph, tidy, tiers, vault, views, waves)
 from ..inventory import AuditError
@@ -770,13 +770,55 @@ def _check_identity(root: Path, project: str) -> int:
     return 1 if errors else 0
 
 
-def _merge_marks(root: Path, then: str, clear: bool = False) -> None:
+def _merge_marks(root: Path, then: str, clear: bool = False,
+                 scope: list[projects.Project] | None = None) -> None:
     """The views the merge driver kept from one side in this worktree (brain.mergedriver): said, or cleared once
-    brain refresh regenerated them."""
+    brain refresh regenerated them (``then``). One that brain refresh does not write is said with the command that
+    does, its mark kept until that command clears it. ``scope``: the projects the refresh wrote."""
     from .. import mergedriver
-    views = mergedriver.clear(root) if clear else mergedriver.marked(root)
-    if views:
-        print(f"merge driver: {len(views)} view(s) kept from one side at the last merge ({', '.join(views)}); {then}")
+    views = mergedriver.marked(root)
+    others = _written_elsewhere(root, views, scope)
+    here = [v for v in views if v not in others]
+    if clear:
+        mergedriver.clear(root, here)
+    by = {then: here}
+    for v, how in others.items():
+        by.setdefault(f"brain refresh does not write it: {how}", []).append(v)
+    for what, some in by.items():
+        if some:
+            print(f"merge driver: {len(some)} view(s) kept from one side at the last merge ({', '.join(some)}); {what}")
+
+
+def _written_elsewhere(root: Path, views: list[str], scope: list[projects.Project] | None = None) -> dict[str, str]:
+    """The views among ``views`` (marked by the merge driver) that brain refresh does not write here, each with what
+    does: the audit, the pages of a public reference, every view when ``scope`` lacks the project that owns the root,
+    and, while the root's graph names projects not on this machine (brain.partial), every view outside its store
+    (:func:`_views_held`)."""
+    from .. import audit
+    how = {audit.VIEW: "brain audit --write"}
+    if not reference.private_render(root / reference.DIR):
+        how.update({v: "brain reference --write (--public for a public render, from the brain that tracks it)"
+                    for v in views if v.startswith(f"{reference.DIR}/")})
+    left = [v for v in views if v not in how]
+    held = _held_back(root, left, scope) if left and scope is not None else {}
+    return {v: how[v] for v in views if v in how} | held
+
+
+def _held_back(root: Path, views: list[str], scope: list[projects.Project]) -> dict[str, str]:
+    """The views among ``views`` that a refresh of ``scope`` left as they were, each with what writes it."""
+    here = [p for p in scope if p.root.resolve() == root.resolve()]
+    if all(p.shares_root_with for p in here):   # the owner's stores were not refreshed: its views stand as kept
+        return dict.fromkeys(views, "brain refresh here, without --project nor --all")
+    return {v: "brain refresh on a machine that has every project its graph names"
+            for inside in _held_stores(here, root) for v in views if not v.startswith(inside)}
+
+
+def _held_stores(here: list[projects.Project], root: Path) -> list[str]:
+    """The folders of the stores of the root's projects whose graph names an id no store here holds:
+    :func:`_views_held` keeps their views as they are."""
+    stores = [s for p in here for s in projects.stores_of(p) if (s / "schema.yaml").is_file()]
+    loads = [(s, partial.load(root, s)) for s in stores]
+    return [_store_label(root, s) + "/" for s, rep in loads if rep is not None and rep.unknown]
 
 
 def check_registry(root: Path | None, projs: list[projects.Project], every: bool = False) -> int:
@@ -986,6 +1028,12 @@ def _each_store(args, root: Path, *, sync: bool, check: bool, written_on_main: b
         branch = "" if on_main or not sync else _on_main(p.root)
         for store in projects.stores_of(p):
             if not (store / "schema.yaml").is_file():
+                if check and any((store / "nodes").glob("*.yaml")):   # the agenda and the views read them
+                    found = schema.tolerate(f"{p.name}: {store} holds nodes and no schema.yaml: nothing of it is "
+                                            "checked", hint="a note here;")
+                    print(f"== {p.name}: " + (f"error: {found[0]}" if found else f"no schema at {store}, skipped"))
+                    failed += [p.name] if found else []
+                    continue
                 print(f"== {p.name}: no store at {store}, skipped")
                 continue
             if branch and not check:

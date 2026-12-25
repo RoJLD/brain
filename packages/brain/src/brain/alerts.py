@@ -6,8 +6,12 @@ through the notification channels (brain.notify) per level. Every source is read
              missed passes against the task's cadence, killed, failed, disabled, a permanent task not running, and a
              task that ran without leaving its proof in the exec ledger (silent);
   ledger     the exec events of ``brain timed`` (brain.timing) as the proof of a task's runs, for a task the
-             scheduler does not run (``tasks: {name: {every, ledger}}``);
+             scheduler does not run (``tasks: {name: {every, ledger}}``); and a declared event path that is not read
+             while no run of a task was (key ``events:unreadable:<path>``, info, then warn after a day;
+             brain.alertdoubt), since such a task does not ring meanwhile;
   stack      a watched stack (``watch: true``) or a stack the project names under ``alerts: stacks:`` DOWN or STALE;
+             the project's ``stacks:`` that cannot be read (key ``stacks:unreadable``, warn; brain.stackreads): none of
+             its stacks is watched meanwhile, the other projects' are;
   code-index a repo of the project's code index STALE, NOT INDEXED, MISSING or unreadable;
   audit      the audit debt above the counts of the project's written audit view (notes/audit.md);
   events     the alert events of the project (kind ``alert`` of ``schemas/event.schema.json``: ``brain alerts raise |
@@ -73,7 +77,8 @@ through the notification channels (brain.notify) per level. Every source is read
 A source that was not read (an error, a timeout, a file or a repo that is not on this machine, ``--quick``, a view that
 does not measure it) says nothing of its alerts: those the last pass left open stay open as it left them, in every view,
 neither resolved nor rung again (brain.alertgaps), and an error names its source (``unread``). A source that was read
-and no longer holds an alert closes it.
+and no longer holds an alert closes it. While an event file or path is not read, an alert the passes have closed since
+its last opening is not rung again, nor a task whose proofs may all be there (brain.alertdoubt).
 
 A task alerts after MISSED (2) missed passes (the owner, 2026-10-30: a 15-minute task after 30 minutes), its own
 ``missed:`` otherwise: a pass is missed when no run started within the cadence plus a grace (a tenth of it, 1 to 15
@@ -81,7 +86,7 @@ minutes); one missed pass is shown at level info (late), never sent unless info 
 else the scheduler's triggers (the shortest repetition running a day or more, else the trigger's days or weeks); a
 running task is never missed. ``brain alerts --notify`` is the pass a scheduled task runs: it compares the open alerts
 with the last pass (``$BRAIN_HOME/alerts/state.json``), sends each new alert, each one whose level rose and each one
-whose send failed through ``brain notify`` at its level with its key, sends ``resolved`` at info for a delivered one
+whose send failed or was throttled through ``brain notify`` at its level with its key, sends ``resolved`` at info for a delivered one
 that closed (``expired, never resolved`` for one whose event left the ledger's two months), and appends each change to
 ``$BRAIN_HOME/alerts/alert-<yyyy-mm>.jsonl`` (the history, same schema).
 Nothing leaves the machine without a ``notify:`` route (none until the owner has chosen the notification server), and
@@ -90,6 +95,8 @@ Nothing leaves the machine without a ``notify:`` route (none until the owner has
 at the first pass that finds the variable set. Each pass also records itself (``_pass`` in the state: when, where,
 the unset variables): the dead-man of brain.schedule reads it, since a silent pass cannot report its own silence.
 The Task Scheduler is read on Windows only: elsewhere its folders are skipped, as with ``--quick``.
+A declared task whose schedule of the same name (the project's ``schedules:``, brain.schedule) names other machines is
+left to those, unless its runs there are read here (:func:`tasks_here`).
 
 The registry (projects.yaml), inline or a YAML file relative to the project's root::
 
@@ -532,23 +539,25 @@ class Events:
     rows: list[dict] = field(default_factory=list)   # the events that count: read_events
     aged: list[dict] = field(default_factory=list)   # the ledger's alerts opened before the two months: they do not
     unread: list[str] = field(default_factory=list)  # the files and declared paths that could not be read, with why
+    lost: dict[str, str] = field(default_factory=dict)   # the same by declared path ("ledger": its own files)
 
 
-def _event_files(extra: list[Path], now: datetime, older: bool) -> tuple[list[tuple[Path, bool]], list[str]]:
-    """(the event files to read, each once, and whether it is a past month's of the ledger; the declared paths, or the
-    parts of them, that could not be read)."""
-    files, unread = [(paths.ledger_dir() / f"{k}-{month}.jsonl", False) for month in _months(now)
+def _event_files(extra: list[Path], now: datetime, older: bool) -> tuple[list[tuple[Path, bool, str]],
+                                                                         list[tuple[str, str]]]:
+    """(the event files to read, each once, whether it is a past month's of the ledger and the declared path that holds
+    it, or "ledger"; the declared paths, or the parts of them, that could not be read, with why)."""
+    files, unread = [(paths.ledger_dir() / f"{k}-{month}.jsonl", False, "ledger") for month in _months(now)
                      for k in ("exec", "error", "alert")], []
     for p in extra:
         found, why = _jsonl(p)
-        files += [(f, False) for f in found]
-        unread += why
+        files += [(f, False, p.as_posix()) for f in found]
+        unread += [(p.as_posix(), w) for w in why]
     if extra or older:
         first = f"alert-{_months(now)[-1]}.jsonl"
-        files += [(f, True) for f in sorted(paths.ledger_dir().glob("alert-*.jsonl")) if f.name < first]
-    once: dict[str, tuple[Path, bool]] = {}
-    for f, past in files:
-        once.setdefault(os.path.normcase(str(f)), (f, past))
+        files += [(f, True, "ledger") for f in sorted(paths.ledger_dir().glob("alert-*.jsonl")) if f.name < first]
+    once: dict[str, tuple[Path, bool, str]] = {}
+    for f, past, of in files:
+        once.setdefault(os.path.normcase(str(f)), (f, past, of))
     return list(once.values()), unread
 
 
@@ -561,7 +570,7 @@ def _events_in(f: Path, project: str) -> tuple[list[dict], str]:
     except OSError as exc:
         return [], f"{f.name}: {type(exc).__name__}"
     out = []
-    for line in text.splitlines():
+    for line in text.split("\n"):   # not splitlines: a message may hold a line separator (U+2028) as it is
         try:
             ev = json.loads(line)
         except ValueError:
@@ -576,12 +585,15 @@ def _read_events(project: str, extra: list[Path], now: datetime, older: bool = F
     too, their ``resolved`` lines alone counting: a project's own files are read whole, and an alert opened there and
     resolved in the ledger would open again once that line is two months old."""
     files, unread = _event_files(extra, now, older)
-    got = Events(unread=unread)
-    for f, past in files:
+    got = Events()
+    for f, past, of in files:
         events, why = _events_in(f, project)
-        got.unread += [why] if why else []
+        unread += [(of, why)] if why else []
         for ev in events:
             (got.aged if past and ev.get("state") != "resolved" else got.rows).append(ev)
+    got.unread = [why for _, why in unread]
+    for of, why in unread:
+        got.lost.setdefault(of, why)
     for rows in (got.rows, got.aged):
         rows.sort(key=lambda e: _ts(e["at"]))
     return got
@@ -706,6 +718,65 @@ def task_alerts(project: str, t: Task, row: dict | None, runs: list[dict], exits
     return out
 
 
+def _held_here(cfg: Config, sched: dict) -> dict[str, dict]:
+    """The tasks of the project's scheduler folders on this machine, by name."""
+    mine = {_norm_folder(f) for f in cfg.scheduler}
+    return {str(r.get("name")): r for r in sched.get("rows") or []
+            if _norm_folder(str(r.get("folder") or "\\")) in mine and r.get("name")}
+
+
+def _windows() -> bool:
+    return os.name == "nt"
+
+
+def _seen_here(t: Task, cfg: Config, read: Events) -> bool:
+    """Whether another machine's runs of ``t`` are read on this one (an ``events:`` path the two share), which can then
+    tell that they stopped; or may be, in a file that was not read this time or a folder that is there and holds none
+    (a share that is not mounted)."""
+    return bool(t.ledger) and (bool(read.unread) or any(_jsonl(f) == ([], []) for f in cfg.events)
+                               or any(e.get("host") not in (None, timing.host()) for e in _runs(t, read.rows)))
+
+
+def tasks_here(p: projects.Project, cfg: Config, sched: dict, read: Events) -> dict[str, Task]:
+    """The declared tasks this machine judges: all of them but those whose schedule names other machines, and not this
+    one, under ``machines:``: no run of theirs is due here, and an alert one left open closes. These stay all the same:
+
+    - every one when that is not known: no schedule of that name, a ``schedules:``, a declared scheduler or the record
+      of the tasks installed here that was not read;
+    - one that runs here: in the project's scheduler folders, or installed by ``brain schedule`` before it moved;
+    - one whose runs on the other machine are read here (:func:`_seen_here`);
+    - one whose ``machines:`` names none of config.json's ``hosts``, when it lists some, or only machines that run no
+      schedule (``schedules: false``): it is installed nowhere, and every machine would leave the task to another.
+
+    ``Schedule.here`` is not the question: it says no as well for a schedule that is off, or on a machine that runs
+    none, and then nothing says that the task runs elsewhere."""
+    away = _declared_elsewhere(p) & set(cfg.tasks) if cfg.tasks else set()
+    if not away or cfg.scheduler and ("error" in sched or not sched and _windows()):   # {} there: --quick
+        return cfg.tasks
+    from . import schedule   # here: brain.schedule reads this module's state
+    record = schedule.record_state()
+    if record.status == "unreadable":
+        return cfg.tasks
+    away -= {*_held_here(cfg, sched), *record.data}
+    return {name: t for name, t in cfg.tasks.items() if name not in away or _seen_here(t, cfg, read)}
+
+
+def _declared_elsewhere(p: projects.Project) -> set[str]:
+    """The project's schedules whose ``machines:`` names other machines and not this one, less those that name none of
+    config.json's ``hosts``, when it lists some, or none that runs a schedule; none when the ``schedules:`` cannot be
+    read (brain check says it)."""
+    from . import config as recipe, machine, schedule
+    try:
+        declared = schedule.parse(p)
+    except schedule.ScheduleError:
+        return set()
+    here = schedule.machine()   # a normalized name: a host name written as it is (My_PC) is this machine all the same
+    named = {s.name: {machine.normalize(m) for m in s.machines if m == here or m not in s.off} for s in declared}
+    hosts = {machine.normalize(str(m)) for m in machine.hosts(recipe.load(p.registry_dir).data)}
+    return {name for name, machines in named.items()
+            if machines and here not in machines and (not hosts or hosts & machines)}
+
+
 def scheduler_alerts(cfg: Config, sched: dict, events: list[dict], now: datetime) -> list[Alert]:
     """Every task of the project's scheduler folders and every declared task."""
     if not cfg.scheduler and not cfg.tasks:
@@ -713,9 +784,7 @@ def scheduler_alerts(cfg: Config, sched: dict, events: list[dict], now: datetime
     if cfg.scheduler and "error" in sched:
         return [Alert(cfg.project, "scheduler", "warn", "scheduler", "scheduler",
                       f"not read: {sched['error']}")]
-    mine = {_norm_folder(f) for f in cfg.scheduler}
-    rows = {str(r.get("name")): r for r in sched.get("rows") or []
-            if _norm_folder(str(r.get("folder") or "\\")) in mine and r.get("name")}
+    rows = _held_here(cfg, sched)
     names = sorted(set(rows) | set(cfg.tasks)) if cfg.scheduler and sched else sorted(cfg.tasks)
     out = []
     for name in names:
@@ -728,7 +797,12 @@ def scheduler_alerts(cfg: Config, sched: dict, events: list[dict], now: datetime
     return out
 
 
-def stack_alerts(cfg: Config, rows, watched: set[str]) -> list[Alert]:
+def stack_alerts(cfg: Config, rows, watched: set[str], bad: str = "") -> list[Alert]:
+    """The project's stacks that are down or stale; ``bad``: why its declaration could not be read (brain.stackreads),
+    an alert of its own, since none of them rings meanwhile."""
+    if bad:
+        return [Alert(cfg.project, "stacks:unreadable", cfg.levels.get("stack") or "warn", "stack", "stacks",
+                      f"its stacks are not watched: {bad}")]
     if not isinstance(rows, list):
         return []
     want = watched | set(cfg.stacks)
@@ -742,12 +816,16 @@ def stack_alerts(cfg: Config, rows, watched: set[str]) -> list[Alert]:
 
 
 def index_alerts(cfg: Config, rows) -> list[Alert]:
+    """The repos whose code index is not at their branch head; one FAR_BEHIND it (brain.codeindex) is a warn."""
+    from . import codeindex
     if not isinstance(rows, list):
         return []
     out = []
     for r in rows:
         if r.get("state") != "OK":
-            lvl = cfg.levels.get("code-index") or DEFAULT_LEVEL["code-index"].get(r["state"], "warn")
+            far = r["state"] == "STALE" and codeindex.behind(r.get("why")) >= codeindex.FAR_BEHIND
+            lvl = cfg.levels.get("code-index") or (
+                "warn" if far else DEFAULT_LEVEL["code-index"].get(r["state"], "warn"))
             out.append(Alert(cfg.project, f"code-index:{r['repo']}", lvl, "code-index", r["repo"],
                              f"code index of {r['repo']} {r['state']}" + (f": {r['why']}" if r.get("why") else "")
                              + ("" if r["state"] == "ERROR" else f" (brain index {r['repo']})")))
@@ -1480,18 +1558,20 @@ def of_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=
 def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audit=None, sched: dict | None = None,
                  watched: set[str] | None = None, now: datetime | None = None, probe_rows=None, checkout_rows=None,
                  last_open: dict | None = None, branch_rows=None, premise_rows=None, child_rows=None, ready_rows=None,
-                 failed: Mapping[str, str] | None = None) -> tuple[list[Alert], dict[str, str]]:
+                 failed: Mapping[str, str] | None = None, bad_stacks: str = "") -> tuple[list[Alert], dict[str, str]]:
     """(the open alerts of ``p``, {source: why it was not read}) from what was measured (brain.status's stacks, code
     index, audit and main checkout rows; None when not probed), the scheduler's rows (read_scheduler; None or {} when
     not read) and, for the brain's own project, the dependency probes' rows (None: their last run,
-    brain.depprobes.last). ``failed``: why a measured source has no rows, when it is an error. ``last_open``: the
+    brain.depprobes.last). ``failed``: why a measured source has no rows, when it is an error; ``bad_stacks``: why the
+    project's own ``stacks:`` could not be read. ``last_open``: the
     project's open alerts of the last notify pass: those of a source that was not read, whatever the reason, are still
     open as that pass left them (brain.alertgaps), but one an event resolved since it opened: ``brain alerts resolve
     KEY`` ends an alert whose source will not come back. Raises AlertsError."""
-    from . import alertgaps
+    from . import alertdoubt, alertgaps
     now = now or _now()
     cfg, recorded = config(p), last_open
     read = _read_events(p.name, cfg.events, now)
+    cfg.tasks = tasks_here(p, cfg, sched or {}, read)
     events, base = read.rows, audit_baseline(p.root) if audit else None
     last_open = alertgaps.still_open(recorded, events)
     gaps = alertgaps.gather(cfg, read, failed or {}, sched=sched or {}, stacks_rows=stacks_rows,
@@ -1499,7 +1579,7 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
                             rows={"checkout": checkout_rows, "branch": branch_rows, "premise": premise_rows,
                                   "ready": ready_rows, "child": child_rows})
     out = scheduler_alerts(cfg, sched or {}, events, now)
-    out += stack_alerts(cfg, stacks_rows, watched or set())
+    out += stack_alerts(cfg, stacks_rows, watched or set(), bad_stacks)
     out += index_alerts(cfg, index_rows)
     out += audit_alerts(cfg, audit, base)
     out += event_alerts(cfg, events, now)
@@ -1512,6 +1592,7 @@ def read_project(p: projects.Project, *, stacks_rows=None, index_rows=None, audi
     out += sampler_alerts(cfg, p, now, gaps)
     if carries_engine(p):
         out += child_alerts(cfg, child_rows, last_open) + _engine_side(cfg, now, gaps, probe_rows)
+    out = alertdoubt.rung(out, cfg, read, recorded, last_open, gaps, now)
     alertgaps.overruled(out, recorded, events, now)
     out += gaps.kept(cfg.project, last_open, {a.key for a in out})
     seen, unique = set(), []
@@ -1657,6 +1738,8 @@ def state_dir() -> Path:
 
 
 OPEN_TEXTS = ("level", "message", "source", "subject", "since", "sent")   # an open alert's fields
+EXPIRED = "expired, never resolved: "   # how the message of an alert that aged out starts
+RETRIED = ("failed", "unset", "throttled")   # the sends that did not leave and are due: tried again by each pass
 STATE_V = 1   # truth-local (brain.stateio): v 1 stays unwritten, so that 0.2.5 reads every key as a project
 
 
@@ -1702,13 +1785,13 @@ def _later(was: str | None, found: str | None) -> str:
 
 
 def changes(prev: dict, alerts: list[dict]) -> tuple[list[dict], list[dict]]:
-    """(the alerts to send: new, level risen or never delivered, a ``notify:`` that could not be used included; the
-    previous ones now closed)."""
+    """(the alerts to send: new, level risen or never delivered, one the throttle held back (brain.alertthrottle) and a
+    ``notify:`` that could not be used included; the previous ones now closed)."""
     now_keys = {a["key"] for a in alerts}
     send = []
     for a in alerts:
         p = prev.get(a["key"])
-        if p is None or RANK[a["level"]] > RANK.get(p.get("level"), -1) or p.get("sent") in ("failed", "unset") \
+        if p is None or RANK[a["level"]] > RANK.get(p.get("level"), -1) or p.get("sent") in RETRIED \
                 or str(p.get("sent")).startswith("not sent: "):
             send.append(a)
     closed = [{"key": k, **v} for k, v in prev.items() if k not in now_keys]
@@ -1729,9 +1812,12 @@ def _expired(p: projects.Project | None, c: dict, now: datetime) -> bool:
 
 
 def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run: bool = False,
-                now: datetime | None = None, env: Mapping[str, str] | None = None) -> list[str]:
+                now: datetime | None = None, env: Mapping[str, str] | None = None,
+                root: Path | None = None) -> list[str]:
     """Send the changes since the last pass through brain notify and record them (nothing written with
-    ``dry_run``); the lines to print. A project whose alerts could not be read keeps its state."""
+    ``dry_run``); the lines to print. A project whose alerts could not be read keeps its state. ``registry``: the
+    projects of this pass, of the registry read at ``root``."""
+    from . import alertthrottle
     now = now or _now()
     loaded = state(write=not dry_run)
     if not dry_run and not loaded.writable:   # sent without a record, every pass would send them again
@@ -1768,18 +1854,20 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
             else:
                 outcome = _send(cfg, why, name, a["level"], a["message"], a["key"], dry_run, now, env, queue=False)
                 lines.append(f"{name}: {a['level']} {a['key']}: {outcome}")
-            opened[a["key"]]["sent"] = outcome
+            opened[a["key"]].update(alertthrottle.held_back(name, a, prev.get(a["key"]) or {}, now)
+                                    if outcome == "throttled" else {"sent": outcome})
             hist.append(_history(a, name, "open", now))
         aged = waiting = 0
         for c in closed:
-            missing = [] if dry_run or c.get("sent") != "delivered" else notify.unset(cfg, "info", env)
+            told = c.get("sent") in alertthrottle.TOLD
+            missing = [] if dry_run or not told else notify.unset(cfg, "info", env)
             unset.update(missing)
             word, said = "resolved", c.get("message") or ""
             if _expired(registry.get(name), c, now):   # the history's schema has two states: its message says which
-                word, said, aged = "expired", f"expired, never resolved: {said}", aged + 1
+                word, said, aged = "expired", f"{EXPIRED}{said}", aged + 1
             outcome = ("unset" if missing else _send(cfg, why, name, "info", said if word == "expired" else
-                                                     f"resolved: {said}", c["key"], dry_run, now, env)
-                       if c.get("sent") == "delivered" else "not sent (its alert was not delivered)")
+                                                     f"resolved: {said}", c["key"], dry_run, now, env, force=True)
+                       if told else "not sent (its alert was not delivered)")
             lines.append(f"{name}: {word} {c['key']}: {outcome}")
             if outcome.startswith("not sent: "):   # its notify: cannot be used: closed, and said, once it can
                 opened[c["key"]], aged, waiting = prev[c["key"]], aged - (word == "expired"), waiting + 1
@@ -1796,7 +1884,7 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
                      f"{len(closed) - aged - waiting} resolved" + (f", {aged} expired" if aged else "")
                      + (f", {waiting} waiting" if waiting else "")
                      + (" (dry run: nothing recorded)" if dry_run else ""))
-    lines += notify.replay(registry, now=now, dry_run=dry_run, env=env)   # the outbox, after this pass's sends
+    lines += notify.replay(registry, now=now, dry_run=dry_run, env=env, root=root)   # the outbox, after these sends
     if unset:
         lines.append(f"nothing sent: ${', $'.join(sorted(unset))} not set (brain notify setup ntfy); the alerts wait "
                      "for the first pass that finds it")
@@ -1812,14 +1900,16 @@ def notify_pass(data: dict, registry: Mapping[str, projects.Project], *, dry_run
 
 
 def _send(cfg, why: str, project: str, level: str, body: str, key: str, dry_run: bool, now: datetime, env,
-          queue: bool = True) -> str:
+          queue: bool = True, force: bool = False) -> str:
     """One alert through brain notify: delivered, failed, no-route, throttled, off, dry-run, or why not sent. An
-    open alert that fails is sent again by the next pass (``queue=False``); a resolved one goes to the outbox."""
+    open alert that fails is sent again by the next pass (``queue=False``); a resolved one goes to the outbox, and
+    whatever left less than the throttle ago (``force``): it is sent once for a message that said the alert open, which
+    would be the last word otherwise."""
     if cfg is None:
         return f"not sent: {why}"
     msg = notify.Message(project, level, body, source="alerts", key=key)
     try:
-        res = notify.send(cfg, msg, dry_run=dry_run, now=now, env=env, queue=queue)
+        res = notify.send(cfg, msg, dry_run=dry_run, now=now, env=env, queue=queue, force=force)
     except notify.NotifyError as exc:
         return f"not sent: {exc}"
     return res.status

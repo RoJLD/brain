@@ -276,8 +276,14 @@ def check(root: Path | None = None, cfg: config.Config | None = None) -> tuple[l
     warnings: list[str] = []
     errors += _types_errors(cfg, tree)
     data, f, _ = raw(cfg)
+    named = os.environ.get(ENV) or cfg.data.get("scopes")
+    if f is None and isinstance(named, str) and named:   # read as no tree: every floor it declares is lost
+        by = ENV if os.environ.get(ENV) else config.FILE
+        errors.append(f"the scope tree {named!r}, named by {by}, is no file here")
     if f is not None and not tree.problems:
         errors += _file_errors(data, f, tree)
+        errors += [e for k in graph.repeated_keys(f.read_text(encoding="utf-8"))
+                   for e in schema.tolerate(f"{f.name}: the key {k} is {schema.REPEATED}", hint="a note here;")]
     try:
         named_global = GLOBAL in projects.raw(root if root is not None else cfg.root)
     except Exception:  # noqa: BLE001 - as in _registry_nodes: projects.check reports a registry it cannot read
@@ -523,12 +529,41 @@ def facets(tree: Tree, nid: str) -> dict:
     return out
 
 
+def _stray_floors(data: dict) -> list[str]:
+    """The keys of a node, other than ``classes``, that hold a class floor: one indented under ``rules`` or ``vault``,
+    say, which nothing reads."""
+    from .classes import CLASSES
+
+    def floor_in(value) -> bool:
+        seen, todo = set(), [value]
+        while todo:
+            x = todo.pop()
+            if not isinstance(x, (dict, list)) or id(x) in seen:   # an alias may hold itself
+                continue
+            seen.add(id(x))
+            if isinstance(x, dict):
+                inner = x.get("classes")
+                if isinstance(x.get("floor"), str) and x["floor"] in CLASSES:
+                    return True
+                if isinstance(inner, dict) and "floor" in inner:   # a mistyped class too
+                    return True
+            todo += x.values() if isinstance(x, dict) else x
+        return False
+    return [str(k) for k, x in data.items() if k != "classes" and floor_in(x)]
+
+
 def _floor_errors(tree: Tree) -> list[str]:
     from .classes import CLASSES, RANK
     errors = []
     for n in tree.nodes.values():   # a container's floor (scopes.yaml), or a project's own (projects.yaml, DENY-1)
+        errors += [e for key in _stray_floors(n.data) for e in schema.tolerate(
+            f"{_where(n)}: a class floor under {key}: is not read (it goes beside it: classes: {{floor: <class>}})",
+            hint="a note here;")]
         cls = n.data.get("classes")
         if cls is None:
+            if "classes" in n.data:
+                errors += schema.tolerate(f"{_where(n)}: classes: is empty, it sets no floor (classes is {{floor: "
+                                          "<class>}, or no key at all)", hint="a note here;")
             continue
         if not isinstance(cls, dict) or set(map(str, cls)) - {"floor"}:
             errors.append(f"{_where(n)}: classes is {{floor: <class>}}")
@@ -817,9 +852,11 @@ def personal_ids(reg: dict, tree: Tree) -> set[str]:
 @dataclass(frozen=True)
 class Sphere:
     """The personal sphere's projects (the read-only ones too) and their stores, for a read that leaves them out:
-    :func:`personal_sphere`'s; empty, it leaves out nothing."""
+    :func:`personal_sphere`'s; empty, it leaves out nothing. ``here``: the project the session that reads works in
+    (brain.agenda ``unseen``), '' for none."""
     names: frozenset[str] = frozenset()
     stores: frozenset[str] = frozenset()
+    here: str = ""
 
     def holds(self, store: Path) -> bool:
         """Whether a project of the sphere lists ``store`` as its own (another project may share or overlay it)."""

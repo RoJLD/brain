@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping
 
-from . import graph, net, outbox, paths, projects, quiet, scrub, secretscan, stateio, timing
+from . import graph, net, outbox, paths, projectids, projects, quiet, scrub, secretscan, stateio, timing
 from .config import owner_of  # brain.config's: this module's own config() reads the notify configuration
 
 LEVELS = ("info", "warn", "error", "critical")
@@ -64,6 +64,7 @@ PUBLIC_NTFY = {"ntfy.sh"}
 TELEGRAM_API = "https://api.telegram.org"
 TIMEOUT = 10.0
 THROTTLE = 60
+AHEAD = timedelta(minutes=5)   # a message sent since a pass took its time; further ahead, the clock was set back
 MAX_TEXT = 3800  # ntfy keeps 4,096 bytes as a message, Telegram 4,096 characters
 PRIORITY = {"info": 2, "warn": 3, "error": 4, "critical": 5}
 TAG = {"info": "information_source", "warn": "warning", "error": "x", "critical": "rotating_light"}
@@ -507,12 +508,12 @@ def history(now: datetime | None = None, months: int = 2) -> list[dict]:
 def _held(cfg: Config, msg: Message, now: datetime) -> bool:
     if not msg.key or not cfg.throttle:
         return False
-    since = now - timedelta(minutes=cfg.throttle)
+    since, until = now - timedelta(minutes=cfg.throttle), now + AHEAD
     for line in history(now):
         if (line.get("project"), line.get("level"), line.get("key"), line.get("outcome")) == \
                 (msg.project, msg.level, msg.key, "sent"):
             try:
-                if datetime.fromisoformat(str(line["at"]).replace("Z", "+00:00")) >= since:
+                if since <= datetime.fromisoformat(str(line["at"]).replace("Z", "+00:00")) <= until:
                     return True
             except (KeyError, ValueError):
                 continue
@@ -560,6 +561,7 @@ def send(cfg: Config, msg: Message, *, only: list[str] | None = None, dry_run: b
     why = "" if dry_run else quiet.active(cfg.quiet_hours, now)
     if why and msg.level != quiet.PASS:
         quiet.hold(msg, now)
+        _supersede(msg, only, force)   # what waits in the outbox is older: it would be the sum-up's last word
         res.status = "held"
         _audit([{**base, "channel": "", "outcome": "held", "detail": why}], now)
         return res
@@ -603,17 +605,22 @@ def send(cfg: Config, msg: Message, *, only: list[str] | None = None, dry_run: b
 def _outbox(res: Result, msg: Message, only: list[str] | None, force: bool, queue: bool, now: datetime) -> None:
     """Delivered: drop a queued copy of ``msg``, and an older message of the same project and key (a resolved one
     queued before its alert reopened); failed because a channel was down: queue it (brain.outbox)."""
-    fields = _fields(msg, only, force)
-    key = outbox.key_of("notify", *fields.values())
-    if msg.key:
-        outbox.supersede(lambda p: (p.get("project"), p.get("via") or "", p.get("key")) ==
-                         (msg.project, msg.via, msg.key), keep=key)
+    fields, key = _fields(msg, only, force), _supersede(msg, only, force)
     if res.status == "delivered":
         outbox.drop(key)
     elif queue and any(a.again for a in res.attempts):
         why = "; ".join(f"{a.channel}: {a.detail}" for a in res.attempts if a.outcome == "failed")
         res.outbox = outbox.put("notify", key, fields, why, now=now)
         res.queued = not res.outbox
+
+
+def _supersede(msg: Message, only: list[str] | None, force: bool) -> str:
+    """Drop the older queued messages of the same project and key as ``msg``; its own key in the outbox."""
+    key = outbox.key_of("notify", *_fields(msg, only, force).values())
+    if msg.key:
+        outbox.supersede(lambda p: (p.get("project"), p.get("via") or "", p.get("key")) ==
+                         (msg.project, msg.via, msg.key), keep=key)
+    return key
 
 
 def _fields(msg: Message, only: list[str] | None, force: bool = False) -> dict:
@@ -638,17 +645,51 @@ def carrier(registry: Mapping[str, projects.Project], name: str, level: str) -> 
     return None
 
 
+def _heir(name: str, level: str, root: Path | None) -> str:
+    """The registered project whose pass sends a message of ``name`` that no project of this pass carries: ``name``
+    itself, or the id it goes by now (an alias, a merge: brain.projectids). Raises DeliveryError when the registry
+    (``root``'s) holds none, nor a channel at ``level`` for a message that names nobody: no pass can send it, so a try
+    is counted and the outbox gives it up in the end. A registry that does not load or is empty says nothing: Later."""
+    try:
+        whole = projects.load(root)
+        heir = projectids.canonical(name, root, quiet=True) or ""
+    except Exception as exc:  # noqa: BLE001 - whatever a hand-written registry holds: the message waits
+        raise outbox.Later() from exc
+    if not whole or not name and carrier(whole, "", level) is not None:
+        raise outbox.Later()
+    if name and heir in whole:
+        return heir
+    raise DeliveryError(f"no project {name!r} is loaded from the registry" if name else
+                        f"no project of the registry has a channel at level {level}")
+
+
+def _newer(name: str, key: str, payload: dict, now: datetime) -> bool:
+    """Whether a message of the project ``name`` under ``key`` left since the queued ``payload`` was kept (no when its
+    time is not known)."""
+    kept = max((str(e.get("at") or "") for e in outbox.pending().values() if e.get("payload") == payload), default="")
+    return bool(kept) and any((line.get("project"), line.get("key"), line.get("outcome")) == (name, key, "sent")
+               and str(line.get("at") or "") >= kept for line in history(now) if isinstance(line, dict))
+
+
 def replay(registry: Mapping[str, projects.Project], *, now: datetime | None = None, dry_run: bool = False,
-           env: Mapping[str, str] | None = None) -> list[str]:
+           env: Mapping[str, str] | None = None, root: Path | None = None) -> list[str]:
     """Send again the notifications the outbox keeps (brain.outbox), each through its project's routes as they are
     now; the lines to print. Called by every alerts pass. Throttled or held by a quiet counts as done; a project
-    outside the pass's scope, or sends switched off ($BRAIN_NOTIFY=off or dry-run), leave the entry as it is."""
+    outside the pass's scope, or sends switched off ($BRAIN_NOTIFY=off or dry-run), leave the entry as it is. One that
+    left the registry (``root``'s, read only then) counts a try, and its message is given up as any other
+    (:func:`_heir`)."""
     def again(p: dict) -> str:
-        via = str(p.get("via") or "")
-        project = carrier(registry, via or str(p.get("project") or ""), str(p.get("level")))
-        if project is None:   # another project's: its own pass sends it
-            raise outbox.Later()
-        msg = Message(str(p["project"]), str(p["level"]), str(p.get("body") or ""), str(p.get("title") or ""),
+        via, named = str(p.get("via") or ""), str(p["project"])
+        project = carrier(registry, via or named, str(p.get("level")))
+        if project is None:
+            heir = _heir(via or named, str(p.get("level")), root)
+            project = registry.get(heir)
+            if project is None:   # another project's: its own pass sends it
+                raise outbox.Later()
+            via, named = (heir, named) if via else ("", heir)
+            if named and p.get("key") and _newer(named, str(p["key"]), p, now or datetime.now(timezone.utc)):
+                return "replaced: a newer message of its key left under the project's new id"
+        msg = Message(named, str(p["level"]), str(p.get("body") or ""), str(p.get("title") or ""),
                       str(p.get("source") or ""), str(p.get("key") or ""), str(p.get("link") or ""),
                       str(p.get("host") or ""), via)
         res = send(config(project), msg, only=list(p.get("only") or []) or None, env=env, now=now,

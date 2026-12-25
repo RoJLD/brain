@@ -55,13 +55,14 @@ def _yaml():
     return yaml
 
 
-def load_yaml(text: str):
+def load_yaml(text: str, bad_dates_as_text: bool = False):
     """The data of a YAML text, through libyaml when PyYAML has it (research_graph.yamlio: the one helper of every
-    load, wi-brain-yaml-fast-load)."""
+    load, wi-brain-yaml-fast-load); ``bad_dates_as_text``: a date that does not exist is its text, not an error."""
     _yaml()
     from research_graph import yamlio
 
-    return yamlio.loads(text)
+    # the argument only when asked: a research_graph older than the engine lacks it, and still loads
+    return yamlio.loads(text, True) if bad_dates_as_text else yamlio.loads(text)
 
 
 def load_yaml_file(path: Path):
@@ -75,8 +76,9 @@ def load_yaml_file(path: Path):
 
 def unreadable() -> tuple[type[BaseException], ...]:
     """What :func:`load_yaml_file` raises for a file that does not load: not there or locked, not UTF-8, not YAML, an
-    impossible date or a tag that does not hold (``!!bool x``), nested without end."""
-    return (OSError, ValueError, LookupError, TypeError, OverflowError, RecursionError, _yaml().YAMLError)
+    impossible date or a tag that does not hold (``!!bool x``, ``!!timestamp x``), nested without end."""
+    return (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError, RecursionError,
+            _yaml().YAMLError)
 
 
 def load_yaml_all(text: str) -> list:
@@ -85,6 +87,27 @@ def load_yaml_all(text: str) -> list:
     from research_graph import yamlio
 
     return list(y.load_all(text, Loader=yamlio.LOADER))
+
+
+def repeated_keys(text: str) -> list[str]:
+    """The keys a YAML text writes twice in one mapping, quoted or not, each with its path (``shop.parent``): a load
+    keeps the last one in silence, or the readers, who take a key's text, do (7 and '7')."""
+    y = _yaml()
+    from research_graph import yamlio
+
+    out, seen, todo = [], set(), [(y.compose(text, Loader=yamlio.LOADER), "")]
+    while todo:
+        node, at = todo.pop()
+        if id(node) in seen:   # an alias
+            continue
+        seen.add(id(node))
+        if isinstance(node, y.SequenceNode):
+            todo += [(v, at) for v in node.value]
+        elif isinstance(node, y.MappingNode):
+            keys = [k.value for k, _ in node.value if isinstance(k, y.ScalarNode)]   # as written: 7 and '7' are one
+            out += [f"{at}{k}" for k in dict.fromkeys(keys) if keys.count(k) > 1 and k != "<<"]
+            todo += [(v, f"{at}{k.value if isinstance(k, y.ScalarNode) else '?'}.") for k, v in node.value]
+    return sorted(out)
 
 
 def fmt(value) -> str:

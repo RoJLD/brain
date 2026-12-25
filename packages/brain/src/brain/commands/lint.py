@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import formatlint, lessons, lint, resume
+from .. import formatlint, lessons, lint, neighbours, resume
 from ..inventory import AuditError, git
 from ._common import _now, _queue_changed, _scope, _store
 
@@ -23,8 +23,8 @@ USAGE = """\
                  --propose files one DDR per candidate rule or pair, at most N (8) rules-lint DDRs pending at once;
                  exit 1 when the injected rules pass the hook cap
   brain lint lessons [--json] [--propose]   the open lessons nothing enforces: a guard candidate when their check
-                 is a command (scripts before rules; --propose files its item), else a prose lesson to justify
-                 (props.why_not_script)
+                 is a command (scripts before rules; --propose files its item and shows the three open items closest to
+                 it), else a prose lesson to justify (props.why_not_script)
   brain lint formats [--repo-dir D] [--backend python|ast-grep | --compare] [--json]   the format lints over a
                  repo's Python files: a path into the brain's home built outside brain.paths, a file of the home
                  written around brain.stateio, a test reading the real home; --compare runs the python and the
@@ -103,6 +103,8 @@ def _lint_lessons(args, root: Path) -> int:
     print("\n".join(lessons.render_lint(found)))
     for nid in got["filed"]:
         print(f"  filed {nid} (priority_proposed); then brain sync and brain check")
+        for line in neighbours.of_new(store, nid, root):
+            print(f"  {line}")
     for nid in got["linked"]:
         print(f"  linked to {nid}, an open item close to the lesson (led_to); then brain sync and brain check")
     return 0

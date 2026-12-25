@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import graph, owner, pushback, schema, secretscan
+from . import graph, owner, pushback, schema, secretscan, stateio, termtext
 
 TEXT, DAY, LIST, STATE = "text", "day", "list", "state"
 DEFAULT_STATE = "pushback.state"   # the tracked default: set by the owner, never proposed
@@ -34,12 +34,13 @@ class EditError(ValueError):
 @dataclass(frozen=True)
 class Edit:
     """A change of the card, judged and not written: the file, the field, its value before (None: absent) and after,
-    and the file's whole new text."""
+    the file's whole new text, and its bytes as they were read, which :func:`write` compares again."""
     file: Path
     field: str
     old: object
     new: object
     text: str
+    seen: bytes
 
 
 @dataclass(frozen=True)
@@ -98,9 +99,7 @@ def edit(root: Path, field: str, given: list[str], today: date, add: bool = Fals
         raise EditError(f"{field!r} is no field to set: one of {', '.join(fields())}")
     if add and kind != LIST:
         raise EditError(f"--add: {field} is no list")
-    card = owner.read_card(root)
-    if not card.data:
-        raise EditError("; ".join(card.errors) or f"no card: {owner.CARD} is not in this brain (docs/owner.md)")
+    card, raw, seen = _read(root)
     keys, old = field.split("."), _get(card.data, field.split("."))
     value = _value(field, kind, given, today)
     fresh = None
@@ -117,13 +116,44 @@ def edit(root: Path, field: str, given: list[str], today: date, add: bool = Fals
     if field == "priority.now":
         changes.append((["priority", "set"], today.isoformat(), None))
     changes.append((["updated"], today.isoformat(), None))
-    return Edit(card.file, field, old, value, _changed(card, changes))
+    return Edit(card.file, field, old, value, _changed(card, raw, changes), seen)
 
 
-def _changed(card: owner.Doc, changes: list) -> str:
-    """The card's text with each of ``changes`` (its keys, its value, the values added to a list or None), refused
-    unless it reads back as the card with these changes and breaks nothing more than it did."""
-    raw = card.file.read_bytes().decode("utf-8")
+def _read(root: Path) -> tuple[owner.Doc, str, bytes]:
+    """The card, its text and its bytes, from one read: a file saved after it is not the one :func:`write` compares."""
+    f = owner.card_file(root)
+    try:
+        if not owner._there(f):   # a folder, a pipe: no card
+            raise FileNotFoundError
+        seen = f.read_bytes()
+        raw = seen.decode("utf-8")
+        card = owner.read_text(f, raw.removeprefix("\ufeff"))
+    except (OSError, UnicodeDecodeError):   # not there, or not readable: its own read says which
+        card, raw, seen = owner.read_card(root), "", b""
+        if card.data:   # there again since
+            raise EditError(_MOVED) from None
+    if not card.data:
+        raise EditError("; ".join(card.errors) or f"no card: {owner.CARD} is not in this brain (docs/owner.md)")
+    return card, raw, seen
+
+
+_MOVED = f"{owner.CARD} changed since it was read: run the command again"
+
+
+def write(done: Edit) -> None:
+    """``done`` in its file, refused when the file is no longer the one that was read (an editor saved it, another
+    command wrote it): that change would be lost without a word."""
+    try:
+        if done.file.read_bytes() != done.seen:
+            raise EditError(_MOVED)
+        stateio.write_atomic(done.file, done.text, keep_mode=True)
+    except OSError as exc:   # no permission, a full disk, the card gone: it is as it was
+        raise EditError(f"{done.file} cannot be written ({exc.strerror or type(exc).__name__})") from exc
+
+
+def _changed(card: owner.Doc, raw: str, changes: list) -> str:
+    """``raw``, the card's text, with each of ``changes`` (its keys, its value, the values added to a list or None),
+    refused unless it reads back as the card with these changes and breaks nothing more than it did."""
     bom, text, wanted = raw[:raw.startswith("\ufeff")], raw.removeprefix("\ufeff"), copy.deepcopy(card.data)
     try:
         for keys, value, fresh in changes:
@@ -161,7 +191,9 @@ def _put(text: str, keys: list[str], value, fresh: list | None) -> str:
     """``text`` with the value at ``keys`` replaced where it stands, or added at the end of the mapping it belongs
     to."""
     yaml = graph._yaml()
-    node = yaml.compose(text, Loader=yaml.SafeLoader)   # the pure Python loader: its marks count characters
+    # the pure Python loader: its marks count characters; it refuses a tab the card's own read takes (before a comment),
+    # so it reads a space there: the marks are the same, and the read-back judges the text itself
+    node = yaml.compose(text.replace("\t", " "), Loader=yaml.SafeLoader)
     for depth, key in enumerate(keys):
         if not isinstance(node, yaml.MappingNode):
             raise EditError(_BY_HAND)
@@ -231,8 +263,11 @@ def _scalar(value: str) -> str:
 
 def propose(root: Path, field: str, given: list[str], today: date, add: bool = False) -> Proposal:
     """The decision that asks the owner to change ``field``, a card's field or a section of the dossier (a line for it).
-    ``root`` must hold what it changes, since the decision, which quotes it, is recorded there."""
-    section = _section(root, field)
+    ``root`` must hold what it changes, since the decision, which quotes it, is recorded there. A value the owner could
+    not read as it is, or not paste, is refused (:func:`_unshown`)."""
+    section, given = _section(root, field), [v.strip() for v in given]
+    if odd := _unshown(given):
+        raise EditError(f"the value holds {odd}")
     if section:
         return _line(root, section, given)
     if field.split(".")[0] == "pushback":
@@ -241,29 +276,66 @@ def propose(root: Path, field: str, given: list[str], today: date, add: bool = F
         raise EditError("run it in the brain that holds the card, or a git worktree of it (brain --root <the worktree> "
                         "owner propose ...): the decision quotes the card and is recorded beside it")
     done = edit(root, field, given, today, add)
-    now = "it is not set" if done.old is None else f"it reads « {said(done.old)} »"
-    asked = f"add « {said([v for v in done.new if v not in done.old])} »" if add and done.old else \
-        f"set it to « {said(done.new)} »"
+    now = "it is not set" if done.old is None else f"it reads {_quote(done.old)}" if said(done.old) else "it is empty"
+    if add and done.old:
+        asked = f"add {_quote([v for v in done.new if v not in done.old])}"
+    elif fields()[field] == DAY and given == ["today"]:   # what the Accept line sets, and the same question every day
+        asked = "set it to the day the owner accepts"
+    else:
+        asked = f"set it to {_quote(done.new)}"
     return Proposal(f"The owner's card: {field}", f"{field} of the owner's card: {asked}? Today {now}.",
-                    [f"Accept::the owner runs it in their own terminal: {_command(field, given, add)}", *_OTHERS],
+                    [f"Accept::the owner runs it in their own terminal{_to_paste(field, given, add)}", *_OTHERS],
                     f"owner-card-{field}")
+
+
+def _quote(value) -> str:
+    """A value as a question quotes it: a view that renders Markdown must hide nothing of it."""
+    return f"« {termtext.span(said(value))} »"
+
+
+_PASTED = "a line to paste would not be the one shown; take it out"
+
+
+def _unshown(values: list[str]) -> str:
+    """What keeps ``values`` from being pasted as they are shown, '' when nothing: a character a terminal acts on or
+    does not show (brain.termtext), or ``--%`` alone, which PowerShell 7 drops even between quotes (and then splits the
+    values after it)."""
+    if "--%" in values:
+        return "--% alone, which PowerShell does not pass on: put it in a longer text"
+    named = next(filter(None, map(termtext.odd, values)), "")
+    return f"{named}: {_PASTED}" if named else ""
+
+
+def beside(name: str, text: str, allowed: str = "") -> None:
+    """Refuse ``text``, which a view prints beside the line to paste (``--why``, ``--item``), when it holds such a
+    character: an escape sequence there rewrites that line on the screen."""
+    if named := termtext.odd(text, allowed):
+        raise EditError(f"{name} holds {named}: {_PASTED}")
 
 
 # What a shell reads as a quote: PowerShell takes the typographic ones too (l’atelier)
 _SINGLE, _DOUBLE = "'\u2018\u2019\u201a\u201b", '"\u201c\u201d\u201e'
 
 
-def _command(field: str, given: list[str], add: bool) -> str:
-    """The ``brain owner set`` line that makes the change, to paste in a terminal: one line that bash and PowerShell
-    read alike, else one for each."""
+def _to_paste(field: str, given: list[str], add: bool) -> str:
+    """The end of the Accept option: the line to paste, or the one of each shell."""
+    lines = _command(field, given, add)
+    if "" in lines:
+        return f": {termtext.span(lines[''])}"
+    return ", " + " ; ".join(f"in {shell}: {termtext.span(line)}" for shell, line in lines.items())
+
+
+def _command(field: str, given: list[str], add: bool) -> dict[str, str]:
+    """The ``brain owner set`` line that makes the change, to paste in a terminal: one that bash and PowerShell read
+    alike (its key ''), else one for each. PowerShell's first: pasted in bash it runs nothing else, when bash's may run
+    a part of the value in PowerShell, where a typographic quote ends the text."""
     head = " ".join(["brain owner set", *(["--add"] if add else []), field,
                      *(["--"] if any(v.startswith("-") for v in given) else [])])
     both = [_quoted(v) for v in given]
     if all(both):
-        return " ".join([head, *both])
+        return {"": " ".join([head, *both])}
     doubled = [re.sub(f"[{_SINGLE}]", lambda m: m[0] * 2, v) for v in given]
-    return (f"in bash, {head} {shlex.join(given)} ; in PowerShell 7, {head} "
-            + " ".join(f"'{v}'" for v in doubled))
+    return {"PowerShell 7": " ".join([head, *(f"'{v}'" for v in doubled)]), "bash": f"{head} {shlex.join(given)}"}
 
 
 def _quoted(value: str) -> str:
@@ -302,7 +374,7 @@ def _line(root: Path, section: str, given: list[str]) -> Proposal:
     if secretscan.scan_lines(text):
         raise EditError(f"{section}: the line looks like a secret: it goes to a keystore")
     return Proposal(f"The owner's dossier: {section}", f"The section {section} of the owner's dossier: add the line "
-                    f"« {said(text)} »?",
+                    f"{_quote(text)}?",
                     [f"Accept::the line is written in {owner.DOSSIER}/{section}.yaml", *_OTHERS],
                     f"owner-dossier-{section}")
 

@@ -320,9 +320,9 @@ tool slow, down or answering something else: never taken for done) or `failed`.
   due, it also asks for the list of the private repos the token reads (`gh api user/repos`), then, one by one, for the
   machine's own repos that this list lacks (`gh api repos/OWNER/REPO`): a public one answers, a private one does not.
 - **The Claude login.** `claude auth login` is Claude Code's own, in your browser: the step reads from `claude auth
-  status` whether it is logged in and until when, never the account, and says the date 14 days before. Where Claude
-  Code never ran, the plan does not start it. The login belongs to your account, not to the machine; `seat` says which
-  account that is, by an alias.
+  status` whether it is logged in and until when, never the account, and says the days left once they are under 14.
+  Where Claude Code never ran, the plan does not start it. The login belongs to your account, not to the machine;
+  `seat` says which account that is, by an alias.
 - **A credential in the registry's `origin` URL** (a user and a token before the host) is another matter: `brain projects clone`
   builds each clone's URL from that one and keeps it, so it is on git's command line while a clone runs and in each new
   checkout's `.git/config`. What is printed and reported leaves it out. Take it out of the `origin` first
