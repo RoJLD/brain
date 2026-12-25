@@ -53,6 +53,7 @@ REGISTRY_ENV = re.compile(
     r"[^;\n]*Environment|\bCurrentUser\b[^;\n]*OpenSubKey\s*\([^)]*Environment|SetValue\s*\([^)]*Environment|"
     r"Win32_Environment|\bwmic\b[^;|\n]*\benvironment\b)")   # the environment through WMI or CIM too
 ACLS = {"icacls", "cacls", "takeown", "attrib", "set-acl", "chattr", "chmod", "chown", "chgrp", "setfacl"}
+SLASH_OPTS = {"icacls", "cacls", "takeown", "attrib"}   # of ACLS, the ones whose options start with a slash
 _LIST_CMDS: dict[str, set[str]] = {}
 
 
@@ -380,6 +381,15 @@ def _write_of(what: str, t, target, kept: Kept) -> str | None:
     return None
 
 
+def _acl_operands(prog: str, words: list[str]) -> list[str]:
+    """The paths an ACL command names: /word is an option of the Windows programs only (SLASH_OPTS), and never the
+    first word of icacls and cacls, which is their path."""
+    args = words[1:]
+    first = args[:1] if prog in ("icacls", "cacls") else []
+    rest = [w for w in args[len(first):] if not (prog in SLASH_OPTS and ROBOCOPY_OPT.fullmatch(w))]
+    return [w for w in first + rest if not w.startswith(("-", "+"))]
+
+
 def _acl(acts, kept: Kept) -> str | None:
     """An ACL, ownership, mode or attribute change of a kept path or of any folder above one (icacls, cacls,
     takeown, attrib, Set-Acl, chattr, chmod, chown, setfacl; round 6: a deny on ~/.claude is inherited by guard.sh,
@@ -388,7 +398,7 @@ def _acl(acts, kept: Kept) -> str | None:
         prog = g._prog(words[0])
         if prog not in ACLS:
             continue
-        for t in (w for w in words[1:] if not w.startswith(("-", "+")) and not ROBOCOPY_OPT.fullmatch(w)):
+        for t in _acl_operands(prog, words):
             real = g._real(g._path(t, d))
             if kept.inside(real) or real in kept.folders or kept.holds(real):
                 return f"{prog} of {t} refused: it changes who reads what sets the floor or runs the guard"
