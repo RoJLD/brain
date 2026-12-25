@@ -2161,7 +2161,8 @@ night never types, reads or stores a key, and refuses to start without a login).
   gets another turn while its context stays under `night.restart_at` (0.6) of its budget (an unknown context counts
   as past it); past it a coordinator writes its hand-over note and a fresh successor carries on
   (`night.max_restarts`), a lot stops checkpointed. Only a PR the lot made (the branch its worktree was on when the
-  lot started, and a commit of that branch) is gated; one the lot merged itself is flagged, and a one-way door there stops the night. Each PR is held for the
+  lot started, and a commit of that branch) is gated; one the lot merged itself is flagged, and a one-way door there stops the
+  night, as does a merge from the lot's branch, asked of GitHub, that its result does not name. Each PR is held for the
   morning (merges off, a repo not in `night.repos`, a checkpointed lot, a draft, a one-way door: a contract lock, a
   schema, a licence, a version, tag or pin PR, a `Contract:` line, `night.hold`; not the machine declared the merger) or merged
   alone: `brain merge-ready` for that PR, then `gh pr merge --match-head-commit` (never `brain ship --run`, which takes

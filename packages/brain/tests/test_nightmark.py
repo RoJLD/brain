@@ -207,7 +207,7 @@ def test_the_nights_own_gate_is_not_marked_only_the_lots_sessions_are(tmp_path, 
     class Spy(Fake):
         def __call__(self, argv, cwd, timeout, env=None):
             seen.append(("-p" in argv, (os.environ if env is None else env).get(VAR)))
-            assert nightmark.the_run or argv[1:] in (["--version"], ["auth", "status"])
+            assert nightmark.the_run or not ("-p" in argv or argv[0] == "gh" or "merge-ready" in argv)
             return super().__call__(argv, cwd, timeout, env)
     d = nq.run(merge_on(), runner=Spy(turns=[done(11)], ship={11: "merged"}), quota=quota(40.0), now=lambda: NOW)
     assert [g["state"] for g in d["lots"][0]["gate"]] == ["merged"]

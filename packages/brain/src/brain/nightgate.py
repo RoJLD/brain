@@ -11,6 +11,8 @@ lot's. docs/night.md, « The merge gate »."""
 from __future__ import annotations
 
 import fnmatch
+import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -25,6 +27,9 @@ VERSION_TITLE = re.compile(r"^\s*(release|version|bump|pin|tag)\b|\bv?\d+\.\d+\.
 VERSION_BRANCH = re.compile(r"(^|/)(release|version|bump|pin|tag)[-/]", re.I)
 DOOR_BODY = re.compile(r"^\s*(Contract:|One-way door:)", re.I | re.M)
 FILES_CUT = 100   # gh pr view --json files gives 100 files at most: a list that long may hide a one-way door
+# git reads a commit's parents from the commit alone: a session can write a replacement, a graft or a commit graph
+TRUE_PARENTS = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}
+LISTED = 100   # the merged pull requests of a branch gh is asked for
 ALREADY = re.compile(r"\balready merged\b", re.I)   # gh pr merge on a PR merged meanwhile: it says so and exits 0
 
 
@@ -99,12 +104,47 @@ def _merged_already(info: dict, lot: dict, run: LotRun, st: dict, runner: Runner
                 " (no one-way door found)")}
 
 
+def merged_since(run: LotRun, since: str, known: set, runner: Runner) -> tuple[list[dict], str, str]:
+    """(the gate's rows of the pull requests of the lot's branch merged since ``since``, the night's start, but the
+    ``known`` ones; why the night stops for them, '' when it does not; what to say of the lot). GitHub is asked, with
+    the repo and the branch read before the first session (threat T45): a session can merge past the rules that deny it,
+    and say nothing. One merged from another branch is not seen here, only when the lot's result names it."""
+    if not (run.repo and run.branch):
+        return [], "", "its worktree was on no branch of a GitHub repo: which pull requests it merged was not asked"
+    v = runner(["gh", "pr", "list", "--repo", run.repo, "--head", run.branch, "--state", "merged", "--limit", str(LISTED),
+                "--json", "number,title,headRefName,headRefOid,body,files,mergedAt"], paths.brain_home(), 120)
+    try:
+        found = json.loads(v.out) if v.rc == 0 and not v.timed_out else None
+    except ValueError:
+        found = None
+    if not isinstance(found, list) or not all(isinstance(x, dict) and isinstance(x.get("number"), int) for x in found):
+        why = f"gh did not say which pull requests of {run.branch} are merged: {_tail(v.err) or f'exit {v.rc}'}"
+        return [], why, why
+    named = {(p["repo"].lower(), p["number"]): p["repo"] for p in run.prs}   # as the result spells it
+    rows, unsaid = [], []
+    for x in found:
+        key = (run.repo.lower(), x["number"])
+        if key in known or str(x.get("mergedAt") or since) < since:   # both in UTC, to the second
+            continue
+        doors = one_way(x, run.one_way_door)
+        if key not in named:
+            unsaid.append(f"{run.repo}#{x['number']}")
+        rows.append({"repo": named.get(key, run.repo), "number": x["number"], "state": "merged", "head": str(x.get("headRefOid") or ""),
+                     "lot_merged": True, "doors": doors,
+                     "why": "merged by the lot itself, against its brief" if key in named else
+                     "merged from the lot's branch during the night, and its result does not name it"})
+        rows[-1]["why"] += (": a one-way door merged without the owner's word: " + "; ".join(doors)) if doors else ""
+    return rows, (f"{', '.join(unsaid)} merged from its branch, and its result does not name it" if unsaid else ""), ""
+
+
 def _not_the_lots(info: dict, lot: dict, run: LotRun, runner: Runner) -> str:
     """Why a PR the lot's result names is not the lot's ('' when it is): its repo and its branch must be those of the
     lot's worktree before its first turn (a session can switch its worktree, and its remote), never a fork's branch of
     the same name, and its head a commit of that branch, made from where it was then (a session can fetch any
     commit)."""
     head = str(info.get("headRefOid") or "")
+    if head and head == run.base:
+        return f"not the lot's: its head {head[:8]} was there before the lot started, nothing new to merge"
     if not run.repo or run.repo.lower() != str(info.get("repo") or "").lower():
         return (f"not the lot's: its repo {info.get('repo')} is not its worktree's when the lot started "
                 f"({run.repo or 'unreadable'})")
@@ -115,8 +155,8 @@ def _not_the_lots(info: dict, lot: dict, run: LotRun, runner: Runner) -> str:
                 f"lot started ({run.branch or 'none, or unreadable'})")
     for old, new, why in ((head, f"refs/heads/{run.branch}", "is not a commit of that branch in the lot's worktree"),
                           (run.base, head, "does not come from where that branch was when the lot started")):
-        c = runner(["git", "-C", lot["cwd"], "merge-base", "--is-ancestor", old, new], paths.brain_home(), 60) \
-            if old and new else None
+        c = runner(["git", "-c", "core.commitGraph=false", "-C", lot["cwd"], "merge-base", "--is-ancestor", old, new],
+                   paths.brain_home(), 60, env={**os.environ, **TRUE_PARENTS}) if old and new else None
         if c is None or c.rc != 0:
             return f"not the lot's: its head {head[:8] or '?'} {why}"
     return ""

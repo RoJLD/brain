@@ -85,9 +85,9 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
    - a **lot** stops checkpointed: the morning decides its expansion (the brief's budget steps).
 3. **The merge gate**, per PR of the result. Its commands run from `<BRAIN_HOME>`, and the engine's isolated from the
    folder it runs in (`python -I`), so that no file of the lot stands in for the engine's. Only a PR the lot made is
-   gated: its repo must be the worktree's `origin` and its branch the one the worktree was on, both as they were when the
-   lot started (queue the lot with its worktree on its branch), never a fork's; its head must be a commit of that branch
-   that comes from where the branch was then; any other is held ("not the lot's"). A PR the lot
+   gated: its repo must be the worktree's `origin` and its branch the one the worktree was on, both as they were before the
+   night's first session (queue the lot with its worktree on its branch), never a fork's; its head must be a commit of that branch
+   made since then; any other is held ("not the lot's"). A PR the lot
    merged itself, against its brief, is flagged in the digest with its one-way-door check, and a door found there
    stops the night. Held for the morning, whatever `night.merge` says, when its repo is not in `night.repos` (the
    repos the standing authorization covers without conditions the night cannot check; none by default), when its lot
@@ -108,6 +108,12 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
    head commit is in the lot's worktree, the lot merged it itself; a one-way door there, or a file list of 100 (gh
    may have cut it), stops the night. One that someone else merged, before the gate or while it ran, is listed apart,
    never as the night's.
+
+   Then, however the lot ended (done, failed, stopped, crashed), GitHub is asked which pull requests of its branch
+   were merged since the night began (`gh pr list --head BRANCH --state merged`). One that the lot's result does not name
+   is listed under « Merged by a lot itself » and stops the night, and so does no answer from GitHub. The repo and
+   the branch are those read before the night's first session. A lot queued on no branch of a GitHub repo is said so and
+   stops nothing; a merge from another branch is seen only when the result names it (threat T45).
 
 **The stops.** The first failure stops the night, the lots after it left in the queue: a session's error (`is_error`,
 an exit code other than 0, no JSON result), a turn past `night.lot_timeout_minutes` (240: the session's whole process

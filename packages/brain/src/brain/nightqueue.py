@@ -53,7 +53,9 @@ digest; each run named by :func:`run_id`). For each ready lot, in order:
    --run``. A PR the gate refuses is held; a merge that did not land stops the run.
 
 Only a PR the lot made is gated (from its worktree's own repo and the branch it was on when it started, :func:`_origins`,
-a commit made on that branch since), only in ``night.repos``; one the lot merged itself is flagged (a one-way door there stops the run). A lot that
+a commit made on that branch since), only in ``night.repos``; one the lot merged itself is flagged (a one-way door there stops the run). 
+GitHub is asked too which pull requests of that branch were merged since the night began, however the lot ended: one that
+its result does not name is in the digest and stops the run (:func:`_merges_of`). A lot that
 ran to its end leaves the queue before its PRs are gated (it never runs twice). The digest (:func:`write_digest`), ``<BRAIN_HOME>/night/digest-<run id>.json`` (``v``
 1, every string through brain.secretscan) and its Markdown beside it, is written
 at each turn's start (the lot's row ``running``), after each lot and at the end, a crash included (its stop
@@ -757,14 +759,15 @@ def _origins(cwd: Path, runner: Runner) -> tuple[str, str, str]:
 def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = default_runner,
             quota: Callable[[], dict] = quota_now, say: Callable[[str], None] = lambda _l: None,
             spend: list | None = None, clock: Callable[[], datetime] = _now, live: dict | None = None,
-            tick: Callable[[str], None] = lambda _sid: None) -> LotRun:
+            tick: Callable[[str], None] = lambda _sid: None, origins: tuple | None = None) -> LotRun:
     """Run one lot to its end (:data:`LotRun` states); the coordinator's restart at its threshold included. Each
     turn's cost goes to ``spend`` (the night's), stamped by ``clock``; ``live["run"]`` is the run while it goes, and
-    ``tick`` is called with the session's id before each turn (a hand-over's own turn apart)."""
+    ``tick`` is called with the session's id before each turn (a hand-over's own turn apart); ``origins`` is
+    :func:`_origins`'s, read before any lot of the night ran."""
     s = _Session(lot, st, path, out_dir, runner, say)
     s.run.spend = spend if spend is not None else s.run.spend
     s.run.clock = clock
-    s.run.branch, s.run.base, s.run.repo = _origins(s.cwd, runner)
+    s.run.branch, s.run.base, s.run.repo = origins or _origins(s.cwd, runner)
     if live is not None:
         live["run"] = s.run
     argv = s.argv("--session-id", lot_prompt(lot, s.result))
@@ -921,6 +924,9 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
          "stop": {"reason": "", "detail": ""}, "lots": []}
     d["stop"] = _blocked(st, state, plan(st, lots, launch, d["quota_start"], start), launch, d["quota_start"])
     live: dict = {}
+    # before the first session: one could move the worktree of a lot after it
+    origins = {} if d["stop"]["reason"] else {x["id"]: _origins(Path(x["cwd"]), runner) for x in lots
+                                              if not lot_problems(x)}
 
     def tick(sid: str) -> None:
         """The digest with the lot in flight, before each of its turns and before its PRs are gated: all that a run
@@ -933,7 +939,7 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
     try:
         for lot in lots:
             live.clear()
-            d["lots"].append(_one_lot(lot, d, st, (launch["path"], out_dir, runner, q, say, spend, now, tick), live))
+            d["lots"].append(_one_lot(lot, d, st, (launch["path"], out_dir, runner, q, say, spend, now, tick, origins), live))
             live.clear()
             write_digest(d)
     except BaseException as exc:
@@ -941,6 +947,8 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
         d["stop"] = {"reason": "crash", "detail": _clean("; ".join(x for x in said if x))}
         if live.get("lot"):
             d["lots"].append(_in_flight(live, d["stop"]["detail"]))
+        if live.get("run"):   # a second interrupt here ends the question, not the digest: written below
+            _merges_of(live["run"], d, d["lots"][-1], runner)
         raise
     finally:
         nightmark.the_run = False
@@ -975,6 +983,20 @@ def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
     return read
 
 
+def _merges_of(lr: LotRun, d: dict, rec: dict, runner: Runner) -> str:
+    """The lot's row given the merged pull requests of its branch that no gate's row of the night has, as GitHub says
+    them (brain.nightgate.merged_since), whatever the lot's result says and however it ended. Why the night stops for
+    them ('' when it does not): one that the result does not name, or no answer from GitHub."""
+    from . import nightgate
+    rec.setdefault("gate", [])
+    known = {(str(g.get("repo")).lower(), g.get("number")) for r in [*d["lots"], rec] for g in r.get("gate") or []}
+    rows, unsaid, why = nightgate.merged_since(lr, str(d["started"]), known, runner)
+    rec["gate"] += rows
+    if why:
+        rec["why"] = "; ".join(x for x in (rec.get("why"), why) if x)
+    return unsaid
+
+
 MERGED_ELSEWHERE = "merged already, not by"   # how the gate's why starts when neither the night nor the lot merged it
 GATE_CUT = "its gate started and has said nothing yet: if this night has ended or was stopped, look whether it merged"
 
@@ -983,14 +1005,15 @@ def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
     """One lot's row of the digest: run when it may (the night's stop updated), out of the queue once it ran to its
     end, before its PRs are gated (a lot that pushed is never run again). ``live`` holds the lot in flight for a
     crash's row; ``ctx`` is (claude's path, the runs folder, the runner, the quota, say, the night's spend, clock,
-    tick)."""
-    path, out_dir, runner, quota, say, spend, clock, tick = ctx
+    tick, each lot's :func:`_origins`)."""
+    path, out_dir, runner, quota, say, spend, clock, tick, origins = ctx
     rec = _lot_row(lot, d, st, quota)
     if rec is not None:
         return rec
     say(f"night: {lot['id']} starts")
     live["lot"] = lot
-    lr = run_lot(lot, st, path, out_dir, runner, quota, say, spend=spend, clock=clock, live=live, tick=tick)
+    lr = run_lot(lot, st, path, out_dir, runner, quota, say, spend=spend, clock=clock, live=live, tick=tick,
+                 origins=origins.get(lot["id"]))
     rec = live["rec"] = lr.to_json()
     rec["gate"] = []
     if lr.state in ("done", "checkpoint"):
@@ -1001,7 +1024,8 @@ def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
             rec["gate"].append({**p, "state": "held", "why": GATE_CUT})   # what a run stopped in this gate leaves
             tick("")
             rec["gate"][-1] = nightgate.gate_pr(p, lot, lr, st, runner)
-    d["stop"] = _stop_after(lot, lr, rec["gate"]) or d["stop"]
+    unsaid = _merges_of(lr, d, rec, runner)
+    d["stop"] = _stop_after(lot, lr, rec["gate"], unsaid) or d["stop"]
     return rec
 
 
@@ -1038,12 +1062,15 @@ def _lot_row(lot: dict, d: dict, st: dict, quota: Callable[[], dict]) -> dict | 
     return None
 
 
-def _stop_after(lot: dict, lr: LotRun, gates: list[dict]) -> dict | None:
-    """The night's stop after a lot ran: its failure, the quota or a login that ended, a merge the merger failed."""
+def _stop_after(lot: dict, lr: LotRun, gates: list[dict], unsaid: str = "") -> dict | None:
+    """The night's stop after a lot ran: its failure, the quota or a login that ended, a merge the merger failed, one
+    that the lot does not name (``unsaid``, :func:`_merges_of`)."""
     if lr.state == "failed":
         return {"reason": "failure", "detail": f"{lot['id']}: {lr.why}"}
     if lr.state == "stopped":
         return {"reason": lr.stop, "detail": lr.why}
+    if unsaid:
+        return {"reason": "failure", "detail": f"{lot['id']}: {unsaid}"}
     if any(g["state"] == "failed" for g in gates):
         return {"reason": "failure", "detail": f"{lot['id']}: a merge failed"}
     if any(g.get("lot_merged") and g.get("doors") for g in gates):
