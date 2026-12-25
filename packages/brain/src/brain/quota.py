@@ -50,8 +50,10 @@ seat, which moves with the account in use. While only one account is named, ever
   no account  a session that names none counts in the percent and the pace, never in the conversion (it would lower the
               percent per dollar): the spending is never hidden, and its cost is said. A reading whose window holds
               more than ``LOOSE_SHARE`` of it beside the account's own cost is not converted either: a rate over the
-              account's dollars alone would inflate every dollar it is then applied to. A reading that names none is
-              said and not converted; in the account's own window, the latest one is the percent now when it is higher.
+              account's dollars alone would inflate every dollar it is then applied to. Nor is one with less than
+              ``GUARD_MIN_USD`` of its own: a rate drawn from too little spending never lowers a cap. A reading that
+              names none is said and not converted; in the account's own window, the latest one is the percent now when it is
+              higher.
   not known   the session's own account: every reading and every session count, as with one account, and it is said.
 
 One name whose readings give two resets while a window still ran, or whose percent fell inside one, is said too: two
@@ -86,7 +88,7 @@ MIN_USD = 5.0  # a reading over less cost since its window started gives no conv
 CAL_MIN = 3  # converted readings of the plan in force before its conversion counts as calibrated
 PACE_HOURS = 24
 LOOSE_SHARE = 0.1  # with several accounts: the spending that names none, over the account's own, a conversion stands
-GUARD_MIN_USD = 100.0  # an account's own cost in a reading's window before its rate bounds the guard for the others
+GUARD_MIN_USD = 100.0  # with several accounts: the cost in a reading's window before one account's rate is drawn
 FELL = 2.0  # points a percent loses inside one window before it is said (a point is a rounding)
 LIVE_MIN = 15
 SKEW = timedelta(minutes=5)  # a reading this far after now is a clock's skew, not the future; two resets this close
@@ -404,25 +406,31 @@ def _guard_figures(rows: list[dict], readings: list[dict], account: str, now: da
                    window: str) -> dict:
     """What the usage governor reads when the machine names several accounts (brain.governor): ``strict``, the lowest $
     per % and the highest pace among every account pooled (the figures of a machine that tells none apart) and each
-    account alone (with ``GUARD_MIN_USD`` of its own in a reading's window: one that spends mostly on another machine
-    has no rate here), for a reading that is not the forecast's; ``near``, for the forecast's own account when it has
+    account alone, for a reading that is not the forecast's; ``near``, for the forecast's own account when it has
     too few readings, those that name none and reset with it (this week's or one before) counted with them. Always the
     week's, whatever the forecast's ``window``: when no week converts, ``strict`` falls back to the pooled rates of that
-    window, which a machine that tells no account apart would read. None each when nothing converts."""
+    window, which a machine that tells no account apart would read. None each when nothing converts, and no rate but
+    the week's pooled one is drawn from less than ``GUARD_MIN_USD`` in a reading's window (an account that spends mostly
+    on another machine, a new one). ``pooled``: the $ per % of every account pooled, under which no cap falls to 0."""
     weekly = [r for r in readings if r["window"] == "week"]
     resets = infer_resets([r for r in weekly if account_of(r) == account], "week", now) if account else None
 
     def of(*who: str) -> list[dict]:
         return [r for r in rows if account_of(r) in who]
 
-    every = [_rates(rows, rows, weekly, now, plan, plans)] + [
+    pooled = _rates(rows, rows, weekly, now, plan, plans)
+    every = [pooled] + [
         _rates(of(a), of(a, ""), [r for r in weekly if account_of(r) == a], now, plan, plans, least=GUARD_MIN_USD)
         for a in sorted({account_of(r) for r in weekly} - {""})]
-    known = [x for x in every if x] or [x for x in [_rates(rows, rows, readings, now, plan, plans, window)] if x]
+    if not any(every):
+        pooled = _rates(rows, rows, readings, now, plan, plans, window, least=GUARD_MIN_USD)
+        every = [pooled]
+    known = [x for x in every if x]
     near = [r for r in weekly if account_of(r) in (account, "") and _same_phase(r, resets)] if resets else []
     mine = of(account, "")
     return {"strict": {"usd_per_pct": min(x["usd_per_pct"] for x in known), "pct_h": max(x["pct_h"] for x in known)}
-            if known else None, "near": _rates(mine, mine, near, now, plan, plans)}
+            if known else None, "near": _rates(mine, mine, near, now, plan, plans, least=GUARD_MIN_USD),
+            "pooled": pooled and pooled["usd_per_pct"]}
 
 
 def estimate_5h(rows: list[dict], readings: list[dict], now: datetime, plan: str | None = None,
@@ -575,13 +583,14 @@ def forecast(rows: list[dict], readings: list[dict], now: datetime, window: str 
         fc["account"] = account
     since = now - timedelta(days=FACTOR_DAYS)
     recent = [r for r in readings if r["window"] == window and (_dt(r["at"]) or now) >= since]
-    clean = _convertible(recent, rows, own, window, now) if apart else recent
+    least = GUARD_MIN_USD if window == "week" else 0.0   # a 5-hour window holds less, and bounds no cap
+    clean = _convertible(recent, rows, own, window, now, least) if apart else recent
     cal = calibrate(own, clean, window, now, plan, plans)
     n_cal = cal["n"] if cal else 0
     if n_cal < CAL_MIN:
         cal = None
     fc["uncalibrated"] = None if cal else {"plan": plan, "n": n_cal, "needed": CAL_MIN} | (
-        {"account": account} if apart else {}) | ({"unnamed": len(recent) - len(clean)} if recent != clean else {})
+        {"account": account} if apart else {}) | ({"set_aside": len(recent) - len(clean)} if recent != clean else {})
     if fc["uncalibrated"] and window == "week":
         w5 = estimate_5h(rows, readings, now, plan, plans, own)
         bare = estimate_5h(rows, [r for r in everyone if apart and not account_of(r)], now, plan, plans)
@@ -707,8 +716,9 @@ def _advice(fc: dict) -> tuple[str, str]:
         return "unknown", (f"uncalibrated: {_whose(un, 'this plan')} has {un['n']} of {un['needed']} converted "
                            f"readings, the {fc['window']} window is not converted (a reading needs "
                            f"${MIN_USD:g} of ledger cost since its window started to convert"
-                           + (f"; {un['unnamed']} set aside, too much spending beside them names no account"
-                              if un.get("unnamed") else "") + f"){est}")
+                           + (f"; {un['set_aside']} set aside: under ${GUARD_MIN_USD:g} of the account's own cost "
+                              "beside them, or too much that names no account" if un.get("set_aside") else "")
+                           + f"){est}")
     if pct is None or "at_reset" not in pace:
         return "unknown", ("read get_usage, then brain usage quota --observe N --resets T" if not fc["readings"]
                            else "a reading needs $%g of ledger cost since its window started to convert" % MIN_USD

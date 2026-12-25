@@ -3811,8 +3811,9 @@ is named on the machine, the figures are the same as before (two warnings may sh
   never borrows another's conversion, pace or reset (`--observe` without `--resets` neither);
 - a session whose account is not known (no session record names it, nor an entry of `usage.accounts` with a `since`)
   counts in the percent and the pace, never in the conversion, and its cost is said; a reading beside more than a tenth
-  of such spending is not converted. A session still labelled with the old account after a switch is left out, so the
-  forecast may read low until its next record;
+  of such spending is not converted, nor a weekly one beside less than $100 of the account's own. A session still
+  labelled with the old account after a switch is left out: until its next record the percent now may read low, and the
+  percent per $, with the guard's cap, too strict;
 - a reading that names no account (one from before seats) is not converted, and said; in the account's own window, the
   latest is the percent now when it is higher than the account's own;
 - when the session's own account is not known, every account counts, as before, and the line names them.

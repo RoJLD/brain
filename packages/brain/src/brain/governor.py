@@ -336,7 +336,8 @@ def _figures(status: dict, r: dict) -> tuple[dict | None, bool]:
 def strict_hint(q: dict) -> str:
     """What clears a refusal made on the strictest account's rate (:func:`_figures`), '' when it was not."""
     return ("; counted at the strictest account's rate, the last forecast not being of the account last read: "
-            "a session of this account that notes its own reading (brain usage quota --observe) replaces it") if q.get("strict") else ""
+            "a session of this account that notes its own reading (brain usage quota --observe) replaces it"
+            ) if q.get("strict") else ""
 
 
 def quota_now(now: datetime, lim: dict) -> dict:
@@ -384,6 +385,8 @@ def quota_now(now: datetime, lim: dict) -> dict:
         figures, strict = _figures(status, r) if w == "week" else (None, False)
         if figures:
             out["strict"] = strict
+            pooled = status["guard"].get("pooled")
+            out["pooled"] = float(pooled) if isinstance(pooled, (int, float)) and pooled > 0 else None
             out["figures"], out["usd_per_pct"], pace = figures, figures["usd_per_pct"], figures["pct_h"]
         if isinstance(pace, (int, float)) and pace > 0:
             hours = min(max(0.0, (now - at).total_seconds() / 3600), lim["fresh_minutes"] / 60)
@@ -873,6 +876,23 @@ def _session_hour(lim: dict, q: dict) -> tuple[float, bool]:
     return (measured if applied else lim["session_hour_usd"]), applied
 
 
+def quota_cap(lim: dict, q: dict, hour_usd: float) -> int | None:
+    """The parallel sessions the week's room pays for, the master's share kept; None without a week or a $ per %. On a
+    machine of several accounts, one account's rate alone never brings it to 0: 1 at least, unless every account
+    pooled (``pooled``, the rate of a machine that tells none apart) gives 0 too."""
+    week = q["windows"].get("week")
+
+    def paid(rate: float) -> int:
+        return max(0, math.floor((100 - week["pct"]) * rate / max(1e-9, lim["wave_hours"] * hour_usd)) - 1)
+
+    if not week or not q["usd_per_pct"]:
+        return None
+    cap = paid(q["usd_per_pct"])
+    if cap == 0 and q.get("figures") and not (q.get("pooled") and paid(q["pooled"]) == 0):
+        return 1
+    return cap
+
+
 def state(payload: dict, now: datetime | None = None) -> dict:
     """What the governor sees for ``payload``: the tool's kind, the project, the caps, the quota, the sessions, the
     memory, the override."""
@@ -895,11 +915,9 @@ def state(payload: dict, now: datetime | None = None) -> dict:
         out["memory"], out["ram_available_gb"] = mem.get("committed"), mem.get("available_gb")
         out["commit_free_gb"] = mem.get("commit_free_gb")
     q = out["quota"]
-    week = q["windows"].get("week")
     out["session_hour_usd"], out["session_hour_applied"] = _session_hour(lim, q)
-    if week and q["usd_per_pct"]:
-        room = (100 - week["pct"]) * q["usd_per_pct"]
-        out["quota_cap"] = max(0, math.floor(room / max(1e-9, lim["wave_hours"] * out["session_hour_usd"])) - 1)
+    if (paid := quota_cap(lim, q, out["session_hour_usd"])) is not None:
+        out["quota_cap"] = paid
     out["override"] = override_until(now)
     if lim.get("wave_quota"):   # the wave quota gate (brain.wavegate): a start_session that starts a stream now
         from . import wavegate

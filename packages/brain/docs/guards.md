@@ -1291,7 +1291,8 @@ the digest's and the forecast's history and the changed-items reader all read gi
   counting those that name none and reset with it, has no $ per % and no pace: until its third converted reading
   (after a switch of account, say), `sessions` is the configured cap alone and `wave_quota` asks nothing; `critical`,
   `warn` and `stale` hold on the reading. A refusal at the strictest rate says so, and what clears it: a reading noted
-  from a session of this account;
+  from a session of this account. No rate of one account is drawn from less than $100 in a reading's week, and none
+  brings `sessions` to 0 alone: 1 at least, unless every account counted together gives 0 too;
 - the sessions: the desktop app's session files (`%LOCALAPPDATA%/Claude-Data/*/claude-code-sessions`, read only),
   else the session records `<BRAIN_HOME>/sessions/*.json`;
 - the machine's two memory measures: its committed memory (Windows: what it promised, RAM plus page file, in % of its
