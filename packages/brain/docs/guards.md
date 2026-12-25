@@ -1639,7 +1639,8 @@ still pass there):
 - a function whose body is in brackets (`f() ( ... )`), given a proof;
 - a folder reached by a detour: `cd A || cd B`, `env -C`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`; and one a `cd` that did not happen, or did not
   last, leaves the call in: every `cd` counts as done, in a branch, a function or a pipe, and to a folder that is missing;
-- a relative write with no `.brain` in it after a `cd -` whose way back is not sure (a `popd`, a `||` or a `cd` in brackets in the call; a second one in PowerShell);
+- a relative write with no `.brain` in it after a `cd -` whose way back is not sure (a `popd`, a `||` or a `cd` in brackets in the call; a second one in PowerShell),
+  or after a bare `pushd` when a `cd` changed the folder it swaps;
 - a spelling made to hide: `$'\x2e'`, extended globs, GNU's shortened long options, `cmd`'s `for %i` and `%P%`, typographic
   quotes, COM and reflection, a writer renamed in Perl, Ruby, PHP or JavaScript;
 - what changes a proof's date or rights, not its content (`(Get-Item X).LastWriteTime = ...`, `icacls`).

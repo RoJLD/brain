@@ -265,19 +265,19 @@ class Call:
             return text
 
         been = [self.cwd.replace("\\", "/")]   # where it has been: « cd - » goes back to the last but one, when each cd is sure to have been
-        sure = not re.search(r"(?i)\bpop(?:d|-location)\b|\|\||[({]\s*(?:cd|chdir|pushd|sl|(?:set|push)-location)\b", text) and \
-            (self.shell == "bash" or len(re.findall(r"(?i)\b(?:cd|chdir|sl|set-location)\s+-(?=\s*(?:[;\n]|$))", text)) < 2)   # PowerShell goes further back
+        sure = not re.search(r"(?i)\bpop(?:d|-location)\b|\|\||[({]\s*(?:cd|chdir|pushd|sl|(?:set|push)-location)\b", text)
 
         def there(word: str) -> str:
             self.went.append((self, _spelled(word)))
             return f"__there{len(self.went) - 1}" + "/_" * _STEPS
 
         def goes(m: re.Match) -> str:
+            nonlocal sure
             if bare[m.start()] == "\0":
                 return m[0]
             word, head = re.sub(r"[\"']", "", m[1] or ""), m[0][:m.start(1) - m.start()] if m[1] else f"{m[0]} "
             if len(been) > 1 and sure and (re.fullmatch(r"-|\$\{?OLDPWD\}?", word) or not m[1] and self.shell == "bash" and m[0].endswith("pushd")):
-                word = been[-2]
+                word, sure = been[-2], self.shell == "bash"   # PowerShell's second « cd - » goes further back
                 been.append(word)
                 return head + (there(word) if re.search(r"[$`]", word) else f'"{word}"' if " " in word else word)
             word = _LAST if re.match(r"-$|~[-\d]", word) else f"${word}" if word[:1] == "(" else word or "~"
