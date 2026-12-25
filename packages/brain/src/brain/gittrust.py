@@ -43,11 +43,11 @@ NO_NETWORK = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 # a filter of the owner's own config, ``python -m MODULE``, runs in the found folder: it takes no module lying there
 OWN_MODULES = {"PYTHONSAFEPATH": "1"}
-# what git reads whole in a repository, to its end: a pipe or a device there would hold it, or fill its memory
-READ_WHOLE = ("HEAD", "index", "packed-refs", "shallow", "info/attributes", "info/exclude", "info/grafts",
-              "info/sparse-checkout")
-LONG = ("index", "packed-refs", "shallow")   # those that grow with the repository
-HAND_MADE = 1 << 20                          # bytes: the most of each other one, and of a ref
+# git reads the files of a repository whole: a pipe or a device there would hold it, or fill its memory. Not looked at:
+# its objects (:func:`_borrowed`), its submodules (each judged on its own), what no command asked here reads
+NOT_READ = ("objects", "modules", "hooks", "lfs")
+LONG = ("index", "packed-refs", "shallow")   # those that grow with the repository, as its logs/
+MOST, MOST_LONG = 1 << 20, 1 << 28           # bytes: of a ref, a HEAD, a list of patterns; of one of LONG
 TIMEOUT_S = 60
 SMALL = 1 << 16   # bytes of a .git file or a list of alternates
 STORES = 20       # how many stores of objects one may borrow from, one through the other
@@ -136,35 +136,19 @@ def _borrowed(gitdir: str) -> bool:
 
 
 def _plain(gitdir: str) -> None:
-    """OSError when one of READ_WHOLE, a ref or a worktree's HEAD is there and is no plain file, is behind a link or is
-    too big to be one: git writes none so."""
-    for name in READ_WHOLE:
-        if linked(gitdir, name):
-            raise OSError(f"{name} is behind a link")
-        _whole(os.path.join(gitdir, name), name in LONG)
-    try:
-        records = [e.path for e in os.scandir(os.path.join(gitdir, "worktrees"))]
-    except (FileNotFoundError, NotADirectoryError):
-        records = []
-    for record in records:
-        for name in ("HEAD", "commondir", "gitdir"):
-            _whole(os.path.join(record, name))
-    folders = [os.path.join(gitdir, "refs")]
-    while folders:
-        for e in os.scandir(folders.pop()):
-            if e.is_dir(follow_symlinks=False):
-                folders.append(e.path)
-            else:
-                _whole(e.path)
-
-
-def _whole(path: str, long: bool = False) -> None:
-    try:
-        st = os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return
-    if not stat.S_ISREG(st.st_mode) or not long and st.st_size > HAND_MADE:
-        raise OSError(f"{path} is no plain file, or too big")
+    """OSError unless all that git may read in ``gitdir`` is plain: files of a size to be what they say, folders, and no
+    link, which git writes none of. By a rule and not by names: git has more files than a list would."""
+    todo = [(gitdir, False)]
+    while todo:
+        folder, long = todo.pop()
+        for e in os.scandir(folder):
+            if folder == gitdir and e.name in NOT_READ:
+                continue
+            st = e.stat(follow_symlinks=False)
+            if stat.S_ISDIR(st.st_mode) and not getattr(st, "st_reparse_tag", 0):   # a junction is a link
+                todo.append((e.path, long or e.name == "logs"))
+            elif not stat.S_ISREG(st.st_mode) or st.st_size > (MOST_LONG if long or e.name in LONG else MOST):
+                raise OSError(f"{e.path} is no plain file, or too big")
 
 
 def distrust(gitdir: str, submodule: bool = False) -> str:

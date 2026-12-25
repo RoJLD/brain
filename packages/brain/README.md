@@ -2572,8 +2572,8 @@ runs are judged one by one (below). Never a symbolic link followed. Either stays
   `filter.<x>.clean` for `git status`, a partial clone's `core.sshCommand`). It is read as data, git is not run there,
   and the plan names the key: `it sets filter.lfs.clean` after a `git lfs install --local`, for example. Your own
   `~/.gitconfig` is yours: a filter in it changes nothing, and one written `python -m MODULE` takes no module of the
-  folder (Python 3.11 and later). A repository whose `HEAD`, `index` or `info/attributes`, say, is a pipe, a device or a
-  link stays, git not run. A partial clone and one whose config is another folder's
+  folder (Python 3.11 and later). A repository in which a file git may read (`HEAD`, a ref, `info/exclude`...) is a pipe,
+  a device, a link or far too big stays, git not run. A partial clone and one whose config is another folder's
   (`commondir`) stay the same way;
 - only dates in the future.
 

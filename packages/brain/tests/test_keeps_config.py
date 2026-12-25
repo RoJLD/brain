@@ -238,8 +238,10 @@ def test_a_submodule_reached_through_a_link_keeps_the_clone(clone, make_repo):  
     shutil.move(sub / ".git", c / ".git" / "dep")
     (c / ".git" / "lnk").symlink_to(".")
     (sub / ".git").write_text("gitdir: ../.git/dep\n", encoding="utf-8")
-    assert keeps.repo_holds(str(c / ".git"), str(c)) == ""
+    assert gittrust.gitdir_of(str(sub))
     (sub / ".git").write_text("gitdir: ../.git/lnk/dep\n", encoding="utf-8")
+    with pytest.raises(OSError):
+        gittrust.gitdir_of(str(sub))
     assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
     (sub / ".git").unlink()
     (sub / ".git").symlink_to(c / ".git" / "dep")
@@ -323,7 +325,7 @@ def test_a_git_file_says_one_name_and_nothing_else(tmp_path):
                                    ".git/info/attributes", ".git/info/grafts", ".git/info/exclude",
                                    ".git/info/sparse-checkout", ".git/HEAD", ".git/index", ".git/packed-refs",
                                    ".git/shallow", ".git/refs/heads/x", ".git/refs/deep/er/x",
-                                   ".git/worktrees/w/HEAD"])
+                                   ".git/worktrees/w/HEAD", ".git/MERGE_HEAD", ".git/any", ".git/rebase-merge/onto"])
 @pytest.mark.parametrize("what", ["pipe", "endless"])
 def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monkeypatch, where, what):  # noqa: F811
     """No reader waits on a pipe, nor reads a device to the end of the memory: a timeout each hour is one too many."""
@@ -363,16 +365,43 @@ def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monke
     assert status == 0
 
 
-@pytest.mark.parametrize("where", ["HEAD", "refs/heads/x", "info/attributes", "info/exclude"])
+@pytest.mark.parametrize("where", ["HEAD", "refs/heads/x", "info/attributes", "info/exclude", "any", "index",
+                                   "packed-refs", "shallow"])
 def test_a_file_too_big_to_be_what_it_says_keeps_the_folder(clone, monkeypatch, where):  # noqa: F811
     """A hole costs its maker nothing on the disk, and git memory: it is never asked."""
     lot, c = clone
     f = c / ".git" / where
     f.parent.mkdir(exist_ok=True)
     with open(f, "ab") as fh:
-        fh.truncate((1 << 20) + 1)
+        fh.truncate((1 << (28 if where in ("index", "packed-refs", "shallow") else 20)) + 1)
     monkeypatch.setattr(gittrust, "ask", lambda *a: pytest.fail("git was run"))
     assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
+
+
+@LINKS
+@pytest.mark.parametrize("name", ["refs", "worktrees", "worktrees/w", "refs/heads", "logs"])
+def test_a_folder_of_git_behind_a_link_keeps_the_folder(clone, tmp_path, monkeypatch, name):  # noqa: F811
+    lot, c = clone
+    at = c / ".git" / name
+    there = tmp_path / "there"
+    at.parent.mkdir(exist_ok=True)
+    if at.exists():
+        shutil.move(at, there)
+    else:
+        there.mkdir()
+        (there / "gitdir").write_text(f"{lot / 'gone' / '.git'}\n", encoding="utf-8")
+    at.symlink_to(there)
+    monkeypatch.setattr(gittrust, "ask", lambda *a: pytest.fail("git was run"))
+    assert keeps.repo_holds(str(c / ".git"), str(c)) in ("what git cannot read",
+                                                         "the record of a worktree that cannot be read")
+
+
+@LINKS
+def test_a_linked_hook_is_an_owners_habit(clone):  # noqa: F811
+    lot, c = clone
+    (c / ".git" / "hooks").mkdir(exist_ok=True)
+    (c / ".git" / "hooks" / "pre-commit").symlink_to("/dev/zero")   # never run, never read
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == ""
 
 
 def test_alternates_without_end_are_not_followed(clone, tmp_path):  # noqa: F811
