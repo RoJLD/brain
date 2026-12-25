@@ -546,7 +546,7 @@ def _read(raw: str, ticked: bool, p: Point, modules: set[str] | None) -> Point:
 
 def _points(layout: _Layout, modules: set[str] | None, note: str) -> list[Point]:
     out = []
-    for section, line, raw, ticked in leftovers._points(layout.rows):
+    for section, line, raw, ticked, _rank in leftovers._points(layout.rows)[0]:
         above = section.removeprefix("Left: ")
         under = layout.under[line - 1]
         p = Point(line, under[-1] if under else above, under, above, note=note,
