@@ -135,27 +135,33 @@ def holders(root: Path | None, store: Path, others: list[tuple[str, Path]] | Non
 
 def engine_args(root: Path | None, store: Path) -> list[str]:
     """research_graph's options for ``store``, before its subcommand: ``--foreign-store LABEL=PATH`` for each store of
-    :func:`holders`; [] for a store whose edges name only its own ids."""
-    return [a for label, s in holders(root, store) for a in ("--foreign-store", f"{label}={s}")]
+    :func:`holders` (:func:`_kept`); [] for a store whose edges name only its own ids."""
+    return _kept("holders", root, store, lambda others: [
+        a for label, s in holders(root, store, others) for a in ("--foreign-store", f"{label}={s}")])
 
 
 def foreign_nodes(root: Path | None, store: Path) -> dict | None:
-    """``load_store``'s ``foreign`` for ``store`` (research_graph.loader.read_foreign of :func:`holders`), None when
-    its edges name only its own ids. Within a command's snapshot index (research_graph.snapshots), read from its
-    snapshot while the store's files and the other stores' node files are unchanged and the registry names the same
-    stores."""
+    """``load_store``'s ``foreign`` for ``store`` (research_graph.loader.read_foreign of :func:`holders`; :func:`_kept`),
+    None when its edges name only its own ids."""
+    return _kept("foreign", root, store, lambda others: _foreign_nodes(root, store, others))
+
+
+def _kept(kind: str, root: Path | None, store: Path, build):
+    """``build(others)`` (``others``: :func:`_others`, None when not read yet). Within a command's snapshot index
+    (research_graph.snapshots), read from its snapshot of this ``kind`` while the store's files and the other stores'
+    node files are unchanged and the registry names the same stores."""
     try:
         from research_graph import snapshots
     except ImportError:   # a pinned research-graph older than this engine: no snapshot
-        return _foreign_nodes(root, store)
+        return build(None)
     if not snapshots.active() or not (store / "nodes").is_dir():
-        return _foreign_nodes(root, store)
+        return build(None)
     others = _others(root, store)
     sources = snapshots.store_sources(store) + [(str(s / "nodes"), "*.yaml") for _, s in others]
-    key = f"{_key(store)}|{snapshots.digest([(label, _key(s)) for label, s in others])}"
+    key = f"{_key(store)}|{snapshots.digest([(label, _key(s), str(s)) for label, s in others])}"
     from research_graph import loader
     code = [__file__, loader.__file__, projects.__file__]   # an engine edited in place rebuilds it
-    return snapshots.cached("foreign", key, sources, lambda: _foreign_nodes(root, store, others), code=code)
+    return snapshots.cached(kind, key, sources, lambda: build(others), code=code)
 
 
 def _foreign_nodes(root: Path | None, store: Path, others: list[tuple[str, Path]] | None = None) -> dict | None:

@@ -320,6 +320,19 @@ def app_index(cached: bool = True, unread: list[str] | None = None) -> dict[str,
     return {h["meta"]["host_id"]: h["meta"] for h in fresh.values() if h["meta"].get("host_id")}
 
 
+def app_known() -> dict[str, str] | None:
+    """{a Claude Code session's id (its transcript's name): ``archived`` or ``live``} of the sessions the app has on
+    this machine, from :func:`app_index` (its cache: a file is parsed again only when it changed); None when the app is
+    not here: neither a session file nor a worktree register."""
+    unread: list[str] = []
+    index = app_index(unread=unread) or {}
+    if not index and not unread:
+        base = os.environ.get("LOCALAPPDATA")
+        if not base or not any(Path(base).glob(APP_WORKTREES)):
+            return None
+    return {str(m["session"]): "archived" if m.get("archived") else "live" for m in index.values() if m.get("session")}
+
+
 # --- the ledger's SessionStart events ---
 
 def _months(now: float, back: int = 2) -> list[str]:

@@ -520,8 +520,8 @@ def test_a_transcript_without_a_marker_is_not_parsed_and_the_guard_mark_is_read_
 
 
 def test_session_states_reads_the_names_it_is_given(tmp_path, monkeypatch):
-    from brain import tidy
-    monkeypatch.setattr(tidy, "app_state", lambda: tidy.AppState(seen=True))
+    from brain import sessions
+    monkeypatch.setattr(sessions, "app_known", dict)
     base = tmp_path / "projects"
     (base / "p").mkdir(parents=True)
     (base / "p" / "on-disk.jsonl").write_text("", encoding="utf-8")

@@ -165,6 +165,8 @@ YAML cache, behind the same class gate):
 |---|---|---|
 | `store` | `research_graph.loader.load_store` (a store with its own schema) | schema.yaml, edges.yaml, `nodes/*.yaml`, `edges/*.yaml`; the loader's own module files |
 | `foreign` | `brain.crossstore.foreign_nodes` (the other stores' nodes a store's edges name) | the store's files and every other registered store's `nodes/*.yaml`, as the store's checkout sees them (a linked worktree's own, `brain.projects.seen_from`); the registry's list of stores in its key |
+| `holders` | `brain.crossstore.engine_args` (which stores hold those nodes: research_graph's `--foreign-store` options) | the same as `foreign` |
+| `nodes` | `brain.resume.read_store` (the store's nodes and edges as its files write them, no schema applied: `brain queue`, `brain next`, `brain usage --by`) | the same as `store`; the resume and graph modules |
 | `records` | `brain.records.load`, one per kind (`ddr`, `sr`, `ar`) | `records/ddr/*.yaml`, `records/sr/*/*.yaml`, `records/ar/*.jsonl`; the records and schema modules |
 
 - **Valid while unchanged.** A snapshot is read only when its sources' **stamp** is the one it was made from: every
@@ -306,3 +308,45 @@ The private ids a public repo refuses are read from the stores' files at each co
 1,970 node files), not kept between processes: a session could write such a cache, and nothing after the commit guard
 would catch what a forged one hides. What else is left of a commit is gitleaks (1 s, 11 to 16 s loaded) and the guard's
 own git runs. The archive guard still parses every session file of the desktop app (3.6 s for 234 files, loaded).
+
+## Measured (2026-12-25): what `brain queue` opens
+
+On a loaded Windows machine a queue took 100 to 187 s, and 26 to 66 s of it was CPU: the rest was waiting for files to
+open. A profile put 54 to 122 s in `open()` alone, against 5 s in the reads (an open took 4 to 30 ms, by the load).
+It opened about 14,000 files at each run:
+
+- **the store**, one file per item (4,269 of them), each through its YAML cache entry. The YAML cache was at its bound
+  (256 MiB, 79,000 entries: every checkout of a store has its own), so part of the entries were gone at each run,
+  parsed and written again. `research_graph pending` then read the whole store a second time to name the other stores
+  its edges reach. Both are snapshots of the read index now (`nodes`, `holders`);
+- **the transcripts** of the last 7 days (about 3,050, 4.8 GB with the subagents'), read whole to look for a denied
+  call: 77 of them held a denial's marker. `<BRAIN_HOME>/cache/denials.json` keeps the size and time of the others,
+  which are not opened again until one of the two changes;
+- **the desktop app's session files** (353, 206 MB), parsed whole for two keys: `brain.sessions.app_index`, whose cache
+  the queue read already for its questions, answers for both.
+
+Fresh processes, main and the change in turn, each the second run of its engine, on 22 cores (96 % of CPU when first
+read; the load moved between runs and is most of the spread: at its quietest `usage` gains nothing, and a
+later queue run, more loaded, took 16 s). The outputs were compared byte for byte: the same, but
+for the guard refusals counted between two runs.
+
+| Command | Before | After | Files opened |
+|---|---|---|---|
+| `brain queue --json` | 112, 90, 23 s | 8.3, 6.1, 8.6 s | 9,300 to 17,400, then 1,450 |
+| `brain usage --by day --json` | 142, 20, 97 s | 18.7, 19.4, 18.6 s | 6,200 to 14,800, then 1,820 |
+
+What is left:
+
+- **A store that changed is read whole again**: one item edited, or a pull, and the next run builds every snapshot of
+  that store (36 to 164 s here, as before the change). Its route: a snapshot that parses again only the files that
+  changed.
+- **The YAML cache at its bound** still costs every command that reads a store by its files; an entry carries its
+  engine's version but not its name, so two versions on one machine rewrite each other's.
+- **A queue on unchanged files** (6 to 9 s): the imports (about 3 s, networkx 0.9 s), the listing and stat of 23,000
+  transcripts (about 2.5 s), the transcripts that hold a marker (1.5 s), about 30 git runs that place folders outside
+  any registered project (1 s).
+- **`brain usage`** resolves the path of each transcript, twice (`paths.relative_transcript`), and scans the changed
+  ones whole.
+
+`tests/test_queue_work.py` holds it: the same document as a queue that keeps nothing between two runs, and a second run
+that opens no file of the store and only the transcripts that hold a denial. It counts files, never time.
