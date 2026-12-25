@@ -2965,7 +2965,9 @@ opened and the subject, thread, item and project wherever they are shown (the Se
 approval. Threads, states (the latest status line wins) and the inbox are views computed at
 read. The SessionStart hook says in one line what waits for the session (from `<BRAIN_HOME>/stream/inbox.json`, headers
 only, the lines whose signature is verified) and starts a detached fetch when the last one is older than `coordination.stream.fetch_minutes`: a coordinator on
-another machine or account sees what is addressed to it without a copy and paste.
+another machine or account sees what is addressed to it without a copy and paste. A Claude project in the cloud, which
+holds no key, leaves its messages on a branch `config.json` `coordination.courier` names (`brain.courier`,
+wi-brain-projects-courier): `brain msg` lists them marked « not signed », and they never move a signed message's state.
 
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a

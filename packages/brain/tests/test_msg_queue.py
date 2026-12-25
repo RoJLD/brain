@@ -57,6 +57,18 @@ def test_a_message_to_the_owner_is_a_queue_entry_until_it_is_handled(store):
     assert not [e for e in data["entries"] if e["source"] == "message"]
 
 
+def test_a_claude_project_s_message_says_it_is_not_signed_and_takes_an_ack_only(store):
+    root = _root(store)
+    _graph(store)
+    mid = "20261210T090000000Z-my-shop-00000a"
+    _cache(root, {**_header(mid, "The plan", signature="courier"),
+                  "from": {"agent": "claude", "client": "claude-project", "seat": "", "project": "my-shop"}})
+    data = queue.build(projects.for_root(root), today=TODAY, with_graph=False, transcripts=False)
+    e, = [e for e in data["entries"] if e["source"] == "message"]
+    assert e["title"] == "« The plan » from project:my-shop" and "not signed" in e["detail"]
+    assert "reply" not in e["how"] and f"brain msg ack {mid}" in e["how"]
+
+
 def test_a_message_goes_to_the_project_it_names_else_its_brain_else_outside(tmp_path, store, monkeypatch):
     from test_queue import _two_projects
     one, two = _two_projects(tmp_path, store, monkeypatch)

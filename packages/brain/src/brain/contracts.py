@@ -329,6 +329,19 @@ def _allow_surface() -> dict:
             "lift_keys": list(accountlift.LIFT_FIELDS), "namespace": accountlift.NAMESPACE}
 
 
+def _courier_v() -> int:
+    from . import courier
+    return courier.V
+
+
+def _courier_surface() -> dict:
+    """What a writer of a brain.courier/v1 file (a Claude project's script) keeps writing (brain.courier): the keys of
+    its first line, their kinds, its recipients' kinds."""
+    from . import courier
+    return {"keys": list(courier.FIELDS), "kinds": list(courier.KINDS), "to_kinds": list(courier.TO_KINDS),
+            "head": courier.HEAD.pattern}
+
+
 def _next_all_surface() -> dict:
     """What a reader of brain next --all --json keeps reading (brain.backlog): its keys by object, the states and the
     bands of what an item frees; the projects and the items are the stores' data."""
@@ -406,6 +419,8 @@ def _registry() -> tuple[Contract, ...]:
                          "machines/<machine> (brain.msg/v1)"),
         Contract("allow-line", "format", "a line of the account's lift of the usage guard, streams/allow/owner.jsonl "
                  "on a machine's branch machines/<machine> (brain.allow/v1)", _allow_v, _allow_surface),
+        Contract("courier", "format", "a message of the courier, <folder>/messages/<id>.md on the branch config.json "
+                 "coordination.courier names (brain.courier/v1)", _courier_v, _courier_surface),
         Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
                  _schema_surface("docgraph"), "schemas/docgraph.schema.json"),
         Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),

@@ -8,7 +8,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from .. import msg, stream
+from .. import courier, msg, stream
 
 ORDER = 262   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 301   # its usage lines' place in brain --help's epilog
@@ -32,7 +32,9 @@ USAGE = """\
   brain msg thread KEY [--json]   a thread (an item, a subject's slug, a thread name, or a message's id), every
                  machine's messages in time order, the bodies this machine can open
   brain msg list [--to KIND:ID] [--item ID] [--state open|answered|handled] [--json]   every message's headers
-  brain msg fetch [--quiet] | push [--json]   the seat stream read from (written to) the remote, by hand
+  brain msg fetch [--quiet] | push [--json]   the seat stream read from (written to) the remote, by hand; fetch reads
+                 the courier too (config.json coordination.courier: the unsigned messages of Claude projects, listed
+                 by inbox, list, read and thread with the words « not signed »)
   brain msg key init [--rotate]   this machine's two message keys, straight into the OS keystore: the age identity
                  that opens the bodies sealed to it and the ed25519 key that signs its lines; the owner's, in their
                  own terminal (refused in an agent session); prints the brain msg key add line to run
@@ -144,6 +146,9 @@ def _reply(args, root: Path) -> int:
     st = _store(cfg, root)
     b = msg.board(st, cfg.data)
     parent = _find(b, args.id)
+    if parent.sig == courier.SIG and not args.to:
+        raise msg.MsgError("a Claude project wrote it through the courier: it has no seat and reads no stream; answer "
+                           "in that project, then brain msg ack (or name other recipients with --to)")
     seat = _author_seat(parent, b, cfg.data)
     to = [{"kind": "seat", "id": seat}] if seat else []
     if args.to:
@@ -171,10 +176,17 @@ def _ack(args, root: Path) -> int:
     return _post(st, who, rec, cfg, root, args.json)
 
 
-def _maybe_fetch(st: stream.Store, args) -> stream.Sync | None:
-    if getattr(args, "fetch", False):
-        return stream.fetch(st)
-    return None
+def _fetch_all(st: stream.Store, cfg_data: dict, quiet: bool = False) -> stream.Sync:
+    """The machines' streams, then the courier when one is declared: its failure is said and never the streams'."""
+    sync = stream.fetch(st)
+    why = "" if sync.error else courier.fetch(st, cfg_data)   # an unreachable remote is said once
+    if why and not quiet:
+        print(f"brain msg: {why}", file=sys.stderr)
+    return sync
+
+
+def _maybe_fetch(st: stream.Store, args, cfg_data: dict) -> stream.Sync | None:
+    return _fetch_all(st, cfg_data) if getattr(args, "fetch", False) else None
 
 
 def _line(m: msg.Message, b: msg.Board, how: str | None = "", cfg_data: dict | None = None) -> str:
@@ -190,6 +202,7 @@ def _line(m: msg.Message, b: msg.Board, how: str | None = "", cfg_data: dict | N
     thread = shown["thread"] or ("(thread held back)" if "thread" in held else "")
     subj = f"« {shown['subject']} »" if shown["subject"] else ("(subject held back)" if "subject" in held else "")
     return (f"{m.id}  {m.state:<8} {m.rec.get('kind'):<8} from {msg.shown_seat(frm, held)}"
+            + (" (not signed)" if m.sig == courier.SIG else "")
             + (f" to {how}" if how else "") + (f"  [{thread}]" if thread else "") + (f"  {subj}" if subj else ""))
 
 
@@ -204,7 +217,7 @@ def _inbox(args, root: Path) -> int:
     cfg = _cfg(root)
     who = msg.me(write=False)
     st = _store(cfg, root)
-    sync = _maybe_fetch(st, args)
+    sync = _maybe_fetch(st, args, cfg.data)
     b = msg.board(st, cfg.data)
     msg.save_inbox(st, b, _brain_root(cfg, root), stream.fetch_minutes(cfg.data))
     rows = msg.inbox(b, who, owner=args.owner, include_handled=args.all)
@@ -230,6 +243,8 @@ def _inbox(args, root: Path) -> int:
 def _opened(m: msg.Message, cfg_data: dict | None = None) -> tuple[str | None, str]:
     """The body opened, then screened again (a line may come from another writer than this engine); never the body
     of a line whose signature is not verified."""
+    if m.sig == courier.SIG:   # never signed, said by its frame; screened like any other
+        return msg.screen(m.rec, m.rec["body"], cfg_data)
     if m.sig != "verified":
         return None, f"its signature is not verified ({m.sig_why}): held back"
     if not m.rec.get("seal") and not isinstance(m.rec.get("body"), str):
@@ -321,7 +336,7 @@ def _list(args, root: Path) -> int:
 def _fetch(args, root: Path) -> int:
     cfg = _cfg(root)
     st = _store(cfg, root)
-    sync = stream.fetch(st)
+    sync = _fetch_all(st, cfg.data, args.quiet)
     b = msg.board(st, cfg.data)
     msg.save_inbox(st, b, _brain_root(cfg, root), stream.fetch_minutes(cfg.data))
     if getattr(args, "json", False):

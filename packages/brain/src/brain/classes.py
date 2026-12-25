@@ -210,7 +210,8 @@ ENGINE_STORES = {
     "stream": Known("$BRAIN_HOME/stream", "sealed", "truth-local",
                     "the seat stream's private bare repo (this machine's branch machines/<machine> and the mirror of "
                     "the others'), its state, the message key's public facts and the inbox's headers for the "
-                    "SessionStart hook (brain stream, brain msg; the bodies are sealed in it)"),
+                    "SessionStart hook (brain stream, brain msg; the bodies are sealed in it, but the "
+                    "courier's, in clear as their branch holds them)"),
     "merge-ready": Known("$BRAIN_HOME/merge-ready", "sealed", "derived",
                          "the merge gate's stamps, per repo and head (brain merge-ready)"),
     "release": Known("$BRAIN_HOME/release", "sealed", "derived",

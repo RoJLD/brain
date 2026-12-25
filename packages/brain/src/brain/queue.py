@@ -799,18 +799,20 @@ def _message_entry(h: dict, g: Graph, today: date, cfg_data: dict | None = None)
     category), what it holds up the item it names, the thread it belongs to; its body never: brain msg read opens it.
     Its subject, thread, item and sender's seat are screened (:func:`_message_headers`, :func:`_message_seat`): one
     held back is said so."""
+    from . import courier
     subject, item, words = _message_headers(h, cfg_data)
     seat, at, seat_held = _message_seat(h, cfg_data)
     words += seat_held
     category = owner_only(" ".join(str(h.get("subject") or "").split()))
-    signed = h.get("signature") in (None, "verified")
-    detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {seat}", *words,
-                                   "" if signed else "its signature not verified here: its body is held back") if x)
+    unsigned = ("" if h.get("signature") in (None, "verified") else "not signed: a Claude project's, by the courier"
+                if h.get("signature") == courier.SIG else "its signature not verified here: its body is held back")
+    detail = ", ".join(x for x in (f"a {h.get('kind') or 'note'} from {seat}", *words, unsigned) if x)
     return _entry("action" if category else "decision", "message", MSG_PREFIX + h["id"],
                   f"« {subject} » from {seat}", since=at, today=today, g=g,
                   attached=[item] if item in g.nodes else [], detail=detail, category=category,
-                  how=f"brain msg read {h['id']}, then brain msg reply {h['id']} or brain msg ack {h['id']} "
-                      "(handled for every machine)")
+                  how=f"brain msg read {h['id']}, then "
+                      + ("" if h.get("signature") == courier.SIG else f"brain msg reply {h['id']} or ")
+                      + f"brain msg ack {h['id']} (handled for every machine)")
 
 
 def _worktree_items(g: Graph, folders) -> set[str]:

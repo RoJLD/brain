@@ -565,6 +565,18 @@ def records(st: Store, kind: str, newest: int = 0) -> Read:
     return out
 
 
+def blobs(st: Store, ref: str, prefix: str) -> list[tuple[str, bytes | None]]:
+    """(path, content) of each file under ``prefix`` at the tip of ``ref``, in name order; [] when it holds none."""
+    head = tip(st, ref)
+    r = git(st.repo, "ls-tree", "-r", "--name-only", head, "--", prefix) if head else None
+    paths = r.stdout.splitlines() if r is not None and r.returncode == 0 else []
+    if not paths:
+        return []
+    c = git(st.repo, "cat-file", "--batch", data="".join(f"{head}:{p}\n" for p in paths), raw=True)
+    got = _batch(c.stdout if c.returncode == 0 else b"")
+    return list(zip(paths, got + [None] * (len(paths) - len(got)), strict=False))
+
+
 def _batch(out: bytes) -> list[bytes | None]:
     res: list[bytes | None] = []
     rest = out
