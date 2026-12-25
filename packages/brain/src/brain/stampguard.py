@@ -269,10 +269,8 @@ class Call:
         sure = not re.search(r"(?i)\bpop(?:d|-location)\b|\|\||[({]\s*(?:cd|chdir|pushd|sl|(?:set|push)-location)\b", text)
 
         def there(word: str) -> str:
-            went = (self, _spelled(word))
-            if went not in self.went:   # cd "$S", ten times over: one folder
-                self.went.append(went)
-            return f"__there{self.went.index(went)}" + "/_" * _STEPS
+            self.went.append((self, _spelled(word)))
+            return f"__there{len(self.went) - 1}" + "/_" * _STEPS
 
         def goes(m: re.Match) -> str:
             nonlocal sure

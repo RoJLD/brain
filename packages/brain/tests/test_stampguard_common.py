@@ -238,6 +238,7 @@ REACHES += [
     'cd /c/src; pushd ~; popd; cd -; rm -rf .brain/cache',   # a way back that is not sure: what spells .brain is unread
     'cd ~; cd /tmp; (cd /c/src && ls); cd -; rm -rf .brain/cache',
     'pushd ~/.brain/tmp-$$; rm -rf ../cache; popd',
+    'U=..; cd ~/.brain/handover/x; cd "$U"; cd "$U"; rm -rf public-check',   # the same word, from another folder
     "cd ~/.brain/handover && python -c \"import os; os.system('echo x>../cache/never.json')\"",
     "cd ~/.brain/handover && python -c \"import os; os.system('rm ../cache/never.json')\"",
     'cd; echo x > .brain/cache/never.json',
