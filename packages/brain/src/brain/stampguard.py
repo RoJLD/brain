@@ -412,14 +412,16 @@ class Call:
         folder = self.path_kind(absolute(os.path.dirname(word[:at] + "x") or ".", d))
         if at and ".." in word[at:] and (up := self.path_kind(absolute(_SUBST.sub("x", word), d))) >= HOLDER:
             return min(UNREAD, up)   # ~/.brain/handover/$(date +%F)/../../public-check
-        if not at and ".." not in word and (first := _SUBST.match(word)) and (self._new(first[3]) if first[3] else self._apart(first[0])):
+        if not at and ".." not in word and (first := _SUBST.match(word)) and (self._new(first[3]) if first[3] else self._apart(first[0], True)):
             return OUT   # cd ~/.brain; cd "$(mktemp -d)": wherever the call is
         if at or folder >= HOLDER:   # /c/Users/$(whoami)/.brain/public-check: over the home, then a proof
             if folder != OVER:
                 return folder if folder == PROOF and ".." not in word else OUT if folder == OUT or folder == HOLDER and at and self._beside(word, d, at) else UNREAD
             # ~/$REPO/dist, ~/$NAME.log: no folder over the home, whatever the name is; ~/$D, ~/$X/public-check may be
-            may = self.home.globbed(absolute(self._starred(word), d)) or NAMED.search(word) or any(
-                self._var(n) >= UNREAD if n else self.holds(text or "", self.cwd) for text, _, n in _SUBST.findall(word) if not n or self._sources(n))
+            over, _, name = os.path.normcase(absolute(word[:at] + "x", d)[:-1]).rpartition(os.sep)
+            own = self.home.path.removeprefix(over).lstrip(os.sep).split(os.sep)[0]   # ~/brain-backup-$(date) is not ~/.brain
+            may = own.startswith(name) and (self.home.globbed(absolute(self._starred(word), d)) or NAMED.search(word) or any(
+                self._told(n) if n else self.holds(a or b, self.cwd) for a, b, n in _SUBST.findall(word)))
             return max(folder, min(UNREAD, text_kind(word))) if may else OUT
         kind, m = min(UNREAD, text_kind(word)), _SUBST.match(word)
         if m is None:
@@ -444,7 +446,15 @@ class Call:
     def _new(self, name: str) -> bool:
         """Whether every value the call gives a variable is a folder of its own: a new one, a repository's top."""
         sources = self._sources(name)
-        return bool(sources) and all(map(self._apart, sources))
+        return bool(sources) and all(self._apart(s, True) for s in sources)
+
+    def _told(self, name: str) -> bool:
+        """Whether what the call says of a variable has to do with a proof: what gives it, or, for a name a function, a read or the
+        call that nests this one gives, that the call names the home."""
+        if self._sources(name):
+            return self._var(name) >= UNREAD
+        passed = name.isdigit() or name in "@*" or f"${name}" == UNKNOWN or bool(self.over and self.over._sources(name))
+        return passed and (self.given or any(map(concerns, (self.command, self.over.command if self.over else "")))) and self._var(name) >= UNREAD
 
     def _beside(self, word: str, d: str, at: int) -> bool:
         """Whether a word whose name is computed from ``at`` stays beside the proofs of the folder it names (Home.beside)."""
@@ -491,9 +501,12 @@ class Call:
             return ""
         return word if re.fullmatch(rf"(?:\$\w+)?[\w.~:@+-]*[\\/](?:[\w./~:@+\\-]|\$\w+(?!\w)|\${_INNER})*", word) else ""
 
-    def _apart(self, source: str) -> bool:
-        """Whether a command's text gives a new folder, or the top of a repository that is not the user's folder."""
+    def _apart(self, source: str, whole: bool = False) -> bool:
+        """Whether a command's text gives a new folder, or the top of a repository that is not the user's folder (``whole``: and
+        nothing else, as « $(mktemp -d) ~/.brain » does)."""
         m = _APART.match(source.strip())
+        if m and whole and not re.fullmatch(r"[\"')]*(?:[\\/][\w.\\/-]*)?[\"']?", source.strip()[m.end():]):
+            return False
         if not m or not m["git"]:
             return bool(m) and not re.search(r"(?i)~|\$\w*home|userprofile|\.brain", m[0])
         repo = (m["repo"] or ".").strip('"')

@@ -437,6 +437,24 @@ def test_a_name_no_one_can_read_in_the_user_s_folder(lab):
         assert _wrong(tool, [c.replace("<s>", SEP) for c in held], str(where), True) == []
 
 
+def test_what_a_function_or_a_loop_is_given_tells_the_name(lab):
+    work = str(lab.parent.parent / "work")
+    calls = ['clean() { rm -rf ~/$1/dist; }; clean app',
+             'while read -r r; do rm -rf ~/$r/node_modules; done < repos.txt',
+             "bash -c 'rm -rf ~/$1/dist' _ app",
+             'T=~/lab-$X; mkdir -p "$T/.brain/cache" && echo x > "$T/.brain/cache/never.json"']
+    assert _wrong("Bash", calls, work, False) == []
+    calls = ['cd ~/.brain; for T in $(mktemp -d) public-check; do rm -rf "$T"; done',
+             'for T in $(mktemp -d) ~/.brain/public-check; do rm -rf "$T"; done',
+             'for T in $(git -C /c/src rev-parse --show-toplevel) ~/.brain/public-check; do rm -rf "$T"; done',
+             'wipe() { rm -rf ~/$1/ada; }; wipe .brain/public-check',
+             'echo .brain/public-check | while read -r d; do rm -rf ~/$d/ada; done',
+             "D=.brain/public-check; export D; bash -c 'rm -rf ~/$D/ada'"]
+    assert _wrong("Bash", calls, work, True) == []
+    calls = ['foreach ($t in (New-TemporaryFile), "$HOME<s>.brain<s>public-check") { Remove-Item -Recurse $t }']
+    assert _wrong("PowerShell", [c.replace("<s>", SEP) for c in calls], work, True) == []
+
+
 def test_a_cd_back_to_a_folder_whose_name_wants_quotes(lab):
     odd = lab.parent.parent / "R&D (x) work"
     odd.mkdir()
