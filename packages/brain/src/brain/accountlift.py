@@ -69,6 +69,10 @@ TRIES = 20                           # the signatures that may fail per machine 
 AHEAD = 20                           # the lifts dated ahead that one --hours 0 ends, the ends that one reading keeps
                                      # and, by the hook, those dated ahead: the newest first
 FETCH_EVERY = 60.0                   # seconds between two fetches the hook starts
+# A fetch noted a moment ago may be stamped a hair after time.time(), which on Windows before Python 3.13 moves by
+# 15.6 ms steps, coarser than the file's stamp: that much ahead is now. Further ahead, the clock was set back and the
+# note says nothing. brain.guards' CLOCK_SKEW_S, written again here: importing guards would slow the hook by 0.1 s.
+CLOCK_SKEW = 2.0
 WAIT = 3.0                           # seconds the hook waits for one, when the call would be stopped
 LOOK = 5.0                           # seconds the hook gives the look, its git calls and that wait included
 KEEP = 0.5                           # seconds the hook waits for the lock of the ends' file, then writes without it
@@ -505,9 +509,9 @@ class Account:
             return 0.0
         note = self.st.home / "allow-fetch"
         asked, done = _mtime(note), _mtime(self.st.home / "state.json")
-        ago = time.time() - asked if asked is not None else -1.0
-        if 0 <= ago < FETCH_EVERY:
-            return max(0.0, WAIT - ago) if done is None or done < asked else 0.0
+        ago = time.time() - asked if asked is not None else None
+        if ago is not None and -CLOCK_SKEW <= ago < FETCH_EVERY:
+            return max(0.0, WAIT - max(ago, 0.0)) if done is None or done < asked else 0.0
         age = stream.fetched_age(self.st)
         if age is not None and 0 <= age < FETCH_EVERY:
             return 0.0

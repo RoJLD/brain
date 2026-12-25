@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import run_git
+from conftest import hook_stderr, run_git
 from test_capture import PLUGIN, _bash
 
 from brain import decisions, midsession
@@ -175,7 +175,7 @@ def test_hook_script_fast_path_and_announce(tmp_path, brain_home):
         env = dict(os.environ, BRAIN_HOME=str(brain_home), BRAIN_PYTHON=python, CLAUDE_PLUGIN_ROOT=str(PLUGIN))
         out = subprocess.run([bash, str(PLUGIN / "hooks" / "midsession.sh")], input=data, capture_output=True,
                              text=True, env=env, timeout=60)
-        assert out.returncode == 0 and out.stderr == ""
+        assert out.returncode == 0 and hook_stderr(out) == ""
         return out.stdout
 
     def runs():

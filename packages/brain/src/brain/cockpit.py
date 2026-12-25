@@ -818,8 +818,9 @@ class Cockpit:
     def _read_agenda(self, files: tuple | None, stores: dict | None, failed: set, probe: bool = False) -> set[str]:
         """The agenda panel, when the graph files (``files``: their signature) or the day changed, and at each probe (a
         task may wait on an item of a project out of the scope), from the graphs the file panels read (``stores``). None when one did not load: each store is then read apart, once for these files,
-        and a broken one says its error beside the others' tasks. A failed read keeps its last content and is tried
-        again at the next tick."""
+        and a broken one says its error beside the others' tasks. When every project says one, nothing was read: the
+        panel is in ``failed``, to be drawn again. A failed read keeps its last content and is tried again at the next
+        tick."""
         day = agenda.today()
         was, now = self.agenda_of, (day, files, stores is not None)
         if now == was and not probe:
@@ -840,7 +841,12 @@ class Cockpit:
             if p["error"] != agenda.NOT_HERE:
                 self._counted(p["project"], None if p["error"] else agendatab.due({"projects": [p]}), not p["missing"])
         read = self._read_ok(set(AGENDA_READ))
-        return set() if same else read   # a probe that found the same tasks draws nothing again
+        if same:   # a probe that found the same tasks draws nothing again
+            return set()
+        if doc["projects"] and all(p["error"] for p in doc["projects"]):   # drawn again for its errors, but no graph
+            failed |= read                                                 # was read: « files read » keeps its time
+            return set()
+        return read
 
     def _counted(self, name: str, n: int | None, whole: bool = True) -> None:
         """A project's count for the scope selector; None: it has none, and global's says so (« 3+ due »). Not
