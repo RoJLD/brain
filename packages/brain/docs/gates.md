@@ -50,6 +50,19 @@ with its `due_source`. The forecast raises an alert when an item's p80 passes it
   too. A gate it cannot date (hardware without `ready`, a count without a pace, another project's open item) leaves
   the item, and what waits on it, not dated, with the reason. The inputs list each declared gate, its state (drawn,
   undated, passed) and what it holds. The model is v2.
+- `brain forecast --scope <node>`, on a scope-tree node that holds several projects (`brain scopes`; `global` too):
+  its projects are simulated together, in one run (`brain.forecast_joint`). Every item and milestone is named
+  `<project>:<id>`; the capacity is the scope's, counted once (the sessions that served an item of any of its
+  projects), and the scheduler's order runs over all of them, so the scope's range is not the sum nor the latest of
+  its projects' own. An item held by `after_external`, or by an external gate, whose item is open in the scope waits
+  on it as on a dependency and is dated; one that names an item outside the scope stays undated. The text adds each
+  project's range from the same futures and the links resolved; `--json` carries them under `joint` (`node`,
+  `projects`, `ranges`, `linked`, `left_out`), and the result is kept in
+  `<BRAIN_HOME>/forecast/@scope/<node>/latest.json`. First batch: a milestone's own external gate is not resolved
+  between stores, no range per node below the one asked, and no snapshot, so a joint forecast is not judged yet and
+  stays UNCALIBRATED; and the capacity counts the sessions of this machine's ledger only, so with other machines'
+  missing the dates come out late. The text says these limits under the ranges. `--all` still runs each project
+  alone.
 - `brain check` warns on a malformed gate, on one the forecast cannot date as written (a calendar without `from`,
   from a node that never ends, a hardware range already over), on a trigger that names a duration (days, weeks, in a row, consecutive)
   on a node with no gate, on an `after_external` (or an external gate) that does not resolve to `<project>:<id>`
