@@ -8,5 +8,5 @@ section: Fixes
     session, which could have switched to another's, and any commit the worktree had fetched passed. Queue a lot with
     its worktree on its branch: a PR from another branch is held;
   - with no merger declared in config.json (`merge.merger`, or the repo's `merge.repos` entry), it merges nothing;
-  - the digest lists a PR that someone else merged, before the gate or while it ran, under « Merged by someone else »,
-    not among the night's own merges.
+  - the digest lists a PR that someone else merged, from another branch or while the gate ran, under « Merged by someone
+    else », not among the night's own merges.

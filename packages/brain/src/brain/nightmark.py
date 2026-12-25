@@ -59,10 +59,18 @@ def _below_the_run() -> bool:
 
 
 def _is_run(argv: list[str]) -> bool:
-    """``argv`` is ``brain night run --apply``, word by word: a prompt or a shell's line that names it is one word."""
-    at = next((i for i in range(1, len(argv)) if argv[i:i + 2] == ["night", "run"]), 0)
-    return at > 0 and "--apply" in argv[at:] and \
-        any(Path(a.replace("\\", "/")).stem.lower() == "brain" for a in argv[:at])
+    """``argv`` is the engine's own process, ``brain night run --apply``: ``brain`` itself, or a Python whose script or
+    module it is. Not a shell, a terminal or a session that names it: that one may outlive the night."""
+    def stem(word: str) -> str:
+        return Path(word.replace("\\", "/")).stem.lower()
+    rest = list(argv)
+    if rest and stem(rest[0]).startswith("python"):
+        rest = rest[1:]
+        while rest and rest[0].startswith("-") and rest[0] != "-m":
+            rest = rest[2 if rest[0] in ("-X", "-W") else 1:]
+        rest = rest[1:] if rest[:1] == ["-m"] else rest
+    return bool(rest) and stem(rest[0]) == "brain" and "--apply" in rest and \
+        any(rest[i:i + 2] == ["night", "run"] for i in range(1, len(rest)))
 
 
 def _command(pid: int) -> list[str]:

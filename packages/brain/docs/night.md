@@ -48,7 +48,16 @@ brain night plan
 
 `brain night plan` exits 1 while the run is blocked and says why: no `claude` CLI (set `night.claude` to its path), not
 logged in, the weekly quota at the stop or unknown (note a reading: `brain usage quota --observe PCT --resets
-RESETS_AT`), the queue empty, no lot ready (a brief or a worktree missing, a budget out of range).
+RESETS_AT`), the queue empty, no lot ready (a brief or a worktree missing, a budget out of range, a worktree the night
+cannot watch).
+
+**One worktree a lot, on its branch, with its origin on GitHub.** Before its first session, the night reads each ready
+lot's branch, commit, origin, `git status` and brief (its sha256), in memory. An origin whose URL names no GitHub repo (an
+SSH host's alias) is named by `gh repo view`. A lot on no branch, or whose origin still names no repo, does not run: which
+pull requests it merges could not be asked. Nor does a lot whose brief or worktree changed since the night began, or that
+was made ready since: another lot's session may have done it. It stays queued, and the digest says why. So the second of
+two lots on one worktree is skipped. A change of content in a file that was already modified or untracked is not seen:
+queue a lot with its worktree clean.
 
 ## The night: the run
 
@@ -84,12 +93,11 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
      session, its successor, reads the note and the brief and carries on, at most `night.max_restarts` times (3);
    - a **lot** stops checkpointed: the morning decides its expansion (the brief's budget steps).
 3. **The merge gate**, per PR of the result. Its commands run from `<BRAIN_HOME>`, and the engine's isolated from the
-   folder it runs in (`python -I`), so that no file of the lot stands in for the engine's. Only a PR the lot made is
+   folder it runs in (`python -I`), so that no file of the lot stands in for the engine's. (`-I` leaves out
+   a `pip install --user`: such an install holds every PR, « No module named brain ».) Only a PR the lot made is
    gated: its repo must be the worktree's `origin` and its branch the one the worktree was on, both as they were before the
    night's first session (queue the lot with its worktree on its branch), never a fork's; its head must be a commit of that branch
-   made since then; any other is held ("not the lot's"), as is each PR of a lot whose
-   worktree changed between the night's start and its own (two lots on one worktree: the second's). A
-   lot that was not ready when the night began does not run, even made ready since. A PR the lot
+   made since then; any other is held ("not the lot's"). A PR the lot
    merged itself, against its brief, is flagged in the digest with its one-way-door check, and a door found there
    stops the night. Held for the morning, whatever `night.merge` says, when its repo is not in `night.repos` (the
    repos the standing authorization covers without conditions the night cannot check; none by default), when its lot
@@ -108,14 +116,17 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
 
    A PR the result lists that is merged already is checked first, whatever branch the worktree is on now: when its
    head commit is in the lot's worktree, the lot merged it itself; a one-way door there, or a file list of 100 (gh
-   may have cut it), stops the night. One that someone else merged, before the gate or while it ran, is listed apart,
-   never as the night's.
+   may have cut it), stops the night. One that someone else merged from another branch, or while the gate ran, is
+   listed apart, never as the night's.
 
-   Then, however the lot ended (done, failed, stopped, crashed), GitHub is asked which pull requests of its branch
-   were merged since the night began (`gh pr list --head BRANCH --state merged`). One that the lot's result does not name
-   is listed under « Merged by a lot itself » and stops the night, and so does no answer from GitHub. The repo and
-   the branch are those read before the night's first session. A lot queued on no branch of a GitHub repo is said so and
-   stops nothing; a merge from another branch is seen only when the result names it (threat T45).
+   Then, however the lot ended (done, failed, stopped, crashed), GitHub is asked about the pull requests of its branch
+   (`gh pr list --head BRANCH --state all`), and again after each later lot, the last one included, for every lot that
+   ran. These are in the digest and stop the night: one merged since the night began that the lot's result does not name,
+   or that is a one-way door; one merged after the gate held it; an open one whose auto-merge is armed (GitHub would merge
+   it later); no answer. A merge from the lot's own branch is laid on the lot under « Merged by a lot itself », whoever
+   made it: GitHub shows the account, which is the same. After a night that was killed outright, the next one asks since
+   that night's start. Not seen: a merge from another branch, unless the result names it, and one that lands once the
+   night has ended (threat T45).
 
 **The stops.** The first failure stops the night, the lots after it left in the queue: a session's error (`is_error`,
 an exit code other than 0, no JSON result), a turn past `night.lot_timeout_minutes` (240: the session's whole process

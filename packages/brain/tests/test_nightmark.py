@@ -313,7 +313,11 @@ def test_a_session_does_not_pass_for_the_run_by_its_own_command_line(tmp_path):
     (["C:/venv/Scripts/python.exe", "C:/venv/Scripts/brain.exe", "night", "run", "--json", "--apply"], True),
     (["brain", "night", "run"], False), (["brain", "night", "digest"], False), ([], False),
     (["claude", "-p", "what does brain night run --apply do?"], False),   # a day's session that speaks of it
-    (["/bin/bash", "-lc", "python -I -m brain night run --apply"], False)])
+    (["/bin/bash", "-lc", "python -I -m brain night run --apply"], False),
+    (["/usr/bin/python3.12", "-X", "utf8", "-m", "brain.cli", "night", "run", "--apply"], True),
+    # what started the night and outlives it: every later pane or prompt would be refused
+    (["tmux", "new", "-s", "night", "brain", "night", "run", "--apply"], False),
+    (["powershell", "-NoExit", "-Command", "brain", "night", "run", "--apply"], False)])
 def test_the_runs_command_is_told_from_one_that_names_it(argv, is_run):
     from brain import nightmark
     assert nightmark._is_run(argv) is is_run

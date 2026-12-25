@@ -52,10 +52,12 @@ digest; each run named by :func:`run_id`). For each ready lot, in order:
    check green at the head, the public check's stamp), then ``gh pr merge --match-head-commit``, never ``brain ship
    --run``. A PR the gate refuses is held; a merge that did not land stops the run.
 
-Only a PR the lot made is gated (from its worktree's own repo and the branch it was on when it started, :func:`_origins`,
+Only a PR the lot made is gated (from its worktree's own repo and the branch it was on when the night began,
 a commit made on that branch since), only in ``night.repos``; one the lot merged itself is flagged (a one-way door there stops the run). 
-GitHub is asked too which pull requests of that branch were merged since the night began, however the lot ended: one that
-its result does not name is in the digest and stops the run (:func:`_merges_of`). A lot that
+GitHub is asked too which pull requests of that branch were merged since the night began, however the lot ended, and again
+after each later lot: one that its result does not name, or that the gate had held, or an open one whose auto-merge is
+armed, is in the digest and stops the run (:func:`_merges_of`). A lot whose brief or worktree changed since the night
+began, or that cannot be watched so, is skipped (:class:`Origins`). A lot that
 ran to its end leaves the queue before its PRs are gated (it never runs twice). The digest (:func:`write_digest`), ``<BRAIN_HOME>/night/digest-<run id>.json`` (``v``
 1, every string through brain.secretscan) and its Markdown beside it, is written
 at each turn's start (the lot's row ``running``), after each lot and at the end, a crash included (its stop
@@ -67,6 +69,8 @@ starts it is planned and applied apart (wi-brain-night-test-phase), never by thi
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -523,20 +527,24 @@ def base_argv(st: dict, lot: dict, path: str) -> list[str]:
     return argv
 
 
-def plan(st: dict, lots: list[dict], launch: dict, q: dict, now: datetime | None = None) -> dict:
-    """What a run would do now, nothing started: the blocks that keep it from starting, each lot ready or not."""
+def plan(st: dict, lots: list[dict], launch: dict, q: dict, now: datetime | None = None,
+         origins: dict[str, Origins] | None = None) -> dict:
+    """What a run would do now, nothing started: the blocks that keep it from starting, each lot ready or not (with
+    ``origins``, :func:`read_origins`'s, one that the night cannot watch is not)."""
     now = now or _now()
     blocks = [w for w in (launch.get("why"), quota_stop(st, q)) if w]
     rows = []
     for lot in lots:
         why = lot_problems(lot)
+        if not why and origins is not None:
+            why = [w for w in (origins.get(lot["id"], Origins()).unwatched(),) if w]
         rows.append({"id": lot.get("id"), "kind": lot.get("kind", "lot"), "budget": lot.get("budget"),
                      "cwd": lot.get("cwd"), "ready": not why, "why": why,
                      "argv": base_argv(st, lot, launch.get("path", "")) + ["--session-id", "<uuid>", "<prompt>"]})
     if not lots:
         blocks.append(f"the queue is empty ({queue_file()}): brain night add")
     elif not any(r["ready"] for r in rows):
-        blocks.append("no lot of the queue is ready")
+        blocks.append("no lot of the queue is ready: " + "; ".join(f"{r['id']}: {', '.join(r['why'])}" for r in rows))
     return {"v": V, "at": iso(now), "launcher": launch, "quota": q, "quota_stop": st["quota_stop"],
             "merge": st["merge"], "restart_at": st["restart_at"], "lots": rows, "blocks": blocks, "ok": not blocks}
 
@@ -643,11 +651,10 @@ class LotRun:
     # the night's spend, shared by its lots: (when, $) per turn, which effective_quota adds to the reading
     spend: list = field(default_factory=list, repr=False)
     clock: Callable[[], datetime] = field(default=_now, repr=False)
-    # its worktree's before its first turn, for the gate (_origins): its branch, that branch's commit, its repo
+    # its worktree's before the night's first session, for the gate (Origins): its branch, that branch's commit, its repo
     branch: str = field(default="", repr=False)
     base: str = field(default="", repr=False)
     repo: str = field(default="", repr=False)
-    moved: bool = field(default=False, repr=False)   # those three changed between the night's start and its own
     prs: list[dict] = field(default_factory=list)
     one_way_door: bool = False
     note: str = ""
@@ -744,33 +751,79 @@ def _count(res: dict, run: LotRun) -> None:
         run.sessions.append(sid)
 
 
-def _origins(cwd: Path, runner: Runner) -> tuple[str, str, str]:
-    """(the branch the worktree ``cwd`` is on, its commit, its origin's owner/name), read before the session can change
-    them; '' for a detached head and for what cannot be read."""
-    from . import public
+@dataclass(frozen=True)
+class Origins:
+    """What a lot is watched by, read before the night's first session, which could change it: in memory alone."""
+    branch: str = ""    # the branch its worktree is on, '' for a detached head
+    base: str = ""      # that branch's commit
+    remote: str = ""    # its origin's URL
+    files: str | None = None   # git status --porcelain, None when it cannot be read
+    brief: str = ""     # its brief's sha256
+    repo: str = ""      # its origin's owner/name
 
-    def git(*args: str) -> str:
-        r = runner(["git", "-C", str(cwd), *args], paths.brain_home(), 60)
-        return r.out.strip() if r.rc == 0 else ""
-    branch = git("rev-parse", "--abbrev-ref", "HEAD")
-    return ("" if branch == "HEAD" else branch, git("rev-parse", "HEAD"),
-            public.repo_slug(git("remote", "get-url", "origin")) or "")
+    def unwatched(self) -> str:
+        """Why the night cannot tell which pull requests the lot merges, so does not run it ('' when it can)."""
+        return "its worktree is on no branch, or git cannot read it" if not (self.branch and self.base) else \
+            "its worktree's status cannot be read" if self.files is None else \
+            "its worktree's origin is not readable as a GitHub repo (its URL, then gh repo view)" if not self.repo else ""
+
+
+def _origins(lot: dict, runner: Runner) -> Origins:
+    """The lot's :class:`Origins` as they are now, but its ``repo``."""
+    def git(*args: str) -> str | None:
+        r = runner(["git", "-c", "core.fsmonitor=false", "-C", str(lot["cwd"]), *args], paths.brain_home(), 60)
+        return r.out.strip() if r.rc == 0 and not r.timed_out else None
+    branch = git("rev-parse", "--abbrev-ref", "HEAD") or ""
+    try:
+        brief = hashlib.sha256(Path(lot["brief"]).read_bytes()).hexdigest()
+    except OSError:
+        brief = ""
+    return Origins("" if branch == "HEAD" else branch, git("rev-parse", "HEAD") or "",
+                   git("remote", "get-url", "origin") or "",
+                   git("status", "--porcelain", "--untracked-files=all"), brief)
+
+
+def read_origins(lots: list[dict], runner: Runner = default_runner) -> dict[str, Origins]:
+    """{id: its :class:`Origins`} of each ready lot. An origin whose URL names no GitHub repo (an SSH host's alias) is
+    named by gh, which reads the machine's ssh configuration, in the worktree: before any session, never after."""
+    from . import public
+    out = {}
+    for lot in lots:
+        if lot_problems(lot):
+            continue
+        o = _origins(lot, runner)
+        repo = public.repo_slug(o.remote)
+        if o.remote and not repo:
+            v = runner(["gh", "repo", "view", "--json", "nameWithOwner"], Path(lot["cwd"]), 60)
+            repo = str(_json_result(v.out).get("nameWithOwner") or "") if v.rc == 0 else ""
+        out[lot["id"]] = dataclasses.replace(o, repo=repo if REPO_RE.match(repo or "") else "")
+    return out
+
+
+def _not_as_queued(lot: dict, then: Origins | None, runner: Runner) -> str:
+    """Why a lot does not run though it is ready: the night cannot watch it, or a session before it changed what it runs
+    on ('' when it runs)."""
+    if then is None:
+        return "not ready when the night began, made ready since: the next night runs it"
+    now = dataclasses.replace(_origins(lot, runner), repo=then.repo)
+    if now.brief != then.brief:
+        return "its brief changed since the night began: read it before another night"
+    return then.unwatched() or ("" if now == then else "its worktree changed since the night began (its branch, its "
+                                "commit, its files or its origin): look at it before another night")
 
 
 def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = default_runner,
             quota: Callable[[], dict] = quota_now, say: Callable[[str], None] = lambda _l: None,
             spend: list | None = None, clock: Callable[[], datetime] = _now, live: dict | None = None,
-            tick: Callable[[str], None] = lambda _sid: None, origins: tuple | None = None) -> LotRun:
+            tick: Callable[[str], None] = lambda _sid: None, origins: Origins = Origins()) -> LotRun:
     """Run one lot to its end (:data:`LotRun` states); the coordinator's restart at its threshold included. Each
     turn's cost goes to ``spend`` (the night's), stamped by ``clock``; ``live["run"]`` is the run while it goes, and
     ``tick`` is called with the session's id before each turn (a hand-over's own turn apart); ``origins`` is
-    :func:`_origins`'s, read before any lot of the night ran."""
+    the lot's, read before any lot of the night ran."""
     s = _Session(lot, st, path, out_dir, runner, say)
     s.run.spend = spend if spend is not None else s.run.spend
     s.run.clock = clock
-    here = _origins(s.cwd, runner)
-    s.run.branch, s.run.base, s.run.repo = origins or here
-    s.run.moved = bool(origins) and origins != here
+    s.run.branch, s.run.base, s.run.repo = origins.branch, origins.base, origins.repo
     if live is not None:
         live["run"] = s.run
     argv = s.argv("--session-id", lot_prompt(lot, s.result))
@@ -925,11 +978,23 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
     d = {"v": V, "run": rid, "started": iso(start), "ended": "", "host": _host(),
          "launcher": launch.get("version") or "", "merge": st["merge"], "quota_start": q(), "quota_end": None,
          "stop": {"reason": "", "detail": ""}, "lots": []}
-    d["stop"] = _blocked(st, state, plan(st, lots, launch, d["quota_start"], start), launch, d["quota_start"])
+    origins = read_origins(lots, runner)   # before the first session: one could change those of a lot after it
+    d["stop"] = _blocked(st, state, plan(st, lots, launch, d["quota_start"], start, origins), launch, d["quota_start"])
     live: dict = {}
-    # before the first session: one could move the worktree of a lot after it
-    origins = {} if d["stop"]["reason"] else {x["id"]: _origins(Path(x["cwd"]), runner) for x in lots
-                                              if not lot_problems(x)}
+    watched: list[tuple[LotRun, dict]] = []   # each lot that ran, with its row
+    since = _since(d["started"])
+
+    def ask(lr: LotRun, rec: dict, bound: float = 120) -> str:
+        """GitHub asked about the branch of every lot that ran, this one the last: a merge can land long after its lot
+        (auto-merge, a later lot's session). Why the night stops, '' when it does not."""
+        watched[:] = [*(x for x in watched if x[0] is not lr), (lr, rec)]
+        said = []
+        for one, row in watched:
+            why, answered = _merges_of(one, st, since, [r for _lr, r in watched], row, runner, bound)
+            said += [f"{one.id}: {why}"] if why else []
+            if not answered:   # nor would it for the next
+                break
+        return "; ".join(said)
 
     def tick(sid: str) -> None:
         """The digest with the lot in flight, before each of its turns and before its PRs are gated: all that a run
@@ -942,7 +1007,8 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
     try:
         for lot in lots:
             live.clear()
-            d["lots"].append(_one_lot(lot, d, st, (launch["path"], out_dir, runner, q, say, spend, now, tick, origins), live))
+            d["lots"].append(_one_lot(lot, d, st, (launch["path"], out_dir, runner, q, say, spend, now, tick, origins, ask),
+                                      live))
             live.clear()
             write_digest(d)
     except BaseException as exc:
@@ -950,8 +1016,10 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
         d["stop"] = {"reason": "crash", "detail": _clean("; ".join(x for x in said if x))}
         if live.get("lot"):
             d["lots"].append(_in_flight(live, d["stop"]["detail"]))
-        if live.get("run"):   # a second interrupt here ends the question, not the digest: written below
-            _merges_of(live["run"], st, d, d["lots"][-1], runner)
+        with contextlib.suppress(OSError):   # before GitHub is asked: a scheduler that stops the night soon kills it
+            write_digest(d)
+        if live.get("run"):   # a second interrupt here ends the question, not the digest: written again below
+            ask(live["run"], d["lots"][-1], CRASH_ASK)
         raise
     finally:
         nightmark.the_run = False
@@ -986,28 +1054,56 @@ def _safe(quota: Callable[[], dict]) -> Callable[[], dict]:
     return read
 
 
-def _merges_of(lr: LotRun, st: dict, d: dict, rec: dict, runner: Runner) -> str:
-    """The lot's row given the merged pull requests of its branch that no gate's row of the night has, as GitHub says
-    them (brain.nightgate.merged_since), whatever the lot's result says and however it ended. Why the night stops for
-    them ('' when it does not): one that the result does not name, or no answer from GitHub."""
+def _since(started: str) -> str:
+    """When the merges asked about begin: this night's start, or that of the night before it when it was killed outright
+    (its digest has no end), whose session may have merged since."""
+    with contextlib.suppress(NightError, OSError):
+        _f, last = latest_digest()
+        if last.get("started") and not last.get("ended"):
+            return min(started, str(last["started"]))
+    return started
+
+
+def _merges_of(lr: LotRun, st: dict, since: str, rows: list[dict], rec: dict, runner: Runner,
+               bound: float) -> tuple[str, bool]:
+    """The lot's row ``rec`` rewritten with what GitHub says of the pull requests of its branch (brain.nightgate.watch),
+    whatever its result says and however it ended: those merged since ``since`` that no row of the night (``rows``) has
+    as merged, and the open ones whose auto-merge is armed. (Why the night stops for them, '' when it does not; whether
+    GitHub answered)."""
     from . import nightgate
     rec.setdefault("gate", [])
 
     def key(g: dict) -> tuple:
         return str(g.get("repo")).lower(), g.get("number")
-    # asked again: one held, which this lot or one after it may have merged since, and one the gate called someone else's
+    # asked again: one held, which its lot or one after it may have merged since, and one the gate called someone else's
     # by the worktree, whose commit a session can drop. One whose gate failed, or was cut, may be the night's own merge
-    known = {key(g) for r in [*d["lots"], rec] for g in r.get("gate") or []
-             if g.get("why") == GATE_CUT or
-             g.get("state") != "held" and not str(g.get("why")).startswith(f"{MERGED_ELSEWHERE} this lot")}
-    rows, unsaid, why = nightgate.merged_since(lr, st, str(d["started"]), known, runner)
-    merged = {key(g) for g in rows}
-    rec["gate"] = [g for g in rec["gate"] if key(g) not in merged] + rows
-    if why:
-        rec["why"] = "; ".join(x for x in (rec.get("why"), why) if x)
-    return unsaid
+    gates = [g for r in rows for g in r.get("gate") or []]
+    held = {key(g): g for g in gates if g.get("state") == "held" and g.get("why") != GATE_CUT}
+    known = {key(g) for g in gates if key(g) not in held
+             and not str(g.get("why")).startswith(f"{MERGED_ELSEWHERE} this lot")}
+    merged, armed, unnamed, silent = nightgate.watch(lr, st, since, known, runner, bound)
+    if silent:
+        rec["why"] = "; ".join(x for x in (rec.get("why"), silent) if x)
+        return silent, False
+    why = []
+    for g in merged:
+        if key(g) in held:
+            why.append(f"{g['repo']}#{g['number']} was merged after the night's gate held it")
+        elif g["number"] in unnamed:
+            why.append(f"{g['repo']}#{g['number']} was merged from its branch, and its result does not name it")
+        elif g["doors"]:
+            why.append(f"{g['repo']}#{g['number']}, a one-way door, was merged by the lot itself")
+    for g in armed:
+        g["why"] += f"; {held[key(g)]['why']}" if key(g) in held else ""
+        why.append(f"{g['repo']}#{g['number']} is open and its auto-merge is armed")
+    new = {key(g) for g in [*merged, *armed]}
+    for r in rows:   # a pull request has one row: this one
+        r["gate"] = [g for g in r.get("gate") or [] if key(g) not in new]
+    rec["gate"] += [*merged, *armed]
+    return "; ".join(why), True
 
 
+CRASH_ASK = 20   # seconds GitHub has to answer when the night is being stopped
 MERGED_ELSEWHERE = "merged already, not by"   # how the gate's why starts when neither the night nor the lot merged it
 GATE_CUT = "its gate started and has said nothing yet: if this night has ended or was stopped, look whether it merged"
 
@@ -1016,14 +1112,14 @@ def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
     """One lot's row of the digest: run when it may (the night's stop updated), out of the queue once it ran to its
     end, before its PRs are gated (a lot that pushed is never run again). ``live`` holds the lot in flight for a
     crash's row; ``ctx`` is (claude's path, the runs folder, the runner, the quota, say, the night's spend, clock,
-    tick, each lot's :func:`_origins`)."""
-    path, out_dir, runner, quota, say, spend, clock, tick, origins = ctx
+    tick, each lot's :class:`Origins`, the question to GitHub)."""
+    path, out_dir, runner, quota, say, spend, clock, tick, origins, ask = ctx
     rec = _lot_row(lot, d, st, quota)
-    if rec is None and lot["id"] not in origins:   # a session before it wrote its brief, or made its worktree
-        rec = {"id": lot["id"], "kind": lot.get("kind", "lot"), "state": "skipped",
-               "why": "not ready when the night began, made ready since: the next night runs it"}
     if rec is not None:
         return rec
+    why = _not_as_queued(lot, origins.get(lot["id"]), runner)
+    if why:
+        return {"id": lot["id"], "kind": lot.get("kind", "lot"), "state": "skipped", "why": why}
     say(f"night: {lot['id']} starts")
     live["lot"] = lot
     lr = run_lot(lot, st, path, out_dir, runner, quota, say, spend=spend, clock=clock, live=live, tick=tick,
@@ -1038,7 +1134,7 @@ def _one_lot(lot: dict, d: dict, st: dict, ctx: tuple, live: dict) -> dict:
             rec["gate"].append({**p, "state": "held", "why": GATE_CUT})   # what a run stopped in this gate leaves
             tick("")
             rec["gate"][-1] = nightgate.gate_pr(p, lot, lr, st, runner)
-    unsaid = _merges_of(lr, st, d, rec, runner)
+    unsaid = ask(lr, rec)
     d["stop"] = _stop_after(lot, lr, rec["gate"], unsaid) or d["stop"]
     return rec
 
@@ -1077,14 +1173,14 @@ def _lot_row(lot: dict, d: dict, st: dict, quota: Callable[[], dict]) -> dict | 
 
 
 def _stop_after(lot: dict, lr: LotRun, gates: list[dict], unsaid: str = "") -> dict | None:
-    """The night's stop after a lot ran: its failure, the quota or a login that ended, a merge the merger failed, one
-    that the lot does not name (``unsaid``, :func:`_merges_of`)."""
+    """The night's stop after a lot ran: its failure, the quota or a login that ended, a merge the merger failed, what
+    GitHub says of the night's branches (``unsaid``, :func:`_merges_of`)."""
     if lr.state == "failed":
         return {"reason": "failure", "detail": f"{lot['id']}: {lr.why}"}
     if lr.state == "stopped":
         return {"reason": lr.stop, "detail": lr.why}
     if unsaid:
-        return {"reason": "failure", "detail": f"{lot['id']}: {unsaid}"}
+        return {"reason": "failure", "detail": unsaid}
     if any(g["state"] == "failed" for g in gates):
         return {"reason": "failure", "detail": f"{lot['id']}: a merge failed"}
     if any(g.get("lot_merged") and g.get("doors") for g in gates):

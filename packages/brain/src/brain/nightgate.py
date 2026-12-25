@@ -29,7 +29,7 @@ DOOR_BODY = re.compile(r"^\s*(Contract:|One-way door:)", re.I | re.M)
 FILES_CUT = 100   # gh pr view --json files gives 100 files at most: a list that long may hide a one-way door
 # git reads a commit's parents from the commit alone: a session can write a replacement, a graft or a commit graph
 TRUE_PARENTS = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}
-LISTED = 100   # the merged pull requests of a branch gh is asked for
+LISTED = 100   # the pull requests of a branch gh is asked for
 ALREADY = re.compile(r"\balready merged\b", re.I)   # gh pr merge on a PR merged meanwhile: it says so and exits 0
 
 
@@ -108,34 +108,41 @@ def _lot_merged(info: dict, run: LotRun, st: dict, why: str) -> dict:
                           " (no one-way door found)")}
 
 
-def merged_since(run: LotRun, st: dict, since: str, known: set, runner: Runner) -> tuple[list[dict], str, str]:
-    """(the gate's rows of the pull requests of the lot's branch merged since ``since``, the night's start, but the
-    ``known`` ones; why the night stops for them, '' when it does not; what to say of the lot). GitHub is asked, with
-    the repo and the branch read before the first session (threat T45): a session can merge past the rules that deny it,
-    and say nothing. One merged from another branch is not seen here, only when the lot's result names it."""
-    if not (run.repo and run.branch):
-        return [], "", "its worktree was on no branch of a GitHub repo: which pull requests it merged was not asked"
-    v = runner(["gh", "pr", "list", "--repo", run.repo, "--head", run.branch, "--state", "merged", "--limit", str(LISTED),
-                "--json", "number,title,headRefName,headRefOid,body,files,mergedAt"], paths.brain_home(), 120)
+def watch(run: LotRun, st: dict, since: str, known: set, runner: Runner,
+          bound: float = 120) -> tuple[list[dict], list[dict], set[int], str]:
+    """What GitHub says of the pull requests of the lot's branch: (the gate's rows of those merged since ``since``, but
+    the ``known`` ones; the rows of the open ones whose auto-merge is armed; the numbers that the lot's result does not
+    name; why GitHub did not say, '' when it did). The repo and the branch are those read before the first session
+    (threat T45): a session can merge past the rules that deny it, or have GitHub merge later, and say nothing. One from
+    another branch is not seen here, only when the lot's result names it; a fork's branch of the same name is not its."""
+    v = runner(["gh", "pr", "list", "--repo", run.repo, "--head", run.branch, "--state", "all", "--limit", str(LISTED),
+                "--json", "number,title,headRefName,headRefOid,body,files,state,mergedAt,isCrossRepository,"
+                          "autoMergeRequest"], paths.brain_home(), bound)
     try:
         found = json.loads(v.out) if v.rc == 0 and not v.timed_out else None
     except ValueError:
         found = None
-    if not isinstance(found, list) or not all(isinstance(x, dict) and isinstance(x.get("number"), int) for x in found):
-        why = f"gh did not say which pull requests of {run.branch} are merged: {_tail(v.err) or f'exit {v.rc}'}"
-        return [], why, why
+    if not isinstance(found, list) or len(found) >= LISTED or \
+            not all(isinstance(x, dict) and isinstance(x.get("number"), int) for x in found):
+        cut = f"{LISTED} or more, the list is cut" if isinstance(found, list) and len(found) >= LISTED else ""
+        return [], [], set(), (f"gh did not say which pull requests of {run.branch} are merged: "
+                               f"{cut or _tail(v.err) or f'exit {v.rc}'}")
     named = {(p["repo"].lower(), p["number"]): p["repo"] for p in run.prs}   # as the result spells it
-    rows, unsaid = [], []
+    merged, armed, unnamed = [], [], set()
     for x in found:
         key = (run.repo.lower(), x["number"])
-        if key in known or str(x.get("mergedAt") or since) < since:   # both in UTC, to the second
+        if x.get("isCrossRepository") is True:
             continue
+        row = {"repo": named.get(key, run.repo), "number": x["number"], "head": str(x.get("headRefOid") or "")}
         if key not in named:
-            unsaid.append(f"{run.repo}#{x['number']}")
-        rows.append({"repo": named.get(key, run.repo), "number": x["number"], "head": str(x.get("headRefOid") or ""),
-                     **_lot_merged(x, run, st, "merged by the lot itself, against its brief" if key in named else
-                                   "merged from the lot's branch during the night, and its result does not name it")})
-    return rows, (f"{', '.join(unsaid)} merged from its branch, and its result does not name it" if unsaid else ""), ""
+            unnamed.add(x["number"])
+        if x.get("state") == "OPEN" and x.get("autoMergeRequest"):
+            armed.append({**row, "state": "held", "why": "its auto-merge is armed: GitHub merges it once its checks pass"})
+        elif x.get("state") == "MERGED" and key not in known and str(x.get("mergedAt") or since) >= since:   # both UTC
+            merged.append({**row, **_lot_merged(x, run, st, "merged from the lot's branch during the night, by the lot "
+                                                "or by someone else" + ("" if key in named else
+                                                                        ", and its result does not name it"))})
+    return merged, armed, unnamed, ""
 
 
 def _not_the_lots(info: dict, lot: dict, run: LotRun, runner: Runner) -> str:
@@ -144,8 +151,6 @@ def _not_the_lots(info: dict, lot: dict, run: LotRun, runner: Runner) -> str:
     the same name, and its head a commit of that branch, made from where it was then (a session can fetch any
     commit)."""
     head = str(info.get("headRefOid") or "")
-    if run.moved:   # by a lot before it: whose commits its branch holds is not known
-        return "not known to be the lot's: its worktree changed between the night's start and its own"
     if head and head == run.base:
         return f"not the lot's: its head {head[:8]} was there before the lot started, nothing new to merge"
     if not run.repo or run.repo.lower() != str(info.get("repo") or "").lower():
