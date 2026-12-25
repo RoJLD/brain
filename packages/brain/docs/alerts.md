@@ -71,6 +71,22 @@ writes, or the same paths).
 `brain alerts` has other sources, which it measures itself (the scheduler, the stacks, the code index, the audit, the
 checkouts...). They are its own work, not this contract: a replacement chooses what it watches.
 
+A task of `alerts: tasks:` is left to the machines its schedule names. When the project's `schedules:` declares one of the
+same name whose `machines:` names other machines and not this one, the task is left out here, and an alert it had open
+closes. It is judged here all the same when:
+
+- nothing says that it runs elsewhere: no schedule of that name, no `machines:`, a `schedules:` that cannot be read;
+- it runs here: found in the project's `alerts: scheduler:` folders, or put on this machine by `brain schedule install`
+  and not removed yet;
+- its `ledger:` runs on another machine are read here, through an `events:` path the two share, or may be, that path not
+  being readable now or being an empty folder (a share that is not mounted);
+- its `machines:` names none of the machines of config.json's `hosts:`, when that lists some, or only machines that run
+  no schedule (`schedules: false` there).
+
+So a machine that a schedule names must hold the project and run its own `brain alerts --notify`, or have its runs read
+here: otherwise no machine tells that the task stopped. Without `hosts:`, a name mistyped in `machines:` leaves the task
+out everywhere: `brain schedule list` prints the names (« not for this machine (machines: ...) »).
+
 ## 2. The settings
 
 Under a project's entry of `projects.yaml`, `alerts:` holds `scheduler`, `exits`, `tasks`, `stacks`, `files`, `events`
