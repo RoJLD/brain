@@ -366,12 +366,12 @@ def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monke
 
 
 @pytest.mark.parametrize("where", ["HEAD", "refs/heads/x", "info/attributes", "info/exclude", "any", "index",
-                                   "packed-refs", "shallow"])
+                                   "packed-refs", "shallow", "refs/heads/index", "refs/heads/logs/x"])
 def test_a_file_too_big_to_be_what_it_says_keeps_the_folder(clone, monkeypatch, where):  # noqa: F811
     """A hole costs its maker nothing on the disk, and git memory: it is never asked."""
     lot, c = clone
     f = c / ".git" / where
-    f.parent.mkdir(exist_ok=True)
+    f.parent.mkdir(exist_ok=True, parents=True)
     with open(f, "ab") as fh:
         fh.truncate((1 << (28 if where in ("index", "packed-refs", "shallow") else 20)) + 1)
     monkeypatch.setattr(gittrust, "ask", lambda *a: pytest.fail("git was run"))
@@ -394,6 +394,21 @@ def test_a_folder_of_git_behind_a_link_keeps_the_folder(clone, tmp_path, monkeyp
     monkeypatch.setattr(gittrust, "ask", lambda *a: pytest.fail("git was run"))
     assert keeps.repo_holds(str(c / ".git"), str(c)) in ("what git cannot read",
                                                          "the record of a worktree that cannot be read")
+
+
+@pytest.mark.parametrize("where", ["HEAD", "refs/heads/x", "worktrees/w/HEAD"])
+def test_a_ref_that_names_a_file_out_of_the_refs_keeps_the_folder(clone, monkeypatch, where):  # noqa: F811
+    """git opens what a symbolic ref names: hooks/x, which is not looked at, may be a device."""
+    lot, c = clone
+    f = c / ".git" / where
+    f.parent.mkdir(exist_ok=True, parents=True)
+    if "worktrees" in where:
+        (f.parent / "gitdir").write_text(f"{lot / 'gone' / '.git'}\n", encoding="utf-8")
+    f.write_text("ref: refs/heads/main\n", encoding="utf-8")
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == ""
+    f.write_text("ref: hooks/x\n", encoding="utf-8")
+    monkeypatch.setattr(gittrust, "ask", lambda *a: pytest.fail("git was run"))
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
 
 
 @LINKS

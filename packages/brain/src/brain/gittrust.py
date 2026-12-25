@@ -137,18 +137,25 @@ def _borrowed(gitdir: str) -> bool:
 
 def _plain(gitdir: str) -> None:
     """OSError unless all that git may read in ``gitdir`` is plain: files of a size to be what they say, folders, and no
-    link, which git writes none of. By a rule and not by names: git has more files than a list would."""
-    todo = [(gitdir, False)]
+    link, which git writes none of. By a rule and not by names: git has more files than a list would. And a symbolic ref
+    names a ref: git opens whatever file it names."""
+    todo = [(gitdir, "")]
     while todo:
-        folder, long = todo.pop()
+        folder, within = todo.pop()   # within: refs or logs, '' elsewhere
         for e in os.scandir(folder):
             if folder == gitdir and e.name in NOT_READ:
                 continue
             st = e.stat(follow_symlinks=False)
             if stat.S_ISDIR(st.st_mode) and not getattr(st, "st_reparse_tag", 0):   # a junction is a link
-                todo.append((e.path, long or e.name == "logs"))
-            elif not stat.S_ISREG(st.st_mode) or st.st_size > (MOST_LONG if long or e.name in LONG else MOST):
+                todo.append((e.path, within or (e.name if e.name in ("refs", "logs") else "")))
+                continue
+            long = within == "logs" or not within and e.name in LONG
+            if not stat.S_ISREG(st.st_mode) or st.st_size > (MOST_LONG if long else MOST):
                 raise OSError(f"{e.path} is no plain file, or too big")
+            if within == "refs" or not within and e.name == "HEAD":
+                kind, _, to = small(e.path).partition(b":")
+                if kind == b"ref" and not to.strip().startswith(b"refs/"):
+                    raise OSError(f"{e.path} names no ref")
 
 
 def distrust(gitdir: str, submodule: bool = False) -> str:
