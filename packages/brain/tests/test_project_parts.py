@@ -60,7 +60,7 @@ def test_the_plan_names_each_pack_its_parts_and_the_steps_and_writes_nothing(tmp
     out = capsys.readouterr().out
     assert "pack software (the engine's, for software): packs.yaml takes it (from: engine, projects: [lab])" in out
     assert "pack research (the engine's, for research): packs.yaml takes it" in out
-    assert "5 clause(s) of done, 3 one-way door(s), 2 role(s), gates at build, launch" in out
+    assert "6 clause(s) of done, 3 one-way door(s), 2 role(s), gates at build, launch" in out
     assert "guards it turns on: branches" in out and f"brain --root {d} --project lab permissions" in out
     assert "CI templates: .github/workflows/ci.yml" in out and "CLAUDE.md: the template's, with « What it" in out
     assert "standards profiles it does not meet" not in out   # cli meets software's profile
