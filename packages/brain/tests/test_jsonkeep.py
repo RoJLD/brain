@@ -87,6 +87,22 @@ def test_a_file_on_one_line_stays_on_one_line(text):
     assert "\n" not in out and json.loads(out) == data
 
 
+@pytest.mark.parametrize("text, change", [
+    ('{"x": 1, "d": "a", "d": "b"}', lambda d: d.update(n=1)), ('{"a": 1, "a": 2, "b": 3}', lambda d: d.pop("a")),
+    ('{\n  "a": 1,\n  "a": 2\n}', lambda d: d.update(n=1)), ('{"x": 1}', lambda d: d.update({2: 0}))])
+def test_a_key_given_twice_or_not_a_string_reads_back_as_the_data(text, change):
+    data = json.loads(text)
+    change(data)
+    assert json.loads(jsonkeep.rewrite(text, data)) == json.loads(json.dumps(data))
+
+
+def test_an_item_taken_out_or_put_in_moves_no_other():
+    assert _changed('["x", 1.50, "caf\\u00e9"]', lambda d: d.pop(0)) == '[1.50, "caf\\u00e9"]'
+    text = '[\n  {"a": 1},\n  {\n    "b": 2\n  },\n  {"c": 3}\n]'
+    assert _changed(text, lambda d: d.pop(0)) == '[\n  {\n    "b": 2\n  },\n  {"c": 3}\n]'
+    assert _changed(text, lambda d: d.insert(1, 5)) == '[\n  {"a": 1},\n  5,\n  {\n    "b": 2\n  },\n  {"c": 3}\n]'
+
+
 def test_rewrite_json_keeps_a_one_line_array_the_bom_and_the_line_endings(tmp_path):
     f = tmp_path / "config.json"
     before = '{\n  "engine": {"repo": "owner/engine", "pin": "v0.5.0"},\n  "list": ["one", "two"]\n}\n'

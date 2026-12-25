@@ -330,6 +330,7 @@ class PinPlan:
     repo: str = ""                                  # the engine's repo, owner/name
     base: str = ""                                  # the pin this branch moves from: prev, or once config.json is at
     #                                                 the tag the default branch's ('' when it cannot be read)
+    base_ref: str = ""                              # the default branch, as git names it here ('' when not found)
     lines: list[str] | None = None                  # the CHANGELOG's sections after base (None: not read)
     stores: dict = field(default_factory=dict)      # the classes.stores lines to add
     stores_note: str = ""                           # why none is added, when that is not "none missing"
@@ -363,7 +364,8 @@ def pin_plan(root: Path, tag: str, *, opener=None, runner: Runner = subprocess.r
     p = PinPlan(root=cfg.root, file=cfg.file, prev=prev, tag=tag, repo=repo, engine=__version__)
     p.stores, p.stores_note = _missing_stores(cfg)
     _shim(p, cfg)
-    p.base = prev if prev != tag else _left_pin(cfg.root, runner)
+    p.base_ref, left = _left_pin(cfg.root, runner)
+    p.base = prev if prev != tag else left
     old = update.version_of(p.base)
     p.lines = update.changelog(repo, tag, p.base, opener=opener) if old and update.version_of(tag) > old else []
     if p.lines is None:
@@ -374,16 +376,17 @@ def pin_plan(root: Path, tag: str, *, opener=None, runner: Runner = subprocess.r
     return p
 
 
-def _left_pin(root: Path, runner: Runner) -> str:
-    """The pin the branch moves from once its config.json is at the tag (an interrupted run, or a second one): the
-    default branch's, as last fetched, else HEAD's; '' when git reads none."""
-    from . import releaseapply, releasestatus
-    default = releasestatus._local_default(root, runner) or "main"
-    for ref in dict.fromkeys((f"origin/{default}", default, "main", "master", "HEAD")):
+def _left_pin(root: Path, runner: Runner) -> tuple[str, str]:
+    """(the default branch as git names it here, the pin it holds): what the branch moves from once its config.json is
+    at the tag (an interrupted run, or a second one), as last fetched. Where no default branch is found, ('', HEAD's
+    pin): the old one until the new one is committed."""
+    from . import releaseapply
+    default = _default_branch(root, runner) or "main"
+    for ref in dict.fromkeys((f"origin/{default}", default, "main", "master")):
         pin = releaseapply._head_pin(root, runner, ref)
         if pin is not None:
-            return pin
-    return ""
+            return ref, pin
+    return "", releaseapply._head_pin(root, runner) or ""
 
 
 def _config_of(root: Path):
@@ -579,7 +582,7 @@ def pin_lines(p: PinPlan) -> list[str]:
     else:
         out.append("upgrade  " + (f"{len(p.upgrade)} step(s) name config.json, to read (what this command writes "
                                   "aside, by hand):" if p.upgrade
-                                  else f"no Upgrade step after {p.prev} names config.json beyond the install"))
+                                  else f"no Upgrade step after {p.base or p.prev} names config.json beyond the install"))
         out += [f"  {s}" for s in p.upgrade]
     if p.waiting_note:
         out.append(f"waiting  {p.waiting_note}")

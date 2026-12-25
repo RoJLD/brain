@@ -4,7 +4,9 @@
 a change of one value shows lines nobody changed. :func:`rewrite` reads where each value stands in the old text and
 copies it as it is written (its spaces, ``1.50``, an escaped letter) while the data still says the same; only a value
 that changed is written again. A member added to an object or an array takes that container's own layout: on the line
-of a one-line one, on a line of its own otherwise.
+of a one-line one, on a line of its own otherwise. An array's items are matched by what they say, so one taken out or
+put in moves no other. An object that gives a key twice is written whole once it changes: its text says more than its
+data.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from json.decoder import scanstring
 
 _SPACE = re.compile(r"[ \t\r\n]*")
@@ -27,6 +30,7 @@ class _Node:
     kind: type | None = None                      # dict, list, or None for a scalar
     members: dict = field(default_factory=dict)   # by key, or by index for an array
     order: int = 0                                # its place among its container's members
+    twice: bool = False                           # an object that gives a key twice
 
 
 def _skip(text: str, i: int) -> int:
@@ -48,6 +52,7 @@ def _read(text: str, i: int) -> _Node:
             i = _skip(text, _skip(text, i) + 1)   # past the colon
         child = _read(text, i)
         child.at, child.order = at, n
+        node.twice = node.twice or key in node.members
         node.members[key] = child   # a key given twice: the last one, as json.loads
         n += 1
         i = _skip(text, child.end)
@@ -60,6 +65,16 @@ def _read(text: str, i: int) -> _Node:
 def _same(a, b) -> bool:
     """The same JSON: ``1`` is not ``true``, nor ``1.0``; the order of the keys counts."""
     return json.dumps(a) == json.dumps(b)
+
+
+def _aligned(old: list, new: list) -> dict[int, int]:
+    """The old item each new item is (the same JSON), or stands for (as many replaced by as many): new index -> old."""
+    out = {}
+    was, now = [json.dumps(x) for x in old], [json.dumps(x) for x in new]
+    for what, i, j, k, n in SequenceMatcher(None, was, now, autojunk=False).get_opcodes():
+        if what in ("equal", "replace"):
+            out.update(zip(range(k, n), range(i, j), strict=False))
+    return out
 
 
 class _Writer:
@@ -86,6 +101,8 @@ class _Writer:
         margin = self.margin(node.at)
         if node.kind is None or not isinstance(new, node.kind) or not new or not node.members:
             return self.fresh(new, margin, self.indent is None)
+        if node.twice:
+            return self.fresh(new, margin, "\n" not in text[node.start:node.end])
         return self.container(node, old, new, margin)
 
     def container(self, node: _Node, old, new, margin: str) -> str:
@@ -98,9 +115,10 @@ class _Writer:
             gap = text[kept[-2].end:last.at]
         else:
             gap = ", " if one_line else "," + head[1:]
+        place = {k: k for k in new} if node.kind is dict else _aligned(old, new)
         out, before = [head], None
         for key, value in new.items() if node.kind is dict else enumerate(new):
-            child = node.members.get(key)
+            child = node.members.get(place.get(key))
             if before is not None:
                 follows = child is not None and before.order + 1 == child.order
                 out.append(text[before.end:child.at] if follows else gap)
@@ -110,7 +128,7 @@ class _Writer:
                 name = json.dumps(key, ensure_ascii=False) + ": " if node.kind is dict else ""
                 out.append(name + self.fresh(value, margin + (self.indent or ""), one_line))
             else:
-                out.append(text[child.at:child.start] + self.value(child, old[key], value))
+                out.append(text[child.at:child.start] + self.value(child, old[place[key]], value))
             before = child
         return "".join(out) + tail
 
@@ -119,6 +137,7 @@ def rewrite(text: str, data) -> str:
     """``text`` (JSON, without a byte order mark) saying ``data``: each value that did not change as it is written
     there. ValueError when ``text`` is not JSON."""
     old = json.loads(text)
+    data = json.loads(json.dumps(data))   # as it will be read back: a key that is not a string, a tuple
     start = _skip(text, 0)
     root = _read(text, start)
     return text[:start] + _Writer(text).value(root, old, data) + text[root.end:]

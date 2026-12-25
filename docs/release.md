@@ -423,14 +423,18 @@ steps for that version; in general:
 
   | Step | What it writes | Done when |
   |---|---|---|
-  | features | the statuses the CHANGELOG's sections after the old pin give: a feature whose delivering items they name is `have` once all its items are done, `partial` while one is left; a status written there (`feat-x: have`) as it is. Never lowered, never a `no`, only a feature the engine's repo delivers; what is named and not moved is listed with why | the pin's record is written |
+  | features | the statuses the CHANGELOG's sections after the old pin give: a feature whose delivering items they name is `have` once all its items are done, `partial` while one is left; a status written there (`feat-x: have`) as it is. Of two releases that give one, the newer. Never lowered, never a `no`, only a feature the engine's repo delivers; what is named and not moved is listed with why (one already `have` aside) | the pin's record is written |
   | adr | « Engine pinned at vX.Y.Z »: the facts filled, the why, the revisit and the target compatibility TODO | an ADR's title says « pinned at vX.Y.Z » |
   | journal | its entry under the same title, with the Upgrade steps to make; what the owner runs next TODO | an entry's title says it |
   | sync | `brain sync --offline`: the plugins, the agents' files, the views, `FEATURES.md`, `docs/reference/` once the brain keeps it | run each time (it writes only what moved) |
 
   An interrupted run resumes by the same command: each step reads on disk whether it is done (nothing else is
-  recorded), the plan says `resume   from <step>`, a failed run `stopped  at <step>`, and the old pin is then read on
-  the default branch as last fetched. Keep « pinned at vX.Y.Z » in the two titles, else the next run writes them again.
+  recorded), the plan says `resume   from <step>` (`again    only sync is left` once the records are written, since
+  sync runs each time), a failed run `stopped  at <step>`, and the old pin is then read on the default branch as last
+  fetched. Keep « pinned at vX.Y.Z » in the two titles, else the next run writes them again; an entry the default branch
+  holds does not count, so a tag pinned again after a rollback gets its own. When the CHANGELOG cannot be read, no
+  status is set and both records say « the changelog was not read »: run the command again once it can be, it sets the
+  statuses and lists the Upgrade steps, then complete those two lines.
   Run it with the tag's engine: `brain sync` refuses another, so an older engine writes the pin and the records, stops
   at sync, and the tag's resumes there. A status the review lowers after the records stands. By hand: the
   Upgrade steps that name `config.json` (then the command again, to render what they move), the TODOs, the statuses

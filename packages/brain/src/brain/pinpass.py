@@ -12,9 +12,11 @@ prepare`` runs its own):
    is not the pin's: the command then stops there, and the tag's engine resumes it.
 
 Nothing records the progress: each step reads on disk whether it is done, so the same command resumes an interrupted
-run, and says from where. A log's entry counts as written when its title says « pinned at vX.Y.Z »: keep those words
-when you complete it. The statuses are settled once the pin's record is written: a status the review lowers after that
-stands. A pin the default branch holds already gets no status and no record: only the views are rendered again.
+run, and says from where. A log's entry counts as written when its title says « pinned at vX.Y.Z » and the default
+branch does not hold it (one of an earlier pin at that tag, before a rollback, does not count): keep those words when you
+complete it. The statuses are settled once the pin's record is written: a status the review lowers after that stands.
+Where the changelog could not be read, the record says so (:data:`UNREAD`) and settles nothing until that line is
+replaced: the command, run again, sets the statuses and lists the Upgrade steps. A pin the default branch holds already gets no status and no record: only the views are rendered again.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from .release import PinPlan, ReleaseError, Runner, Step, apply
 RUNNER: Runner = subprocess.run
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9]")   # an item's id in the changelog's prose
 HEADING = re.compile(r"^## (\d+\.\d+\.\d+) — [^—]* — (.+)$")
+UNREAD = "the changelog was not read"   # in a record written without it: its statuses are not settled
 WARNING = re.compile(r"^(?:brain: )?(?:warning|note): ")
 
 
@@ -68,38 +71,79 @@ def feature_moves(p: PinPlan) -> Moves:
         return out
     m = features.load_store(store, coverage=False)
     text = "\n".join(p.lines)
-    named, said = set(TOKEN.findall(text)), dict(features.named(text))
+    named = set(TOKEN.findall(text))
+    said = dict(reversed(features.named(text)))   # the newest release comes first: its word is the last
+    engine = _engine_name(p)
     delivers = features.delivering(store, m.features)
     for fid, node in sorted(m.features.items()):
         old = str(node.get("status") or "")
         items = {i: str((m.nodes.get(i) or {}).get("status") or "?") for t, i in m.into.get(fid, []) if t == "delivers"}
         items = {i: s for i, s in items.items() if s != "dropped"}
-        if old in ("have", "no") or not (fid in said or named & set(items)):
+        if not (fid in said or named & set(items)) or said.get(fid, "have") == old:
+            continue
+        if old in ("have", "no"):
+            if fid in said or old == "no":
+                out.left.append(f"{fid} stays {old}: " + ("the owner's no" if old == "no" else
+                                                          f"the changelog says {said[fid]}, which is below"))
             continue
         still = [f"{i} {s}" for i, s in sorted(items.items()) if s != "done"]
         new = said.get(fid) or ("have" if not still else
                                 "partial" if any(items[i] == "done" for i in named & set(items)) else old)
-        why = features.refusal(delivers[fid], old, p.repo.rsplit("/", 1)[-1], new)
+        why = features.refusal(delivers[fid], old, engine, new)
         if why:
             out.left.append(f"{fid} stays {old}: {why}")
         elif new != old:
             out.to_set.append((fid, old, new))
         else:
-            out.left.append(f"{fid} stays {old}: {', '.join(still) or 'the changelog says so'}")
+            out.left.append(f"{fid} stays {old}: {', '.join(still)}")
+    out.left += [f"{fid}: the changelog says {said[fid]}, the brain has no such feature"
+                 for fid in sorted(set(said) - set(m.features))]
     return out
+
+
+def _engine_name(p: PinPlan) -> str:
+    """The engine's repo as the brain's features name it: the project's repo whose origin it is, else its own name."""
+    from . import config, projects, public
+    try:
+        for repo in projects.repos_of(_project(p)):
+            if repo.path.is_dir() and (public.remote_of(repo.path, config.Config(p.file, p.root, {}), "origin")[1]
+                                       or "").lower() == p.repo.lower():
+                return repo.name
+    except (projects.RepoError, OSError, subprocess.SubprocessError, ValueError):
+        pass   # a registry that does not resolve here: the repo's own name
+    return p.repo.rsplit("/", 1)[-1]
 
 
 def _title(p: PinPlan) -> str:
     return f"Engine pinned at {p.tag}"
 
 
-def _recorded(p: PinPlan, log, kind: str) -> bool | None:
-    """Whether the decision log or the journal holds the pin's entry; None when there is no such log."""
+def _recorded(p: PinPlan, log, kind: str, runner: Runner) -> list[str] | None:
+    """The texts of this pin's entries in the decision log or the journal: those the default branch does not hold (a
+    pin at the same tag before a rollback has its own there). None when there is no such log."""
     from . import notes
     if log is None or not (log.is_file() or notes.fragmented(log)):
         return None
     pinned = re.compile(rf"\bpinned at {re.escape(p.tag)}(?!\d|\.\d)", re.I)
-    return any(pinned.search(s["title"]) for s in notes.log_sections(log, kind))
+    found = [s for s in notes.log_sections(log, kind) if pinned.search(s["title"])]
+    if not found or not p.base_ref or not log.is_relative_to(p.root):
+        return [s["text"] for s in found]
+    rel = log.relative_to(p.root).as_posix()
+    old = sum(1 for x in _git(p, runner, "show", f"{p.base_ref}:./{rel}") if x.startswith("## ") and pinned.search(x))
+    names = {x.rsplit("/", 1)[-1] for x in _git(p, runner, "ls-tree", "-r", "--name-only", p.base_ref, "--",
+                                                rel.removesuffix(".md"))}
+    return [s["text"] for s in [s for s in found if s["file"] == log][old:]
+            + [s for s in found if s["file"] != log and s["file"].name not in names]]
+
+
+def _git(p: PinPlan, runner: Runner, *args: str) -> list[str]:
+    """git's output lines ([] when it fails: a log the default branch does not hold)."""
+    try:
+        r = runner(["git", "-C", str(p.root), *args], capture_output=True, text=True, encoding="utf-8",
+                   errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return (r.stdout or "").splitlines() if r.returncode == 0 else []
 
 
 def _themes(p: PinPlan) -> str:
@@ -109,8 +153,8 @@ def _themes(p: PinPlan) -> str:
 
 def _features_step(p: PinPlan, settled: bool) -> Step:
     if p.lines is None:
-        return Step("features", f"skip     features: {p.upgrade_note}; set their statuses by hand (brain features "
-                                "set)", "skip")
+        return Step("features", f"skip     features: the CHANGELOG at {p.tag} could not be read: the same command "
+                                "again once it can, or brain features set", "skip")
     moves = feature_moves(p)
     shown = ", ".join(f"{f} {old} -> {new}" for f, old, new in moves.to_set)
     left = "".join(f"\n  left   {x}" for x in moves.left)
@@ -134,7 +178,8 @@ def _features_step(p: PinPlan, settled: bool) -> Step:
 
 def _adr_step(p: PinPlan, brain: list[str]) -> Step:
     themes = _themes(p)
-    context = f"{p.tag} is released; the brain ran {p.base}." + (f" It brings {themes}." if themes else "")
+    context = (f"{p.tag} is released; the brain ran {p.base}." + (f" It brings {themes}." if themes else "")
+               + (f" TODO: {UNREAD}: what the release brings." if p.lines is None else ""))
     decision = (f"`engine.pin` moves from {p.base} to {p.tag}. TODO: the keys turned on and the stores declared in the "
                 "same PR.")
     return Step("adr", f"run      adr: « {_title(p)} », its why, revisit and target compatibility left TODO",
@@ -146,6 +191,7 @@ def _journal_step(p: PinPlan, journal) -> Step:
     themes = _themes(p)
     lines = [f"{p.tag} pinned here, from {p.base}" + (f": {themes}." if themes else "."),
              *(f"Upgrade step to make: {s}" for s in p.upgrade),
+             *([f"TODO: {UNREAD}: its Upgrade steps, the features' statuses."] if p.lines is None else []),
              "TODO: what the owner runs next, in order."]
 
     def write() -> str:
@@ -158,17 +204,21 @@ def _journal_step(p: PinPlan, journal) -> Step:
     return Step("journal", f"edit     journal: « {_title(p)} », what the owner runs next left TODO", call=write)
 
 
-def _record_steps(p: PinPlan, brain: list[str]) -> list[Step]:
+def _record_steps(p: PinPlan, brain: list[str], runner: Runner) -> list[Step]:
     project = _project(p)
-    has_adr = _recorded(p, project.decisions, "adr")
-    has_entry = _recorded(p, project.journal, "journal")
-    out = [_features_step(p, bool(has_adr if has_adr is not None else has_entry))]
+    has_adr = _recorded(p, project.decisions, "adr", runner)
+    has_entry = _recorded(p, project.journal, "journal", runner)
+    first = has_adr if has_adr is not None else has_entry
+    unread = any(UNREAD in " ".join(text.split()) for text in [*(has_adr or []), *(has_entry or [])])
+    out = [_features_step(p, bool(first) and not unread)]
     for name, has, make in (("adr", has_adr, lambda: _adr_step(p, brain)),
                             ("journal", has_entry, lambda: _journal_step(p, project.journal))):
         if has is None:
             out.append(Step(name, f"skip     {name}: the brain keeps none", "skip"))
         else:
-            out.append(Step(name, f"same     {name}: it says « pinned at {p.tag} »", "same") if has else make())
+            out.append(Step(name, f"same     {name}: it says « pinned at {p.tag} »"
+                            + (f" (complete it where it says « {UNREAD} »)" if unread else ""), "same")
+                       if has else make())
     return out
 
 
@@ -182,11 +232,13 @@ def steps(p: PinPlan, runner: Runner | None = None, brain: list[str] | None = No
         return [Step(n, f"skip     {n}: {why}", "skip") for n in ("features", "adr", "journal", "sync")]
     if _moving(p):
         try:
-            out = _record_steps(p, brain)
-        except (features.FeatureError, graph.GraphError, notes.NotesError, graph._yaml().YAMLError) as exc:
+            out = _record_steps(p, brain, runner or RUNNER)
+        except (features.FeatureError, graph.GraphError, notes.NotesError, UnicodeDecodeError,
+                graph._yaml().YAMLError) as exc:
             raise ReleaseError(f"the brain's store or logs do not read: {exc} (nothing written)") from exc
     else:
-        why = f"the default branch holds {p.tag} already" if p.base else "the pin this branch left cannot be read"
+        why = (f"the default branch holds {p.tag} already" if p.base_ref else
+               "no default branch found to read the pin this branch left; write them by hand")
         out = [Step(n, f"skip     {n}: {why}", "skip") for n in ("features", "adr", "journal")]
     off = skew.problems(p.tag, skew.running())
     out.append(Step("sync", "run      sync: brain sync --offline (the plugins, the agents' files, the views, "
@@ -197,10 +249,13 @@ def steps(p: PinPlan, runner: Runner | None = None, brain: list[str] | None = No
 
 
 def resumed(p: PinPlan, todo: list[Step]) -> str:
-    """Where an interrupted run stopped, '' when this is the first one or nothing is left: config.json is at the tag,
-    the default branch is not."""
+    """Where a run after the first one starts, '' for the first (config.json is not at the tag yet) or once the default
+    branch holds the pin. Only sync left says no more than that: it runs each time, whether it ended before or not."""
     first = next((s.name for s in todo if s.state == "todo"), "")
-    return f"resume   from {first}: the steps before it are done" if first and _moving(p) and p.prev == p.tag else ""
+    if not first or not _moving(p) or p.prev != p.tag:
+        return ""
+    return ("again    only sync is left: it runs each time" if first == "sync" else
+            f"resume   from {first}: the steps before it are done")
 
 
 def _say(row: dict) -> None:

@@ -5,6 +5,7 @@ the machines »)."""
 
 import json
 import subprocess
+from dataclasses import replace
 
 import pytest
 
@@ -29,8 +30,8 @@ CHANGELOG = """\
 - F, before the pin (`wi-f1`).
 """
 CONFIG = {"v": 1, "engine": {"repo": "owner/engine", "pin": "v0.5.0"}}
-FEATURES = {"feat-a": "planned", "feat-b": "planned", "feat-c": "planned", "feat-dd": "planned", "feat-e": "planned",
-            "feat-f": "planned", "feat-g": "have", "feat-h": "no"}
+FEATURES = {"feat-a": "planned", "feat-b": "planned", "feat-c": "planned", "feat-dd": "planned", "feat-ee": "planned",
+            "feat-f": "planned", "feat-gg": "have", "feat-hh": "no"}
 ITEMS = {"wi-a1": "done", "wi-a2": "done", "wi-b1": "done", "wi-b2": "todo", "wi-c1": "doing", "wi-e1": "done",
          "wi-f1": "done", "wi-g1": "done"}
 
@@ -55,9 +56,9 @@ def brain(tmp_path, monkeypatch):
         encoding="utf-8")
     (store / "nodes" / "features.yaml").write_text(
         "".join(f"- {{id: {f}, type: Feature, status: '{s}', title: {f}, props: {{domain: x, value: medium, repo: "
-                f"{'other' if f == 'feat-e' else 'engine'}}}}}\n" for f, s in FEATURES.items()), encoding="utf-8")
+                f"{'other' if f == 'feat-ee' else 'engine'}}}}}\n" for f, s in FEATURES.items()), encoding="utf-8")
     (store / "edges" / "features.yaml").write_text(
-        "".join(f"- {{from: {i}, to: feat-{i[3]}, type: delivers}}\n" for i in ITEMS), encoding="utf-8")
+        "".join(f"- {{from: {i}, to: feat-{i[3] * (1 + (i[3] in 'egh'))}, type: delivers}}\n" for i in ITEMS), encoding="utf-8")
     (root / "notes" / "decisions.md").write_text("# Decisions\n", encoding="utf-8")
     (root / "notes" / "journal.md").write_text("# Journal\n", encoding="utf-8")
     (root / "config.json").write_text(json.dumps(CONFIG, indent=2) + "\n", encoding="utf-8")
@@ -121,7 +122,7 @@ def test_the_statuses_follow_the_release_s_changelog(brain, capsys):
     assert _statuses(brain) == {**FEATURES, "feat-a": "have", "feat-b": "partial", "feat-dd": "partial"}
     p = release.pin_plan(brain, "v0.5.1", runner=Runner())
     left = "\n".join(pinpass.feature_moves(p).left)
-    assert "feat-c" in left and "wi-c1 doing" in left and "feat-e" in left and "feat-f" not in left
+    assert "feat-c" in left and "wi-c1 doing" in left and "feat-ee" in left and "feat-f" not in left
 
 
 def test_the_skeletons_say_the_facts_and_leave_the_rest_to_do(brain, capsys):
@@ -160,6 +161,7 @@ def test_an_interrupted_run_says_where_it_stopped_and_the_same_command_resumes(b
     p = release.pin_plan(brain, "v0.5.1", runner=Runner())
     assert (p.prev, p.base) == ("v0.5.1", "v0.5.0")   # config.json moved: the old pin is the default branch's
     assert p.upgrade == ["0.5.1 step 1: Declare the new store"]
+    assert "no Upgrade step after v0.5.0" in "\n".join(release.pin_lines(replace(p, upgrade=[])))
     steps = pinpass.steps(p, runner=Runner())
     assert [s.state for s in steps] == ["same", "same", "todo", "todo"]
     assert pinpass.resumed(p, steps) == "resume   from journal: the steps before it are done"
@@ -181,11 +183,85 @@ def test_a_pin_the_default_branch_holds_writes_no_record(brain, capsys):
     assert [s.state for s in pinpass.steps(p, runner=Runner())] == ["skip", "skip", "skip", "todo"]
 
 
-def test_an_unread_changelog_sets_no_status_and_does_not_stop_the_pass(brain, capsys, monkeypatch):
-    monkeypatch.setattr(update, "changelog", lambda *a, **k: None)
-    code, out = _write(brain, Runner(), capsys)
+def test_an_unread_changelog_settles_nothing_the_next_run_sets_the_statuses(brain, capsys, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(update, "changelog", lambda *a, **k: None)
+        code, out = _write(brain, Runner(), capsys)
     assert code == 0 and _statuses(brain) == FEATURES
-    assert "Engine pinned at v0.5.1" in (brain / "notes" / "decisions.md").read_text(encoding="utf-8")
+    for log in ("decisions.md", "journal.md"):
+        text = " ".join((brain / "notes" / log).read_text(encoding="utf-8").split())
+        assert f"TODO: {pinpass.UNREAD}" in text
+    p = release.pin_plan(brain, "v0.5.1", runner=Runner())
+    steps = pinpass.steps(p, runner=Runner())
+    assert [s.state for s in steps] == ["todo", "same", "same", "todo"] and pinpass.UNREAD in steps[2].line
+    assert p.upgrade == ["0.5.1 step 1: Declare the new store"]
+    assert _write(brain, Runner(), capsys)[0] == 0 and _statuses(brain)["feat-a"] == "have"
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_a_tag_pinned_again_after_a_rollback_gets_its_own_records(brain, capsys, split):
+    if split:
+        for log in ("decisions", "journal"):
+            (brain / "notes" / log).mkdir()
+            (brain / "notes" / log / "README.md").write_text("x\n", encoding="utf-8")
+    assert _write(brain, Runner(), capsys)[0] == 0
+    _git(brain, "add", "-A")
+    _git(brain, "commit", "-qm", "pin")
+    _git(brain, "switch", "-q", "main")
+    _git(brain, "merge", "-q", "chore/pin")
+    config = brain / "config.json"
+    config.write_text("v0.5.0".join(config.read_text(encoding="utf-8").split("v0.5.1")), encoding="utf-8")
+    _git(brain, "commit", "-qam", "rollback")
+    _git(brain, "switch", "-qc", "chore/again")
+    runner = Runner()
+    assert _write(brain, runner, capsys)[0] == 0 and runner.ran == [["adr", "new"], ["sync", "--offline"]]
+    _git(brain, "add", "-A")
+    _git(brain, "commit", "-qm", "pin again")
+    assert _write(brain, runner := Runner(), capsys)[0] == 0 and runner.ran == [["sync", "--offline"]]
+    titles = [s["title"] for s in notes.log_sections(brain / "notes" / "journal.md", "journal")]
+    assert titles == ["Engine pinned at v0.5.1"] * 2
+
+
+def _moves(brain, monkeypatch, text, since="v0.5.0"):
+    monkeypatch.setattr(update, "changelog", lambda repo, tag, s, opener=None: update.sections(text, since, tag[1:]))
+    return pinpass.feature_moves(release.pin_plan(brain, "v0.5.1", runner=Runner()))
+
+
+def test_of_two_releases_the_newer_one_s_word_counts(brain, monkeypatch):
+    text = "## 0.5.1 — d — t\n\n- feat-dd: have\n\n## 0.5.0 — d — t\n\n- feat-dd: partial\n"
+    assert _moves(brain, monkeypatch, text, "v0.4.0").to_set == [("feat-dd", "planned", "have")]
+
+
+def test_a_status_declared_and_not_set_is_said_with_why(brain, monkeypatch):
+    got = _moves(brain, monkeypatch, "## 0.5.1 — d — t\n\n- feat-hh: have; feat-gg: partial; feat-zz: have; feat-ee: "
+                                     "have\n")
+    left = "\n".join(got.left)
+    assert got.to_set == [] and len(got.left) == 4
+    assert "feat-hh stays no: the owner's no" in left and "feat-gg stays have: the changelog says partial" in left
+    assert "no such feature" in left and "feat-ee stays planned: a PR of engine" in left
+
+
+def test_the_engine_s_repo_goes_by_the_name_the_brain_gives_it(brain, monkeypatch, tmp_path):
+    from brain import projects, public
+    monkeypatch.setattr(projects, "repos_of", lambda p: [projects.Repo("other", tmp_path)])
+    monkeypatch.setattr(public, "remote_of", lambda path, cfg, name: ("", "Owner/Engine"))
+    got = _moves(brain, monkeypatch, "## 0.5.1 — d — t\n\n- feat-ee: have; feat-dd: have\n")
+    assert got.to_set == [("feat-ee", "planned", "have")] and got.left[0].startswith("feat-dd stays planned")
+
+
+def test_no_default_branch_found_is_never_taken_for_a_merged_pin(brain, capsys):
+    _git(brain, "branch", "-m", "main", "trunk")
+    release.pin_write(release.pin_plan(brain, "v0.5.1", runner=Runner()))
+    assert release.pin_plan(brain, "v0.5.1", runner=Runner()).base == "v0.5.0"   # HEAD's, while not committed
+    _git(brain, "commit", "-qam", "pin")
+    p = release.pin_plan(brain, "v0.5.1", runner=Runner())
+    assert "no default branch" in pinpass.steps(p, runner=Runner())[1].line
+
+
+def test_a_log_that_does_not_decode_is_refused(brain):
+    (brain / "notes" / "journal.md").write_bytes(b"# Journal \xe9\n")
+    with pytest.raises(release.ReleaseError, match="do not read"):
+        pinpass.steps(release.pin_plan(brain, "v0.5.1", runner=Runner()), runner=Runner())
 
 
 def test_a_brain_with_no_store_and_no_logs_has_nothing_to_run(tmp_path):
@@ -218,7 +294,7 @@ def test_the_command_runs_the_pass_and_json_plans_it(brain, capsys, monkeypatch)
     capsys.readouterr()
     assert cli.main([*base, "--write"]) == 1
     out = capsys.readouterr().out
-    assert "resume   from sync" in out and "stopped  at sync" in out
+    assert "again    only sync is left" in out and "stopped  at sync" in out
     _git(brain, "add", "-A")
     _git(brain, "commit", "-qm", "x")
     _git(brain, "switch", "-q", "main")
