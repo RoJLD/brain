@@ -2,16 +2,16 @@
 
 The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both at X.Y.Z.
 
-## 0.13.0 — 2026-12-25 — wave s18: tighter default refusals, the owner's day (brain today, brain agenda), reviews that count on every machine, nights that do not merge
+## 0.13.0 — 2026-12-25 — wave s18: tighter default refusals, the owner's day (brain today, brain agenda), reviews that count on every machine, night sessions that cannot merge by themselves
 
 ### Upgrade
 
 1. **Install the engine**, in your own terminal, not from a Claude Code session: `brain update`, then `y`. It installs
-   the tag, writes `engine.pin`, commits `config.json` (not pushed) and runs `brain sync`; a brain that pins no engine
-   runs `brain sync` itself. A brain whose `config.json` declares `engine.installer`: merge the PR that moves
-   `engine.pin`, then `brain release apply` instead. Until then the commands this release adds are not there (`brain
-   owner`, `brain today`, `brain agenda`, `brain leftovers file`, `brain usage --by tree`). Do it on every machine, and
-   in the brain's CI, before you write any of the new keys (« The new keys », below).
+   the tag, writes `engine.pin`, commits `config.json` (not pushed) and runs `brain sync`. In a brain that pins no
+   engine it does not: run `brain sync` there yourself. A brain whose `config.json` declares `engine.installer`: merge
+   the PR that moves `engine.pin`, then `brain release apply` instead. Until then the commands this release adds are not
+   there (`brain owner`, `brain today`, `brain agenda`, `brain leftovers file`, `brain usage --by tree`). Do it on every
+   machine, and in the brain's CI, before you write any of the new keys (« The new keys », below).
 2. **Restart the Claude Code sessions**, and `brain tui`, so that they run this engine and the hooks `brain sync`
    rendered.
 3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
@@ -27,13 +27,15 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
      check read only the commits not pushed yet.
    - A file named `notes/owner/card.*` or under `notes/owner/dossier/`: take it out of the public repo, and out of the
      branch's commits too (make the branch again, as above). They are the owner's new private formats.
-   - A symbolic link whose target names a home folder or a private term: take it out, or make it relative. The check
-     now reads the target's path.
+   - A symbolic link whose target names a home folder or a private term: take it out, or, for a home folder, make it
+     relative. The check now reads the target's path.
    - A history git cannot read: repair that checkout. It was read as empty.
-5. **Let a reviewing machine's GitHub token post a commit status**, if that machine runs `brain review stamp --pr` with a
-   fine-grained token: add « Commit statuses: read and write » to the token's permissions on GitHub. The stamp is now
+5. **Let a reviewing machine's GitHub token post a commit status**, if that machine runs `brain review stamp --pr` with
+   a fine-grained token: add « Commit statuses: read and write » to the token's permissions on GitHub. The stamp is now
    posted on the pull request too, so that another machine's merge gate reads it. Without the permission the command
-   exits 1: the stamp is written on this machine, and a merger on another one does not see it.
+   exits 1: the stamp is written on this machine, and a merger on another one does not see it. Once it is added, run the
+   same command again. In an organization's repo, also name the reviewer's login in `merge.review_signers`
+   (`config.json`): the default, the repo's owner, matches no one there.
 6. **Run the brain's check as its CI does**, once, if a CI runs `brain check --all`: `BRAIN_STRICT=1 brain check --all`
    (PowerShell: `$env:BRAIN_STRICT = '1'; brain check --all; Remove-Item Env:BRAIN_STRICT`). It now refuses, everywhere,
    a scope tree that `config.json` names and that is missing; and in CI a key written twice, an empty `classes:`, a
@@ -60,8 +62,10 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
   the check itself;
 - `brain alerts` raises more, so `--fail-on` may exit 1 and a phone may ring where they did not: a green pull request no
   one merges for an hour (`green-prs`, `warn`, new), a code index 500 commits or more behind (`warn`, was `info`), a
-  child session stopped with work that is only in its folder (`error`, was `warn`). `alerts: levels: {green-pr: info,
-  code-index: info, child: warn}` in `projects.yaml` sets them back;
+  child session stopped with work that is only in its folder (`error`, was `warn`).
+  `alerts: levels: {green-pr: info, code-index: info, child: warn}` in `projects.yaml` quiets them; each key sets every
+  alert of its source, so `child: warn` also raises a child whose turn ended (`info`), and `code-index: info` also
+  lowers a missing index (`warn`);
 - `brain alerts --fail-on` exits 1 for an alert the last pass left open whose source was not read this time (an error, a
   missing file or repo, or `--quick`): `brain alerts resolve KEY` closes one whose source will not come back;
 - a project whose `stacks:` cannot be read has an alert of its own, `stacks:unreadable`: fix the entry it names;
@@ -76,6 +80,8 @@ The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both
 - `brain decision answer --batch` refuses by their label two options that only « (Recommended) » tells apart: give the
   number;
 - a store's write stops, the old file whole, when the disk has no room for a second copy of the file;
+- `brain decision answer --captured` refuses, before it writes, when the running engine is not `engine.pin`;
+- `brain adr new` stops before it writes when one premise is given twice with two values;
 - `archive_session` also judges the worktree the desktop app leases to the session.
 
 **What else changes by itself**: the first alerts pass sends once each open alert an older engine had left `throttled`.
@@ -504,8 +510,8 @@ files (the public stamps of step 3, the caches, the search index) are made again
   the last pass left them, in the pass and in every view, until their source is read again; `brain alerts resolve KEY`
   closes one whose source will not come back. What could not be read is named: `unread` in `brain alerts --json`, « not
   read » in the text, `brain status` and the cockpit. One project's `alerts:` or `notify:` file that is wrong no longer
-  stops the pass of the others; a `stacks:` one leaves every project's stacks unread, and no longer ends the pass
-  (`wi-brain-alerts-unread-source-closes`).
+  stops the pass of the others; a `stacks:` one no longer ends the pass either, and leaves only that project's stacks
+  unread (`wi-brain-alerts-one-bad-stacks-file`, `wi-brain-alerts-unread-source-closes`).
 - The archive guard no longer holds a finished session for nothing. It judges the worktree the app may remove, not a
   plain folder or a main checkout the session ran in; a wrap-up whose one button is the archive holds no gate (one that
   asks more stays in `brain queue`, and the ledger names it); a note's point about pull requests alone is settled once
