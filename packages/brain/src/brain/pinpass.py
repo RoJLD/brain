@@ -62,8 +62,9 @@ def _store(p: PinPlan):
 
 def feature_moves(p: PinPlan) -> Moves:
     """The statuses of the features the release delivers. A feature counts when the changelog's sections after the old
-    pin name an item that ``delivers`` it, or give its status (``feat-x: have``). Its items decide: all done, ``have``;
-    one named and done with others left, ``partial``. As for a merged PR (brain.features.refusal), a status never goes
+    pin name an item that ``delivers`` it, or give its status (``feat-x: have``). Its items decide: all done and named
+    by the changelog up to the tag, ``have``; one named and done with others left, ``partial`` (an item done that no
+    section names may have merged after the tag). As for a merged PR (brain.features.refusal), a status never goes
     down and only the repo that delivers the feature speaks for it; a ``no`` is the owner's."""
     from . import features, graph
     store, out = _store(p), Moves()
@@ -71,7 +72,7 @@ def feature_moves(p: PinPlan) -> Moves:
         return out
     m = features.load_store(store, coverage=False)
     text = "\n".join(p.lines)
-    named = set(TOKEN.findall(text))
+    named, shipped = set(TOKEN.findall(text)), set(TOKEN.findall("\n".join(p.shipped)))
     said = dict(reversed(features.named(text)))   # the newest release comes first: its word is the last
     engine = _engine_name(p)
     delivers = features.delivering(store, m.features)
@@ -87,6 +88,9 @@ def feature_moves(p: PinPlan) -> Moves:
                                                           f"the changelog says {said[fid]}, which is below"))
             continue
         still = [f"{i} {s}" for i, s in sorted(items.items()) if s != "done"]
+        later = [i for i, s in sorted(items.items()) if s == "done" and i not in shipped]
+        if later:
+            still.append(f"done, not named by the changelog: {', '.join(later)}")
         new = said.get(fid) or ("have" if not still else
                                 "partial" if any(items[i] == "done" for i in named & set(items)) else old)
         why = features.refusal(delivers[fid], old, engine, new)
@@ -94,8 +98,10 @@ def feature_moves(p: PinPlan) -> Moves:
             out.left.append(f"{fid} stays {old}: {why}")
         elif new != old:
             out.to_set.append((fid, old, new))
+            if later and new == "partial" and fid not in said:
+                out.left.append(f"{fid} is partial, not have: {'; '.join(still)}")
         else:
-            out.left.append(f"{fid} stays {old}: {', '.join(still)}")
+            out.left.append(f"{fid} stays {old}: {'; '.join(still)}")
     out.left += [f"{fid}: the changelog says {said[fid]}, the brain has no such feature"
                  for fid in sorted(set(said) - set(m.features))]
     return out
@@ -178,8 +184,8 @@ def _features_step(p: PinPlan, settled: bool) -> Step:
 
 def _adr_step(p: PinPlan, brain: list[str]) -> Step:
     themes = _themes(p)
-    context = (f"{p.tag} is released; the brain ran {p.base}." + (f" It brings {themes}." if themes else "")
-               + (f" TODO: {UNREAD}: what the release brings." if p.lines is None else ""))
+    context = (f"The brain ran {p.base}. TODO: {UNREAD}: what {p.tag} brings." if p.lines is None else
+               f"{p.tag} is released; the brain ran {p.base}." + (f" It brings {themes}." if themes else ""))
     decision = (f"`engine.pin` moves from {p.base} to {p.tag}. TODO: the keys turned on and the stores declared in the "
                 "same PR.")
     return Step("adr", f"run      adr: « {_title(p)} », its why, revisit and target compatibility left TODO",
@@ -224,18 +230,23 @@ def _record_steps(p: PinPlan, brain: list[str], runner: Runner) -> list[Step]:
 
 def steps(p: PinPlan, runner: Runner | None = None, brain: list[str] | None = None) -> list[Step]:
     """The steps after the pin, each with its state on disk: todo, same (done) or skip (nothing here for it).
-    ReleaseError when the store or a log does not read."""
-    from . import features, graph, notes, skew
+    ReleaseError when the registry, the store or a log does not read."""
+    from . import features, graph, notes
+    try:
+        return _steps(p, runner or RUNNER, brain)
+    except (features.FeatureError, graph.GraphError, notes.NotesError, *graph.unreadable()) as exc:
+        raise ReleaseError("the brain's registry, store or logs do not read: "
+                           f"{' '.join(str(exc).split()) or type(exc).__name__} (nothing written)") from exc
+
+
+def _steps(p: PinPlan, runner: Runner, brain: list[str] | None) -> list[Step]:
+    from . import skew
     brain = [*(brain or [sys.executable, "-m", "brain"]), "--root", str(p.root)]
     if _store(p) is None:
         why = "the brain has no graph store"
         return [Step(n, f"skip     {n}: {why}", "skip") for n in ("features", "adr", "journal", "sync")]
     if _moving(p):
-        try:
-            out = _record_steps(p, brain, runner or RUNNER)
-        except (features.FeatureError, graph.GraphError, notes.NotesError, UnicodeDecodeError,
-                graph._yaml().YAMLError) as exc:
-            raise ReleaseError(f"the brain's store or logs do not read: {exc} (nothing written)") from exc
+        out = _record_steps(p, brain, runner)
     else:
         why = (f"the default branch holds {p.tag} already" if p.base_ref else
                "no default branch found to read the pin this branch left; write them by hand")

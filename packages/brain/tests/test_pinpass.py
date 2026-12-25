@@ -222,14 +222,66 @@ def test_a_tag_pinned_again_after_a_rollback_gets_its_own_records(brain, capsys,
     assert titles == ["Engine pinned at v0.5.1"] * 2
 
 
-def _moves(brain, monkeypatch, text, since="v0.5.0"):
-    monkeypatch.setattr(update, "changelog", lambda repo, tag, s, opener=None: update.sections(text, since, tag[1:]))
+def _moves(brain, monkeypatch, text):
+    monkeypatch.setattr(update, "changelog", lambda repo, tag, since, opener=None:
+                        update.sections(text, since, tag[1:]))
     return pinpass.feature_moves(release.pin_plan(brain, "v0.5.1", runner=Runner()))
 
 
 def test_of_two_releases_the_newer_one_s_word_counts(brain, monkeypatch):
+    config = brain / "config.json"
+    config.write_text("v0.4.0".join(config.read_text(encoding="utf-8").split("v0.5.0")), encoding="utf-8")
     text = "## 0.5.1 — d — t\n\n- feat-dd: have\n\n## 0.5.0 — d — t\n\n- feat-dd: partial\n"
-    assert _moves(brain, monkeypatch, text, "v0.4.0").to_set == [("feat-dd", "planned", "have")]
+    assert _moves(brain, monkeypatch, text).to_set == [("feat-dd", "planned", "have")]
+
+
+def test_an_item_done_after_the_tag_keeps_its_feature_partial(brain, monkeypatch):
+    """main is often ahead of the tag at pin time: an item done there is not in the release yet."""
+    text = "## 0.5.1 — d — t\n\n- A (`wi-a1`).\n"
+    got = _moves(brain, monkeypatch, text)
+    assert got.to_set == [("feat-a", "planned", "partial")]
+    assert got.left == ["feat-a is partial, not have: done, not named by the changelog: wi-a2"]
+    earlier = _moves(brain, monkeypatch, text + "\n## 0.4.0 — d — t\n\n- A, first (`wi-a2`).\n")
+    assert earlier.to_set == [("feat-a", "planned", "have")] and earlier.left == []   # shipped before the old pin
+    features.set_feature(brain / "notes" / "graph", "feat-a", ["status=partial"])
+    got = _moves(brain, monkeypatch, text)
+    assert got.to_set == [] and got.left == ["feat-a stays partial: done, not named by the changelog: wi-a2"]
+
+
+def test_a_registry_that_does_not_parse_ends_with_its_reason(brain, capsys, monkeypatch):
+    monkeypatch.setattr(release, "waiting_prs", lambda root, tag, runner=None: ([], ""))
+    (brain / "projects.yaml").write_text("projects: [\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(brain / "projects.yaml"))
+    before = (brain / "config.json").read_bytes()
+    for more in ([], ["--write"]):
+        assert cli.main(["release", "pin", "v0.5.1", "--planning", str(brain), *more]) == 2
+        assert "do not read" in capsys.readouterr().err
+    assert (brain / "config.json").read_bytes() == before
+
+
+def test_a_branch_cut_before_the_pin_merged_is_told_to_update(brain, capsys, monkeypatch):
+    monkeypatch.setattr(release, "waiting_prs", lambda root, tag, runner=None: ([], ""))
+    _git(brain, "switch", "-q", "main")
+    config = brain / "config.json"
+    config.write_text("v0.5.1".join(config.read_text(encoding="utf-8").split("v0.5.0")), encoding="utf-8")
+    _git(brain, "commit", "-qam", "pin")
+    _git(brain, "switch", "-q", "chore/pin")
+    logs = [(brain / "notes" / f).read_bytes() for f in ("decisions.md", "journal.md")]
+    assert cli.main(["release", "pin", "v0.5.1", "--planning", str(brain), "--write"]) == 2
+    assert "the default branch holds it already: update this branch" in capsys.readouterr().err
+    assert [(brain / "notes" / f).read_bytes() for f in ("decisions.md", "journal.md")] == logs
+    assert "v0.5.0" in config.read_text(encoding="utf-8")
+
+
+def test_an_unread_changelog_claims_no_release(brain, monkeypatch):
+    """A mistyped tag has no changelog to read either: its ADR does not say it is released."""
+    def context():
+        step = next(s for s in pinpass.steps(release.pin_plan(brain, "v0.5.1", runner=Runner()), runner=Runner())
+                    if s.name == "adr")
+        return step.argv[step.argv.index("--context") + 1]
+    assert "v0.5.1 is released" in context()
+    monkeypatch.setattr(update, "changelog", lambda *a, **k: None)
+    assert "released" not in context() and pinpass.UNREAD in context()
 
 
 def test_a_status_declared_and_not_set_is_said_with_why(brain, monkeypatch):

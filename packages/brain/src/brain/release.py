@@ -332,6 +332,7 @@ class PinPlan:
     #                                                 the tag the default branch's ('' when it cannot be read)
     base_ref: str = ""                              # the default branch, as git names it here ('' when not found)
     lines: list[str] | None = None                  # the CHANGELOG's sections after base (None: not read)
+    shipped: list[str] = field(default_factory=list)   # all its sections up to the tag
     stores: dict = field(default_factory=dict)      # the classes.stores lines to add
     stores_note: str = ""                           # why none is added, when that is not "none missing"
     shim: Path | None = None                        # the shim whose PIN line moves (None: none, or at the tag)
@@ -365,9 +366,18 @@ def pin_plan(root: Path, tag: str, *, opener=None, runner: Runner = subprocess.r
     p.stores, p.stores_note = _missing_stores(cfg)
     _shim(p, cfg)
     p.base_ref, left = _left_pin(cfg.root, runner)
+    there = update.version_of(left) if p.base_ref else None
+    if there and (there > update.version_of(tag) or (left == tag and prev != tag)):
+        raise ReleaseError(f"{tag}: {p.base_ref} pins {left}: the default branch holds it already: update this branch "
+                           "(git merge the default branch, or a new branch from it)")
     p.base = prev if prev != tag else left
     old = update.version_of(p.base)
-    p.lines = update.changelog(repo, tag, p.base, opener=opener) if old and update.version_of(tag) > old else []
+    if old and update.version_of(tag) > old:
+        shipped = update.changelog(repo, tag, "v0.0.0", opener=opener)
+        p.shipped = shipped or []
+        p.lines = None if shipped is None else update.sections("\n".join(shipped), p.base, tag[1:])
+    else:
+        p.lines = []
     if p.lines is None:
         p.upgrade_note = f"the CHANGELOG at {tag} could not be read: read its Upgrade section by hand"
     else:

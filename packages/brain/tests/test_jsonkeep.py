@@ -103,6 +103,10 @@ def test_an_item_taken_out_or_put_in_moves_no_other():
     assert _changed(text, lambda d: d.insert(1, 5)) == '[\n  {"a": 1},\n  5,\n  {\n    "b": 2\n  },\n  {"c": 3}\n]'
 
 
+def test_a_missing_final_newline_and_mixed_line_endings_stay():
+    assert _changed('{\r\n  "a": 1,\n  "b": 2\r\n}', lambda d: d.update(a=3)) == '{\r\n  "a": 3,\n  "b": 2\r\n}'
+
+
 def test_rewrite_json_keeps_a_one_line_array_the_bom_and_the_line_endings(tmp_path):
     f = tmp_path / "config.json"
     before = '{\n  "engine": {"repo": "owner/engine", "pin": "v0.5.0"},\n  "list": ["one", "two"]\n}\n'
