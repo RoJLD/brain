@@ -77,14 +77,14 @@ def test_an_account_with_no_reading_says_so_and_takes_no_reset_from_another():
 
 def test_spending_that_names_no_account_is_counted_and_said():
     new = [reading(f"2026-11-06T0{h}:00:00Z", 2.0 * (h - 1), NEW_RESET, "new") for h in (3, 4, 5)]
-    loose = sess("s-x", "2026-11-06T01:00", 5, 10.0)
+    loose = sess("s-x", "2026-11-06T01:00", 5, 2.0)   # a tenth of the account's own: its readings still convert
     fc = fc_of([*ROWS, loose], [*OLD, reading("2026-11-06T05:40:00Z", 1.0, NEW_RESET), *new], "new")
     base = fc_of(ROWS, OLD + new, "new")
-    assert fc["pace"]["usd"] == pytest.approx(base["pace"]["usd"] + 50)                # in the pace and the percent
-    assert fc["pct_now"] == pytest.approx(base["pct_now"] + 10 * 0.1)
+    assert fc["pace"]["usd"] == pytest.approx(base["pace"]["usd"] + 10)                # in the pace and the percent
+    assert fc["pct_now"] == pytest.approx(base["pct_now"] + 2 * 0.1)
     assert fc["conversion"]["pct_per_usd"] == base["conversion"]["pct_per_usd"]        # never a lower conversion
     text = "\n".join(quota.render(fc))
-    assert "$50.00 that names no account counted" in text and "1 reading(s) with no account" in text
+    assert "$10.00 that names no account counted" in text and "1 reading(s) with no account" in text
 
 
 def test_a_session_whose_account_is_not_known_counts_everything_and_says_it():
@@ -221,12 +221,13 @@ def figures(home, read, fc) -> dict:
 
 def test_the_dollars_per_percent_never_rise_through_another_forecast(box):
     read = reading("2026-11-06T05:30:00Z", 70.0, NEW_RESET, "new")
-    own = figures(box, read, fc_of(ROWS, OLD + LATE, "new"))["usd_per_pct"]
-    assert own == pytest.approx(10.0)
+    rows = [ROWS[0], sess("s-new", "2026-11-06T01:00", 5, 60.0, "new")]
+    own = figures(box, read, fc_of(rows, OLD + LATE, "new"))["usd_per_pct"]
+    assert own == pytest.approx(30.0)
     for who in ("", "old"):   # a forecast of no known account, then of another
-        assert figures(box, read, fc_of(ROWS, OLD + LATE, who))["usd_per_pct"] <= own, who
+        assert figures(box, read, fc_of(rows, OLD + LATE, who))["usd_per_pct"] <= own, who
     bare = {k: v for k, v in read.items() if k != "account"}
-    assert figures(box, bare, fc_of(ROWS, OLD + LATE, "old"))["usd_per_pct"] <= own
+    assert figures(box, bare, fc_of(rows, OLD + LATE, "old"))["usd_per_pct"] <= own
 
 
 @pytest.mark.parametrize("on", ["", "busy"])
@@ -301,7 +302,7 @@ def test_a_stale_dated_entry_never_sets_a_running_session_apart():
 def test_a_higher_reading_with_no_account_is_the_percent_now():
     fc = fc_of(ROWS, [*OLD, *LATE, reading("2026-11-06T05:40:00Z", 92.0, NEW_RESET)], "new")
     assert fc["pct_now"] >= 92.0 and fc["reading"]["pct"] == 92.0
-    assert fc["conversion"]["n"] == 3 and "the highest is the percent now" in "\n".join(quota.render(fc))
+    assert fc["conversion"]["n"] == 3 and "the latest is the percent now" in "\n".join(quota.render(fc))
 
 
 def test_the_short_lines_say_whose_forecast_it_is():
@@ -377,3 +378,65 @@ def test_an_unnamed_5h_reading_is_not_dropped_in_silence():
     fc = fc_of(ROWS, [*OLD, *NEW, bare("2026-11-06T05:30:00Z", 95.0, "2026-11-06T08:00:00Z", "5h")], "new")
     assert fc["window_5h"]["read_pct"] == 95.0 and "the 5h window is about" in fc["advice"]
     assert "a reading with no account" in "\n".join(quota.render(fc))
+
+
+# --- the merger's review ---
+
+def test_a_reading_beside_much_unnamed_spending_is_not_converted(box):
+    """$800 that name no account beside the account's $10: a rate over the $10 would refuse every start."""
+    rows = [sess("s-x", "2026-11-05T01:00", 8, 100.0), sess("s-n", "2026-11-05T10:00", 1, 10.0, "new"),
+            sess("s-o", "2026-10-20T01:00", 1, 5.0, "old")]
+    own = [reading(f"2026-11-06T0{h}:00:00Z", 30.0 + (h - 2) / 6, NEW_RESET, "new") for h in (2, 3, 4, 5)]
+    fc = fc_of(rows, own, "new")
+    assert fc["conversion"] is None and fc["level"] == "unknown" and fc["uncalibrated"]["unnamed"] == 4
+    assert "4 set aside" in fc["advice"]
+    for read in (own[-1], {k: v for k, v in own[-1].items() if k != "account"}):   # near, then strict
+        q = figures(box, read, fc)
+        assert q["usd_per_pct"] == pytest.approx(27.0, abs=0.5) and q["windows"]["week"]["pct"] < 40
+        s = {"caps": dict(governor.DEFAULTS), "quota": q, "kind": "agent", "now": "2026-11-06T06:00:00Z"}
+        assert governor.verdict(s) is None
+
+
+def test_a_5h_reading_beside_much_unnamed_spending_is_read_alone():
+    rows = [*ROWS[1:], sess("s-x", "2026-11-06T04:00", 2, 100.0), ROWS[0]]
+    five = {**reading("2026-11-06T05:00:00Z", 30.0, "2026-11-06T08:00:00Z", "new"), "window": "5h"}
+    w5 = fc_of(rows, [*OLD, *NEW, five], "new")["window_5h"]
+    assert w5["converted"] is False and w5["pct_now"] == 30.0
+
+
+def test_an_account_that_spends_elsewhere_sets_no_strict_rate(box):
+    rows = [ROWS[0], sess("s-n", "2026-11-05T10:00", 1, 6.0, "new")]
+    away = [reading(f"2026-11-06T0{h}:00:00Z", 50.0, NEW_RESET, "new") for h in (3, 4, 5)]
+    fc = fc_of(rows, [*OLD, *away], "old")
+    assert fc["guard"]["strict"]["usd_per_pct"] > 10   # not $0.12 per %
+    q = figures(box, away[-1], fc)
+    assert q["strict"] is True
+    said = governor.strict_hint(q)
+    assert "brain usage quota --observe" in said and "session of this account" in said
+    assert governor.strict_hint(figures(box, OLD[-1], fc)) == ""
+
+
+def test_the_cap_refused_on_a_strict_rate_says_what_clears_it():
+    s = {"caps": dict(governor.DEFAULTS), "quota_cap": 0, "brainstorm": False, "sessions": {"running": 1},
+         "quota": {"strict": True, "windows": {"week": {"pct": 60.0}}}}
+    _, check, why = next(governor._session_caps(s, s["caps"], s["quota"], "a new session"))
+    assert check == "sessions" and "brain usage quota --observe" in why
+
+
+def test_the_latest_unnamed_reading_counts_not_the_highest():
+    own = [reading("2026-11-06T00:30:00Z", 5.0, NEW_RESET, "new")]
+    fc = fc_of(ROWS, [*OLD, *own, bare("2026-11-06T01:00:00Z", 96.0), bare("2026-11-06T05:30:00Z", 9.0)], "new")
+    assert fc["pct_now"] == 9.0
+    low = fc_of(ROWS, [*OLD, *own, bare("2026-11-06T01:00:00Z", 96.0), bare("2026-11-06T05:30:00Z", 4.0)], "new")
+    assert low["pct_now"] == 5.0
+
+
+def test_a_percent_that_fell_in_one_window_is_said():
+    fell = [reading("2026-11-06T04:00:00Z", 31.0, NEW_RESET, "new"), reading("2026-11-06T05:30:00Z", 9.0, NEW_RESET,
+                                                                             "new")]
+    fc = fc_of(ROWS, fell, "new")
+    assert fc["fell"] == {"at": "2026-11-06T05:30:00Z", "pct": 9.0, "was_at": "2026-11-06T04:00:00Z", "was_pct": 31.0}
+    assert "fell from 31 to 9 %" in fc["advice"] and "  fell      from 31 % (" in "\n".join(quota.render(fc))
+    steady = fc_of(ROWS, [fell[1], reading("2026-11-06T05:40:00Z", 8.0, NEW_RESET, "new")], "new")
+    assert "fell" not in steady   # a point less is a rounding
+    assert "fell" not in fc_of(ROWS, [fell[0], {**fell[1], "account": "old"}], "")   # two names: two accounts

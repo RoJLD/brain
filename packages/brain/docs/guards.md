@@ -1284,11 +1284,14 @@ the digest's and the forecast's history and the changed-items reader all read gi
   (get_usage's percent used and reset time), in `<BRAIN_HOME>/usage/quota.jsonl` (rotated monthly into
   `quota-YYYY-MM.jsonl`, 12 months kept; the governor reads the live file and the newest month), and the last forecast,
   `usage/quota.json` (its percent now, the last 24 h's pace, the $ per % of the week). The forecast is one account's
-  (its `account`): its percent stands in for a reading of that account only, and when either names no
-  account, only if it is not lower than the reading. On a machine that names several accounts, its $ per % and its pace
-  are read alike: for a reading of another account, or when one names none, the strictest known (the lowest $ per %, the
-  highest pace) count instead, so an account not known never loosens a threshold. An account with too few readings of
-  its own, counting those that name none and reset with it, has no $ per %: `sessions` is then the configured cap alone;
+  (its `account`): its percent stands in for a reading of that account only, and when either names no account, only if
+  it is not lower than the reading. On a machine that names several accounts, its $ per % and its pace are read alike:
+  for a reading of another account, or when one names none, the strictest known (the lowest $ per %, the highest pace)
+  count instead, so an account not known never loosens a threshold. An account with too few readings of its own,
+  counting those that name none and reset with it, has no $ per % and no pace: until its third converted reading
+  (after a switch of account, say), `sessions` is the configured cap alone and `wave_quota` asks nothing; `critical`,
+  `warn` and `stale` hold on the reading. A refusal at the strictest rate says so, and what clears it: a reading noted
+  from a session of this account;
 - the sessions: the desktop app's session files (`%LOCALAPPDATA%/Claude-Data/*/claude-code-sessions`, read only),
   else the session records `<BRAIN_HOME>/sessions/*.json`;
 - the machine's two memory measures: its committed memory (Windows: what it promised, RAM plus page file, in % of its
@@ -1344,8 +1347,9 @@ included. Without `usage.guard.wave_quota` in config.json nothing of this runs; 
   archived within minutes holds none.
 - **`wave_quota`** asks the owner when the week's forecast at its reset goes over `ask_over_pct`: the week's percent
   as read (the newest reading, or the last forecast's percent when it is newer) plus the last forecast's pace
-  (`usage/quota.json`, `pace.pct_h`, only while that forecast is of the week in force) times the hours from that
-  reading to the reset, plus this stream's cost in percent of the week. The
+  (`usage/quota.json`, `pace.pct_h`, only while that forecast is of the week in force; on a machine of several
+  accounts, the pace the governor reads, [above](#what-it-reads), whichever account's week it is of) times the hours
+  from that reading to the reset, plus this stream's cost in percent of the week. The
   cost is the brief's estimate (the `usd=` of its « Cost estimate » line: `brain brief`, `brain cost estimate`), else
   the median session's cost of the last forecast (`live.median_session_usd`), converted by its `pct_per_usd`. The
   question gives the arithmetic: `232 % (78 % at 12:24 UTC + 2.16 %/h x 71.6 h) plus this stream's 0.7 % ($11.00,

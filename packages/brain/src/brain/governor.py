@@ -312,23 +312,32 @@ def _stands_in(status: dict, r: dict) -> bool:
     return of == on if of and on else status["pct_now"] >= r["pct"]
 
 
-def _figures(status: dict, r: dict) -> dict | None:
-    """{usd_per_pct, pct_h} (None when not known) for the reading ``r`` when the last forecast's machine names several
-    accounts (its ``guard`` figures, brain.quota): a weekly forecast's own for a reading of its account, or those with
-    the unnamed readings that reset with it when that account has too few; for any other reading the strictest known, so that neither another
-    account's forecast nor one of no known account loosens a cap. None with one account: the forecast is read as is."""
+def _figures(status: dict, r: dict) -> tuple[dict | None, bool]:
+    """({usd_per_pct, pct_h}, None when not known; whether they are the strictest known) for the reading ``r`` when the
+    last forecast's machine names several accounts (its ``guard`` figures, brain.quota): a weekly forecast's own for a
+    reading of its account, or those with the unnamed readings that reset with it when that account has too few; for
+    any other reading the strictest known, so that neither another account's forecast nor one of no known account
+    loosens a cap. (None, False) with one account: the forecast is read as is."""
     guard = status.get("guard")
     if not isinstance(guard, dict):
-        return None
+        return None, False
     own = {"usd_per_pct": (status.get("conversion") or {}).get("usd_per_pct"),
            "pct_h": (status.get("pace") or {}).get("pct_h")}
-    if not (status.get("account") and status["account"] == r.get("account")):
+    strict = not (status.get("account") and status["account"] == r.get("account"))
+    if strict:
         own = guard.get("strict")
     elif status.get("window") != "week" or not own["usd_per_pct"]:
         own = guard.get("near")
     own = own if isinstance(own, dict) else {}
-    return {k: float(v) if isinstance(v := own.get(k), (int, float)) and not isinstance(v, bool) and v >= least else None
-            for k, least in (("usd_per_pct", 1e-9), ("pct_h", 0))}
+    return {k: float(v) if isinstance(v := own.get(k), (int, float)) and not isinstance(v, bool) and v >= least
+            else None for k, least in (("usd_per_pct", 1e-9), ("pct_h", 0))}, strict
+
+
+def strict_hint(q: dict) -> str:
+    """What clears a refusal made on the strictest account's rate (:func:`_figures`), '' when it was not."""
+    return ("; counted at the strictest account's rate, the last forecast not being of the account last read: "
+            "get_usage, then brain usage quota --observe PCT --resets RESETS_AT, run from a session of this account, "
+            "replaces it") if q.get("strict") else ""
 
 
 def quota_now(now: datetime, lim: dict) -> dict:
@@ -373,8 +382,9 @@ def quota_now(now: datetime, lim: dict) -> dict:
                     pct, at, how = float(status["pct_now"]), s_at, "forecast"
         base = pct   # as read at ``at``, before the pace: brain.wavegate projects from it
         pace = (status.get("pace") or {}).get("pct_h") if w == "week" else None
-        figures = _figures(status, r) if w == "week" else None
+        figures, strict = _figures(status, r) if w == "week" else (None, False)
         if figures:
+            out["strict"] = strict
             out["figures"], out["usd_per_pct"], pace = figures, figures["usd_per_pct"], figures["pct_h"]
         if isinstance(pace, (int, float)) and pace > 0:
             hours = min(max(0.0, (now - at).total_seconds() / 3600), lim["fresh_minutes"] / 60)
@@ -920,7 +930,8 @@ def _verdicts(s: dict, lim: dict, q: dict, k: str):
     if top and top[1]["pct"] >= lim["critical"]:
         yield ("deny", "critical", f"{what} refused: the {top[0]} quota is at {top[1]['pct']:.0f} % "
                 f"(CRITICAL from {lim['critical']:g} %, {top[1]['how']} at {top[1]['at'][11:16]} UTC; resets "
-                f"{top[1]['resets'][:16].replace('T', ' ')} UTC): finish the live work, start nothing new")
+                f"{top[1]['resets'][:16].replace('T', ' ')} UTC): finish the live work, start nothing new"
+                + (strict_hint(q) if top[0] == "week" and "+" in top[1]["how"] else ""))
     if k in ("session", "workflow") and q["opted_in"] and lim["fresh_minutes"]:
         yield from _stale(s, lim, q, what)
     mem, ram, free = s.get("memory"), s.get("ram_available_gb"), s.get("commit_free_gb")
@@ -960,7 +971,7 @@ def _session_caps(s: dict, lim: dict, q: dict, what: str):
                                     f"left, {lim['wave_hours']:g} h at "
                                     f"${s.get('session_hour_usd') or lim['session_hour_usd']:g} per "
                                     "session-hour" + (" measured" if s.get("session_hour_applied") else "")
-                                    + ", the master's share kept")
+                                    + ", the master's share kept" + strict_hint(q))
     if ss["running"] >= cap:
         yield ("deny", "sessions", f"{what} refused: {ss['running']} session(s) running in parallel, the cap is "
                 f"{cap} ({why}); finish or archive one first" + _beside(ss))
