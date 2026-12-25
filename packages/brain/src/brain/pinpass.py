@@ -134,12 +134,12 @@ def _features_step(p: PinPlan, settled: bool) -> Step:
 
 def _adr_step(p: PinPlan, brain: list[str]) -> Step:
     themes = _themes(p)
-    context = f"{p.tag} is released and signed; the brain ran {p.base}." + (f" It brings {themes}." if themes else "")
+    context = f"{p.tag} is released; the brain ran {p.base}." + (f" It brings {themes}." if themes else "")
     decision = (f"`engine.pin` moves from {p.base} to {p.tag}. TODO: the keys turned on and the stores declared in the "
                 "same PR.")
     return Step("adr", f"run      adr: « {_title(p)} », its why, revisit and target compatibility left TODO",
                 argv=[*brain, "adr", "new", _title(p), "--context", context, "--decision", decision, "--scope",
-                      "the engine this brain runs, on every machine, until its next pin"])
+                      "The engine this brain runs, on every machine, until its next pin."])
 
 
 def _journal_step(p: PinPlan, journal) -> Step:
