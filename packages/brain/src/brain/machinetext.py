@@ -18,7 +18,9 @@ import unicodedata
 
 from . import secretscan
 
-WORD, HARDWARE, VERSION = "word", "hardware", "version"   # what a field holds: a slash or 10.0.0 reads differently
+# what a field holds: a slash is read in a model of hardware, a revision (6.8.0-45) in a system or a version, and
+# 10.0.0 in a version
+WORD, HARDWARE, SYSTEM, VERSION = "word", "hardware", "system", "version"
 PUNCTUATION = frozenset(" ._+()[]-–,'’&×®")   # no : / \ @ = ~ $ %: a path, a URL, an address and its port, an account
 
 # --- the writings let through by name ---------------------------------------------------------------------------------
@@ -45,7 +47,6 @@ UNFIT = re.compile("|".join((
     rf"(?<![0-9a-z])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]){_END}",
     rf"[0-9a-f]{{1,2}}({_CUT})[0-9a-f]{{1,2}}(?:\1[0-9a-f]{{1,2}}){{4}}",   # a MAC by pairs, cut the same way,
     rf"[0-9a-f]{{2}}(?:{_CUT}[0-9a-f]{{2}}){{5}}",                          # or each time another
-    rf"(?=[0-9a-f]*[\W_]*[0-9a-f]*\d)[0-9a-f]{{6}}{_CUT}[0-9a-f]{{6}}",       # by sixes
     r"(?<![0-9a-f])(?=[0-9a-f]*\d)[0-9a-f]{12,}",                            # bare (enx02005e...), a digest
     r"(?<![0-9a-z])fe80(?![0-9a-z])",                                       # IPv6: fe80--1, 2001-db8--1, its groups
     r"(?<![0-9a-z])(?=[0-9a-f-]*\d)(?:[0-9a-f]{1,4}-)+-(?:[0-9a-f]{1,4}(?:-[0-9a-f]{1,4})*)?(?![0-9a-z])",
@@ -53,6 +54,7 @@ UNFIT = re.compile("|".join((
     rf"(?<!\d)\d{{7,}}{_END}",                                              # a serial, an account or a phone number
     r"(?<!\w)(?:\w(?:[\w-]*\w)?\.+)+[^\W\d_][\w-]*\w(?!\w)",                # a host name with its domain, a file name
 )), re.I)
+SIXES = re.compile(rf"[0-9a-f]{{6}}{_CUT}[0-9a-f]{{6}}", re.I)   # a MAC by sixes
 FOURS = re.compile(rf"[0-9a-f]{{4}}({_CUT})[0-9a-f]{{4}}\1[0-9a-f]{{4}}", re.I)   # a MAC by fours, a cut IPv6 address
 # a product key, in groups of four or five; a part number written in groups of its own
 KEY = re.compile(r"(?<![0-9a-z])[0-9a-z]{4,5}(?:[ -][0-9a-z]{4,5}){3,}(?![0-9a-z])", re.I)
@@ -61,28 +63,31 @@ RUN = re.compile(r"[0-9A-Za-z]{16,}")   # one run of letters and digits: a token
 LONG = re.compile(r"(?<![\w+-])(?=[\w+-]*\d)[\w+-]{20,}(?![\w+-])")   # one word: a token of a URL-safe alphabet?
 _TURN = re.compile(r"[a-z](?=[A-Z])")
 _CHANGE = re.compile(r"[a-z](?=[A-Z0-9])|[A-Z](?=[0-9])|[0-9](?=[A-Za-z])")   # a capital and its word are no change
-_NOT_A_NUMBER = r"(?! ?\d+(?:\.\d+)? ?[GM])"   # « 24-port 10G » is a switch, not a port
+# « 24-port 10G » is a switch: a speed is no port number, nor is the count of the ports before the word
+_SPEED = r"(?!\W?\d+(?:\.\d+)? ?[GM](?:(?![a-z])|b|e(?![a-z])|ig|base))"
+_COUNT = r"(?<!(?<![\w-])\d[ -])(?<!(?<![\w-])\d\d[ -])"
 _NO = r"(?: ?(?:numbers?|nos?|nr|is))*"
 LABELS = re.compile("|".join((   # a value said by its label, the common ones in English and in French
     r"(?:passw(?:or)?ds?|mots? de passe)\d?(?![a-z])[\W_]*\w",
-    r"(?<![0-9a-z])(?:passphrase|passcode|pwd|mdp|psk|creds?|(?:api|access|private|ssh|wifi)[ _-]?keys?|user[ _-]?names?)"
-    r"(?![0-9a-z])[\W_]*\w",
-    # user ada, token (abc); a role written user-portal or login_node passes, a token joined to its value does not
+    r"(?<![0-9a-z])(?:passphrase|passcode|pwd|mdp|psk|creds?|(?:api|access|private|ssh|wifi)[ _-]?keys?"
+    r"|user[ _-]?names?)(?![0-9a-z])[\W_]*\w",
+    # user ada, token (abc); a role written user-portal, login_node or token-server1 passes, token-h4x0r2 does not
     r"(?<![0-9a-z])(?:logins?|users?|tokens?|secrets?|accounts?|credentials?|utilisateurs?|comptes?|identifiants?)"
     r"[ ,(\[+]+\w",
-    r"(?<![0-9a-z])(?:tokens?|secrets?)[\W_]+(?=[a-z]*\d)(?=\d*[a-z])[0-9a-z]{4,}",
+    r"(?<![0-9a-z])(?:tokens?|secrets?)[\W_]+(?![a-z]{3,}\d{1,2}(?![0-9a-z]))(?=[a-z]*\d)(?=\d*[a-z])[0-9a-z]{4,}",
     r"(?<![0-9a-z])(?:serials?|num[ée]ros? de s[ée]rie|s[ ._-]?n|uuid|service[ _-]?tags?|asset[ _-]?tags?)"
     rf"{_NO}(?![0-9a-z])[\W_]*[\w.-]*\d",
-    rf"(?<![0-9a-z])(?<!\d[ -])ports?(?: ?(?:tcp|udp|open|on)(?![a-z]))?{_NO}(?![0-9a-z]){_NOT_A_NUMBER}"
-    r"[\W_]*[\w.-]*\d",
+    rf"(?<![0-9a-z]){_COUNT}ports?(?: ?(?:tcp|udp|open|on)(?![a-z]))?{_NO}(?![0-9a-z]){_SPEED}[\W_]*[\w.-]*\d",
+    rf"(?<![0-9a-z])ports?{_NO}{_SPEED}[\W_]+\d{{2,5}}(?!\d)",   # « 8 port 8006 » is one too
     r"(?<![0-9a-z])ports?\d{2,}|(?<![0-9a-z])(?:pin|otp)[\W_]+\d{4,}",
     r"(?<![0-9a-z])(?:tcp|udp|ssh|https?|rdp|vnc|ftp|telnet|smtp|snmp)(?: \d{2,5}|[\W_]+\d{3,5})(?!\d)",
 )), re.I)
 # outside a version, where 24.10.0.2 may be one and 10.0.0 is
 LOOSE_IPV4 = re.compile(rf"(?<!\d)\d{{1,3}}(?:{_CUT}\d{{1,3}}){{3}}{_END}")
-RELEASE = re.compile(r"\d{1,2}\.\d{1,3}\.\d{1,3}-\d{1,3}\Z")   # 6.8.0-45, a kernel's
+RELEASE = re.compile(r"(?<![\d.])\d{1,2}\.\d{1,3}\.\d{1,3}[-_]\d{1,3}(?![\d.])")   # 6.8.0-45, 24.7.10_2: a revision
 STAMP = re.compile(r"(?<!\d)20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)")   # a version named after its day
-NET = re.compile(r"(?<![\d.])(?<!OS )(?<!OS X )10(?:[._-](?:\d{1,3}|x)){2,}(?![0-9a-z]|\.\d)"   # not macOS 10.15.7
+NET = re.compile(r"(?<![\d.])(?<!\bOS )(?<!\bmacOS )(?<!\bOS X )"   # macOS 10.15.7 is a system
+                 r"10(?:[._-](?:\d{1,3}|x)){2,}(?![0-9a-z]|\.\d)"
                  r"|\d\.\d{1,3} ?/ ?\d{1,2}(?![\d.]| ?G)", re.I)
 
 
@@ -100,31 +105,42 @@ def _fours(text: str) -> bool:
                for m in FOURS.finditer(text))
 
 
-def _key(text: str) -> bool:
+def _dug(group: str) -> bool:
+    """Whether a group of a key holds a digit as a key does: not a word and its number (``node2``, ``SXM4``), nor a
+    capacity (``80GB``)."""
+    return bool(re.search(r"\d", group)) and not re.fullmatch(r"[A-Za-z]{2,}\d{1,2}|\d+[GT]B?", group)
+
+
+def _key(text: str, hardware: bool) -> bool:
     """A key in four groups of four or five or more: digits in two groups, or in one when all is upper case (a name such
-    as ``gpu1-node-rack-east`` is none); cut by spaces, upper case with letters and digits that take turns (``610M 710M
-    810M 820M`` are four cards). Or a part number of sixteen characters or more, digits in three of its groups."""
+    as ``prod-gpu01-rack2-lyon`` is none); cut by spaces, upper case with letters and digits that take turns (``610M
+    710M 810M 820M`` are four cards). Or a part number of sixteen characters or more, digits in three of its groups, in
+    five where a model is written (``CCR2216-1G-12XS-2XQ``)."""
     for m in KEY.finditer(text):
         groups = re.split(r"[ -]", m[0])
-        dug = sum(1 for g in groups if re.search(r"\d", g))
+        dug = sum(map(_dug, groups))
         if " " in m[0]:
             if m[0].isupper() and dug >= 3 and sum(len(_CHANGE.findall(g)) for g in groups) > len(groups):
                 return True
         elif dug >= 2 or dug and m[0].isupper():
             return True
-    return any(len(m[0]) >= 16 and len(re.findall(r"\d[^-]*(?:-|$)", m[0])) >= 3 for m in PART.finditer(text))
+    return any(len(m[0]) >= 16 and len(re.findall(r"\d[^-]*(?:-|$)", m[0])) >= (5 if hardware else 3)
+               for m in PART.finditer(text))
 
 
 def _token(text: str) -> bool:
-    """A long word that is no name: letters and digits that take turns (``kubernetesworker01`` takes one), or capitals
-    in the middle of it again and again."""
-    return (any(len(_CHANGE.findall(m[0])) >= 4 for m in RUN.finditer(text))
-            or any(len(_TURN.findall(m[0])) >= 2 for m in LONG.finditer(text)))
+    """A long word that is no name: letters and digits that take turns (``kubernetesworker01`` takes one), upper case
+    with a digit inside it, or capitals in the middle of it again and again."""
+    return (any(len(_CHANGE.findall(m[0])) >= 4
+                or m[0].isupper() and re.search(r"\d", m[0]) and not re.fullmatch(r"[A-Z]+\d{1,2}", m[0])
+                for m in RUN.finditer(text))
+            or any(len(_TURN.findall(m[0])) >= 2 and len(_CHANGE.findall(m[0])) >= 5 for m in LONG.finditer(text)))
 
 
-def _said(text: str) -> bool:
-    return bool(IPV4.search(text) or UNFIT.search(text) or LABELS.search(text) or _fours(text) or _key(text)
-                or _token(text) or secretscan.find(text))
+def _said(text: str, hardware: bool) -> bool:
+    return bool(IPV4.search(text) or UNFIT.search(text) or LABELS.search(text) or _fours(text)
+                or any(re.search(r"\d", m[0]) for m in SIXES.finditer(text))
+                or _key(text, hardware) or _token(text) or secretscan.find(text))
 
 
 def _branded(m: re.Match) -> str:
@@ -134,8 +150,8 @@ def _branded(m: re.Match) -> str:
 def unfit(text: str, kind: str = WORD) -> bool:
     """Whether ``text`` may hold what never leaves the read project (the module's docstring), in a field of ``kind``."""
     text = CLOCK.sub("", text)
-    loose = LOOSE_IPV4.search(text)   # before a slash is taken away
-    if loose and not (kind == VERSION and RELEASE.match(loose[0])) or kind != VERSION and NET.search(text):
+    cut = RELEASE.sub(" ", text) if kind in (SYSTEM, VERSION) else text   # a revision is no fourth number
+    if LOOSE_IPV4.search(cut) or kind != VERSION and NET.search(text):   # before a slash is taken away
         return True
     text = STAMP.sub(" ", text) if kind == VERSION else text
     text = NAMED.sub(" ", text)
@@ -145,26 +161,29 @@ def unfit(text: str, kind: str = WORD) -> bool:
     if not all(map(_plain, text)):
         return True
     bare = re.sub(r"[()\[\]]", "", text)
-    return _said(text) or bare != text and _said(bare)
+    return _said(text, kind == HARDWARE) or bare != text and _said(bare, kind == HARDWARE)
 
 
 # --- a path of the file, by its names ---------------------------------------------------------------------------------
 
 PATH_WORDS = frozenset(   # one word of a name, in the singular and without its number
     "ip ipv mac sn sno serno port pass pw user uid ciuser login account key url uri endpoint ssh broadcast gateway "
-    "uuid guid fqdn psk pwd pin credential cred auth authkey community mdp".split())
+    "uuid guid fqdn psk pwd pin credential cred auth authkey community mdp utilisateur identifiant compte "
+    "jeton".split())
 PATH_PARTS = ("serial", "addr", "passw", "passphrase", "passcode", "token", "secret", "credential", "apikey", "sshkey",
               "username", "loginname", "accountname", "userid", "servicetag", "svctag", "servicecode", "assettag",
-              "assetid", "productkey", "numserie", "numeroserie")   # in a word, or two that follow each other
+              "assetid", "productkey", "numserie", "numeroserie", "noserie", "nserie",
+              "motpasse")   # in a word, or in two that follow each other
 
 
 def _words(name: str) -> list[str]:
     """The words of one name of a path: ``net.MACAddress`` is mac and address, ``externalIPs`` external and ips."""
+    name = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))   # numéro
     name = re.sub(r"IPv([46])", r" ip\1 ", name)
     name = re.sub(r"mac[ _-]?os", "macos", name, flags=re.I)
     name = re.sub(r"([A-Z]{2,})s(?![a-z])", lambda m: f" {m[1].lower()}s ", name)
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", name))
-    return [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w]
+    return [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w not in ("", "de", "du", "d")]
 
 
 def unfit_path(path: str) -> bool:

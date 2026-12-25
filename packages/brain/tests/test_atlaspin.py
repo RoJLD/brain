@@ -97,6 +97,15 @@ def test_pin_refuses_and_writes_nothing(tmp_path, monkeypatch, store, project, r
     assert not (paths.brain_home() / "atlas").exists()
 
 
+def test_pin_refuses_a_project_whose_name_makes_no_file_name(tmp_path, monkeypatch, store):
+    """The copy is named after the project; brain machines, whose copy is named after its provider, has no such rule."""
+    root = _registry(tmp_path, monkeypatch, store)
+    reg = tmp_path / "brain" / "projects.yaml"
+    reg.write_text(reg.read_text(encoding="utf-8") + "Lab.2: {title: another, access: read}\n", encoding="utf-8")
+    out, errors = atlaspin.pin(root, "Lab.2", _clone(tmp_path)[0], "main", GRAPHS)
+    assert out is None and "a pinned copy is named after its project" in errors[0]
+
+
 def test_pin_refuses_a_clone_that_is_not_there_or_not_git(tmp_path, monkeypatch, store):
     root = _registry(tmp_path, monkeypatch, store)
     _, errors = atlaspin.pin(root, "lab", tmp_path / "absent", "main", GRAPHS)

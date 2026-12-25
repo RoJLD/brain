@@ -58,8 +58,11 @@ NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?\Z")   # a ma
 ANY = re.compile(r"")                                        # a version: it may be a number, and needs no letter
 DAY = re.compile(r"(?:19|20)\d\d(?:-\d\d){0,2}\Z")           # when something is planned: a year, a month, a day
 PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")       # a project's name in the registry: no URL, no path
-HARDWARE = ("model", "cpu.model", "gpus.vendor", "gpus.name")   # where a slash may part two models
-UNREAD = False               # stands for a value the file holds and the mapping cannot read: counted, never shown
+# what a field holds, for the text rule: a version may be a number, a system hold a revision, a slash part two models
+KINDS = {**dict.fromkeys(("model", "cpu.model", "gpus.vendor", "gpus.name"), machinetext.HARDWARE),
+         **dict.fromkeys((f"{p}platform.{k}" for p in ("", "target.") for k in ("os", "distro")), machinetext.SYSTEM),
+         **dict.fromkeys(("platform.version", "target.platform.version"), machinetext.VERSION)}
+NOTHING = ("none", "no", "false", "n/a", "na", "-", "aucun", "aucune")   # a card, a disk or a part said to be absent
 
 
 class _Reader:
@@ -80,9 +83,7 @@ class _Reader:
             if not text:
                 return None
             says = any(c.isalpha() for c in text) or bare and bare.match(text)
-            kind = (machinetext.VERSION if bare is ANY else machinetext.HARDWARE if field in HARDWARE
-                    else machinetext.WORD)
-            if says and len(text) <= MAX_TEXT and not machinetext.unfit(text, kind):
+            if says and len(text) <= MAX_TEXT and not machinetext.unfit(text, KINDS.get(field, machinetext.WORD)):
                 return text
         self.dropped[field] += 1
         return None
@@ -124,6 +125,18 @@ def _as_written(value) -> str:
 def _blank(value) -> bool:
     """Whether a value declares nothing: absent, or left empty."""
     return value is None or value in ("", [], {}) or isinstance(value, str) and not value.strip()
+
+
+def _absent(value) -> bool:
+    """Whether a value says that there is no such thing, or says nothing: ``gpu: none``."""
+    return _blank(value) or value is False or isinstance(value, str) and value.strip().lower() in NOTHING
+
+
+class _Unread:
+    """A value the file holds (``of``) and the mapping cannot read: counted by :func:`closed`, never shown."""
+
+    def __init__(self, of=None):
+        self.of = of
 
 
 def _dict(value) -> dict:
@@ -186,53 +199,65 @@ def _paths(value) -> list[str]:
     return [p for p in (value if isinstance(value, list) else [value]) if isinstance(p, str) and p]
 
 
-def _values(node, path: str) -> list:
+def _values(node, path: str, unread: bool = False) -> list:
     """The values at a dotted path of ``node`` (``hardware.disks[].size``: one per item of the list ``disks``, or the
-    one of ``disks`` when it is written alone)."""
-    found = [node]
+    one of ``disks`` when it is written alone). ``unread``: with an :class:`_Unread` for each part of the path written
+    as a text or a list where the mapping goes further (``system: ubuntu 24.04`` for ``system.distro``)."""
+    found, lost = [node], []
     for part in path.split("."):
+        lost += [_Unread(v) for v in found if not isinstance(v, dict) and not _absent(v)]
         found = [v.get(part.removesuffix("[]")) for v in found if isinstance(v, dict)]
         if part.endswith("[]"):
             found = [x for v in found for x in (v if isinstance(v, list) else [v])]
-    return [v for v in found if v is not None]
+    return [v for v in found if v is not None] + (lost if unread else [])
 
 
 def _first(node, spec):
-    """What the first of the paths that declares something holds; a value left empty declares nothing."""
-    return next((v for p in _paths(spec) for v in _values(node, p) if not _blank(v)), None)
+    """What the first of the paths that declares something holds; a value left empty declares nothing, and one the
+    mapping cannot read gives way to a later path's."""
+    found = [v for p in _paths(spec) for v in _values(node, p, unread=True) if not _blank(v)]
+    return next((v for v in found if not isinstance(v, _Unread)), found[0] if found else None)
 
 
 def _all(node, spec) -> list:
-    """What every path declares, in their order, a list's items one by one."""
-    return [x for p in _paths(spec) for v in _values(node, p) for x in (v if isinstance(v, list) else [v])]
+    """What every path declares, in their order, a list's items one by one; a value two paths cannot read, once."""
+    out = []
+    for path in _paths(spec):
+        before = [v.of for v in out if isinstance(v, _Unread)]
+        out += [x for v in _values(node, path, unread=True) for x in (v if isinstance(v, list) else [v])
+                if not (isinstance(x, _Unread) and any(x.of is of for of in before))]
+    return out
 
 
 def _cards(node, spec) -> list:
     """The graphics cards at the first path that gives any: each a mapping, or a text, its name."""
-    return next(filter(None, ([g for g in _all(node, p) if not _blank(g)] for p in _paths(spec))), [])
+    found = [[g for g in _all(node, p) if not _absent(g)] for p in _paths(spec)]
+    read = [cards for cards in found if any(not isinstance(g, _Unread) for g in cards)]
+    return next(iter(read or [cards for cards in found if cards]), [])
 
 
 def _card(card, spec: dict) -> dict:
-    """One card as the mapping reads it, :data:`UNREAD` when it holds something and the mapping finds nothing."""
+    """One card as the mapping reads it; a card that holds something in which the mapping finds nothing is counted."""
     if not isinstance(card, dict):
         return {"name": card}
     out = {"vendor": _first(card, spec.get("vendor")), "name": _first(card, spec.get("name")),
            "vram_bytes": _size(_first(card, spec.get("vram")), spec.get("unit", "B"))}
-    return out if any(v is not None for v in out.values()) else {"name": UNREAD}
+    return out if any(v is not None for v in out.values()) else {"name": _Unread(card)}
 
 
 def _sizes(node, spec) -> list:
     """What every path of the disks declares, one size per disk; a disk of a list (``disks[].size``) that gives none
-    is :data:`UNREAD`, never a disk less."""
+    is counted, never one less, and a value two paths cannot read counts once."""
     out = []
     for path in _paths(spec):
         disks, each, size = path.rpartition("[]")
-        if not each:
-            out += _all(node, path)
-            continue
-        for disk in _values(node, f"{disks}[]"):
-            if not _blank(disk):
-                out += (_all(disk, size.removeprefix(".")) if size else [disk]) or [UNREAD]
+        found = _values(node, f"{disks}[]", unread=True) if each else _all(node, path)
+        if each:
+            found = [x for d in found if not _absent(d) for x in (
+                [d] if isinstance(d, _Unread) or not size else _all(d, size.removeprefix(".")) or [_Unread(d)])]
+        before = [v.of for v in out if isinstance(v, _Unread)]
+        out += [v for v in found
+                if not _absent(v) and not (isinstance(v, _Unread) and any(v.of is of for of in before))]
     return out
 
 
@@ -304,8 +329,8 @@ def problems(pid: str, spec) -> list[str]:
     """What is wrong in ``inventory.providers.<pid>`` that the schema of config.json cannot say; [] when nothing is."""
     where = f"inventory.providers.{pid}"
     if not docjoin.NAME_RE.fullmatch(pid) or pid == LOCAL:
-        return [f"{where}: a provider's id names its pinned copy: lower-case letters, digits, - and _, and not {LOCAL}, "
-                "this machine's own probe"]
+        return [f"{where}: a provider's id names its pinned copy: lower-case letters, digits, - and _, and not "
+                f"{LOCAL}, this machine's own probe"]
     spec = _dict(spec)
     fields = spec.get("fields")
     read = _mapped(fields, "fields") + _mapped(spec.get("nodes"), "nodes")
@@ -408,7 +433,7 @@ def _silent(found: list[tuple[object, dict]], spec: dict) -> list[str]:
     there, whatever they say."""
     f, gpus = _dict(spec.get("fields")), _dict(_dict(spec.get("fields")).get("gpus"))
     nodes = [node for _, node in found]
-    cards = [g for node in nodes for g in _cards(node, gpus.get("each"))]
+    cards = [g for node in nodes for g in _cards(node, gpus.get("each")) if not isinstance(g, _Unread)]
     asked = [(x, nodes) for x in _mapped({k: v for k, v in f.items() if k != "gpus"}, "fields")]
     asked += [(x, nodes if x[0].endswith(".each") else cards) for x in _mapped(gpus, "fields.gpus")]
     heard = {field: False for (field, _), _ in asked}

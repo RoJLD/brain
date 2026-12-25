@@ -608,7 +608,7 @@ def test_a_size_is_read_in_the_unit_of_its_file(unit, size):
 
 def test_more_cores_than_any_machine_has_is_a_mistake_and_counts():
     dropped = Counter()
-    node = machines.closed({"name": "pear", "inventory": {"cpu": {"cores": machines.MAX_CORES + 1}}}, dropped)
+    node = machines.closed({"name": "pear", "inventory": {"cpu": {"cores": 5000}}}, dropped)
     assert node["inventory"]["cpu"]["cores"] is None and +dropped == {"cpu.cores": 1}
 
 
@@ -695,3 +695,75 @@ def test_local_is_this_machines_own_provider(lab):
 def test_doctor_counts_this_machine_once_by_its_own_name_too(lab):
     _pin(lab)
     assert tiers._inventory(lab[0], "PEAR")["nodes"] == ["PEAR", "plum", "fig"]
+
+
+# --- the last pass: what a careless file writes in two forms ----------------------------------------------------------
+
+def test_a_part_written_as_a_text_or_a_list_is_counted_never_nothing(lab):
+    """system: ubuntu 24.04 where the mapping reads system.distro: something is declared, and it is not read."""
+    copy = _of(lab, "version: 3\nmachines:\n"
+                    "  pear: {system: {flavour: ubuntu}, plan: {name: pear-2}, box: {make: Acme 5, ram: 32}}\n"
+                    "  plum: {system: ubuntu 24.04, plan: pear-3, box: Acme 5}\n"
+                    "  fig: {box: [{make: Acme 5, ram: 32}], plan: none, system: false, power: on}\n",
+               fields={k: SPEC["fields"][k] for k in ("model", "platform", "target", "disks")})
+    pear, plum, fig = copy["nodes"]
+    assert pear["model"] == "Acme 5" and plum["model"] is fig["model"] is None and fig["remote"] == []
+    assert copy["dropped"] == {"model": 2, "platform.os": 1, "platform.distro": 1, "platform.version": 1,
+                               "platform.arch": 1, "disks": 2, "target.name": 1, "target.when": 1, "target.roles": 1,
+                               "target.platform.os": 1, "target.platform.distro": 1, "target.platform.version": 1}
+
+
+def test_a_later_path_wins_over_one_that_cannot_be_read(lab):
+    fields = {"model": ["box.make", "chassis"], "roles": ["jobs[].name", "job"]}
+    copy = _of(lab, "version: 3\nmachines: {pear: {box: Acme, chassis: Acme 5, jobs: [{name: worker}, builder]}}\n",
+               fields=fields)
+    assert copy["nodes"][0]["model"] == "Acme 5" and copy["nodes"][0]["roles"] == ["worker"]
+    assert copy["dropped"] == {"roles": 1}
+
+
+@pytest.mark.parametrize("said", ["none", "no", "false", "~", "[]", "{}", "''", "n/a", "[none]", "'-'"])
+def test_a_card_or_a_disk_said_to_be_absent_is_none_and_counts_nothing(lab, said):
+    copy = _of(lab, f"version: 3\nmachines: {{pear: {{box: {{card: {said}, disks: {said}, capacity: {said}}}}}}}\n")
+    assert copy["nodes"][0]["inventory"]["gpus"] == copy["nodes"][0]["disks"] == [] and copy["dropped"] == {}
+
+
+def test_two_merges_in_one_mapping_both_merge_the_later_first(lab):
+    copy = _of(lab, "version: 3\nsite: &site {area: home, stage: live, kind: a}\nworker: &worker {kind: compute}\n"
+                    "more: &more {job: worker, area: attic}\nmachines:\n"
+                    "  pear:\n    <<: *site\n    <<: *worker\n    stage: staging\n"
+                    "  plum:\n    <<: [*site, *worker]\n    <<: *more\n")
+    pear, plum = copy["nodes"]
+    assert (pear["zone"], pear["family"], pear["lifecycle"]) == ("home", "compute", "staging")
+    assert (plum["zone"], plum["family"], plum["roles"]) == ("attic", "a", ["worker"])
+
+
+def test_a_list_may_name_its_machines_by_key_and_never_by_a_serial_number(lab):
+    copy = _of(lab, "version: 3\nmachines: [{key: pear, kind: compute}]\n", key="key")
+    assert [n["name"] for n in copy["nodes"]] == ["pear"]
+    lab[2]({"orchard": {**SPEC, "nodes": "by_serial"}})
+    assert "nodes: 'by_serial' names what never leaves" in _pin(lab)[1][0]
+
+
+def test_disks_may_be_a_list_of_sizes_at_the_end_of_a_path_with_two_lists(lab):
+    fields = {**SPEC["fields"], "disks": {"total": ["box.sizes[]", "box.bays[].disks[].size"], "unit": "GB"}}
+    copy = _of(lab, "version: 3\nmachines: {pear: {box: {sizes: [500, ''], bays: [{disks: [{size: 1}, {size: 2}]}, "
+                    "{disks: [{size: 3}]}]}}}\n", fields=fields)
+    assert [d["total_bytes"] // 10**9 for d in copy["nodes"][0]["disks"]] == [500, 1, 2, 3] and copy["dropped"] == {}
+
+
+def test_a_ref_or_a_file_git_cannot_be_given_is_refused_not_a_crash(lab):
+    assert _pin(lab, ref="ma\0in")[0] is None
+    lab[2]({"orchard": {**SPEC, "file": "site/\0x"}})
+    assert "a path in the project's repository" in _pin(lab)[1][0]
+
+
+def test_a_copy_may_lack_a_part_and_holds_no_mapping_where_a_value_is_written(lab):
+    _pin(lab)
+    f = machines.copy_file("orchard")
+    good = json.loads(f.read_text(encoding="utf-8"))
+    del good["nodes"][0]["disks"]
+    f.write_text(json.dumps(good), encoding="utf-8")
+    assert _doc(lab)["providers"][0]["state"] == "pinned"
+    good["nodes"][0]["family"] = {"of": "pears"}
+    f.write_text(json.dumps(good), encoding="utf-8")
+    assert _doc(lab)["providers"][0]["state"] == "unreadable"

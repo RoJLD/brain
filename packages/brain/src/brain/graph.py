@@ -108,6 +108,16 @@ def load_yaml_written(text: str):
     text_tag = "tag:yaml.org,2002:str"
 
     class Loader(yamlio.LOADER):
+        def flatten_mapping(self, node):
+            """Two ``<<`` in one mapping are one merge, the later winning, whatever this PyYAML does of them."""
+            merges = [v for k, v in node.value if k.tag == "tag:yaml.org,2002:merge"]
+            if len(merges) > 1:
+                key = next(k for k, _ in node.value if k.tag == "tag:yaml.org,2002:merge")
+                every = [x for v in reversed(merges) for x in (v.value if isinstance(v, y.SequenceNode) else [v])]
+                node.value = [(key, y.SequenceNode("tag:yaml.org,2002:seq", every, key.start_mark, key.end_mark)),
+                              *((k, v) for k, v in node.value if k.tag != "tag:yaml.org,2002:merge")]
+            super().flatten_mapping(node)
+
         def construct_mapping(self, node, deep=False):
             if isinstance(node, y.MappingNode):
                 self.flatten_mapping(node)   # the merges first: << is no name

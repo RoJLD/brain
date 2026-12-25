@@ -9,7 +9,7 @@ import pytest
 
 from brain import machinetext as mt
 
-KINDS = (mt.WORD, mt.HARDWARE, mt.VERSION)
+KINDS = (mt.WORD, mt.HARDWARE, mt.SYSTEM, mt.VERSION)
 ADDRESSES = [
     # IPv4, whatever cuts it, its net, the start of a private one
     "192.0.2.17", "192[.]0[.]2[.]17", "nas 192[.]0[.]2[.]17", "192 0 2 17", "192+0+2+17", "host 192.0.2. 17",
@@ -24,9 +24,12 @@ ADDRESSES = [
     "nas.home", "db[.]example[.]net", "nas.(home)", "nas..home", "site.yaml", "/etc/x", "srv/cache", "ada@nas"]
 SAID = [
     "[port] 8080", "(port) 22", "port_22", "port22", "port number 22", "port no. 22", "port is 22", "port tcp 22", "tcp 22",
-    "ssh-8022", "[SN] QX7RT42", "service_tag QX7", "servicetag QX7", "asset-tag A1", "serial number is QX7",
+    "ssh-8022", "pve1 port 8006", "docker host nas1 port 2375", "proxmox 8 port 8006", "8 port number 8006",
+    "web1 ports 80 and 443", "port 3000 grafana", "port 22 management", "port 443 mail",
+    "PowerEdge R640 (port 443 mgmt)", "[SN] QX7RT42", "service_tag QX7", "servicetag QX7", "asset-tag A1",
+    "serial number is QX7",
     "numéro de série QX7", "s_n QX7", "(user) ada", "user_name ada", "utilisateur ada", "credentials ada", "[token] abc",
-    "(secret) open", "token-hunter2", "secret_hunter2", "psk open", "rootpassword open", "mot de passe open", "pin 1234"]
+    "(secret) open", "token-h4x0r2", "secret_h4x0r2", "psk open", "rootpassword open", "mot de passe open", "pin 1234"]
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -60,14 +63,18 @@ def test_a_token_is_refused_by_its_turns_and_a_long_name_is_not():
         kept += not mt.unfit("-".join("".join(rnd.choices(string.ascii_uppercase + string.digits, k=5)) for _ in range(4)))
     assert kept <= 8   # of 800: a random word may look like a name
     for name in ("kubernetesworker01", "k8scontrolplane01", "productionserver1", "gpu1-node-rack-east",
-                 "main-data-node-home"):
+                 "main-data-node-home", "prod-gpu01-rack2-lyon", "home-k3s1-node2-amd64", "rack1-node2-gpu3-east",
+                 "dell-r740-rack1-node2", "MacBookPro-2019-atelier", "ThinkPad-T14-ArchLinux", "token-server1",
+                 "secrets-vault01"):
         assert not mt.unfit(name), name
 
 
 @pytest.mark.parametrize("text", [
     "Advanced Micro Devices, Inc. [AMD/ATI]", "Navi 23 [Radeon RX 6600/6600 XT/6600M]",
     "Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M]", "Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]",
-    "GF117M [GeForce 610M/710M/810M/820M / GT 620M/625M/630M/720M]", "NVIDIA H100 80GB HBM3", "NVIDIA A100-80GB",
+    "NVIDIA-A100-SXM4-80GB", "Tesla-V100-SXM2-16GB", "CRS518-16XS-2XQ-RM", "CCR2216-1G-12XS-2XQ", "4-port 10Gbase-T",
+    "Intel X710 2-port 10GBASE-T", "8-port 10GE", "NVIDIA H100 80GB HBM3", "NVIDIA A100-80GB",
+    "GF117M [GeForce 610M/710M/810M/820M / GT 620M/625M/630M/720M]",
     "Xeon E3-1200 v2/3rd Gen Core processor Graphics Controller", "Intel(R) Xeon(R) W-1270 CPU @ 3.40GHz",
     "2× Intel Xeon E5-2680 v4", "Netgear 8-port GS308", "24-port 10G", "PowerEdge R640", "Xeon 8C/16T"])
 def test_the_hardware_a_real_inventory_writes_passes(text):
@@ -87,6 +94,20 @@ def test_a_version_passes(text):
     assert not mt.unfit(text, mt.VERSION)
 
 
+@pytest.mark.parametrize("text", [
+    "OPNsense 24.7.10_2", "openmediavault 7.4.10-1 (Sandworm)", "Proxmox VE 8.2.4 (6.8.8-2-pve)", "Linux 6.8.4-2-pve",
+    "Ubuntu 24.04.1 LTS (6.8.0-45-generic)", "Windows 10.0.19045", "macOS 10.15.7", "Rocky Linux 9.4 (Blue Onyx)"])
+def test_a_system_and_its_revision_pass_where_a_system_is_written(text):
+    assert not mt.unfit(text, mt.SYSTEM)
+    assert mt.unfit(f"{text} 192.0.2.17", mt.SYSTEM) and mt.unfit("photos 10.0.5", mt.SYSTEM)
+
+
+def test_a_long_run_of_capitals_with_a_digit_is_a_key():
+    rnd = random.Random(9)
+    kept = sum(not mt.unfit("".join(rnd.choices(string.ascii_uppercase + string.digits, k=16))) for _ in range(500))
+    assert kept <= 40   # one in twenty or so has no digit at all, or one at its end
+
+
 @pytest.mark.parametrize("text", ["user-portal", "login_node", "token-broker", "secret-store", "port-channel", "CPU & GPU",
                                   "serveur d'inférence", "http-10", "Mac mini M4", "macOS 10.15.7"])
 def test_the_roles_and_names_people_write_pass(text):
@@ -100,12 +121,13 @@ def test_no_text_takes_long_to_judge():
         start = time.perf_counter()
         for kind in KINDS:
             mt.unfit(text, kind)
-        assert time.perf_counter() - start < 0.5, text
+        assert time.perf_counter() - start < 0.2, text
 
 
 @pytest.mark.parametrize("path", [
     "hardware.serialnumber", "box.service_tag", "box.svctag", "box.svc_tag", "box.s_n", "box.sn1", "box.serno",
-    "numero_serie", "by_serial", "net.IPs", "net.externalIPs", "net.primaryIPv4", "net.ip4", "net.MACs", "net.MACAddress",
+    "numero_serie", "numero_de_serie", "numéro_de_série", "numeroDeSerie", "no_serie", "mot_de_passe", "by_serial",
+    "net.IPs", "net.externalIPs", "net.primaryIPv4", "net.ip4", "net.MACs", "net.MACAddress",
     "net.hwaddr", "net.UUIDs", "ciuser", "userid", "os.loginname", "snmp_community", "root_pw", "sshkey", "box.asset_id"])
 def test_a_path_named_after_what_never_leaves_is_refused(path):
     assert mt.unfit_path(path)
