@@ -441,6 +441,13 @@ half of its workers, then goes on one process. A run red on several processes ru
 of its own, and that run decides: a test that fails only beside others stops no train and names no culprit. The red
 answer stands when that run finds no test slot for half an hour, or does not answer.
 
+When the run is over and its lock released, it prints, for each pull request it merged, the three open items closest to
+its title and to those of the items it names, none of which it names (`brain.mergednear`): work delivered under another
+item's name stays open when nobody looks for it. They are read in the planning store of the project whose repo it is
+(its host's, else that of the brain that registers it). Without one on this machine, for a pull request of the planning
+repo itself, or when anything there fails, nothing is said and the run's answer is the same. A run an agent's session
+started shows no store nor item of the personal sphere. Close is not delivered: a reader checks, then closes.
+
 The merger never reverts main: that is the owner's call. Batches count per repo and base: two repos never mix, nor
 two bases of one repo.
 

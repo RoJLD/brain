@@ -6,8 +6,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .. import (config, crossstore, gestures, graph, milestones, priorities, projects, ranking, reads, schema,
-                 typologies)
+from .. import (config, crossstore, gestures, graph, milestones, neighbours, priorities, projects, ranking, reads,
+                schema, typologies)
 from ._common import _kv, _print_json, _project, _read_stores, _store
 
 ORDER = 20   # its place in brain --help's list of commands (brain.commands)
@@ -25,7 +25,9 @@ USAGE = """\
                  size, the writing session's judgement (S under ~0.3 h of active time, M ~0.8 h, L ~2 h, XL beyond: to
                  split); brain check warns on an open item written without one (brain.sizing); without --priority
                  (nor a priority_proposed prop), a WorkItem gets its priority proposed at zero token, not validated:
-                 props.priority_proposed, its reason and priority_proposed_by score (brain.ranking.propose)
+                 props.priority_proposed, its reason and priority_proposed_by score (brain.ranking.propose); an open
+                 WorkItem's three closest open items, by the rare words their titles share, are printed: a double is
+                 seen, never refused (brain.neighbours)
   brain item set ID key=value...   size=S|M|L|XL size_reason=... sizes an item (any case)
   brain item priority [ID... (--accept | --set P) | --all --accept | --recompute [--write] | --backfill [--write]]
                  [--by WHO] [--json]   the priorities proposed and not validated, ranked as brain next ranks (with
@@ -101,7 +103,7 @@ def cmd_item(args, root: Path) -> int:
             print(f"worktree: brain close {node['id']} --pr \"{last}\" --write removes the PR's merged worktree and "
                   "branch once it is merged (the item stays closed; cd out of the worktree first)")
     if args.item_cmd == "add" and args.type == "WorkItem":
-        _after_add(args, store, node)
+        _after_add(args, root, store, node)
     return 0
 
 
@@ -191,10 +193,12 @@ def cmd_clauses(args, root: Path) -> int:
     return 0
 
 
-def _after_add(args, store: Path, node: dict) -> None:
-    """A new WorkItem's hints: the line that sizes it when it has no size; then the milestone the signals suggest and
-    its priority, each written as a proposal when it was given none (brain.milestones.suggest, brain.priorities
-    .propose_new), after its edges are written."""
+def _after_add(args, root: Path, store: Path, node: dict) -> None:
+    """A new WorkItem's hints: the open items closest to it (brain.neighbours: is it already there?); the line that
+    sizes it when it has no size; then the milestone the signals suggest and its priority, each written as a proposal
+    when it was given none (brain.milestones.suggest, brain.priorities.propose_new), after its edges are written."""
+    for line in neighbours.of_new(store, node["id"], root):
+        print(line)
     props = node.get("props") or {}
     if not props.get("size"):
         print(f"size: none; give one (brain item set {node['id']} size=S|M|L|XL size_reason=...): S under ~0.3 h of "

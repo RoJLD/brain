@@ -728,6 +728,37 @@ release the brain pins (`engine.pin`): until a tag that holds the pull request i
 or in none, whose last prerequisite was met in the last 3 days (`brain.ready`); the alerts pass carries them at level
 info (source `ready`).
 
+**Open items that look finished** (`brain.deaditems`): `brain next` names them, in a wave or in none, and closes none.
+*Delivered, to close* (`--json`: `delivered`): the item waits for a release alone (`props.external_blocker`) and the
+pinned one holds the engine pull requests it records and every one its blocker names; or it has no blocker, is not
+`blocked` and every pull request of its `props.pr` is merged, in the engine or in a registered project's repo. The
+item's own pull request is the one its `props.pr`, `props.merged` or `props.merged_<date>` records: one that the blocker
+alone names is what it waits for, not its delivery. One doubt keeps an item out:
+
+- a word in one of these records, a `merged` prop beside `props.pr` too, besides references, dates, commits and
+  « merged » (« 1 of 3 », « then the docs »), a pull request there that did not arrive, or a `props.pr_2`; a `merged`
+  prop may also say « on <the owner>'s word », by a name of config.json's `identity`, and nothing around it;
+- a step in the blocker besides those from a merge to an install: one release awaited (« the engine release that carries
+  `<repo> #<n>` »), its tag, its pin PR, the install on each machine; a version later than the pin (the pin itself after
+  « next » or « after »), a day after the pinned tag's;
+- `props.needs`, `waiting_for`, `gate`, `after_external`, `external_note`, `every`, `start` or `scheduled`, a key that
+  starts with `left` or `open`, an open lot of `props.lots`, a standing debt item; `props.done` or `dropped` on an open
+  item, which was reopened on purpose;
+- a pending DDR, a prerequisite not met, an open item that is part of it, a claim another worker holds, a wait on the
+  owner said in prose only, as `brain check` warns of it;
+- a pull request taken out since (a line of a commit that says « revert », « back out » or « roll back » names it, its
+  merge commit or a commit of its branch), or whose repo is not known here (a bare `#12`).
+
+The line of a released item shows the start of its blocker: the install it asks for on each machine is not read, check
+it, then `brain item close`. *To look at* (`look_at`), as often wrong as right: a brainstorm whose answers are recorded
+(`props.decided*`), a parent whose `props.lots` lists items alone, all closed; `props.left` takes it off the list. An
+item only its owner closes (a life item) is in neither, nor, in an agent's session, an item of the personal sphere.
+
+**The closest open items at creation** (`brain.neighbours`): `brain item add`, and a lesson that becomes an item, print
+the three open work items whose titles share the rarest words with the new one's, so that a double is seen where it is
+born. Nothing is refused nor linked: most often the neighbour is a parent, a sibling or the next step. An agent's
+session is shown no title of the personal sphere, here and after a merge; when that cannot be told, nothing is said.
+
 **Ageing** (`brain.ageing`): in `brain next`, an open P2 or P3 item (its priority confirmed or proposed) climbs a
 quarter of a priority band for each full week of age beyond 14 days, one band at most (`GRACE_DAYS`, `PER_WEEK`,
 `CAP`). A P3 at the cap ranks among the P2s by its score; a P2 at the cap reaches the P1s' band and ranks after every

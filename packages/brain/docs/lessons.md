@@ -72,7 +72,8 @@ brain retro --wave 0.3.2
   item it led to is done; it turns regressed), files an item proposal: `wi-<slug>` for `les-<slug>`,
   `priority_proposed` P1, P2 or P3 by its severity, `led_to` from the lesson, the fix to choose in the order a script,
   a hook, a template, a rule last. An open item whose title is close to the lesson's (the same measure) is linked `led_to`
-  instead of a new one. The ideation board (an Idea node instead of an item) will take this over once it exists.
+  instead of a new one. When a new one is filed, the three open items closest to it are printed (`brain.neighbours`, as
+  `brain item add` does): that measure misses a twin said in other words. The ideation board (an Idea node instead of an item) will take this over once it exists.
 - **A catch.** `seen --caught` says the net stopped it before any harm: a guard refused the push, a check failed
   before the merge. It counts `caught` and `last_caught` apart and leaves `seen` and `last_seen` alone. It never turns
   the lesson regressed and never files a proposal. A catch is the fix working (wi-brain-merge-stale-main-3: two

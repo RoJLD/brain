@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import graph, lessons, projects
+from .. import graph, lessons, neighbours, projects
 from ._common import _project, _scope, _store, _whole
 
 ORDER = 410   # its place in brain --help's list of commands (brain.commands)
@@ -25,7 +25,8 @@ USAGE = """\
                  refused when it is close to a known lesson (brain lesson seen instead); a severe one nothing fixes
                  files its item proposal (priority_proposed)
   brain lesson seen ID (--from NODE | --pr "repo #N") [--caught]   one more occurrence; seen twice (once if severe)
-                 with no fix, or recurring after its fix (regressed), it files an item proposal led_to it; --caught:
+                 with no fix, or recurring after its fix (regressed), it files an item proposal led_to it and shows the
+                 three open items closest to it, as brain item add does (brain.neighbours); --caught:
                  the net (a guard's refusal, a failing check) stopped it first: counted apart, never a regression
   brain lesson rules [--all] [--repo NAME] [--top N] [--json]   the iron rules (Σ-NAME, Sigma-NAME) cited in each
                  registered repo's tracked Markdown, read only, with the lessons that restate them
@@ -53,6 +54,8 @@ def cmd_lesson(args, root: Path) -> int:
         print(f"brain: {exc}", file=sys.stderr)
         return 1
     _lesson_said(sub_cmd, out)
+    for line in neighbours.of_new(store, out["filed"], root) if out.get("filed") else []:
+        print(line)
     return 0
 
 
