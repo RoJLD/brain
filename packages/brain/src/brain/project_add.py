@@ -7,7 +7,12 @@
   registry's checkout (its main checkout when the registry is read from a worktree), the folder holding its graph
   store (``--store``, default ``notes/graph``);
 - ``--template T --dir DIR``: a new project's brain written by ``brain init DIR --template T --name NAME`` (its own
-  step, run and logged), then registered like ``--existing``.
+  step, run and logged), then registered like ``--existing``;
+- ``--tracked [--repo DIR]...``: a project whose tracking lives in this brain and whose code lives elsewhere
+  (wi-brain-tracking-in-brain): its folder ``projects/NAME/`` is written here, never over a file (``graph``, a new
+  store by ``research_graph init``, ``decisions.md`` and ``journal.md``), and its entry shares this brain's root
+  (``root: .``), declares that store, journal and decision log, and names each ``--repo`` under ``repos``. The code
+  repo holds no backlog, journal or decision: it can be opened without a second copy.
 
 When the brain has a notes home (``config.json`` ``knowledge``, or a ``kind: knowledge`` entry: brain.knowledge),
 the plan also writes the project's map there, ``maps/<name>.md`` (``scope: [name]``), never over a file
@@ -66,6 +71,12 @@ NAME = projectids.ID   # an id of the tree: kebab-case from a letter, 2 to 40 ch
 LOOSE_NAME = re.compile(r"[a-z][a-z0-9-]*\Z")
 STORE = projects.DEFAULTS["stores"][0]
 VIA = "project-add"
+TRACKED = "projects"   # with --tracked: the folder of this brain that holds each such project's tracking, by name
+JOURNAL = """# Journal
+
+One dated entry per working day, append-only: a past entry is never changed (`brain --project {name} journal add`).
+Decisions go to `{folder}/decisions.md` (`brain --project {name} adr new`), the work to `{folder}/graph`.
+"""
 
 
 class AddError(ValueError):
@@ -78,6 +89,7 @@ class Plan:
     registry: Path
     entry: dict
     init: list[str] | None = None     # brain init's step, with --template
+    tracked: str = ""                 # with --tracked: its folder in this brain, relative to it (projects/NAME)
     new_terms: list[str] | None = None   # what public.deny.repos gains, when public.deny_from_tree is on
     notes_home: Path | None = None    # the notes home the project's map goes to (brain.knowledge)
     notes: knowledge.Step | None = None   # its map there: write, or keep when there
@@ -215,6 +227,11 @@ def lifecycle_of(args, cat: typologies.Catalog | None = None, today: str | None 
     return lc
 
 
+def tracked_folder(name: str) -> str:
+    """Where a --tracked project's tracking lives in the brain that registers it, relative to it."""
+    return f"{TRACKED}/{name}"
+
+
 def entry_for(args, registry: Path, lifecycle: dict | None = None) -> dict:
     """The new entry from the options, keys in the registry's usual order."""
     e: dict = {}
@@ -222,6 +239,17 @@ def entry_for(args, registry: Path, lifecycle: dict | None = None) -> dict:
         if args.title:
             e["title"] = args.title
         e["access"] = "read"
+    elif getattr(args, "tracked", False):
+        folder = tracked_folder(args.name)
+        e["root"] = "."
+        if args.title:
+            e["title"] = args.title
+        e["stores"] = [f"{folder}/graph"]
+        e["journal"] = f"{folder}/journal.md"
+        e["decisions"] = f"{folder}/decisions.md"
+        repos = [relative_root(Path(r), registry) for r in getattr(args, "repos", None) or []]
+        if repos:
+            e["repos"] = repos
     else:
         folder = Path(args.existing or args.dir)
         e["root"] = relative_root(folder, registry)
@@ -329,8 +357,12 @@ def checked(registry: Path, name: str, entry: dict, cfg: config.Config) -> list[
 
 def _check_options(args) -> None:
     """The options' combinations: one way in, --dir with --template only, no store for a read-only project."""
-    if len([m for m in ("read", "existing", "template") if getattr(args, m)]) != 1:
-        raise AddError("one of --read, --existing DIR or --template T (with --dir DIR)")
+    if len([m for m in ("read", "existing", "template", "tracked") if getattr(args, m, None)]) != 1:
+        raise AddError("one of --read, --existing DIR, --template T (with --dir DIR) or --tracked (with --repo DIR)")
+    if getattr(args, "repos", None) and not getattr(args, "tracked", False):
+        raise AddError("--repo goes with --tracked (the code of a project whose tracking lives in this brain)")
+    if getattr(args, "tracked", False) and args.store:
+        raise AddError(f"--store: a tracked project's store is {tracked_folder(args.name)}/graph")
     if args.template and not args.dir:
         raise AddError("--template T writes a new project's brain: --dir DIR names its folder")
     if args.dir and not args.template:
@@ -350,6 +382,9 @@ def _check_qualification(args) -> None:
     if args.read and answered:
         raise AddError(f"{', '.join(answered)}: a read-only project's entry holds title, access, parent and classes "
                        "only (its own sessions qualify it)")
+    if getattr(args, "team", False) and getattr(args, "tracked", False):
+        raise AddError("--team goes with --template (a new brain is a team's); a tracked project is this brain's "
+                       "owner's")
     if getattr(args, "team", False) and not args.template:
         raise AddError("--team goes with --template (a new brain is a team's); an existing instance keeps the "
                        "identity.kind of its own config.json")
@@ -361,6 +396,14 @@ def _check_target(args, registry: Path) -> None:
     brain that registers it)."""
     if args.existing:
         _check_folder(Path(args.existing), Path(args.store).as_posix() if args.store else STORE, registry)
+    if getattr(args, "tracked", False):
+        there = registry.parent / tracked_folder(args.name)
+        if there.exists() and (not there.is_dir() or any(there.iterdir())):
+            raise AddError(f"--tracked: {there} holds files already (nothing is written over: an entry for a "
+                           "tracking that is there is an edit of the registry)")
+        for r in getattr(args, "repos", None) or []:
+            if _same(Path(r), registry.parent) or _inside(Path(r), registry.parent):
+                raise AddError(f"--repo {r}: inside this brain; --repo names the project's code, outside it")
     if args.template and Path(args.dir).exists() and any(Path(args.dir).iterdir()):
         raise AddError(f"--dir {args.dir}: not empty (--existing registers a folder that holds a brain)")
     if args.template and paths.pointer_root() is None:
@@ -386,10 +429,13 @@ def plan(args, registry: Path) -> Plan:
         if getattr(args, "team", False):
             init += ["--kind", "team"]
         terms = _template_terms(registry, args.name, entry, cfg)
+    elif getattr(args, "tracked", False):   # its store is written at --apply: the placement checked on a stand-in
+        terms = _template_terms(registry, args.name, entry, cfg)
     else:
         terms = checked(registry, args.name, entry, cfg)
     home, step, why = notes_step(args, cfg, registry)
-    return Plan(args.name, registry, entry, init, terms, home, step, why, who_of(args))
+    return Plan(args.name, registry, entry, init, tracked_folder(args.name) if getattr(args, "tracked", False) else "",
+                terms, home, step, why, who_of(args))
 
 
 def standards_stage(stage: str | None, cat: typologies.Catalog) -> str | None:
@@ -408,6 +454,8 @@ def who_of(args) -> str:
     if args.template:
         return "a team (brain init --kind team)" if getattr(args, "team", False) else \
             "a person (brain init's default; --team for a team)"
+    if getattr(args, "tracked", False):
+        return "this brain's owner (its tracking is in this brain)"
     if not args.existing:
         return ""
     f = Path(args.existing) / config.FILE
@@ -464,6 +512,11 @@ def render(p: Plan, apply: bool) -> list[str]:
     lines = [f"brain project add {p.name}: its entry in {p.registry}" + ("" if apply else " (plan: --apply writes it)")]
     if p.init:
         lines.append(f"  first: {' '.join(p.init)} --apply (a logged step: its own plan above)")
+    if p.tracked:
+        lines.append(f"  first: {p.tracked}/ in this brain, never over a file: graph (a new store, research_graph "
+                     "init), decisions.md, journal.md")
+        if not p.entry.get("repos"):
+            lines.append("  its code: no repo named (--repo DIR names one: repos, read by brain audit)")
     lines += ["  " + line for line in p.text().rstrip("\n").splitlines()]
     where = p.entry.get("parent", scopes.GLOBAL)
     lines.append(f"  in the scope tree: under {where}" + (f", class floor {p.entry['classes']['floor']}"
@@ -589,7 +642,9 @@ def words_of(args) -> list[str]:
         if value:
             w += [flag, str(value)]
     w += [x for k in getattr(args, "kinds", None) or [] for x in ("--kind", k)]
-    return (w + (["--read"] if args.read else []) + (["--team"] if getattr(args, "team", False) else [])
+    w += [x for r in getattr(args, "repos", None) or [] for x in ("--repo", str(r))]
+    return (w + (["--read"] if args.read else []) + (["--tracked"] if getattr(args, "tracked", False) else [])
+            + (["--team"] if getattr(args, "team", False) else [])
             + (["--no-notes"] if getattr(args, "no_notes", False) else []) + ["--apply"])
 
 
@@ -621,6 +676,8 @@ def main(args) -> int:
         return 0
     if p.init and not _init(p, args):
         return 2
+    if p.tracked and not _track(p):
+        return 2
     with this_brain(registry):
         try:
             write(p)
@@ -634,6 +691,35 @@ def main(args) -> int:
     if noted:
         print(noted)
     return 0
+
+
+def _track(p: Plan) -> bool:
+    """--tracked's folder written in this brain, then the entry checked against it: the store (research_graph init
+    with the project's layout: its views beside it, its own decision log, then this brain's default schema over the
+    one it wrote, as brain init does), then its journal. False when the store cannot be made or the entry then adds an
+    error to brain check (what is written stays: the line says so)."""
+    from . import init as init_mod
+    root = p.registry.parent
+    folder = root / p.tracked
+    with this_brain(p.registry):
+        owner = config.owner_of(root)
+        rc = graph.research_graph(root, folder / "graph", "--views", p.tracked, "--decisions",
+                                  f"{p.tracked}/decisions.md", "init", "--owner", " ".join(owner.split()))
+        if rc:
+            print(f"brain project add: research_graph init exited {rc} for {folder / 'graph'}: nothing registered")
+            return False
+        (folder / "graph" / "schema.yaml").write_text(init_mod.schema_text("default", owner), encoding="utf-8",
+                                                      newline="\n")
+        journal = folder / "journal.md"
+        if not journal.exists():
+            journal.write_text(JOURNAL.format(name=p.name, folder=p.tracked), encoding="utf-8", newline="\n")
+        try:
+            p.new_terms = checked(p.registry, p.name, p.entry, config.load(root))
+        except AddError as exc:
+            print(f"brain project add: {exc} ({folder} is written; fix what it names, then add the entry by an "
+                  "edit of the registry)")
+            return False
+    return True
 
 
 def _init(p: Plan, args) -> bool:
