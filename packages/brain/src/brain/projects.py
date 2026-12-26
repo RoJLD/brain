@@ -1406,7 +1406,7 @@ def _repo_only(entry) -> bool:
 def code_refs(store: Path) -> list[tuple[str, str]]:
     """(id, status) of each CodeRef node of a store, read from its node files."""
     out: list[tuple[str, str]] = []
-    for f in sorted((store / "nodes").glob("*.yaml")):
+    for f in graph.listing(store / "nodes", "*.yaml"):
         if "CodeRef" not in f.read_text(encoding="utf-8", errors="replace"):
             continue
         data = graph.load_yaml_file(f)
@@ -1419,7 +1419,7 @@ def code_refs(store: Path) -> list[tuple[str, str]]:
 def node_ids(store: Path) -> dict[str, str]:
     """The ids of a store's nodes, generated ones included, each with the name of the file that holds it."""
     out: dict[str, str] = {}
-    for f in sorted((store / "nodes").glob("*.yaml")):
+    for f in graph.listing(store / "nodes", "*.yaml"):
         data = graph.load_yaml_file(f)
         for n in data if isinstance(data, list) else []:
             if isinstance(n, dict) and n.get("id"):
