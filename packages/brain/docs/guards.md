@@ -1595,6 +1595,7 @@ from. Nothing in them is signed: a session that writes one gives itself a green 
 | `cache/governor.json`, `cache/governor-app.json` | the usage governor: its limits, the running sessions |
 | `cache/sessions-app.json` | the governor's streams, `brain handover check` (refused before this check too: the archive case) |
 | `cache/private-text.json` | the egress guard: the passages of a private repo |
+| `cache/private-ids.json` | the egress guard and the public commit guard: which nodes files hold a private id or title |
 | `cache/yaml/`, `cache/index/` | the engine's commands: the parsed registry, graph and records, `brain check --public` and the gate's among them |
 
 **Refused**: a tool edit of one; a shell call (Bash, PowerShell, Monitor, the Terminal panel) that writes, moves, removes or links
@@ -1818,7 +1819,10 @@ call), the scheduled tasks (the owner guard's), plus the globs of `guards.egress
 - an id of the personal graph or an ADR's title (`brain.privateids`, as `brain check --public` reads them: an ADR's
   or a DDR's id whatever its project but one of a store pushed with the public repo (a public brain's own
   `notes/graph`, whose decisions are public already), any other id of a project that is not the first public repo's own, so the
-  engine's published ids pass);
+  engine's published ids pass). The guard asks `<BRAIN_HOME>/cache/private-ids.json` first: the hashes of each nodes
+  file's private ids and titles (never the words), read again for a file whose mtime or size changed. It can only
+  answer "none here": a text that may hold one is judged by the whole index, as is every text when the cache cannot
+  be read;
 - a passage of 8 words copied from the owner's rules or notes (`brain.privatetext`'s hashed index, kept in
   `<BRAIN_HOME>/cache/private-text.json`);
 - a file sent whose store's class keeps it from the `third-party` exit (`brain.classes`: `private` without `to:

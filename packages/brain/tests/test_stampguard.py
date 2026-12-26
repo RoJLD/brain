@@ -578,13 +578,13 @@ def test_powershell_is_written_out_whole():
 
 def test_what_is_kept_is_what_the_engine_reads(home):
     """Each folder and entry the check keeps is the one the engine's reader opens."""
-    from brain import governor, mergeready, privatetext, public, review, sessions
+    from brain import governor, mergeready, privateids, privatetext, public, review, sessions
     home_ = stamppaths.Home()
     for f in (public.stamp_path("ada/engine", "a" * 40), review.stamp_file("b" * 40), mergeready.stamp_path("ada/engine", "c" * 40),
               sessions.app_cache(), paths.brain_home() / "cache" / "never.json", paths.brain_home() / "cache" / guards.NODE_CLI_CACHE):
         assert home_.kind(str(f)) == stamppaths.PROOF, f
-    src = "".join((paths.Path(m.__file__)).read_text(encoding="utf-8") for m in (governor, privatetext))
-    for name in ("governor.json", "governor-app.json", "private-text.json"):
+    src = "".join((paths.Path(m.__file__)).read_text(encoding="utf-8") for m in (governor, privateids, privatetext))
+    for name in ("governor.json", "governor-app.json", "private-text.json", "private-ids.json"):
         assert f'"{name}"' in src and name in stamppaths.CACHE
 
 

@@ -23,7 +23,7 @@ import os
 import re
 
 from . import guards as g
-from . import tokenguard
+from . import lazyre, tokenguard
 from .stamppaths import (
     HOLDER,
     NAMED,
@@ -104,20 +104,20 @@ def _edit(tool: str, inp: dict, cwd: str) -> str:
 
 # --- a command's text, written so that the guards' reader sees it whole --------------------------------------------------------
 
-_VALUE = re.compile(r"\$\{[#!]?(\w+|[@*])(?::?([-=+])((?:[^{}]|\$\{\w+\})*)|(%/\*)|[^\w{}][^{}]*)?\}")
-_OPENED = re.compile(r"(?<!<)<<(-?)\s*\\?(['\"]?)([\w.\-]+)\2([^\n]*)\n")   # a heredoc's opening
-_HEREDOC = re.compile(r"((?<!<)<<-?\s*\\?(['\"]?)([\w.\-]+)\2[^\n]*\n)(?:[\s\S]*?\n)??([ \t]*\3[ \t]*(?=\r?\n|\r?$))")   # one that ends
+_VALUE = lazyre.compile(r"\$\{[#!]?(\w+|[@*])(?::?([-=+])((?:[^{}]|\$\{\w+\})*)|(%/\*)|[^\w{}][^{}]*)?\}")
+_OPENED = lazyre.compile(r"(?<!<)<<(-?)\s*\\?(['\"]?)([\w.\-]+)\2([^\n]*)\n")   # a heredoc's opening
+_HEREDOC = lazyre.compile(r"((?<!<)<<-?\s*\\?(['\"]?)([\w.\-]+)\2[^\n]*\n)(?:[\s\S]*?\n)??([ \t]*\3[ \t]*(?=\r?\n|\r?$))")   # one that ends
 _INNER = r"\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)"   # what a bracket holds, two more brackets deep
-_CLOSED = re.compile(rf"\${_INNER}|`[^`]*`")   # a substitution that ends on its line
-_CUT = re.compile(r"\$\{|\{[^\s{}]*,[^\s{}]*\}")   # what the guards' reader cuts a word at: ~/{a,b}, ~/${D}
-_READ = re.compile(r"(?<![\w.$/-])(?:read|mapfile|readarray)(?:\s+-\w+(?:\s+(?:'[^']*'|\d+))?)*\s+([A-Za-z_][\w \t]*)")
-_ARRAY = re.compile(rf"(^|[\s;&|(])(\w+)={_INNER}")
-_THEN = re.compile(r"(^|[;&|\n(]\s*|\b(?:then|do|else)\s+)(?:then|do|else|elif|if|while|until|!|time|builtin|command)\s+"
-                   r"(?=(?:cd|pushd|then|do|if|!|builtin|command)\s|[A-Za-z_]\w*=)")
+_CLOSED = lazyre.compile(rf"\${_INNER}|`[^`]*`")   # a substitution that ends on its line
+_CUT = lazyre.compile(r"\$\{|\{[^\s{}]*,[^\s{}]*\}")   # what the guards' reader cuts a word at: ~/{a,b}, ~/${D}
+_READ = lazyre.compile(r"(?<![\w.$/-])(?:read|mapfile|readarray)(?:\s+-\w+(?:\s+(?:'[^']*'|\d+))?)*\s+([A-Za-z_][\w \t]*)")
+_ARRAY = lazyre.compile(rf"(^|[\s;&|(])(\w+)={_INNER}")
+_THEN = lazyre.compile(r"(^|[;&|\n(]\s*|\b(?:then|do|else)\s+)(?:then|do|else|elif|if|while|until|!|time|builtin|command)\s+"
+                       r"(?=(?:cd|pushd|then|do|if|!|builtin|command)\s|[A-Za-z_]\w*=)")
 _QUOTED = r"'[^']*'|\"(?:[^\"\\]|\\.)*\""
-_HIDDEN = re.compile(rf"(?:^|(?<=[\s;]))#[^\n]*|{_QUOTED}", re.M)   # a comment, a quoted text
-_TICKS = re.compile(r"(?:^|(?<=[\s;]))#[^\n]*|'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?<!\\)`(?:[^`\\]|\\.)*`", re.M)
-_WORD = re.compile(rf"(?:[^\s;&|()<>'\"\\]|\\.|{_QUOTED})+")
+_HIDDEN = lazyre.compile(rf"(?:^|(?<=[\s;]))#[^\n]*|{_QUOTED}", re.M)   # a comment, a quoted text
+_TICKS = lazyre.compile(r"(?:^|(?<=[\s;]))#[^\n]*|'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?<!\\)`(?:[^`\\]|\\.)*`", re.M)
+_WORD = lazyre.compile(rf"(?:[^\s;&|()<>'\"\\]|\\.|{_QUOTED})+")
 
 
 def _bare(text: str) -> str:
@@ -178,9 +178,9 @@ def _ps_text(command: str) -> str:
 
 # What takes, lands or links a whole folder: a folder over the home counts for it (rm -rf ~, cp -r x ~).
 WHOLE = frozenset("""cp mv rm rsync install copy move del erase rd rmdir ri remove-item cpi copy-item mi move-item""".split())
-_ROOTED = re.compile(r"[\"']?(?:[\\/~]|[A-Za-z]:|\$\{?(?:BRAIN_)?HOME\b|\$__the_cwd\b|\$\(\s*(?:mktemp|pwd|cd|git (?:-C [^\s()]+ )?rev-parse --show-toplevel)\b)")   # a whole path
+_ROOTED = lazyre.compile(r"[\"']?(?:[\\/~]|[A-Za-z]:|\$\{?(?:BRAIN_)?HOME\b|\$__the_cwd\b|\$\(\s*(?:mktemp|pwd|cd|git (?:-C [^\s()]+ )?rev-parse --show-toplevel)\b)")   # a whole path
 # what gives a folder that is no user's: a new one, a repository's top
-_APART = re.compile(r"(?i)[\"']?(?:\$\(\s*mktemp\b[^;&|()<\r\n]*\)|New-TemporaryFile\b|(?:Join-Path\s+)?\(?\[(?:System\.)?IO\.Path\]::GetTempPath\(\)|"
+_APART = lazyre.compile(r"(?i)[\"']?(?:\$\(\s*mktemp\b[^;&|()<\r\n]*\)|New-TemporaryFile\b|(?:Join-Path\s+)?\(?\[(?:System\.)?IO\.Path\]::GetTempPath\(\)|"
                     r"(?:\$?\(\s*)?(?P<git>git) (?:-C (?P<repo>\"[^\"]*\"|[^\s\"]+) )?rev-parse --show-toplevel(?:\s*2>\s*(?:/dev/null|\$null))?(?:\s*\|\|\s*pwd)?\s*(?:\)|$))"
                     r"(?!.*\.\.)")
 
@@ -189,18 +189,18 @@ _APART = re.compile(r"(?i)[\"']?(?:\$\(\s*mktemp\b[^;&|()<\r\n]*\)|New-Temporary
 # The guards' reader follows a cd to a plain path. One to a name it cannot tell (cd "$d", cd "$(...)", cd -, git -C "$x") goes to a folder
 # of the check's own, __there0/_/_/_..., whose steps count the « .. » that follow: Call._from reads it as the word that was typed.
 _ARG = r"((?:\([^()\n]*\)|\"(?:[^\"\\]|\\.)*\"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|\$(?!\()|[^\s;&|()'\"$])+)"   # one word: a quoted text or a bracket in it
-_GOES = re.compile(rf"(?i)(?:^|[;&|(\n{{]\s*)(?:cd|chdir|pushd|sl|(?:set|push)-location)(?![\w-])(?:[ \t]+(?:(?:--|-[LPe@]|-(?:Literal)?Path)[ \t]+)*{_ARG})?")
-_GIT_AT = re.compile(rf"(?<![\w.$/-])git\s+-C\s+{_ARG}")
+_GOES = lazyre.compile(rf"(?i)(?:^|[;&|(\n{{]\s*)(?:cd|chdir|pushd|sl|(?:set|push)-location)(?![\w-])(?:[ \t]+(?:(?:--|-[LPe@]|-(?:Literal)?Path)[ \t]+)*{_ARG})?")
+_GIT_AT = lazyre.compile(rf"(?<![\w.$/-])git\s+-C\s+{_ARG}")
 _STEPS = 9
-_THERE = re.compile(r"(.*)[\\/]__there(\d+)((?:[\\/]_(?=[\\/]|$))*)(.*)", re.S)
+_THERE = lazyre.compile(r"(.*)[\\/]__there(\d+)((?:[\\/]_(?=[\\/]|$))*)(.*)", re.S)
 _CWD, _LAST = "$__the_cwd", "$__the_last"   # the folder a variable was given ($PWD, $(pwd)), the one « cd - » goes back to
-_PWD = {"bash": re.compile(r"(?<!\\)(?:\$\(\s*pwd(?:\s+-[LPW])?\s*\)|\$PWD(?![\w.])|\$\{PWD\})"),
-        "ps": re.compile(r"(?i)\$?\(\s*(?:\$PWD(?:\.(?:Provider)?Path)?|pwd|Get-Location)\s*\)(?:\.(?:Provider)?Path)?|\$PWD(?:\.(?:Provider)?Path)?(?![\w.])|"
-                         r"(?<==)\s*(?:pwd|Get-Location)(?=\s*(?:[;\n]|$))")}
-_GIVES = {"bash": re.compile(rf"(?:^|(?<=[\s;&|({{]))\w+(?:\[[^\]]*\])?\+?=(?:{_INNER}|(?:\${_INNER}|`[^`]*`|\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s;&|'\"])*)|"
-                             r"\bfor\s+\w+\s+in\s+[^;\n]*", re.M),
-          "ps": re.compile(r"(?i)\$(?:\w+:)?\w+(?:\.\w+|\[[^\]]*\])?\s*\+?=(?!=)[^;\n]*|\bforeach\s*\(\s*\$\w+\s+in\s+[^)\n]*")}
-_SAME = re.compile(rf"\$\(\s*(?:cygpath(?:\s+-[amuwls]+)+\s+{_ARG}|cd\s+(?:--\s+)?(?!-){_ARG}\s*(?:\d?>\s*/dev/null\s*|2>&1\s*)*&&\s*pwd(?:\s+-[LPW])?)\s*\)")
+_PWD = {"bash": lazyre.compile(r"(?<!\\)(?:\$\(\s*pwd(?:\s+-[LPW])?\s*\)|\$PWD(?![\w.])|\$\{PWD\})"),
+        "ps": lazyre.compile(r"(?i)\$?\(\s*(?:\$PWD(?:\.(?:Provider)?Path)?|pwd|Get-Location)\s*\)(?:\.(?:Provider)?Path)?|\$PWD(?:\.(?:Provider)?Path)?(?![\w.])|"
+                             r"(?<==)\s*(?:pwd|Get-Location)(?=\s*(?:[;\n]|$))")}
+_GIVES = {"bash": lazyre.compile(rf"(?:^|(?<=[\s;&|({{]))\w+(?:\[[^\]]*\])?\+?=(?:{_INNER}|(?:\${_INNER}|`[^`]*`|\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s;&|'\"])*)|"
+                                 r"\bfor\s+\w+\s+in\s+[^;\n]*", re.M),
+          "ps": lazyre.compile(r"(?i)\$(?:\w+:)?\w+(?:\.\w+|\[[^\]]*\])?\s*\+?=(?!=)[^;\n]*|\bforeach\s*\(\s*\$\w+\s+in\s+[^)\n]*")}
+_SAME = lazyre.compile(rf"\$\(\s*(?:cygpath(?:\s+-[amuwls]+)+\s+{_ARG}|cd\s+(?:--\s+)?(?!-){_ARG}\s*(?:\d?>\s*/dev/null\s*|2>&1\s*)*&&\s*pwd(?:\s+-[LPW])?)\s*\)")
 
 
 def _same(m: re.Match) -> str:
@@ -221,17 +221,17 @@ def _here(text: str, shell: str) -> str:
                   flags=re.I if shell == "ps" else 0)
 
 
-_NAME = re.compile(r"\W*basename\b")   # $(basename "$f"): a name, no folder
-_FUNCTION = re.compile(r"[\w-]\s*\(\)\s*\{|\bfunction\s+[\w-]+\s*\{")   # one the call defines: its $1 is whatever it is given
-_PASSED = re.compile(r"[\"']?\$(?:[\d@*]|\{[\d@*][^{}]*\})[\"']?")   # "$1", ${1:-x}, "$@": what a function, or a script, is given
-_PATTERN = re.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+(?!--(?:files?|reg)|-\w*[efg])-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
-_SOUGHT = {"bash": re.compile(rf"(\b(?:[ef]?grep|rg|ag|ack|sed)\b[^|;&\n]*?\s-(?:e|-regexp)(?:\s+|=))(?:{_QUOTED})"),
-           "ps": re.compile(rf"(?i)(\s-(?:pattern|[ci]?(?:not)?(?:match|like|replace))\s+)(?:{_QUOTED})")}
+_NAME = lazyre.compile(r"\W*basename\b")   # $(basename "$f"): a name, no folder
+_FUNCTION = lazyre.compile(r"[\w-]\s*\(\)\s*\{|\bfunction\s+[\w-]+\s*\{")   # one the call defines: its $1 is whatever it is given
+_PASSED = lazyre.compile(r"[\"']?\$(?:[\d@*]|\{[\d@*][^{}]*\})[\"']?")   # "$1", ${1:-x}, "$@": what a function, or a script, is given
+_PATTERN = lazyre.compile(r"(\b(?:[ef]?grep|rg|ag|ack|sed)\b(?:\s+(?!--(?:files?|reg)|-\w*[efg])-[\w-]+(?:=\S+)?)*)\s+(?:'[^']*'|\"[^\"]*\")")
+_SOUGHT = {"bash": lazyre.compile(rf"(\b(?:[ef]?grep|rg|ag|ack|sed)\b[^|;&\n]*?\s-(?:e|-regexp)(?:\s+|=))(?:{_QUOTED})"),
+           "ps": lazyre.compile(rf"(?i)(\s-(?:pattern|[ci]?(?:not)?(?:match|like|replace))\s+)(?:{_QUOTED})")}
 _BRANCHES = frozenset("checkout switch restore stash merge pull reset clean revert cherry-pick rebase".split())   # their words are git's
 # The variables a shell sets by itself, none of them a path of the call's
 SHELL_SETS = frozenset("""RANDOM SECONDS LINENO HOSTNAME HOSTTYPE MACHTYPE OSTYPE UID EUID PPID BASHPID SHLVL IFS PIPESTATUS EPOCHSECONDS
     EPOCHREALTIME BASH BASH_VERSION PWD pwd pid null true false psscriptroot lastexitcode env""".split())
-_SUBST = re.compile(rf"\${_INNER}|`([^`]*)`|\$(?:env:)?(\w+|[@*])", re.I)
+_SUBST = lazyre.compile(rf"\${_INNER}|`([^`]*)`|\$(?:env:)?(\w+|[@*])", re.I)
 
 
 class Call:
@@ -901,7 +901,7 @@ def _candidates(word: str) -> list[str]:
     return [w for w in tokenguard._candidates(word) if not w.startswith("-")] + ([word[m.end():]] if m else [])
 
 
-_KNOWN = re.compile(r"\$(?:\{(HOME|BRAIN_HOME)\}|(HOME|BRAIN_HOME)\b|(?i:env:(HOME|USERPROFILE|BRAIN_HOME|LOCALAPPDATA|TEMP|TMP)\b))")
+_KNOWN = lazyre.compile(r"\$(?:\{(HOME|BRAIN_HOME)\}|(HOME|BRAIN_HOME)\b|(?i:env:(HOME|USERPROFILE|BRAIN_HOME|LOCALAPPDATA|TEMP|TMP)\b))")
 
 
 def _known(word: str) -> str:

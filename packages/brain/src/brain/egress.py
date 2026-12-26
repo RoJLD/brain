@@ -142,7 +142,7 @@ class Finder:
         if self._ids is None:
             from . import privateids, public
             slug = (public.public_repos(self.cfg) or [""])[0]
-            self._ids = privateids.index(self.cfg.root, slug)
+            self._ids = privateids.quick(self.cfg.root, slug)
         return self._ids
 
     def windows(self) -> dict:

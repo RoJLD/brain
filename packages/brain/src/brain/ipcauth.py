@@ -13,10 +13,8 @@ request whose ``Host`` or ``Origin`` names another host (a page in a browser can
 
 from __future__ import annotations
 
-import hmac
 import ipaddress
 import os
-import secrets
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -64,6 +62,7 @@ def init() -> tuple[Path, bool]:
     tmp = f.with_name(f.name + ".new")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        import secrets
         fh.write(secrets.token_urlsafe(32) + "\n")
     os.replace(tmp, f)
     return f, True
@@ -76,6 +75,7 @@ def authorized(header: str | None, token: str) -> bool:
     scheme, _, value = header.strip().partition(" ")
     if scheme.lower() != "bearer":
         return False
+    import hmac
     return hmac.compare_digest(value.strip().encode("utf-8"), token.encode("utf-8"))
 
 

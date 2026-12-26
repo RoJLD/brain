@@ -28,7 +28,7 @@ import re
 import shlex
 from pathlib import Path
 
-from . import config, floor, floorenv, floorpwsh, paths
+from . import config, floor, floorenv, floorpwsh, lazyre, paths
 from . import guards as g
 
 TAIL = ("; that breaks the locked floor (no push to main or master, no force-push: merge by a pull request; the "
@@ -42,10 +42,10 @@ OPAQUE_XARGS = {"git", "claude", "reg", "setx", *REMOVERS, *MOVERS, *COPIERS, *E
                 "env", "bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd"}   # an environment or a shell
                 # from its input: `echo 'BRAIN_GUARD_ALLOW=floor claude' | xargs env` (round 3)
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd"}
-PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-ROBOCOPY_OPT = re.compile(r"/[A-Za-z]+(?::\S*)?")
+PLAIN = lazyre.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+ROBOCOPY_OPT = lazyre.compile(r"/[A-Za-z]+(?::\S*)?")
 DEST_OPTS = ("-t", "--target-directory", "-destination", "-dest", "-des")   # a mover's or a copier's target
-REGISTRY_ENV = re.compile(
+REGISTRY_ENV = lazyre.compile(
     r"(?i)(?:\b(?:set-itemproperty|new-itemproperty|remove-itemproperty|rename-itemproperty|clear-itemproperty|sp|rp|"
     r"set-item|new-item)\b[^;|\n]*(?:HKCU|HKEY_CURRENT_USER|HKLM|HKEY_LOCAL_MACHINE)[:\\/]+(?:[^;|\n]*[\\/])?"
     r"Environment\b|\breg(?:\.exe)?\s+(?:add|delete|copy)\b[^;|\n]*Environment\b|"
@@ -64,9 +64,9 @@ _under = floorenv.under   # whether a path is a folder or inside it (both as _re
 
 
 # Claude Code's settings files: the floor refuses any change of them but a Write or an Edit (judged on what it leaves).
-SETTINGS = re.compile(r"(?i)(?:^|[\\/])(?:\.claude[\\/]settings(?:\.local)?\.json|managed-settings\.json)$")
+SETTINGS = lazyre.compile(r"(?i)(?:^|[\\/])(?:\.claude[\\/]settings(?:\.local)?\.json|managed-settings\.json)$")
 # The files Python runs at its start from any folder on its path: kept wherever they are written.
-STARTUP = re.compile(r"(?i)(?:^|[\\/])(?:sitecustomize|usercustomize)\.py$|\.pth$")
+STARTUP = lazyre.compile(r"(?i)(?:^|[\\/])(?:sitecustomize|usercustomize)\.py$|\.pth$")
 
 
 def _interpreters(home: Path) -> list[str]:
@@ -206,8 +206,8 @@ def _shell(cmds, sub: str, command: str, kept: Kept) -> str | None:
 # take prose: only there is a quoted string holding a space taken out before the environment is read (_code).
 PROSE_CMDS = {"echo", "printf", "write-output", "write-host", "write", "say"}
 # Per program, its options whose value is prose (round 6: -t and -b were prose for any command, declare -x -t too).
-PROSE_OPTS = {"git": re.compile(r"(?:^|\s)(?:-m|--message)\s*=?\s*$"),
-              "gh": re.compile(r"(?:^|\s)(?:-m|--message|-b|--body|-t|--title|-n|--notes)\s*=?\s*$")}
+PROSE_OPTS = {"git": lazyre.compile(r"(?:^|\s)(?:-m|--message)\s*=?\s*$"),
+              "gh": lazyre.compile(r"(?:^|\s)(?:-m|--message|-b|--body|-t|--title|-n|--notes)\s*=?\s*$")}
 
 
 def _code(command: str) -> str:
@@ -227,22 +227,22 @@ def _code(command: str) -> str:
 
 
 # eval of these programs' own output (eval "$(ssh-agent -s)") prints only assignments the floor reads the shape of.
-EVAL_OK = re.compile(r"^\$\((?:ssh-agent|dircolors|brew\s+shellenv|pyenv\s+init|direnv\s+hook|starship\s+init)\b")
+EVAL_OK = lazyre.compile(r"^\$\((?:ssh-agent|dircolors|brew\s+shellenv|pyenv\s+init|direnv\s+hook|starship\s+init)\b")
 # What Start-Process may run while the floor is on with arguments it cannot read: not git, a shell nor what writes the
 # environment or the registry.
 START_RISKY = {"git", "claude", "reg", "setx", "wmic", "robocopy", *SHELLS}
 # A shell function the call defines, whatever its body (round 6: a subshell body, ( ... ), was not read): function
 # NAME, or NAME ( ) before a compound command ({, (, ((, [[, if, for, while, until, case, select).
-FUNCTION = re.compile(r"(?:^|[;&|\s])(?:function\s+[\w.-]+|[\w.-]+\s*\(\s*\)\s*(?:\{|\(|\[\[|"
+FUNCTION = lazyre.compile(r"(?:^|[;&|\s])(?:function\s+[\w.-]+|[\w.-]+\s*\(\s*\)\s*(?:\{|\(|\[\[|"
                       r"(?:if|for|while|until|case|select)\b))|"
                       # round 7: PowerShell's ${function:f} = {...}, and the function: drive (Set-Item, New-Item)
                       r"(?i:\$\{function:|\b(?:set-item|si|new-item|ni|set-content|sc|add-content|ac)\s+(?:-path\s+)?['\"]?function:)")
 # An alias the call defines or turns on (round 6: alias c=cp, then c, was read as a program c): bash's alias and
 # shopt -s expand_aliases, PowerShell's Set-Alias and New-Alias; round 7: BASH_ALIASES[...]=, set -o posix (POSIX mode
 # expands aliases), the alias: drive (Set-Item, New-Item).
-ALIAS = re.compile(r"(?:^|[;&|\s(])(?:alias\s+[^\s=;&|]+=|shopt\s+(?:-\w+\s+)*expand_aliases\b|"
-                   r"(?i:(?:set-alias|new-alias|sal|nal)\s))|\bBASH_ALIASES\s*\[|\bset\s+(?:-\w+\s+)*-o\s+posix\b|"
-                   r"(?i:\b(?:set-item|si|new-item|ni|set-content|sc|add-content|ac)\s+(?:-path\s+)?['\"]?alias:)")
+ALIAS = lazyre.compile(r"(?:^|[;&|\s(])(?:alias\s+[^\s=;&|]+=|shopt\s+(?:-\w+\s+)*expand_aliases\b|"
+                       r"(?i:(?:set-alias|new-alias|sal|nal)\s))|\bBASH_ALIASES\s*\[|\bset\s+(?:-\w+\s+)*-o\s+posix\b|"
+                       r"(?i:\b(?:set-item|si|new-item|ni|set-content|sc|add-content|ac)\s+(?:-path\s+)?['\"]?alias:)")
 
 
 def _opaque(cmds, acts, command: str = "") -> str | None:
@@ -729,10 +729,10 @@ def _config_refusal(words: list[str], sub: str, args: list[str]) -> str:
 
 
 # The transports whose URL runs a program (ext::, fd::; protocol.<name>.allow is a key of floor.PUSH_KEYS).
-TRANSPORTS = re.compile(r"(?i)^(?:[\w.+-]*=)?(?:ext|fd)::")
+TRANSPORTS = lazyre.compile(r"(?i)^(?:[\w.+-]*=)?(?:ext|fd)::")
 # floor.GIT_RUNNING_OPTS and the prefixes git takes of them (--out, --upl, --rece; --text alone is git's own option).
-RUNNING_LONG = re.compile(r"^--(?:out\w*(?:-\w+)*|open-f[\w-]*|upl[\w-]*|rece[\w-]*|exec|ext-[\w-]*|textc\w*|extc\w*|"
-                          r"unsafe-p\w*)$")
+RUNNING_LONG = lazyre.compile(r"^--(?:out\w*(?:-\w+)*|open-f[\w-]*|upl[\w-]*|rece[\w-]*|exec|ext-[\w-]*|textc\w*|extc\w*|"
+                              r"unsafe-p\w*)$")
 
 
 def _runs(sub: str, args: list[str]) -> str:
@@ -887,13 +887,13 @@ def _git(acts):
         yield words, folder, sub, args
 
 
-GRAPHQL_REF = re.compile(r"(?i)\b(?:updateRefs?|createRef|deleteRef|createCommitOnBranch|mergeBranch)\b")
+GRAPHQL_REF = lazyre.compile(r"(?i)\b(?:updateRefs?|createRef|deleteRef|createCommitOnBranch|mergeBranch)\b")
 
 
-MAIN_REF = re.compile(r"\b(?:main|master)\b")
-CLAIM_REF = re.compile(r"(?i)git/refs/claims(?:/|%2f)|\bref=refs/claims/")   # a claim ref's endpoint or field (OW-3)
+MAIN_REF = lazyre.compile(r"\b(?:main|master)\b")
+CLAIM_REF = lazyre.compile(r"(?i)git/refs/claims(?:/|%2f)|\bref=refs/claims/")   # a claim ref's endpoint or field (OW-3)
 # a machine's seat-stream branch's endpoint or field (wi-brain-floor-machine-branches)
-MACHINE_REF = re.compile(r"(?i)git/refs/heads/machines(?:/|%2f)|\bref=refs/heads/machines/")
+MACHINE_REF = lazyre.compile(r"(?i)git/refs/heads/machines(?:/|%2f)|\bref=refs/heads/machines/")
 
 
 def _gh_write(words: list[str], names: re.Pattern = MAIN_REF) -> str:

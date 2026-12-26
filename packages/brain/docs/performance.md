@@ -112,6 +112,11 @@ ledger yet, so today's last peak may lack it. Exit 2 on a bad `--day` or `--sinc
   projects only where it reads it.
 - **The cockpit** (`brain.cockpit`, the TUI) stays out of `brain next` and `brain queue`: `brain.tidy` and `brain
   queue apply` import `brain.detail` where they use it.
+- **The guards' patterns** (`brain.lazyre`): a guard process judges one call and exits, and most of its patterns are
+  for calls it is not judging. `lazyre.compile` keeps a pattern's text and compiles it at its first use; `.pattern`
+  is read without compiling. A pattern at the top of a module the guards import goes through it.
+- **The guards' imports**: `brain.notes`, `brain.inventory`, `brain.privatecopy` and `brain.fragmenttitles` load in
+  the check that reads them.
 
 A command module may still import its domain modules at its top: they are the command's own and load only when it
 runs. A module shared by many commands keeps its top-level imports to what every caller needs.
@@ -355,3 +360,32 @@ What is left:
 
 `tests/test_queue_work.py` holds it: the same document as a queue that keeps nothing between two runs, and a second run
 that opens no file of the store and only the transcripts that hold a denial. It counts files, never time.
+
+## Measured (2026-12-26): what the guard does before it judges
+
+A guard judged by Python paid the same start whatever the call: about 390 patterns compiled, and modules no check of
+that call reads. Two checks then did far more than their question asked:
+
+- **an outbound call** (a message, a `curl`, a web fetch) and a commit to a public repo parsed every nodes file of the
+  private graph again (about 2,500) to know whether the text names one of its ids. `cache/private-ids.json` keeps the
+  hashes per file, and only a text that may hold one is judged by the whole index;
+- **a commit** asked `git rev-parse` the same questions several times: the answers are kept for the one call judged.
+
+One call per fresh process, the version before and this one in turn, on a 4-core Linux container (its `git` goes
+through a wrapper, which makes the last three rows slower than a plain machine). Medians:
+
+| Call | Before | After |
+|---|---|---|
+| `rm` of a file | 268 ms | 193 ms |
+| a file edit | 189 ms | 122 ms |
+| a test command | 205 ms | 140 ms |
+| a message sent | 1,640 ms | 191 ms |
+| `curl` | 1,686 ms | 263 ms |
+| a web fetch | 1,714 ms | 188 ms |
+| `git push` | 830 ms | 653 ms |
+| a commit | 1,533 ms | 1,344 ms |
+| a commit to a public repo | 3,089 ms | 1,439 ms |
+
+The decisions were compared on 23,338 calls built from the commands of the guards' own tests, before and after: the
+same answer and the same text for each. What is left above the budget of a hook is Python's own start, the standard
+library's `dataclasses` (10 to 20 ms) and, for a commit, one `git` process per question.

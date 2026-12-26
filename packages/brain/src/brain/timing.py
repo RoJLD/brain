@@ -38,7 +38,6 @@ import contextlib
 import functools
 import json
 import os
-import random
 import signal
 import subprocess
 import sys
@@ -103,6 +102,7 @@ def locked(ledger: Path, timeout: float | None = None):
             deadline, wait = _clock() + timeout, LOCK_POLL[0]
             got = _try_lock(fd)
             while not got and _clock() < deadline:
+                import random   # only a writer that waits: the guard hook loads this module on every call
                 _sleep(wait * random.uniform(0.5, 1.5))
                 wait = min(wait * 2, LOCK_POLL[1])
                 got = _try_lock(fd)

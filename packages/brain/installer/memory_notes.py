@@ -108,6 +108,8 @@ def export_note(k: str, file: Path, root: Path, entry: dict) -> bool:
 
 def export_notes(brain: Path) -> int:
     try:
+        import yaml  # noqa: F401 (the registry of the recognized keys: said here, before any note moves)
+
         from brain import memory
     except ImportError as exc:
         say("failed", f"nothing exported: {exc}; the export runs on the brain command's Python (install.ps1 -Apply "

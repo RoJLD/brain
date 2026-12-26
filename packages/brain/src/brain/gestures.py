@@ -49,15 +49,17 @@ import os
 import re
 from dataclasses import dataclass
 
+from . import lazyre
+
 AGENT_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "BRAIN_AGENT_SESSION")
-RUNNER = re.compile(r"^brain(?:\.(?:exe|cmd|bat|ps1))?$")   # the brain command, its Windows launchers
+RUNNER = lazyre.compile(r"^brain(?:\.(?:exe|cmd|bat|ps1))?$")   # the brain command, its Windows launchers
 MODULES = ("brain", "brain.cli", "brain.__main__")           # python -m brain, -mbrain, -m brain.cli
 VALUE_OPTS = ("--root", "--project", "--store")              # brain's options before the subcommand that take a value
 LAUNCHERS = ("uv", "uvx", "poetry", "pipx", "pdm", "hatch", "rye")  # ... run brain
-UNRESOLVED = re.compile(r"[$`%]")                            # a word the guard cannot resolve ($x, %x%, a backquote)
-SPLAT = re.compile(r"@(?:[a-z_]\w*)?", re.I)   # PowerShell's splat (@args), or an array literal @(...) whose words the
+UNRESOLVED = lazyre.compile(r"[$`%]")                            # a word the guard cannot resolve ($x, %x%, a backquote)
+SPLAT = lazyre.compile(r"@(?:[a-z_]\w*)?", re.I)   # PowerShell's splat (@args), or an array literal @(...) whose words the
                                                # guard's reader splits off: any words
-PYTHON = re.compile(r"^(?:python[0-9.]*[tw]?(?:-dbg)?|pythonw|py|pypy[0-9.]*)(?:\.exe)?$")   # whose -c runs brain's modules
+PYTHON = lazyre.compile(r"^(?:python[0-9.]*[tw]?(?:-dbg)?|pythonw|py|pypy[0-9.]*)(?:\.exe)?$")   # whose -c runs brain's modules
 
 
 @dataclass(frozen=True)
@@ -616,10 +618,10 @@ def session_markers(data: dict | None = None) -> bool:
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
                "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_PID")
 MARKER_NAMES = (*AGENT_ENV, *SESSION_ENV)
-_MARKER = re.compile(r"(?i)^(?:CLAUDE\w*|BRAIN_AGENT_SESSION)\*?$")
+_MARKER = lazyre.compile(r"(?i)^(?:CLAUDE\w*|BRAIN_AGENT_SESSION)\*?$")
 CLEARING = {"unset": "", "export": "-n", "declare": "+x", "typeset": "+x"}   # the shell's, with the flag that clears
 PS_REMOVE = {"remove-item", "ri", "rm", "del", "erase", "clear-item", "cli", "rmdir", "rd"}
-CODE_CLEARS = re.compile(
+CODE_CLEARS = lazyre.compile(
     r"(?i)SetEnvironmentVariable\s*\(\s*(?:['\"]?(?:CLAUDE|BRAIN_AGENT)|\$)|-UseNewEnvironment\b|"
     r"\.Environment\.(?:Clear|Remove)\s*\(|\bdel\s+os\.environ\b|\benviron\.(?:pop|clear)\s*\(|\b(?:unsetenv|putenv)\b")
 
@@ -632,7 +634,7 @@ def _names_marker(word: str, named: bool) -> bool:
 
 
 _EMPTY_VALUES = ("", "$null")
-_ENV_CLEARS_ALL = re.compile(r"-[a-z]*i")
+_ENV_CLEARS_ALL = lazyre.compile(r"-[a-z]*i")
 
 
 def _empty_assignment(words: list[str]) -> str:
