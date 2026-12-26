@@ -17,7 +17,7 @@
 # option: tests/test_guards.py checks the list against the guards' tables), nor anything that writes a file, nor a
 # program of the owner and power guards, nor a search program with a root of the machine or of a drive in sight (the
 # search guard), has not: no Python started. Writing is a >
-# that is not a descriptor copy (2>&1, >&2) or a discard (>/dev/null, >$null), sed with -i or --in-place, or a name of
+# that is not a descriptor copy (2>&1, >&2) or a discard (>/dev/null, PowerShell's >$null: drop_discards), sed with -i or --in-place, or a name of
 # brain/guards.py's tables (programs and cmdlets that write, interpreters, shells), looked for in the command only (its
 # JSON string, escapes and all), not in the tool name or the description. tests/test_guards.py sources this file to
 # check it against the tables, and against the programs of permissions.yaml's deny rules; the node lifecycle CLIs of
@@ -26,24 +26,39 @@
 # first Python run writes it.
 { . "${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/common.sh" || { selftime_bash() { :; }; brain_python() { return 1; }; brain_config() { :; }; floor_setting() { :; }; }; } 2>/dev/null  # brain_t0, selftime_bash, brain_python, brain_config, floor_setting
 
+# drop_discards TEXT JSON: TEXT, in $kept, without the redirections that write no file: a descriptor's copy (2>&1), a >
+# to /dev/null, and to $null in PowerShell alone (elsewhere it is a variable like another). Each is a whole word: with
+# anything stuck to it, it names a file. The text gets a space at its end, so that a match always holds the character
+# that ends its word: the replacement, by its text, then never falls on a longer name. At most 64 (each reads the whole
+# text again); the next one stays, and the guards judge the call.
+drop_discards() {
+  local null='' powershell='"tool_name"[[:space:]]*:[[:space:]]*"PowerShell"' left=64
+  [[ $2 =~ $powershell ]] && null='| ?\$null'
+  local discard='>(&[0-9]| ?/dev/null'"$null"')([[:space:];|&)]|\\[nrt])'
+  kept="$1 "
+  while ((left-- > 0)) && [[ $kept =~ $discard ]]; do kept=${kept/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[2]}"}; done
+}
+
 needs_python() {
   [ "$1" = "shell" ] || return 0
   case "$2" in *'gh '*) return 0 ;; esac
-  local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 redirect discard found
+  local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 kept found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
-  # git that only reads is taken out of the text; any other git (another subcommand, -c, --git-dir, an alias) stays
-  local gitread='(^|[^A-Za-z0-9_.-]|\\[nrt])git(\.exe)?[[:space:]]+((-C[[:space:]]+[^[:space:];&|"]+|--no-pager|-P)[[:space:]]+)*(status|log|diff|show|rev-parse|ls-files|ls-tree|blame|describe|shortlog|rev-list|merge-base|cat-file|name-rev|grep|check-ignore|count-objects|var|version|whatchanged|show-ref|for-each-ref)([^A-Za-z0-9_-]|$)'
-  local rest=$text reads=
-  while [[ $rest =~ $gitread ]]; do
-    rest=${rest/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} ${BASH_REMATCH[6]}"}
+  # git that only reads is taken out of the text; any other git (another subcommand, -c, --git-dir, an alias) stays,
+  # and so does one whose -C folder is not a plain word: letters, digits, a path's signs, a doubled backslash (JSON's
+  # one) before a name, a variable's name; no quote, nothing a shell runs or cuts. The space at the end and the 64: as
+  # in drop_discards
+  local gitread='(^|[^A-Za-z0-9_.-]|\\[nrt])git(\.exe)?[[:space:]]+((-C[[:space:]]+([A-Za-z0-9_./:~+=-]|\\\\[A-Za-z0-9_.-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})+|--no-pager|-P)[[:space:]]+)*(status|log|diff|show|rev-parse|ls-files|ls-tree|blame|describe|shortlog|rev-list|merge-base|cat-file|name-rev|grep|check-ignore|count-objects|var|version|whatchanged|show-ref|for-each-ref)([^A-Za-z0-9_-])'
+  local rest="$text " reads='' left=64
+  while ((left-- > 0)) && [[ $rest =~ $gitread ]]; do
+    rest=${rest/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} ${BASH_REMATCH[7]}"}
     reads=1
   done
+  rest=${rest% }   # the added space, taken back: the checks below read the end of the text
   case "$rest" in *git*) return 0 ;; esac
   [[ -n $reads && $rest =~ --output|--open-files-in-pager|[[:space:]]-O ]] && return 0
-  redirect=${text//[0-9*]>&[0-9]/}
-  redirect=${redirect//>&[0-9]/}
-  for discard in '/dev/null' ' /dev/null' '$null' ' $null'; do redirect=${redirect//">$discard"/}; done
-  case "$redirect" in *'>'*) return 0 ;; esac
+  drop_discards "$text" "$2"
+  case "$kept" in *'>'*) return 0 ;; esac
   local before='(^|[^A-Za-z0-9_.-]|\\[nrt])'
   local writers="$before"'(rm|rmdir|unlink|shred|tee|touch|mkdir|truncate|mv|cp|ln|install|rsync|scp|chmod|chown|chgrp|sort|curl|perl|ruby|awk|gawk|dd|tar|bsdtar|unzip|patch|wget|find|xargs|py|node|bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|iex|invoke-expression|set-content|add-content|clear-content|out-file|tee-object|export-csv|export-clixml|new-item|remove-item|rename-item|copy-item|move-item|start-transcript|expand-archive|compress-archive|invoke-webrequest|invoke-restmethod|sc|ac|clc|epcsv|ni|md|ri|rd|del|erase|rni|ren|cpi|copy|mi|move|iwr|irm|rename|mklink|xcopy|robocopy|setenvironmentvariable)([^A-Za-z0-9_-]|$)|python|\[(system\.)?io\.|\.(moveto|copyto|replace|delete|setaccesscontrol|setvalue|createsubkey|opensubkey|environment)[[:space:]]*\(|wscript\.shell|'"$before"'sed[^|;&]*[[:space:]]-(-in-place|[A-Za-z]*i)'
   # (.NET's [Environment]::SetEnvironmentVariable is a writer: it may set a variable the floor reads, FLOOR_ENV.)
