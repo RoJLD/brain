@@ -39,11 +39,13 @@ import os
 import re
 from pathlib import Path
 
+from . import lazyre
+
 SPACE = r"[ \t\n\r\f\v]"   # bash's [[:space:]] in the C locale, which inject-rules.sh reads the marker in
-LOCK = re.compile(rf"{SPACE}*<!--{SPACE}*lock(?::{SPACE}*([A-Za-z0-9_.-]+))?{SPACE}*-->")
+LOCK = lazyre.compile(rf"{SPACE}*<!--{SPACE}*lock(?::{SPACE}*([A-Za-z0-9_.-]+))?{SPACE}*-->")
 BRANCHES = ("main", "master")   # what no session pushes to (the owner merges by PR)
 HEAD = ("HEAD", "@")            # the current branch, as a refspec names it
-HEADS = re.compile(r"^(?:refs/)?heads/")
+HEADS = lazyre.compile(r"^(?:refs/)?heads/")
 FORCE_FLAGS = ("--force", "--force-with-lease", "--force-if-includes", "--mirror")
 EVERY_BRANCH = ("--all", "--branches")
 DELETE = ("--delete", "-d")
@@ -100,8 +102,8 @@ ENV_ALLOWED = {
 }
 # Round 9 #2: a skill's, a custom command's or an agent's file, whose frontmatter `hooks:` run beside the guard (project
 # and home .claude folders).
-CUSTOMIZATION = re.compile(r"(?i)[\\/]\.claude[\\/](?:skills|commands|agents)[\\/]")
-FRONTMATTER_HOOKS = re.compile(r"(?m)^[ \t]*['\"]?hooks['\"]?[ \t]*:")
+CUSTOMIZATION = lazyre.compile(r"(?i)[\\/]\.claude[\\/](?:skills|commands|agents)[\\/]")
+FRONTMATTER_HOOKS = lazyre.compile(r"(?m)^[ \t]*['\"]?hooks['\"]?[ \t]*:")
 
 
 # Round 10 #3: the top-level keys a settings write may add or change while the floor is on, each with why it runs
@@ -234,11 +236,11 @@ _START = r"(?:^|(?<=[\s;&|(]))"
 
 
 @functools.lru_cache(maxsize=8)
-def env_assign(scratch: bool = False, nocase: bool = os.name == "nt") -> re.Pattern:
+def env_assign(scratch: bool = False, nocase: bool = os.name == "nt") -> lazyre.Lazy:
     """An assignment of a variable of :func:`watched` in any form (``nocase``: the names in any case, as on
     Windows)."""
     w = watched(scratch, nocase)
-    return re.compile(
+    return lazyre.compile(
         rf"{_START}(?:{w})(?:\[[^\]\n]*\])?\+?=|"                    # NAME=, NAME+=, NAME[0]= (bash, cmd's set)
         rf"\b(?:export|declare|typeset|readonly|read)\b[^;&|\n]*?(?<![\w${{])(?:{w})\b|"
         rf"\bprintf\s+-v\s*(?:{w})\b|"
@@ -267,9 +269,23 @@ def env_assign(scratch: bool = False, nocase: bool = os.name == "nt") -> re.Patt
 
 
 ENV_ASSIGN = env_assign()
+# What a text must hold for env_assign to match it, lowercased: a piece of every name of watched, the env: drive or
+# allexport (set -a apart). env_assign is the costliest regex the guard hook compiles, on a call that names none of them.
+ASSIGN_PIECES = ("git_", "userprofile", "xdg_config_home", "bash_env", "shellopts", "bashopts", "brain_", "claude_",
+                 "home", "path", "env:", "allexport")
 
 
-def assignments(scratch: bool | None = None) -> re.Pattern:
+def may_assign(text: str) -> bool:
+    """Whether :func:`env_assign`, for any of its arguments, may match ``text``: False only when it cannot
+    (tests/test_floor_watched.py draws texts from each of its branches). A text that is not ASCII always may: a
+    regex in any case takes a letter str.lower does not give (the long s, the Kelvin sign)."""
+    if not text.isascii():
+        return True
+    low = text.lower()
+    return any(p in low for p in ASSIGN_PIECES) or ("set" in low and "-" in low)
+
+
+def assignments(scratch: bool | None = None) -> lazyre.Lazy:
     """:func:`env_assign` for this process: SCRATCH_VARS watched when the guard's own home is a scratch one."""
     if scratch is None:
         from .faults import scratch as on_scratch
@@ -282,39 +298,39 @@ def assignments(scratch: bool | None = None) -> re.Pattern:
 # value is single-quoted, double-quoted with nothing a shell expands in it ($, a backtick, a backslash that escapes),
 # or bare path characters (no backslash: bash drops it), and ends the word. Any other form stays watched.
 _VALUE = r"""(?P<value>'[^'\n]*'|"(?:[^"\n$`\\]|\\(?![$`"\\\n]))*"|[A-Za-z0-9_.:/+,@-]+)(?=[\s;&|)]|$)"""
-WORKTREE_ASSIGN = re.compile(
+WORKTREE_ASSIGN = lazyre.compile(
     rf"{_START}(?P<name>{'|'.join(WORKTREE_VARS)})={_VALUE}|"
     rf"(?i:(?<![\w$])\$env:(?P<psname>{'|'.join(WORKTREE_VARS)})\s*=\s*)(?P<psvalue>'[^'\n]*'|\"[^\"\n$`]*\")"
     rf"(?=[\s;|)]|$)")
 # An assignment whose name the guard cannot read (a variable, a call): refused while the floor is on.
-ENV_DYNAMIC = re.compile(r"\b(?:export|declare|typeset|printf\s+-v)\s+(?:-\w+\s+)*[^\s;=]*[$(`]|"
-                         r"(?i:\benv:[^\s;=]*[$(]|\$\{env:[^}]*[$(]|\b(?:set-item|new-item|si|ni)\s+\$)")
+ENV_DYNAMIC = lazyre.compile(r"\b(?:export|declare|typeset|printf\s+-v)\s+(?:-\w+\s+)*[^\s;=]*[$(`]|"
+                             r"(?i:\benv:[^\s;=]*[$(]|\$\{env:[^}]*[$(]|\b(?:set-item|new-item|si|ni)\s+\$)")
 # git's global options a command may give while the floor is on (-c and --config-env are refused on their own).
 GIT_GLOBAL_OK = {"-C", "--no-pager", "-P", "--paginate", "-p", "--no-optional-locks", "--literal-pathspecs",
                  "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-advice", "-c", "--config-env"}
 # git's own configuration and ref files: an alias, an include or a mirror written there changes what a push does, a
 # ref written there what HEAD or origin/main names (brain.floor.effective reads the floor from both).
-GIT_CONFIG_FILES = re.compile(r"(?i)(?:^|[\\/])(?:\.gitconfig|\.git[\\/]config(?:\.worktree)?|git[\\/]config|"
-                              r"\.git[\\/](?:.*[\\/])?(?:refs[\\/].*|packed-refs|HEAD))$")
+GIT_CONFIG_FILES = lazyre.compile(r"(?i)(?:^|[\\/])(?:\.gitconfig|\.git[\\/]config(?:\.worktree)?|git[\\/]config|"
+                                  r"\.git[\\/](?:.*[\\/])?(?:refs[\\/].*|packed-refs|HEAD))$")
 # The configuration keys a session does not set while the floor is on (git config): aliases, includes, remotes,
 # push's own keys, URL rewrites, and what makes git write elsewhere or run a program (core.*, filters, diff and merge
 # drivers, credential helpers, editors, pagers, gpg, upload-pack and receive-pack; round 6: the transports a protocol
 # allows (ext::), submodules' update commands, browsers, interactive filters, man viewers, instaweb, send-email, init's
 # templates, ssh's variant, trailer commands and configured hooks).
-PUSH_KEYS = re.compile(r"(?i)^(?:alias\..+|include(?:if\..+)?\.path|remote\..+|push\..+|url\..+|core\..+|filter\..+|"
-                       r"diff\..+|merge\..+\.driver|credential.*|sequence\.editor|gpg\..+|uploadpack\..+|"
-                       r"receivepack\..+|difftool\..+|mergetool\..+|pager\..+|branch\..+|protocol\..+|"
-                       r"submodule\..+|interactive\..+|browser\..+|web\..+|man\..+|instaweb\..+|sendemail\..+|"
-                       r"init\..+|ssh\..+|trailer\..+|hook\..+|imap\..+)$")
+PUSH_KEYS = lazyre.compile(r"(?i)^(?:alias\..+|include(?:if\..+)?\.path|remote\..+|push\..+|url\..+|core\..+|filter\..+|"
+                           r"diff\..+|merge\..+\.driver|credential.*|sequence\.editor|gpg\..+|uploadpack\..+|"
+                           r"receivepack\..+|difftool\..+|mergetool\..+|pager\..+|branch\..+|protocol\..+|"
+                           r"submodule\..+|interactive\..+|browser\..+|web\..+|man\..+|instaweb\..+|sendemail\..+|"
+                           r"init\..+|ssh\..+|trailer\..+|hook\..+|imap\..+)$")
 # The keys of PUSH_KEYS an ordinary repo sets that neither run a program nor redirect a write (round 6, #12): line
 # endings, long paths, the file mode, case, quoting, the diff and merge tool's name, a branch's description; and
 # credential.helper given one of the usual helpers, whole (CREDENTIAL_HELPERS; round 7: git runs a helper's value
 # through the shell, so "store ;cp ..." ran cp).
-SAFE_KEYS = re.compile(r"(?i)^(?:core\.(?:autocrlf|longpaths|filemode|ignorecase|eol|quotepath|safecrlf|precomposeunicode)|"
-                       r"diff\.tool|merge\.tool|diff\.guitool|merge\.guitool|branch\..+\.description)$")
+SAFE_KEYS = lazyre.compile(r"(?i)^(?:core\.(?:autocrlf|longpaths|filemode|ignorecase|eol|quotepath|safecrlf|precomposeunicode)|"
+                           r"diff\.tool|merge\.tool|diff\.guitool|merge\.guitool|branch\..+\.description)$")
 CREDENTIAL_HELPERS = {"manager", "manager-core", "store", "cache", "wincred", "osxkeychain", "libsecret", ""}
-CREDENTIAL_VALUE = re.compile(r"(?i)^\s*(?:" + "|".join(sorted(h for h in CREDENTIAL_HELPERS if h)) +
-                              r")?(?:\s+--[\w-]+(?:=[\w./:~-]*)?)*\s*$")   # its options alone: nothing for a shell
+CREDENTIAL_VALUE = lazyre.compile(r"(?i)^\s*(?:" + "|".join(sorted(h for h in CREDENTIAL_HELPERS if h)) +
+                                  r")?(?:\s+--[\w-]+(?:=[\w./:~-]*)?)*\s*$")   # its options alone: nothing for a shell
 # git options that write a file or run a program, refused under the floor whatever the subcommand: an output file,
 # a pager, an upload-pack or receive-pack program, a command to run, an external diff or textconv.
 GIT_RUNNING_OPTS = ("--output", "--open-files-in-pager", "--upload-pack", "--receive-pack", "--exec", "--ext-diff",
@@ -687,7 +703,7 @@ def _real(path) -> str:
 # Round 8 #2: a network path (\\host\share, //host/share, \\?\UNC\host\share) whose resolution can take tens of seconds
 # (an unreachable host), which a call could use to run the guard past its hook's timeout. \\?\C:\ and \\.\C:\ are local.
 # Round 9 #4: and every \\?\ or \\.\ (//?/, //./) path but a drive letter's: GLOBALROOT, Device\Mup, a volume GUID.
-UNC = re.compile(r"^[\\/]{2}(?![?.][\\/])|^[\\/]{2}[?.][\\/](?![A-Za-z]:(?:[\\/]|$))", re.I)
+UNC = lazyre.compile(r"^[\\/]{2}(?![?.][\\/])|^[\\/]{2}[?.][\\/](?![A-Za-z]:(?:[\\/]|$))", re.I)
 
 
 def resolve(path: str) -> str:
@@ -931,7 +947,7 @@ def _wildcard(refspec: str) -> bool:
     return any(rx.match(b) for b in BRANCHES)
 
 
-CLAIMS = re.compile(r"^(?:refs/)?claims/")   # a claim ref, as a refspec names it (git matches claims/x to refs/claims/x)
+CLAIMS = lazyre.compile(r"^(?:refs/)?claims/")   # a claim ref, as a refspec names it (git matches claims/x to refs/claims/x)
 
 
 CLAIM_SAMPLES = ("refs/claims/p/i", "claims/p/i")   # what a pattern's destination is matched against
@@ -965,7 +981,7 @@ def push_refusal(refspecs: list[str], flags: set[str], current: str = "") -> tup
     return hits[0] if hits else None
 
 
-MACHINES = re.compile(r"^(?:refs/)?(?:heads/)?machines/")   # a machine's seat-stream branch (brain.stream)
+MACHINES = lazyre.compile(r"^(?:refs/)?(?:heads/)?machines/")   # a machine's seat-stream branch (brain.stream)
 MACHINE_SAMPLES = ("refs/heads/machines/m", "heads/machines/m", "machines/m")
 
 

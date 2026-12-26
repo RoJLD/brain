@@ -1,0 +1,20 @@
+{
+ "_pass": {
+  "at": "2026-01-05T10:00:00Z",
+  "host": "host-a",
+  "unset": []
+ },
+ "demo": {
+  "last_pass": "2026-01-05T10:00:00Z",
+  "open": {
+   "task:demo:backup": {
+    "level": "error",
+    "message": "backup failed (exit 1)",
+    "sent": "sent",
+    "since": "2026-01-05T09:00:00Z",
+    "source": "tasks",
+    "subject": "backup"
+   }
+  }
+ }
+}

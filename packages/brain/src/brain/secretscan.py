@@ -24,13 +24,15 @@ from __future__ import annotations
 
 import re
 
+from . import lazyre
+
 DROPPED = "[dropped: matches a secret pattern]"
 
 _PW = r"(?<![A-Za-z])(?:pass(?:word|wd|phrase)|mot[ _-]?de[ _-]?passe|mdp|pwd)"
 _SEP = r"(?:[\s*_]*[:=]|[\s*_]+\|)"  # a table cell's | needs a space or ** before it: pwd|private is a regex
 _NOT_A_VALUE = r"(?![<$%{\[(*/.~\\]|[A-Za-z]:[\\/])"  # a placeholder, a variable, a path
 PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    (name, re.compile(rx))
+    (name, lazyre.compile(rx))
     for name, rx in [
         ("anthropic-key", r"sk-ant-[A-Za-z0-9_\-]{16,}"),
         ("openai-key", r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{20,}"),
@@ -61,20 +63,20 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
                            r"[^\s|`'\"]{6,}"),
     ]
 ]
-_PW_HEADER = re.compile(rf"(?i){_PW}(?![A-Za-z])")
-_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")   # PGP's ends in BLOCK
-_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
+_PW_HEADER = lazyre.compile(rf"(?i){_PW}(?![A-Za-z])")
+_PEM_BEGIN = lazyre.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")   # PGP's ends in BLOCK
+_PEM_END = lazyre.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")
 STRICT = ("machines/", "memory/")   # the folders where gitleaks:allow waives nothing
 DROPPED_UNIT = "[dropped: the unit matches a secret pattern]"
-_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
-_EMPTY_CELL = re.compile(r"(?i)^(?:|-+|—|n/?a|none|\(none\)|\*+|<[^>]*>|\$\{?\w+\}?|\.\.\.|…)$")
+_TABLE_RULE = lazyre.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
+_EMPTY_CELL = lazyre.compile(r"(?i)^(?:|-+|—|n/?a|none|\(none\)|\*+|<[^>]*>|\$\{?\w+\}?|\.\.\.|…)$")
 
 
 # What a commit or a public repo refuses (brain.guards, brain.public): an assignment counts only when its value is
 # quoted or ends the line, so ``token_env: BRAIN_TOKEN,`` (a variable's name) passes.
 _WORD = r"[\w.\-]*(?:api[_\-]?key|secret|token|passw(?:or)?d|pwd|private[_\-]?key|access[_\-]?key)[\w.\-]*"
 _VALUE = r"[A-Za-z0-9_\-+/=.]{16,}"
-ASSIGNMENT = re.compile(rf"(?i)\b{_WORD}['\"]?\s*[:=]\s*(?:(['\"]){_VALUE}\1|{_VALUE}\s*$)")
+ASSIGNMENT = lazyre.compile(rf"(?i)\b{_WORD}['\"]?\s*[:=]\s*(?:(['\"]){_VALUE}\1|{_VALUE}\s*$)")
 ALLOW_MARK = "gitleaks:allow"
 
 

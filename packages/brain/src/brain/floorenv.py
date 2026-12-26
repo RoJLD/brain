@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 import re
 
-from . import floor
+from . import floor, lazyre
 from . import guards as g
 
 # The options a pull in the checkout that holds config.json may take: what merges or rebases its upstream, quietly or
@@ -25,7 +25,7 @@ PULL_OPTS = {"--ff-only", "--ff", "--no-ff", "--rebase", "--rebase=true", "--reb
              "--no-rebase", "-r", "-q", "--quiet", "-v", "--verbose", "--stat", "-n", "--no-stat", "--autostash",
              "--no-autostash", "--progress", "--no-progress", "--no-edit", "--prune", "-p", "--tags", "--no-tags",
              "--verify-signatures", "--no-verify-signatures"}
-LOCAL_URL = re.compile(r"(?i)^(?:file:|[./~\\]|[A-Za-z]:(?:[\\/]|$))")   # a URL that is a folder a session writes
+LOCAL_URL = lazyre.compile(r"(?i)^(?:file:|[./~\\]|[A-Za-z]:(?:[\\/]|$))")   # a URL that is a folder a session writes
 CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
 CONFIG_WRITES = {"--add", "--replace-all", "--unset", "--unset-all"}
 
@@ -57,7 +57,7 @@ def env(code: str, sub: str, configs: list[str]) -> str | None:
     kept = read_paths(code, sub, configs)
     watched = floor.assignments()
     for plain in (floor.unspelled(kept), floor.unspelled(unescaped(kept))):
-        m = watched.search(plain) or floor.ENV_DYNAMIC.search(plain)
+        m = (floor.may_assign(plain) and watched.search(plain)) or floor.ENV_DYNAMIC.search(plain)
         if m:
             return f"{m.group(0).strip()[:60]!r} refused: a variable the floor watches (or one it cannot read) set"
     return None

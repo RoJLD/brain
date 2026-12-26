@@ -723,10 +723,10 @@ def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]],
     mapping, git only: the PRs merged in ``repos`` since the last tag before the wave's release, by changelog fragment
     or an item id in the title), the wave's and the others (a prerequisite outside the wave), with the ranges read and
     the repos not read (their items stay open); the items merged that still hold work (a standing item, a step left,
-    a gesture awaited: closemerged.kept_open) stay open, said ``kept`` (the wave's) and ``kept_outside`` (another
-    wave's: close-merged --write would close them too, so the close advice weighs both, :func:`all_kept`). The life
-    items (by ``kinds``) stay open too, said ``owner``, any wave's: close-merged leaves them to their owner as well, so
-    the close advice does not weigh them. A hosted slice (``pl.scope``) lists its own items alone; its host's merged
+    a question, a gesture awaited: closemerged.kept_open) stay open, said ``kept`` (the wave's) and ``kept_outside``
+    (another wave's), and the life items (by ``kinds``) too, said ``owner``, any wave's: close-merged leaves them all
+    open as well. ``titled``: the items counted done that a PR's title alone names, which close-merged does not close
+    (:func:`close_advice`). A hosted slice (``pl.scope``) lists its own items alone; its host's merged
     items still count done (the second part), its host's life items still stay open."""
     ov = closemerged.overlay(pl, repos, _cycle(pl) if wid == waves.OPEN_WAVE else pl.label(wid), kinds)
     found = {i: [p.ref for p in prs] for i, prs in ov.to_close.items()}
@@ -736,7 +736,7 @@ def merged_of(pl: waves.Plan, wid: str, repos: list[tuple[str, Path]],
     return {"release": ov.version, "items": _among(found, members), "outside": _among(found, away),
             "ranges": ov.ranges, "skipped": ov.skipped, "kept": _among(ov.kept, members),
             "kept_outside": _among(ov.kept, away), "owner": _among(ov.owner, listed), "counted": "done",
-            "slice": pl.scope is not None}, found
+            "titled": [i for i in ov.titled if i in listed], "slice": pl.scope is not None}, found
 
 
 def _among(said: dict, ids: set[str]) -> dict:
@@ -1062,6 +1062,10 @@ def _merged_tail(m: dict) -> list[str]:
     lines = [f"  merged, work left, kept open{where} ({len(ids)}): "
              + ", ".join(f"{i} ({why})" for i, why in ids.items()) for where, ids in _kept_groups(m)]
     lines += [f"  merged, left to its owner, open: {why}" for why in (m.get("owner") or {}).values()]
+    titled = m.get("titled") or []
+    if titled:
+        lines.append(f"  a title alone names, close-merged leaves open ({len(titled)}): {', '.join(titled)}; brain item "
+                     "close each one that is finished")
     if outside:
         what = "counted open" if m.get("counted") == "open" else "satisfied as prerequisites"
         lines.append(f"  merged outside the wave, {what} ({len(outside)}): " + ", ".join(sorted(outside)))
@@ -1075,11 +1079,6 @@ def _kept_groups(m: dict) -> list[tuple[str, dict]]:
     return [(where, ids) for where, ids in groups if ids]
 
 
-def all_kept(m: dict) -> dict:
-    """The merged items kept open, the wave's and another wave's: close-merged --write would close them all."""
-    return (m.get("kept") or {}) | (m.get("kept_outside") or {})
-
-
 def kept_lines(m: dict) -> list[str]:
     """brain next's short lines on the merged items kept open: the wave's, then another wave's, then those left to
     their owner, ids only."""
@@ -1090,20 +1089,20 @@ def kept_lines(m: dict) -> list[str]:
 
 def advice_of(m: dict) -> str:
     """:func:`close_advice` for what :func:`merged_of` said: a slice's (a hosted project, --where) by hand, always."""
-    return close_advice(m["release"], all_kept(m), bool(m.get("slice")))
+    items = set(m.get("items") or {})
+    return close_advice(m["release"], items & set(m.get("titled") or []), items, bool(m.get("slice")))
 
 
-def close_advice(release: str, kept: dict, part: bool = False) -> str:
-    """The command that closes the merged items: close-merged's --write, or, while some are kept open (it would close
-    them too), each closed by hand; a slice's (``part``: a hosted project, --where) by hand too, close-merged acting
-    on the whole wave, the items outside the slice kept open with it."""
+def close_advice(release: str, titled: set[str], items: set[str], part: bool = False) -> str:
+    """The command that closes the merged ``items``: close-merged's --write, which leaves open those that still hold
+    work and those a title alone names (``titled``: closed by hand, once checked); a slice's (``part``: a hosted
+    project, --where) by hand always, close-merged acting on the whole wave."""
     if part:
-        return (f"brain item close each (a slice of the store: brain wave close-merged {release} acts on the whole "
-                "wave, its kept items too)")
-    if not kept:
-        return f"brain wave close-merged {release} --write"
-    return (f"brain item close each (brain wave close-merged {release} --write would close the kept ones too, with "
-            "their work left)")
+        return f"brain item close each (a slice of the store: brain wave close-merged {release} acts on the whole wave)"
+    if items and items <= titled:
+        return "brain item close each one that is finished: a pull request's title alone names them"
+    by_hand = f", then by hand what a title alone names: {', '.join(sorted(titled))}" if titled else ""
+    return f"brain wave close-merged {release} --write{by_hand}"
 
 
 def render(wp: WavePlan) -> list[str]:

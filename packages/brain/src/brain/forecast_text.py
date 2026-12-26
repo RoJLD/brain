@@ -271,7 +271,8 @@ def chain_text(chain: dict | None, project: str = "", res: dict | None = None, l
 
 def group_of(res: dict, ref: str) -> tuple[str, dict] | None:
     """(group id, its block) for ``ref``: a milestone's id, the same without its ``ms-<project>-`` prefix, ``*`` or
-    ``backlog`` (the whole backlog), ``-`` (no milestone); None when the forecast has no such group."""
+    ``backlog`` (the whole backlog), ``-`` (no milestone); None when the forecast has no such group. A joint forecast
+    (brain.forecast_joint) looks for either form in each of its projects; ForecastError when several have it."""
     if ref in (BACKLOG, "backlog"):
         return BACKLOG, res.get("backlog") or {}
     if ref in ("-", "(no milestone)"):
@@ -280,7 +281,18 @@ def group_of(res: dict, ref: str) -> tuple[str, dict] | None:
     for mid in (ref, f"ms-{res.get('project')}-{ref}", f"ms-{ref}"):
         if mid in ms:
             return mid, ms[mid]
-    return None
+    mid = _in_scope((res.get("joint") or {}).get("projects") or [], ms, ref)
+    return (mid, ms[mid]) if mid else None
+
+
+def _in_scope(names: list[str], ms: dict[str, dict], ref: str) -> str:
+    """The id of the one milestone ``ref`` names in the projects ``names`` of a joint forecast ('' for none)."""
+    found = []
+    for p in names:
+        found += [mid for mid in (f"{p}:{ref}", f"{p}:ms-{p}-{ref}", f"{p}:ms-{ref}") if mid in ms][:1]
+    if len(found) > 1:
+        raise ForecastError(f"--critical {ref}: several milestones: {', '.join(found)}: name one in full")
+    return found[0] if found else ""
 
 
 def critical_lines(res: dict, ref: str | None = None) -> list[str]:

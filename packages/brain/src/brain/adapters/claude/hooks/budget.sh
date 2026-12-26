@@ -6,6 +6,8 @@
 # Uses $BRAIN_PYTHON, else the brain command's venv (<BRAIN_HOME>/venv: the installed engine), else python3, else
 # python, skipping the Windows Store stubs; without a Python 3 it does nothing.
 # The same Python looks at /tmp and the home disk (brain.tempfull): the mark is never more than ten minutes ahead.
+# While <BRAIN_HOME>/budget/<session>.due waits (a line due at a subagent's call, which is not told), a mark that is past
+# starts Python for the main thread's call alone.
 # BRAIN_BUDGET_WATCH=0 turns both off.
 # Before it, once per session, the rules injection's trace: at the session's first tool
 # call, a start that left no <BRAIN_HOME>/session-rules/<session>.ok (inject-rules.sh writes it once the rules are
@@ -39,13 +41,13 @@ if [[ -d $rules_dir && ! -f $rules_dir/$sid.seen ]]; then
 fi
 home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"
 waits=
+re_agent='"agent_id"[[:space:]]*:'
 if [[ -f $home/announce/$sid.claim-outcome ]]; then
   # a subagent's call (its own agent_id, a top-level key Claude Code writes before tool_input) leaves it to the main
   # thread's, starting no Python; the key form, quote then colon, which no string value holds (its quotes are
   # escaped); an agent_id only after tool_input's start (inside it, or a payload in another order) goes to Python,
   # which reads the payload's own
   head=${payload%%'"tool_input"'*}
-  re_agent='"agent_id"[[:space:]]*:'
   [[ $head =~ $re_agent ]] || waits=1
 fi
 [[ $watch == 0 && -z $waits ]] && exit 0
@@ -56,6 +58,9 @@ if [[ -z $waits && -f $mark ]]; then
   { IFS= read -r watched; IFS= read -r form; } < "$mark"
   [[ -n $watched && ( -z $form || $form == '#brain.budget-mark/v1' ) && $mark -nt $watched ]] && {
     selftime_bash "hook budget [bash]"; exit 0; }
+fi
+if [[ -z $waits && -f $home/budget/$sid.due && ${payload%%'"tool_input"'*} =~ $re_agent ]]; then
+  selftime_bash "hook budget [bash]"; exit 0
 fi
 
 root="${CLAUDE_PLUGIN_ROOT:-${BASH_SOURCE[0]%[!A-Za-z0-9._-]*}/..}"

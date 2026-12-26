@@ -6,7 +6,8 @@ tool_input.file_path (Edit, Write, MultiEdit) or notebook_path (NotebookEdit), c
 is one JSON line on stdout, ``permissionDecision: deny`` with a one-line reason the model reads, signed with the core
 plugin's name (config.json adapters.claude); a call that passes prints nothing. A command the desktop app's
 ``run_in_terminal`` types into the owner's Terminal panel (tool_input.command, cwd) is judged as a shell call, PowerShell
-on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guards, in this order:
+on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's; the command of the Monitor tool
+(tool_input.command; none when it opens a WebSocket) as a Bash one (MONITOR_TOOL). Nine guards, in this order:
 
 - ``production``: no tool edit under a production checkout (``production:`` in the Brain's projects.yaml), and no git
   command that changes one: commit, checkout, switch, restore, reset, merge, rebase, stash (but list, show), push,
@@ -36,7 +37,9 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   not declare is not guarded; money and legal have no command, only their deny rules. Under config.json
   guards.refuse_token_read (off by default), its check ``token`` (brain.tokenguard) refuses a Read, Grep, tool edit
   or shell call that reaches the machine's IPC token file (Read and Grep: the opt-in hook tokenguard.sh). Also
-  refused: setting BRAIN_GUARD_ALLOW for later sessions (setx, the registry, Claude Code's settings, a shell profile; check override).
+  refused: setting BRAIN_GUARD_ALLOW for later sessions (setx, the registry, Claude Code's settings, a shell profile; check override),
+  and a write into the proofs of the brain's home, the stamps and caches the guards and the merge gate read (brain.stampguard;
+  check override).
   A session's Remote Control and permission mode (security-settings, never lifted) are refused but in Remote Control's
   three exceptions (wi-brain-guard-rc-archive, remote_control): off on a finished session the caller started; at a
   handover between Brain coordinators, on for the coordinator the caller started to succeed it and off on itself,
@@ -86,7 +89,10 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   Windows console codepage turns no non-ASCII text into letters.
 - ``secrets``: no key in what a git commit records: the staged diff, plus what commit -a, the paths the commit names
   or a git add earlier in the same command stages. gitleaks scans the index when it is on the PATH, else the
-  patterns of brain.secretscan (an assignment counts when its value is quoted or ends the line). A line marked ``gitleaks:allow`` passes.
+  patterns of brain.secretscan (an assignment counts when its value is quoted or ends the line). A line marked
+  ``gitleaks:allow`` passes. So does a line that is only the SHA-256 of a file of the same repo (``"src/token.ts":
+  "<64 hex digits>"``, a copied folder's manifest), once the file it names is read and gives that digest
+  (is_file_digest); any other value of that shape is refused.
 - ``markers`` (wi-brain-guard-conflict-markers): no conflict marker in what a git commit (or git merge, rebase,
   cherry-pick, revert or am --continue) records: an added line of the staged diff, of commit -a's, of the paths the
   commit names or of an earlier git add's files (git add -A or -u with no path: the whole worktree), starting with
@@ -186,7 +192,9 @@ Soft deadline by category (wi-brain-guard-soft-deadline, the owner's decision of
 So :func:`main` judges the call in a worker thread and waits for it no longer than the call's deadline, counted from
 guard.sh's first line (BRAIN_HOOK_T0): config.json ``guards.deadlines`` by category, else DEADLINES (shell 17 s, edit
 5 s, tool 6 s, shell:commit and shell:push 25 s; shell:git and shell:gh read shell's, read, archive and remote-control
-tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. Out of time, the category's fail mode decides (DEADLINE_FAIL):
+tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. It follows the machine, longer only (wi-brain-guard-deadline-follows-load):
+the machine's own measured value for the category when it is larger (measured_deadlines), and DEADLINE_MAX_S when the
+start alone took more than half of the deadline (the machine is saturated now). Out of time, the category's fail mode decides (DEADLINE_FAIL):
 closed for shell:commit and shell:push (refused: out of time, retry; the secrets and public checks did not finish),
 for an owner's gesture of the registry (:func:`protected`, found once the call is parsed), for a session's security
 settings and the desktop app's scheduled-tasks tool, ask for archive_session (the owner's card), open for every other
@@ -199,25 +207,25 @@ Python at 28 s and decides the same way.
 
 from __future__ import annotations
 
-import base64
+import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from . import automation, config, diffs, floor, gestures, markers, midsession, paths, projects, public, secretscan, \
-    selftime, timing
+from . import automation, config, diffs, floor, gestures, lazyre, markers, midsession, paths, projects, public, \
+    secretscan, selftime, timing
 
 GUARDS = ("production", "attribution", "secrets", "markers", "generated", "owner", "power", "third-party", "public",
           "branches", "merges", "floor", "egress", "search")
@@ -237,22 +245,22 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec
 CD = {"cd", "chdir", "pushd", "set-location", "sl", "push-location"}
 POP = {"popd", "pop-location"}
 DECLARE = {"export", "declare", "typeset", "local", "readonly"}
-ASSIGN = re.compile(r"^([A-Za-z_]\w*)=(.*)$", re.S)
-PS_ASSIGN = re.compile(r"^\$(?:env:)?([A-Za-z_]\w*)=(.*)$", re.I | re.S)
-VAR = re.compile(r"\$(?:\{(\w+)\}|(?:env:)?(\w+))", re.I)
+ASSIGN = lazyre.compile(r"^([A-Za-z_]\w*)=(.*)$", re.S)
+PS_ASSIGN = lazyre.compile(r"^\$(?:env:)?([A-Za-z_]\w*)=(.*)$", re.I | re.S)
+VAR = lazyre.compile(r"\$(?:\{(\w+)\}|(?:env:)?(\w+))", re.I)
 REDIRECT = "\0"  # starts the word segments() puts before a redirection's target: no command text can hold it
 SUBSHELL = ("\x01(", "\x01)")  # the one-word segments that open and close a bash subshell, ( ... ) and $( ... )
-BASH_REDIR = re.compile(r"(?P<op>&>>?|<>|>>?\|?|<)(?:(?P<dup>&(?:\d+-?|-))|(?P<proc>\()|&)?")
-PS_REDIR = re.compile(r"(?P<op>>>?)(?P<dup>&\d)?")
+BASH_REDIR = lazyre.compile(r"(?P<op>&>>?|<>|>>?\|?|<)(?:(?P<dup>&(?:\d+-?|-))|(?P<proc>\()|&)?")
+PS_REDIR = lazyre.compile(r"(?P<op>>>?)(?P<dup>&\d)?")
 # PowerShell reads \ as a path separator on every system: where os.path does not (Linux, macOS), _path reads a
 # backslash left in a path as a slash (bash has dropped its own escapes by then), so that {lab}\x resolves as PowerShell
 # resolves it; the words themselves are kept as typed (the owner's queue shows the exact command).
 BACKSLASH_SEP = os.sep == "/"
 # A cmd.exe option: slashes, then a name without a separator (/c, //J, /XD, /exclude:list.txt); /tmp/x is a path.
-CMD_OPTION = re.compile(r"/+[^/\\]*")
-PATH_SUBST = re.compile(r"\$\(\s*(mktemp|cygpath|realpath)((?:\s+-[-\w=]*)*)\s*([^()`;&|<>\n]*?)\s*\)")
-ATTRIBUTION = [re.compile(r"(?im)^\s*co-authored-by:.*(?:\bclaude\b|anthropic)"),
-               re.compile(r"(?im)^[^a-z\n]*generated (?:with|by) \[?claude\b")]   # any prefix but letters
+CMD_OPTION = lazyre.compile(r"/+[^/\\]*")
+PATH_SUBST = lazyre.compile(r"\$\(\s*(mktemp|cygpath|realpath)((?:\s+-[-\w=]*)*)\s*([^()`;&|<>\n]*?)\s*\)")
+ATTRIBUTION = [lazyre.compile(r"(?im)^\s*co-authored-by:.*(?:\bclaude\b|anthropic)"),
+               lazyre.compile(r"(?im)^[^a-z\n]*generated (?:with|by) \[?claude\b")]   # any prefix but letters
 ASSIGNMENT = secretscan.ASSIGNMENT
 MAX_FILE = 1_000_000
 
@@ -484,6 +492,7 @@ def _expand(text: str, env: dict[str, str | None]) -> str | None:
         if m[1] != "mktemp":
             return m[3].strip("'\"") or m[0]
         here = re.search(r"(?:^|\s)(?:-p|--tmpdir)", m[2]) or (m[3] and not re.search(r"(?:^|\s)-\w*t", m[2]))
+        import tempfile
         return m[0] if here else os.path.join(tempfile.gettempdir(), "tmp.mktemp")
 
     try:
@@ -504,12 +513,12 @@ def _path(arg: str, cwd: str) -> str:
     return os.path.abspath(os.path.join(cwd, _drive(arg)))
 
 
-GIT_BASH_DRIVE = re.compile(r"^/([a-zA-Z])(?=/|$)")   # the shell's: Git Bash reads a lone /c as C:/ too
-TOOL_DRIVE = re.compile(r"^/([a-zA-Z])(?=/)")         # Claude Code's: /c/x is C:/x, a lone /c is \c (measured)
+GIT_BASH_DRIVE = lazyre.compile(r"^/([a-zA-Z])(?=/|$)")   # the shell's: Git Bash reads a lone /c as C:/ too
+TOOL_DRIVE = lazyre.compile(r"^/([a-zA-Z])(?=/)")         # Claude Code's: /c/x is C:/x, a lone /c is \c (measured)
 # what Claude Code trims from a tool's path: JavaScript's trim, exactly (its white space and line terminators; not
 # U+0085 nor U+001C to U+001F, which Python's \s holds)
 JS_TRIM = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-TOOL_TRIM = re.compile(rf"^[{JS_TRIM}]+|[{JS_TRIM}]+$")
+TOOL_TRIM = lazyre.compile(rf"^[{JS_TRIM}]+|[{JS_TRIM}]+$")
 
 
 def _drive(path: str, pattern: re.Pattern = GIT_BASH_DRIVE) -> str:
@@ -736,8 +745,8 @@ PS_VALUES = _PATH + ("filepath", "destination", "destinationpath", "outfile", "o
                      "useragent", "compressionlevel", "variable", "erroraction", "ea", "warningaction", "wa",
                      "informationaction", "infa", "errorvariable", "ev", "warningvariable", "wv", "outvariable", "ov",
                      "outbuffer", "ob", "pipelinevariable", "pv")
-DOTNET = re.compile(r"^\[(?:system\.)?io\.(?:file|directory)\]::(?:write|append|create|delete|move|copy|replace|open)",
-                    re.I)
+DOTNET = lazyre.compile(r"^\[(?:system\.)?io\.(?:file|directory)\]::(?:write|append|create|delete|move|copy|replace|open)",
+                        re.I)
 # cmd.exe's commands (cmd /c), options /x: name -> which positionals are targets.
 CMD_WRITERS = {"del": "all", "erase": "all", "rd": "all", "rmdir": "all", "md": "all", "mkdir": "all", "move": "all",
                "ren": "first", "rename": "first", "mklink": "first", "copy": "last", "xcopy": "last",
@@ -782,9 +791,9 @@ INLINE = {
         (r"\b(?:File|IO)\.(?:write|delete|unlink|rename|symlink|truncate|chmod)\b|\bFileUtils\.|\bDir\.(?:mkdir|rmdir"
          r"|delete|unlink)\b|\bopen\s*\([^;\n]*?['\"][wa]\+?['\"]", "code", None)]),
 }
-WRITE_MODE = re.compile(r"^[rbtUwaxs+]*[wax+][rbtUwaxs+]*$")
-LITERAL = re.compile(r"(?:\b[rRbBuUfF]{1,2})?(['\"])((?:\\.|(?!\1)[^\\])*)\1")
-PATH_LIKE = re.compile(r"[\\/]|^\.\.?$|\.\w{1,10}$")
+WRITE_MODE = lazyre.compile(r"^[rbtUwaxs+]*[wax+][rbtUwaxs+]*$")
+LITERAL = lazyre.compile(r"(?:\b[rRbBuUfF]{1,2})?(['\"])((?:\\.|(?!\1)[^\\])*)\1")
+PATH_LIKE = lazyre.compile(r"[\\/]|^\.\.?$|\.\w{1,10}$")
 
 
 class Unresolved(str):
@@ -1015,6 +1024,7 @@ def _pwsh_command(args: list[str], cwd: str) -> tuple[str | None, str]:
             return " ".join(args[i + 1:]) or None, cwd
         if p in ("e", "ec", "en", "enc") or (len(p) > 2 and "encodedcommand".startswith(p)):
             try:
+                import base64
                 return base64.b64decode(args[i + 1]).decode("utf-16-le"), cwd
             except (IndexError, ValueError):
                 return "", cwd
@@ -1504,9 +1514,9 @@ def _text(words: list[str]) -> str:
 
 # How the commands of each category look, by category name; a category permissions.yaml declares and no classifier
 # knows (money, legal) is guarded by its deny rules alone. The list itself is brain.permissions' (NEVER, never:).
-VISIBILITY = re.compile(r"(?i)\bprivate[\"']?\s*[:=]\s*[\"']?\$?(?:false|0)\b|"
-                        r"\bvisibility[\"']?\s*[:=]\s*[\"']?(?:public|internal)\b")
-SECRETS_API = re.compile(r"(?i)(?:^|/)(?:actions|dependabot|codespaces|agents)/secrets/|/environments/[^/]+/secrets/")
+VISIBILITY = lazyre.compile(r"(?i)\bprivate[\"']?\s*[:=]\s*[\"']?\$?(?:false|0)\b|"
+                            r"\bvisibility[\"']?\s*[:=]\s*[\"']?(?:public|internal)\b")
+SECRETS_API = lazyre.compile(r"(?i)(?:^|/)(?:actions|dependabot|codespaces|agents)/secrets/|/environments/[^/]+/secrets/")
 HTTP = {"curl", "wget", "http", "https", "xh", "iwr", "irm", "invoke-webrequest", "invoke-restmethod"}
 # Programs whose arguments are text to search or print, not flags of a command that runs (grep -- --arm).
 TEXT_TOOLS = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "findstr", "select-string", "sls", "echo", "printf",
@@ -1553,43 +1563,46 @@ SUB_VALUES = {"docker": ("-H", "--host", "-c", "--context", "--config", "-l", "-
               "npm": ("--prefix", "--registry", "--userconfig", "-w", "--workspace"), "pnpm": ("-C", "--dir"),
               "argocd": ("--server", "--auth-token", "--config", "--context", "--grpc-web-root-path", "-H",
                          "--header")}
-KEYS_API = re.compile(r"(?i)(?:^|/)(?:user/(?:keys|gpg_keys|ssh_signing_keys)|repos/[^/]+/[^/]+/keys)(?:/|$)")
-ACCOUNTS_API = re.compile(r"(?i)/collaborators/|(?:^|/)orgs/[^/]+/(?:members|memberships|outside_collaborators)/|"
-                          r"(?:^|/)user/emails")
-GPG_SECRET = re.compile(r"^--(?:export-secret|delete-secret|gen-key|generate-key|full-gen|full-generate|quick-gen|"
-                        r"quick-generate|quick-add-key|add-key|change-passphrase|passwd)")
+KEYS_API = lazyre.compile(r"(?i)(?:^|/)(?:user/(?:keys|gpg_keys|ssh_signing_keys)|repos/[^/]+/[^/]+/keys)(?:/|$)")
+ACCOUNTS_API = lazyre.compile(r"(?i)/collaborators/|(?:^|/)orgs/[^/]+/(?:members|memberships|outside_collaborators)/|"
+                              r"(?:^|/)user/emails")
+GPG_SECRET = lazyre.compile(r"^--(?:export-secret|delete-secret|gen-key|generate-key|full-gen|full-generate|quick-gen|"
+                            r"quick-generate|quick-add-key|add-key|change-passphrase|passwd)")
 SYSTEMCTL_SCHEDULED = {"enable", "disable", "reenable", "link", "edit", "preset", "preset-all", "mask", "unmask",
                        "set-property", "revert", "add-wants", "add-requires"}
 SC_SCHEDULED = {"create", "config", "delete", "failure", "failureflag", "sidtype", "privs", "managedaccount",
                 "triggerinfo"}
-RUN_KEY = re.compile(r"(?i)[\\/](?:Microsoft[\\/]Windows[\\/]CurrentVersion[\\/]Run(?:Once|Services(?:Once)?)?|"
-                     r"Winlogon)(?:[\\/]|$|['\"])")
+RUN_KEY = lazyre.compile(r"(?i)[\\/](?:Microsoft[\\/]Windows[\\/]CurrentVersion[\\/]Run(?:Once|Services(?:Once)?)?|"
+                         r"Winlogon)(?:[\\/]|$|['\"])")
 # Where a written file starts something on its own, from the root of a drive (cron, systemd and init folders, launchd,
 # the all-users Startup folder) or of the user's home (systemd --user, XDG autostart, LaunchAgents, Startup); a repo's
 # deploy/etc/systemd/system is not one.
-AUTOSTART_ROOT = re.compile(r"(?i)^(?:[a-z]:)?/(?:etc/(?:cron[\w.]*|anacrontab|systemd/system|init\.d|rc\.local)|"
-                            r"var/spool/cron|(?:usr/)?lib/systemd/system|library/launch(?:agents|daemons)|"
-                            r"programdata/microsoft/windows/start menu/programs/startup)(?:/|$)")
-AUTOSTART_HOME = re.compile(r"(?i)^/(?:\.config/(?:systemd/user|autostart)|library/launchagents|"
-                            r"appdata/roaming/microsoft/windows/start menu/programs/startup)(?:/|$)")
+AUTOSTART_ROOT = lazyre.compile(r"(?i)^(?:[a-z]:)?/(?:etc/(?:cron[\w.]*|anacrontab|systemd/system|init\.d|rc\.local)|"
+                                r"var/spool/cron|(?:usr/)?lib/systemd/system|library/launch(?:agents|daemons)|"
+                                r"programdata/microsoft/windows/start menu/programs/startup)(?:/|$)")
+AUTOSTART_HOME = lazyre.compile(r"(?i)^/(?:\.config/(?:systemd/user|autostart)|library/launchagents|"
+                                r"appdata/roaming/microsoft/windows/start menu/programs/startup)(?:/|$)")
 # The files that would set the guards' override for the next sessions: Claude Code's settings, shell profiles.
-OVERRIDE_FILES = re.compile(r"(?i)(?:^|[\\/])(?:\.claude[\\/]settings(?:\.local)?\.json|managed-settings\.json|"
-                            r"\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv)|"
-                            r"(?:microsoft\.[\w.]+_)?profile\.ps1)$")
-PERSIST_ENV = re.compile(r"(?i)SetEnvironmentVariable|[\\/:]Environment\b")   # .NET's call, the registry's key
-OVERRIDE_HINT = re.compile(r"(?i)settings(?:\.local)?\.json|\.(?:bashrc|bash_profile|profile|zshrc|zprofile)\b|"
-                           r"profile\.ps1")   # what inline code names when it writes one of OVERRIDE_FILES
-INSTALL_APPLY = re.compile(r"(?i)^[-–—]a(?:p(?:p(?:l(?:y)?)?)?)?(?::\$?(?:true|1))?$")   # PowerShell takes – and —
-SCHEDULED_TOOL = re.compile(r"^mcp__.*scheduled[-_]?tasks?__(?:create|update)_scheduled_task$")
+OVERRIDE_FILES = lazyre.compile(r"(?i)(?:^|[\\/])(?:\.claude[\\/]settings(?:\.local)?\.json|managed-settings\.json|"
+                                r"\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv)|"
+                                r"(?:microsoft\.[\w.]+_)?profile\.ps1)$")
+PERSIST_ENV = lazyre.compile(r"(?i)SetEnvironmentVariable|[\\/:]Environment\b")   # .NET's call, the registry's key
+OVERRIDE_HINT = lazyre.compile(r"(?i)settings(?:\.local)?\.json|\.(?:bashrc|bash_profile|profile|zshrc|zprofile)\b|"
+                               r"profile\.ps1")   # what inline code names when it writes one of OVERRIDE_FILES
+INSTALL_APPLY = lazyre.compile(r"(?i)^[-–—]a(?:p(?:p(?:l(?:y)?)?)?)?(?::\$?(?:true|1))?$")   # PowerShell takes – and —
+SCHEDULED_TOOL = lazyre.compile(r"^mcp__.*scheduled[-_]?tasks?__(?:create|update)_scheduled_task$")
 # The desktop app's tools that change a session's Remote Control or permission mode, under any MCP prefix, and its
 # settings tool for a key of either (connect_new_sessions_to_remote_control): security-settings, the owner's alone,
 # but Remote Control's three exceptions (remote_control).
-SESSION_SETTINGS_TOOL = re.compile(r"^mcp__.+__(?:set_remote_control|set_session_permission_mode)$")
-SETTINGS_TOOL = re.compile(r"^mcp__.+__set_setting$")
-SECURITY_KEY = re.compile(r"remote[_-]?control|permission", re.I)
+SESSION_SETTINGS_TOOL = lazyre.compile(r"^mcp__.+__(?:set_remote_control|set_session_permission_mode)$")
+SETTINGS_TOOL = lazyre.compile(r"^mcp__.+__set_setting$")
+SECURITY_KEY = lazyre.compile(r"remote[_-]?control|permission", re.I)
 # The desktop app's tool that types a command into the owner's Terminal panel: judged as a shell call, PowerShell on
 # Windows (the panel's shell there), else bash (an SSH host's login shell), in its cwd or the session's.
-TERMINAL_TOOL = re.compile(r"^mcp__.*terminal__run_in_terminal$")
+TERMINAL_TOOL = lazyre.compile(r"^mcp__.*terminal__run_in_terminal$")
+# Claude Code's tool that runs a script in the background and streams its lines: in the Bash tool's shell, on Windows
+# too, in the session's folder (it takes none); a call with ws in place of command opens a WebSocket and runs nothing.
+MONITOR_TOOL = "Monitor"
 UNLIFTED = {"security-settings"}   # the owner guard's checks BRAIN_GUARD_ALLOW cannot lift, not even with all
 
 
@@ -1852,9 +1865,9 @@ def _override(command: str, cmds, shell: str, env: str = ALLOW_ENV) -> str | Non
 
 # An unresolved target that may be a profile or Claude Code's settings ($PROFILE, $HOME/.claude/...): the floor's
 # variables (FLOOR_ENV) are common in the Brain's own commands, so only such a write counts for them.
-OVERRIDE_UNRESOLVED = re.compile(r"(?i)profile|settings|\.claude|\.\w*rc\b")
+OVERRIDE_UNRESOLVED = lazyre.compile(r"(?i)profile|settings|\.claude|\.\w*rc\b")
 GUARD_OFF = floor.GUARD_OFF   # what turns every guard off for later sessions (refused under owner_strict, the floor)
-STREAM = re.compile(r"(?<=[^\\/:]):[^\\/]*$")   # an NTFS stream's name (file::$DATA), whatever the system
+STREAM = lazyre.compile(r"(?<=[^\\/:]):[^\\/]*$")   # an NTFS stream's name (file::$DATA), whatever the system
 
 
 def _edit_target(inp: dict, tool: str, cwd: str) -> str:
@@ -1948,9 +1961,9 @@ def check_session_settings(tool: str, inp: dict, cwd: str):
 # Remote Control's three exceptions (wi-brain-guard-rc-archive; the owner's ADRs of 2026-11-04 on archiving and on
 # the coordinators' handover). A coordinator is marked by the name the session that started it gave it (the app's
 # spawnedFrom.name, fixed at the start), never by its title, which a session can change.
-RC_TOOL = re.compile(r"^mcp__ccd_session_mgmt__set_remote_control$")   # the desktop app's own server only
-COORDINATOR_NAME = re.compile(r"(?i)^(?:coordinat(?:or|eur)-[a-z0-9]{1,3}|coordination-du-brain(?:-[a-z0-9-]*)?)$")
-COORDINATOR_TITLE = re.compile(r"(?i)^\s*(?:coordination du brain|brain coordinat(?:ion|or))\b")   # refusals only
+RC_TOOL = lazyre.compile(r"^mcp__ccd_session_mgmt__set_remote_control$")   # the desktop app's own server only
+COORDINATOR_NAME = lazyre.compile(r"(?i)^(?:coordinat(?:or|eur)-[a-z0-9]{1,3}|coordination-du-brain(?:-[a-z0-9-]*)?)$")
+COORDINATOR_TITLE = lazyre.compile(r"(?i)^\s*(?:coordination du brain|brain coordinat(?:ion|or))\b")   # refusals only
 HANDOVER_DIR = "handover"    # <BRAIN_HOME>/handover/: the coordinators' hand-over notes (*.md)
 HANDOVER_NOTE_S = 6 * 3600   # a hand-over note counts this long after it was last written
 # A note written a moment ago may carry an mtime a hair after time.time() (Windows before Python 3.13: time.time()
@@ -1959,7 +1972,7 @@ CLOCK_SKEW_S = 2.0
 HANDOVER_HEAD = 2000         # the note's opening, whose first app id says whose note it is
 HANDOVER_MAX = 512_000       # a bigger file is not read
 HANDOVER_ROOTS = "roots.json"   # <BRAIN_HOME>/handover/roots.json: the chain roots the owner marked
-LOCAL_ID = re.compile(r"(?<![\w-])local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\w-])")
+LOCAL_ID = lazyre.compile(r"(?<![\w-])local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\w-])")
 RC_FINISHED = ("idle", "ended")   # the states of a finished session (brain.sessions.state_of)
 RC_LIVE = ("running", "idle", "asking", "stale")   # a successor's: not archived, ended or unknown on this machine
 # A successor with no transcript yet (unknown) counts as starting this long after its app file's createdAt: the
@@ -2209,7 +2222,7 @@ def remote_control(payload: dict, now: float | None = None) -> tuple[str | None,
 # ask at ask) only for a finished session the caller started, or for the caller's predecessor at a hand-over,
 # with no child left blocking, its PRs merged or closed and its folder clean (the app removes its worktree); any other
 # call, and an error, gets permissionDecision ask: the card, which the allow rule cannot lift.
-ARCHIVE_TOOL = re.compile(r"^mcp__ccd_session_mgmt__archive_session$")   # the desktop app's own server only
+ARCHIVE_TOOL = lazyre.compile(r"^mcp__ccd_session_mgmt__archive_session$")   # the desktop app's own server only
 PR_DONE = ("MERGED", "CLOSED")   # the app's prs[].state that leave no work open; any other, or none, is open
 GIT_S = 3   # each git call in the target's folder, at most (five per folder: config, top, gitlinks, status, ignored)
 GIT_TOTAL_S = 15   # every git call of one archive_session together, at most, whatever the number of folders (cwd and
@@ -2221,15 +2234,15 @@ GIT_TOTAL_S = 15   # every git call of one archive_session together, at most, wh
 GH_S = 3   # each gh pr view of one archive_session, at most
 GH_TOTAL_S = 4   # every gh call of one archive_session together, at most, gate and archive case together (one pass)
 GH_MARGIN_S = 1.0   # left to the guard before the archive call's soft deadline (DEADLINES: out of time, the card)
-GH_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$")   # owner/name as the app writes it, never an option
+GH_REPO = lazyre.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$")   # owner/name as the app writes it, never an option
 ARCHIVE_BOUND = ("a finished session this one started, or its predecessor at a hand-over, with no child blocking, its "
                  "PRs merged or closed and its worktree clean")
 CHAIN_BOUND = ("a finished session this one or a coordinator it relieved started, or its predecessor at a hand-over, "
                "with no child blocking, its PRs merged or closed and its worktree clean")
 # The chain (config.json automation.archive_scope: chain; wi-brain-archive-auto-never-seen). What only holds a session
 # back reads wide: a coordinator's word anywhere in a name or a title (a lot about one gets the card).
-COORDINATOR_WORD = re.compile(r"(?i)coordinat(?:or|eur|rice|ion)|coordonnat")   # refusals only
-COORDINATOR_OPENS = re.compile(r"(?i)^\W*(?:(?:brain|the|le|la)\W+)?(?:coordinat(?:or|eur|rice|ion)|coordonnat)")
+COORDINATOR_WORD = lazyre.compile(r"(?i)coordinat(?:or|eur|rice|ion)|coordonnat")   # refusals only
+COORDINATOR_OPENS = lazyre.compile(r"(?i)^\W*(?:(?:brain|the|le|la)\W+)?(?:coordinat(?:or|eur|rice|ion)|coordonnat)")
 CHAIN_MAX = 500   # the hand-overs read up a chain, at most
 OWNER_RECENT_S = 3600   # a session of the chain the owner wrote to this recently is theirs still: the card
 CHAIN_READ = 64 * 1024 * 1024   # a transcript of the chain is read whole for the tasks it awaits; one over this: the card
@@ -3026,7 +3039,7 @@ def _usage_override(cmds, shell: str) -> str | None:
     return None
 
 
-NTFS_STREAM = re.compile(r"(?<=[^\\/:]):[^\\/]*$")   # file.json::$DATA, file.json:name: the file itself on NTFS
+NTFS_STREAM = lazyre.compile(r"(?<=[^\\/:]):[^\\/]*$")   # file.json::$DATA, file.json:name: the file itself on NTFS
 
 
 def _real(target) -> str:
@@ -3059,9 +3072,9 @@ def _pushback_refusal(what: str):
                        f"{config.owner_of()}'s, in their own terminal", None)
 
 
-APP_FILES_TEXT = re.compile(r"(?i)(?:^|[\\/])claude-code-sessions(?:[\\/]|$)|(?:^|[\\/])sessions-app\.json$|"
-                            r"(?:^|[\\/])\.claude[\\/]projects[\\/][^\\/]+[\\/](?:[^\\/]+[\\/]subagents[\\/])?"
-                            r"[^\\/]+\.jsonl$")
+APP_FILES_TEXT = lazyre.compile(r"(?i)(?:^|[\\/])claude-code-sessions(?:[\\/]|$)|(?:^|[\\/])sessions-app\.json$|"
+                                r"(?:^|[\\/])\.claude[\\/]projects[\\/][^\\/]+[\\/](?:[^\\/]+[\\/]subagents[\\/])?"
+                                r"[^\\/]+\.jsonl$")
 
 
 def _under(real: str, root: str) -> bool:
@@ -3189,11 +3202,11 @@ def _app_override(cmds, shell: str) -> str | None:
     return None
 
 
-_INTERPRETER = re.compile(r"^(?:python[0-9.]*w?|pythonw|py|pypy[0-9.]*|ipython[0-9.]*|bash|sh|zsh|dash|pwsh"
-                          r"|powershell|cmd|uv|uvx|pipx|xargs)(?:\.exe)?$")
-_PYTHON = re.compile(r"^(?:python[0-9.]*w?|pythonw|py|pypy[0-9.]*|ipython[0-9.]*)(?:\.exe)?$")
-_HOOK_FILE = re.compile(r"^midsession\.(?:py|sh)$")
-_HOOK_CODE = re.compile(r"(?<![\w])(?:brain\.)?midsession(?![\w.])|\bauto_root\b|\bhook_main\b|brain\.midsession\b")
+_INTERPRETER = lazyre.compile(r"^(?:python[0-9.]*w?|pythonw|py|pypy[0-9.]*|ipython[0-9.]*|bash|sh|zsh|dash|pwsh"
+                              r"|powershell|cmd|uv|uvx|pipx|xargs)(?:\.exe)?$")
+_PYTHON = lazyre.compile(r"^(?:python[0-9.]*w?|pythonw|py|pypy[0-9.]*|ipython[0-9.]*)(?:\.exe)?$")
+_HOOK_FILE = lazyre.compile(r"^midsession\.(?:py|sh)$")
+_HOOK_CODE = lazyre.compile(r"(?<![\w])(?:brain\.)?midsession(?![\w.])|\bauto_root\b|\bhook_main\b|brain\.midsession\b")
 
 
 def _root_hook(low: list[str]) -> bool:
@@ -3260,6 +3273,9 @@ def _quote(words: list[str], shell: str) -> str:
         return " ".join(w if re.fullmatch(r"[\w./:\\=+,@%-]+", w) else "'" + w.replace("'", "''") + "'"
                         for w in words)
     return shlex.join(words)
+
+
+CLAUDE_WORD = lazyre.compile(r"(?i)claude")
 
 
 def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, command: str = ""):
@@ -3362,6 +3378,14 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
         why = cats[cat].get("why") or f"{cat} is in the never-grantable list"
         return (cat, f"{what}{remote} refused: {cat} is {config.owner_of()}'s alone ({why.rstrip('.')})",
                 _request(cat, what + remote, top, shell, cwd))
+    if CLAUDE_WORD.search(re.sub(r"[\\`^]\r?\n|['\"`\\^]", "", command)) and "security-settings" in cats:
+        from . import sessionflags   # a session started with fewer guards (T53): read only for a call that names claude
+        for words, d, sh, top in actions(cmds, sub, command=command):
+            fewer = sessionflags.why(_prog(words[0]), words[1:], command,
+                                     lambda v, d=d, sh=sh: "" if sh == "ssh" else _path(v, d))
+            if fewer:
+                return refusal(sessionflags.CATEGORY, f"claude started with fewer guards than this session, {fewer},",
+                               top, " over ssh" if sh == "ssh" else "")
     for words, d, sh, top in actions(cmds, sub, command=command):
         if "--help" in words[1:] or "/?" in words[1:]:
             continue
@@ -3379,7 +3403,7 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
 # --- power and cluster ---------------------------------------------------------------------------------------------
 
 BRAIN_NAMESPACE = "brain"   # the Brain's own namespace at the cluster (spec-brain-deployment-topology 3.4)
-BRAIN_APP = re.compile(r"^(?:[\w.-]+/)?brain(?:-[\w.-]+)?$")   # the Brain's own ArgoCD applications
+BRAIN_APP = lazyre.compile(r"^(?:[\w.-]+/)?brain(?:-[\w.-]+)?$")   # the Brain's own ArgoCD applications
 KUBECTL = {"kubectl", "kubecolor", "oc"}
 K_VALUES = {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server", "--token",
             "--as", "--as-group", "--as-uid", "--request-timeout", "--certificate-authority", "--client-certificate",
@@ -3429,21 +3453,21 @@ ARGO_VALUES = {"--server", "--auth-token", "-l", "--selector", "-p", "--paramete
 NODE_CLI_READS = {"status", "events", "history", "help", "version", "completion"}   # a node CLI's verbs that only read
 NODE_CLI_CACHE = "node-clis.txt"   # <BRAIN_HOME>/cache/: config.json's power.node_clis, for guard.sh's pre-filter
 NODE_CLI_FORMAT = "#brain.node-clis/v1"   # its line 2 (line 1 the alternation, which guard.sh before 0.3.2 reads)
-PROGRAM = re.compile(r"^[a-z0-9][a-z0-9._-]*$")   # a program's name as power.node_clis and node_services give it
-NODE_POWER = re.compile(r"(?i)(?:^|[\\/.])(?:sigma_node_power|forge_boot|pxe_router)(?:\.py)?$|(?:^|\.)node_power\b")
+PROGRAM = lazyre.compile(r"^[a-z0-9][a-z0-9._-]*$")   # a program's name as power.node_clis and node_services give it
+NODE_POWER = lazyre.compile(r"(?i)(?:^|[\\/.])(?:sigma_node_power|forge_boot|pxe_router)(?:\.py)?$|(?:^|\.)node_power\b")
 NODE_SCRIPTS = {"k3s-killall.sh", "k3s-uninstall.sh", "k3s-agent-uninstall.sh"}
 NODE_SERVICES = {"k3s", "k3s-agent", "kubelet"}   # and config.json's power.node_services
 WAKE = {"wakeonlan", "wol", "etherwake", "ether-wake", "wakemeonlan", "mc-wol", "wolcmd", "send-wol",
         "invoke-wakeonlan", "send-wakeonlan"}
-MAGIC = re.compile(r"(?i)send_magic_packet\s*\(|\b(?:from|import)\s+wakeonlan\b|(?:0x)?ff['\"]?\s*\)?\s*\*\s*6\b|"
-                   r"\b255\s*\]?\s*\)?\s*\*\s*6\b")   # b'\xff'*6, [byte[]](,0xFF * 6), bytes([255]*6)
+MAGIC = lazyre.compile(r"(?i)send_magic_packet\s*\(|\b(?:from|import)\s+wakeonlan\b|(?:0x)?ff['\"]?\s*\)?\s*\*\s*6\b|"
+                       r"\b255\s*\]?\s*\)?\s*\*\s*6\b")   # b'\xff'*6, [byte[]](,0xFF * 6), bytes([255]*6)
 POWER_VERBS = {"poweroff", "reboot", "halt", "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate",
                "kexec", "soft-reboot", "sleep", "emergency", "rescue"}
-POWER_TARGETS = re.compile(r"(?i)^(?:poweroff|reboot|halt|suspend|hibernate|hybrid-sleep|sleep|kexec|rescue|"
-                           r"emergency|suspend-then-hibernate|soft-reboot)\.target$")
-WIN_POWER = re.compile(r"(?i)\bWin32Shutdown(?:Tracker)?\b|\bSetSuspendState\b|\bExitWindowsEx\b|"
-                       r"\bInitiateSystemShutdown")
-BOT = re.compile(r"(?:^|[\s=:\"'{,])/power(?:@\w+)?(?!\s+(?:\w+\s+)?status\b)(?:$|[\s\"',}])")   # /power status reads
+POWER_TARGETS = lazyre.compile(r"(?i)^(?:poweroff|reboot|halt|suspend|hibernate|hybrid-sleep|sleep|kexec|rescue|"
+                               r"emergency|suspend-then-hibernate|soft-reboot)\.target$")
+WIN_POWER = lazyre.compile(r"(?i)\bWin32Shutdown(?:Tracker)?\b|\bSetSuspendState\b|\bExitWindowsEx\b|"
+                           r"\bInitiateSystemShutdown")
+BOT = lazyre.compile(r"(?:^|[\s=:\"'{,])/power(?:@\w+)?(?!\s+(?:\w+\s+)?status\b)(?:$|[\s\"',}])")   # /power status reads
 BOT_SENDERS = HTTP | {"telegram-send", "tg", "telegram"}
 
 
@@ -3828,7 +3852,7 @@ RG_LONGS = ("regexp", "file", "glob", "iglob", "type", "type-not", "type-add", "
 FD_LONGS = ("extension", "type", "exclude", "max-depth", "min-depth", "exact-depth", "exec", "exec-batch", "size",
             "color", "threads", "changed-within", "changed-before", "owner", "max-results", "ignore-file",
             "path-separator", "base-directory", "search-path", "format", "max-buffer-time", "batch-size", "and")
-DRIVE_ROOT = re.compile(r"^(?:[A-Za-z]:[\\/]*|/(?:mnt/|cygdrive/)?[A-Za-z]/*|[\\/]+\.?)$")
+DRIVE_ROOT = lazyre.compile(r"^(?:[A-Za-z]:[\\/]*|/(?:mnt/|cygdrive/)?[A-Za-z]/*|[\\/]+\.?)$")
 
 
 def _depth_ok(value: str) -> bool:
@@ -4007,11 +4031,11 @@ def check_search(cmds, powershell: bool = False, command: str = "") -> str | Non
 # --- third-party kits (wi-brain-guard-third-party, EXT-6) ----------------------------------------------------------
 
 DOWNLOADERS = {"curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod", "http", "https", "xh"}
-WEBCLIENT = re.compile(r"(?i)^\.?Download(?:String|Data)$|^\(?(?:system\.)?net\.webclient\)?$")
-SCRIPT_READERS = re.compile(r"^(?:python[\d.]*|py|node|perl|ruby)$")   # run the script stdin holds when none is named
+WEBCLIENT = lazyre.compile(r"(?i)^\.?Download(?:String|Data)$|^\(?(?:system\.)?net\.webclient\)?$")
+SCRIPT_READERS = lazyre.compile(r"^(?:python[\d.]*|py|node|perl|ruby)$")   # run the script stdin holds when none is named
 # A text a shell runs (sh -c, eval, a here-string) that is a download's output: "$(curl ...)", `wget -qO- ...`.
-EVALUATED = re.compile(r"(?i)^\s*(?:\$\(|`)\s*(?:[\w.~:-]*[\\/])?(?:curl|wget|https?|xh)(?:\.exe)?(?=[\s)`]|$)")
-EVALUATORS = re.compile(r"(?i)^(?:iex|invoke-expression|\[scriptblock\]::create)$")   # PowerShell runs its text
+EVALUATED = lazyre.compile(r"(?i)^\s*(?:\$\(|`)\s*(?:[\w.~:-]*[\\/])?(?:curl|wget|https?|xh)(?:\.exe)?(?=[\s)`]|$)")
+EVALUATORS = lazyre.compile(r"(?i)^(?:iex|invoke-expression|\[scriptblock\]::create)$")   # PowerShell runs its text
 # SCRIPT_READERS' short options: (those that give code of its own, those that take a value).
 SCRIPT_OPTS = {"python": ("cm", "WX"), "node": ("ep", "r"), "perl": ("eE", "IMm"), "ruby": ("e", "IrC")}
 # claude plugin install's options that take a value (the CLI 2.1.x), and marketplace add's list (--sparse a b).
@@ -4342,9 +4366,18 @@ def check_attribution(command: str, cmds: list[tuple[list[str], str]]) -> str | 
 
 def _run(args: list[str], cwd: str, timeout: float = 10, env: dict[str, str] | None = None) \
         -> subprocess.CompletedProcess:
+    asked, key = None, None
+    if args[:2] == ["git", "rev-parse"] and env is None:
+        # one answer per call judged (a commit asked git the same 5 times); another environment asks for itself
+        asked, key = getattr(_local, "asked", None), (tuple(args), cwd)
+        if asked is not None and key in asked:
+            return asked[key]
     if args and args[0] == "git":   # by its path, never one in the hook's working directory (round 8 #8)
         args = [floor.git(), *args[1:]]
-    return subprocess.run(args, cwd=cwd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, env=env)
+    out = subprocess.run(args, cwd=cwd, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL, env=env)
+    if asked is not None:
+        asked[key] = out
+    return out
 
 
 def _secret_names(line: str, path: str = "") -> list[str]:
@@ -4363,12 +4396,88 @@ def scan_text(path: str, text: str) -> list[str]:
             if (names := _secret_names(line, path))]
 
 
+DIGEST_RULES = {"assignment", "generic-api-key"}   # the two rules that read a word, then a value: ours, gitleaks' own
+DIGESTS_READ = 50   # the most findings of a commit checked against the files they name; the others stay refused
+_DIGEST_LINE = lazyre.compile(r'\s*"([^"\\]{1,400})"\s*:\s*"(?:sha256[-:])?([0-9a-f]{64})",?\s*')
+_HIT = lazyre.compile(r"(?s)(.+):(\d+) \((.+)\)")
+
+
+def _blob(repo: str, name: str, top: str, staged: bool) -> bytes | None:
+    """The bytes of ``name`` (from the top) as the commit records them: the index's when ``staged``, else those of the
+    regular file a git add would stage (never an ignored one, a link or a big one). None for any other."""
+    try:
+        if staged:
+            r = _run(["git", "cat-file", "blob", f":{name}"], repo)
+            return r.stdout if r.returncode == 0 else None
+        r = _run(["git", "--literal-pathspecs", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+                  name], top)
+        if r.returncode or os.fsencode(name) not in r.stdout.split(b"\0"):
+            return None
+        p = os.path.join(top, name)
+        info = os.lstat(p)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
+            return None
+        with open(p, "rb") as fh:
+            return fh.read()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def is_file_digest(repo: str, path: str, n: int, staged: bool = True, match: str | None = None) -> bool:
+    """Whether line ``n`` of ``path`` is only the SHA-256 of a file the same commit's repo holds, checked, not guessed:
+    the whole line is ``"<file>": "<64 hex digits>"`` (a manifest of a copied folder), the file is named from the
+    manifest's folder, and its bytes give that very digest. A digest that does not match, or that names no file, is
+    judged as any value: a key of 64 hex digits stays refused, whatever name is written before it. ``match``:
+    gitleaks' own redacted text, which must be this line's. Nothing passes under a strict folder."""
+    if secretscan.strict(path):
+        return False
+    top = _git_out(repo, "rev-parse", "--show-toplevel").strip() or repo
+    raw = _blob(repo, path, top, staged)
+    if raw is None:
+        return False
+    text = raw.decode("utf-8", "replace")
+    lines = text.split("\n")
+    # the scanners must count the lines as this does: a form feed or a U+2028 makes a doubt, so the finding stands
+    if len(text.splitlines()) != len(lines) - (not lines[-1]) or not 0 < n <= len(lines):
+        return False
+    m = _DIGEST_LINE.fullmatch(lines[n - 1])
+    if not m or (match is not None and match not in lines[n - 1].replace(m[2], "REDACTED")):
+        return False
+    name = posixpath.normpath(posixpath.join(posixpath.dirname(path), m[1]))
+    if posixpath.isabs(m[1]) or name.startswith("../") or name in ("..", "."):
+        return False
+    data = _blob(repo, name, top, staged)
+    return data is not None and hashlib.sha256(data).hexdigest() == m[2]
+
+
+def _without_digests(repo: str, hits: list[str], staged: bool) -> list[str]:
+    """``hits`` (``file:line (rule)``) less those :func:`is_file_digest` proves to be a file's digest."""
+    out, read = [], 0
+    for hit in hits:
+        m = _HIT.fullmatch(hit)
+        if m and m[3] in DIGEST_RULES and read < DIGESTS_READ:
+            read += 1
+            if is_file_digest(repo, m[1], int(m[2]), staged):
+                continue
+        out.append(hit)
+    return out
+
+
+def _leak_is_digest(repo: str, f: dict) -> bool:
+    """:func:`is_file_digest` for one finding of gitleaks' report on the index."""
+    n, match = f.get("StartLine"), f.get("Match")
+    return (f.get("RuleID") in DIGEST_RULES and isinstance(n, int) and f.get("EndLine") == n
+            and isinstance(match, str) and "REDACTED" in match
+            and is_file_digest(repo, str(f.get("File")), n, match=match))
+
+
 def gitleaks(repo: str) -> list[str] | None:
     """gitleaks on the index of ``repo`` (``git --staged``, then the older ``protect --staged``): its hits, or None
     when it is not installed or fails."""
     exe = shutil.which("gitleaks")
     if not exe:
         return None
+    import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         report = os.path.join(tmp, "report.json")
         for sub in (["git", "--staged"], ["protect", "--staged"]):
@@ -4382,7 +4491,8 @@ def gitleaks(repo: str) -> list[str] | None:
             if r.returncode == 1 and os.path.exists(report):
                 with open(report, encoding="utf-8") as fh:
                     found = json.load(fh) or []
-                return [f"{f.get('File')}:{f.get('StartLine')} ({f.get('RuleID')})" for f in found]
+                return [f"{f.get('File')}:{f.get('StartLine')} ({f.get('RuleID')})" for i, f in enumerate(found)
+                        if i >= DIGESTS_READ or not _leak_is_digest(repo, f)]
     return None
 
 
@@ -4440,19 +4550,20 @@ def commit_secrets(repo: str, specs: list[str], every_tracked: bool, untracked: 
     untracked = specs if untracked is None else untracked
     staged = gitleaks(repo)
     if staged is None:
-        staged = scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0")))
+        staged = _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0"))), True)
     else:   # gitleaks honours gitleaks:allow everywhere: the strict folders are read by the built-in scan too
         staged += scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0", "--",
                                                        *(f":(top){d}" for d in secretscan.STRICT))))
     hits = list(staged)
     if specs or every_tracked:
-        hits += scan_diff(_git_out(repo, *diffs.argv("diff", "-U0", "HEAD", "--", *specs)))
+        hits += _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "-U0", "HEAD", "--", *specs))),
+                                 False)
     if untracked:   # by their path from the top, so that a strict folder is one from a subfolder too
         top = _git_out(repo, "rev-parse", "--show-toplevel").strip() or repo
         for name in _git_out(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--",
                              *untracked).split("\0"):
             if name:
-                hits += scan_text(name, _read_file(name, top))
+                hits += _without_digests(repo, scan_text(name, _read_file(name, top)), False)
     return list(dict.fromkeys(hits))
 
 
@@ -4911,7 +5022,7 @@ def commit_public(repo: str, specs: list[str], every_tracked: bool,
     if not public.is_public(slug, cfg):
         return "", []
     untracked = specs if untracked is None else untracked
-    r = public.rules(cfg, slug)
+    r = public.rules(cfg, slug, quick=True)
     texts = [_git_out(repo, *diffs.argv("diff", "-U0", "--no-renames", "--cached"))]
     if specs or every_tracked:
         texts.append(_git_out(repo, *diffs.argv("diff", "-U0", "--no-renames", "HEAD", "--", *specs)))
@@ -5003,9 +5114,9 @@ def check_boundary(cmds: list[tuple[list[str], str]]) -> str | None:
 
 # --- heredocs with a doubled backslash (a warning; the lesson les-brain-heredoc-backslashes) ----------------------
 
-_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
-_FEEDS = re.compile(r"(?:^|[|;&\s])(?:python[0-9.]*|py|node|perl|ruby|bash|sh|pwsh)(?:\s+-\S*)*\s*(?:-|<<)|"
-                    r"(?:^|\s)(?:cat|tee)\b|\s>>?\s*\S")
+_HEREDOC = lazyre.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+_FEEDS = lazyre.compile(r"(?:^|[|;&\s])(?:python[0-9.]*|py|node|perl|ruby|bash|sh|pwsh)(?:\s+-\S*)*\s*(?:-|<<)|"
+                        r"(?:^|\s)(?:cat|tee)\b|\s>>?\s*\S")
 HEREDOC_NOTE = ("brain guard, a warning (nothing refused): this heredoc holds a doubled backslash, and through the "
                 "Bash tool on Windows a doubled backslash has arrived single (a regex that never matched, a \\n that "
                 "became a newline, a replace that matched nothing). Write the file with Write or Edit instead, or "
@@ -5033,7 +5144,7 @@ BRANCHES = ("claude/<slug>", "memory/<host>/<date>", "feat/", "fix/", "docs/", "
             "notes/", "research/", "release/")
 BRANCH_SHAPES = {"slug": r"[a-z0-9][a-z0-9._-]*", "host": r"[a-z0-9][a-z0-9-]*", "date": r"\d{4}-\d{2}-\d{2}"}
 BRANCH_FREE = ("main", "master")   # a default branch's name passes whatever the list
-_PLACEHOLDER = re.compile(r"<([a-z]+)>")
+_PLACEHOLDER = lazyre.compile(r"<([a-z]+)>")
 CHECKOUT_NEW = ("-b", "-B", "--orphan")
 SWITCH_NEW = ("-c", "-C", "--create", "--force-create", "--orphan")
 WORKTREE_NEW = ("-b", "-B")
@@ -5231,7 +5342,7 @@ def check_merger(cmds: list[tuple[list[str], str]], powershell: bool = False, co
 
 # --- one item, one open PR (wi-brain-no-double-work) --------------------------------------------------------------
 
-PULLS_API = re.compile(r"^(?:repos/)?([^/\s]+)/([^/\s]+)/pulls/?$")
+PULLS_API = lazyre.compile(r"^(?:repos/)?([^/\s]+)/([^/\s]+)/pulls/?$")
 GH_FIELDS = ("-f", "-F", "--field", "--raw-field")
 GH_VALUES = ("-R", "--repo", "--hostname", "-X", "--method", *GH_FIELDS, "-H", "--header", "--input", "-q", "--jq",
              "-t", "--template", "--cache")
@@ -5530,7 +5641,14 @@ def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, comma
         g = gestures.match(words)
         if g is not None and (g.guard == "always" or gestures.strict()):
             return f"an owner's gesture ({g.name})"
-    return ""
+    from . import stampguard
+    return stampguard.protected(command)
+
+
+def _protected_edit(tool: str, inp: dict) -> str:
+    """protected for a tool edit: one whose path names a proof of the brain's home (brain.stampguard), else ''."""
+    from . import stampguard
+    return stampguard.protected(str(inp.get(EDIT_TOOLS[tool]) or ""), edit=True)
 
 
 UNREAD = "a shell call the guard could not read (it may commit, push or run an owner's gesture)"
@@ -5547,6 +5665,8 @@ def _protected_call(payload: dict) -> str:
             return "a session's Remote Control or permission mode"
         if SCHEDULED_TOOL.match(tool):
             return "a scheduled task (the desktop app's tool)"
+        if tool in EDIT_TOOLS:
+            return _protected_edit(tool, inp)
         if not _is_shell(payload):
             return ""
         command = inp.get("command") or ""
@@ -5557,7 +5677,7 @@ def _protected_call(payload: dict) -> str:
         cwd = payload.get("cwd") or os.getcwd()
         if TERMINAL_TOOL.match(tool) and isinstance(inp.get("cwd"), str) and inp["cwd"]:
             cwd = _path(inp["cwd"], cwd)
-        powershell = tool == "PowerShell" or (bool(TERMINAL_TOOL.match(tool)) and terminal_shell() == "PowerShell")
+        powershell = shell_of(tool) == "PowerShell"
         return protected(calls(command, cwd, powershell), powershell, command)
     except Exception as exc:  # noqa: BLE001 - what cannot be read may be a commit: protected
         _log("protected", exc)
@@ -5585,8 +5705,7 @@ def category(payload: dict) -> str:
         return "remote-control"
     if ARCHIVE_TOOL.match(tool):
         return "archive"
-    if TERMINAL_TOOL.match(tool):
-        tool = terminal_shell()
+    tool = shell_of(tool)
     from . import tokenguard
     if tool in tokenguard.READ_TOOLS:
         return "read"
@@ -5647,7 +5766,7 @@ FAIL_RANK = {"open": 0, "ask": 1, "closed": 2}
 RECORD_WAIT_S = 1.0      # out of time, the guards ledger's line is waited for this long at most (its lock: 5 s)
 OUT_OF_TIME_STEP = "out-of-time"   # the exec event's step of a run past its deadline: that deadline
 OUT_OF_TIME = False      # set by main when the deadline passed: guard.py then leaves without waiting for the worker
-_local = threading.local()   # the worker thread's _Clock (refusals' tags reach it through _mark)
+_local = threading.local()   # the worker thread's _Clock (refusals' tags reach it through _mark) and git answers (_run)
 
 
 def _family(cat: str) -> str:
@@ -5673,15 +5792,62 @@ def deadline(cat: str, guards_cfg: dict | None = None) -> float:
     return DEADLINES["tool"]
 
 
+# The deadlines this machine's own run times ask for, derived by brain.hooktiming.remeasure (brain sync and refresh, once
+# a day): {"v": 1, "at": ISO time, "since_days", "runs": {category: n}, "deadlines": {category: seconds}}. They only
+# lengthen a deadline, within DEADLINE_MAX_S, so a session that wrote the file could not open a call sooner.
+MEASURED_V = 1
+MEASURED_MAX_AGE_S = 14 * 86400   # an older measure says nothing of the machine now
+MEASURED_AHEAD_S = 3600           # nor one dated later than this from now (a clock set back)
+MEASURED_MAX_BYTES = 65536
+
+
+def measured_file() -> Path:
+    return paths.brain_home() / "cache" / "guard-deadlines.json"
+
+
+def measured_deadlines(now: float | None = None) -> dict[str, float]:
+    """{category: seconds} of the machine's own measure (measured_file); {} when there is none, or none to trust: not
+    a plain file, too large, unreadable, of another ``v``, undated, too old or dated ahead. Never raises."""
+    try:
+        f = measured_file()
+        st = f.stat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MEASURED_MAX_BYTES:   # a pipe would block the guard
+            return {}
+        data = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("v") != MEASURED_V or not isinstance(data.get("deadlines"), dict):
+            return {}
+        at = datetime.fromisoformat(data["at"])
+        age = (time.time() if now is None else now) - at.timestamp()
+        if at.tzinfo is None or not -MEASURED_AHEAD_S <= age <= MEASURED_MAX_AGE_S:
+            return {}
+        return {c: float(min(v, DEADLINE_MAX_S)) for c, v in data["deadlines"].items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
+    except Exception:  # noqa: BLE001 - a derived file never breaks the guard: the configured deadlines stand
+        return {}
+
+
+def deadline_now(cat: str, guards_cfg: dict | None = None, measured: dict[str, float] | None = None,
+                 started: float = 0.0) -> tuple[float, str]:
+    """(the deadline of ``cat`` for this run, its source): the configured one (:func:`deadline`: "config"), the
+    machine's own when it is larger ("measured"), DEADLINE_MAX_S when the ``started`` seconds spent before the guard's
+    Python ran took more than half of that ("saturated"). Never below the configured one."""
+    limit, source = deadline(cat, guards_cfg), "config"
+    own = (measured or {}).get(cat, 0.0)
+    if own > limit:
+        limit, source = own, "measured"
+    if started > limit / 2 and limit < DEADLINE_MAX_S:
+        limit, source = DEADLINE_MAX_S, "saturated"
+    return limit, source
+
+
 def _is_shell(payload: dict) -> bool:
-    tool = str(payload.get("tool_name") or "")
-    return tool in SHELL_TOOLS or bool(TERMINAL_TOOL.match(tool))
+    return shell_of(str(payload.get("tool_name") or "")) in SHELL_TOOLS
 
 
 EGRESS_FAIL = {"refuse": "closed", "ask": "ask", "warn": "open"}   # an outbound call out of time: as its mode says
 # the programs brain.egress judges in a shell call, read on the command's text before it is parsed (wider on purpose)
-EGRESS_SENDERS = re.compile(r"(?i)(?<![\w.-])(?:curl|wget|xh|https?|iwr|irm|invoke-webrequest|invoke-restmethod)"
-                            r"(?:\.exe)?(?![\w.-])|(?<![\w.-])gh(?:\.exe)?\s[^|;&]*\bgist\b")
+EGRESS_SENDERS = lazyre.compile(r"(?i)(?<![\w.-])(?:curl|wget|xh|https?|iwr|irm|invoke-webrequest|invoke-restmethod)"
+                                r"(?:\.exe)?(?![\w.-])|(?<![\w.-])gh(?:\.exe)?\s[^|;&]*\bgist\b")
 
 
 def _egress_fail(tool: str, inp: dict, guards_cfg: dict) -> str:
@@ -5692,7 +5858,7 @@ def _egress_fail(tool: str, inp: dict, guards_cfg: dict) -> str:
     if not (isinstance(e, dict) and e.get("on") is True):
         return "open"
     from . import egress
-    if tool in SHELL_TOOLS or TERMINAL_TOOL.match(tool):
+    if shell_of(tool) in SHELL_TOOLS:
         hit = bool(EGRESS_SENDERS.search(str(inp.get("command") or "")))
     else:
         hit = egress.outbound(tool, egress._globs(e.get("local")))
@@ -5712,7 +5878,8 @@ def fail_mode(cat: str | None, payload: dict | None, guards_cfg: dict | None = N
         return "closed"
     tool = str(payload.get("tool_name") or "")
     inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-    if RC_TOOL.match(tool) or session_setting(tool, inp) or SCHEDULED_TOOL.match(tool):
+    if RC_TOOL.match(tool) or session_setting(tool, inp) or SCHEDULED_TOOL.match(tool) or (
+            tool in EDIT_TOOLS and _protected_edit(tool, inp)):
         return "closed"
     egress_fail = _egress_fail(tool, inp, guards_cfg or {})
     if not cat:
@@ -5740,8 +5907,10 @@ class _Clock:
         # guard.sh's start (epoch seconds) is brought onto it once
         now = time.perf_counter()
         t0 = selftime.hook_t0()
-        self.start = now - max(0.0, time.time() - t0) if t0 is not None else now
+        self.started = max(0.0, time.time() - t0) if t0 is not None else 0.0   # bash, the interpreter, the imports
+        self.start = now - self.started
         self.conf = guards_cfg
+        self.measured = measured_deadlines()   # the machine's own, read once per run
         self.payload: dict | None = None
         self.category: str | None = None
         self.refused: str | None = None   # the refusal the worker found, set before its ledger write
@@ -5752,6 +5921,7 @@ class _Clock:
 
     def run(self, stdin) -> None:
         _local.clock = self
+        _local.asked = {}   # git rev-parse's answers (_run): this thread judges one call, then ends
         try:
             _judge(stdin, self.out)
         finally:
@@ -5781,13 +5951,16 @@ class _Clock:
                 self._cond.notify_all()
 
     def limit(self) -> float:
-        """The deadline as known now: the category's; a shell call not parsed yet, the longest of the shell's; a call
-        not read yet, DEADLINE_MAX_S."""
-        if self.category:
-            return deadline(self.category, self.conf)
-        if self.payload is not None and _is_shell(self.payload):
-            return max(deadline(c, self.conf) for c in SHELL_CATEGORIES)
-        return DEADLINE_MAX_S
+        """The deadline as known now, in seconds (:meth:`limit_source`)."""
+        return self.limit_source()[0]
+
+    def limit_source(self) -> tuple[float, str]:
+        """(The deadline as known now, its source, :func:`deadline_now`): the category's; a shell call not parsed yet,
+        the longest of the shell's; a call not read yet, DEADLINE_MAX_S."""
+        cats = (self.category,) if self.category else SHELL_CATEGORIES \
+            if self.payload is not None and _is_shell(self.payload) else ()
+        return max((deadline_now(c, self.conf, self.measured, self.started) for c in cats), key=lambda x: x[0],
+                   default=(DEADLINE_MAX_S, "config"))
 
     def wait(self) -> bool:
         """Whether the worker finished within the deadline (re-read each time the worker says more)."""
@@ -5825,7 +5998,7 @@ def _floor_now(wait: float = RECORD_WAIT_S) -> str:
 
 def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     with clock._cond:
-        cat, payload, limit, refused = clock.category, clock.payload, clock.limit(), clock.refused
+        cat, payload, (limit, source), refused = clock.category, clock.payload, clock.limit_source(), clock.refused
         guarded = clock.protected
     written = clock.out.getvalue()
     if written.endswith("\n"):   # the worker had answered, its ledger write or notes still running: its answer
@@ -5841,7 +6014,10 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     except Exception:  # noqa: BLE001
         plugin, owner = "brain", "the owner"
     what = cat or ("shell" if isinstance(payload, dict) and _is_shell(payload) else "unread")
-    took = f"its checks of this {what} call took more than its {limit:g} s deadline (config.json guards.deadlines)"
+    whence = {"measured": "measured from this machine's own run times: brain perf --categories",
+              "saturated": f"the longest: the machine is saturated, the guard's start alone took {clock.started:.1f} s",
+              }.get(source, "config.json guards.deadlines")
+    took = f"its checks of this {what} call took more than its {limit:g} s deadline ({whence})"
     if mode == "closed":
         why = ("and while the locked floor is on (or config.json cannot be read) no call is let through unchecked"
                if floor_state != "off" and fail_mode(cat, payload, clock.conf, guarded=guarded) != "closed"
@@ -5886,8 +6062,8 @@ def refusals(payload: dict, strict: bool = False):
     inp = payload.get("tool_input") or {}
     cwd = payload.get("cwd") or os.getcwd()
     if TERMINAL_TOOL.match(tool):
-        tool = terminal_shell()
         cwd = _path(inp["cwd"], cwd) if isinstance(inp.get("cwd"), str) and inp["cwd"] else cwd
+    tool = shell_of(tool)
     from . import tokenguard   # the machine's IPC token (wi-brain-ipc-token-read-guard); it imports this module
     if tool in tokenguard.READ_TOOLS:   # Read and Grep: the token check alone, before the floor (which never sees them)
         _mark("read")
@@ -5937,6 +6113,9 @@ def refusals(payload: dict, strict: bool = False):
         _step("floor:config", t)
         if reason:
             yield "floor", "config", reason, None
+        t = time.perf_counter()
+        yield from _proofs(tool, inp, cwd, strict)
+        _step("owner:proofs", t)
         yield from _token(lambda: tokenguard.check(tool, inp, cwd), strict)   # under its key, whatever the floor
         return
     if SCHEDULED_TOOL.match(tool) or session_setting(tool, inp):
@@ -5971,6 +6150,7 @@ def refusals(payload: dict, strict: bool = False):
     _protect(guarded)
     _mark(run_category(cmds, powershell, command))
     shell = "ps" if powershell else "bash"
+    from . import stampguard   # the proofs of the brain's home; it imports this module
     floor_checks = (("floor", "config", lambda: floorguard.check_files(tool, inp, cmds, cwd, fl, cfg.file, command,
                                                                         anchor and anchor.file)),
                     ("floor", None, lambda: floorguard.check_floor(cmds, fl, command, shell))) if floorguard else ()
@@ -5999,7 +6179,9 @@ def refusals(payload: dict, strict: bool = False):
                ("merges", "merger", lambda: check_merger(cmds, powershell, command)),
                ("merges", "same-item", lambda: check_same_item(cmds, powershell, command, cfg)),
                ("egress", None, lambda: _egress_shell(cmds, powershell, command, cfg))))
-    for guard, check, run in (*checks, *floor_checks):
+    # the proofs of the brain's home, after the floor, whose own words say more of what both refuse
+    proofs = (("owner", "override", lambda: stampguard.check(tool, inp, cwd, cmds, command, powershell)),)
+    for guard, check, run in (*checks, *floor_checks, *proofs):
         t = time.perf_counter()
         try:
             out = run()
@@ -6074,6 +6256,21 @@ def _egress_warning(payload: dict, hit) -> list[str]:
     return [f"Egress warning: {hit[1]}."]
 
 
+def _proofs(tool: str, inp: dict, cwd: str, strict: bool):
+    """The owner guard's check on the proofs of the brain's home (brain.stampguard) on a tool edit: its refusal, else
+    nothing; an error refuses an edit whose path names one, and any edit under ``strict``."""
+    from . import stampguard
+    try:
+        hit = stampguard.check(tool, inp, cwd)
+    except Exception as exc:
+        _log("owner", exc)
+        if strict or _protected_edit(tool, inp):
+            yield "owner", "override", f"the owner guard could not judge the call ({type(exc).__name__})", None
+        return
+    if hit:
+        yield "owner", *hit
+
+
 def _token(run, strict: bool):
     """The owner guard's check token (brain.tokenguard) on a tool call: its refusal, else nothing; an error lets the
     call through but under ``strict``, as the shell checks."""
@@ -6141,6 +6338,14 @@ def _floor_state() -> str:
 def terminal_shell() -> str:
     """The shell tool a Terminal panel command is judged as: PowerShell on Windows, else Bash."""
     return "PowerShell" if os.name == "nt" else "Bash"
+
+
+def shell_of(tool: str) -> str:
+    """The shell tool the call of ``tool`` is judged as: a Terminal panel command as terminal_shell says, the Monitor
+    tool's as Bash; any other tool, itself."""
+    if tool == MONITOR_TOOL:
+        return "Bash"
+    return terminal_shell() if TERMINAL_TOOL.match(tool) else tool
 
 
 def _log(guard: str, exc: Exception) -> None:
@@ -6338,7 +6543,7 @@ def _judge(stdin=None, stdout=None) -> int:
                 recorded = False
             if request is not None:
                 tool = payload.get("tool_name") or ""
-                reason += queue_hint(request, recorded, terminal_shell() if TERMINAL_TOOL.match(tool) else tool)
+                reason += queue_hint(request, recorded, shell_of(tool))
             try:
                 cfg = config.load()
                 reason = f"{config.claude(cfg)['plugin']} guard: {reason}. " + (

@@ -22,7 +22,8 @@ detects it.
 
 Sources, all read at zero token: ``records/ddr``; the store's nodes and edges (PyYAML); ``research_graph pending``
 for the spec questions (the project's venv, skipped by ``--no-graph``); the transcripts (``~/.claude/projects``, files
-changed in the window); the ledger (``$BRAIN_HOME/ledger``): the core plugin's guard refusals are counted, not queued
+changed in the window; one read before and found without a denial is not opened again while it does not change,
+:func:`unmarked_file`); the ledger (``$BRAIN_HOME/ledger``): the core plugin's guard refusals are counted, not queued
 (their reason tells the agent its own fix: a worktree, no attribution line, no secret), but those of the owner and
 power guards are actions, with their exact command, folder and ref (``guard-...``) until ``brain queue add --guard
 REF`` writes the DDR that carries them (its ``guard`` and ``command``: the cockpit's Apply); ``brain queue done``
@@ -103,7 +104,7 @@ from pathlib import Path
 from functools import lru_cache
 
 from . import (acks, actions, chain, config, decisions, forecast, gates, graph, guards, paths, permissions, priorities, projects,
-               records, resume, secretscan, timing)
+               records, resume, secretscan, stateio, timing)
 
 KINDS = decisions.KINDS
 DAYS = 7
@@ -132,6 +133,7 @@ _DENIALS = (
 # The guards whose refusals are the owner's actions, with their exact command.
 GUARD_REQUESTS = ("owner", "power", "third-party")
 _MARKERS = (b"Permission for this", b"Permission to use")
+UNMARKED_V = 1   # the layout of the cache of the transcripts without a marker; another is read as none
 _MARKER_HEAD = b"Permission "   # what every marker starts with (a test checks it): one search before theirs
 
 
@@ -266,8 +268,7 @@ def load_graph(store: Path | None) -> Graph:
     g = Graph()
     if store is None or not (store / "nodes").is_dir():
         return g
-    g.nodes = resume._nodes(store)  # libyaml's loader when there is one: a large store loads faster
-    edges = resume._edges(store)
+    g.nodes, edges = resume.read_store(store)
     g.down = chain.dependents(edges, kinds=("depends_on",), up=("part_of",))   # a gate holds nothing up here
     for e in edges:
         if e.get("type") == "specified_by":
@@ -433,15 +434,49 @@ def _lines_with(data: bytes, needles: tuple[bytes, ...]) -> list[bytes]:
     return [data[a:b] for a, b in sorted(spans)]
 
 
-def _scan_file(f: Path, since: str, mark: str | None = None) -> list[dict]:
+def unmarked_file() -> Path:
+    """The cache of the transcripts read and found without a denial's marker (:func:`scan`): paths, sizes and times,
+    never a text. Derived: deleting it costs one full read."""
+    return paths.brain_home() / "cache" / "denials.json"
+
+
+def _load_unmarked() -> dict[str, list]:
+    """{a transcript: its [size, mtime_ns] when it was read and held none of :data:`_MARKERS`}; {} when the cache was
+    made with other markers or cannot be read."""
+    from . import sessions
+    data = sessions._read_json(unmarked_file())
+    same = isinstance(data, dict) and data.get("v") == UNMARKED_V and data.get("markers") == _marker_texts()
+    files = data.get("files") if same else None
+    return files if isinstance(files, dict) else {}
+
+
+def _save_unmarked(files: dict[str, list]) -> None:
+    """Written whole under a temporary name of its own, then renamed: of two queues at once, the last one's stays. One
+    that cannot be written costs the next run a full read."""
+    f = unmarked_file()
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        stateio.write_atomic(f, json.dumps({"v": UNMARKED_V, "markers": _marker_texts(), "files": files}), tries=3)
+    except OSError:
+        pass
+
+
+def _marker_texts() -> list[str]:
+    return [m.decode() for m in _MARKERS]
+
+
+def _scan_file(f: Path, since: str, mark: str | None = None, unmarked: list[Path] | None = None) -> list[dict]:
     """The denials of one transcript at or after ``since`` (ISO), each resolved or not. A refusal of the core
     plugin's guards is not one: the ledger counts those (``mark``: :func:`guard_mark`, read once by :func:`scan` for
     all its files). A transcript that holds none of the denials' markers holds no denial: it is read once and left,
     no line parsed (most of them, and the largest); in the others, each pass takes only the lines that hold what it
-    looks for (:func:`_lines_with`), the lines a reading of every line would keep."""
+    looks for (:func:`_lines_with`), the lines a reading of every line would keep. ``unmarked`` takes a file that holds
+    no marker: until it changes, reading it again finds nothing."""
     mark = guard_mark() if mark is None else mark
     data = f.read_bytes()
     if _MARKER_HEAD not in data or not any(m in data for m in _MARKERS):
+        if unmarked is not None:
+            unmarked.append(f)
         return []
     found: dict[str, dict] = {}
     errors: set[str] = set()
@@ -521,7 +556,9 @@ def done_stamps() -> dict[str, str]:
 
 def scan(days: int = DAYS, today: date | None = None, projects_dir: Path | None = None) -> dict:
     """The denied tool calls of the last ``days`` days in the transcripts, grouped by call (tool and input) with their
-    occurrences, minus the resolved ones; and the guard refusals of the ledger (``guards``)."""
+    occurrences, minus the resolved ones; and the guard refusals of the ledger (``guards``). A transcript already read
+    and found without a denial's marker is not opened again until its size or time changes (:func:`unmarked_file`): a
+    week holds thousands of them, and on Windows the opens cost more than the reads."""
     today = today or date.today()
     since = (today - timedelta(days=days)).isoformat()
     start = datetime.combine(today - timedelta(days=days), datetime.min.time(), timezone.utc).timestamp()
@@ -529,12 +566,23 @@ def scan(days: int = DAYS, today: date | None = None, projects_dir: Path | None 
     occurrences = []
     files = sorted(base.rglob("*.jsonl")) if base.is_dir() else []
     mark = guard_mark() if files else ""
+    known = _load_unmarked() if files else {}
+    unmarked: dict[str, list] = {}
     for f in files:
+        clean: list[Path] = []
         try:
-            if f.stat().st_mtime >= start:
-                occurrences += _scan_file(f, since, mark)
+            st = f.stat()   # before the read: a line written after it changes the size, and the file is read again
+            stamp = [st.st_size, st.st_mtime_ns]
+            if known.get(str(f)) == stamp:
+                unmarked[str(f)] = stamp
+            elif st.st_mtime >= start:
+                occurrences += _scan_file(f, since, mark, clean)
         except OSError:
             continue
+        if clean:
+            unmarked[str(f)] = stamp
+    if files and unmarked != known:
+        _save_unmarked(unmarked)
     stamps = done_stamps()
     groups: dict[str, dict] = {}
     for o in sorted(occurrences, key=lambda o: o["at"]):
@@ -715,6 +763,7 @@ class Placer:
         return next((name for root, name in self.roots if c == root), "")
 
 
+NODE_WORD = re.compile(r"[\w@][\w@.:/-]*")   # what a node's id looks like in a sentence
 MSG_PREFIX = "msg-"   # a message to the owner's entry: msg-<the message's id> (brain.msg, wi-brain-msg-owner-queue)
 LAUNCH_PREFIX = "launch-"   # a gesture the last brain launch --apply left on this machine: launch-<step> (brain.launch)
 
@@ -755,6 +804,15 @@ def _message_place(root: str, h: dict, place) -> str:
     ('' when neither: collect lists it outside)."""
     named = str(h.get("project") or "")
     return named or (place(root) if root else "")
+
+
+def _names_hidden(h: dict, hidden: set[str] | frozenset[str]) -> bool:
+    """Whether a cached message names a node of ``hidden``, by its item, its thread, the message its thread starts at
+    or a word of its subject: such a message is left out whole, its subject with it."""
+    if not hidden:
+        return False
+    texts = [str(h.get(k) or "") for k in ("item", "thread", "thread_from", "subject")] + [_message_thread(h)]
+    return any(w in hidden or w.rstrip(".:-/") in hidden for t in texts for w in (t, *NODE_WORD.findall(t)))
 
 
 def _message_cfg() -> dict | None:
@@ -1005,17 +1063,16 @@ def bands(entries: list[dict]) -> dict[str, int]:
 
 def session_states(projects_dir: Path | None = None, names: set[str] | None = None):
     """A function: Claude Code session id -> live, archived or gone, as the desktop app knows its sessions
-    (brain.tidy's app state, read only): archived when its session file says so; gone when the app keeps no file for
+    (brain.sessions.app_known, read only): archived when its session file says so; gone when the app keeps no file for
     it and no transcript ``<id>.jsonl`` is left. None when the app is not on this machine: a denial never expires.
     ``names``: the transcripts' names already listed under ``projects_dir`` (:func:`scan`'s), not listed again."""
-    from . import tidy  # tidy reaches the queue through brain.detail
-    st = tidy.app_state()
-    if not st.seen:
+    from . import sessions
+    known = sessions.app_known()
+    if known is None:
         return None
     if names is None:
         base = projects_dir or paths.projects_dir()
         names = {f.stem for f in base.rglob("*.jsonl")} if base.is_dir() else set()
-    known = {cli: ("archived" if st.sessions.get(app, {}).get("archived") else "live") for cli, app in st.cli.items()}
     return lambda sid: known.get(sid) or ("live" if sid in names else "gone")
 
 
@@ -1033,12 +1090,13 @@ def stale(d: dict, state) -> str:
 
 def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, with_graph: bool = True,
           transcripts: bool = True, scanned: dict | None = None, placer=None, owner: str | None = None,
-          fc: dict | None = None, owner_order: dict | None = None, loaded: dict | None = None) -> dict:
+          fc: dict | None = None, owner_order: dict | None = None, loaded: dict | None = None,
+          hidden: set[str] | frozenset[str] = frozenset()) -> dict:
     """The owner's queue for one project: its entries ranked (:func:`rank`: in bands, the owner's order first, then
     the score of what each holds up), their counts by kind and band, the guard refusals not queued, the rules' terms
     no category detects. ``fc``: the project's forecast (default its last saved one, brain forecast's latest.json).
     The TUI's data function. ``loaded``: the DDRs a run already read, by root (:func:`_ddrs`; default read once
-    here)."""
+    here). ``hidden``: ids no message shown may name (:func:`_names_hidden`; the personal sphere's, for brain serve)."""
     today = today or date.today()
     kinds = tuple(kinds)
     loaded = {} if loaded is None else loaded
@@ -1062,14 +1120,15 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
         scanned = scanned if scanned is not None else scan(days, today)
         place = placer or Placer([project])
         carried = _carried([project], loaded)
+        name = config.name_of()   # once, not once an entry: each call opens config.json
         for d in scanned["denials"]:
             if d["id"] not in carried and place(d["cwds"][0] if d["cwds"] else "") == project.name:
-                e = _denial_entry(d, g, today, config.name_of())
+                e = _denial_entry(d, g, today, name)
                 if e["kind"] in kinds:
                     entries.append(e)
         for a in scanned.get("asks") or []:   # the sessions' unanswered questions (wi-brain-queue-session-asks)
             if place(a.get("cwd") or "") == project.name:
-                e = _ask_entry(a, g, today, config.name_of())
+                e = _ask_entry(a, g, today, name)
                 if e["kind"] in kinds:
                     entries.append(e)
         guards = sum(1 for r in scanned["guards"] if place(str(r.get("cwd") or "")) == project.name)
@@ -1081,7 +1140,7 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
         place = placer or Placer([project])
         cfg_data = _message_cfg()
         for root, h in owner_messages():
-            if _message_place(root, h, place) == project.name:
+            if _message_place(root, h, place) == project.name and not _names_hidden(h, hidden):
                 e = _message_entry(h, g, today, cfg_data)
                 if e["kind"] in kinds:
                     entries.append(e)
@@ -1142,10 +1201,12 @@ def _folders(scanned: dict) -> list[str]:
 
 
 def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: date | None = None,
-            with_graph: bool = True, transcripts: bool = True, scanned: dict | None = None) -> list[dict]:
+            with_graph: bool = True, transcripts: bool = True, scanned: dict | None = None,
+            hidden: set[str] | frozenset[str] = frozenset()) -> list[dict]:
     """``build`` for each project (or only the one given: a worktree's layout, say) with one transcript scan, the
     denials placed among all of them; then the denials outside every one, as the project ``OUTSIDE`` (when any).
-    ``scanned``: a ``scan`` already made (the cockpit's, refreshed on its probe interval) instead of a new one."""
+    ``scanned``: a ``scan`` already made (the cockpit's, refreshed on its probe interval) instead of a new one.
+    ``hidden``: ``build``'s."""
     today = today or date.today()
     owner = config.owner_of()
     if scanned is None:
@@ -1155,24 +1216,25 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
     targets = [only] if only is not None else [p for p in projects_list if p.root.is_dir()]
     loaded: dict = {}   # each project's DDRs, read once for its build and for the refusals they carry
     out = [build(p, kinds=kinds, days=days, today=today, with_graph=with_graph, transcripts=transcripts,
-                 scanned=scanned, placer=place, owner=owner, loaded=loaded) for p in targets]
+                 scanned=scanned, placer=place, owner=owner, loaded=loaded, hidden=hidden) for p in targets]
     carried = _carried(list(projects_list) + ([only] if only is not None else []), loaded)
-    rest = [_denial_entry(d, Graph(), today, config.name_of()) for d in scanned["denials"]
+    name = config.name_of()
+    rest = [_denial_entry(d, Graph(), today, name) for d in scanned["denials"]
             if d["id"] not in carried and not place(d["cwds"][0] if d["cwds"] else "")]
-    rest += [_ask_entry(a, Graph(), today, config.name_of()) for a in scanned.get("asks") or []
+    rest += [_ask_entry(a, Graph(), today, name) for a in scanned.get("asks") or []
              if not place(a.get("cwd") or "")]
     if only is None:   # a message no registered project takes: listed outside, never lost
         names = {p.name for p in targets}
         cfg_data = _message_cfg()
         rest += [_message_entry(h, Graph(), today, cfg_data) for root, h in owner_messages()
-                 if _message_place(root, h, place) not in names]
+                 if _message_place(root, h, place) not in names and not _names_hidden(h, hidden)]
     rest = rank([e for e in rest if e["kind"] in kinds], Graph(), {}, today, order_stamps())
     for e in rest:
         e["project"] = OUTSIDE
     loose = [r for r in scanned.get("unacked") or [] if not place(r.get("cwd") or "")] if only is None else []
     if rest or loose:
         out.append({"v": V, "project": OUTSIDE, "root": None, "today": today.isoformat(), "days": days, "owner": owner,
-                    "name": config.name_of(), "entries": rest,
+                    "name": name, "entries": rest,
                     "counts": {k: sum(1 for e in rest if e["kind"] == k) for k in KINDS}, "bands": bands(rest),
                     "guard_refusals": sum(1 for r in scanned["guards"] if not place(str(r.get("cwd") or ""))),
                     "rules": {}, "notes": [], "unacked": loose})

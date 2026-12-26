@@ -606,6 +606,8 @@ foreign one is never written here.
 | `quota.load_status` | the quota forecast | derived (local) | `{}` is right: rebuilt |
 | `update._read_cache` | `update.json` | derived (local) | `{}` is right: the tags are asked again |
 | `asks.recent` | `cache/asks.json` | derived (local) | `{}` is right: the transcripts are read again; `v` 1, any other read as none; by transcript and stat (size, mtime), its pending question; never read by the guards (a session may write it) |
+| `guards.measured_deadlines` | `cache/guard-deadlines.json` | derived (local) | `{}` is right: the configured deadlines stand; `v` 1, any other read as none, as is one older than 14 days; written by `brain.hooktiming.remeasure` (brain sync, brain refresh); it only lengthens a deadline, within 27 s, so a session that writes it opens nothing |
+| `queue.scan` | `cache/denials.json` | derived (local) | `{}` is right: the transcripts are read again; `v` 1 and the denials' `markers` it was made with, any other read as none; the stat (size, mtime) of each transcript that holds no marker, never a text; never read by the guards |
 | `tidy.hygiene_read` | `cache/hygiene/<project>.json` | derived (local) | none is right: brain check says the line is not measured; `v` 1, any other read as none, as is one whose `root` (the main checkout measured) is not the project's; written by `brain tidy`, refresh's tidy, the alerts pass and `brain check --hygiene` |
 | `net.blocked`, `net.failed` | `net/breakers.json` | truth-local | through `brain.stateio`; losing it costs one timeout per service |
 | `outbox.put`, `outbox.replay` | `outbox/queue.json` | truth-local | through `brain.stateio`; a newer brain's is read-only (nothing queued, said) |
@@ -632,7 +634,8 @@ a file without a format line (an older engine's) or with its own; another format
 Two marks are written and read by bash alone, empty files whose presence is the fact (wi-brain-hook-timeout-trace):
 `<BRAIN_HOME>/session-rules/<session>.ok`, written by `inject-rules.sh` once it printed the rules, and
 `<session>.seen`, written by `budget.sh` at the session's first tool call, when it checks the first and says a missing
-one to the session. (`<BRAIN_HOME>/announce/<session>.temp` is Python's alone: the filling filesystems the session was
+one to the session. (`<BRAIN_HOME>/budget/<session>.due`, empty, is the budget hook's own: a line waits for the main
+thread. `<BRAIN_HOME>/announce/<session>.temp` is Python's alone: the filling filesystems the session was
 told of, brain.tempfull.) Nothing reads the two later; a folder without them (a machine whose inject-rules predates 0.7.1) is
 not checked.
 
@@ -929,6 +932,23 @@ keep their hand-written pair
 only, as do the queue document (printed, never stored) and the focus ledger (`installer/freeze_store.py` runs no focus
 timer), and the status document too: `brain doctor --json` prints the machine's own inventory, which a public fixture
 never holds.
+
+### The state files
+
+The files of `$BRAIN_HOME` that `brain.migrations` registers have theirs too (wi-brain-state-formats-fixtures):
+`tests/fixtures/state/<format>/v<N>/<tag>.json`, what that tag's own writers leave in an empty home, on an invented
+machine. The Python the tag is installed in runs the script, which writes nothing outside a temporary folder and the
+fixtures:
+
+```bash
+DIR/venv/bin/python packages/brain/installer/freeze_state.py v0.13.0    # DIR: freeze_store.py v0.13.0 --work DIR --keep
+```
+
+`tests/test_state_frozen.py` reads each through its owner's reader (the file neither moved nor changed), writes over it
+(nothing lost, the backup made) and holds a higher `v` as it was. It fails on a registered file, or a version of one,
+that has no fixture. Frozen from v0.2.4 (the files it had, most without a `v`) and v0.13.0; `usage/v1` alone is written
+by hand, since no released engine wrote it. The stores the migrations leave out (`migrations.EXCLUDED`: the marks of a
+session, the caches, the logs) have none.
 
 ### The old stores
 

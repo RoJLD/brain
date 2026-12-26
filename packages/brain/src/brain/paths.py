@@ -9,6 +9,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import lazyre
+
 
 def brain_home() -> Path:
     """Machine-local brain data: $BRAIN_HOME, default ~/.brain (kept when a plugin is uninstalled). A test that lost
@@ -179,11 +181,11 @@ _ME: list[str] = []           # this process's account, once read (_mine)
 GIT_SETS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_CEILING_DIRECTORIES",
             "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_TEST_ASSUME_DIFFERENT_OWNER", "GIT_CONFIG", "GIT_CONFIG_COUNT",
             "GIT_CONFIG_PARAMETERS")
-_HEAD = re.compile(r"(?:ref:\s*refs/\S+|[0-9a-f]{40}(?:[0-9a-f]{24})?)\s*", re.ASCII)
+_HEAD = lazyre.compile(r"(?:ref:\s*refs/\S+|[0-9a-f]{40}(?:[0-9a-f]{24})?)\s*", re.ASCII)
 # a repo's config that may move its work tree or its format: an extension, an include, or one of these three keys
 # with another value than a plain repo's
-_SECTIONS = re.compile(r"(?i)\[\s*(?:extensions|include)")
-_KEYS = re.compile(r"(?im)(?:^|\])[ \t]*(worktree|bare|repositoryformatversion)\b[ \t]*([^\n]*)$")
+_SECTIONS = lazyre.compile(r"(?i)\[\s*(?:extensions|include)")
+_KEYS = lazyre.compile(r"(?im)(?:^|\])[ \t]*(worktree|bare|repositoryformatversion)\b[ \t]*([^\n]*)$")
 _PLAIN = {"bare": "=false", "repositoryformatversion": "=0"}
 
 

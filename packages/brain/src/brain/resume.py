@@ -100,6 +100,32 @@ def _edges(store: Path) -> list[dict]:
     return [e for f in files for e in _load_list(f) if isinstance(e, dict) and e.get("from")]
 
 
+def read_store(store: Path) -> tuple[dict[str, dict], list[dict]]:
+    """(the nodes by id, the edges) of a store as its files write them, no schema applied. Within a command's snapshot
+    index (research_graph.snapshots), read from their snapshot while no file of the store changed: one file opened, not
+    one per item. The YAML cache keeps an entry per file, and every checkout of the machine shares its bound: a store of
+    thousands of files found part of its entries gone at each run."""
+    def build():
+        return _nodes(store), _edges(store)
+    try:
+        from research_graph import snapshots
+    except ImportError:   # a pinned research-graph older than this engine: no snapshot
+        return build()
+    if not snapshots.active():
+        return build()
+    from . import __version__
+
+    def decode(data):
+        version, found = data
+        if version != __version__:
+            raise ValueError(f"written by brain {version}")   # a miss: built again and written over
+        return found
+    # the engine's version is in the snapshot, not in its key: the key names the file, and a store sealed after an
+    # upgrade must find the one to remove
+    return snapshots.cached("nodes", os.path.normcase(os.path.abspath(store)), snapshots.store_sources(store), build,
+                            lambda found: (__version__, found), decode, code=[__file__, graph.__file__])
+
+
 def _priority(node: dict) -> str:
     return str((node.get("props") or {}).get("priority") or "").strip()
 
@@ -122,7 +148,7 @@ class Store:
 
     @classmethod
     def load(cls, store: Path) -> "Store":
-        return cls(_nodes(store), _edges(store))
+        return cls(*read_store(store))
 
     def status(self, nid: str) -> str:
         return str((self.nodes.get(nid) or {}).get("status") or "")

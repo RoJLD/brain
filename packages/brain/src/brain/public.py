@@ -73,12 +73,17 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from . import boundary, config, diffs, fragmenttitles, inventory, paths, privatecopy, privateids, secretscan
+# fragmenttitles, inventory and privatecopy (with tarfile, ast...) are imported where a check reads them: the guard hook
+# imports this module on every call and needs none of them (tests/test_perf_imports.py)
+from . import boundary, config, diffs, lazyre, paths, privateids, secretscan
+
+if TYPE_CHECKING:
+    from . import privatecopy
 
 STAMPS = "public-check"
 STAMP_V = 2  # none: no v and no key (up to 0.2.5); 2: keyed by the engine, the rules and gitleaks
@@ -87,11 +92,11 @@ CHECKS = ("denied", "secret", "pattern", "file", "domain", "graph", "copied")
 MAX_FILE = 1_000_000
 ALLOW_MARK = "public-check:allow"
 
-_EMAIL = re.compile(r"(?<![\w.%+-])([A-Za-z0-9._%+-]+)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-])")
+_EMAIL = lazyre.compile(r"(?<![\w.%+-])([A-Za-z0-9._%+-]+)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w-])")
 _EMAIL_LOCAL_OK = {"noreply", "no-reply", "git"}
-_EMAIL_DOMAIN_OK = re.compile(r"(?i)(?:^|\.)(?:example\.(?:com|org|net)|example|invalid|test|localhost|"
-                              r"noreply\.github\.com)$")
-_HOME = re.compile(r"(?i)(?:\b[A-Z]:[\\/]+Users|(?<![\w.-])/Users|(?<![\w.-])/home)[\\/]+([A-Za-z0-9._-]+)")
+_EMAIL_DOMAIN_OK = lazyre.compile(r"(?i)(?:^|\.)(?:example\.(?:com|org|net)|example|invalid|test|localhost|"
+                                  r"noreply\.github\.com)$")
+_HOME = lazyre.compile(r"(?i)(?:\b[A-Z]:[\\/]+Users|(?<![\w.-])/Users|(?<![\w.-])/home)[\\/]+([A-Za-z0-9._-]+)")
 _HOME_PLACEHOLDERS = {"user", "username", "you", "your", "name", "me", "runner", "example", "public", "default",
                       "shared", "x", "someone"}
 _ALWAYS = {".parquet": "Parquet data", ".feather": "Feather data", ".arrow": "Arrow data", ".sqlite": "a SQLite base",
@@ -294,10 +299,11 @@ def public_regex(names: list[str]) -> re.Pattern | None:
     return re.compile(r"(?i)(?<![A-Za-z0-9_])(?:" + body + r")(?![A-Za-z0-9_])")
 
 
-def rules(cfg: config.Config, slug: str = "") -> Rules:
+def rules(cfg: config.Config, slug: str = "", quick: bool = False) -> Rules:
     """The rules of config.json, and the personal graph's ids the public repo ``slug`` refuses (brain.privateids),
     read only for a repo of public.repos: a caller without the repo (a render, a PR body) checks no graph id, since
-    which ids are its own depends on the repo."""
+    which ids are its own depends on the repo. ``quick``: the ids by brain.privateids.quick, for one call of the guard
+    hook (:func:`scan_lines` finds the same)."""
     pub = cfg.data.get("public") if isinstance(cfg.data.get("public"), dict) else {}
     patterns, errors = [], []
     for name, rx in (pub.get("patterns") or {}).items() if isinstance(pub.get("patterns"), dict) else []:
@@ -307,7 +313,7 @@ def rules(cfg: config.Config, slug: str = "") -> Rules:
             errors.append(f"config.json public.patterns {name}: {exc}")
     refuse = [(g, boundary.glob_regex(g), str(why)) for g, why in (pub.get("refuse") or {}).items()] \
         if isinstance(pub.get("refuse"), dict) else []
-    graph = privateids.index(cfg.root, slug) if is_public(slug, cfg) else None
+    graph = (privateids.quick if quick else privateids.index)(cfg.root, slug) if is_public(slug, cfg) else None
     errors += graph.errors if graph is not None else []
     return Rules([(cat, t, boundary.term_regex(t)) for cat, t in config.deny_terms(cfg)],
                  [boundary.glob_regex(g) for g in config.allowed(cfg)], patterns, refuse, errors, graph=graph or None,
@@ -354,6 +360,7 @@ def scan_lines(path: str, lines, r: Rules, commit: str = "") -> list[Finding]:
 def _draft_findings(path: str, n: int, line: str, r: Rules, commit: str) -> list[Finding]:
     """The ``graph`` findings of a changelog fragment's line against the records worktrees' ADRs not in the store yet
     (``r.drafts``, a records PR still open: brain.fragmenttitles); none for another file or without drafts."""
+    from . import fragmenttitles
     if r.drafts is None or not fragmenttitles.is_fragment(path):
         return []
     return [Finding("graph", path, n, fragmenttitles.reword(what), commit)
@@ -362,11 +369,12 @@ def _draft_findings(path: str, n: int, line: str, r: Rules, commit: str) -> list
 
 def with_drafts(r: Rules, cfg: config.Config, files: list[str], history: bool) -> None:
     """``r.drafts`` read when the graph is checked and a fragment may be read: one tracked, or the history."""
+    from . import fragmenttitles
     if r.graph is not None and (history or any(fragmenttitles.is_fragment(f) for f in files)):
         r.drafts = fragmenttitles.drafts(cfg, r.graph)
 
 
-_OWNERS = re.compile(r"/notes/owner/(?:card\.|dossier/)")   # brain.owner's two formats, in clear or sealed
+_OWNERS = lazyre.compile(r"/notes/owner/(?:card\.|dossier/)")   # brain.owner's two formats, in clear or sealed
 
 
 def file_finding(path: str, r: Rules, commit: str = "") -> Finding | None:
@@ -477,6 +485,7 @@ def _messages(repo: Path, rev_range: list[str]) -> list[tuple[str, str]]:
 def passages(repo: Path, rev_range: list[str], text: bool = False) -> list[privatecopy.Passage]:
     """What the commits of ``rev_range`` publish: each file's added lines (a merge's own, ``--cc``: what resolving a
     conflict wrote), and each message; ``text`` as :func:`scan_history`'s."""
+    from . import privatecopy
     out = [privatecopy.Passage("<message>", tuple(enumerate(body.splitlines(), 1)), sha)
            for sha, body in _messages(repo, rev_range)]
     log = _log(repo, diffs.argv("log", "-p", *(["--text"] if text else []), "--cc", "-U0", "--no-renames",
@@ -498,6 +507,7 @@ def copied(found: list[privatecopy.Passage], r: Rules, cfg: config.Config, slug:
     :data:`ALLOW_MARK`, a line that is exactly one of :func:`generated_lines` and a frozen store
     (inventory.frozen_store: what a release's own commands wrote, and write in a private project too) are not read.
     PublicError when a private repo here cannot be read."""
+    from . import inventory, privatecopy
     fixed = generated_lines()
     kept = [privatecopy.Passage(p.path, tuple((n, t) for n, t in p.rows if ALLOW_MARK not in t and t not in fixed),
                                 p.commit)
@@ -530,6 +540,7 @@ def gh_prs(repo: Path, slug: str, branch: str) -> list[dict] | None:
 def pr_passages(repo: Path, slug: str, body: str | None) -> tuple[list[privatecopy.Passage], str]:
     """(the PR's text to check, a note): ``body`` when it is given (``--pr-body``, before the PR is opened), else the
     title and body of the branch's open PRs."""
+    from . import privatecopy
     if body is not None:
         return [privatecopy.Passage("<PR body>", tuple(enumerate(body.splitlines(), 1)))], ""
     branch = _out(repo, "rev-parse", "--abbrev-ref", "HEAD")
@@ -548,6 +559,7 @@ def pr_passages(repo: Path, slug: str, body: str | None) -> tuple[list[privateco
 def gitleaks_history(repo: Path, rev_range: list[str]) -> list[Finding] | None:
     """gitleaks over the commits of ``rev_range`` (``git``, then the older ``detect``): its findings, or None when
     it is not on the PATH or fails."""
+    import tempfile
     exe = gitleaks_exe()
     if not exe:
         return None
@@ -589,6 +601,7 @@ def history_base(repo: Path, remote: str) -> tuple[str | None, str]:
     (brain.privatecopy.published_ref), not every branch it holds: a commit already pushed on a pull request's branch is
     one the merge gate asks about (wi-brain-public-stamp-says-its-range). ('', '') when ``remote`` has no branch here
     (a first push: the whole history); (None, '') when it has some and none is known as its default one."""
+    from . import privatecopy
     try:
         ref = privatecopy.published_ref(repo, remote)
     except privatecopy.CopyError as exc:
@@ -754,7 +767,7 @@ GITLEAKS_FILES = (".gitleaks.toml", ".gitleaksignore")   # gitleaks reads them f
 # git-lfs's own pointer decoder (lfs/pointer.go, DecodeFrom and decodeKVData): the first 1024 bytes of a blob, trimmed
 # of Unicode white space, holding one of these words, its first line not an extension's the version, of these values
 LFS_READ = 1024
-LFS_HEADER = re.compile(r"git-media|hawser|git-lfs")
+LFS_HEADER = lazyre.compile(r"git-media|hawser|git-lfs")
 LFS_VERSIONS = ("https://git-lfs.github.com/spec/v1", "https://hawser.github.com/spec/v1", "http://git-media.io/v/2")
 ATTR_KEPT = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.~")   # what is left of a name compared to .gitattributes
 SCRATCH_BEAT = 60   # seconds between the touches of a check's scratch folder (brain.ship.Merger.sweep reads its age)
@@ -846,6 +859,7 @@ def _blob_heads(repo: Path, shas: list[str], reader=_Head) -> dict[str, object]:
     """{sha: what ``reader`` (a class: feed(chunk), result()) made of the blob}, by default its first LFS_READ bytes;
     git cat-file --batch streamed by chunks of 1 MiB: a large blob is never held whole. :class:`PublicError` when an
     object is missing, the output is cut, git fails or takes over :data:`CAT_TIMEOUT` s (fail closed)."""
+    import tempfile
     import threading
     found: dict[str, object] = {}
     killed = threading.Event()
@@ -1072,6 +1086,7 @@ def _scratch(repo: Path, head: str) -> Path:
     one a gate killed hard left: no live check renews its time for brain.ship.PUBLIC_SCRATCH_AGE), no checkout hook
     run, no LFS smudge (a PR's .lfsconfig names no server to call: :func:`lfs_files` then refuses what only a
     pointer stands for)."""
+    import tempfile
     from .ship import scratch_root   # ship imports this module
     root = scratch_root()
     root.mkdir(parents=True, exist_ok=True)
@@ -1158,6 +1173,7 @@ def check_head(repo: Path, slug: str, head: str, base: str, body: str | None, cf
     names the merger, and tells a file of the head from an LFS object only in the history), the first findings, or
     gitleaks failing. The worktree is removed whatever happens; :class:`PublicError` when it cannot be made, loses a
     file or its .git link during the check, or the check cannot run."""
+    from . import inventory
     import threading
     if not (head and slug and is_public(slug, cfg)):
         return "not a public repo's head", ""

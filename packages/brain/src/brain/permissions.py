@@ -70,7 +70,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import config, graph, paths, projects, schema, stateio
+from . import config, graph, lazyre, paths, projects, schema, stateio
 
 FILE = "permissions.yaml"
 ENGINE_FILE = "allow-rules.txt"
@@ -83,12 +83,12 @@ SELECTORS = ("profile", "machine", "tenant", "project", "session")
 # unblocks) and its duration (until: a date, while: an item that is open; none: indefinite; the session level: one
 # session): an expired rule leaves the effective list, and a render removes it from the settings it was rendered into.
 RULE_KEYS = set(VERDICTS) | set(SELECTORS) | {"why", "by", "from", "date", "until", "while", "asked_by", "for"}
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_RE = lazyre.compile(r"^\d{4}-\d{2}-\d{2}$")
 CLOSED = {"done", "dropped", "reached", "superseded", "retired"}
 WHY_MIN = 15
 SHELLS = ("Bash", "PowerShell")
 SHELL = "Shell"                       # the neutral form: Bash and PowerShell
-RULE_RE = re.compile(r"^(?P<tool>[A-Za-z_][\w\-]*\*?)(?:\((?P<spec>.+)\))?$", re.S)
+RULE_RE = lazyre.compile(r"^(?P<tool>[A-Za-z_][\w\-]*\*?)(?:\((?P<spec>.+)\))?$", re.S)
 
 # What only the owner may do: (category, how the rules name it, what finds it in a text: a rule, a denied command, an item
 # prop). The first four come from the rules' "<owner> decides" lists, legal reading from the harness (accepting terms is
@@ -139,7 +139,7 @@ INTERPRETERS = {"python", "python3", "py", "pythonw", "node", "deno", "bun", "ru
                 "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "wsl", "env", "sudo", "su", "doas",
                 "xargs", "eval", "exec", "source", ".", "npx", "bunx", "uvx", "pipx", "invoke-expression", "iex",
                 "start-process", "saps", "start", "invoke-command", "icm", "start-job", "sajb", "invoke-item", "ii"}
-INTERPRETER_RE = re.compile(r"^(?:python|pythonw|pypy|py|node|ruby|perl|php|lua|bash|zsh|pwsh|powershell)[\d.]*$")
+INTERPRETER_RE = lazyre.compile(r"^(?:python|pythonw|pypy|py|node|ruby|perl|php|lua|bash|zsh|pwsh|powershell)[\d.]*$")
 RUNNERS = {"npm": {"run", "run-script", "exec", "x"}, "pnpm": {"run", "exec", "dlx"}, "yarn": {"run", "exec", "dlx"},
            "uv": {"run"}, "poetry": {"run"}, "cargo": {"run"}, "go": {"run"}}
 PATH_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "NotebookEdit"}

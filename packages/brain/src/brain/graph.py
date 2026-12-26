@@ -20,8 +20,6 @@ import traceback
 from datetime import date
 from pathlib import Path
 
-from . import notes
-
 GENERATED_PREFIX = "_generated_"
 # the decision premises (the decisions layer v2, research_graph.premises): they do not take a node pair's one edge
 PREMISE_EDGES = ("rests_on", "revisit_when", "affects")
@@ -234,6 +232,7 @@ def _block(lines: list[str], nid: str) -> tuple[int, int]:
 
 
 def _read(path: Path) -> tuple[str, str]:
+    from . import notes   # here, not at the top: a guard hook reads graphs on every call and writes none
     return notes.read(path) if path.exists() else ("", "\n")
 
 
@@ -253,6 +252,7 @@ def _write_checked(path: Path, text: str, expect: list, nl: str = "\n") -> None:
         got = []
     if got != expect:
         raise GraphError(f"{path}: the edit would change more than the target node; nothing written")
+    from . import notes
     notes.write(path, text, nl)
 
 

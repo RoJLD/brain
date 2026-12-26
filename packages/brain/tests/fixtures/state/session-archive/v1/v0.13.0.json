@@ -1,0 +1,28 @@
+{
+ "last": {
+  "at": "2026-01-05T09:00:00Z",
+  "files": 1,
+  "sealed": "sessions/sessions-20260105T090000Z.tar.gz.age"
+ },
+ "sessions": {
+  "sr-2026-01-05-one": {
+   "files": {
+    "one.jsonl": {
+     "agent": "",
+     "at": "2026-01-05T09:00:00Z",
+     "cleaned": 0,
+     "fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+     "lines": 12,
+     "residency": {},
+     "sealed": "sessions/sessions-20260105T090000Z.tar.gz.age",
+     "secret": 0,
+     "source": "ada-brain/one.jsonl"
+    }
+   },
+   "machine": "host-a",
+   "project": "demo",
+   "session": "11111111-2222-4333-8444-555555555555"
+  }
+ },
+ "v": 1
+}

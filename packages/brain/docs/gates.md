@@ -55,14 +55,19 @@ with its `due_source`. The forecast raises an alert when an item's p80 passes it
   `<project>:<id>`; the capacity is the scope's, counted once (the sessions that served an item of any of its
   projects), and the scheduler's order runs over all of them, so the scope's range is not the sum nor the latest of
   its projects' own. An item held by `after_external`, or by an external gate, whose item is open in the scope waits
-  on it as on a dependency and is dated; one that names an item outside the scope stays undated. The text adds each
+  on it as on a dependency and is dated; one that names an item outside the scope stays undated. A project with fewer
+  than three finished items of its own takes its estimates from the scope's (`basis: scope:<basis>`). The text adds each
   project's range from the same futures and the links resolved; `--json` carries them under `joint` (`node`,
   `projects`, `ranges`, `linked`, `left_out`), and the result is kept in
   `<BRAIN_HOME>/forecast/@scope/<node>/latest.json`. First batch: a milestone's own external gate is not resolved
   between stores, no range per node below the one asked, and no snapshot, so a joint forecast is not judged yet and
   stays UNCALIBRATED; and the capacity counts the sessions of this machine's ledger only, so with other machines'
-  missing the dates come out late. The text says these limits under the ranges. `--all` still runs each project
-  alone.
+  missing the dates come out late. The text says these limits under the ranges, and before them each project
+  the brain loads in the scope that was not simulated, with why (its folder is not on this machine, no graph store, a
+  hosted project, whose items are read only as its host's); `left_out` holds both, and `--critical` says the projects
+  on stderr. A project gives one store, its first that no project before it gave: a store that two projects list is
+  simulated once, under the first, and a store left is named there. `--critical` takes a milestone's short name as for one project
+  (`<project>:<id>` when two projects have it). `--all` still runs each project alone.
 - `brain check` warns on a malformed gate, on one the forecast cannot date as written (a calendar without `from`,
   from a node that never ends, a hardware range already over), on a trigger that names a duration (days, weeks, in a row, consecutive)
   on a node with no gate, on an `after_external` (or an external gate) that does not resolve to `<project>:<id>`

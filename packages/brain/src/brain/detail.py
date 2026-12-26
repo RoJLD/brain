@@ -832,11 +832,12 @@ def refused(env: dict | None = None) -> str:
     (brain.gestures.lock_marker). Under config.json guards.gestures_session_markers (off by default), any agent marker
     (brain.gestures.MARKER_NAMES: CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, the brain's own agents' BRAIN_AGENT_SESSION, the
     variables Claude Code sets for each session), so that a session that clears one still has another; the owner
-    guard refuses clearing them under guards.gestures_wide."""
-    from . import gestures
+    guard refuses clearing them under guards.gestures_wide. A night's session is refused by its own marker
+    (brain.nightmark), whatever that setting says."""
+    from . import gestures, nightmark
     var = gestures.lock_marker(os.environ if env is None else env)
     return (f"the actions are {config.name_of()}'s: not from a Claude Code session's shell ({var} is set)"
-            if var else "")
+            if var else nightmark.refusal("the owner's action", env))
 
 
 def script_argv(script: Path, args: list[str]) -> list[str]:

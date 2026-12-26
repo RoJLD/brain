@@ -318,7 +318,8 @@ def test_close_keeps_the_worktree_the_shell_stands_in_and_says_how_out(root, gh,
     assert cli.main(args) == 0
     out = capsys.readouterr().out
     assert f"tidy: kept worktree {wt} (the current folder)" in out
-    assert f"tidy: the shell stands in it: cd {repo.as_posix()} (out of it), then brain close again removes it" in out
+    assert (f"tidy: the shell stands in it: cd {repo.as_posix()} (out of it), then brain close again removes it; a "
+            "session started in it holds it until it is closed: then from another one") in out
     assert wt.is_dir() and "feat/close" in run_git(repo, "branch", "--format=%(refname:short)").split()
     monkeypatch.chdir(repo)   # out of it: the same command removes it now (the item stays closed)
     assert cli.main(args) == 0

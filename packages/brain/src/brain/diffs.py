@@ -30,6 +30,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from . import lazyre
+
 # git -c ...: before the subcommand. --src/--dst-prefix win over diff.noprefix and diff.mnemonicPrefix.
 CONFIG = ("-c", "core.quotepath=off", "-c", "diff.relative=false", "-c", "diff.suppressBlankEmpty=false",
           "-c", "color.diff=false", "-c", "color.ui=false")
@@ -37,8 +39,8 @@ OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "-
            "--inter-hunk-context=0")   # diff.interHunkContext would merge two -U0 hunks over unchanged lines
 PREFIXES = ("a/", "b/")
 
-_HUNK = re.compile(r"^(@{2,}) (.*?) \1(?: |$)")
-_RANGE = re.compile(r"([-+])(\d+)(?:,(\d+))?")
+_HUNK = lazyre.compile(r"^(@{2,}) (.*?) \1(?: |$)")
+_RANGE = lazyre.compile(r"([-+])(\d+)(?:,(\d+))?")
 _ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
 _FILE_STARTS = ("diff --git ", "diff --cc ", "diff --combined ")
 

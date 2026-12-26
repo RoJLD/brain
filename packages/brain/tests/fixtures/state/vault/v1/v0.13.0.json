@@ -1,0 +1,28 @@
+{
+  "canary": {
+    "host-a": {
+      "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "fingerprint": "aaaa1111bbbb2222",
+      "opened_at": "2026-01-05T09:00:00Z",
+      "opened_by": "device",
+      "sealed_at": "2026-01-05T09:00:00Z"
+    }
+  },
+  "drill": {
+    "recovery": {
+      "at": "2026-01-05T09:00:00Z",
+      "fingerprint": "cccc3333dddd4444"
+    }
+  },
+  "seals": {
+    "memory": {
+      "at": "2026-01-05T09:00:00Z",
+      "file": "memory.age",
+      "recipients": [
+        "host-a",
+        "recovery"
+      ]
+    }
+  },
+  "v": 1
+}

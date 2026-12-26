@@ -137,7 +137,21 @@ def test_a_closed_pr_unmerged_is_left_and_a_gone_worktree_is_pruned_first(lot):
     assert _by(rep)["kept"].left.startswith("its PR closed unmerged")
     shutil.rmtree(lot.trees["kept"])
     rep = lotcheck.check(SID, branches=["local"], keep=["kept"], offline=True)
-    assert rep.prunable == [rep.repos[0]] and rep.removals()[0].endswith("worktree prune")
+    assert rep.prunable == [rep.repos[0]]
+    assert rep.removals()[0] == f'git -C "{rep.repos[0]}" worktree remove "{lot.trees["kept"]}"'
+    assert "gone" not in rep.to_json()
+
+
+def test_another_worktree_whose_folder_is_missing_is_never_forgotten(lot):
+    """A plain git worktree prune forgets them all: one on a disk that is away, or renamed by hand."""
+    _ready(lot)
+    shutil.rmtree(lot.trees["local"])
+    lot.trees["kept"].rename(lot.trees["kept"].with_name("wt-kept-old"))
+    rep = lotcheck.check(SID, branches=["local"], keep=["kept", "local"], offline=True)
+    said = "\n".join(lotcheck.lines(rep))
+    assert "prune" not in "\n".join(rep.removals()) and "wt-kept" not in "\n".join(rep.removals())
+    assert f'worktree remove "{lot.trees["local"]}"' in rep.removals()[0]
+    assert "wt-kept-old by hand: git worktree repair" in said
 
 
 def test_a_detached_head_with_commits_no_remote_holds_is_left(lot):
