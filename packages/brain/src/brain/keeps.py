@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import gittrust
 
+JUNCTION = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
 SKEW_S = 3600   # a modification time later than now by more than this is not trusted (a future-dated file)
 
 DATA = re.compile(
@@ -270,6 +272,7 @@ class Seen:
     """What a walk of a folder saw; the paths are relative to it."""
     newest: float = 0.0   # the newest modification time, the folder's own included, one in the future left out
     bytes: int = 0
+    files: int = 0        # what is no folder, links included
     future: int = 0       # how many times later than now + SKEW_S were left out
     data: list[str] = field(default_factory=list)
     trees: list[str] = field(default_factory=list)   # the git worktrees ('.': the folder itself)
@@ -281,6 +284,24 @@ class Seen:
             self.future += 1
         else:
             self.newest = max(self.newest, t)
+
+
+def remove_folders(path: str) -> None:
+    """Delete the folder ``path`` and those in it, by ``rmdir`` alone: OSError when one holds a file or a link, before the
+    first goes."""
+    folders = [path]
+    for d in folders:   # it grows as it is read
+        for e in os.scandir(d):
+            if not _plain_dir(e, e.stat(follow_symlinks=False)):
+                raise OSError(f"{e.path} is no folder")
+            folders.append(e.path)
+    for d in reversed(folders):
+        os.rmdir(d)
+
+
+def _plain_dir(e: os.DirEntry, st: os.stat_result) -> bool:
+    """A folder, and no junction: Python takes one for a folder."""
+    return e.is_dir(follow_symlinks=False) and getattr(st, "st_reparse_tag", 0) != JUNCTION
 
 
 def _rel(p: str, top: str) -> str:
@@ -337,9 +358,10 @@ def _entry(e: os.DirEntry, d: str, path: str, quiet: int, now: float, out: Seen)
     except OSError:
         return None
     out.date(st.st_mtime, now)
-    folder = e.is_dir(follow_symlinks=False)
+    folder = _plain_dir(e, st)
     if not folder:
         out.bytes += st.st_size
+        out.files += 1
     if not quiet:
         if e.name == ".git":
             if folder:

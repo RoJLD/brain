@@ -34,7 +34,10 @@ USAGE = """\
                         keep a worktree holding ignored files, with no flag to include them (the app's
                         .claude/settings.local.json aside); then the machine's Claude Code session temp folders and ~/.cache/brain-tmp lot copies
                         no process holds and idle 48 h, listed, removed with --apply (brain close: the PR's own); one
-                        that holds a .env, a database or a git worktree is kept and named; what --apply did goes to
+                        that holds a .env, a database or a git worktree is kept and named; and what an earlier
+                        removal left: the worktree folders git no longer knows, without a file or whose files one
+                        merged commit all has, and 1,000 loose objects or more, packed (git maintenance, never git gc;
+                        README.md, « What an earlier removal left »); what --apply did goes to
                         <BRAIN_HOME>/ledger/tidy.log
 """
 

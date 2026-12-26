@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from brain import closing, tempsweep
+from brain import closing, keepsheld, tempsweep
 
 OLD = time.time() - 3 * 86400
 SID = "0b7e64f1-0395-4414-9b76-56b0875f800b"
@@ -132,7 +132,8 @@ def test_the_apply_checks_again_who_holds_it(tmp_path):
     assert tempsweep.apply([sw], late) == [f"kept {s}: held by process 7"] and s.is_dir()
 
 
-def test_nothing_is_swept_without_a_process_table(tmp_path):
+def test_nothing_is_swept_without_a_process_table(tmp_path, monkeypatch):
+    monkeypatch.setattr(keepsheld, "WINDOWS", False)   # which has its own rule: test_tidy_residues.py
     folder(root(tmp_path) / "-a" / SID, OLD)
     (sw,) = tempsweep.plan(h=tempsweep.Holds(readable=False))
     assert not sw.remove and sw.why == "no process table here: who holds it cannot be told"
