@@ -190,6 +190,23 @@ def test_the_merge_driver_is_named_with_its_command(tmp_path, monkeypatch):
     assert any(s.kind == "settings" and s.action == "keep" for s in _plan(run=run))
 
 
+def test_the_engines_clone_is_kept_and_named_with_its_command(tmp_path):
+    """The install guide's ~/brain: no store covers it, so the plan says it stays and how to remove it; another
+    repo's clone, or a folder that is none, is not the engine's to name."""
+    home, clone = _home("venv"), tmp_path / "brain"
+    said = {"url": "https://github.com/RoJLD/brain.git\n"}
+
+    def run(argv):
+        return subprocess.CompletedProcess(argv, 0, said["url"], "")
+    assert uninstall.clone_steps(config.load(), home, run, clone) == []
+    (clone / ".git").mkdir(parents=True)
+    (step,) = uninstall.clone_steps(config.load(), home, run, clone)
+    assert (step.kind, step.action, step.apply) == ("clone", "keep", None)
+    assert str(clone) in step.line and uninstall._cleanup_command(clone) in step.line
+    said["url"] = "git@github.com:ada/brain.git\n"
+    assert uninstall.clone_steps(config.load(), home, run, clone) == []
+
+
 def test_a_store_inside_another_is_named_with_it_and_confirmed_by_it(capsys):
     _home("stacks")
     step = next(s for s in _plan(purge=True) if s.name == "stacks")

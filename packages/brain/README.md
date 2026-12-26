@@ -99,8 +99,9 @@ its commands named when the CLI is not found), the launcher on the PATH (`<BRAIN
 clones). The venv the command runs from, and `bin` when it was started from there, are left, with the command that
 removes them once it has exited (Windows holds a running program's files; close the Claude Code sessions first, whose
 hooks run the command). The data stays. It names what it leaves outside `BRAIN_HOME`, with the command that removes
-it: the personal brain's merge driver (`git config --remove-section merge.brain`), and the rules and settings the
-installer added to Claude Code's `settings.json`.
+it: the engine's clone the install guide makes (`~/brain`, when its origin is the engine's repo; it may be a checkout
+you work in, so it is never removed for you), the personal brain's merge driver (`git config --remove-section
+merge.brain`), and the rules and settings the installer added to Claude Code's `settings.json`.
 
 `--purge` adds every other entry of `BRAIN_HOME`, this machine's device key (and the previous one of a rotation not
 finished) and `BRAIN_HOME` itself once empty. A derived store (a cache, an index, a view) goes; a store nothing else
