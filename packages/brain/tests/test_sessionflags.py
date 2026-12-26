@@ -39,6 +39,9 @@ REFUSED = [
     "ssh box claude --bare -p x",
     "clau\\\nde --bare -p x",
     "cla''ude --ba''re -p x",
+    "claude -p 'fix a; then b' --bare",                        # a separator in the prompt, before the option
+    "claude -p 'a & b' --dangerously-skip-permissions",
+    "claude -p 'a | b' --permission-mode bypassPermissions",
 ]
 PASSES = [
     "claude --version",
