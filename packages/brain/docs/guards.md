@@ -1889,6 +1889,18 @@ call through. `hooks.json` is unchanged.
   shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 25 s; `shell:git` and `shell:gh` fall back on
   shell, `read`, `archive` and `remote-control` on tool. A value is held within 5 s (no deadline the interpreter's
   start alone outruns, so that a short one cannot open every call) and 27 s.
+- **They follow the machine** (wi-brain-guard-deadline-follows-load), longer only, never past 27 s:
+  - `brain sync` and `brain refresh` measure once a day what this machine's own runs of the last 7 days ask for (the
+    `--propose` figure above: p99 times 2, for a category of 30 runs or more) and keep it in
+    `<BRAIN_HOME>/cache/guard-deadlines.json`. Per category the guard takes the larger of the configured deadline and
+    this one. A file older than 14 days, unreadable or of another format is ignored;
+  - when the start alone (guard.sh's first line to the guard's Python) took more than half of the deadline, the machine
+    is saturated at this moment and the call gets the 27 s.
+
+  The fail modes do not move: out of time refuses wherever it refused. Since a measure only lengthens, a session that
+  wrote the file could not make a category that fails open do so sooner. A run out of time names its deadline and where
+  it came from (config, this machine's measure, a saturated machine), and `brain perf --categories` lists the
+  deadlines in force beside the configured ones.
 - **A refusal found in time stands**: the worker notes it before its ledger write (whose lock may wait), and an
   answer it already wrote is printed as it is.
 - **Out of time**, the category's fail mode (`brain.guards.DEADLINE_FAIL`):
