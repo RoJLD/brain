@@ -258,3 +258,56 @@ def test_the_powershell_scripts_have_none_of_these_faults():
     assert INSTALLER in scripts
     found = {f.relative_to(ROOT).as_posix(): faults for f in scripts if (faults := _powershell_faults(f.read_bytes()))}
     assert not found
+
+
+# --- an install cut before its end (wi-brain-installer-cut-venv) ---
+def venv(tmp_path: Path, **packages: bool) -> Path:
+    """The brain's venv with these packages, each whole (its RECORD written) or half written."""
+    home = tmp_path / "brain-home" / "venv"
+    exe = home / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    site = home / ("Lib/site-packages" if WINDOWS else "lib/python3.12/site-packages")
+    site.mkdir(parents=True)
+    for name, whole in packages.items():
+        info = site / f"{name}-1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Name: {name}\n", encoding="utf-8")
+        if whole:
+            (info / "RECORD").write_text("", encoding="utf-8")
+    return home
+
+
+@needs_ps
+@pytest.mark.parametrize("packages", [{}, {"pip": False}, {"pip": True, "pyyaml": False},
+                                      {"pip": True, "brain": False}])
+def test_a_venv_left_by_a_cut_install_is_rebuilt(tmp_path, packages):
+    """It has its python, so it was taken as good, and pip failed at every later run."""
+    home = venv(tmp_path, **packages)
+    exe = python(tmp_path / "bin", "3.12.3")
+    r = plan(tmp_path, path=(tmp_path / "bin",))
+    assert r.returncode == 0, flat(r)
+    line = next(x for x in r.stdout.splitlines() if x.startswith("rebuild  venv"))
+    assert str(home) in line and str(exe) in line, line
+    assert "same     venv" not in r.stdout and (home / "bin" / "python").exists() is not WINDOWS   # a plan: as it was
+
+
+@needs_ps
+@pytest.mark.parametrize("packages", [{"pip": True}, {"pip": True, "pyyaml": True}, {"brain": True},
+                                      {"pip": True, "brain": True, "textual": False}])
+def test_a_venv_whole_or_holding_the_engine_is_kept(tmp_path, packages):
+    venv(tmp_path, **packages)
+    python(tmp_path / "bin", "3.12.3")
+    r = plan(tmp_path, path=(tmp_path / "bin",))
+    assert "same     venv" in r.stdout and "rebuild " not in r.stdout, flat(r)
+
+
+@needs_ps
+@pytest.mark.skipif(WINDOWS, reason="a link needs a right there")
+def test_a_venv_that_is_a_link_is_never_rebuilt(tmp_path):
+    home = venv(tmp_path)
+    home.rename(tmp_path / "slot")
+    home.symlink_to(tmp_path / "slot", target_is_directory=True)
+    python(tmp_path / "bin", "3.12.3")
+    r = plan(tmp_path, path=(tmp_path / "bin",))
+    assert "same     venv" in r.stdout and "rebuild " not in r.stdout, flat(r)

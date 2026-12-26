@@ -13,3 +13,6 @@ section: Fixes
   tag, as `start.sh` does (`wi-brain-preflight-verify-tag-kind`).
 - `preflight.sh` says when the machine waits for a restart, and when `/tmp` is held in memory, with its size
   (`wi-brain-preflight-reboot-pending`).
+- An install cut before its end (a closed terminal, a restart) is taken up by the next `install.ps1 -Apply`, which
+  rebuilds the half-made Python environment it left; before, every later run failed on it
+  (`wi-brain-installer-cut-venv`).

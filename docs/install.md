@@ -352,7 +352,8 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
   nothing: the version you had keeps running. The cockpit's title bar shows the installed version and, when a
   newer one is out, « brain X · Y available »; `u` opens the same plan. In a brain without an installer of its own
   (one from `brain init`: no `engine.installer` in `config.json`), the same `y` also moves `engine.pin` to the new
-  tag, commits `config.json` and runs `brain sync` (the plugin's hooks); the plan shows it first. Run it in your own
+  tag, commits `config.json` and runs `brain sync` (the plugin's hooks), then names the files that sync wrote, for you to
+  commit; the plan shows it first. Run it in your own
   terminal: from a Claude Code session it refuses and says so. If your `config.json` has changes not committed, it
   leaves the pin and says so: commit them, then `brain update` again (it then moves the pin alone; so does the first
   `brain update` after an update to 0.2.6, which an older engine ran and which left the pin behind). In a brain that

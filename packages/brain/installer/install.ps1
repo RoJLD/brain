@@ -897,13 +897,30 @@ function Add-ProfileExtras {
     if ($Apply) { Install-Brain $spec }
 }
 
+function Get-VenvSites {
+    # The site-packages folders of the brain's venv.
+    if ($windows) { return @(Join-Path $venv 'Lib\site-packages') }
+    @(Get-ChildItem (Join-Path $venv 'lib') -Directory -Filter 'python3*' -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path $_.FullName 'site-packages' })
+}
+
+function Test-CutInstall {
+    # Whether the brain's venv is what an install cut midway left (killed, a closed terminal): no engine in it yet, and
+    # no pip or a package half written. pip writes a package's RECORD last, so a dist-info without one is half written,
+    # and pip would then take it for installed. Read from the files alone: the plan says it too. A venv that is a link
+    # (a slot of brain update) or that holds the engine is never one: it is left to pip, as it is.
+    if ((Get-Item -LiteralPath $venv -Force).LinkType) { return $false }
+    $infos = @(Get-VenvSites | ForEach-Object {
+        Get-ChildItem -LiteralPath $_ -Directory -Filter '*.dist-info' -ErrorAction SilentlyContinue })
+    $whole = @($infos | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'RECORD') -PathType Leaf })
+    if ($whole | Where-Object { $_.Name -like 'brain-*' }) { return $false }
+    -not ($whole | Where-Object { $_.Name -like 'pip-*' }) -or $whole.Count -lt $infos.Count
+}
+
 function Get-InstalledCommit([string]$dist) {
     # The commit pip recorded for a distribution installed from git (its dist-info's direct_url.json) from the
     # engine's repo, '' when none.
-    $sites = if ($windows) { @(Join-Path $venv 'Lib\site-packages') } else {
-        @(Get-ChildItem (Join-Path $venv 'lib') -Directory -Filter 'python3*' -ErrorAction SilentlyContinue |
-            ForEach-Object { Join-Path $_.FullName 'site-packages' }) }
-    foreach ($site in $sites) {
+    foreach ($site in Get-VenvSites) {
         foreach ($d in Get-ChildItem $site -Directory -Filter "$dist-*.dist-info" -ErrorAction SilentlyContinue) {
             $f = Join-Path $d.FullName 'direct_url.json'
             if (-not (Test-Path $f)) { continue }
@@ -956,7 +973,8 @@ if (-not $SkipCommand) {
             if ($Apply) { throw "$engine_pin`: $($pin_lock.why): nothing installed (T27)" }
         }
     }
-    if (Test-Path $venv_python) {
+    $cut = (Test-Path $venv_python) -and (Test-CutInstall)
+    if ((Test-Path $venv_python) -and -not $cut) {
         "same     venv $venv"
     } else {
         $base = Find-Python $Python
@@ -965,9 +983,12 @@ if (-not $SkipCommand) {
             if ($Python) { throw "-Python ${Python}: not a Python 3.10 or later that can make a venv (the skip line above says why)" }
             throw 'Python 3.10 or later not found for the brain command, or none that can make a venv (the PATH, uv and the py launcher looked at; the skip lines say why): install it (python.org, or uv python install 3.12), or pass -Python <path>'
         }
-        "create   venv $venv (from Python $($base.version), $($base.from): $($base.path))"
+        $from = "(from Python $($base.version), $($base.from): $($base.path))"
+        if ($cut) { "rebuild  venv ${venv}: an install was cut before its end and left it incomplete, no engine in it $from" }
+        else { "create   venv $venv $from" }
         if ($Apply) {
-            & $base.path -m venv $venv
+            $clear = @(if ($cut) { '--clear' })
+            & $base.path -m venv @clear $venv
             if ($LASTEXITCODE -ne 0) { throw "$($base.path) -m venv $venv failed with exit code $LASTEXITCODE" }
         }
     }

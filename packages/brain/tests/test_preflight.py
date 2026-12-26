@@ -676,8 +676,8 @@ def test_the_printed_tag_check_takes_only_an_ssh_signature_of_that_tag(machine):
         return subprocess.run([SH, "-c", line], env=machine.env, capture_output=True, text=True, timeout=30).stdout
     good = 'Good "git" signature for ada with ED25519 key SHA256:x'
     assert pasted("v1.2.3", good) == good + "\n"
-    assert pasted("v1.2.3", "[GNUPG:] GOODSIG 0 someone") .startswith("NOT verified")
-    assert pasted("v1.2.2", good) .startswith("NOT verified")   # another tag's object under this name
+    assert pasted("v1.2.3", "[GNUPG:] GOODSIG 0 someone").startswith("NOT verified")
+    assert pasted("v1.2.2", good).startswith("NOT verified")   # another tag's object under this name
 
 
 @needs_posix
