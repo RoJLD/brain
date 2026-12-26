@@ -282,6 +282,10 @@ pytest packages/brain/tests/test_old_stores.py packages/brain/tests/test_formats
 The same run freezes each format's file as `vP` wrote it, `tests/fixtures/formats/<format>/v<N>/vP.<ext>`
 (`packages/brain/docs/formats.md`, « Fixtures »).
 
+A state file of `$BRAIN_HOME` that `vP` added, or whose `v` moved, is frozen by `installer/freeze_state.py`, run by the
+Python `vP` is installed in (`packages/brain/docs/formats.md`, « The state files »); `test_state_frozen.py` names the
+one that lacks its fixture.
+
 A test that fails there is a change that breaks a brain `vP` made: fix it, or it is a format that moves (a minor
 version, with its `### Upgrade` step).
 

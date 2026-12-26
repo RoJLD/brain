@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "name": "host-a",
+  "adapter": "age",
+  "keystore": "file",
+  "created": "2026-01-05T09:00:00Z",
+  "public": "age1example"
+}

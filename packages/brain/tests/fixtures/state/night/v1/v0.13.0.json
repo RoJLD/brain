@@ -1,0 +1,13 @@
+{
+ "lots": [
+  {
+   "added": "2026-01-05T09:00:00Z",
+   "brief": "/srv/ada/brain/brief.md",
+   "budget": 400000,
+   "cwd": "/srv/ada/brain",
+   "id": "wi-first",
+   "kind": "lot"
+  }
+ ],
+ "v": 1
+}

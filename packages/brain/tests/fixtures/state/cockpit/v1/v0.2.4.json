@@ -1,0 +1,9 @@
+{
+ "cockpit": 1,
+ "scope": "demo",
+ "settings": {
+  "theme": "textual-dark",
+  "tz": "utc"
+ },
+ "tab": "overview"
+}

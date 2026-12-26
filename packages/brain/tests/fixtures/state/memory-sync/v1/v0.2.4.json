@@ -1,0 +1,8 @@
+{
+ "base": {
+  "user_ada.md": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+ },
+ "branch": "memory/host-a/2026-01-05",
+ "fetched_at": "2026-01-05T09:00:00Z",
+ "remote": "https://example.org/ada/brain.git"
+}
