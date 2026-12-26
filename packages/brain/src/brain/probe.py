@@ -403,11 +403,10 @@ def _claude_on_path(timeout: float) -> tuple[str, str | None] | None:
     return (exe, _answer([exe, "--version"], timeout)[1]) if exe else None
 
 
-def probe_claude(cfg: dict | None = None, name: str | None = None, timeout: float = TOOLCHAIN_RUN) -> dict:
-    """The Claude Code CLI install.ps1 would run, found as it finds it: config.json's hand declaration first
-    (hosts.<name>.tools.claude: only where it points), else the PATH, the desktop app's copy, its remote copy.
-    {found, version, channel (path, desktop, desktop-remote, file), declared}. A desktop copy's version is its
-    folder's name (nothing started); the PATH's or a declared file's is its --version."""
+def find_claude(cfg: dict | None = None, name: str | None = None, timeout: float = TOOLCHAIN_RUN) -> tuple:
+    """(path, version, channel, declared) of the Claude Code CLI install.ps1 would run, found as it finds it:
+    config.json's hand declaration first (hosts.<name>.tools.claude: only where it points), else the PATH, the desktop
+    app's copy, its remote copy. The path is None when there is none; :func:`probe_claude` says the rest."""
     cfg = config.load().data if cfg is None else cfg
     spec = _declared_claude(cfg, name or machine())
     looks = {"path": lambda v: _claude_on_path(timeout), "desktop": _desktop_claude, "desktop-remote": _remote_claude}
@@ -419,12 +418,20 @@ def probe_claude(cfg: dict | None = None, name: str | None = None, timeout: floa
         else:
             channel = spec["channel"]
             hit = looks[channel](spec["version"])
-        return {"found": bool(hit), "version": hit[1] if hit else None, "channel": channel, "declared": True}
+        return (*(hit or (None, None)), channel, True)
     for channel, look in looks.items():
         hit = look(None)
         if hit:
-            return {"found": True, "version": hit[1], "channel": channel, "declared": False}
-    return {"found": False, "version": None, "channel": None, "declared": False}
+            return (*hit, channel, False)
+    return None, None, None, False
+
+
+def probe_claude(cfg: dict | None = None, name: str | None = None, timeout: float = TOOLCHAIN_RUN) -> dict:
+    """:func:`find_claude` without its path: {found, version, channel (path, desktop, desktop-remote, file), declared}.
+    A desktop copy's version is its folder's name (nothing started); the PATH's or a declared file's is its
+    --version."""
+    path, version, channel, declared = find_claude(cfg, name, timeout)
+    return {"found": path is not None, "version": version, "channel": channel, "declared": declared}
 
 
 def _tool_version(tool: str, timeout: float) -> dict:

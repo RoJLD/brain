@@ -768,9 +768,10 @@ def _apply(st: Step, sys_: System, record: dict) -> str:
 
 
 def install(registry: Mapping[str, projects.Project], apply: bool = False, *, run: Runner = _run,
-            here: str | None = None, as_json: bool = False) -> int:
+            here: str | None = None, as_json: bool = False, due: list[str] | None = None) -> int:
     """brain schedule install [--apply]: the plan, then each step applied; 0, 1 when a step failed, 2 on a bad
-    declaration."""
+    declaration, or when a session asks for an apply that has something to do. ``due``: receives the names of the
+    schedules the plan would change."""
     try:
         schedules = declared(registry)
     except ScheduleError as exc:
@@ -780,7 +781,9 @@ def install(registry: Mapping[str, projects.Project], apply: bool = False, *, ru
         from .detail import refused
         why = refused()
         if why:   # the owner's decision: a session prints the plan, the owner runs the apply (install.ps1 -Apply)
-            install(registry, False, run=run, here=here, as_json=as_json)
+            due: list[str] = []
+            if install(registry, False, run=run, here=here, as_json=as_json, due=due) == 0 and not due:
+                return 0   # nothing to create, update or remove: nothing is refused
             print(f"brain schedule: install --apply refused: {why}", file=sys.stderr)
             return 2
     here = here or machine()
@@ -799,6 +802,8 @@ def install(registry: Mapping[str, projects.Project], apply: bool = False, *, ru
     steps = plan(schedules, here, sys_, record=record, unread=unread)
     rows =[{"action": st.action, "name": st.name, "line": st.line,
              "outcome": _apply(st, sys_, record) if apply and st.action != "note" else ""} for st in steps]
+    if due is not None:
+        due += [st.name for st in steps if st.action in ("create", "update", "remove")]
     unsaved = ""
     if apply and sys_ is not None:
         try:

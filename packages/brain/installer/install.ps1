@@ -1060,6 +1060,12 @@ function Update-Permissions {
     if (-not $wanted_rules) {
         $rules_txt = @(Get-Content $allow_file -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
         $wanted_rules = [pscustomobject]@{ allow = $rules_txt; ask = @(); deny = @() }
+        # the plan the owner agrees to says what it cannot list yet: PowerShell reads no YAML, the command will
+        $own_rules = Join-Path $repo 'permissions.yaml'
+        if (-not $Apply -and -not $SkipCommand -and (Test-Path -LiteralPath $own_rules)) {
+            $declared = @(Get-Content -LiteralPath $own_rules -Encoding UTF8 | Where-Object { $_ -match '^\s*-\s*\{?\s*(allow|ask|deny)\s*:' }).Count
+            "note     not in this plan: the rules of $own_rules ($declared declared, and what its never: section denies). -Apply adds those of this machine to $settings_path too: read that file first"
+        }
     }
     $settings = Read-ForeignJson $settings_path
     $total = 0
@@ -1101,7 +1107,13 @@ function Set-ClaudeTelemetry {
     # helper is judged against the export the settings would then make (--settings): a kept endpoint off loopback or a
     # kept grpc refuses it, since the helper would send the machine's token there or not at all.
     if (-not (Test-Path $venv_python)) {
-        "telemetry Claude Code's OTLP export settings from config.json adapters.claude.telemetry, once the command is installed (-Apply)"
+        $section = $null
+        try { $section = (Get-Content -LiteralPath (Join-Path $repo 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json).adapters.claude.telemetry } catch { $section = $null }
+        if ($section -and $section.enabled -eq $true) {
+            "telemetry -Apply turns Claude Code's OTLP export on in ${settings_path}, once the command is installed: env CLAUDE_CODE_ENABLE_TELEMETRY and OTEL_* from config.json adapters.claude.telemetry, and otelHeadersHelper when the collector requires the token (a key already there is kept)"
+        } else {
+            "skip     Claude Code's telemetry: config.json adapters.claude.telemetry.enabled is not true (nothing written)"
+        }
         return
     }
     $ErrorActionPreference = 'Continue'
@@ -1216,6 +1228,11 @@ function Set-Schedules {
         return
     }
     $out
+    if ($code -eq 2 -and ($out -join ' ') -match "install --apply refused: .*not from a Claude Code session's shell") {
+        # the owner's gesture, refused on purpose: the rest of the install goes on
+        'schedule not installed: this shell is a Claude Code session''s; in your own terminal: brain schedule install --apply'
+        return
+    }
     if ($code -ne 0 -and $Apply) { throw "brain schedule install failed (exit $code)" }
 }
 # --- end of the schedule step ---

@@ -392,6 +392,34 @@ if have loginctl; then
         if [ -e "$root/var/lib/systemd/linger/$user" ]; then linger=yes; else linger=no; fi
     fi
 fi
+# a restart that waits (Debian's and Ubuntu's mark, a kernel or a libc updated): later, it cuts the sessions held here
+if [ -e "$root/var/run/reboot-required" ] || [ -e "$root/run/reboot-required" ]; then
+    _why=''
+    for _f in "$root/var/run/reboot-required.pkgs" "$root/run/reboot-required.pkgs"; do
+        [ -r "$_f" ] || continue
+        while read -r _p; do
+            case " $_why " in *" $_p "*) ;; *) _why="${_why:+$_why }$_p" ;; esac
+        done < "$_f"
+        break
+    done
+    line warn "this machine waits for a restart${_why:+ ($_why)}: restart it before it holds sessions"
+fi
+
+# /tmp in memory: what fills it takes the machine's memory
+if [ -r "$root/proc/mounts" ]; then
+    _tmpfs=no
+    while read -r _ _at _type _; do
+        [ "$_at" = /tmp ] && { if [ "$_type" = tmpfs ]; then _tmpfs=yes; else _tmpfs=no; fi; }
+    done < "$root/proc/mounts"
+    _size=''
+    if [ "$_tmpfs" = yes ] && have df; then
+        # -P: one line per file system, its size in 1024-byte blocks second
+        _size=$(df -Pk "$root/tmp" 2>/dev/null | { read -r _; read -r _ _k _; printf '%s' "${_k:-}"; })
+        case $_size in ''|*[!0-9]*) _size='' ;; *) _size=", $((_size / 1024)) MB at most" ;; esac
+    fi
+    [ "$_tmpfs" = no ] || line warn "/tmp is in memory (tmpfs$_size): what fills it takes this machine's memory"
+fi
+
 scheduler=no
 if [ "$kernel" = Darwin ]; then
     line warn "brain schedule has no macOS scheduler yet: the alerts pass is not scheduled here"
@@ -524,7 +552,10 @@ if [ ! -f "$engine_dir/packages/brain/installer/install.ps1" ]; then
 fi
 if [ -n "$personal" ]; then
     say "its tag verified against your brain's keys:"
-    say "git -C $(shq "$engine_dir") -c gpg.ssh.allowedSignersFile=$(shq "$personal/allowed_signers") verify-tag $(shq "$tag")"
+    # as start.sh's signed(): the tag object names TAG itself, and only ssh-keygen's own line is an answer (verify-tag
+    # also ends with 0 for an OpenPGP or X.509 signature that the machine's keyring knows)
+    _ref=$(shq "refs/tags/$tag"); _git="git -C $(shq "$engine_dir")"
+    say "$_git cat-file tag $_ref | grep -qxF $(shq "tag $tag") && $_git -c gpg.ssh.allowedSignersFile=$(shq "$personal/allowed_signers") -c gpg.ssh.program=ssh-keygen verify-tag --raw $_ref 2>&1 | grep '^Good \"git\" signature for ' || echo 'NOT verified (another signature or none, or no ssh-keygen here): stop here'"
 fi
 say "the plan, to read; then the same with -Apply, yours; then a login shell, which puts ~/.local/bin on the PATH:"
 say "$_inst"
