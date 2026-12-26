@@ -27,7 +27,7 @@ BRAIN_HOME itself once empty:
 
 It refuses a BRAIN_HOME it may not empty (:func:`home_refusal`: a filesystem root, the user's home, a folder that
 holds the transcripts or the personal brain, one that holds none of the engine's stores). What it leaves, with the
-command that removes it: the personal brain's merge driver; Claude Code's settings keep the rules and settings the
+command that removes it: the engine's clone it was installed from (``~/brain``); the personal brain's merge driver; Claude Code's settings keep the rules and settings the
 installer added. A step that fails is reported and the others still run.
 
 What it never touches: Claude Code's transcripts (``~/.claude/projects``: Claude Code's), the personal brain's repo
@@ -368,10 +368,32 @@ def keystore_steps(cfg: config.Config, confirmed: set[str], backend=None) -> lis
     return [_key_step(ks, k, w, confirmed) for k, w in keys]
 
 
+def clone_steps(cfg: config.Config, home: Path, run=_run, folder: Path | None = None) -> list[Step]:
+    """The engine's clone the install guide makes (``~/brain``), kept and named with the command that removes it: the
+    engine was installed from it, no store of BRAIN_HOME covers it, and it may be a checkout its owner works in."""
+    from . import public, update
+    if folder is None:
+        if run is _run and _under_test():
+            return []
+        folder = Path.home() / "brain"
+    if not (folder / ".git").exists() or _within(folder, home):
+        return []
+    try:
+        r = run(["git", "-C", str(folder), "remote", "get-url", "origin"])
+    except (OSError, subprocess.SubprocessError):   # no git, or no answer: not known to be the engine's
+        return []
+    if r.returncode != 0 or public.repo_slug((r.stdout or "").strip()).lower() != update.engine(cfg.root)[0].lower():
+        return []
+    return [Step("clone", str(folder), "keep", _line(
+        "keep", f"{folder}: the engine's download it was installed from, unless you work in it: "
+                f"{_cleanup_command(folder)}"))]
+
+
 def other_steps(cfg: config.Config, home: Path, run=_run) -> list[Step]:
     """What the installer set up outside BRAIN_HOME that the purge leaves, each with the command that removes it: the
-    personal brain's merge driver (it runs <BRAIN_HOME>'s launcher) and Claude Code's user settings."""
-    steps = []
+    engine's clone, the personal brain's merge driver (it runs <BRAIN_HOME>'s launcher) and Claude Code's user
+    settings."""
+    steps = clone_steps(cfg, home, run)
     root = paths.personal_root()
     if root is not None and not (run is _run and _under_test()):
         r = run(["git", "-C", str(root), "config", "--get", "merge.brain.driver"])

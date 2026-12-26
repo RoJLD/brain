@@ -386,8 +386,8 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
   installs `engine.pin`, so move the pin first), then `brain --version`, `engine.pin` moved and committed as above,
   then `brain sync` in your brain.
 - **Uninstall**: `claude plugin uninstall brain-core@brain` and `claude plugin marketplace remove brain`, delete
-  `~/.brain` (the venv, the ledgers, the pointer) and remove `~/.brain\bin` from your user PATH. Your brain repo is
-  yours to keep.
+  `~/.brain` (the venv, the ledgers, the pointer) and remove `~/.brain\bin` from your user PATH. The clone of step 2
+  (`~/brain`) stays on the disk: delete it too, unless you work in it. Your brain repo is yours to keep.
 
 ## When something fails
 
