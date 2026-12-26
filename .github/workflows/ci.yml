@@ -24,17 +24,17 @@ concurrency:
 
 jobs:
   scope:
-    # Whether this run is a whole one (Windows on 3.10 and 3.12, the coverage measured): every night, a tag, a run asked
-    # by hand, and the pull request that moves the version, so before each tag. Any other pull request runs the Windows
-    # suite once, on 3.12, in four parts (brain-windows); a push to main runs the Linux suites alone.
+    # The Pythons this run gives the whole Windows suite (the brain job): 3.10 and 3.12 every night, on a tag, on a run
+    # asked by hand and on the pull request that moves the version, so before each tag; 3.12 alone, the coverage
+    # measured, on a push to main; none on any other pull request, whose Windows suite runs in parts (brain-windows).
     runs-on: ubuntu-latest
     outputs:
-      full: ${{ steps.scope.outputs.full }}
+      pythons: ${{ steps.scope.outputs.pythons }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - name: Is this a whole run?
+      - name: Which Pythons get the whole Windows suite?
         id: scope
         env:
           EVENT: ${{ github.event_name }}
@@ -42,15 +42,17 @@ jobs:
           BASE: origin/${{ github.base_ref }}
         run: |
           set -eu
-          full=false
+          both='["3.10", "3.12"]'
+          pythons='[]'
           case "$EVENT:$REF" in
-            schedule:*|workflow_dispatch:*|push:refs/tags/*) full=true ;;
+            schedule:*|workflow_dispatch:*|push:refs/tags/*) pythons=$both ;;
+            push:refs/heads/*) pythons='["3.12"]' ;;
             pull_request:*)
               git diff "$BASE...HEAD" -- packages/brain/src/brain/__init__.py > version.diff
-              if grep -q '^+__version__' version.diff; then full=true; fi ;;
+              if grep -q '^+__version__' version.diff; then pythons=$both; fi ;;
           esac
-          echo "full=$full" >> "$GITHUB_OUTPUT"
-          echo "A whole run: $full" >> "$GITHUB_STEP_SUMMARY"
+          echo "pythons=$pythons" >> "$GITHUB_OUTPUT"
+          echo "The whole Windows suite on: $pythons" >> "$GITHUB_STEP_SUMMARY"
 
   test:
     runs-on: ubuntu-latest
@@ -92,16 +94,16 @@ jobs:
 
   brain:
     # The brain command, from this checkout: research-graph installed editable first, so its git pin (the same tag)
-    # is not fetched. Windows first: its hooks run in Git Bash, its installer in Windows PowerShell. Whole runs only
-    # (scope); a pull request's Windows suite is brain-windows.
+    # is not fetched. Windows first: its hooks run in Git Bash, its installer in Windows PowerShell. Where scope says
+    # so; a pull request's Windows suite is brain-windows.
     name: brain, whole (${{ matrix.python-version }})
     needs: scope
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.pythons != '[]'
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.12"]
+        python-version: ${{ fromJSON(needs.scope.outputs.pythons) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -139,9 +141,9 @@ jobs:
 
   brain-windows:
     # A pull request's Windows suite: the tests of tests/ dealt to four runners by their id (tests/conftest.py,
-    # --shard), each test on one of them and one only. No coverage here: the whole run measures it.
-    needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.full == 'false'
+    # --shard), each test on one of them and one only. No coverage here: the whole suite measures it.
+    # It waits for no other job: scope's wait for a runner cost it 4 min.
+    if: github.event_name == 'pull_request'
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -164,29 +166,32 @@ jobs:
         run: pytest packages/brain -p no:randomly -m docker
 
   brain-3-12:
-    # The check main's protection requires under this name: green when the Windows suite that ran, in parts or whole, is.
+    # The check main's protection requires under this name: green when the Windows suite passed, in parts on a pull
+    # request, whole wherever scope asked for it.
     name: brain (3.12)
     needs: [scope, brain, brain-windows]
-    if: always() && (github.event_name == 'pull_request' || needs.scope.outputs.full == 'true')
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - name: The Windows suite passed
         env:
           SCOPE: ${{ needs.scope.result }}
-          FULL: ${{ needs.scope.outputs.full }}
+          EVENT: ${{ github.event_name }}
+          PYTHONS: ${{ needs.scope.outputs.pythons }}
           WHOLE: ${{ needs.brain.result }}
           PARTS: ${{ needs.brain-windows.result }}
         run: |
-          echo "scope: $SCOPE, whole run: $FULL ($WHOLE), in parts: $PARTS"
-          test "$SCOPE" = success
-          if test "$FULL" = true; then test "$WHOLE" = success; else test "$PARTS" = success; fi
+          echo "scope: $SCOPE, whole on $PYTHONS: $WHOLE, in parts: $PARTS"
+          test "$SCOPE" = success || exit 1
+          if test "$EVENT" = pull_request; then test "$PARTS" = success || exit 1; fi
+          if test "$PYTHONS" != '[]'; then test "$WHOLE" = success || exit 1; fi
 
   brain-3-10:
-    # The other required name: Python 3.10 on Windows runs in the whole runs only. Elsewhere this check reads « skipped »,
+    # The other required name: Python 3.10 on Windows runs where scope asks for it. Elsewhere this check reads « skipped »,
     # which main's protection takes; it never reads green for a suite that did not run.
     name: brain (3.10)
     needs: [scope, brain]
-    if: always() && needs.scope.outputs.full == 'true'
+    if: always() && contains(needs.scope.outputs.pythons, '3.10')
     runs-on: ubuntu-latest
     steps:
       - name: The whole Windows suite passed

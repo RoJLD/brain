@@ -4,10 +4,13 @@ tag and went on, green, testing nothing (the skeptic review of brain #52). And c
 request's replaced head, never one of main or a tag (wi-brain-ci-cancel-superseded). This checks the engine's
 .github/workflows only, so no user repository is newly refused."""
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
+from test_capture import _bash
 
 yaml = pytest.importorskip("yaml")
 
@@ -224,10 +227,76 @@ def test_the_names_mains_protection_requires_are_kept_and_never_green_for_nothin
     for job, name in (("brain-3-10", "brain (3.10)"), ("brain-3-12", "brain (3.12)")):
         spec = jobs[job]
         assert spec["name"] == name and "strategy" not in spec
-        assert spec["if"].startswith("always() && ") and "scope" in spec["needs"] and "brain" in spec["needs"]
+        assert spec["if"].startswith("always()") and "scope" in spec["needs"] and "brain" in spec["needs"]
         assert "= success" in spec["steps"][0]["run"] and "continue-on-error" not in spec
     assert "brain-windows" in jobs["brain-3-12"]["needs"]
+    assert "needs" not in jobs["brain-windows"]   # a part never waits for another job's runner
     assert [j for j, s in jobs.items() if s.get("name", j) in ("brain (3.10)", "brain (3.12)")] == ["brain-3-12", "brain-3-10"]
+
+
+BASH = _bash()   # Git Bash on Windows, never WSL's
+
+
+def _sh(script: str, cwd, **env) -> subprocess.CompletedProcess:
+    """A step's script as the runner starts it (bash -e), on these variables."""
+    return subprocess.run([BASH, "-e", "-c", script], cwd=cwd, env={**os.environ, **env}, capture_output=True, text=True,
+                          timeout=60)
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+@pytest.mark.parametrize("event, pythons, whole, parts, green", [
+    ("pull_request", "[]", "skipped", "success", True),
+    ("pull_request", "[]", "skipped", "failure", False),
+    ("pull_request", "[]", "skipped", "cancelled", False),
+    ("pull_request", '["3.10", "3.12"]', "success", "success", True),   # the version's pull request: both
+    ("pull_request", '["3.10", "3.12"]', "failure", "success", False),
+    ("push", '["3.12"]', "success", "skipped", True),
+    ("push", '["3.12"]', "failure", "skipped", False),
+])
+def test_the_required_check_is_green_only_for_the_suite_that_had_to_run(tmp_path, event, pythons, whole, parts, green):
+    jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    script = jobs["brain-3-12"]["steps"][0]["run"]
+    env = {"EVENT": event, "PYTHONS": pythons, "WHOLE": whole, "PARTS": parts}
+    assert (_sh(script, tmp_path, SCOPE="success", **env).returncode == 0) is green
+    assert _sh(script, tmp_path, SCOPE="failure", **env).returncode != 0
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+def test_scope_names_the_pythons_of_each_kind_of_run(tmp_path):
+    """The step run on a small repository: a pull request that moves the version gets both Pythons, another none."""
+    steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]["scope"]["steps"]
+    script = next(s["run"] for s in steps if s.get("id") == "scope")
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)
+
+    init = tmp_path / "packages/brain/src/brain/__init__.py"
+    init.parent.mkdir(parents=True)
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    init.write_text('__version__ = "1.0.0"\nX = 1\n', encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "a")
+    git("branch", "base")
+
+    def pythons(event, ref="refs/pull/1/merge"):
+        out = tmp_path / "out"
+        out.write_text("", encoding="utf-8")
+        r = _sh(script, tmp_path, EVENT=event, REF=ref, BASE="base", GITHUB_OUTPUT="out", GITHUB_STEP_SUMMARY="summary")
+        assert r.returncode == 0, r.stderr
+        return out.read_text(encoding="utf-8").strip().removeprefix("pythons=")
+
+    both = '["3.10", "3.12"]'
+    init.write_text('__version__ = "1.0.0"\nX = 2\n', encoding="utf-8")
+    git("commit", "-qam", "b")
+    assert pythons("pull_request") == "[]"
+    init.write_text('__version__ = "1.0.1"\nX = 2\n', encoding="utf-8")
+    git("commit", "-qam", "c")
+    assert pythons("pull_request") == both
+    assert pythons("push", "refs/heads/main") == '["3.12"]'
+    assert pythons("push", "refs/tags/v1.0.1") == pythons("schedule", "refs/heads/main") == both
+    assert pythons("workflow_dispatch", "refs/heads/main") == both
 
 
 # --- the runs a push replaces (wi-brain-ci-cancel-superseded) -------------------------------------------------------
