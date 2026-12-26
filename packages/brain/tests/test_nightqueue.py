@@ -1173,9 +1173,9 @@ def test_a_file_that_cannot_be_read_is_compared_by_its_size_and_time(tmp_path, m
     """A database another program holds, on Windows."""
     f = tmp_path / "held.db"
     f.write_bytes(b"one")
-    monkeypatch.setattr(Path, "open", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("held")))
-    held = nq._content(f)
-    monkeypatch.undo()
+    with monkeypatch.context() as m:
+        m.setattr(Path, "open", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("held")))
+        held = nq._content(f)
     read = nq._content(f)
     assert held[0] == "" and read[0]
     a, b = (("", "", "??", x) for x in (held, read))

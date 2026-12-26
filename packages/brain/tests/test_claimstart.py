@@ -269,6 +269,25 @@ def test_the_outcome_is_removed_once_said_a_stale_one_ignored_and_old_ones_prune
     assert not f.exists()
 
 
+def test_a_job_that_dies_before_its_line_is_said_once_its_time_is_past(remote, seats, brain_home, tmp_path, jobs):
+    """wi-brain-claim-job-watchdog: killed, it writes nothing itself."""
+    a, *_others = remote
+    _transcript(tmp_path, SID_A)
+    judged = brain_home / "announce" / f"{SID_A}{midsession.CLAIM_CHECKED}"
+    judged.parent.mkdir(parents=True, exist_ok=True)
+    judged.write_text("judged\n", encoding="utf-8")
+    assert STARTED in claimstart.at_start(_payload(a.repo), cfg_data=ON)
+    assert midsession.claim_outcome(SID_A) == ""   # in time
+    f = brain_home / "announce" / f"{SID_A}{midsession.CLAIM_PENDING}"
+    f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "until": 1}), encoding="utf-8")
+    said = midsession.claim_outcome(SID_A)
+    assert "was not taken" in said and "brain claims --fresh" in said
+    midsession.put_claim_outcome(SID_A, "Brain: claimed repo/wi-a")   # late: the job's own line wins
+    assert midsession.claim_outcome(SID_A) == "Brain: claimed repo/wi-a"
+    midsession.drop_claim_outcome(SID_A)
+    assert not f.exists() and midsession.claim_outcome(SID_A) == ""
+
+
 def test_a_parallel_hooks_removal_is_no_error_and_a_refused_removal_is_tried_again(brain_home, monkeypatch):
     """Two hooks at once (parallel tool calls): the one that finds the outcome gone between its look and its read
     says nothing and logs nothing; a removal Windows refuses while a reader holds the file (PermissionError) is tried
