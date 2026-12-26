@@ -71,6 +71,9 @@ def cmd_refresh(args, root: Path) -> int:
     if checked:
         _merge_marks(root, f"only checked here, a main checkout on {checked}: brain refresh --on-main, or brain views "
                            "--write in a worktree, regenerates them")
+        if rc:
+            print(f"refresh: only checked here, a main checkout on {checked}: nothing was regenerated. In a brain kept "
+                  "in one checkout, run brain sync, then brain check; else brain refresh in a worktree")
     elif not rc:
         _merge_marks(root, "regenerated", clear=True, scope=scope)
     return rc

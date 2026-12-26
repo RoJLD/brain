@@ -1,4 +1,5 @@
 import errno
+import io
 import os
 import signal
 import stat
@@ -10,7 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from brain import graph, notes, shutdown, stateio
+from brain import cli, graph, notes, shutdown, stateio
+
+from conftest import git_init, run_git
 
 JOURNAL = "# Journal\n\nOne entry per day.\n\n## 2026-10-31 — Old day\n\n- done\n"
 LOG = ("# Decisions\n\n## 2026-10-30 — Old rule (ADR)\n\n**Context.** c\n\n**Décision.** d\n\n"
@@ -397,3 +400,65 @@ def test_what_another_program_saves_meanwhile_is_left(tmp_path, monkeypatch, nam
     with pytest.raises(PermissionError):
         notes.write(f, NEW)
     assert f.read_bytes() == b"theirs\n"
+
+
+# --- the lines of a file, and whose entry they continue ---
+
+def test_a_file_gives_one_bullet_a_line_and_an_indented_line_continues(tmp_path, monkeypatch, capsys):
+    f = _file(tmp_path, "journal.md", JOURNAL)
+    src = tmp_path / "lines.txt"
+    src.write_text("one\ntwo\n  goes on\n- three\nwrapped\n\nfour\n```\ncode\n```\n", encoding="utf-8")
+    add = ["--root", str(tmp_path), "journal", "add", "--file", str(f), "--title", "T"]
+    assert cli.main([*add, f"@{src}"]) == 0
+    assert f.read_text(encoding="utf-8").endswith(
+        "- one\n- two goes on\n- three wrapped\n- four\n```\ncode\n```\n")
+    monkeypatch.setattr("sys.stdin", io.StringIO("five\nsix\n"))
+    assert cli.main([*add, "-"]) == 0
+    assert f.read_text(encoding="utf-8").endswith("\n- five\n- six\n")
+
+
+def _fragments(tmp_path):
+    """A repo whose journal is kept as fragments, main at origin/main."""
+    root = git_init(tmp_path / "r")
+    (root / "notes" / "journal").mkdir(parents=True)
+    j = root / "notes" / "journal.md"
+    j.write_text("# Journal\n\n## 2026-11-01 — Old form\n\n- a\n", encoding="utf-8")
+    notes.journal_add(j, ["theirs"], title="Another stream", day="2026-11-02")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "journal")
+    run_git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return root, j
+
+
+def test_lines_never_continue_an_entry_the_default_branch_holds_already(tmp_path):
+    root, j = _fragments(tmp_path)
+    run_git(root, "switch", "-q", "-c", "lot")
+    with pytest.raises(notes.NotesError, match="« Another stream ».*give --title to start your own"):
+        notes.journal_add(j, ["mine"], day="2026-11-02")
+    with pytest.raises(notes.NotesError, match="on the default branch already"):   # the legacy file's entries too
+        (j.parent / "journal" / next(p.name for p in (j.parent / "journal").iterdir())).unlink()
+        notes.journal_add(j, ["mine"], day="2026-11-01")
+    run_git(root, "checkout", "-q", "--", "notes")
+    notes.journal_add(j, ["mine"], title="My lot", day="2026-11-02")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "my entry")
+    # another stream's later entry of the day, merged into the branch: the lines still go to mine
+    run_git(root, "switch", "-q", "-c", "theirs", "main")
+    notes.journal_add(j, ["later"], title="Later stream", day="2026-11-02")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "their entry")
+    run_git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    run_git(root, "switch", "-q", "lot")
+    run_git(root, "merge", "-q", "-m", "main", "theirs")
+    assert [s["title"] for s in notes.log_sections(j, "journal")][-1] == "Later stream"
+    notes.journal_add(j, ["mine again"], day="2026-11-02")
+    texts = {s["title"]: s["text"] for s in notes.log_sections(j, "journal")}
+    assert texts["My lot"].endswith("- mine again") and "again" not in texts["Later stream"]
+
+
+def test_on_the_default_branch_or_without_a_remote_the_days_last_entry_is_continued(tmp_path):
+    root, j = _fragments(tmp_path)
+    assert notes.journal_add(j, ["more"], day="2026-11-02") == "lines"   # a brain kept in one checkout
+    run_git(root, "update-ref", "-d", "refs/remotes/origin/main")
+    run_git(root, "switch", "-q", "-c", "lot")
+    assert notes.journal_add(j, ["and more"], day="2026-11-02") == "lines"

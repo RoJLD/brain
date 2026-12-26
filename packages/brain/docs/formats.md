@@ -273,7 +273,9 @@ at: 2026-12-10T18:03:11.000000Z
   errors of `brain check`.
 - **A continuation**: `brain journal add` without `--title` writes the lines as a fragment of their own,
   `<entry id>.cont-<HHMMSS>-<4 hex>.md`, with no heading and `continues: <entry id>` (the day's last entry, in either
-  form): two lots that add lines to the same entry still write two files.
+  form): two lots that add lines to the same entry still write two files. On another branch than the default one, an
+  entry the default branch holds already (another stream's, as last fetched) is never continued: the day's last entry
+  of the branch's own is, else the command asks for `--title`.
 - **The order**: the legacy file's entries as they are, each followed by its continuations; then the fragments by
   (date, `at`, id), each followed by its continuations by `at`. `brain journal last`, `brain adr show`, `brain resume`,
   `brain digest`, `brain adr revisit` and `target`, the pins, the review's decision gate (a head's fragments through

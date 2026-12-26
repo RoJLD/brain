@@ -171,6 +171,26 @@ def wrap(lines: list[str], width: int = WIDTH) -> list[str]:
     return out
 
 
+def bullets(text: str) -> str:
+    """The lines of a file or of stdin, one bullet each: ``- `` before each unmarked line that starts at the margin,
+    where :func:`wrap` would join them into one. An indented line, or one after a list line of the file's own, still
+    continues it (a hard-wrapped bullet); code, table, quote and heading lines are kept."""
+    out, code, listed = [], False, False
+    for line in text.splitlines():
+        fence = line.lstrip().startswith("```")
+        kept = code or fence or line.startswith(("|", ">", "#"))
+        if fence:
+            code = not code
+        if kept or not line.strip():
+            listed = False
+        elif _LIST_RE.match(line):
+            listed = True
+        elif not listed and not line[0].isspace():
+            line = f"- {line}"
+        out.append(line)
+    return "\n".join(out)
+
+
 # --- journal ---
 
 def last_day(text: str) -> str | None:
@@ -256,9 +276,34 @@ def _newline(path: Path) -> str:
     return read(path)[1] if path.is_file() else "\n"
 
 
+def _merged(path: Path) -> set[str]:
+    """The ids of the journal's entries the default branch holds, as last fetched, seen from another branch: another
+    stream's work, or an earlier PR's. Empty on the default branch itself, and where git names none."""
+    from . import claims   # which reads a log through this module
+    at = path.parent
+    try:
+        ref = claims.default_ref(at)
+    except claims.ClaimError:
+        return set()
+    if actions.git(at, "rev-parse", "--abbrev-ref", "HEAD") == ref.partition("/")[2]:
+        return set()
+    names = actions.git(at, "ls-tree", "-r", "--name-only", ref, "--", f"{frags.folder(path).name}/").splitlines()
+    legacy = actions.git(at, "show", f"{ref}:./{path.name}")
+    return {Path(n).stem for n in names} | {e["id"] for e in adr_entries(legacy, "journal")}
+
+
+def own_entry(path: Path, day: str) -> dict | None:
+    """The entry a line of ``day`` continues in a journal kept as fragments: the last of the day, less those the
+    default branch holds already when this is another branch (:func:`_merged`); None when there is none."""
+    found = [s for s in log_sections(path, "journal") if s["day"] == day]
+    merged = _merged(path) if found else set()
+    return next((s for s in reversed(found) if s["id"] not in merged), None)
+
+
 def journal_fragment(path: Path, lines: list[str], title: str, day: str, width: int = WIDTH) -> tuple[str, Path]:
     """A journal's new fragment: with a title, the entry ``journal-<day>-<slug>``; without, the lines as a
-    continuation of the journal's last entry, which must be the day's. Returns ('entry' or 'lines', its file)."""
+    continuation of the day's last entry (:func:`own_entry`: never one another stream merged). Returns ('entry' or
+    'lines', its file)."""
     body = wrap(lines, width)
     secs = log_sections(path, "journal")
     meta = {"format": str(frags.FORMAT), "kind": "journal", "at": _now()}
@@ -270,10 +315,13 @@ def journal_fragment(path: Path, lines: list[str], title: str, day: str, width: 
     else:
         if not body:
             raise NotesError("journal add: nothing to add (give lines, or --title for a new entry)")
-        last = secs[-1] if secs else None
-        if last is None or last["day"] != day:
-            raise NotesError(f"{path.name}: the last entry is {last['day'] if last else 'none'}, not {day}: give "
+        if not secs or secs[-1]["day"] != day:
+            raise NotesError(f"{path.name}: the last entry is {secs[-1]['day'] if secs else 'none'}, not {day}: give "
                              f"--title to start the {day} entry")
+        last = own_entry(path, day)
+        if last is None:
+            raise NotesError(f"{path.name}: the last entry of {day} (« {secs[-1]['title']} ») is on the default "
+                             "branch already, another stream's or an earlier PR's: give --title to start your own")
         meta["continues"] = last["id"]
         fid = f"{last['id']}.cont-{meta['at'][11:19].replace(':', '')}-{_secrets.token_hex(2)}"
         text = "\n".join(body) + "\n"
