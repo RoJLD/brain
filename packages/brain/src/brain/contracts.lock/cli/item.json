@@ -65,6 +65,12 @@
   "--write",
   "<ids>"
  ],
+ "item rename": [
+  "--project",
+  "--write",
+  "<id>",
+  "<new>"
+ ],
  "item set": [
   "--project",
   "<assign>",

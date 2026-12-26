@@ -5,7 +5,7 @@ or a new one from a template, placed in the scope tree, a plan then --apply."""
 
 from __future__ import annotations
 
-from .. import init, langs, project_add, project_new, projects
+from .. import init, langs, project_add, project_new, projectrename, projects
 
 ORDER = 201   # its place in brain --help's list of commands (brain.commands), after brain init
 PHASE = "early"   # its handlers: early only, before any root is resolved (brain.commands)
@@ -43,6 +43,11 @@ USAGE = """\
                  five questions (purpose --profile, what it produces --kind, stage --stage, criticity --floor, a
                  team --team with --template), each unanswered one named in the plan, --interactive asks them: the
                  answers go to the entry's lifecycle: {profile, typologies, stage, since}
+  brain project rename OLD NEW [--apply]   a project given another key, its old one kept as an alias: --project OLD
+                 and an old record still resolve to it, and no other project may take it. The plan lists what is
+                 rewritten (the entry, the references in projects.yaml, scopes.yaml and permissions.yaml, the graph's
+                 ids that carry the key), the settings left to change by hand and what this machine keeps under the
+                 old key; --apply checks the registry as it would be, then writes (a PR of that brain)
 """
 
 
@@ -99,8 +104,13 @@ def register(sub, ctx) -> None:
     add.add_argument("--interactive", "-i", action="store_true",
                      help="the qualification's questions the options leave unanswered, asked in the terminal")
     add.add_argument("--apply", action="store_true", help="write it (default: the plan)")
+    rn = psub.add_parser("rename", help="a project given another key in projects.yaml, its old one kept as an alias "
+                                        "that still resolves; a plan, then --apply")
+    rn.add_argument("old", help="its key in projects.yaml")
+    rn.add_argument("new", help="its new key (kebab-case; a key it had may be taken back)")
+    rn.add_argument("--apply", action="store_true", help="write it (default: the plan)")
 
 
 def early(args) -> int:
     """A new project has no graph store yet; a registry may sit in a brain whose store is elsewhere."""
-    return project_add.main(args) if args.project_cmd == "add" else project_new.main(args)
+    return {"add": project_add.main, "rename": projectrename.main}.get(args.project_cmd, project_new.main)(args)

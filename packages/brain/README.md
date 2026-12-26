@@ -3202,9 +3202,16 @@ later. Every other command still reads a project's own stores.
 
 ### Project ids: aliases, labels, tombstones
 
-A project's key in `projects.yaml` is its **id**, frozen at birth (`brain.projectids`): records, ledgers,
-`BRAIN_HOME` files and `--project` lines name it for ever, so a rename changes its `title` (the one line saying what
-it is) or its `label` (a short display name), never the key. The names it had go to `aliases`, which `--project`,
+A project's key in `projects.yaml` is its **id** (`brain.projectids`): records, ledgers, `BRAIN_HOME` files and
+`--project` lines name it for ever. Its `title` (the one line saying what it is) and its `label` (a short display
+name) change by an edit; the key changes by `brain project rename OLD NEW` alone (a plan, then `--apply`), never by
+hand. It renames the entry, the references to it in `projects.yaml` (`parent`, `backlog`, the lineage), `scopes.yaml`
+and `permissions.yaml`, and the graph's ids that carry the key (`project-<id>`, `cfg:<id>:...`); it lists the
+settings that name it and are a person's to change (`config.json`, `members.yaml`) and the files this machine keeps
+under the old key: a view is rebuilt under the new one, a history (digests, forecasts, usage audits) stays where it
+is. Its folders, repos and scheduled tasks keep their names. A rename is refused while this machine holds claims of its
+items. The old key goes to `aliases`: it is never another project's, though its own project may take it back. The names
+it had go to `aliases`, which `--project`,
 a scope reference (`--scope`, a path of ids), a plugged project's verb (`brain <alias> ...`) and `brain docgraph pin`
 resolve to the id with a notice on stderr; `$BRAIN_PROJECT` resolves one silently, so the timing events are keyed by
 the id. A project that ends (merged,
@@ -3273,9 +3280,14 @@ and refuses both on a tombstone as live keys.
 
 ### Node aliases: a graph node's other names
 
-The same doctrine on a store's nodes (wi-brain-node-aliases; research_graph's `aliases`): a node's id is frozen once
-written (`brain item set ID id=...` is refused), and a name it had or that people type becomes an alias,
-`props.aliases`, on a node of any type. `brain item alias add ID NAME...` writes them, refusing a name another node of
+The same doctrine on a store's nodes (wi-brain-node-aliases; research_graph's `aliases`): a name a node had, or that
+people type, is an alias, `props.aliases`, on a node of any type. A node's id changes by `brain item rename ID NEW`
+alone (a plan, then `--write`; `brain item set ID id=...` is refused), for a hand-written node of any type (a wave has
+`brain wave rename`): the edges and the props of ids that name it are rewritten in every store of the checkout, its
+own files are moved, and its old id becomes an alias, so the docs, the logs and the records that name it still lead to
+it (`brain sync` links them as before) and no other node may take it. A store in another checkout whose edges name
+it is listed, to be changed there. It keeps the prefix that says its kind, and an item claimed on this machine is
+refused. `brain item alias add ID NAME...` writes them, refusing a name another node of
 the store answers to (its id or an alias, case and separators folded: `Wave_0.3.4` is `wave-0-3-4`); `brain item alias
 rm ID NAME` takes one away only once nothing names it: another node's title or prop, an edge, a DDR's links (it lists
 them; write the id there first). Every `brain item` command, `brain adr show` and `brain spec show` given a node, and

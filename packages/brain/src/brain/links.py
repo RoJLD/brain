@@ -58,6 +58,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from research_graph import aliases
+
 from . import graph, inventory, testcov
 
 GENERATED = "_generated_links.yaml"
@@ -196,6 +198,7 @@ class Code:
     files: set = field(default_factory=set)
     folders: set = field(default_factory=set)
     symbols: dict = field(default_factory=dict)   # a file only symbol CodeRefs name -> those symbols
+    names: set = field(default_factory=set)       # the node's aliases: a doc keeps a renamed node's old id
 
 
 def _anchor_file(node: dict) -> str:
@@ -283,6 +286,7 @@ def node_code(tree: inventory.Tree, repo: str, node: dict, refs: set[str] = froz
     there."""
     t, af = node.get("type"), _anchor_file(node)
     out = refs_code(tree, repo, refs)
+    out.names = {a for a in aliases.of(node.get("props")) if "-" in a}
     if home is not None:
         if t == "Hook":
             out.files |= {f for s in hook_scripts(home, node) for f in resolve(tree, "hooks/" + s.rsplit("/", 1)[-1])}
@@ -519,7 +523,7 @@ def _names_code(nid: str, c: Code, path: str, sec_text: str, toks: set[str], fil
     """Whether a section of the doc at ``path`` documents the node ``nid`` (its code ``c``): it names the node's id,
     one of its files, or one of its folders (the doc sits in it, or the section names it, from the doc's folder
     too)."""
-    if (nid in ids and nid in toks) or c.files & files:
+    if (nid in ids and nid in toks) or c.names & toks or c.files & files:
         return True
     here = posixpath.dirname(path)
     return any(path.startswith(f + "/") or _folder_named(f, sec_text)

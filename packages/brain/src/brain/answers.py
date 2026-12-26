@@ -62,7 +62,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import faults, paths, secretscan, timing
+from . import faults, paths, projectids, secretscan, timing
 
 ASKED, CAPTURED, RECORDED = "asked", "answer", "answer-recorded"
 MARK_RE = re.compile(r"\s*\((?:recommandée?|recommended)\)\s*$", re.I)
@@ -313,8 +313,9 @@ def unrecorded(session: str = "", project: str = "") -> list[dict]:
         if r.get("ddr") and at > high.get(r["ddr"], ""):
             high[r["ddr"]] = at
     latest: dict[str, dict] = {}
+    called = projectids.names(project) if project else frozenset()   # a capture made before a rename holds the old key
     for r in mine:
-        if r.get("id") in done or (project and r.get("project") != project):
+        if r.get("id") in done or (project and r.get("project") not in called):
             continue
         at = r.get("at") or ""
         if at <= high.get(r.get("ddr"), ""):

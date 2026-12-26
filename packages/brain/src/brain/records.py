@@ -385,7 +385,8 @@ def graph_view(root: Path, store: Path) -> tuple[list[dict], list[dict], int]:
     if bad:
         print(f"brain: note: {len(bad)} record(s) or AR line(s) left out of the graph (brain record check lists them)",
               file=sys.stderr)
-    known = set(graph.node_index(store).keys())
+    index = graph.node_index(store)
+    known = set(index)
     for f in ("_generated_records.yaml",):
         for n in graph.load_yaml_list(store / "nodes" / f):
             known.discard(n.get("id"))
@@ -426,10 +427,12 @@ def graph_view(root: Path, store: Path) -> tuple[list[dict], list[dict], int]:
                       "anchor": f"{RECORDS_DIR}/ar/{f.name.split(':')[0]}#{a['id']}",
                       "props": {k: v for k, v in props.items() if v}})
     ids = known | {n["id"] for n in nodes}
+    former = graph.former_ids(index)  # a record is never rewritten: it may name a renamed node by its old id
     left_out = 0
 
     def link(src: str, dst: str, etype: str) -> None:
         nonlocal left_out
+        dst = dst if dst in ids else former.get(dst, dst)
         if src in ids and dst in ids and src != dst:
             edges.append({"from": src, "to": dst, "type": etype})
         else:

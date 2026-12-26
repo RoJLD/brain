@@ -824,7 +824,8 @@ def status(cfg: Config, env: Mapping[str, str] | None = None, last: int = 5) -> 
     waiting = outbox.line(outbox.status())
     if waiting:
         out.append(waiting)
-    mine = [h for h in history() if h.get("project") == cfg.project][-last:]
+    called = projectids.names(cfg.project)   # a send made before a rename holds the old key
+    mine = [h for h in history() if h.get("project") in called][-last:]
     if mine:
         out.append("last sends:")
         out += [f"  {h.get('at')} {h.get('level')} {h.get('channel') or '-'} {h.get('outcome')}: {h.get('title')}"
