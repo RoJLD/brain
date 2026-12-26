@@ -604,6 +604,7 @@ foreign one is never written here.
 | `quota.load_status` | the quota forecast | derived (local) | `{}` is right: rebuilt |
 | `update._read_cache` | `update.json` | derived (local) | `{}` is right: the tags are asked again |
 | `asks.recent` | `cache/asks.json` | derived (local) | `{}` is right: the transcripts are read again; `v` 1, any other read as none; by transcript and stat (size, mtime), its pending question; never read by the guards (a session may write it) |
+| `queue.scan` | `cache/denials.json` | derived (local) | `{}` is right: the transcripts are read again; `v` 1 and the denials' `markers` it was made with, any other read as none; the stat (size, mtime) of each transcript that holds no marker, never a text; never read by the guards |
 | `tidy.hygiene_read` | `cache/hygiene/<project>.json` | derived (local) | none is right: brain check says the line is not measured; `v` 1, any other read as none, as is one whose `root` (the main checkout measured) is not the project's; written by `brain tidy`, refresh's tidy, the alerts pass and `brain check --hygiene` |
 | `net.blocked`, `net.failed` | `net/breakers.json` | truth-local | through `brain.stateio`; losing it costs one timeout per service |
 | `outbox.put`, `outbox.replay` | `outbox/queue.json` | truth-local | through `brain.stateio`; a newer brain's is read-only (nothing queued, said) |

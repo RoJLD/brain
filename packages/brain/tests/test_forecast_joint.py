@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from brain import cli, forecast, forecast_joint, forecast_sim
+from brain import cli, cost, forecast, forecast_joint, forecast_sim
 from brain.commands import forecast as forecast_command
 
 import test_forecast
@@ -281,3 +281,35 @@ def test_a_link_longer_than_80_characters_still_dates_its_item(project, told):
                         encoding="utf-8")
     m = forecast_joint.gather("pro", [project, other], test_forecast.ledger(project), test_forecast.NOW)
     assert m["joint"]["linked"] == [{"item": "other:wi-ext", "after": f"demo:{long}"}]
+
+
+def test_a_project_without_history_takes_the_scopes_estimates(project, tmp_path):
+    root = tmp_path / "young"
+    (root / "notes" / "graph" / "nodes").mkdir(parents=True)
+    (root / "notes" / "graph" / "edges").mkdir()
+    (root / "notes" / "graph" / "nodes" / "work.yaml").write_text(
+        "- {id: wi-young-one, type: WorkItem, status: todo, title: \"Build one\", props: {priority: P1}}\n"
+        "- {id: wi-young-two, type: WorkItem, status: deferred, title: \"Build two\"}\n", encoding="utf-8")
+    shutil.copy(project.stores[0] / "schema.yaml", root / "notes" / "graph" / "schema.yaml")
+    young = test_forecast.projects.Project(name="young", root=root, stores=[root / "notes" / "graph"])
+    rows = test_forecast.ledger(project).rows
+    led = cost.Ledger(rows, [project, young])
+    pool = cost.history(led)
+    assert len(pool) >= cost.MIN_SIMILAR
+    alone = forecast.gather(young, cost.Ledger(rows, [young]), test_forecast.NOW)
+    assert alone["items"][0]["hours"] is None   # alone: no finished item to estimate from
+    m = forecast_joint.gather("pro", [project, young], led, test_forecast.NOW)
+    row = next(i for i in m["items"] if i["id"] == "young:wi-young-one")
+    assert row["basis"].startswith("scope:") and row["n"] >= cost.MIN_SIMILAR
+    assert row["score"] == round(alone["items"][0]["score"] / max(row["hours"]["median"], 0.25), 4)
+    assert next(i for i in m["deferred"] if i["id"] == "young:wi-young-two")["hours"] == row["hours"]
+    assert "young:wi-young-one" not in {u["id"] for u in forecast_joint.run(m, 20)["gates"]["undated"]}
+    # the project with a history keeps its own estimates, as alone
+    kept = forecast.gather(project, led, test_forecast.NOW)["items"]
+    own = {f"demo:{i['id']}": (i["hours"], i["basis"]) for i in kept}
+    assert {i["id"]: (i["hours"], i["basis"]) for i in m["items"] if i["id"] in own} == own
+
+
+def test_without_enough_history_in_the_scope_nothing_is_borrowed():
+    young = model(project="young", history=0)
+    assert forecast_joint._from_scope(young, "young", None, []) is young
