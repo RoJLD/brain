@@ -126,17 +126,22 @@ def settings(data: dict | None = None, broken: str = "") -> dict:
 
 def _basis(cfg: config.Config) -> config.Config:
     """The config whose brain the content is read against: ``cfg``, but when ``$BRAIN_CONFIG`` names no file, the one
-    found without it, else BRAIN_HOME alone (``cfg``'s root is then the folder the command runs in, whose files are
-    not the brain's)."""
+    found without it, else the brain ``$BRAIN_PERSONAL`` or personal.json names, else BRAIN_HOME alone (``cfg``'s root
+    is then the folder the command runs in, whose files are not the brain's). It stays unreadable: :meth:`Finder.windows`
+    asks."""
     if cfg.file is not None or not unreadable(cfg):
         return cfg
     f = config.base_file()
-    return config._read(f) if f else config.Config(None, paths.brain_home())
+    if f:
+        return config._read(f)
+    root = paths.personal_root()
+    root = root if root is not None and root.is_dir() else paths.brain_home()
+    return config.Config(None, root.resolve(), error=cfg.error)
 
 
 def _last_rules(cfg: config.Config) -> list[str]:
-    """The rules files the last index of the passages read (brain.privatetext's cache), for a config.json that cannot
-    name them; [] without one."""
+    """The files the last index of the passages read (brain.privatetext's cache) outside ``cfg``'s memory folder, for a
+    config.json that cannot name the rules; [] without one. The index keeps its sources so: it is not rebuilt without them."""
     try:
         kept = json.loads((paths.brain_home() / "cache" / "private-text.json").read_text(encoding="utf-8"))
         files = [Path(k[0]) for k in kept["key"]]

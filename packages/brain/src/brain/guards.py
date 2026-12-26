@@ -156,8 +156,9 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   Invoke-WebRequest, gh gist) that carries the brain's private content to a destination outside guards.egress.allow
   (check ``content``), and a git push of a registry repo to a remote outside the registry (check ``repo``). Its mode
   (guards.egress.mode) decides: ask (the owner's card, once no other guard refused the call; logged asked), refuse,
-  or warn (a note, logged warned). The outbound tool calls reach it through their own hook, egress.sh, registered only
-  when the key is on; a floor-only machine does not run it.
+  or warn (a note, logged warned). While config.json cannot be read, it judges as if it were on and refuses. The
+  outbound tool calls reach it through their own hook, egress.sh, registered when the key is on, or cannot be read; a
+  floor-only machine does not run it.
 
 Override, the owner's only: ``BRAIN_GUARD_ALLOW=production,owner,power,third-party,attribution,secrets,markers,
 generated,public,branches,floor,egress``, a

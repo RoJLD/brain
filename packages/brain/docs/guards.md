@@ -1828,11 +1828,12 @@ in the hooks, until a render made once the file is repaired. A run past its dead
 every call is while config.json cannot be read (the floor). `BRAIN_GUARD_ALLOW=egress` lifts it for the owner.
 
 **Its cost.** The outbound tool calls reach it through their own hook, `egress.sh` (guard.sh run as kind `tool`),
-which `brain render --target claude` (`brain sync`) registers only when the key is on (`brain.render.OPTIONAL_HOOKS`):
+which `brain render --target claude` (`brain sync`) registers when the key is on, or cannot be read (`brain.render.OPTIONAL_HOOKS`):
 off, no WebFetch, WebSearch or MCP call pays anything, and a shell call pays one dictionary lookup. On, an outbound
 call with text builds the graph's id index once (under a second on a brain of 1 400 ids); the rules' and notes'
 windows come from their cache. A locked floor's managed hooks leave `egress.sh` out, and a floor-only machine does not
-run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`).
+run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`);
+while the floor is on, as it is with a config.json that cannot be read, it refuses the call.
 A run past its soft deadline (`tool` 6 s, `shell` 17 s; below, « Soft deadline by category ») follows the mode
 (`brain.guards.EGRESS_FAIL`): under `refuse` the outbound call fails closed (out of time, retry), under `ask` it gets
 the owner's card, under `warn` it passes, the guards ledger recording it (guard `deadline`). A shell call counts when
