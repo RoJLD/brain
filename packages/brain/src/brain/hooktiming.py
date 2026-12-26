@@ -20,6 +20,11 @@ ledger of the period:
   (guards.deadlines and guards.deadline_fail, which the guard reads since wi-brain-guard-soft-deadline): the owner
   decides whether to set it.
 
+**The machine's own deadlines** (wi-brain-guard-deadline-follows-load): :func:`remeasure`, run by brain sync and brain
+refresh at most once a day, writes the proposal of the machine's last MEASURE_DAYS (7) days to
+brain.guards.measured_file, which the guard reads: per category it takes the larger of the configured deadline and
+this one. The view shows them while they hold.
+
 An event written before 0.8.0 names no category: the guard's bash runs are filed as prefilter and cannot-run by their
 task's suffix, the others as ``untagged``.
 """
@@ -30,7 +35,7 @@ import json
 import math
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import paths, perf
@@ -39,6 +44,8 @@ SLOW_S = 10.0          # a run this slow or slower is listed with its steps
 MARGIN = 2.0           # the proposal: p99 x MARGIN
 FLOOR_S, CEIL_S = 5, 27   # bounded so (CEIL_S: brain.guards.DEADLINE_MAX_S, under the harness's 30 s)
 MIN_RUNS = 30          # runs a category needs for a proposal
+MEASURE_DAYS = 7       # the machine's own deadlines: the runs of its last days
+MEASURE_EVERY = timedelta(days=1)
 UNTAGGED = "untagged"
 SUFFIX = re.compile(r"\s+\[([^\]]+)\]$")   # a hook's bash run: "hook guard shell [bash]"
 SUFFIX_CATEGORY = {"bash": "prefilter", "cannot run": "cannot-run", "out of time": "out-of-time"}
@@ -125,6 +132,34 @@ def propose(rows: list[dict], runs: list[perf.Run]) -> dict:
             "config": config}
 
 
+def remeasure(now: datetime | None = None) -> bool:
+    """The machine's own deadlines written for the guard (module docstring), from this machine's engine ledger; whether
+    it wrote. Not before MEASURE_EVERY after the last measure; no file made while no category has MIN_RUNS runs, one
+    already there then emptied. Never raises: a measure not taken leaves the last one, which the guard drops with age."""
+    from . import guards, stateio
+
+    now = now or datetime.now(timezone.utc)
+    try:
+        f = guards.measured_file()
+        there = f.is_file()
+        if there and timedelta(0) <= now - datetime.fromtimestamp(f.stat().st_mtime, timezone.utc) < MEASURE_EVERY:
+            return False
+        runs, _ = perf.load(None, now - timedelta(days=MEASURE_DAYS), now, None, GUARD.strip(), engine=True)
+        own, counts = {}, {}
+        for d in propose(table(runs), runs)["deadlines"]:
+            cat = d["category"]
+            if d["deadline_s"] is not None and cat != UNTAGGED:   # a category two hooks share: the longer
+                own[cat] = max(own.get(cat, 0), d["deadline_s"])
+                counts[cat] = counts.get(cat, 0) + d["runs"]
+        if not own and not there:
+            return False
+        stateio.write_atomic(f, json.dumps({"v": guards.MEASURED_V, "at": now.isoformat(), "since_days": MEASURE_DAYS,
+                                            "runs": counts, "deadlines": own}, indent=1, sort_keys=True) + "\n")
+        return True
+    except Exception:  # noqa: BLE001 - a measure never breaks the command that takes it
+        return False
+
+
 def _key(row: dict) -> dict:
     return {"hook": row["hook"], "category": row["category"]}
 
@@ -198,10 +233,31 @@ def report(runs: list[perf.Run], skipped: int, since: datetime, now: datetime, t
         killed = {k: n for k, n in killed.items() if task.lower() in k[0].lower()}
     rows = table(runs, killed)
     rep = {"since": since.isoformat(), "until": now.isoformat(), "runs": len(runs), "skipped": skipped,
-           "slow_s": SLOW_S, "kills_read": with_kills, "categories": rows, "slow": slow_runs(runs, top)}
+           "slow_s": SLOW_S, "kills_read": with_kills, "categories": rows, "slow": slow_runs(runs, top),
+           "measured": in_force()}
     if with_proposal:
         rep["proposal"] = propose(rows, runs)
     return rep
+
+
+def in_force() -> list[dict]:
+    """The guard's deadline per category this machine measured: [{category, measured_s, configured_s, deadline_s,
+    source}], what a run takes now (the larger, brain.guards.deadline_now); [] without a measure that holds."""
+    from . import config, guards
+
+    own = guards.measured_deadlines()
+    if not own:
+        return []
+    try:
+        conf = config.load().get("guards") or {}
+    except Exception:  # noqa: BLE001 - as the guard: an unreadable config.json leaves the engine's deadlines
+        conf = {}
+    out = []
+    for cat, s in sorted(own.items()):
+        limit, source = guards.deadline_now(cat, conf, own)
+        out.append({"category": cat, "measured_s": s, "configured_s": guards.deadline(cat, conf), "deadline_s": limit,
+                    "source": source})
+    return out
 
 
 def _s(x) -> str:
@@ -228,6 +284,12 @@ def render(rep: dict) -> list[str]:
                                perf._ms(r["unaccounted_s"])] for r in rep["slow"]], "lllrll")
     else:
         lines.append("  none")
+    if rep.get("measured"):
+        lines += ["", "the guard's deadlines on this machine: the larger of the configured one and the one its own run "
+                      "times ask for (brain sync measures them once a day)"]
+        lines += perf._table(["category", "configured", "measured", "in force", "source"],
+                             [[m["category"], f"{m['configured_s']:g} s", f"{m['measured_s']:g} s",
+                               f"{m['deadline_s']:g} s", m["source"]] for m in rep["measured"]], "lrrrl")
     prop = rep.get("proposal")
     if prop:
         lines += ["", f"proposed soft deadlines per guard category (p99 x {prop['margin']:g}, rounded up, within "
