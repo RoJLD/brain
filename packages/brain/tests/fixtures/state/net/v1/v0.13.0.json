@@ -1,0 +1,9 @@
+{
+ "ntfy": {
+  "failures": 1,
+  "since": 1767603600.0,
+  "until": 1767603900.0,
+  "why": "timed out"
+ },
+ "v": 1
+}
