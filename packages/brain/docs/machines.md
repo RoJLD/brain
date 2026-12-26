@@ -55,12 +55,15 @@ The engine names no project and guesses no field. `config.json` `inventory.provi
 - **`fields`**: the closed list's names on the left, dotted paths in the machine on the right. Given several paths,
   `aliases`, `roles` (`target`'s too) and `disks` join them all; any other field takes the first that declares
   something: a value left empty declares nothing, and one the mapping cannot read gives way to a later path's.
-  `disks[]` walks a list (one disk written alone counts too).
+  `disks[]` walks a list (one disk written alone counts too); a disk whose size goes by one of two names
+  (`disks[].size`, `disks[].capacity`) is one disk, and what its other name holds is counted in `dropped` unless it is
+  the same size. A number that a path gives several times, the sizes of four modules or the threads of two processors,
+  is counted too and not given: the engine adds nothing up.
   `gpus.each` is the card or the list of them, its other paths start from a card, and a card written as a text is its
-  name; `none`, `no`, `false` or `n/a` say that there is none. What the file holds and the mapping cannot read is
-  counted in `dropped`, never one less in silence: a disk or a card from which nothing is read, a part written as a
-  text where the mapping goes further (`system: ubuntu 24.04` for `system.flavour`). A size gives the `unit` of the
-  file's numbers. A field left out reads as nothing declared.
+  name; `none`, `no`, `false` or `n/a` say that there is none, as the card itself or as its name. What the file holds
+  and the mapping cannot read is counted in `dropped`, never one less in silence: a disk or a card from which nothing
+  is read, a part written as a text where the mapping goes further (`system: ubuntu 24.04` for `system.flavour`). A size
+  gives the `unit` of the file's numbers. A field left out reads as nothing declared.
 - **`remote`**: what proves that a verb can be asked from afar: a path that must hold, or a list of alternatives, each a
   path or a list of paths that must all hold. `true`, a number other than 0, a mapping with a value that is neither
   empty nor false and that does not say `enabled: false`, or one of the words `true`, `yes`, `on`, `1` and `enabled`
@@ -123,7 +126,8 @@ without the others:
    punctuation, and any text past 80 characters. A slash passes only where it is no path: `GNU/Linux` and `AMD/ATI`
    anywhere; in `model`, `cpu.model` and `gpus`, `A / B`, two model numbers or counts (`6800/6900`, `8C/16T`) and the
    names a card or a processor goes by (`Xeon E3-1200 v2/3rd Gen Core processor`). A revision (`6.8.0-45`,
-   `24.7.10_2`) passes in a version and in a system's name.
+   `24.7.10_2`), a build after its version (`14.4.1 (23E224)`) and a kernel (`5.14.0-427.el9.x86_64`) pass in a version
+   and in a system's name.
 3. **A mapping to a path named after one is refused** (`hardware.serial`, `net.macAddress`, `box.service_tag`), the
    machines' own list and `key` included (`nodes: by_serial`): a serial number shorter than 16 characters reads like any
    other word, and its text alone does not give it away.
@@ -137,7 +141,8 @@ keep their first 64 items, and no refusal quotes the file.
 What it does not catch, so that nobody counts on it: a serial number shorter than 16 characters in a field that is
 mapped, such as a model; one token in ten when it is all small letters and digits that seldom take turns; an account
 or a short token joined to its label by a dash or an underscore (`login-ada` reads like the role `login-node`); a
-port, an account or a password said without its label, or under a rare one; the first three numbers of a public
+port, an account or a password said without its label, or under a rare one; a serial number that is a word and one
+digit after its label (`serial-console-1` is a machine); the first three numbers of a public
 address (`203.0.113` reads like a version). The mapping names the fields that are read: choosing them is the review.
 
 **A number and a key are read as the file writes them**: the version `24.10` stays `24.10`, and a machine may be called

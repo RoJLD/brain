@@ -212,10 +212,15 @@ def _values(node, path: str, unread: bool = False) -> list:
     return [v for v in found if v is not None] + (lost if unread else [])
 
 
-def _first(node, spec):
+def _first(node, spec, alone: bool = False):
     """What the first of the paths that declares something holds; a value left empty declares nothing, and one the
-    mapping cannot read gives way to a later path's."""
-    found = [v for p in _paths(spec) for v in _values(node, p, unread=True) if not _blank(v)]
+    mapping cannot read gives way to a later path's. ``alone``: so does a number that a path gives several times (the
+    cores of two processors, the sizes of four modules): the first is not the machine's, and nothing is added up."""
+    found = []
+    for path in _paths(spec):
+        here = [v for v in _values(node, path, unread=True) if not _blank(v)]
+        given = [v for v in here if not _absent(v) and v != 0]   # an empty slot may say 0
+        found += [_Unread(here)] if alone and len(given) > 1 else given if alone and given else here
     return next((v for v in found if not isinstance(v, _Unread)), found[0] if found else None)
 
 
@@ -229,36 +234,61 @@ def _all(node, spec) -> list:
     return out
 
 
-def _cards(node, spec) -> list:
-    """The graphics cards at the first path that gives any: each a mapping, or a text, its name."""
-    found = [[g for g in _all(node, p) if not _absent(g)] for p in _paths(spec)]
-    read = [cards for cards in found if any(not isinstance(g, _Unread) for g in cards)]
+def _cards(node, gpus: dict) -> list:
+    """The graphics cards at the first path that gives any the mapping can read: each a mapping, or a text, its name."""
+    found = [[g for g in _all(node, p) if not _absent(g)] for p in _paths(gpus.get("each"))]
+    read = [cards for cards in found if any(
+        isinstance(g, str) or isinstance(g, dict) and any(not isinstance(v, _Unread) for v in _card(g, gpus).values())
+        for g in cards)]
+    # else the first that holds a card to count, before one said to be absent by its name
+    read = read or [cards for cards in found if any(not isinstance(g, dict) or _card(g, gpus) for g in cards)]
     return next(iter(read or [cards for cards in found if cards]), [])
 
 
 def _card(card, spec: dict) -> dict:
-    """One card as the mapping reads it; a card that holds something in which the mapping finds nothing is counted."""
+    """One card as the mapping reads it; a card that holds something in which the mapping finds nothing is counted, and
+    one said to be absent by its name (``{name: none, vram: 0}``) is none."""
     if not isinstance(card, dict):
         return {"name": card}
-    out = {"vendor": _first(card, spec.get("vendor")), "name": _first(card, spec.get("name")),
-           "vram_bytes": _size(_first(card, spec.get("vram")), spec.get("unit", "B"))}
-    return out if any(v is not None for v in out.values()) else {"name": _Unread(card)}
+    # a path that says « none » gives way to one that says more
+    says = {k: [p for p in _paths(spec.get(k)) if any(not _absent(v) for v in _values(card, p, unread=True))]
+            for k in ("vendor", "name")}
+    said = {k: _first(card, paths_ or spec.get(k)) for k, paths_ in says.items()}
+    out = {k: v for k, v in said.items() if not _absent(v)}
+    vram = _first(card, spec.get("vram"), alone=True)
+    if not out and said["name"] is not None and (_absent(vram) or vram == 0):
+        return {}
+    out |= {} if vram is None else {"vram_bytes": _size(vram, spec.get("unit", "B"))}
+    return out or {"name": _Unread(card)}
 
 
-def _sizes(node, spec) -> list:
-    """What every path of the disks declares, one size per disk; a disk of a list (``disks[].size``) that gives none
-    is counted, never one less, and a value two paths cannot read counts once."""
-    out = []
+def _sizes(node, spec, unit: str) -> list:
+    """What every path of the disks declares, one size per disk. A disk of a list is read by the first of its paths
+    that gives a size (``disks[].size``, ``disks[].capacity``); whatever else its paths meet is counted, before or
+    after it (another size, a text), and a disk that no path reads counts at least once."""
+    out, read, unread = [], {}, {}
     for path in _paths(spec):
         disks, each, size = path.rpartition("[]")
-        found = _values(node, f"{disks}[]", unread=True) if each else _all(node, path)
-        if each:
-            found = [x for d in found if not _absent(d) for x in (
-                [d] if isinstance(d, _Unread) or not size else _all(d, size.removeprefix(".")) or [_Unread(d)])]
-        before = [v.of for v in out if isinstance(v, _Unread)]
-        out += [v for v in found
-                if not _absent(v) and not (isinstance(v, _Unread) and any(v.of is of for of in before))]
-    return out
+        disks, size = (disks, size.removeprefix(".")) if each else (path, "")
+        turn = Counter()
+        for i, disk in enumerate(_values(node, f"{disks}[]", unread=True)):
+            if _absent(disk):
+                continue
+            # a disk is known by its place, since an alias (``[*ssd, *ssd]``) makes two of them one object; a text
+            # where the mapping goes further, by what it is, since each path meets it at another place
+            held = disk.of if isinstance(disk, _Unread) else disk
+            at = (disks, i) if isinstance(held, (dict, int, float)) else (id(held), turn[id(held)])
+            turn[id(held)] += 1
+            given = [disk] if isinstance(disk, _Unread) or not size else [v for v in _all(disk, size) if not _absent(v)]
+            if at not in read and any(isinstance(v, (int, float)) and not isinstance(v, bool)
+                                      and 0 < _size(v, unit) <= MAX_BYTES for v in given):
+                out += given
+                read[at] = given
+                continue
+            met = [v.of if isinstance(v, _Unread) else v for v in given if v not in read.get(at, [])]
+            # by the object: two paths may meet the same one
+            unread.setdefault(at, set()).update(id(v) for v in met if v is not held)
+    return out + [_Unread() for at, met in unread.items() for _ in range(max(len(met), at not in read))]
 
 
 def _size(value, unit: str):
@@ -302,15 +332,16 @@ def _extract(name, node: dict, spec: dict) -> dict:
     (:func:`closed`)."""
     f = _dict(spec.get("fields"))
     cpu, memory, gpus, disks, target = (_dict(f.get(k)) for k in ("cpu", "memory", "gpus", "disks", "target"))
+    unit = disks.get("unit", "B")
     return {
         "name": name, "aliases": _all(node, f.get("aliases")), "family": _first(node, f.get("family")),
         "roles": _all(node, f.get("roles")), "model": _first(node, f.get("model")),
         "inventory": {
-            "cpu": {"model": _first(node, cpu.get("model")), "cores": _first(node, cpu.get("cores"))},
-            "memory": {"total_bytes": _size(_first(node, memory.get("total")), memory.get("unit", "B"))},
-            "gpus": [_card(g, gpus) for g in _cards(node, gpus.get("each"))],
+            "cpu": {"model": _first(node, cpu.get("model")), "cores": _first(node, cpu.get("cores"), alone=True)},
+            "memory": {"total_bytes": _size(_first(node, memory.get("total"), alone=True), memory.get("unit", "B"))},
+            "gpus": [_card(g, gpus) for g in _cards(node, gpus)],
             "platform": _platform(node, f.get("platform"))},
-        "disks": [{"total_bytes": _size(v, disks.get("unit", "B"))} for v in _sizes(node, disks.get("total"))],
+        "disks": [{"total_bytes": _size(v, unit)} for v in _sizes(node, disks.get("total"), unit)],
         "lifecycle": _first(node, f.get("lifecycle")), "zone": _first(node, f.get("zone")),
         "target": {"name": _first(node, target.get("name")), "when": _first(node, target.get("when")),
                    "roles": _all(node, target.get("roles")), "platform": _platform(node, target.get("platform"))},
@@ -433,7 +464,7 @@ def _silent(found: list[tuple[object, dict]], spec: dict) -> list[str]:
     there, whatever they say."""
     f, gpus = _dict(spec.get("fields")), _dict(_dict(spec.get("fields")).get("gpus"))
     nodes = [node for _, node in found]
-    cards = [g for node in nodes for g in _cards(node, gpus.get("each")) if not isinstance(g, _Unread)]
+    cards = [g for node in nodes for g in _cards(node, gpus) if not isinstance(g, _Unread)]
     asked = [(x, nodes) for x in _mapped({k: v for k, v in f.items() if k != "gpus"}, "fields")]
     asked += [(x, nodes if x[0].endswith(".each") else cards) for x in _mapped(gpus, "fields.gpus")]
     heard = {field: False for (field, _), _ in asked}
@@ -630,7 +661,8 @@ def _gib(n: int | None) -> str:
 
 
 def _planned(target: dict) -> str:
-    system = " ".join(v for v in (target["platform"]["distro"], target["platform"]["version"]) if v)
+    platform = target["platform"]
+    system = " ".join(v for v in (platform["distro"] or platform["os"], platform["version"]) if v)
     said = ", ".join(v for v in (target["name"], system) if v) or ", ".join(target["roles"]) or "a change"
     return f"planned: {said}" + (f" ({target['when']})" if target["when"] else "")
 

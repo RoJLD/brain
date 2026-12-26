@@ -32,9 +32,20 @@ NAMED = re.compile(r"(?<=\bGNU)/(?=Linux\b)|(?<=\bAMD)/(?=ATI\b)|(?<=\sw)/(?=\s)
 # two words when one of them holds a capital or a digit: srv/cache stays a path.
 _MODEL = r"\d{3,4}[A-Z]{0,3}|\d{1,3}[CT]"
 MODELS = re.compile(rf"(?<=\s)/(?=\s)|(?<![\w./-])({_MODEL})/(?=(?:{_MODEL})(?![\w.-]))", re.I)
-BRAND = re.compile(r"\b(?:Radeon|FirePro|FireGL|GeForce|Quadro|Tesla|NVS|RTX|GTX|Xeon|Core|Atom|Celeron|Pentium|EPYC|Ryzen"
-                   r"|Opteron|Cortex|Graphics|Processor)\b", re.I)
+BRAND = re.compile(r"\b(?:Radeon|FirePro|FireGL|GeForce|Quadro|Tesla|NVS|RTX|GTX|Xeon|Core|Atom|Celeron|Pentium|EPYC"
+                   r"|Ryzen|Opteron|Cortex|Graphics|Processor)\b", re.I)
 BRANDED = re.compile(r"(?<![\w.-])([\w-]+)/(?=([\w-]+))")
+SERIES = re.compile(r"(?<![\w./-])[1-9]\d\d[A-Z]{0,2}(?:/[1-9]\d\d[A-Z]{0,2})+(?![\w./-])")   # RX 470/480/570/580
+# In a system: « macOS Catalina 10.15.7 », whose number reads like a private net without its name; in a system and a
+# version: « 5.14.0-427.13.1.el9_4.x86_64 », a kernel of the RPM family, and « 14.4.1 (23E224) », a version before its
+# build or its kernel.
+MACOS = re.compile(r"\b(?:mac ?OS(?: X)?|OS X) (?:Cheetah|Puma|Jaguar|Panther|Tiger|(?:Snow )?Leopard"
+                   r"|(?:Mountain )?Lion|Mavericks|Yosemite|El Capitan|(?:High )?Sierra|Mojave|Catalina)"
+                   r" 10\.\d{1,2}(?:\.\d{1,2})?(?![\d.])",
+                   re.I)
+KERNEL = re.compile(r"(?<![\d.])[1-9]\.\d{1,3}\.\d{1,3}-\d{1,4}(?:\.\d{1,3}){0,4}\.(?:el|fc|amzn)\d+"
+                    r"(?:_\d+)?(?:uek)?(?:\.elrepo)?(?:\.(?:x86_64|aarch64|ppc64le|s390x))?(?![\w.])")
+BUILD = re.compile(r"(?<![\d.])\d{1,2}(?:\.\d{1,3}){1,2} \(?(?=\d{1,3}(?:[A-Z]\d|\.\d))")
 
 # --- what is refused --------------------------------------------------------------------------------------------------
 
@@ -49,8 +60,13 @@ UNFIT = re.compile("|".join((
     rf"[0-9a-f]{{2}}(?:{_CUT}[0-9a-f]{{2}}){{5}}",                          # or each time another
     r"(?<![0-9a-f])(?=[0-9a-f]*\d)[0-9a-f]{12,}",                            # bare (enx02005e...), a digest
     r"(?<![0-9a-z])fe80(?![0-9a-z])",                                       # IPv6: fe80--1, 2001-db8--1, its groups
-    r"(?<![0-9a-z])(?=[0-9a-f-]*\d)(?:[0-9a-f]{1,4}-)+-(?:[0-9a-f]{1,4}(?:-[0-9a-f]{1,4})*)?(?![0-9a-z])",
-    r"(?<![0-9a-z])(?=[0-9a-f-]*\d)[0-9a-f]{1,4}(?:-[0-9a-f]{1,4}){4,}(?![0-9a-z])",
+    # (db__01 is a name)
+    r"(?<![0-9a-z])(?![a-f]{1,3}__\d{1,2}(?![0-9a-z_-]))"
+    r"(?=[0-9a-f_-]*\d)(?:[0-9a-f]{1,4}[_-])+[_-](?:[0-9a-f]{1,4}(?:[_-][0-9a-f]{1,4})*)?"
+    r"(?![0-9a-z])",
+    r"(?<![0-9a-z])(?=[0-9a-f_-]*\d)[0-9a-f]{1,4}(?:[_-][0-9a-f]{1,4}){4,}(?![0-9a-z])",
+    # the serial Dell prints on a part: a country, the part, who made it, when, its number
+    r"(?<![0-9a-z])[a-z]{2}-?0[0-9a-z]{5}-[0-9a-z]{5}-[0-9a-z]{3}-[0-9a-z]{4}(?![0-9a-z])",
     rf"(?<!\d)\d{{7,}}{_END}",                                              # a serial, an account or a phone number
     r"(?<!\w)(?:\w(?:[\w-]*\w)?\.+)+[^\W\d_][\w-]*\w(?!\w)",                # a host name with its domain, a file name
 )), re.I)
@@ -64,21 +80,27 @@ LONG = re.compile(r"(?<![\w+-])(?=[\w+-]*\d)[\w+-]{20,}(?![\w+-])")   # one word
 _TURN = re.compile(r"[a-z](?=[A-Z])")
 _CHANGE = re.compile(r"[a-z](?=[A-Z0-9])|[A-Z](?=[0-9])|[0-9](?=[A-Za-z])")   # a capital and its word are no change
 # « 24-port 10G » is a switch: a speed is no port number, nor is the count of the ports before the word
-_SPEED = r"(?!\W?\d+(?:\.\d+)? ?[GM](?:(?![a-z])|b|e(?![a-z])|ig|base))"
+_SPEED = r"(?!\W?\d+(?:\.\d+)? ?(?:[GM](?:(?![a-z])|b(?!ox)|e(?![a-z])|base)|gig))"
 _COUNT = r"(?<!(?<![\w-])\d[ -])(?<!(?<![\w-])\d\d[ -])"
-_NO = r"(?: ?(?:numbers?|nos?|nr|is))*"
+_NO = r"(?:[ _-]?(?:numbers?|num|nos?|nr|is)(?![a-z]))*"
+# serial-console-1 and port-mirror-1 are machines: a word joined to the label, then its own count and no other number
+_NAME = r"(?![_-](?!tcp|udp)(?-i:[a-z]{2,})[_-]?0?\d(?![0-9a-z_-]|.*\d))"
 LABELS = re.compile("|".join((   # a value said by its label, the common ones in English and in French
-    r"(?:passw(?:or)?ds?|mots? de passe)\d?(?![a-z])[\W_]*\w",
+    r"(?:passw(?:or)?ds?|mots?[ _-]de[ _-]passe)\d?(?![a-z])[\W_]*\w",
     r"(?<![0-9a-z])(?:passphrase|passcode|pwd|mdp|psk|creds?|(?:api|access|private|ssh|wifi)[ _-]?keys?"
     r"|user[ _-]?names?)(?![0-9a-z])[\W_]*\w",
     # user ada, token (abc); a role written user-portal, login_node or token-server1 passes, token-h4x0r2 does not
-    r"(?<![0-9a-z])(?:logins?|users?|tokens?|secrets?|accounts?|credentials?|utilisateurs?|comptes?|identifiants?)"
-    r"[ ,(\[+]+\w",
-    r"(?<![0-9a-z])(?:tokens?|secrets?)[\W_]+(?![a-z]{3,}\d{1,2}(?![0-9a-z]))(?=[a-z]*\d)(?=\d*[a-z])[0-9a-z]{4,}",
-    r"(?<![0-9a-z])(?:serials?|num[ée]ros? de s[ée]rie|s[ ._-]?n|uuid|service[ _-]?tags?|asset[ _-]?tags?)"
-    rf"{_NO}(?![0-9a-z])[\W_]*[\w.-]*\d",
-    rf"(?<![0-9a-z]){_COUNT}ports?(?: ?(?:tcp|udp|open|on)(?![a-z]))?{_NO}(?![0-9a-z]){_SPEED}[\W_]*[\w.-]*\d",
-    rf"(?<![0-9a-z])ports?{_NO}{_SPEED}[\W_]+\d{{2,5}}(?!\d)",   # « 8 port 8006 » is one too
+    r"(?<![0-9a-z])(?:logins?|users?|tokens?|jetons?|secrets?|accounts?|credentials?|utilisateurs?|comptes?"
+    r"|identifiants?)[ ,(\[+]+['’]?\w",
+    r"(?<![0-9a-z])(?:tokens?|jetons?|secrets?)[\W_]+(?![a-z]{3,}\d{1,2}(?![0-9a-z]))(?=[a-z]*\d)(?=\d*[a-z])"
+    r"[0-9a-z]{4,}",
+    r"(?<![0-9a-z])(?:serials?|n(?:um(?:[ée]ros?)?|os?)?[ ._-]{0,2}(?:de[ _-])?s[ée]rie|s[ ._-]?n|uuid"
+    rf"|service[ _-]?tags?|asset[ _-]?tags?){_NO}(?![0-9a-z]){_NAME}[\W_]*[\w.-]*\d",
+    rf"(?<![0-9a-z]){_COUNT}ports?(?: ?(?:tcp|udp|open|on)(?![a-z]))?{_NO}(?![0-9a-z]){_NAME}{_SPEED}[\W_]*"
+    r"[\w.-]*\d",
+    # « 8 port 8006 » is one too; « 24-port 1000BASE-T », « 48-port 2960X » and « 2-port 530FLR » are a speed and models
+    rf"(?<![0-9a-z])ports?(?: ?(?:open|on)(?![a-z]))?{_NO}{_SPEED}[\W_]+\d{{2,5}}"
+    r"(?!\d|[a-z]{1,2}(?![a-z])|base|flr|sfp)",
     r"(?<![0-9a-z])ports?\d{2,}|(?<![0-9a-z])(?:pin|otp)[\W_]+\d{4,}",
     r"(?<![0-9a-z])(?:tcp|udp|ssh|https?|rdp|vnc|ftp|telnet|smtp|snmp)(?: \d{2,5}|[\W_]+\d{3,5})(?!\d)",
 )), re.I)
@@ -106,9 +128,9 @@ def _fours(text: str) -> bool:
 
 
 def _dug(group: str) -> bool:
-    """Whether a group of a key holds a digit as a key does: not a word and its number (``node2``, ``SXM4``), nor a
-    capacity (``80GB``)."""
-    return bool(re.search(r"\d", group)) and not re.fullmatch(r"[A-Za-z]{2,}\d{1,2}|\d+[GT]B?", group)
+    """Whether a group of a key holds a digit as a key does: not a word and its number (``node2``, ``SXM4``), a model
+    (``a100``), a count (``0012``) or a capacity (``80GB``)."""
+    return bool(re.search(r"\d", group)) and not re.fullmatch(r"[A-Za-z]{2,}\d{1,2}|[a-z]\d{3}|0\d{3}|\d+[GT]B?", group)
 
 
 def _key(text: str, hardware: bool) -> bool:
@@ -132,7 +154,7 @@ def _token(text: str) -> bool:
     """A long word that is no name: letters and digits that take turns (``kubernetesworker01`` takes one), upper case
     with a digit inside it, or capitals in the middle of it again and again."""
     return (any(len(_CHANGE.findall(m[0])) >= 4
-                or m[0].isupper() and re.search(r"\d", m[0]) and not re.fullmatch(r"[A-Z]+\d{1,2}", m[0])
+                or m[0].isupper() and re.search(r"\d", m[0]) and not re.fullmatch(r"[A-Z]+\d{1,3}", m[0])
                 for m in RUN.finditer(text))
             or any(len(_TURN.findall(m[0])) >= 2 and len(_CHANGE.findall(m[0])) >= 5 for m in LONG.finditer(text)))
 
@@ -143,6 +165,13 @@ def _said(text: str, hardware: bool) -> bool:
                 or _key(text, hardware) or _token(text) or secretscan.find(text))
 
 
+def _series(m: re.Match) -> str:
+    """Model numbers cut by slashes are taken away where no four of them that follow each other could be an address,
+    whose numbers stop at 255."""
+    numbers = [int(n) for n in re.findall(r"\d{3}", m[0])]
+    return " " if all(max(numbers[i:i + 4]) > 255 for i in range(max(1, len(numbers) - 3))) else m[0]
+
+
 def _branded(m: re.Match) -> str:
     return f"{m[1]} " if re.search(r"[A-Z0-9]", m[1] + m[2]) else m[0]
 
@@ -150,7 +179,14 @@ def _branded(m: re.Match) -> str:
 def unfit(text: str, kind: str = WORD) -> bool:
     """Whether ``text`` may hold what never leaves the read project (the module's docstring), in a field of ``kind``."""
     text = CLOCK.sub("", text)
-    cut = RELEASE.sub(" ", text) if kind in (SYSTEM, VERSION) else text   # a revision is no fourth number
+    cut = text
+    if kind in (SYSTEM, VERSION):   # a revision, a build or a kernel is no fourth number
+        text = KERNEL.sub(" ", MACOS.sub(" ", text) if kind == SYSTEM else text)
+        cut = BUILD.sub(" ", RELEASE.sub(" ", text))
+    elif kind == HARDWARE and BRAND.search(text):
+        if LABELS.search(text):   # « Core switch (ports 443/830) » holds no series of cards
+            return True
+        cut = text = SERIES.sub(_series, text)
     if LOOSE_IPV4.search(cut) or kind != VERSION and NET.search(text):   # before a slash is taken away
         return True
     text = STAMP.sub(" ", text) if kind == VERSION else text

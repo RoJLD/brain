@@ -761,6 +761,91 @@ def test_a_merge_of_what_is_no_mapping_is_refused(said):
         graph.load_yaml_written(f"site: &site {{kind: site}}\npear: {said}\n")
 
 
+@pytest.mark.parametrize("said", ["''", "n/a", "no", "none", "'-'", "{}", "~", "[]", "unknown", "0"])
+def test_a_disk_that_says_no_size_is_counted_and_is_not_one_said_to_be_absent(lab, said):
+    disks = f"[{{size: 500}}, {{model: A-1, size: {said}}}]"
+    copy = _of(lab, f"version: 3\nmachines: {{pear: {{box: {{disks: {disks}}}}}}}\n")
+    assert copy["nodes"][0]["disks"] == [{"total_bytes": 500 * 10**9}] and copy["dropped"] == {"disks": 1}
+
+
+@pytest.mark.parametrize("disks, paths_, read, lost", [
+    ("[{size: 500}, {capacity: 1000}]", ["disks[].size", "disks[].capacity"], [500, 1000], 0),
+    ("[{size: 500}, 2000]", ["disks[].size", "disks[]"], [500, 2000], 0),
+    ("[{size: 500, capacity: 500}]", ["disks[].size", "disks[].capacity"], [500], 0),     # one disk, two names
+    ("[{size: big, capacity: 500}, {model: x}]", ["disks[].size", "disks[].capacity"], [500], 2),
+    ("[&ssd {size: 500}, *ssd, *ssd]", ["disks[].size", "disks[].capacity"], [500, 500, 500], 0),
+    ("[&bad {model: x}, *bad]", ["disks[].size", "disks[].capacity"], [], 2),
+    ("{front: &two [{size: 1}, {size: 2}], rear: *two}", ["disks.front[].size", "disks.rear[].size"], [1, 2, 1, 2], 0),
+    ("{one: &size 500, two: *size}", ["disks.one", "disks.two"], [500, 500], 0),
+    ("[{ssd: 500, hdd: 4000}]", ["disks[].ssd", "disks[].hdd"], [500], 1),                # another size is counted
+    ("[{ssd: 500, hdd: 4 TB}]", ["disks[].ssd", "disks[].hdd"], [500], 1),
+    ("[{hdd: 4000, ssd: 512 GB}]", ["disks[].ssd", "disks[].hdd"], [4000], 1),              # in either order
+    ("[{ssd: [500 GB, 500 GB], hdd: 4000}]", ["disks[].ssd", "disks[].hdd"], [4000], 2),
+    ("[{boot: {size: 500}, data: 2 x 4 TB}]", ["disks[].boot.size", "disks[].data.size"], [500], 1),
+    ("[{boot: 500, data: {size: 4000}}]", ["disks[].boot", "disks[].data"], [500], 1),
+    ("[{boot: 2 x 4 TB}]", ["disks[].boot.size", "disks[].boot.capacity"], [], 1),
+    ("[{size: 1000204886016, capacity: 1000}]", ["disks[].size", "disks[].capacity"], [1000], 1),
+    ("2 x 500 GB", ["disks[].size", "disks.total"], [], 1),                               # one text, met by two paths
+    ("[true, true]", ["disks[].bays[].size"], [], 2),
+    ("['?', '?']", ["disks[].bays[].size"], [], 2),
+])
+def test_a_disk_is_read_once_by_any_of_its_names_and_counted_once(lab, disks, paths_, read, lost):
+    fields = {**SPEC["fields"], "disks": {"total": [f"box.{p}" for p in paths_], "unit": "GB"}}
+    copy = _of(lab, f"version: 3\nmachines: {{pear: {{box: {{disks: {disks}}}}}}}\n", fields=fields)
+    assert [d["total_bytes"] // 10**9 for d in copy["nodes"][0]["disks"]] == read
+    assert copy["dropped"] == ({"disks": lost} if lost else {})
+
+
+def test_a_number_given_several_times_is_no_machines_total(lab):
+    """Two processors of 28, four modules of 32: neither 28 nor 32 is the machine's, and nothing is added up."""
+    fields = {"cpu": {"model": "cpus[].model", "cores": ["cpus[].threads", "threads"]},
+              "memory": {"total": "dimms[].size", "unit": "GiB"}, "gpus": {"each": "card", "name": "name",
+                                                                            "vram": "banks[].size", "unit": "GiB"}}
+    two = "cpus: [{model: A 1, threads: 28}, {model: A 1, threads: 28}], dimms: [{size: 32}, {size: 32}]"
+    card = "card: {name: A-900, banks: [{size: 8}, {size: 8}]}"
+    copy = _of(lab, f"version: 3\nmachines:\n  pear: {{{two}, {card}}}\n"
+                    f"  plum: {{{two}, threads: 56}}\n"
+                    "  fig: {cpus: [{model: A 1, threads: 28}], dimms: [{size: none}, {size: 32}, {size: 0}]}\n",
+               fields=fields)
+    pear, plum, fig = [n["inventory"] for n in copy["nodes"]]
+    assert pear["cpu"] == {"model": "A 1", "cores": None} and pear["memory"]["total_bytes"] is None
+    assert pear["gpus"] == [{"vendor": None, "name": "A-900", "vram_bytes": None}]
+    assert plum["cpu"]["cores"] == 56 and fig["cpu"]["cores"] == 28 and fig["memory"]["total_bytes"] == 32 * 2**30
+    assert copy["dropped"] == {"cpu.cores": 1, "memory": 2, "gpus.vram": 1}
+
+
+def test_a_card_said_to_be_absent_by_its_name_is_none(lab):
+    copy = _of(lab, "version: 3\nmachines:\n  pear: {box: {card: {maker: none, name: none, vram: 0}}}\n"
+                    "  plum: {box: {card: {name: n/a}}}\n  fig: {box: {card: {maker: none, name: A-900, vram: 8}}}\n"
+                    "  lime: {box: {card: {maker: acme, name: none}}}\n")
+    cards = [n["inventory"]["gpus"] for n in copy["nodes"]]
+    assert cards == [[], [], [{"vendor": None, "name": "A-900", "vram_bytes": 8 * 2**30}],
+                     [{"vendor": "acme", "name": None, "vram_bytes": None}]] and copy["dropped"] == {}
+
+
+def test_a_name_said_to_be_absent_gives_way_to_the_next_and_hides_no_other_card(lab):
+    fields = {"gpus": {"each": ["igpu", "gpu"], "vendor": ["maker", "brand"], "name": ["label", "model"],
+                       "vram": "vram", "unit": "GiB"}}
+    copy = _of(lab, "version: 3\nmachines:\n"
+                    "  pear: {gpu: [{label: n/a, model: A-900}, {label: '-', maker: n/a, brand: acme, vram: 8}]}\n"
+                    "  plum: {igpu: {label: n/a}, gpu: {chip: A-900}}\n"
+                    "  fig: {igpu: {label: n/a, model: none, vram: 0}}\n", fields=fields)
+    cards = [[(g["vendor"], g["name"]) for g in n["inventory"]["gpus"]] for n in copy["nodes"]]
+    assert cards == [[(None, "A-900"), ("acme", None)], [], []] and copy["dropped"] == {"gpus.name": 1}
+
+
+@pytest.mark.parametrize("first", ["{driver: acme-550}", "true", "{name: none}", "none"])
+def test_a_card_that_says_nothing_gives_way_to_a_later_paths(lab, first):
+    fields = {"gpus": {"each": ["gpu", "card"], "name": "name"}}
+    copy = _of(lab, f"version: 3\nmachines: {{pear: {{gpu: {first}, card: {{name: A-900}}}}}}\n", fields=fields)
+    assert [g["name"] for g in copy["nodes"][0]["inventory"]["gpus"]] == ["A-900"] and copy["dropped"] == {}
+
+
+def test_a_planned_system_is_said_by_its_os_when_it_has_no_distribution():
+    target = {"name": None, "when": None, "roles": [], "platform": {"os": "windows", "distro": None, "version": "11"}}
+    assert machines._planned(target) == "planned: windows 11"
+
+
 def test_a_list_may_name_its_machines_by_key_and_never_by_a_serial_number(lab):
     copy = _of(lab, "version: 3\nmachines: [{key: pear, kind: compute}]\n", key="key")
     assert [n["name"] for n in copy["nodes"]] == ["pear"]
