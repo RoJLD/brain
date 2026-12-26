@@ -149,7 +149,8 @@ def test_the_way_back_switches_the_link_then_moves_the_pin_and_syncs(machine):
     code, out = goback.apply(p, _runner(ran))
     assert code == 0 and slots.active().name == "v0.2.9"
     assert json.loads((machine / "config.json").read_text(encoding="utf-8"))["engine"]["pin"] == "v0.2.9"
-    assert any("commit" in a for a in ran) and ran[-1][-1] == "sync"
+    assert any("commit" in a for a in ran)
+    assert [a for a in ran if "status" not in a][-1][-1] == "sync"   # then git status names what it left
     assert not any("pip" in a for a in ran)
     assert "wait for the one that fixes" in out[-1]
     assert [t for t, _ in goback.kept()] == ["v0.3.0", "v0.2.8"]     # and forward again, with nothing lost
