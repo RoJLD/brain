@@ -36,7 +36,8 @@ USAGE = """\
                  (--root, else $BRAIN_PROJECTS, else the nearest above): read only (title, access: read), an existing
                  instance (its root, relative to the registry's checkout), a new one written by brain init from a
                  template, or one tracked here (--tracked: projects/NAME/ written in this brain, graph, decisions.md
-                 and journal.md, its entry at this brain's root, its code named by --repo); --parent places it in the scope tree, --floor marks its class floor (public.deny_from_tree
+                 and journal.md, its entry at this brain's root, its code named by --repo); --parent places it in
+                 the scope tree, --floor marks its class floor (public.deny_from_tree
                  then denies its names); the plan shows the entry and what the deny list gains; --apply checks the
                  registry as it would be (brain check's errors it would add refuse it), appends the entry, comments
                  kept, and logs the step in <BRAIN_HOME>/ledger/setup-<month>.jsonl; with a notes home, its map

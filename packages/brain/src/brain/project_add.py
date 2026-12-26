@@ -643,7 +643,8 @@ def words_of(args) -> list[str]:
             w += [flag, str(value)]
     w += [x for k in getattr(args, "kinds", None) or [] for x in ("--kind", k)]
     w += [x for r in getattr(args, "repos", None) or [] for x in ("--repo", str(r))]
-    return (w + (["--read"] if args.read else []) + (["--tracked"] if getattr(args, "tracked", False) else []) + (["--team"] if getattr(args, "team", False) else [])
+    return (w + (["--read"] if args.read else []) + (["--tracked"] if getattr(args, "tracked", False) else [])
+            + (["--team"] if getattr(args, "team", False) else [])
             + (["--no-notes"] if getattr(args, "no_notes", False) else []) + ["--apply"])
 
 
