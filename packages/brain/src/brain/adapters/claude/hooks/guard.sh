@@ -47,13 +47,15 @@ proof_near() {
 
 # drop_discards TEXT JSON: TEXT, in $kept, without the redirections that write no file: a descriptor's copy (2>&1), a >
 # to /dev/null, and to $null in PowerShell alone (elsewhere it is a variable like another). Each is a whole word: with
-# anything stuck to it, it names a file.
+# anything stuck to it, it names a file. The text gets a space at its end, so that a match always holds the character
+# that ends its word: the replacement, by its text, then never falls on a longer name. At most 64 (each reads the whole
+# text again); the next one stays, and the guards judge the call.
 drop_discards() {
-  local null='' powershell='"tool_name"[[:space:]]*:[[:space:]]*"PowerShell"'
+  local null='' powershell='"tool_name"[[:space:]]*:[[:space:]]*"PowerShell"' left=64
   [[ $2 =~ $powershell ]] && null='| ?\$null'
-  local discard='>(&[0-9]| ?/dev/null'"$null"')([[:space:];|&)]|\\[nrt]|$)'
-  kept=$1
-  while [[ $kept =~ $discard ]]; do kept=${kept/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[2]}"}; done
+  local discard='>(&[0-9]| ?/dev/null'"$null"')([[:space:];|&)]|\\[nrt])'
+  kept="$1 "
+  while ((left-- > 0)) && [[ $kept =~ $discard ]]; do kept=${kept/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[2]}"}; done
 }
 
 needs_python() {
@@ -62,11 +64,12 @@ needs_python() {
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 kept found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   # git that only reads is taken out of the text; any other git (another subcommand, -c, --git-dir, an alias) stays,
-  # and so does one whose -C folder is not a plain word: a variable's name and a doubled backslash (JSON's one) are
-  # taken there, nothing a shell runs or cuts
-  local gitread='(^|[^A-Za-z0-9_.-]|\\[nrt])git(\.exe)?[[:space:]]+((-C[[:space:]]+([^[:space:];&|"\\$`(){}<>@]|\\\\|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})+|--no-pager|-P)[[:space:]]+)*(status|log|diff|show|rev-parse|ls-files|ls-tree|blame|describe|shortlog|rev-list|merge-base|cat-file|name-rev|grep|check-ignore|count-objects|var|version|whatchanged|show-ref|for-each-ref)([^A-Za-z0-9_-]|$)'
-  local rest=$text reads=
-  while [[ $rest =~ $gitread ]]; do
+  # and so does one whose -C folder is not a plain word: letters, digits, a path's signs, a doubled backslash (JSON's
+  # one) before a name, a variable's name; no quote, nothing a shell runs or cuts. The space at the end and the 64: as
+  # in drop_discards
+  local gitread='(^|[^A-Za-z0-9_.-]|\\[nrt])git(\.exe)?[[:space:]]+((-C[[:space:]]+([A-Za-z0-9_./:~+=-]|\\\\[A-Za-z0-9_.-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})+|--no-pager|-P)[[:space:]]+)*(status|log|diff|show|rev-parse|ls-files|ls-tree|blame|describe|shortlog|rev-list|merge-base|cat-file|name-rev|grep|check-ignore|count-objects|var|version|whatchanged|show-ref|for-each-ref)([^A-Za-z0-9_-])'
+  local rest="$text " reads='' left=64
+  while ((left-- > 0)) && [[ $rest =~ $gitread ]]; do
     rest=${rest/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} ${BASH_REMATCH[7]}"}
     reads=1
   done

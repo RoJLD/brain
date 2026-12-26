@@ -491,15 +491,24 @@ def test_prefilter_drops_a_discard_by_its_whole_word(plat):
     named = [f"cd {lab}; echo x >{name}" for name in ("$null.txt", "$nullx")]
     assert all(pwsh(plat, c) for c in named)
     assert _needs_python(named, tool="PowerShell") == [True] * len(named)
+    # a real discard at the end of the text takes nothing out of a longer name before it
+    after = [f"{c}; ls {end}" for c in files for end in (">/dev/null", "2>&1")]
+    assert _needs_python(after) == [True] * len(after)
+    assert _needs_python([f"{c}; ls >$null" for c in named], tool="PowerShell") == [True] * len(named)
+    assert _needs_python(["ls 2>/dev/null; " * 60, "ls 2>/dev/null; " * 65]) == [False, True]   # bounded
 
 
 def test_prefilter_reads_the_folder_of_git_as_a_plain_word(plat):
     """The folder after -C is left out of the text only when it is a plain word or a variable: what a shell would run
     or cut there stays, and the guards read it."""
-    plain = ["D:/work/lab", "D:\\\\work\\\\lab", "../lab", "~/lab", "$W", "${W}/lab", "'D:/work/lab'"]
+    plain = ["D:/work/lab", r"D:\work\lab", "../lab", "~/lab", "$W", "${W}/lab"]
     assert _needs_python([f"git -C {d} status" for d in plain]) == [False] * len(plain)
-    others = ["$(pwd)", "`pwd`", "$(a\tb)", "$(a\nb)", "a\tb", "<(pwd)", "${W:-$(pwd)}", "{a,b}", "x>y"]
+    others = ["$(pwd)", "`pwd`", "$(a\tb)", "$(a\nb)", "a\tb", "<(pwd)", "${W:-$(pwd)}", "{a,b}", "x>y", "'a b'",
+              "'a", "a\\", "*"]
     assert _needs_python([f"git -C {d} status" for d in others]) == [True] * len(others)
+    # a read at the end of the text takes nothing out of another git command before it
+    assert _needs_python(["git logx; git log", "ls; git difftool x; git diff", "git log; " * 60, "git log; " * 65]) == [
+        True, True, False, True]
     assert _needs_python(["git -C (pwd) status", "git -C $([IO.Path]::x('y')) status", "git -C @a status"],
                          tool="PowerShell") == [True] * 3
 
