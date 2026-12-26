@@ -2689,7 +2689,8 @@ open or runs a program from it. A worktree held that way is kept whole, where gi
 its files, and the next pass tries again; the reason names the process when Windows tells it (its Restart Manager knows
 who has a file open, not who stands in a folder). With that, a Claude Code session's temp folder
 (`%TEMP%\claude\<name>\<session id>`) goes, idle for 48 h, once the desktop app says its session is archived, or when it
-holds no file. One of a session the app does not know stays while it holds a file: nothing says that session is closed. The short
+holds no file (those are counted in the plan and the log, not named). One of a session the app does not know stays while
+it holds a file: nothing says that session is closed. The short
 scratch folders beside them (`%TEMP%\claude\s\<12 digits>`) name no session, and go only without a file.
 
 **Loose objects.** The desktop app runs git with `gc.auto=0`, so nothing packs what its sessions write. From 1,000 loose
