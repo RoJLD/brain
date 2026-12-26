@@ -527,6 +527,15 @@ def base_argv(st: dict, lot: dict, path: str) -> list[str]:
     return argv
 
 
+def _empty() -> str:
+    return f"the queue is empty ({queue_file()}): brain night add"
+
+
+def nothing_to_do(d: dict) -> bool:
+    """Whether a run's digest says that an empty queue alone kept it from starting: no failure to report."""
+    return not d.get("lots") and (d.get("stop") or {}).get("detail") == _empty()
+
+
 def plan(st: dict, lots: list[dict], launch: dict, q: dict, now: datetime | None = None,
          origins: dict[str, Origins] | None = None) -> dict:
     """What a run would do now, nothing started: the blocks that keep it from starting, each lot ready or not (with
@@ -542,7 +551,7 @@ def plan(st: dict, lots: list[dict], launch: dict, q: dict, now: datetime | None
                      "cwd": lot.get("cwd"), "ready": not why, "why": why,
                      "argv": base_argv(st, lot, launch.get("path", "")) + ["--session-id", "<uuid>", "<prompt>"]})
     if not lots:
-        blocks.append(f"the queue is empty ({queue_file()}): brain night add")
+        blocks.append(_empty())
     elif not any(r["ready"] for r in rows):
         blocks.append("no lot of the queue is ready: " + "; ".join(f"{r['id']}: {', '.join(r['why'])}" for r in rows))
     return {"v": V, "at": iso(now), "launcher": launch, "quota": q, "quota_stop": st["quota_stop"],

@@ -99,8 +99,9 @@ its commands named when the CLI is not found), the launcher on the PATH (`<BRAIN
 clones). The venv the command runs from, and `bin` when it was started from there, are left, with the command that
 removes them once it has exited (Windows holds a running program's files; close the Claude Code sessions first, whose
 hooks run the command). The data stays. It names what it leaves outside `BRAIN_HOME`, with the command that removes
-it: the personal brain's merge driver (`git config --remove-section merge.brain`), and the rules and settings the
-installer added to Claude Code's `settings.json`.
+it: the engine's clone the install guide makes (`~/brain`, when its origin is the engine's repo; it may be a checkout
+you work in, so it is never removed for you), the personal brain's merge driver (`git config --remove-section
+merge.brain`), and the rules and settings the installer added to Claude Code's `settings.json`.
 
 `--purge` adds every other entry of `BRAIN_HOME`, this machine's device key (and the previous one of a rotation not
 finished) and `BRAIN_HOME` itself once empty. A derived store (a cache, an index, a view) goes; a store nothing else
@@ -1857,6 +1858,7 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   `--offline`), no commit neither pushed nor in the default branch, and merged (a PR merged, or the default branch
   holds its tip) or kept on purpose (`--keep`). A repo's default branch and its main checkout's never count. « ready to archive » (exit 0) lists what to remove (`git worktree remove`, `git branch -d`, the scratch
   folders `--scratch` names, `{lot}` the lot's name), else what is left (exit 1); 2 when the session is not found.
+  A worktree the night's queue names stays, with its branch, and is said.
   Nothing is removed or archived: the archive stays the app's tool, the coordinator's, under the owner's standing
   permission once the work is merged and verified, and never for a session that is running.
 - **`brain collisions [--all] [--frontier] [--stale] [--json]`**: the files each open branch and worktree changes,
@@ -1981,7 +1983,8 @@ to a fresh master and drain yours (ask the owner nothing new, touch no other mas
 hand-over note listing the live children with both ids, items and their state now (read from their transcripts); at
 90 %: drain only, compact only once no child is alive. A master also gets its hand-over threshold as a step of its
 own (wi-brain-coordinator-auto-handover): the run mode's `handover_at` once config.json sets one, else the owner's
-60 % mandate (`brain.handoverdraft.threshold`, read once per master); said once, it points to `brain handover draft`
+60 % mandate (`brain.handoverdraft.threshold`, read once per master), unless it is a lot that started a session (another
+session started it, and its name says no coordinator: its own budget's steps hold); said once, it points to `brain handover draft`
 and to proposing the successor as a card (the app starts a session only in a turn the owner typed). Past that
 threshold, the 70 % step no longer counts the room for more children: it says to start no new child, hand over and
 drain. Each step gives
@@ -2006,7 +2009,8 @@ is pruned (14 days), by design: those children still spend; the governor reminds
 a child whose process died, hung (a full `/tmp`), or whose turn ended on a usage refusal sends none: lots have stalled
 for a day and more with their commits unpushed, found only the next morning. `brain alerts` and `brain status`
 (source `child`, key `child:<id>`, carried by the brain's own project, probed, never with `--quick`) and the
-coordinator's own `brain resume` (its last section: « Stalled children ») name each child that is not archived, has
+coordinator's own `brain resume` (its last section: « Stalled children », those of the archived coordinators it took over
+from included) name each child that is not archived, has
 been silent 3 hours or more and at most 7 days, waits on no one (no question pending, no wrap-up marked blocked: the
 owner's queue shows those) and holds unfinished work: modified or untracked files in its folder (the app's worktree,
 else the folder its transcript last ran in, else its SessionStart's), commits on no remote branch (`git rev-list HEAD
@@ -2045,8 +2049,10 @@ those conditions before the calls, at zero token, from the files the guard reads
   wi-brain-coordinator-auto-handover): the note's body drafted, never a blank, to complete and pass to `brain handover
   write --from FILE`: the run mode and the hand-over threshold, the context now (the budget watch's state); the chain
   log (of the notes the session and its ancestors wrote, the last written holding `- UPDATE` lines; `--chain` names
-  another) and its last N UPDATE lines (default 8), the predecessor's own note; the live children with both ids, their
-  state, items, PRs, branch and what each waits on (their reports), the stalled ones (`brain.childwatch`), the PRs the
+  another) and its last N UPDATE lines (default 8), quoted (`> - UPDATE`) so that the note is never taken for the log, the
+  predecessor's own note (a coordinator the app detached at its hand-over still has one); the live children (where the
+  app runs on another machine, an ended one too: it may be resumed) with both ids, their
+  state, items, PRs, branch and what each still waits on (their reports), the stalled ones (`brain.childwatch`), the PRs the
   reports name and what waits on the owner; then `TODO(coordinator)` sections (the mandate carried over, what else
   waits on the owner, what is left). It reads the session tree (the app's files, else the ledger's SessionStart events
   and the briefs), so it drafts on a host whose app runs on another machine too. The successor is then proposed as a
@@ -3551,7 +3557,11 @@ none): a ledger's line drop takes the key's body too. The fleet's token formats 
 (`tskey-`), GitLab (`glpat-`), PyPI (`pypi-`) and npm (`npm_`). A unit (a note, a rules file, a snapshot's unit) is
 refused whole on a match (`secretscan.clean_unit`), never sent with its matching lines dropped. `gitleaks:allow` waives
 nothing under `machines/` and `memory/`, the folders committed in clear: the commit guard reads them with the built-in
-scan even when gitleaks (which honours the mark) is on the PATH, and `brain check --public` refuses there too. A
+scan even when gitleaks (which honours the mark) is on the PATH, and `brain check --public` refuses there too.
+Elsewhere, a commit and a public push let the name of a secret pass when two things agree: the key ends as a name's
+does (`token_file`, `secret-name`, `key_env`, `secretKeyRef`: file, path, env, var, name or ref, after a separator or
+a capital) and the value is words of letters and short numbers in one case (`hub-notes-vapid`, `LAB_API_TOKEN_2`). A
+bare `secret:` stays refused whatever its value: a signing key can be words. A
 blocking decision about the owner's rules or notes (`brain decision ask --rule FILE#SECTION --note PATH`, stored as
 `links.rules` and `links.notes`) is notified as a pointer only, « A blocking decision waits for you »: never its
 question, options, a rule's text, its id, its project or the host. When it cannot leave at once it waits as any other

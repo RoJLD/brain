@@ -488,6 +488,20 @@ class Tree:
         node.setdefault("parent_source", "app" if node.get("source") == "app" else "ledger")
         self.children.setdefault(node["parent_key"], []).append(key)
 
+    def is_open(self, key: str) -> bool:
+        """Whether a coordinator still has to count the session ``key``: until the app archives it. Its SessionEnd
+        closes it only where the app's files are on this machine and do not know it: on a host the app drives from
+        another one, an ended session may be resumed on a message and nothing here says it was archived."""
+        node = self.nodes[key]
+        return alive(node, self.ends) if self.app_seen else not node.get("archived")
+
+    def predecessor(self, key: str) -> str:
+        """The key of the session that started ``key``, one the app has since detached to the top level included (a
+        coordinator is, at a hand-over); '' when no source names one."""
+        node = self.nodes.get(key) or {}
+        old = str(node.get("detached_from") or "")
+        return node.get("parent_key") or self.key_of(old) or old
+
     def key_of(self, ref: str) -> str:
         """The node's key for an app id or a transcript id, '' when unknown."""
         if not ref:
@@ -541,14 +555,21 @@ def short(ident: str) -> str:
     return ident[:14] if ident.startswith("local_") else ident[:8]
 
 
-def load(now: float | None = None, briefs: bool = True) -> Tree:
-    """The tree from the app, the ledger and (``briefs``) the token ledger's brief hash."""
-    families = {}
+FRESH_S = 7 * 86400   # how far back ``load(fresh=True)`` scans the transcripts again
+
+
+def load(now: float | None = None, briefs: bool = True, fresh: bool = False) -> Tree:
+    """The tree from the app, the ledger and (``briefs``) the token ledger's brief hash. ``fresh``: where the app's
+    files are on another machine, the briefs alone name a child's parent, so the transcripts of the last
+    :data:`FRESH_S` are read again in memory: a child started since the last ``brain usage`` is there."""
+    app, families = app_index(), {}
     if briefs:
         from . import usage
-        families = usage.link_families(list(usage.load().values()))
+        rows = usage.fresh_rows((time.time() if now is None else now) - FRESH_S) if fresh and app is None else \
+            usage.load()
+        families = usage.link_families(list(rows.values()))
     starts, ends = ledger_events(now)
-    return Tree(app_index(), starts, families, ends)
+    return Tree(app, starts, families, ends)
 
 
 # --- a session's state, context and budget ---

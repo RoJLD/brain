@@ -447,15 +447,24 @@ def _undefault(entry: dict, other_is_default: bool) -> dict:
     return {k: v for k, v in entry.items() if k != "default"} if other_is_default else entry
 
 
+def _private(value: str) -> bool:
+    """Whether ``value`` holds the shape of an account's id or an e-mail address."""
+    return "@" in value or bool(ACCOUNT_ID_RE.search(value))
+
+
 def _checked(account: str, harness: str, provider: str, plan_label: str) -> str:
     """The harness's name once each value is one (SeatError for the first that is not)."""
     h = _harness(harness or provenance.HARNESS)
-    for bad, why in ((not provenance.safe_alias(account), f"{account!r}: an alias (letters, digits, '.', '-', '_'; "
+
+    def said(v: str) -> str:   # what may be an account's id or an e-mail address is never printed back
+        return "what was typed" if _private(v) else repr(v)
+    for bad, why in ((not provenance.safe_alias(account), f"{said(account)}: an alias (letters, digits, '.', '-', '_'; "
                                                           "never an e-mail address or an account id)"),
-                     (not h, f"{harness!r}: a harness name ([a-z0-9-])"),
-                     (provider and not provenance._name(provider), f"{provider!r}: a provider name ([a-z0-9-])"),
-                     (plan_label and not provenance._plan(plan_label),
-                      f"{plan_label!r}: a plan's label (no '@', no account id, 40 characters at most)")):
+                     (not h or _private(harness), f"{said(harness)}: a harness name ([a-z0-9-], no account id)"),
+                     (provider and (not provenance._name(provider) or _private(provider)),
+                      f"{said(provider)}: a provider name ([a-z0-9-], no account id)"),
+                     (plan_label and (not provenance._plan(plan_label) or _private(plan_label)),
+                      f"{said(plan_label)}: a plan's label (no '@', no account id, 40 characters at most)")):
         if bad:
             raise SeatError(why)
     return h

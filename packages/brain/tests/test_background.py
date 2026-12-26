@@ -6,6 +6,7 @@ import io
 import json
 import os
 import random
+import signal
 import subprocess
 import sys
 import time
@@ -645,3 +646,52 @@ def test_only_an_idle_session_waits(awaited, monkeypatch):
         r = sessions.row(tree, "local_x", NOW, {"local_x": state})
         assert ("background" in r) is waits and r["state"] == state
         assert background.shown_state(r) == ("waiting" if waits else state)
+
+
+@pytest.mark.parametrize("reason", ["clear", "resume"])
+def test_a_clear_or_a_resume_leaves_the_background_commands_running(brain_home, tmp_path, monkeypatch, reason):
+    """Claude Code goes on after them, and so does the dev server it started."""
+    from brain import capture
+    asked = []
+    monkeypatch.setattr(background, "reap", lambda sid, now: asked.append(sid) or [])
+    capture.session_end({"session_id": SID, "reason": reason})
+    assert asked == [] and [e["reason"] for e in _ledger(brain_home, "events")] == [reason]
+    for other in ("logout", "prompt_input_exit", "other", None):
+        capture.session_end({"session_id": SID, "reason": other})
+    assert asked == [SID] * 4
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+def test_past_its_budget_the_reaper_still_stops_the_recorded_processes(brain_home, tmp_path, procs):
+    """A slow /proc: the walks give up, the recorded process and its group are stopped all the same."""
+    out = tmp_path / "t.output"
+    proc = _spawn(out)
+    procs.append(proc)
+    background.record(_payload(SID, out), "2026-12-26T10:00:00Z")
+    tasks, groups, pids = background.plan(background.read(SID), budget=-1.0)
+    assert [t["task"] for t in tasks] == ["b1"] and groups == [proc.pid] and pids == [proc.pid]
+    assert background._children(0.0) == {} and background.proc_writers([str(out)], 0.0) == {}
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+def test_a_member_of_the_group_that_ignores_sigterm_is_killed_once_its_shell_is_gone(brain_home, tmp_path, monkeypatch):
+    """The plan names the shell alone (its child came since): the group still gets its SIGKILL."""
+    out = tmp_path / "t.output"
+    ready = tmp_path / "ready"
+    proc = _spawn(out, f"(trap '' TERM; touch '{ready}'; while :; do sleep 0.1; done) & wait")
+    try:
+        end = time.monotonic() + 5
+        while not ready.exists() and time.monotonic() < end:
+            time.sleep(0.02)
+        background.record(_payload(SID, out), "2026-12-26T10:00:00Z")
+        rec = background.read(SID)[0]
+        monkeypatch.setattr(background, "plan", lambda records: ([rec], [proc.pid], [proc.pid]))
+        background.reap(SID, "2026-12-26T10:01:00Z")
+        proc.wait(timeout=5)
+        end = time.monotonic() + 5
+        while background._group_on(proc.pid) and time.monotonic() < end:
+            time.sleep(0.02)
+        assert not background._group_on(proc.pid)
+        assert background.read(SID)[-1]["killed"] is True
+    finally:
+        background._signal([], [proc.pid], signal.SIGKILL)
