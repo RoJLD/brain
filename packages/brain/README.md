@@ -3794,6 +3794,8 @@ Two of the PreToolUse hooks keep the owner's say over how sessions run (the runb
   Control key) is refused, whatever the value, and the exact action goes to the owner's queue (`brain queue add
   --kind action --guard <ref>`). Its category, `security-settings`, is never grantable (`brain permissions`), and
   `BRAIN_GUARD_ALLOW` does not lift it, not even `all`: the owner switches it in the app.
+  A `claude` command that would start a session with fewer guards (`--dangerously-skip-permissions`, `--bare`, a
+  `--settings` that drops the hooks...) is refused the same way.
 - **The usage governor** (`governor.sh`, `brain.governor`), before `start_session`, `Agent` and `Workflow`: it reads
   the cached quota readings (`brain usage quota --observe`), the sessions running and the brainstorms open on the
   machine (the desktop app's session files, else the session records), and the machine's committed memory and available

@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
-from brain import cli, contracts, graph, ipcauth, ipchealth, readapi, reads, schema
+from brain import cli, contracts, graph, ipcauth, ipchealth, msg, readapi, reads, schema
 
 FIXTURES = Path(__file__).parent / "fixtures" / "formats" / "brain-api" / "v1"
 SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"   # a key's shape, never a real one
@@ -268,6 +268,43 @@ def test_nothing_of_the_personal_sphere_crosses_the_api(httpd):
     queue_all = _get(httpd, "/v1/queue?all=1")[1]
     assert queue_all["project"] is None and [d["project"] for d in queue_all["data"]] == ["alpha"]
     assert [d["project"] for d in _get(httpd, "/v1/decisions/pending?all=1")[1]["data"]] == ["alpha"]
+
+
+def _to_owner(root, *headers) -> None:
+    f = msg.inbox_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    rows = [{"at": "2026-12-10T09:00:00Z", "from": {"seat": "box2/claude-code/main", "agent": "claude"},
+             "to": [{"kind": "owner"}], "kind": "question", "state": "open", "signature": "verified",
+             "id": f"20261210T09000000{i}Z-box2-a1b2c3", **h} for i, h in enumerate(headers)]
+    f.write_text(json.dumps({"v": 1, "stores": {"k": {"root": str(root), "machine": "box1", "sync": True,
+                                                      "at": "2026-12-10T09:00:00Z", "messages": rows}}}), encoding="utf-8")
+
+
+def test_a_message_that_names_a_personal_item_is_left_out_whole(httpd, brain):
+    """T41: a message filed under a served project that names a personal item, by its item, its thread or its subject,
+    is not in the queue served, its subject neither; the owner's own terminal still lists it."""
+    _to_owner(brain, {"subject": "Which date for the private trip?", "item": LIFE_ITEM},
+              {"subject": "The trip again", "thread": LIFE_ITEM},
+              {"subject": f"Look at {LIFE_ITEM}, please"},
+              {"subject": "A named project", "item": LIFE_ITEM, "project": "alpha"},
+              {"subject": "Which runner for the CI?", "item": "wi-one"})
+    for path in ("/v1/queue", "/v1/queue?all=1"):
+        status, doc, _ = _get(httpd, path)
+        text = json.dumps(doc)
+        assert status == 200 and "Which runner for the CI?" in text
+        assert not [w for w in (LIFE_ITEM, "private trip", "trip again", "named project") if w in text]
+    from brain import projects, queue
+    own = queue.build(projects.for_root(brain), transcripts=False)
+    assert len([e for e in own["entries"] if e["source"] == "message"]) == 5
+
+
+@pytest.mark.parametrize("floor", ["Confidential", "confidentiel", "top", "''", "[confidential]", ""])
+def test_a_floor_that_is_no_class_is_taken_for_confidential(httpd, brain, floor):
+    f = brain / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("{floor: confidential}", f"{{floor: {floor}}}"), encoding="utf-8")
+    status, doc, _ = _get(httpd, "/v1/items?project=vault")
+    assert status == 403 and doc["error"]["code"] == "personal_sphere"
+    assert "Rotate the vault key" not in json.dumps(_get(httpd, "/v1/items?all=1")[1])
 
 
 # --- the resident graph -----------------------------------------------------------------------------------------------

@@ -219,7 +219,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import automation, config, diffs, floor, gestures, markers, midsession, paths, projects, public, secretscan, \
-    selftime, timing
+    selftime, sessionflags, timing
 
 GUARDS = ("production", "attribution", "secrets", "markers", "generated", "owner", "power", "third-party", "public",
           "branches", "merges", "floor", "egress", "search")
@@ -3364,6 +3364,13 @@ def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, 
         why = cats[cat].get("why") or f"{cat} is in the never-grantable list"
         return (cat, f"{what}{remote} refused: {cat} is {config.owner_of()}'s alone ({why.rstrip('.')})",
                 _request(cat, what + remote, top, shell, cwd))
+    if sessionflags.CATEGORY in cats:   # a session started with fewer guards (T53)
+        for words, d, sh, top in actions(cmds, sub, command=command):
+            fewer = sessionflags.why(_prog(words[0]), words[1:], command,
+                                     lambda v, d=d, sh=sh: "" if sh == "ssh" else _path(v, d))
+            if fewer:
+                return refusal(sessionflags.CATEGORY, f"claude started with fewer guards than this session, {fewer},", top,
+                               " over ssh" if sh == "ssh" else "")
     for words, d, sh, top in actions(cmds, sub, command=command):
         if "--help" in words[1:] or "/?" in words[1:]:
             continue

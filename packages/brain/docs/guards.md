@@ -677,6 +677,27 @@ at `ask` the guard's own card, whatever the allow rule; at `auto` no card) (wi-b
 wi-brain-automation-guard). `BRAIN_GUARD_ALLOW` does not
 lift it, not even `all`. Refusals are in `<BRAIN_HOME>/ledger/guards-<month>.jsonl` (`"check": "security-settings"`).
 
+### A session that starts another
+
+A session that starts a session of its own (`claude -p`, a headless run) keeps the owner's guards only if that session
+loads the owner's settings and asks as much. The guard (`brain.sessionflags`, the same category, `security-settings`,
+not lifted either) refuses a `claude` command of a shell call, in both shells, through wrappers, launchers (`npx
+@anthropic-ai/claude-code`, `node .../cli.js`, `Start-Process`), nested shells and ssh, that
+
+- skips the permissions: `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, or a
+  `--permission-mode` that lets more through (`acceptEdits`, `auto`, `bypassPermissions`, a value it cannot read),
+  unless it is the `permissions.defaultMode` of the user's settings, which the owner set for every session;
+- drops the hooks: `--bare`, `--safe-mode`, `--restricted`, `--setting-sources` without `user`, a `--settings` that
+  sets anything but permission rules, a model or a language (or that the guard cannot read), or `CLAUDE_CODE_SIMPLE`,
+  `CLAUDE_CODE_SAFE_MODE`, `CLAUDE_CODE_RESTRICTED`, a variable that skips the permissions or `CLAUDE_CONFIG_DIR` set
+  in the same call.
+
+A plain `claude -p`, `--permission-mode plan`, `manual` or `dontAsk`, and the settings file `brain permissions render`
+writes for a session pass. Not seen: a script file that runs the command, an option held in a variable, a variable set
+by an earlier call, an agent's definition that names a mode (`--agents`); and `--allowedTools` passes, since it grants
+tools and leaves the hooks on. `brain night` starts its sessions by itself, not by a shell call: its own bounds hold it
+([`night.md`](night.md)).
+
 ### Remote Control's three exceptions
 
 The owner decided three cases where a session switches Remote Control itself (wi-brain-guard-rc-archive, the ADRs of
@@ -1670,7 +1691,7 @@ check `token` (`brain.tokenguard`) refuses a session's call that reaches the fil
 | Door | Refused | Passes |
 |---|---|---|
 | `Read` (`tokenguard.sh`) | the token file, by any spelling the file system resolves to it (`..`, a link, an 8.3 name, `token::$DATA`, an admin share of this machine: `\\localhost\C$\...`, `\\<its name>\C$\...`, `\\127.0.0.1\C$`, `\\0--1.ipv6-literal.net\C$`) | any other file |
-| `Grep` (`tokenguard.sh`) | a path that is the token file, its folder, or a folder of `<BRAIN_HOME>` that holds it (no path: the cwd) | any other folder; a `type`, or a `glob` that cannot match the file's name (`*.md`; a negated one, `!*.md`, reads all the rest: refused) |
+| `Grep` (`tokenguard.sh`) | a path that is the token file, its folder, or a folder of `<BRAIN_HOME>` that holds it (no path: the cwd) | any other folder; a `type` (while the token's file has no extension), or a `glob` that cannot match the file for certain (`*.md`, `*.{md,json}`): each of its patterns is read (at spaces, at commas, classes, nested braces) wider than ripgrep does, and one the guard cannot decide counts as a match; a negated one, `!*.md`, reads all the rest: refused |
 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | the token file (a session never chooses the machine's token either) | |
 | a shell call (Bash, PowerShell, the Terminal panel; wrappers, launchers, nested shells, `cmd /c`, `pwsh -Command`) | any program whose words name the file, its folder or `<BRAIN_HOME>` itself (`cat`, `Get-Content`, `type`, `cp -r ~/.brain`, `tar`, `grep -r . ~/.brain`, `Compress-Archive`, `rm`); an option's value (`-Path:x`, `--file=x`, `if=x`, `@x`, `f=@x`), a PowerShell list (`'x','T'`) or join (`Join-Path $h ipc token`, `[IO.Path]::Combine(...)`), an input or output redirection (`< T`, `> T`), a glob that matches it (part by part, without reading the disk), `${NAME}`, `${env:NAME}`, `${T}`, a WSL path (`/mnt/c/...`); a program that prints the path it names (`ls`, `echo`, `realpath`, `Get-Item`, `Get-ChildItem`) on the file or its folder (or on the home listed recursively, `gci -Recurse ~/.brain \| Get-Content`) in a call with a pipe or a substitution (`echo T \| xargs cat`, `ls -d ~/.brain/ipc/* \| xargs cat`, `Get-Item T \| Get-Content`); inline code, or a heredoc fed to an interpreter that reads its code from stdin (`python - <<X`, `cat <<X \| python`), that names `ipc/token` and does something with a path (`open('.../ipc/token')`, `Path(h) / 'ipc' / 'token'`), or uses brain.ipcauth; over ssh, any command that names `ipc/token` | `ls`, `dir`, `stat`, `test`, `file`, `du`, `Test-Path`, `Get-Item`, `Get-ChildItem`, `Get-Acl`, `icacls`, `attrib`, `realpath`, `echo` of the path (in a pipe, not on the file or its folder: `ls ~/.brain \| head`, `test -f T && echo yes \| cat`); `Join-Path $env:BRAIN_HOME handover`; a search's pattern (`grep -rn 'ipc/token' handover` from the home); a heredoc into anything but an interpreter (`git commit -F - <<X`); `brain ipc token` (it never prints the token); a mention in a search, a message or an argument (`grep -rn 'ipc/token' docs`, `git commit -m '... ipc/token'`, `pytest -k ipc/token`, `print('ipc/token')`) |
 
