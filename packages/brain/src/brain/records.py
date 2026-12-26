@@ -324,6 +324,9 @@ _MISREAD_RE = re.compile("[\u00c2\u00c3][\u00a0-\u00bf\u20ac\u201a\u0192\u201e\u
                          "\u0153\u017e\u0178]|\u00e2\u20ac[\u00a0-\u00bf\u2018-\u201d\u02dc\u2122\u0153\u017e]")
 
 
+_ARCHIVED_RE = re.compile(r"^status: archived\s*$", re.M)
+
+
 def misread(text: str) -> list[int]:
     """The lines (from 1) of ``text`` that hold UTF-8 read in the Windows-1252 code page. A line that quotes one such
     pair, to speak of it, holds at most one: two are asked for in a line."""
@@ -362,6 +365,8 @@ def check(root: Path, mode: str | None = None) -> tuple[list[str], list[str]]:
             text = f.read_text(encoding="utf-8", errors="replace")
             for line, name in secretscan.scan_lines(text):
                 errors.append(f"{f.relative_to(root).as_posix()}:{line}: matches secret pattern {name}")
+            if _ARCHIVED_RE.search(text):   # read and settled: left as it was written
+                continue
             if garbled := misread(text):
                 warnings.append(f"{f.relative_to(root).as_posix()}:{garbled[0]}: {len(garbled)} line(s) of UTF-8 text "
                                 "read in another code page (« \u00c3\u00a9 » for « \u00e9 »): Windows PowerShell 5.1 "
