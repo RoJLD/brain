@@ -930,6 +930,23 @@ only, as do the queue document (printed, never stored) and the focus ledger (`in
 timer), and the status document too: `brain doctor --json` prints the machine's own inventory, which a public fixture
 never holds.
 
+### The state files
+
+The files of `$BRAIN_HOME` that `brain.migrations` registers have theirs too (wi-brain-state-formats-fixtures):
+`tests/fixtures/state/<format>/v<N>/<tag>.json`, what that tag's own writers leave in an empty home, on an invented
+machine. The Python the tag is installed in runs the script, which writes nothing outside a temporary folder and the
+fixtures:
+
+```bash
+DIR/venv/bin/python packages/brain/installer/freeze_state.py v0.13.0    # DIR: freeze_store.py v0.13.0 --work DIR --keep
+```
+
+`tests/test_state_frozen.py` reads each through its owner's reader (the file neither moved nor changed), writes over it
+(nothing lost, the backup made) and holds a higher `v` as it was. It fails on a registered file, or a version of one,
+that has no fixture. Frozen from v0.2.4 (the files it had, most without a `v`) and v0.13.0; `usage/v1` alone is written
+by hand, since no released engine wrote it. The stores the migrations leave out (`migrations.EXCLUDED`: the marks of a
+session, the caches, the logs) have none.
+
 ### The old stores
 
 A reader tested on its format alone can still refuse a whole brain an older engine made: brain #33's `brain lesson
