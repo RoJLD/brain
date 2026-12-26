@@ -885,6 +885,6 @@ def test_check_holds_a_public_clone_to_the_render_its_writer_writes(fstore, publ
 def test_a_refused_line_names_the_file_it_is_in(monkeypatch):
     monkeypatch.setattr(features.public, "rules", lambda cfg: None)
     monkeypatch.setattr(features.public, "scan_lines", lambda view, lines, rules: [
-        features.public.Finding(view, n, "denied", "a term") for n, line in lines if "acme" in line])
+        features.public.Finding("denied", view, n, "a term") for n, line in lines if "acme" in line])
     assert features.denied_lines("a\nacme", {}, "README.md") == ["README.md:2: denied: a term"]
     assert features.denied_lines("a\nacme", {}) == ["FEATURES.md:2: denied: a term"]
