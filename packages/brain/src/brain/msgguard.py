@@ -181,9 +181,13 @@ class _IdentityScreen:
 
 def shown_seat(frm, held: dict[str, str] | None = None) -> str:
     """The sender's seat as a reader prints it from :func:`screen_identity`'s ``from``: ``(seat held back)`` when
-    held back, ``?`` when none."""
+    held back, ``?`` when none; a Claude project's or a machine's name when it wrote through the courier
+    (brain.courier), which has no seat."""
     if (held or {}).get("from.seat"):
         return "(seat held back)"
+    for by in ("project", "machine"):
+        if isinstance(frm, dict) and not frm.get("seat") and by in frm:
+            return f"{by}:{frm[by] or '(held back)'}"
     return str((frm or {}).get("seat") or "?") if isinstance(frm, dict) else "?"
 
 
