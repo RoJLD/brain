@@ -674,8 +674,9 @@ The merge gate takes a stamp only when no commit of the PR beyond its base is on
 (wi-brain-public-stamp-says-its-range); one without `base` says no range, and the gate runs the check itself. The push
 guard does not read `base`. The check states no range, exits 1 and stamps nothing in a shallow clone (its history is
 cut: `git fetch --unshallow`) and where the remote has branches and no known default one (a clone of one branch: `git
-remote set-branches --add origin main && git fetch origin`; for another default branch, its name there, then `git
-remote set-head origin --auto`). In a shallow clone the gate takes no stamp that names a base either. A default branch
+remote set-branches --add origin <default branch> && git fetch origin`, then, for another one than `main`, `git
+remote set-head origin --auto`; after a name the remote does not have, `git remote set-branches origin <the branches
+you want>` writes the list again). In a shallow clone the gate takes no stamp that names a base either. A default branch
 renamed on the remote leaves `origin/HEAD` on the old one: more commits are read, never fewer, until `git fetch
 --prune origin && git remote set-head origin --auto`.
 

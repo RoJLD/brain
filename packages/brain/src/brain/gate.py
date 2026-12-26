@@ -71,6 +71,9 @@ TEST_TIMEOUT = 3600
 GH_TIMEOUT = 60
 OWN_CODE = ("packages/brain/src", "src")   # the engine's repo: what its CI installs, on PYTHONPATH here
 GRAPH = Path("notes") / "graph" / "schema.yaml"
+_NO_RANGE = (("refused: a shallow clone", "git fetch --unshallow (the check read no finding: the clone's history is cut)"),
+             ("refused: the default branch of ", "run the git remote set-branches line of its note (brain check --public "
+                                                 "--history: the remote's default branch is unknown here)"))
 ON_PURPOSE = "--skip"   # the detail of a step skipped by --skip
 
 
@@ -488,7 +491,11 @@ class Gate:
             return Step("public", True, f"{slug}: the stamp of {self.head[:12]} is valid")
         r, log = self._run("public", self._brain("check", "--public", "--history"), CHECK_TIMEOUT)
         if not r.ok:
-            return Step("public", False, f"brain check --public: {verdict.last_line(r.out, r.err) or r.rc}",
+            said = verdict.last_line(r.out, r.err) or f"exit {r.rc}"
+            fetch = next((cure for why, cure in _NO_RANGE if why in said), "")
+            if fetch:
+                return Step("public", False, f"brain check --public: {said}", f"{fetch}, then brain gate", log)
+            return Step("public", False, f"brain check --public: {said}",
                         "brain check --public --history (read its findings); a commit on top never clears one of a "
                         "commit: make the branch again without it (a new branch once it is pushed), then brain gate",
                         log)

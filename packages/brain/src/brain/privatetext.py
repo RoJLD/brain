@@ -7,6 +7,11 @@ Words are runs of letters and digits, lowercased, so case, punctuation and line 
 names the file and line where a copied run starts, and the source it comes from (a path relative to the personal
 brain); a run of overlapping windows is one finding. A file under ``public.allow`` is not read; neither is a file
 over 1 MB or not UTF-8 (the tree scan's limits).
+
+A note may quote the repo instead: a passage that the repo's last release holds already (:func:`released`) is public
+since then, so it is no finding of the next tag, and the run counts and places it in a note. A passage newer than that
+release stays refused, a quote or not: a date would not tell them apart, a note being often written long before it
+reaches the brain's own history.
 """
 
 from __future__ import annotations
@@ -58,6 +63,11 @@ def index(cfg: config.Config) -> dict[tuple, str]:
 def scan(text: str, idx: dict) -> list[tuple[int, str]]:
     """(line, source) where a run of windows of ``text`` copied from ``idx`` starts, one per run. ``idx`` is
     :func:`index`'s (keyed by the words) or :func:`hashed_index`'s (keyed by :func:`window_key`)."""
+    return [(line, src) for line, src, _ in runs(text, idx)]
+
+
+def runs(text: str, idx: dict) -> list[tuple[int, str, list[tuple]]]:
+    """:func:`scan`'s runs, each with its windows."""
     words = _words(text)
     hashed = isinstance(next(iter(idx), None), str)
     out, last = [], -2
@@ -66,8 +76,18 @@ def scan(text: str, idx: dict) -> list[tuple[int, str]]:
         src = idx.get(window_key(window) if hashed else window)
         if src is not None:
             if i != last + 1:
-                out.append((words[i][1], src))
+                out.append((words[i][1], src, []))
+            out[-1][2].append(window)
             last = i
+    return out
+
+
+def released(texts, windows: set[tuple]) -> set[tuple]:
+    """The ``windows`` that one of ``texts`` (the files of the repo's last release) holds."""
+    out: set[tuple] = set()
+    for text in texts:
+        words = [w for w, _ in _words(text)]
+        out.update(w for w in zip(*(words[i:] for i in range(WINDOW))) if w in windows)
     return out
 
 
