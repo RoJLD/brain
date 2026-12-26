@@ -664,8 +664,8 @@ is wherever its earlier commands left it: the guard reads it as the session's.
 Claude Code's Monitor tool runs a script in the background and gives the session its lines as they come. The script
 runs in the Bash tool's shell, so `guard.sh shell` judges its `command` as a Bash call, on Windows too, in the
 session's folder: the same refusals, with the same words, the same override and the same deadline. An everyday watch
-(`tail -f` through `grep`, a poll of a pull request's checks) passes as it does through Bash. A Monitor that opens a
-WebSocket (`ws`) has no command and passes. The hints and the capture hook do not read it. Hooks rendered
+(`tail -f` through `grep`, a poll of a pull request's checks) passes as it does through Bash. What is judged is its
+command, as for any shell call. The hints and the capture hook do not read it. Hooks rendered
 before this engine send no Monitor call to the guards: run `brain sync` after the update, then restart the open
 sessions. On a machine with a floor lock its managed settings alone count: the copy `brain floor lock --apply` wrote
 before this engine has no Monitor in its matcher, so run it again.
