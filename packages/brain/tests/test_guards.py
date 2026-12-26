@@ -651,7 +651,7 @@ def test_installed_checkout_from_the_brain_venv(brain_home, tmp_path):
 def test_hooks_json_declares_the_guards():
     pre = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
     assert [(m["matcher"], m["hooks"][0]["command"].split()[-1]) for m in pre] == [
-        ("Bash|PowerShell", "shell"), ("Edit|Write|MultiEdit|NotebookEdit", "edit"),
+        ("Bash|PowerShell|Monitor", "shell"), ("Edit|Write|MultiEdit|NotebookEdit", "edit"),
         ("mcp__.*scheduled[-_]?tasks?__(create|update)_scheduled_task", "tool"),
         ("mcp__.*__set_(remote_control|session_permission_mode|setting)|^mcp__ccd_session_mgmt__archive_session$",
          "tool"),   # the archive case (test_guards_archive)
