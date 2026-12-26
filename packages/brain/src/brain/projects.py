@@ -1430,7 +1430,8 @@ def node_ids(store: Path) -> dict[str, str]:
 def collisions(projs: list[Project]) -> dict:
     """The ids found in more than one store of these projects (research_graph check sees one store at a time):
     {stores: the number read, collisions: [{id, where: [project:store/nodes/file], waived: reason or ''}], stale:
-    [project: id waived but no longer shared]}. A store two entries name (a worktree's registry) is read once."""
+    [project: id waived but no longer shared]}. A store two entries name (a worktree's registry) is read once. While a
+    project is not on this machine, no waiver is called stale: its store may be the one it speaks of."""
     seen: dict[str, list[tuple[str, str]]] = {}
     read: set[str] = set()
     for p in projs:
@@ -1448,7 +1449,8 @@ def collisions(projs: list[Project]) -> dict:
         names = {n for n, _ in where}
         reason = next((f"{p.name}: {p.shared_ids[nid]}" for p in projs if p.name in names and nid in p.shared_ids), "")
         out.append({"id": nid, "where": [w for _, w in where], "waived": reason})
-    stale = sorted(f"{p.name}: {nid}" for p in projs for nid in p.shared_ids if nid not in shared)
+    away = any(p.stores and not p.root.is_dir() for p in projs)
+    stale = [] if away else sorted(f"{p.name}: {nid}" for p in projs for nid in p.shared_ids if nid not in shared)
     return {"stores": len(read), "collisions": out, "stale": stale}
 
 
