@@ -19,7 +19,8 @@ Two writers, both zero-token hooks (``capture.sh``):
 - **reap** (SessionEnd, ``capture.sh session-end``, inside its 2 s): each recorded process still alive and still the
   one recorded (same start, same boot) is stopped with its process group when it leads one (the harness starts each
   shell as its own session leader), else with its descendants; on Linux, a process that still writes a recorded output
-  file is stopped too (a child that left the group with setsid). SIGTERM, then SIGKILL after ``GRACE_S`` for what is
+  file is stopped too (a child that left the group with setsid). Not at a ``/clear`` or a ``/resume``: Claude Code
+  goes on, and so do its background commands (:data:`GOES_ON`). SIGTERM, then SIGKILL after ``GRACE_S`` for what is
   still there. Never the reaper's own process, its parent, its group, or pid 1. What it stopped goes on the session's
   ``session_end`` event (``ledger/events-<month>.jsonl``, ``stopped``) and as one ``stopped`` line in the file.
 
@@ -43,6 +44,7 @@ the names of the script files it runs.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -57,6 +59,7 @@ from pathlib import Path
 from . import paths, secretscan, shellread
 
 SUFFIX = ".background.jsonl"
+GOES_ON = ("clear", "resume")   # the SessionEnd reasons that end a conversation and leave Claude Code running
 V = 1                 # each line's v
 COMMAND_MAX = 200     # the command's characters kept on its line
 SCAN_MAX = 4096       # the command's characters scanned for secrets before the cut (a secret across it is whole there)
@@ -158,9 +161,9 @@ def _lsof_writers(want: set[str]) -> list[int]:
     return sorted(pids)
 
 
-def proc_writers(outputs: list[str]) -> dict[str, list[int]]:
+def proc_writers(outputs: list[str], end: float = math.inf) -> dict[str, list[int]]:
     """{output: the processes whose descriptor 1 or 2 is it}, in one walk of /proc for every file ({} without
-    /proc), each output as given."""
+    /proc), each output as given; the walk stops at ``end`` (time.monotonic) with what it found."""
     proc = _proc()
     real = {os.path.realpath(o): o for o in outputs if o}
     found: dict[str, list[int]] = {}
@@ -168,6 +171,8 @@ def proc_writers(outputs: list[str]) -> dict[str, list[int]]:
         return found
     me = os.getpid()
     for d in proc.iterdir():
+        if time.monotonic() > end:
+            break
         if not d.name.isdigit() or int(d.name) == me:
             continue
         for fd in ("1", "2"):
@@ -191,12 +196,15 @@ def writers(outputs: list[str]) -> list[int]:
     return sorted({p for pids in proc_writers(list(want)).values() for p in pids})
 
 
-def _children() -> dict[int, list[int]]:
+def _children(end: float = math.inf) -> dict[int, list[int]]:
+    """{a process: its children}, in one walk of /proc that stops at ``end`` (time.monotonic) with what it found."""
     kids: dict[int, list[int]] = {}
     proc = _proc()
     if proc is None:
         return kids
     for d in proc.iterdir():
+        if time.monotonic() > end:
+            break
         if d.name.isdigit() and (st := _stat(int(d.name))):
             kids.setdefault(st[0], []).append(int(d.name))
     return kids
@@ -651,20 +659,32 @@ def _signal(pids: list[int], groups: list[int], sig: int) -> None:
             pass
 
 
+def _group_on(group: int) -> bool:
+    """Whether a process group still has a member (one waiting for its reaping counts)."""
+    try:
+        os.killpg(group, 0)
+    except PermissionError:
+        return True
+    except (OSError, AttributeError):
+        return False
+    return True
+
+
 def plan(records: list[dict], budget: float = PLAN_S) -> tuple[list[dict], list[int], list[int]]:
     """What a reap would stop: (the recorded tasks still alive, the process groups, the other pids). Two walks of
     /proc whatever the number of records (the tree, the output files' writers); past ``budget`` seconds it stops
-    planning and returns what it found, so the hook signals within its timeout."""
+    reading /proc and works with what it found (each record's own process is always looked at: that costs nothing), so
+    the hook signals within its timeout."""
     end = time.monotonic() + budget
     boot, keep = boot_id(), _protected()
     stopped = {r.get("task") for r in records if r.get("event") == "stopped"}
     started = [r for r in records if r.get("event") == "started" and r.get("task") not in stopped]
-    kids = _children()
-    owners = proc_writers([r["output"] for r in started if isinstance(r.get("output"), str)])
+    if not started:
+        return [], [], []
+    kids = _children(end - budget / 2)
+    owners = proc_writers([r["output"] for r in started if isinstance(r.get("output"), str)], end)
     tasks, groups, pids = [], [], []
     for rec in started:
-        if time.monotonic() > end:
-            break
         group, these = _stoppable(rec, boot, keep, kids, owners.get(rec.get("output"), []))
         if not these:
             continue
@@ -687,14 +707,15 @@ def reap(session_id: str, now: str, grace: float = GRACE_S) -> list[dict]:
         return []
     _signal(pids, groups, signal.SIGTERM)
     end = time.monotonic() + grace
-    while time.monotonic() < end and any(alive(p) for p in pids):
+    while time.monotonic() < end and (any(alive(p) for p in pids) or any(map(_group_on, groups))):
         time.sleep(0.05)
     left = [p for p in pids if alive(p)]
-    if left:
-        _signal(left, groups, signal.SIGKILL)
+    still = [g for g in groups if _group_on(g)]   # a member no pid of the plan names (started since, or left behind)
+    if left or still:
+        _signal(left, still, signal.SIGKILL)
     out = [{"task": r.get("task"), "pid": r.get("pid"), "command": r.get("command")} for r in tasks]
     lines = [{"v": V, "at": now, "event": "stopped", "session_id": session_id, "task": r.get("task"),
-              "pid": r.get("pid"), "by": "session-end", "killed": bool(left)} for r in tasks]
+              "pid": r.get("pid"), "by": "session-end", "killed": bool(left or still)} for r in tasks]
     f = file_for(session_id)
     if f is not None and lines:
         from . import timing

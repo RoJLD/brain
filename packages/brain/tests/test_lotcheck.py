@@ -197,3 +197,13 @@ def test_gh_s_state_wins_over_the_app_s_and_says_so(lot, monkeypatch):
     o = _by(rep)["open"]
     assert o.prs == [{"pr": "owner/demo#4", "state": "MERGED", "source": "gh"}] and o.merged and not o.in_default
     assert _by(rep)["done"].prs[0]["source"] == "app"   # gh did not answer for #3
+
+
+def test_a_worktree_the_night_queue_names_stays_with_its_branch(lot, monkeypatch):
+    _ready(lot)
+    monkeypatch.setattr(lotcheck.tidy, "night_queue", lambda: ([(str(lot.trees["open"]), "wi-n")], ""))
+    rep = lotcheck.check(SID, branches=["local"], keep=["kept"], offline=True)
+    removals = "\n".join(rep.removals())
+    assert rep.ready and f'worktree remove "{lot.trees["open"]}"' not in removals
+    assert 'branch -d "open"' not in removals and 'branch -d "local"' in removals
+    assert f"the worktree {lot.trees['open']} stays: the night queue's lot wi-n runs in it" in removals

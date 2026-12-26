@@ -1874,3 +1874,16 @@ def test_the_command_queues_lists_plans_and_reads_the_digest(tmp_path, monkeypat
     capsys.readouterr()
     assert cli.main(["night", "digest", "--date", "2026-12-12"]) == 0 and "# Night digest" in capsys.readouterr().out
     assert cli.main(["night", "remove", "wi-a"]) == 0 and cli.main(["night", "remove", "wi-a"]) == 1
+
+
+def test_an_empty_queue_alone_is_nothing_to_do_and_no_failure(brain_home, monkeypatch, capsys):
+    """The scheduled night of an evening with no lot ends with exit 0: no alert."""
+    for v in gestures.MARKER_NAMES:
+        monkeypatch.delenv(v, raising=False)
+    real = nq.run
+    monkeypatch.setattr(nq, "settings", settings)
+    for fake, rc in ((Fake(turns=[]), 0), (Fake(turns=[], logged_in=False), 1)):   # a login that ended is still said
+        monkeypatch.setattr(nq, "run", lambda st, say=None, fake=fake: real(st, runner=fake, quota=quota(10.0),
+                                                                            now=lambda: NOW))
+        assert cli.main(["night", "run", "--apply"]) == rc
+        assert "the queue is empty" in capsys.readouterr().out

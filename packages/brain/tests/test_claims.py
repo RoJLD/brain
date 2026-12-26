@@ -876,3 +876,44 @@ def test_the_release_lines_of_the_docs_and_the_procedure_pass_the_real_parser():
         words = line.replace("\n", " ").replace("<id>", "wi-a").replace("ITEM", "wi-a").replace("ID", "wi-a").split()
         words = [w for w in words if w] if '"' not in line else ["close", "wi-a", "--pr", "repo #7", "--write"]
         p.parse_args(words[1:] if words[0] == "brain" else words)
+
+
+# --- a claim gone from the remote ---
+
+def _broken_elsewhere(remote, monkeypatch, tmp_path):
+    a, b, _ = remote
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+    with monkeypatch.context() as m:
+        m.setenv("BRAIN_HOME", str(tmp_path / "home-b"))
+        claims.break_(b, "lab", ["wi-a"], now=T0 + timedelta(hours=7))
+    return a
+
+
+def test_the_hook_drops_a_claim_gone_from_the_remote_without_an_error(remote, monkeypatch, tmp_path):
+    _broken_elsewhere(remote, monkeypatch, tmp_path)
+    monkeypatch.setattr(claims, "_now", lambda: T0 + timedelta(hours=7))
+    said = []
+    monkeypatch.setattr(claims, "_log", said.append)
+    assert claims.hook(SID_A, spawn=lambda argv: None) == 1
+    assert claims.hook_main(SID_A) == 0 and claims.held() == {} and said == []
+
+
+def test_a_release_by_name_of_a_claim_already_gone_is_done_and_a_typo_is_not(remote, monkeypatch, tmp_path):
+    a = _broken_elsewhere(remote, monkeypatch, tmp_path)
+    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, now=T0)
+    assert [c.item for c in claims.release(a, "lab", ["wi-a", "wi-b"], seat=A)] == ["wi-b"]
+    assert claims.held() == {} and claims.read(a) == []
+    with pytest.raises(claims.ClaimError, match="wi-a is not claimed"):   # no record of it any more: a name to check
+        claims.release(a, "lab", ["wi-a"], seat=A)
+
+
+def test_a_claim_gone_between_the_read_and_the_push_is_released(remote, monkeypatch):
+    a, _, _ = remote
+    c = claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)[0]
+    push = claims._push
+
+    def late(st, ref, new, expect):
+        push(st, ref, new, expect)
+        return "stale info"
+    monkeypatch.setattr(claims, "_push", late)
+    assert [x.ref for x in claims.release(a, "lab", ["wi-a"], seat=A)] == [c.ref] and claims.held() == {}

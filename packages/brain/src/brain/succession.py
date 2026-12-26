@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -92,11 +93,24 @@ def note_path(host: str, *, name: str | None = None, now: float) -> Path:
     return paths.brain_home() / guards.HANDOVER_DIR / note_name(name, now, host)
 
 
+def _beside_log(f: Path, host: str, text: str) -> Path:
+    """``f``, or ``<its stem>-2.md`` (then ``-3``) when it is ``host``'s note and writing ``text`` over it would lose an
+    ``- UPDATE`` line: the chain log is the one record of a coordinators' chain."""
+    from . import handoverdraft
+    kept, first, n = {ln.rstrip() for ln in text.splitlines()}, f, 1
+    while first_id(f) == host and not kept.issuperset(handoverdraft.updates(f, sys.maxsize)):
+        n += 1
+        f = first.with_name(f"{first.stem}-{n}.md")
+    return f
+
+
 def write_note(body: str = "", *, host: str | None = None, name: str | None = None, successor: str = "",
                now: float | None = None, env=None) -> Path:
     """Write the session's hand-over note in <BRAIN_HOME>/handover/: its first line names its app id first (the guard
     reads the first app id of the opening as whose note it is), then the successor's name, then ``body``. A body
-    whose opening names another app id before the session's cannot misplace it: the session's id comes first."""
+    whose opening names another app id before the session's cannot misplace it: the session's id comes first. A note
+    of the same day that holds ``- UPDATE`` lines this one does not is the chain log: it stays, and this one is written
+    beside it (:func:`_beside_log`)."""
     now = time.time() if now is None else now
     host = own_id(host, env)
     if name is None:
@@ -106,7 +120,7 @@ def write_note(body: str = "", *, host: str | None = None, name: str | None = No
     if successor:
         lines.append(f"Successor: {successor}")
     text = "\n".join(lines) + "\n\n" + (body.rstrip() + "\n" if body.strip() else "")
-    f = note_path(host, name=name, now=now)
+    f = _beside_log(note_path(host, name=name, now=now), host, text)
     f.parent.mkdir(parents=True, exist_ok=True)
     if len(text.encode("utf-8")) > guards.HANDOVER_MAX:
         raise SuccessionError(f"the note is over {guards.HANDOVER_MAX} bytes: the guard would not read it; shorten it")

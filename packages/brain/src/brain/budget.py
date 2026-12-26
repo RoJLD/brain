@@ -325,7 +325,7 @@ def children(state: dict) -> list[dict]:
         sid = n.get("session") or ""
         out.append({"host_id": n.get("host_id") or "", "session": sid, "name": n.get("name") or "",
                     "title": n.get("title") or "", "source": n.get("source") or "",
-                    "live": sessions.alive(n, ends), "ended": ends.get(sid, "")})
+                    "live": tree.is_open(k), "ended": ends.get(sid, "")})
         state.setdefault("kids", {}).setdefault(n.get("host_id") or n.get("session") or k, state.get("ctx", 0))
     return out
 
@@ -526,6 +526,16 @@ def master_summary(state: dict) -> dict | None:
             "host_id": state.get("host_id") or "", "at": time.time()}
 
 
+def _lot(state: dict) -> bool:
+    """Whether a session with children is an ordinary lot that started one, not a coordinator: another session started
+    it, and neither its name nor its title says coordinator (brain.guards). False where the app's file of it is not on
+    this machine: nothing says which it is there."""
+    from . import guards, sessions
+
+    me = sessions.app_meta(state.get("host_id") or "") if state.get("host_id") else {}
+    return bool(me.get("parent")) and not guards._coordinator(me, titles=True)
+
+
 def _watch_master(state: dict, data: dict, legacy: bool) -> None:
     """A master's children (``state["_children"]``, for this check only) and budget: its app id from the
     environment (when it is this session's: brain.sessions.host_for); the app asked once for a state kept from
@@ -542,9 +552,12 @@ def _watch_master(state: dict, data: dict, legacy: bool) -> None:
     if is_master(state) and not state.get("budget") and not state.get("master_budget"):
         state["master_budget"] = sessions.master_budget(str(data.get("cwd") or "."))
     if is_master(state) and "handover_pct" not in state:   # read once per master: config.json is not read per call
-        from . import handoverdraft
-        at, src, mode = handoverdraft.threshold()
-        state.update(handover_pct=int(round(at * 100)), handover_src=src, handover_mode=mode)
+        if _lot(state):   # its own budget's 80 % rule holds: no hand-over step
+            state["handover_pct"] = None
+        else:
+            from . import handoverdraft
+            at, src, mode = handoverdraft.threshold()
+            state.update(handover_pct=int(round(at * 100)), handover_src=src, handover_mode=mode)
 
 
 def check(data: dict) -> str:

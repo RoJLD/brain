@@ -232,3 +232,20 @@ def test_the_command_prints_each_line_of_the_sum_up(monkeypatch, capsys):
     assert cli.main(["quiet", "--off", "--dry-run"]) == 0
     assert capsys.readouterr().out.splitlines()[1:] == ["demo: 3 held, summed up", "acme: 1 held, summed up"]
     assert seen == [(reg, True)]   # the registry passed through, the dry run too
+
+
+def test_a_held_file_that_cannot_be_written_stops_no_other_message(tmp_path, monkeypatch, fake):
+    """The alerts pass goes on: the message is said not kept, a critical one of the next project still leaves."""
+    cfg = _cfg(tmp_path, monkeypatch, LEVELS)
+    quiet.start(timedelta(hours=2), NOW)
+
+    write = quiet.timing.append_text
+
+    def refused(f, *a, **k):
+        if f.name == quiet.HELD:
+            raise PermissionError(13, "Permission denied")
+        return write(f, *a, **k)
+    monkeypatch.setattr(quiet.timing, "append_text", refused)
+    with pytest.raises(notify.NotifyError, match="cannot be kept for the sum-up: PermissionError: Permission denied"):
+        notify.send(cfg, _msg("error"), now=NOW)
+    assert notify.send(cfg, _msg("critical"), now=NOW).status == "delivered"
