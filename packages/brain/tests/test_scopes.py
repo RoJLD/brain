@@ -9,6 +9,7 @@ import pytest
 
 from brain import cli, config, graph, projects, schema, scopes
 from brain.commands import _stores
+from conftest import run_git
 
 TREE = """\
 v: 1
@@ -226,6 +227,25 @@ def test_status_scope_on_a_multi_project_node_adds_the_totals(brain, capsys):
     assert cli.main(["--root", str(brain.root), "status", "--scope", "pro", "--quick", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert [p["project"] for p in data["projects"]] == ["alpha", "beta"] and "total" in data
+
+
+def test_a_linked_worktree_of_the_brain_has_its_own_view(brain, tmp_path, monkeypatch):
+    """The views pass runs in one: load() names the main checkout's config.json there."""
+    brain("alpha: {root: ., parent: finance}\nbeta: {root: ../beta}\ngamma: {root: ../gamma}\n")
+    _tree(brain.root)
+    monkeypatch.delenv("BRAIN_CONFIG")
+    monkeypatch.setenv("BRAIN_PERSONAL", str(brain.root))
+    for a in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "x"],
+              ["worktree", "add", "-q", str(tmp_path / "wt")]):
+        run_git(brain.root, *a)
+    wt = tmp_path / "wt"
+    _tree(wt, TREE.replace("Professional", "Work"))
+    assert config.load(wt).root == brain.root.resolve() and config.here(wt).root == wt.resolve()
+    assert scopes.view_applies(wt) and scopes.view_stale(wt) and scopes.write_view(wt) and not scopes.view_stale(wt)
+    assert "Work" in (wt / scopes.VIEW).read_text(encoding="utf-8") and not (brain.root / scopes.VIEW).exists()
+    other = tmp_path / "beta"   # another repo, whose config.json is an app's
+    (other / config.FILE).write_text('{"port": 1}', encoding="utf-8")
+    assert not scopes.view_applies(other) and config.here(other).root == brain.root.resolve()
 
 
 def test_sync_writes_the_view_and_the_registry_check_reads_the_tree(brain, monkeypatch, capsys):

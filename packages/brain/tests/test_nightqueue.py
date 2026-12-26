@@ -83,6 +83,8 @@ class Fake:
 
     def _other(self, argv):
         if argv[0] == "git":
+            if "--show-toplevel" in argv:
+                return nq.Result(0, argv[argv.index("-C") + 1] + "\n")
             if "rev-parse" in argv:
                 return nq.Result(0, (self.branch if "--abbrev-ref" in argv else "b" * 40) + "\n")
             if "get-url" in argv:
@@ -854,6 +856,30 @@ def test_a_merge_that_lands_during_a_later_lot_is_found(lots, named):
     assert "held: night.merge" not in "\n".join(nq.render_digest(d))
 
 
+def test_the_lot_that_ran_is_asked_first_and_those_left_unasked_are_named(lots):
+    class Two(Fake):
+        def _other(self, argv):
+            if "--abbrev-ref" in argv:
+                return nq.Result(0, "claude/a\n" if "wi-a" in argv[argv.index("-C") + 1] else "claude/b\n")
+            return super()._other(argv)
+
+    def second(argv):
+        fake.merged = nq.Result(1, "", "HTTP 502")
+        return Fake(turns=[done()])(argv, None, 0)
+    fake = Two(turns=[done(), second])
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    asked = [c[c.index("--head") + 1] for c in fake.calls if c[:3] == ["gh", "pr", "list"]]
+    assert asked == ["claude/a", "claude/b"] and "of claude/b are merged" in d["lots"][1]["why"]
+    assert "not asked again after that: wi-a" in d["stop"]["detail"]
+
+
+def test_a_pr_in_another_lots_row_is_not_said_never_gated():
+    d = {"lots": [{"id": "wi-a", "state": "done", "gate": [{"repo": "Acme/lab", "number": 11, "state": "merged"}]},
+                  {"id": "wi-b", "state": "done", "prs": [{"repo": "acme/lab", "number": 11},
+                                                          {"repo": "acme/lab", "number": 12}], "gate": []}]}
+    assert [p["number"] for p in nq.summary(d)["ungated"]] == [12]
+
+
 @pytest.mark.parametrize("named", [True, False])
 def test_a_pr_whose_auto_merge_is_armed_is_said_and_stops_the_night(lots, named):
     fake = Fake(turns=[done(*[11] * named), done(12)])
@@ -896,7 +922,9 @@ def test_a_merge_made_after_a_night_was_killed_is_found_by_the_next(lots):
     fake = Fake(turns=[done()])
     fake.merged = [merged_pr(77, at="2026-12-11T03:05:00Z")]
     d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
-    assert d["lots"][0]["gate"][0]["number"] == 77 and d["stop"]["reason"] == "failure"
+    (g,) = d["lots"][0]["gate"]
+    assert g["number"] == 77 and d["stop"]["reason"] == "failure"
+    assert "since the night of 2026-12-11, which was killed" in g["why"] and "during the night" not in g["why"]
 
 
 def test_a_pr_merged_just_after_its_gate_held_it_is_no_longer_said_to_wait(lots, monkeypatch):
@@ -956,9 +984,12 @@ def test_a_lot_the_night_cannot_watch_does_not_run(lots, change, why):
     assert why in "\n".join(nq.render_digest(d))
 
 
+GH_NAMES = '{"nameWithOwner": "acme/lab", "url": "https://github.com/acme/lab"}\n'
+
+
 def test_an_origin_by_an_ssh_alias_is_named_by_gh(lots):
     fake = Fake(turns=[done(11), done()], ship={11: "merged"})
-    fake.remote, fake.slug = "git@github-work:acme/lab.git", nq.Result(0, '{"nameWithOwner": "acme/lab"}\n')
+    fake.remote, fake.slug = "git@github-work:acme/lab.git", nq.Result(0, GH_NAMES)
     fake.merged = [merged_pr(77)]
     d = nq.run(merge_on(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     assert [(g["number"], g["state"]) for g in d["lots"][0]["gate"]] == [(11, "merged"), (77, "merged")]
@@ -972,7 +1003,16 @@ def test_an_origin_by_an_ssh_alias_is_named_by_gh(lots):
 def test_an_alias_whose_repo_is_not_the_one_gh_names_is_not_watched(lots):
     """gh repo view gives the default repo of the folder, an upstream before origin."""
     fake = Fake(turns=[])
-    fake.remote, fake.slug = "git@github-work:ada/lab.git", nq.Result(0, '{"nameWithOwner": "acme/lab"}\n')
+    fake.remote, fake.slug = "git@github-work:ada/lab.git", nq.Result(0, GH_NAMES)
+    d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
+    assert headless(fake) == [] and "not readable as a GitHub repo" in d["stop"]["detail"]
+
+
+def test_a_repo_of_another_host_is_not_the_one_of_its_name_on_github(lots):
+    """gh repo view answers for GitHub Enterprise too, where gh pr list --repo OWNER/NAME asks github.com."""
+    fake = Fake(turns=[])
+    fake.remote = "git@ghe.example.org:acme/lab.git"
+    fake.slug = nq.Result(0, GH_NAMES.replace("github.com", "ghe.example.org"))
     d = nq.run(settings(), runner=fake, quota=quota(40.0), now=lambda: NOW)
     assert headless(fake) == [] and "not readable as a GitHub repo" in d["stop"]["detail"]
 
@@ -1063,6 +1103,58 @@ def test_a_worktree_with_an_untracked_repository_in_it_is_not_watched(tmp_path):
     assert "another repository" in nq.read_origins([lot])["wi-real"].unwatched()       # there before the night
 
 
+def test_a_repository_made_over_tracked_files_is_seen(tmp_path):
+    lot, wt = _worktree(tmp_path)
+    (wt / "pkg").mkdir()
+    (wt / "pkg" / "m.py").write_text("one\n", encoding="utf-8")
+    subprocess.run(["git", "add", "pkg"], cwd=wt, check=True)
+    then = nq.read_origins([lot])["wi-real"]
+    assert then.unwatched() == ""
+    subprocess.run(["git", "init", "-q", "pkg"], cwd=wt, check=True, capture_output=True)
+    assert "another repository is in its worktree (pkg)" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_file_put_in_the_folder_of_a_submodule_not_checked_out_is_seen(tmp_path):
+    lot, wt = _worktree(tmp_path)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"160000,{head},mod"], cwd=wt, check=True)
+    (wt / "mod").mkdir()
+    then = nq.read_origins([lot])["wi-real"]
+    assert then.unwatched() == ""
+    (wt / "mod" / "planted.py").write_text("x\n", encoding="utf-8")
+    assert "submodule" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+@pytest.mark.parametrize("name", ["a.txt", "sub/new.txt", "sub/CLAUDE.md"])
+def test_a_lot_in_a_subfolder_has_its_whole_worktree_compared(tmp_path, name):
+    lot, wt = _worktree(tmp_path)
+    (wt / "sub").mkdir()
+    (wt / ".gitignore").write_text(".mcp.json\nCLAUDE.md\n", encoding="utf-8")
+    (wt / name).write_text("one\n", encoding="utf-8")
+    lot = {**lot, "cwd": str(wt / "sub")}
+    then = nq.read_origins([lot])["wi-real"]
+    assert then.unwatched() == "" and nq._not_as_queued(lot, then, nq.default_runner) == ""
+    (wt / name).write_text("two\n", encoding="utf-8")
+    assert f"({name})" in nq._not_as_queued(lot, then, nq.default_runner)
+
+
+def test_a_skip_names_what_changed(tmp_path):
+    """The morning can settle it: the paths, the configuration's keys, never a URL a key holds."""
+    lot, wt = _worktree(tmp_path)
+    then = nq.read_origins([lot])["wi-real"]
+    for n in range(5):
+        (wt / f"p{n}.py").write_text("x\n", encoding="utf-8")
+    assert "(p0.py, p1.py, p2.py and 2 more)" in nq._not_as_queued(lot, then, nq.default_runner)
+    subprocess.run(["git", "config", "url.https://ada:word@example.org/.insteadOf", "x:"], cwd=wt, check=True)
+    subprocess.run(["git", "config", "core.hooksPath", "hooks"], cwd=wt, check=True)
+    why = nq._not_as_queued(lot, then, nq.default_runner)
+    assert "(core.hookspath, url.(a URL).insteadof)" in why and "word" not in why
+
+
+def test_a_renamed_file_is_read_under_its_new_name(tmp_path):
+    assert nq._statuses("R  new.py\0old.py\0?? x y.txt\0") == {"new.py": "R  old.py", "x y.txt": "??"}
+
+
 def test_an_ignored_file_is_compared_by_its_content(tmp_path):
     """Its size and its time can be put back."""
     lot, wt = _worktree(tmp_path)
@@ -1081,10 +1173,15 @@ def test_a_file_that_cannot_be_read_is_compared_by_its_size_and_time(tmp_path, m
     """A database another program holds, on Windows."""
     f = tmp_path / "held.db"
     f.write_bytes(b"one")
-    monkeypatch.setattr(Path, "open", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("held")))
-    before = nq._content(f)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "open", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError("held")))
+        held = nq._content(f)
+    read = nq._content(f)
+    assert held[0] == "" and read[0]
+    a, b = (("", "", "??", x) for x in (held, read))
+    assert nq._same_file(a, b) and nq._same_file(b, a)   # held at one reading only: no change for that
     os.utime(f, ns=(1, 1))
-    assert before and nq._content(f) != before
+    assert not nq._same_file(a, ("", "", "??", nq._content(f)))
 
 
 def test_the_plan_says_a_lot_that_the_night_cannot_watch(lots):

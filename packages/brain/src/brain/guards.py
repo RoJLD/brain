@@ -2666,7 +2666,7 @@ def gh_on_path() -> str | None:
     directory, the session's own folder, where shutil.which looks first on Windows (as brain.floor.git)."""
     exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e] if os.name == "nt" else [""]
     for folder in os.environ.get("PATH", "").split(os.pathsep):
-        if folder and os.path.isabs(folder):
+        if floor.whole(folder):
             for ext in exts:
                 p = os.path.join(folder, "gh" + ext)
                 if os.path.isfile(p) and os.access(p, os.X_OK):
@@ -2717,14 +2717,21 @@ def gh_pr_state(exe: str, repo: str, number: str, deadline: float) -> str:
     """The PR's state as GitHub gives it (OPEN, MERGED, CLOSED), '' when the repo or number is not one, the deadline
     is past, or gh fails, times out (GH_S at most) or answers anything but ``{"state": ...}`` with one of them."""
     left = min(GH_S, deadline - time.monotonic())
-    if not GH_REPO.match(repo) or not number.isdigit() or left <= 0:
+    if not GH_REPO.match(repo) or not (number.isascii() and number.isdigit()) or left <= 0:
         return ""
     env = {**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
-    try:
-        r = subprocess.run([exe, "pr", "view", number, "--repo", repo, "--json", "state"], capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=left, stdin=subprocess.DEVNULL,
-                           env=env)
-        state = json.loads(r.stdout).get("state") if r.returncode == 0 else None
+    import tempfile   # here: it imports random, which no guard hook needs at its start
+    try:   # its answer in a file, never a pipe: a gh behind a .cmd shim would hold the pipe past the time out
+        with tempfile.TemporaryFile() as out:
+            p = subprocess.Popen([exe, "pr", "view", number, "--repo", repo, "--json", "state"], stdout=out,
+                                 stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=env)
+            try:
+                code = p.wait(timeout=left)
+            except BaseException:
+                p.kill()
+                raise
+            out.seek(0)
+            state = json.loads(out.read().decode("utf-8", "replace")).get("state") if code == 0 else None
     except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
         return ""
     return state if state in ("OPEN", "MERGED", "CLOSED") else ""

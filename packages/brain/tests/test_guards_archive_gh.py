@@ -4,7 +4,10 @@ bounded gh pr view per PR, one shared deadline) before the archive case (_archiv
 (archive_waits) refuses; GitHub's MERGED or CLOSED wins, and gh absent, slow, failing or answering garbage keeps the
 app's state. Both paths read it the same way. Invented sessions, test_guards_remote_control's lab; gh faked."""
 
+import os
 import subprocess
+import sys
+import time
 
 import pytest
 from brain import guards
@@ -29,28 +32,35 @@ def answer(state):
 def gh(monkeypatch):
     """A fake gh: ``gh.mode`` says what it does (a state GitHub gives, or timeout, oserror, failing, a garbage
     payload); ``gh.calls`` keeps each call's argv and timeout. Every other subprocess call runs as before."""
-    real = subprocess.run
+    real = subprocess.Popen
 
     class Fake:
         mode, calls = "MERGED", []
 
-        def run(self, argv, *args, **kwargs):
+        def popen(self, argv, *args, **kwargs):
             if not argv or argv[0] != FAKE:
                 return real(argv, *args, **kwargs)
-            self.calls.append((list(argv), kwargs.get("timeout")))
-            if self.mode == "timeout":
-                raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+            self.calls.append((list(argv), None))
             if self.mode == "oserror":
                 raise OSError("gh vanished")
-            if self.mode == "failing":
-                return subprocess.CompletedProcess(argv, 1, "", "HTTP 502: Bad Gateway\n")
-            out = self.mode[len("garbage:"):] if self.mode.startswith("garbage:") else answer(self.mode)
-            return subprocess.CompletedProcess(argv, 0, out, "")
+            if self.mode != "failing":
+                out = self.mode[len("garbage:"):] if self.mode.startswith("garbage:") else answer(self.mode)
+                kwargs["stdout"].write(out.encode())
+            return self
+
+        def wait(self, timeout=None):
+            self.calls[-1] = (self.calls[-1][0], timeout)
+            if self.mode == "timeout":
+                raise subprocess.TimeoutExpired(FAKE, timeout)
+            return 1 if self.mode == "failing" else 0
+
+        def kill(self):
+            assert self.mode == "timeout"
 
     fake = Fake()
     fake.calls = []
     monkeypatch.setattr(guards, "gh_exe", lambda: FAKE)
-    monkeypatch.setattr(guards.subprocess, "run", fake.run)
+    monkeypatch.setattr(guards.subprocess, "Popen", fake.popen)
     return fake
 
 
@@ -84,10 +94,30 @@ def test_open_on_github_or_no_usable_answer_keeps_it_open(gh, mode):
 
 
 @pytest.mark.parametrize("repo,number", [("-R/x", "11"), ("acme", "11"), ("acme/x --web", "11"), ("", "11"),
-                                         ("acme/x", "?"), ("acme/x", ""), ("acme/x", "-1")])
+                                         ("acme/x", "?"), ("acme/x", "\u0661\u0661"), ("acme/x", ""), ("acme/x", "-1")])
 def test_an_entry_that_is_no_repo_and_number_is_never_asked(gh, repo, number):
     assert guards.prs_open([(repo, number, "OPEN")]) == [(repo, number, "OPEN")]
     assert gh.calls == []
+
+
+def test_a_gh_whose_child_holds_its_output_is_left_at_its_bound(tmp_path, monkeypatch):
+    """A .cmd shim or a launcher: the process killed at the bound is not the one that answers."""
+    child = tmp_path / "gh_child.py"
+    child.write_text("import time; time.sleep(8)\n", encoding="utf-8")
+    shim = tmp_path / ("gh.cmd" if os.name == "nt" else "gh")
+    shim.write_text(f'@"{sys.executable}" "{child}"\n' if os.name == "nt" else
+                    f'#!/bin/sh\n"{sys.executable}" "{child}"\n:\n', encoding="utf-8")
+    shim.chmod(0o755)
+    monkeypatch.setattr(guards, "GH_S", 0.5)
+    began = time.monotonic()
+    assert guards.gh_pr_state(str(shim), "acme/x", "11", began + 60) == ""
+    assert time.monotonic() - began < 6
+
+
+def test_a_path_entry_without_its_drive_is_no_whole_folder(monkeypatch):
+    assert guards.floor.whole(os.path.abspath("bin")) and not guards.floor.whole("bin") and not guards.floor.whole("")
+    if os.name == "nt":
+        assert not guards.floor.whole("\\tools") and guards.floor.whole("\\\\host\\share")
 
 
 def test_the_shared_deadline_spent_asks_no_more(gh, monkeypatch):
@@ -136,7 +166,6 @@ def test_one_guard_run_asks_each_pr_once(gh, monkeypatch):
 def test_gh_is_never_taken_from_the_working_directory(tmp_path, monkeypatch):
     """shutil.which looks in the working directory first on Windows: the session's own folder, where it could leave
     a gh of its own that answers MERGED. Only the PATH's absolute folders count."""
-    import os
     here, real = tmp_path / "session", tmp_path / "bin"
     here.mkdir()
     real.mkdir()

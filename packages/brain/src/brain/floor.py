@@ -714,6 +714,12 @@ def resolve(path: str) -> str:
     return os.path.normpath(absolute) if UNC.match(path) or UNC.match(absolute) else os.path.realpath(absolute)
 
 
+def whole(folder: str) -> bool:
+    """Whether a PATH entry names one folder wherever the process runs: absolute, on Windows with its drive or share
+    (``\\\\tools`` alone is on the working directory's drive, and absolute for Python before 3.13)."""
+    return bool(folder) and os.path.isabs(folder) and (os.name != "nt" or bool(os.path.splitdrive(folder)[0]))
+
+
 def git() -> str:
     """The git the guard runs (round 8 #8): the one the lock file names (an administrator's, checked by brain floor
     lock), else the PATH's, never the working directory's (NoDefaultCurrentDirectoryInExePath)."""
@@ -724,7 +730,7 @@ def git() -> str:
     # before 3.12 whatever NoDefaultCurrentDirectoryInExePath says), and a relative entry is the working directory too.
     exts = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e] if os.name == "nt" else [""]
     for folder in os.environ.get("PATH", "").split(os.pathsep):
-        if folder and os.path.isabs(folder):
+        if whole(folder):
             for ext in exts:
                 p = os.path.join(folder, "git" + ext)
                 if os.path.isfile(p) and os.access(p, os.X_OK):

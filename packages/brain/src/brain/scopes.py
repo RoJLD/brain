@@ -766,7 +766,7 @@ def default_spheres_text(spheres=None) -> str:
 def view_applies(root: Path, cfg: config.Config | None = None) -> bool:
     """brain sync keeps notes/scopes_graph.md at a brain's own root (its config.json's folder), once a tree is
     declared: a brain without one gets no view."""
-    cfg = cfg or config.load(root)
+    cfg = cfg or config.here(root)
     if cfg.file is None or os.path.normcase(str(cfg.root.resolve())) != os.path.normcase(str(Path(root).resolve())):
         return False
     return load(root, cfg).present
@@ -774,7 +774,7 @@ def view_applies(root: Path, cfg: config.Config | None = None) -> bool:
 
 def write_view(root: Path, cfg: config.Config | None = None) -> bool:
     """Write notes/scopes_graph.md; True when it changed."""
-    cfg = cfg or config.load(root)
+    cfg = cfg or config.here(root)
     f = view_file(cfg)
     text = view_text(load(root, cfg))
     if f.is_file() and f.read_text(encoding="utf-8").replace("\r\n", "\n") == text:
@@ -785,7 +785,7 @@ def write_view(root: Path, cfg: config.Config | None = None) -> bool:
 
 
 def view_stale(root: Path, cfg: config.Config | None = None) -> bool:
-    cfg = cfg or config.load(root)
+    cfg = cfg or config.here(root)
     f = view_file(cfg)
     return not f.is_file() or f.read_text(encoding="utf-8").replace("\r\n", "\n") != view_text(load(root, cfg))
 
