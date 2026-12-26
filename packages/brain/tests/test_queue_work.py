@@ -286,6 +286,9 @@ def test_what_reads_a_store_prints_the_same_bytes(brain, capsys, monkeypatch, ar
     # brain next prints the machine's memory, which moves between two runs
     monkeypatch.setattr(governor, "memory_info", lambda: {"committed": 50.0, "available_gb": 16.0,
                                                           "commit_free_gb": 32.0})
+    # and brain resume the minute it is made at, which may pass between two runs
+    at = datetime.now(timezone.utc)
+    monkeypatch.setattr(resume, "datetime", type("Fixed", (datetime,), {"now": classmethod(lambda cls, tz=None: at)}))
     with monkeypatch.context() as m:
         m.setenv(yamlio.CACHE_ENV, "0")   # every file of the store read, as before
         want = _text(brain, capsys, *argv)
