@@ -134,10 +134,8 @@ How it moves depends on the brain (COMPAT-5):
   runs `brain sync` with the new engine. When the brain's venv already holds the latest tag and the pin lags it (an
   update made before this), the plan moves the pin alone. It never moves the pin backwards, nor to or from a pin that
   is not a release tag, nor for an editable install; a `config.json` with changes not committed or not tracked, a
-  brain that is not a git repo or is on a detached HEAD, is left as it is and the plan says what to do by hand. In a
-  brain with no commit yet the pin is written and left to the first commit. The
-  commit lands on the brain's current branch, never pushed; the files `brain sync` wrote are named, for you to look at
-  and commit. The plan's `--json` says so in
+  brain that is not a git repo or is on a detached HEAD, is left as it is and the plan says what to do by hand. The
+  commit lands on the brain's current branch, never pushed. The plan's `--json` says so in
   `pin.move`: `"write"`.
 - **A brain that declares its installer** keeps the reviewed PR: the pin to move is shown, never done
   (`pin.move`: `"pr"`).
@@ -145,6 +143,10 @@ How it moves depends on the brain (COMPAT-5):
 It runs only on the owner's yes: `y` at its prompt, or `--yes`; never from a Claude Code session's shell, which is
 told to run it in the owner's own terminal. `brain update --check` prints the plan and changes nothing; `--json`
 gives its data. A checkout installed editable is not updated by pip (`git pull` there).
+
+A long CHANGELOG is shown in short, with the link to it whole: each version, what its upgrade asks, how many entries
+the rest holds. In a brain with no commit yet, the pin is written and left to the first commit. The files `brain sync`
+wrote are named, for you to look at and commit.
 
 **Blue-green** (`brain.slots`, wi-brain-update-blue-green): the new version is installed **beside** the running one,
 in a venv of its own, `<BRAIN_HOME>/venvs/vX.Y.Z`, made from the interpreter the active venv was made from. Before
