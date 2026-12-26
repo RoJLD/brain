@@ -432,3 +432,59 @@ def test_a_map_written_since_the_plan_is_kept_without_commit_advice(home, tmp_pa
     out = capsys.readouterr().out
     assert "maps/orchard.md kept as it is (written since the plan)" in out and "commit it" not in out
     assert (notes / "maps" / "orchard.md").read_text(encoding="utf-8") == "someone else's"
+
+
+# --- --tracked: a project whose tracking lives in the brain that registers it (wi-brain-tracking-in-brain)
+
+def test_a_tracked_project_gets_its_folder_in_this_brain_and_an_entry_at_its_root(home, tmp_path, capsys):
+    code_repo = tmp_path / "stall"
+    code_repo.mkdir()
+    words = ["--root", str(home), "project", "add", "stall", "--tracked", "--repo", str(code_repo), "--parent",
+             "closed-apps", "--floor", "private", "--title", "a stall app", "--no-notes"]
+    assert cli.main(words) == 0
+    out = capsys.readouterr().out
+    assert "first: projects/stall/ in this brain, never over a file" in out and "(plan: --apply writes it)" in out
+    assert not (home / "projects").exists() and (home / "projects.yaml").read_text(encoding="utf-8") == HEADER
+    assert cli.main([*words, "--apply"]) == 0
+    capsys.readouterr()
+    assert registry(home)["stall"] == {
+        "root": ".", "title": "a stall app", "stores": ["projects/stall/graph"],
+        "journal": "projects/stall/journal.md", "decisions": "projects/stall/decisions.md", "repos": ["../stall"],
+        "parent": "closed-apps", "classes": {"floor": "private"}}
+    folder = home / "projects" / "stall"
+    assert (folder / "graph" / "schema.yaml").read_text(encoding="utf-8") == init.schema_text("default", "Ada")
+    assert (folder / "decisions.md").is_file() and "brain --project stall journal add" in (
+        folder / "journal.md").read_text(encoding="utf-8")
+    assert not (code_repo / "notes").exists()   # nothing of the tracking in the code's folder
+    p = projects.load(home)["stall"]
+    assert p.stores == [folder / "graph"] and p.journal == folder / "journal.md"
+    assert projects.check(home) == []
+    row = ledger_rows()[-1]
+    assert "--tracked" in row["command"] and "--repo" in row["command"]
+
+
+def test_a_tracked_project_without_a_repo_says_so_and_its_folder_is_never_written_over(home, tmp_path, capsys):
+    assert cli.main(["--root", str(home), "project", "add", "stall", "--tracked", "--no-notes"]) == 0
+    assert "its code: no repo named (--repo DIR" in capsys.readouterr().out
+    there = home / "projects" / "stall"
+    there.mkdir(parents=True)
+    (there / "journal.md").write_text("kept\n", encoding="utf-8")
+    assert cli.main(["--root", str(home), "project", "add", "stall", "--tracked", "--apply"]) == 2
+    assert "holds files already" in capsys.readouterr().out
+    assert (there / "journal.md").read_text(encoding="utf-8") == "kept\n" and "stall" not in registry(home)
+
+
+@pytest.mark.parametrize("extra, needle", [
+    (["--read", "--repo", "x"], "--repo goes with --tracked"),
+    (["--tracked", "--store", "graph"], "a tracked project's store is projects/stall/graph"),
+    (["--tracked", "--team"], "--team goes with --template"),
+])
+def test_tracked_takes_its_own_options_only(home, capsys, extra, needle):
+    assert cli.main(["--root", str(home), "project", "add", "stall", *extra]) == 2
+    assert needle in capsys.readouterr().out
+    assert (home / "projects.yaml").read_text(encoding="utf-8") == HEADER
+
+
+def test_a_tracked_project_s_repo_is_never_inside_the_brain(home, capsys):
+    assert cli.main(["--root", str(home), "project", "add", "stall", "--tracked", "--repo", str(home / "notes")]) == 2
+    assert "inside this brain" in capsys.readouterr().out
