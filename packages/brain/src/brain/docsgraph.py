@@ -589,6 +589,7 @@ TYPE_MAP = {"ADR": "decision", "DDR": "decision", "WorkItem": "item", "Milestone
             "Lesson": "finding"}
 STATUS_MAP = {"todo": "open", "doing": "open", "blocked": "open", "done": "done", "dropped": "dropped",
               "pending": "planned", "reached": "closed", "active": "accepted", "superseded": "superseded",
+              "retired": "superseded",   # a store whose schema has no « superseded » for an ADR
               "proposed": "proposed", "answered": "accepted", "open": "open"}
 
 

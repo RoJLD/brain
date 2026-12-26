@@ -1588,7 +1588,8 @@ two projects putting the same command to the owner on one day (the guard's « Ad
 refuses. A name that would be ambiguous, the start of another registered name or started by one (`lab` and
 `lab-notes`: « Notes: x » asked in the one and « x » in the other would read alike), gets the name and a short hash
 of it (`lab-3953f9`); a folder outside the registry, whose name two folders may share, its name and a short hash of
-its path. `--slug S` names the id as given (`ddr-<date>-S`). The ids written before are kept as they are: a DDR is an
+its path. `--slug S` names the id as given (`ddr-<date>-S`). `brain decision ask` and `brain record ddr --title` build theirs the
+same way. The ids written before are kept as they are: a DDR is an
 append-only record (`wi-brain-guard-ddr-id-scope`).
 
 The views name the owner by `identity.display_name` (else `identity.owner`): the queue's title is « Ada's queue », or
