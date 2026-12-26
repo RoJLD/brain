@@ -37,6 +37,7 @@ REFUSED = [
     "env CLAUDE_CONFIG_DIR=/tmp/empty claude -p x",
     "export CLAUDE_CODE_SAFE_MODE=1; claude -p x",
     "ssh box claude --bare -p x",
+    "clau\\\nde --bare -p x",
     "cla''ude --ba''re -p x",
 ]
 PASSES = [
