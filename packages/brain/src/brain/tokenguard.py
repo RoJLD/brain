@@ -6,7 +6,8 @@ Under config.json ``guards.refuse_token_read: true`` (off by default: a refusal 
 refuses, as its check ``token``:
 
 - a ``Read`` of the token file, a ``Grep`` whose path is the token file, its folder or a folder of ``<BRAIN_HOME>``
-  that holds it (unless its glob or type cannot match the file), and a tool edit (``Edit``, ``Write``,
+  that holds it (unless its glob or type cannot match the file for certain: a glob the guard cannot read counts as a
+  match), and a tool edit (``Edit``, ``Write``,
   ``MultiEdit``, ``NotebookEdit``) of the token file (a session never chooses the machine's token either), the tool's
   path read as Claude Code opens it (brain.guards.tool_path: trimmed, ``~``, Git Bash's ``/c/x`` on Windows, the
   working folder too). Read and Grep reach the guard through their own hook, ``tokenguard.sh``, which brain render
@@ -48,6 +49,8 @@ from . import gestures, guards, ipcauth, lazyre, paths
 
 CONFIG_KEY = "refuse_token_read"   # config.json guards.refuse_token_read: the check is on (off by default)
 CHECK = "token"
+ANY, STAR = "any", "star"   # a glob's tokens beside its characters (_glob_tokens)
+CLASS_REST = re.compile(r"[!^]?\]?[^\]]*\]")   # a glob's class past its [: a first ] is one of its characters
 READ_TOOLS = {"Read": "file_path", "Grep": "path"}
 # programs that read a file's name or metadata only, never its content: they may name the token (not in a pipe)
 METADATA = frozenset(("ls", "dir", "stat", "test", "[", "[[", "file", "du", "test-path", "get-item", "gi",
@@ -211,13 +214,12 @@ def _grep_tool(inp: dict, cwd: str, prot: Protected) -> str:
 
 
 def _filtered_out(inp: dict) -> bool:
-    """Whether a Grep's type or glob cannot match the token's file (a type is extensions: the file has none; a negated
-    glob, !*.md, reads all the rest)."""
+    """Whether a Grep's type or glob cannot match the token's file, for certain: a type is extensions, and the file has
+    none; a glob is read by :func:`_may_match`, and one it cannot decide counts as a match."""
     globs, kind = inp.get("glob"), inp.get("type")
-    if isinstance(kind, str) and kind:
+    if isinstance(kind, str) and kind and not any(f.suffix for f in token_files()):
         return True
-    return isinstance(globs, str) and bool(globs) and not globs.lstrip().startswith("!") and not any(
-        _glob_hits(g, f) for f in token_files() for g in _brace(globs))
+    return isinstance(globs, str) and bool(globs) and not any(_may_match(globs, f) for f in token_files())
 
 
 def _read_tool(tool: str, inp: dict, cwd: str, prot: Protected) -> str:
@@ -230,17 +232,94 @@ def _read_tool(tool: str, inp: dict, cwd: str, prot: Protected) -> str:
     return ""
 
 
-def _brace(pattern: str) -> list[str]:
-    """A glob's {a,b} alternatives spread (one level, as ripgrep's globs take them)."""
-    m = re.search(r"\{([^{}]*)\}", pattern)
-    return [pattern[:m.start()] + alt + pattern[m.end():] for alt in m.group(1).split(",")] if m else [pattern]
+def _may_match(globs: str, f: Path) -> bool:
+    """Whether a Grep's ``glob`` may let ripgrep read ``f``: it is read whole and as the several patterns Claude Code
+    cuts it into (at spaces, at commas outside braces), and one of them that may match is enough. A negated pattern
+    (``!*.md``) reads all the rest; an empty one, or a comment (``#``), filters nothing."""
+    words = [globs, *globs.split()]
+    parts = {p for w in words for p in (w, *_top_commas(w))}
+    return any(not p.strip() or p.strip()[0] in "!#" or _pattern_hits(p, f) for p in parts)
 
 
-def _glob_hits(glob: str, f: Path) -> bool:
-    """Whether a Grep glob may match the token file (a glob with a / matches the path's tail, else the name)."""
-    if "/" in glob or "\\" in glob:
-        return fnmatch.fnmatch(f.as_posix(), "*" + glob.replace("\\", "/").lstrip("*"))
-    return fnmatch.fnmatch(f.name, glob)
+def _top_commas(word: str) -> list[str]:
+    """``word`` cut at its commas outside braces, what an ending comma leaves dropped."""
+    out, depth = [""], 0
+    for ch in word:
+        depth += (ch == "{") - (ch == "}" and depth > 0)
+        if ch == "," and not depth:
+            out.append("")
+        else:
+            out[-1] += ch
+    return [p for p in out if p]
+
+
+def _pattern_hits(pattern: str, f: Path) -> bool:
+    """Whether one pattern may match ``f``, by its name or the tail of its path, in any case; a pattern not decided
+    here (:func:`_glob_tokens`) may."""
+    path = f.as_posix().lower()
+    starts = {0, *(i + 1 for i, ch in enumerate(path) if ch == "/")}
+    for text in {pattern, pattern.replace("\\", "/")}:   # a \ escapes for ripgrep, or was meant for a separator
+        tokens = _glob_tokens(text.strip().lower().lstrip("/"))
+        if tokens is None or len(path) in _ends(tokens, path, starts):
+            return True
+    return False
+
+
+def _glob_tokens(pattern: str) -> list | None:
+    """The tokens of ripgrep's glob ``pattern``, read wider than ripgrep does: a character, ANY (``?`` and a class,
+    whatever it holds), STAR (it crosses the separators, and ``**/`` may be nothing), a list of alternatives (braces).
+    None when it is not decided here: a brace not opened or not closed, a class not
+    closed, an escape of nothing."""
+    stack: list[list[list]] = [[[]]]   # each open brace's alternatives, the pattern itself first
+    i = 0
+    while i < len(pattern):
+        ch, i = pattern[i], i + 1
+        here = stack[-1][-1]
+        if ch == "\\":
+            if i == len(pattern):
+                return None
+            here.append(pattern[i])
+            i += 1
+        elif ch == "[":
+            m = CLASS_REST.match(pattern, i)
+            if m is None:
+                return None
+            here.append(ANY)
+            i = m.end()
+        elif ch == "*":
+            deep = pattern[i:i + 1] == "*"
+            i += len(pattern[i:]) - len(pattern[i:].lstrip("*"))
+            i += deep and pattern[i:i + 1] == "/"
+            here.append(STAR)
+        elif ch == "{":
+            stack.append([[]])
+        elif ch == "}":
+            if len(stack) == 1:   # ripgrep reads this pattern in its own way
+                return None
+            alternatives = stack.pop()
+            stack[-1][-1].append(alternatives)
+        elif ch == "," and len(stack) > 1:
+            stack[-1].append([])
+        else:
+            here.append(ANY if ch == "?" else ch)
+    return stack[0][0] if len(stack) == 1 else None
+
+
+def _ends(tokens: list, path: str, at: set[int]) -> set[int]:
+    """Where ``tokens`` may end in ``path`` when they start at one of ``at``: no backtracking, so a glob of many
+    wildcards costs nothing."""
+    for t in tokens:
+        if not at:
+            break
+        if t == STAR:
+            at = set(range(min(at), len(path) + 1))
+        elif t == ANY:
+            at = {i + 1 for i in at if i < len(path)}
+        elif isinstance(t, list):
+            at = set().union(*(_ends(alt, path, at) for alt in t))
+        else:
+            at = {i + 1 for i in at if path[i:i + 1] == t}
+    return at
 
 
 def _edit_tool(tool: str, inp: dict, cwd: str, prot: Protected) -> str:
