@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "tenant": "team-z",
+  "at": "2026-12-31T22:00:00Z",
+  "region": "north",
+  "state": {"engine": "v0.13.0", "tier": "lite", "health": null, "last_session": null, "backup": null, "support_access": 1, "uptime_pct": 99.5},
+  "metering": {
+    "period": "2026-12", "sessions": 0, "seats": 4, "storage_mb": null, "gpu_hours": null,
+    "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning": 0},
+    "cost_api_usd": 0
+  },
+  "alerts": []
+}

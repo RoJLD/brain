@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/tenant-export.schema.json",
+  "title": "The tenant export: what a hosted team's brain tells the operator that mounts it",
+  "description": "One JSON document a tenant's brain writes and drops where the operator's registry says (projects.yaml tenant: {export: ...}); docs/tenant-export.md; wi-brain-tenant-export. A closed list: its state, its metering of one period and its platform alerts as codes, never a text that comes from the tenant's content. A writer writes these keys and no other (strict); a reader drops any other key and says how many it dropped, and refuses a higher v. A key added keeps v; a rename, a removal, a retype or a new meaning is a new v. A new alert code or health value keeps v: a reader counts one it does not know and shows none of its text. tests/fixtures/formats/tenant-export/v1/ holds an older and a newer document.",
+  "type": "object",
+  "required": ["v", "tenant", "at", "state", "metering", "alerts"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1, "description": "The format's version."},
+    "tenant": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "The tenant's id: identity.tenant of its own config.json. The operator's mount of that export answers to it."},
+    "at": {"type": "string", "format": "date-time", "description": "When the export was written (UTC)."},
+    "state": {
+      "type": "object",
+      "description": "The instance now. Every key is always there, null when the tenant's brain does not know.",
+      "required": ["engine", "tier", "health", "last_session", "backup", "support_access"],
+      "additionalProperties": false,
+      "properties": {
+        "engine": {"type": ["string", "null"], "maxLength": 40, "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+[0-9A-Za-z.+-]*$", "description": "The engine's version installed there (v0.2.0)."},
+        "tier": {"type": ["string", "null"], "maxLength": 40, "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "The base tier of its config.json (lite, default)."},
+        "health": {"enum": ["ok", "degraded", null], "description": "ok or degraded, as brain doctor's status document says it; null when it was not measured."},
+        "last_session": {"type": ["string", "null"], "format": "date", "description": "The day of the last agent session; never whose."},
+        "backup": {"type": ["string", "null"], "format": "date", "description": "The day of the last backup that succeeded."},
+        "support_access": {"type": ["integer", "null"], "minimum": 0, "description": "How many support accesses the operator was granted in the period."}
+      }
+    },
+    "metering": {
+      "type": "object",
+      "description": "The counts of one period, computed by the tenant's brain on its own ledgers. Every key is always there: null is unknown, 0 is measured.",
+      "required": ["period", "sessions", "seats", "storage_mb", "gpu_hours", "tokens", "cost_api_usd"],
+      "additionalProperties": false,
+      "properties": {
+        "period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$", "description": "The month counted (UTC). A later export of the same month replaces the earlier one: counts are totals since the month's first day, never a difference."},
+        "sessions": {"type": ["integer", "null"], "minimum": 0, "description": "The agent sessions started in the period."},
+        "seats": {"type": ["integer", "null"], "minimum": 0, "description": "The members, a number and never their names."},
+        "storage_mb": {"type": ["number", "null"], "minimum": 0, "description": "What the instance holds on disk at the time of the export."},
+        "gpu_hours": {"type": ["number", "null"], "minimum": 0, "description": "The GPU hours of the period."},
+        "tokens": {
+          "type": "object",
+          "required": ["input", "output", "cache_read", "cache_write"],
+          "additionalProperties": false,
+          "properties": {
+            "input": {"type": ["integer", "null"], "minimum": 0},
+            "output": {"type": ["integer", "null"], "minimum": 0},
+            "cache_read": {"type": ["integer", "null"], "minimum": 0},
+            "cache_write": {"type": ["integer", "null"], "minimum": 0}
+          }
+        },
+        "cost_api_usd": {"type": ["number", "null"], "minimum": 0, "description": "The period's tokens at the public API price, in US dollars: a measure, not an invoice."}
+      }
+    },
+    "alerts": {
+      "type": "array",
+      "description": "The platform alerts open when the export was written, one per code; [] when there is none.",
+      "items": {
+        "type": "object",
+        "required": ["level", "code", "since"],
+        "additionalProperties": false,
+        "properties": {
+          "level": {"enum": ["info", "warn", "error", "critical"], "description": "The levels of the event schema's severity."},
+          "code": {"enum": ["engine-skew", "backup-stale", "instance-down", "quota-80", "quota-100", "vault-missing", "guard-tamper", "export-late"], "description": "A code of the platform's catalogue (docs/tenant-export.md, « The alert codes »); never a message, an item id, a project, a path or a member."},
+          "since": {"type": "string", "format": "date", "description": "The day it opened."}
+        }
+      }
+    }
+  }
+}
