@@ -84,7 +84,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from . import config, filelock, nightmark, paths, proctree, stateio
@@ -766,15 +766,16 @@ class Origins:
     branch: str = ""    # the branch its worktree is on, '' for a detached head
     base: str = ""      # that branch's commit
     remote: str = ""    # its origin's URL
-    config: str | None = None  # git's configuration there (:func:`_git_config`), None when it cannot be read
-    files: str | None = None   # what differs from that commit, by content (:func:`_files`), None when it cannot be read
+    config: dict | None = None  # git's configuration there (:func:`_git_config`), None when it cannot be read
+    files: dict | str = ""      # its files (:func:`_files`), or why they cannot be compared
     brief: str = ""     # its brief's sha256
     repo: str = ""      # its origin's owner/name
 
     def unwatched(self) -> str:
         """Why the night cannot tell which pull requests the lot merges, so does not run it ('' when it can)."""
         return "its worktree is on no branch, or git cannot read it" if not (self.branch and self.base) else \
-            "its worktree's status cannot be read, or a submodule or another repository is in it" if self.files is None or self.config is None else \
+            "its worktree's git configuration cannot be read" if self.config is None else \
+            self.files or "its worktree's status cannot be read" if isinstance(self.files, str) else \
             "its worktree's origin is not readable as a GitHub repo (its URL, then gh repo view)" if not self.repo else ""
 
 
@@ -795,14 +796,25 @@ def _sha(*parts: str | bytes) -> str:
     return h.hexdigest()
 
 
-def _git_config(lot: dict, runner: Runner) -> str | None:
-    """git's configuration in the lot's worktree, in one hash, but what another lot's push and gh write there for every
-    worktree of the repo: the other branches' keys, and ``remote.*.gh-resolved``. It can name programs that git status
-    runs (a filter): compared before it."""
+def _git_config(lot: dict, runner: Runner) -> dict[str, str] | None:
+    """{key: its values in one hash} of git's configuration in the lot's worktree, but what another lot's push and gh
+    write there for every worktree of the repo: the other branches' keys, and ``remote.*.gh-resolved``. It can name
+    programs that git status runs (a filter): compared before it."""
     git = _git(lot, runner)
     said, own = git("config", "--list", "-z"), f"branch.{git('rev-parse', '--abbrev-ref', 'HEAD')}."
-    return None if said is None else _sha(*(x for x in said.split("\0") if x.startswith(own) or not (
-        x.startswith("branch.") or x.split("\n")[0].endswith(".gh-resolved"))))
+    if said is None:
+        return None
+    out: dict[str, str] = {}
+    for x in said.split("\0"):
+        key = x.split("\n")[0]
+        if x and (x.startswith(own) or not (x.startswith("branch.") or key.endswith(".gh-resolved"))):
+            out[key] = _sha(out.get(key, ""), x)   # a key can have several values, in their order
+    return out
+
+
+def _key_name(key: str) -> str:
+    """A configuration key as the digest may name it: a URL in it (``url.<base>.insteadOf``) can hold a login."""
+    return f"{key.split('.')[0]}.(a URL).{key.rsplit('.', 1)[-1]}" if "://" in key else key
 
 
 # what a session loads from its folder, ignored by git or not
@@ -810,45 +822,87 @@ LOADED = ("CLAUDE*.md", ".mcp.json", ".claude/*.json", ".claude/*.md", *(f".clau
                                                                          ("agents", "commands", "hooks", "rules", "skills")))
 
 
-def _content(f: Path) -> str:
-    """A file's contents in one hash, read in parts; its size and time when it cannot be read (a database held open)."""
-    h = hashlib.sha256()
+def _content(f: Path) -> tuple[str, str]:
+    """(a file's contents in one hash, read in parts, '' when it cannot be read: a database held open; its size and
+    time)."""
+    h, at = hashlib.sha256(), f.stat()
+    stamp = f"{at.st_size} {at.st_mtime_ns}"
     try:
         with f.open("rb") as fh:
             for part in iter(lambda: fh.read(1 << 20), b""):
                 h.update(part)
     except OSError:
-        now = f.stat()
-        return f"unread {now.st_size} {now.st_mtime_ns}"
-    return h.hexdigest()
+        return "", stamp
+    return h.hexdigest(), stamp
 
 
-def _files(lot: dict, git: Callable[..., "str | None"]) -> str | None:
-    """The worktree's files that differ from its commit, untracked and ignored ones too, with those a session loads and
-    what hides a file from git, in one hash of their contents; a folder ignored whole (a build, a virtual environment) by
-    its name alone. None when git cannot say, or when a submodule is checked out or an untracked repository is there: git
-    says nothing of their files."""
-    cwd = Path(lot["cwd"])
-    staged = git("ls-files", "-s", "-z")   # -z: a path is never quoted
-    if staged is None or any((cwd / x.split("\t", 1)[-1] / ".git").exists() for x in staged.split("\0")
-                             if x.startswith("160000 ")):
-        return None
-    status, flags = git("status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching",
-                        "--ignore-submodules=all"), git("ls-files", "-v")
-    if status is None or flags is None:
-        return None
-    entries = status.split("\0")
-    if any(x.startswith("?? ") and x.endswith("/") for x in entries):   # every file is listed, but a repository's
-        return None
-    names = {x[3:] for x in entries} | set(entries)   # a rename's old name has no status
-    found = {cwd / n for n in names if n} | {f for pattern in LOADED for f in cwd.glob(pattern)}
-    hidden = git("rev-parse", "--git-path", "info/exclude") or ""
-    said = [status, flags, staged]
-    for f in [*sorted(found), cwd / hidden]:
+def _statuses(status: str) -> dict[str, str]:
+    """{path: its two letters} of ``git status --porcelain -z``; a rename's old name, which follows it, is said with
+    the new one."""
+    out, parts = {}, iter(status.split("\0"))
+    for x in parts:
+        if x:
+            out[x[3:]] = x[:2] + (f" {next(parts, '')}" if set(x[:2]) & {"R", "C"} else "")
+    return out
+
+
+def _another_repo(top: Path, staged: dict[str, str], status: dict[str, str]) -> str:
+    """The first folder of the worktree whose files git says nothing of ('' without one): a submodule checked out, or
+    whose folder holds something though it is not; a repository git does not track; one made over tracked files."""
+    links = [n for n, how in staged.items() if how.startswith("160000 ")]
+    for n in links:
+        with contextlib.suppress(OSError):   # a gitlink whose folder is not there
+            if any((top / n).iterdir()):
+                return n
+    untracked = [n for n, how in status.items() if how == "??" and n.endswith("/")]   # every file is listed, else
+    folders = {d for n in staged if n not in links for d in PurePosixPath(n).parents} - {PurePosixPath(".")}
+    return next(iter([*untracked, *(str(d) for d in sorted(folders) if (top / d / ".git").exists())]), "")
+
+
+def _files(lot: dict, runner: Runner) -> dict[str, tuple] | str:
+    """{path: (what git says of it, its contents (:func:`_content`))} of the worktree's files, whatever folder of it is
+    the lot's: the tracked ones as git has them; those that differ from its commit, the untracked and ignored ones,
+    those a session loads and what hides a file from git by their contents too; a folder ignored whole (a build, a
+    virtual environment) by its name alone. Else why they cannot be compared."""
+    top = _git(lot, runner)("rev-parse", "--show-toplevel")
+    git = _git({"cwd": top}, runner) if top else lambda *_a: None
+    said = [git("ls-files", "-s", "-z"), git("ls-files", "-v", "-z")]   # -z: a path is never quoted
+    said.append(git("status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching",
+                    "--ignore-submodules=all") if None not in said else None)
+    if None in said:
+        return "its worktree's status cannot be read"
+    root, cwd, staged = Path(top).resolve(), Path(lot["cwd"]).resolve(), {}
+    for x in filter(None, said[0].split("\0")):   # several lines for a file in conflict
+        how, _tab, name = x.partition("\t")
+        staged[name] = f"{staged[name]}, {how}" if name in staged else how
+    flags = {x[2:]: x[0] for x in said[1].split("\0") if x}
+    status = _statuses(said[2])
+    inner = _another_repo(root, staged, status)
+    if inner:
+        return f"a submodule or another repository is in its worktree ({inner}): git says nothing of its files"
+    folders = {root, *(d for d in (cwd, *cwd.parents) if root in d.parents)}
+    loaded = {f for d in folders for pattern in LOADED for f in d.glob(pattern)}
+    hidden = git("rev-parse", "--git-path", "info/exclude")
+    read = {n: root / n for n in status} | {f.relative_to(root).as_posix(): f for f in loaded} | (
+        {".git/info/exclude": root / hidden} if hidden else {})
+    out = {n: (staged.get(n, ""), flags.get(n, ""), status.get(n, ""), None) for n in {*staged, *flags, *status, *read}}
+    for n, f in read.items():
         with contextlib.suppress(OSError, ValueError):
             if f.is_file():
-                said += [str(f), _content(f)]
-    return _sha(*said)
+                out[n] = (*out[n][:3], _content(f))
+    return out
+
+
+def _same_file(a: tuple | None, b: tuple | None) -> bool:
+    """Whether a file is the same at two readings: by its contents, by its size and time when either could not read it."""
+    if a is None or b is None or a[:3] != b[:3] or None in (a[3], b[3]):
+        return a == b
+    return a[3][0] == b[3][0] if a[3][0] and b[3][0] else a[3][1] == b[3][1]
+
+
+def _some(names: list[str]) -> str:
+    """The first few names, for the digest."""
+    return ", ".join(sorted(names)[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
 
 def _origins(lot: dict, runner: Runner) -> Origins:
@@ -861,7 +915,7 @@ def _origins(lot: dict, runner: Runner) -> Origins:
         brief = ""
     return Origins("" if branch == "HEAD" else branch, git("rev-parse", "HEAD") or "",
                    git("remote", "get-url", "origin") or "",
-                   _git_config(lot, runner), _files(lot, git), brief)
+                   _git_config(lot, runner), _files(lot, runner), brief)
 
 
 def read_origins(lots: list[dict], runner: Runner = default_runner) -> dict[str, Origins]:
@@ -875,8 +929,10 @@ def read_origins(lots: list[dict], runner: Runner = default_runner) -> dict[str,
         o = _origins(lot, runner)
         repo = public.repo_slug(o.remote)
         if o.remote and not repo:
-            v = runner(["gh", "repo", "view", "--json", "nameWithOwner"], Path(lot["cwd"]), 60)
-            repo = str(_json_result(v.out).get("nameWithOwner") or "") if v.rc == 0 else ""
+            v = runner(["gh", "repo", "view", "--json", "nameWithOwner,url"], Path(lot["cwd"]), 60)
+            named = _json_result(v.out) if v.rc == 0 else {}
+            # another host's repo (GitHub Enterprise) would be asked about on github.com, under the same name
+            repo = str(named.get("nameWithOwner") or "") if str(named.get("url")).startswith("https://github.com/") else ""
             # gh names the folder's default repo, an upstream before origin: only origin's own is the lot's
             if not re.search(rf"[:/]{re.escape(repo)}(?:\.git)?/?$", o.remote, re.I):
                 repo = ""
@@ -889,13 +945,28 @@ def _not_as_queued(lot: dict, then: Origins | None, runner: Runner) -> str:
     on ('' when it runs)."""
     if then is None:
         return "not ready when the night began, made ready since: the next night runs it"
-    if _git_config(lot, runner) != then.config:   # first: another git command could run what it names
-        return "its git configuration changed since the night began: look at it before another night"
+    config = _git_config(lot, runner)
+    if config != then.config:   # first: another git command could run what it names
+        was, is_ = then.config or {}, config or {}
+        keys = [_key_name(k) for k in {*was, *is_} if was.get(k) != is_.get(k)]
+        return f"its git configuration changed since the night began ({_some(keys)}): look at it before another night"
     now = dataclasses.replace(_origins(lot, runner), repo=then.repo)
     if now.brief != then.brief:
         return "its brief changed since the night began: read it before another night"
-    return then.unwatched() or ("" if now == then else "its worktree changed since the night began (its branch, its "
-                                "commit, its files or its origin): look at it before another night")
+    return then.unwatched() or _moved(then, now)
+
+
+def _moved(then: Origins, now: Origins) -> str:
+    """What of a lot's worktree changed since the night began, as the digest says it ('' when nothing did)."""
+    what = [f"its {said}" for name, said in (("branch", "branch"), ("base", "commit"), ("remote", "origin"))
+            if getattr(then, name) != getattr(now, name)]
+    if isinstance(now.files, str):
+        what.append(now.files)
+    else:
+        names = [n for n in {*then.files, *now.files} if not _same_file(then.files.get(n), now.files.get(n))]
+        what += [_some(names)] if names else []
+    return f"its worktree changed since the night began ({'; '.join(what)}): look at it before another night" \
+        if what else ""
 
 
 def run_lot(lot: dict, st: dict, path: str, out_dir: Path, runner: Runner = default_runner,
@@ -1071,14 +1142,17 @@ def run(st: dict, *, runner: Runner = default_runner, quota: Callable[[], dict] 
     since = _since(d["started"])
 
     def ask(lr: LotRun, rec: dict, bound: float = 120) -> str:
-        """GitHub asked about the branch of every lot that ran, this one the last: a merge can land long after its lot
+        """GitHub asked about the branch of every lot that ran, this one's first: a merge can land long after its lot
         (auto-merge, a later lot's session). Why the night stops, '' when it does not."""
         watched[:] = [*(x for x in watched if x[0] is not lr), (lr, rec)]
         said = []
-        for one, row in watched:
-            why, answered = _merges_of(one, st, since, [r for _lr, r in watched], row, runner, bound)
+        # its branch first; lots that share it stay in the night's order, so that a merge is the first one's
+        order = sorted(watched, key=lambda x: (x[0].repo, x[0].branch) != (lr.repo, lr.branch))
+        for i, (one, row) in enumerate(order, 1):
+            why, answered = _merges_of(one, st, (since, d["started"]), [r for _lr, r in watched], row, runner, bound)
             said += [f"{one.id}: {why}"] if why else []
             if not answered:   # nor would it for the next
+                said += [f"not asked again after that: {', '.join(x.id for x, _row in order[i:])}"] if order[i:] else []
                 break
         return "; ".join(said)
 
@@ -1150,10 +1224,10 @@ def _since(started: str) -> str:
     return started
 
 
-def _merges_of(lr: LotRun, st: dict, since: str, rows: list[dict], rec: dict, runner: Runner,
+def _merges_of(lr: LotRun, st: dict, since: tuple[str, str], rows: list[dict], rec: dict, runner: Runner,
                bound: float) -> tuple[str, bool]:
     """The lot's row ``rec`` rewritten with what GitHub says of the pull requests of its branch (brain.nightgate.watch),
-    whatever its result says and however it ended: those merged since ``since`` that no row of the night (``rows``) has
+    whatever its result says and however it ended: those merged since ``since`` (that time, then this night's start) that no row of the night (``rows``) has
     as merged, and the open ones whose auto-merge is armed. (Why the night stops for them, '' when it does not; whether
     GitHub answered)."""
     from . import nightgate
@@ -1302,8 +1376,9 @@ def summary(d: dict) -> dict:
     lots = d.get("lots") or []
     gates = [g for r in lots for g in r.get("gate") or []]
     by_lot = [g for g in gates if g.get("lot_merged")]
+    seen = {(str(g.get("repo")).lower(), g.get("number")) for g in gates}   # a lot's PR can be in another's row
     ungated = [{**p, "lot": r.get("id"), "lot_state": r.get("state")} for r in lots for p in r.get("prs") or []
-               if not any((g.get("repo"), g.get("number")) == (p.get("repo"), p.get("number")) for g in r.get("gate") or [])]
+               if (str(p.get("repo")).lower(), p.get("number")) not in seen]
     others = [g for g in _states(gates, "merged") if str(g.get("why") or "").startswith(MERGED_ELSEWHERE)]
     return {"merged": [g for g in _states(gates, "merged") if not g.get("lot_merged") and g not in others],
             "lot_merged": by_lot, "merged_elsewhere": others,

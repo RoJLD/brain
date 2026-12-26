@@ -564,3 +564,44 @@ def test_a_decisions_title_is_kept_whole_and_reads_back(tmp_path):
     stubs = decision_stubs(nx.DiGraph(), tmp_path)
     assert [s["title"] for s in stubs] == [title] and len(title) > 120
     assert yaml.safe_load(render_stubs(stubs))[0]["title"] == title.replace('"', "'")
+
+
+def _log(repo, *titles):
+    (repo / "notes").mkdir(parents=True, exist_ok=True)
+    (repo / "notes" / "decisions.md").write_text(
+        "".join(f"## 2026-01-0{i} — {t}\n\ntext\n\n" for i, t in enumerate(titles, 1)), encoding="utf-8"
+    )
+
+
+def _decisions(tmp_path, schema: str, edges: str):
+    store = _store(tmp_path, edges_yaml="[]\n\n# --- auto-derived (research_graph sync) ---\n- {}\n")
+    (store / "schema.yaml").write_text(schema, encoding="utf-8")
+    (store / "edges").mkdir()
+    (store / "edges" / "work.yaml").write_text(edges, encoding="utf-8")
+    _log(tmp_path / "repo", "An old way", "A new way", "Another one")
+    return {n["id"]: n["status"] for n in derive(store, tmp_path / "repo")["decisions"]}
+
+
+_REVERSED = "- {from: adr-2026-01-02-a-new-way, to: adr-2026-01-01-an-old-way, type: supersedes}\n"
+_ADR_SCHEMA = "node_types: [ADR]\nedge_types: [supersedes]\nstatuses: [active, retired, superseded]\n"
+
+
+def test_a_decision_a_later_one_supersedes_is_no_longer_active(tmp_path):
+    got = _decisions(tmp_path, _ADR_SCHEMA + "status_by_type: {ADR: [active, superseded]}\n", _REVERSED)
+    assert got == {
+        "adr-2026-01-01-an-old-way": "superseded",
+        "adr-2026-01-02-a-new-way": "active",
+        "adr-2026-01-03-another-one": "active",
+    }
+
+
+def test_a_superseded_decision_takes_the_word_its_store_allows(tmp_path):
+    for n, (words, want) in enumerate([("[active, retired]", "retired"), ("[active]", "active")]):
+        schema = _ADR_SCHEMA + f"status_by_type: {{ADR: {words}}}\n"
+        got = _decisions(tmp_path / str(n), schema, _REVERSED)
+        assert got["adr-2026-01-01-an-old-way"] == want
+
+
+def test_an_edge_of_another_type_supersedes_nothing(tmp_path):
+    got = _decisions(tmp_path, _ADR_SCHEMA, _REVERSED.replace("supersedes", "refines"))
+    assert set(got.values()) == {"active"}

@@ -111,7 +111,7 @@ def _ids(store: Path) -> set[str]:
 
 def edges(store: Path) -> list[dict]:
     """Every edge of ``store`` as research_graph loads them (``edges.yaml``, ``edges/*.yaml``, generated ones too)."""
-    files = [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]
+    files = [store / "edges.yaml", *graph.listing(store / "edges", "*.yaml")]
     out = []
     for f in files:
         try:

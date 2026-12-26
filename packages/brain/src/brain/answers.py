@@ -66,6 +66,7 @@ from . import faults, paths, secretscan, timing
 
 ASKED, CAPTURED, RECORDED = "asked", "answer", "answer-recorded"
 MARK_RE = re.compile(r"\s*\((?:recommandée?|recommended)\)\s*$", re.I)
+MARKED_RE = re.compile(r"\A\s*\((?:recommandée?|recommended)\)|\((?:recommandée?|recommended)\)[.\s]*\Z", re.I)
 ID_SUFFIX_RE = re.compile(r"\s*\((ddr-[a-z0-9-]+)\)\s*$")
 # The question tool's placeholder for a question the owner did not answer (they sent a message instead), as Claude
 # Code returns it: "[User did not answer this question — they sent a message instead. ...]".

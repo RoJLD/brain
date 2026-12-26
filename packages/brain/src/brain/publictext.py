@@ -22,9 +22,10 @@ heredocs, its files as its earlier commands leave them. What the model does not 
 refusal says so.
 
 Each text passes the line checks of ``brain check --public`` (brain.public.scan_lines: the denied terms, the owner's
-name among them from ``identity.owner`` by brain.denylist, e-mail addresses, home folders, secrets, and in a git message
-the personal graph's ids: a pull request's text may name them, its ``Contract:`` lines have to), a literal ``\\n``,
-``\\t`` or ``\\r`` (PowerShell's `` `n``) read as white space too; the command itself never: a path in it may name a
+name among them from ``identity.owner`` by brain.denylist, e-mail addresses, home folders, secrets, and the personal
+graph's ids and titles, the ``Contract:`` line of a gh text free to name its ADR's id); a text of gh is also compared
+with the private repos of this machine (public.copied), as the check before the push compares it. A literal ``\\n``,
+``\\t`` or ``\\r`` (PowerShell's `` `n``) is read as white space too; the command itself never is: a path in it may name a
 private repo.
 
 Not read here, and left to the checks above: a message typed in an editor, one ``-C`` or ``--fixup`` takes from another
@@ -46,6 +47,8 @@ from __future__ import annotations
 import functools
 import os
 import re
+from dataclasses import replace
+from pathlib import Path
 from typing import NamedTuple
 
 from . import config, guards, public
@@ -166,8 +169,8 @@ class Text(NamedTuple):
 class _Written(Call):
     """A call and the texts its git and gh commands write (``found``)."""
 
-    def __init__(self, cwd: str):
-        super().__init__(cwd)
+    def __init__(self, cwd: str, dash: bool = False):
+        super().__init__(cwd, dash)
         self.found: list[Text] = []
 
     def _note(self, run: list[str], folder: str, stdin: str, words: list[str]) -> None:
@@ -261,13 +264,29 @@ _LITERAL_SPACE = re.compile(r"\\[ntr]|`[ntr]")
 _LONG_WORD = re.compile(r"\S{500}(?=\S)")
 
 
-def _findings(text: str, rules) -> list[str]:
+def _findings(text: str, rules, gh: bool = False) -> list[str]:
     """The findings of a text, also read with its literal \\n, \\t, \\r (`n, `t, `r) as white space: a term glued to one
-    (\\nName) is the term."""
+    (\\nName) is the term. ``gh``: a pull request's text, whose ``Contract:`` line may name its ADR's id
+    (public.scan_pr)."""
     text = _LONG_WORD.sub(lambda m: f"{m[0]} {m[0][-60:]}", MARK.sub(" ", text))
+    if gh:
+        lines = _LITERAL_SPACE.sub(lambda m: "\n" if m[0][1] == "n" else " ", text)
+        found = public.scan_pr("<text>", enumerate(lines.splitlines(), 1), rules)
+        plain = replace(rules, graph=None, drafts=None)
+        return [f.text() for f in found + (public.scan_lines("<text>", enumerate(text.splitlines(), 1), plain)
+                                           if lines != text else [])]
     spaced = _LITERAL_SPACE.sub(" ", text)
     return [f.text() for t in dict.fromkeys((text, spaced))
             for f in public.scan_lines("<text>", enumerate(t.splitlines(), 1), rules)]
+
+
+def _copied(texts: tuple[str, ...], rules, cfg, slug: str, folder: str) -> list[str]:
+    """The passages of a private repo of this machine that ``texts``, a pull request's, hold (public.copied): refused
+    before they are sent, a pull request being public, its history of edits too, once it is."""
+    from . import privatecopy, publishednames
+    top = Path(folder) if folder and _slug(folder) == slug else dict(publishednames.checkouts(cfg)).get(slug)
+    passages = [privatecopy.Passage("<text>", tuple(enumerate(MARK.sub(" ", t).splitlines(), 1))) for t in texts]
+    return [f.text() for f in public.copied(passages, rules, cfg, slug, top, "origin")[0]]
 
 
 def _slug(folder: str) -> str:
@@ -289,14 +308,12 @@ def _public(call: _Written, text: Text, cfg, pushed) -> list[str]:
 
 
 def _refusal(call: _Written, text: Text, slug: str, scan) -> str | None:
-    """The refusal of ``text`` for the public repo ``slug``, or None. ``scan``: (a text, the slug whose graph ids it may
-    not name) -> its findings."""
-    # a pull request's Contract: line names the private ADR it must (brain.contracts): as brain merge-ready, no graph id
-    # is read in a text of gh
-    ids = slug if text.what.startswith("git ") else ""
-    found, where, also = dict.fromkeys(f for t in text.texts for f in scan(t, ids)), "its text holds", ""
+    """The refusal of ``text`` for the public repo ``slug``, or None. ``scan``: (the texts, whether gh's, the slug) ->
+    their findings."""
+    gh = text.what.startswith("gh ")
+    found, where, also = scan(tuple(text.texts), gh, slug), "its text holds", ""
     if not found:
-        found = dict.fromkeys(f for t in text.texts for s in call.maybe(t) for f in scan(s, ids))
+        found = scan(tuple(dict.fromkeys(s for t in text.texts for s in call.maybe(t))), gh, slug)
         where = ("where its text comes from cannot be read, it may be a heredoc of the call or another text the call "
                  "gives a program, and one holds")
         also = ". If a command of this call takes it out, run that command first, in a call of its own"
@@ -316,11 +333,26 @@ def check(cmds, powershell: bool = False, command: str = "", cfg=None, cwd: str 
     cfg = cfg if cfg is not None else config.load()
     if not config.message_guard(cfg) or not public.public_repos(cfg):
         return None
-    call = _Written(cwd or (cmds[0][1] if cmds else os.getcwd()))
-    call.run(CONTROL.sub("", command.encode("utf-8", "replace").decode("utf-8")), powershell)
+    calls, folder = [], cwd or (cmds[0][1] if cmds else os.getcwd())
+    for dash in (False, True):   # an apostrophe in "${N:-it's}": bash pairs it, dash does not, and sh may be either
+        if not dash or calls[0].forked:
+            calls.append(_Written(folder, dash))
+            calls[-1].run(CONTROL.sub("", command.encode("utf-8", "replace").decode("utf-8")), powershell)
     pushed, rules_of = functools.cache(_slug), functools.cache(lambda slug: public.rules(cfg, slug))
-    scan = functools.cache(lambda text, slug: _findings(text, rules_of(slug)))
-    for text in call.found:
+
+    @functools.cache
+    def drafted(slug):   # with the ADRs not merged or not pulled yet: read for a text of gh alone
+        r = replace(rules_of(slug))
+        public.with_drafts(r, cfg, [], True)
+        return r
+
+    @functools.cache
+    def scan(texts, gh, slug):
+        rules = (drafted if gh else rules_of)(slug)
+        found = dict.fromkeys(f for t in texts for f in _findings(t, rules, gh))
+        return found or (dict.fromkeys(_copied(texts, rules, cfg, slug, folder)) if gh and any(texts) else {})
+
+    for call, text in ((c, t) for c in calls for t in c.found):
         for slug in _public(call, text, cfg, pushed) if any(text.texts) else ():
             if refusal := _refusal(call, text, slug, scan):
                 return refusal

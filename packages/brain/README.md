@@ -132,8 +132,8 @@ How it moves depends on the brain (COMPAT-5):
   step, so the plan moves the pin itself: it writes the new tag into `engine.pin` (the file's other keys, their order
   and its indent kept), commits `config.json` alone in the brain's repo (« brain update: engine.pin vX -> vY »), then
   runs `brain sync` with the new engine. When the brain's venv already holds the latest tag and the pin lags it (an
-  update made before this), the plan moves the pin alone. It never moves the pin backwards, nor to or from a pin that
-  is not a release tag, nor for an editable install; a `config.json` with changes not committed or not tracked, a
+  update made before this), the plan moves the pin alone. It moves the pin backwards only with `--to`
+  (below), and never to or from a pin that is not a release tag, nor for an editable install; a `config.json` with changes not committed or not tracked, a
   brain that is not a git repo or is on a detached HEAD, is left as it is and the plan says what to do by hand. The
   commit lands on the brain's current branch, never pushed. The plan's `--json` says so in
   `pin.move`: `"write"`.
@@ -159,6 +159,15 @@ if one fails, the link goes back to the previous slot. The first such update fin
 it stays the way back. Three slots are kept (the active one and the previous one always). A venv whose `pyvenv.cfg`
 names no base interpreter is updated in place, as before. The installer is unchanged: it installs into
 `<BRAIN_HOME>/venv`, the active slot.
+
+**Back to a version kept** (`brain.goback`): `brain update --to vX.Y.Z` switches this machine to a version still in its
+slots, the way back after an update that went wrong (or forward again); it downloads nothing, and `brain update --check`
+names the versions kept. That version is first asked, from its slot, whether it reads this brain and this machine's
+files (`brain migrate --plan`, then `brain check`): a file written in a newer format, or an error the running engine
+does not find too, refuses the switch, and the plan names it. Then the update's own steps: the health gate, the link,
+the watchdog, and the pin with its commit and `brain sync` (by a reviewed PR for a brain with its installer; one that
+cannot be committed now refuses the whole plan). `--check`, `--yes` and `--json` mean the same, and it is the owner's
+gesture too. What the later versions fixed is lost until the next `brain update`, which offers the latest again.
 
 Before the install, the plan verifies the tag's signature (since 0.3.2, STD-3): `git verify-tag` against the
 `releaser` keys of the brain's `members.yaml` (else `allowed_signers`, the file generated from them); after the
@@ -1601,7 +1610,8 @@ two projects putting the same command to the owner on one day (the guard's « Ad
 refuses. A name that would be ambiguous, the start of another registered name or started by one (`lab` and
 `lab-notes`: « Notes: x » asked in the one and « x » in the other would read alike), gets the name and a short hash
 of it (`lab-3953f9`); a folder outside the registry, whose name two folders may share, its name and a short hash of
-its path. `--slug S` names the id as given (`ddr-<date>-S`). The ids written before are kept as they are: a DDR is an
+its path. `--slug S` names the id as given (`ddr-<date>-S`). `brain decision ask` and `brain record ddr --title` build theirs the
+same way. The ids written before are kept as they are: a DDR is an
 append-only record (`wi-brain-guard-ddr-id-scope`).
 
 The views name the owner by `identity.display_name` (else `identity.owner`): the queue's title is « Ada's queue », or
@@ -3536,8 +3546,26 @@ projects with a repo named as the public repo, whose items, features, specs and 
 its CHANGELOG, its docstrings, FEATURES.md); and an ADR's title of 4 words or more, matched on its first 8 words
 whatever the case and the punctuation (a title quoted whole, or cut where a view truncates it). An id no store holds
 passes (a test's invented `adr-2026-01-01-x`), as does a file under `public.allow`. A store that does not load is said
-in the check's notes, its ids unchecked. The ids are not part of the stamp's key: a new item every few minutes would
+in the check's notes, its ids unchecked. The PR's title and body are read too, against the ADRs not merged or not
+pulled here as well, by this check and by `brain merge-ready` (`wi-brain-public-check-pr-text-graph`): a `Contract:`
+line may name its ADR's id, never its title. The ids are not part of the stamp's key: a new item every few minutes would
 void every stamp, and a line checked before an id existed cannot hold it.
+
+**A node of the private scope tree** (`wi-brain-public-scope-tree-copy`, brain.privatetree). The same `graph` check
+refuses a line that copies a node of `scopes.yaml` or `projects.yaml`: its id with its own title, parent or class
+floor, written as data on one line in any order, or as a YAML block. An id alone, often a common word, passes, as do
+the engine's default spheres, a public name and a line that carries `public-check:allow`. A fixture invents its tree.
+
+**A line published already** (`wi-brain-public-check-published-history`). In an append-only file (a journal, a decision
+log, a graph's nodes and edges) a denied term passes on a line that the remote's default branch holds word for word: a
+new line that names it is still refused, and a note counts those that pass. A finding whose file has its
+`public.allow` entry in another worktree of the brain, or merged there and not pulled, gets a note that says so
+(`wi-brain-public-allow-order`): merge that PR first.
+
+**A private name that is a common word** (`wi-brain-private-name-common-word-warn`, brain.publishednames). `brain
+project add` and `brain check --all` warn when a project's name, alias or repo is a word of the engine (a typology, a
+template), or stands already in a public repo that is on this machine, with the count and the first places: it is a
+denied term from the day the entry merges. Rename the project, or name it under `public.public_names`.
 
 **The changelog fragments against the records' ADRs** (`wi-brain-fragment-adr-title-lint`, brain.fragmenttitles). A
 fragment (`packages/brain/changes/<item>.md`) tends to restate its item's decision, and so its ADR's title; written in
@@ -3575,7 +3603,9 @@ send it through that project's routes, and is never sent.
 personal brain's own text, its rules (`config.json` `rules`) and its notes (the Markdown under `memory`), by windows of
 8 words, lowercased, so case, punctuation and line breaks hide nothing: a sentence copied from a rule or a note is a
 `text` finding (the file, its line, the source), even when it names no denied term. A file under `public.allow` is not
-read. It runs before each tag (docs/release.md, « 3. The tag »), never stamps, and its findings are not part of the
+read. A passage that the repo's last release holds already passes, and the note counts and places it: public since then,
+it is a note that quotes the repo (`wi-brain-private-text-engine-quotes`); one that no release holds is refused, a
+quote or not. It runs before each tag (docs/release.md, « 3. The tag »), never stamps, and its findings are not part of the
 push guard's stamp. The push guard runs the same comparison as advice on each push to a public repo that it lets
 through (wi-brain-private-text-prepush): the lines the push's commits add that the remote has not, compared with this
 machine's rules and notes, each passage named by file, line and source (never its text) in the session's context, so
@@ -3587,9 +3617,11 @@ every commit of HEAD beyond the remote's default branch as last fetched, those a
 the branch's next push too: a commit on top never clears it, the branch is made again without it. Two clones give no
 range, so nothing is stamped and the check exits 1. A shallow one, whose history is cut: `git fetch --unshallow`. One
 where the remote's default branch is unknown (a clone or a fetch of one branch): `git remote set-branches --add origin
-main && git fetch origin`; for a default branch that is not `main`, its name there, then `git remote set-head origin
---auto`. After the remote renames its default branch, `origin/HEAD` still names the old one, so the check reads more
-commits than the branch's own, never fewer: `git fetch --prune origin && git remote set-head origin --auto`.
+<default branch> && git fetch origin` (`git ls-remote --symref origin HEAD` says its name), then, when it is not
+`main`, `git remote set-head origin --auto`. A name the remote does not have makes each later fetch fail: `git remote
+set-branches origin <the branches you want>`, without `--add`, writes the list again. After the remote renames its default branch, `origin/HEAD` still names the old
+one, so the check reads more commits than the branch's own, never fewer: `git fetch --prune origin && git remote
+set-head origin --auto`.
 
 **The text of a private repo, and every machine's name** (`wi-brain-public-check-host-and-private-text`,
 brain.privatecopy). `brain check --public --history` also compares what those commits add, their messages and the

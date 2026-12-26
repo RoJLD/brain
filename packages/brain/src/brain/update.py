@@ -53,6 +53,8 @@ The plan also says the migrations this engine's ``brain migrate`` would apply on
 brain.migrate, wi-brain-migrate), and after an install the line to run the new engine's ``brain migrate --plan``;
 it applies none.
 
+The versions before stay in their slots: ``brain update --to vX.Y.Z`` goes back to one (brain.goback).
+
 :func:`apply` runs it: only from ``brain update --yes``, the terminal's yes or the cockpit's confirmation (which runs
 ``brain update --yes`` in a window), the owner's gesture; never from a Claude Code session's shell, never on its own.
 """
@@ -446,7 +448,7 @@ def plan(info: dict, root: Path | None = None, *, read_changelog=None, verify=No
     out["spec"] = spec(repo, out["tag"], out["extras"])
     pair = launcher(py)
     out["launcher"] = [str(pair[0]), str(pair[1])] if pair else None
-    out["stamps"] = _stamps_root(root)
+    out["stamps"] = stamps_root(root)
     _plan_slot(out, py, root)
     return out
 
@@ -492,7 +494,7 @@ def _plan_slot(out: dict, py: Path, root: Path | None) -> None:
     out["root"] = str(cfg.root) if cfg.file else None
 
 
-def _stamps_root(root: Path | None) -> str | None:
+def stamps_root(root: Path | None) -> str | None:
     """The brain's root when its config.json lists public repos (wi-brain-public-stamp-refresh): after the install,
     the new engine re-checks their local checkouts (brain check --public --refresh), so that no stamp of the old engine
     is left for the push guard to refuse; None otherwise."""
@@ -585,17 +587,7 @@ def lines(p: dict) -> list[str]:
             steps.append(f"stamps   brain check --public --refresh by brain {p['tag']}: each local checkout of a "
                          "public repo re-checked and stamped for the push guard (one with uncommitted work skipped, "
                          "named)")
-    if pin_writes(p):
-        pin = p["pin"]
-        where = Path(pin["file"]).parent
-        steps.append(f"pin      {Path(pin['file']).name} engine.pin {pin['from']} -> {pin['to']}: written and committed "
-                     f"in {where} (this brain declares no installer of its own: no pin PR to review)")
-        steps.append(f"sync     brain sync in {where}, with {pin['to']} (the plugin's hooks and views)")
-    elif p.get("pin"):
-        pin = p["pin"]
-        steps.append(f"pin      {Path(pin['file']).name} engine.pin {pin['from']} -> {pin['to']}: move it by a reviewed "
-                     f"PR in {Path(pin['file']).parent} (shown, not done here; until it merges, the installer's next "
-                     f"-Apply installs {pin['from']} back)")
+    steps += pin_lines(p)
     if p.get("spec"):
         steps.append(f"restart  brain tui and the sessions, to run {p['tag']}")
         steps.append(f"migrate  then brain migrate --plan, run by {p['tag']}: the steps its formats need (brain update "
@@ -605,7 +597,24 @@ def lines(p: dict) -> list[str]:
                 if runs(p) else "To do by hand:", *(f"  {s}" for s in steps)]
     if p.get("blocked") and newer:
         out += ["", f"Not applicable here: {p['blocked']}"]
+    if p.get("kept"):
+        out += ["", f"Kept on this machine: {', '.join(p['kept'])} (brain update --to {p['kept'][0]} switches to it, "
+                    "with no download)"]
     return out + migration_lines(p)
+
+
+def pin_lines(p: dict) -> list[str]:
+    """The plan's lines on the pin (none: it does not move)."""
+    if not p.get("pin"):
+        return []
+    pin = p["pin"]
+    name, where = Path(pin["file"]).name, Path(pin["file"]).parent
+    if pin_writes(p):
+        return [f"pin      {name} engine.pin {pin['from']} -> {pin['to']}: written and committed in {where} (this "
+                "brain declares no installer of its own: no pin PR to review)",
+                f"sync     brain sync in {where}, with {pin['to']} (the plugin's hooks and views)"]
+    return [f"pin      {name} engine.pin {pin['from']} -> {pin['to']}: move it by a reviewed PR in {where} (shown, not "
+            f"done here; until it merges, the installer's next -Apply installs {pin['from']} back)"]
 
 
 def migration_lines(p: dict) -> list[str]:
@@ -703,7 +712,7 @@ def move_pin(p: dict, runner=subprocess.run) -> tuple[int, list[str]]:
     file = Path(pin["file"])
     root = file.parent
     hand = f"move {file.name} engine.pin {pin['from']} -> {pin['to']} and commit it, then brain sync"
-    branch, why = _pin_branch(root, file.name, runner)
+    branch, why = pin_branch(root, file.name, runner)
     if why:
         return 1, [f"pin      {why}: nothing written; {hand}"]
     try:
@@ -751,7 +760,7 @@ def _left_by_sync(root: Path, before: set[str] | None, runner) -> list[str]:
             "(git status and git diff show them)"]
 
 
-def _pin_branch(root: Path, name: str, runner) -> tuple[str, str]:
+def pin_branch(root: Path, name: str, runner) -> tuple[str, str]:
     """(the brain's branch, '') when the pin may be written and committed there; else ('', why not)."""
     if _git(root, "rev-parse", "--show-toplevel", runner=runner).returncode != 0:
         return "", f"{root} is not a git repo (or git cannot run)"
@@ -863,20 +872,31 @@ def _blue_green(p: dict, runner) -> tuple[bool, list[str]]:
                                                                                                 "python": str(new_py)})]
     if out[-1].startswith("refused"):
         return True, [*out, f"kept     brain {was}: nothing switched"]
-    bad = slots.smoke(new_py, version, Path(p["root"]) if p.get("root") else None, runner)
+    failed, said, before = switch_in(p, dest, version, runner)
+    return failed, [*out, *said, *([] if failed else slots.prune([before]))]
+
+
+def switch_in(p: dict, dest: Path, version: str, runner) -> tuple[bool, list[str], Path | None]:
+    """The slot ``dest``, whose engine is ``version``, made the active one: its health gate, the switch, the watchdog,
+    and back to the slot before when that fails (brain update's install, and brain.goback's way back). (failed, lines,
+    the slot that was active)."""
+    from . import slots
+
+    was = p["installed"]
+    bad = slots.smoke(slots.python_of(dest), version, Path(p["root"]) if p.get("root") else None, runner)
     if bad:
-        return True, [*out, *bad, f"kept     brain {was}: not switched; {dest} is left as it is, for a look"]
+        return True, [*bad, f"kept     brain {was}: not switched; {dest} is left as it is, for a look"], None
     try:
         before = slots.switch(dest, aside_for=f"v{was}")
     except OSError as exc:
-        return True, [*out, f"switch   refused ({exc}): brain {was} still runs; close the cockpit and try again"]
-    out.append(f"switched {slots.active_path()} -> {dest}" + (f" (was {before})" if before else ""))
+        return True, [f"switch   refused ({exc}): brain {was} still runs; close the cockpit and try again"], None
+    out = [f"switched {slots.active_path()} -> {dest}" + (f" (was {before})" if before else "")]
     # the launcher on the PATH is left: the installer's runs <BRAIN_HOME>/venv's Python, so it follows the link (a
     # slot's own launcher would tie sys.executable, and the schedules it installs, to a slot a prune removes later)
     bad = slots.watch(version, Path(p["launcher"][1]) if p.get("launcher") else None, runner)
     if bad:
-        return True, [*out, *bad, *_switch_back(p, before)]
-    return False, [*out, *slots.prune([before])]
+        return True, [*out, *bad, *_switch_back(p, before)], before
+    return False, out, before
 
 
 def _switch_back(p: dict, before: Path | None) -> list[str]:
@@ -905,8 +925,13 @@ def apply(p: dict, runner=subprocess.run) -> tuple[int, list[str]]:
     failed, out = (_blue_green if p.get("slot") else _in_place)(p, runner)
     if failed:
         return 1, out
-    out += _refresh_stamps(p, runner)
-    code = 0
+    code, done = after_switch(p, runner)
+    return code, out + done
+
+
+def after_switch(p: dict, runner) -> tuple[int, list[str]]:
+    """What follows the engine once it runs: the public stamps, the pin, the restart to do. (exit code, lines)."""
+    code, out = 0, _refresh_stamps(p, runner)
     if pin_writes(p):
         code, moved = move_pin(p, runner)
         out += moved
@@ -941,7 +966,10 @@ def _moved_since_verified(p: dict) -> list[str]:
 def main(root: Path | None, *, check_only: bool, yes: bool, as_json: bool, refused: str = "",
          ask=None, out=print) -> int:
     """brain update: the plan (always), then on the owner's yes (--yes, or y in a terminal) its install."""
+    from . import goback
+
     p = plan(check(root, refresh=True), root)
+    p["kept"] = [tag for tag, _ in goback.kept()]
     if as_json:
         out(json.dumps(p, ensure_ascii=False, indent=1, sort_keys=True))
     else:

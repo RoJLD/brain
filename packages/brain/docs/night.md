@@ -54,11 +54,15 @@ cannot watch).
 **One worktree a lot, on its branch, with its origin on GitHub.** Before its first session, the night reads each ready
 lot's branch, commit, origin, git configuration, brief and changed, untracked or ignored files (by their content, with
 what a session loads: `CLAUDE*.md`, `.mcp.json`, `.claude/`), in memory. An origin whose URL names no GitHub repo (an
-SSH host's alias) is named by `gh repo view`. A lot on no branch, or whose origin still names no repo, does not run: which
+SSH host's alias) is named by `gh repo view`, when that repo is on github.com. A lot on no branch, or whose origin still names no repo, does not run: which
 pull requests it merges could not be asked. Nor does a lot whose brief, worktree or git configuration changed since the night began, or that
-was made ready since: another lot's session may have done it. It stays queued, and the digest says why. So the second of
-two lots on one worktree is skipped. A lot whose worktree has a submodule checked out, or another repository that git
-does not track, does not run: git says nothing of their files. Inside a folder that git ignores whole (a virtual
+was made ready since: another lot's session may have done it. It stays queued, and the digest says why, with the
+first paths or the configuration keys that changed. A normal night can meet it too: a session that changes a setting the
+worktrees of one repo share (`git remote add`, `core.hooksPath`), or a program that writes to a log git ignores. So the second of
+two lots on one worktree is skipped. A lot whose worktree has a submodule checked out, a file in
+the folder of one that is not, or another repository (untracked, or made over tracked files) does not run: git says
+nothing of their files. The whole worktree is compared, also for a lot whose folder is inside it. A file that another
+program holds at one of the two readings is compared by its size and time. Inside a folder that git ignores whole (a virtual
 environment, a build), nothing is compared.
 
 ## The night: the run
@@ -122,12 +126,12 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
    listed apart, never as the night's.
 
    Then, however the lot ended (done, failed, stopped, crashed), GitHub is asked about the pull requests of its branch
-   (`gh pr list --head BRANCH --state all`), and again after each later lot, the last one included, for every lot that
-   ran. These are in the digest and stop the night: one merged since the night began that the lot's result does not name,
+   (`gh pr list --head BRANCH --state all`), then about those of every lot that ran before it. The first question left
+   without an answer ends them, and the stop names the lots not asked again. These are in the digest and stop the night: one merged since the night began that the lot's result does not name,
    or that is a one-way door; one merged after the gate held it; an open one whose auto-merge is armed (GitHub would merge
    it later); no answer. A merge from the lot's own branch is laid on the lot under « Merged by a lot itself », whoever
    made it: GitHub shows the account, which is the same. After a night that was killed outright, the next one asks since
-   that night's start. Not seen: a merge from another branch, unless the result names it, and one that lands once the
+   that night's start, and a merge from before its own is said so. Not seen: a merge from another branch, unless the result names it, and one that lands once the
    night has ended (threat T45).
 
 **The stops.** The first failure stops the night, the lots after it left in the queue: a session's error (`is_error`,

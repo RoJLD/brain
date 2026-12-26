@@ -81,6 +81,19 @@ def own(root: Path) -> Config | None:
     return _read(f) if f.is_file() else None
 
 
+def here(root: Path | None = None) -> Config:
+    """:func:`load`'s config, but in another checkout of that same brain (a linked worktree) the one it holds itself
+    (:func:`own`). For what is read or written in that checkout; never for a guard, whose floor is the personal
+    brain's. Another repo's config.json is never taken for a brain's."""
+    cfg = load(root)
+    if root is None or cfg.file is None or cfg.root.resolve() == Path(root).resolve():
+        return cfg
+    main = paths.main_checkout(root)
+    if main is None or main != paths.main_checkout(cfg.root):
+        return cfg
+    return own(root) or cfg
+
+
 def anchored(cfg: Config | None = None) -> Config | None:
     """The config.json found as if ``$BRAIN_CONFIG`` were unset (:func:`brain.paths.bases`), when ``$BRAIN_CONFIG``
     names another file: the guard holds the floor of both (brain.floor.effective), so that a process started with

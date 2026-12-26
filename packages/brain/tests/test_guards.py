@@ -616,6 +616,8 @@ def test_gitleaks_report_is_read(repo, monkeypatch):
     monkeypatch.setattr(guards.shutil, "which", lambda name: "gitleaks")
 
     def fake_run(args, cwd, timeout=10):
+        if args[0] == "git":   # whether the index holds a change: it does
+            return subprocess.CompletedProcess(args, 1, b"", b"")
         report = args[args.index("--report-path") + 1]
         Path(report).write_text(json.dumps([{"File": "a.env", "StartLine": 3, "RuleID": "generic-api-key"}]),
                                 encoding="utf-8")

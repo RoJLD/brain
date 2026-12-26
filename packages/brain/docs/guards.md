@@ -1071,7 +1071,8 @@ loads it, and a stale merge's generated views still pass the graph check. Two pl
 - the commit guard (check `markers`): a `git commit`, or `git merge|rebase|cherry-pick|revert|am --continue`, whose
   added lines hold one, in the staged diff, in commit `-a`'s changes, in the working tree of the paths the commit
   names (`git commit -m x PATH`, `--only`, `-i`) or in the files an earlier `git add` of the same command stages.
-  `git add -A`, `-u` or `-p` with no path stage the whole worktree, from any folder (git 2.0), and `:/` too; an
+  `git add -f` stages its ignored files too, and they are read
+  (`wi-brain-guard-public-commit-paths`). `git add -A`, `-u` or `-p` with no path stage the whole worktree, from any folder (git 2.0), and `:/` too; an
   exclusion (`':!x'`) is dropped, so more is read, never less; `-u` and `-p` stage no untracked file, so none is
   read. During a merge (`MERGE_HEAD`), a line counts only when it is new against every parent: content the merged
   branch already holds (a documented conflict in its CONTRIBUTING.md) is not the session's. A moved file adds no line
@@ -1159,7 +1160,8 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
   new, edit, comment, close, reopen), `gh release` (create or new, edit), `gh label` (create, edit: its new name too)
   or `gh repo edit` on a repo of `public.repos`: the pull request's or issue's URL when one is given, else `-R`, else
   `GH_REPO`, else the checkout's. Of `gh api`, it reads the fields `title`, `body`, `description`, `homepage`, `name`,
-  `message`, `commit_title` and `commit_message`, a nested one too (`comments[][body]`), and `--input`'s file whole, its
+  `message`, `commit_title` and `commit_message`, a nested one too (`comments[][body]`, but for a nested `name`,
+  a label's or an author's: `labels[][name]`), and `--input`'s file whole, its
   names included, for the repo its path names, and a GraphQL mutation. When the repo cannot be known (`-R "$(...)"`, a
   mutation's), the text is held to the rules of each public repo it may be. `brain check
   --public --history` reads a message only before the push, when changing it takes making the commit again, and `brain
@@ -1184,8 +1186,10 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
     it first, in a call of its own. A count or a hash (`wc`, `grep -c`, `sha256sum`) holds no text.
   - The texts of one call are read up to 4 million characters in all; past it (a variable that doubles) they cannot be
     known either.
-  - A `gh` text may name the personal graph's ids, as `brain merge-ready` lets it: a `Contract:` line has to name its
-    ADR. The owner's name needs no entry in `public.deny`: `identity.owner` gives it, unless `public.derive` leaves
+  - A `gh` text is also held to the personal graph's ids and ADR titles, those not merged or not pulled here too, a
+    `Contract:` line alone free to name its ADR by its id, and compared with the private repos of this machine (below,
+    « Text copied from a private repo »): refused before it is sent, as `brain check --public --history` and `brain
+    merge-ready` would later (`wi-brain-guard-pr-text-public`). The owner's name needs no entry in `public.deny`: `identity.owner` gives it, unless `public.derive` leaves
     `people` out.
   - Not read, and left to those two checks: a message typed in an editor, one taken from another commit (`-C`,
     `--fixup`, `--fill`), `--template` and `--recover`; what a program prints or writes from a source outside the call

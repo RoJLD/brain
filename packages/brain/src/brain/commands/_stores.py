@@ -878,6 +878,9 @@ def check_registry(root: Path | None, projs: list[projects.Project], every: bool
     from .. import denylist   # a declared private name no deny list holds (wi-brain-public-deny-derived)
     for line in denylist.check_lines(root):
         print(f"warning: {line}")
+    from .. import publishednames   # a private name that is a common word (wi-brain-private-name-common-word-warn)
+    for line in publishednames.warnings(config.load(root)):
+        print(f"warning: {line}")
     for e in errors:
         print(f"error: {e}")
     read_only = len(projects.readonly(root))

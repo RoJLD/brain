@@ -108,10 +108,10 @@ def _lot_merged(info: dict, run: LotRun, st: dict, why: str) -> dict:
                           " (no one-way door found)")}
 
 
-def watch(run: LotRun, st: dict, since: str, known: set, runner: Runner,
+def watch(run: LotRun, st: dict, since: tuple[str, str], known: set, runner: Runner,
           bound: float = 120) -> tuple[list[dict], list[dict], set[int], str]:
     """What GitHub says of the pull requests of the lot's branch: (the gate's rows of those merged since ``since``, but
-    the ``known`` ones; the rows of the open ones whose auto-merge is armed; the numbers that the lot's result does not
+    the ``known`` ones (its second time is this night's start: a merge before it is said as such); the rows of the open ones whose auto-merge is armed; the numbers that the lot's result does not
     name; why GitHub did not say, '' when it did). The repo and the branch are those read before the first session
     (threat T45): a session can merge past the rules that deny it, or have GitHub merge later, and say nothing. One from
     another branch is not seen here, only when the lot's result names it; a fork's branch of the same name is not its."""
@@ -129,6 +129,7 @@ def watch(run: LotRun, st: dict, since: str, known: set, runner: Runner,
                                f"{cut or _tail(v.err) or f'exit {v.rc}'}")
     named = {(p["repo"].lower(), p["number"]): p["repo"] for p in run.prs}   # as the result spells it
     merged, armed, unnamed = [], [], set()
+    first, began = since
     for x in found:
         key = (run.repo.lower(), x["number"])
         if x.get("isCrossRepository") is True:
@@ -138,8 +139,10 @@ def watch(run: LotRun, st: dict, since: str, known: set, runner: Runner,
             unnamed.add(x["number"])
         if x.get("state") == "OPEN" and x.get("autoMergeRequest"):
             armed.append({**row, "state": "held", "why": "its auto-merge is armed: GitHub merges it once its checks pass"})
-        elif x.get("state") == "MERGED" and key not in known and str(x.get("mergedAt") or since) >= since:   # both UTC
-            merged.append({**row, **_lot_merged(x, run, st, "merged from the lot's branch during the night, by the lot "
+        elif x.get("state") == "MERGED" and key not in known and str(x.get("mergedAt") or began) >= first:   # all UTC
+            when = "during the night" if str(x.get("mergedAt") or began) >= began else \
+                f"since the night of {first[:10]}, which was killed, and before this one"
+            merged.append({**row, **_lot_merged(x, run, st, f"merged from the lot's branch {when}, by the lot "
                                                 "or by someone else" + ("" if key in named else
                                                                         ", and its result does not name it"))})
     return merged, armed, unnamed, ""

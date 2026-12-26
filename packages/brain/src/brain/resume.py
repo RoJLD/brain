@@ -91,12 +91,12 @@ def _load_list(path: Path) -> list:
 
 
 def _nodes(store: Path) -> dict[str, dict]:
-    return {str(n["id"]): n for f in sorted((store / "nodes").glob("*.yaml")) for n in _load_list(f)
+    return {str(n["id"]): n for f in graph.listing(store / "nodes", "*.yaml") for n in _load_list(f)
             if isinstance(n, dict) and n.get("id")}
 
 
 def _edges(store: Path) -> list[dict]:
-    files = [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]
+    files = [store / "edges.yaml", *graph.listing(store / "edges", "*.yaml")]
     return [e for f in files for e in _load_list(f) if isinstance(e, dict) and e.get("from")]
 
 

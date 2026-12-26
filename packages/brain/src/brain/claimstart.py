@@ -36,7 +36,8 @@ push alone taking 5 to 7 s (wi-brain-claimstart-test-budget, brain#500).
 claims --fresh`` reads meanwhile. At the first prompt or tool call after the job is done (the tool hook, budget.sh,
 for a lot whose task is its only prompt: wi-brain-claim-outcome-posttooluse), one line: claimed; held by another
 worker (named: do not build it); or not taken (why, and the ``brain claim`` line to run): a job that could not start
-is said at once, as not taken. Nothing when claims are off or nothing was to claim.
+is said at once, as not taken; one that left no line :data:`OVERDUE` seconds after its start (killed), at the first
+prompt, or tool call that leaves the tool hook's fast path, after that. Nothing when claims are off or nothing was to claim.
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ from . import claims
 # push, fetch, fetch, push), as four of brain claim's calls (claims.GIT_TIMEOUT each). Nothing waits on it: it only
 # bounds a hung git. That take ran 40 s on a machine whose processors were all busy (2026-12-22)
 BUDGET = 4 * claims.GIT_TIMEOUT
+OVERDUE = BUDGET + 60   # seconds after which a job that left no line is said dead: its budget, and its start on a busy machine
 NOTE = "taken at the session's first prompt"
 ITEM = re.compile(r"wi-[a-z0-9]+(?:-[a-z0-9]+)*")
 SID = re.compile(r"[A-Za-z0-9._-]{1,128}")
@@ -187,6 +189,12 @@ def start(t: Target) -> str:
     except Exception as exc:   # noqa: BLE001 - said to the session, whatever stopped the spawn
         _log(t, f"its job did not start: {type(exc).__name__}: {exc}")
         return not_taken(t, f"its background job did not start: {type(exc).__name__}: {exc}")
+    try:
+        from . import midsession
+        midsession.put_claim_pending(t.session, not_taken(t, f"its background job left no answer in {OVERDUE:.0f} s; `brain "
+                                                             "claims --fresh` says whether it landed"), OVERDUE)
+    except Exception as exc:   # noqa: BLE001 - the job runs; only its silence would not be said
+        _log(t, f"its pending mark was not left: {type(exc).__name__}: {exc}")
     return (f"Brain: the claim of {t.project}/{t.item}, this session's task, is being taken in the background (claims "
             f"are on): the next prompt or tool call after its job is done says whether it was taken (seconds, a minute "
             f"or more on a loaded machine). Meanwhile `brain claims --fresh`: this session listed on {t.item}, it is "

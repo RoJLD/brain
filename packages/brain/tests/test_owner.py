@@ -434,6 +434,20 @@ def test_a_source_read_after_the_card_or_changed_since_it_was_read_is_named(brai
         True, True] and len(warnings) == 2
 
 
+def test_a_sources_day_is_its_last_commits_unless_the_file_changed_since(git_repo):
+    doc = git_repo / "doc.md"
+    doc.write_text("x\n", encoding="utf-8")
+    run_git(git_repo, "add", "doc.md")
+    run_git(git_repo, "commit", "-q", "-m", "doc")
+    committed = date.fromisoformat(run_git(git_repo, "log", "-1", "--format=%cs").strip())
+    then = 1767873600   # 2026-01-08 12:00 UTC: a checkout's file time says nothing of the text
+    os.utime(doc, (then, then))
+    assert owner._changed("doc.md#part", git_repo) == committed != date(2026, 1, 8)
+    doc.write_text("another line\n", encoding="utf-8")
+    os.utime(doc, (then, then))
+    assert owner._changed("doc.md", git_repo) == date(2026, 1, 8)   # changed, not committed: the file's own day
+
+
 def test_a_card_in_the_future_or_too_long_to_read_at_every_start_is_a_warning(brain):
     rows = "constraints:\n" + "".join(f"  - rule {chr(97 + i % 26)}\n" for i in range(owner.CARD_LINES))
     (w,) = _card(brain, rows).warnings

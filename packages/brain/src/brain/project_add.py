@@ -58,13 +58,13 @@ import json
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 import yaml
 
-from . import config, graph, knowledge, paths, projectids, projects, scopes, typologies
+from . import config, graph, knowledge, paths, projectids, projects, publishednames, scopes, typologies
 
 NAME = projectids.ID   # an id of the tree: kebab-case from a letter, 2 to 40 characters (never read as a number)
 # the name 0.5.1 took, and this one takes unless config.json projects.ids_strict: kebab-case from a letter, any length
@@ -95,6 +95,7 @@ class Plan:
     notes: knowledge.Step | None = None   # its map there: write, or keep when there
     notes_why: str = ""               # why no map is planned
     who: str = ""                     # qualification 5: who works on it, as the plan says it
+    common: list[str] = field(default_factory=list)   # the warnings on a name that is a common word (publishednames)
 
     def text(self) -> str:
         return block(self.name, self.entry)
@@ -435,7 +436,8 @@ def plan(args, registry: Path) -> Plan:
         terms = checked(registry, args.name, entry, cfg)
     home, step, why = notes_step(args, cfg, registry)
     return Plan(args.name, registry, entry, init, tracked_folder(args.name) if getattr(args, "tracked", False) else "",
-                terms, home, step, why, who_of(args))
+                terms, home, step, why, who_of(args),
+                common=publishednames.warnings(cfg, [args.name, *projectids.other_names(entry), *(terms or [])]))
 
 
 def standards_stage(stage: str | None, cat: typologies.Catalog) -> str | None:
@@ -523,6 +525,7 @@ def render(p: Plan, apply: bool) -> list[str]:
                                                           if "classes" in p.entry else ""))
     if p.new_terms:
         lines.append(f"  public.deny.repos gains (public.deny_from_tree): {', '.join(p.new_terms)}")
+    lines += [f"  warning: {line}" for line in p.common]
     lines += qualification_lines(p)
     stage = (p.entry.get("lifecycle") or {}).get("stage")
     if p.init and stage and "--stage" not in p.init:
