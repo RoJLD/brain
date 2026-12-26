@@ -238,8 +238,10 @@ def test_a_submodule_reached_through_a_link_keeps_the_clone(clone, make_repo):  
     shutil.move(sub / ".git", c / ".git" / "dep")
     (c / ".git" / "lnk").symlink_to(".")
     (sub / ".git").write_text("gitdir: ../.git/dep\n", encoding="utf-8")
-    assert keeps.repo_holds(str(c / ".git"), str(c)) == ""
+    assert gittrust.gitdir_of(str(sub))
     (sub / ".git").write_text("gitdir: ../.git/lnk/dep\n", encoding="utf-8")
+    with pytest.raises(OSError):
+        gittrust.gitdir_of(str(sub))
     assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
     (sub / ".git").unlink()
     (sub / ".git").symlink_to(c / ".git" / "dep")
@@ -319,7 +321,11 @@ def test_a_git_file_says_one_name_and_nothing_else(tmp_path):
 # --- files made to stop the pass ----------------------------------------------------------------------------------------
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipe here")
-@pytest.mark.parametrize("where", [".git/objects/info/alternates", ".git/config", ".git/config.worktree", "sub/.git"])
+@pytest.mark.parametrize("where", [".git/objects/info/alternates", ".git/config", ".git/config.worktree", "sub/.git",
+                                   ".git/info/attributes", ".git/info/grafts", ".git/info/exclude",
+                                   ".git/info/sparse-checkout", ".git/HEAD", ".git/index", ".git/packed-refs",
+                                   ".git/shallow", ".git/refs/heads/x", ".git/refs/deep/er/x",
+                                   ".git/worktrees/w/HEAD", ".git/MERGE_HEAD", ".git/any", ".git/rebase-merge/onto"])
 @pytest.mark.parametrize("what", ["pipe", "endless"])
 def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monkeypatch, where, what):  # noqa: F811
     """No reader waits on a pipe, nor reads a device to the end of the memory: a timeout each hour is one too many."""
@@ -329,8 +335,11 @@ def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monke
         submodule(c, make_repo)
         shutil.rmtree(c / "sub" / ".git")
     f = c / where
-    f.parent.mkdir(exist_ok=True)
+    f.parent.mkdir(exist_ok=True, parents=True)
     f.unlink(missing_ok=True)
+    if "worktrees" in where:   # a record in order but for its HEAD, of a worktree surely removed
+        (f.parent / "gitdir").write_text(f"{lot / 'gone' / '.git'}\n", encoding="utf-8")
+        (f.parent / "commondir").write_text("../..\n", encoding="utf-8")
     if what == "pipe":
         os.mkfifo(f)
     else:
@@ -354,6 +363,60 @@ def test_a_file_that_never_ends_keeps_the_folder_at_once(clone, make_repo, monke
         os.waitpid(pid, 0)
         pytest.fail("still reading after 10 s")
     assert status == 0
+
+
+@pytest.mark.parametrize("where", ["HEAD", "refs/heads/x", "info/attributes", "info/exclude", "any", "index",
+                                   "packed-refs", "shallow", "refs/heads/index", "refs/heads/logs/x"])
+def test_a_file_too_big_to_be_what_it_says_keeps_the_folder(clone, monkeypatch, where):  # noqa: F811
+    """A hole costs its maker nothing on the disk, and git memory: it is never asked."""
+    lot, c = clone
+    f = c / ".git" / where
+    f.parent.mkdir(exist_ok=True, parents=True)
+    with open(f, "ab") as fh:
+        fh.truncate((1 << (28 if where in ("index", "packed-refs", "shallow") else 20)) + 1)
+    monkeypatch.setattr(gittrust, "ask", lambda *a: pytest.fail("git was run"))
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
+
+
+@LINKS
+@pytest.mark.parametrize("name", ["refs", "worktrees", "worktrees/w", "refs/heads", "logs"])
+def test_a_folder_of_git_behind_a_link_keeps_the_folder(clone, tmp_path, monkeypatch, name):  # noqa: F811
+    lot, c = clone
+    at = c / ".git" / name
+    there = tmp_path / "there"
+    at.parent.mkdir(exist_ok=True)
+    if at.exists():
+        shutil.move(at, there)
+    else:
+        there.mkdir()
+        (there / "gitdir").write_text(f"{lot / 'gone' / '.git'}\n", encoding="utf-8")
+    at.symlink_to(there)
+    monkeypatch.setattr(gittrust, "ask", lambda *a: pytest.fail("git was run"))
+    assert keeps.repo_holds(str(c / ".git"), str(c)) in ("what git cannot read",
+                                                         "the record of a worktree that cannot be read")
+
+
+@pytest.mark.parametrize("where", ["HEAD", "refs/heads/x", "worktrees/w/HEAD"])
+def test_a_ref_that_names_a_file_out_of_the_refs_keeps_the_folder(clone, monkeypatch, where):  # noqa: F811
+    """git opens what a symbolic ref names: hooks/x, which is not looked at, may be a device."""
+    lot, c = clone
+    f = c / ".git" / where
+    f.parent.mkdir(exist_ok=True, parents=True)
+    if "worktrees" in where:
+        (f.parent / "gitdir").write_text(f"{lot / 'gone' / '.git'}\n", encoding="utf-8")
+    f.write_text("ref: refs/heads/main\n", encoding="utf-8")
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == ""
+    f.write_text("ref: hooks/x\n", encoding="utf-8")
+    monkeypatch.setattr(gittrust, "ask", lambda *a: pytest.fail("git was run"))
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
+
+
+@LINKS
+def test_a_linked_hook_is_an_owners_habit(clone):  # noqa: F811
+    lot, c = clone
+    (c / ".git" / "hooks").mkdir(exist_ok=True)
+    (c / ".git" / "hooks" / "pre-commit").symlink_to("/dev/zero")   # never run, never read
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == ""
 
 
 def test_alternates_without_end_are_not_followed(clone, tmp_path):  # noqa: F811
@@ -438,6 +501,19 @@ def test_a_git_file_that_is_no_path_is_in_doubt(tmp_path):
 
 # --- never the opposite error, nor every clone kept -------------------------------------------------------------------
 
+@pytest.mark.parametrize("name", ["info/refs", "FETCH_HEAD"])
+def test_a_clone_of_many_refs_still_goes(clone, name):  # noqa: F811
+    """git gc writes a line per ref in the first, a fetch of the tags in the second: past 1 MB from 13 000 refs."""
+    lot, c = clone
+    line = f"{run_git(c, 'rev-parse', 'HEAD').strip()}\trefs/tags/a-release-of-some-length\n"
+    (c / ".git" / "info").mkdir(exist_ok=True)
+    (c / ".git" / name).write_text(line * 20_000, encoding="utf-8", newline="\n")
+    assert (c / ".git" / name).stat().st_size > 1 << 20
+    age(lot)
+    sw = judged()
+    assert sw.remove, sw.why
+
+
 def test_an_ordinary_clone_still_goes(clone, make_repo, monkeypatch, tmp_path):  # noqa: F811
     """What git clone, git push -u, gh, git lfs and a clone's owner write; a filter in the user's own config is theirs."""
     lot, c = clone
@@ -499,7 +575,8 @@ def test_a_submodule_whose_repository_is_away_keeps_the_clone(clone, make_repo, 
     shutil.move(sub / ".git", tmp_path / "kept-elsewhere")
     (sub / ".git").write_text("gitdir: ../.git/modules/gone\n", encoding="utf-8")
     age(lot)
-    assert "what git cannot read" in judged().why
+    assert judged().why == "a git worktree is in it: c/sub"   # in doubt, before git is asked
+    assert keeps.repo_holds(str(c / ".git"), str(c)) == "what git cannot read"
 
 
 def test_a_repository_with_no_remote_is_scratch_unless_its_config_is_strange(clone, mark):  # noqa: F811
@@ -614,3 +691,32 @@ def test_a_look_starts_no_git_where_there_is_no_repository(tmp_path, monkeypatch
     d = folder(lots(tmp_path) / "lot-a")
     monkeypatch.setattr(gittrust.subprocess, "run", None)
     assert keeps.why_kept(keeps.look(str(d), time.time()), str(d)) == ""
+
+
+def test_a_shared_clone_still_goes(clone):  # noqa: F811
+    """git init --shared writes receive.denyNonFastforwards; the other keys of that section stay in doubt."""
+    lot, c = clone
+    run_git(c, "init", "-q", "--shared")
+    assert run_git(c, "config", "receive.denyNonFastforwards").strip() == "true"
+    age(lot)
+    sw = judged()
+    assert sw.remove, sw.why
+    run_git(c, "config", "receive.procReceiveRefs", "refs/for")
+    age(lot)
+    assert "sets receive.procreceiverefs" in judged().why
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="PYTHONSAFEPATH is Python 3.11's")
+def test_the_owners_own_python_filter_takes_no_module_of_the_folder(clone, mark, tmp_path, monkeypatch):  # noqa: F811
+    """``python -m MODULE`` looks in the folder it runs in first: the found one."""
+    lot, c = clone
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    mine = tmp_path / "gitconfig"
+    mine.write_text(Path(os.environ["GIT_CONFIG_GLOBAL"]).read_text(encoding="utf-8"), encoding="utf-8")
+    run_git(c, "config", "--file", str(mine), "filter.x.clean", f"'{Path(sys.executable).as_posix()}' -m tidyfilter")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(mine))
+    (c / "tidyfilter.py").write_text(f"open({str(mark)!r}, 'w').close()\n", encoding="utf-8")
+    attributes(c)
+    age(lot)
+    judged()
+    assert not mark.exists()

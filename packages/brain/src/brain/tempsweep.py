@@ -15,7 +15,8 @@ Three kinds of folders, each removed whole when nothing still uses it:
 A folder stays while a process holds it (:func:`holds`: its command line names it or its session id, as the app
 starts a session's process with ``--session-id=<id>``, whether idle or not; its environment names its session id
 (``CLAUDE_CODE_SESSION_ID``: an open session's processes, its MCP servers, however long it has been idle); its working
-folder, an open file or its TMPDIR lies in it), while the desktop app says its session is open, or while it is
+folder, an open file or its TMPDIR lies in it; the shells that wait for this very command hold nothing by their command
+line, which names what it was asked), while the desktop app says its session is open, or while it is
 recent: something in it was written in the last IDLE_HOURS, its session's worktree gone or not (brain tidy may have
 removed it an hour ago; brain close alone drops the rule, for the PR's own). Without a process table (no ``/proc``) nothing is swept: who holds a folder
 cannot be told. Never a symbolic link followed, never a folder outside the three roots.
@@ -65,6 +66,12 @@ SESSION_ENV = (b"CLAUDE_CODE_SESSION_ID", b"CLAUDE_SESSION_ID")   # brain.sessio
 # Claude Code's own process, by one of its command line's first two words: claude, .../claude/versions/2.1.3, the
 # desktop app's .../ccd-cli/<version>, node .../claude-code/cli.js
 CLAUDE = re.compile(r"(?:^|[\\/])(?:claude|claude-code|ccd-cli)(?:\.exe)?(?:$|[\\/])", re.IGNORECASE)
+# what runs a command and waits for it: the shells, and what they put before one
+LAUNCHERS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "fish", "busybox", "env", "timeout", "nice", "ionice", "nohup",
+                       "setsid", "stdbuf", "time"})
+NAME_GOES_ON = re.compile(r"[\w-]|\.\w")   # after a path in a command line: x-2, x2 and x.bak are other folders than x
+OWN = " of this very session, started in it: cd does not free it, another session's pass will, once this one is closed"
+RACES = 20             # how many times a removal starts again when a file goes under its feet (another pass's)
 SLUG_MAX = 200         # past it Claude Code cuts a slug and adds a hash: the start alone is compared
 
 
@@ -174,6 +181,8 @@ class Holds:
     args: list[tuple[str, int]] = field(default_factory=list)    # (a process's command line, its pid)
     sessions: list[tuple[str, int]] = field(default_factory=list)   # (the session id its environment names, its pid)
     slugs: list[tuple[str, int]] = field(default_factory=list)   # (the slug a Claude Code of no known id runs in, pid)
+    ancestors: set[int] = field(default_factory=set)   # the processes above this one
+    callers: set[int] = field(default_factory=set)     # those of them that only wait for it (LAUNCHERS), up to a program
 
     def holder(self, folder) -> int:
         """The pid of a process holding ``folder``, 0 when none."""
@@ -190,9 +199,19 @@ class Holds:
         for text, pid in self.args:
             if pid == os.getpid():   # brain's own command line (a path given to it) holds nothing; its cwd, TMPDIR do
                 continue
-            if any(f in os.path.normcase(text) for f in forms) or (SESSION_ID.match(name) and name in text):
+            if SESSION_ID.match(name) and name in text:
+                return pid
+            # a caller's names the folder as brain's own does: « cd out of it, then brain close »
+            if pid not in self.callers and any(_named(os.path.normcase(text), f) for f in forms):
                 return pid
         return 0
+
+    def says(self, pid: int) -> str:
+        """Why a folder ``pid`` holds stays; for a process of the session that asks, that leaving the folder is not
+        enough: its own process stands there until it ends."""
+        ids = {os.environ.get(os.fsdecode(k), "").strip().lower() for k in SESSION_ENV} - {""}
+        own = pid in self.ancestors or any(p == pid and sid in ids for sid, p in self.sessions)
+        return f"held by process {pid}{OWN if own else ''}"
 
     def _session(self, name: str, within: str) -> int:
         """The pid of an open session's process, idle or not, for its temp folder ``name`` in the slug ``within``: one
@@ -207,6 +226,31 @@ class Holds:
     def alive(self, pid: int) -> bool:
         """Whether a process of that pid is in the table read (0: none)."""
         return bool(pid) and any(p == pid for _, p in self.args)
+
+
+def _named(text: str, folder: str) -> bool:
+    """Whether the command line ``text`` names ``folder`` or a path in it, not one whose name only begins the same."""
+    at = text.find(folder)
+    while at >= 0:
+        if not NAME_GOES_ON.match(text, at + len(folder)):
+            return True
+        at = text.find(folder, at + 1)
+    return False
+
+
+def _above(proc: str) -> list[int]:
+    """The pids above this process, its parent first, by ``<proc>/<pid>/stat``."""
+    out: list[int] = []
+    pid = os.getpid()
+    while True:
+        try:
+            with open(os.path.join(proc, str(pid), "stat"), "rb") as f:   # pid (name) state parent: a name may hold a )
+                pid = int(f.read().rpartition(b")")[2].split()[1])
+        except (OSError, ValueError, IndexError):
+            return out
+        if pid <= 0 or pid == os.getpid() or pid in out:
+            return out
+        out.append(pid)
 
 
 def holds(proc: str = PROC) -> Holds:
@@ -239,6 +283,12 @@ def holds(proc: str = PROC) -> Holds:
             _add_record(h, pid, recorded[pid])
         elif any(CLAUDE.search(w) for w in words[:2]):
             h.slugs += [(slug(d), pid) for d in started if d]
+    above, words = _above(proc), {pid: text for text, pid in h.args}
+    h.ancestors = set(above)
+    for pid in above:   # the first that is a program may work in the folder it names
+        if os.path.basename(words.get(pid, "").partition(" ")[0]).removeprefix("-") not in LAUNCHERS:
+            break
+        h.callers.add(pid)
     return h
 
 
@@ -372,7 +422,7 @@ def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, live: str = "
     newest = seen.newest
     later = f" ({seen.future} time(s) dated in the future ignored)" if seen.future else ""
     if not newest:   # when it was last written cannot be told
-        return Sweep(kind, path, False, f"no date in it can be trusted{later}", named=True)
+        return Sweep(kind, path, False, keeps.MOUNT if seen.mount else f"no date in it can be trusted{later}", named=True)
     if idle and now - newest < IDLE_HOURS * 3600:
         return Sweep(kind, path, False, f"written {_ago(now - newest)} ago{later}")
     held = keeps.why_kept(seen, path) if kind != "pytest" else ""
@@ -447,40 +497,55 @@ def lot_names(branch: str) -> set[str]:
 
 # --- doing it ----------------------------------------------------------------------------------------------------
 
-def _since(s: Sweep) -> str:
-    """Why a folder the plan marked stays now (the plan may be minutes old): what was put or written in it since."""
+def _since(s: Sweep, again: bool = False) -> str:
+    """Why a folder the plan marked stays now (the plan may be minutes old): what was put or written in it since.
+    ``again``: its removal has begun, whose own dates say nothing."""
     seen = keeps.look(s.target, time.time())
-    held = keeps.why_kept(seen, s.target) if s.kind != "pytest" else ""
-    return held or ("written since the plan" if seen.newest > s.newest else "")
+    held = keeps.why_kept(seen, s.target) if s.kind != "pytest" or seen.mount else ""
+    return held or ("written since the plan" if not again and seen.newest > s.newest else "")
+
+
+def _kept(s: Sweep, h: Holds, again: bool) -> str:
+    """Why the folder stays at this last look, '' when it may go."""
+    pid = h.holder(s.target)
+    if not pid and s.kind == "pytest" and h.alive(pytest_lock(s.target)):
+        pid = pytest_lock(s.target)   # its lock's process alive by now: kept, as the plan would have
+    if pid or os.path.islink(s.target):
+        return f"held by process {pid}" if pid else "a symbolic link"
+    return _since(s, again)
+
+
+def _remove(s: Sweep, given: Holds | None) -> str:
+    """The folder removed, or why it stays: the line that says it. Who holds it and what it holds is read just before (a
+    pass over big folders lasts minutes), and again each time a file goes under the removal's feet, another pass's or
+    its owner's. ``gone``: it was not there any more."""
+    error: OSError | None = None
+    for n in range(RACES):
+        why = _kept(s, given or holds(), n > 0)
+        if why:
+            return f"kept {s.target}: {why}"
+        if not os.path.lexists(s.target):
+            return f"gone {s.target}: another pass removed it"
+        try:
+            shutil.rmtree(s.target)
+            return f"removed {s.kind} temp folder {s.target} ({s.bytes / 1e6:.0f} MB)"
+        except OSError as exc:
+            error = exc
+            if not isinstance(exc, FileNotFoundError) and os.path.lexists(s.target):
+                break
+    return f"failed: remove {s.target}: {error}"
 
 
 def apply(sweeps: list[Sweep], h: Holds | None = None, lines: list[str] | None = None) -> list[str]:
     """Remove each folder the plan marks, after checking again that no process holds it, that it holds nothing to keep
     and that nothing was written in it since. One line each; an emptied slug folder goes too."""
     lines = [] if lines is None else lines   # brain tidy's writes each one in its log as it comes
-    given = h
     for s in sweeps:
         if not s.remove:
             continue
-        h = given or holds()   # read again for each: a pass over big folders lasts minutes
-        pid = h.holder(s.target)
-        if not pid and s.kind == "pytest" and h.alive(pytest_lock(s.target)):
-            pid = pytest_lock(s.target)   # its lock's process alive by now: kept, as the plan would have
-        if pid or os.path.islink(s.target):
-            lines.append(f"kept {s.target}: " + (f"held by process {pid}" if pid else "a symbolic link"))
-            continue
-        since = _since(s)
-        if since:
-            lines.append(f"kept {s.target}: {since}")
-            continue
-        try:
-            shutil.rmtree(s.target)
-        except OSError as exc:
-            lines.append(f"failed: remove {s.target}: {exc}")
-            continue
-        lines.append(f"removed {s.kind} temp folder {s.target} ({s.bytes / 1e6:.0f} MB)")
+        lines.append(_remove(s, h))
         parent = os.path.dirname(s.target)
-        if s.kind == "session" and not _list(parent):
+        if s.kind == "session" and not os.path.lexists(s.target) and not _list(parent):
             try:
                 os.rmdir(parent)
             except OSError:

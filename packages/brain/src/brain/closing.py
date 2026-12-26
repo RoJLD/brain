@@ -478,7 +478,7 @@ def _kept(rp: tidy.RepoPlan) -> list[str]:
         out.append(f"tidy: kept worktree {s.target} ({s.why})")
         if s.why == tidy.CURRENT:
             out.append(f"tidy: the shell stands in it: cd {Path(rp.path).as_posix()} (out of it), then brain close "
-                       "again removes it")
+                       "again removes it; a session started in it holds it until it is closed: then from another one")
     return out
 
 

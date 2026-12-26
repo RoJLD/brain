@@ -38,19 +38,31 @@ def used(path) -> tuple[float, float]:
             100 * (st.f_files - st.f_ffree) / st.f_files if st.f_files else 0.0)
 
 
+def _pool(path) -> tuple | None:
+    """The blocks of a filesystem that counts no inodes, as btrfs: each of its subvolumes has a device of its own, and
+    the blocks of the one disk. None for another."""
+    if not hasattr(os, "statvfs"):
+        return None
+    st = os.statvfs(path)
+    return None if st.f_files else (st.f_blocks, st.f_bfree, st.f_bavail)
+
+
 def filesystems(roots) -> list[tuple[str, float, float]]:
-    """(the root, the share of its space in use, of its inodes) of each filesystem ``roots`` lie on, once each; one that
-    cannot be read is left out."""
+    """(the root, the share of its space in use, of its inodes) of each filesystem ``roots`` lie on, once each, two
+    subvolumes of one btrfs disk too (:func:`_pool`); one that cannot be read is left out."""
     out, seen = [], set()
     for r in roots:
         try:
             dev = os.stat(r).st_dev
             if dev in seen:
                 continue
+            pool = _pool(r)
+            if pool in seen:
+                continue
             space, inodes = used(r)
         except OSError:
             continue
-        seen.add(dev)
+        seen |= {dev, pool or dev}
         out.append((Path(r).as_posix(), space, inodes))
     return out
 

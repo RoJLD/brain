@@ -3,6 +3,7 @@
 - :func:`is_data`: a name no command rebuilds (a ``.env``, a key, a database), file or folder;
 - :func:`look`: one walk of a folder: its dates, its size, the data, the git worktrees and the git repositories in it,
   links not followed, another filesystem mounted in it not entered; :func:`why_kept` says what of it keeps the folder;
+- :func:`surely_gone`, :func:`renamed`: whether a missing folder was removed, or stands beside under another name;
 - :func:`registered`: whether a ``.git`` file is a worktree's, in doubt yes;
 - :func:`repo_holds`: what a repository holds that its remotes do not, its config read first (brain.gittrust);
 - :func:`lost`: what a removed worktree would lose among the paths git ignores: a name no list holds is lost, and a
@@ -59,18 +60,53 @@ def few(names: list[str], n: int = 3) -> str:
 
 
 def surely_gone(path: str) -> bool:
-    """Whether the folder ``path`` was removed: it is missing and the one above it holds something. One that is missing
-    too, or empty as a mount point is once its disk is away, leaves a doubt: False."""
+    """Whether the folder ``path`` was removed: it is missing, the one above it holds another folder, and none there is
+    it under a new name (:func:`renamed`). One above that is missing too, or that holds no folder, as a mount point once
+    its disk is away (a note may lie in it), leaves a doubt: False."""
     try:
         os.lstat(path)
     except FileNotFoundError:
         try:
-            return bool(os.listdir(os.path.dirname(path.rstrip("\\/"))))
+            return any(_dir(e) for e in os.scandir(_above(path))) and not renamed(path)
         except OSError:
             return False
     except OSError:
         pass
     return False
+
+
+def _above(path: str) -> str:
+    return os.path.dirname(path.rstrip("\\/"))
+
+
+def renamed(path: str) -> str:
+    """The folder that is the worktree ``path`` renamed by hand, '' when none beside it is: its ``.git`` file names a
+    record that still names ``path``. git calls that record prunable, and what it holds goes with it."""
+    try:
+        beside = sorted(e.path for e in os.scandir(_above(path)) if _dir(e))
+    except OSError:
+        return ""
+    was = _real(os.path.join(path, ".git"))
+    for folder in beside:
+        try:
+            if _real(_record(gittrust.gitdir_of(folder))) == was:
+                return folder
+        except (OSError, ValueError):   # no worktree, or its record is away: another's
+            continue
+    return ""
+
+
+def _real(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _record(admin: str) -> str:
+    """The ``.git`` file that the worktree's record ``admin`` names, not opened. OSError when it does not read, names
+    nothing, what is no path (a zero byte in it), or a place on another machine."""
+    named = os.fsdecode(gittrust.small(os.path.join(admin, "gitdir")).partition(b"\n")[0].rstrip(b"\r"))
+    if not named or "\0" in named or gittrust.elsewhere(named):
+        raise OSError(f"{admin} names no worktree here")
+    return os.path.join(admin, named)
 
 
 # --- git in a folder ------------------------------------------------------------------------------------------------
@@ -82,9 +118,9 @@ GIT_OWN = frozenset({"objects", "refs", "hooks", "logs", "info", "worktrees", "m
 
 def registered(dotgit: str) -> bool:
     """Whether ``dotgit``, a ``.git`` file, is a git worktree's own: False only for one that says so, a copy (its
-    repo's record names another ``.git`` file, which is there) or a submodule's. A record that is gone or does not read,
-    or one that names a folder no longer there (the worktree or its repo moved, a disk not mounted), is in doubt:
-    True, since the changes in it may be nowhere else."""
+    repo's record names another ``.git`` file, which is there) or a submodule's, whose repository is there. A record that
+    is gone or does not read, or one that names a folder no longer there (the worktree or its repo moved, a submodule's
+    folder moved out of its clone, a disk not mounted), is in doubt: True, since the changes in it may be nowhere else."""
     here = os.path.dirname(dotgit)
     try:
         line = gittrust.small(dotgit).partition(b"\n")[0]
@@ -96,7 +132,7 @@ def registered(dotgit: str) -> bool:
         admin = os.path.join(here, named)
         parts = admin.replace("\\", "/").split("/")
         if "modules" in parts and "worktrees" not in parts:
-            return False
+            return not os.path.isdir(admin)
         line = gittrust.small(os.path.join(admin, "gitdir")).partition(b"\n")[0]
         back = os.path.join(admin, os.fsdecode(line.rstrip(b"\r")))
         same = os.path.normcase(os.path.realpath(back)) == os.path.normcase(os.path.realpath(dotgit))
@@ -105,16 +141,20 @@ def registered(dotgit: str) -> bool:
         return True
 
 
-def repo_holds(gitdir: str, top: str = "", submodule: bool = False) -> str:
+def repo_holds(gitdir: str, top: str = "", submodule: bool = False, within: str = "") -> str:
     """What the repository ``gitdir`` (its working tree ``top``, '' for a bare one) holds that its remotes do not:
     changes, commits or a stash; '' when nothing, and for one with no remote: made there, it is scratch as the files
-    beside it (the tests' own repositories, by the dozen). In doubt, that it cannot be read, or what in its config,
+    beside it (the tests' own repositories, by the dozen). With a remote or none, first the record of a worktree out of
+    ``within``, the folder that would go (:func:`_leaned_on`). In doubt, that it cannot be read, or what in its config,
     with a remote or none, keeps git from being asked (:func:`brain.gittrust.distrust`): nobody vouched for it."""
     if not os.path.isdir(os.path.join(gitdir, "objects")):
         return ""   # a folder named .git, no repository
     gitdir, top = os.path.realpath(gitdir), top and os.path.realpath(top)   # the one judged is the one git is given
+    leaned = _leaned_on(gitdir, within)
+    if leaned:
+        return leaned
     for sub in _submodules(gitdir):   # a forgotten push of one shows nowhere in its parent
-        why = repo_holds(sub, submodule=True)
+        why = repo_holds(sub, submodule=True, within=within)
         if why:
             return f"{why} (its submodule {_rel(sub, os.path.join(gitdir, 'modules'))})"
     try:
@@ -128,6 +168,42 @@ def repo_holds(gitdir: str, top: str = "", submodule: bool = False) -> str:
         return _changes(gitdir, top) if top else ""
     except (OSError, ValueError, subprocess.SubprocessError):
         return "what git cannot read"
+
+
+def _leaned_on(gitdir: str, within: str) -> str:
+    """What of the repository ``gitdir`` a worktree elsewhere needs, '' when nothing: its commits and its index lie in
+    here. A worktree surely removed needs nothing, nor one whose ``.git`` names another repository (this one is a copy);
+    one missing from ``within``, which was walked, is removed too."""
+    try:
+        names = sorted(os.listdir(os.path.join(gitdir, "worktrees")))
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except OSError:
+        names = [""]
+    for name in names:
+        admin = os.path.join(gitdir, "worktrees", name)
+        try:
+            tree = os.path.dirname(os.path.normpath(_record(admin)))
+        except (OSError, ValueError):
+            return "the record of a worktree that cannot be read"
+        if not os.path.lexists(tree):
+            if within and _real(tree).startswith(_real(within) + os.sep) or surely_gone(tree):
+                continue
+        else:
+            try:
+                if _real(gittrust.gitdir_of(tree)) != _real(admin):
+                    continue
+            except (OSError, ValueError):   # in doubt
+                pass
+        return f"the record of a worktree elsewhere ({gittrust.printable(tree)})"
+    return ""
+
+
+def hidden(listed: str, top: str) -> list[str]:
+    """The files of the checkout ``top`` that git was told not to look at (skip-worktree, assume-unchanged), by its
+    ``ls-files -v -z``, and that are there: they may hold changes no ``git status`` says."""
+    return [x[2:] for x in listed.split("\0")
+            if x and (x[0] == "S" or x[0].islower()) and os.path.lexists(os.path.join(top, x[2:]))]
 
 
 def _in_it(top: str, name: str) -> bool:
@@ -155,6 +231,8 @@ def _changes(gitdir: str, top: str) -> str:
             return f"{why} (its submodule {gittrust.printable(name)})"
     if gittrust.ask(gitdir, top, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"):
         return "changes not committed"
+    if hidden(gittrust.ask(gitdir, top, "ls-files", "-v", "-z"), top):
+        return "files git is told not to look at"
     for name, its in subs.items():
         why = _changes(its, os.path.join(top, name))
         if why:
@@ -181,6 +259,12 @@ def _submodules(gitdir: str) -> list[str]:
 
 # --- one walk of a folder ---------------------------------------------------------------------------------------------
 
+# how a folder is walked: searched; in a repository's own files, for a checkout alone (``git worktree add branches/x`` in
+# a bare clone, a clone under .git/); or for its dates and its size alone
+SEARCH, GIT, SKIP = range(3)
+MOUNT = "another filesystem is mounted there: never entered"
+
+
 @dataclass
 class Seen:
     """What a walk of a folder saw; the paths are relative to it."""
@@ -190,6 +274,7 @@ class Seen:
     data: list[str] = field(default_factory=list)
     trees: list[str] = field(default_factory=list)   # the git worktrees ('.': the folder itself)
     repos: list[tuple[str, str]] = field(default_factory=list)   # (a repository's .git, its working tree or '')
+    mount: bool = False   # the folder itself is another filesystem's: nothing of it was looked at
 
     def date(self, t: float, now: float) -> None:
         if t > now + SKEW_S:
@@ -205,11 +290,11 @@ def _rel(p: str, top: str) -> str:
 def look(path: str, now: float) -> Seen:
     """What ``path`` holds, links not followed. A file dated in the future (an archive unpacked with its dates, a clock
     that jumped) would otherwise keep its folder « written 0 h ago » for ever. A tool's cache, pytest's runs (their
-    tests' own files) and a repository's insides are not searched. A folder that cannot be read, or on another
-    filesystem (a mount, never entered), counts as data."""
-    out, stack = Seen(), [(path, False)]
-    try:   # the folder itself may be a mount: the one above it says so
-        dev = os.lstat(os.path.dirname(os.path.abspath(path))).st_dev
+    tests' own files) and a repository's insides are not searched, but for a checkout in the latter. A folder that cannot
+    be read, or on another filesystem (a mount, never entered), counts as data."""
+    out, stack = Seen(), [(path, SEARCH)]
+    try:   # the folder itself may be a mount: the one above it, which may be a link to another disk, says so
+        dev = os.stat(os.path.dirname(os.path.abspath(path))).st_dev
     except OSError:
         dev = None
     while stack:
@@ -218,6 +303,9 @@ def look(path: str, now: float) -> Seen:
             st = os.lstat(d)
             dev = st.st_dev if dev is None else dev
             if st.st_dev != dev:
+                if d == path:
+                    out.mount = True
+                    break
                 out.data.append(f"{_rel(d, path)} (another filesystem)")
                 continue
             out.date(st.st_mtime, now)
@@ -228,11 +316,13 @@ def look(path: str, now: float) -> Seen:
             if not quiet:
                 out.data.append(f"{_rel(d, path)} (cannot be read)")
             continue
+        if quiet == GIT and any(e.name == ".git" for e in entries):
+            quiet = SEARCH
         bare = not quiet and os.path.basename(d) != ".git" and BARE <= {e.name for e in entries}
         if bare:
             out.repos.append((d, ""))
         for e in entries:
-            q = _entry(e, d, path, quiet or bare and e.name in GIT_OWN, now, out)
+            q = _entry(e, d, path, GIT if bare and e.name in GIT_OWN else quiet, now, out)
             if q is not None:
                 stack.append((e.path, q))
     out.data.sort()
@@ -240,8 +330,8 @@ def look(path: str, now: float) -> Seen:
     return out
 
 
-def _entry(e: os.DirEntry, d: str, path: str, quiet: bool, now: float, out: Seen) -> bool | None:
-    """One entry of the walk noted in ``out``; for a folder to walk, whether what it holds is not searched."""
+def _entry(e: os.DirEntry, d: str, path: str, quiet: int, now: float, out: Seen) -> int | None:
+    """One entry of the walk noted in ``out``; for a folder to walk, how (SEARCH, GIT, SKIP)."""
     try:
         st = e.stat(follow_symlinks=False)
     except OSError:
@@ -260,18 +350,22 @@ def _entry(e: os.DirEntry, d: str, path: str, quiet: bool, now: float, out: Seen
             out.data.append(_rel(e.path, path))
     if not folder:
         return None
-    return quiet or e.name == ".git" or e.name in TOOL_CACHES or e.name.startswith("pytest-of-")
+    if quiet == SKIP or e.name in TOOL_CACHES or e.name.startswith("pytest-of-"):
+        return SKIP
+    return GIT if e.name == ".git" else quiet
 
 
 def why_kept(seen: Seen, path: str) -> str:
     """Why the folder ``path`` stays for what it holds, '' when nothing in it does; its repositories asked last."""
+    if seen.mount:
+        return MOUNT
     if seen.data:
         return f"it holds data nothing rebuilds: {few(seen.data)}"
     if seen.trees:
         return f"a git worktree is in it: {few(seen.trees)}"
     for gitdir, top in seen.repos:
         try:
-            why = repo_holds(gitdir, top)
+            why = repo_holds(gitdir, top, within=path)
         except (RecursionError, MemoryError):   # made to be: the other folders are still judged
             why = "what git cannot read"
         if why:
