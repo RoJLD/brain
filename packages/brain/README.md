@@ -3542,7 +3542,11 @@ none): a ledger's line drop takes the key's body too. The fleet's token formats 
 (`tskey-`), GitLab (`glpat-`), PyPI (`pypi-`) and npm (`npm_`). A unit (a note, a rules file, a snapshot's unit) is
 refused whole on a match (`secretscan.clean_unit`), never sent with its matching lines dropped. `gitleaks:allow` waives
 nothing under `machines/` and `memory/`, the folders committed in clear: the commit guard reads them with the built-in
-scan even when gitleaks (which honours the mark) is on the PATH, and `brain check --public` refuses there too. A
+scan even when gitleaks (which honours the mark) is on the PATH, and `brain check --public` refuses there too.
+Elsewhere, a commit and a public push let the name of a secret pass when two things agree: the key ends as a name's
+does (`token_file`, `secret-name`, `key_env`, `secretKeyRef`: file, path, env, var, name or ref, after a separator or
+a capital) and the value is words of letters and short numbers in one case (`hub-notes-vapid`, `LAB_API_TOKEN_2`). A
+bare `secret:` stays refused whatever its value: a signing key can be words. A
 blocking decision about the owner's rules or notes (`brain decision ask --rule FILE#SECTION --note PATH`, stored as
 `links.rules` and `links.notes`) is notified as a pointer only, « A blocking decision waits for you »: never its
 question, options, a rule's text, its id, its project or the host. When it cannot leave at once it waits as any other

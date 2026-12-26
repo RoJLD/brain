@@ -262,7 +262,6 @@ CMD_OPTION = lazyre.compile(r"/+[^/\\]*")
 PATH_SUBST = lazyre.compile(r"\$\(\s*(mktemp|cygpath|realpath)((?:\s+-[-\w=]*)*)\s*([^()`;&|<>\n]*?)\s*\)")
 ATTRIBUTION = [lazyre.compile(r"(?im)^\s*co-authored-by:.*(?:\bclaude\b|anthropic)"),
                lazyre.compile(r"(?im)^[^a-z\n]*generated (?:with|by) \[?claude\b")]   # any prefix but letters
-ASSIGNMENT = secretscan.ASSIGNMENT
 MAX_FILE = 1_000_000
 
 
