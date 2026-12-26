@@ -264,7 +264,7 @@ def test_install_telemetry_step_writes_nothing_unless_the_section_asks(tmp_path,
     assert (res.returncode != 0) is (case in ("errors", "crash")), res.stdout + res.stderr
     assert {"off": "skip     Claude Code's telemetry", "errors": "error    telemetry: endpoint off loopback",
             "old": "has no ipc claude-settings yet", "crash": "brain ipc claude-settings --json failed (exit 1)",
-            "none": "once the command is installed"}[case] in res.stdout
+            "none": "adapters.claude.telemetry.enabled is not true (nothing written)"}[case] in res.stdout
 
 
 PLAN_SHELL = shutil.which("powershell.exe") if os.name == "nt" else shutil.which("pwsh")

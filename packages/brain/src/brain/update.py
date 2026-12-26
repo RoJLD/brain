@@ -659,7 +659,9 @@ def _git(root: Path, *args: str, runner=subprocess.run):
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     cmd = ["git", "-C", str(root), *args]
     try:
-        return runner(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+        # UTF-8: git writes a path's own bytes, which Windows would read by its code page
+        return runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                      stdin=subprocess.DEVNULL, env=env)
     except (OSError, subprocess.SubprocessError) as exc:   # git missing: said as a failure, never a traceback
         return subprocess.CompletedProcess(cmd, 127, "", str(exc))
 

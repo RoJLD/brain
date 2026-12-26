@@ -508,9 +508,8 @@ def test_a_detached_head_is_left_alone(venv, pin_repo):
 
 def test_a_brain_with_no_commit_yet_has_its_pin_written_and_left_to_the_first_commit(venv, pin_repo):
     """wi-brain-update-no-first-commit: it said « a detached HEAD » and left the pin behind the engine installed."""
-    from conftest import git_init, run_git
-    shutil.rmtree(pin_repo / ".git")
-    git_init(pin_repo)
+    from conftest import run_git
+    run_git(pin_repo, "update-ref", "-d", "HEAD")   # as after git init and git add
     ran = []
     code, done = update.apply(_plan("0.2.2"), runner=_runner(ran))
     assert code == 0 and _pin(pin_repo) == "v0.2.3", done
