@@ -29,10 +29,12 @@ KINDS = ("ddr", "sr", "ar")
 SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules", "status", "permissions",
                      "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus",
                      "workspace", "sample", "sample-hour", "brain-api", "msg", "ack", "loops",
-                     "lifecycle-report", "owner-card", "owner-dossier")  # ack: a line of the acks ledger (brain.acks)
+                     "lifecycle-report", "machines", "owner-card",
+                     "owner-dossier")  # ack: a line of the acks ledger (brain.acks)
 # owner-card: the owner's card, notes/owner/card.yaml; owner-dossier: a section of their dossier (brain.owner);
 # loops: a brain's loops.yaml (brain.loops); lifecycle-report: the document a brick's lifecycle verb prints
 # (brain.lifecycle, lifecycle.report/v1);
+# machines: the machines of the read projects, brain machines --json (brain.machines, machines/v1);
 # msg: a brain.msg/v1 line (brain.msg); event: the execution-time ledger and the ops error events (brain.timing);
 # config: a personal brain's config.json (brain.config); members: its members.yaml (brain.identity); readme: a repo's readme.yaml (brain.readme); standards:
 # a standards catalog (brain.standards); modules: an entry of a store's modules.yaml (brain.modules, brain.modulemap);

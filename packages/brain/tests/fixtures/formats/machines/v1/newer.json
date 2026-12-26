@@ -1,0 +1,13 @@
+{
+ "v": 1,
+ "format": "machines/v1",
+ "season": "a later engine's key",
+ "providers": [
+  {"id": "orchard", "project": "lab", "state": "pinned", "reason": "", "pinned": {"ref": "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "committed": null, "at": null}, "machines": 1, "dropped": {}, "kind": "file"}
+ ],
+ "nodes": [
+  {"name": "pear", "provider": "orchard", "aliases": [], "family": "compute", "roles": [], "model": null,
+   "inventory": {"cpu": {"model": null, "cores": null, "sockets": 2}, "memory": {"total_bytes": null}, "gpus": [], "platform": {"os": null, "distro": null, "version": null, "arch": null}},
+   "disks": [], "lifecycle": null, "zone": null, "target": null, "remote": ["wake"], "member_of": "orchard-cluster"}
+ ]
+}
