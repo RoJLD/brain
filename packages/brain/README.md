@@ -3995,7 +3995,9 @@ it). docs/guards.md, « Timing by category ».
 category's deadline, counted from guard.sh's first line (`config.json guards.deadlines`, else shell 17 s, edit 5 s,
 tool 6 s, commit and push 25 s), inside the one 30 s harness entry. Out of time, a commit, a push or a session's
 security setting is refused (out of time, retry), `archive_session` asks the owner's card, any other call goes
-through; `guards.deadline_fail` only tightens. guard.sh stops a Python still running at 28 s (`BRAIN_GUARD_KILL_S`) and
+through; `guards.deadline_fail` only tightens. The deadline follows the machine, longer only and within 27 s: the one its
+own last 7 days ask for (`brain sync` measures it once a day), and 27 s at once when the start alone ate half of it.
+guard.sh stops a Python still running at 28 s (`BRAIN_GUARD_KILL_S`) and
 decides the same way. docs/guards.md, « Soft deadline by category ».
 
 ```

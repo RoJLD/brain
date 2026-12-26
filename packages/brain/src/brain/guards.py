@@ -88,7 +88,10 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   Windows console codepage turns no non-ASCII text into letters.
 - ``secrets``: no key in what a git commit records: the staged diff, plus what commit -a, the paths the commit names
   or a git add earlier in the same command stages. gitleaks scans the index when it is on the PATH, else the
-  patterns of brain.secretscan (an assignment counts when its value is quoted or ends the line). A line marked ``gitleaks:allow`` passes.
+  patterns of brain.secretscan (an assignment counts when its value is quoted or ends the line). A line marked
+  ``gitleaks:allow`` passes. So does a line that is only the SHA-256 of a file of the same repo (``"src/token.ts":
+  "<64 hex digits>"``, a copied folder's manifest), once the file it names is read and gives that digest
+  (is_file_digest); any other value of that shape is refused.
 - ``markers`` (wi-brain-guard-conflict-markers): no conflict marker in what a git commit (or git merge, rebase,
   cherry-pick, revert or am --continue) records: an added line of the staged diff, of commit -a's, of the paths the
   commit names or of an earlier git add's files (git add -A or -u with no path: the whole worktree), starting with
@@ -188,7 +191,9 @@ Soft deadline by category (wi-brain-guard-soft-deadline, the owner's decision of
 So :func:`main` judges the call in a worker thread and waits for it no longer than the call's deadline, counted from
 guard.sh's first line (BRAIN_HOOK_T0): config.json ``guards.deadlines`` by category, else DEADLINES (shell 17 s, edit
 5 s, tool 6 s, shell:commit and shell:push 25 s; shell:git and shell:gh read shell's, read, archive and remote-control
-tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. Out of time, the category's fail mode decides (DEADLINE_FAIL):
+tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. It follows the machine, longer only (wi-brain-guard-deadline-follows-load):
+the machine's own measured value for the category when it is larger (measured_deadlines), and DEADLINE_MAX_S when the
+start alone took more than half of the deadline (the machine is saturated now). Out of time, the category's fail mode decides (DEADLINE_FAIL):
 closed for shell:commit and shell:push (refused: out of time, retry; the secrets and public checks did not finish),
 for an owner's gesture of the registry (:func:`protected`, found once the call is parsed), for a session's security
 settings and the desktop app's scheduled-tasks tool, ask for archive_session (the owner's card), open for every other
@@ -202,9 +207,11 @@ Python at 28 s and decides the same way.
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -4365,6 +4372,81 @@ def scan_text(path: str, text: str) -> list[str]:
             if (names := _secret_names(line, path))]
 
 
+DIGEST_RULES = {"assignment", "generic-api-key"}   # the two rules that read a word, then a value: ours, gitleaks' own
+DIGESTS_READ = 50   # the most findings of a commit checked against the files they name; the others stay refused
+_DIGEST_LINE = re.compile(r'\s*"([^"\\]{1,400})"\s*:\s*"(?:sha256[-:])?([0-9a-f]{64})",?\s*')
+_HIT = re.compile(r"(?s)(.+):(\d+) \((.+)\)")
+
+
+def _blob(repo: str, name: str, top: str, staged: bool) -> bytes | None:
+    """The bytes of ``name`` (from the top) as the commit records them: the index's when ``staged``, else those of the
+    regular file a git add would stage (never an ignored one, a link or a big one). None for any other."""
+    try:
+        if staged:
+            r = _run(["git", "cat-file", "blob", f":{name}"], repo)
+            return r.stdout if r.returncode == 0 else None
+        r = _run(["git", "--literal-pathspecs", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+                  name], top)
+        if r.returncode or os.fsencode(name) not in r.stdout.split(b"\0"):
+            return None
+        p = os.path.join(top, name)
+        info = os.lstat(p)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
+            return None
+        with open(p, "rb") as fh:
+            return fh.read()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def is_file_digest(repo: str, path: str, n: int, staged: bool = True, match: str | None = None) -> bool:
+    """Whether line ``n`` of ``path`` is only the SHA-256 of a file the same commit's repo holds, checked, not guessed:
+    the whole line is ``"<file>": "<64 hex digits>"`` (a manifest of a copied folder), the file is named from the
+    manifest's folder, and its bytes give that very digest. A digest that does not match, or that names no file, is
+    judged as any value: a key of 64 hex digits stays refused, whatever name is written before it. ``match``:
+    gitleaks' own redacted text, which must be this line's. Nothing passes under a strict folder."""
+    if secretscan.strict(path):
+        return False
+    top = _git_out(repo, "rev-parse", "--show-toplevel").strip() or repo
+    raw = _blob(repo, path, top, staged)
+    if raw is None:
+        return False
+    text = raw.decode("utf-8", "replace")
+    lines = text.split("\n")
+    # the scanners must count the lines as this does: a form feed or a U+2028 makes a doubt, so the finding stands
+    if len(text.splitlines()) != len(lines) - (not lines[-1]) or not 0 < n <= len(lines):
+        return False
+    m = _DIGEST_LINE.fullmatch(lines[n - 1])
+    if not m or (match is not None and match not in lines[n - 1].replace(m[2], "REDACTED")):
+        return False
+    name = posixpath.normpath(posixpath.join(posixpath.dirname(path), m[1]))
+    if posixpath.isabs(m[1]) or name.startswith("../") or name in ("..", "."):
+        return False
+    data = _blob(repo, name, top, staged)
+    return data is not None and hashlib.sha256(data).hexdigest() == m[2]
+
+
+def _without_digests(repo: str, hits: list[str], staged: bool) -> list[str]:
+    """``hits`` (``file:line (rule)``) less those :func:`is_file_digest` proves to be a file's digest."""
+    out, read = [], 0
+    for hit in hits:
+        m = _HIT.fullmatch(hit)
+        if m and m[3] in DIGEST_RULES and read < DIGESTS_READ:
+            read += 1
+            if is_file_digest(repo, m[1], int(m[2]), staged):
+                continue
+        out.append(hit)
+    return out
+
+
+def _leak_is_digest(repo: str, f: dict) -> bool:
+    """:func:`is_file_digest` for one finding of gitleaks' report on the index."""
+    n, match = f.get("StartLine"), f.get("Match")
+    return (f.get("RuleID") in DIGEST_RULES and isinstance(n, int) and f.get("EndLine") == n
+            and isinstance(match, str) and "REDACTED" in match
+            and is_file_digest(repo, str(f.get("File")), n, match=match))
+
+
 def gitleaks(repo: str) -> list[str] | None:
     """gitleaks on the index of ``repo`` (``git --staged``, then the older ``protect --staged``): its hits, or None
     when it is not installed or fails."""
@@ -4384,7 +4466,8 @@ def gitleaks(repo: str) -> list[str] | None:
             if r.returncode == 1 and os.path.exists(report):
                 with open(report, encoding="utf-8") as fh:
                     found = json.load(fh) or []
-                return [f"{f.get('File')}:{f.get('StartLine')} ({f.get('RuleID')})" for f in found]
+                return [f"{f.get('File')}:{f.get('StartLine')} ({f.get('RuleID')})" for i, f in enumerate(found)
+                        if i >= DIGESTS_READ or not _leak_is_digest(repo, f)]
     return None
 
 
@@ -4442,19 +4525,20 @@ def commit_secrets(repo: str, specs: list[str], every_tracked: bool, untracked: 
     untracked = specs if untracked is None else untracked
     staged = gitleaks(repo)
     if staged is None:
-        staged = scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0")))
+        staged = _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0"))), True)
     else:   # gitleaks honours gitleaks:allow everywhere: the strict folders are read by the built-in scan too
         staged += scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0", "--",
                                                        *(f":(top){d}" for d in secretscan.STRICT))))
     hits = list(staged)
     if specs or every_tracked:
-        hits += scan_diff(_git_out(repo, *diffs.argv("diff", "-U0", "HEAD", "--", *specs)))
+        hits += _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "-U0", "HEAD", "--", *specs))),
+                                 False)
     if untracked:   # by their path from the top, so that a strict folder is one from a subfolder too
         top = _git_out(repo, "rev-parse", "--show-toplevel").strip() or repo
         for name in _git_out(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--",
                              *untracked).split("\0"):
             if name:
-                hits += scan_text(name, _read_file(name, top))
+                hits += _without_digests(repo, scan_text(name, _read_file(name, top)), False)
     return list(dict.fromkeys(hits))
 
 
@@ -5684,6 +5768,54 @@ def deadline(cat: str, guards_cfg: dict | None = None) -> float:
     return DEADLINES["tool"]
 
 
+# The deadlines this machine's own run times ask for, derived by brain.hooktiming.remeasure (brain sync and refresh, once
+# a day): {"v": 1, "at": ISO time, "since_days", "runs": {category: n}, "deadlines": {category: seconds}}. They only
+# lengthen a deadline, within DEADLINE_MAX_S, so a session that wrote the file could not open a call sooner.
+MEASURED_V = 1
+MEASURED_MAX_AGE_S = 14 * 86400   # an older measure says nothing of the machine now
+MEASURED_AHEAD_S = 3600           # nor one dated later than this from now (a clock set back)
+MEASURED_MAX_BYTES = 65536
+
+
+def measured_file() -> Path:
+    return paths.brain_home() / "cache" / "guard-deadlines.json"
+
+
+def measured_deadlines(now: float | None = None) -> dict[str, float]:
+    """{category: seconds} of the machine's own measure (measured_file); {} when there is none, or none to trust: not
+    a plain file, too large, unreadable, of another ``v``, undated, too old or dated ahead. Never raises."""
+    try:
+        f = measured_file()
+        st = f.stat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MEASURED_MAX_BYTES:   # a pipe would block the guard
+            return {}
+        data = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("v") != MEASURED_V or not isinstance(data.get("deadlines"), dict):
+            return {}
+        at = datetime.fromisoformat(data["at"])
+        age = (time.time() if now is None else now) - at.timestamp()
+        if at.tzinfo is None or not -MEASURED_AHEAD_S <= age <= MEASURED_MAX_AGE_S:
+            return {}
+        return {c: float(min(v, DEADLINE_MAX_S)) for c, v in data["deadlines"].items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
+    except Exception:  # noqa: BLE001 - a derived file never breaks the guard: the configured deadlines stand
+        return {}
+
+
+def deadline_now(cat: str, guards_cfg: dict | None = None, measured: dict[str, float] | None = None,
+                 started: float = 0.0) -> tuple[float, str]:
+    """(the deadline of ``cat`` for this run, its source): the configured one (:func:`deadline`: "config"), the
+    machine's own when it is larger ("measured"), DEADLINE_MAX_S when the ``started`` seconds spent before the guard's
+    Python ran took more than half of that ("saturated"). Never below the configured one."""
+    limit, source = deadline(cat, guards_cfg), "config"
+    own = (measured or {}).get(cat, 0.0)
+    if own > limit:
+        limit, source = own, "measured"
+    if started > limit / 2 and limit < DEADLINE_MAX_S:
+        limit, source = DEADLINE_MAX_S, "saturated"
+    return limit, source
+
+
 def _is_shell(payload: dict) -> bool:
     tool = str(payload.get("tool_name") or "")
     return tool in SHELL_TOOLS or bool(TERMINAL_TOOL.match(tool))
@@ -5753,8 +5885,10 @@ class _Clock:
         # guard.sh's start (epoch seconds) is brought onto it once
         now = time.perf_counter()
         t0 = selftime.hook_t0()
-        self.start = now - max(0.0, time.time() - t0) if t0 is not None else now
+        self.started = max(0.0, time.time() - t0) if t0 is not None else 0.0   # bash, the interpreter, the imports
+        self.start = now - self.started
         self.conf = guards_cfg
+        self.measured = measured_deadlines()   # the machine's own, read once per run
         self.payload: dict | None = None
         self.category: str | None = None
         self.refused: str | None = None   # the refusal the worker found, set before its ledger write
@@ -5794,13 +5928,16 @@ class _Clock:
                 self._cond.notify_all()
 
     def limit(self) -> float:
-        """The deadline as known now: the category's; a shell call not parsed yet, the longest of the shell's; a call
-        not read yet, DEADLINE_MAX_S."""
-        if self.category:
-            return deadline(self.category, self.conf)
-        if self.payload is not None and _is_shell(self.payload):
-            return max(deadline(c, self.conf) for c in SHELL_CATEGORIES)
-        return DEADLINE_MAX_S
+        """The deadline as known now, in seconds (:meth:`limit_source`)."""
+        return self.limit_source()[0]
+
+    def limit_source(self) -> tuple[float, str]:
+        """(The deadline as known now, its source, :func:`deadline_now`): the category's; a shell call not parsed yet,
+        the longest of the shell's; a call not read yet, DEADLINE_MAX_S."""
+        cats = (self.category,) if self.category else SHELL_CATEGORIES \
+            if self.payload is not None and _is_shell(self.payload) else ()
+        return max((deadline_now(c, self.conf, self.measured, self.started) for c in cats), key=lambda x: x[0],
+                   default=(DEADLINE_MAX_S, "config"))
 
     def wait(self) -> bool:
         """Whether the worker finished within the deadline (re-read each time the worker says more)."""
@@ -5838,7 +5975,7 @@ def _floor_now(wait: float = RECORD_WAIT_S) -> str:
 
 def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     with clock._cond:
-        cat, payload, limit, refused = clock.category, clock.payload, clock.limit(), clock.refused
+        cat, payload, (limit, source), refused = clock.category, clock.payload, clock.limit_source(), clock.refused
         guarded = clock.protected
     written = clock.out.getvalue()
     if written.endswith("\n"):   # the worker had answered, its ledger write or notes still running: its answer
@@ -5854,7 +5991,10 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     except Exception:  # noqa: BLE001
         plugin, owner = "brain", "the owner"
     what = cat or ("shell" if isinstance(payload, dict) and _is_shell(payload) else "unread")
-    took = f"its checks of this {what} call took more than its {limit:g} s deadline (config.json guards.deadlines)"
+    whence = {"measured": "measured from this machine's own run times: brain perf --categories",
+              "saturated": f"the longest: the machine is saturated, the guard's start alone took {clock.started:.1f} s",
+              }.get(source, "config.json guards.deadlines")
+    took = f"its checks of this {what} call took more than its {limit:g} s deadline ({whence})"
     if mode == "closed":
         why = ("and while the locked floor is on (or config.json cannot be read) no call is let through unchecked"
                if floor_state != "off" and fail_mode(cat, payload, clock.conf, guarded=guarded) != "closed"
