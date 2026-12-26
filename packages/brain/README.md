@@ -47,8 +47,8 @@ What it does, every command reading files and git, never a model:
 - **Claude Code**: the hooks and guards under `src/brain/adapters/claude/hooks/` (rules injection, capture, the
   PreToolUse guards: production checkouts, the owner's own actions, a session's Remote Control and permission mode,
   power, third-party kits, attribution, secrets, conflict markers, public pushes, branch names; the usage governor before a new session, a subagent or a
-  workflow; a command a session types into the owner's Terminal panel, `run_in_terminal`, meets the same shell
-  guards), which `brain render --target claude` copies into the owner's own plugin;
+  workflow; a command a session types into the owner's Terminal panel, `run_in_terminal`, or runs with the Monitor
+  tool, meets the same shell guards), which `brain render --target claude` copies into the owner's own plugin;
 - **publishing**: `brain check --public` refuses anything private (the owner's denied terms, secrets, personal data
   shapes, data files, the personal graph's decision ids and titles and the other projects' ids; a public brain's own
   decisions, in a store pushed with its repo, pass, as does a denied term inside a longer public name) before a push to a public repo, and its guard holds the push until the check is green under the same engine version,

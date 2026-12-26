@@ -6,7 +6,8 @@ tool_input.file_path (Edit, Write, MultiEdit) or notebook_path (NotebookEdit), c
 is one JSON line on stdout, ``permissionDecision: deny`` with a one-line reason the model reads, signed with the core
 plugin's name (config.json adapters.claude); a call that passes prints nothing. A command the desktop app's
 ``run_in_terminal`` types into the owner's Terminal panel (tool_input.command, cwd) is judged as a shell call, PowerShell
-on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guards, in this order:
+on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's; the command of the Monitor tool
+(tool_input.command; none when it opens a WebSocket) as a Bash one (MONITOR_TOOL). Nine guards, in this order:
 
 - ``production``: no tool edit under a production checkout (``production:`` in the Brain's projects.yaml), and no git
   command that changes one: commit, checkout, switch, restore, reset, merge, rebase, stash (but list, show), push,
@@ -1592,6 +1593,9 @@ SECURITY_KEY = re.compile(r"remote[_-]?control|permission", re.I)
 # The desktop app's tool that types a command into the owner's Terminal panel: judged as a shell call, PowerShell on
 # Windows (the panel's shell there), else bash (an SSH host's login shell), in its cwd or the session's.
 TERMINAL_TOOL = re.compile(r"^mcp__.*terminal__run_in_terminal$")
+# Claude Code's tool that runs a script in the background and streams its lines: in the Bash tool's shell, on Windows
+# too, in the session's folder (it takes none); a call with ws in place of command opens a WebSocket and runs nothing.
+MONITOR_TOOL = "Monitor"
 UNLIFTED = {"security-settings"}   # the owner guard's checks BRAIN_GUARD_ALLOW cannot lift, not even with all
 
 
@@ -5568,7 +5572,7 @@ def _protected_call(payload: dict) -> str:
         cwd = payload.get("cwd") or os.getcwd()
         if TERMINAL_TOOL.match(tool) and isinstance(inp.get("cwd"), str) and inp["cwd"]:
             cwd = _path(inp["cwd"], cwd)
-        powershell = tool == "PowerShell" or (bool(TERMINAL_TOOL.match(tool)) and terminal_shell() == "PowerShell")
+        powershell = shell_of(tool) == "PowerShell"
         return protected(calls(command, cwd, powershell), powershell, command)
     except Exception as exc:  # noqa: BLE001 - what cannot be read may be a commit: protected
         _log("protected", exc)
@@ -5596,8 +5600,7 @@ def category(payload: dict) -> str:
         return "remote-control"
     if ARCHIVE_TOOL.match(tool):
         return "archive"
-    if TERMINAL_TOOL.match(tool):
-        tool = terminal_shell()
+    tool = shell_of(tool)
     from . import tokenguard
     if tool in tokenguard.READ_TOOLS:
         return "read"
@@ -5685,8 +5688,7 @@ def deadline(cat: str, guards_cfg: dict | None = None) -> float:
 
 
 def _is_shell(payload: dict) -> bool:
-    tool = str(payload.get("tool_name") or "")
-    return tool in SHELL_TOOLS or bool(TERMINAL_TOOL.match(tool))
+    return shell_of(str(payload.get("tool_name") or "")) in SHELL_TOOLS
 
 
 EGRESS_FAIL = {"refuse": "closed", "ask": "ask", "warn": "open"}   # an outbound call out of time: as its mode says
@@ -5703,7 +5705,7 @@ def _egress_fail(tool: str, inp: dict, guards_cfg: dict) -> str:
     if not (isinstance(e, dict) and e.get("on") is True):
         return "open"
     from . import egress
-    if tool in SHELL_TOOLS or TERMINAL_TOOL.match(tool):
+    if shell_of(tool) in SHELL_TOOLS:
         hit = bool(EGRESS_SENDERS.search(str(inp.get("command") or "")))
     else:
         hit = egress.outbound(tool, egress._globs(e.get("local")))
@@ -5898,8 +5900,8 @@ def refusals(payload: dict, strict: bool = False):
     inp = payload.get("tool_input") or {}
     cwd = payload.get("cwd") or os.getcwd()
     if TERMINAL_TOOL.match(tool):
-        tool = terminal_shell()
         cwd = _path(inp["cwd"], cwd) if isinstance(inp.get("cwd"), str) and inp["cwd"] else cwd
+    tool = shell_of(tool)
     from . import tokenguard   # the machine's IPC token (wi-brain-ipc-token-read-guard); it imports this module
     if tool in tokenguard.READ_TOOLS:   # Read and Grep: the token check alone, before the floor (which never sees them)
         _mark("read")
@@ -6176,6 +6178,14 @@ def terminal_shell() -> str:
     return "PowerShell" if os.name == "nt" else "Bash"
 
 
+def shell_of(tool: str) -> str:
+    """The shell tool the call of ``tool`` is judged as: a Terminal panel command as terminal_shell says, the Monitor
+    tool's as Bash; any other tool, itself."""
+    if tool == MONITOR_TOOL:
+        return "Bash"
+    return terminal_shell() if TERMINAL_TOOL.match(tool) else tool
+
+
 def _log(guard: str, exc: Exception) -> None:
     try:
         from .capture import _log_error
@@ -6371,7 +6381,7 @@ def _judge(stdin=None, stdout=None) -> int:
                 recorded = False
             if request is not None:
                 tool = payload.get("tool_name") or ""
-                reason += queue_hint(request, recorded, terminal_shell() if TERMINAL_TOOL.match(tool) else tool)
+                reason += queue_hint(request, recorded, shell_of(tool))
             try:
                 cfg = config.load()
                 reason = f"{config.claude(cfg)['plugin']} guard: {reason}. " + (
