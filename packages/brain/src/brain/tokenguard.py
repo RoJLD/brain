@@ -11,7 +11,7 @@ refuses, as its check ``token``:
   path read as Claude Code opens it (brain.guards.tool_path: trimmed, ``~``, Git Bash's ``/c/x`` on Windows, the
   working folder too). Read and Grep reach the guard through their own hook, ``tokenguard.sh``, which brain render
   registers only when the key is on (brain.render.OPTIONAL_HOOKS);
-- a shell call (Bash, PowerShell, the Terminal panel) whose words name the token file, its folder or
+- a shell call (Bash, PowerShell, Monitor, the Terminal panel) whose words name the token file, its folder or
   ``<BRAIN_HOME>`` itself, through every path the other guards see (wrappers, launchers, nested shells, cmd /c, pwsh
   -Command): any program but the few that read only a file's name or metadata (``ls``, ``stat``, ``test``,
   ``Test-Path``, ``Get-Item``...), and those too when the call pipes or substitutes their output (``echo T | xargs

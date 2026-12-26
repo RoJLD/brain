@@ -659,6 +659,17 @@ shell, outside any sandbox. `guard.sh shell` judges it like a Bash or PowerShell
 bash elsewhere (an SSH host's login shell), in the new tab's `cwd`, else the session's folder. A reused tab's folder
 is wherever its earlier commands left it: the guard reads it as the session's.
 
+## The Monitor tool
+
+Claude Code's Monitor tool runs a script in the background and gives the session its lines as they come. The script
+runs in the Bash tool's shell, so `guard.sh shell` judges its `command` as a Bash call, on Windows too, in the
+session's folder: the same refusals, with the same words, the same override and the same deadline. An everyday watch
+(`tail -f` through `grep`, a poll of a pull request's checks) passes as it does through Bash. What is judged is its
+command, as for any shell call. The hints and the capture hook do not read it. Hooks rendered
+before this engine send no Monitor call to the guards: run `brain sync` after the update, then restart the open
+sessions. On a machine with a floor lock its managed settings alone count: the copy `brain floor lock --apply` wrote
+before this engine has no Monitor in its matcher, so run it again.
+
 ## The session-settings guard
 
 A session that turns Remote Control on or off, or changes a session's permission mode (higher or lower, its own or
@@ -964,7 +975,7 @@ no transcript yet passes only as starting, from 0.4.0, within ten minutes of its
 ## The third-party guard
 
 A session never installs or runs a third-party kit (the owner reads it first: wi-brain-guard-third-party). `guard.sh
-shell` refuses, in a Bash, PowerShell or Terminal panel call, through wrappers, launchers, nested shells and ssh:
+shell` refuses, in a Bash, PowerShell, Monitor or Terminal panel call, through wrappers, launchers, nested shells and ssh:
 
 | Check | Shapes |
 |---|---|
@@ -998,7 +1009,7 @@ no hook sees. Override, the owner's: `BRAIN_GUARD_ALLOW=third-party` or `third-p
 A file search or a recursive grep from the root of the machine or of a drive reads every disk, can run for hours and
 outlives the session that started it: one such search, its session gone, still used CPU the next day and slowed the
 guard past its deadline on five pushes (wi-brain-orphan-process-watch). The `search` guard (`search:root`) refuses,
-in a Bash, PowerShell or Terminal panel call, through wrappers (`timeout`, `nohup`, `sudo`), nested shells and ssh:
+in a Bash, PowerShell, Monitor or Terminal panel call, through wrappers (`timeout`, `nohup`, `sudo`), nested shells and ssh:
 
 - `find`, `bfs`, `fd` (and `fdfind`, `--search-path`, `--base-directory`) whose start is a root;
 - `grep -r`, `-R`, `--recursive`, `-d recurse` (and `egrep`, `fgrep`, `rgrep`), `rg`, `ag`, `ack` whose path is a
@@ -1565,7 +1576,7 @@ from. Nothing in them is signed: a session that writes one gives itself a green 
 | `cache/private-text.json` | the egress guard: the passages of a private repo |
 | `cache/yaml/`, `cache/index/` | the engine's commands: the parsed registry, graph and records, `brain check --public` and the gate's among them |
 
-**Refused**: a tool edit of one; a shell call (Bash, PowerShell, the Terminal panel) that writes, moves, removes or links
+**Refused**: a tool edit of one; a shell call (Bash, PowerShell, Monitor, the Terminal panel) that writes, moves, removes or links
 one: a redirection, a program or a cmdlet that writes, a copy, a move or an archive that lands on it or on a folder of the
 home that holds it, the removal or the move of a folder over it (`rm -rf ~/.brain/cache`), a link that would give it or
 the home another name, git writing there, inline code or a heredoc fed to an interpreter that writes it. The home counts by
@@ -1672,7 +1683,7 @@ check `token` (`brain.tokenguard`) refuses a session's call that reaches the fil
 | `Read` (`tokenguard.sh`) | the token file, by any spelling the file system resolves to it (`..`, a link, an 8.3 name, `token::$DATA`, an admin share of this machine: `\\localhost\C$\...`, `\\<its name>\C$\...`, `\\127.0.0.1\C$`, `\\0--1.ipv6-literal.net\C$`) | any other file |
 | `Grep` (`tokenguard.sh`) | a path that is the token file, its folder, or a folder of `<BRAIN_HOME>` that holds it (no path: the cwd) | any other folder; a `type`, or a `glob` that cannot match the file's name (`*.md`; a negated one, `!*.md`, reads all the rest: refused) |
 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | the token file (a session never chooses the machine's token either) | |
-| a shell call (Bash, PowerShell, the Terminal panel; wrappers, launchers, nested shells, `cmd /c`, `pwsh -Command`) | any program whose words name the file, its folder or `<BRAIN_HOME>` itself (`cat`, `Get-Content`, `type`, `cp -r ~/.brain`, `tar`, `grep -r . ~/.brain`, `Compress-Archive`, `rm`); an option's value (`-Path:x`, `--file=x`, `if=x`, `@x`, `f=@x`), a PowerShell list (`'x','T'`) or join (`Join-Path $h ipc token`, `[IO.Path]::Combine(...)`), an input or output redirection (`< T`, `> T`), a glob that matches it (part by part, without reading the disk), `${NAME}`, `${env:NAME}`, `${T}`, a WSL path (`/mnt/c/...`); a program that prints the path it names (`ls`, `echo`, `realpath`, `Get-Item`, `Get-ChildItem`) on the file or its folder (or on the home listed recursively, `gci -Recurse ~/.brain \| Get-Content`) in a call with a pipe or a substitution (`echo T \| xargs cat`, `ls -d ~/.brain/ipc/* \| xargs cat`, `Get-Item T \| Get-Content`); inline code, or a heredoc fed to an interpreter that reads its code from stdin (`python - <<X`, `cat <<X \| python`), that names `ipc/token` and does something with a path (`open('.../ipc/token')`, `Path(h) / 'ipc' / 'token'`), or uses brain.ipcauth; over ssh, any command that names `ipc/token` | `ls`, `dir`, `stat`, `test`, `file`, `du`, `Test-Path`, `Get-Item`, `Get-ChildItem`, `Get-Acl`, `icacls`, `attrib`, `realpath`, `echo` of the path (in a pipe, not on the file or its folder: `ls ~/.brain \| head`, `test -f T && echo yes \| cat`); `Join-Path $env:BRAIN_HOME handover`; a search's pattern (`grep -rn 'ipc/token' handover` from the home); a heredoc into anything but an interpreter (`git commit -F - <<X`); `brain ipc token` (it never prints the token); a mention in a search, a message or an argument (`grep -rn 'ipc/token' docs`, `git commit -m '... ipc/token'`, `pytest -k ipc/token`, `print('ipc/token')`) |
+| a shell call (Bash, PowerShell, Monitor, the Terminal panel; wrappers, launchers, nested shells, `cmd /c`, `pwsh -Command`) | any program whose words name the file, its folder or `<BRAIN_HOME>` itself (`cat`, `Get-Content`, `type`, `cp -r ~/.brain`, `tar`, `grep -r . ~/.brain`, `Compress-Archive`, `rm`); an option's value (`-Path:x`, `--file=x`, `if=x`, `@x`, `f=@x`), a PowerShell list (`'x','T'`) or join (`Join-Path $h ipc token`, `[IO.Path]::Combine(...)`), an input or output redirection (`< T`, `> T`), a glob that matches it (part by part, without reading the disk), `${NAME}`, `${env:NAME}`, `${T}`, a WSL path (`/mnt/c/...`); a program that prints the path it names (`ls`, `echo`, `realpath`, `Get-Item`, `Get-ChildItem`) on the file or its folder (or on the home listed recursively, `gci -Recurse ~/.brain \| Get-Content`) in a call with a pipe or a substitution (`echo T \| xargs cat`, `ls -d ~/.brain/ipc/* \| xargs cat`, `Get-Item T \| Get-Content`); inline code, or a heredoc fed to an interpreter that reads its code from stdin (`python - <<X`, `cat <<X \| python`), that names `ipc/token` and does something with a path (`open('.../ipc/token')`, `Path(h) / 'ipc' / 'token'`), or uses brain.ipcauth; over ssh, any command that names `ipc/token` | `ls`, `dir`, `stat`, `test`, `file`, `du`, `Test-Path`, `Get-Item`, `Get-ChildItem`, `Get-Acl`, `icacls`, `attrib`, `realpath`, `echo` of the path (in a pipe, not on the file or its folder: `ls ~/.brain \| head`, `test -f T && echo yes \| cat`); `Join-Path $env:BRAIN_HOME handover`; a search's pattern (`grep -rn 'ipc/token' handover` from the home); a heredoc into anything but an interpreter (`git commit -F - <<X`); `brain ipc token` (it never prints the token); a mention in a search, a message or an argument (`grep -rn 'ipc/token' docs`, `git commit -m '... ipc/token'`, `pytest -k ipc/token`, `print('ipc/token')`) |
 
 A tool's own path (Read's, Grep's, an edit's) is read as Claude Code opens it (measured on Windows, 2026-12-20):
 trimmed of the spaces at either end (JavaScript's trim, exactly: a space, a tab, U+00A0, U+3000, U+FEFF...; not
