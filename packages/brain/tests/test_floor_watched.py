@@ -310,9 +310,10 @@ def test_guard_sh_starts_python_for_every_watched_assignment():
     from test_guards import _needs_python
     missed = [c for c, started in zip(PREFILTER, _needs_python(PREFILTER)) if not started]
     assert not missed
-    plain = ["ls -la", "cat x | head", "echo hi", "grep -n path x", "Get-Content x > $null", "cd notes && ls",
+    plain = ["ls -la", "cat x | head", "echo hi", "grep -n path x", "cd notes && ls",
              "printf '%s' \"$x\"", "for f in *.md; do wc -l $f; done", "while read -r line; do echo \"$line\"; done < f"]
     assert _needs_python(plain) == [False] * len(plain)
+    assert _needs_python(["Get-Content x > $null"], tool="PowerShell") == [False]
 
 
 def test_every_prefilter_shape_is_one_the_floor_refuses(tree, monkeypatch):
