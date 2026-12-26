@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from brain import cli, config, contracts, machines, paths, projects, schema, tiers
+from brain import cli, config, contracts, graph, machines, paths, projects, schema, tiers
 
 FIXTURES = Path(__file__).parent / "fixtures" / "formats" / "machines" / "v1"
 FILE = "site/machines.yaml"
@@ -735,6 +735,30 @@ def test_two_merges_in_one_mapping_both_merge_the_later_first(lab):
     pear, plum = copy["nodes"]
     assert (pear["zone"], pear["family"], pear["lifecycle"]) == ("home", "compute", "staging")
     assert (plum["zone"], plum["family"], plum["roles"]) == ("attic", "a", ["worker"])
+
+
+# names of more than one letter: PyYAML 6.0.4 tells two keys apart by the identity of their text, and Python keeps one
+# object for a letter
+@pytest.mark.parametrize("said, kind", [
+    ("{<<: *site}", "site"),
+    ("{<<: [*site, *work]}", "site"),                        # the first of a list wins, as YAML says
+    ("{<<: [*work, *site]}", "work"),
+    ("{<<: [*site, *work], kind: own}", "own"),
+    ("{kind: own, <<: [*site, *work]}", "own"),
+    ("{<<: *site, <<: *work}", "work"),                      # the later of two
+    ("{<<: *work, <<: [*site, *work]}", "site"),
+    ("{<<: [{<<: [*work, *site]}, *site]}", "work"),         # a merge in a merged one
+    ("&self {<<: [*self, *site], area: home}", "site"),      # itself
+])
+def test_a_merge_reads_the_same_whatever_the_yaml_library_does_of_it(said, kind):
+    text = f"site: &site {{kind: site, area: home}}\nwork: &work {{kind: work, area: home}}\npear: {said}\n"
+    assert graph.load_yaml_written(text)["pear"] == {"kind": kind, "area": "home"}
+
+
+@pytest.mark.parametrize("said", ["{<<: 3}", "{<<: [*site, 3]}", "{<<: 3, <<: *site}", "{<<: [[*site]]}"])
+def test_a_merge_of_what_is_no_mapping_is_refused(said):
+    with pytest.raises(graph.unreadable()):
+        graph.load_yaml_written(f"site: &site {{kind: site}}\npear: {said}\n")
 
 
 def test_a_list_may_name_its_machines_by_key_and_never_by_a_serial_number(lab):

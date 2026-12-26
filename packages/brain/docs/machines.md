@@ -141,7 +141,8 @@ port, an account or a password said without its label, or under a rare one; the 
 address (`203.0.113` reads like a version). The mapping names the fields that are read: choosing them is the review.
 
 **A number and a key are read as the file writes them**: the version `24.10` stays `24.10`, and a machine may be called
-`no`.
+`no`. A merge (`<<`) reads the same whatever the YAML library installed: the mapping's own keys win, then the first of a
+list, and the later of two `<<`.
 
 **One name, one machine.** In a provider, a name given twice keeps its first machine (twice in one YAML mapping, YAML
 itself keeps the last, and the pin says how many); an alias that is another machine's name, or that two machines claim,

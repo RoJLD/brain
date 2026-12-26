@@ -105,17 +105,26 @@ def load_yaml_written(text: str):
     ``24.10`` are names, not a boolean, nothing and 24.1)."""
     y = _yaml()
     from research_graph import yamlio
-    text_tag = "tag:yaml.org,2002:str"
+    text_tag, merge_tag = "tag:yaml.org,2002:str", "tag:yaml.org,2002:merge"
 
     class Loader(yamlio.LOADER):
         def flatten_mapping(self, node):
-            """Two ``<<`` in one mapping are one merge, the later winning, whatever this PyYAML does of them."""
-            merges = [v for k, v in node.value if k.tag == "tag:yaml.org,2002:merge"]
-            if len(merges) > 1:
-                key = next(k for k, _ in node.value if k.tag == "tag:yaml.org,2002:merge")
+            """The merges, resolved here and not by PyYAML, whose versions differ (6.0.4 lets the last of a list win,
+            6.0.5 reads one ``<<`` of two): the mapping's own keys win, then the first of a list, as YAML says, and
+            the later of two ``<<``."""
+            merges = [v for k, v in node.value if k.tag == merge_tag]
+            if merges:
+                own, kept = [(k, v) for k, v in node.value if k.tag != merge_tag], {}
+                node.value = own   # before the others are read: a mapping may merge itself
                 every = [x for v in reversed(merges) for x in (v.value if isinstance(v, y.SequenceNode) else [v])]
-                node.value = [(key, y.SequenceNode("tag:yaml.org,2002:seq", every, key.start_mark, key.end_mark)),
-                              *((k, v) for k, v in node.value if k.tag != "tag:yaml.org,2002:merge")]
+                for one in reversed(every):   # the one that wins is written last
+                    if not isinstance(one, y.MappingNode):
+                        raise y.constructor.ConstructorError("while constructing a mapping", node.start_mark,
+                                                             f"expected a mapping for merging, but found {one.id}",
+                                                             one.start_mark)
+                    self.flatten_mapping(one)
+                    kept.update({k.value if isinstance(k, y.ScalarNode) else id(k): (k, v) for k, v in one.value})
+                node.value = [*kept.values(), *own]
             super().flatten_mapping(node)
 
         def construct_mapping(self, node, deep=False):
