@@ -156,7 +156,7 @@ ENGINE_STORES = {
     "notes-index": Known("$BRAIN_HOME/notes-index", "sealed", "derived",
                          "the notes home's search index (sqlite FTS5, brain notes find), one per home"),
     "cache": Known("$BRAIN_HOME/cache", "sealed", "derived",
-                   "the app metadata's picked keys (a closed list), the governor's and the guards' caches, the "
+                   "the app metadata's picked keys (a closed list), the governor's and the guards' caches (the deadlines this machine measured among them), the "
                    "release forecast per engine checkout (brain.nextrelease), brain check's hygiene line per "
                    "project (brain.tidy), the graphs' search index (brain graphs search, brain.graphsearch)"),
     "memory-sync": Known("$BRAIN_HOME/memory-sync", "sealed", "truth-local",

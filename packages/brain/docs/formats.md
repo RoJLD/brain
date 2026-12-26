@@ -604,6 +604,7 @@ foreign one is never written here.
 | `quota.load_status` | the quota forecast | derived (local) | `{}` is right: rebuilt |
 | `update._read_cache` | `update.json` | derived (local) | `{}` is right: the tags are asked again |
 | `asks.recent` | `cache/asks.json` | derived (local) | `{}` is right: the transcripts are read again; `v` 1, any other read as none; by transcript and stat (size, mtime), its pending question; never read by the guards (a session may write it) |
+| `guards.measured_deadlines` | `cache/guard-deadlines.json` | derived (local) | `{}` is right: the configured deadlines stand; `v` 1, any other read as none, as is one older than 14 days; written by `brain.hooktiming.remeasure` (brain sync, brain refresh); it only lengthens a deadline, within 27 s, so a session that writes it opens nothing |
 | `queue.scan` | `cache/denials.json` | derived (local) | `{}` is right: the transcripts are read again; `v` 1 and the denials' `markers` it was made with, any other read as none; the stat (size, mtime) of each transcript that holds no marker, never a text; never read by the guards |
 | `tidy.hygiene_read` | `cache/hygiene/<project>.json` | derived (local) | none is right: brain check says the line is not measured; `v` 1, any other read as none, as is one whose `root` (the main checkout measured) is not the project's; written by `brain tidy`, refresh's tidy, the alerts pass and `brain check --hygiene` |
 | `net.blocked`, `net.failed` | `net/breakers.json` | truth-local | through `brain.stateio`; losing it costs one timeout per service |
@@ -631,7 +632,8 @@ a file without a format line (an older engine's) or with its own; another format
 Two marks are written and read by bash alone, empty files whose presence is the fact (wi-brain-hook-timeout-trace):
 `<BRAIN_HOME>/session-rules/<session>.ok`, written by `inject-rules.sh` once it printed the rules, and
 `<session>.seen`, written by `budget.sh` at the session's first tool call, when it checks the first and says a missing
-one to the session. (`<BRAIN_HOME>/announce/<session>.temp` is Python's alone: the filling filesystems the session was
+one to the session. (`<BRAIN_HOME>/budget/<session>.due`, empty, is the budget hook's own: a line waits for the main
+thread. `<BRAIN_HOME>/announce/<session>.temp` is Python's alone: the filling filesystems the session was
 told of, brain.tempfull.) Nothing reads the two later; a folder without them (a machine whose inject-rules predates 0.7.1) is
 not checked.
 

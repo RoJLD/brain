@@ -9,7 +9,8 @@ touched (its origin checkout, the git folders it was trusted in, ``--repo-dir``)
 
 - each worktree checked out on a lot branch, and the session's own: clean (``git status --porcelain``, untracked
   files included; a status git cannot give is left too); the session's own on a detached HEAD must have its commits
-  on a remote branch; a worktree whose folder is gone is pruned (``git worktree prune``) before anything else;
+  on a remote branch; one whose folder is gone is forgotten before anything else, alone (``git worktree remove``: a
+  ``git worktree prune`` forgets every other whose disk is away or that was renamed), and only when it surely is;
 - each lot branch: its PRs (those of the repo whose ``origin`` is the PR's repo), their state by gh, else as the app
   last saw it (``--offline``), said with its source. It is left while a PR is open; while it holds a commit that is
   neither pushed (its upstream or ``origin/<branch>``) nor in the default branch, a PR merged by squash included;
@@ -18,7 +19,7 @@ touched (its origin checkout, the git folders it was trusted in, ``--repo-dir``)
 - the scratch folders ``--scratch GLOB`` names (``{lot}``: the lot's name, ``--lot`` else the session's name; a
   pattern with ``{lot}`` and no name is refused), to remove once ready.
 
-The answer is « ready to archive » (exit 0) with what to remove (``git worktree prune``, ``git worktree remove``,
+The answer is « ready to archive » (exit 0) with what to remove (``git worktree remove``,
 ``git branch -d``, the scratch folders), or what is left (exit 1); 2 when the session is not found or a pattern is
 refused. Nothing is removed and nothing archived: the archive stays the app's tool (the coordinator's, under the
 owner's standing permission once the work is merged and verified), and a session never archives one that is running.
@@ -34,7 +35,7 @@ import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import public
+from . import public, tidy
 
 GH_TIMEOUT = 60
 
@@ -91,6 +92,7 @@ class Report:
     branches: list[BranchState] = field(default_factory=list)
     worktrees: list[WorktreeState] = field(default_factory=list)
     prunable: list[str] = field(default_factory=list)   # repos whose worktree folder is gone
+    gone: list[tuple[str, str]] = field(default_factory=list)   # (repo, that folder); not in --json
     scratch: list[str] = field(default_factory=list)
 
     @property
@@ -110,7 +112,7 @@ class Report:
         if not self.ready:
             return []
         kept = {b.branch for b in self.branches if b.kept}
-        out = [f'git -C "{r}" worktree prune' for r in self.prunable]
+        out = [f'git -C "{r}" worktree remove "{path}"' for r, path in self.gone if not tidy.maybe_there(path)]
         out += [f'git -C "{w.repo}" worktree remove "{w.path}"' for w in self.worktrees if w.branch not in kept]
         out += [f'git -C "{b.repo}" branch -d "{b.branch}"' + ("" if b.in_default else
                                                                "   (merged by squash: -d refuses it; the owner's -D)")
@@ -119,7 +121,7 @@ class Report:
         return out
 
     def to_json(self) -> dict:
-        return {**asdict(self), "ready": self.ready, "left": self.left, "removals": self.removals()}
+        return {**{k: v for k, v in asdict(self).items() if k != "gone"}, "ready": self.ready, "left": self.left, "removals": self.removals()}
 
 
 def _git(repo, *args: str) -> subprocess.CompletedProcess:
@@ -249,18 +251,18 @@ def _worktree(repo: str, path: str, branch: str) -> WorktreeState:
     return w
 
 
-def worktrees_of(repo: str, branches: set[str], own: str) -> tuple[list[WorktreeState], bool]:
-    """(the linked worktrees of ``repo`` on a lot branch and the session's own, whether one's folder is gone)."""
+def worktrees_of(repo: str, branches: set[str], own: str) -> tuple[list[WorktreeState], list[str]]:
+    """(the linked worktrees of ``repo`` on a lot branch and the session's own, those on one whose folder is gone)."""
     listing = _ok(repo, "worktree", "list", "--porcelain")
     if listing is None:
-        return [WorktreeState(repo, repo, "", False, problem="git cannot list its worktrees")], False
-    out, gone = [], False
+        return [WorktreeState(repo, repo, "", False, problem="git cannot list its worktrees")], []
+    out, gone = [], []
     entries = [e for e in listing.split("\n\n") if e.strip()]
     for e in entries[1:]:   # the first is the main checkout: never the lot's to remove
         fields = dict((x.split(" ", 1) + [""])[:2] for x in e.splitlines())
         path, branch = fields.get("worktree", ""), fields.get("branch", "").removeprefix("refs/heads/")
         if "prunable" in fields or not Path(path).is_dir():
-            gone = gone or branch in branches
+            gone += [str(Path(path))] if branch in branches else []
             continue
         if branch in branches or (own and _same(path, own)):
             out.append(_worktree(repo, str(Path(path)), branch))
@@ -312,6 +314,7 @@ def _read_repo(rep: Report, repo: str, infos: dict[str, list[dict]], kept: set[s
     rep.worktrees += trees
     if gone:
         rep.prunable.append(repo)
+        rep.gone += [(repo, path) for path in gone]
 
 
 def _refresh(infos: dict[str, list[dict]]) -> None:
@@ -342,7 +345,7 @@ def lines(rep: Report) -> list[str]:
     out += [_branch_line(b) for b in rep.branches]
     for w in rep.worktrees:
         out.append(f"  worktree {w.path} [{w.branch or 'detached'}]: {'clean' if w.clean else 'changes'}")
-    out += [f"  prune    {r}: a worktree's folder is gone" for r in rep.prunable]
+    out += [f"  gone     {path}: its folder is gone{tidy.maybe_there(path)}" for _, path in rep.gone]
     if rep.ready:
         out.append("ready to archive: nothing left; then remove (none of it is run here):")
         out += [f"  {x}" for x in rep.removals()] or ["  nothing"]
