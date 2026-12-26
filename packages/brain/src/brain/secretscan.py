@@ -31,6 +31,11 @@ DROPPED = "[dropped: matches a secret pattern]"
 _PW = r"(?<![A-Za-z])(?:pass(?:word|wd|phrase)|mot[ _-]?de[ _-]?passe|mdp|pwd)"
 _SEP = r"(?:[\s*_]*[:=]|[\s*_]+\|)"  # a table cell's | needs a space or ** before it: pwd|private is a regex
 _NOT_A_VALUE = r"(?![<$%{\[(*/.~\\]|[A-Za-z]:[\\/])"  # a placeholder, a variable, a path
+# A whole word that holds a key word (``app.token_env``), read once: tried from its first character only, and taken in
+# one piece (the group: Python 3.10 has no atomic one). Read from each of its dots and given back letter by letter, a
+# line that repeats a key word cost the cube of its length (wi-brain-secretscan-pattern-cost).
+_KEYED = (r"(?<![\w.\-])(?=[\w.\-]*?(?:api[_\-]?key|secret|token|passw(?:or)?d|pwd|private[_\-]?key|access[_\-]?key))"
+          r"(?=(?P<key>[\w.\-]*))(?P=key)")
 PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (name, lazyre.compile(rx))
     for name, rx in [
@@ -51,12 +56,12 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         ("npm-token", r"\bnpm_[A-Za-z0-9]{36}\b"),
         ("jwt", r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
         ("bearer", r"(?i)\bbearer\s+[A-Za-z0-9._~+/\-]{20,}"),
-        ("url-credentials", r"[a-z][a-z0-9+.\-]*://[^/\s:@]+:[^/\s@]+@"),
+        ("url-credentials",
+         r"(?<![a-z0-9+.\-])(?=[0-9+.\-]*[a-z])[a-z0-9+.\-]*://[^/\s:@]+:[^/\s@]+@"),   # one try per scheme
         ("telegram-bot-token", r"\b\d{8,10}:[A-Za-z0-9_\-]{35}\b"),
         (
             "assignment",
-            r"(?i)\b[\w.\-]*(?:api[_\-]?key|secret|token|passw(?:or)?d|pwd|private[_\-]?key|access[_\-]?key)[\w.\-]*"
-            r"\s*[:=]\s*['\"]?[A-Za-z0-9_\-+/=.]{16,}",
+            rf"(?i){_KEYED}\s*[:=]\s*['\"]?[A-Za-z0-9_\-+/=.]{{16,}}",
         ),
         ("password-quoted", rf"(?i){_PW}\w*(?:{_SEP}|\s+is|\s+est)?[\s*_]*([`'\"]){_NOT_A_VALUE}[^\s`'\"]{{6,}}\1"),
         ("password-field", rf"(?i){_PW}\w*{_SEP}[\s*_`'\"]*{_NOT_A_VALUE}(?=[^\s|`'\"]*[0-9!@#$%^&*+=?~])"
@@ -73,10 +78,17 @@ _EMPTY_CELL = lazyre.compile(r"(?i)^(?:|-+|—|n/?a|none|\(none\)|\*+|<[^>]*>|\$
 
 
 # What a commit or a public repo refuses (brain.guards, brain.public): an assignment counts only when its value is
-# quoted or ends the line, so ``token_env: BRAIN_TOKEN,`` (a variable's name) passes.
-_WORD = r"[\w.\-]*(?:api[_\-]?key|secret|token|passw(?:or)?d|pwd|private[_\-]?key|access[_\-]?key)[\w.\-]*"
+# quoted or ends the line, so ``token_env: BRAIN_TOKEN,`` (a variable's name) passes (:func:`_assigned`).
 _VALUE = r"[A-Za-z0-9_\-+/=.]{16,}"
-ASSIGNMENT = lazyre.compile(rf"(?i)\b{_WORD}['\"]?\s*[:=]\s*(?:(['\"]){_VALUE}\1|{_VALUE}\s*$)")
+_ASSIGNED = lazyre.compile(rf"(?i){_KEYED}['\"]?\s*[:=]\s*(?:(?P<q>['\"])(?P<quoted>{_VALUE})(?P=q)|(?=[A-Za-z0-9_\-+/=.]))")
+_VALUE_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-+/=."
+                         "\u0130\u0131\u017f\u212a")   # the letters (?i) takes for i, s and k
+# A key that says its value is a name (``secret_name``, ``token-env``, ``secretKeyRef``), and a value made as one: words
+# of letters and short numbers, one case (``hub-notes-vapid``, ``LAB_API_TOKEN_2``). Both are asked: the key alone lets
+# a real value through, and so does the shape alone (wi-brain-secretscan-flags-secret-names).
+_NAME_KEY = lazyre.compile(r"(?:[_.\-](?i:file|path|env|var|name|ref)|(?<=[a-z0-9])(?:File|Path|Env|Var|Name|Ref))$")
+_NAME_VALUE = lazyre.compile(r"(?=.{16,64}$)(?:[a-z]{2,14}(?:[_.\-](?:[a-z]{1,14}|[0-9]{1,3}))+"
+                             r"|[A-Z]{2,14}(?:_(?:[A-Z]{1,14}|[0-9]{1,3}))+)$")
 ALLOW_MARK = "gitleaks:allow"
 
 
@@ -94,13 +106,34 @@ def strict(path: str) -> bool:
     return p.startswith(STRICT)
 
 
+def _assigned(line: str, names_pass: bool = False) -> bool:
+    """Whether ``line`` gives a value of 16 characters or more to a word that holds a key word, the value quoted or
+    ending the line. ``names_pass``: an assignment whose key says it is a name and whose value is made as one is left
+    out, each judged alone. The end of the line is read once, so a line that repeats a key word costs its length."""
+    end = len(line.rstrip())
+    tail = end   # where the last run of a value's characters starts: a bare value ends the line from there on
+    while tail and line[tail - 1] in _VALUE_CHARS:
+        tail -= 1
+    for m in _ASSIGNED.finditer(line):
+        value = m.group("quoted")
+        if value is None:
+            if m.end() < tail or end - m.end() < 16:
+                continue
+            value = line[m.end():end]
+        if not (names_pass and _NAME_KEY.search(m.group("key")) and _NAME_VALUE.match(value)):
+            return True
+    return False
+
+
 def find_in_line(line: str, path: str = "") -> list[str]:
-    """Names of the patterns a line of a file matches, :data:`ASSIGNMENT` instead of the looser assignment pattern;
-    none when the line carries ``gitleaks:allow``, unless ``path`` is under a :data:`STRICT` folder."""
-    if ALLOW_MARK in line and not strict(path):
+    """Names of the patterns a line of a file matches, an assignment as :func:`_assigned` reads it instead of the
+    looser pattern; none when the line carries ``gitleaks:allow``. Under a :data:`STRICT` folder nothing is waived:
+    neither the mark nor a secret's name."""
+    kept = strict(path)
+    if ALLOW_MARK in line and not kept:
         return []
     names = [n for n in find(line) if n != "assignment"]
-    return names + (["assignment"] if ASSIGNMENT.search(line) else [])
+    return names + (["assignment"] if _assigned(line, names_pass=not kept) else [])
 
 
 def _cells(line: str) -> list[str] | None:
