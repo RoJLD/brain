@@ -167,13 +167,13 @@ def test_the_private_text_check_finds_eight_words_copied(private, capsys):
     assert cli.main(["check", "--public", "--repo", str(private)]) == 0   # opt-in: before a tag
 
 
-KEY = "tok" + "en"   # cut here: the scan reads this file too
+KEY, SEC, API = "tok" + "en", "sec" + "ret", "api" + "_key"   # cut here: the scan reads this file too
 
 
 @pytest.mark.parametrize("line", [
-    f'{KEY}_file: "hub-notes-vapid-public"', "secret-name = 'hub-calendar-vapid'", f"{KEY}_env: LAB_API_ACCESS_TWO_2",
-    'secretKeyRef: "lab-staging-registry"', 'secretName: "lab-staging-registry-2"',
-    f'api_key_env = "LAB_WEATHER_API_KEY"  # and {KEY}_ref: "lab-weather-station"'])
+    f'{KEY}_file: "hub-notes-vapid-public"', f"{SEC}-name = 'hub-calendar-vapid'", f"{KEY}_env: LAB_API_ACCESS_TWO_2",
+    f'{SEC}KeyRef: "lab-staging-registry"', f'{SEC}Name: "lab-staging-registry-2"',
+    f'{API}_env = "LAB_WEATHER_API_KEY"  # and {KEY}_ref: "lab-weather-station"'])
 def test_a_secrets_name_is_told_from_its_value(line):
     assert secretscan.find_in_line(line, "tests/test_x.py") == []
     assert secretscan.find_in_line(line, "memory/note.md") == ["assignment"]   # a strict folder waives nothing
