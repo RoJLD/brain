@@ -420,13 +420,13 @@ def test_shell_write_refusals_are_counted_apart(plat, brain_home, monkeypatch):
 
 # --- the pre-filter of guard.sh ----------------------------------------------------------------------------------
 
-def _needs_python(commands, kind="shell"):
+def _needs_python(commands, kind="shell", tool="Bash"):
     """guard.sh's needs_python on the payload of each command, in one bash process: [True, False, ...]."""
     from test_capture import _bash
     sh = _bash()
     if not sh:
         pytest.skip("no bash")
-    lines = "\n".join(json.dumps(payload("Bash", "D:/work/x", command=c, description="Copy, move, find and sort"))
+    lines = "\n".join(json.dumps(payload(tool, "D:/work/x", command=c, description="Copy, move, find and sort"))
                       for c in commands) + "\n"
     script = (f'source "{(PLUGIN / "hooks" / "guard.sh").as_posix()}"; '
               'while IFS= read -r l; do needs_python ' + kind + ' "$l" && echo 1 || echo 0; done')
@@ -458,7 +458,8 @@ def test_prefilter_names_cover_the_tables():
 
 def test_prefilter_skips_reads_without_git():
     assert _needs_python(["ls -la 2>&1 | head", "cat x > /dev/null", "grep -n x y 2>/dev/null >&2",
-                          "sed -n 1,5p f", "Get-Content x > $null", "cd GitNexus && ls"]) == [False] * 6
+                          "sed -n 1,5p f", "cd GitNexus && ls"]) == [False] * 5
+    assert _needs_python(["Get-Content x > $null", "ls *>$null; pwd", "(ls 2>$null)"], tool="PowerShell") == [False] * 3
     assert _needs_python(["git commit -m x", "gh pr view 1", "echo x > f", "cat a >> b"]) == [True] * 4
     assert _needs_python(["ls"], kind="edit") == [True]
 
@@ -475,6 +476,32 @@ def test_prefilter_leaves_git_that_only_reads_to_bash(plat):
               "git --git-dir=x log", "git log --output=x", "git grep -O vi x", "git st", "git stash list",
               "git branch", "git worktree list", "git log > x", "git diff | tee x", "gitleaks detect"]
     assert _needs_python(others) == [True] * len(others)
+
+
+def test_prefilter_drops_a_discard_by_its_whole_word(plat):
+    """A discard is a whole word, $null PowerShell's alone: a longer name is a file, which the guards judge."""
+    lab = (plat / "demo-lab").as_posix()
+    kept = ["ls >/dev/null; pwd", "ls > /dev/null 2>&1", "ls 2>/dev/null|head", "(ls >/dev/null)", "ls 2>&1\npwd",
+            "ls >/dev/null&", "ls >/dev/null\npwd"]
+    assert _needs_python(kept) == [False] * len(kept)
+    files = [f"cd {lab}; echo x >{name}" for name in ("$null.txt", "$nullx", "$null/x")]
+    assert all(bash(plat, c) for c in files)
+    files += [f"cd {lab}; echo x >{name}" for name in ("$null", "&1x", "/dev/nullx", "/dev/null.txt", "/dev/null'x'")]
+    assert _needs_python(files) == [True] * len(files)
+    named = [f"cd {lab}; echo x >{name}" for name in ("$null.txt", "$nullx")]
+    assert all(pwsh(plat, c) for c in named)
+    assert _needs_python(named, tool="PowerShell") == [True] * len(named)
+
+
+def test_prefilter_reads_the_folder_of_git_as_a_plain_word(plat):
+    """The folder after -C is left out of the text only when it is a plain word or a variable: what a shell would run
+    or cut there stays, and the guards read it."""
+    plain = ["D:/work/lab", "D:\\\\work\\\\lab", "../lab", "~/lab", "$W", "${W}/lab", "'D:/work/lab'"]
+    assert _needs_python([f"git -C {d} status" for d in plain]) == [False] * len(plain)
+    others = ["$(pwd)", "`pwd`", "$(a\tb)", "$(a\nb)", "a\tb", "<(pwd)", "${W:-$(pwd)}", "{a,b}", "x>y"]
+    assert _needs_python([f"git -C {d} status" for d in others]) == [True] * len(others)
+    assert _needs_python(["git -C (pwd) status", "git -C $([IO.Path]::x('y')) status", "git -C @a status"],
+                         tool="PowerShell") == [True] * 3
 
 
 def test_the_git_reads_neither_change_nor_name_nor_record(plat):
