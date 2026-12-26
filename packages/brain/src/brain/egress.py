@@ -146,8 +146,9 @@ def _last_index(cfg: config.Config) -> dict[str, str]:
     from . import privatetext
     try:
         kept = json.loads((paths.brain_home() / "cache" / "private-text.json").read_text(encoding="utf-8"))
-        read = {k[0]: k[1:] for k in kept["key"]}
-        windows = dict(kept["windows"])
+        read, windows = {k[0]: k[1:] for k in kept["key"]}, kept["windows"]
+        if kept["v"] != 1 or not isinstance(windows, dict) or not all(isinstance(p, str) for p in read):
+            raise ValueError("not an index")
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         return privatetext.hashed_index(cfg)
     for f in dict.fromkeys([*privatetext.sources(cfg), *map(Path, read)]):
@@ -156,7 +157,7 @@ def _last_index(cfg: config.Config) -> dict[str, str]:
             if read.get(str(f)) == [st.st_mtime_ns, st.st_size]:
                 continue
             text = [w for w, _ in privatetext._words(f.read_text(encoding="utf-8"))]
-        except (OSError, UnicodeDecodeError):
+        except (OSError, ValueError):   # not text, or a path no file can have
             continue
         rel = f.relative_to(cfg.root).as_posix() if f.is_relative_to(cfg.root) else f.name
         for i in range(len(text) - privatetext.WINDOW + 1):

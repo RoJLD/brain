@@ -437,6 +437,19 @@ def test_the_last_index_outlives_the_files_it_read(ada, brain_home, monkeypatch,
     assert index.read_bytes() == kept
 
 
+@pytest.mark.parametrize("field,value", [("key", [[5, 1, 2]]), ("key", [[None, 1, 2]]), ("key", ["x"]), ("windows", []),
+                                         ("windows", None), ("v", 2)])
+def test_a_malformed_index_is_built_again(ada, brain_home, field, value):
+    """It is no index: the notes are read as if there were none, and an everyday call still passes."""
+    assert judge(payload("WebSearch", ada, query=words(RULE, 10)))[0] == "ask"
+    index = brain_home / "cache" / "private-text.json"
+    index.write_text(json.dumps({**json.loads(index.read_text(encoding="utf-8")), field: value}), encoding="utf-8")
+    break_config(ada)
+    assert judge(payload("WebSearch", ada, query="how to read a long file line by line in python")) is None
+    got = judge(payload("mcp__gmail__send_message", ada, body=words(NOTE, 12)))
+    assert got is not None and got[0] == "deny" and "a passage of memory/savings.md" in got[1]
+
+
 def test_a_note_written_since_the_last_index_is_known(ada, brain_home):
     assert judge(payload("WebSearch", ada, query=words(RULE, 10)))[0] == "ask"
     index = brain_home / "cache" / "private-text.json"
