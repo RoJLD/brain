@@ -29,7 +29,7 @@
 # The proofs of the brain's home (brain/stampguard.py's FOLDERS and CACHE; tests/test_stampguard.py checks the two against
 # each other) as a path or a string names them, in the hook's JSON (a backslash is doubled): a call that names one starts
 # Python whatever its program is, and proof_write reads them when no Python can.
-proof_names='[\\/"'"'"'](public-check|merge-ready)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_.-])(public-check|merge-ready)[\\/"'"'"']|reviews[\\/]+stamps([^A-Za-z0-9_-]|$)|cache[\\/]+(never\.json|node-clis\.txt|private-text\.json|governor(-app)?\.json|sessions-app\.json)|\.brain[\\/]+cache[\\/]+(yaml|index)([^A-Za-z0-9_-]|$)'
+proof_names='[\\/"'"'"'](public-check|merge-ready)([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_.-])(public-check|merge-ready)[\\/"'"'"']|reviews[\\/]+stamps([^A-Za-z0-9_-]|$)|cache[\\/]+(never\.json|node-clis\.txt|private-(text|ids)\.json|governor(-app)?\.json|sessions-app\.json)|\.brain[\\/]+cache[\\/]+(yaml|index)([^A-Za-z0-9_-]|$)'
 
 proof_after='([^a-z0-9_.\\/-]|\\[nrt"]|$|[\\/]+([^a-z0-9_.\\/-]|$|(cache|reviews)([^a-z0-9_.-]|$)))'
 proof_home='(\.brain|brain_home[}"'"'"']*)'"$proof_after"

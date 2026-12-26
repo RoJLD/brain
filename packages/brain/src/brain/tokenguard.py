@@ -44,7 +44,7 @@ import os
 import re
 from pathlib import Path
 
-from . import gestures, guards, ipcauth, paths
+from . import gestures, guards, ipcauth, lazyre, paths
 
 CONFIG_KEY = "refuse_token_read"   # config.json guards.refuse_token_read: the check is on (off by default)
 CHECK = "token"
@@ -60,19 +60,19 @@ PRINTERS = frozenset(("ls", "dir", "realpath", "readlink", "cygpath", "resolve-p
 # programs whose first positional word is a pattern, not a path (unless -e, -f or -Pattern gives it)
 SEARCHERS = frozenset(("grep", "egrep", "fgrep", "rg", "ag", "ack", "findstr"))
 # interpreters whose code words (and heredocs) are read as text for the token's path
-INTERPRETER = re.compile(r"^(?:python[0-9.]*w?|pythonw|py|pypy[0-9.]*|ipython[0-9.]*|node(?:js)?|deno|bun|perl|"
-                         r"ruby|php|rscript|lua|osascript|jshell|groovy)$")
-CODE = re.compile(r"[\s();'\"]")   # an interpreter's word that is code, not a path or a name
-DOTNET = re.compile(r"::|\[(?:system\.)?io\.", re.I)   # a PowerShell .NET call's word: read as text too
+INTERPRETER = lazyre.compile(r"^(?:python[0-9.]*w?|pythonw|py|pypy[0-9.]*|ipython[0-9.]*|node(?:js)?|deno|bun|perl|"
+                             r"ruby|php|rscript|lua|osascript|jshell|groovy)$")
+CODE = lazyre.compile(r"[\s();'\"]")   # an interpreter's word that is code, not a path or a name
+DOTNET = lazyre.compile(r"::|\[(?:system\.)?io\.", re.I)   # a PowerShell .NET call's word: read as text too
 # what code does with a path it names: a read, a copy, an open, a send (print('ipc/token') only names it)
-USES = re.compile(r"(?i)\b(?:open|read\w*|copy\w*|path|shutil|io|fs|file\w*|load\w*|cat|spawn\w*|exec\w*|system|"
-                  r"popen|subprocess|require|get-content|send\w*|post|request\w*|urlopen|ipcauth)\b")
+USES = lazyre.compile(r"(?i)\b(?:open|read\w*|copy\w*|path|shutil|io|fs|file\w*|load\w*|cat|spawn\w*|exec\w*|system|"
+                      r"popen|subprocess|require|get-content|send\w*|post|request\w*|urlopen|ipcauth)\b")
 SEP = r"[\s'\"`,+/\\]+"   # what joins the folder's name and the file's in text: a separator, quotes, a join's comma
-GLOB = re.compile(r"[*?\[]")
-PIPED = {"bash": re.compile(r"\||\$\(|`|<\("), "ps": re.compile(r"\||\$\(")}
-SHARE = re.compile(r"^(?:[\\/]{2}[?.][\\/]UNC|[\\/])?[\\/]([^\\/]+)[\\/]([a-z])\$(?=[\\/]|$)", re.I)
-LOOPBACK = re.compile(r"^(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0--1\.ipv6-literal\.net|\.)$", re.I)
-WSL_DRIVE = re.compile(r"^/mnt/([a-z])(?=/|$)", re.I)
+GLOB = lazyre.compile(r"[*?\[]")
+PIPED = {"bash": lazyre.compile(r"\||\$\(|`|<\("), "ps": lazyre.compile(r"\||\$\(")}
+SHARE = lazyre.compile(r"^(?:[\\/]{2}[?.][\\/]UNC|[\\/])?[\\/]([^\\/]+)[\\/]([a-z])\$(?=[\\/]|$)", re.I)
+LOOPBACK = lazyre.compile(r"^(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0--1\.ipv6-literal\.net|\.)$", re.I)
+WSL_DRIVE = lazyre.compile(r"^/mnt/([a-z])(?=/|$)", re.I)
 
 
 def enabled(data: dict | None = None) -> bool:

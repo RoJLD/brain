@@ -9,11 +9,11 @@ import re
 import stat
 
 from . import guards as g
-from . import paths
+from . import lazyre, paths
 
 # Read whole as a proof: each folder, then in cache/ each entry (a name, or a folder of it)
 FOLDERS = ("public-check", "merge-ready", "reviews/stamps")
-CACHE = ("never.json", "node-clis.txt", "private-text.json", "governor.json", "governor-app.json", "sessions-app.json",
+CACHE = ("never.json", "node-clis.txt", "private-text.json", "private-ids.json", "governor.json", "governor-app.json", "sessions-app.json",
          "yaml", "index")
 KEPT = (*FOLDERS, *(f"cache/{name}" for name in CACHE))
 REBUILT = ("cache/yaml", "cache/index")   # their removal only makes the next command compute them again: it passes
@@ -33,8 +33,8 @@ def engine(text: str) -> bool:
 # --- a proof in a text (code, a substitution, a call no one could judge) -------------------------------------------------
 
 _HOMES: dict[str, re.Pattern] = {}
-NAMED = re.compile(r"(?<![\w.-])(?:public-check|merge-ready|reviews[\\/]+stamps)(?![\w-]|\.\w)|"
-                   r"(?<![\w.-])(?:never\.json|node-clis\.txt|private-text\.json|governor(?:-app)?\.json|sessions-app\.json)", re.I)
+NAMED = lazyre.compile(r"(?<![\w.-])(?:public-check|merge-ready|reviews[\\/]+stamps)(?![\w-]|\.\w)|"
+                   r"(?<![\w.-])(?:never\.json|node-clis\.txt|private-(?:text|ids)\.json|governor(?:-app)?\.json|sessions-app\.json)", re.I)
 
 
 def home_rx() -> re.Pattern:
@@ -49,8 +49,8 @@ def home_rx() -> re.Pattern:
 
 _PART = r"[^\\/'\"`,+()\[\]{}\s;|&<>]+"
 # what follows the home in a text: a separator in the same string, or a join of the next (« '.brain' / 'cache' »)
-_NEXT = re.compile(rf"(?P<same>[}}]?[\"']?[\\/]+)(?!\s*[rfb]?[\"'])(?P<a>{_PART})?|"
-                   rf"(?P<join>[\"'`)\]}}]*\s*(?:/|,|\+)\s*)(?P<q>[rfb]?[\"'][\\/]*)?(?P<b>{_PART})?")
+_NEXT = lazyre.compile(rf"(?P<same>[}}]?[\"']?[\\/]+)(?!\s*[rfb]?[\"'])(?P<a>{_PART})?|"
+                       rf"(?P<join>[\"'`)\]}}]*\s*(?:/|,|\+)\s*)(?P<q>[rfb]?[\"'][\\/]*)?(?P<b>{_PART})?")
 
 
 def text_kind(text: str) -> int:
@@ -59,7 +59,7 @@ def text_kind(text: str) -> int:
     return max((_parts_kind(_parts(text, m.end())) for m in home_rx().finditer(text)), default=OUT)
 
 
-_JOINING = re.compile(r"(?i)\b(?:join|joinpath|resolve|Path|PurePath|Combine|catfile)\s*\(")
+_JOINING = lazyre.compile(r"(?i)\b(?:join|joinpath|resolve|Path|PurePath|Combine|catfile)\s*\(")
 
 
 def _joins(text: str, at: int) -> bool:

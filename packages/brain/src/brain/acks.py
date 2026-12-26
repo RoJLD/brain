@@ -45,6 +45,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import lazyre
+
 V = 1
 LEDGER = "acks"                # <BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl
 TOOLS = ("SendMessage",)       # the tools whose PostToolUse writes a sent line
@@ -65,22 +67,22 @@ KINDS = ("sent", "ack-in")
 
 _ID = r"m-[a-z0-9]+(?:[-.][a-z0-9]+)*"   # its length bounded after the match (ID_MAX)
 _EDGE_L, _EDGE_R = r"(?<![\w-])", r"(?![\w-])"
-ID_RE = re.compile(_EDGE_L + "(" + _ID + ")" + _EDGE_R, re.I)
+ID_RE = lazyre.compile(_EDGE_L + "(" + _ID + ")" + _EDGE_R, re.I)
 _SP = r"[ \t]{0,8}"   # bounded: a long run of spaces never backtracks for long in a hook
-_REQUEST_RE = re.compile(_EDGE_L + r"(?:id|msg)" + _SP + r"[:=#]?" + _SP + "(" + _ID + ")" + _EDGE_R, re.I)
+_REQUEST_RE = lazyre.compile(_EDGE_L + r"(?:id|msg)" + _SP + r"[:=#]?" + _SP + "(" + _ID + ")" + _EDGE_R, re.I)
 _WRAP = r"[`*_]{0,3}"   # markdown around an ack: `ack m-x`, **ack m-x**, **Ack:** m-x
 # an ack at a line's start (a list marker allowed); :func:`_parse` keeps it when it opens the reply's own text or stands
 # alone on one of its first lines: never « Reminder: ack m-x », « reply ack m-x », « no ack m-x yet », never quoted
-_ACK_RE = re.compile(r"^" + _SP + r"(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,8})?" + _WRAP + r"ack(?:s|ed)?" + _WRAP + _SP
-                     + r"(?::|\u2014|\u2013|--?)?" + _WRAP + _SP + _WRAP + "(" + _ID + r"(?:" + _SP
-                     + r"(?:,|&|\band\b)" + _SP + _ID + r")*)" + _WRAP + _EDGE_R + r"([^\n]*)$", re.I | re.M)
+_ACK_RE = lazyre.compile(r"^" + _SP + r"(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,8})?" + _WRAP + r"ack(?:s|ed)?" + _WRAP + _SP
+                         + r"(?::|\u2014|\u2013|--?)?" + _WRAP + _SP + _WRAP + "(" + _ID + r"(?:" + _SP
+                         + r"(?:,|&|\band\b)" + _SP + _ID + r")*)" + _WRAP + _EDGE_R + r"([^\n]*)$", re.I | re.M)
 _ALONE = " \t.!;,`*_)"   # what may follow an ack alone on its line
-_DELIVERY_RE = re.compile(r"\(delivery:\s*([a-z_]+)\s*;\s*message_id:\s*([0-9A-Za-z-]{1,64})\)")
+_DELIVERY_RE = lazyre.compile(r"\(delivery:\s*([a-z_]+)\s*;\s*message_id:\s*([0-9A-Za-z-]{1,64})\)")
 PEER_HEAD = "Another Claude session sent a message"   # how the app opens a message from a session (Claude Code 2.1)
 _OPEN, _CLOSE = "<cross-session-message", "</cross-session-message>"
-_FROM_RE = re.compile(r'\bfrom="([^"]{1,200})"')
-_FENCE_RE = re.compile(r"^[ \t]{0,3}(?:```|~~~)")
-_QUOTE_RE = re.compile(r"^[ \t]{0,3}>")
+_FROM_RE = lazyre.compile(r'\bfrom="([^"]{1,200})"')
+_FENCE_RE = lazyre.compile(r"^[ \t]{0,3}(?:```|~~~)")
+_QUOTE_RE = lazyre.compile(r"^[ \t]{0,3}>")
 
 
 # --- the convention ---

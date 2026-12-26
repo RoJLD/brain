@@ -2,6 +2,7 @@
 ``graph`` check of brain check --public and of the public commit guard."""
 
 import json
+import os
 import re
 
 import pytest
@@ -268,3 +269,76 @@ def test_a_commit_message_may_not_name_a_private_decision_and_a_pull_request_tex
     (reason,) = said(f'git commit --allow-empty -m "The cap" -m "{line}"')
     assert "the private ADR adr-2026-03-04-sovereign-choice" in reason
     assert said(f'gh pr create -t "The cap" -b "{line}"') == []
+
+
+# --- the guard hook's reading (wi-brain-guard-faster) -----------------------------------------------------------------
+
+def _old(brain):
+    """Every nodes file written long enough ago for the cache to keep it."""
+    for f in brain.parent.rglob("*.yaml"):
+        os.utime(f, ns=(1_700_000_000_000_000_000,) * 2)
+
+
+def _same(line, brain, slug="acme/engine"):
+    quick = privateids.quick(brain, slug)
+    assert isinstance(quick, privateids.Quick)
+    full = privateids.find(line, privateids.index(brain, slug))
+    assert privateids.find(line, quick) == full, line
+    return full
+
+
+def test_the_quick_index_finds_what_the_whole_one_finds(pub, brain_home):
+    brain = pub.parent / "ada-brain"
+    _old(brain)
+    idx = privateids.index(brain, "acme/engine")
+    titles = [" ".join(k) for keys in idx.titles.values() for k in keys]
+    assert idx.ids and titles
+    for _ in range(2):   # built, then read from the cache
+        for nid in idx.ids:
+            assert _same(f"see {nid}", brain) and _same(f"{nid}.md, {nid}.", brain)
+            _same(f"x{nid} {nid}-more", brain)
+        for t in titles:
+            assert _same(f"As decided: {t.upper()} and more", brain)
+            _same(" ".join(t.split()[:-1]), brain)
+        assert _same("nothing private, wi-invented-here, adr-2026-01-01-x", brain) == []
+    kept = (brain_home / "cache" / "private-ids.json").read_text(encoding="utf-8")
+    assert not [x for x in (*idx.ids, *titles) if x in kept]   # hashes, never an id nor a title
+
+
+def test_the_quick_index_reads_a_change_and_each_repo_its_own(pub, brain_home):
+    brain = pub.parent / "ada-brain"
+    _old(brain)
+    assert _same("see wi-brand-new", brain) == []
+    store = next(p for p in brain.rglob("nodes") if p.is_dir())
+    f = store / "zz-new.yaml"
+    f.write_text("- {id: wi-brand-new, type: WorkItem, status: todo, title: \"New\"}\n", encoding="utf-8")
+    kept = json.loads((brain_home / "cache" / "private-ids.json").read_text(encoding="utf-8"))["files"]
+    quick = privateids.quick(brain, "acme/elsewhere")
+    assert quick.may_hold("see wi-brand-new")   # just written: read, not kept
+    assert str(f) not in json.loads((brain_home / "cache" / "private-ids.json").read_text(encoding="utf-8"))["files"]
+    _old(brain)
+    assert privateids.quick(brain, "acme/elsewhere").may_hold("see wi-brand-new")
+    now = json.loads((brain_home / "cache" / "private-ids.json").read_text(encoding="utf-8"))["files"]
+    assert set(now) - set(kept) == {str(f)}
+    f.unlink()
+    assert not privateids.quick(brain, "acme/elsewhere").may_hold("see wi-brand-new")
+    for slug in ("acme/engine", "acme/other"):   # an own project's id passes in its repo alone
+        _same("see wi-mine-task", brain, slug)
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", '{"v": 1, "files": []}', '{"v": 1, "files": {"x": 3}}', '{"v": 0}'])
+def test_a_cache_that_does_not_read_is_built_again(pub, brain_home, text):
+    brain = pub.parent / "ada-brain"
+    _old(brain)
+    (brain_home / "cache").mkdir(parents=True, exist_ok=True)
+    (brain_home / "cache" / "private-ids.json").write_text(text, encoding="utf-8")
+    for nid in privateids.index(brain, "acme/engine").ids:
+        assert _same(f"see {nid}", brain)
+
+
+def test_a_nodes_file_that_does_not_parse_gives_the_whole_index_and_its_errors(pub, brain_home):
+    brain = pub.parent / "ada-brain"
+    store = next(p for p in brain.rglob("nodes") if p.is_dir())
+    (store / "broken.yaml").write_text("- {id: [\n", encoding="utf-8")
+    idx = privateids.quick(brain, "acme/engine")
+    assert isinstance(idx, privateids.Index) and idx.errors

@@ -371,3 +371,58 @@ def test_git_merge_tree_passes_in_the_checkout_that_holds_config_json(tree):
                     "git read-tree $(git merge-tree --write-tree main feat/x)",
                     "git update-ref refs/heads/main $(git merge-tree --write-tree main feat/x)"):
         assert refused(repo, command), command
+
+
+# --- what a text must hold for an assignment to match (wi-brain-guard-faster) -----------------------------------------
+
+def _drawn(tree, rnd):
+    """A text the parsed regex ``tree`` may match: its look-arounds and anchors are left to the regex itself."""
+    out = []
+    for op, arg in tree:
+        name = str(op)
+        if name == "LITERAL":
+            out.append(chr(arg))
+        elif name == "NOT_LITERAL":
+            out.append("x" if arg != ord("x") else "y")
+        elif name == "ANY":
+            out.append("x")
+        elif name == "IN":
+            out.append(_one_of(arg, rnd))
+        elif name == "BRANCH":
+            out.append(_drawn(rnd.choice(arg[1]), rnd))
+        elif name == "SUBPATTERN":
+            out.append(_drawn(arg[3], rnd))
+        elif name in ("MAX_REPEAT", "MIN_REPEAT"):
+            low, high, sub = arg
+            out += [_drawn(sub, rnd) for _ in range(rnd.randint(low, min(int(high), low + 2)))]
+    return "".join(out)
+
+
+def _one_of(items, rnd):
+    import re
+    rx = "".join({"LITERAL": lambda a: re.escape(chr(a)), "RANGE": lambda a: f"{re.escape(chr(a[0]))}-{re.escape(chr(a[1]))}",
+                  "NEGATE": lambda a: "^",
+                  "CATEGORY": lambda a: {"CATEGORY_SPACE": r"\s", "CATEGORY_WORD": r"\w", "CATEGORY_DIGIT": r"\d",
+                                         "CATEGORY_NOT_SPACE": r"\S"}[str(a)]}[str(op)](arg) for op, arg in items)
+    return rnd.choice([c for c in " \tabexzABZ_019-+=:.$({[/\\'\"" + "".join(map(chr, range(33, 127)))
+                       if re.match(f"[{rx}]", c)])
+
+
+@pytest.mark.parametrize("scratch,nocase", [(False, False), (False, True), (True, True)])
+def test_a_text_that_cannot_assign_is_told_without_the_regex(scratch, nocase):
+    """floor.may_assign says no only where env_assign finds nothing: texts drawn from every branch of the regex."""
+    import random
+    try:
+        from re import _parser as parser
+    except ImportError:   # Python 3.10
+        import sre_parse as parser
+    rx, rnd = floor.env_assign(scratch, nocase), random.Random(7)
+    (op, (_, branches)), = parser.parse(rx.pattern)
+    assert str(op) == "BRANCH" and len(branches) >= 20
+    for n, branch in enumerate(branches):
+        texts = [_drawn(branch, rnd) for _ in range(300)]
+        hits = [t for text in texts for t in (text, "x; " + text + " y", text.swapcase()) if rx.search(t)]
+        assert hits, f"branch {n} was never drawn: {texts[:3]}"
+        assert not [t for t in hits if not floor.may_assign(t)]
+    assert floor.may_assign("\u017fet -a")   # not ASCII: the regex reads it (a long s is an s in any case)
+    assert not floor.may_assign("rm -f build/out.txt && ls") and not floor.may_assign("python x.py")
