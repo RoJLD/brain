@@ -763,6 +763,7 @@ class Placer:
         return next((name for root, name in self.roots if c == root), "")
 
 
+NODE_WORD = re.compile(r"[\w@][\w@.:/-]*")   # what a node's id looks like in a sentence
 MSG_PREFIX = "msg-"   # a message to the owner's entry: msg-<the message's id> (brain.msg, wi-brain-msg-owner-queue)
 LAUNCH_PREFIX = "launch-"   # a gesture the last brain launch --apply left on this machine: launch-<step> (brain.launch)
 
@@ -803,6 +804,15 @@ def _message_place(root: str, h: dict, place) -> str:
     ('' when neither: collect lists it outside)."""
     named = str(h.get("project") or "")
     return named or (place(root) if root else "")
+
+
+def _names_hidden(h: dict, hidden: set[str] | frozenset[str]) -> bool:
+    """Whether a cached message names a node of ``hidden``, by its item, its thread, the message its thread starts at
+    or a word of its subject: such a message is left out whole, its subject with it."""
+    if not hidden:
+        return False
+    texts = [str(h.get(k) or "") for k in ("item", "thread", "thread_from", "subject")] + [_message_thread(h)]
+    return any(w in hidden or w.rstrip(".:-/") in hidden for t in texts for w in (t, *NODE_WORD.findall(t)))
 
 
 def _message_cfg() -> dict | None:
@@ -1080,12 +1090,13 @@ def stale(d: dict, state) -> str:
 
 def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, with_graph: bool = True,
           transcripts: bool = True, scanned: dict | None = None, placer=None, owner: str | None = None,
-          fc: dict | None = None, owner_order: dict | None = None, loaded: dict | None = None) -> dict:
+          fc: dict | None = None, owner_order: dict | None = None, loaded: dict | None = None,
+          hidden: set[str] | frozenset[str] = frozenset()) -> dict:
     """The owner's queue for one project: its entries ranked (:func:`rank`: in bands, the owner's order first, then
     the score of what each holds up), their counts by kind and band, the guard refusals not queued, the rules' terms
     no category detects. ``fc``: the project's forecast (default its last saved one, brain forecast's latest.json).
     The TUI's data function. ``loaded``: the DDRs a run already read, by root (:func:`_ddrs`; default read once
-    here)."""
+    here). ``hidden``: ids no message shown may name (:func:`_names_hidden`; the personal sphere's, for brain serve)."""
     today = today or date.today()
     kinds = tuple(kinds)
     loaded = {} if loaded is None else loaded
@@ -1129,7 +1140,7 @@ def build(project, *, kinds=KINDS, days: int = DAYS, today: date | None = None, 
         place = placer or Placer([project])
         cfg_data = _message_cfg()
         for root, h in owner_messages():
-            if _message_place(root, h, place) == project.name:
+            if _message_place(root, h, place) == project.name and not _names_hidden(h, hidden):
                 e = _message_entry(h, g, today, cfg_data)
                 if e["kind"] in kinds:
                     entries.append(e)
@@ -1190,10 +1201,12 @@ def _folders(scanned: dict) -> list[str]:
 
 
 def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: date | None = None,
-            with_graph: bool = True, transcripts: bool = True, scanned: dict | None = None) -> list[dict]:
+            with_graph: bool = True, transcripts: bool = True, scanned: dict | None = None,
+            hidden: set[str] | frozenset[str] = frozenset()) -> list[dict]:
     """``build`` for each project (or only the one given: a worktree's layout, say) with one transcript scan, the
     denials placed among all of them; then the denials outside every one, as the project ``OUTSIDE`` (when any).
-    ``scanned``: a ``scan`` already made (the cockpit's, refreshed on its probe interval) instead of a new one."""
+    ``scanned``: a ``scan`` already made (the cockpit's, refreshed on its probe interval) instead of a new one.
+    ``hidden``: ``build``'s."""
     today = today or date.today()
     owner = config.owner_of()
     if scanned is None:
@@ -1203,7 +1216,7 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
     targets = [only] if only is not None else [p for p in projects_list if p.root.is_dir()]
     loaded: dict = {}   # each project's DDRs, read once for its build and for the refusals they carry
     out = [build(p, kinds=kinds, days=days, today=today, with_graph=with_graph, transcripts=transcripts,
-                 scanned=scanned, placer=place, owner=owner, loaded=loaded) for p in targets]
+                 scanned=scanned, placer=place, owner=owner, loaded=loaded, hidden=hidden) for p in targets]
     carried = _carried(list(projects_list) + ([only] if only is not None else []), loaded)
     name = config.name_of()
     rest = [_denial_entry(d, Graph(), today, name) for d in scanned["denials"]
@@ -1214,7 +1227,7 @@ def collect(projects_list, *, only=None, kinds=KINDS, days: int = DAYS, today: d
         names = {p.name for p in targets}
         cfg_data = _message_cfg()
         rest += [_message_entry(h, Graph(), today, cfg_data) for root, h in owner_messages()
-                 if _message_place(root, h, place) not in names]
+                 if _message_place(root, h, place) not in names and not _names_hidden(h, hidden)]
     rest = rank([e for e in rest if e["kind"] in kinds], Graph(), {}, today, order_stamps())
     for e in rest:
         e["project"] = OUTSIDE
