@@ -1467,8 +1467,8 @@ the brain already, the same parts are planned against it (its packs taken or not
 and nothing runs: the steps left are listed as the owner's, by a branch and a PR of that brain, and `--apply` exits 2
 while any is left, saying what is left.
 
-`brain project add NAME (--read | --existing DIR [--store PATH] | --template T --dir DIR) [--parent NODE] [--floor
-CLASS] [--title TEXT] [--profile P] [--kind K]... [--stage S] [--team] [--interactive] [--no-notes] [--apply]` registers a project in a brain's `projects.yaml` (`wi-brain-project-add`),
+`brain project add NAME (--read | --existing DIR [--store PATH] | --template T --dir DIR | --tracked [--repo DIR]...)
+[--parent NODE] [--floor CLASS] [--title TEXT] [--profile P] [--kind K]... [--stage S] [--team] [--interactive] [--no-notes] [--apply]` registers a project in a brain's `projects.yaml` (`wi-brain-project-add`),
 a plan then `--apply`, instead of a hand edit of the file:
 - `--read`: a project the brain reads and never writes (its entry: `title`, `access: read`, `parent`, `classes`);
 - `--existing DIR`: an instance that has its own brain, registered without a copy: its `root` and `stores` when
@@ -1476,7 +1476,15 @@ a plan then `--apply`, instead of a hand edit of the file:
   refused;
 - `--template T --dir DIR`: a new project's brain written first by `brain init DIR --template T --name NAME` (its own
   plan in the plan; with `--apply` a logged step), then registered as `--existing` would; refused on a machine without
-  its pointer, which `brain init` would point at the new project.
+  its pointer, which `brain init` would point at the new project;
+- `--tracked [--repo DIR]...`: a project whose backlog, journal and decisions live in this brain while its code lives
+  in a repo of its own, which can then be opened without holding any of them (`wi-brain-tracking-in-brain`). With
+  `--apply` its folder `projects/NAME/` is written in this brain, never over a file: `graph` (a new store, by
+  `research_graph init`, with this brain's default schema), `decisions.md` and `journal.md`; then its entry: `root: .`
+  (it shares this brain's root, so its records and its decision queue are this brain's), `stores`, `journal`,
+  `decisions`, and each `--repo` under `repos`, relative to the registry's main checkout. `brain --project NAME item
+  add`, `journal add` and `adr new` then write there. A folder `projects/NAME` that holds files is refused, as is a
+  `--repo` inside the brain; `--store` and `--team` are not taken.
 
 A root is written relative to the registry's main checkout (the registry outlives the worktree it is edited in) and
 checked to read back to the folder from the worktree too; it is written absolute when no relative path does, and a

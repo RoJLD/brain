@@ -12,11 +12,13 @@
   "--profile",
   "--project",
   "--read",
+  "--repo",
   "--stage",
   "--store",
   "--team",
   "--template",
   "--title",
+  "--tracked",
   "-i",
   "<name>"
  ],
