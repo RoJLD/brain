@@ -130,9 +130,9 @@ def test_where_every_inode_is_0_the_files_are_told_by_their_real_names(brain, ca
     def stat(path, *a, **kw):
         st = real(path, *a, **kw)
         return os.stat_result((st.st_mode, 0, *st[2:]))
-    monkeypatch.setattr(owner.os, "stat", stat)
-    kept, tea = owner.holds(brain / "kept" / "old.yaml", brain), owner.holds(brain / "tea.md", brain)
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:
+        patched.setattr(owner.os, "stat", stat)
+        kept, tea = owner.holds(brain / "kept" / "old.yaml", brain), owner.holds(brain / "tea.md", brain)
     assert kept and not tea
 
 
