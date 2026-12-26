@@ -1847,12 +1847,30 @@ store memory (confidential) », « a secret (...) », never the secret itself) a
                       "local": ["mcp__notes_local__*"]}}
 ```
 
+**While config.json cannot be read** (not JSON, not an object, or `BRAIN_CONFIG` naming no file), nobody can tell
+whether the guard is on, so the calls it sees are judged as if it were: one that carries private content is refused,
+whatever the mode was, never shown as a card, and the reason names the file, the line of the error and the repair. A
+call that carries nothing private passes: the web keeps working. `"on": false`, or no key, in a file that reads
+stays off without a word. What the broken file would have said is read on the strict side until it is repaired:
+
+- `allow` and `local` cannot be read: a call to a place they list is judged as if they were empty, so it is refused
+  when it carries private content, and passes otherwise;
+- no store is declared: a file of the personal brain counts as private when it is sent;
+- no public repo is named: an id of any project of the registry counts as private;
+- the passages are those of the last index (`cache/private-text.json`, not written then), the rules' included, and what
+  its files and the default `memory` folder's notes hold since.
+
+A brain that never turned the guard on gets the same refusal in its shell calls. A render made then keeps `egress.sh`
+in the hooks, until a render made once the file is repaired. A run past its deadline is refused, as
+every call is while config.json cannot be read (the floor). `BRAIN_GUARD_ALLOW=egress` lifts it for the owner.
+
 **Its cost.** The outbound tool calls reach it through their own hook, `egress.sh` (guard.sh run as kind `tool`),
-which `brain render --target claude` (`brain sync`) registers only when the key is on (`brain.render.OPTIONAL_HOOKS`):
+which `brain render --target claude` (`brain sync`) registers when the key is on, or cannot be read (`brain.render.OPTIONAL_HOOKS`):
 off, no WebFetch, WebSearch or MCP call pays anything, and a shell call pays one dictionary lookup. On, an outbound
 call with text builds the graph's id index once (under a second on a brain of 1 400 ids); the rules' and notes'
 windows come from their cache. A locked floor's managed hooks leave `egress.sh` out, and a floor-only machine does not
-run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`).
+run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`);
+while the floor is on, as it is with a config.json that cannot be read, it refuses the call.
 A run past its soft deadline (`tool` 6 s, `shell` 17 s; below, « Soft deadline by category ») follows the mode
 (`brain.guards.EGRESS_FAIL`): under `refuse` the outbound call fails closed (out of time, retry), under `ask` it gets
 the owner's card, under `warn` it passes, the guards ledger recording it (guard `deadline`). A shell call counts when

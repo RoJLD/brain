@@ -10,7 +10,7 @@ Antigravity, Grok / Hermes decided 2026-10-30; formats checked in each tool's do
   ``hints.read``; the token guard's Read and Grep hook, ``guards.refuse_token_read``; the egress guard's hook on the
   outbound tool calls, ``guards.egress.on``; the compiled content's level hooks and job, ``compiled.on``) is
   registered in the rendered
-  hooks.json only when the brain's config.json turns it on.
+  hooks.json only when the brain's config.json turns it on (the egress guard's also while that file cannot be read).
 - **agents**: the common base, in the project's repo: ``AGENTS.md``, the project's chain flattened (the global rules,
   each ancestor's, then the project's own CLAUDE.md, nearest last: AGENTS.md readers take the nearest file), the
   memory and decisions pointers; ``.agents/skills/<procedure>/`` for the packs that apply to the project. Claude Code
@@ -144,6 +144,16 @@ def _own_config(src: neutral.Source) -> dict:
     return cfg.data if cfg else {}
 
 
+def _hooks_off(src: neutral.Source) -> list[str]:
+    """The :data:`OPTIONAL_HOOKS` scripts this brain's config.json does not turn on. While it cannot be read, nobody can
+    tell for the egress guard, which then judges as if it were on (brain.egress): its hook stays in."""
+    from . import config, egress
+    cfg = config.own(src.root)
+    broken = cfg is not None and egress.unreadable(cfg)
+    return [s for s, keys in OPTIONAL_HOOKS.items()
+            if not _opted_in(cfg.data if cfg else {}, keys) and not (broken and s == "egress.sh")]
+
+
 def _opted_in(data: dict, keys: tuple[str, ...]) -> bool:
     for key in keys:
         data = data.get(key) if isinstance(data, dict) else None
@@ -152,10 +162,10 @@ def _opted_in(data: dict, keys: tuple[str, ...]) -> bool:
 
 def claude_hooks_json(text: str, src: neutral.Source) -> str:
     """The engine's hooks.json for this brain: the groups of an :data:`OPTIONAL_HOOKS` script its config.json does not
-    turn on are dropped (an event left empty with them); the text as it is when none is dropped."""
+    turn on (:func:`_hooks_off`) are dropped (an event left empty with them); the text as it is when none is dropped."""
     data = json.loads(text)
     events = data.get("hooks") if isinstance(data, dict) else None
-    off = [s for s, keys in OPTIONAL_HOOKS.items() if not _opted_in(_own_config(src), keys)]
+    off = _hooks_off(src)
     if not isinstance(events, dict) or not off:
         return text
 

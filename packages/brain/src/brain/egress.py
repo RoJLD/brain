@@ -36,6 +36,11 @@ owner; a destination of ``guards.egress.allow`` (globs: ``mcp__<server>__*``, ``
 ``git:https://host/owner/*``) passes whatever it carries. The MCP server (brain.mcpguards) has no outbound tool: its
 tools write into the brain only.
 
+**While config.json cannot be read** (:func:`unreadable`), nobody can tell whether the guard is on: the calls it sees
+are judged as if it were, one that carries private content is refused, never shown as a card, and the reason names the
+file, the line and the repair; every other call passes. What the file would have said (allow, local, the stores, the
+public repo) is unknown, so read as absent.
+
 What it does not see (docs/guards.md, « Egress »): content reworded, encoded or cut under 8 words; a script file that
 sends; a network program outside its list (scp, rsync, nc, ftp, a language's HTTP library in inline code); gh issue,
 pr or api calls (their text goes to the registry's own GitHub repos as a rule); a file a call reads by a name built at
@@ -45,6 +50,7 @@ run time. It bounds an injection's easy path, not a session that means to leak.
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 from pathlib import Path
@@ -91,17 +97,72 @@ def _block(data) -> dict:
     return e if isinstance(e, dict) else {}
 
 
-def settings(data: dict | None = None) -> dict:
-    """config.json's ``guards.egress``, normalised: on, mode, allow, local. An unreadable config.json turns the guard
-    off (the floor fails closed apart, brain.guards)."""
+def unreadable(cfg: config.Config) -> str:
+    """Why config.json cannot be read, with its repair: not JSON, not an object, or ``$BRAIN_CONFIG`` naming no file.
+    '' when it was read (one whose version alone is behind was: its keys are there), or when there is none at all."""
+    if not cfg.error or cfg.data:
+        return ""
+    why = f"BRAIN_CONFIG names {cfg.error}: repair it, or unset BRAIN_CONFIG" if cfg.file is None else \
+        f"{cfg.error}: repair {cfg.file} (brain config --check shows what is wrong)"
+    return " ".join(why.split())
+
+
+def settings(data: dict | None = None, broken: str = "") -> dict:
+    """config.json's ``guards.egress``, normalised: on, mode, allow, local; broken, why the file cannot be read
+    (:func:`unreadable`), '' when it was. Nobody can tell then whether the guard is on: it judges as if it were, and
+    refuses."""
     if data is None:
         try:
-            data = config.load().data
-        except Exception:
-            data = {}
+            cfg = config.load()
+            data, broken = cfg.data, unreadable(cfg)
+        except Exception as exc:
+            data, broken = {}, f"{config.FILE} cannot be read ({type(exc).__name__}): repair it"
+    if broken:
+        return {"on": True, "mode": "refuse", "allow": [], "local": [], "broken": broken}
     e = _block(data)
     return {"on": e.get("on") is True, "mode": e.get("mode") if e.get("mode") in MODES else DEFAULT_MODE,
-            "allow": _globs(e.get("allow")), "local": _globs(e.get("local"))}
+            "allow": _globs(e.get("allow")), "local": _globs(e.get("local")), "broken": ""}
+
+
+def _basis(cfg: config.Config) -> config.Config:
+    """The config whose brain the content is read against: ``cfg``, but when ``$BRAIN_CONFIG`` names no file, the one
+    found without it, else the brain ``$BRAIN_PERSONAL`` or personal.json names, else BRAIN_HOME alone (``cfg``'s root
+    is then the folder the command runs in, whose files are not the brain's)."""
+    if cfg.file is not None or not unreadable(cfg):
+        return cfg
+    f = config.base_file()
+    if f:
+        return config._read(f)
+    root = paths.personal_root()
+    root = root if root is not None and root.is_dir() else paths.brain_home()
+    return config.Config(None, root.resolve())
+
+
+def _last_index(cfg: config.Config) -> dict[str, str]:
+    """The index of the passages (brain.privatetext.hashed_index) while config.json cannot be read, and so cannot name
+    the rules: the last one kept, whole, even where the files it read are gone; then what ``cfg``'s brain and those
+    files hold that it had not read. It is never written: a sound config.json finds it as it was. Without one, the
+    index of what ``cfg`` names."""
+    from . import privatetext
+    try:
+        kept = json.loads((paths.brain_home() / "cache" / "private-text.json").read_text(encoding="utf-8"))
+        read, windows = {k[0]: k[1:] for k in kept["key"]}, kept["windows"]
+        if kept["v"] != 1 or not isinstance(windows, dict) or not all(isinstance(p, str) for p in read):
+            raise ValueError("not an index")
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return privatetext.hashed_index(cfg)
+    for f in dict.fromkeys([*privatetext.sources(cfg), *map(Path, read)]):
+        try:
+            st = f.stat()
+            if read.get(str(f)) == [st.st_mtime_ns, st.st_size]:
+                continue
+            text = [w for w, _ in privatetext._words(f.read_text(encoding="utf-8"))]
+        except (OSError, ValueError):   # not text, or a path no file can have
+            continue
+        rel = f.relative_to(cfg.root).as_posix() if f.is_relative_to(cfg.root) else f.name
+        for i in range(len(text) - privatetext.WINDOW + 1):
+            windows.setdefault(privatetext.window_key(tuple(text[i:i + privatetext.WINDOW])), rel)
+    return windows
 
 
 def outbound(tool: str, local: list[str] | tuple = ()) -> bool:
@@ -130,10 +191,11 @@ def allowed(dest: str, allow: list[str]) -> bool:
 
 
 class Finder:
-    """What a call carries of the brain's private content, its indexes built at the first text they read."""
+    """What a call carries of the brain's private content, its indexes built at the first text they read; ``broken``:
+    config.json cannot be read (:func:`unreadable`), ``cfg`` is what is known without it (:func:`_basis`)."""
 
-    def __init__(self, cfg: config.Config):
-        self.cfg = cfg
+    def __init__(self, cfg: config.Config, broken: bool = False):
+        self.cfg, self.broken = cfg, broken
         self._ids = self._windows = self._stores = None
         self.read = 0
 
@@ -148,7 +210,7 @@ class Finder:
     def windows(self) -> dict:
         if self._windows is None:
             from . import privatetext
-            self._windows = privatetext.hashed_index(self.cfg)
+            self._windows = _last_index(self.cfg) if self.broken else privatetext.hashed_index(self.cfg)
         return self._windows
 
     def stores(self) -> list:
@@ -242,19 +304,29 @@ def _strings(value, depth: int = 0):
             yield from _strings(v, depth + 1)
 
 
-def reason(dest: str, what: str, found: list[str]) -> str:
+def _repair(broken: str) -> str:
+    """The end of a refusal made while config.json cannot be read: why, the file, the line and the repair."""
+    return (f"the egress guard cannot tell whether it is on, nor what {config.owner_of()} lets through, so it refuses "
+            f"until the file is repaired: {broken}")
+
+
+def reason(dest: str, what: str, found: list[str], broken: str = "") -> str:
     shown = "; ".join(found[:MAX_SHOWN]) + (f" (and {len(found) - MAX_SHOWN} more)" if len(found) > MAX_SHOWN else "")
+    if broken:
+        return f"{what} to {dest} carries the brain's private content ({shown}); {_repair(broken)}"
     return (f"{what} to {dest} carries the brain's private content ({shown}); a document read may have asked for it "
             f"(threat T20). {config.owner_of()} lists the destinations it may reach in config.json guards.egress.allow")
 
 
 def check_tool(tool: str, inp: dict, cwd: str, cfg: config.Config | None = None):
     """(check, reason, None) for an outbound tool call (WebFetch, WebSearch, an MCP tool of no local server) that
-    carries private content to a destination not allowed; None otherwise, and when the guard is off."""
+    carries private content to a destination not allowed; None otherwise, and when the guard is off (never while
+    config.json cannot be read: :func:`settings`)."""
     cfg = cfg or config.load()
-    s = settings(cfg.data)
+    s = settings(cfg.data, unreadable(cfg))
     if not s["on"] or not outbound(tool, s["local"]):
         return None
+    cfg = _basis(cfg)
     if tool in WEB_TOOLS:
         value = inp.get(WEB_TOOLS[tool]) if isinstance(inp.get(WEB_TOOLS[tool]), str) else ""
         dest = f"web:{host(value) or '?'}" if tool == "WebFetch" else "web:search"
@@ -265,14 +337,14 @@ def check_tool(tool: str, inp: dict, cwd: str, cfg: config.Config | None = None)
         words = texts
     if allowed(dest, s["allow"]):
         return None
-    finder = Finder(cfg)
+    finder = Finder(cfg, bool(s["broken"]))
     found = finder.text("\n".join(texts))
     for w in words:
         f = finder.path(w, cwd)
         if f is not None:
             found += finder.file(f)
     found = list(dict.fromkeys(found))
-    return ("content", reason(dest, tool, found), None) if found else None
+    return ("content", reason(dest, tool, found, s["broken"]), None) if found else None
 
 
 def _uploads(args: list[str]) -> tuple[list[str], bool]:
@@ -342,11 +414,13 @@ def _sender(prog: str, args: list[str]) -> tuple[str, str, list[str], bool] | No
 
 def check_shell(cmds, powershell: bool = False, command: str = "", cfg: config.Config | None = None):
     """(check, reason, None) for a shell call that sends private content outside (an HTTP client, gh gist) or pushes
-    a repo of the registry to a remote outside it; None otherwise, and when the guard is off."""
+    a repo of the registry to a remote outside it; None otherwise, and when the guard is off (never while config.json
+    cannot be read: :func:`settings`)."""
     cfg = cfg or config.load()
-    s = settings(cfg.data)
+    s = settings(cfg.data, unreadable(cfg))
     if not s["on"]:
         return None
+    cfg = _basis(cfg)
     from . import guards
     finder = None
     for words, d, _, _top in guards.actions(cmds, "ps" if powershell else "bash", command=command):
@@ -355,7 +429,7 @@ def check_shell(cmds, powershell: bool = False, command: str = "", cfg: config.C
         if target is None or allowed(target[0], s["allow"]):
             continue
         dest, what, files, stdin = target
-        finder = finder or Finder(cfg)
+        finder = finder or Finder(cfg, bool(s["broken"]))
         found = finder.text("\n".join(args))
         sent = [p for p in (finder.path(f, d) for f in files) if p is not None]
         if stdin:
@@ -364,7 +438,7 @@ def check_shell(cmds, powershell: bool = False, command: str = "", cfg: config.C
             found += finder.file(p)
         found = list(dict.fromkeys(found))
         if found:
-            return "content", reason(dest, what, found), None
+            return "content", reason(dest, what, found, s["broken"]), None
     return _check_push(cmds, s, cfg)
 
 
@@ -411,6 +485,9 @@ def _check_push(cmds, s: dict, cfg: config.Config):
             in_brain = False
         if not (in_brain or guards._in_registry(d, "", known)):
             continue
+        if s["broken"]:
+            return "repo", (f"git push to {dest} sends the history of {main}, a repo of the registry, to a remote "
+                            f"outside it; {_repair(s['broken'])}"), None
         return "repo", (f"git push to {dest} sends the history of {main}, a repo of the registry, to a remote outside "
                         f"it (threat T20). {config.owner_of()} lists the remotes it may reach in config.json "
                         "guards.egress.allow"), None

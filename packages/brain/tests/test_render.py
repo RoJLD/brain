@@ -486,6 +486,22 @@ def test_the_egress_hook_follows_its_key(ada, guards):
     assert len(groups) == (1 if on else 0) and "egress.sh" in files
 
 
+@pytest.mark.parametrize("text", ['{"v": 1, "guards": {"egress": {"on": true}},}', '{"v": 1,}', "", "[]"])
+def test_a_render_while_config_json_cannot_be_read_keeps_the_egress_hook(ada, text):
+    """The file cannot say whether the guard is on: a render never takes its hook out then. The other opt-in hooks stay
+    out, as before, and once the file is repaired its key decides again."""
+    from brain import neutral
+    sound = (ada / "config.json").read_text(encoding="utf-8")
+    engine = (render.claude_hooks() / "hooks.json").read_text(encoding="utf-8")
+    src = neutral.Source(ada, ada / "source")
+    write(ada, {"config.json": text})
+    broken = " ".join(_commands(json.loads(render.claude_hooks_json(engine, src))))
+    assert "egress.sh" in broken and "guard.sh" in broken
+    assert not any(o in broken for o in ("readhint", "tokenguard", "inject-level", "/compile.sh"))
+    write(ada, {"config.json": sound})
+    assert "egress.sh" not in " ".join(_commands(json.loads(render.claude_hooks_json(engine, src))))
+
+
 def test_a_second_checkout_renders_with_its_own_config(ada, tmp_path, monkeypatch):
     """wi-brain-captured-no-merge-scope: $BRAIN_PERSONAL names the brain's main checkout, and it comes before the repo
     acted on (brain.paths.bases). Another checkout's config.json was then taken for another brain's: every opt-in
