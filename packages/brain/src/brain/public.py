@@ -33,7 +33,9 @@ repo. It refuses, one finding per line, exit code 1:
   (``packages/brain/changes/``, ``changes/``), also an ADR's title or id that a worktree of the records repo holds and
   the store not yet, a records PR still open (brain.fragmenttitles, wi-brain-fragment-adr-title-lint: Rules.drafts,
   read by :func:`scan_lines` in the tree and, with ``--history``, in the commits read), so that the engine PR is
-  refused before the records merge and main fails this check.
+  refused before the records merge and main fails this check. A PR's title and body are read against both
+  (:func:`scan_pr`), its ``Contract:`` line free to name its ADR's id. Also a node of the private scope tree or
+  registry, its id with its title, parent or floor (brain.privatetree).
 
 - ``copied``: with ``--history``, a passage of a private repo of this machine (brain.privatecopy,
   wi-brain-public-check-host-and-private-text): 8 words of one of its commit subjects, 12 of one of its documents, in
@@ -43,7 +45,8 @@ repo. It refuses, one finding per line, exit code 1:
   passage.
 
 ``public.allow`` (``{glob: reason}``) excepts a file from every check but ``secret`` (a licence keeps its author's
-name). The tracked files are read at HEAD's working tree; ``--history`` adds the lines and the files of every commit
+name). A ``denied`` term on a line of an append-only file (a journal, a decision log, a graph's nodes) that the remote's
+default branch holds word for word passes, counted in a note (:func:`_not_published`). The tracked files are read at HEAD's working tree; ``--history`` adds the lines and the files of every commit
 beyond the remote's default branch as last fetched (:func:`history_base`: a branch's commits already pushed are read
 too; the whole history before a first push), their messages (every check of a line) and their author's and
 committer's e-mail addresses (a no-reply one passes), and the title and body of the branch's open PR (gh; a note says
@@ -264,6 +267,7 @@ class Rules:
     graph: privateids.Index | None = None   # the personal graph's ids and ADR titles (rules(cfg, slug))
     public: re.Pattern | None = None   # the public names (rules(cfg)): a denied term inside one is masked
     drafts: object = None   # brain.fragmenttitles.Drafts: the records worktrees' ADRs, for the fragments (check())
+    tree: dict | None = None   # brain.privatetree.Nodes: the private scope tree and registry (rules(cfg, slug))
 
     def __post_init__(self) -> None:
         if self.any_term is None and self.terms:
@@ -315,9 +319,19 @@ def rules(cfg: config.Config, slug: str = "", quick: bool = False) -> Rules:
         if isinstance(pub.get("refuse"), dict) else []
     graph = (privateids.quick if quick else privateids.index)(cfg.root, slug) if is_public(slug, cfg) else None
     errors += graph.errors if graph is not None else []
+    tree = _tree(cfg, errors) if graph is not None else None
     return Rules([(cat, t, boundary.term_regex(t)) for cat, t in config.deny_terms(cfg)],
                  [boundary.glob_regex(g) for g in config.allowed(cfg)], patterns, refuse, errors, graph=graph or None,
-                 public=public_regex(public_names(cfg)))
+                 public=public_regex(public_names(cfg)), tree=tree)
+
+
+def _tree(cfg: config.Config, errors: list[str]) -> dict | None:
+    from . import privatetree
+    try:
+        return privatetree.nodes(cfg) or None
+    except Exception as exc:   # noqa: BLE001 - an unreadable registry: the deny terms' own reading refuses too
+        errors.append(f"the scope tree's nodes are not checked ({type(exc).__name__})")
+        return None
 
 
 def _generic(line: str) -> list[str]:
@@ -338,6 +352,11 @@ def scan_lines(path: str, lines, r: Rules, commit: str = "") -> list[Finding]:
     """The findings of ``lines`` ((number, text) pairs) of the file ``path``."""
     out: list[Finding] = []
     allowed = r.allowed(path)
+    if r.tree and not allowed:
+        from . import privatetree
+        lines = list(lines)
+        kept = [(n, "" if ALLOW_MARK in line else line) for n, line in lines]
+        out += [Finding("graph", path, n, what, commit) for n, what in privatetree.find(kept, r.tree)]
     for n, line in lines:
         flat = line.replace("\\", "/")
         if not allowed and r.any_term is not None and r.any_term.search(flat):
@@ -354,6 +373,27 @@ def scan_lines(path: str, lines, r: Rules, commit: str = "") -> list[Finding]:
         out += [Finding("pattern", path, n, what, commit) for what in _generic(line)]
         out += [Finding("domain", path, n, f"matches public.patterns {name}", commit)
                 for name, rx in r.patterns if rx.search(line)]
+    return out
+
+
+# The line a pull request must hold to change a public contract (brain.contracts): it names the owner's decision by id.
+_PR_CONTRACT = lazyre.compile(r"(?i)^[ \t>*-]*Contract:")
+_PR_ADR = lazyre.compile(r"(?i)(?<![\w-])adr-[\w.-]+")
+
+
+def scan_pr(path: str, rows, r: Rules) -> list[Finding]:
+    """The findings of a pull request's title and body (or another text of gh): every check of a line, the graph's ids and
+    ADR titles among them, those of the records not merged or not pulled yet too (``r.drafts``). A ``Contract:`` line
+    may name its ADR's id, never its title (wi-brain-public-check-pr-text-graph)."""
+    from . import fragmenttitles
+    rows = list(rows)
+    out = scan_lines(path, rows, replace(r, graph=None, drafts=None))
+    if r.graph is None and r.drafts is None:
+        return out
+    for n, line in rows:
+        text = _PR_ADR.sub("", line) if _PR_CONTRACT.match(line) else line
+        found = fragmenttitles.find(text, r.graph, r.drafts) if r.drafts is not None else privateids.find(text, r.graph)
+        out += [Finding("graph", path, n, what) for what in found]
     return out
 
 
@@ -441,7 +481,7 @@ def scan_history(repo: Path, rev_range: list[str], r: Rules, text: bool = False)
                                 "--format=%x00%H", *rev_range))
     for commit, files in diffs.log_records(log):   # brain.diffs: the engine's one reader
         for f in files:
-            if f.new and (lines := f.added()):
+            if f.new and (lines := _patch_lines(repo, commit, f, text)):
                 out.extend(scan_lines(f.new, lines, r, commit))
     names = _log(repo, [*diffs.CONFIG, "log", "--name-only", "--diff-filter=AMR", "--no-renames", "--format=%x00%H",
                         *rev_range])
@@ -454,6 +494,19 @@ def scan_history(repo: Path, rev_range: list[str], r: Rules, text: bool = False)
             if f:
                 out.append(f)
     return out + scan_messages(repo, rev_range, r), len(shas)
+
+
+def _patch_lines(repo: Path, commit: str, f: diffs.FileDiff, text: bool) -> list[tuple[int, str]]:
+    """The lines ``commit`` adds to ``f``. With ``text``, a merge's own file that git shows as binary all the same
+    (``--text`` changes nothing in a combined patch) is read against each parent: the lines none of them has."""
+    if not (text and f.binary):
+        return f.added()
+    parents = _log(repo, ["rev-list", "--parents", "-n", "1", commit]).split()[1:]
+    sides = []
+    for parent in parents if len(parents) > 1 else []:
+        patch = _log(repo, diffs.argv("diff", "--text", "-U0", "--no-renames", parent, commit, "--", f":(literal){f.new}"))
+        sides.append({row for g in diffs.parse(patch) for row in g.added()})
+    return sorted(set.intersection(*sides)) if sides else f.added()
 
 
 def scan_messages(repo: Path, rev_range: list[str], r: Rules) -> list[Finding]:
@@ -490,8 +543,8 @@ def passages(repo: Path, rev_range: list[str], text: bool = False) -> list[priva
            for sha, body in _messages(repo, rev_range)]
     log = _log(repo, diffs.argv("log", "-p", *(["--text"] if text else []), "--cc", "-U0", "--no-renames",
                                 "--format=%x00%H", *rev_range))
-    return out + [privatecopy.Passage(f.new, tuple(f.added()), commit) for commit, files in diffs.log_records(log)
-                  for f in files if f.new]
+    return out + [privatecopy.Passage(f.new, tuple(_patch_lines(repo, commit, f, text)), commit)
+                  for commit, files in diffs.log_records(log) for f in files if f.new]
 
 
 def generated_lines() -> frozenset[str]:
@@ -659,6 +712,11 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
         notes.append("config.json has no public.deny: no private term is looked for")
     with_drafts(r, cfg, files, history and not engine)   # the fragments, of the tree and of the history
     found, unread = scan_tree(repo, files, r)
+    if not engine:
+        found, held = _not_published(repo, name, found)
+        if held:
+            notes.append(f"{held} line(s) of append-only files hold a denied term and pass: {name}'s default branch "
+                         "publishes them already, word for word")
     commits, leaks, failed = 0, None, False
     base, base_name, no_range = None, "", ""
     if history and not engine and head:
@@ -672,14 +730,15 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
         elif base is None:
             no_range = f"the default branch of {name} is unknown here"
             notes.append(f"{no_range}: only the commits {name} lacks were read, not those of the branch pushed "
-                         f"already; run git remote set-branches --add {name} main && git fetch {name} (its default "
-                         f"branch, when it is not main, and then git remote set-head {name} --auto), then rerun")
+                         f"already; run git remote set-branches --add {name} <default branch> && git fetch {name}, "
+                         f"<default branch> being its name on {name} (git ls-remote --symref {name} HEAD says it), "
+                         f"then, when it is not main, git remote set-head {name} --auto; then rerun. A name {name} "
+                         f"does not have makes each later fetch fail: git remote set-branches {name} <the branches "
+                         f"you want>, without --add, writes the list again")
         hist, commits = scan_history(repo, rev_range, r, text=bool(since))
         found += hist
         pr, unseen = pr_passages(repo, slug, pr_body) if is_public(slug, cfg) or pr_body is not None else ([], "")
-        # a PR's text may name a decision: the Contract: line CONTRIBUTING asks for holds an ADR's id
-        text_rules = replace(r, graph=None, drafts=None)
-        found += [f for p in pr for f in scan_lines(p.path, p.rows, text_rules)]
+        found += [f for p in pr for f in scan_pr(p.path, p.rows, r)]
         copies, compared = copied((passages(repo, rev_range, text=bool(since)) if commits else []) + pr, r, cfg,
                                   slug, repo, name)
         found += copies
@@ -695,11 +754,83 @@ def check(repo: Path, cfg: config.Config | None = None, *, history: bool = False
         elif leaks is None:
             notes.append("gitleaks is not on the PATH: the history's secrets by brain.secretscan's patterns only")
     found = _dedupe(found)
+    notes += _pending_allow(cfg, found)
     return {"repo": str(repo), "slug": slug, "remote": name, "head": head, "engine": engine, "history": history,
             "files": len(files), "unread": unread, "commits": commits, "gitleaks": leaks is not None,
             "gitleaks_failed": failed, "base": base, "base_name": base_name, "no_range": no_range,
             "findings": [asdict(f) for f in found],
             "counts": {c: sum(1 for f in found if f.check == c) for c in CHECKS}, "notes": notes}
+
+
+# The files a brain only adds to, in a public repo that is one (a journal, a decision log, a graph's nodes): a line
+# published there is never rewritten.
+_GROWN = lazyre.compile(r"(?:^|/)(?:(?:journal|decisions|scientific_decisions)\.md|(?:journal|decisions)/[^/]+\.md|"
+                              r"graph/(?:nodes|edges)/[^/]+\.yaml)$")
+
+
+def _not_published(repo: Path, remote: str, found: list[Finding]) -> tuple[list[Finding], int]:
+    """(the tree's findings without the denied terms of a line that an append-only file holds, word for word, on
+    ``remote``'s default branch as last fetched already, how many went): what is published there stays (the owner's
+    answer), and rewriting it would unpublish nothing. Any other line, and any other check, stays refused."""
+    from . import privatecopy
+    due = {f.path for f in found if f.check == "denied" and _GROWN.search(f.path)}
+    try:
+        ref = privatecopy.published_ref(repo, remote) if due else ""
+    except privatecopy.CopyError:
+        ref = ""
+    if not ref:
+        return found, 0
+    held: dict[str, tuple[list[str], set[str]]] = {}
+    for path in due:
+        old = _git(repo, "show", f"{ref}:{path}")
+        try:
+            here = (repo / path).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if old.returncode == 0:
+            held[path] = here, set(old.stdout.decode("utf-8", "replace").splitlines())
+    kept = [f for f in found if not (f.check == "denied" and f.path in held and f.line <= len(held[f.path][0])
+                                     and held[f.path][0][f.line - 1] in held[f.path][1])]
+    return kept, len({(f.path, f.line) for f in found}) - len({(f.path, f.line) for f in kept})
+
+
+def _pending_allow(cfg: config.Config, found: list[Finding]) -> list[str]:
+    """What to do when a finding's file is under a public.allow entry that this brain has not taken yet: one written in
+    another worktree of it (its PR not merged), or merged and not pulled here (wi-brain-public-allow-order)."""
+    from . import privatecopy, tidy
+    paths = sorted({f.path for f in found if f.check != "secret" and not f.path.startswith("<")})
+    top = privatecopy.checkout(cfg.root) if paths and cfg.file else None
+    if top is None:
+        return []
+    try:
+        rel = cfg.file.resolve().relative_to(top).as_posix()
+        places = [(Path(w.path) / rel, "") for w in tidy.worktrees(top) if not w.prunable
+                  and Path(w.path).resolve() != top]
+        ref = privatecopy.published_ref(top, "origin")
+        texts = [(f.as_posix(), f.read_text(encoding="utf-8")) for f, _ in places if f.is_file()]
+        if ref:
+            texts.insert(0, (ref, _git(top, "show", f"{ref}:{rel}").stdout.decode("utf-8", "replace")))
+    except Exception:   # noqa: BLE001 - advice: what cannot be read says nothing, the findings stand
+        return []
+    now, out = set(config.allowed(cfg)), []
+    for where, text in texts:
+        try:
+            data = json.loads(text)
+            allow = config.allowed(config.Config(None, cfg.root, data)) if isinstance(data, dict) else {}
+        except (ValueError, AttributeError, TypeError):
+            continue
+        mine = [g for g in allow if g not in now and any(boundary.glob_regex(g).match(p) for p in paths)]
+        if not mine:
+            continue
+        if where == ref:
+            how = f"merged and not pulled: git pull in {top.as_posix()}, then rerun"
+        else:
+            how = (f"not merged: merge that brain's pull request first and pull it in {top.as_posix()}; until then "
+                   f"BRAIN_CONFIG={where} brain check --public --history shows whether the entry is enough (its stamp "
+                   "opens no push before the merge)")
+        out.append(f"public.allow of {where} excepts {', '.join(mine[:3])}, {how}")
+        now.update(mine)
+    return out
 
 
 def stamp(data: dict, cfg: config.Config | None = None) -> Path | None:
@@ -832,12 +963,15 @@ ATTR_SIZE = 100 << 20   # git skips a larger attribute file
 class _AttrWords:
     """Which of :data:`ATTR_WORDS` a blob holds, any case, its NUL bytes dropped (a UTF-16 text), and whether some git
     may read it otherwise than as it is (a NUL byte, a line over :data:`ATTR_LINE` bytes, over :data:`ATTR_SIZE`):
-    (words, odd). Git reads an attribute file's bytes as they are (no escape, a macro's value written out), so one
+    (words, odd). A word in a comment (a line whose first character is ``#``) sets nothing and counts only in an odd
+    file. Git reads an attribute file's bytes as they are (no escape, a macro's value written out), so one
     that sets filter=lfs holds ``filter`` and ``lfs``; one whose bytes a checkout converts first (working-tree-encoding)
     is set by one that holds ``encoding``. Read whole, never held."""
 
     def __init__(self) -> None:
         self.tail, self.seen, self.odd, self.line, self.size = b"", set(), False, 0, 0
+        self.live: set[bytes] = set()   # the words outside the comments
+        self.lead, self.comment, self.end = True, False, b""   # of the line open now: only blanks yet, a comment, its end
 
     def feed(self, chunk: bytes) -> None:
         low = chunk.lower()
@@ -850,9 +984,23 @@ class _AttrWords:
         text = self.tail + low.replace(b"\0", b"")
         self.seen.update(w for w in ATTR_WORDS if w in text)
         self.tail = text[-(max(map(len, ATTR_WORDS)) - 1):]
+        if not self.odd:
+            self._live(parts)
+
+    def _live(self, parts: list[bytes]) -> None:
+        # a lone carriage return ends a line too: some readers other than git take it so, and then it hides nothing
+        for k, part in enumerate(b"\n".join(parts).replace(b"\r", b"\n").split(b"\n")):
+            if k:
+                self.lead, self.comment, self.end = True, False, b""
+            if self.lead and (first := part.lstrip(b" \t")):   # the blanks git skips before a line's first word
+                self.lead, self.comment = False, first.startswith(b"#")
+            if part and not self.comment:
+                text = self.end + part
+                self.live.update(w for w in ATTR_WORDS if w in text)
+                self.end = text[-(max(map(len, ATTR_WORDS)) - 1):]
 
     def result(self) -> tuple[frozenset[bytes], bool]:
-        return frozenset(self.seen), self.odd
+        return frozenset(self.seen if self.odd else self.live), self.odd
 
 
 def _blob_heads(repo: Path, shas: list[str], reader=_Head) -> dict[str, object]:
@@ -936,13 +1084,13 @@ def _attr_lfs(repo: Path, paths: list[bytes], source: str) -> set[bytes]:
     return found
 
 
-def _told(repo: Path, paths: list[bytes], source: str) -> set[bytes]:
-    """:func:`_attr_lfs`, or nothing when git cannot tell (older than 2.40): the refusal then names the attribute
+def _told(repo: Path, paths: list[bytes], source: str) -> set[bytes] | None:
+    """:func:`_attr_lfs`, or None when git cannot tell (older than 2.40): the refusal then names the attribute
     files (it stands either way)."""
     try:
         return _attr_lfs(repo, paths, source)
     except PublicError:
-        return set()
+        return None
 
 
 def _tree_blobs(repo: Path, tree: str) -> list[tuple[bytes, str, bool]]:
@@ -1000,6 +1148,7 @@ def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
         return out
     head_rows = _tree_blobs(repo, "HEAD")
     commits = _commit_trees(repo, base)
+    inherited = set(attrs_of(_tree_blobs(repo, base)))
     tree_attrs: dict[str, list[tuple[bytes, str, bool]]] = {}
     for _, t in commits:
         if t not in tree_attrs:
@@ -1045,7 +1194,7 @@ def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
     head_flags = flagged(head_attrs)
     tree_notes: list[str] = []
     if head_flags:
-        told = _told(repo, [p for p, _, link in head_rows if not link], "HEAD")
+        told = _told(repo, [p for p, _, link in head_rows if not link], "HEAD") or set()
         tree |= told
         tree_notes = [note(f) for f in head_flags if not told or not readable(*f)]
     history_notes: dict[tuple[bytes, str, bool], str] = {}
@@ -1056,12 +1205,16 @@ def lfs_files(repo: Path, base: str) -> tuple[list[str], list[str]]:
             continue
         done.add(t)
         fresh = {p: s for p, s, link in _tree_blobs(repo, t) if s in new and not link}
-        told = _told(repo, list(fresh), t)
+        answer = _told(repo, list(fresh), t)
+        told = answer or set()
         for path in told:   # its blob an LFS file of the head, at any path (a rename): the head's list names it
             if not any(q in tree for q in by_sha.get(fresh[path], ())):
                 history[(path.decode("utf-8", "replace"), fresh[path])] = None
         beyond = any(s not in by_sha for s in fresh.values())   # a new blob HEAD's tree does not hold
-        for f in flags:   # one HEAD's tree holds as it is: the head's list names it, unless git cannot read it and
+        for f in flags:
+            if f in inherited and (not fresh or (answer is not None and readable(*f))):
+                continue   # the base's own file, over nothing new here, or whose new files git just told: not the PR's
+            # one HEAD's tree holds as it is: the head's list names it, unless git cannot read it and
             if (f not in head_flags or (beyond and not readable(*f))) and (not told or not readable(*f)):
                 history_notes.setdefault(f, note(f, commit))   # this commit holds what the head does not
     shown = sorted(p.decode("utf-8", "replace") for p in tree)
@@ -1387,13 +1540,37 @@ def _refresh_one(repo: Path, slug: str, cfg: config.Config) -> tuple[bool, str]:
     return True, f"refused  {slug} {repo}: {why}; brain check --public --history there names them"
 
 
+def _release_texts(repo: Path) -> tuple[str, list[str]]:
+    """(the last release tag before HEAD, its files' texts), ("", []) without one: a tag HEAD itself carries is the
+    release being checked, never its own past. A tag counts only once a remote's branch holds its commit: a local one
+    published nothing."""
+    r = _git(repo, "describe", "--tags", "--abbrev=0", "HEAD^")
+    tag = r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else ""
+    if not tag or not _git(repo, "for-each-ref", "--count=1", "--contains", f"refs/tags/{tag}^{{commit}}",
+                           "refs/remotes").stdout.strip():
+        return "", []
+    shas = sorted({s for _, s, link in _tree_blobs(repo, f"refs/tags/{tag}") if not link})
+    raw, out, pos = _git_input(repo, ["cat-file", "--batch"], "".join(f"{s}\n" for s in shas).encode()), [], 0
+    while pos < len(raw):
+        end = raw.index(b"\n", pos)
+        size = int(raw[pos:end].split()[2])
+        body, pos = raw[end + 1:end + 1 + size], end + size + 2
+        if size <= MAX_FILE:
+            try:
+                out.append(body.decode("utf-8"))
+            except UnicodeDecodeError:
+                continue
+    return tag, out
+
+
 def private_text(data: dict, cfg: config.Config) -> None:
     """``--private-text`` (brain.privatetext): the tree's files compared with the personal brain's rules and notes by
-    windows of 8 words, its findings (check ``text``) added to ``data``; never stamped, never in the stamp's key."""
+    windows of 8 words, its findings (check ``text``) added to ``data``; never stamped, never in the stamp's key. A
+    passage the repo's last release holds already is counted in a note, not refused (:func:`_release_texts`)."""
     from . import privatetext
     idx = privatetext.index(cfg)
     repo, r = Path(data["repo"]), rules(cfg)
-    found = []
+    held = []
     for path in boundary.tracked(repo):
         if r.allowed(path) or path in data["unread"] or not (repo / path).is_file() \
                 or (repo / path).stat().st_size > MAX_FILE:
@@ -1402,8 +1579,15 @@ def private_text(data: dict, cfg: config.Config) -> None:
             text = (repo / path).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        found += [asdict(Finding("text", path, line, f"8 words or more of {src}")) for line, src in
-                  privatetext.scan(text, idx)]
+        held += [(path, *run) for run in privatetext.runs(text, idx)]
+    tag, texts = _release_texts(repo) if held else ("", [])
+    old = privatetext.released(texts, {w for *_, windows in held for w in windows}) if tag else set()
+    found = [asdict(Finding("text", path, line, f"8 words or more of {src}")) for path, line, src, windows in held
+             if not old.issuperset(windows)]
+    quoted = [f"{path}:{line} ({src})" for path, line, src, windows in held if old.issuperset(windows)]
+    if quoted:
+        data["notes"].append(f"private text: {len(quoted)} passage(s) of the rules or notes are in {tag} already, public "
+                             f"since, and pass: {', '.join(quoted[:5])}{', ...' if len(quoted) > 5 else ''}")
     data["findings"] += found
     data["counts"]["text"] = len(found)
     data["notes"].append(f"private text: {len(idx)} window(s) of 8 words from {len(privatetext.sources(cfg))} rules "

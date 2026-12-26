@@ -3533,8 +3533,26 @@ projects with a repo named as the public repo, whose items, features, specs and 
 its CHANGELOG, its docstrings, FEATURES.md); and an ADR's title of 4 words or more, matched on its first 8 words
 whatever the case and the punctuation (a title quoted whole, or cut where a view truncates it). An id no store holds
 passes (a test's invented `adr-2026-01-01-x`), as does a file under `public.allow`. A store that does not load is said
-in the check's notes, its ids unchecked. The ids are not part of the stamp's key: a new item every few minutes would
+in the check's notes, its ids unchecked. The PR's title and body are read too, against the ADRs not merged or not
+pulled here as well, by this check and by `brain merge-ready` (`wi-brain-public-check-pr-text-graph`): a `Contract:`
+line may name its ADR's id, never its title. The ids are not part of the stamp's key: a new item every few minutes would
 void every stamp, and a line checked before an id existed cannot hold it.
+
+**A node of the private scope tree** (`wi-brain-public-scope-tree-copy`, brain.privatetree). The same `graph` check
+refuses a line that copies a node of `scopes.yaml` or `projects.yaml`: its id with its own title, parent or class
+floor, written as data on one line in any order, or as a YAML block. An id alone, often a common word, passes, as do
+the engine's default spheres, a public name and a line that carries `public-check:allow`. A fixture invents its tree.
+
+**A line published already** (`wi-brain-public-check-published-history`). In an append-only file (a journal, a decision
+log, a graph's nodes and edges) a denied term passes on a line that the remote's default branch holds word for word: a
+new line that names it is still refused, and a note counts those that pass. A finding whose file has its
+`public.allow` entry in another worktree of the brain, or merged there and not pulled, gets a note that says so
+(`wi-brain-public-allow-order`): merge that PR first.
+
+**A private name that is a common word** (`wi-brain-private-name-common-word-warn`, brain.publishednames). `brain
+project add` and `brain check --all` warn when a project's name, alias or repo is a word of the engine (a typology, a
+template), or stands already in a public repo that is on this machine, with the count and the first places: it is a
+denied term from the day the entry merges. Rename the project, or name it under `public.public_names`.
 
 **The changelog fragments against the records' ADRs** (`wi-brain-fragment-adr-title-lint`, brain.fragmenttitles). A
 fragment (`packages/brain/changes/<item>.md`) tends to restate its item's decision, and so its ADR's title; written in
@@ -3572,7 +3590,9 @@ send it through that project's routes, and is never sent.
 personal brain's own text, its rules (`config.json` `rules`) and its notes (the Markdown under `memory`), by windows of
 8 words, lowercased, so case, punctuation and line breaks hide nothing: a sentence copied from a rule or a note is a
 `text` finding (the file, its line, the source), even when it names no denied term. A file under `public.allow` is not
-read. It runs before each tag (docs/release.md, « 3. The tag »), never stamps, and its findings are not part of the
+read. A passage that the repo's last release holds already passes, and the note counts and places it: public since then,
+it is a note that quotes the repo (`wi-brain-private-text-engine-quotes`); one that no release holds is refused, a
+quote or not. It runs before each tag (docs/release.md, « 3. The tag »), never stamps, and its findings are not part of the
 push guard's stamp. The push guard runs the same comparison as advice on each push to a public repo that it lets
 through (wi-brain-private-text-prepush): the lines the push's commits add that the remote has not, compared with this
 machine's rules and notes, each passage named by file, line and source (never its text) in the session's context, so
@@ -3584,9 +3604,11 @@ every commit of HEAD beyond the remote's default branch as last fetched, those a
 the branch's next push too: a commit on top never clears it, the branch is made again without it. Two clones give no
 range, so nothing is stamped and the check exits 1. A shallow one, whose history is cut: `git fetch --unshallow`. One
 where the remote's default branch is unknown (a clone or a fetch of one branch): `git remote set-branches --add origin
-main && git fetch origin`; for a default branch that is not `main`, its name there, then `git remote set-head origin
---auto`. After the remote renames its default branch, `origin/HEAD` still names the old one, so the check reads more
-commits than the branch's own, never fewer: `git fetch --prune origin && git remote set-head origin --auto`.
+<default branch> && git fetch origin` (`git ls-remote --symref origin HEAD` says its name), then, when it is not
+`main`, `git remote set-head origin --auto`. A name the remote does not have makes each later fetch fail: `git remote
+set-branches origin <the branches you want>`, without `--add`, writes the list again. After the remote renames its default branch, `origin/HEAD` still names the old
+one, so the check reads more commits than the branch's own, never fewer: `git fetch --prune origin && git remote
+set-head origin --auto`.
 
 **The text of a private repo, and every machine's name** (`wi-brain-public-check-host-and-private-text`,
 brain.privatecopy). `brain check --public --history` also compares what those commits add, their messages and the

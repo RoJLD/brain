@@ -31,7 +31,7 @@ def _git(repo: Path) -> Path:
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     """The config's repo (records/ddr confidential, a sealed ~/vault), its worktree, a plain project (lab) and a
-    project under a confidential floor (health)."""
+    project under a confidential floor (clinic)."""
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
@@ -49,18 +49,18 @@ def world(tmp_path, monkeypatch):
     (brain / ".git" / "worktrees" / "wt").mkdir(parents=True)
     (wt / ".git").write_text(f"gitdir: {(brain / '.git' / 'worktrees' / 'wt').as_posix()}\n", encoding="utf-8")
     (wt / "records" / "ddr" / "d.yaml").write_text("why: confidential-worktree-word\n", encoding="utf-8")
-    lab, health = _git(tmp_path / "lab"), _git(tmp_path / "health")
+    lab, clinic = _git(tmp_path / "lab"), _git(tmp_path / "clinic")
     _store(lab, "plainword")
-    _store(health, "healthword")
+    _store(clinic, "clinicword")
     (home / "vault").mkdir(parents=True)
     (home / "vault" / "v.yaml").write_text("x: sealed-vault-word\n", encoding="utf-8")
     reg = tmp_path / "reg" / "projects.yaml"
     reg.parent.mkdir()
     reg.write_text(f"lab: {{root: {lab.as_posix()}}}\n"
-                   f"health: {{root: {health.as_posix()}, classes: {{floor: confidential}}}}\n", encoding="utf-8")
+                   f"clinic: {{root: {clinic.as_posix()}, classes: {{floor: confidential}}}}\n", encoding="utf-8")
     monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
     yamlcache._REPOS.clear()
-    return {"brain": brain, "wt": wt, "lab": lab, "health": health, "home": home, "tmp": tmp_path}
+    return {"brain": brain, "wt": wt, "lab": lab, "clinic": clinic, "home": home, "tmp": tmp_path}
 
 
 def test_only_a_private_file_may_go_to_disk(world):
@@ -69,7 +69,7 @@ def test_only_a_private_file_may_go_to_disk(world):
     assert allow(str(world["brain"] / "projects.yaml"))                     # the repo's catch-all: private
     assert not allow(str(world["brain"] / "records" / "ddr" / "d.yaml"))    # confidential by its glob
     assert not allow(str(world["wt"] / "records" / "ddr" / "d.yaml"))       # its worktree: classed as the main
-    assert not allow(str(world["health"] / "notes" / "graph" / "nodes" / "work.yaml"))   # its project's floor
+    assert not allow(str(world["clinic"] / "notes" / "graph" / "nodes" / "work.yaml"))   # its project's floor
     assert not allow(str(world["home"] / "vault" / "v.yaml"))               # a sealed machine path
     loose = world["tmp"] / "loose.yaml"
     loose.write_text("a: 1\n", encoding="utf-8")
@@ -80,9 +80,9 @@ def test_the_floors_read_on_one_tree_are_brain_classes_floors(world):
     from brain import classes, config, scopes
     cfg = config.load(None)
     tree = scopes.load(cfg.root, cfg)
-    for name in ("lab", "health", "nosuch"):
+    for name in ("lab", "clinic", "nosuch"):
         assert yamlcache._floor(tree, name) == classes.floor(cfg, name)[0], name
-    assert yamlcache.repo_floors(cfg, None) == {str(world["health"].resolve()): "confidential"}
+    assert yamlcache.repo_floors(cfg, None) == {str(world["clinic"].resolve()): "confidential"}
 
 
 def test_building_the_gate_writes_nothing_while_it_reads(world, tmp_path):
@@ -129,10 +129,10 @@ def test_a_command_leaves_a_floored_store_out_of_the_cache_and_keeps_a_private_o
         pytest.skip("a research_graph older than this engine (the pinned one): no gated disk cache")
     monkeypatch.delenv(yamlio.CACHE_ENV, raising=False)
     yamlio.clear()
-    assert cli.main(["--root", str(world["health"]), "items"]) == 0
+    assert cli.main(["--root", str(world["clinic"]), "items"]) == 0
     assert cli.main(["--root", str(world["lab"]), "items"]) == 0
     data = _cache_bytes()
-    assert b"healthword" not in data and b"plainword" in data
+    assert b"clinicword" not in data and b"plainword" in data
 
 
 def test_a_disk_block_with_the_gate_writes_no_confidential_word(world, tmp_path):
@@ -153,14 +153,14 @@ def test_a_disk_block_with_the_gate_writes_no_confidential_word(world, tmp_path)
 
 
 def test_a_section_of_the_owners_dossier_has_its_own_class_in_the_cache_and_in_a_view(world):
-    """Its floor (health), or the stricter class its file declares (time): the repo's catch-all store is private."""
+    """Its floor (clinic), or the stricter class its file declares (time): the repo's catch-all store is private."""
     folder = world["brain"] / "notes" / "owner" / "dossier"
     folder.mkdir(parents=True)
-    for sid, more in (("home", ""), ("health", ""), ("time", "class: confidential\n")):
+    for sid, more in (("home", ""), ("clinic", ""), ("time", "class: confidential\n")):
         (folder / f"{sid}.yaml").write_text(
             f"v: 1\nsection: {sid}\n{more}lines:\n  - {{text: an invented fact}}\n", encoding="utf-8")
     allow, declared = yamlcache.gate(None), jsonld.Declared(config.load(world["brain"]))
-    for sid, cls in (("home", "private"), ("health", "confidential"), ("time", "confidential")):
+    for sid, cls in (("home", "private"), ("clinic", "confidential"), ("time", "confidential")):
         assert allow(str(folder / f"{sid}.yaml")) is (cls == "private")
         assert declared.store_of(folder / f"{sid}.yaml")[1].cls == cls
 

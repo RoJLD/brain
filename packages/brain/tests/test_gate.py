@@ -634,6 +634,12 @@ def test_public_repo_runs_the_public_check_unless_the_head_is_stamped(repo):
              public=(True, "o/r")).run()
     p = by_name(r)["public"]
     assert not r.ok and p.ok is False and p.detail == "brain check --public: 1 finding(s)"
+    assert "make the branch again" in p.next
+    for said, cure in (("a shallow clone", "git fetch --unshallow"),
+                       ("the default branch of origin is unknown here", "git remote set-branches")):
+        r = make(repo, Fake({"--public": ship.Result(1, f"refused: {said}, nothing is stamped (see the note)\n")}),
+                 public=(True, "o/r")).run()
+        assert cure in by_name(r)["public"].next and "make the branch again" not in by_name(r)["public"].next
     # the check reads every commit of the branch: a new commit clears none of their findings
     assert "in a new commit" not in p.next and "make the branch again without it" in p.next
 

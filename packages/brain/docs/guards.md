@@ -1184,8 +1184,8 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
     it first, in a call of its own. A count or a hash (`wc`, `grep -c`, `sha256sum`) holds no text.
   - The texts of one call are read up to 4 million characters in all; past it (a variable that doubles) they cannot be
     known either.
-  - A `gh` text may name the personal graph's ids, as `brain merge-ready` lets it: a `Contract:` line has to name its
-    ADR. The owner's name needs no entry in `public.deny`: `identity.owner` gives it, unless `public.derive` leaves
+  - The personal graph's ids and titles in a `gh` text are left to `brain check --public --history` and `brain
+    merge-ready`, which let a `Contract:` line alone name its ADR, by its id. The owner's name needs no entry in `public.deny`: `identity.owner` gives it, unless `public.derive` leaves
     `people` out.
   - Not read, and left to those two checks: a message typed in an editor, one taken from another commit (`-C`,
     `--fixup`, `--fill`), `--template` and `--recover`; what a program prints or writes from a source outside the call
