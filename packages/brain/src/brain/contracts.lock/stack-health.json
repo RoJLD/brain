@@ -1,0 +1,6 @@
+{
+ "kind": "output",
+ "schema": "schemas/stack-health.schema.json",
+ "v": 1,
+ "where": "brain health --json: the state of each stack read"
+}
