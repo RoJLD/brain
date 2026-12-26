@@ -163,7 +163,7 @@ class Private:
     no_git: int = 0
 
 
-def private_repos(cfg: config.Config, slug: str, repo: Path) -> Private:
+def private_repos(cfg: config.Config, slug: str, repo: Path | None) -> Private:
     """The private repos a push of ``repo`` (the public ``slug``) is compared with. The public repo's own project is the
     first of the registry that holds it: another that lists it too is compared, and the own project's repos are left
     out under any other entry."""
@@ -171,7 +171,7 @@ def private_repos(cfg: config.Config, slug: str, repo: Path) -> Private:
     declared = {denylist.key(n) for n in denylist.public_names(cfg)}
     entries = _registry(cfg)
     own = next((e for e in entries if _holds(e, slug)), [])
-    skip = {_git_dir(top) for top in {repo, *(r.top for r in own if r.top)}}
+    skip = {_git_dir(top) for top in {repo, *(r.top for r in own)} if top}
     out, seen = Private(), set()
     for r in (r for e in entries if e is not own for r in e if not r.is_named(declared)):
         if r.top is None:
@@ -283,10 +283,10 @@ def _drop_published(t: _Targets, repo: Path, ref: str) -> None:
                 held[w] = ""
 
 
-def compare(passages: list[Passage], cfg: config.Config, slug: str, repo: Path, remote: str) -> Compared:
+def compare(passages: list[Passage], cfg: config.Config, slug: str, repo: Path | None, remote: str) -> Compared:
     """The passages copied from the private repos of this machine into what leaves for the public repo ``slug``, whose
-    checkout is ``repo`` (``remote``: the one its default branch is published on). Nothing is read when there is no
-    text to compare. CopyError when a repo cannot be read."""
+    checkout is ``repo`` (``remote``: the one its default branch is published on; None: not on this machine, so nothing it
+    published is dropped). Nothing is read when there is no text to compare. CopyError when a repo cannot be read."""
     passages = [p for p in passages if any(text.strip() for _, text in p.rows)]
     if not passages:
         return Compared()
@@ -296,7 +296,7 @@ def compare(passages: list[Passage], cfg: config.Config, slug: str, repo: Path, 
     t = _Targets(passages)
     for name, path in private.repos:
         _read_private(t, name, path)
-    ref = published_ref(repo, remote) if t.found() else ""
+    ref = published_ref(repo, remote) if repo and t.found() else ""
     if ref:
         _drop_published(t, repo, ref)
     return Compared(t.copies(), len(private.repos), private.absent, private.no_git)
