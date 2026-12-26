@@ -571,7 +571,8 @@ def source_url(s: dict) -> str:
 
 
 def _egress(url: str, cwd: str) -> str:
-    """The egress guard's refusal of a GET of ``url`` ('' when it passes, or when no brain config is readable)."""
+    """The egress guard's refusal of a GET of ``url`` ('' when it passes, or with no brain here; a config.json that
+    cannot be read refuses every fetch)."""
     from . import config, egress
     try:
         cfg = config.load()

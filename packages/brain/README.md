@@ -3738,7 +3738,8 @@ ADR title, a passage of the owner's rules or notes, a file whose store's class k
 destination outside `guards.egress.allow`, and a `git push` of a registry repo to a remote outside the registry, get
 the owner's card (`guards.egress.mode: ask`, the default), a refusal (`refuse`, override `BRAIN_GUARD_ALLOW=egress`)
 or a note (`warn`), each in the guards ledger. The outbound tool calls go through the opt-in hook `egress.sh`,
-registered only when the key is on.
+registered only when the key is on. While config.json cannot be read, every outbound call it sees is refused, the
+reason naming what to repair.
 
 **The read hint** (`readhint.sh`, `brain.readhint`, PreToolUse on Read, Grep, Bash and PowerShell) never refuses: when
 a call reads a registered brain's graph YAML (a store's `nodes/` or `edges/`, or the store), its decision log, its

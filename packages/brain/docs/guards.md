@@ -1811,6 +1811,17 @@ store memory (confidential) », « a secret (...) », never the secret itself) a
                       "local": ["mcp__notes_local__*"]}}
 ```
 
+**While config.json cannot be read** (not JSON, not an object, or `BRAIN_CONFIG` naming no file), the guard cannot tell
+whether it is on nor what the owner lets through, so it fails closed: every outbound call is refused (check `config`,
+no card, whatever the mode was), the reason naming the file, the line and the fix. What stays on the machine passes
+(the desktop app's own servers, `localhost`), and this guard refuses nothing else. The owner repairs the file in their
+own editor: the floor, which an unreadable file leaves on, keeps a session from writing it. A server listed in `guards.egress.local` is refused too, its list being in that file. A brain
+that never turned the guard on gets the same refusal in its shell calls until the file is repaired, as its commits
+and pushes already do; its `WebFetch`, `WebSearch` and MCP calls are not hooked. `"on": false` in a file that reads
+stays off without a word. `BRAIN_GUARD_ALLOW=egress` (or `egress:config`) lifts it for the owner; a run past its deadline is refused, as any
+call is while the floor is on. `brain watch` skips its fetches then,
+with the same reason.
+
 **Its cost.** The outbound tool calls reach it through their own hook, `egress.sh` (guard.sh run as kind `tool`),
 which `brain render --target claude` (`brain sync`) registers only when the key is on (`brain.render.OPTIONAL_HOOKS`):
 off, no WebFetch, WebSearch or MCP call pays anything, and a shell call pays one dictionary lookup. On, an outbound

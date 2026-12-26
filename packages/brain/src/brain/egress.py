@@ -36,6 +36,10 @@ owner; a destination of ``guards.egress.allow`` (globs: ``mcp__<server>__*``, ``
 ``git:https://host/owner/*``) passes whatever it carries. The MCP server (brain.mcpguards) has no outbound tool: its
 tools write into the brain only.
 
+**While config.json cannot be read** (:func:`unreadable`), nobody can tell whether the guard is on, nor what it lets
+through: every outbound call but one that stays on the machine is refused (check ``config``, whatever the mode), the
+reason naming the file and what is wrong in it. A ``git push`` is refused then by the public guard (its ``config``).
+
 What it does not see (docs/guards.md, « Egress »): content reworded, encoded or cut under 8 words; a script file that
 sends; a network program outside its list (scp, rsync, nc, ftp, a language's HTTP library in inline code); gh issue,
 pr or api calls (their text goes to the registry's own GitHub repos as a rule); a file a call reads by a name built at
@@ -60,6 +64,7 @@ EXIT = "third-party"   # brain.classes: the exit an outbound call is
 LOCAL = ("mcp__ccd_*", "mcp__terminal__*", "mcp__*scheduled-tasks__*", "mcp__*scheduled_tasks__*")
 WEB_TOOLS = {"WebFetch": "url", "WebSearch": "query"}
 LOCAL_HOSTS = frozenset(("localhost", "127.0.0.1", "::1", "0.0.0.0"))   # an HTTP call that stays on the machine
+ASKS = frozenset(("--version", "-V", "--help", "-h"))   # a program asked about itself: no call
 HTTP = frozenset(("curl", "wget", "http", "https", "xh", "xhs", "iwr", "irm", "invoke-webrequest",
                   "invoke-restmethod"))
 # the options whose value is a file the client sends (curl, wget; case-sensitive: curl's -f and -t are others), and
@@ -92,8 +97,8 @@ def _block(data) -> dict:
 
 
 def settings(data: dict | None = None) -> dict:
-    """config.json's ``guards.egress``, normalised: on, mode, allow, local. An unreadable config.json turns the guard
-    off (the floor fails closed apart, brain.guards)."""
+    """config.json's ``guards.egress``, normalised: on, mode, allow, local. An unreadable config.json reads as off
+    here: the checks ask :func:`unreadable` first, and refuse."""
     if data is None:
         try:
             data = config.load().data
@@ -102,6 +107,22 @@ def settings(data: dict | None = None) -> dict:
     e = _block(data)
     return {"on": e.get("on") is True, "mode": e.get("mode") if e.get("mode") in MODES else DEFAULT_MODE,
             "allow": _globs(e.get("allow")), "local": _globs(e.get("local"))}
+
+
+def unreadable(cfg: config.Config) -> str:
+    """Why ``cfg`` says nothing of the guard, with its fix: config.json not JSON, not an object, or named by
+    ``$BRAIN_CONFIG`` and not there; '' when it was read, or when there is no config.json at all (no brain here)."""
+    if not cfg.error or cfg.data:
+        return ""
+    if cfg.file is None:
+        return f"BRAIN_CONFIG names {cfg.error}: point it at the personal brain's config.json, or unset it"
+    return f"{cfg.error}: fix {cfg.file} (brain config --check shows what is wrong)"
+
+
+def _refused(what: str, dest: str, why: str):
+    """(check, reason, None) for an outbound call while config.json cannot be read, one line whatever the error."""
+    return "config", (f"{what} to {dest} refused: the egress guard cannot tell what may leave this machine, so it "
+                      f"fails closed: {' '.join(why.split())}"), None
 
 
 def outbound(tool: str, local: list[str] | tuple = ()) -> bool:
@@ -250,10 +271,12 @@ def reason(dest: str, what: str, found: list[str]) -> str:
 
 def check_tool(tool: str, inp: dict, cwd: str, cfg: config.Config | None = None):
     """(check, reason, None) for an outbound tool call (WebFetch, WebSearch, an MCP tool of no local server) that
-    carries private content to a destination not allowed; None otherwise, and when the guard is off."""
+    carries private content to a destination not allowed, or any that leaves the machine while config.json cannot be
+    read; None otherwise, and when the guard is off."""
     cfg = cfg or config.load()
     s = settings(cfg.data)
-    if not s["on"] or not outbound(tool, s["local"]):
+    broken = unreadable(cfg)
+    if not (s["on"] or broken) or not outbound(tool, s["local"]):
         return None
     if tool in WEB_TOOLS:
         value = inp.get(WEB_TOOLS[tool]) if isinstance(inp.get(WEB_TOOLS[tool]), str) else ""
@@ -265,6 +288,8 @@ def check_tool(tool: str, inp: dict, cwd: str, cfg: config.Config | None = None)
         words = texts
     if allowed(dest, s["allow"]):
         return None
+    if broken:
+        return _refused(tool, dest, broken)
     finder = Finder(cfg)
     found = finder.text("\n".join(texts))
     for w in words:
@@ -342,10 +367,12 @@ def _sender(prog: str, args: list[str]) -> tuple[str, str, list[str], bool] | No
 
 def check_shell(cmds, powershell: bool = False, command: str = "", cfg: config.Config | None = None):
     """(check, reason, None) for a shell call that sends private content outside (an HTTP client, gh gist) or pushes
-    a repo of the registry to a remote outside it; None otherwise, and when the guard is off."""
+    a repo of the registry to a remote outside it, or for any that sends while config.json cannot be read (a push is
+    the public guard's then); None otherwise, and when the guard is off."""
     cfg = cfg or config.load()
     s = settings(cfg.data)
-    if not s["on"]:
+    broken = unreadable(cfg)
+    if not (s["on"] or broken):
         return None
     from . import guards
     finder = None
@@ -355,6 +382,10 @@ def check_shell(cmds, powershell: bool = False, command: str = "", cfg: config.C
         if target is None or allowed(target[0], s["allow"]):
             continue
         dest, what, files, stdin = target
+        if broken:
+            if args and all(a in ASKS for a in args):   # curl --version: nothing leaves
+                continue
+            return _refused(what, dest, broken)
         finder = finder or Finder(cfg)
         found = finder.text("\n".join(args))
         sent = [p for p in (finder.path(f, d) for f in files) if p is not None]
@@ -365,7 +396,7 @@ def check_shell(cmds, powershell: bool = False, command: str = "", cfg: config.C
         found = list(dict.fromkeys(found))
         if found:
             return "content", reason(dest, what, found), None
-    return _check_push(cmds, s, cfg)
+    return None if broken else _check_push(cmds, s, cfg)
 
 
 def _local_remote(url: str) -> bool:

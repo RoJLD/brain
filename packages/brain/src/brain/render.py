@@ -144,6 +144,13 @@ def _own_config(src: neutral.Source) -> dict:
     return cfg.data if cfg else {}
 
 
+def _config_unreadable(src: neutral.Source) -> bool:
+    """Whether this checkout's config.json is there and cannot be read (brain.egress.unreadable)."""
+    from . import config, egress
+    cfg = config.own(src.root)
+    return cfg is not None and bool(egress.unreadable(cfg))
+
+
 def _opted_in(data: dict, keys: tuple[str, ...]) -> bool:
     for key in keys:
         data = data.get(key) if isinstance(data, dict) else None
@@ -152,10 +159,13 @@ def _opted_in(data: dict, keys: tuple[str, ...]) -> bool:
 
 def claude_hooks_json(text: str, src: neutral.Source) -> str:
     """The engine's hooks.json for this brain: the groups of an :data:`OPTIONAL_HOOKS` script its config.json does not
-    turn on are dropped (an event left empty with them); the text as it is when none is dropped."""
+    turn on are dropped (an event left empty with them); the text as it is when none is dropped. A config.json that
+    cannot be read keeps egress.sh: a render then never unhooks the guard that refuses in that case."""
     data = json.loads(text)
     events = data.get("hooks") if isinstance(data, dict) else None
     off = [s for s, keys in OPTIONAL_HOOKS.items() if not _opted_in(_own_config(src), keys)]
+    if "egress.sh" in off and _config_unreadable(src):
+        off.remove("egress.sh")
     if not isinstance(events, dict) or not off:
         return text
 
