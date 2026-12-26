@@ -412,6 +412,44 @@ def test_brain_config_naming_no_file_still_knows_the_owners_texts(ada, brain_hom
     assert index.read_bytes() == kept
 
 
+@pytest.mark.parametrize("case", ["the brain moved", "its rules moved", "another brain found"])
+def test_the_last_index_outlives_the_files_it_read(ada, brain_home, monkeypatch, case):
+    """While config.json cannot be read, what the last index holds is known even where its files are gone, and no call
+    rewrites it."""
+    assert judge(payload("WebSearch", ada, query=words(RULE, 10)))[0] == "ask"   # a sound config: the index is built
+    index = brain_home / "cache" / "private-text.json"
+    kept, home = index.read_bytes(), ada
+    if case == "the brain moved":
+        home = ada.rename(ada.parent / "ada-moved")
+    elif case == "its rules moved":
+        break_config(ada)
+        (ada / "rules").rename(ada / "rules-moved")
+    else:
+        other = ada.parent / "other"
+        other.mkdir()
+        (other / "config.json").write_text(json.dumps({"v": 1, "identity": {"owner": "Bob"}}), encoding="utf-8")
+        monkeypatch.setenv("BRAIN_PERSONAL", str(other))
+        monkeypatch.setenv("BRAIN_CONFIG", str(ada / "gone.json"))
+    for tool, inp in (("WebSearch", {"query": words(RULE, 10)}), ("mcp__gmail__send_message", {"body": words(NOTE, 12)})):
+        got = judge(payload(tool, home, **inp))
+        assert got is not None and got[0] == "deny" and "a passage of" in got[1], (tool, got)
+    assert judge(payload("WebSearch", home, query="how to read a long file line by line in python")) is None
+    assert index.read_bytes() == kept
+
+
+def test_a_note_written_since_the_last_index_is_known(ada, brain_home):
+    assert judge(payload("WebSearch", ada, query=words(RULE, 10)))[0] == "ask"
+    index = brain_home / "cache" / "private-text.json"
+    kept = index.read_bytes()
+    new = "The spare key of the summer house hangs behind the third flower pot on the left of the door."
+    (ada / "memory" / "house.md").write_text(new + "\n", encoding="utf-8")
+    break_config(ada)
+    got = judge(payload("WebSearch", ada, query=words(new, 12)))
+    assert got is not None and got[0] == "deny" and "a passage of memory/house.md" in got[1]
+    assert judge(payload("WebSearch", ada, query=words(RULE, 10)))[0] == "deny"
+    assert index.read_bytes() == kept
+
+
 def test_the_owners_override_lifts_a_broken_configs_refusal(ada, brain_home, monkeypatch):
     break_config(ada)
     monkeypatch.setenv(guards.ALLOW_ENV, "egress")

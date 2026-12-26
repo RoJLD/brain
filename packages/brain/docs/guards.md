@@ -1821,7 +1821,8 @@ stays off without a word. What the broken file would have said is read on the st
   when it carries private content, and passes otherwise;
 - no store is declared: a file of the personal brain counts as private when it is sent;
 - no public repo is named: an id of any project of the registry counts as private;
-- the rules are those the last index of the passages read (`cache/private-text.json`).
+- the passages are those of the last index (`cache/private-text.json`, not written then), the rules' included, and what
+  its files and the notes hold since.
 
 A brain that never turned the guard on gets the same refusal in its shell calls. A render made then keeps `egress.sh`
 in the hooks, until a render made once the file is repaired. A run past its deadline is refused, as

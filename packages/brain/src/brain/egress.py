@@ -127,8 +127,7 @@ def settings(data: dict | None = None, broken: str = "") -> dict:
 def _basis(cfg: config.Config) -> config.Config:
     """The config whose brain the content is read against: ``cfg``, but when ``$BRAIN_CONFIG`` names no file, the one
     found without it, else the brain ``$BRAIN_PERSONAL`` or personal.json names, else BRAIN_HOME alone (``cfg``'s root
-    is then the folder the command runs in, whose files are not the brain's). It stays unreadable: :meth:`Finder.windows`
-    asks."""
+    is then the folder the command runs in, whose files are not the brain's)."""
     if cfg.file is not None or not unreadable(cfg):
         return cfg
     f = config.base_file()
@@ -136,19 +135,33 @@ def _basis(cfg: config.Config) -> config.Config:
         return config._read(f)
     root = paths.personal_root()
     root = root if root is not None and root.is_dir() else paths.brain_home()
-    return config.Config(None, root.resolve(), error=cfg.error)
+    return config.Config(None, root.resolve())
 
 
-def _last_rules(cfg: config.Config) -> list[str]:
-    """The files the last index of the passages read (brain.privatetext's cache) outside ``cfg``'s memory folder, for a
-    config.json that cannot name the rules; [] without one. The index keeps its sources so: it is not rebuilt without them."""
+def _last_index(cfg: config.Config) -> dict[str, str]:
+    """The index of the passages (brain.privatetext.hashed_index) while config.json cannot be read, and so cannot name
+    the rules: the last one kept, whole, even where the files it read are gone; then what ``cfg``'s brain and those
+    files hold that it had not read. It is never written: a sound config.json finds it as it was. Without one, the
+    index of what ``cfg`` names."""
+    from . import privatetext
     try:
         kept = json.loads((paths.brain_home() / "cache" / "private-text.json").read_text(encoding="utf-8"))
-        files = [Path(k[0]) for k in kept["key"]]
+        read = {k[0]: k[1:] for k in kept["key"]}
+        windows = dict(kept["windows"])
     except (OSError, ValueError, KeyError, TypeError, IndexError):
-        return []
-    memory = cfg.path("memory")
-    return [str(f) for f in files if not f.is_relative_to(memory)]
+        return privatetext.hashed_index(cfg)
+    for f in dict.fromkeys([*privatetext.sources(cfg), *map(Path, read)]):
+        try:
+            st = f.stat()
+            if read.get(str(f)) == [st.st_mtime_ns, st.st_size]:
+                continue
+            text = [w for w, _ in privatetext._words(f.read_text(encoding="utf-8"))]
+        except (OSError, UnicodeDecodeError):
+            continue
+        rel = f.relative_to(cfg.root).as_posix() if f.is_relative_to(cfg.root) else f.name
+        for i in range(len(text) - privatetext.WINDOW + 1):
+            windows.setdefault(privatetext.window_key(tuple(text[i:i + privatetext.WINDOW])), rel)
+    return windows
 
 
 def outbound(tool: str, local: list[str] | tuple = ()) -> bool:
@@ -177,10 +190,11 @@ def allowed(dest: str, allow: list[str]) -> bool:
 
 
 class Finder:
-    """What a call carries of the brain's private content, its indexes built at the first text they read."""
+    """What a call carries of the brain's private content, its indexes built at the first text they read; ``broken``:
+    config.json cannot be read (:func:`unreadable`), ``cfg`` is what is known without it (:func:`_basis`)."""
 
-    def __init__(self, cfg: config.Config):
-        self.cfg = cfg
+    def __init__(self, cfg: config.Config, broken: bool = False):
+        self.cfg, self.broken = cfg, broken
         self._ids = self._windows = self._stores = None
         self.read = 0
 
@@ -195,10 +209,7 @@ class Finder:
     def windows(self) -> dict:
         if self._windows is None:
             from . import privatetext
-            cfg = self.cfg
-            if unreadable(cfg):   # it names the rules: those of the last index
-                cfg = config.Config(cfg.file, cfg.root, {"rules": _last_rules(cfg)})
-            self._windows = privatetext.hashed_index(cfg)
+            self._windows = _last_index(self.cfg) if self.broken else privatetext.hashed_index(self.cfg)
         return self._windows
 
     def stores(self) -> list:
@@ -325,7 +336,7 @@ def check_tool(tool: str, inp: dict, cwd: str, cfg: config.Config | None = None)
         words = texts
     if allowed(dest, s["allow"]):
         return None
-    finder = Finder(cfg)
+    finder = Finder(cfg, bool(s["broken"]))
     found = finder.text("\n".join(texts))
     for w in words:
         f = finder.path(w, cwd)
@@ -417,7 +428,7 @@ def check_shell(cmds, powershell: bool = False, command: str = "", cfg: config.C
         if target is None or allowed(target[0], s["allow"]):
             continue
         dest, what, files, stdin = target
-        finder = finder or Finder(cfg)
+        finder = finder or Finder(cfg, bool(s["broken"]))
         found = finder.text("\n".join(args))
         sent = [p for p in (finder.path(f, d) for f in files) if p is not None]
         if stdin:
