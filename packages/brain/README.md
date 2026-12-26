@@ -132,8 +132,8 @@ How it moves depends on the brain (COMPAT-5):
   step, so the plan moves the pin itself: it writes the new tag into `engine.pin` (the file's other keys, their order
   and its indent kept), commits `config.json` alone in the brain's repo (« brain update: engine.pin vX -> vY »), then
   runs `brain sync` with the new engine. When the brain's venv already holds the latest tag and the pin lags it (an
-  update made before this), the plan moves the pin alone. It never moves the pin backwards, nor to or from a pin that
-  is not a release tag, nor for an editable install; a `config.json` with changes not committed or not tracked, a
+  update made before this), the plan moves the pin alone. It moves the pin backwards only with `--to`
+  (below), and never to or from a pin that is not a release tag, nor for an editable install; a `config.json` with changes not committed or not tracked, a
   brain that is not a git repo or is on a detached HEAD, is left as it is and the plan says what to do by hand. The
   commit lands on the brain's current branch, never pushed. The plan's `--json` says so in
   `pin.move`: `"write"`.
@@ -155,6 +155,15 @@ if one fails, the link goes back to the previous slot. The first such update fin
 it stays the way back. Three slots are kept (the active one and the previous one always). A venv whose `pyvenv.cfg`
 names no base interpreter is updated in place, as before. The installer is unchanged: it installs into
 `<BRAIN_HOME>/venv`, the active slot.
+
+**Back to a version kept** (`brain.goback`): `brain update --to vX.Y.Z` switches this machine to a version still in its
+slots, the way back after an update that went wrong (or forward again); it downloads nothing, and `brain update --check`
+names the versions kept. That version is first asked, from its slot, whether it reads this brain and this machine's
+files (`brain migrate --plan`, then `brain check`): a file written in a newer format, or an error the running engine
+does not find too, refuses the switch, and the plan names it. Then the update's own steps: the health gate, the link,
+the watchdog, and the pin with its commit and `brain sync` (by a reviewed PR for a brain with its installer; one that
+cannot be committed now refuses the whole plan). `--check`, `--yes` and `--json` mean the same, and it is the owner's
+gesture too. What the later versions fixed is lost until the next `brain update`, which offers the latest again.
 
 Before the install, the plan verifies the tag's signature (since 0.3.2, STD-3): `git verify-tag` against the
 `releaser` keys of the brain's `members.yaml` (else `allowed_signers`, the file generated from them); after the

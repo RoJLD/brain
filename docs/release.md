@@ -500,12 +500,14 @@ short path (on Windows, pip fails on long ones):
    standard step **Refresh the public stamp**):
    - a brain with an installer of its own: `brain release apply` (or the installer's `-Apply`), which installs the
      engine at the pin, now `vN-1`, in place in `<BRAIN_HOME>/venv`;
-   - a brain from `brain init`: never `pip install` into `<BRAIN_HOME>/venv`, which `brain update` made a link to the
-     active slot, `<BRAIN_HOME>/venvs/vN` (`packages/brain/src/brain/slots.py`): `vN-1` would overwrite that slot. Its
-     update keeps the slots before it, so when `<BRAIN_HOME>/venvs/vN-1` is there, switch the link back to it, the
-     rename the update's watchdog makes (`"<BRAIN_HOME>/venvs/vN-1/Scripts/python" -I -c "from brain import slots;
-     slots.switch(slots.slot('vN-1'))"`, `bin/python` outside Windows); else run `$D/venv`'s `brain` until the fix.
-     Do not run `brain update` before the fix is tagged: it installs the latest tag, `vN` again.
+   - a brain from `brain init`: `brain update --to vN-1` on each machine, in place of steps 1 to 5 when that version is
+     still in its slots (`brain update --check` names them; three are kept): it runs step 2's checks from the slot,
+     switches the link, moves the pin and runs `brain sync` (`packages/brain/README.md`, « Updates »). An engine
+     without the option (0.13.1 and before) switches the link by hand (`"<BRAIN_HOME>/venvs/vN-1/Scripts/python" -I -c
+     "from brain import slots; slots.switch(slots.slot('vN-1'))"`, `bin/python` outside Windows). With no slot left,
+     run `$D/venv`'s `brain` until the fix, and never `pip install` into `<BRAIN_HOME>/venv`, a link to the active
+     slot: `vN-1` would overwrite it. Do not run a plain `brain update` before the fix is tagged: it installs the
+     latest tag, `vN` again.
 6. **The way forward**, once the fix is tagged: `brain release pin vN+1 --write` as for any release (« 4. The pin and
    the machines »), from `vN-1`'s pin, then each machine's usual install (`brain release apply`, or `brain update` for
    a brain from `brain init`). Back to `vN` itself, when the rollback was a precaution, is the same command; the drill

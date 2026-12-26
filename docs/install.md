@@ -359,6 +359,11 @@ Python 3.10+ and git; then section 2 by hand (or `pwsh` from Homebrew) and secti
   declares its installer, move `engine.pin` by a reviewed PR (the plan reminds you; otherwise the installer's next
   `-Apply` puts the pinned tag back), then `brain sync`. Until the pin moves, `brain sync` refuses to write with an
   engine other than the pinned one and says which line to change.
+- **Back to the version before**: `brain update --to vX.Y.Z` (in the release after 0.13.1) switches to a version an
+  earlier update kept under `~/.brain\venvs`, with no download; `brain update --check` names them. It prints its plan
+  and asks, as an update does, and moves the pin back with it. It refuses when that version cannot read what the newer
+  one wrote, and names the file. `brain update` then offers the latest again: wait for the one that fixes what sent
+  you back.
 - **The tag's signature** (from 0.3.2): `brain update` and the installer check the tag with `git verify-tag` before
   installing it, and say `verify   vX.Y.Z: signed by ...` or why not. `brain update` reads the `releaser` keys of your
   `members.yaml` (else `allowed_signers`); the installer reads `allowed_signers` only, the file
