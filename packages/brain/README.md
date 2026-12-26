@@ -2983,6 +2983,9 @@ holds no key, leaves its messages on a branch `config.json` `coordination.courie
 wi-brain-projects-courier): `brain msg` lists them marked « not signed », and they never move a signed message's state;
 `brain msg send --to project:NAME` leaves one there for a project, in clear.
 
+The same branch can hold each Claude project's notes and its own word that nothing is missing: `brain cloud close NAME` and
+`brain cloud resume NAME` give the sentences that close a project on one account and resume it on another ([`docs/cloud.md`](docs/cloud.md)).
+
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a
 battery, flattens `ecc`, `battery` and `encrypted` (BRAIN_HOME's volume), and prints each fact's source, the first that
