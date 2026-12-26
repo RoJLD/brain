@@ -2678,10 +2678,14 @@ lie, only one whose `.git` file names a record of this repository. It goes when 
 
 - it holds no file (a removal stopped part-way often leaves hundreds of empty folders and links); or
 - one commit of the default branch's history accounts for every file in it: it tracks the file, at that path and with that
-  content (line endings aside), or its `.gitignore` files ignore it and a command rebuilds it (the table above; of a virtual
-  environment, only what `venv` and the installed packages' own lists say is theirs). A change not committed, or
-  committed on a branch not merged, fits no merged commit, a file put back to an older version or renamed neither: the
-  folder stays, and the plan names the files.
+  content (line endings aside), or its `.gitignore` files ignore it, a command rebuilds it (the table above; of a virtual
+  environment, only what `venv` and the installed packages' own lists say is theirs) and no commit of that history ever
+  tracked its path. A file changed, added or renamed, committed or not, then fits no merged commit: the folder stays, and
+  the plan names the files. A file put back to an older version keeps it too, unless all the rest matches that older
+  commit: the folder is then a copy of it, and nothing is lost.
+
+One limit: a file added by force (`git add -f`) under an ignored path that a command rebuilds (`node_modules/`), and
+committed only where nothing merged it, looks rebuilt, and goes with the folder.
 
 Which branch the folder was on is not asked: its record said it, and is gone. For the same reason a file deleted in it by
 hand is not told from one the removal had already deleted: it keeps nothing.

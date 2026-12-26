@@ -9,10 +9,10 @@ One goes when nothing in it can be missed, with no word of a branch, which went 
 
 - it holds no file (a removal stopped by a link into a package store leaves hundreds of empty folders); or
 - one commit of the default branch's history accounts for every file in it (:func:`walk`): it tracks the file, at that
-  path and with that content (its line endings aside), or it ignores the file and a command rebuilds it. Each file
-  found in some commit would not do: one put back to an older version, or renamed, is a change. What the commit
-  tracks and the folder lacks is no reason to keep it: that is what a removal stopped part-way leaves, and a file
-  deleted by hand looks the same;
+  path and with that content (its line endings aside), or it ignores the file, a command rebuilds it and no commit of
+  that history ever tracked its path. Each file found in some commit would not do: one put back to an older version
+  among newer ones, or renamed, is a change. What the commit tracks and the folder lacks is no reason
+  to keep it: that is what a removal stopped part-way leaves, and a file deleted by hand looks the same;
 
 and nothing was written in it in brain.tidy's RECENT_HOURS, no open session, lot of the night or process is in it.
 :func:`clear` deletes file by file those proved, each unchanged since, and folders by ``rmdir``, which refuses one that
@@ -24,6 +24,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -37,8 +38,9 @@ BIG = 64 * 2**20   # a file over this is compared as it is, its line endings wit
 READ = 2**20
 NAMED = 50    # of how many files that keep a folder it is asked whether a commit has them alone
 ROUNDS = 40   # how many commits' trees are read whole for one folder: past it, it is kept
-# what venv and its kin write in an environment's folder of programs, beside what its packages list
-ENV_PROGRAMS = ("activate", "deactivate", "python", "pydoc", "pip")
+# what venv and its kin write in an environment's folder of programs, beside what its packages list: whole names
+ENV_PROGRAMS = re.compile(r"(de)?activate(\.(bat|csh|fish|nu|ps1))?|activate_this\.py|pydoc\.bat"
+                          r"|(pythonw?|pip)(-?\d+(\.\d+)*t?)?(_d)?(\.exe)?")
 
 
 @dataclass
@@ -58,6 +60,7 @@ class History:
         self.repo, self.refs = str(repo), refs
         self._commits: list[str] = []
         self._trees: dict[str, dict[str, str]] = {}
+        self._ever: set[str] | None = None
 
     def _git(self, *args: str, given: bytes = b"", codes: tuple[int, ...] = (0,)) -> bytes:
         try:
@@ -82,6 +85,16 @@ class History:
             rows = (x.partition(b"\t") for x in self._git("ls-tree", "-r", "-z", commit).split(b"\0") if x)
             self._trees[commit] = {os.fsdecode(name): meta.split()[2].decode() for meta, _, name in rows}
         return self._trees[commit]
+
+    def ever(self) -> set[str]:
+        """Every path one of the commits tracks, in lower case (a disk may tell no case). Each commit is compared with
+        its first parent, a root with nothing: a path it tracks was added there or in a commit before it."""
+        if self._ever is None:
+            given = "\n".join([*self.commits(), ""]).encode()
+            out = self._git("diff-tree", "--stdin", "--root", "-r", "-z", "--no-commit-id", "--name-only", "--no-renames",
+                            "--diff-filter=A", "--diff-merges=first-parent", given=given)
+            self._ever = {os.fsdecode(x).lower() for x in out.split(b"\0") if x}
+        return self._ever
 
     def at(self, commits: list[str], path: str) -> list[str]:
         """The id ``path`` has in each of ``commits``, '' where it is not."""
@@ -272,7 +285,7 @@ def _packaged(env: str, e: os.DirEntry, st: os.stat_result) -> bool:
         return rel.lower() in keeps.ENV_TOP
     if keeps.is_data(e.name) and e.name.lower() != "cacert.pem":
         return False
-    if top.lower() in ("bin", "scripts") and "/" not in rest and rest.lower().startswith(ENV_PROGRAMS):
+    if top.lower() in ("bin", "scripts") and "/" not in rest and ENV_PROGRAMS.fullmatch(rest.lower()):
         return True
     if rel.endswith(keeps.CACHE_ENDS):
         folder, _, name = rel.rpartition("/")
@@ -307,12 +320,16 @@ def _listed(env: str) -> dict[str, str]:
 
 def _proof(files: dict, rebuilt: set[str], app: set[str], history: History) -> str:
     """'' when one commit accounts for all ``files`` ({path: (where, its stat)}), else what keeps them: each tracked by it
-    with that content, or not tracked and rebuilt while it ignores them, or the app's own.
+    with that content, or not tracked and rebuilt while it ignores them, or the app's own. A path that any commit tracks
+    is neither rebuilt nor the app's: an older commit, which ignores it and does not track it yet, would pass a change.
 
     The newest commit is tried first; the files it does not account for then leave only the commits that do, and so on:
     few trees are read whole. A file no commit is left for is named."""
     if any("\n" in rel for rel in files):
         return "a file's name holds a line break"
+    if rebuilt or app:
+        ever = history.ever()
+        rebuilt, app = {r for r in rebuilt if r.lower() not in ever}, {r for r in app if r.lower() not in ever}
     new = hashlib.sha256 if len(history.commits()[0]) == 64 else hashlib.sha1
     ids: dict[str, set[str]] = {}
 

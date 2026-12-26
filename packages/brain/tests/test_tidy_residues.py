@@ -168,6 +168,38 @@ def test_a_changed_tracked_file_keeps_the_folder_wherever_it_lies(repo, name, ig
     kept(edited(repo, {name: "my patch\n"}), name)
 
 
+LATE = ["node_modules/dep/i.js", ".claude/settings.local.json"]   # what a command rebuilds, the app's own
+
+
+@pytest.mark.parametrize("name", LATE)
+@pytest.mark.parametrize("since", [(), ({"z.txt": "z\n"},)])
+def test_a_changed_file_tracked_after_the_commit_that_ignores_it_keeps_the_folder(repo, name, since):  # noqa: F811
+    """The older commit ignores the path and does not track it yet: it must not pass the change as rebuilt, committed on
+    a detached HEAD or not (the folder is the same). ``since``: the default branch went on, and the removal had already
+    deleted what that added."""
+    grown(repo, {".gitignore": "node_modules/\n.claude/\n"}, {name: "v1\n"}, *since)
+    kept(edited(repo, {name: "my patch\n"}, gone=[n for files in since for n in files]), name)
+
+
+def test_a_file_tracked_only_by_a_merge_or_a_merged_side_branch_is_tracked(repo):  # noqa: F811
+    grown(repo, {".gitignore": "node_modules/\n"})
+    names = {"side": "node_modules/side.js", "merge": "node_modules/merge.js"}
+    run_git(repo, "checkout", "-q", "-b", "side")
+    (repo / "node_modules").mkdir()
+    (repo / names["side"]).write_text("1\n", encoding="utf-8")
+    run_git(repo, "add", "-f", names["side"])
+    run_git(repo, "commit", "-q", "-m", "side")
+    run_git(repo, "checkout", "-q", "main")
+    run_git(repo, "merge", "-q", "--no-ff", "--no-commit", "side")
+    run_git(repo, "rm", "-q", "-f", names["side"])
+    (repo / "node_modules").mkdir(exist_ok=True)
+    (repo / names["merge"]).write_text("1\n", encoding="utf-8")
+    run_git(repo, "add", "-f", names["merge"])
+    run_git(repo, "commit", "-q", "-m", "merge")
+    ever = tidyorphans.History(repo, ["refs/heads/main"]).ever()
+    assert set(names.values()) <= ever and "node_modules/other.js" not in ever
+
+
 @pytest.mark.parametrize("name", ["x.egg-info/notes.md", "htmlcov/report.md", ".coverage.md", "node_modules/mine.js"])
 def test_a_file_git_neither_tracks_nor_ignores_keeps_the_folder(repo, name):  # noqa: F811
     kept(edited(repo, {name: "mine\n"}), name)
@@ -199,10 +231,21 @@ def test_a_venv_that_is_only_its_own_goes(repo):  # noqa: F811
 
 
 @pytest.mark.parametrize("name, text", [("Lib/site-packages/mine.py", "x"), ("Scripts/deploy.sh", "x"),
+                                        ("Scripts/pipeline.sh", "x"), ("Scripts/python_jobs.py", "x"),
+                                        ("Scripts/activate_prod.sh", "x"),
                                         ("Lib/site-packages/dep/a.py", "patched by hand\n")])
 def test_what_no_package_put_in_a_venv_keeps_the_folder(repo, name, text):  # noqa: F811
     grown(repo, {".gitignore": ".venv/\n"})
     kept(edited(repo, {**venv(RECORD), f".venv/{name}": text}), f".venv/{name}")
+
+
+def test_the_programs_venv_and_its_kin_write_are_the_environments_own(repo):  # noqa: F811
+    grown(repo, {".gitignore": ".venv/\n"})
+    names = ["activate", "activate.bat", "activate.fish", "activate.csh", "activate.nu", "Activate.ps1", "activate_this.py",
+             "deactivate.bat", "pydoc.bat", "python", "python3", "python3.13", "python.exe", "pythonw.exe", "python_d.exe",
+             "python3.13t.exe", "pip", "pip3", "pip3.13", "pip.exe", "pip-3.13.exe"]
+    edited(repo, {**venv(RECORD), **{f".venv/Scripts/{n}": "x\n" for n in names}})
+    assert steps()["lot"].remove, steps()["lot"].why
 
 
 def test_a_file_put_back_to_an_older_version_keeps_the_folder(repo):  # noqa: F811
