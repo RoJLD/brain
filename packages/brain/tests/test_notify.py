@@ -362,7 +362,7 @@ def test_cli_send_status_setup_and_the_blocking_ask(tmp_path, monkeypatch, fake,
     assert cli.main(["--project", "demo", "decision", "ask", "--title", "Pick", "--question", "Which?", "--option",
                      "A: a", "--option", "B: b", "--why", "w", "--blocking", "--at", "2026-11-02T10:00:00Z"]) == 0
     out = capsys.readouterr().out
-    assert "asked ddr-2026-11-02-pick" in out and "notify demo error: delivered" in out
+    assert "asked ddr-2026-11-02-demo-pick" in out and "notify demo error: delivered" in out
     assert fake.posts[-1][1]["title"] == "[demo error] Decision needed: Pick"
     n = len(fake.posts)
     assert cli.main(["--project", "demo", "decision", "ask", "--title", "Quiet", "--question", "Q", "--option", "A: a",
