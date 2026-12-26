@@ -2558,7 +2558,9 @@ else `/tmp/claude-<uid>`, then `<slug>/<session id>`: its scratchpad, its tasks'
 lots filled it and froze them. `brain tidy` lists both kinds (`brain.tempsweep`) after the repos and `--apply` removes
 them, at zero token: a folder goes when no process holds it (its command line or its environment's
 `CLAUDE_CODE_SESSION_ID` names it or its session id, so an open session stays however long it has been idle; its
-working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept), the desktop
+working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept; the
+name must be the whole one, `x-2` does not hold `x`, and a shell that only waits for this very command holds nothing by
+its command line: `wi-brain-tidy-holds-too-much`), the desktop
 app does not say its session is open, and nothing in it was written in the last 48 h, its session's worktree removed or
 not (`brain close` alone drops that rule, for the PR's own). A plain `claude` with no child process is known by Claude
 Code's own record of it (`~/.claude/sessions/<pid>.json`, read only); one without a record keeps every session folder
@@ -2572,20 +2574,27 @@ runs are judged one by one (below). Never a symbolic link followed. Either stays
 
 - what nothing rebuilds: a `.env` (`prod.env`, `.env.local`; a published example aside), a key (`*.pem`, `*.key`,
   `id_ed25519`, `credentials*.json`...), a database (`*.db`, `*.sqlite`, a folder of that name too), a folder that cannot
-  be read or lies on another filesystem;
-- a git worktree, one whose folder or repo moved included;
-- a git repository with changes, commits or a stash its remotes do not have, its submodules' included. One with no remote at all is scratch, as the
-  files beside it (the tests' own repositories): give one worth keeping a remote, or another place;
+  be read or lies on another filesystem (the lots' root itself may be a link to another disk);
+- a git worktree, one whose folder or repo moved included, a submodule's folder moved out of its clone too, and one made
+  in a bare clone under a name of git's own (`branches/x`, `modules/x`);
+- a git repository with changes, commits or a stash its remotes do not have, its submodules' included, or with a file
+  git is told not to look at (`skip-worktree`, `assume-unchanged`) that is there. One with no remote at all is scratch,
+  as the files beside it (the tests' own repositories): give one worth keeping a remote, or another place;
+- a git repository, with a remote or none, that a worktree elsewhere depends on: its commits and its index lie there
+  (`wi-brain-tidy-hourly-review-lows`);
 - a git repository, with a remote or none, whose own config sets a key that no ordinary clone has (`brain.gittrust`,
   `wi-brain-tidy-git-config-trust`): nobody vouched for it, and a config can name a command that git starts (a
   `filter.<x>.clean` for `git status`, a partial clone's `core.sshCommand`). It is read as data, git is not run there,
   and the plan names the key: `it sets filter.lfs.clean` after a `git lfs install --local`, for example. Your own
-  `~/.gitconfig` is yours: a filter in it changes nothing. A partial clone and one whose config is another folder's
+  `~/.gitconfig` is yours: a filter in it changes nothing, and one written `python -m MODULE` takes no module of the
+  folder (Python 3.11 and later). A repository in which a file git may read (`HEAD`, a ref, `info/exclude`...) is a pipe,
+  a device, a link or far too big stays, git not run. A partial clone and one whose config is another folder's
   (`commondir`) stay the same way;
 - only dates in the future.
 
 The folders are judged before any worktree goes, and `--apply` removes no other; it looks again just before each removal,
-at who holds the folder, at what it holds and at what was written since. `brain tidy --json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp
+at who holds the folder, at what it holds and at what was written since. Two passes at once are no failure: what the other
+one removed is said `gone`, and a removal that starts again, a file gone under its feet, looks again first. `brain tidy --json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp
 folders"`, a step per folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none).
 
 `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders with no idle rule, its
@@ -2643,8 +2652,10 @@ A clean `git status` leaves things out, so a worktree also stays with a file git
 (`skip-worktree`, `assume-unchanged`), a rebase, a merge, a cherry-pick or a bisect in progress, submodules (git would refuse), or,
 detached, with a commit made in it that no branch holds. A commit amended or rebased away on a branch is not looked for.
 When git does not answer one of these questions, the worktree stays. git forgets a worktree whose folder is gone only
-when the folder above holds something else (an empty one may be the mount point of a disk that is away) and a branch
-holds its commit.
+when the folder above holds another folder (one empty, or with a file alone, may be the mount point of a disk that is
+away), none of those is the worktree renamed by hand (the plan then names it, with the `git worktree repair` that puts
+its record right), and a branch holds its commit. A worktree that the asking session was itself started in stays until
+that session is closed: `cd` out of it does not free it, and the reason says so.
 
 A review's worktree, detached on a PR's head that no branch holds any more, goes too once that PR is merged or closed
 (`wi-brain-review-scratch-swept`): GitHub keeps the commit. `brain tidy` asks `gh pr list` once per repo, and only when
@@ -2658,7 +2669,8 @@ or resume, for `/tmp` and the home disk, and one after a tool call when it happe
 made at the same moment may each say it), then again as 85 % and 95 % are passed; past 95 %, a disk too full to remember it repeats it. The shares are `df`'s: what root keeps
 for itself counts as used. The look is a stat per filesystem, made when the budget watch's hook runs: every ten
 minutes at the latest while tools are called (it costs one Python start then; `BRAIN_BUDGET_WATCH=0` turns the looks
-after a tool call off, not the one at the start). A subagent is not told: the main thread's next call is. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
+after a tool call off, not the one at the start). A subagent is not told: the main thread's next call
+is, and until then the subagents' start no Python for it (`<BRAIN_HOME>/budget/<session>.due`). A disk that does not answer is waited for two seconds. What a session was told is in `<BRAIN_HOME>/announce/<session>.temp`,
 the hooks' own file.
 
 ## Branches: health, delete at merge, archive

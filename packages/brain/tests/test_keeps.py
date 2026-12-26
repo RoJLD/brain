@@ -100,6 +100,8 @@ def test_a_relative_record_is_read_and_a_submodules_is_no_worktree(tmp_path, mak
     (admin / "gitdir").write_text(os.path.relpath(wt / ".git", admin) + "\n", encoding="utf-8")
     assert keeps.registered(str(wt / ".git"))
     (wt / ".git").write_text("gitdir: ../.git/modules/dep\n", encoding="utf-8")
+    assert keeps.registered(str(wt / ".git"))   # its repository is not there: moved out of its clone, in doubt
+    (lot / ".git" / "modules" / "dep").mkdir(parents=True)
     assert not keeps.registered(str(wt / ".git"))
 
 
@@ -318,7 +320,8 @@ def test_git_forgets_only_a_worktree_that_lost_nothing(repo, tmp_path, capsys): 
         shutil.rmtree(p.parent.parent if n == "disk" else p)
     got = {Path(s.target).name: (s.remove, s.why) for s in one().of("prune")}
     assert got == {"wt-plain": (True, "its folder is gone"), "wt-locked": (False, "its folder is gone, locked"),
-                   "wt-disk": (False, "its folder is gone, the one above it missing or empty: a disk not mounted, maybe"),
+                   "wt-disk": (False, "its folder is gone, the one above it missing or with no other folder: a "
+                               "disk not mounted, maybe"),
                    "wt-commit": (False, "its folder is gone, and no branch holds its commit")}
     assert tidy.main([demo()], apply=True) == 0
     assert f"pruned {paths_['plain']}, whose folder is gone" in capsys.readouterr().out
@@ -448,7 +451,7 @@ def test_a_folder_that_came_back_since_the_plan_is_not_pruned(repo, tmp_path):  
     assert [s.remove for s in rp.of("prune")] == [True]
     away.rename(wt)
     (wt / ".env").write_text("K=1\n", encoding="utf-8")
-    assert tidy.apply_repo(rp) == [f"kept {wt}: its folder is back, or the one above it is empty"]
+    assert tidy.apply_repo(rp) == [f"kept {wt}: its folder is back"]
     assert (wt / ".env").is_file() and wt.as_posix() in run_git(repo, "worktree", "list")   # git's own slashes
 
 

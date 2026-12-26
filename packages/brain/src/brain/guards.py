@@ -88,7 +88,10 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's. Nine guar
   Windows console codepage turns no non-ASCII text into letters.
 - ``secrets``: no key in what a git commit records: the staged diff, plus what commit -a, the paths the commit names
   or a git add earlier in the same command stages. gitleaks scans the index when it is on the PATH, else the
-  patterns of brain.secretscan (an assignment counts when its value is quoted or ends the line). A line marked ``gitleaks:allow`` passes.
+  patterns of brain.secretscan (an assignment counts when its value is quoted or ends the line). A line marked
+  ``gitleaks:allow`` passes. So does a line that is only the SHA-256 of a file of the same repo (``"src/token.ts":
+  "<64 hex digits>"``, a copied folder's manifest), once the file it names is read and gives that digest
+  (is_file_digest); any other value of that shape is refused.
 - ``markers`` (wi-brain-guard-conflict-markers): no conflict marker in what a git commit (or git merge, rebase,
   cherry-pick, revert or am --continue) records: an added line of the staged diff, of commit -a's, of the paths the
   commit names or of an earlier git add's files (git add -A or -u with no path: the whole worktree), starting with
@@ -203,9 +206,11 @@ Python at 28 s and decides the same way.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -4347,8 +4352,9 @@ def check_attribution(command: str, cmds: list[tuple[list[str], str]]) -> str | 
 def _run(args: list[str], cwd: str, timeout: float = 10, env: dict[str, str] | None = None) \
         -> subprocess.CompletedProcess:
     asked, key = None, None
-    if args[:2] == ["git", "rev-parse"]:   # one answer per call judged: a commit's checks asked git the same 5 times
-        asked, key = getattr(_local, "asked", None), (tuple(args), cwd, env is None)
+    if args[:2] == ["git", "rev-parse"] and env is None:
+        # one answer per call judged (a commit asked git the same 5 times); another environment asks for itself
+        asked, key = getattr(_local, "asked", None), (tuple(args), cwd)
         if asked is not None and key in asked:
             return asked[key]
     if args and args[0] == "git":   # by its path, never one in the hook's working directory (round 8 #8)
@@ -4375,6 +4381,81 @@ def scan_text(path: str, text: str) -> list[str]:
             if (names := _secret_names(line, path))]
 
 
+DIGEST_RULES = {"assignment", "generic-api-key"}   # the two rules that read a word, then a value: ours, gitleaks' own
+DIGESTS_READ = 50   # the most findings of a commit checked against the files they name; the others stay refused
+_DIGEST_LINE = lazyre.compile(r'\s*"([^"\\]{1,400})"\s*:\s*"(?:sha256[-:])?([0-9a-f]{64})",?\s*')
+_HIT = lazyre.compile(r"(?s)(.+):(\d+) \((.+)\)")
+
+
+def _blob(repo: str, name: str, top: str, staged: bool) -> bytes | None:
+    """The bytes of ``name`` (from the top) as the commit records them: the index's when ``staged``, else those of the
+    regular file a git add would stage (never an ignored one, a link or a big one). None for any other."""
+    try:
+        if staged:
+            r = _run(["git", "cat-file", "blob", f":{name}"], repo)
+            return r.stdout if r.returncode == 0 else None
+        r = _run(["git", "--literal-pathspecs", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+                  name], top)
+        if r.returncode or os.fsencode(name) not in r.stdout.split(b"\0"):
+            return None
+        p = os.path.join(top, name)
+        info = os.lstat(p)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE:
+            return None
+        with open(p, "rb") as fh:
+            return fh.read()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def is_file_digest(repo: str, path: str, n: int, staged: bool = True, match: str | None = None) -> bool:
+    """Whether line ``n`` of ``path`` is only the SHA-256 of a file the same commit's repo holds, checked, not guessed:
+    the whole line is ``"<file>": "<64 hex digits>"`` (a manifest of a copied folder), the file is named from the
+    manifest's folder, and its bytes give that very digest. A digest that does not match, or that names no file, is
+    judged as any value: a key of 64 hex digits stays refused, whatever name is written before it. ``match``:
+    gitleaks' own redacted text, which must be this line's. Nothing passes under a strict folder."""
+    if secretscan.strict(path):
+        return False
+    top = _git_out(repo, "rev-parse", "--show-toplevel").strip() or repo
+    raw = _blob(repo, path, top, staged)
+    if raw is None:
+        return False
+    text = raw.decode("utf-8", "replace")
+    lines = text.split("\n")
+    # the scanners must count the lines as this does: a form feed or a U+2028 makes a doubt, so the finding stands
+    if len(text.splitlines()) != len(lines) - (not lines[-1]) or not 0 < n <= len(lines):
+        return False
+    m = _DIGEST_LINE.fullmatch(lines[n - 1])
+    if not m or (match is not None and match not in lines[n - 1].replace(m[2], "REDACTED")):
+        return False
+    name = posixpath.normpath(posixpath.join(posixpath.dirname(path), m[1]))
+    if posixpath.isabs(m[1]) or name.startswith("../") or name in ("..", "."):
+        return False
+    data = _blob(repo, name, top, staged)
+    return data is not None and hashlib.sha256(data).hexdigest() == m[2]
+
+
+def _without_digests(repo: str, hits: list[str], staged: bool) -> list[str]:
+    """``hits`` (``file:line (rule)``) less those :func:`is_file_digest` proves to be a file's digest."""
+    out, read = [], 0
+    for hit in hits:
+        m = _HIT.fullmatch(hit)
+        if m and m[3] in DIGEST_RULES and read < DIGESTS_READ:
+            read += 1
+            if is_file_digest(repo, m[1], int(m[2]), staged):
+                continue
+        out.append(hit)
+    return out
+
+
+def _leak_is_digest(repo: str, f: dict) -> bool:
+    """:func:`is_file_digest` for one finding of gitleaks' report on the index."""
+    n, match = f.get("StartLine"), f.get("Match")
+    return (f.get("RuleID") in DIGEST_RULES and isinstance(n, int) and f.get("EndLine") == n
+            and isinstance(match, str) and "REDACTED" in match
+            and is_file_digest(repo, str(f.get("File")), n, match=match))
+
+
 def gitleaks(repo: str) -> list[str] | None:
     """gitleaks on the index of ``repo`` (``git --staged``, then the older ``protect --staged``): its hits, or None
     when it is not installed or fails."""
@@ -4395,7 +4476,8 @@ def gitleaks(repo: str) -> list[str] | None:
             if r.returncode == 1 and os.path.exists(report):
                 with open(report, encoding="utf-8") as fh:
                     found = json.load(fh) or []
-                return [f"{f.get('File')}:{f.get('StartLine')} ({f.get('RuleID')})" for f in found]
+                return [f"{f.get('File')}:{f.get('StartLine')} ({f.get('RuleID')})" for i, f in enumerate(found)
+                        if i >= DIGESTS_READ or not _leak_is_digest(repo, f)]
     return None
 
 
@@ -4453,19 +4535,20 @@ def commit_secrets(repo: str, specs: list[str], every_tracked: bool, untracked: 
     untracked = specs if untracked is None else untracked
     staged = gitleaks(repo)
     if staged is None:
-        staged = scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0")))
+        staged = _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0"))), True)
     else:   # gitleaks honours gitleaks:allow everywhere: the strict folders are read by the built-in scan too
         staged += scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0", "--",
                                                        *(f":(top){d}" for d in secretscan.STRICT))))
     hits = list(staged)
     if specs or every_tracked:
-        hits += scan_diff(_git_out(repo, *diffs.argv("diff", "-U0", "HEAD", "--", *specs)))
+        hits += _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "-U0", "HEAD", "--", *specs))),
+                                 False)
     if untracked:   # by their path from the top, so that a strict folder is one from a subfolder too
         top = _git_out(repo, "rev-parse", "--show-toplevel").strip() or repo
         for name in _git_out(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--",
                              *untracked).split("\0"):
             if name:
-                hits += scan_text(name, _read_file(name, top))
+                hits += _without_digests(repo, scan_text(name, _read_file(name, top)), False)
     return list(dict.fromkeys(hits))
 
 
