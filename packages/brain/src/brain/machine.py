@@ -31,7 +31,8 @@ brain.memory.export_held), as it is below ``config.json`` ``engine.min``; the im
 (brain.tiers.truth). :func:`facts` gives each fact's value and its source, in this order of trust:
 
   1. the agent report (``inventory.agent_json``: a ``brain.status/v1`` document of an infra agent, read only when the
-     ``infra-node`` capability is on and the report is less than 24 h old);
+     ``infra-node`` capability is on and the report is less than 24 h old; another emitter's document, with no
+     ``brain`` block, is dated by its file, and what a report does not measure falls through to the next source);
   2. the local probe (``brain doctor``: always on, a probe that could not say stays unknown and falls through);
   3. the nodes file (``inventory.nodes_file``: a YAML read at a git ref of a local checkout, ``git show REF:FILE``,
      never the working copy, through a declarative table of field paths; a ``version`` outside the accepted ones is
@@ -50,7 +51,7 @@ import os
 import re
 import subprocess
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import faults, paths
@@ -330,25 +331,64 @@ def nodes_file(spec: dict, me: str, aliases: list[str]) -> tuple[dict, dict]:
     return {fact: v for fact, path in fields if (v := _dotted(node, str(path))) is not None}, meta
 
 
+def _unmeasured(doc: dict) -> set[str]:
+    """The facts :func:`brain.probe.facts` fills with a default (0, False) because the document does not measure
+    them: another emitter's document has no ``brain`` block, and a degraded one that lists no GPU could not say."""
+    from . import probe
+
+    inv, b = doc["inventory"], doc.get("brain") or {}
+    gpus, tools = inv.get("gpus") or [], b.get("tools") or {}
+    out = set() if tools.get("python") else {"python"}
+    if not (inv.get("cpu") or {}).get("cores"):
+        out.add("cpu_cores")
+    if not (inv.get("memory") or {}).get("total_bytes"):
+        out.add("memory_gb")
+    if not gpus and doc.get("health") != "ok":
+        out |= {"gpu", "gpu_vram_gb"}
+    elif gpus and not any(g.get("vram_bytes") for g in gpus):
+        out.add("gpu_vram_gb")
+    if not b.get("disks"):
+        out.add("disk_free_gb")
+    if not isinstance(b.get("container"), dict):
+        out.add("docker_server")
+        if not any(r in tools for r in probe.RUNTIMES):
+            out.add("container_runtime")
+    if not isinstance(b.get("kube"), dict):
+        out.add("kube_context")
+    return out
+
+
 def agent_report(spec: dict, me: str, now: datetime | None = None) -> tuple[dict, dict]:
-    """The flat facts of a recent agent report (``spec.path``, ``{machine}`` replaced by the name): a brain.status/v1
-    document, read when it is younger than AGENT_MAX_AGE; ({}, why) otherwise."""
+    """The flat facts a recent agent report measures (``spec.path``, ``{machine}`` replaced by the name): a
+    brain.status/v1 document, the engine's or another emitter's (no ``brain`` block), read when it is younger than
+    AGENT_MAX_AGE; ({}, why) otherwise. Its date is its own (``brain.at``, ``at``), else its file's. A report taken on
+    another system than this one (a virtual machine's, a WSL's) is not this machine's: refused."""
     from . import probe
 
     f = Path(str(spec["path"]).replace("{machine}", me))
     doc = _load(f)
-    at = str((doc.get("brain") or {}).get("at") or doc.get("at") or "")
+    if not isinstance(doc, dict) or not doc:
+        return {}, {"path": f.as_posix(), "note": "no report"}
+    block = doc.get("brain") if isinstance(doc.get("brain"), dict) else {}
+    at = str(block.get("at") or doc.get("at") or "")
     try:
-        when = datetime.fromisoformat(at.replace("Z", "+00:00"))
-    except ValueError:
-        return {}, {"path": f.as_posix(), "note": "no report, or no date in it"}
-    if (now or _now()) - when > AGENT_MAX_AGE:
+        when = datetime.fromisoformat(at.replace("Z", "+00:00")) if at else \
+            datetime.fromtimestamp(f.stat().st_mtime, timezone.utc)
+        old = (now or _now()) - when > AGENT_MAX_AGE
+    except (ValueError, TypeError, OSError):   # TypeError: a date with no timezone
+        return {}, {"path": f.as_posix(), "note": "no date that can be read in it"}
+    at = at or when.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if old:
         return {}, {"path": f.as_posix(), "at": at, "note": "older than 24 h: the local probe stands"}
     try:
-        flat = probe.facts(doc)
-    except (KeyError, TypeError):
+        flat = probe.facts({**doc, "brain": block})
+        unmeasured = _unmeasured({**doc, "brain": block})
+    except (KeyError, TypeError, AttributeError):
         return {}, {"path": f.as_posix(), "at": at, "note": "not a brain.status/v1 document"}
-    return flat, {"path": f.as_posix(), "at": at}
+    if family(str(flat["os"])) != family(_os()):
+        return {}, {"path": f.as_posix(), "at": at,
+                    "note": f"taken on {flat['os']}, this machine runs {_os()}: the local probe stands"}
+    return {k: v for k, v in flat.items() if k not in unmeasured}, {"path": f.as_posix(), "at": at}
 
 
 def _layers(probed: dict, cfg_data: dict | None, infra_node: bool, now: datetime | None) -> tuple[list, list[str]]:
