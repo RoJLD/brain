@@ -41,6 +41,7 @@ import pickle
 import sys
 import tempfile
 import time
+from pathlib import Path
 from typing import Callable, Iterable, TypeVar
 
 from . import __version__, yamlio
@@ -81,6 +82,24 @@ def disk_index(folder: str | os.PathLike | None, allow: Callable[[str], bool]):
 def active() -> bool:
     """Whether a :func:`disk_index` block is open (and not turned off)."""
     return bool(_open) and os.environ.get(yamlio.CACHE_ENV, "").strip() != "0"
+
+
+missed: list[str] = []   # the folders :func:`listing` could not read: what was built meanwhile is never kept
+
+
+def listing(folder: str | os.PathLike, pattern: str) -> list[Path]:
+    """The files of ``folder`` whose name matches ``pattern``, sorted, as ``sorted(folder.glob(pattern))``: none for a
+    folder that is not there. One that cannot be listed (a lock of an instant) gives none too, which ``glob`` does
+    without a word: it is noted in :data:`missed`, and :func:`cached` gives what was built from it and keeps none."""
+    where = Path(folder)
+    try:
+        names = os.listdir(where)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError:
+        missed.append(str(where))
+        return []
+    return sorted(where / n for n in names if fnmatch.fnmatch(n, pattern))
 
 
 def stamp(sources: Iterable[Source]) -> tuple[tuple, list[str]]:
@@ -203,7 +222,10 @@ def cached(kind: str, key: str, sources: Iterable[Source], build: Callable[[], T
                     _write(folder, entry, kind, key, before, encode(out), fp)
             return out
     stats["misses"] += 1
+    unlisted = len(missed)
     result = build()
+    if len(missed) > unlisted:   # a folder that did not list, between two stamps that did
+        return result
     after = (stamp(data)[0], stamp(code_)[0])
     if after == before and time.time_ns() - max(_newest(before[0]), _newest(before[1])) > RACY_NS:
         try:

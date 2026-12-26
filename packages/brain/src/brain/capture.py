@@ -351,6 +351,7 @@ def ddr_from_question(q: dict, answer: str | list | None, at: str, meta: dict, t
     (the tool's placeholder when they sent a message instead) leaves the DDR pending, as an empty answer does."""
     options = []
     recommended = None
+    said = []   # the options whose description carries the mark, not their label
     for o in q.get("options") or []:
         if not isinstance(o, dict) or not o.get("label"):
             continue
@@ -361,7 +362,11 @@ def ddr_from_question(q: dict, answer: str | list | None, at: str, meta: dict, t
         opt = {"label": label}
         if o.get("description"):
             opt["consequences"] = o["description"]
+            if answers_lane.MARKED_RE.search(o["description"]):
+                said.append(label)
         options.append(opt)
+    if len(said) == 1:   # one alone: two would be prose about the recommendation
+        recommended = recommended or said[0]
     if recommended:  # the recommended option first, as rule R1 wants
         options.sort(key=lambda o: o["label"] != recommended)
     header = q.get("header") or q["question"][:60]
