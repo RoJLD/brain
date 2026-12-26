@@ -162,7 +162,7 @@ def test_the_jobs_that_run_the_brain_suite_install_textual():
     columns added to the frontier) and brain audit measured tui*.py at 0 % (wi-brain-engine-debt, batch 2)."""
     data = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
     assert suite_jobs_without_textual(data) == []
-    assert {"brain", "brain-linux"} <= {j for j, s in data["jobs"].items()   # the guard sees their suite
+    assert {"brain", "brain-windows", "brain-linux"} <= {j for j, s in data["jobs"].items()   # the guard sees their suite
                                         if any(_runs_suite(c, x.get("working-directory") or "")
                                                for x in s.get("steps", []) for c in _commands(x.get("run") or ""))}
 
@@ -188,6 +188,46 @@ def test_a_suite_job_without_textual_is_named():
     for run in ("pytest packages/brain -m docker", "pytest packages/brain -m 'docker'",
                 "pytest packages/brain/tests/test_x.py", "pytest"):   # docker only, one file, the root's suite
         assert suite_jobs_without_textual(job("pip install pytest", run)) == [], run
+
+
+# --- the Windows suite in parts -------------------------------------------------------------------------------------
+
+def test_the_parts_of_the_windows_suite_hold_every_test_once():
+    """Each part the workflow asks for exists once, and together they run all of the suite."""
+    from conftest import in_shard, shard_of
+
+    job = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]["brain-windows"]
+    spec = next(m[1] for s in job["steps"] if (m := re.search(r"--shard (.+?/\d+)", s.get("run") or "")))
+    parts = [shard_of(spec.replace("${{ matrix.shard }}", str(k))) for k in job["strategy"]["matrix"]["shard"]]
+    n = parts[0][1]
+    assert parts == [(k, n) for k in range(1, n + 1)]
+    ids = [f"tests/test_{i % 97}.py::test_{i}[{i}-é]" for i in range(4000)]
+    counts = [sum(in_shard(x, k, n) for x in ids) for k in range(1, n + 1)]
+    assert sum(counts) == len(ids) and all(sum(in_shard(x, k, n) for k in range(1, n + 1)) == 1 for x in ids)
+    assert max(counts) < 1.15 * min(counts)
+    assert in_shard("tests/test_a.py::test_b", 1, 2) == in_shard("packages\\brain\\tests\\test_a.py::test_b", 1, 2)
+
+
+@pytest.mark.parametrize("spec", ["5/4", "0/4", "4", "a/4", "1/", "/4", "-1/4", "1/0"])
+def test_a_part_misread_stops_the_run(spec):
+    from conftest import shard_of
+
+    assert shard_of("") is None
+    with pytest.raises(pytest.UsageError, match="--shard"):
+        shard_of(spec)
+
+
+def test_the_names_mains_protection_requires_are_kept_and_never_green_for_nothing():
+    """main requires « brain (3.10) » and « brain (3.12) » by name: a job each, which fails unless the suite it stands
+    for succeeded, whatever became of the jobs it waits for."""
+    jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    for job, name in (("brain-3-10", "brain (3.10)"), ("brain-3-12", "brain (3.12)")):
+        spec = jobs[job]
+        assert spec["name"] == name and "strategy" not in spec
+        assert spec["if"].startswith("always() && ") and "scope" in spec["needs"] and "brain" in spec["needs"]
+        assert "= success" in spec["steps"][0]["run"] and "continue-on-error" not in spec
+    assert "brain-windows" in jobs["brain-3-12"]["needs"]
+    assert [j for j, s in jobs.items() if s.get("name", j) in ("brain (3.10)", "brain (3.12)")] == ["brain-3-12", "brain-3-10"]
 
 
 # --- the runs a push replaces (wi-brain-ci-cancel-superseded) -------------------------------------------------------
