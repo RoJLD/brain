@@ -3275,7 +3275,7 @@ def _quote(words: list[str], shell: str) -> str:
     return shlex.join(words)
 
 
-CLAUDE_WORD = re.compile(r"(?i)claude")
+CLAUDE_WORD = lazyre.compile(r"(?i)claude")
 
 
 def check_owner(tool: str, inp: dict, cmds, cwd: str, powershell: bool = False, command: str = ""):

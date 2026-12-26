@@ -50,7 +50,7 @@ from . import gestures, guards, ipcauth, lazyre, paths
 CONFIG_KEY = "refuse_token_read"   # config.json guards.refuse_token_read: the check is on (off by default)
 CHECK = "token"
 ANY, STAR = "any", "star"   # a glob's tokens beside its characters (_glob_tokens)
-CLASS_REST = re.compile(r"[!^]?\]?[^\]]*\]")   # a glob's class past its [: a first ] is one of its characters
+CLASS_REST = lazyre.compile(r"[!^]?\]?[^\]]*\]")   # a glob's class past its [: a first ] is one of its characters
 READ_TOOLS = {"Read": "file_path", "Grep": "path"}
 # programs that read a file's name or metadata only, never its content: they may name the token (not in a pipe)
 METADATA = frozenset(("ls", "dir", "stat", "test", "[", "[[", "file", "du", "test-path", "get-item", "gi",
