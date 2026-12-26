@@ -519,6 +519,15 @@
       "properties": {
         "claims": {"enum": ["on", "off"], "description": "Claims (brain claim, brain claims; brain.claims, wi-brain-claims): on, each claim a create-only ref refs/claims/<project>/<item> on the planning repo's remote, and a claim that cannot reach it fails closed; off, brain claim claims nothing. Unset: on once this machine declares a second seat (machine.json seats), off with one or none."},
         "ack_minutes": {"type": "integer", "minimum": 1, "maximum": 10080, "description": "Cross-session acks (brain.acks, wi-brain-msg-ack-watch): a message sent by SendMessage that carries id: m-... and got no ack m-... back within this many minutes is listed by brain queue (ack-<id>) and in the sending session's end-of-turn report (default 30; at most a week)."},
+        "courier": {
+          "type": "object", "additionalProperties": false, "required": ["branch"],
+          "description": "The courier (brain.courier, wi-brain-projects-courier): a branch of the stream's remote where writers that hold no machine key, Claude projects in the cloud, leave brain.courier/v1 messages, neither signed nor sealed; brain msg reads them, marked « not signed », and leaves there, in clear, its own messages to those projects (--to project:NAME). Unset: none is read nor sent.",
+          "properties": {
+            "branch": {"type": "string", "pattern": "^(?!machines(/|$))[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$", "description": "The branch, never a machine's (machines/<machine>)."},
+            "folder": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "description": "Its top folder, which holds messages/<id>.md (default courier)."},
+            "projects": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "description": "A top folder of the same branch that holds one folder per Claude project: brain msg projects lists them, brain cloud reads their notes. Unset: only the projects that wrote or were written to are known."}
+          }
+        },
         "stream": {
           "type": "object", "additionalProperties": false,
           "description": "The seat stream (brain stream, brain msg; brain.stream, brain.msg, wi-brain-seat-stream, wi-brain-agent-threads): each machine writes its branch machines/<machine> of the planning repo's remote, one append-only JSONL file per writer and kind (messages, heartbeats, the account's lift of the usage guard), and reads the others' by a fetch.",

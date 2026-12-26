@@ -249,6 +249,53 @@ its `project` header names, else its brain's, holding up the item it names, with
 subject, thread, item and sender's seat screened, « The screen at read »); `brain msg ack ID` takes it out on every
 machine (`brain queue done` refuses it and names that command).
 
+## The courier
+
+A Claude project in the cloud works in a container that is thrown away: it has no keystore, so no message key, and a key
+copied there would let whoever takes it write as a machine. It leaves its messages on a branch of its own instead, and
+`brain msg` reads them beside the signed ones (`brain.courier`, wi-brain-projects-courier). Off until `config.json`
+(owner-only) names the branch:
+
+```json
+"coordination": {"courier": {"branch": "claude/projects", "folder": "courier", "projects": "projects"}}
+```
+
+- `branch`: a branch of the stream's remote, never a machine's (`machines/*`); `folder`: its top folder (`courier` by
+  default); `projects`, optional: the top folder of the same branch that holds one folder per project. `brain msg
+  fetch`, the SessionStart hook's fetch and `brain msg inbox --fetch` read it. A branch that cannot be read is said, and never fails the streams' fetch.
+- **The file, `brain.courier/v1`**: one message per file, `<folder>/messages/<id>.md`, written once, which the code host
+  shows as a page:
+
+  ```
+  <!-- brain.courier/v1 {"v": 1, "id": "20261225T183343535Z-my-shop-2af39e", "at": "2026-12-25T18:33:43Z",
+       "from": {"agent": "claude", "client": "claude-project", "project": "my-shop"},
+       "to": [{"kind": "machine", "id": "box1"}, {"kind": "owner"}], "kind": "note", "subject": "The plan"} -->
+
+  # The plan
+
+  The text.
+  ```
+
+  The first line is one line (broken here to be read), any `>` in it written `\u003e`. `id` is a message id with the
+  writing project in the machine's place, and the file's name. A machine writes `"machine": "box1"` in `from`
+  instead of `project`, to projects alone: such a file addressed to a machine or the owner is skipped. `to` takes `project` (another Claude project: this
+  engine lists it, no inbox holds it), `machine` and `owner`; `kind` takes `note`, `question` and `answer`. A file that
+  does not follow this is skipped and counted, a higher `v` too; a key this engine does not know is ignored.
+- **Not signed, not sealed.** A file proves only that its writer may push to the remote, and the code host reads its
+  text: never a secret there. Every reader says « not signed » (`"signature": "courier"` in `--json`). A message of the
+  courier takes no id a signed line holds, its answer moves no state, and the SessionStart notice leaves it out; its
+  headers and its body go through « The screen at read ». One to the owner shows with `brain msg inbox --owner` and in
+  `brain queue`.
+- **Writing to a project.** `brain msg send --to project:my-shop` leaves one new file on the branch, over its latest
+  state, and touches no other: in clear and not signed, since a project holds no key. The same guards refuse a secret
+  or the owner's approval first. A message to a project goes to projects alone, takes no `--item`, `--thread` nor
+  `--project`, and never waits here: when it cannot leave at once, the command says so and nothing is kept. `brain msg
+  projects` lists the projects known: the folders of `projects`, and those that wrote or were written to.
+- **Answering.** `brain msg reply ID` leaves the answer there too, for the project that wrote, and marks the message
+  answered on every machine. `brain msg ack ID` writes this machine's own signed status line alone: the project does not
+  see it (it reads no `machines/*` branch). What the projects write under `<folder>/states/` is theirs; the engine does
+  not read it.
+
 ## Commands
 
 ```
@@ -259,6 +306,8 @@ brain msg reply ID --body "done in PR 12"
 brain msg ack ID [--handled | --answered | --open]
 brain msg thread wi-x
 brain msg list [--to KIND:ID] [--item ID] [--state open|answered|handled] [--json]
+brain msg send --to project:my-shop --subject "The plan" --body -
+brain msg projects [--json]
 brain msg fetch | push
 brain msg key [init [--rotate] | add MACHINE AGE1... [--apply]]
 brain stream [status] [--fetch] [--json]

@@ -1,0 +1,27 @@
+{
+ "cloud": [
+  "--fetch",
+  "--json"
+ ],
+ "cloud close": [
+  "--json",
+  "--project",
+  "<name>"
+ ],
+ "cloud list": [
+  "--fetch",
+  "--json",
+  "--project"
+ ],
+ "cloud resume": [
+  "--json",
+  "--project",
+  "<name>"
+ ],
+ "cloud show": [
+  "--fetch",
+  "--json",
+  "--project",
+  "<name>"
+ ]
+}

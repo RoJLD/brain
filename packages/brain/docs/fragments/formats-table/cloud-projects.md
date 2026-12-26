@@ -1,0 +1,1 @@
+| the Claude projects' layout (`brain.cloud-projects/v1`) | `<projects>/format.json` on the branch config.json `coordination.courier` names, written by its owner ([cloud.md](cloud.md); `brain.cloud`, wi-brain-claude-projects-sync): `threads`, `fields`, `done`, `none`, `sentences` | `v` 1 | ignored (the file is never written) | refused: `brain cloud` says to update the engine |

@@ -41,6 +41,10 @@
   "--state",
   "--to"
  ],
+ "msg projects": [
+  "--json",
+  "--project"
+ ],
  "msg push": [
   "--json",
   "--project"

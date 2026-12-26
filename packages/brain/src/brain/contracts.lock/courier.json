@@ -1,0 +1,35 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "from": [
+   "agent",
+   "client",
+   "project",
+   "machine"
+  ],
+  "head": "<!-- brain\\.courier/v(\\d+) (\\{.*\\}) -->",
+  "keys": [
+   "v",
+   "id",
+   "at",
+   "from",
+   "to",
+   "kind",
+   "subject",
+   "reply_to"
+  ],
+  "kinds": [
+   "note",
+   "question",
+   "answer"
+  ],
+  "to_kinds": [
+   "project",
+   "machine",
+   "owner"
+  ]
+ },
+ "v": 1,
+ "where": "a message of the courier, <folder>/messages/<id>.md on the branch config.json coordination.courier names (brain.courier/v1)"
+}
