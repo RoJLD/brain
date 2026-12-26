@@ -240,12 +240,12 @@ def test_each_option_says_what_it_touches(lab, capsys):
     assert brain(*ASK, "--touches", "1=wi-later", "--touches", f"Glass={SETTING},wi-now") == 0
     out = capsys.readouterr().out
     assert "option 'Steel' touches wi-later: " in out and f"option 'Glass' touches {SETTING}, wi-now: " in out
-    ddr = yaml.safe_load((root / records.RECORDS_DIR / "ddr" / "ddr-2026-01-05-kettle.yaml").read_text(
+    ddr = yaml.safe_load((root / records.RECORDS_DIR / "ddr" / "ddr-2026-01-05-lab-kettle.yaml").read_text(
         encoding="utf-8"))
     assert [o.get("touches") for o in ddr["options"]] == [["wi-later"], [SETTING, "wi-now"]]
     assert records.validate("ddr", ddr) == ddr
-    doc = impact_of(capsys, "ddr-2026-01-05-kettle")
-    assert doc["entry"] == {"kind": "ddr", "id": "ddr-2026-01-05-kettle"} and doc["at_stake"] == []
+    doc = impact_of(capsys, "ddr-2026-01-05-lab-kettle")
+    assert doc["entry"] == {"kind": "ddr", "id": "ddr-2026-01-05-lab-kettle"} and doc["at_stake"] == []
     steel, glass = doc["options"]
     assert steel["label"] == "Steel" and steel["touches"] == ["wi-later"]
     assert by_id(steel)[CUPS]["effect"] == "enables" or by_id(steel)[CUPS]["effect"] == "review"
@@ -265,7 +265,7 @@ def test_a_wrong_touches_asks_nothing(lab, capsys, touches, said):
 
 def test_a_ddr_whose_options_say_nothing(lab, capsys):
     assert brain(*ASK) == 0
-    doc = impact_of(capsys, "ddr-2026-01-05-kettle")
+    doc = impact_of(capsys, "ddr-2026-01-05-lab-kettle")
     assert [o["touches"] for o in doc["options"]] == [[], []]
     assert "no option says what it touches" in doc["notes"][-1]
 
