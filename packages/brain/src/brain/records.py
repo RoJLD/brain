@@ -304,6 +304,18 @@ def _kind_cached(base: Path, kind: str, refused=None) -> tuple[list[tuple[Path, 
                             code=code, refused=refused)
 
 
+# what an accented letter, a guillemet or a dash becomes when its UTF-8 bytes are read as Windows-1252
+_MISREAD_RE = re.compile("[\u00c2\u00c3][\u00a0-\u00bf\u20ac\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160"
+                         "\u2039\u0152\u017d\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a"
+                         "\u0153\u017e\u0178]|\u00e2\u20ac[\u00a0-\u00bf\u2018-\u201d\u02dc\u2122\u0153\u017e]")
+
+
+def misread(text: str) -> list[int]:
+    """The lines (from 1) of ``text`` that hold UTF-8 read in the Windows-1252 code page. A line that quotes one such
+    pair, to speak of it, holds at most one: two are asked for in a line."""
+    return [n for n, line in enumerate(text.splitlines(), 1) if len(_MISREAD_RE.findall(line)) > 1]
+
+
 def check(root: Path, mode: str | None = None) -> tuple[list[str], list[str]]:
     """Every record valid, ids unique and matching their file, no line matching a secret pattern. ``mode``
     (default :func:`brain.schema.mode`): in read mode a field this engine does not know and an AR line a newer brain
@@ -333,8 +345,13 @@ def check(root: Path, mode: str | None = None) -> tuple[list[str], list[str]]:
                 errors.append(f"{rel}: file name must be {rid}.yaml")
     for f in sorted((root / RECORDS_DIR).rglob("*")):
         if f.is_file() and f.suffix in (".yaml", ".jsonl", ".json", ".md"):
-            for line, name in secretscan.scan_lines(f.read_text(encoding="utf-8", errors="replace")):
+            text = f.read_text(encoding="utf-8", errors="replace")
+            for line, name in secretscan.scan_lines(text):
                 errors.append(f"{f.relative_to(root).as_posix()}:{line}: matches secret pattern {name}")
+            if garbled := misread(text):
+                warnings.append(f"{f.relative_to(root).as_posix()}:{garbled[0]}: {len(garbled)} line(s) of UTF-8 text "
+                                "read in another code page (« \u00c3\u00a9 » for « \u00e9 »): Windows PowerShell 5.1 "
+                                "reads a script without a BOM so; save it with one, or give brain the text by @FILE")
     return errors, warnings
 
 

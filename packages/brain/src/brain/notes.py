@@ -75,6 +75,9 @@ def write(path: Path, text: str, nl: str = "\n", in_place: bool = False) -> None
             if exc.errno in _DISK:
                 raise
     _in_place(path, text.encode("utf-8"))
+    if old is not False:   # Windows: a program that held the new file open kept it from being moved, then removed
+        with contextlib.suppress(OSError):
+            stateio._unlink(stateio.temporary(path))
 
 
 def _replaceable(path: Path) -> os.stat_result | None | bool:

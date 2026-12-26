@@ -201,30 +201,50 @@ def holds(path: Path, root: Path) -> bool:
     """Whether ``path`` is the card or a file of the dossier's folder: by its name (:func:`named`), or because a link
     leads from one to the other in the repo ``root``. What a command that prints any document it is given (``brain spec
     show``) leaves to ``brain owner show``, which knows the reaches and the classes. Files are compared by what the
-    system says they are, not by their names. A folder this user may not list holds back nothing but what its name says;
-    a dossier linked from another repo is not known here."""
+    system says they are, not by their names. A folder the dossier links to is held back whole, with what its own links
+    lead to; a link to a folder that holds the dossier itself (the repo's root) is not one of its folders. A folder this
+    user may not list holds back nothing but what its name says; a dossier linked from another repo is not known here."""
     try:
         real = path.resolve()
     except (OSError, RuntimeError):   # RuntimeError: a link that loops, before Python 3.13
         real = path
     if named(path) or named(real):
         return True
-    base = Path(root) / DOSSIER
-    try:
-        kept = [card_file(root), Path(root) / CARD, base, *base.rglob("*")]
-    except OSError:
-        kept = [card_file(root), Path(root) / CARD, base]
-    ids = {i for f in kept if (i := _file_id(f))}
+    ids = {i for f in (card_file(root), Path(root) / CARD) if (i := _file_id(f))} | _dossier_ids(Path(root) / DOSSIER)
     return any(_file_id(p) in ids for p in (real, *real.parents))
 
 
-def _file_id(f: Path) -> tuple[int, int] | None:
-    """What tells a file or a folder from every other on this machine, its links followed; None when it is not there."""
+def _dossier_ids(base: Path) -> set[tuple]:
+    """What :func:`_file_id` gives for the dossier's folder and all it holds, the folders its links lead to walked too
+    (each once: a link may loop), but those that hold the dossier itself."""
+    here = _file_id(base)
+    if here is None:
+        return set()
+    above = {i for p in Path(os.path.realpath(base)).parents if (i := _file_id(p))}
+    out, left = {here}, [base]
+    while left:
+        try:
+            entries = list(left.pop().iterdir())
+        except OSError:
+            continue
+        for f in entries:
+            i = _file_id(f)
+            if i is None or i in above or i in out:
+                continue
+            out.add(i)
+            if f.is_dir():
+                left.append(f)
+    return out
+
+
+def _file_id(f: Path) -> tuple | None:
+    """What tells a file or a folder from every other on this machine, its links followed; None when it is not there.
+    A file system that numbers no file (every inode 0) tells them by their real names."""
     try:
         st = os.stat(f)
+        return (st.st_dev, st.st_ino) if st.st_ino else (st.st_dev, os.path.normcase(os.path.realpath(f)))
     except (OSError, ValueError):
         return None
-    return st.st_dev, st.st_ino
 
 
 # --- the vocabulary -----------------------------------------------------------------------------------------------

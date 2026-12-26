@@ -504,6 +504,14 @@ def test_a_code_id_needs_no_repo_of_the_feature(fstore):
     assert features.load_store(fstore).code("feat-lab-search") == ["code:sib:src/a.py"]
 
 
+def test_the_command_links_a_short_path_of_a_feature_with_no_repo(fstore, tmp_path, monkeypatch):
+    base = _two_checkouts(tmp_path, monkeypatch, fstore)
+    _seed_two_repos(fstore)
+    features.set_feature(fstore, "feat-eng-docs", ["repo="])
+    assert cli.main(base + ["link", "feat-eng-docs", "--code", "src/a.py"]) == 0
+    assert "code:eng:src/a.py" in _code_of(fstore, "feat-eng-docs")
+
+
 def test_a_link_with_no_path_to_place_looks_at_no_checkout(fstore, tmp_path, monkeypatch, capsys):
     """A project whose repos cannot be resolved here (one on another drive: relpath's ValueError) links as before."""
     from brain.commands import _common

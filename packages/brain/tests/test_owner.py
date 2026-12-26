@@ -104,6 +104,38 @@ def test_a_folder_the_dossier_links_to_is_refused_by_both_its_names(brain, capsy
     assert "# Tea" in _shown(brain, capsys, "tea.md")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_a_link_inside_a_linked_folder_is_refused_and_a_link_to_the_root_is_no_folder_of_the_dossier(brain, capsys):
+    for folder in ("kept", "far", "kept/sub"):
+        (brain / folder).mkdir()
+    (brain / "far" / "c.yaml").write_text("a private matter\n", encoding="utf-8")
+    (brain / "far" / "tea.md").write_text("# Tea\n", encoding="utf-8")
+    (brain / "kept" / "c.yaml").symlink_to("../far/c.yaml")
+    (brain / "kept" / "sub" / "back").symlink_to("..")   # a loop
+    (brain / owner.DOSSIER / "archive").symlink_to(brain / "kept")
+    (brain / owner.DOSSIER / "all").symlink_to(brain)
+    for ref in ("kept/c.yaml", "far/c.yaml", f"{owner.DOSSIER}/archive/c.yaml"):
+        assert _shown(brain, capsys, ref) == "refused", ref
+    assert "# Tea" in _shown(brain, capsys, "far/tea.md")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_where_every_inode_is_0_the_files_are_told_by_their_real_names(brain, capsys, monkeypatch):
+    (brain / "kept").mkdir()
+    (brain / "kept" / "old.yaml").write_text("a private matter\n", encoding="utf-8")
+    (brain / owner.DOSSIER / "archive").symlink_to(brain / "kept")
+    (brain / "tea.md").write_text("# Tea\n", encoding="utf-8")
+    real = os.stat
+
+    def stat(path, *a, **kw):
+        st = real(path, *a, **kw)
+        return os.stat_result((st.st_mode, 0, *st[2:]))
+    monkeypatch.setattr(owner.os, "stat", stat)
+    kept, tea = owner.holds(brain / "kept" / "old.yaml", brain), owner.holds(brain / "tea.md", brain)
+    monkeypatch.undo()
+    assert kept and not tea
+
+
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user file modes stop")
 @pytest.mark.parametrize("mode", [0, 0o111])
 def test_a_dossier_this_user_may_not_list_hides_no_other_document(brain, capsys, mode):

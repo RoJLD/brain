@@ -393,13 +393,63 @@ def test_what_another_program_saves_meanwhile_is_left(tmp_path, monkeypatch, nam
     f.write_bytes(OLD)
     _no_replace(monkeypatch)
 
+    tries = []
+
     def write_bytes(path, data):
+        tries.append(data)
+        if len(tries) > 1:   # a second write is ours, over theirs: it would show
+            return real(path, data)
         real(path, b"theirs\n")
         raise PermissionError(errno.EACCES, "Permission denied", *named)
     monkeypatch.setattr(Path, "write_bytes", write_bytes)
     with pytest.raises(PermissionError):
         notes.write(f, NEW)
     assert f.read_bytes() == b"theirs\n"
+
+
+def test_a_new_file_cut_short_leaves_nothing_to_put_back(tmp_path, monkeypatch):
+    f, real = tmp_path / "work.yaml", Path.write_bytes
+    _no_replace(monkeypatch)
+
+    def write_bytes(path, data):
+        real(path, data[:10])
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    with pytest.raises(OSError, match="No space left"):
+        notes.write(f, NEW)
+    assert f.read_bytes() == NEW.encode()[:10]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a POSIX signal")
+def test_a_signal_during_a_write_in_place_waits_for_it(tmp_path, monkeypatch):
+    f, real = tmp_path / "work.yaml", Path.write_bytes
+    f.write_bytes(OLD)
+    _no_replace(monkeypatch)
+
+    def write_bytes(path, data):
+        real(path, data[:40])
+        os.kill(os.getpid(), signal.SIGTERM)
+        return real(path, data)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    with pytest.raises(shutdown.Stopped), shutdown.graceful():
+        notes.write(f, NEW)
+    assert f.read_bytes() == NEW.encode()
+
+
+def test_a_temporary_file_held_open_as_it_is_moved_is_removed_once_the_text_is_written(tmp_path, monkeypatch):
+    """Windows: a program (an antivirus) that holds the new file open has the move and its first removal refused."""
+    f, real, refused = tmp_path / "work.yaml", Path.unlink, []
+    f.write_bytes(OLD)
+    _no_replace(monkeypatch)
+
+    def unlink(path, *a, **kw):
+        if path.name.endswith(".tmp") and len(refused) < 3:
+            refused.append(path)
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real(path, *a, **kw)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    notes.write(f, NEW)
+    assert len(refused) == 3 and f.read_bytes() == NEW.encode() and _listing(tmp_path) == ["work.yaml"]
 
 
 # --- the lines of a file, and whose entry they continue ---
