@@ -1811,6 +1811,20 @@ store memory (confidential) », « a secret (...) », never the secret itself) a
                       "local": ["mcp__notes_local__*"]}}
 ```
 
+**While config.json cannot be read** (not JSON, not an object, or `BRAIN_CONFIG` naming no file), nobody can tell
+whether the guard is on, so the calls it sees are judged as if it were: one that carries private content is refused,
+whatever the mode was, never shown as a card, and the reason names the file, the line of the error and the repair. A
+call that carries nothing private passes, and so does all other work. `"on": false`, or no key, in a file that reads
+stays off without a word. What the broken file would have said is read on the strict side until it is repaired:
+
+- no destination of `allow` and no server of `local` is known: a call to one is refused when it carries private content;
+- no store is declared: a file of the personal brain counts as private when it is sent;
+- no public repo is named: an id of any project of the registry counts as private;
+- the rules are those the last index of the passages read (`cache/private-text.json`).
+
+A brain that never turned the guard on gets the same refusal in its shell calls. A run past its deadline is refused, as
+every call is while config.json cannot be read (the floor). `BRAIN_GUARD_ALLOW=egress` lifts it for the owner.
+
 **Its cost.** The outbound tool calls reach it through their own hook, `egress.sh` (guard.sh run as kind `tool`),
 which `brain render --target claude` (`brain sync`) registers only when the key is on (`brain.render.OPTIONAL_HOOKS`):
 off, no WebFetch, WebSearch or MCP call pays anything, and a shell call pays one dictionary lookup. On, an outbound

@@ -5698,7 +5698,8 @@ EGRESS_SENDERS = re.compile(r"(?i)(?<![\w.-])(?:curl|wget|xh|https?|iwr|irm|invo
 def _egress_fail(tool: str, inp: dict, guards_cfg: dict) -> str:
     """What an outbound call (brain.egress) does out of time under config.json guards.egress.on: its mode's
     (EGRESS_FAIL: refuse fails closed, ask asks, warn passes); open for any other call or with the guard off. A shell
-    call counts when its text names a program the guard judges; a git push is shell:push's, closed already."""
+    call counts when its text names a program the guard judges; a git push is shell:push's, closed already. A
+    config.json that cannot be read gives no key here: fail_mode closes the call before, its floor being on then."""
     e = guards_cfg.get("egress") if isinstance(guards_cfg, dict) else None
     if not (isinstance(e, dict) and e.get("on") is True):
         return "open"
@@ -6040,10 +6041,11 @@ def refusals(payload: dict, strict: bool = False):
 
 
 def _egress_shell(cmds, powershell: bool, command: str, cfg):
-    """The egress guard's shell check (brain.egress), imported only when config.json turns it on."""
+    """The egress guard's shell check (brain.egress), imported only when config.json turns it on, or cannot be read
+    (what the guard would have stopped is then refused)."""
     g = cfg.get("guards") if cfg is not None else None
     e = g.get("egress") if isinstance(g, dict) else None
-    if not (isinstance(e, dict) and e.get("on") is True):
+    if not (isinstance(e, dict) and e.get("on") is True) and not getattr(cfg, "error", ""):
         return None
     from . import egress
     return egress.check_shell(cmds, powershell, command, cfg)
@@ -6067,8 +6069,8 @@ def _egress(run, payload: dict, strict: bool):
 
 
 def _egress_soft(check: str, reason: str) -> tuple[str, str, str] | None:
-    """(check, reason, mode) of an egress finding under the modes ask and warn (brain.egress), None under refuse or
-    for the guard's own error (which refuses only under strict)."""
+    """(check, reason, mode) of an egress finding under the modes ask and warn (brain.egress), None under refuse (the
+    mode of a config.json that cannot be read) or for the guard's own error (which refuses only under strict)."""
     from . import egress
     how = egress.settings()["mode"]
     return (check, reason, how) if check != "error" and how != "refuse" else None
