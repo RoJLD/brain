@@ -103,7 +103,8 @@ needs_python() {
   # ins''tall, "us"age, us`age: a shell reads brain usage), made only when the text holds one
   local plain=
   if [[ $rest == *\\* || $rest == *"'"* || $rest == *'`'* ]]; then
-    plain=${rest//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
+    plain=${rest//'\\\n'/}   # a word cut by a line continuation (JSON's \\ then \n)
+    plain=${plain//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
   fi
   # envset: what may set a variable the floor watches (brain/floor.py's watched, env_assign and ENV_DYNAMIC, any
   # case; tests/test_floor_watched.py checks that every refused shape starts Python): a watched name given a value
