@@ -4473,10 +4473,17 @@ def _leak_is_digest(repo: str, f: dict) -> bool:
 
 def gitleaks(repo: str) -> list[str] | None:
     """gitleaks on the index of ``repo`` (``git --staged``, then the older ``protect --staged``): its hits, or None
-    when it is not installed or fails."""
+    when it is not installed or fails. It is not started for an index that is HEAD's (``git add x && git commit`` in one
+    call, judged before the add): it would read an empty diff, and its start alone, compiling its rules, is most of
+    its time (0.5 s for nothing or for 200 lines, 1 s for 100,000; more on a loaded machine)."""
     exe = shutil.which("gitleaks")
     if not exe:
         return None
+    try:
+        if _run(["git", "diff", "--cached", "--quiet", "--no-ext-diff"], repo).returncode == 0:
+            return []
+    except (OSError, subprocess.SubprocessError):
+        pass   # git does not say: gitleaks reads it
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         report = os.path.join(tmp, "report.json")
@@ -4543,6 +4550,22 @@ def _is_worktree(repo: str) -> bool:
     raise GuardError(f"git rev-parse in {repo}: exit {r.returncode}{': ' + why[0] if why else ''}")
 
 
+class Forced(str):
+    """A pathspec of a ``git add -f``: its ignored files are staged too."""
+
+
+def staged_new(repo: str, specs: list[str], full: bool = True, strict: bool = False) -> list[str]:
+    """The files git does not track yet that a git add of ``specs`` stages, ignored ones only under a
+    :class:`Forced` spec; from the repo's top with ``full``, else from ``repo``."""
+    out: list[str] = []
+    for force in (False, True):
+        some = [s for s in specs if isinstance(s, Forced) is force]
+        if some:
+            out += _git_out(repo, "ls-files", "--others", *([] if force else ["--exclude-standard"]),
+                            *(["--full-name"] if full else []), "-z", "--", *some, strict=strict).split("\0")
+    return [n for n in dict.fromkeys(out) if n]
+
+
 def commit_secrets(repo: str, specs: list[str], every_tracked: bool, untracked: list[str] | None = None) -> list[str]:
     """The secrets a commit in ``repo`` would record: the index, plus ``specs`` (paths a git add before it stages,
     or the commit names) or every tracked change (commit -a), and the untracked files a git add stages
@@ -4560,10 +4583,8 @@ def commit_secrets(repo: str, specs: list[str], every_tracked: bool, untracked: 
                                  False)
     if untracked:   # by their path from the top, so that a strict folder is one from a subfolder too
         top = _git_out(repo, "rev-parse", "--show-toplevel").strip() or repo
-        for name in _git_out(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--",
-                             *untracked).split("\0"):
-            if name:
-                hits += _without_digests(repo, scan_text(name, _read_file(name, top)), False)
+        for name in staged_new(repo, untracked):
+            hits += _without_digests(repo, scan_text(name, _read_file(name, top)), False)
     return list(dict.fromkeys(hits))
 
 
@@ -4622,11 +4643,13 @@ def _named_specs(pos: list[str], opts: list[str], d: str) -> list[str]:
 
 def _add_specs(args: list[str], d: str) -> tuple[list[str], list[str]]:
     """(the pathspecs a git add stages, those whose untracked files it stages too). With no pathspec, git add -A, -u
-    and -p take the whole worktree from any folder (git 2.0); -u and -p stage no untracked file."""
+    and -p take the whole worktree from any folder (git 2.0); -u and -p stage no untracked file; -f stages the ignored
+    ones too (:class:`Forced`)."""
     pos, opts = _operands(args)
     specs = _named_specs(pos, opts, d) or [WHOLE_TREE]
     tracked = any(o in ("--update", "--patch") or re.match(r"^-[A-Za-z]*[up]", o) for o in opts)
-    return specs, [] if tracked else specs
+    force = any(re.match(r"^(?:--f(?:o|or|orc|orce)?|-[A-Za-z]*f[A-Za-z]*)$", o) for o in opts)
+    return specs, [] if tracked else [Forced(s) for s in specs] if force else specs
 
 
 def _commits(cmds: list[tuple[list[str], str]], continues: bool = False):
@@ -4642,7 +4665,7 @@ def _commits(cmds: list[tuple[list[str], str]], continues: bool = False):
         if not parts:
             continue
         d, sub, args = parts
-        if sub == "add":
+        if sub in ("add", "stage"):   # git stage is git add
             specs, new = _add_specs(args, d)
             added, untracked = added + specs, untracked + new
         elif sub == "commit" and "--help" not in args:
@@ -4756,10 +4779,8 @@ def commit_markers(repo: str, specs: list[str], every_tracked: bool, untracked: 
     if specs or every_tracked:
         hits += _added_markers(repo, False, specs)
     if untracked:
-        for name in _git_out(repo, "ls-files", "--others", "--exclude-standard", "-z", "--", *untracked,
-                             strict=True).split("\0"):
-            if name:
-                hits += _file_markers(name, repo)
+        for name in staged_new(repo, untracked, full=False, strict=True):
+            hits += _file_markers(name, repo)
     return list(dict.fromkeys(hits))
 
 
@@ -4924,13 +4945,14 @@ def private_text_note(payload: dict) -> str | None:
 
 
 def _shell_call(payload: dict) -> tuple[str, str, bool]:
-    """(command, folder, PowerShell or not) of a shell call or a Terminal panel command; '' for any other tool."""
+    """(command, folder, PowerShell or not) of a shell call, a Monitor call or a Terminal panel command (shell_of); ''
+    for any other tool."""
     tool = payload.get("tool_name") or ""
     inp = payload.get("tool_input") or {}
     cwd = payload.get("cwd") or os.getcwd()
     if TERMINAL_TOOL.match(tool):
-        tool = terminal_shell()
         cwd = _path(inp["cwd"], cwd) if isinstance(inp.get("cwd"), str) and inp["cwd"] else cwd
+    tool = shell_of(tool)
     command = (inp.get("command") or "") if tool in SHELL_TOOLS else ""
     return str(command), cwd, tool == "PowerShell"
 
@@ -5039,11 +5061,9 @@ def _untracked_findings(repo: str, specs: list[str], r) -> list:
     public.allow matches from a subfolder too)."""
     top = _git_out(repo, "rev-parse", "--show-toplevel").strip() or repo
     found = []
-    for name in _git_out(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--",
-                         *specs).split("\0"):
-        if name:
-            found += [f for f in [public.file_finding(name, r)] if f]
-            found += public.scan_lines(name, enumerate(_read_file(name, top).splitlines(), 1), r)
+    for name in staged_new(repo, specs):
+        found += [f for f in [public.file_finding(name, r)] if f]
+        found += public.scan_lines(name, enumerate(_read_file(name, top).splitlines(), 1), r)
     return found
 
 
@@ -5093,8 +5113,7 @@ def commit_boundary(repo: str, specs: list[str], every_tracked: bool,
                                                   f"--diff-filter={boundary.STAGED_FILTER}", *base, "--", *specs,
                                                   strict=True))
     if untracked:
-        worktree += [(n, n) for n in _git_out(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z",
-                                              "--", *untracked, strict=True).split("\0") if n]
+        worktree += [(n, n) for n in staged_new(repo, untracked, strict=True)]
     try:
         return boundary.staged_errors(boundary.staged_report(Path(top), worktree=worktree))
     except boundary.BoundaryError as exc:

@@ -545,8 +545,8 @@ files (the public stamps of step 3, the caches, the search index) are made again
   word, and take their number, a JSON number (`wi-brain-batch-label-marker`).
 - A worktree of a repo that sits under a sealed machine path (`classes.stores`, `~/vault`) no longer has its YAML
   files written in clear in `<BRAIN_HOME>/cache/yaml` and `cache/index`: the path was read for the worktree's own
-  folder only. A file of a worktree now takes the class of the same file in the main checkout, the stricter of the two,
-  as `brain graph export` already did. With such a worktree, delete the folders `<BRAIN_HOME>/cache/yaml` and
+  folder only. A file of a worktree now takes the machine path's class of the same file in the main checkout, the
+  stricter of the two, as `brain graph export` already did for a machine path. With such a worktree, delete the folders `<BRAIN_HOME>/cache/yaml` and
   `<BRAIN_HOME>/cache/index` once after the upgrade (`wi-brain-cache-worktree-of-sealed-path`).
 - `brain decision answer --captured` (with or without `--no-merge`) commits the DDRs it answered and nothing else. It
   committed every file its `brain refresh` rewrote but the views: the plugin's rendered `hooks.json` and

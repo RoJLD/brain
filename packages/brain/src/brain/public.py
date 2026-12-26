@@ -554,7 +554,7 @@ def generated_lines() -> frozenset[str]:
     return frozenset({readme.BANNER, features.LEGEND, features.DOMAIN_HEAD})
 
 
-def copied(found: list[privatecopy.Passage], r: Rules, cfg: config.Config, slug: str, repo: Path,
+def copied(found: list[privatecopy.Passage], r: Rules, cfg: config.Config, slug: str, repo: Path | None,
            remote: str) -> tuple[list[Finding], str]:
     """(the ``copied`` findings of the passages, a note on what was compared); a file of public.allow, a line marked
     :data:`ALLOW_MARK`, a line that is exactly one of :func:`generated_lines` and a frozen store
