@@ -187,7 +187,8 @@ brain queue                                                # what waits on you
 brain tui                                                  # the cockpit (brain tui --once: one screen of text)
 ```
 
-`brain refresh` alone only checks in the main checkout (the views are refreshed from a worktree); working directly
+`brain refresh` alone only checks in the main checkout (the views are refreshed from a worktree; when the check fails
+there, it says what to run); working directly
 in the main checkout, use `brain sync` after an edit, or `brain refresh --on-main`. Every command has `--help`.
 
 ## Linux

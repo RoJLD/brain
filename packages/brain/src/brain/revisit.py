@@ -15,15 +15,20 @@ not superseded; a field left TODO is skipped):
   or by the release it shipped as (``0.6.0``), now reached (closed): ``met``.
 - **date**: a day (YYYY-MM-DD) after the ADR's day and now reached (today included), or a span from the ADR's day
   (« after a month », « in its first month », « après deux semaines », « au bout d'un mois ») now elapsed: ``lapsed``
-  (the review it promised is due).
+  (the review it promised is due). A span of something else (« after a month of use », « après un mois d'usage »)
+  starts on a day the prose does not give: not read.
 - **config**: a dotted key of the project's ``config.json`` (``floor.refuse``) whose value now differs from its value
   on the ADR's day, as git's first-parent history holds them (a commit is dated by the day it reached the branch, a
   merge's): ``met``, with both values and the commit that first changed it. A key that holds a mapping changes with
-  any of its sub-keys.
+  any of its sub-keys. The change the ADR's own PR brings (the commit that adds the ADR to the branch) applies the
+  decision: the value it sets is the one compared with.
 
-« met » says what the trigger names is closed, never that the condition the prose states holds: an id read in a
-consequence clause (« then wi-x ») or a release a trigger had to come before is read the same. The report points to
-the ADRs to read again; the reader judges.
+A consequence clause (« then wi-x », « (then 0.3.0) », « alors … », « in which case … »), up to its closing bracket,
+semicolon or full stop, says what would follow, not what to watch: nothing in it is a trigger.
+
+« met » says what the trigger names is closed, never that the condition the prose states holds: a release a trigger
+had to come before, or an item named as a tool, is read the same. The report points to the ADRs to read again; the
+reader judges.
 
 A node, wave or key closed on or before the ADR's own day is not a trigger: the ADR was written knowing it. A node
 whose closing day is unknown is kept, its evidence says so.
@@ -47,6 +52,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 from . import actions, graph, notes, targets, waves
@@ -64,11 +70,18 @@ _WAVE_RE = re.compile(r"(?<![\w-])(?:waves?|vagues?)\s+(s\d{1,3})(?![\w-])|\((s\
 _NUMBERS = {"a": 1, "an": 1, "one": 1, "un": 1, "une": 1, "two": 2, "deux": 2, "three": 3, "trois": 3, "four": 4,
             "quatre": 4, "five": 5, "cinq": 5, "six": 6}
 _UNIT = r"days?|weeks?|months?|years?|jours?|semaines?|mois|ans?|années?"
+# a span of something else than the decision's age (« a month of use », « un mois d'usage »)
+_OF_ELSE = (r"(?!\s+(?:of\s+(?!(?:the|this|its)\s+(?:decision|adr)\b)|de\s+(?!(?:la|cette)\s+décision\b)|du\s"
+            r"|des\s|d['’]))")
 _SPAN_RE = re.compile(
     rf"(?<!\w)(?:(?:after|in|within|dans|après|sous|au bout de|d['’]ici)\s+|au bout d['’]\s?)(?:(?:its|their|the|"
-    rf"son|sa|ses|le|la|les)\s+)?(?P<n>\d{{1,3}}|{'|'.join(_NUMBERS)})\s+(?P<u>{_UNIT})(?!\w)"
+    rf"son|sa|ses|le|la|les)\s+)?(?P<n>\d{{1,3}}|{'|'.join(_NUMBERS)})\s+(?P<u>{_UNIT})(?!\w){_OF_ELSE}"
     rf"|(?<!\w)(?:(?:in|within|during|dans|pendant|au|en)\s+(?:(?:its|their|the|son|sa|ses|le|la|les)\s+)?)?"
-    rf"(?:first|premier|première)\s+(?P<u1>week|month|year|semaine|mois|année)(?!\w)", re.I)
+    rf"(?:first|premier|première)\s+(?P<u1>week|month|year|semaine|mois|année)(?!\w){_OF_ELSE}", re.I)
+# what would follow a trigger, up to the end of its clause (« and then », « until then », « alors que » are not one)
+_CONSEQUENCE_RE = re.compile(
+    r"(?<!\w)(?:(?<!and )(?<!until )(?<!since )(?<!by )then(?!\w)|alors(?!\s+qu)(?!\w)|in which case|auquel cas)"
+    r"(?:[^;).]|\.(?=\S))*", re.I)
 
 
 @dataclass
@@ -137,21 +150,35 @@ class ConfigHistory:
         docs = _versions(root, [sha for sha, _ in commits]) if commits else {}
         self.versions = [(sha, day, docs[sha]) for sha, day in commits if docs.get(sha) is not None]
 
-    def changed(self, key: str, after: str) -> Trigger | None:
+    def changed(self, key: str, after: str, brought=None) -> Trigger | None:
         """``key`` (a dotted path) when its value now (the newest version) differs from its value on the day
         ``after`` (the newest version on or before it), with the commit that first changed it; None when it is the
-        same, or when neither version has it (not a key of config.json)."""
+        same, or when neither version has it (not a key of config.json). ``brought(sha)``: whether that commit
+        brought the ADR itself; the value it set is then the one compared with, the decision applied."""
         before = [v for v in self.versions if v[1] <= after]
         later = [v for v in self.versions if v[1] > after]
         if not later:
             return None
-        base = lookup(before[-1][2], key) if before else _MISSING
+        base = last = lookup(before[-1][2], key) if before else _MISSING
+        said = "on the ADR's day"
+        for i, (sha, _, doc) in enumerate(later) if brought else ():
+            if lookup(doc, key) != last and brought(sha):
+                base, said, later = lookup(doc, key), "as the ADR's own PR set it", later[i:]
+                break
+            last = lookup(doc, key)
         now = lookup(later[-1][2], key)
         if now == base:
             return None
         sha, day, _ = next(v for v in later if lookup(v[2], key) != base)
-        return Trigger("config", key, "met", day, f"{key}: {_show(base)} on the ADR's day, {_show(now)} now; first "
-                                                  f"changed in {sha[:8]} ({day}, {CONFIG})")
+        return Trigger("config", key, "met", day, f"{key}: {_show(base)} {said}, {_show(now)} now; first changed in "
+                                                  f"{sha[:8]} ({day}, {CONFIG})")
+
+
+@lru_cache(maxsize=512)
+def _added(root: Path, rel: str, sha: str) -> frozenset[str]:
+    """The headings the commit ``sha`` adds to the log ``rel``, against its first parent."""
+    out = actions.git(root, "diff", "--no-color", "--no-ext-diff", "-U0", f"{sha}^1", sha, "--", rel, timeout=30)
+    return frozenset(line[1:].rstrip() for line in out.splitlines() if line.startswith("+## "))
 
 
 def _versions(root: Path, shas: list[str]) -> dict[str, dict | None]:
@@ -227,9 +254,10 @@ def _day(text: str) -> date | None:
 
 # --- the triggers of one ADR -----------------------------------------------------------------------------------------
 
-def triggers(text: str, adr_day: str, ctx: Context, own: str = "") -> list[Trigger]:
+def triggers(text: str, adr_day: str, ctx: Context, own: str = "", brought=None) -> list[Trigger]:
     """The met or lapsed triggers of a « Revisit if » ``text`` written on ``adr_day``; ``own``: the ADR's id, never
-    a trigger of itself."""
+    a trigger of itself; ``brought``: whether a commit brought it (:meth:`ConfigHistory.changed`)."""
+    text = _CONSEQUENCE_RE.sub(" ", text)
     out: dict[tuple[str, str], Trigger] = {}
 
     def keep(t: Trigger | None) -> None:
@@ -254,7 +282,7 @@ def triggers(text: str, adr_day: str, ctx: Context, own: str = "") -> list[Trigg
         key = m.group(1)
         if key in ctx.nodes or not ctx.root:
             continue
-        keep(ctx.config().changed(key, adr_day))
+        keep(ctx.config().changed(key, adr_day, brought))
     return sorted(out.values(), key=lambda t: (KINDS.index(t.kind) if t.kind in KINDS else len(KINDS), t.ref))
 
 
@@ -353,7 +381,11 @@ def _entries(logs: list[Path], root: Path | None) -> tuple[list[str], list[tuple
 def _flag(rel: str, a: dict, text: str, ctx: Context, entries: list[tuple[str, dict]]) -> dict | None:
     """The report's row of the ADR ``a`` when its « Revisit if » ``text`` has a trigger met or lapsed, with the
     later ADRs that name it on or after its newest trigger (reviewed_by); None when none has."""
-    found = triggers(text, a["day"], ctx, own=a["id"])
+    heading = a["text"].partition("\n")[0].rstrip()
+
+    def brought(sha: str) -> bool:   # the commit that adds the ADR to its log
+        return heading in _added(ctx.root, rel, sha)
+    found = triggers(text, a["day"], ctx, own=a["id"], brought=brought)
     if not found:
         return None
     newest = max(t.day for t in found)

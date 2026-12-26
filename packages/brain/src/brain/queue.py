@@ -726,7 +726,7 @@ class Placer:
                 roots.add((_norm(main), p.name, 0))
             try:
                 repos = projects.repos_of(p)
-            except (projects.RepoError, OSError):
+            except (ValueError, OSError):   # RepoError, or a path on another Windows drive than the root's
                 repos = []
             roots |= {(_norm(r.path), p.name, 1) for r in repos}
         self.roots = [(root, name) for root, name, _ in sorted(roots, key=lambda r: (-len(r[0]), r[2], r[1]))]

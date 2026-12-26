@@ -442,6 +442,9 @@ def test_the_hook_says_what_no_transcript_gives_back(git_repo, monkeypatch, brai
     assert "if it was made, brain record ar --repo RoJLD/demo --kind push --branch main, by hand" in push
     slow_git(monkeypatch, {"log": 500})
     assert actions.from_tool_call("git commit -qF message.txt", git_repo, {}, META) == []
+    spaced = git_repo.with_name("Plain Repo")   # no origin: its folder names it, quoted for the shell
+    monkeypatch.setattr(actions, "name_in_files", lambda d: d.name)
+    assert actions._repo_by_hand(spaced) == "--repo 'Plain Repo'"
     assert ("brain record backfill looks for it in the transcript, which gives back a commit only when its message is "
             "in the command") in _errors(brain_home)[-1]
 

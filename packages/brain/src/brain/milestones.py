@@ -92,7 +92,10 @@ def given(store: Path, nid: str, assignments: list[str]) -> list[str]:
     keys = {a.partition("=")[0].strip().removeprefix("props.") for a in assignments}
     if PROPOSED not in keys or REASON in keys:
         return assignments
-    _, node = graph.node_index(store).get(nid) or (None, {})
+    index_ = graph.node_index(store)
+    if nid not in index_:   # an alias, which set_item resolves too (and says)
+        nid = next(iter(graph.answering(index_, nid)), nid)
+    _, node = index_.get(nid) or (None, {})
     return [*assignments, f"{REASON}="] if _signalled(node) else assignments
 
 
@@ -146,9 +149,10 @@ class Orphan:
 
 
 class Index:
-    """The links ``suggest`` reads: who is part of which milestone, specs, depends_on neighbours and themes."""
+    """The links ``suggest`` reads: who is part of which milestone, specs, depends_on neighbours and themes.
+    ``elsewhere``: the milestones of other stores the edges name; an item placed in one is placed."""
 
-    def __init__(self, nodes: dict[str, dict], edges: list[dict]):
+    def __init__(self, nodes: dict[str, dict], edges: list[dict], elsewhere: set[str] | frozenset = frozenset()):
         self.nodes = nodes
         self.milestones = {k for k, n in nodes.items() if n.get("type") == "Milestone"}
         # the candidates of a suggestion: a wave or an era (brain.waves) is the owner's plan, never proposed by signal
@@ -161,7 +165,7 @@ class Index:
         self.by_theme: dict[tuple[str, str], set[str]] = defaultdict(set)  # (spec or '', theme): theme_keys
         for e in edges:
             src, dst, etype = str(e.get("from")), str(e.get("to")), e.get("type")
-            if etype == "part_of" and dst in self.milestones:
+            if etype == "part_of" and (dst in self.milestones or dst in elsewhere):
                 self.member[src].add(dst)
             elif etype == "specified_by":
                 self.specs[src].add(dst)
@@ -225,7 +229,12 @@ class Index:
         mid = _signalled(n)
         if mid in self.pending:
             return ""
-        return f"{mid} is {self.nodes[mid].get('status')}" if mid in self.milestones else f"{mid} is not a milestone"
+        if mid not in self.milestones:
+            return f"{mid} is not a milestone"
+        kind = _props(self.nodes[mid]).get("kind")
+        if kind in ("wave", "era"):   # pending or not: never proposed by signal
+            return f"{mid} is {'an era' if kind == 'era' else 'a wave'}"
+        return f"{mid} is {self.nodes[mid].get('status')}"
 
     def orphan(self, nid: str) -> Orphan:
         n = self.nodes[nid]
@@ -234,8 +243,24 @@ class Index:
                       by_signals(n))
 
 
+def _elsewhere(store: Path, nodes: dict[str, dict], edges: list[dict]) -> set[str]:
+    """The milestones of the registry's other stores that this store's ``part_of`` edges name; the other stores are
+    read only when an edge names a node this one does not hold. A registry that does not load names none (brain check
+    says it)."""
+    out = {str(e.get("to")) for e in edges if e.get("type") == "part_of"} - set(nodes)
+    if not out:
+        return set()
+    from . import crossstore   # which reads the registry
+    try:
+        foreign = crossstore.foreign_nodes(None, store) or {}
+    except (ValueError, graph.GraphError, OSError):
+        return set()
+    return {i for i in out if (foreign.get(i) or {}).get("type") == "Milestone"}
+
+
 def index(store: Path) -> Index:
-    return Index(*load(store))
+    nodes, edges = load(store)
+    return Index(nodes, edges, _elsewhere(store, nodes, edges))
 
 
 # --- suggest ---

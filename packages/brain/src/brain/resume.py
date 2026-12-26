@@ -195,7 +195,7 @@ def _header(project: projects.Project, repo: str) -> Section:
     return s
 
 
-def _milestones(st: Store) -> Section:
+def _milestones(st: Store, store: Path | None = None) -> Section:
     ms = [m for m in st.of_type("Milestone") if m.get("status") != "dropped"]
     pending = [m for m in ms if m.get("status") != "reached"]
     reached = [m for m in ms if m.get("status") == "reached"]
@@ -207,10 +207,12 @@ def _milestones(st: Store) -> Section:
         s.lines.append(_row(f"- {m['id']} {done}/{len(live)} done", m.get("title", "")))
     if reached:
         s.lines.append(_row("Reached", ", ".join(m["id"] for m in reached), WIDTH * 4))
-    ix = milestones.Index(st.nodes, st.edges)
+    ix = milestones.index(store) if store else milestones.Index(st.nodes, st.edges)
     orphans = ix.orphans()
     if ms and orphans:
-        proposed = sum(1 for o in orphans if (st.nodes[o].get("props") or {}).get(milestones.PROPOSED))
+        # a guess that no longer stands waits on brain milestone suggest --write, not on the owner
+        proposed = sum(1 for o in orphans if (st.nodes[o].get("props") or {}).get(milestones.PROPOSED)
+                       and not ix.outdated(o))
         s.lines.append(f"Outside every milestone: {len(orphans)} open item(s), {proposed} with a proposal waiting on "
                        f"{config.name_of()} (`brain milestone suggest`).")
     if not ms:
@@ -533,7 +535,7 @@ def build(project: projects.Project, *, budget: int = BUDGET, offline: bool = Fa
     repo = (main or project.root).name
     sections = [_header(project, repo)]
     if store:
-        sections += [_milestones(st), _work(st)]
+        sections += [_milestones(st, store), _work(st)]
     now = now or datetime.now(timezone.utc)
     sections += [_decisions(project, st), _revisit(project, store, now.date().isoformat()), _git(project, offline),
                  _journal(project), _handover(st, notes_dirs(notes)), _now(project, now, health)]

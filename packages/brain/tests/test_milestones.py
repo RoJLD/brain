@@ -552,3 +552,53 @@ def test_item_add_says_nothing_of_milestones_in_a_store_without_any(store, capsy
     f.write_text(text[:text.index("- {id: ms-x,")] + text[text.index("# --- items"):], encoding="utf-8")
     assert cli.main(["--root", str(store.parents[1]), "item", "add", "wi-plain", "--title", "P"]) == 0
     assert "milestone:" not in capsys.readouterr().out
+
+
+def test_a_proposal_given_through_an_alias_is_given(ms_store):
+    _guess(ms_store, "wi-guess")
+    graph.add_aliases(ms_store, "wi-guess", ["wi-hunch"])
+    root = str(ms_store.parents[1])
+    assert cli.main(["--root", root, "item", "set", "wi-hunch", "milestone_proposed=ms-b"]) == 0
+    assert not milestones.by_signals(_nodes(ms_store)["wi-guess"])
+
+
+@pytest.mark.parametrize("kind, said", [("wave", "ms-b is a wave"), ("era", "ms-b is an era")])
+def test_a_guess_whose_milestone_became_a_wave_says_so_and_resume_does_not_count_it(ms_store, kind, said):
+    _guess(ms_store, "wi-guess")
+
+    def waiting():
+        section = resume._milestones(resume.Store.load(ms_store), ms_store)
+        return next(x for x in section.lines if x.startswith("Outside every milestone"))
+    before = waiting()
+    graph.set_item(ms_store, "ms-b", [f"props.kind={kind}"])
+    (change,) = milestones.apply(ms_store, only=["wi-guess"])
+    assert change.outdated == said
+    count = [int(x.split(" with a proposal")[0].rsplit(" ", 1)[1]) for x in (before, waiting())]
+    assert count[1] == count[0] - 1
+
+
+def test_an_item_placed_in_another_stores_milestone_is_placed(ms_store, tmp_path, monkeypatch):
+    _guess(ms_store, "wi-guess")
+    other = tmp_path / "other" / "notes" / "graph"
+    (other / "nodes").mkdir(parents=True)
+    (other / "schema.yaml").write_text("node_types: [WorkItem, Milestone]\n", encoding="utf-8")
+    (other / "nodes" / "work.yaml").write_text(
+        "- {id: ms-theirs, type: Milestone, status: pending, title: T}\n"
+        "- {id: wi-theirs, type: WorkItem, status: todo, title: W}\n", encoding="utf-8")
+    reg = tmp_path / "projects.yaml"
+    reg.write_text(f"mine: {{root: {ms_store.parents[1].as_posix()}}}\n"
+                   f"other: {{root: {(tmp_path / 'other').as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    edges = ms_store / "edges" / "work.yaml"
+    edges.write_text(edges.read_text(encoding="utf-8") + "- {from: wi-guess, to: ms-theirs, type: part_of}\n"
+                     "- {from: wi-orph-none, to: wi-theirs, type: part_of}\n", encoding="utf-8")
+    (change,) = milestones.apply(ms_store, only=["wi-guess"], write=True)
+    assert change.outdated == "the item is in ms-theirs" and _part_of(ms_store, "wi-guess") == ["ms-theirs"]
+    orphans = milestones.index(ms_store).orphans()
+    assert "wi-guess" not in orphans and "wi-orph-none" in orphans   # part of an item is in no milestone
+
+
+def test_the_help_of_apply_says_an_outdated_guess_is_cleared(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["milestone", "apply", "--help"])
+    assert "outdated guesses" in " ".join(capsys.readouterr().out.split())

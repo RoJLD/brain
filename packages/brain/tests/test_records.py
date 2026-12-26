@@ -216,6 +216,19 @@ def test_cli_item_commands(store):
     assert cli.main(["--root", str(root), "item", "set", "wi-new", "status=bogus"]) == 1
 
 
+def test_text_read_in_another_code_page_is_a_warning(tmp_path):
+    """les-brain-ps51-script-bom: a script without a BOM, read by Windows PowerShell 5.1."""
+    ddr = tmp_path / "records" / "ddr"
+    ddr.mkdir(parents=True)
+    said = "title: « Le thé, déjà prêt — l'été »\n"
+    (ddr / "good.md").write_text(said, encoding="utf-8")
+    (ddr / "quoted.md").write_text("the mark « \u00c3\u00a9 », quoted once\n", encoding="utf-8")
+    (ddr / "bad.md").write_text("ok\n" + said.encode("utf-8").decode("cp1252", "replace"), encoding="utf-8")
+    (ddr / "old.md").write_text("status: archived\n" + (ddr / "bad.md").read_text(encoding="utf-8"), encoding="utf-8")
+    (warning,) = records.check(tmp_path)[1]
+    assert warning.startswith("records/ddr/bad.md:2: 1 line(s) of UTF-8 text read in another code page")
+
+
 def _index(brain_home, allow=lambda p: True):
     from research_graph import snapshots
     return snapshots.disk_index(brain_home / "cache" / "index", allow)

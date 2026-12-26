@@ -135,6 +135,21 @@ def test_the_line_goes_under_today_when_today_has_an_entry(root, gh, tmp_path, m
     assert text.count(f"## {today}") == 1
 
 
+def test_the_line_never_goes_under_another_streams_entry_of_today(root, gh, tmp_path):
+    from brain import notes
+    git_init(root)
+    (root / "notes" / "journal").mkdir()   # one file an entry
+    log, today = root / "notes" / "journal.md", closing.date.today().isoformat()
+    notes.journal_add(log, ["theirs"], title="Another stream", day=today)
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "journal")
+    run_git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    run_git(root, "switch", "-q", "-c", "lot")
+    assert cli.main(_base(root, tmp_path, "--write", "--outcome", "done by hand")) == 0
+    assert [(s["title"], "done by hand" in s["text"]) for s in notes.log_sections(log, "journal")][-2:] == [
+        ("Another stream", False), ("wi-close closed", True)]
+
+
 def test_a_pr_not_merged_is_refused_and_nothing_written(root, gh, tmp_path, capsys):
     gh["pr"] = _pr(state="OPEN", mergedAt=None)
     assert cli.main(_base(root, tmp_path)) == 1

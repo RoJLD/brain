@@ -90,6 +90,8 @@ def test_collisions_across_stores_waivers_and_stale_waivers(tmp_path, monkeypatc
     found = projects.collisions(list(projects.load().values()))
     assert found["collisions"][3]["waived"] == "other: copied on purpose for the test"
     assert found["stale"] == ["other: wi-gone"]
+    away = projects.Project("away", tmp_path / "away", stores=[tmp_path / "away" / "notes" / "graph"])
+    assert projects.collisions([*projects.load().values(), away])["stale"] == []   # it may hold the other wi-gone
 
 
 # --- check --all, sync --all, refresh --all ---

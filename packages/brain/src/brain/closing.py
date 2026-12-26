@@ -430,7 +430,8 @@ def write(store: Path, journal: Path, p: Plan, today: str | None = None, title: 
                                           f"status_merged={p.pr.merged_at}"])
         out.append(f"feature: {fid} {status} ({p.pr.ref})")
     if p.closes:
-        new = notes.last_day_of(journal) != day   # both forms; with fragments, the line is a fragment of its own
+        # both forms; with fragments, the line is a fragment of its own, never in an entry another stream merged
+        new = not notes.own_entry(journal, day) if notes.fragmented(journal) else notes.last_day_of(journal) != day
         notes.journal_add(journal, [p.line], title=(title or f"{p.item} closed") if new else "", day=day)
         out.append(f"journal: {p.line}")
     if p.project:

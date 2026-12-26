@@ -1430,7 +1430,8 @@ def node_ids(store: Path) -> dict[str, str]:
 def collisions(projs: list[Project]) -> dict:
     """The ids found in more than one store of these projects (research_graph check sees one store at a time):
     {stores: the number read, collisions: [{id, where: [project:store/nodes/file], waived: reason or ''}], stale:
-    [project: id waived but no longer shared]}. A store two entries name (a worktree's registry) is read once."""
+    [project: id waived but no longer shared]}. A store two entries name (a worktree's registry) is read once. While a
+    project is not on this machine, no waiver is called stale: its store may be the one it speaks of."""
     seen: dict[str, list[tuple[str, str]]] = {}
     read: set[str] = set()
     for p in projs:
@@ -1448,7 +1449,8 @@ def collisions(projs: list[Project]) -> dict:
         names = {n for n, _ in where}
         reason = next((f"{p.name}: {p.shared_ids[nid]}" for p in projs if p.name in names and nid in p.shared_ids), "")
         out.append({"id": nid, "where": [w for _, w in where], "waived": reason})
-    stale = sorted(f"{p.name}: {nid}" for p in projs for nid in p.shared_ids if nid not in shared)
+    away = any(p.stores and not p.root.is_dir() for p in projs)
+    stale = [] if away else sorted(f"{p.name}: {nid}" for p in projs for nid in p.shared_ids if nid not in shared)
     return {"stores": len(read), "collisions": out, "stale": stale}
 
 
@@ -1502,7 +1504,7 @@ def describe(p: Project) -> dict:
     """A project's entry, resolved, with stable keys: what brain projects prints and the views read."""
     try:
         repos = [r.name for r in repos_of(p)]
-    except RepoError as exc:
+    except ValueError as exc:   # RepoError, or a path on another Windows drive than the root's
         repos = [f"error: {exc}"]
     stacks = sorted(map(str, p.stacks)) if isinstance(p.stacks, dict) else ([p.stacks] if p.stacks else [])
     return {"name": p.name, "title": p.title, "root": str(p.root), "found": p.root.is_dir(),
@@ -1510,7 +1512,7 @@ def describe(p: Project) -> dict:
             "overlays": [_up(o, p.root) for o in p.overlays], "journals": [_rel(j, p.root) for j in p.journals],
             "decisions": [_rel(d, p.root) for d in p.decision_logs],
             "ledgers": {k: _rel(v, p.root) for k, v in p.ledgers.items()},
-            "production": [os.path.relpath(x, p.root).replace(os.sep, "/") for x in p.production],
+            "production": [_up(x, p.root) for x in p.production],
             "repos": repos,
             "code_index": [e if isinstance(e, str) else str((e or {}).get("path")) for e in p.code_index],
             "stacks": stacks, "shared_ids": sorted(map(str, p.shared_ids)), "plugin": p.plugin, "access": "write",
