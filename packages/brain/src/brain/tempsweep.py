@@ -18,8 +18,12 @@ starts a session's process with ``--session-id=<id>``, whether idle or not; its 
 folder, an open file or its TMPDIR lies in it; the shells that wait for this very command hold nothing by their command
 line, which names what it was asked), while the desktop app says its session is open, or while it is
 recent: something in it was written in the last IDLE_HOURS, its session's worktree gone or not (brain tidy may have
-removed it an hour ago; brain close alone drops the rule, for the PR's own). Without a process table (no ``/proc``) nothing is swept: who holds a folder
-cannot be told. Never a symbolic link followed, never a folder outside the three roots.
+removed it an hour ago; brain close alone drops the rule, for the PR's own). Without a process table (no ``/proc``) who
+holds a folder cannot be told, and nothing is swept; but on Windows (wi-brain-tidy-residues) a session's folder goes
+once the desktop app says that session is archived, or when it holds no file, if no running session's record names it
+and no process has anything of it open at the time (brain.keepsheld). ``<temp root>/s/<12 digits>``, the short scratch
+folder Claude Code also makes there, names no session: it goes only without a file. Never a symbolic link followed,
+never a folder outside the three roots.
 
 A live session with no child process (a plain ``claude``) is known by Claude Code's own record of its running
 processes, ``<config>/sessions/<pid>.json`` (``sessionId``, ``cwd``), while that pid runs; a Claude Code process
@@ -52,11 +56,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import keeps, tempfull
+from . import keeps, keepsheld, tempfull
 
 IDLE_HOURS = 48
 SWAP_FULL_PCT = 95     # brain doctor warns when this share of the swap is in use
 SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+SHORT_ID = re.compile(r"^[0-9]{12}$")   # a short scratch folder, <temp root>/s/<it>
 PROC = "/proc"
 PYTEST_RUN = re.compile(r"^pytest-[0-9]+$")   # pytest's numbered run folder; never pytest-current, its link
 SHARED_TEMPS = ("/tmp", "/var/tmp")           # the system's shared temp folders (a RAM tmpfs on some machines)
@@ -372,6 +377,7 @@ class Sweep:
     bytes: int = 0
     newest: float = 0.0   # what was last written in it when judged: apply keeps it when something was since
     named: bool = False   # kept for what it holds: render names it, never only counts it
+    empty: bool = False   # it held no file: folders alone are removed, whatever came in it since stays
 
 
 def session_cwd(slug_name: str, sid: str) -> str:
@@ -402,11 +408,12 @@ def _ago(seconds: float) -> str:
     return f"{h:.0f} h" if h < 48 else f"{h / 24:.0f} days"
 
 
-def _in_use(path: str, h: Holds, live: str) -> str:
-    """Why no one may look further: a link, a folder a process or an open session holds, or none can tell."""
-    if os.path.islink(path):
+def _in_use(path: str, h: Holds, live: str, unsure: bool = False) -> str:
+    """Why no one may look further: a link, a folder a process or an open session holds, or none can tell (``unsure``:
+    :func:`_judge` answers that one)."""
+    if keeps.folder_link(path) or os.path.islink(path):
         return "a symbolic link, never followed"
-    if not h.readable:
+    if not h.readable and not unsure:
         return "no process table here: who holds it cannot be told"
     pid = h.holder(path)
     if pid:
@@ -414,8 +421,10 @@ def _in_use(path: str, h: Holds, live: str) -> str:
     return f"session {live} is open" if live else ""
 
 
-def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, live: str = "") -> Sweep:
-    used = _in_use(path, h, live)
+def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, live: str = "", unless: str = "") -> Sweep:
+    """``unless``: why the folder stays if it holds a file, whatever the other rules say (whose it is, or whether its
+    session ended, is not known)."""
+    used = _in_use(path, h, live, kind == "session" and keepsheld.WINDOWS)
     if used:
         return Sweep(kind, path, False, used)
     seen = keeps.look(path, now)
@@ -428,14 +437,32 @@ def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, live: str = "
     held = keeps.why_kept(seen, path) if kind != "pytest" else ""
     if held:
         return Sweep(kind, path, False, held, named=True)
+    if unless and seen.files:
+        return Sweep(kind, path, False, unless)
     why = (f"idle {_ago(now - newest)}" if idle
            else "its review is stamped" if kind == "review" else "its PR merged")
-    return Sweep(kind, path, True, f"{why}, no process holds it{later}", seen.bytes, newest)
+    return Sweep(kind, path, True, f"{why}, no process holds it{later}", seen.bytes, newest,
+                 empty=kind == "session" and not seen.files)
 
 
 def _session_sweep(slug_name: str, sid: str, path: str, h: Holds, now: float, idle: bool, state) -> Sweep:
     # two folders may share a slug (wt-1, wt.1): at a close, a session whose own folder is there keeps the idle rule
-    return _judge("session", path, h, now, idle or os.path.isdir(session_cwd(slug_name, sid)), _app_live(sid, state))
+    ended = h.readable or _app_archived(sid, state)   # without a process table, a session is over by the app's word alone
+    return _judge("session", path, h, now, idle or os.path.isdir(session_cwd(slug_name, sid)), _app_live(sid, state),
+                  "" if ended else "its session is not known to be closed")
+
+
+def _app_archived(sid: str, state) -> bool:
+    """Whether the desktop app knows the Claude Code session ``sid``, and as archived."""
+    host = state.cli.get(sid) if state else None
+    return bool(host and host in state.sessions and state.sessions[host]["archived"])
+
+
+def short_folders() -> list[str]:
+    """The short scratch folders, ``<temp root>/s/<12 digits>``."""
+    tops = [os.path.join(str(r), "s") for r in temp_roots()]
+    return [os.path.join(top, n) for top in tops if not keeps.folder_link(top) for n in sorted(_list(top))
+            if SHORT_ID.match(n) and os.path.isdir(os.path.join(top, n))]
 
 
 def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs: set[str] | None = None,
@@ -453,6 +480,8 @@ def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs:
         if (lots is None or name in lots) and name != PYTEST_LOT and os.path.isdir(path):
             out.append(_judge("lot", path, h, now, idle))
     if slugs is None and lots is None:   # brain tidy's whole plan; a PR's own (brain close) has no pytest run
+        out += [_judge("session", path, h, now, True, unless="a scratch folder that names no session")
+                for path in short_folders()]
         out += pytest_runs(h, now)
     return out
 
@@ -512,7 +541,7 @@ def _kept(s: Sweep, h: Holds, again: bool) -> str:
         pid = pytest_lock(s.target)   # its lock's process alive by now: kept, as the plan would have
     if pid or os.path.islink(s.target):
         return f"held by process {pid}" if pid else "a symbolic link"
-    return _since(s, again)
+    return _since(s, again) or keepsheld.busy(s.target)
 
 
 def _remove(s: Sweep, given: Holds | None) -> str:
@@ -527,7 +556,7 @@ def _remove(s: Sweep, given: Holds | None) -> str:
         if not os.path.lexists(s.target):
             return f"gone {s.target}: another pass removed it"
         try:
-            shutil.rmtree(s.target)
+            keeps.remove_folders(s.target) if s.empty else shutil.rmtree(s.target)
             return f"removed {s.kind} temp folder {s.target} ({s.bytes / 1e6:.0f} MB)"
         except OSError as exc:
             error = exc
@@ -540,16 +569,23 @@ def apply(sweeps: list[Sweep], h: Holds | None = None, lines: list[str] | None =
     """Remove each folder the plan marks, after checking again that no process holds it, that it holds nothing to keep
     and that nothing was written in it since. One line each; an emptied slug folder goes too."""
     lines = [] if lines is None else lines   # brain tidy's writes each one in its log as it comes
+    bare = 0
     for s in sweeps:
         if not s.remove:
             continue
-        lines.append(_remove(s, h))
+        line = _remove(s, h)
+        if s.empty and line.startswith("removed"):   # there may be thousands
+            bare += 1
+        else:
+            lines.append(line)
         parent = os.path.dirname(s.target)
         if s.kind == "session" and not os.path.lexists(s.target) and not _list(parent):
             try:
                 os.rmdir(parent)
             except OSError:
                 pass
+    if bare:
+        lines.append(f"removed {bare} session temp folder(s) without a file")
     return lines
 
 
@@ -622,7 +658,9 @@ def render(sweeps: list[Sweep]) -> list[str]:
     mb = sum(s.bytes for s in gone) / 1e6
     out = [f"== temp folders: {len(sweeps)} session folder(s), lot copies and pytest runs, {len(gone)} to remove "
            f"({mb:.0f} MB)"]
-    out += [f"  remove {Path(s.target).as_posix()}: {s.why}" for s in gone]
+    out += [f"  remove {Path(s.target).as_posix()}: {s.why}" for s in gone if not s.empty]
+    bare = sum(s.empty for s in gone)
+    out += [f"  remove {bare} folder(s) without a file"] if bare else []
     out += [f"  keep   {Path(s.target).as_posix()}: {s.why}" for s in sweeps if s.named]
     kept: dict[str, int] = {}
     for s in sweeps:

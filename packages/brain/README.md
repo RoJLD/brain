@@ -2558,7 +2558,8 @@ else `/tmp/claude-<uid>`, then `<slug>/<session id>`: its scratchpad, its tasks'
 lots filled it and froze them. `brain tidy` lists both kinds (`brain.tempsweep`) after the repos and `--apply` removes
 them, at zero token: a folder goes when no process holds it (its command line or its environment's
 `CLAUDE_CODE_SESSION_ID` names it or its session id, so an open session stays however long it has been idle; its
-working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept; the
+working folder, an open file or its TMPDIR lies in it: read from `/proc`; where there is none, nothing is swept, but
+for what « What an earlier removal left » says of Windows; the
 name must be the whole one, `x-2` does not hold `x`, and a shell that only waits for this very command holds nothing by
 its command line: `wi-brain-tidy-holds-too-much`), the desktop
 app does not say its session is open, and nothing in it was written in the last 48 h, its session's worktree removed or
@@ -2662,6 +2663,38 @@ A review's worktree, detached on a PR's head that no branch holds any more, goes
 such a worktree is there, clean, idle for 24 h and held by nothing; without an answer, or while an open PR holds the
 commit, it stays. `brain refresh` and the checks never ask. Just before each removal, a worktree whose HEAD moved or
 that a process entered since the plan stays.
+
+### What an earlier removal left
+
+`brain tidy` also lists three residues, and `--apply` removes or packs them (`wi-brain-tidy-residues`); `brain refresh`,
+`brain close` and the checks never look for them, and a production checkout's repository is left alone.
+
+**The worktree folders git no longer knows.** `git worktree remove` deletes its record even when a process kept it from
+deleting the folder, which then stays for good. Every folder of `<main checkout>-worktrees/` and `<main
+checkout>/.claude/worktrees/` that git does not list is judged, and beside the main checkout, where your other projects
+lie, only one whose `.git` file names a record of this repository. It goes when nothing in it can be missed:
+
+- it holds no file (a removal stopped part-way often leaves hundreds of empty folders and links); or
+- the default branch's history holds every file in it, by its content (line endings aside), or a command rebuilds it (the
+  table above). A change not committed, or committed on a branch not merged, is in no merged commit: it keeps the
+  folder, and the plan names it. Which branch the folder was on is not asked: its record said it, and is gone.
+
+Nothing may have been written in it for 24 h, and no open session, lot of the night or process may be in it. A folder
+that holds a `.git` further down, or that cannot be read whole, stays. The files are deleted one by one, each unchanged
+since it was judged, and the folders by `rmdir`: a file that comes meanwhile stays. A link in it is unlinked, never followed.
+
+**On Windows, who holds a folder.** There is no `/proc` there, so tidy opens each entry of a folder for deletion and closes
+it at once, which changes nothing and which Windows refuses while a process stands in a folder of it, has a file of it
+open or runs a program from it. A worktree held that way is kept whole, where git would have deleted its record and half
+its files, and the next pass tries again; the reason names the process when Windows tells it (its Restart Manager knows
+who has a file open, not who stands in a folder). With that, a Claude Code session's temp folder
+(`%TEMP%\claude\<name>\<session id>`) goes, idle for 48 h, once the desktop app says its session is archived, or when it
+holds no file. One of a session the app does not know stays while it holds a file: nothing says that session is closed. The short
+scratch folders beside them (`%TEMP%\claude\s\<12 digits>`) name no session, and go only without a file.
+
+**Loose objects.** The desktop app runs git with `gc.auto=0`, so nothing packs what its sessions write. From 1,000 loose
+objects, `--apply` runs `git maintenance run --task=loose-objects`: it packs them, and its next run deletes the loose
+copies. Unlike `git gc` it drops nothing: no unreachable object, no reflog, no worktree's record.
 
 `brain doctor` warns when the filesystem of a temp root or of the home folder passes 70 % of its space or inodes, or
 when 95 % of the swap is in use. A session hears the first by itself (`wi-brain-temp-full-alert`): one line at its start
