@@ -108,15 +108,22 @@ class Report:
         return not self.left
 
     def removals(self) -> list[str]:
-        """The commands that remove what the lot leaves, once ready (never run here); none while it is not."""
+        """The commands that remove what the lot leaves, once ready (never run here); none while it is not. A
+        worktree the night's queue names stays, with its branch, and is said (as brain.tidy keeps it)."""
         if not self.ready:
             return []
         kept = {b.branch for b in self.branches if b.kept}
+        queue = tidy.night_queue() if self.worktrees else ([], "")
+        night = {w.path: why for w in self.worktrees if w.branch not in kept
+                 and (why := tidy.night_refusal(w.path, queue))}
+        held = {w.branch for w in self.worktrees if w.path in night}
         out = [f'git -C "{r}" worktree remove "{path}"' for r, path in self.gone if not tidy.maybe_there(path)]
-        out += [f'git -C "{w.repo}" worktree remove "{w.path}"' for w in self.worktrees if w.branch not in kept]
+        out += [f'git -C "{w.repo}" worktree remove "{w.path}"' for w in self.worktrees
+                if w.branch not in kept and w.path not in night]
         out += [f'git -C "{b.repo}" branch -d "{b.branch}"' + ("" if b.in_default else
                                                                "   (merged by squash: -d refuses it; the owner's -D)")
-                for b in self.branches if b.exists and b.merged and not b.kept]
+                for b in self.branches if b.exists and b.merged and not b.kept and b.branch not in held]
+        out += [f"the worktree {path} stays: {why}" for path, why in night.items()]
         out += [f"remove the folder {s}" for s in self.scratch]
         return out
 

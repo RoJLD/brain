@@ -277,14 +277,15 @@ def session_start(payload: dict) -> None:
 
 
 def session_end(payload: dict) -> None:
-    """Its event, after the reaper stopped the session's own background commands still alive (brain.background):
-    what it stopped goes on the event, ``stopped``."""
+    """Its event, after the reaper stopped the session's own background commands still alive (brain.background; none
+    at a ``/clear`` or a ``/resume``, which leave them running): what it stopped goes on the event, ``stopped``."""
     now = _now()
     stopped: list[dict] = []
     try:
         from . import background
 
-        stopped = background.reap(str(payload.get("session_id") or ""), now)
+        if payload.get("reason") not in background.GOES_ON:
+            stopped = background.reap(str(payload.get("session_id") or ""), now)
     except Exception as exc:  # noqa: BLE001 - the reaper never costs the session its end event
         _log_error("session-end background", exc)
     event = {"at": now, "event": "session_end", "session_id": payload.get("session_id"),

@@ -392,3 +392,24 @@ def test_of_project_carries_the_child_rows_for_the_brains_own_project(tmp_path, 
     assert [a.key for a in got if a.source == "child"] == [f"child:{CHILD}"]
     assert not [a for a in alerts.of_project(other, child_rows=rows, probe_rows=[]) if a.source == "child"]
     assert sessions.short(CHILD) in childwatch.describe(rows[0])
+
+
+def test_a_successors_resume_line_names_the_children_its_archived_predecessors_left(tmp_path, brain_home, monkeypatch):
+    _ledger_child(tmp_path, brain_home, MID_TURN, 5)
+    me, old = "local_99999999-9999-4999-8999-999999999999", "local_88888888-8888-4888-8888-888888888888"
+    real = sessions.load()
+
+    def tree(**up):
+        t = sessions.Tree({h: {"host_id": h, "session": h[6:14], **n} for h, n in {
+            old: {"name": "coordinator-a1", "archived": True},
+            PARENT: {"name": "coordinator-a2", "parent": old, "detached": True, "archived": True, **up},
+            me: {"name": "coordinator-a3", "parent": PARENT, "detached": True}}.items()}, {}, None, {})
+        t.nodes[CHILD] = {**real.nodes[CHILD], "parent_key": PARENT}
+        monkeypatch.setattr(sessions, "load", lambda now=None: t)
+        return t
+    assert childwatch._relieved(tree(), {me}) == {PARENT, old}
+    assert childwatch.resume_line({"host_id": me}).startswith("Stalled children (1): child lot-x")
+    assert childwatch._relieved(tree(archived=False), {me}) == set()   # still at work: its children are its own
+    assert childwatch.resume_line({"host_id": me}) == ""
+    assert childwatch._relieved(tree(name="lot-y"), {me}) == set()     # started by a lot: no succession
+    assert childwatch._relieved(tree(), {CHILD}) == set()              # a lot is not given its siblings

@@ -560,7 +560,11 @@ def send(cfg: Config, msg: Message, *, only: list[str] | None = None, dry_run: b
             "key": msg.key, "title": _mask(msg.heading(), [])}
     why = "" if dry_run else quiet.active(cfg.quiet_hours, now)
     if why and msg.level != quiet.PASS:
-        quiet.hold(msg, now)
+        try:
+            quiet.hold(msg, now)
+        except OSError as exc:   # the caller's other messages, a critical one among them, still leave
+            raise NotifyError(f"held by the quiet, but it cannot be kept for the sum-up: {type(exc).__name__}: "
+                              f"{exc.strerror or 'not written'}") from exc
         _supersede(msg, only, force)   # what waits in the outbox is older: it would be the sum-up's last word
         res.status = "held"
         _audit([{**base, "channel": "", "outcome": "held", "detail": why}], now)

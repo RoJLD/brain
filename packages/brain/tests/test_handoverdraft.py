@@ -11,7 +11,7 @@ import time
 import pytest
 from test_sessions import CHILD, M_CLI, MASTER, _asst, _budget, _family, _prompt, _start, _transcript, app
 
-from brain import budget, cli, config, handoverdraft, runmodes, sessions
+from brain import budget, cli, config, handoverdraft, runmodes, sessions, succession
 
 app = app   # test_sessions' fixture: invented sessions in the desktop app's files
 
@@ -83,18 +83,18 @@ def test_the_draft_names_the_live_children_their_prs_and_waits(chain, tmp_path):
     assert d["chain_log"] == str(chain["log"]) and d["predecessor"] == PRED and d["predecessor_note"] == str(
         chain["pred"])
     live = [c["id"] for c in d["children"] if c["live"]]
-    assert live == [LOT] and len(d["children"]) == 2                     # the ended lot is not live
+    assert live == [LOT, DONE] and len(d["children"]) == 2   # ended, but the app, elsewhere, may resume it
     assert d["prs"] == ["RoJLD/brain#7"] and d["waits"] == [f"{LOT}: the owner's word on the ADR"]
     text = handoverdraft.render(d)
     assert "hand-over at 60 % of the context (the owner's 60 % mandate" in text
     assert f"- -: app {LOT}, transcript s-eeee; unknown; items wi-x; PR RoJLD/brain#7; branch claude/x at 01234567" \
-        in text and DONE not in text
-    assert "- UPDATE 2026-12-14 m: line 11" in text and "line 9" not in text
+        in text and f"app {DONE}, transcript s-ffff; ended" in text
+    assert "\n> - UPDATE 2026-12-14 m: line 11" in text and "line 9" not in text
     assert text.count("TODO(coordinator)") == 3 and "wi-brain-unattended-successor-start" in text
 
 
 def test_brain_handover_draft_prints_it_and_its_json(chain, monkeypatch, capsys):
-    monkeypatch.setattr(sessions, "load", lambda now=None, briefs=True: chain["tree"])
+    monkeypatch.setattr(sessions, "load", lambda now=None, briefs=True, fresh=False: chain["tree"])
     assert cli.main(["handover", "draft", "--id", ME]) == 0
     assert capsys.readouterr().out.startswith(f"# {ME} hands over (draft: brain handover draft)")
     assert cli.main(["handover", "draft", "--id", ME, "--json", "--chain", str(chain["old"])]) == 0
@@ -108,7 +108,7 @@ def test_brain_handover_draft_prints_it_and_its_json(chain, monkeypatch, capsys)
 
 def test_check_reads_the_children_from_the_ledger_where_the_app_runs_elsewhere(chain, monkeypatch, capsys):
     monkeypatch.setattr(sessions, "app_index", lambda cached=True: None)
-    monkeypatch.setattr(sessions, "load", lambda now=None, briefs=True: chain["tree"])
+    monkeypatch.setattr(sessions, "load", lambda now=None, briefs=True, fresh=False: chain["tree"])
     assert cli.main(["handover", "check", "--id", ME]) == 2   # the guard's conditions cannot be read here
     out = capsys.readouterr().out
     assert "conditions   unknown here: the desktop app's session files are not on this machine" in out
@@ -130,7 +130,7 @@ def test_a_remote_check_never_reads_an_ended_child_as_archived(chain, monkeypatc
     tree.nodes[succ] = {"session": "s-9999", "host_id": succ, "parent_key": ME, "source": "ledger"}
     tree.children[ME].append(succ)
     monkeypatch.setattr(sessions, "app_index", lambda cached=True: None)
-    monkeypatch.setattr(sessions, "load", lambda now=None, briefs=True: tree)
+    monkeypatch.setattr(sessions, "load", lambda now=None, briefs=True, fresh=False: tree)
     assert cli.main(["handover", "check", "--id", succ, "--json"]) == 2
     r = json.loads(capsys.readouterr().out)
     by = {c["id"]: c for c in r["parent_children"]}
@@ -187,3 +187,100 @@ def test_the_70_step_still_counts_the_room_below_a_later_threshold(app, tmp_path
     text = _budget(t)
     assert "Room before 80 %: about 3 more child(ren) at 22k each" in text
     assert "Past the hand-over threshold" not in text
+
+
+# --- the chain of a detached coordinator, the log kept, the children's true state ---
+
+def _app_tree(*rows, ends=None):
+    """A tree of the app's own files: (host, its parent, its keys)."""
+    return sessions.Tree({h: {"host_id": h, "session": f"s-{h[6:10]}", **({"parent": p} if p else {}), **more}
+                          for h, p, more in rows}, {}, None, ends)
+
+
+def test_a_coordinator_detached_at_its_hand_over_still_has_its_chain(chain, tmp_path):
+    tree = _app_tree((MID, "", {}), (PRED, MID, {"detached": True}), (ME, PRED, {"detached": True}))
+    assert handoverdraft.ancestors(tree, ME) == [PRED, MID]
+    d = handoverdraft.draft(ME, tree=tree, cfg=config.Config(None, tmp_path, {}))
+    assert d["predecessor"] == PRED and d["predecessor_note"] == str(chain["pred"])
+    assert d["chain_log"] == str(chain["log"]) and len(d["updates"]) == handoverdraft.UPDATES
+
+
+def test_a_predecessor_the_app_forgot_is_still_named_and_a_loop_is_cut():
+    assert handoverdraft._who(_app_tree((ME, PRED, {"detached": True})), ME)[1] == PRED
+    assert handoverdraft.ancestors(_app_tree((ME, PRED, {"detached": True})), ME) == []
+    assert handoverdraft.ancestors(_app_tree((ME, PRED, {"detached": True}), (PRED, ME, {})), ME) == [PRED]
+
+
+def test_a_draft_written_as_the_note_neither_replaces_the_log_nor_passes_for_it(brain_home, tmp_path):
+    """The session's note of the day is the chain log: the draft that copies its last lines goes beside it."""
+    now = time.time()
+    lines = "".join(f"- UPDATE 2026-12-14 m: line {i}\n" for i in range(12))
+    log = succession.write_note(lines, host=ME, name="coordinator-x", now=now - 60)
+    tree = _app_tree((ME, "", {}))
+    body = handoverdraft.render(handoverdraft.draft(ME, tree=tree, cfg=config.Config(None, tmp_path, {})))
+    note = succession.write_note(body, host=ME, name="coordinator-x", now=now)
+    assert note.name == f"{log.stem}-2.md" and log.read_text(encoding="utf-8").count("\n- UPDATE ") == 12
+    assert "line 11" in note.read_text(encoding="utf-8") and handoverdraft.updates(note) == []
+    notes = handoverdraft._first_ids(brain_home / "handover")
+    assert notes[ME] == [note, log] and handoverdraft.chain_log(tree, ME, notes) == log
+    assert succession.write_note(body, host=ME, name="coordinator-x", now=now) == note   # its own copy: replaced
+    whole = succession.write_note(lines + "- UPDATE 2026-12-14 m: line 12\n", host=ME, name="coordinator-x", now=now)
+    assert whole == log   # every line of the log is in it: the log, written on
+
+
+def test_a_question_answered_since_the_report_no_longer_waits(chain, monkeypatch):
+    monkeypatch.setattr(sessions, "state_of", lambda n, ends=None, now=None: "running")
+    assert [c["waits"] for c in handoverdraft.child_rows(chain["tree"], ME)] == ["", ""]
+    monkeypatch.setattr(sessions, "state_of", lambda n, ends=None, now=None: "idle")
+    assert [c["waits"] for c in handoverdraft.child_rows(chain["tree"], ME)] == ["the owner's word on the ADR", ""]
+
+
+def test_an_ended_childs_pr_and_question_are_in_the_draft_of_a_remote_host_only(chain, tmp_path):
+    sessions.write_report("s-ffff", {"v": 1, "session": "s-ffff", "turn": "idle", "blocked": True, "waits_on": "a word",
+                                     "prs": [{"repo": "RoJLD/brain", "number": 9}]})
+    cfg = config.Config(None, tmp_path, {})
+    d = handoverdraft.draft(ME, tree=chain["tree"], cfg=cfg)
+    assert "RoJLD/brain#9" in d["prs"] and f"{DONE}: a word" in d["waits"]
+    chain["tree"].app_seen = True   # the app is here and does not know it: its end closed it
+    d = handoverdraft.draft(ME, tree=chain["tree"], cfg=cfg)
+    assert d["prs"] == ["RoJLD/brain#7"] and [c["id"] for c in d["children"] if c["live"]] == [LOT]
+
+
+def test_a_fresh_tree_scans_the_transcripts_again_only_where_the_app_is_elsewhere(monkeypatch):
+    from brain import usage
+    asked = []
+    monkeypatch.setattr(usage, "fresh_rows", lambda since=0.0: asked.append(since) or {})
+    monkeypatch.setattr(sessions, "app_index", lambda cached=True: None)
+    sessions.load(1_000_000.0)
+    assert asked == []
+    sessions.load(1_000_000.0, fresh=True)
+    assert asked == [1_000_000.0 - sessions.FRESH_S]
+    monkeypatch.setattr(sessions, "app_index", lambda cached=True: {})
+    sessions.load(1_000_000.0, fresh=True)
+    assert len(asked) == 1
+
+
+def test_a_lot_that_started_one_child_is_not_told_to_hand_over(app, tmp_path, brain_home, monkeypatch):
+    """Started by another session and no coordinator by name: the master's steps, never the 60 % hand-over."""
+    _family(app)
+    app(LOT, "eeeeeeee-0000-4000-8000-000000000009", parent=CHILD, name="f1-sub", title="A piece")
+    c_cli = sessions.app_meta(CHILD)["session"]
+    monkeypatch.setenv(sessions.HOST_ENV, CHILD)
+    t = _transcript(tmp_path, c_cli, _prompt("Do the lot."), _asst("m1", 620_000, _start(1)))
+    assert "Hand-over threshold" not in _budget(t, c_cli)
+    state = json.loads((brain_home / "budget" / f"{c_cli}.json").read_text(encoding="utf-8"))
+    assert state["handover_pct"] is None and budget.steps_of(state, "context") == budget.MASTER_STEPS
+    for me, lot in (({"parent": MASTER, "name": "coordinator-b2"}, False), ({"parent": MASTER, "name": "f1"}, True),
+                    ({"name": "x"}, False), ({}, False)):   # the owner's own session; one with no app file here
+        monkeypatch.setattr(sessions, "app_meta", lambda h, me=me: me)
+        assert budget._lot({"host_id": CHILD}) is lot, me
+
+
+def test_the_masters_watch_counts_an_ended_child_where_the_app_is_elsewhere(monkeypatch):
+    monkeypatch.setattr(sessions, "app_index", lambda cached=True: None)
+    monkeypatch.setattr(sessions, "ledger_events", lambda now=None: (
+        {"s-m": {"session": "s-m", "host_id": ME}, "s-k": {"session": "s-k", "host_id": LOT, "parent": ME}},
+        {"s-k": "2026-12-14T11:00:00Z"}))
+    assert [k["live"] for k in budget.children({"host_id": ME})] == [True]
+    monkeypatch.setattr(sessions, "app_index", lambda cached=True: {})
+    assert [k["live"] for k in budget.children({"host_id": ME})] == [False]

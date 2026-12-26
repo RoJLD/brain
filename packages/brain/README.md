@@ -1857,6 +1857,7 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   `--offline`), no commit neither pushed nor in the default branch, and merged (a PR merged, or the default branch
   holds its tip) or kept on purpose (`--keep`). A repo's default branch and its main checkout's never count. « ready to archive » (exit 0) lists what to remove (`git worktree remove`, `git branch -d`, the scratch
   folders `--scratch` names, `{lot}` the lot's name), else what is left (exit 1); 2 when the session is not found.
+  A worktree the night's queue names stays, with its branch, and is said.
   Nothing is removed or archived: the archive stays the app's tool, the coordinator's, under the owner's standing
   permission once the work is merged and verified, and never for a session that is running.
 - **`brain collisions [--all] [--frontier] [--stale] [--json]`**: the files each open branch and worktree changes,
@@ -1981,7 +1982,8 @@ to a fresh master and drain yours (ask the owner nothing new, touch no other mas
 hand-over note listing the live children with both ids, items and their state now (read from their transcripts); at
 90 %: drain only, compact only once no child is alive. A master also gets its hand-over threshold as a step of its
 own (wi-brain-coordinator-auto-handover): the run mode's `handover_at` once config.json sets one, else the owner's
-60 % mandate (`brain.handoverdraft.threshold`, read once per master); said once, it points to `brain handover draft`
+60 % mandate (`brain.handoverdraft.threshold`, read once per master), unless it is a lot that started a session (another
+session started it, and its name says no coordinator: its own budget's steps hold); said once, it points to `brain handover draft`
 and to proposing the successor as a card (the app starts a session only in a turn the owner typed). Past that
 threshold, the 70 % step no longer counts the room for more children: it says to start no new child, hand over and
 drain. Each step gives
@@ -2006,7 +2008,8 @@ is pruned (14 days), by design: those children still spend; the governor reminds
 a child whose process died, hung (a full `/tmp`), or whose turn ended on a usage refusal sends none: lots have stalled
 for a day and more with their commits unpushed, found only the next morning. `brain alerts` and `brain status`
 (source `child`, key `child:<id>`, carried by the brain's own project, probed, never with `--quick`) and the
-coordinator's own `brain resume` (its last section: « Stalled children ») name each child that is not archived, has
+coordinator's own `brain resume` (its last section: « Stalled children », those of the archived coordinators it took over
+from included) name each child that is not archived, has
 been silent 3 hours or more and at most 7 days, waits on no one (no question pending, no wrap-up marked blocked: the
 owner's queue shows those) and holds unfinished work: modified or untracked files in its folder (the app's worktree,
 else the folder its transcript last ran in, else its SessionStart's), commits on no remote branch (`git rev-list HEAD
@@ -2045,8 +2048,10 @@ those conditions before the calls, at zero token, from the files the guard reads
   wi-brain-coordinator-auto-handover): the note's body drafted, never a blank, to complete and pass to `brain handover
   write --from FILE`: the run mode and the hand-over threshold, the context now (the budget watch's state); the chain
   log (of the notes the session and its ancestors wrote, the last written holding `- UPDATE` lines; `--chain` names
-  another) and its last N UPDATE lines (default 8), the predecessor's own note; the live children with both ids, their
-  state, items, PRs, branch and what each waits on (their reports), the stalled ones (`brain.childwatch`), the PRs the
+  another) and its last N UPDATE lines (default 8), quoted (`> - UPDATE`) so that the note is never taken for the log, the
+  predecessor's own note (a coordinator the app detached at its hand-over still has one); the live children (where the
+  app runs on another machine, an ended one too: it may be resumed) with both ids, their
+  state, items, PRs, branch and what each still waits on (their reports), the stalled ones (`brain.childwatch`), the PRs the
   reports name and what waits on the owner; then `TODO(coordinator)` sections (the mandate carried over, what else
   waits on the owner, what is left). It reads the session tree (the app's files, else the ledger's SessionStart events
   and the briefs), so it drafts on a host whose app runs on another machine too. The successor is then proposed as a
