@@ -22,8 +22,8 @@ removed it an hour ago; brain close alone drops the rule, for the PR's own). Wit
 holds a folder cannot be told, and nothing is swept; but on Windows (wi-brain-tidy-residues) a session's folder goes
 once the desktop app says that session is archived, or when it holds no file, if no running session's record names it
 and no process has anything of it open at the time (brain.keepsheld). ``<temp root>/s/<12 digits>``, the short scratch
-folder Claude Code also makes there, names no session: it goes only without a file. Never a symbolic link followed,
-never a folder outside the three roots.
+folder Claude Code also makes there, names no session and is not looked at. Never a symbolic link followed, never a
+folder outside the three roots.
 
 A live session with no child process (a plain ``claude``) is known by Claude Code's own record of its running
 processes, ``<config>/sessions/<pid>.json`` (``sessionId``, ``cwd``), while that pid runs; a Claude Code process
@@ -61,7 +61,6 @@ from . import keeps, keepsheld, tempfull
 IDLE_HOURS = 48
 SWAP_FULL_PCT = 95     # brain doctor warns when this share of the swap is in use
 SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-SHORT_ID = re.compile(r"^[0-9]{12}$")   # a short scratch folder, <temp root>/s/<it>
 PROC = "/proc"
 PYTEST_RUN = re.compile(r"^pytest-[0-9]+$")   # pytest's numbered run folder; never pytest-current, its link
 SHARED_TEMPS = ("/tmp", "/var/tmp")           # the system's shared temp folders (a RAM tmpfs on some machines)
@@ -448,7 +447,7 @@ def _judge(kind: str, path: str, h: Holds, now: float, idle: bool, live: str = "
 def _session_sweep(slug_name: str, sid: str, path: str, h: Holds, now: float, idle: bool, state) -> Sweep:
     # two folders may share a slug (wt-1, wt.1): at a close, a session whose own folder is there keeps the idle rule
     ended = h.readable or _app_archived(sid, state)   # without a process table, a session is over by the app's word alone
-    return _judge("session", path, h, now, idle or os.path.isdir(session_cwd(slug_name, sid)), _app_live(sid, state),
+    return _judge("session", path, h, now, idle or not ended or os.path.isdir(session_cwd(slug_name, sid)), _app_live(sid, state),
                   "" if ended else "its session is not known to be closed")
 
 
@@ -456,13 +455,6 @@ def _app_archived(sid: str, state) -> bool:
     """Whether the desktop app knows the Claude Code session ``sid``, and as archived."""
     host = state.cli.get(sid) if state else None
     return bool(host and host in state.sessions and state.sessions[host]["archived"])
-
-
-def short_folders() -> list[str]:
-    """The short scratch folders, ``<temp root>/s/<12 digits>``."""
-    tops = [os.path.join(str(r), "s") for r in temp_roots()]
-    return [os.path.join(top, n) for top in tops if not keeps.folder_link(top) for n in sorted(_list(top))
-            if SHORT_ID.match(n) and os.path.isdir(os.path.join(top, n))]
 
 
 def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs: set[str] | None = None,
@@ -480,8 +472,6 @@ def plan(*, now: float | None = None, h: Holds | None = None, state=None, slugs:
         if (lots is None or name in lots) and name != PYTEST_LOT and os.path.isdir(path):
             out.append(_judge("lot", path, h, now, idle))
     if slugs is None and lots is None:   # brain tidy's whole plan; a PR's own (brain close) has no pytest run
-        out += [_judge("session", path, h, now, True, unless="a scratch folder that names no session")
-                for path in short_folders()]
         out += pytest_runs(h, now)
     return out
 

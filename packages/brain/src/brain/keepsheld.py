@@ -37,7 +37,7 @@ def busy(folder: str) -> str:
                 continue
             if deep:
                 stack.append(e.path)
-            elif _held(e.path, DELETE) or e.name.lower().endswith(PROGRAMS) and _held(e.path, DELETE | WRITE):
+            elif _held(e.path, DELETE) or e.name.lower().endswith(PROGRAMS) and _runs(e.path):
                 return f"{e.path} is open{_named(e.path)}"
     return ""
 
@@ -45,6 +45,12 @@ def busy(folder: str) -> str:
 def _folder(e: os.DirEntry) -> bool:
     """A folder that is no junction or other link."""
     return e.is_dir(follow_symlinks=False) and not getattr(e.stat(follow_symlinks=False), "st_reparse_tag", 0)
+
+
+def _runs(path: str) -> bool:
+    """Whether a process runs the program ``path``; of a read-only one, which refuses a write as such, the Restart
+    Manager is asked."""
+    return _held(path, DELETE | WRITE) or not os.access(path, os.W_OK) and bool(_named(path))
 
 
 def _held(path: str, access: int) -> bool:

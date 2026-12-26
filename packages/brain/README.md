@@ -2596,7 +2596,9 @@ runs are judged one by one (below). Never a symbolic link followed. Either stays
 The folders are judged before any worktree goes, and `--apply` removes no other; it looks again just before each removal,
 at who holds the folder, at what it holds and at what was written since. Two passes at once are no failure: what the other
 one removed is said `gone`, and a removal that starts again, a file gone under its feet, looks again first. `brain tidy --json` lists the same folders, removed and kept, as the last entry of its list (`"name": "temp
-folders"`, a step per folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none).
+folders"`, a step per folder, its `kind` `session`, `lot` or `pytest`; no entry when there is none). In a repo's entry, a
+step's `kind` is `worktree`, `branch`, `prune`, `orphan` (a folder git no longer knows) or `maintenance` (loose objects to
+pack).
 
 `brain close --write` sweeps the PR's own (above): its removed worktrees' session folders with no idle rule, its
 lot's copy by the idle rule. `brain review stamp --pr N` sweeps the review's, `~/.cache/brain-tmp/review-<N>/<owner>-<repo>`, at once
@@ -2675,12 +2677,17 @@ checkout>/.claude/worktrees/` that git does not list is judged, and beside the m
 lie, only one whose `.git` file names a record of this repository. It goes when nothing in it can be missed:
 
 - it holds no file (a removal stopped part-way often leaves hundreds of empty folders and links); or
-- the default branch's history holds every file in it, by its content (line endings aside), or a command rebuilds it (the
-  table above). A change not committed, or committed on a branch not merged, is in no merged commit: it keeps the
-  folder, and the plan names it. Which branch the folder was on is not asked: its record said it, and is gone.
+- one commit of the default branch's history accounts for every file in it: it tracks the file, at that path and with that
+  content (line endings aside), or its `.gitignore` files ignore it and a command rebuilds it (the table above; of a virtual
+  environment, only what `venv` and the installed packages' own lists say is theirs). A change not committed, or
+  committed on a branch not merged, fits no merged commit, a file put back to an older version or renamed neither: the
+  folder stays, and the plan names the files.
+
+Which branch the folder was on is not asked: its record said it, and is gone. For the same reason a file deleted in it by
+hand is not told from one the removal had already deleted: it keeps nothing.
 
 Nothing may have been written in it for 24 h, and no open session, lot of the night or process may be in it. A folder
-that holds a `.git` further down, or that cannot be read whole, stays. The files are deleted one by one, each unchanged
+that holds a `.git` further down, or that cannot be read whole, stays. The files are deleted one by one, the rebuilt ones too, each unchanged
 since it was judged, and the folders by `rmdir`: a file that comes meanwhile stays. A link in it is unlinked, never followed.
 
 **On Windows, who holds a folder.** There is no `/proc` there, so tidy opens each entry of a folder for deletion and closes
@@ -2691,7 +2698,7 @@ who has a file open, not who stands in a folder). With that, a Claude Code sessi
 (`%TEMP%\claude\<name>\<session id>`) goes, idle for 48 h, once the desktop app says its session is archived, or when it
 holds no file (those are counted in the plan and the log, not named). One of a session the app does not know stays while
 it holds a file: nothing says that session is closed. The short
-scratch folders beside them (`%TEMP%\claude\s\<12 digits>`) name no session, and go only without a file.
+scratch folders beside them (`%TEMP%\claude\s\<12 digits>`) name no session, and are not looked at.
 
 **Loose objects.** The desktop app runs git with `gc.auto=0`, so nothing packs what its sessions write. From 1,000 loose
 objects, `--apply` runs `git maintenance run --task=loose-objects`: it packs them, and its next run deletes the loose

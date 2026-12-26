@@ -8,21 +8,25 @@ repository. One git lists, a repository of its own and another repository's work
 One goes when nothing in it can be missed, with no word of a branch, which went with the record:
 
 - it holds no file (a removal stopped by a link into a package store leaves hundreds of empty folders); or
-- every file in it is one the default branch's history holds, by its content (its line endings aside), or one a command
-  rebuilds (brain.keeps.lost): work not committed, or committed on a branch not merged, is by that very fact in no
-  merged commit;
+- one commit of the default branch's history accounts for every file in it (:func:`walk`): it tracks the file, at that
+  path and with that content (its line endings aside), or it ignores the file and a command rebuilds it. Each file
+  found in some commit would not do: one put back to an older version, or renamed, is a change. What the commit
+  tracks and the folder lacks is no reason to keep it: that is what a removal stopped part-way leaves, and a file
+  deleted by hand looks the same;
 
 and nothing was written in it in brain.tidy's RECENT_HOURS, no open session, lot of the night or process is in it.
-:func:`clear` deletes file by file those :func:`walk` proved, each unchanged since, and folders by ``rmdir``, which
-refuses one that holds anything: a file that comes meanwhile stays. In doubt the folder is kept, its reason said.
+:func:`clear` deletes file by file those proved, each unchanged since, and folders by ``rmdir``, which refuses one that
+holds anything: a file that comes meanwhile stays. In doubt the folder is kept, its reason said.
 """
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import os
-import shutil
 import stat
+import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +35,10 @@ from . import gittrust, keeps, keepsheld, tidy
 
 BIG = 64 * 2**20   # a file over this is compared as it is, its line endings with it
 READ = 2**20
+NAMED = 50    # of how many files that keep a folder it is asked whether a commit has them alone
+ROUNDS = 40   # how many commits' trees are read whole for one folder: past it, it is kept
+# what venv and its kin write in an environment's folder of programs, beside what its packages list
+ENV_PROGRAMS = ("activate", "deactivate", "python", "pydoc", "pip")
 
 
 @dataclass
@@ -38,9 +46,66 @@ class Found:
     """What a folder holds, as :func:`walk` proved it: all of it may go when ``why`` is ''."""
     why: str = ""
     files: dict[str, tuple[int, int]] = field(default_factory=dict)   # a file to delete -> (its date, its size)
-    rebuilt: list[str] = field(default_factory=list)   # folders a command makes again, deleted whole
     links: list[str] = field(default_factory=list)     # the links to folders in it, removed first, never followed
     folders: list[str] = field(default_factory=list)   # the others, each before those in it
+
+
+class History:
+    """The commits the default branch holds (``refs``), asked of git once each. brain.tidy.NoAnswer when it does not
+    say."""
+
+    def __init__(self, repo, refs: list[str]):
+        self.repo, self.refs = str(repo), refs
+        self._commits: list[str] = []
+        self._trees: dict[str, dict[str, str]] = {}
+
+    def _git(self, *args: str, given: bytes = b"", codes: tuple[int, ...] = (0,)) -> bytes:
+        try:
+            r = subprocess.run(["git", "-C", self.repo, *args], input=given, capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise tidy.NoAnswer(str(exc)) from None
+        if r.returncode not in codes:
+            raise tidy.NoAnswer(r.stderr.decode("utf-8", "replace").strip()[-200:])
+        return r.stdout
+
+    def commits(self) -> list[str]:
+        """The newest first."""
+        if not self._commits:
+            self._commits = self._git("rev-list", *self.refs, "--").decode().split()
+            if not self._commits:
+                raise tidy.NoAnswer("no commit")
+        return self._commits
+
+    def tree(self, commit: str) -> dict[str, str]:
+        """{path: the id of its content} of all that ``commit`` tracks."""
+        if commit not in self._trees:
+            rows = (x.partition(b"\t") for x in self._git("ls-tree", "-r", "-z", commit).split(b"\0") if x)
+            self._trees[commit] = {os.fsdecode(name): meta.split()[2].decode() for meta, _, name in rows}
+        return self._trees[commit]
+
+    def at(self, commits: list[str], path: str) -> list[str]:
+        """The id ``path`` has in each of ``commits``, '' where it is not."""
+        given = b"".join(c.encode() + b":" + os.fsencode(path) + b"\n" for c in commits)
+        rows = self._git("cat-file", "--batch-check=%(objectname)", given=given).split(b"\n")[:-1]
+        if len(rows) != len(commits):
+            raise tidy.NoAnswer("git cat-file answered short")
+        return ["" if x.endswith(b" missing") else x.decode("ascii", "replace") for x in rows]
+
+    def ignored(self, commit: str, paths: list[str]) -> set[str]:
+        """Those of ``paths`` that the ``.gitignore`` files of ``commit``, or the owner's own rules, ignore. Asked in a
+        folder that holds these alone: the orphan's own may be gone, or not merged."""
+        if not paths:
+            return set()
+        with tempfile.TemporaryDirectory(prefix="brain-tidy-") as top:
+            for name, sha in self.tree(commit).items():
+                if name.rpartition("/")[2] == ".gitignore":
+                    f = Path(top, name)
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_bytes(self._git("cat-file", "blob", sha))
+            out = self._git(f"--work-tree={top}", "-C", top, f"--git-dir={_common(self.repo)}", "check-ignore",
+                            "--no-index", "-z", "--stdin", given=b"".join(os.fsencode(x) + b"\0" for x in paths),
+                            codes=(0, 1))   # 1: none is
+        return {os.fsdecode(x) for x in out.split(b"\0") if x}
 
 
 def candidates(repo: Path, main: Path, common: str) -> list[str]:
@@ -73,14 +138,8 @@ def _real(path) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
-def merged_blobs(repo, refs: list[str]) -> set[str]:
-    """The id of every object the history of ``refs`` holds. brain.tidy.NoAnswer when git does not say."""
-    return {line.partition(" ")[0] for line in tidy._ask(repo, "rev-list", "--objects", *refs).splitlines()}
-
-
-def judge(path: str, common: str, blobs, state: list, now: float, cwd: str) -> tuple[Found, bool, str]:
-    """(what it holds, whether it goes, why). ``blobs()`` gives :func:`merged_blobs`, asked only for a folder that holds
-    a file; ``state``: the app's state, one slot (brain.tidy.plan_repo)."""
+def judge(path: str, common: str, history: History, state: list, now: float, cwd: str) -> tuple[Found, bool, str]:
+    """(what it holds, whether it goes, why). ``state``: the app's state, one slot (brain.tidy.plan_repo)."""
     why = _used(path, state, cwd) or _stamp(path, common)
     if why:
         return Found(), False, why
@@ -93,12 +152,12 @@ def judge(path: str, common: str, blobs, state: list, now: float, cwd: str) -> t
     if away:
         return Found(), False, f"it cannot be read whole: {keeps.few(away)}"
     try:
-        found = walk(path, blobs() if seen.files else set())
+        found = walk(path, history)
     except tidy.NoAnswer:
         return Found(), False, tidy.SILENT
     if found.why:
         return found, False, found.why
-    what = "every file in it is merged or rebuilt" if found.files or found.rebuilt else "no file in it"
+    what = "every file in it is merged or rebuilt" if found.files else "no file in it"
     return found, True, f"git does not know it, {what}, idle {tidy._ago(seen.newest, now)}"
 
 
@@ -144,12 +203,15 @@ def _stamp(path: str, common: str) -> str:
     return "its record is there, though git does not list it: git worktree repair, maybe" if os.path.lexists(admin) else ""
 
 
-def walk(path: str, blobs: set[str]) -> Found:
-    """Everything in ``path``, each file proven to be in ``blobs`` or rebuilt by a command, else named in ``why``."""
-    out, mine, stack = Found(links=tidy.dir_links(path)), [], [path]
-    links = set(out.links)
+def walk(path: str, history: History) -> Found:
+    """Everything in ``path``, its files accounted for by one commit of ``history`` (:func:`_proof`), else ``why`` names
+    those that no commit accounts for with the others. Its own ``.git`` file, of a record that is gone, says nothing."""
+    out = Found(links=tidy.dir_links(path))
+    links, stack, files = set(out.links), [(path, "")], {}
+    rebuilt: set[str] = set()   # what a command makes again, should git ignore it
+    app: set[str] = set()       # the Claude app's own, whether git ignores it or not
     while stack:
-        d = stack.pop()
+        d, tool = stack.pop()
         if d != path:
             out.folders.append(d)
         try:
@@ -164,34 +226,133 @@ def walk(path: str, blobs: set[str]) -> Found:
                 return Found(f"a git repository or worktree is in it: {rel}")
             try:
                 if e.is_dir(follow_symlinks=False):
-                    # one that holds a link is taken apart entry by entry, never deleted whole
-                    whole = _made(e) and not any(x.startswith(e.path + os.sep) for x in out.links)
-                    (out.rebuilt if whole and not keeps.lost(path, rel + "/") else stack).append(e.path)
+                    stack.append((e.path, tool or _made(path, rel, e)))
                     continue
                 st = os.lstat(e.path)   # before it is read: a change after shows (scandir's may be an older one)
-                known = (e.name == ".git" or not keeps.lost(path, rel) or tidy._app_own(path, rel)
-                         or not blobs.isdisjoint(_ids(e.path, st, blobs)))
-            except OSError:
-                known = False
-            if known:
-                out.files[e.path] = (st.st_mtime_ns, st.st_size)
-            else:
-                mine.append(rel)
-    if mine:
-        out.why = f"it holds {len(mine)} file(s) no merged commit has: {keeps.few(sorted(mine))}"
+            except OSError as exc:
+                return Found(f"it cannot be read whole: {exc}")
+            out.files[e.path] = (st.st_mtime_ns, st.st_size)
+            if e.name == ".git":
+                continue
+            files[rel] = (e.path, st)
+            if tidy._app_own(path, rel):
+                app.add(rel)
+            elif tool in (WHOLE, "") and (tool or not keeps.lost(path, rel)):
+                rebuilt.add(rel)
+            elif tool not in (WHOLE, "", MIXED) and _packaged(tool, e, st):
+                rebuilt.add(rel)
+    # the .git file last: a removal that stops leaves the folder known as this repository's
+    stamp = os.path.join(path, ".git")
+    if stamp in out.files:
+        out.files[stamp] = out.files.pop(stamp)
+    if files:
+        out.why = _proof(files, rebuilt, app, history)
     return out
 
 
-def _made(e: os.DirEntry) -> bool:
-    """Whether a tool makes that folder whole (brain.keeps.lost then says what in it the tool did not make)."""
-    return (e.name in keeps.TOOL_CACHES or e.name in keeps.TOOL_FOLDERS or e.name.endswith(".egg-info")
-            or os.path.isfile(os.path.join(e.path, "pyvenv.cfg")))
+WHOLE, MIXED = "whole", "mixed"   # a tool's folder: all its own; with something in it the tool did not make
 
 
-def _ids(path: str, st: os.stat_result, blobs: set[str]) -> set[str]:
+def _made(path: str, rel: str, e: os.DirEntry) -> str:
+    """What a tool made of the folder ``e``: WHOLE, MIXED, a virtual environment's path (its files are then told one by
+    one, :func:`_packaged`), or '' for a folder no tool made."""
+    if os.path.isfile(os.path.join(e.path, "pyvenv.cfg")):
+        return e.path
+    if e.name not in keeps.TOOL_CACHES and e.name not in keeps.TOOL_FOLDERS and not e.name.endswith(".egg-info"):
+        return ""
+    return MIXED if keeps.lost(path, rel + "/") else WHOLE
+
+
+def _packaged(env: str, e: os.DirEntry, st: os.stat_result) -> bool:
+    """Whether a file of the virtual environment ``env`` is recognisably its own: what venv writes, a file that a
+    package installed there lists, of the size it lists, or Python's compiled copy of one."""
+    rel = os.path.relpath(e.path, env).replace(os.sep, "/")
+    top, _, rest = rel.partition("/")
+    if not rest:
+        return rel.lower() in keeps.ENV_TOP
+    if keeps.is_data(e.name) and e.name.lower() != "cacert.pem":
+        return False
+    if top.lower() in ("bin", "scripts") and "/" not in rest and rest.lower().startswith(ENV_PROGRAMS):
+        return True
+    if rel.endswith(keeps.CACHE_ENDS):
+        folder, _, name = rel.rpartition("/")
+        source = f"{folder.removesuffix('__pycache__')}{name.partition('.')[0]}.py"
+        return folder.endswith("__pycache__") and source in _listed(env)
+    size = _listed(env).get(rel)
+    return size is not None and size in ("", str(st.st_size))
+
+
+_LISTED: dict[str, tuple[float, dict[str, str]]] = {}
+
+
+def _listed(env: str) -> dict[str, str]:
+    """{file: its size, '' when it is not given} that the packages installed in ``env`` list in their ``RECORD``."""
+    if env in _LISTED and time.monotonic() - _LISTED[env][0] < 60:
+        return _LISTED[env][1]
+    out: dict[str, str] = {}
+    sites = [Path(env, "Lib", "site-packages"), *Path(env).glob("lib*/python*/site-packages")]
+    for record in (r for site in sites for r in site.glob("*.dist-info/RECORD")):
+        try:
+            rows = list(csv.reader(record.read_text(encoding="utf-8").splitlines()))
+        except (OSError, ValueError, csv.Error):
+            continue
+        base = os.path.relpath(record.parent.parent, env)
+        for row in rows:
+            if row:
+                size = row[2] if len(row) > 2 else ""
+                out[os.path.normpath(os.path.join(base, row[0])).replace(os.sep, "/")] = size
+    _LISTED[env] = (time.monotonic(), out)
+    return out
+
+
+def _proof(files: dict, rebuilt: set[str], app: set[str], history: History) -> str:
+    """'' when one commit accounts for all ``files`` ({path: (where, its stat)}), else what keeps them: each tracked by it
+    with that content, or not tracked and rebuilt while it ignores them, or the app's own.
+
+    The newest commit is tried first; the files it does not account for then leave only the commits that do, and so on:
+    few trees are read whole. A file no commit is left for is named."""
+    if any("\n" in rel for rel in files):
+        return "a file's name holds a line break"
+    new = hashlib.sha256 if len(history.commits()[0]) == 64 else hashlib.sha1
+    ids: dict[str, set[str]] = {}
+
+    def same(rel: str, sha: str) -> bool:
+        if rel not in ids:
+            try:
+                ids[rel] = _ids(*files[rel], new)
+            except OSError:
+                ids[rel] = set()
+        return sha in ids[rel]
+
+    def fits(rel: str, sha: str) -> bool:   # sha '': the commit does not track it
+        return same(rel, sha) if sha else rel in app or rel in rebuilt and rel not in tracked
+    left, tracked = history.commits(), set()   # tracked: rebuilt, but the commit it was asked of does not ignore it
+    near: list[str] = []   # what the closest commit read does not account for
+    for _ in range(ROUNDS):
+        commit = left[0]
+        tree = history.tree(commit)
+        wrong = [r for r in files if not fits(r, tree.get(r, ""))]
+        if not wrong:
+            loose = [r for r in files if r not in tree and r not in app]
+            seen = history.ignored(commit, loose)
+            wrong = [r for r in loose if r not in seen]
+            if not wrong:
+                return ""
+            tracked.update(wrong)
+        near = sorted(wrong) if not near or len(wrong) < len(near) else near
+        for rel in sorted(wrong):
+            left = [c for c, sha in zip(left, history.at(left, rel)) if fits(rel, sha)]
+            if not left:
+                every = history.commits()
+                alone = [r for r in near[:NAMED] if not any(fits(r, sha) for sha in history.at(every, r))]
+                return (f"it holds {len(alone or near)} file(s) no {'' if alone else 'one '}merged commit has"
+                        f"{'' if alone else ' with the rest of it'}: {keeps.few(alone or near)}")
+    return "no merged commit was found that has all its files"
+
+
+def _ids(path: str, st: os.stat_result, new) -> set[str]:
     """The ids git would give the file: as it is, and with its line endings made LF; a symbolic link's, of its target's
     name. No git is asked: a filter the folder's own .gitattributes names is never run."""
-    new = hashlib.sha256 if len(next(iter(blobs), "")) == 64 else hashlib.sha1
     if stat.S_ISLNK(st.st_mode):
         texts = [os.fsencode(os.readlink(path))]
     elif not stat.S_ISREG(st.st_mode):
@@ -220,8 +381,6 @@ def clear(path: str, found: Found) -> str:
             if (st.st_mtime_ns, st.st_size) != was:
                 return f"{f} changed since it was looked at"
             _delete(os.unlink, f)
-        for d in found.rebuilt:
-            shutil.rmtree(d)
         for d in [*reversed(found.folders), path]:
             _delete(os.rmdir, d)
     except OSError as exc:
@@ -244,16 +403,10 @@ def _common(repo) -> str:
 
 def plan(repo: Path, main: Path, refs: list[str], state: list, now: float, cwd: str) -> list[tidy.Step]:
     """A step per folder of ``repo``'s that git no longer knows."""
-    common = _common(repo)
-    got: list[set[str]] = []
-
-    def blobs() -> set[str]:   # read once, and only when a folder holds a file
-        if not got:
-            got.append(merged_blobs(repo, refs))
-        return got[0]
+    common, history = _common(repo), History(repo, refs)
     out = []
     for path in candidates(repo, main, common):
-        found, goes, why = judge(path, common, blobs, state, now, cwd)
+        found, goes, why = judge(path, common, history, state, now, cwd)
         out.append(tidy.Step("orphan", path, goes, why, links=found.links if goes else []))
     return out
 
@@ -267,7 +420,7 @@ def remove(repo, path: str, refs: list[str]) -> str:
         known = {_real(w.path) for w in tidy.worktrees(repo)}
         if not known or _real(path) in known or keeps.folder_link(path):
             return f"kept {path}: git knows it now, or cannot tell"
-        found, goes, why = judge(path, _common(repo), lambda: merged_blobs(repo, refs), [], time.time(), os.getcwd())
+        found, goes, why = judge(path, _common(repo), History(repo, refs), [], time.time(), os.getcwd())
     except tidy.NoAnswer:
         return f"kept {path}: {tidy.SILENT}"
     why = keepsheld.busy(path) if goes else why

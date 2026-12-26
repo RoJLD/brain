@@ -390,8 +390,9 @@ def app_state() -> AppState:
         if isinstance(data, dict) and data.get("sessionId"):
             st.sessions[str(data["sessionId"])] = {"cwd": _norm(data.get("cwd") or ""),
                                                    "archived": bool(data.get("isArchived"))}
-            if data.get("cliSessionId"):
-                st.cli[str(data["cliSessionId"])] = str(data["sessionId"])
+            cli = str(data.get("cliSessionId") or "")   # two accounts may know one: open in either, it is open
+            if cli and (cli not in st.cli or st.sessions[st.cli[cli]]["archived"]):
+                st.cli[cli] = str(data["sessionId"])
     return st
 
 
@@ -1035,6 +1036,7 @@ def counts(plans: list[RepoPlan]) -> dict:
     return {"worktrees": sum(len(rp.of("worktree", True)) for rp in plans),
             "pruned": sum(len(rp.of("prune", True)) for rp in plans),
             "branches": sum(len(rp.of("branch", True)) for rp in plans),
+            "orphans": sum(len(rp.of("orphan", True)) for rp in plans),
             "remote": sum(len(rp.remote or []) for rp in plans),
             "for_ignored": sum(1 for rp in plans for s in rp.of("worktree", False) if s.for_ignored)}
 
@@ -1076,6 +1078,7 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
     n = counts(plans)
     total = (f"{n['worktrees']} stale worktree(s), {n['branches']} merged branch(es)"
              + (f", {n['pruned']} worktree(s) to prune" if n["pruned"] else "")
+             + (f", {n['orphans']} folder(s) git no longer knows" if n["orphans"] else "")
              + (f", {n['remote']} merged remote branch(es)" if remote else ""))
     if apply:
         print(f"tidy: applied ({total})" + ("; some steps failed" if failed else ""))
