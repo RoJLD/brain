@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the PreToolUse guards (hooks/guard.py, brain/guards.py) on the hook's JSON on stdin; $1 is shell (Bash,
-# PowerShell) or edit (Edit, Write, MultiEdit, NotebookEdit). A refusal is one JSON line on stdout; nothing else is
+# PowerShell, Monitor) or edit (Edit, Write, MultiEdit, NotebookEdit). A refusal is one JSON line on stdout; nothing else is
 # printed. Uses $BRAIN_PYTHON, else the brain command's venv (<BRAIN_HOME>/venv: the installed engine), else python3,
 # else python, skipping the Windows Store stubs. It always exits 0, so a guard never breaks a session: on an error the
 # call goes through, except where a leak is possible (COMPAT-4; T29: a guard's
@@ -133,11 +133,18 @@ needs_python() {
   return $found
 }
 
+# no_command JSON: whether the call is a Monitor that runs no command (it opens a WebSocket): its description and its
+# address are no shell text. Both keys are read unescaped, so no text inside a string stands for them.
+no_command() {
+  local monitor='"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
+  [[ $1 =~ $monitor && $1 != *'"command"'* ]]
+}
+
 # commits_or_pushes KIND JSON: whether a shell command names git, then commit or push (any case, any path or quote
 # around git, any option between): what the public and secrets checks judge, refused when they cannot run. Wider than
 # the guards on purpose (git log --grep push is caught too): it only ever runs while the guards are broken.
 commits_or_pushes() {
-  [ "$1" = "shell" ] || return 1
+  [ "$1" = "shell" ] && ! no_command "$2" || return 1
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   local edge='(^|[^A-Za-z0-9_.-]|\\[nrt])'
@@ -185,7 +192,7 @@ proof_write() {
 # escapes dropped, any case; wider than the guards on purpose (it only ever runs while they cannot judge the call):
 # tests/test_guard_error_fail_closed.py checks it against every gesture of the registry.
 owner_gesture() {
-  [ "$1" = "shell" ] || return 1
+  [ "$1" = "shell" ] && ! no_command "$2" || return 1
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 plain found=1
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   plain=${text//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
