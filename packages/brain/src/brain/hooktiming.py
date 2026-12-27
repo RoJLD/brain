@@ -14,7 +14,7 @@ ledger of the period:
   it held (brain.guards.category on the transcript's tool_use of that id); a slow read (every transcript of the period),
   so asked for;
 - ``--propose``: a soft deadline per guard category, from the history: the p99 times MARGIN (2), rounded up, bounded
-  by FLOOR_S (5 s) and CEIL_S (27 s, brain.guards.DEADLINE_MAX_S: under guard.sh's backstop and the harness's 30 s),
+  by FLOOR_S (5 s) and CEIL_S (24 s, brain.guards.DEADLINE_MAX_S: under guard.sh's backstop and the harness's 30 s),
   for a category with MIN_RUNS (30) runs; with the runs it would have cut, the kills, and the fail mode its leak risk
   asks (FAIL_MODES, brain.guards.DEADLINE_FAIL). A proposal printed as the config.json shape it would take
   (guards.deadlines and guards.deadline_fail, which the guard reads since wi-brain-guard-soft-deadline): the owner
@@ -42,7 +42,7 @@ from . import paths, perf
 
 SLOW_S = 10.0          # a run this slow or slower is listed with its steps
 MARGIN = 2.0           # the proposal: p99 x MARGIN
-FLOOR_S, CEIL_S = 5, 27   # bounded so (CEIL_S: brain.guards.DEADLINE_MAX_S, under the harness's 30 s)
+FLOOR_S, CEIL_S = 5, 24   # bounded so (CEIL_S: brain.guards.DEADLINE_MAX_S, under the harness's 30 s)
 MIN_RUNS = 30          # runs a category needs for a proposal
 MEASURE_DAYS = 7       # the machine's own deadlines: the runs of its last days
 MEASURE_EVERY = timedelta(days=1)

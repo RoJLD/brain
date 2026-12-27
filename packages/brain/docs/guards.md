@@ -1928,7 +1928,7 @@ It shows per hook and category the runs, mean, p50, p95, p99 and max, the runs o
 `--kills`, a read of every transcript of the period); then the slow runs, slowest first, with their largest steps and
 the part no step accounts for (a wait for a processor or a disk under load, mostly: the prefilter alone, bash with no
 process started, reached 14 s). `--propose` computes a soft deadline per guard category: its p99 times 2, rounded
-up, within 5 to 27 s (the guard's ceiling, below), for a category of 30 runs or more, with the runs it would have cut
+up, within 5 to 24 s (the guard's ceiling, below), for a category of 30 runs or more, with the runs it would have cut
 and the fail mode its leak risk asks (closed for `shell:commit`, `shell:push` and `remote-control`, the card for
 `archive`, open elsewhere), printed as the `config.json` shape it would take (`guards.deadlines`,
 `guards.deadline_fail`), which the guard reads (« Soft deadline by category »).
@@ -1944,21 +1944,25 @@ call through. `hooks.json` is unchanged.
   call's deadline; it re-reads the deadline once the worker knows the category (a shell call's is known after its
   parse; until then the longest shell deadline holds, and a call not parsed in time counts as a commit).
 - **The deadlines**: `config.json guards.deadlines`, by category (`brain.guards.CATEGORIES`), else the engine's:
-  shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 25 s; `shell:git` and `shell:gh` fall back on
+  shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 24 s; `shell:git` and `shell:gh` fall back on
   shell, `read`, `archive` and `remote-control` on tool. A value is held within 5 s (no deadline the interpreter's
-  start alone outruns, so that a short one cannot open every call) and 27 s.
-- **They follow the machine** (wi-brain-guard-deadline-follows-load), longer only, never past 27 s:
+  start alone outruns, so that a short one cannot open every call) and 24 s.
+- **They follow the machine** (wi-brain-guard-deadline-follows-load), longer only, never past 24 s:
   - `brain sync` and `brain refresh` measure once a day what this machine's own runs of the last 7 days ask for (the
     `--propose` figure above: p99 times 2, for a category of 30 runs or more) and keep it in
     `<BRAIN_HOME>/cache/guard-deadlines.json`. Per category the guard takes the larger of the configured deadline and
     this one. A file older than 14 days, unreadable or of another format is ignored;
   - when the start alone (guard.sh's first line to the guard's Python) took more than half of the deadline, the machine
-    is saturated at this moment and the call gets the 27 s.
+    is saturated at this moment and the call gets the 24 s.
 
   The fail modes do not move: out of time refuses wherever it refused. Since a measure only lengthens, a session that
   wrote the file could not make a category that fails open do so sooner. A run out of time names its deadline and where
   it came from (config, this machine's measure, a saturated machine), and `brain perf --categories` lists the
   deadlines in force beside the configured ones.
+- **The margin**: 24 s is 4 s under guard.sh's backstop, because the decision still has to be made and printed. What it
+  reads then (the fail mode, the locked floor, the owner's name) is waited for 1 s each at most; past it the call is
+  refused. A call its category already refuses does not wait for the floor
+  (`wi-brain-guard-saturated-deadline-margin`).
 - **A refusal found in time stands**: the worker notes it before its ledger write (whose lock may wait), and an
   answer it already wrote is printed as it is.
 - **Out of time**, the category's fail mode (`brain.guards.DEADLINE_FAIL`):
@@ -1978,7 +1982,7 @@ call through. `hooks.json` is unchanged.
   `brain perf --categories` lists the run. guard.py then leaves at once, without waiting for the worker.
 - **guard.sh's backstop**: what the thread cannot bound (the interpreter's start, the imports, a stuck process) is
   stopped by guard.sh at `BRAIN_GUARD_KILL_S` seconds (default 28, at most 29; the owner's environment, which the
-  floor keeps a session from setting) after its first line, past the Python's 27 s ceiling and under the harness's
+  floor keeps a session from setting) after its first line, past the Python's 24 s ceiling and under the harness's
   30 s. A complete line the Python already wrote stands; otherwise guard.sh decides by the same fail modes (everything
   refused while the floor is on; a shell command that names git and commit or push, and a session's settings tools,
   refused; archive the card; the rest nothing) and writes its exec event with the category `out-of-time`. It reads
