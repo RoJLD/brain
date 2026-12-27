@@ -358,7 +358,7 @@ def test_the_installer_lines_quote_a_personal_folder_and_verify_the_tag(machine)
     personal = plan.split(" -Personal ", 1)[1].strip()
     back = subprocess.run([SH, "-c", f"printf '%s' {personal}"], capture_output=True, text=True, timeout=30).stdout
     assert back == weird
-    assert "verify-tag v1.2.3" in out and "gpg.ssh.allowedSignersFile=" in out
+    assert "verify-tag --raw refs/tags/v1.2.3" in out and "gpg.ssh.allowedSignersFile=" in out
     engine = machine.home / "engine"   # never clone --branch: git warns that a signed tag « is not a commit »
     assert (f"{{ [ -d {engine}/.git ] || git clone -n https://github.com/RoJLD/brain.git {engine}; }} && "
             f"git -C {engine} checkout -q v1.2.3") in out
@@ -661,3 +661,48 @@ def test_no_printed_command_carries_a_comment_or_a_placeholder_in_angle_brackets
     assert len(commands) > 10
     for command in commands:
         assert " #" not in command and not re.search(r"<[a-z ]+>", command), command
+
+
+@needs_posix
+def test_the_printed_tag_check_takes_only_an_ssh_signature_of_that_tag(machine):
+    """The line runs as it is pasted: git's exit code says nothing (0 for an OpenPGP signature the keyring knows)."""
+    out = machine.run("--personal", str(machine.home / "my brain"), "--tag", "v1.2.3").stdout
+    line = next(x.strip() for x in out.splitlines() if "verify-tag" in x)
+    assert "gpg.ssh.program=ssh-keygen" in line
+
+    def pasted(tag: str, said: str) -> str:
+        machine.stub("git", f'case "$*" in *cat-file*) printf "object 0\\ntype commit\\ntag {tag}\\n" ;;'
+                            f" *verify-tag*) echo '{said}' >&2 ;; esac")
+        return subprocess.run([SH, "-c", line], env=machine.env, capture_output=True, text=True, timeout=30).stdout
+    good = 'Good "git" signature for ada with ED25519 key SHA256:x'
+    assert pasted("v1.2.3", good) == good + "\n"
+    assert pasted("v1.2.3", "[GNUPG:] GOODSIG 0 someone").startswith("NOT verified")
+    assert pasted("v1.2.2", good).startswith("NOT verified")   # another tag's object under this name
+
+
+@needs_posix
+def test_a_restart_that_waits_is_said_with_what_asked_for_it(machine):
+    machine.complete()
+    assert "waits for a restart" not in machine.run().stdout
+    run = machine.root / "run"
+    run.mkdir()
+    (run / "reboot-required").write_text("*** System restart required ***\n", encoding="utf-8")
+    assert "warn     this machine waits for a restart: restart it" in machine.run().stdout
+    (run / "reboot-required.pkgs").write_text("linux-base\nlibc6\nlinux-base\n", encoding="utf-8")
+    r = machine.run()
+    assert "waits for a restart (linux-base libc6): restart it" in r.stdout and r.returncode == 0
+
+
+@needs_posix
+def test_a_tmp_held_in_memory_is_said_with_its_size(machine):
+    machine.complete()
+    mounts = machine.root / "proc" / "mounts"
+    mounts.parent.mkdir()
+    mounts.write_text("/dev/sda1 / ext4 rw 0 0\n", encoding="utf-8")
+    assert "/tmp is in memory" not in machine.run().stdout
+    mounts.write_text("/dev/sda1 / ext4 rw 0 0\ntmpfs /tmp tmpfs rw,nosuid 0 0\n", encoding="utf-8")
+    assert "warn     /tmp is in memory (tmpfs): what fills it" in machine.run().stdout   # no df: no size
+    machine.stub("df", "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'; "
+                       "echo 'tmpfs 4194304 0 4194304 0% /tmp'")
+    r = machine.run()
+    assert "/tmp is in memory (tmpfs, 4096 MB at most): what fills it" in r.stdout and r.returncode == 0

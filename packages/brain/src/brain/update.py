@@ -80,6 +80,8 @@ STAMPS_TIMEOUT_S = 1800.0     # brain check --public --refresh: every public che
 SERVICE = "git-remote:github.com"   # the tags' breaker (brain.net); brain update's refresh closes it first
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 CHANGELOG = "https://raw.githubusercontent.com/{repo}/{tag}/packages/brain/CHANGELOG.md"
+CHANGELOG_PAGE = "https://github.com/{repo}/blob/{tag}/packages/brain/CHANGELOG.md"   # the same, for a reader
+CHANGELOG_LINES = 60   # the plan shows a longer changelog by its digest
 SECTION_RE = re.compile(r"^## (\d+\.\d+\.\d+)\b")
 WINDOWS = os.name == "nt"
 
@@ -368,6 +370,38 @@ def sections(text: str, since: str, upto: str) -> list[str]:
     return out
 
 
+def digest(changes: list[str]) -> list[str]:
+    """The CHANGELOG's sections as the plan shows them, so that its steps stay in sight: whole up to
+    ``CHANGELOG_LINES`` lines; longer, each version's heading, its Upgrade entries (what the owner has to do) by their
+    first line, and how many entries its other parts hold."""
+    if len(changes) <= CHANGELOG_LINES:
+        return changes
+    out: list[str] = []
+    part, count = "", 0
+
+    def close() -> None:
+        if part and part != "Upgrade" and count:
+            out.append(f"{part}: {count} {'entry' if count == 1 else 'entries'}")
+
+    for i, line in enumerate(changes):
+        if line.startswith("## "):
+            close()
+            out += ["", line] if out else [line]
+            part, count = "", 0
+        elif line.startswith("### "):
+            close()
+            part, count = line[4:].strip(), 0
+            if part == "Upgrade":
+                out.append("Upgrade:")
+        elif re.match(r"- |\d+\. ", line) or (line and not line[0].isspace() and not changes[i - 1].strip()):
+            count += 1   # an entry, or a paragraph
+            if part == "Upgrade":
+                more = changes[i + 1:i + 2]
+                out.append(line + (" …" if more and more[0].strip() and not re.match(r"- |\d+\. ", more[0]) else ""))
+    close()
+    return out
+
+
 def plan(info: dict, root: Path | None = None, *, read_changelog=None, verify=None, read_lock=None) -> dict:
     """What brain update would do for ``info`` (:func:`check`): {installed, latest, tag, repo, changelog, python,
     spec, launcher, pin, signature, verify_tags, blocked}. ``blocked`` says why there is nothing to apply ('' when
@@ -522,7 +556,10 @@ def lines(p: dict) -> list[str]:
         out = [f"brain {p['installed']} installed; {p['tag']} is the latest tag of {p['repo']}{when}{off}"]
         if p.get("changelog") is not None:
             out += ["", f"What changes (CHANGELOG since {p['installed']}):"]
-            out += [f"  {line}" if line else "" for line in p["changelog"]] or ["  (no section for these versions)"]
+            short = digest(p["changelog"])
+            out += [f"  {line}" if line else "" for line in short] or ["  (no section for these versions)"]
+            if short != p["changelog"]:
+                out += ["", f"  In full: {CHANGELOG_PAGE.format(repo=p['repo'], tag=p['tag'])}"]
         else:
             out += ["", f"What changes: the CHANGELOG at {p['tag']} could not be read"]
     steps = []
@@ -631,7 +668,9 @@ def _git(root: Path, *args: str, runner=subprocess.run):
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     cmd = ["git", "-C", str(root), *args]
     try:
-        return runner(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
+        # UTF-8: git writes a path's own bytes, which Windows would read by its code page
+        return runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                      stdin=subprocess.DEVNULL, env=env)
     except (OSError, subprocess.SubprocessError) as exc:   # git missing: said as a failure, never a traceback
         return subprocess.CompletedProcess(cmd, 127, "", str(exc))
 
@@ -667,7 +706,8 @@ def rewrite_json(file: Path, change, write=None) -> None:
 def move_pin(p: dict, runner=subprocess.run) -> tuple[int, list[str]]:
     """The pin step of a brain without an installer of its own (COMPAT-5): config.json written and committed alone
     in the brain's repo (not pushed), then brain sync run with the venv's engine. Refused, nothing written, when the
-    brain's root is not a git repo, config.json is not tracked there or it has changes not committed."""
+    brain's root is not a git repo, config.json is not tracked there or it has changes not committed. In a repo with
+    no commit yet, where nothing is committed, it is written and left to the first commit."""
     pin = p["pin"]
     file = Path(pin["file"])
     root = file.parent
@@ -679,6 +719,11 @@ def move_pin(p: dict, runner=subprocess.run) -> tuple[int, list[str]]:
         write_pin(file, pin["from"], pin["to"])
     except (OSError, ValueError) as exc:
         return 1, [f"pin      {exc}"]
+    if _unborn(root, runner):
+        code, said = _sync(p["python"], root, runner)
+        return code, [f"pin      {file.name} engine.pin {pin['from']} -> {pin['to']}, written in {root}, not committed: "
+                      "this brain has no commit yet", *said,
+                      f"to do    make its first commit: in {root}, git add -A, then git commit -m \"My brain\""]
     msg = f"brain update: engine.pin {pin['from']} -> {pin['to']}"
     done = _git(root, "commit", "--quiet", "-m", msg, "--", file.name, runner=runner)
     if done.returncode != 0:
@@ -687,14 +732,40 @@ def move_pin(p: dict, runner=subprocess.run) -> tuple[int, list[str]]:
                    f"{done.returncode}): commit it yourself, then brain sync", *said]
     out = [f"pin      {file.name} engine.pin {pin['from']} -> {pin['to']}, committed on {branch} in {root} "
            f"({msg!r}; not pushed)"]
+    before = _uncommitted(root, runner)
     code, said = _sync(p["python"], root, runner)
-    return code, [*out, *said]
+    return code, [*out, *said, *_left_by_sync(root, before, runner)]
+
+
+def _unborn(root: Path, runner) -> bool:
+    """Whether the repo has a branch and no commit yet (git init, the first commit still to make)."""
+    return (_git(root, "symbolic-ref", "--quiet", "HEAD", runner=runner).returncode == 0
+            and _git(root, "rev-parse", "--verify", "--quiet", "HEAD", runner=runner).returncode == 1)
+
+
+def _uncommitted(root: Path, runner) -> set[str] | None:
+    """The files of the repo that git status names, by their path there; None when git cannot say."""
+    said = _git(root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", runner=runner)
+    return {row[3:] for row in (said.stdout or "").split("\0") if row} if said.returncode == 0 else None
+
+
+def _left_by_sync(root: Path, before: set[str] | None, runner) -> list[str]:
+    """The line on the files brain sync wrote and nothing committed: they are the owner's to look at and commit."""
+    after = _uncommitted(root, runner)
+    new = sorted((after or set()) - before) if before is not None else []
+    if not new:
+        return []
+    names = ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
+    return [f"to do    commit what brain sync wrote in {root}, {len(new)} file{'s' if len(new) > 1 else ''}: {names} "
+            "(git status and git diff show them)"]
 
 
 def pin_branch(root: Path, name: str, runner) -> tuple[str, str]:
     """(the brain's branch, '') when the pin may be written and committed there; else ('', why not)."""
     if _git(root, "rev-parse", "--show-toplevel", runner=runner).returncode != 0:
         return "", f"{root} is not a git repo (or git cannot run)"
+    if _unborn(root, runner):
+        return "HEAD", ""   # nothing is committed there, config.json no more than the rest
     branch = (_git(root, "rev-parse", "--abbrev-ref", "HEAD", runner=runner).stdout or "").strip()
     if not branch or branch == "HEAD":
         return "", f"{root} is on no branch (a detached HEAD)"

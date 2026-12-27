@@ -357,7 +357,7 @@ def test_the_installer_refuses_before_any_venv_and_locks_at_the_verified_commit(
     """The command step: the lock read after the signature (at the commit it verified), a refusal thrown on -Apply
     before the venv is made, whatever engine.verify_tags says; -Engine said unlocked."""
     text = INSTALLER.read_text(encoding="utf-8-sig")
-    step = text[text.index("if (-not $SkipCommand) {"):text.index("if (Test-Path $venv_python) {")]
+    step = text[text.index("if (-not $SkipCommand) {"):text.index("$cut = (Test-Path $venv_python)")]
     lock = step[step.index("$pin_lock = $null"):]
     assert "$sig.status -eq 'verified') { $sig.commit }" in lock and "verify_tags" not in lock
     assert "if ($Apply) { throw" in lock and "-Engine installs what it names" in lock

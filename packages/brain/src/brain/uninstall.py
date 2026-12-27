@@ -5,8 +5,8 @@ a Claude Code session's shell, as every owner's action of brain.detail).
 Without ``--purge`` (the install, the data kept):
 
 - the scheduled tasks this machine installed (brain.schedule's record), which run the command removed below;
-- the Claude Code plugin and its marketplace (config.json ``adapters.claude``), through the ``claude`` CLI: its
-  commands are named when the CLI is not found;
+- the Claude Code plugin and its marketplace (config.json ``adapters.claude``), through the ``claude`` CLI,
+  found where the installer finds it (brain.probe.find_claude): its commands are named when the CLI is not found;
 - the launcher on the PATH: ``<BRAIN_HOME>\\bin`` taken out of the user PATH on Windows, ``~/.local/bin/brain`` when it
   links into BRAIN_HOME elsewhere;
 - the engine's install stores in BRAIN_HOME (:data:`brain.classes.ENGINE_STORES` of format ``install``: the venv, the
@@ -109,7 +109,7 @@ def plugin_steps(cfg: config.Config, run=_run, claude: str | None = None) -> lis
     plugin = f"{names['plugin']}@{names['marketplace']}"
     argvs = [("plugin", plugin, ["plugin", "uninstall", plugin, "--scope", "user"]),
              ("marketplace", names["marketplace"], ["plugin", "marketplace", "remove", names["marketplace"]])]
-    exe = claude if claude is not None else (None if _under_test() else shutil.which("claude"))
+    exe = claude if claude is not None else (None if _under_test() else _claude_cli(cfg))
     if not exe:
         return [Step("plugin", name, "left", _line("left", f"{what} {name}: no claude CLI here (claude "
                                                             f"{' '.join(argv)}, in your terminal)"))
@@ -125,6 +125,12 @@ def plugin_steps(cfg: config.Config, run=_run, claude: str | None = None) -> lis
         return go
     return [Step("plugin", name, "remove", _line("remove", f"{what} {name} (claude {' '.join(argv)})"), call(argv))
             for what, name, argv in argvs if present[what] is None or name in present[what]]
+
+
+def _claude_cli(cfg: config.Config) -> str | None:
+    """The claude CLI the installer used here, off the PATH too: the desktop app's own copy (brain.probe)."""
+    from . import probe
+    return probe.find_claude(cfg.data)[0]
 
 
 def _listed(run, argv: list[str], key: str) -> set[str] | None:
@@ -389,11 +395,23 @@ def clone_steps(cfg: config.Config, home: Path, run=_run, folder: Path | None = 
                 f"{_cleanup_command(folder)}"))]
 
 
+def app_steps() -> list[Step]:
+    """What the Claude desktop app put on a machine it opened over SSH (``remote`` in Claude Code's folder): the app's,
+    not the brain's, so kept and named."""
+    folder = paths.projects_dir().parent / "remote"
+    if not folder.is_dir():
+        return []
+    return [Step("app", str(folder), "keep", _line(
+        "keep", f"{folder}: the Claude desktop app's programs and a copy of your PC's plugins, put here when it opened "
+                f"this machine over SSH; once no session of it runs here: {_cleanup_command(folder)}. A login of "
+                "Claude Code on this machine is apart: claude auth logout"))]
+
+
 def other_steps(cfg: config.Config, home: Path, run=_run) -> list[Step]:
     """What the installer set up outside BRAIN_HOME that the purge leaves, each with the command that removes it: the
-    engine's clone, the personal brain's merge driver (it runs <BRAIN_HOME>'s launcher) and Claude Code's user
-    settings."""
-    steps = clone_steps(cfg, home, run)
+    engine's clone, the desktop app's folder, the personal brain's merge driver (it runs <BRAIN_HOME>'s launcher) and
+    Claude Code's user settings."""
+    steps = [*clone_steps(cfg, home, run), *app_steps()]
     root = paths.personal_root()
     if root is not None and not (run is _run and _under_test()):
         r = run(["git", "-C", str(root), "config", "--get", "merge.brain.driver"])

@@ -395,7 +395,8 @@ def test_the_installer_refuses_only_under_verify_tags_and_installs_by_the_tag():
 @needs_ps
 def test_the_installer_reads_the_commit_pip_recorded_from_the_engines_repo(tmp_path):
     text = INSTALLER.read_text(encoding="utf-8-sig")
-    func = re.search(r"^function Get-InstalledCommit\b.*?^}", text, re.S | re.M).group(0)
+    func = "\n".join(re.search(rf"^function {name}\b.*?^}}", text, re.S | re.M).group(0)
+                     for name in ("Get-VenvSites", "Get-InstalledCommit"))
     site = tmp_path / "venv" / "Lib" / "site-packages"
     for dist, repo, commit in (("brain", "ada/engine", "c1"), ("research_graph", "RoJLD/brain", "c2")):
         d = site / f"{dist}-1.0.0.dist-info"

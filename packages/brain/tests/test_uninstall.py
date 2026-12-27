@@ -341,3 +341,28 @@ def test_the_command_plans_refuses_an_unknown_name_and_applies_only_outside_a_se
     assert doc["applied"] and {s["name"]: s["outcome"] for s in doc["steps"] if s["kind"] == "store"} == \
         {"cache": "done", "ledger": ""}
     assert not (home / "cache").exists() and (home / "ledger").is_dir()
+
+
+def test_the_claude_cli_is_found_where_the_installer_finds_it(tmp_path, monkeypatch):
+    """On a machine the desktop app opened over SSH, claude is off the PATH: the app's own copy ran the install."""
+    from brain import probe
+    monkeypatch.setattr(probe, "_which", lambda name: None)
+    monkeypatch.setattr(probe, "_desktop_claude", lambda version=None: None)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    assert uninstall._claude_cli(config.load()) is None
+    copy = tmp_path / "claude" / "remote" / "ccd-cli" / "2.1.345-0cb6427fc088"
+    copy.parent.mkdir(parents=True)
+    copy.write_text("", encoding="utf-8")
+    copy.chmod(0o755)
+    assert uninstall._claude_cli(config.load()) == str(copy)
+
+
+def test_the_desktop_apps_folder_is_kept_and_named(monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "projects_dir", lambda: tmp_path / "claude" / "projects")
+    assert uninstall.app_steps() == []
+    folder = tmp_path / "claude" / "remote"
+    folder.mkdir(parents=True)
+    (step,) = uninstall.app_steps()
+    assert (step.kind, step.action, step.apply) == ("app", "keep", None)
+    assert uninstall._cleanup_command(folder) in step.line

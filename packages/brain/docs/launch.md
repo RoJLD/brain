@@ -99,6 +99,8 @@ Run it again after each step: what is done turns `ok` and `[done]`.
 | `curl` (or `wget`), `tar` | for the home installs | the root line |
 | `claude` | no: the installer's Claude Code steps | found on the PATH, in `~/.local/bin`, or where the desktop app's remote mode puts its CLI (`~/.claude/remote/ccd-cli/<version>` or `<version>-<build id>`: the newest runnable one, then passed to the installer as `-Claude`, which wins over a `config.json` `hosts.<name>.tools.claude` entry: drop it from the command to let the entry choose) |
 | the scheduler | for the alerts pass | lingering off joins the root line (`loginctl enable-linger`; read from systemd's own file when the user has no logind session, after `su -`); without a user systemd, the crontab (`cron`, `cronie`) |
+| a restart that waits | no | said, with the packages that ask for it (Debian's and Ubuntu's `reboot-required`): later, it cuts the sessions the machine holds |
+| `/tmp` in memory (tmpfs) | no | said, with its size: what fills it takes the machine's memory |
 | `~/.local/bin` on the PATH | where the command and the home installs land | said; most distributions' `~/.profile` adds it at the next login once it exists |
 
 The package names follow the package manager it finds: `apt-get`, `dnf` or `yum`, `zypper`, `apk`, `pacman`; with
@@ -107,7 +109,7 @@ none of them it lists the packages in a sentence, not a command. As root the lin
 
 It starts none of the tools it looks at but `git` (`--version`, `config --global`), `python3` (isolated, `-I`, from
 `/`: no module of the current folder runs) and, when no such `python3` is there, `uv python find` (no download, no
-cache) and the Python it names. `pwsh` and `gh` are never started, because both write into the home at
+cache) and the Python it names (and `df`, for `/tmp`'s size). `pwsh` and `gh` are never started, because both write into the home at
 their first run (PowerShell its caches and a report of its start to its vendor, `gh` a device id): their versions
 are read from the folders they are installed in, the GitHub login from `gh`'s `hosts.yml` (or a token in the
 environment). A relative `--personal` or `--engine-dir` is made absolute, so that the printed lines mean the same
@@ -132,7 +134,8 @@ from any folder (`git -C` would otherwise read it inside the engine's clone).
       when it exists, as on Fedora, else `~/.profile`; before its first ledger line; a host name that is not a plain
       name asks for `--machine`), the
       engine's clone when it is not there yet, its tag verified against your brain's `allowed_signers` (with
-      `--personal`), then the plan, read, then `-Apply` (it changes `~/.claude`).
+      `--personal`; as `start.sh` does it, only an SSH signature of that very tag counts, else the line says « NOT
+      verified »), then the plan, read, then `-Apply` (it changes `~/.claude`).
    4. git's identity: one line, in bash, that asks for your name and your e-mail, and writes them on a `y`; Enter keeps what is set.
    5. The seat: `brain seat set @ACCOUNT --default`, an alias of yours in place of `@ACCOUNT`, then `--apply` in your own
       terminal (the engine is needed: it is always `[todo]` here, and `brain seat` says whether one is declared).

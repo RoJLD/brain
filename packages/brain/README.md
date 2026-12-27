@@ -144,6 +144,10 @@ It runs only on the owner's yes: `y` at its prompt, or `--yes`; never from a Cla
 told to run it in the owner's own terminal. `brain update --check` prints the plan and changes nothing; `--json`
 gives its data. A checkout installed editable is not updated by pip (`git pull` there).
 
+A long CHANGELOG is shown in short, with the link to it whole: each version, what its upgrade asks, how many entries
+the rest holds. In a brain with no commit yet, the pin is written and left to the first commit. The files `brain sync`
+wrote are named, for you to look at and commit.
+
 **Blue-green** (`brain.slots`, wi-brain-update-blue-green): the new version is installed **beside** the running one,
 in a venv of its own, `<BRAIN_HOME>/venvs/vX.Y.Z`, made from the interpreter the active venv was made from. Before
 anything the running brain uses changes, that version passes a health gate run by itself: `brain --version`,
