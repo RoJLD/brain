@@ -97,9 +97,9 @@ def personal_file() -> Path:
 
 def pointer_root() -> Path | None:
     """The root <BRAIN_HOME>/personal.json names (a relative one read from BRAIN_HOME), or None: no file, not JSON,
-    no root."""
+    no root. A BOM is read over, as the installer and the hooks do: Windows PowerShell 5.1 writes one."""
     try:
-        data = json.loads(personal_file().read_text(encoding="utf-8"))
+        data = json.loads(personal_file().read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
     root = data.get("root") if isinstance(data, dict) else None
