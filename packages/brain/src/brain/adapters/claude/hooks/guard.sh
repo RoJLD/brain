@@ -112,7 +112,7 @@ needs_python() {
   # that starts a session with fewer guards (brain/sessionflags.py), whatever text comes between: a prompt may hold a
   # separator.
   # One subject per line, each ending in its |, here and in the lists like it: a new word or gesture is a line of its
-  # own, so that two pull requests that add one seldom write the same line (wi-brain-engine-hot-files).
+  # own, so that two pull requests that add one seldom write the same line.
   local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|'
   owner_power+='new-service|set-service|remove-service|'
   owner_power+='nssm|crontab|at|batch|atrm|systemctl|systemd-run|systemd-creds|launchctl|'

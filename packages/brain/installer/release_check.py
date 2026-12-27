@@ -133,8 +133,9 @@ SCHEMAS = {
 }
 
 # A schema of the engine named nowhere above is a format of its own file's name: a new format adds its schema file, and
-# no line here that two pull requests would both write (wi-brain-engine-hot-files). An entry above is for a format made
-# of other files, or whose file moved: its name is what the last tag knew it by (new_formats).
+# no line here that two pull requests would both write (wi-brain-engine-hot-files; registered() reads the folder of the
+# repo it judges). An entry above is for a format made of other files, or whose file moved: its name is what the last
+# tag knew it by (new_formats).
 SCHEMA_DIR = f"{SRC}/schemas"
 SCHEMA_SUFFIX = ".schema.json"
 
@@ -143,11 +144,6 @@ def own_schemas(names: list[str]) -> dict[str, tuple[str, ...]]:
     """{format name: its schema file} for the schema files among ``names``, the files of :data:`SCHEMA_DIR`."""
     return {n.removesuffix(SCHEMA_SUFFIX): (f"{SCHEMA_DIR}/{n}",) for n in sorted(names) if n.endswith(SCHEMA_SUFFIX)}
 
-
-_NAMED = {path for group in SCHEMAS.values() for path in group}
-SCHEMAS.update({name: group for name, group in own_schemas(
-    [p.name for p in (Path(__file__).resolve().parents[3] / SCHEMA_DIR).glob(f"*{SCHEMA_SUFFIX}")]).items()
-    if name not in SCHEMAS and group[0] not in _NAMED})
 
 VERSIONS = {"research-graph": "src/research_graph/__init__.py", "brain": f"{SRC}/__init__.py"}
 VERSION_RE = re.compile(r'__version__ = "([^"]+)"')
@@ -187,10 +183,28 @@ def last_tag(repo: Path, ref: str = "") -> str:
     return git(repo, "describe", "--tags", "--abbrev=0", "--match", "v*", ref or "HEAD")
 
 
+def registered(repo: Path, ref: str = "") -> dict[str, tuple[str, ...]]:
+    """{format name: its schema files}: :data:`SCHEMAS`, then each file of :data:`SCHEMA_DIR` it does not name, in the
+    checkout ``repo`` or at the commit ``ref`` (:func:`own_schemas`)."""
+    named = {path for group in SCHEMAS.values() for path in group}
+    own = {name: group for name, group in own_schemas(schema_files(repo, ref)).items()
+           if name not in SCHEMAS and group[0] not in named}
+    return {**SCHEMAS, **own}
+
+
+def schema_files(repo: Path, ref: str = "") -> list[str]:
+    """The names of the files of :data:`SCHEMA_DIR`, in the checkout or at the commit ``ref``."""
+    if ref:
+        return [path.rpartition("/")[2] for path in
+                git(repo, "ls-tree", "--name-only", ref, "--", f"{SCHEMA_DIR}/").splitlines()]
+    folder = repo / SCHEMA_DIR
+    return [p.name for p in folder.iterdir()] if folder.is_dir() else []
+
+
 def changed_schemas(repo: Path, tag: str, ref: str = "") -> list[str]:
     """The registered schema files that differ between ``tag`` and the working tree (or the commit ``ref``), removed
     or renamed ones included."""
-    paths = sorted({path for group in SCHEMAS.values() for path in group})
+    paths = sorted({path for at in (ref, tag) for group in registered(repo, at).values() for path in group})
     return [line for line in git(repo, "diff", "--name-only", tag, *([ref] if ref else []), "--", *paths).splitlines()
             if line]
 
@@ -256,8 +270,7 @@ def _registry_at(repo: Path, tag: str) -> dict[str, bool] | None:
             literal = {k.value: not (isinstance(v, (ast.Tuple, ast.List)) and not v.elts)
                        for k, v in zip(node.value.keys, node.value.values, strict=False)
                        if isinstance(k, ast.Constant) and isinstance(k.value, str)}
-            files = git(repo, "ls-tree", "--name-only", f"{tag}:", f"{SCHEMA_DIR}/").splitlines()
-            return {**dict.fromkeys(own_schemas([f.rpartition("/")[2] for f in files]), True), **literal}
+            return {**dict.fromkeys(own_schemas(schema_files(repo, tag)), True), **literal}
     return None
 
 
@@ -277,7 +290,7 @@ def new_formats(repo: Path, tag: str, ref: str = "") -> set[str]:
     known = _registry_at(repo, tag)
     if known is None:
         return set()
-    return {name for name, group in SCHEMAS.items() if group and not known.get(name, False)
+    return {name for name, group in registered(repo, ref).items() if group and not known.get(name, False)
             and all(exists(repo, p, ref) and not _at_tag(repo, tag, p) for p in group)}
 
 
@@ -291,7 +304,7 @@ def moved_schemas(repo: Path, tag: str, changed: list[str], ref: str = "") -> tu
     by optional keys (:data:`ADDITIVE`, :func:`additive`), or as a whole new format (:func:`new_formats`). Any other
     file new or gone since ``tag``, or unreadable as JSON, moves."""
     grows = growing()
-    added = {path for name in new_formats(repo, tag, ref) for path in SCHEMAS[name]}
+    added = {path for name in new_formats(repo, tag, ref) for path in registered(repo, ref)[name]}
     moved, grown = [], []
     for path in changed:
         if path in added:
@@ -740,7 +753,7 @@ def grown_lines(repo: Path, tag: str, grown: list[str], ref: str = "", after_one
     schemas grown by optional keys only (both compatible with a patch; with ``after_one``, check's of a version the
     policy after 1.0 judges, a minor's). The preview after 1.0 names those schemas as reasons instead
     (:class:`Preview`, wi-brain-release-preview-after-1-0)."""
-    added = {path for name in new_formats(repo, tag, ref) for path in SCHEMAS[name]}
+    added = {path for name in new_formats(repo, tag, ref) for path in registered(repo, ref)[name]}
     new, optional = [p for p in grown if p in added], [p for p in grown if p not in added]
     lines, fits = [], "a minor's after 1.0" if after_one else "compatible with a patch"
     if new:
