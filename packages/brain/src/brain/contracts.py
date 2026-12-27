@@ -1,5 +1,5 @@
 """The public-contract registry (wi-brain-contract-registry; docs/formats.md, « The contract registry »): every
-contract a program or an older engine relies on, declared once here with its version, and the check that a change to
+contract a program or an older engine relies on, declared once with its version, and the check that a change to
 one carries that version and an ADR.
 
 A **contract** is what a reader outside the change reads and keeps reading across an upgrade or a rollback:
@@ -10,6 +10,9 @@ A **contract** is what a reader outside the change reads and keeps reading acros
   by its schema; every other ``--json`` output is the engine's own and may change (its flag is in the CLI surface);
 - ``interface``: the CLI surface (each command leaf, its positionals and its flags) and the hook files that bash
   reads (docs/formats.md, « The hook contract »).
+
+Each part of the engine declares its own in a module of ``brain.declared``, which this module lists: a new contract
+changes no file another one lives in.
 
 Each contract's **version** comes from its one source, never retyped here: a schema's ``properties.v.const`` (or the
 ``<name>/v<N>`` id of a contract versioned by its id), a format's ``known_v`` in ``brain.migrations``, a hook file's
@@ -121,7 +124,7 @@ def _prose_free(node):
 
 # --- the sources ---------------------------------------------------------------------------------------------------
 
-def _schema_v(name: str) -> int | None:
+def schema_v(name: str) -> int | None:
     from . import schema
     data = schema.load(name)
     v = ((data.get("properties") or {}).get("v") or {}).get("const")
@@ -130,35 +133,28 @@ def _schema_v(name: str) -> int | None:
     return None
 
 
-def _id_v(module: str) -> Callable[[], int]:
+def id_v(module: str) -> Callable[[], int]:
     def v() -> int:
         import importlib
         return int(ID_V.search(importlib.import_module(f"brain.{module}").ID).group(1))
     return v
 
 
-def _const_v(module: str, name: str) -> Callable[[], int]:
+def const_v(module: str, name: str) -> Callable[[], int]:
     def v() -> int:
         import importlib
         return int(ID_V.search(getattr(importlib.import_module(f"brain.{module}"), name)).group(1))
     return v
 
 
-def _schema_surface(name: str) -> Callable[[], object]:
+def schema_surface(name: str) -> Callable[[], object]:
     def s():
         from . import schema
         return _prose_free(schema.load(name))
     return s
 
 
-def _store_schema():
-    """The store schema brain init writes, read as the schema diff reads it (its placeholders left out)."""
-    from . import schemadiff
-    path = Path(__file__).resolve().parent / "templates" / "schemas" / "default.yaml"
-    return schemadiff._load(path.name, path.read_text(encoding="utf-8"))
-
-
-def _keys(module: str, *names: str) -> Callable[[], object]:
+def keys(module: str, *names: str) -> Callable[[], object]:
     def s():
         import importlib
         mod = importlib.import_module(f"brain.{module}")
@@ -166,7 +162,7 @@ def _keys(module: str, *names: str) -> Callable[[], object]:
     return s
 
 
-def _migrated(fmt: str) -> Callable[[], int]:
+def migrated(fmt: str) -> Callable[[], int]:
     def v() -> int:
         from . import migrations
         return migrations.BY_ID[fmt].known()
@@ -238,239 +234,41 @@ def graph_layers() -> dict[str, str]:
     return out
 
 
-def _jsonld_v() -> int:
-    from . import jsonld
-    return jsonld.V
-
-
-def _jsonld_surface() -> dict:
-    """What a brain-graph-jsonld reader keeps reading (brain.jsonld): the format's name, its prefixes, fields, header
-    type and the standard IRIs its types and edges take; a store's own types, edges and props are its data."""
-    from . import jsonld
-    return {"format": jsonld.FORMAT, "prefixes": jsonld.PREFIXES, "fields": jsonld.FIELDS, "aliases": jsonld.ALIASES,
-            "header": jsonld.HEADER, "type_classes": jsonld.TYPE_CLASSES, "edge_iris": jsonld.EDGE_IRIS}
-
-
-def _leftovers_surface() -> dict:
-    """What a note's writer and a check's reader keep (brain.leftovers): the sections read, the id prefixes an unknown
-    id is an error with, the points' kinds and the report's keys."""
-    from . import leftovers
-    return {"format": leftovers.FORMAT, "sections": list(leftovers.SECTIONS), "id_prefixes": list(leftovers.ID_PREFIXES),
-            "kinds": list(leftovers.KINDS), "report": list(leftovers.REPORT_KEYS), "point": list(leftovers.POINT_KEYS)}
-
-
-def _atlas_v() -> int:
-    from . import atlas
-    return atlas.ATLAS
-
-
-def _atlas_surface() -> dict:
-    """What a reader of brain graphs --atlas --json keeps reading (brain.atlas): its keys by object and its closed
-    vocabularies, the layer files' included (research_graph.layers); a graph's own counts and names are its data."""
-    from research_graph import layers
-
-    from . import atlas
-    return {**{k: list(v) for k, v in atlas.KEYS.items()}, "prefix": atlas.PREFIX,
-            "typologies": list(layers.TYPOLOGIES), "roles": list(layers.ROLES),
-            "specialities": list(layers.SPECIALITIES)}
-
-
-def _graphs_search_v() -> int:
-    from . import graphsearch
-    return graphsearch.V
-
-
-def _graphs_search_surface() -> dict:
-    """What a reader of brain graphs search --json keeps reading (brain.graphsearch): its keys by object and its
-    engines; the hits themselves are the stores' data."""
-    from . import graphsearch
-    return {**{k: list(v) for k, v in graphsearch.KEYS.items()}, "engines": list(graphsearch.ENGINES)}
-
-
-def _entries_v() -> int:
-    from . import hubentries
-    return hubentries.V
-
-
-def _entries_surface() -> dict:
-    """What a reader of brain modules --entries --json keeps reading (brain.hubentries): the document's and an
-    entry's keys; the addresses are the registry's data."""
-    from . import hubentries
-    return {k: list(v) for k, v in hubentries.KEYS.items()}
-
-
-def _owner_v() -> int:
-    from . import owner
-    return owner.V
-
-
-def _owner_surface() -> dict:
-    """What a reader of brain owner sections --json, and of the owner's files, keeps reading (brain.owner): the keys,
-    the reaches, each field's class and reach, the dossier's reach, each section's floor and Anthropos extension. The
-    values are the vocabulary itself, frozen: a floor lowered, a reach widened or a section renamed shows here. A title
-    is prose, left out."""
-    from . import owner
-    return {**{f"keys.{k}": list(v) for k, v in owner.KEYS.items()}, "reaches": list(owner.REACHES),
-            "fields": {k: list(v) for k, v in owner.FIELDS.items()},
-            "dossier": {"reach": owner.DOSSIER_REACH},
-            "sections": {s.id: [s.floor, s.anthropos or None] for s in owner.SECTIONS}}
-
-
-def _allow_v() -> int:
-    from . import accountlift
-    return accountlift.V
-
-
-def _allow_surface() -> dict:
-    """What another machine's reader of a brain.allow/v1 line keeps reading (brain.accountlift): its keys, the checks
-    it may name, the keys of each allow of a check, its signature's namespace."""
-    from . import accountlift, governor
-    return {"keys": list(accountlift.FIELDS), "kind": accountlift.KIND, "checks": list(governor.ACCOUNT),
-            "lift_keys": list(accountlift.LIFT_FIELDS), "namespace": accountlift.NAMESPACE}
-
-
-def _next_all_surface() -> dict:
-    """What a reader of brain next --all --json keeps reading (brain.backlog): its keys by object, the states and the
-    bands of what an item frees; the projects and the items are the stores' data."""
-    from . import backlog
-    return {k: list(v) for k, v in backlog.KEYS.items()}
-
-
-def _lens_v() -> int:
-    from . import lensgraph
-    return lensgraph.V
-
-
-def _lens_surface() -> dict:
-    """What a brain-graph-lens reader keeps reading (brain.lensgraph): the format's name, the node label, the backend,
-    the properties a node's fields become, the names a prop steps aside for, and the freshness' source; a store's own
-    types, edges and props are its data."""
-    from . import lensgraph
-    return {"format": lensgraph.FORMAT, "label": lensgraph.LABEL, "backend": lensgraph.BACKEND,
-            "fields": lensgraph.FIELDS, "reserved": sorted(lensgraph.RESERVED),
-            "freshness_source": lensgraph.FRESHNESS_SOURCE}
-
-
-def _log_fragment_v() -> int:
-    from research_graph import fragments
-    return fragments.FORMAT
-
-
-def _log_fragment_surface() -> dict:
-    """What a log fragment's reader keeps reading (research_graph.fragments): its front matter's keys, its kinds, the
-    rule for an unknown key or a newer format, and its id's form."""
-    from research_graph import fragments
-    return {"keys": list(fragments.KEYS), "kinds": list(fragments.KINDS), "advisory": list(fragments.ADVISORY),
-            "name": fragments.NAME_RE.pattern}
-
-
-def _none() -> None:
+def unversioned() -> None:
     return None
 
 
-def _schema_contract(name: str, kind: str, where: str) -> Contract:
-    return Contract(name, kind, where, lambda: _schema_v(name), _schema_surface(name), f"schemas/{name}.schema.json")
+def schema_contract(name: str, kind: str, where: str) -> Contract:
+    return Contract(name, kind, where, lambda: schema_v(name), schema_surface(name), f"schemas/{name}.schema.json")
 
 
-def _registry() -> tuple[Contract, ...]:
-    from . import migrations
-    out = [
-        _schema_contract("ddr", "format", "records/ddr/<id>.yaml"),
-        _schema_contract("sr", "format", "records/sr/<yyyy-mm>/<id>.yaml"),
-        _schema_contract("ar", "format", "records/ar/<yyyy-mm>.jsonl"),
-        _schema_contract("event", "format", "the ledger's event lines"),
-        _schema_contract("config", "format", "config.json"),
-        _schema_contract("members", "format", "members.yaml"),
-        _schema_contract("readme", "format", "readme.yaml"),
-        _schema_contract("standards", "format", "a standards catalog"),
-        _schema_contract("modules", "format", "modules.yaml"),
-        _schema_contract("loops", "format", "loops.yaml (brain.loops)"),
-        _schema_contract("owner-card", "format", "notes/owner/card.yaml, the owner's card (brain.owner)"),
-        _schema_contract("owner-dossier", "format", "notes/owner/dossier/<section>.yaml, a section of the owner's "
-                         "dossier (brain.owner)"),
-        Contract("owner-sections", "output", "brain owner sections --json: the dossier's frozen section ids with their "
-                 "floor and their Anthropos extension, the card's fields with their class and reach, the dossier's "
-                 "reach (its v)",
-                 _owner_v, _owner_surface),
-        _schema_contract("permissions", "format", "permissions.yaml"),
-        _schema_contract("reference", "format", "docs/reference.yaml"),
-        _schema_contract("notes", "format", "a note's front matter"),
-        _schema_contract("personas", "format", "personas.yaml"),
-        _schema_contract("focus", "format", "<BRAIN_HOME>/ledger/focus/<yyyy-mm>.jsonl"),
-        _schema_contract("ack", "format", "<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl (brain.acks)"),
-        _schema_contract("sample", "format", "brain sample's lines (--out FILE) and the machine's history, "
-                         "<BRAIN_HOME>/ledger/machine-<yyyy-mm-dd>.jsonl (brain.sampletick)"),
-        _schema_contract("sample-hour", "format", "<BRAIN_HOME>/ledger/machine-hours-<yyyy-mm>.jsonl "
-                         "(brain.sampletick)"),
-        _schema_contract("msg", "format", "a message line, streams/msg/<writer>.jsonl on a machine's branch "
-                         "machines/<machine> (brain.msg/v1)"),
-        Contract("allow-line", "format", "a line of the account's lift of the usage guard, streams/allow/owner.jsonl "
-                 "on a machine's branch machines/<machine> (brain.allow/v1)", _allow_v, _allow_surface),
-        Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
-                 _schema_surface("docgraph"), "schemas/docgraph.schema.json"),
-        Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),
-                 _schema_surface("catalogue"), "schemas/catalogue.schema.json"),
-        _schema_contract("queue", "output", "brain queue --json"),
-        Contract("brain-api", "interface", "brain serve's HTTP read API: its paths, envelope and error (brain-api/v<N>)",
-                 _const_v("readapi", "API"), _schema_surface("brain-api"), "schemas/brain-api.schema.json"),
-        _schema_contract("workspace", "format", "<BRAIN_HOME>/cache/workspace/<project>[--<item>].json and brain "
-                         "workspace explain --json"),
-        Contract("status", "output", "brain doctor --json (brain.status/v<N>)", _const_v("probe", "SCHEMA"),
-                 _schema_surface("status"), "schemas/status.schema.json"),
-        Contract("store-schema", "format", "a graph store's schema.yaml (as brain init writes it)", _none,
-                 _store_schema, "templates/schemas/default.yaml"),
-        Contract("projects", "format", "projects.yaml", _none,
-                 _keys("projects", "KEYS", "REPO_KEYS", "PERIMETERS", "DISTRIBUTIONS")),
-        Contract("stacks", "format", "projects.yaml's stacks: (or a project's stacks file): a stack's keys", _none,
-                 _keys("stacks", "KEYS", "TIER_KEYS")),
-        Contract("template", "format", "a template's template.yaml", _none, _keys("init", "TEMPLATE_KEYS")),
-        Contract("hook-budget-mark", "interface", "<BRAIN_HOME>/budget/<session>.mark", _const_v("budget", "MARK_FORMAT"),
-                 lambda: _const_line("budget", "MARK_FORMAT")),
-        Contract("hook-announce-mark", "interface", "<BRAIN_HOME>/announce/<session>.mark",
-                 _const_v("midsession", "MARK_FORMAT"), lambda: _const_line("midsession", "MARK_FORMAT")),
-        Contract("hook-node-clis", "interface", "<BRAIN_HOME>/cache/node-clis.txt",
-                 _const_v("guards", "NODE_CLI_FORMAT"), lambda: _const_line("guards", "NODE_CLI_FORMAT")),
-        Contract("hook-contract", "interface", "plugins/<plugin>/hooks/contract.txt",
-                 _const_v("render", "HOOK_CONTRACT_FORMAT"), lambda: _const_line("render", "HOOK_CONTRACT_FORMAT")),
-        Contract("cli", "interface", "brain's commands, their positionals and flags", _none, cli_surface,
-                 split=True),
-        Contract("research-graph-cli", "interface", "research_graph's commands, their positionals and flags", _none,
-                 research_graph_surface, split=True),
-        Contract("graph-layers", "format", "research_graph's layer catalogue (templates/layers/<name>.yaml, each "
-                 "with its version)", _none, graph_layers),
-        Contract("graph-jsonld", "format", "brain graph export --format jsonld's document (brain-graph-jsonld, its "
-                 "header's brain:v)", _jsonld_v, _jsonld_surface),
-        Contract("leftovers", "format", "a note's left sections (## Left, Not done, Follow-up, For whoever continues) "
-                 "and brain leftovers check --json (leftovers/v<N>)", _const_v("leftovers", "FORMAT"),
-                 _leftovers_surface),
-        Contract("graph-lens", "format", "brain graph export --format lens's document (brain-graph-lens, its meta.v)",
-                 _lens_v, _lens_surface),
-        Contract("log-fragment", "format", "a journal's or a decision log's fragment, notes/<log>/<id>.md (its front "
-                 "matter's format)", _log_fragment_v, _log_fragment_surface),
-        Contract("graphs-atlas", "output", "brain graphs --atlas --json: the atlas's keys beside brain graphs --json "
-                 "v 1's (its atlas key)", _atlas_v, _atlas_surface),
-        Contract("graphs-search", "output", "brain graphs search --json: the hits, the stores searched and those left "
-                 "out (its v)", _graphs_search_v, _graphs_search_surface),
-        Contract("modules-entries", "output", "brain modules --entries --json: the pages of the registry's "
-                 "realisations (its v)", _entries_v, _entries_surface),
-        Contract("next-all", "output", "brain next --all --json and --scope REF --json: every project's row and the "
-                 "open items in one order (next-all/v<N>)", _const_v("backlog", "FORMAT"), _next_all_surface),
-        _schema_contract("lifecycle-report", "format", "a brick's lifecycle report (lifecycle.report/v<N>): the one "
-                         "document a verb prints when asked for JSON; the engine's: brain release verify --json"),
-    ]
-    for f in migrations.FORMATS:
-        if f.id != "config":   # config.json is the config schema's contract above
-            out.append(Contract(f"state-{f.id}", "format", f.where(), _migrated(f.id),
-                                lambda f=f: {"path": f.path, "reads": sorted(f.reads)}))
-    return tuple(out)
-
-
-def _const_line(module: str, name: str) -> str:
+def const_line(module: str, name: str) -> str:
     import importlib
     return getattr(importlib.import_module(f"brain.{module}"), name)
 
 
 _CACHE: list[tuple[Contract, ...]] = []
+
+
+def _registry() -> tuple[Contract, ...]:
+    """The contracts each module of brain.declared gives, in the order of the modules' names, then one per
+    machine-local state file of brain.migrations. An id declared twice is refused."""
+    import importlib
+
+    from . import declared, migrations
+    out: list[Contract] = []
+    for name in declared._names():
+        out.extend(importlib.import_module(f"brain.declared.{name}").CONTRACTS)
+    for f in migrations.FORMATS:
+        if f.id != "config":   # config.json is the config schema's contract (brain.declared.config)
+            out.append(Contract(f"state-{f.id}", "format", f.where(), migrated(f.id),
+                                lambda f=f: {"path": f.path, "reads": sorted(f.reads)}))
+    seen: set[str] = set()
+    for c in out:
+        if c.id in seen:
+            raise ValueError(f"brain.declared: the contract {c.id} is declared twice")
+        seen.add(c.id)
+    return tuple(out)
 
 
 def registry() -> tuple[Contract, ...]:

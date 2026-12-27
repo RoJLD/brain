@@ -25,31 +25,14 @@ from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 
-KINDS = ("ddr", "sr", "ar")
-SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules", "status", "permissions",
-                     "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus",
-                     "workspace", "sample", "sample-hour", "brain-api", "msg", "ack", "loops",
-                     "lifecycle-report", "owner-card", "owner-dossier")  # ack: a line of the acks ledger (brain.acks)
-# owner-card: the owner's card, notes/owner/card.yaml; owner-dossier: a section of their dossier (brain.owner);
-# loops: a brain's loops.yaml (brain.loops); lifecycle-report: the document a brick's lifecycle verb prints
-# (brain.lifecycle, lifecycle.report/v1);
-# msg: a brain.msg/v1 line (brain.msg); event: the execution-time ledger and the ops error events (brain.timing);
-# config: a personal brain's config.json (brain.config); members: its members.yaml (brain.identity); readme: a repo's readme.yaml (brain.readme); standards:
-# a standards catalog (brain.standards); modules: an entry of a store's modules.yaml (brain.modules, brain.modulemap);
-# status: the status document brain doctor --json prints (brain.probe), versioned by its id (schema: <name>/v<N>),
-# not by a top-level v; permissions: permissions.yaml (brain.permissions), described for brain schema diff and the
-# fixtures, read by brain.permissions itself; docgraph: a documentation graph (brain.docgraph), versioned by its id
-# too (docgraph/v1); catalogue: a module catalogue (brain.catalogue), versioned by its id too (catalogue/v1); reference: a repo's
-# docs/reference.yaml, the prose of its technical reference (brain.reference, brain.arc42); notes: a note's front
-# matter in the owner's notes home (brain.knowledge); personas: a store's personas.yaml, the presets beside its
-# modules.yaml (brain.presets); queue: the queue document brain queue --json prints (brain.queue), a contract for a
-# program reading the owner's queue; focus: a line of the owner's focus ledger (brain.focus, brain focus record);
-# workspace: what a session of a project gets with its provenance, brain workspace explain --json and its cache
-# (brain.workspace), read by the SessionStart hook; sample: a line of brain sample (brain.sample), the machine's
-# counters and one process snapshot; sample-hour: an hour of them, once their day is beyond the last 30
-# (brain.sampletick); brain-api: an answer of brain serve's read API (brain.readapi), its envelope or
-# its error, versioned by its id (v: brain-api/v1, an enum so that known_v reads 1)
 SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"
+KINDS = ("ddr", "sr", "ar")
+# Every schema of the engine is a file of schemas/, <kind>.schema.json, and the folder is the list: a new one is a new
+# file and no shared line. Its title and description say what it describes and which module reads it. A document's
+# schema is versioned by its top-level v, or by its id (schema: <name>/v<N>: status, docgraph, catalogue, brain-api),
+# whose reader checks it. permissions is described here and read by brain.permissions itself.
+SCHEMAS = KINDS + tuple(sorted({p.name.removesuffix(".schema.json") for p in SCHEMA_DIR.glob("*.schema.json")}
+                               - set(KINDS)))
 
 STRICT, READ = "strict", "read"
 # The keywords the validator enforces, then the annotations it reads without enforcing anything.

@@ -1090,6 +1090,19 @@ def test_a_whole_new_format_is_a_patchs(repo, capsys):
         release_check.SCHEMAS.update(old)
 
 
+def test_a_schema_named_nowhere_is_registered_by_its_file(repo):
+    """A new format needs no line of SCHEMAS; the tag that shipped it knew it by its file's name, so that its file
+    renamed under the same name later is not a new format."""
+    assert release_check.own_schemas(["widgets.schema.json", "config.settings.json"]) == {
+        "widgets": ("packages/brain/src/brain/schemas/widgets.schema.json",)}
+    widgets = "packages/brain/src/brain/schemas/widgets.schema.json"
+    assert "widgets" not in release_check.formats_at(repo, "v0.2.5")
+    write(repo, widgets, '{"properties": {}}\n')
+    commit(repo)
+    git(repo, "tag", "v0.2.6")
+    assert "widgets" in release_check.formats_at(repo, "v0.2.6")
+
+
 def test_a_first_schema_of_a_format_registered_without_one_is_a_patchs(repo, capsys):
     """permissions.yaml was registered with no schema file until wi-brain-permissions-schema: its first schema
     describes the format and changes no reader, so a patch may add it; once released, a change of it moves."""

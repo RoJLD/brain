@@ -132,6 +132,23 @@ SCHEMAS = {
               *(f"{SRC}/templates/{t}/standards.yaml" for t in PROFILE_TEMPLATES if not t.startswith("_"))),
 }
 
+# A schema of the engine named nowhere above is a format of its own file's name: a new format adds its schema file, and
+# no line here that two pull requests would both write (wi-brain-engine-hot-files). An entry above is for a format made
+# of other files, or whose file moved: its name is what the last tag knew it by (new_formats).
+SCHEMA_DIR = f"{SRC}/schemas"
+SCHEMA_SUFFIX = ".schema.json"
+
+
+def own_schemas(names: list[str]) -> dict[str, tuple[str, ...]]:
+    """{format name: its schema file} for the schema files among ``names``, the files of :data:`SCHEMA_DIR`."""
+    return {n.removesuffix(SCHEMA_SUFFIX): (f"{SCHEMA_DIR}/{n}",) for n in sorted(names) if n.endswith(SCHEMA_SUFFIX)}
+
+
+_NAMED = {path for group in SCHEMAS.values() for path in group}
+SCHEMAS.update({name: group for name, group in own_schemas(
+    [p.name for p in (Path(__file__).resolve().parents[3] / SCHEMA_DIR).glob(f"*{SCHEMA_SUFFIX}")]).items()
+    if name not in SCHEMAS and group[0] not in _NAMED})
+
 VERSIONS = {"research-graph": "src/research_graph/__init__.py", "brain": f"{SRC}/__init__.py"}
 VERSION_RE = re.compile(r'__version__ = "([^"]+)"')
 TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
@@ -226,8 +243,9 @@ REGISTRY = f"{BRAIN}/installer/release_check.py"
 
 
 def _registry_at(repo: Path, tag: str) -> dict[str, bool] | None:
-    """{format name: whether ``tag`` gave it schema files} from :data:`SCHEMAS` in that tag's own copy of this file;
-    None when it cannot tell (no such file, or no literal SCHEMAS in it)."""
+    """{format name: whether ``tag`` gave it schema files} from the literal :data:`SCHEMAS` of that tag's own copy of
+    this file, and from its schema files (:func:`own_schemas`); None when it cannot tell (no such file, or no literal
+    SCHEMAS in it)."""
     try:
         tree = ast.parse(git(repo, "show", f"{tag}:{REGISTRY}"))
     except (CannotTell, SyntaxError, ValueError):
@@ -235,15 +253,16 @@ def _registry_at(repo: Path, tag: str) -> dict[str, bool] | None:
     for node in tree.body:
         if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
                 and any(isinstance(t, ast.Name) and t.id == "SCHEMAS" for t in node.targets)):
-            return {k.value: not (isinstance(v, (ast.Tuple, ast.List)) and not v.elts)
-                    for k, v in zip(node.value.keys, node.value.values, strict=False)
-                    if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            literal = {k.value: not (isinstance(v, (ast.Tuple, ast.List)) and not v.elts)
+                       for k, v in zip(node.value.keys, node.value.values, strict=False)
+                       if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            files = git(repo, "ls-tree", "--name-only", f"{tag}:", f"{SCHEMA_DIR}/").splitlines()
+            return {**dict.fromkeys(own_schemas([f.rpartition("/")[2] for f in files]), True), **literal}
     return None
 
 
 def formats_at(repo: Path, tag: str) -> set[str] | None:
-    """The format names ``tag`` registered: the keys of :data:`SCHEMAS` in that tag's own copy of this file; None
-    when it cannot tell (no such file, or no literal SCHEMAS in it)."""
+    """The format names ``tag`` registered (:func:`_registry_at`); None when it cannot tell."""
     found = _registry_at(repo, tag)
     return None if found is None else set(found)
 

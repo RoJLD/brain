@@ -34,7 +34,8 @@ version = {attr = "brain.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["brain", "brain.commands"]   # brain.commands: the command registry (one module per command)
+# brain.commands: the command registry (one module per command); brain.declared: the public contracts, by part
+include = ["brain", "brain.commands", "brain.declared"]
 
 [tool.setuptools.package-data]
 brain = ["schemas/*.json", "lints/*.yml", "tiers.yaml", "typologies.yaml", "typology_packs.yaml", "catalogs/*.yaml",
