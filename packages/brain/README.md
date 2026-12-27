@@ -3770,8 +3770,8 @@ A hook costs every tool call its time, so the launchers start nothing they do no
 Python with bash builtins (`hooks/common.sh`, no `$(...)`), and `guard.sh` starts Python only for a shell command that
 may write, names `gh`, a program of the owner and power guards, `claude` then `plugin` or `skills` then `add` (whatever
 comes between: a quoted `claude.exe`, global options, a line continuation), or git other than to
-read (`git [-C DIR] status`, `log`, `diff`, `show`, `rev-parse`... without `--output`: `brain.guards.GIT_READS`,
-checked against the guards' tables). In Python a guard reads the registry through libyaml and does not import `urllib.request`.
+read (`git [-C DIR] status`, `log`, `diff`, `show`, `rev-parse`... without `--output`, in a folder that is not the brain's home:
+`brain.guards.GIT_READS`, checked against the guards' tables). In Python a guard reads the registry through libyaml and does not import `urllib.request`.
 
 **The owner's gestures** (`brain.gestures`, [docs/guards.md](docs/guards.md#the-owners-gestures-declared-once)): every
 command or flag only the owner runs (`brain usage allow`, `brain schedule install --apply`, `brain vault open`, `drill`,

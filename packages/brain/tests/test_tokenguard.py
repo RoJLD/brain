@@ -709,6 +709,51 @@ def test_prefilter_starts_python_for_the_shell_shapes(machine, tmp_path):
     assert all(started), [c for c, s in zip(commands, started) if not s]
 
 
+def test_prefilter_keeps_the_folder_of_git_when_it_is_the_brains_home(machine, tmp_path, monkeypatch):
+    """The differential test (wi-brain-guard-git-c-names-brain-home): the home and its folders, each way a git command's
+    folder spells them, by the full check and by the bash prefilter: whatever the first refuses, the second starts
+    Python for."""
+    from test_guards import _needs_python
+    brain = home(True)
+    name, above = os.path.basename(brain), os.path.dirname(brain)
+    monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", above)
+    monkeypatch.setenv("ADA_PLACE", brain)
+    monkeypatch.setenv("ADA_FOLDER", f"{brain}/ipc")
+    monkeypatch.setenv("ADA_ABOVE", above)
+    bases = [brain, f"{above}/./{name}", f"../{name}", f"~/{name}", "$BRAIN_HOME", "${BRAIN_HOME}", "$ADA_PLACE",
+             "${ADA_PLACE}", f"$ADA_ABOVE/{name}", f"${{ADA_ABOVE}}/{name}"]
+    folders = [b + end for b in bases for end in ("", "/", "/.", "/ipc", "/ipc/", "/./ipc", "/ledger/..",
+                                                  "/ledger/../ipc")] + ["$ADA_FOLDER", "${ADA_FOLDER}/"]
+    commands = [f"git -C {f} grep x" for f in folders]
+    commands += [f"git {o} -C {f} log" for f in folders[::7] for o in ("--no-pager", f"-C {above}")]
+    refused = [_token_refusal(decide(payload("Bash", machine, command=c, description="run"))) for c in commands]
+    assert all(refused), [c for c, r in zip(commands, refused) if not r]
+    started = _needs_python(commands)
+    assert all(started), [c for c, s in zip(commands, started) if not s]
+    ps = [f"git -C {f} grep x" for f in (home() + os.sep + "ipc", "$env:BRAIN_HOME/ipc", "$env:ADA_FOLDER")]
+    assert all(_needs_python(ps, tool="PowerShell"))
+    # the ordinary folder of a git command, by path, by a variable of the environment or one that is not set
+    monkeypatch.setenv("ADA_CHECKOUT", "/srv/ada/lab")
+    plain = [f"git -C {d} status" for d in ("/srv/ada/lab", "../lab", "~/lab", "$ADA_CHECKOUT", "${ADA_CHECKOUT}/src",
+                                            "$ADA_UNSET/lab", "/srv/ada/ipc-tools")] + ["git log"]
+    assert [c for c, s in zip(plain, _needs_python(plain)) if s] == []
+
+
+def test_prefilter_reads_the_working_folder_of_a_git_command(machine):
+    """A git command that names no folder runs in the call's: in the brain's home, it is judged."""
+    from test_capture import _bash
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    calls = [payload("Bash", where, command=c) for where, c in (
+        (home(True) + "/ipc", "git grep x"), (home(True) + "/ledger", "git -C .. grep x"), ("/srv/ada/lab", "git log"))]
+    script = (f'source "{(PLUGIN / "hooks" / "guard.sh").as_posix()}"; '
+              'while IFS= read -r l; do needs_python shell "$l" && echo 1 || echo 0; done')
+    out = subprocess.run([sh, "-c", script], input="".join(json.dumps(p) + "\n" for p in calls).encode(),
+                         capture_output=True, timeout=600)
+    assert out.stdout.split() == [b"1", b"1", b"0"], out.stderr
+
+
 # --- beside the locked floor -----------------------------------------------------------------------------------------
 
 def test_the_floor_neither_turns_it_on_nor_off(machine, tmp_path, monkeypatch):

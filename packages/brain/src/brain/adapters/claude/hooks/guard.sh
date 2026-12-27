@@ -58,6 +58,22 @@ drop_discards() {
   while ((left-- > 0)) && [[ $kept =~ $discard ]]; do kept=${kept/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[2]}"}; done
 }
 
+# git_folder_near READS JSON HOME: whether the git commands needs_python takes out of the text (READS, each whole) run
+# in the brain's home: their -C folders, as written and with their variables ($X, PowerShell's $env:X) replaced by the
+# hook's own environment, or the call's working folder, name .brain, HOME (BRAIN_HOME's own name), BRAIN_HOME or ipc.
+# In any case: the caller sets nocasematch.
+git_folder_near() {
+  local all=$1 left=64 value cwd='"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  local variable='\$(env:|\{)?([A-Za-z_][A-Za-z0-9_]*)\}?' edge='(^|[^A-Za-z0-9_.-])' end='([^A-Za-z0-9_-]|$)'
+  while ((left-- > 0)) && [[ $all =~ $variable ]]; do
+    value=${BASH_REMATCH[2]}
+    all=${all/"${BASH_REMATCH[0]}"/"${!value:-}"}
+  done
+  all="$1 $all"
+  [[ $2 =~ $cwd ]] && all+=" ${BASH_REMATCH[1]}"
+  [[ $all == *brain_home* || $all =~ $edge(\.brain|ipc)$end ]] || [[ -n $3 && $all =~ $edge"$3"$end ]]
+}
+
 needs_python() {
   [ "$1" = "shell" ] || return 0
   case "$2" in *'gh '*) return 0 ;; esac
@@ -70,8 +86,8 @@ needs_python() {
   local gitread='(^|[^A-Za-z0-9_.-]|\\[nrt])git(\.exe)?[[:space:]]+((-C[[:space:]]+([A-Za-z0-9_./:~+=-]|\\\\[A-Za-z0-9_.-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})+|--no-pager|-P)[[:space:]]+)*(status|log|diff|show|rev-parse|ls-files|ls-tree|blame|describe|shortlog|rev-list|merge-base|cat-file|name-rev|grep|check-ignore|count-objects|var|version|whatchanged|show-ref|for-each-ref)([^A-Za-z0-9_-])'
   local rest="$text " reads='' left=64
   while ((left-- > 0)) && [[ $rest =~ $gitread ]]; do
+    reads+="${BASH_REMATCH[0]} "
     rest=${rest/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} ${BASH_REMATCH[7]}"}
-    reads=1
   done
   case "$rest" in *git*) return 0 ;; esac
   [[ -n $reads && $rest =~ --output|--open-files-in-pager|[[:space:]]-O ]] && return 0
@@ -112,6 +128,7 @@ needs_python() {
   [[ $rest =~ $token_home || $rest == *brain_home* || $rest == *brain_ipc_token_file* ]] && named=1
   [[ -n $tokfile && $rest == *"$tokfile"* ]] && named=1
   [[ -n $homename && ( $rest == *[\\/]"$homename"[\\/\"]* || $rest == *[\\/]"$homename" ) ]] && named=1
+  [[ -n $reads && -z $named ]] && git_folder_near "$reads" "$2" "$homename" && named=1
   shopt -u nocasematch
   [ -n "$named" ] && [ -n "$(floor_setting "$(brain_config "${root:-}")" refuse_token_read guards)" ] && return 0
   # plain: the text with its quotes (JSON's \" too), escaping backslashes and PowerShell backticks dropped (b\rain,
