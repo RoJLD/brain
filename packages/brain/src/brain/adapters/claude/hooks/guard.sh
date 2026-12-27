@@ -59,7 +59,7 @@ drop_discards() {
 }
 
 # git_folder_near READS JSON HOME: whether the git commands needs_python takes out of the text (READS, each whole) run
-# in the brain's home: their -C folders, as written and with their variables ($X, PowerShell's $env:X) replaced by the
+# in the brain's home: their -C folders, as written and with their variables (PowerShell's env: form too) replaced by the
 # hook's own environment, or the call's working folder, name .brain, HOME (BRAIN_HOME's own name), BRAIN_HOME or ipc.
 # In any case: the caller sets nocasematch.
 git_folder_near() {
