@@ -55,7 +55,7 @@ def test_apply_writes_a_brain_that_checks_and_points_to_it(fresh, monkeypatch, c
     assert f"the runbook: https://github.com/RoJLD/brain/blob/v{__version__}/packages/brain/docs/vault.md" in out
     assert data == {"v": 1, "identity": {"owner": "Ada", "kind": "person"}, "registry": "projects.yaml",
                     "rules": ["rules/global.md"], "memory": "memory", "records": "records",
-                    "template": {"name": "generic", "version": 1},
+                    "template": {"name": "generic", "version": 2},
                     "engine": {"repo": init.ENGINE_REPO, "pin": f"v{__version__}"}, "tier": {"base": "lite"},
                     "modules": {},
                     "adapters": {"claude": {"marketplace": "brain", "plugin": "brain-core"}},
@@ -273,7 +273,7 @@ def test_the_generic_template_writes_a_publishable_brain(fresh, capsys):
     """The default template: README, boundary.yaml at readiness_max 0, the fixtures folder, LF endings; brain check
     runs the boundary and the engine side's public scan from the first commit, and passes."""
     assert cli.main(["init", str(fresh), "--owner", "Ada", "--apply"]) == 0
-    assert "template generic v1" in capsys.readouterr().out
+    assert "template generic v2" in capsys.readouterr().out
     for rel in ("README.md", "boundary.yaml", "fixtures/README.md", ".gitattributes"):
         assert (fresh / rel).is_file(), rel
     assert (fresh / "README.md").read_text(encoding="utf-8").startswith("# Ada's brain")
