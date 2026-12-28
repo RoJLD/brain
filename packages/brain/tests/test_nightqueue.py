@@ -1145,7 +1145,8 @@ def test_a_skip_names_what_changed(tmp_path):
     for n in range(5):
         (wt / f"p{n}.py").write_text("x\n", encoding="utf-8")
     assert "(p0.py, p1.py, p2.py and 2 more)" in nq._not_as_queued(lot, then, nq.default_runner)
-    subprocess.run(["git", "config", "url.https://ada:word@example.org/.insteadOf", "x:"], cwd=wt, check=True)
+    held = "url.https://ada:word@example.org/.insteadOf"  # invented: public-check:allow gitleaks:allow
+    subprocess.run(["git", "config", held, "x:"], cwd=wt, check=True)
     subprocess.run(["git", "config", "core.hooksPath", "hooks"], cwd=wt, check=True)
     why = nq._not_as_queued(lot, then, nq.default_runner)
     assert "(core.hookspath, url.(a URL).insteadof)" in why and "word" not in why
