@@ -1,0 +1,24 @@
+{
+ "objects": {
+  "videos/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef": {
+   "at": "2026-01-05T09:00:00Z",
+   "bytes": 4352,
+   "name": "first-film.mp4",
+   "remote": "nas",
+   "scan": {
+    "verdict": "unscanned",
+    "why": "a binary file"
+   },
+   "sealed_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+   "sent": "2026-01-05T10:00:00Z",
+   "size": 4096
+  }
+ },
+ "remotes": {
+  "nas": {
+   "at": "2026-01-05T10:00:00Z",
+   "path": "/srv/ada/blobs"
+  }
+ },
+ "v": 1
+}

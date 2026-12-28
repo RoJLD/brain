@@ -954,8 +954,10 @@ DIR/venv/bin/python packages/brain/installer/freeze_state.py v0.13.0    # DIR: f
 `tests/test_state_frozen.py` reads each through its owner's reader (the file neither moved nor changed), writes over it
 (nothing lost, the backup made) and holds a higher `v` as it was. It fails on a registered file, or a version of one,
 that has no fixture. Frozen from v0.2.4 (the files it had, most without a `v`) and v0.13.0; `usage/v1` alone is written
-by hand, since no released engine wrote it. The stores the migrations leave out (`migrations.EXCLUDED`: the marks of a
-session, the caches, the logs) have none.
+by hand, since no released engine wrote it. A format no release has yet (`blob`) holds `unreleased.json`, written by
+the same script run on the checkout that adds it; the first release that has the format freezes its own `<tag>.json`,
+and the test then fails until `unreleased.json` is removed. The stores the migrations leave out
+(`migrations.EXCLUDED`: the marks of a session, the caches, the logs) have none.
 
 ### The old stores
 

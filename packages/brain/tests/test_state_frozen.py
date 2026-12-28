@@ -1,8 +1,10 @@
 """The state files of ``$BRAIN_HOME`` as a released engine left them (wi-brain-state-formats-fixtures):
 tests/fixtures/state/<format>/v<N>/<tag>.json, frozen by installer/freeze_state.py with that tag's own writers, never
 edited. Every file brain.migrations registers has one for each version it had; this checkout reads each through its
-owner's reader without moving or changing it, then writes over it and loses nothing. ``usage/v1/older.json`` alone is
-hand-written: no released engine wrote that version, which the reader still takes."""
+owner's reader without moving or changing it, then writes over it and loses nothing. Two kinds have no tag: the
+hand-written ``usage/v1/older.json`` (no released engine wrote that version, which the reader still takes), and
+``unreleased.json``, what the checkout that adds a format writes, until the first release that has it freezes its own
+in its place."""
 
 import json
 import re
@@ -14,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from brain import (
     alerts,
+    blob,
     claims,
     cockpit,
     handoverclaim,
@@ -62,6 +65,7 @@ READ = {
     "memory-sync": (lambda: memory.load_state()["base"], {"user_ada.md": SHA}),
     "machine": (lambda: (machine.identity({})["state"], machine.identity({})["since"]), ("ok", "2026-01-05T09:00:00Z")),
     "spool": (lambda: spool.load_index()[1]["files"][SEALED]["recipients"], [KEY_A, KEY_B]),
+    "blob": (lambda: blob.load_index()[1]["objects"][f"videos/{SHA}"]["sent"], "2026-01-05T10:00:00Z"),
     "session-archive": (lambda: sessionarchive.load_index()[1]["sessions"]["sr-2026-01-05-one"]["files"]["one.jsonl"]
                         ["sealed"], SEALED),
     "net": (lambda: "ntfy unavailable" in net.blocked("ntfy"), True),
@@ -108,7 +112,7 @@ WRITE = {
     "usage": lambda: usage.save(usage.load()),
     "cockpit": lambda: cockpit.save_state(cockpit.load_state()),
     "memory-sync": lambda: memory.save_state(memory.load_state(write=True)),
-    "spool": _spool_again, "session-archive": _archive_again,
+    "spool": _spool_again, "blob": lambda: blob._record(lambda data: None), "session-archive": _archive_again,
     "net": lambda: net.failed("telegram", "timed out"),
     "outbox": lambda: outbox.put("notify", "demo-2", {"project": "demo", "level": "info", "message": "a second one"}),
     "ship": lambda: ship.enqueue("ada/brain", 8, "/srv/ada/brain"),
@@ -146,7 +150,9 @@ def test_every_registered_state_file_has_a_fixture_of_each_version():
     have = {(p.parent.parent.name, int(p.parent.name[1:])) for p in FROZEN}
     assert have == {(f.id, v) for f in REGISTERED for v in range(1, f.known() + 1)}
     assert set(READ) == {f.id for f in REGISTERED} == set(WRITE) | {"machine"}
-    by_hand = [ids(p) for p in FROZEN if not re.fullmatch(r"v\d+\.\d+\.\d+", p.stem)]
+    unreleased = [p for p in FROZEN if p.stem == "unreleased"]
+    assert [ids(p) for p in unreleased if len(list(p.parent.iterdir())) > 1] == []   # a release froze its own: drop it
+    by_hand = [ids(p) for p in FROZEN if p not in unreleased and not re.fullmatch(r"v\d+\.\d+\.\d+", p.stem)]
     assert by_hand == ["usage/v1/older.json"]
 
 
@@ -172,7 +178,7 @@ def test_a_write_over_it_loses_nothing(path, placed):
 
 @pytest.mark.parametrize("fid", sorted(WRITE))
 def test_a_version_above_this_engines_is_never_overwritten(fid, placed):
-    path = next(p for p in FROZEN if p.parent.parent.name == fid and p.stem == "v0.13.0")
+    path = max((p for p in FROZEN if p.parent.parent.name == fid), key=lambda p: p.stem == "v0.13.0")   # else its first
     f = placed(path)
     newer = json.dumps({**json.loads(f.read_text(encoding="utf-8")), "v": migrations.BY_ID[fid].known() + 1})
     f.write_text(newer, encoding="utf-8")
