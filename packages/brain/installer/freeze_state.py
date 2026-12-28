@@ -99,6 +99,15 @@ def spool() -> None:
     m._save(st, data)
 
 
+def blob() -> None:
+    from brain import blob as m
+    m._record(lambda data: (
+        data["objects"].update({f"videos/{SHA}": {
+            "name": "first-film.mp4", "size": 4096, "remote": "nas", "at": AT, "sealed_sha256": SHA[::-1],
+            "bytes": 4352, "scan": {"verdict": "unscanned", "why": "a binary file"}, "sent": LATER}}),
+        data["remotes"].update({"nas": {"path": "/srv/ada/blobs", "at": LATER}})))
+
+
 def session_archive() -> None:
     from brain import sessionarchive as m
     from brain import stateio
@@ -166,7 +175,8 @@ WRITERS = {   # brain.migrations.FORMATS' id: (the file under $BRAIN_HOME, its w
     "vault": ("vault/state.json", vault), "vault-device": ("vault/device.json", vault_device),
     "usage": ("usage/sessions.json", usage), "cockpit": ("tui.json", cockpit),
     "memory-sync": ("memory-sync/state.json", memory_sync), "machine": ("machine.json", machine),
-    "spool": ("spool/spool.json", spool), "session-archive": ("session-archive/index.json", session_archive),
+    "spool": ("spool/spool.json", spool), "blob": ("blob/blob.json", blob),
+    "session-archive": ("session-archive/index.json", session_archive),
     "net": ("net/breakers.json", net), "outbox": ("outbox/queue.json", outbox), "ship": ("ship/queue.json", ship),
     "claims": ("claims/held.json", claims), "night": ("night/queue.json", night),
     "successions": ("handover/successions.json", successions), "pushback": ("owner/pushback.json", pushback)}

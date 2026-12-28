@@ -1,0 +1,21 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "backend": "sealed",
+  "keys": [
+   "v",
+   "sha256",
+   "size",
+   "class",
+   "backend",
+   "remote",
+   "store",
+   "name"
+  ],
+  "mark": ".brain-blob.json",
+  "suffix": ".blob.yaml"
+ },
+ "v": 1,
+ "where": "a big file's pointer, a tracked *.blob.yaml, and the mark of its remote (brain.blob)"
+}
