@@ -2,6 +2,27 @@
 
 The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both at X.Y.Z.
 
+## 0.13.1 — 2026-12-26 — The guard's pre-filter reads whole words
+
+### Upgrade
+
+1. **Install the engine**, in your own terminal, not from a Claude Code session: `brain update`, then `y`. It installs
+   the tag, writes `engine.pin`, commits `config.json` (not pushed) and runs `brain sync`. A brain whose `config.json`
+   declares `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Do it on every
+   machine: until then its guards run without the fix below.
+2. **Restart the Claude Code sessions**, so that they run the hooks `brain sync` rendered: a session already open keeps
+   the old ones.
+3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
+   old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`); by hand,
+   `brain check --public --history` in any checkout they did not stamp, before its next push.
+
+Nothing to run for the rest: no format, key or command changes.
+
+### Fixes
+
+- `guard.sh`'s pre-filter reads a discarded redirection and the folder of a `git` read as whole words, so the guards
+  judge every call they are meant to. Update as soon as you can (`brain update`).
+
 ## 0.13.0 — 2026-12-25 — wave s18: tighter default refusals, the owner's day (brain today, brain agenda), reviews that count on every machine, night sessions that cannot merge by themselves
 
 ### Upgrade

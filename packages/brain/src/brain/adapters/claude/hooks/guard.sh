@@ -73,6 +73,7 @@ needs_python() {
     rest=${rest/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} ${BASH_REMATCH[7]}"}
     reads=1
   done
+  rest=${rest% }   # the added space, taken back: the checks below read the end of the text
   case "$rest" in *git*) return 0 ;; esac
   [[ -n $reads && $rest =~ --output|--open-files-in-pager|[[:space:]]-O ]] && return 0
   proof_near "$2" && return 0   # its folder (cwd) is read too: Python, whatever its program is
