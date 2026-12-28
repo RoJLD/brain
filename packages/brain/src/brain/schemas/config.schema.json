@@ -525,7 +525,7 @@
           "properties": {
             "branch": {"type": "string", "pattern": "^(?!machines(/|$))[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$", "description": "The branch, never a machine's (machines/<machine>)."},
             "folder": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "description": "Its top folder, which holds messages/<id>.md (default courier)."},
-            "projects": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "description": "A top folder of the same branch that holds one folder per Claude project: brain msg projects lists them. Unset: only the projects that wrote or were written to are known."}
+            "projects": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "description": "A top folder of the same branch that holds one folder per Claude project: brain msg projects lists them, brain cloud reads their notes. Unset: only the projects that wrote or were written to are known."}
           }
         },
         "stream": {
