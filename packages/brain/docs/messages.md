@@ -186,7 +186,8 @@ streams/beat/<writer>.jsonl    brain.beat/v1 lines: {v, kind: beat, at, seat, se
 streams/allow/owner.jsonl      brain.allow/v1 lines: the owner's lift of the usage guard for the account's machines
                                (guards.md); no message: brain msg neither writes nor reads one
 streams/quota/, streams/cost/  kept for the pools' readings and cost buckets (wi-brain-quota-pools)
-reports/                       the lifecycle reports (wi-brain-fleet-report-branch), never touched here
+reports/<brick>.jsonl          lifecycle.report/v1 lines (lifecycle.md): this machine's reports of one brick, the
+                               newest last; brain msg neither writes nor reads one (brain.stream.put_report, reports)
 ```
 
 A writer is the session's id, else `<harness>-<account>`. Here, the branch lives in a private bare repo,

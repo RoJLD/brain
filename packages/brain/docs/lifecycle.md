@@ -91,6 +91,23 @@ it, the step before it that failed, or, in a plan, what the apply will do. Three
 - `brain.lifecycle.read` does both for the engine, and refuses a document that breaks the schema. A program in another
   language reads the schema file; `tests/fixtures/formats/lifecycle-report/v1/` holds two documents to test against.
 
+### On a machine's branch
+
+A machine keeps the reports of its bricks on its own branch of the seat stream (`machines/<machine>`, messages.md),
+beside its streams: `reports/<brick>.jsonl`, append-only, one report per line, the newest last. The code is
+`brain/stream.py`; no command writes or shows them yet.
+
+- `brain.stream.put_report(store, report)` appends one. The report's `machine` is the store's, or it is refused: a
+  branch holds its own machine's reports and no other. A report that says what the brick's last one said, its times
+  aside, is not written again before a day has passed since that one, so the branch grows with what changes, plus one
+  line a day that says the machine still reports.
+- `brain.stream.reports(store)` gives the newest report of each brick of each machine, this one's and, after a fetch,
+  the others'. A line that is no report this engine reads (not JSON, a higher `v`, a document that breaks the schema)
+  is named in `unread` and never taken for one. A report whose `machine` is not its branch's, or whose `brick` is not
+  its file's, is named in `refused`: only a machine writes its branch, so the branch says whose report it is.
+- How old a machine's word is: the `finished` of its newest report. A machine that is silent has no new line; nothing
+  here says it is off.
+
 ## The engine's verbs
 
 The engine is the brick `brain`. `brain release verify --json` is its first report: the checks are the steps (those

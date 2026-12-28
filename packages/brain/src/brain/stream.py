@@ -14,7 +14,9 @@ for the quota readings and the cost buckets of the pools (wi-brain-quota-pools):
 know. A ``<writer>`` is the session that writes (its id), else ``<harness>-<account>`` of its seat: one writer per file. Every
 line is a JSON object with its own ``v``; a line of a newer ``v``, or one this engine cannot parse, is skipped and
 counted, never rewritten. The lifecycle reports of LC-5 (``wi-brain-fleet-report-branch``) live beside, under
-``reports/``: this module never touches another top folder.
+``reports/``: one append-only file per brick of this machine, ``reports/<brick>.jsonl``, each line a
+``lifecycle.report/v1`` document (brain.lifecycle) whose ``machine`` is this branch's (:func:`put_report`,
+:func:`reports`). This module never touches another top folder.
 
 **Where it is kept here.** A private bare repo, ``<BRAIN_HOME>/stream/<key>/repo.git`` (``<key>``: a digest of the
 remote's URL, ``local`` without one), never a working checkout: an append reads the file at the branch's tip, adds
@@ -61,7 +63,9 @@ from pathlib import Path
 
 PREFIX = "machines"                    # the branch of a machine: refs/heads/machines/<machine>
 MIRROR = "refs/brain-stream"           # the local mirror of the remote's machine branches
-TOP = "streams"                        # the tree's folder of the streams (reports/ is LC-5's)
+TOP = "streams"                        # the tree's folder of the streams
+REPORTS = "reports"                    # beside it, the lifecycle reports of this machine's bricks (LC-5)
+REPORT_KEEP_HOURS = 24                 # an unchanged report is written again after this long: the machine still reports
 KINDS = ("msg", "beat", "allow")       # the kinds this engine writes; quota and cost are the pools'
 RESERVED = ("quota", "cost")
 BEAT_V = 1
@@ -321,17 +325,24 @@ def append(st: Store, kind: str, writer: str, record: dict, message: str = "") -
     """``record`` appended as one line to ``streams/<kind>/<writer>.jsonl`` on this machine's branch, under the
     local lock; the new commit's sha. The first append of a fresh store seeds the branch from the remote's (a
     reinstalled machine keeps its history), when it can be read."""
+    return _append(st, path_of(kind, writer), _line(record), message or f"stream: {kind} by {writer}")
+
+
+def _append(st: Store, path: str, line: bytes, message: str, unless=None) -> str:
+    """``line`` appended to ``path`` on this machine's branch, under the local lock; the new commit's sha.
+    ``unless(content)``, read under the lock with the file as it is: true leaves the branch as it is, and '' is
+    returned."""
     from . import filelock
-    path = path_of(kind, writer)
-    line = _line(record)
     try:
         with _lock(st).acquire(wait=30.0):
             old = tip(st)
             if not old and st.sync:
                 _seed(st)
                 old = tip(st)
-            content = _read_blob(st, old, path) + line
-            new = _commit(st, [old] if old else [], {path: content}, message or f"stream: {kind} by {writer}")
+            before = _read_blob(st, old, path)
+            if unless is not None and unless(before):
+                return ""
+            new = _commit(st, [old] if old else [], {path: before + line}, message)
             _ok(git(st.repo, "update-ref", st.branch, new, old or "0" * 40), "git update-ref (the stream's branch)")
     except filelock.Held as exc:
         raise StreamError(f"the stream's lock is held ({exc}): try again") from None
@@ -453,7 +464,8 @@ def _merge_remote(st: Store) -> bool:
         if base.returncode == 0:
             return False
         files: dict[str, bytes] = {}
-        for path in sorted(set(_paths(st, ours)) | set(_paths(st, theirs))):
+        # The reports beside the streams are append-only lines too: the same union keeps both sides'.
+        for path in sorted({p for c in (ours, theirs) for top in (TOP, REPORTS) for p in _paths(st, c, top=top)}):
             a, b = _read_blob(st, ours, path), _read_blob(st, theirs, path)
             seen = set(a.splitlines())
             extra = [ln for ln in b.splitlines() if ln and ln not in seen]
@@ -464,10 +476,10 @@ def _merge_remote(st: Store) -> bool:
     return True
 
 
-def _paths(st: Store, commit: str, kind: str = "") -> list[str]:
+def _paths(st: Store, commit: str, kind: str = "", top: str = TOP) -> list[str]:
     if not commit:
         return []
-    where = f"{TOP}/{kind}/" if kind else f"{TOP}/"
+    where = f"{top}/{kind}/" if kind else f"{top}/"
     r = git(st.repo, "ls-tree", "-r", "--name-only", commit, "--", where)
     return [p for p in r.stdout.splitlines() if p.endswith(".jsonl")] if r.returncode == 0 else []
 
@@ -602,4 +614,104 @@ def last_beats(st: Store) -> dict[str, dict]:
         s = rec.get("seat")
         if isinstance(s, str) and str(rec.get("at") or "") >= str(out.get(s, {}).get("at") or ""):
             out[s] = rec
+    return out
+
+
+# --- the lifecycle reports (LC-5; wi-brain-fleet-report-branch) ---
+
+@dataclass
+class Reports:
+    """The newest report of each brick of each machine, and what could not be taken for one."""
+    last: dict[str, dict[str, dict]] = field(default_factory=dict)   # {machine: {brick: report}}
+    unread: list[str] = field(default_factory=list)    # a line that is no report this engine reads, said by its file
+    refused: list[str] = field(default_factory=list)   # a report that names another machine, or another brick
+
+
+def report_path(brick: str) -> str:
+    """``reports/<brick>.jsonl``; StreamError for a brick whose id cannot name a file as it is."""
+    if not isinstance(brick, str) or not WRITER_RE.fullmatch(brick) or ".." in brick or brick.endswith(".lock"):
+        raise StreamError(f"{brick!r} cannot name a brick's reports (letters, digits, '.', '_', '-', 100 at most)")
+    return f"{REPORTS}/{brick}.jsonl"
+
+
+def _when(text) -> datetime | None:
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _said_alike(a: dict, b: dict) -> bool:
+    """Two reports that say the same but for when they were taken."""
+    times = ("started", "finished")
+    return {k: v for k, v in a.items() if k not in times} == {k: v for k, v in b.items() if k not in times}
+
+
+def put_report(st: Store, rep: dict, *, now: datetime | None = None, keep_hours: float = REPORT_KEEP_HOURS) -> str:
+    """One lifecycle report of a brick of this machine, appended to ``reports/<brick>.jsonl`` on this machine's
+    branch; the new commit's sha. A report that says what the brick's last one said is not written again before
+    ``keep_hours`` have passed since that one: '' is returned, and the branch grows with what changes, plus one line
+    a day that says the machine still reports. StreamError for a document that is no ``lifecycle.report/v1``, and
+    for one whose ``machine`` is not this store's: a branch holds its own machine's reports and no other."""
+    from . import lifecycle
+    try:
+        rep = lifecycle.read(rep, "the report")
+    except lifecycle.ReportError as exc:
+        raise StreamError(str(exc)) from None
+    if rep.get("machine") != st.machine:
+        raise StreamError(f"the report names the machine {rep.get('machine')!r}: this branch holds the reports of "
+                          f"{st.machine} only")
+    path = report_path(rep["brick"])
+    at = now or datetime.now(timezone.utc)
+
+    def unchanged(content: bytes) -> bool:
+        lines = [ln for ln in content.split(b"\n") if ln.strip()]
+        try:
+            last = json.loads(lines[-1].decode("utf-8")) if lines else None
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            return False
+        if not isinstance(last, dict) or not _said_alike(last, rep):
+            return False
+        then = _when(last.get("finished"))
+        return then is not None and 0 <= (at - then).total_seconds() < keep_hours * 3600
+
+    return _append(st, path, _line(rep), f"report: {rep['verb']} of {rep['brick']}", unless=unchanged)
+
+
+def reports(st: Store) -> Reports:
+    """The newest report of each brick, on this machine's branch and on the mirror of the others'. A line that is no
+    report this engine reads (not JSON, a newer format, a broken document) is said in :attr:`Reports.unread` and
+    never taken for one; a report whose ``machine`` is not its branch's, or whose ``brick`` is not its file's, is
+    refused: only a machine writes its branch, so the branch says whose report it is."""
+    from . import lifecycle
+    out = Reports()
+    refs = [(st.machine, st.branch)] + [(m, st.mirror(m)) for m in machines(st) if m != st.machine]
+    for m, ref in refs:
+        head = tip(st, ref)
+        paths = _paths(st, head, top=REPORTS)
+        if not paths:
+            continue
+        r = git(st.repo, "cat-file", "--batch", data="".join(f"{head}:{p}\n" for p in paths), raw=True)
+        blobs = _batch(r.stdout if r.returncode == 0 else b"")
+        for p, blob in zip(paths, blobs + [None] * (len(paths) - len(blobs)), strict=False):
+            brick = p.rsplit("/", 1)[-1][:-len(".jsonl")]
+            for n, raw in enumerate((blob or b"").split(b"\n"), 1):
+                if not raw.strip():
+                    continue
+                where = f"{m}/{brick} line {n}"
+                try:
+                    rep = lifecycle.read(json.loads(raw.decode("utf-8")), where)
+                except lifecycle.ReportError as exc:
+                    out.unread.append(str(exc))
+                    continue
+                except (UnicodeDecodeError, ValueError, RecursionError):
+                    out.unread.append(f"{where}: not JSON")
+                    continue
+                if rep.get("machine") != m or rep.get("brick") != brick:
+                    out.refused.append(f"{where}: a report of {rep.get('brick')!r} on {rep.get('machine')!r}, "
+                                       f"found in the file of {brick} on the branch of {m}: refused")
+                    continue
+                kept = out.last.setdefault(m, {})
+                if str(rep.get("finished") or "") >= str(kept.get(brick, {}).get("finished") or ""):
+                    kept[brick] = rep
     return out
