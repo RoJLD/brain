@@ -154,6 +154,11 @@ def _parse(s: str) -> datetime | None:
         return None
 
 
+def _patience(src: Path) -> int:
+    """How long an adapter may take over a file: five minutes, and more for a big one (a slow disk's 5 MB/s)."""
+    return 300 + src.stat().st_size // (5 << 20)
+
+
 def _run(argv: list[str], *, stdin: bytes | str | None = None, inherit: bool = False,
          timeout: int = 300) -> subprocess.CompletedProcess:
     """Run an adapter's command: stdin given (bytes or text), or inherited from the terminal (the owner types or
@@ -243,7 +248,7 @@ class Age(Adapter):
         m = re.match(r"v?(\d+)\.(\d+)", r.stdout.decode("utf-8", "replace").strip()) if r and not r.returncode else None
         return (int(m[1]), int(m[2])) if m else None
 
-    def encrypt(self, keys: list[str], *args: str, stdin: bytes | None = None) -> None:
+    def encrypt(self, keys: list[str], *args: str, stdin: bytes | None = None, timeout: int = 300) -> None:
         """``age -e`` to every key: the one door of the vault's seals. A mix of the two classes is refused before age
         runs (the callers name the recipients first: :func:`mix`)."""
         pq = [post_quantum(k) for k in keys]
@@ -254,7 +259,7 @@ class Age(Adapter):
         for k in keys:
             argv += ["-r", k]
         try:
-            _fail(_run([*argv, *args], stdin=stdin), "age: seal")
+            _fail(_run([*argv, *args], stdin=stdin, timeout=timeout), "age: seal")
         except VaultError as exc:
             if any(pq):
                 raise VaultError(f"{exc}: a post-quantum key (age1pq1...) needs age {_dotted(PQ_AGE)} or later on this "
@@ -262,14 +267,15 @@ class Age(Adapter):
             raise
 
     def seal(self, src, dst, keys):
-        self.encrypt(keys, "-o", str(dst), str(src))
+        self.encrypt(keys, "-o", str(dst), str(src), timeout=_patience(src))
 
     def open(self, src, dst, ident=None, ident_file=None):
         if ident_file is not None:
-            r = _run([*self.cmd, "-d", "-i", str(ident_file), "-o", str(dst), str(src)])
+            r = _run([*self.cmd, "-d", "-i", str(ident_file), "-o", str(dst), str(src)], timeout=_patience(src))
         else:
             key = ident if ident is not None else ask_key()
-            r = _run([*self.cmd, "-d", "-i", "-", "-o", str(dst), str(src)], stdin=key + "\n")
+            r = _run([*self.cmd, "-d", "-i", "-", "-o", str(dst), str(src)], stdin=key + "\n",
+                     timeout=_patience(src))
         _fail(r, "age: open")
 
     def keygen(self, label, pq=None):
@@ -356,14 +362,14 @@ class Gpg(Adapter):
         for k in keys:
             argv += ["--recipient-file", k]
         with self._home() as h:
-            _fail(self._gpg(h, *argv, "--output", str(dst), "--encrypt", str(src)), "gpg: seal")
+            _fail(self._gpg(h, *argv, "--output", str(dst), "--encrypt", str(src), timeout=_patience(src)), "gpg: seal")
 
     def open(self, src, dst, ident=None, ident_file=None):
         with self._home() as h:
             if ident is not None:
                 _fail(self._gpg(h, "--import", stdin=base64.b64decode(ident)), "gpg: import the device key")
                 r = self._gpg(h, "--yes", "--pinentry-mode", "loopback", "--passphrase", "", "--output", str(dst),
-                              "--decrypt", str(src))
+                              "--decrypt", str(src), timeout=_patience(src))
             else:
                 if ident_file is not None:
                     _fail(self._gpg(h, "--import", str(ident_file)), "gpg: import the key")
@@ -371,7 +377,7 @@ class Gpg(Adapter):
                     print(paste_prompt())
                     _fail(self._gpg(h, "--import", inherit=True), "gpg: import the key")
                 r = _run([*self.cmd, "--no-tty", "--homedir", self.home(h), "--yes", "--output", str(dst),
-                          "--decrypt", str(src)], inherit=True)
+                          "--decrypt", str(src)], inherit=True, timeout=_patience(src))
             _fail(r, "gpg: open")
 
     def keygen(self, label, pq=None):

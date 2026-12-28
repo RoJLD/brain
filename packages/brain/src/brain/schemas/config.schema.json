@@ -318,7 +318,12 @@
               "to": {"type": "array", "items": {"enum": ["git-public", "git-private", "offsite", "backup", "devices", "third-party", "cloud-model", "local-model"]}, "description": "The exits the store takes; one its class says never for is refused, an opt-in one needs naming here."},
               "waive": {"type": "object", "additionalProperties": {"type": "string", "minLength": 15}, "description": "{exit: reason of 15 characters or more}: a refusal of its class kept as a known, printed gap (the confidential stores in clear in the private remote until the encrypted-git trial decides)."},
               "project": {"type": "string", "minLength": 1, "description": "The registry's project the store belongs to, for its scope floor and its recipients along the scope chain; default the brain's own project."},
-              "why": {"type": "string", "description": "Why this class."}
+              "why": {"type": "string", "description": "Why this class."},
+              "storage": {"type": "object", "required": ["v", "backend"], "additionalProperties": false, "description": "Where the store's big files live. Optional: without it, in git. packages/brain/docs/blob.md.", "properties": {
+                "v": {"const": 1},
+                "backend": {"enum": ["git", "sealed"], "description": "git (the default), or sealed: brain blob keeps the files out of git, sealed to the store's recipients; refused for a class that never leaves the machine."},
+                "remote": {"type": "string", "minLength": 1, "description": "A name of storage.remotes, never a path."}
+              }}
             }
           }
         }
@@ -493,6 +498,16 @@
         "remote": {"type": "string", "minLength": 1, "description": "A folder the sealed files are sent to, each copy checked by sha256 (a mounted share, a synced drive; ~ and environment variables expanded); default none: they wait in $BRAIN_HOME/spool."},
         "keep": {"type": "integer", "minimum": 1, "description": "The snapshots kept per store in the spool, the newest; default 3. A file put with its own paths (the session archive) is pruned only once sent, past the newest 3 of them."},
         "max_age_days": {"type": "integer", "minimum": 1, "description": "How old the last push without an error may be before brain health spool warns; default 7."}
+      }
+    },
+    "storage": {
+      "type": "object", "additionalProperties": false,
+      "description": "brain blob: where the sealed copies of the big files go, each place named once. Optional. packages/brain/docs/blob.md.",
+      "properties": {
+        "remotes": {"type": "object", "description": "{name: {path, hosts}}: a folder of its own on another disk (a mounted share, a NAS).", "additionalProperties": {"type": "object", "additionalProperties": false, "properties": {
+          "path": {"type": "string", "minLength": 1, "description": "The folder (~ and environment variables expanded, a relative one from the brain's root)."},
+          "hosts": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}, "description": "{machine: path}: the folder's path on a machine where it differs."}
+        }}}
       }
     },
     "session_archive": {
