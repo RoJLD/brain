@@ -4367,6 +4367,17 @@ read that fails keeps its last rows and shows the error, and is read again at th
 plugin has already, or one of the cockpit's own tabs, is noted and left out. Nothing of it is Textual code. A key this engine does not know is kept and noted, a
 plugin that cannot be loaded is noted (a notification, or stderr with `--once`), and the other panels go on.
 
+One such plugin comes with the `brain` command, `brain.shellhub`, for [shell-hub](https://github.com/RoJLD/shell-hub)'s
+sessions and the coding agents of the machine. It imports nothing of shell-hub: it reads `hub sessions --json` and `hub
+agents --json`, so `hub` must be on the PATH, in a version after 0.7.0. A project of the registry turns it on:
+
+```yaml
+shell-hub: {root: ../shell-hub, title: One hub for every shell, plugin: "brain.shellhub:main"}
+```
+
+Its tab, `Shells` (`brain tui --tab shell-hub-shells`), lists the Claude Code agents, those that wait for an answer
+first, then the shell sessions, each with the command that reaches it. `brain shell-hub <words>` runs `hub <words>`.
+
 ## Tests
 
 From a checkout of this repo, with research-graph from the same checkout:
