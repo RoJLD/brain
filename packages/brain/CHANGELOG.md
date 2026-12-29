@@ -44,9 +44,10 @@ reverses, the old ones included. A new decision record's id carries its project.
 
 **The new keys**, all optional, each to be written only once every machine and the brain's CI run this release, since an
 older engine reports an error on them: `storage.remotes` and `storage` in an entry of `classes.stores` (`brain blob`),
-`coordination.courier` (`brain msg`, `brain cloud`).
+`coordination.courier` (`brain msg`, `brain cloud`), `public.published_from` (the public check).
 
-**The formats ask nothing**: `config.json` gains optional keys, and the pointer and the index of `brain blob` are new.
+**The formats ask nothing**: `config.json` gains optional keys, and the pointer and the index of `brain blob` and the
+data of a shift (`brain shift check`) are new.
 Nothing to run for the rest.
 
 ### Added
@@ -106,6 +107,17 @@ Nothing to run for the rest.
   (a new graph store, `decisions.md`, `journal.md`, never over a file), then the entry (`root: .`, its store,
   journal and decision log, each `--repo` under `repos`). The code repo holds none of them, so it can be opened
   without a second copy (`wi-brain-tracking-in-brain`).
+- `public.published_from`, a list of public repos in `config.json`: a passage of a private repo that the default branch
+  of one of them already holds is no longer a `copied` finding of `brain check --public --history`, so a new public
+  repo made from a public template can make its first push. The template must be in `public.repos` and checked out on
+  this machine; it is read at its own remote's default branch as last fetched. Every other check is unchanged, and a
+  config without the key keeps its stamps. An older engine refuses the key in `brain config --check`: add it once
+  every machine runs this version.
+- `brain shift check FILE...`: a shift's sheet and its data say the same thing. A shift, a planned series of gestures a
+  person plays from a sheet, carries its steps, durations, stops, forbidden hours, what it touches and what must hold
+  before it as data (the format `shift`, v 1): the sheet's front matter, or a file beside a sheet already frozen. The
+  check refuses a step with no heading, a block with no step, a hash that is not the file's, and a condition that is
+  a command. It reads only, and plays nothing (`docs/shift.md`).
 
 ### Fixes
 
