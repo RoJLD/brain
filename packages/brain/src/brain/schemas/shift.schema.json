@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/shift.schema.json",
+  "title": "A shift's data: the header of its sheet, or a file beside a frozen one",
+  "description": "What a program needs to know of a shift (a planned series of gestures a person plays from a sheet): brain.shiftsheet, docs/shift.md. It is the YAML front matter of the sheet, or, for a sheet already frozen, a file beside it that names the sheet and its SHA-256 (sheet). Every key a planner needs is required, so that what is not known is written (null, an empty list) and never left out in silence. It holds no slot: a sheet whose hour moves would change its hash. A condition names a probe or what a person confirms, never a command: data that is read can start nothing. Rules a schema cannot say, enforced by brain shift check: each step has its heading in the sheet, each block of the sheet is a step or named in outside, each SHA-256 is the file's. A v above 1 is a newer brain's: refused. In read mode an unknown key is kept and noted (in a condition: refused); in strict mode (CI) it is an error. A rename, a removal or a new meaning bumps v.",
+  "type": "object",
+  "required": ["v", "id", "title", "class", "requires", "touches", "watch_h", "after", "forbidden", "steps", "conditions", "frozen", "act", "repo"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1, "description": "The format's version."},
+    "id": {"$ref": "#/$defs/id", "description": "The shift's id."},
+    "title": {"type": "string", "minLength": 1, "maxLength": 200, "description": "What it does, in a line, in the sheet's language."},
+    "class": {"enum": ["heavy", "light"], "description": "heavy: no way back, or it cuts an access; light: the rest."},
+    "requires": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}, "description": "Who and what must be there: a person, a machine, on-site."},
+    "touches": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}, "description": "What it changes or disturbs, by the names of the project's own list: two shifts that touch the same thing never overlap."},
+    "watch_h": {"type": "number", "minimum": 0, "description": "Hours after its end during which nothing else touches the same things; 0: none."},
+    "after": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["shift", "delay_h"],
+        "additionalProperties": false,
+        "properties": {
+          "shift": {"$ref": "#/$defs/id", "description": "The shift that comes before."},
+          "delay_h": {"type": "number", "minimum": 0, "description": "Hours to leave after its end; 0: none."}
+        }
+      },
+      "description": "The shifts to play before this one, each with its delay."
+    },
+    "tz": {"type": "string", "pattern": "^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$", "description": "The timezone of forbidden's hours, an IANA name; required when forbidden is not empty."},
+    "forbidden": {"type": "array", "items": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$"}, "description": "The hours of every day it may not run in, HH:MM-HH:MM; an end before its start is the next day's."},
+    "block_word": {"type": "string", "pattern": "^\\S{1,30}$", "description": "The word a block's heading starts with in this sheet (default: Block)."},
+    "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/step"}, "description": "Its steps, in order."},
+    "outside": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "The blocks of the sheet that are no step of this shift (a way back, another shift's block), each by the start of its heading."},
+    "conditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "probe": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$", "description": "A probe of the project's catalogue, by its name: never a command."},
+          "arg": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,119}$", "description": "The probe's argument, a plain name."},
+          "human": {"type": "string", "minLength": 1, "description": "What only a person can confirm, in words."}
+        }
+      },
+      "description": "What must hold before it starts: each a probe (with its arg) or human."
+    },
+    "sheet": {"$ref": "#/$defs/file", "description": "In a file beside a frozen sheet: that sheet. Absent from a front matter, whose sheet is its own file."},
+    "frozen": {"type": "array", "items": {"$ref": "#/$defs/file"}, "description": "The other files the freeze covers (scripts, manifests)."},
+    "act": {"type": ["string", "null"], "minLength": 1, "description": "The record of the freeze, its path relative to the file that holds the data; null: not frozen yet. It has no hash here: it names the hashes of the frozen files, this one's too."},
+    "repo": {
+      "type": ["object", "null"],
+      "required": ["base", "branch", "head", "paths"],
+      "additionalProperties": false,
+      "properties": {
+        "base": {"type": "string", "pattern": "^[0-9a-f]{7,40}$", "description": "The commit of the main branch the freeze was made on (quoted: 1234567 alone is a number)."},
+        "branch": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$", "description": "The branch the shift merges; null: it merges none."},
+        "head": {"type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$", "description": "The commit that branch was at when it was frozen: another one breaks the freeze; null with branch."},
+        "paths": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "The paths and globs whose change on the main branch breaks the freeze."}
+      },
+      "description": "What the shift takes from a git repo; null: nothing."
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$"},
+    "file": {
+      "type": "object",
+      "required": ["file", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {"type": "string", "minLength": 1, "description": "Its path, relative to the file that holds the data."},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of its bytes, whole, in lower case."}
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["id", "min", "stop"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id", "description": "Its id: by default the slug of its block's heading (Block 2: read the bucket is block-2)."},
+        "heading": {"type": "string", "minLength": 1, "description": "The start of its heading in the sheet, when its id does not say it."},
+        "min": {"type": ["number", "null"], "minimum": 0, "description": "Its budget in minutes; null: not known, never guessed."},
+        "stop": {"type": "boolean", "description": "Whether one may stop after it."},
+        "then_within_h": {"type": "number", "minimum": 0, "description": "The next step must start within these hours."},
+        "wait_min": {"type": "number", "minimum": 0, "description": "Minutes to wait after it before the next step."}
+      }
+    }
+  }
+}

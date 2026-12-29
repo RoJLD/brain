@@ -1,0 +1,27 @@
+# the same format with every key filled and a newer brain's keys (weather, a step's crew) under v 1
+v: 1
+id: lab-db-move
+title: Move the lab's database to the new disk
+class: heavy
+requires: [ada, lab-pc, on-site]
+touches: [lab-db, lab-disk]
+watch_h: 24
+after:
+  - {shift: lab-db-restart, delay_h: 24}
+tz: Europe/Paris
+forbidden: ["02:30-05:30", "23:00-01:00"]
+block_word: Bloc
+weather: dry
+steps:
+  - {id: bloc-0, min: 5, stop: true, then_within_h: 2, crew: 1}
+  - {id: move, heading: The move itself, min: 15, stop: false, wait_min: 15}
+  - {id: bloc-2, min: null, stop: true}
+outside: ["Bloc back-1"]
+conditions:
+  - {probe: node_ready, arg: lab-pc}
+  - {human: the old disk is unplugged}
+sheet: {file: lab-db-move.md, sha256: "1111111111111111111111111111111111111111111111111111111111111111"}
+frozen:
+  - {file: move.sh, sha256: "2222222222222222222222222222222222222222222222222222222222222222"}
+act: lab-db-move.freeze.md
+repo: {base: "abc1234", branch: feat/db-disk, head: "def5678", paths: ["charts/db/**"]}

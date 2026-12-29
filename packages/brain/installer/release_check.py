@@ -98,6 +98,7 @@ SCHEMAS = {
     "readme": (f"{SRC}/schemas/readme.schema.json",),   # a repo's readme.yaml (brain.readme)
     "modules": (f"{SRC}/schemas/modules.schema.json",),   # an entry of a store's modules.yaml (brain.modulemap)
     "loops": (f"{SRC}/schemas/loops.schema.json",),   # a brain's loops.yaml (brain.loops)
+    "shift": (f"{SRC}/schemas/shift.schema.json",),   # a shift's data, in or beside its sheet (brain.shiftsheet)
     "owner-card": (f"{SRC}/schemas/owner-card.schema.json",),   # the owner's card, notes/owner/card.yaml (brain.owner)
     "owner-dossier": (f"{SRC}/schemas/owner-dossier.schema.json",),   # a section of their dossier (brain.owner)
     "standards": (f"{SRC}/schemas/standards.schema.json",),   # a standards catalog (brain.standards)
