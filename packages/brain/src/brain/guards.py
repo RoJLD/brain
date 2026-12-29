@@ -192,7 +192,7 @@ transcript's tool call.
 Soft deadline by category (wi-brain-guard-soft-deadline, the owner's decision of 2026-11-29): Claude Code kills a guard at its hooks.json timeout (30 s), and a killed guard lets the call through unchecked.
 So :func:`main` judges the call in a worker thread and waits for it no longer than the call's deadline, counted from
 guard.sh's first line (BRAIN_HOOK_T0): config.json ``guards.deadlines`` by category, else DEADLINES (shell 17 s, edit
-5 s, tool 6 s, shell:commit and shell:push 25 s; shell:git and shell:gh read shell's, read, archive and remote-control
+5 s, tool 6 s, shell:commit and shell:push 24 s; shell:git and shell:gh read shell's, read, archive and remote-control
 tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. It follows the machine, longer only (wi-brain-guard-deadline-follows-load):
 the machine's own measured value for the category when it is larger (measured_deadlines), and DEADLINE_MAX_S when the
 start alone took more than half of the deadline (the machine is saturated now). Out of time, the category's fail mode decides (DEADLINE_FAIL):
@@ -5781,15 +5781,17 @@ def _protect(what: str) -> None:
 
 
 # The soft deadline per category (the module docstring): seconds from guard.sh's first line, under the harness's 30 s
-DEADLINES = {"shell": 17.0, "edit": 5.0, "tool": 6.0, "shell:commit": 25.0, "shell:push": 25.0}
+DEADLINES = {"shell": 17.0, "edit": 5.0, "tool": 6.0, "shell:commit": 24.0, "shell:push": 24.0}
 DEADLINE_MIN_S = 5.0     # a config.json value below is raised to it: no deadline that the start alone outruns, so
 #                          that a short one cannot open every call (brain perf --categories --propose's floor, 5 s)
-DEADLINE_MAX_S = 27.0    # under guard.sh's backstop (BRAIN_GUARD_KILL_S, 28 s) and hooks.json's timeout (30 s)
+DEADLINE_MAX_S = 24.0    # 4 s under guard.sh's backstop (BRAIN_GUARD_KILL_S, 28 s; hooks.json's timeout is 30 s): a
+#                          decision out of time waits up to 3 s for what it reads (_within), and must be out before it
 # What a category does out of time; any other is open. brain perf --categories --propose prints the same
 # (brain.hooktiming); config.json guards.deadline_fail only tightens it (FAIL_RANK).
 DEADLINE_FAIL = {"shell:commit": "closed", "shell:push": "closed", "remote-control": "closed", "archive": "ask"}
 FAIL_RANK = {"open": 0, "ask": 1, "closed": 2}
 RECORD_WAIT_S = 1.0      # out of time, the guards ledger's line is waited for this long at most (its lock: 5 s)
+READ_WAIT_S = 1.0        # and so is each thing the decision reads: the fail mode, the floor, the owner's name (_within)
 OUT_OF_TIME_STEP = "out-of-time"   # the exec event's step of a run past its deadline: that deadline
 OUT_OF_TIME = False      # set by main when the deadline passed: guard.py then leaves without waiting for the worker
 _local = threading.local()   # the worker thread's _Clock (refusals' tags reach it through _mark) and git answers (_run)
@@ -6014,13 +6016,20 @@ def _out_of_time(clock: _Clock, cfg, stdout) -> int:
                                      "decide how to fail (ledger/errors.log), so it refuses.")
 
 
-def _floor_now(wait: float = RECORD_WAIT_S) -> str:
-    """_floor_state, waited ``wait`` seconds at most (config.json and the lock file read again): 'unknown' past it."""
+def _within(read, late: str) -> str:
+    """``read()``, waited READ_WAIT_S at most: ``late`` past it, or on an error. The decision out of time is written
+    before guard.sh's backstop whatever a read meets (a disk that hangs, an import the worker holds)."""
     got: list[str] = []
-    t = threading.Thread(target=lambda: got.append(_floor_state()), daemon=True)
+
+    def run() -> None:
+        try:
+            got.append(read())
+        except Exception as exc:  # noqa: BLE001 - said in the log; ``late`` stands
+            _log("deadline", exc)
+    t = threading.Thread(target=run, daemon=True)
     t.start()
-    t.join(wait)
-    return got[0] if got else "unknown"
+    t.join(READ_WAIT_S)
+    return got[0] if got else late
 
 
 def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
@@ -6034,12 +6043,15 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     if refused:   # the worker had found a refusal and was writing it to the ledger: refused, as it decided
         plugin = config.claude(cfg)["plugin"] if cfg is not None else "brain"
         return _emit(stdout, "deny", f"{plugin} guard: {refused}.")
-    floor_state = _floor_now()
-    mode = fail_mode(cat, payload, clock.conf, floor_state, guarded)
+    # the floor is read only for a call it would close: one already closed is refused without waiting for it
+    mode, floor_state = _within(lambda: fail_mode(cat, payload, clock.conf, guarded=guarded), "closed"), "off"
+    if mode != "closed":
+        floor_state = _within(_floor_state, "unknown")
+        mode = mode if floor_state == "off" else "closed"
     try:
-        plugin, owner = config.claude(cfg)["plugin"], config.owner(cfg)
+        plugin = config.claude(cfg)["plugin"]
     except Exception:  # noqa: BLE001
-        plugin, owner = "brain", "the owner"
+        plugin = "brain"
     what = cat or ("shell" if isinstance(payload, dict) and _is_shell(payload) else "unread")
     whence = {"measured": "measured from this machine's own run times: brain perf --categories",
               "saturated": f"the longest: the machine is saturated, the guard's start alone took {clock.started:.1f} s",
@@ -6047,13 +6059,14 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     took = f"its checks of this {what} call took more than its {limit:g} s deadline ({whence})"
     if mode == "closed":
         why = ("and while the locked floor is on (or config.json cannot be read) no call is let through unchecked"
-               if floor_state != "off" and fail_mode(cat, payload, clock.conf, guarded=guarded) != "closed"
+               if floor_state != "off"
                else f"and {guarded} is not let through unchecked" if guarded
                else f"and a {what} call is not let through unchecked")
         reason = (f"{plugin} guard: out of time, retry: {took}, {why}. Retry it: the next run is usually faster "
                   "(brain perf --categories shows the slow runs).")
         _emit(stdout, "deny", reason)
     elif mode == "ask":
+        owner = _within(lambda: config.owner(cfg), "the owner")
         reason = f"{plugin} guard: out of time: {took}, so the call is left to {owner}'s approval."
         _emit(stdout, "ask", reason)
     else:

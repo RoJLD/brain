@@ -58,6 +58,22 @@ drop_discards() {
   while ((left-- > 0)) && [[ $kept =~ $discard ]]; do kept=${kept/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[2]}"}; done
 }
 
+# git_folder_near READS JSON HOME: whether the git commands needs_python takes out of the text (READS, each whole) run
+# in the brain's home: their -C folders, as written and with their variables (PowerShell's env: form too) replaced by the
+# hook's own environment, or the call's working folder, name .brain, HOME (BRAIN_HOME's own name), BRAIN_HOME or ipc.
+# In any case: the caller sets nocasematch.
+git_folder_near() {
+  local all=$1 left=64 value cwd='"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  local variable='\$(env:|\{)?([A-Za-z_][A-Za-z0-9_]*)\}?' edge='(^|[^A-Za-z0-9_.-])' end='([^A-Za-z0-9_-]|$)'
+  while ((left-- > 0)) && [[ $all =~ $variable ]]; do
+    value=${BASH_REMATCH[2]}
+    all=${all/"${BASH_REMATCH[0]}"/"${!value:-}"}
+  done
+  all="$1 $all"
+  [[ $2 =~ $cwd ]] && all+=" ${BASH_REMATCH[1]}"
+  [[ $all == *brain_home* || $all =~ $edge(\.brain|ipc)$end ]] || [[ -n $3 && $all =~ $edge"$3"$end ]]
+}
+
 needs_python() {
   [ "$1" = "shell" ] || return 0
   case "$2" in *'gh '*) return 0 ;; esac
@@ -70,8 +86,8 @@ needs_python() {
   local gitread='(^|[^A-Za-z0-9_.-]|\\[nrt])git(\.exe)?[[:space:]]+((-C[[:space:]]+([A-Za-z0-9_./:~+=-]|\\\\[A-Za-z0-9_.-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})+|--no-pager|-P)[[:space:]]+)*(status|log|diff|show|rev-parse|ls-files|ls-tree|blame|describe|shortlog|rev-list|merge-base|cat-file|name-rev|grep|check-ignore|count-objects|var|version|whatchanged|show-ref|for-each-ref)([^A-Za-z0-9_-])'
   local rest="$text " reads='' left=64
   while ((left-- > 0)) && [[ $rest =~ $gitread ]]; do
+    reads+="${BASH_REMATCH[0]} "
     rest=${rest/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} ${BASH_REMATCH[7]}"}
-    reads=1
   done
   rest=${rest% }   # the added space, taken back: the checks below read the end of the text
   case "$rest" in *git*) return 0 ;; esac
@@ -113,6 +129,7 @@ needs_python() {
   [[ $rest =~ $token_home || $rest == *brain_home* || $rest == *brain_ipc_token_file* ]] && named=1
   [[ -n $tokfile && $rest == *"$tokfile"* ]] && named=1
   [[ -n $homename && ( $rest == *[\\/]"$homename"[\\/\"]* || $rest == *[\\/]"$homename" ) ]] && named=1
+  [[ -n $reads && -z $named ]] && git_folder_near "$reads" "$2" "$homename" && named=1
   shopt -u nocasematch
   [ -n "$named" ] && [ -n "$(floor_setting "$(brain_config "${root:-}")" refuse_token_read guards)" ] && return 0
   # plain: the text with its quotes (JSON's \" too), escaping backslashes and PowerShell backticks dropped (b\rain,
@@ -349,7 +366,7 @@ read_until() {
 
 # run_guard KIND: guard.py on the hook's JSON ($input), its output printed and its status returned; stopped at the
 # backstop: BRAIN_GUARD_KILL_S (28) seconds after this script's first line, under
-# hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 27 s), for
+# hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 24 s), for
 # what the Python cannot bound (its start, its imports, a stuck process). Then a complete line the Python wrote stands
 # (its own out-of-time decision), else out_of_time decides; timed_out is set either way and the status is 0. The
 # Python runs in a process substitution read with read -t, builtins otherwise (~15 ms over a plain run on Windows).
