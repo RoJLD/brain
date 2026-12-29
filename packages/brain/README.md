@@ -4376,7 +4376,8 @@ shell-hub: {root: ../shell-hub, title: One hub for every shell, plugin: "brain.s
 ```
 
 Its tab, `Shells` (`brain tui --tab shell-hub-shells`), lists the Claude Code agents, those that wait for an answer
-first, then the shell sessions, each with the command that reaches it. `brain shell-hub <words>` runs `hub <words>`.
+first, then the shell sessions, each with the command that reaches it. As a project's command, the plugin hands its
+words to `hub`.
 
 ## Tests
 
