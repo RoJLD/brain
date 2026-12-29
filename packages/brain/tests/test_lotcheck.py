@@ -137,7 +137,21 @@ def test_a_closed_pr_unmerged_is_left_and_a_gone_worktree_is_pruned_first(lot):
     assert _by(rep)["kept"].left.startswith("its PR closed unmerged")
     shutil.rmtree(lot.trees["kept"])
     rep = lotcheck.check(SID, branches=["local"], keep=["kept"], offline=True)
-    assert rep.prunable == [rep.repos[0]] and rep.removals()[0].endswith("worktree prune")
+    assert rep.prunable == [rep.repos[0]]
+    assert rep.removals()[0] == f'git -C "{rep.repos[0]}" worktree remove "{lot.trees["kept"]}"'
+    assert "gone" not in rep.to_json()
+
+
+def test_another_worktree_whose_folder_is_missing_is_never_forgotten(lot):
+    """A plain git worktree prune forgets them all: one on a disk that is away, or renamed by hand."""
+    _ready(lot)
+    shutil.rmtree(lot.trees["local"])
+    lot.trees["kept"].rename(lot.trees["kept"].with_name("wt-kept-old"))
+    rep = lotcheck.check(SID, branches=["local"], keep=["kept", "local"], offline=True)
+    said = "\n".join(lotcheck.lines(rep))
+    assert "prune" not in "\n".join(rep.removals()) and "wt-kept" not in "\n".join(rep.removals())
+    assert f'worktree remove "{lot.trees["local"]}"' in rep.removals()[0]
+    assert "wt-kept-old by hand: git worktree repair" in said
 
 
 def test_a_detached_head_with_commits_no_remote_holds_is_left(lot):
@@ -183,3 +197,13 @@ def test_gh_s_state_wins_over_the_app_s_and_says_so(lot, monkeypatch):
     o = _by(rep)["open"]
     assert o.prs == [{"pr": "owner/demo#4", "state": "MERGED", "source": "gh"}] and o.merged and not o.in_default
     assert _by(rep)["done"].prs[0]["source"] == "app"   # gh did not answer for #3
+
+
+def test_a_worktree_the_night_queue_names_stays_with_its_branch(lot, monkeypatch):
+    _ready(lot)
+    monkeypatch.setattr(lotcheck.tidy, "night_queue", lambda: ([(str(lot.trees["open"]), "wi-n")], ""))
+    rep = lotcheck.check(SID, branches=["local"], keep=["kept"], offline=True)
+    removals = "\n".join(rep.removals())
+    assert rep.ready and f'worktree remove "{lot.trees["open"]}"' not in removals
+    assert 'branch -d "open"' not in removals and 'branch -d "local"' in removals
+    assert f"the worktree {lot.trees['open']} stays: the night queue's lot wi-n runs in it" in removals

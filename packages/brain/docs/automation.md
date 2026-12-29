@@ -205,6 +205,7 @@ them (« Enforcement » above); the engine's default stays `ask`.
 | `otel-headers` | harness | manual | manual | keys | `brain ipc otel-headers` |
 | `vault-open` | terminal | manual | manual | keys | `brain vault open` |
 | `vault-drill` | terminal | manual | manual | keys | `brain vault drill` |
+| `blob-get` | terminal | manual | manual | keys | `brain blob get` |
 | `vault-device-init` | terminal | manual | manual | keys | `brain vault device init` |
 | `vault-device-forget-previous` | terminal | manual | manual | keys | `brain vault device forget-previous` |
 | `vault-reseal` | terminal | manual | manual | keys | `brain vault reseal --apply` |

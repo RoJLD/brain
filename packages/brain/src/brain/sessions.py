@@ -299,6 +299,13 @@ def app_index(cached: bool = True, unread: list[str] | None = None) -> dict[str,
     file and neither reads nor writes the cache. ``unread`` takes the name of each file that does not parse, that is
     not of the session it is named after, or whose session another account folder holds too: the index may miss a
     session, or who started it."""
+    metas = _app_metas(cached, unread)
+    return None if metas is None else {m["host_id"]: m for m in metas if m.get("host_id")}
+
+
+def _app_metas(cached: bool, unread: list[str] | None) -> list[dict] | None:
+    """The picked keys of each of the app's session files, in the files' order (:func:`app_index`): a session two
+    account folders hold is there twice."""
     dirs = app_dirs()
     if not dirs:
         return None
@@ -317,7 +324,22 @@ def app_index(cached: bool = True, unread: list[str] | None = None) -> dict[str,
         met.add(f.stem)
     if cached and fresh != cache:
         _write_json(cache_f, fresh)
-    return {h["meta"]["host_id"]: h["meta"] for h in fresh.values() if h["meta"].get("host_id")}
+    return [h["meta"] for h in fresh.values()]
+
+
+def app_known() -> dict[str, str] | None:
+    """{a Claude Code session's id (its transcript's name): ``archived`` or ``live``} of the sessions the app has on
+    this machine, through :func:`app_index`'s cache (a file is parsed again only when it changed); None when the app is
+    not here: neither a session file nor a worktree register. A session two account folders hold under two transcripts
+    keeps both, each with the state its last file gives, as brain.tidy.app_state."""
+    unread: list[str] = []
+    metas = [m for m in _app_metas(True, unread) or [] if m.get("host_id")]
+    if not metas and not unread:
+        base = os.environ.get("LOCALAPPDATA")
+        if not base or not any(Path(base).glob(APP_WORKTREES)):
+            return None
+    state = {m["host_id"]: "archived" if m.get("archived") else "live" for m in metas}
+    return {str(m["session"]): state[m["host_id"]] for m in metas if m.get("session")}
 
 
 # --- the ledger's SessionStart events ---
@@ -466,6 +488,20 @@ class Tree:
         node.setdefault("parent_source", "app" if node.get("source") == "app" else "ledger")
         self.children.setdefault(node["parent_key"], []).append(key)
 
+    def is_open(self, key: str) -> bool:
+        """Whether a coordinator still has to count the session ``key``: until the app archives it. Its SessionEnd
+        closes it only where the app's files are on this machine and do not know it: on a host the app drives from
+        another one, an ended session may be resumed on a message and nothing here says it was archived."""
+        node = self.nodes[key]
+        return alive(node, self.ends) if self.app_seen else not node.get("archived")
+
+    def predecessor(self, key: str) -> str:
+        """The key of the session that started ``key``, one the app has since detached to the top level included (a
+        coordinator is, at a hand-over); '' when no source names one."""
+        node = self.nodes.get(key) or {}
+        old = str(node.get("detached_from") or "")
+        return node.get("parent_key") or self.key_of(old) or old
+
     def key_of(self, ref: str) -> str:
         """The node's key for an app id or a transcript id, '' when unknown."""
         if not ref:
@@ -519,14 +555,21 @@ def short(ident: str) -> str:
     return ident[:14] if ident.startswith("local_") else ident[:8]
 
 
-def load(now: float | None = None, briefs: bool = True) -> Tree:
-    """The tree from the app, the ledger and (``briefs``) the token ledger's brief hash."""
-    families = {}
+FRESH_S = 7 * 86400   # how far back ``load(fresh=True)`` scans the transcripts again
+
+
+def load(now: float | None = None, briefs: bool = True, fresh: bool = False) -> Tree:
+    """The tree from the app, the ledger and (``briefs``) the token ledger's brief hash. ``fresh``: where the app's
+    files are on another machine, the briefs alone name a child's parent, so the transcripts of the last
+    :data:`FRESH_S` are read again in memory: a child started since the last ``brain usage`` is there."""
+    app, families = app_index(), {}
     if briefs:
         from . import usage
-        families = usage.link_families(list(usage.load().values()))
+        rows = usage.fresh_rows((time.time() if now is None else now) - FRESH_S) if fresh and app is None else \
+            usage.load()
+        families = usage.link_families(list(rows.values()))
     starts, ends = ledger_events(now)
-    return Tree(app_index(), starts, families, ends)
+    return Tree(app, starts, families, ends)
 
 
 # --- a session's state, context and budget ---

@@ -228,3 +228,19 @@ def test_a_quota_reading_carries_its_account(box, monkeypatch):
     monkeypatch.setenv("BRAIN_SEAT", "b")
     assert quota.observe(12, resets=resets)["account"] == "b"
     assert [r.get("account") for r in quota.load_readings()] == [None, "a", "b"]   # old rows read as before
+
+
+@pytest.mark.parametrize("typed", ["12345678-1234-4234-8234-123456789abc", "ada@example.org"])
+@pytest.mark.parametrize("option", ["account", "--harness", "--provider", "--plan"])
+def test_an_id_typed_by_mistake_is_refused_and_never_printed_back(box, capsys, typed, option):
+    argv = ["seat", "set", typed] if option == "account" else ["seat", "set", "work", option, typed]
+    assert cli.main(argv) == 1
+    got = capsys.readouterr()
+    assert typed not in got.out + got.err and "what was typed: " in got.err
+
+
+def test_a_plan_label_that_ends_on_an_id_is_refused_before_it_is_cut(box):
+    with pytest.raises(seat.SeatError, match="what was typed: a plan"):
+        seat.plan("work", plan_label="the plan of the team 12345678-1234-4234-8234-123456789abc")
+    with pytest.raises(seat.SeatError, match="'a b': an alias"):   # a plain mistake is still shown
+        seat.plan("a b")

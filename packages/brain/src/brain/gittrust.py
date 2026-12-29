@@ -33,7 +33,7 @@ HARMLESS = re.compile(
     r"|(?:branch|user|color|advice)\..+"
     r"|(?:commit|tag)\.gpgsign|gc\.auto|maintenance\.(?:auto|strategy)|index\.(?:version|sparse)|push\.(?:default"
     r"|autosetupremote|followtags)|pull\.(?:rebase|ff)|fetch\.(?:prune|prunetags|parallel|writecommitgraph)"
-    r"|worktree\.userelativepaths|rerere\.enabled"
+    r"|worktree\.userelativepaths|rerere\.enabled|receive\.denynonfastforwards"   # the last, git init --shared's
     r"|init\.defaultbranch", re.DOTALL)
 SUBMODULE_UPDATES = ("checkout", "rebase", "merge", "none")   # or a command, after a !
 REF_STORES = ("files", "reftable")   # extensions.refStorage may also name a place, on another machine perhaps
@@ -41,6 +41,14 @@ REF_STORES = ("files", "reftable")   # extensions.refStorage may also name a pla
 # allows no protocol at all
 NO_NETWORK = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+# a filter of the owner's own config, ``python -m MODULE``, runs in the found folder: it takes no module lying there
+OWN_MODULES = {"PYTHONSAFEPATH": "1"}
+# git reads the files of a repository whole: a pipe or a device there would hold it, or fill its memory. Not looked at:
+# its objects (:func:`_borrowed`), its submodules (each judged on its own), what no command asked here reads
+NOT_READ = ("objects", "modules", "hooks", "lfs")
+# those that grow with the repository, as its logs/; refs is info/refs, a line per ref
+LONG = ("index", "packed-refs", "shallow", "refs", "FETCH_HEAD")
+MOST, MOST_LONG = 1 << 20, 1 << 28           # bytes: of a ref, a HEAD, a list of patterns; of one of LONG
 TIMEOUT_S = 60
 SMALL = 1 << 16   # bytes of a .git file or a list of alternates
 STORES = 20       # how many stores of objects one may borrow from, one through the other
@@ -64,7 +72,7 @@ def small(path: str, most: int = SMALL) -> bytes:
 
 def _run(args: list[str], cwd: str) -> str:
     r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, timeout=TIMEOUT_S, stdin=subprocess.DEVNULL,
-                       env={**os.environ, **NO_NETWORK, **NO_PROMPT})
+                       env={**os.environ, **NO_NETWORK, **NO_PROMPT, **OWN_MODULES})
     if r.returncode:
         raise OSError(f"git {args[0]} failed")
     return os.fsdecode(r.stdout)   # a path in it is looked for on the disk: no byte of it is replaced
@@ -128,11 +136,35 @@ def _borrowed(gitdir: str) -> bool:
     return False
 
 
+def _plain(gitdir: str) -> None:
+    """OSError unless all that git may read in ``gitdir`` is plain: files of a size to be what they say, folders, and no
+    link, which git writes none of. By a rule and not by names: git has more files than a list would. And a symbolic ref
+    names a ref: git opens whatever file it names."""
+    todo = [(gitdir, "")]
+    while todo:
+        folder, within = todo.pop()   # within: refs or logs, '' elsewhere
+        for e in os.scandir(folder):
+            if folder == gitdir and e.name in NOT_READ:
+                continue
+            st = e.stat(follow_symlinks=False)
+            if stat.S_ISDIR(st.st_mode) and not getattr(st, "st_reparse_tag", 0):   # a junction is a link
+                todo.append((e.path, within or (e.name if e.name in ("refs", "logs") else "")))
+                continue
+            long = within == "logs" or not within and e.name in LONG
+            if not stat.S_ISREG(st.st_mode) or st.st_size > (MOST_LONG if long else MOST):
+                raise OSError(f"{e.path} is no plain file, or too big")
+            if within == "refs" or not within and e.name == "HEAD":
+                kind, _, to = small(e.path).partition(b":")
+                if kind == b"ref" and not to.strip().startswith(b"refs/"):
+                    raise OSError(f"{e.path} names no ref")
+
+
 def distrust(gitdir: str, submodule: bool = False) -> str:
     """Why git is not to be run in the repository ``gitdir``, '' when nothing in it is out of the ordinary; read as
     data, with none of its commands started. OSError when it cannot be read."""
     if os.path.lexists(os.path.join(gitdir, "commondir")):   # git would read that one's config, not this one's
         return "a config that is another folder's (commondir)"
+    _plain(gitdir)
     if _borrowed(gitdir):
         return "a list of alternates: it borrows its objects from another machine"
     found = _settings(os.path.join(gitdir, "config")) + _settings(os.path.join(gitdir, "config.worktree"))

@@ -20,15 +20,13 @@ import traceback
 from datetime import date
 from pathlib import Path
 
-from . import notes
-
 GENERATED_PREFIX = "_generated_"
 # the decision premises (the decisions layer v2, research_graph.premises): they do not take a node pair's one edge
 PREMISE_EDGES = ("rests_on", "revisit_when", "affects")
 NODE_KEYS = ("id", "type", "status", "title", "level", "repo", "anchor", "props")
 _PLAIN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-/]*$")
 _RESERVED = {"true", "false", "yes", "no", "on", "off", "null", "y", "n"}
-_NODE_START_RE = re.compile(r"^- \{id:\s*([^,\s}]+)")
+_NODE_START_RE = re.compile(r"""^- \{id:\s*(?:"([^"\\]+)"|'([^']+)'|([^,\s}"']+))""")   # quoted: a CodeRef's
 _EMPTY_FLOW_RE = re.compile(r"(?m)^\[\][ \t]*\n?")
 
 
@@ -221,6 +219,16 @@ def load_yaml_list(path: Path) -> list:
     return data if isinstance(data, list) else []
 
 
+def listing(folder: Path, pattern: str) -> list[Path]:
+    """``sorted(folder.glob(pattern))``, a folder that cannot be listed noted, so that no snapshot keeps what was built
+    without it (research_graph.snapshots.listing)."""
+    try:
+        from research_graph.snapshots import listing as listed
+    except ImportError:   # a pinned research-graph older than this engine
+        return sorted(folder.glob(pattern))
+    return listed(folder, pattern)
+
+
 def load_schema(store: Path) -> dict:
     return load_yaml_file(store / "schema.yaml") or {}
 
@@ -269,7 +277,7 @@ def _block(lines: list[str], nid: str) -> tuple[int, int]:
     """Line span [start, end) of a node's block: its ``- {id: <nid>`` line and the indented lines after it."""
     for i, line in enumerate(lines):
         m = _NODE_START_RE.match(line)
-        if m and m.group(1) == nid:
+        if m and next(g for g in m.groups() if g) == nid:
             j = i + 1
             while j < len(lines) and lines[j].startswith(" ") and lines[j].strip():
                 j += 1
@@ -278,6 +286,7 @@ def _block(lines: list[str], nid: str) -> tuple[int, int]:
 
 
 def _read(path: Path) -> tuple[str, str]:
+    from . import notes   # here, not at the top: a guard hook reads graphs on every call and writes none
     return notes.read(path) if path.exists() else ("", "\n")
 
 
@@ -297,6 +306,7 @@ def _write_checked(path: Path, text: str, expect: list, nl: str = "\n") -> None:
         got = []
     if got != expect:
         raise GraphError(f"{path}: the edit would change more than the target node; nothing written")
+    from . import notes
     notes.write(path, text, nl)
 
 

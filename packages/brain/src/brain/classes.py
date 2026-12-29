@@ -156,7 +156,7 @@ ENGINE_STORES = {
     "notes-index": Known("$BRAIN_HOME/notes-index", "sealed", "derived",
                          "the notes home's search index (sqlite FTS5, brain notes find), one per home"),
     "cache": Known("$BRAIN_HOME/cache", "sealed", "derived",
-                   "the app metadata's picked keys (a closed list), the governor's and the guards' caches, the "
+                   "the app metadata's picked keys (a closed list), the governor's and the guards' caches (the deadlines this machine measured among them), the "
                    "release forecast per engine checkout (brain.nextrelease), brain check's hygiene line per "
                    "project (brain.tidy), the graphs' search index (brain graphs search, brain.graphsearch)"),
     "memory-sync": Known("$BRAIN_HOME/memory-sync", "sealed", "truth-local",
@@ -213,7 +213,8 @@ ENGINE_STORES = {
     "stream": Known("$BRAIN_HOME/stream", "sealed", "truth-local",
                     "the seat stream's private bare repo (this machine's branch machines/<machine> and the mirror of "
                     "the others'), its state, the message key's public facts and the inbox's headers for the "
-                    "SessionStart hook (brain stream, brain msg; the bodies are sealed in it)"),
+                    "SessionStart hook (brain stream, brain msg; the bodies are sealed in it, but the "
+                    "courier's, in clear as their branch holds them)"),
     "merge-ready": Known("$BRAIN_HOME/merge-ready", "sealed", "derived",
                          "the merge gate's stamps, per repo and head (brain merge-ready)"),
     "release": Known("$BRAIN_HOME/release", "sealed", "derived",
@@ -233,6 +234,8 @@ ENGINE_STORES = {
                      "its backup"),
     "spool": Known("$BRAIN_HOME/spool", "sealed", "truth-local",
                    "the sealed copies waiting to leave the machine and their index (brain spool push)"),
+    "blob": Known("$BRAIN_HOME/blob", "sealed", "truth-local",
+                  "the sealed copies of the big files kept out of git, and their index (brain blob)"),
     "session-archive": Known("$BRAIN_HOME/session-archive", "sealed", "truth-local",
                              "the session archive's index by session record, and its staged copies while a run "
                              "seals them (brain session-archive)"),
@@ -329,7 +332,10 @@ def outside(source: str, read) -> list[str]:
             if parts[0] not in src.keys or allowed is None or sub not in allowed:
                 bad.append(k)
     return sorted(bad)
-STORE_KEYS = {"class", "paths", "to", "waive", "project", "why"}
+STORE_KEYS = {"class", "paths", "to", "waive", "project", "why", "storage"}
+STORAGE_KEYS = {"v", "backend", "remote"}   # where a store's big files live (spec-brain-storage-backend, brain.blob)
+STORAGE_V = 1
+BACKENDS = ("git", "sealed")            # git: in the repo, the default; sealed: brain blob's object store
 REASON_MIN = 15
 SEALED_SUFFIXES = (".age", ".gpg")      # a tracked file that is already sealed is not in clear
 PLACEHOLDERS = (".gitkeep", ".keep")    # an empty one keeps a folder in git: no data, so never in clear
@@ -350,6 +356,7 @@ class Store:
     waive: dict[str, str] = field(default_factory=dict)
     project: str = ""
     why: str = ""
+    storage: dict = field(default_factory=dict)         # {} for git, the default
     regexes: list = field(default_factory=list, repr=False)
 
     @property
@@ -432,9 +439,39 @@ def stores(cfg: config.Config) -> tuple[list[Store], list[str]]:
         s = Store(name, cls, [g for g in globs if not is_machine(g)], [g for g in globs if is_machine(g)],
                   list(to), {k: str(v) for k, v in waive.items() if k in EXITS}, str(d.get("project") or ""),
                   str(d.get("why") or ""))
+        s.storage, bad = _storage(cfg, s, d.get("storage"))
+        errors += [f"{where}.storage: {b}" for b in bad]
         s.regexes = [boundary.glob_regex(g.rstrip("/")) for g in s.globs]
         out.append(s)
     return out, errors
+
+
+def remotes(cfg: config.Config) -> dict[str, dict]:
+    """config.json's ``storage.remotes``: {name: {path, hosts}}, the well-formed ones."""
+    block = cfg.data.get("storage")
+    named = block.get("remotes") if isinstance(block, dict) else None
+    return {str(n): d for n, d in named.items() if isinstance(d, dict)} if isinstance(named, dict) else {}
+
+
+def _storage(cfg: config.Config, s: Store, d) -> tuple[dict, list[str]]:
+    """A store's ``storage`` ({} when it is git's or wrong), and what is wrong: a backend is bounded by the class
+    (sealed bytes take the ``offsite`` exit)."""
+    if d is None:
+        return {}, []
+    if not isinstance(d, dict):
+        return {}, ["a mapping with v, backend and remote"]
+    if d.get("v") != STORAGE_V:
+        return {}, [f"v {d.get('v')!r}: this engine reads {STORAGE_V}"]
+    if d.get("backend") not in BACKENDS:
+        return {}, [f"backend {d.get('backend')!r} is not one of {', '.join(BACKENDS)}"]
+    if d["backend"] == "git":
+        return {}, []
+    errors = [f"unknown key(s) {', '.join(sorted(set(d) - STORAGE_KEYS))}"] if set(d) - STORAGE_KEYS else []
+    if d.get("remote") not in remotes(cfg):
+        errors.append(f"remote {d.get('remote')!r} is not named in storage.remotes")
+    if decide_store(s, "offsite") == "never":
+        errors.append(f"class {s.cls} never leaves the machine, even sealed")
+    return ({} if errors else dict(d)), errors
 
 
 def classify(declared: list[Store], files: list[str]) -> tuple[dict[str, list[str]], list[str]]:

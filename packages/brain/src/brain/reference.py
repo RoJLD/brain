@@ -508,7 +508,7 @@ def _domain_page(fm: features.Model, domain: str, fs: list[str], repo: str) -> s
 
 def denied(files: dict[str, str], cfg=None) -> list[str]:
     """What brain check --public would refuse in a public render, one line each (``path: line``)."""
-    return [f"{p}: {line}" for p, text in sorted(files.items()) for line in features.denied_lines(text, cfg)]
+    return [line for p, text in sorted(files.items()) for line in features.denied_lines(text, cfg, p)]
 
 
 # --- writing and checking ---

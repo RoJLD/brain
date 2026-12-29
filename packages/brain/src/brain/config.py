@@ -31,7 +31,7 @@ PATH_KEYS = ("registry", "memory", "records", "source")   # declared paths that 
 DENY = ("people", "users", "hosts", "repos", "paths")
 # public's keys the public checks read, and their type (config.schema.json): another type is unexpected (COMPAT-4)
 PUBLIC_KEYS = {"repos": list, "deny": dict, "allow": dict, "patterns": dict, "refuse": dict, "deny_from_tree": bool, "message_guard": bool,
-               "derive": list, "public_names": dict}
+               "derive": list, "public_names": dict, "published_from": list}
 NO_OWNER = "the owner"
 # The names of the Claude rendering (adapters.claude) when config.json gives none: the engine's own, no person's.
 CLAUDE = {"marketplace": "brain", "plugin": "brain-core", "source": ""}
@@ -79,6 +79,19 @@ def own(root: Path) -> Config | None:
         return cfg
     f = Path(root) / FILE
     return _read(f) if f.is_file() else None
+
+
+def here(root: Path | None = None) -> Config:
+    """:func:`load`'s config, but in another checkout of that same brain (a linked worktree) the one it holds itself
+    (:func:`own`). For what is read or written in that checkout; never for a guard, whose floor is the personal
+    brain's. Another repo's config.json is never taken for a brain's."""
+    cfg = load(root)
+    if root is None or cfg.file is None or cfg.root.resolve() == Path(root).resolve():
+        return cfg
+    main = paths.main_checkout(root)
+    if main is None or main != paths.main_checkout(cfg.root):
+        return cfg
+    return own(root) or cfg
 
 
 def anchored(cfg: Config | None = None) -> Config | None:

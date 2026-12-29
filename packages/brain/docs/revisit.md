@@ -24,7 +24,7 @@ superseded, is skipped; so is a field left `TODO`.
 |----------|----------------------------------------------------------------------|------------------------------------------|
 | `node`   | an id of the graph (item, milestone, feature, rule, DDR)             | `met` when done, reached, have, retired, answered, integrated or archived; `lapsed` when dropped |
 | `wave`   | a wave milestone by its id, `wave s9`, `vague s9`, `(s9)`, or the release it shipped as (`0.6.0`); a bare `s9` is not read (« an s3 bucket ») | `met` when reached (closed) |
-| `date`   | a day `YYYY-MM-DD` after the ADR's own; a span counted from the ADR's day: « after a month », « in its first month », « après deux semaines », « au bout d'un mois », « dans 3 mois » | `lapsed` once reached (today included) |
+| `date`   | a day `YYYY-MM-DD` after the ADR's own; a span counted from the ADR's day: « after a month », « in its first month », « après deux semaines », « au bout d'un mois », « dans 3 mois »; not a span of something else (« after a month of use », « après un mois d'usage »), whose first day the prose does not give | `lapsed` once reached (today included) |
 | `config` | a dotted key of the project's `config.json` (`floor.refuse`)         | `met` when its value now differs from its value on the ADR's day |
 
 A node, wave or key closed or changed **on or before** the ADR's own day is not a trigger: the ADR was written knowing
@@ -34,12 +34,16 @@ node whose day is unknown (a feature, a rule) is kept, and its evidence says so.
 is not shown. A key is read from `config.json` as git holds it, at the last commit on or before the ADR's day and at
 each commit after, along git's first-parent history (a change merged from a branch is dated by its merge); a version
 that is not a JSON object is skipped, and a key that holds a mapping changes with any of its sub-keys. The evidence
-gives the value on the ADR's day, the value now and the commit that first changed it. A word that no version of the
+gives the value on the ADR's day, the value now and the commit that first changed it. The change the ADR's own PR
+brings (the commit that adds the ADR to the branch) applies the decision: the value it set is the one compared with. A word that no version of the
 file has as a key (`transcript.py`) is not one.
 
-`met` says what the trigger names is closed, never that the condition the prose states holds: an id read in a
-consequence clause (« then wi-x ») or a release a trigger had to come before is read the same. The report says which
-ADRs to read again; the reader judges.
+A **consequence clause** (« then wi-x », « (then 0.3.0) », « alors … », « in which case … »), up to its closing
+bracket, semicolon or full stop, says what would follow, not what to watch: nothing in it is a trigger.
+
+`met` says what the trigger names is closed, never that the condition the prose states holds: a release a trigger had
+to come before, or an item named as a tool, is read the same. The report says which ADRs to read again; the reader
+judges.
 
 Prose and a parser cover only part of the triggers: a judgement (« the guard refuses a launch the owner wanted ») is
 not read, and stays the session's to watch. The premises as graph data (`wi-brain-decision-premises`) are the next

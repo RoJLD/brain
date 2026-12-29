@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 from . import audit_checks as checks
-from . import config, features, inventory, links, moves, projects, public, standards, testcov
+from . import config, drawings, features, inventory, links, moves, projects, public, standards, testcov
 from .audit_checks import SEVERITIES, _registries, finding, generated_doc
 from .inventory import AuditError
 
@@ -805,6 +805,7 @@ def _applies(r: _Repo) -> dict[str, bool]:
     return {"every": True, "code": r.has_code(), "python": bool(modules),
             "commands": any(u.kind == "command" for u in r.rf.units), "ts": c.lang == "ts",
             "no-code-layer": bool(modules) and r.name not in r.layered, "tools": bool(c.tools),
+            "screens": bool(drawings.sheets(r.rf.tree.files)),
             "standards": ctx is not None
             and standards.selection(getattr(ctx.get("project"), "standards", None)) is not None}
 

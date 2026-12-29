@@ -20,7 +20,8 @@ proposal card starts nothing):
               slot.
   wave_quota  ask the owner when the week's forecast at its reset goes over ``ask_over_pct``: the week's percent as
               read (brain.governor.quota_now's reading or forecast, before its fresh_minutes cap), plus the last
-              forecast's pace (``usage/quota.json``'s ``pace.pct_h``, only while that forecast is of the week in force)
+              forecast's pace (``usage/quota.json``'s ``pace.pct_h``, only while that forecast is of the week in
+              force; on a machine of several accounts, the pace brain.governor reads for the account last read)
               times the hours from that reading to the reset, plus this stream's cost in percent of the week: the
               brief's estimate (the ``usd=`` of its Cost estimate line), else the median session's (the forecast's
               ``live.median_session_usd``), converted by the forecast's ``pct_per_usd``.
@@ -97,7 +98,8 @@ def estimate_usd(text: str) -> float | None:
 
 def inputs(q: dict) -> dict:
     """What the projection reads from the last forecast (``usage/quota.json``): its pace (only while it is of the week
-    in force: its reset the week reading's), its % per $ and the median session's cost; None for what is missing."""
+    in force: its reset the week reading's), its % per $ and the median session's cost; None for what is missing. On a
+    machine of several accounts, the pace and the % per $ are those the governor reads (its ``figures``)."""
     status = governor._read_json(paths.brain_home() / "usage" / "quota.json")
     status = status if isinstance(status, dict) else {}
     week, s_resets = q["windows"].get("week"), governor._dt(status.get("resets"))
@@ -105,6 +107,8 @@ def inputs(q: dict) -> dict:
                 and abs(s_resets - governor._dt(week["resets"])) < timedelta(minutes=5))
     pct_h = _field(status, "pace", "pct_h", 0)
     ppu = _field(status, "conversion", "pct_per_usd")
+    if q.get("figures"):   # the reading's account's rates, or the strictest known: whichever week was forecast
+        pct_h, ppu, same = q["figures"]["pct_h"], None, status.get("window") == "week"
     return {"pct_h": pct_h if same else None,
             "pct_per_usd": ppu or (1 / q["usd_per_pct"] if q.get("usd_per_pct") else None),
             "median_session_usd": _field(status, "live", "median_session_usd")}

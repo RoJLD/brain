@@ -91,8 +91,7 @@ def recorded(repo: str, specs: list[str], every: bool, untracked: list[str]) -> 
     if specs or every:
         out.update({p: (s, "tree") for p, (s, _) in _raw(repo, head, "--", *specs).items()})
     if untracked:
-        for p in _z(guards._git_out(repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--",
-                                    *untracked, strict=True)):
+        for p in guards.staged_new(repo, untracked, strict=True):
             out[p] = ("A", "tree")
     return out
 

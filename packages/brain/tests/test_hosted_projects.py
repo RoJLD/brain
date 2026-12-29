@@ -439,7 +439,8 @@ def _in_lots(plan: dict) -> set[str]:
 def _merge(monkeypatch, *items: str) -> None:
     """A merged PR per item, read in every repo (brain.closemerged's mapping itself is not stubbed)."""
     from brain import closemerged
-    prs = [closemerged.MergedPR("shop", n, f"{i}: its part", "", "2026-12-01") for n, i in enumerate(items, 1)]
+    prs = [closemerged.MergedPR("shop", n, f"{i}: its part", "", "2026-12-01", [f"changes/{i}.md"])
+           for n, i in enumerate(items, 1)]
     monkeypatch.setattr(closemerged, "_read_repo", lambda *a: (True, prs, "v0..main"))
 
 

@@ -162,7 +162,7 @@ def test_a_remote_whose_default_branch_is_unknown_here_stamps_nothing(pub, make_
     _track(pub, "feat")
     assert cli.main(["check", "--public", "--repo", str(pub), "--history"]) == 1
     out = capsys.readouterr().out
-    assert "the default branch of origin is unknown here" in out and "git remote set-branches --add origin main" in out
+    assert "the default branch of origin is unknown here" in out and "git remote set-branches --add origin <default branch>" in out
     assert "refused: " in out and "green" not in out
     assert not public.stamped("acme/engine", run_git(pub, "rev-parse", "HEAD").strip())
     assert cli.main(["check", "--public", "--repo", str(pub), "--history", "--private-text"]) == 1
@@ -217,9 +217,14 @@ def test_the_advice_for_an_unknown_default_branch_works_in_a_clone_of_one_branch
     data, stamped = _checked(repo)
     assert data["base"] is None and stamped is None
     (note,) = [n for n in data["notes"] if "is unknown here" in n]
-    advice = "git remote set-branches --add origin main && git fetch origin"
+    advice = "git remote set-branches --add origin <default branch> && git fetch origin"
     assert advice in note
-    for command in advice.split(" && "):
+    assert "git remote set-branches origin <the branches you want>, without --add" in note
+    run_git(repo, "remote", "set-branches", "--add", "origin", "no-such")   # a wrong name: every fetch fails since
+    with pytest.raises(Exception):
+        run_git(repo, "fetch", "-q", "origin")
+    run_git(repo, "remote", "set-branches", "origin", "feat")   # the note's way back
+    for command in advice.replace("<default branch>", "main").split(" && "):
         run_git(repo, *command.split()[1:])
     data, _ = _checked(repo)
     assert data["base_name"] == "origin/main" and [f["check"] for f in data["findings"]] == ["denied"]

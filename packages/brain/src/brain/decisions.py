@@ -95,11 +95,15 @@ def ask(root: Path, *, title: str, question: str, options: list[str], why: str, 
         items: list[str] | None = None, specs: list[str] | None = None, adrs: list[str] | None = None,
         project: str = "", session: str = "", slug: str = "", dry_run: bool = False,
         low_stakes: bool = False, rules: list[str] | None = None,
-        notes: list[str] | None = None, touches: dict[int, list[str]] | None = None) -> tuple[dict, Path | None]:
+        notes: list[str] | None = None, touches: dict[int, list[str]] | None = None,
+        scope: str = "") -> tuple[dict, Path | None]:
     """Write a pending decision. Refused without 2 to 4 options, without the reason of the recommendation, or when
     the recommended option is not the first. ``low_stakes``: decided by default 24 h later without an answer
     (brain.defaults), refused on the topics a default never decides. ``touches``: {option index: node ids}, what each
-    option would touch (an option's ``touches``, read by brain decision impact)."""
+    option would touch (an option's ``touches``, read by brain decision impact). ``scope`` (brain.queue.id_scope): what
+    the id carries so that two projects asking the same title on one day get two (brain.queue.ddr_id)."""
+    from . import queue   # which reads this module
+
     opts = [parse_option(o) for o in options or []]
     for i, ids in (touches or {}).items():
         if 0 <= i < len(opts) and ids:
@@ -110,7 +114,7 @@ def ask(root: Path, *, title: str, question: str, options: list[str], why: str, 
         raise QueueError("a decision needs --why: the reason of the recommendation (the first option)")
     if recommend and recommend != opts[0]["label"]:
         raise QueueError(f"the recommended option {recommend!r} must come first (first is {opts[0]['label']!r})")
-    ddr = {"v": 1, "id": f"ddr-{at[:10]}-{actions.slug(slug or title, 48)}", "kind": "decision", "title": title,
+    ddr = {"v": 1, "id": queue.ddr_id(at, slug=slug, title=title, scope=scope), "kind": "decision", "title": title,
            "question": question}
     for k, v in (("context", context), ("blocks", blocks)):
         if v:

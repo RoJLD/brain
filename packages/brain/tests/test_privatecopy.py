@@ -129,6 +129,60 @@ def test_what_the_public_repo_already_published_is_no_leak(ada, make_repo):
     assert findings(ada) == [("copied", "docs/new.md", 1)]
 
 
+@pytest.fixture
+def template(ada, make_repo):
+    """A public template acme/template, its main published with SENTENCE, that the registry names beside the orchard."""
+    repo = make_repo("template", {"README.md": "# template\n", "docs/gate.md": f"# Gate\n\n{SENTENCE}\n"})
+    run_git(repo, "remote", "add", "origin", "https://github.com/acme/template.git")
+    run_git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    with (ada.brain / "projects.yaml").open("a", encoding="utf-8") as f:
+        f.write("nursery: {root: ../template}\n")
+    ada.listed = {"repos": ["acme/engine", "acme/template"], "published_from": ["acme/template"]}
+    return repo
+
+
+def test_a_first_push_may_repeat_what_a_public_template_published_and_nothing_else(ada, template, make_repo):
+    run_git(ada.engine, "update-ref", "-d", "refs/remotes/origin/main")   # nothing of the engine is published yet
+    make_repo.commit(ada.engine, {"docs/gate.md": SENTENCE + "\n", "docs/new.md": SUBJECT + "\n",
+                                  "docs/by.md": "Written by Ada.\n"})
+    ada.write(public={"repos": ["acme/engine", "acme/template"]})
+    others = [("copied", "docs/new.md", 1), ("denied", "docs/by.md", 1)]
+    assert sorted(findings(ada)) == [("copied", "docs/gate.md", 1), *others]
+    ada.write(public=ada.listed)
+    assert sorted(findings(ada)) == others
+
+
+@pytest.mark.parametrize("why", ["not public", "not here", "never fetched", "not published yet"])
+def test_a_template_that_published_nothing_here_excuses_nothing(ada, template, make_repo, capsys, why):
+    if why == "not public":
+        ada.listed["repos"] = ["acme/engine"]
+    elif why == "not here":
+        ada.listed["published_from"] = ["acme/elsewhere"]
+        ada.listed["repos"].append("acme/elsewhere")
+    elif why == "never fetched":
+        run_git(template, "update-ref", "-d", "refs/remotes/origin/main")
+    else:   # the sentence is in its checkout only
+        run_git(template, "rm", "-q", "docs/gate.md")
+        run_git(template, "commit", "-q", "-m", "Gate out")
+        bare = run_git(template, "commit-tree", "HEAD^{tree}", "-m", "Start").strip()
+        run_git(template, "update-ref", "refs/remotes/origin/main", bare)
+        run_git(template, "reset", "-q", "--hard", "HEAD~1")
+    ada.write(public=ada.listed)
+    make_repo.commit(ada.engine, {"docs/gate.md": SENTENCE + "\n"})
+    assert ("copied", "docs/gate.md", 1) in findings(ada)
+    cli.main(["check", "--public", "--repo", str(ada.engine), "--history"])
+    assert ("public.published_from not read" in capsys.readouterr().out) == (why != "not published yet")
+
+
+def test_a_stamp_made_with_another_list_of_templates_is_refused(ada, template):
+    ada.write(public={"repos": ["acme/engine", "acme/template"]})
+    before = public.rules_hash(config.load())
+    ada.write(public={"repos": ["acme/engine", "acme/template"], "published_from": []})
+    assert public.rules_hash(config.load()) == before   # the stamps of a config without the key stay good
+    ada.write(public=ada.listed)
+    assert public.rules_hash(config.load()) != before
+
+
 def test_the_owner_s_exceptions(ada, make_repo):
     make_repo.commit(ada.engine, {"docs/quoted.md": SENTENCE + "\n",
                                   "docs/line.md": f"{SENTENCE} <!-- {public.ALLOW_MARK} -->\n"})

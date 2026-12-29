@@ -408,7 +408,7 @@ class Reader:
             raise ApiError(404, f"no such node in {p.name}")
         reads_of = {"/v1/items": lambda: _items(p, stores, got, private),
                     "/v1/items/{id}": lambda: _item(p, stores, nid, private),
-                    "/v1/queue": lambda: queue.build(p, transcripts=False),
+                    "/v1/queue": lambda: queue.build(p, transcripts=False, hidden=private),
                     "/v1/decisions/pending": lambda: decisions.pending(p, decisions.KINDS)}
         with reads.memoized(c.memo):
             try:
@@ -420,7 +420,8 @@ class Reader:
     def _all(self, endpoint: str, targets: list, states) -> bytes:
         from . import decisions, queue
         if endpoint == "/v1/queue":
-            data = [d for d in queue.collect(targets, transcripts=False) if d["project"] != queue.OUTSIDE]
+            data = [d for d in queue.collect(targets, transcripts=False, hidden=self.private_ids())
+                    if d["project"] != queue.OUTSIDE]
         else:
             data = [decisions.pending(p, decisions.KINDS) for p in targets]
         newest = max((c.newest for _, _, c in states if c.newest is not None), default=None)

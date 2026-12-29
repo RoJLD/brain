@@ -3,6 +3,7 @@
 text lives, a pointer only on ntfy for a decision about a rule or a note, and the private-text check."""
 
 import json
+import time
 
 import pytest
 from brain import cli, config, guards, notify, privatetext, secretscan
@@ -164,3 +165,36 @@ def test_the_private_text_check_finds_eight_words_copied(private, capsys):
     assert "docs/x.md:1: text: 8 words or more of rules/global.md" in out
     assert "docs/y.md:1: text: 8 words or more of memory/proj/n.md" in out
     assert cli.main(["check", "--public", "--repo", str(private)]) == 0   # opt-in: before a tag
+
+
+KEY, SEC, API = "tok" + "en", "sec" + "ret", "api" + "_key"   # cut here: the scan reads this file too
+
+
+@pytest.mark.parametrize("line", [
+    f'{KEY}_file: "hub-notes-vapid-public"', f"{SEC}-name = 'hub-calendar-vapid'", f"{KEY}_env: LAB_API_ACCESS_TWO_2",
+    f'{SEC}KeyRef: "lab-staging-registry"', f'{SEC}Name: "lab-staging-registry-2"',
+    f'{API}_env = "LAB_WEATHER_API_KEY"  # and {KEY}_ref: "lab-weather-station"'])
+def test_a_secrets_name_is_told_from_its_value(line):
+    assert secretscan.find_in_line(line, "tests/test_x.py") == []
+    assert secretscan.find_in_line(line, "memory/note.md") == ["assignment"]   # a strict folder waives nothing
+
+
+@pytest.mark.parametrize("line", [
+    'secret: "hub-notes-vapid-public"',            # the key does not say it is a name: a signing key can be words  # gitleaks:allow
+    'session_secret = "keep-this-one-to-yourself"',  # gitleaks:allow
+    f'{KEY}_id: "hub-notes-vapid-public"', 'secretfile: "hub-notes-vapid-public"',  # gitleaks:allow
+    f'{KEY}_file: "' + "Zx81kQ0vB7nM2pLs" + '"',     # the key says a name, the value is not made as one
+    f"{KEY}_env: " + "a81f0c2e-77d1-4b7f-9d2e-13f0", 'secret_name: "aB3-dE6-gH9-jK2-mN5"',  # gitleaks:allow
+    f'{KEY}_path: "config/hub/notes/vapid"',
+    f'{KEY}_file: "hub-notes-vapid-public", {KEY}: "' + "hub-notes-vapid-public" + '"'])   # each is judged alone
+def test_what_is_not_surely_a_name_stays_refused(line):
+    assert "assignment" in secretscan.find_in_line(line, "tests/test_x.py")
+
+
+@pytest.mark.parametrize("unit", [KEY + ".", KEY + "=", KEY + " = ", KEY + "-", KEY + "='aaa", "a", "x://"])
+def test_a_long_line_is_read_in_time(unit):
+    """A line of 100,000 characters that repeats a key word: over an hour when the cost was the cube of its length."""
+    line = unit * (100_000 // len(unit))
+    start = time.process_time()
+    secretscan.find_in_line(line)
+    assert time.process_time() - start < 5

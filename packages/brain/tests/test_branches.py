@@ -19,6 +19,12 @@ from brain import alerts, branches, cli, config, projects, tidy
 TODAY = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
+@pytest.fixture(autouse=True)
+def _one_day(monkeypatch):
+    """The archives are written on ``TODAY``, also when the run crosses midnight UTC after this file was loaded."""
+    monkeypatch.setattr(branches, "today", lambda: TODAY)
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     """A main checkout on main with an origin (origin/HEAD set), registered as project demo; gh answers nothing."""
@@ -357,7 +363,7 @@ def test_archive_an_unmerged_branch_restore_it_and_the_deletion_is_the_owners(re
     assert "feat/x" not in heads(repo) and archive_refs(repo) == {f"refs/archive/{TODAY}/feat/x": sha}
     (a,) = branches.archived(r)[0]
     assert (a.cls, a.keep, a.expired) == ("unmerged", 365, False)
-    assert a.expires == (datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y-%m-%d")
+    assert a.expires == (datetime.strptime(TODAY, "%Y-%m-%d") + timedelta(days=365)).strftime("%Y-%m-%d")
     run_git(repo, "update-ref", "-d", "refs/remotes/origin/feat/x")
     ok, msg = branches.restore(r, "feat/x")
     assert ok and msg.startswith(f"restored feat/x on origin at {sha[:8]} from refs/archive/{TODAY}/feat/x")

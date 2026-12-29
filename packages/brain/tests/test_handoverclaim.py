@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 import test_guards_remote_control as rc
@@ -19,6 +20,14 @@ from brain import budget, cli, filelock, handoverclaim, sessions, succession
 lab = rc.lab
 TASK = "coordinator-successor"
 NOW = time.time()
+
+
+@pytest.fixture(autouse=True)
+def _one_moment(monkeypatch):
+    """The commands run at ``NOW``, as the notes the tests offer: a note's name holds its day, so a run that crosses
+    midnight UTC after this file was loaded would otherwise write a second file."""
+    for module in (succession, handoverclaim):
+        monkeypatch.setattr(module, "time", SimpleNamespace(time=lambda: NOW))
 
 
 def offered(host=F, now=NOW, **kw):

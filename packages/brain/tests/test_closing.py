@@ -135,6 +135,21 @@ def test_the_line_goes_under_today_when_today_has_an_entry(root, gh, tmp_path, m
     assert text.count(f"## {today}") == 1
 
 
+def test_the_line_never_goes_under_another_streams_entry_of_today(root, gh, tmp_path):
+    from brain import notes
+    git_init(root)
+    (root / "notes" / "journal").mkdir()   # one file an entry
+    log, today = root / "notes" / "journal.md", closing.date.today().isoformat()
+    notes.journal_add(log, ["theirs"], title="Another stream", day=today)
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "journal")
+    run_git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    run_git(root, "switch", "-q", "-c", "lot")
+    assert cli.main(_base(root, tmp_path, "--write", "--outcome", "done by hand")) == 0
+    assert [(s["title"], "done by hand" in s["text"]) for s in notes.log_sections(log, "journal")][-2:] == [
+        ("Another stream", False), ("wi-close closed", True)]
+
+
 def test_a_pr_not_merged_is_refused_and_nothing_written(root, gh, tmp_path, capsys):
     gh["pr"] = _pr(state="OPEN", mergedAt=None)
     assert cli.main(_base(root, tmp_path)) == 1
@@ -318,7 +333,8 @@ def test_close_keeps_the_worktree_the_shell_stands_in_and_says_how_out(root, gh,
     assert cli.main(args) == 0
     out = capsys.readouterr().out
     assert f"tidy: kept worktree {wt} (the current folder)" in out
-    assert f"tidy: the shell stands in it: cd {repo.as_posix()} (out of it), then brain close again removes it" in out
+    assert (f"tidy: the shell stands in it: cd {repo.as_posix()} (out of it), then brain close again removes it; a "
+            "session started in it holds it until it is closed: then from another one") in out
     assert wt.is_dir() and "feat/close" in run_git(repo, "branch", "--format=%(refname:short)").split()
     monkeypatch.chdir(repo)   # out of it: the same command removes it now (the item stays closed)
     assert cli.main(args) == 0

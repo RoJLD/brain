@@ -53,7 +53,12 @@ What the app owns does not keep a worktree (wi-brain-auto-cleanup-on-merge): its
 the app writes no session files tidy reads on Linux), and a merged ``claude/<folder>`` branch stays while the linked
 worktree ``<folder>`` the app cut on it stays. brain tidy then lists the machine's session temp folders, lot copies
 and pytest runs left in /tmp (brain.tempsweep) and --apply removes those no one uses; --json has them as its last
-entry. An apply appends what it did to ``<BRAIN_HOME>/ledger/tidy.log`` (:class:`Trail`): the owner's hourly
+entry. It also lists what an earlier removal or the app left (wi-brain-tidy-residues): the worktree folders git no
+longer knows, which go when no file in them can be missed (brain.tidyorphans), and a repository's loose objects past
+LOOSE, which --apply packs (``git maintenance run --task=loose-objects``: the app runs git with gc.auto=0). That task
+drops nothing, unlike ``git gc``: no object, reachable or not, no reflog, no worktree's record. On Windows a worktree
+a process holds is kept whole and the holder said (brain.keepsheld): git would delete its record and half its files.
+An apply appends what it did to ``<BRAIN_HOME>/ledger/tidy.log`` (:class:`Trail`): the owner's hourly
 schedule (README.md, « The temp folders ») leaves its trace there.
 """
 
@@ -70,12 +75,13 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import config, gittrust, guards, keeps, net, paths, projects
+from . import config, gittrust, guards, keeps, keepsheld, net, paths, projects
 
 RECENT_HOURS = 24
 CURRENT = "the current folder"   # why a worktree the shell stands in stays
 KEEP = ("main", "master")
 PUSH_CHUNK = 50
+LOOSE = 1000   # a repository with this many loose objects is packed
 JUNCTION = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
 # caches and environments by their name alone, the archive guard's reading (brain.guards); a removal asks brain.keeps
 REGENERABLE = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tox", ".nox",
@@ -216,8 +222,7 @@ def _unsaid(path: str) -> str:
     busy = next((what for name, what in BUSY.items() if os.path.exists(os.path.join(gitdir, name))), "")
     if busy:
         return f"{busy} is in progress"
-    hidden = [x[2:] for x in listed.split("\0")
-              if x and (x[0] == "S" or x[0].islower()) and os.path.lexists(os.path.join(path, x[2:]))]
+    hidden = keeps.hidden(listed, path)
     return f"git is told not to look at {len(hidden)} file(s) in it: {_few(hidden)}" if hidden else ""
 
 
@@ -385,8 +390,9 @@ def app_state() -> AppState:
         if isinstance(data, dict) and data.get("sessionId"):
             st.sessions[str(data["sessionId"])] = {"cwd": _norm(data.get("cwd") or ""),
                                                    "archived": bool(data.get("isArchived"))}
-            if data.get("cliSessionId"):
-                st.cli[str(data["cliSessionId"])] = str(data["sessionId"])
+            cli = str(data.get("cliSessionId") or "")   # two accounts may know one: open in either, it is open
+            if cli and (cli not in st.cli or st.sessions[st.cli[cli]]["archived"]):
+                st.cli[cli] = str(data["sessionId"])
     return st
 
 
@@ -476,7 +482,7 @@ def _unlink(path: str) -> None:
 
 @dataclass
 class Step:
-    kind: str      # worktree, branch, prune, remote
+    kind: str      # worktree, branch, prune, remote, orphan, maintenance
     target: str
     remove: bool
     why: str
@@ -616,7 +622,17 @@ def plan_repo(project: str, name: str, repo: Path, production: bool, *, remote: 
                                  after=leaving.get(b, "")))
     if remote:
         rp.remote, rp.remote_note = remote_merged(repo, rp.default, {**app_branch, **staying})
+    if prs and not production:   # brain tidy's own plan: a check, a refresh and a close look for no residue
+        from . import tidyorphans
+        rp.steps += tidyorphans.plan(repo, Path(rp.path), refs, state, now, cwd) + _maintenance(repo, rp.path)
     return rp
+
+
+def _maintenance(repo: Path, main: str) -> list[Step]:
+    """The step that packs a repository's loose objects, once there are LOOSE of them."""
+    said = dict(x.split(": ", 1) for x in _out(repo, "count-objects", "-v").splitlines() if ": " in x)
+    n = int(said["count"]) if said.get("count", "").isdigit() else 0
+    return [Step("maintenance", main, True, f"{n} loose objects")] if n >= LOOSE else []
 
 
 def _gone_stays(wt: Worktree, repo: Path, production: bool) -> str:
@@ -625,11 +641,20 @@ def _gone_stays(wt: Worktree, repo: Path, production: bool) -> str:
         return "; a production checkout's: git worktree prune is the owner's"
     if wt.locked:
         return ", locked"
-    if not keeps.surely_gone(wt.path):
-        return ", the one above it missing or empty: a disk not mounted, maybe"
+    doubt = maybe_there(wt.path)
+    if doubt:
+        return doubt
     if not wt.branch and not held(repo, wt.head):
         return ", and no branch holds its commit"
     return ""
+
+
+def maybe_there(path: str) -> str:
+    """Why the missing worktree ``path`` may still be somewhere, '' when it was surely removed (brain.keeps)."""
+    new = keeps.renamed(path)
+    if new:
+        return f", renamed {new} by hand: git worktree repair {new}"
+    return "" if keeps.surely_gone(path) else ", the one above it missing or with no other folder: a disk not mounted, maybe"
 
 
 def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: float,
@@ -661,7 +686,7 @@ def _stale(wt: Worktree, repo: Path, merged: set[str], state: list | None, now: 
         st.holds = tempsweep.holds()
     pid = st.holds.holder(wt.path)   # without a process table, by Claude Code's own records alone
     if pid:   # a live session's process works there, whatever the app's files say (none on Linux)
-        return f"held by process {pid}", False
+        return st.holds.says(pid), False
     strange = _stranger(repo, wt.path)   # before the first git run in it
     if strange:
         return strange, False
@@ -829,9 +854,9 @@ def plan(scope: list[projects.Project], *, remote: bool = False, keep_ignored: b
 
 # --- doing it ----------------------------------------------------------------------------------------------------
 
-def _run(repo, *args: str) -> tuple[bool, str]:
+def _run(repo, *args: str, timeout: float = 120) -> tuple[bool, str]:
     try:
-        r = _git(repo, *args, timeout=120)
+        r = _git(repo, *args, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)
     text = (r.stderr or r.stdout).strip().splitlines()
@@ -883,8 +908,9 @@ def _changed(s: Step, rp: RepoPlan) -> str:
     if not why and s.head and _out(s.target, "rev-parse", "HEAD").strip() != s.head:
         why = "its HEAD moved since the plan"
     if not why:
-        pid = tempsweep.holds().holder(s.target)
-        why = f"held by process {pid}" if pid else ""
+        h = tempsweep.holds()
+        pid = h.holder(s.target)
+        why = h.says(pid) if pid else ""
     return why or (ignored_refusal(s.target) if rp.keep_ignored else "")
 
 
@@ -896,13 +922,14 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None,
     gone: set[str] = set()
     # first: the last worktree removed beside one leaves an empty folder, which reads as a disk that is away
     for s in rp.of("prune", True):   # one by one: git worktree prune would forget those that stay too
-        if not keeps.surely_gone(s.target):
-            lines.append(f"kept {s.target}: its folder is back, or the one above it is empty")
+        why = "its folder is back" if os.path.lexists(s.target) else maybe_there(s.target)
+        if why:
+            lines.append(f"kept {s.target}: {why.removeprefix(', ')}")
             continue
         ok, msg = _run(rp.path, "worktree", "remove", s.target)
         lines.append(f"pruned {s.target}, whose folder is gone" if ok else f"failed: git worktree remove {s.target}: {msg}")
     for s in rp.of("worktree", True):
-        why = _changed(s, rp)
+        why = _changed(s, rp) or keepsheld.busy(s.target)
         if why:
             lines.append(f"kept {s.target}: {why}")
             continue
@@ -916,7 +943,10 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None,
         lines.append(f"removed worktree {s.target}" if ok else f"failed: git worktree remove {s.target}: {msg}")
         if ok:
             gone.add(s.target)
-    holders = default_branch(rp.path)[1] if rp.of("branch", True) else []
+    holders = default_branch(rp.path)[1] if rp.of("branch", True) or rp.of("orphan", True) else []
+    for s in rp.of("orphan", True):
+        from . import tidyorphans
+        lines.append(tidyorphans.remove(rp.path, s.target, holders))
     for s in rp.of("branch", True):
         if s.after and s.after not in gone:
             lines.append(f"kept {s.target}: its worktree stays")
@@ -924,6 +954,10 @@ def apply_repo(rp: RepoPlan, *, remote: bool = False, env: dict | None = None,
         ok, msg = delete_merged(rp.path, s.target, holders + ([rp.pr_heads[s.target]] if s.target in rp.pr_heads
                                                               else []))
         lines.append(f"deleted branch {s.target}" if ok else f"failed: delete {s.target}: {msg}")
+    for s in rp.of("maintenance", True):
+        ok, msg = _run(rp.path, "maintenance", "run", "--quiet", "--task=loose-objects", timeout=600)
+        lines.append(f"packed the loose objects of {s.target} ({s.why}; the next run deletes the loose copies)" if ok
+                     else f"failed: git maintenance run in {s.target}: {msg}")
     if remote and rp.remote:
         for x in apply_remote(rp, env):
             lines.append(x)
@@ -974,6 +1008,13 @@ def render(rp: RepoPlan, *, remote: bool = False) -> list[str]:
         for lk in s.links:
             out.append(f"         then unlink {Path(lk).as_posix()}" +
                        (" (a junction into production)" if lk in s.into_production else ""))
+    orphans = rp.of("orphan")
+    if orphans:
+        out.append(f"folders git no longer knows: {len(orphans)}, {len(rp.of('orphan', True))} to remove")
+    for s in orphans:
+        out.append(f"  {'remove' if s.remove else 'keep  '} {Path(s.target).as_posix()}: {s.why}"
+                   + (f"; {len(s.links)} link(s) in it, unlinked, never followed" if s.links else ""))
+    out += [f"maintenance: {s.why} to pack (git maintenance run --task=loose-objects)" for s in rp.of("maintenance")]
     gone_b = [s.target for s in rp.of("branch", True)]
     kept_b = rp.of("branch", False)
     out.append(f"branches: {len(gone_b) + len(kept_b)} merged into {rp.default}, {len(gone_b)} to delete")
@@ -995,6 +1036,7 @@ def counts(plans: list[RepoPlan]) -> dict:
     return {"worktrees": sum(len(rp.of("worktree", True)) for rp in plans),
             "pruned": sum(len(rp.of("prune", True)) for rp in plans),
             "branches": sum(len(rp.of("branch", True)) for rp in plans),
+            "orphans": sum(len(rp.of("orphan", True)) for rp in plans),
             "remote": sum(len(rp.remote or []) for rp in plans),
             "for_ignored": sum(1 for rp in plans for s in rp.of("worktree", False) if s.for_ignored)}
 
@@ -1036,6 +1078,7 @@ def main(scope: list[projects.Project], *, remote: bool = False, apply: bool = F
     n = counts(plans)
     total = (f"{n['worktrees']} stale worktree(s), {n['branches']} merged branch(es)"
              + (f", {n['pruned']} worktree(s) to prune" if n["pruned"] else "")
+             + (f", {n['orphans']} folder(s) git no longer knows" if n["orphans"] else "")
              + (f", {n['remote']} merged remote branch(es)" if remote else ""))
     if apply:
         print(f"tidy: applied ({total})" + ("; some steps failed" if failed else ""))

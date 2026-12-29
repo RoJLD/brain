@@ -897,13 +897,30 @@ function Add-ProfileExtras {
     if ($Apply) { Install-Brain $spec }
 }
 
+function Get-VenvSites {
+    # The site-packages folders of the brain's venv.
+    if ($windows) { return @(Join-Path $venv 'Lib\site-packages') }
+    @(Get-ChildItem (Join-Path $venv 'lib') -Directory -Filter 'python3*' -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path $_.FullName 'site-packages' })
+}
+
+function Test-CutInstall {
+    # Whether the brain's venv is what an install cut midway left (killed, a closed terminal): no engine in it yet, and
+    # no pip or a package half written. pip writes a package's RECORD last, so a dist-info without one is half written,
+    # and pip would then take it for installed. Read from the files alone: the plan says it too. A venv that is a link
+    # (a slot of brain update) or that holds the engine is never one: it is left to pip, as it is.
+    if ((Get-Item -LiteralPath $venv -Force).LinkType) { return $false }
+    $infos = @(Get-VenvSites | ForEach-Object {
+        Get-ChildItem -LiteralPath $_ -Directory -Filter '*.dist-info' -ErrorAction SilentlyContinue })
+    $whole = @($infos | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'RECORD') -PathType Leaf })
+    if ($whole | Where-Object { $_.Name -like 'brain-*' }) { return $false }
+    -not ($whole | Where-Object { $_.Name -like 'pip-*' }) -or $whole.Count -lt $infos.Count
+}
+
 function Get-InstalledCommit([string]$dist) {
     # The commit pip recorded for a distribution installed from git (its dist-info's direct_url.json) from the
     # engine's repo, '' when none.
-    $sites = if ($windows) { @(Join-Path $venv 'Lib\site-packages') } else {
-        @(Get-ChildItem (Join-Path $venv 'lib') -Directory -Filter 'python3*' -ErrorAction SilentlyContinue |
-            ForEach-Object { Join-Path $_.FullName 'site-packages' }) }
-    foreach ($site in $sites) {
+    foreach ($site in Get-VenvSites) {
         foreach ($d in Get-ChildItem $site -Directory -Filter "$dist-*.dist-info" -ErrorAction SilentlyContinue) {
             $f = Join-Path $d.FullName 'direct_url.json'
             if (-not (Test-Path $f)) { continue }
@@ -956,7 +973,8 @@ if (-not $SkipCommand) {
             if ($Apply) { throw "$engine_pin`: $($pin_lock.why): nothing installed (T27)" }
         }
     }
-    if (Test-Path $venv_python) {
+    $cut = (Test-Path $venv_python) -and (Test-CutInstall)
+    if ((Test-Path $venv_python) -and -not $cut) {
         "same     venv $venv"
     } else {
         $base = Find-Python $Python
@@ -965,9 +983,12 @@ if (-not $SkipCommand) {
             if ($Python) { throw "-Python ${Python}: not a Python 3.10 or later that can make a venv (the skip line above says why)" }
             throw 'Python 3.10 or later not found for the brain command, or none that can make a venv (the PATH, uv and the py launcher looked at; the skip lines say why): install it (python.org, or uv python install 3.12), or pass -Python <path>'
         }
-        "create   venv $venv (from Python $($base.version), $($base.from): $($base.path))"
+        $from = "(from Python $($base.version), $($base.from): $($base.path))"
+        if ($cut) { "rebuild  venv ${venv}: an install was cut before its end and left it incomplete, no engine in it $from" }
+        else { "create   venv $venv $from" }
         if ($Apply) {
-            & $base.path -m venv $venv
+            $clear = @(if ($cut) { '--clear' })
+            & $base.path -m venv @clear $venv
             if ($LASTEXITCODE -ne 0) { throw "$($base.path) -m venv $venv failed with exit code $LASTEXITCODE" }
         }
     }
@@ -1060,6 +1081,12 @@ function Update-Permissions {
     if (-not $wanted_rules) {
         $rules_txt = @(Get-Content $allow_file -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
         $wanted_rules = [pscustomobject]@{ allow = $rules_txt; ask = @(); deny = @() }
+        # the plan the owner agrees to says what it cannot list yet: PowerShell reads no YAML, the command will
+        $own_rules = Join-Path $repo 'permissions.yaml'
+        if (-not $Apply -and -not $SkipCommand -and (Test-Path -LiteralPath $own_rules)) {
+            $declared = @(Get-Content -LiteralPath $own_rules -Encoding UTF8 | Where-Object { $_ -match '^\s*-\s*\{?\s*(allow|ask|deny)\s*:' }).Count
+            "note     not in this plan: the rules of $own_rules ($declared declared, and what its never: section denies). -Apply adds those of this machine to $settings_path too: read that file first"
+        }
     }
     $settings = Read-ForeignJson $settings_path
     $total = 0
@@ -1101,7 +1128,13 @@ function Set-ClaudeTelemetry {
     # helper is judged against the export the settings would then make (--settings): a kept endpoint off loopback or a
     # kept grpc refuses it, since the helper would send the machine's token there or not at all.
     if (-not (Test-Path $venv_python)) {
-        "telemetry Claude Code's OTLP export settings from config.json adapters.claude.telemetry, once the command is installed (-Apply)"
+        $section = $null
+        try { $section = (Get-Content -LiteralPath (Join-Path $repo 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json).adapters.claude.telemetry } catch { $section = $null }
+        if ($section -and $section.enabled -eq $true) {
+            "telemetry -Apply turns Claude Code's OTLP export on in ${settings_path}, once the command is installed: env CLAUDE_CODE_ENABLE_TELEMETRY and OTEL_* from config.json adapters.claude.telemetry, and otelHeadersHelper when the collector requires the token (a key already there is kept)"
+        } else {
+            "skip     Claude Code's telemetry: config.json adapters.claude.telemetry.enabled is not true (nothing written)"
+        }
         return
     }
     $ErrorActionPreference = 'Continue'
@@ -1216,6 +1249,11 @@ function Set-Schedules {
         return
     }
     $out
+    if ($code -eq 2 -and ($out -join ' ') -match "install --apply refused: .*not from a Claude Code session's shell") {
+        # the owner's gesture, refused on purpose: the rest of the install goes on
+        'schedule not installed: this shell is a Claude Code session''s; in your own terminal: brain schedule install --apply'
+        return
+    }
     if ($code -ne 0 -and $Apply) { throw "brain schedule install failed (exit $code)" }
 }
 # --- end of the schedule step ---

@@ -158,6 +158,17 @@ def test_apply_renders_a_local_claude_marketplace(fresh, capsys):
     assert "not current" not in capsys.readouterr().out
 
 
+def test_a_new_brain_renders_under_its_own_names_beside_a_personal_brain(fresh, tmp_path, monkeypatch, capsys):
+    """BRAIN_PERSONAL names the owner's brain: the new one's marketplace is read from its own config.json, not there."""
+    monkeypatch.setenv("BRAIN_PERSONAL", str(fresh))
+    assert cli.main(["init", str(fresh), "--owner", "Ada", "--apply"]) == 0
+    new = tmp_path / "client"
+    assert cli.main(["init", str(new), "--owner", "Ada", "--template", "local-client", "--apply"]) == 0
+    assert "no marketplace name" not in "".join(capsys.readouterr())
+    name = json.loads((new / "config.json").read_text(encoding="utf-8"))["adapters"]["claude"]["marketplace"]
+    assert json.loads((new / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["name"] == name
+
+
 def test_an_owner_with_quotes_is_quoted_in_packs_yaml(fresh, capsys):
     assert cli.main(["init", str(fresh), "--owner", 'Ada "the first" O\'Neil: #1', "--apply"]) == 0
     packs = neutral.load_yaml((fresh / "source" / "packs.yaml").read_text(encoding="utf-8"))

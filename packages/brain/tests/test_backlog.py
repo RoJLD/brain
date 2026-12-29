@@ -191,6 +191,20 @@ def test_git_that_fails_leaves_the_items_open_and_is_said(brain, monkeypatch):
     assert data(brain)["errors"] == []   # a planning repo, left out by design
 
 
+def test_brain_projects_and_the_queue_read_a_project_with_a_production_folder_on_another_drive(tmp_path, monkeypatch):
+    from brain import projects, queue
+    (tmp_path / "lab").mkdir()
+    p = projects.Project("lab", tmp_path / "lab", production=[tmp_path / "away"])
+
+    def drives(path, *start):
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+    monkeypatch.setattr(os.path, "relpath", drives)
+    said = projects.describe(p)
+    assert said["repos"] == ["error: path is on mount 'D:', start on mount 'C:'"]
+    assert said["production"] == [(tmp_path / "away").as_posix()]
+    assert [name for _, name in queue.Placer([p]).roots] == ["lab"]
+
+
 def test_a_production_checkout_on_another_drive_is_said_and_the_others_are_read(brain, monkeypatch, capsys):
     """On Windows os.path.relpath raises between a root on C: and a checkout on D:: brain next --all and --scope say
     whose merged items were not read, and list every project."""

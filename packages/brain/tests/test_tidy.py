@@ -838,7 +838,9 @@ def test_brain_tidy_lists_then_applies_the_temp_sweep(repo, tmp_path, monkeypatc
     uid = f"claude-{os.getuid()}" if hasattr(os, "getuid") else "claude"
     s = tmp_path / "claude-tmp" / uid / "-slug" / "0b7e64f1-0395-4414-9b76-56b0875f800b"
     s.mkdir(parents=True)
+    (s / "out.txt").touch()   # a folder without a file is counted, not named
     old = time.time() - 3 * 86400
+    os.utime(s / "out.txt", (old, old))
     os.utime(s, (old, old))
     monkeypatch.setattr(tempsweep, "holds", lambda: tempsweep.Holds(readable=True))
     assert tidy.main([demo()]) == 0

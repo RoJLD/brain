@@ -104,6 +104,41 @@ def decision_stubs(
     return out
 
 
+def _superseded_word(store: Path) -> str:
+    """The status a replaced decision takes in this store: ``superseded`` where its schema allows it for an ADR, else
+    ``retired``, else ``active`` (the schema has no word for it, and the edge alone says it)."""
+    try:
+        schema = yamlio.load(store / "schema.yaml") or {}
+    except (OSError, yaml.YAMLError):
+        return "active"
+    by_type = schema.get("status_by_type") or {}
+    allowed = by_type.get("ADR") or schema.get("statuses") or []
+    return next((w for w in ("superseded", "retired") if w in allowed), "active")
+
+
+def _supersedes(store: Path) -> set[str]:
+    """The ids a ``supersedes`` edge of the store points to."""
+    out: set[str] = set()
+    hand = [yamlio.loads(_hand_edges_text(store))]   # edges.yaml without the block sync writes, never a supersedes
+    for data in hand + [yamlio.load(f) for f in sorted((store / "edges").glob("*.yaml"))]:
+        out |= {
+            str(e.get("to"))
+            for e in (data if isinstance(data, list) else [])
+            if isinstance(e, dict) and e.get("type") == "supersedes"
+        }
+    return out
+
+
+def mark_superseded(store: Path, stubs: list[dict]) -> list[dict]:
+    """``stubs`` with the status of each decision a later one supersedes (a ``supersedes`` edge to it, what ``brain
+    adr new --reverses`` writes): a reader of the node alone sees it is no longer in force."""
+    old = _supersedes(store)
+    if not any(n["id"] in old for n in stubs):
+        return stubs
+    word = _superseded_word(store)
+    return [{**n, "status": word} if n["id"] in old else n for n in stubs]
+
+
 def hypothesis_nodes_edges(repo_root: str | Path) -> tuple[list[dict], list[dict]]:
     """Derive L2 Hypothesis stubs + (instantiates, tests) edges from each config `hypothesis:`."""
     root = Path(repo_root)
@@ -636,7 +671,7 @@ def derive(
     root = Path(repo_root)
     hand = _hand_graph(store)
     exp = experiment_stubs(hand, root)
-    dec = decision_stubs(hand, root, decisions)
+    dec = mark_superseded(store, decision_stubs(hand, root, decisions))
     hyp_nodes, hyp_edges = hypothesis_nodes_edges(root)
     hyp_l1 = hypothesis_l1_stubs(hand, root)
     v_nodes, v_edges = hypothesis_verdict_nodes_edges(root)

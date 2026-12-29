@@ -85,7 +85,7 @@ def test_a_declared_node_resolves_each_part_with_its_provenance(brain):
     assert _ids(doc["gates"]) == ["a release tagged from a green CI"]    # the gates at launch only
     assert _from(doc["standards"]) == {"profile:software": "projects.yaml standards.profiles",
                                        "catalog:software": "pack software"}
-    assert _ids(doc["done"])[-5:] == ["pr", "test", "same-pr-docs", "scout", "worktree"]
+    assert _ids(doc["done"])[-6:] == ["pr", "test", "same-pr-docs", "scout", "drawing", "worktree"]
     assert _from(doc["done"])["pr"] == "pack software"
     assert doc["data_class"]["value"] == "private" and doc["class_floor"]["value"] is None
     assert doc["machine"] == {"value": "box-1", "from": "--machine"}

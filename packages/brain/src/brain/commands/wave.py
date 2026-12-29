@@ -53,10 +53,13 @@ USAGE = """\
                  (its release computed from then on), the old id kept in props.renamed_from (it still resolves; a NEW
                  that is another wave's former id is refused); without --write, what it would rewrite
   brain wave close-merged X.Y.Z [--repo NAME]... [--repo-dir D]... [--since REF] [--until REF] [--write] [--json]
-                 the items the PRs merged since the last release tag deliver (each by the changelog fragment it added,
-                 changes/<item>.md, or an item id in its title), closed done with --pr "<repo> #N" and their titles as
-                 the outcome; without --write, the plan; the wave's open items no merged PR names listed; a revert
-                 takes its PR out; --write refused while a repo is not read (zero token, git only, as last fetched)
+                 the items the PRs merged since the last release tag finish (each by the changelog fragment it added,
+                 changes/<item>.md), closed done with --pr "<repo> #N" and their titles as the outcome; without
+                 --write, the plan; left open and said: an item with work left (props.left, open, external_blocker, a
+                 progress that says « left: », a standing one), one that a PR's title alone names; the wave's open
+                 items no merged PR names listed; a revert takes its PR out; the repos of the projects the store hosts
+                 read too, from the day the wave before was reached; --write
+                 refused while a repo is not read (zero token, git only, as last fetched)
   brain wave check X.Y.Z [--tag vX.Y.Z]   the closure rule alone (release_check.py --store runs it on a version PR,
                  with its last tag): exit 1 while the wave holds an open item neither carried nor dropped, or is not
                  reached yet, or while the wave before it, reached without props.shipped_as (by hand, or by an engine
@@ -86,7 +89,7 @@ USAGE = """\
                  --where repo|module=NAME[,NAME]: only the items whose props name one, exact, every --where holding;
                  a hosted project, backlog: in the registry, planned from its host's store, filtered), at zero token: the items merged but not closed (close-merged's
                  mapping over the repos with a changelog fragment folder, git only) counted done and listed apart,
-                 those still holding work (standing, props.left, external_blocker) and the life items, left to their
+                 those still holding work (standing, props.left, open, external_blocker) and the life items, left to their
                  owner, kept open (--include-merged keeps them all in the lots, --no-merged reads no PR), then the
                  open items grouped by the files their predicted surface shares (brain collisions', weighted: a
                  strong entry, what the item says it edits, on one side at least; two weak ones, a spec or a
@@ -190,11 +193,14 @@ def _placements(args, root: Path, scope) -> int:
 
 def _slice_repos(args, root: Path, scope) -> list[tuple[str, Path]]:
     """The (name, checkout) pairs a plan reads the merges and the history of: a hosted slice's, its own repos then its
-    hosts' (brain.hosted.Scope.repos; a project of the chain whose repos are not resolved is said on stderr), else the
-    project's (a bad ``repos:`` entry said once, by :func:`brain.commands._common._repos`)."""
-    for why in scope.unread if scope.hosted else []:
+    hosts' (brain.hosted.Scope.repos), else the project's (a bad ``repos:`` entry said once, by
+    :func:`brain.commands._common._repos`); then those of the projects the store hosts (brain.hosted.with_guests). What
+    is not resolved is said on stderr, once."""
+    own = scope.repos if scope.hosted else _project_repos(args, root)
+    repos, unread = hosted.with_guests(own, scope.store, root, sliced=scope.hosted)
+    for why in dict.fromkeys([*(scope.unread if scope.hosted else []), *unread]):
         print(f"brain: {why}", file=sys.stderr)
-    return [(r.name, r.path) for r in (scope.repos if scope.hosted else _project_repos(args, root))]
+    return [(r.name, r.path) for r in repos]
 
 
 def _propose(args, root: Path, scope) -> int:
@@ -288,18 +294,30 @@ def _check(args, root: Path, store: Path) -> int:
     return 1 if found else 0
 
 
-def _repos(args, root: Path) -> list[tuple[str, Path]]:
-    """The (name, checkout) pairs close-merged reads: --repo-dir's, else the project's repos (--repo's alone when
-    given). The --repo-dirs are named by --repo, one name each in the same order, else as the registry names their
-    main checkout (a worktree's main checkout counts), else by that main checkout's folder."""
+def _repos(args, root: Path, store: Path | None = None, unread: list[str] | None = None) -> list[tuple[str, Path]]:
+    """The (name, checkout) pairs close-merged and retro read: --repo-dir's, else the project's repos (--repo's alone
+    when given), with ``store`` (close-merged's) those of the projects it hosts too (brain.hosted.with_guests: what it
+    leaves out goes to ``unread``). The --repo-dirs are named by --repo, one name each in the same order, else as the
+    registry names their main checkout (a worktree's main checkout counts), else by that main checkout's folder; a
+    hosted project's stays one (brain.hosted.GuestName), whatever names it."""
     try:
-        declared = [(r.name, r.path) for r in projects.repos_of(_project(args, root))]
+        found = projects.repos_of(_project(args, root))
+        if store is not None:
+            found, why = hosted.with_guests(found, store, root)
+            unread += why
+        declared = [(r.name, r.path) for r in found]
     except (projects.RepoError, SystemExit):
         declared = []
     if args.repo_dir:
-        if args.repo and len(args.repo) == len(args.repo_dir):
-            return [(n.lower(), Path(d).resolve()) for n, d in zip(args.repo, args.repo_dir, strict=True)]
         names = {projects._repo_folder(Path(p)).lower(): n for n, p in declared}
+        if args.repo and len(args.repo) == len(args.repo_dir):
+            by_name = {str(n): n for n, _ in declared}
+
+            def named(n: str, d: Path) -> str:
+                known = names.get(projects._repo_folder(d).lower(), by_name.get(n))
+                return hosted.GuestName(n) if isinstance(known, hosted.GuestName) else n
+            return [(named(n.lower(), Path(d).resolve()), Path(d).resolve())
+                    for n, d in zip(args.repo, args.repo_dir, strict=True)]
         out = []
         for d in args.repo_dir:
             folder = projects._repo_folder(Path(d).resolve()).lower()
@@ -310,7 +328,18 @@ def _repos(args, root: Path) -> list[tuple[str, Path]]:
 
 
 def _close_merged(args, root: Path, store: Path) -> int:
-    repos = _repos(args, root)
+    unread: list[str] = []   # a hosted project's repos left out: its items would read « no merged PR »
+    repos = _repos(args, root, store, unread)
+    if args.repo_dir:   # the repos to read are named: nothing else is missed
+        unread = []
+    elif args.repo:   # but one of the names
+        missed = sorted({n.lower() for n in args.repo} - {str(n) for n, _ in repos})
+        unread = [f"--repo {n}: not a repo read here" for n in missed] + (unread if missed else [])
+    for why in unread:
+        print(f"brain wave close-merged: {why}" + ("; nothing written (--repo names those to read)" if args.write
+                                                    else ""), file=sys.stderr)
+    if unread and args.write:
+        return 1
     if not repos:
         print("brain wave close-merged: no repo to read (--repo-dir D, or the project's repos)", file=sys.stderr)
         return 1
@@ -416,15 +445,16 @@ def register(sub, ctx) -> None:
     wr.add_argument("wave", help="the wave (its id, its release or a former id)")
     wr.add_argument("new", nargs="?", help="the new id (default wave-sN, its place)")
     wr.add_argument("--write", action="store_true", help="write it (without: what it would rewrite)")
-    wm = wv.add_parser("close-merged", help="close the items the PRs merged since the last release tag deliver (by "
-                                            "their changelog fragment or an item id in their title): the plan, or "
-                                            "--write")
+    wm = wv.add_parser("close-merged", help="close the items the PRs merged since the last release tag finish (by "
+                                            "their changelog fragment; those a title alone names, or with work left, "
+                                            "said and left open): the plan, or --write")
     wm.add_argument("version", help="the wave's release (or its id)")
     wm.add_argument("--repo", action="append", help="only this repo of the project (repeatable); with as many "
                                                      "--repo-dir, their names, in order")
     wm.add_argument("--repo-dir", action="append", help="a checkout to read instead of the project's repos "
                                                          "(repeatable)")
-    wm.add_argument("--since", help="the ref to read from (default: the last release tag before X.Y.Z)")
+    wm.add_argument("--since", help="the ref to read from (default: the last release tag before X.Y.Z; in a "
+                                       "hosted project's repo, the day the wave before was reached)")
     wm.add_argument("--until", help="the ref to read to (default: vX.Y.Z when tagged, else origin's default branch "
                                        "as last fetched, else HEAD)")
     wm.add_argument("--write", action="store_true", help="close them (without: the plan)")

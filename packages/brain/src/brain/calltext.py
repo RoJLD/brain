@@ -64,8 +64,9 @@ class Call:
     """A call run on paper, command after command: the folder, the variables and the files as each command finds them,
     and what it prints. ``docs``: every heredoc's body."""
 
-    def __init__(self, cwd: str):
+    def __init__(self, cwd: str, dash: bool = False):
         self.cwd, self.ps = cwd, False
+        self.dash, self.forked = dash, False   # sh as dash reads it, not bash; whether the two read this call apart
         self.env: dict[str, str] = {}      # the variables the call set; "export NAME" too for an exported one
         self.prefix: dict[str, str] = {}   # those set for the command at hand alone (GH_REPO=O/R gh ...)
         self.into: tuple[str, str] | None = None   # PowerShell's variable the pipeline at hand sets, its text before
@@ -113,7 +114,10 @@ class Call:
             self.left -= LEX * len(text)
         if self.depth >= DEPTH or self.left <= 0:
             return UNKNOWN
-        return self._walk(Lexer(text, powershell, self.docs).code(), powershell, stdin, cwd)
+        lexer = Lexer(text, powershell, self.docs, dash=self.dash)
+        code = lexer.code()
+        self.forked |= lexer.forked
+        return self._walk(code, powershell, stdin, cwd)
 
     def _walk(self, code: str, powershell: bool, stdin: str = "", cwd: str = "") -> str:
         """run() for a text the lexer has read; a shell of its own: its folder and variables end with it."""
@@ -289,7 +293,10 @@ class Call:
         return value if not op and item in ("", "[@]", "[*]") else self.unknown(code, self._spent(value))
 
     def _operand(self, text: str) -> str:
-        return self._value(Lexer(text, False, self.docs, self.depth).quoted(""))
+        lexer = Lexer(text, False, self.docs, self.depth, self.dash)
+        code = lexer.quoted("")
+        self.forked |= lexer.forked
+        return self._value(code)
 
     def _default(self, name: str, op: str, other: str) -> str:
         """``${NAME:-other}``, ``${NAME:=other}`` or ``${NAME:+other}``."""

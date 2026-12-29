@@ -29,15 +29,35 @@ def unhooked(plan: projectclone.Plan) -> tuple[list[tuple[str, prepush.Plan]], l
             continue
         p = prepush.plan(path)
         if p.state == "foreign":
-            said.append(f"{t.rel} keeps its own pre-push hook")
+            said.append(f"{t.rel}: no hook runs there, its pre-push hook is {p.error}" if p.dead else
+                        f"{t.rel}: its pre-push hook is {p.error}: nothing is written through a link" if p.error else
+                        f"{t.rel} keeps its own pre-push hook")
+        elif p.file and _switched_off(Path(p.file).parent):
+            said.append(f"{t.rel} has its hooks switched off (core.hooksPath is {Path(p.file).parent.as_posix()}, no folder): "
+                        "nothing keeps a push off main there")
         elif p.state != "ok" and p.file and not _own_folder(path, Path(p.file)):
-            said.append(f"{t.rel} has its hooks elsewhere (core.hooksPath, or a linked worktree) and no hook of the "
-                        f"brain's there: yours to write, {p.file}")
+            there = "an older hook of the brain's there" if p.state == "update" else "no hook of the brain's there"
+            said.append(f"{t.rel} has its hooks elsewhere (core.hooksPath, or a linked worktree) and {there}: yours to "
+                        f"write, {p.file}")
         elif p.state == "error":
             said.append(f"{t.rel}: its hooks do not read ({p.error}), left as they are")
         elif p.state != "ok":
             lacking.append((t.rel, p))
     return lacking, said
+
+
+def dead_links(plan: projectclone.Plan) -> list[prepush.Plan]:
+    """The checkouts whose own pre-push hook is a link that leads nowhere: the owner's to take out, then the hook is
+    written. In a folder shared by other repos it is said alone (:func:`unhooked`), as any hook is there."""
+    plans = [(path, prepush.plan(path)) for t in plan.targets if t.state != projectclone.CLONE
+             and ((path := where(plan, t)) / ".git").exists()]
+    return [p for path, p in plans if p.dead and _own_folder(path, Path(p.file))]
+
+
+def _switched_off(hooks: Path) -> bool:
+    """``hooks`` is no folder (/dev/null, by habit, which Python on Windows says is not there): git runs no hook, and none
+    can be written."""
+    return hooks.as_posix() == "/dev/null" or hooks.exists() and not hooks.is_dir()
 
 
 def _own_folder(checkout: Path, hook: Path) -> bool:
@@ -77,9 +97,11 @@ def _checkout_hook(repo: Path) -> Path | None:
 
 
 def _written_by(script: Path, hook: Path) -> bool:
-    """A comment of ``hook`` is in the installer's own text: another tool's hook (git lfs's) is not the installer's."""
+    """The first comment of ``hook``, which says who wrote it, is in the installer's own text. A later one may be in any
+    script (a linter's directive): another tool's hook (git lfs's) is not the installer's."""
     try:
         lines, text = hook.read_text(encoding="utf-8").splitlines(), script.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return False
-    return any(ln.strip() in text for ln in lines if ln.startswith("# ") and len(ln) > 20)
+    first = next((ln.strip() for ln in lines if ln.startswith("# ")), "")
+    return len(first) > 20 and first in text

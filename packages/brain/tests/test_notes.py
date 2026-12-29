@@ -1,4 +1,5 @@
 import errno
+import io
 import os
 import signal
 import stat
@@ -10,7 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from brain import graph, notes, shutdown, stateio
+from brain import cli, graph, notes, shutdown, stateio
+
+from conftest import git_init, run_git
 
 JOURNAL = "# Journal\n\nOne entry per day.\n\n## 2026-10-31 — Old day\n\n- done\n"
 LOG = ("# Decisions\n\n## 2026-10-30 — Old rule (ADR)\n\n**Context.** c\n\n**Décision.** d\n\n"
@@ -390,10 +393,122 @@ def test_what_another_program_saves_meanwhile_is_left(tmp_path, monkeypatch, nam
     f.write_bytes(OLD)
     _no_replace(monkeypatch)
 
+    tries = []
+
     def write_bytes(path, data):
+        tries.append(data)
+        if len(tries) > 1:   # a second write is ours, over theirs: it would show
+            return real(path, data)
         real(path, b"theirs\n")
         raise PermissionError(errno.EACCES, "Permission denied", *named)
     monkeypatch.setattr(Path, "write_bytes", write_bytes)
     with pytest.raises(PermissionError):
         notes.write(f, NEW)
     assert f.read_bytes() == b"theirs\n"
+
+
+def test_a_new_file_cut_short_leaves_nothing_to_put_back(tmp_path, monkeypatch):
+    f, real = tmp_path / "work.yaml", Path.write_bytes
+    _no_replace(monkeypatch)
+
+    def write_bytes(path, data):
+        real(path, data[:10])
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    with pytest.raises(OSError, match="No space left"):
+        notes.write(f, NEW)
+    assert f.read_bytes() == NEW.encode()[:10]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a POSIX signal")
+def test_a_signal_during_a_write_in_place_waits_for_it(tmp_path, monkeypatch):
+    f, real = tmp_path / "work.yaml", Path.write_bytes
+    f.write_bytes(OLD)
+    _no_replace(monkeypatch)
+
+    def write_bytes(path, data):
+        real(path, data[:40])
+        os.kill(os.getpid(), signal.SIGTERM)
+        return real(path, data)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    with pytest.raises(shutdown.Stopped), shutdown.graceful():
+        notes.write(f, NEW)
+    assert f.read_bytes() == NEW.encode()
+
+
+def test_a_temporary_file_held_open_as_it_is_moved_is_removed_once_the_text_is_written(tmp_path, monkeypatch):
+    """Windows: a program (an antivirus) that holds the new file open has the move and its first removal refused."""
+    f, real, refused = tmp_path / "work.yaml", Path.unlink, []
+    f.write_bytes(OLD)
+    _no_replace(monkeypatch)
+
+    def unlink(path, *a, **kw):
+        if path.name.endswith(".tmp") and len(refused) < 3:
+            refused.append(path)
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real(path, *a, **kw)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    notes.write(f, NEW)
+    assert len(refused) == 3 and f.read_bytes() == NEW.encode() and _listing(tmp_path) == ["work.yaml"]
+
+
+# --- the lines of a file, and whose entry they continue ---
+
+def test_a_file_gives_one_bullet_a_line_and_an_indented_line_continues(tmp_path, monkeypatch, capsys):
+    f = _file(tmp_path, "journal.md", JOURNAL)
+    src = tmp_path / "lines.txt"
+    src.write_text("one\ntwo\n  goes on\n- three\nwrapped\n\nfour\n```\ncode\n```\n", encoding="utf-8")
+    add = ["--root", str(tmp_path), "journal", "add", "--file", str(f), "--title", "T"]
+    assert cli.main([*add, f"@{src}"]) == 0
+    assert f.read_text(encoding="utf-8").endswith(
+        "- one\n- two goes on\n- three wrapped\n- four\n```\ncode\n```\n")
+    monkeypatch.setattr("sys.stdin", io.StringIO("five\nsix\n"))
+    assert cli.main([*add, "-"]) == 0
+    assert f.read_text(encoding="utf-8").endswith("\n- five\n- six\n")
+
+
+def _fragments(tmp_path):
+    """A repo whose journal is kept as fragments, main at origin/main."""
+    root = git_init(tmp_path / "r")
+    (root / "notes" / "journal").mkdir(parents=True)
+    j = root / "notes" / "journal.md"
+    j.write_text("# Journal\n\n## 2026-11-01 — Old form\n\n- a\n", encoding="utf-8")
+    notes.journal_add(j, ["theirs"], title="Another stream", day="2026-11-02")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "journal")
+    run_git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return root, j
+
+
+def test_lines_never_continue_an_entry_the_default_branch_holds_already(tmp_path):
+    root, j = _fragments(tmp_path)
+    run_git(root, "switch", "-q", "-c", "lot")
+    with pytest.raises(notes.NotesError, match="« Another stream ».*give --title to start your own"):
+        notes.journal_add(j, ["mine"], day="2026-11-02")
+    with pytest.raises(notes.NotesError, match="on the default branch already"):   # the legacy file's entries too
+        (j.parent / "journal" / next(p.name for p in (j.parent / "journal").iterdir())).unlink()
+        notes.journal_add(j, ["mine"], day="2026-11-01")
+    run_git(root, "checkout", "-q", "--", "notes")
+    notes.journal_add(j, ["mine"], title="My lot", day="2026-11-02")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "my entry")
+    # another stream's later entry of the day, merged into the branch: the lines still go to mine
+    run_git(root, "switch", "-q", "-c", "theirs", "main")
+    notes.journal_add(j, ["later"], title="Later stream", day="2026-11-02")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-q", "-m", "their entry")
+    run_git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    run_git(root, "switch", "-q", "lot")
+    run_git(root, "merge", "-q", "-m", "main", "theirs")
+    assert [s["title"] for s in notes.log_sections(j, "journal")][-1] == "Later stream"
+    notes.journal_add(j, ["mine again"], day="2026-11-02")
+    texts = {s["title"]: s["text"] for s in notes.log_sections(j, "journal")}
+    assert texts["My lot"].endswith("- mine again") and "again" not in texts["Later stream"]
+
+
+def test_on_the_default_branch_or_without_a_remote_the_days_last_entry_is_continued(tmp_path):
+    root, j = _fragments(tmp_path)
+    assert notes.journal_add(j, ["more"], day="2026-11-02") == "lines"   # a brain kept in one checkout
+    run_git(root, "update-ref", "-d", "refs/remotes/origin/main")
+    run_git(root, "switch", "-q", "-c", "lot")
+    assert notes.journal_add(j, ["and more"], day="2026-11-02") == "lines"

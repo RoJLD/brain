@@ -30,12 +30,14 @@ USAGE = """\
                  --write, render --target agents --write; one that fails does not stop the next, exit 1); in a
                  folder that holds its brain already, the plan shows what the answers change there and the parts'
                  steps left (written by a PR of that brain, never here; --apply exits 2 while any is left)
-  brain project add NAME (--read | --existing DIR [--store PATH] | --template T --dir DIR) [--parent NODE]
-                 [--floor CLASS] [--title TEXT] [--profile P] [--kind K]... [--stage S] [--team] [--interactive]
-                 [--no-notes] [--apply]   a project registered in this brain's projects.yaml
+  brain project add NAME (--read | --existing DIR [--store PATH] | --template T --dir DIR | --tracked [--repo DIR]...)
+                 [--parent NODE] [--floor CLASS] [--title TEXT] [--profile P] [--kind K]... [--stage S] [--team]
+                 [--interactive] [--no-notes] [--apply]   a project registered in this brain's projects.yaml
                  (--root, else $BRAIN_PROJECTS, else the nearest above): read only (title, access: read), an existing
-                 instance (its root, relative to the registry's checkout) or a new one written by brain init from a
-                 template; --parent places it in the scope tree, --floor marks its class floor (public.deny_from_tree
+                 instance (its root, relative to the registry's checkout), a new one written by brain init from a
+                 template, or one tracked here (--tracked: projects/NAME/ written in this brain, graph, decisions.md
+                 and journal.md, its entry at this brain's root, its code named by --repo); --parent places it in
+                 the scope tree, --floor marks its class floor (public.deny_from_tree
                  then denies its names); the plan shows the entry and what the deny list gains; --apply checks the
                  registry as it would be (brain check's errors it would add refuse it), appends the entry, comments
                  kept, and logs the step in <BRAIN_HOME>/ledger/setup-<month>.jsonl; with a notes home, its map
@@ -80,6 +82,11 @@ def register(sub, ctx) -> None:
     how.add_argument("--read", action="store_true", help="a project the brain reads and never writes (access: read)")
     how.add_argument("--existing", metavar="DIR", help="an existing instance: the folder that holds its graph store")
     how.add_argument("--template", metavar="T", help="a new project's brain written by brain init DIR --template T")
+    how.add_argument("--tracked", action="store_true",
+                     help="a project whose tracking lives in this brain: projects/NAME/ written here (graph, "
+                          "decisions.md, journal.md), its entry at this brain's root; its code is named by --repo")
+    add.add_argument("--repo", dest="repos", action="append", metavar="DIR",
+                     help="with --tracked: a folder that holds the project's code (repeatable): repos")
     add.add_argument("--dir", help="with --template: the new project's folder")
     add.add_argument("--store", help="with --existing: its graph store, relative to DIR (default notes/graph)")
     add.add_argument("--parent", help="its place in the scope tree: a container of scopes.yaml or a project")

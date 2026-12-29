@@ -782,10 +782,11 @@ def job_main(force: bool = False, out=None, do_import: bool | None = None, **kw)
 
 def _spawn(argv: list[str]) -> None:
     """Start ``argv`` detached: it outlives the hook and Claude Code's process tree (breaking away from the job object
-    on Windows when it allows it)."""
+    on Windows when it allows it). Never DETACHED_PROCESS there: Windows then ignores CREATE_NO_WINDOW, and the python
+    that a venv's python.exe starts, with no console to inherit, opens a window of its own."""
     kw: dict = {"start_new_session": True}
     if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         kw = {"creationflags": flags | subprocess.CREATE_BREAKAWAY_FROM_JOB}
     try:
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

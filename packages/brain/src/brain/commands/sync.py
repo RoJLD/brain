@@ -29,7 +29,8 @@ USAGE = """\
 def cmd_sync(args, root: Path) -> int:
     if skew.refuse(root, "sync", args.force):   # another engine than config.json engine.pin: nothing written
         return 1
-    from .. import mergedriver
+    from .. import hooktiming, mergedriver
+    hooktiming.remeasure()   # the guard's deadlines from this machine's own run times, once a day
     note = mergedriver.upgrade(root)   # an earlier engine's driver line, so an upgrade needs no merge-driver step
     if note:
         print(note)

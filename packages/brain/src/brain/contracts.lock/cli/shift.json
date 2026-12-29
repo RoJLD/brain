@@ -1,0 +1,7 @@
+{
+ "shift": [],
+ "shift check": [
+  "--json",
+  "<files>"
+ ]
+}

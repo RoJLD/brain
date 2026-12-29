@@ -508,9 +508,11 @@ def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) ->
         g.add("public", *_public_head(g, data, cfg, repo, remote))
     else:
         g.add("public", True, "n/a: not a public repo")
-    rules = public.rules(cfg)
+    rules = public.rules(cfg, g.slug)   # with the private graph's ids and titles, for a public repo
+    if pub:
+        public.with_drafts(rules, cfg, [], True)
     text = [str(data.get("title") or ""), *str(data.get("body") or "").splitlines()]
-    found = public.scan_lines("PR title and body", enumerate(text), rules)   # line 0: the title
+    found = public.scan_pr("PR title and body", enumerate(text), rules)   # line 0: the title
     if not pub:   # a private repo's PR may name its owner, projects and hosts: a secret alone blocks
         found = [f for f in found if f.check == "secret"]
     else:   # nor a passage of a private repo of this machine (brain.privatecopy), as the check before the push

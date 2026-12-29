@@ -51,6 +51,7 @@ while [ $# -gt 0 ]; do
 done
 case $slug in
     '') bad "--repo OWNER/REPO is needed" ;;
+    OWNER/REPO) bad "--repo: your brain's own repo in place of OWNER/REPO" ;;
     -*|/*|*/|*/*/*|*[!A-Za-z0-9._/-]*) bad "--repo takes OWNER/REPO" ;;
     */*) ;;
     *) bad "--repo takes OWNER/REPO" ;;
@@ -81,7 +82,7 @@ logged_in() { have gh && gh auth status --hostname github.com >/dev/null 2>&1; }
 # the line that asks for a limited token, from the preflight's own text: it prints it only when it reads no login, and a
 # login that ended still reads as one there
 token_line() { sed -n 's/^ *\((unset GH_TOKEN .*\)$/\1/p' "$here/preflight.sh" | sed 1q; }
-where_token="made at https://github.com/settings/personal-access-tokens/new for this machine's repos alone, with an expiry, Contents and Pull requests read and write"
+where_token="made at https://github.com/settings/personal-access-tokens/new for this machine's repos alone, with an expiry, Contents, Pull requests and Commit statuses read and write"
 # a value written into a printed command
 shq() {
     case $1 in *[!A-Za-z0-9_./:@%+=,-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;; *) printf '%s' "$1" ;; esac
@@ -154,6 +155,11 @@ if [ "$apply" = no ]; then
     echo "brain start: the plan (nothing is changed; --apply does it)"
     n=0; step() { n=$((n + 1)); printf '\n%d. %s\n' "$n" "$1"; }
     if [ -n "$by_hand" ]; then line yours "first, as root: $by_hand"; fi
+    # gh_VERSION names its archive in the preflight's line; with no such line here, --apply stops for want of it
+    case $installs in
+        *gh_*) ;;
+        *) have gh || line yours "first: gh is missing and has no home install here: install it with your package manager" ;;
+    esac
     echo
     echo "== Yours, one line at a time, in this order, in bash =="
     if [ -n "$root_line" ]; then step "As root:"; printf '%s\n' "$root_line"; fi
