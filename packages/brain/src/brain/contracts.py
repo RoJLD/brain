@@ -415,6 +415,8 @@ def _registry() -> tuple[Contract, ...]:
         _schema_contract("standards", "format", "a standards catalog"),
         _schema_contract("modules", "format", "modules.yaml"),
         _schema_contract("loops", "format", "loops.yaml (brain.loops)"),
+        _schema_contract("shift", "format", "a shift's data: its sheet's front matter, or a .yaml file beside a frozen "
+                         "sheet (brain.shiftsheet)"),
         _schema_contract("owner-card", "format", "notes/owner/card.yaml, the owner's card (brain.owner)"),
         _schema_contract("owner-dossier", "format", "notes/owner/dossier/<section>.yaml, a section of the owner's "
                          "dossier (brain.owner)"),

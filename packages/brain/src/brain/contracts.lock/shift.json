@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/shift.schema.json",
+ "v": 1,
+ "where": "a shift's data: its sheet's front matter, or a .yaml file beside a frozen sheet (brain.shiftsheet)"
+}
