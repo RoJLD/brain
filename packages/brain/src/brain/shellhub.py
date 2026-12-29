@@ -80,7 +80,7 @@ def _ask(*words: str) -> list[dict]:
         why = done.stderr.strip()
         if why.startswith("hub: "):   # its own errors; anything else is the usage of a hub without this command
             raise HubError(f"{said}: {why.splitlines()[0][5:]}")
-        raise HubError(f"{said} failed (exit {done.returncode}): a version up to 0.7.0 does not have it (hub update)")
+        raise HubError(f"{said} failed (exit {done.returncode}): a version up to 0.8.0 does not have it (hub update)")
     try:
         found = json.loads(done.stdout)
     except ValueError:

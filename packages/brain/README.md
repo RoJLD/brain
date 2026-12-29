@@ -4369,7 +4369,7 @@ plugin that cannot be loaded is noted (a notification, or stderr with `--once`),
 
 One such plugin comes with the `brain` command, `brain.shellhub`, for [shell-hub](https://github.com/RoJLD/shell-hub)'s
 sessions and the coding agents of the machine. It imports nothing of shell-hub: it reads `hub sessions --json` and `hub
-agents --json`, so `hub` must be on the PATH, in a version after 0.7.0. A project of the registry turns it on:
+agents --json`, so `hub` must be on the PATH, in a version after 0.8.0. A project of the registry turns it on:
 
 ```yaml
 shell-hub: {root: ../shell-hub, title: One hub for every shell, plugin: "brain.shellhub:main"}
