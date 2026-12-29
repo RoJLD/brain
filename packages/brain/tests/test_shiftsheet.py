@@ -134,6 +134,50 @@ def test_each_known_defect_is_refused(tmp_path, name, mode):
     assert any(said in e for e in errors), errors
 
 
+@pytest.mark.parametrize("path", ["//host.invalid/share/x", "\\\\host.invalid\\share\\x", "\\\\?\\C:\\x", "/etc/x", "\\x", "C:/x",
+                                  "c:x", "x\n", "a\x1b[2Jb", "a\x9bb", "a\u2028b"])
+def test_a_path_out_of_reach_is_refused_and_never_opened(tmp_path, monkeypatch, path):
+    """Opening a network path alone would send the machine's credentials to the host it names."""
+    entry = {"file": path, "sha256": "0" * 64}
+    opened = []
+    f = front(tmp_path, data(frozen=[entry], act=path))
+    d = beside(tmp_path, data(sheet=entry))
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda p: opened.append(p) or real(p))
+    errors = shiftsheet.check(f).errors
+    assert any("shift.frozen[0].file" in e for e in errors) and any("shift.act" in e for e in errors)
+    assert any("shift.sheet.file" in e for e in shiftsheet.check(d).errors)
+    assert opened == [f, d]
+
+
+def test_a_folder_is_no_frozen_file(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (error,) = shiftsheet.check(front(tmp_path, data(frozen=[{"file": "scripts", "sha256": "0" * 64}]))).errors
+    assert error == "frozen scripts: cannot be read: no regular file"
+
+
+def test_a_fence_never_closed_is_refused(tmp_path):
+    """Everything after it is code to a reader of Markdown: a block there would be lost without a word."""
+    (error,) = shiftsheet.check(front(tmp_path, data(), SHEET + "\n```sh\n## Block 7\n")).errors
+    assert error == "the sheet opens a code fence and never closes it: no heading after it is read"
+
+
+@pytest.mark.parametrize("sep", ["\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u2029"])
+def test_only_a_markdown_line_ending_ends_a_line(tmp_path, sep):
+    """A heading a reader of Markdown does not see is none, and a fence such a character seems to close stays open."""
+    assert shiftsheet.headings(f"text{sep}## Block 7\n") == []
+    assert shiftsheet.headings(f"```\nx{sep}```\n## Block 7\n```\n") == []
+    assert shiftsheet.headings("## a\r## b\r\n## c") == ["a", "b", "c"]
+
+
+def test_what_is_printed_moves_no_terminal(tmp_path, capsys):
+    f = tmp_path / "s.md"
+    f.write_bytes(b'---\n"\\e[2Jx": 1\n"\\e[2Jx": 2\n---\n')
+    assert cli.main(["shift", "check", str(f)]) == 1
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "refused" in out
+
+
 @pytest.mark.parametrize("key", schema.load("shift")["required"])
 def test_a_key_left_out_is_refused(tmp_path, key):
     d = data()

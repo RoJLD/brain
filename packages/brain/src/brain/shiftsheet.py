@@ -33,6 +33,7 @@ KIND = "shift"                    # brain.schema's kind
 BLOCK_WORD = "Block"
 DATA_SUFFIXES = (".yaml", ".yml")
 CONDITION_KEYS = {"probe", "arg", "human"}
+_EOL = re.compile(r"\r\n|\r|\n")
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)$")
 _HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 _LABEL_END = re.compile(r"\s*(?::|\(|\s[—–-]\s|$)")   # what closes a block's label: a colon, a bracket, a spaced dash
@@ -53,10 +54,21 @@ class Report:
     notes: list[str] = field(default_factory=list)
 
 
+def _split(text: str) -> list[str]:
+    """The lines of ``text`` as Markdown ends them. ``str.splitlines`` also ends one at a form feed or U+2028, where a
+    reader of the sheet sees no new line: a heading, or a fence's end, would be read there and shown nowhere."""
+    return _EOL.split(text)
+
+
 def headings(text: str) -> list[str]:
     """The texts of the Markdown headings (``#``) of ``text``, in order, those of a code fence left out."""
+    return _scan(text)[0]
+
+
+def _scan(text: str) -> tuple[list[str], bool]:
+    """(:func:`headings`, whether a code fence is still open at the end)."""
     out, fence = [], ""
-    for line in text.splitlines():
+    for line in _split(text):
         m = _FENCE.match(line)
         if fence:
             if m and m[1][0] == fence[0] and len(m[1]) >= len(fence) and not m[2].strip():
@@ -68,7 +80,7 @@ def headings(text: str) -> list[str]:
         h = _HEADING.match(line)
         if h and h[1]:
             out.append(h[1])
-    return out
+    return out, bool(fence)
 
 
 def slug(text: str) -> str:
@@ -89,8 +101,8 @@ def block_id(heading: str, word: str) -> str:
 
 def split_front_matter(text: str) -> tuple[str, str]:
     """(the YAML front matter, the rest) of a sheet; :class:`SheetError` when it has none."""
-    lines = text.splitlines()
-    if lines and lines[0].rstrip() == "---":
+    lines = _split(text)
+    if lines[0].rstrip() == "---":
         for i, line in enumerate(lines[1:], 1):
             if line.rstrip() == "---":
                 return "\n".join(lines[1:i]), "\n".join(lines[i + 1:])
@@ -129,9 +141,13 @@ def _data(text: str) -> dict:
 
 
 def _hash_error(what: str, entry: dict, folder: Path) -> tuple[str, bytes]:
-    """("" or what is wrong with the file ``entry`` names, its bytes)."""
+    """("" or what is wrong with the file ``entry`` names, its bytes). Its path is relative: the schema refuses any
+    other before this opens it (a network path would send the machine's credentials to the host it names)."""
+    path = folder / entry["file"]
     try:
-        raw = _read(folder / entry["file"])
+        if path.exists() and not path.is_file():   # a folder, a device
+            raise SheetError("cannot be read: no regular file")
+        raw = _read(path)
     except SheetError as exc:
         return f"{what} {entry['file']}: {exc}", b""
     found = hashlib.sha256(raw).hexdigest()
@@ -184,8 +200,11 @@ def _rules(data: dict) -> list[str]:
 
 def compare(data: dict, sheet: str) -> list[str]:
     """What the data (valid against the schema) and the sheet's text do not both say: the steps against the headings."""
-    heads, word = headings(sheet), data.get("block_word") or BLOCK_WORD
-    blocks = {i: b for i, h in enumerate(heads) if (b := block_id(h, word))}
+    heads, still_open = _scan(sheet)
+    if still_open:   # the headings after it are code to a reader of Markdown: nothing sure can be said of them
+        return ["the sheet opens a code fence and never closes it: no heading after it is read"]
+    word = data.get("block_word") or BLOCK_WORD
+    blocks ={i: b for i, h in enumerate(heads) if (b := block_id(h, word))}
     out: list[str] = []
     taken: dict[int, str] = {}
 

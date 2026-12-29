@@ -20,7 +20,7 @@ USAGE = """\
 
 def early(args) -> int:
     """The files given, wherever they are: no project, no registry."""
-    from .. import shiftsheet
+    from .. import shiftsheet, termtext
     if getattr(args, "shift_cmd", None) != "check":
         print("brain: brain shift check FILE...: see brain shift --help", file=sys.stderr)
         return 2
@@ -28,7 +28,7 @@ def early(args) -> int:
     if args.json:
         print(json.dumps([asdict(r) for r in reports], indent=2, ensure_ascii=False))
     else:
-        print("\n".join(line for r in reports for line in _lines(r)))
+        print(termtext.visible("\n".join(line for r in reports for line in _lines(r))))   # a file's text moves no terminal
     return 1 if any(r.errors for r in reports) else 0
 
 

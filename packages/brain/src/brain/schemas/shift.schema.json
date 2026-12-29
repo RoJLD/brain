@@ -46,7 +46,7 @@
     },
     "sheet": {"$ref": "#/$defs/file", "description": "In a file beside a frozen sheet: that sheet. Absent from a front matter, whose sheet is its own file."},
     "frozen": {"type": "array", "items": {"$ref": "#/$defs/file"}, "description": "The other files the freeze covers (scripts, manifests)."},
-    "act": {"type": ["string", "null"], "minLength": 1, "description": "The record of the freeze, its path relative to the file that holds the data; null: not frozen yet. It has no hash here: it names the hashes of the frozen files, this one's too."},
+    "act": {"type": ["string", "null"], "pattern": "^(?![\\s\\S]*[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029])(?![/\\\\]|[A-Za-z]:).+$", "description": "The record of the freeze, its path relative to the file that holds the data; null: not frozen yet. It has no hash here: it names the hashes of the frozen files, this one's too."},
     "repo": {
       "type": ["object", "null"],
       "required": ["base", "branch", "head", "paths"],
@@ -62,12 +62,13 @@
   },
   "$defs": {
     "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$"},
+    "path": {"type": "string", "pattern": "^(?![\\s\\S]*[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029])(?![/\\\\]|[A-Za-z]:).+$", "description": "A relative path (.. allowed): no root, drive or network host, no control character."},
     "file": {
       "type": "object",
       "required": ["file", "sha256"],
       "additionalProperties": false,
       "properties": {
-        "file": {"type": "string", "minLength": 1, "description": "Its path, relative to the file that holds the data."},
+        "file": {"$ref": "#/$defs/path", "description": "Its path, relative to the file that holds the data."},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of its bytes, whole, in lower case."}
       }
     },

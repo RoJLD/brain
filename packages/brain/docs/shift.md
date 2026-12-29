@@ -65,6 +65,8 @@ One sheet may hold two shifts (day A, day B): two data files, each naming the ot
 - a step with no heading in the sheet, or with several;
 - a block of the sheet that is neither a step nor in `outside`;
 - a `sheet` or `frozen` file that is missing, or whose SHA-256 is another. A sheet that changed is not read further;
+- a path that is not relative (a root, a drive, a network host), or holds a control character: it is never opened;
+- a sheet whose code fence is never closed: the blocks after it would be code, and lost without a word;
 - a key missing, of the wrong type, or written twice; a hash cut short;
 - a condition that names neither a probe nor a person, or anything else besides;
 - a `repo` with a branch and no head, or a head and no branch;
