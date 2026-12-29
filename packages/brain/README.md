@@ -3634,6 +3634,8 @@ brain.privatecopy). `brain check --public --history` also compares what those co
 title and body of the branch's open PR (read by gh; `--pr-body FILE` reads them before the PR is opened) with the
 private repos of the registry that are on this machine, and refuses, as a `copied` finding, 8 words or more of one of
 their commit subjects and 12 or more of one of their documents (docs/guards.md, « Text copied from a private repo »).
+A public repo made from a public template names that template in `config.json` `public.published_from`: what its default
+branch already holds is no copy.
 The finding names the place and the repo, never the text. `brain merge-ready` reads a PR's text the same way. The
 derived `hosts` also hold each machine another registry names before `config.json` `hosts` declares it: the message
 keys' (`coordination.stream.keys`), a probe's, a schedule's, `members.yaml`'s keys', `permissions.yaml`'s, the memory
