@@ -1,0 +1,18 @@
+# a shift's data beside a frozen sheet (brain.shiftsheet, docs/shift.md), v 1
+v: 1
+id: lab-db-restart
+title: Restart the lab's database
+class: light
+requires: [ada, lab-pc]
+touches: [lab-db]
+watch_h: 0
+after: []
+forbidden: []
+steps:
+  - {id: block-0, min: 5, stop: true}
+  - {id: block-1, min: null, stop: true}
+conditions: []
+sheet: {file: lab-db-restart.md, sha256: "0000000000000000000000000000000000000000000000000000000000000000"}
+frozen: []
+act: null
+repo: null

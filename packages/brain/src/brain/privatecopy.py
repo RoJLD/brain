@@ -21,7 +21,10 @@ words its commits and changelog use, and its rules and notes are brain.privatete
 compared.
 
 **What is public already** is no leak: a passage the remote's default branch holds, in a file or a commit message, is
-dropped. So a private repo that took a template or a licence from the public one refuses nothing.
+dropped. So a private repo that took a template or a licence from the public one refuses nothing. So is a passage that the
+default branch of a repo of ``public.published_from`` holds: a public template the public repos are made from, whose
+text their first push would repeat. Such a repo counts only when it is in ``public.repos`` too and its checkout is on
+this machine, read at its own remote's default branch as last fetched, never at a local commit.
 
 Everything is compared in memory: no index, no hash and no text is written. A finding names the place in the public
 repo and the private repo it comes from, never the passage. A private repo git cannot read stops the check
@@ -78,6 +81,7 @@ class Compared:
     repos: int = 0       # the private repos compared
     absent: int = 0      # those of the registry not on this machine
     no_git: int = 0      # the registry's folders in no git checkout
+    unread: list[str] = field(default_factory=list)   # the repos of public.published_from that could not count
 
 
 def _git(repo: Path, *args: str, timeout: float = 120) -> bytes:
@@ -100,11 +104,16 @@ def checkout(path: Path) -> Path | None:
     return next((d for d in (path, *path.parents) if (d / ".git").exists()), None)
 
 
-def _slug(top: Path) -> str:
-    """``owner/name`` of the checkout's own remote: ``origin``, else its only one; '' when none says."""
-    from . import public
+def _own_remote(top: Path) -> str:
+    """The checkout's own remote: ``origin``, else its only one; '' when none says."""
     names = _git(top, "remote").decode("utf-8", "replace").split()
-    name = "origin" if "origin" in names else names[0] if len(names) == 1 else ""
+    return "origin" if "origin" in names else names[0] if len(names) == 1 else ""
+
+
+def _slug(top: Path) -> str:
+    """``owner/name`` of the checkout's own remote, '' when none says."""
+    from . import public
+    name = _own_remote(top)
     return public.repo_slug(_git(top, "remote", "get-url", name).decode("utf-8", "replace")) if name else ""
 
 
@@ -283,6 +292,25 @@ def _drop_published(t: _Targets, repo: Path, ref: str) -> None:
                 held[w] = ""
 
 
+def _published_from(cfg: config.Config) -> tuple[list[tuple[Path, str]], list[str]]:
+    """The repos of ``public.published_from`` as (checkout, the ref of its own remote's default branch), and those that
+    cannot count: not in ``public.repos``, no checkout in the registry here, or a default branch never fetched."""
+    from . import public
+    names = public.published_from(cfg)
+    if not names:
+        return [], []
+    tops = {r.slug.lower(): r.top for e in reversed(_registry(cfg)) for r in reversed(e) if r.top and r.slug}
+    found, unread = [], []
+    for name in names:
+        top = tops.get(name.lower()) if public.is_public(name, cfg) else None
+        ref = published_ref(top, _own_remote(top)) if top else ""
+        if ref:
+            found.append((top, ref))
+        else:
+            unread.append(name)
+    return found, unread
+
+
 def compare(passages: list[Passage], cfg: config.Config, slug: str, repo: Path | None, remote: str) -> Compared:
     """The passages copied from the private repos of this machine into what leaves for the public repo ``slug``, whose
     checkout is ``repo`` (``remote``: the one its default branch is published on; None: not on this machine, so nothing it
@@ -299,4 +327,7 @@ def compare(passages: list[Passage], cfg: config.Config, slug: str, repo: Path |
     ref = published_ref(repo, remote) if repo and t.found() else ""
     if ref:
         _drop_published(t, repo, ref)
-    return Compared(t.copies(), len(private.repos), private.absent, private.no_git)
+    sources, unread = _published_from(cfg) if t.found() else ([], [])
+    for top, held in sources:
+        _drop_published(t, top, held)
+    return Compared(t.copies(), len(private.repos), private.absent, private.no_git, unread)

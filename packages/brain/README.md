@@ -836,6 +836,11 @@ gesture an ADR decided in advance) and last run, with the measured-loop fields f
 code; `brain loops` lists them, `brain check` refuses one without a stop condition or a budget, `brain sync` renders
 `notes/loops_graph.md`, and a macro loop two periods past its last run raises an alert (source `loop`).
 
+A shift is data too ([`docs/shift.md`](docs/shift.md)): a planned series of gestures a person plays from a sheet
+carries its steps, durations, stops, forbidden hours and what it touches in the sheet's front matter, or in a file
+beside a sheet already frozen. `brain shift check` refuses a sheet and data that do not say the same thing; it plays
+nothing, and never says a shift may start.
+
 What a session knows of its owner is data too ([`docs/owner.md`](docs/owner.md)): a short card in the personal brain,
 `notes/owner/card.yaml`, each field with the reach that says which sessions receive it (an employer's project gets the
 level and the way of working, never the goals), and a dossier of 14 sections, one file each, read on demand by the
@@ -1138,6 +1143,8 @@ brain owner pushback snooze 3d                 # the owner's gesture, on this ma
 brain owner propose priority.now "hire a baker" --why "the lease is signed"   # what a session may do: ask, a
                                                # decision in the owner's queue
 brain review-owed [--json]                     # the PRs merged without their review round, still to review
+brain shift check FILE... [--json]             # a shift's data against its sheet: each step has its heading, each
+                                               # block its step, each SHA-256 is the file's (docs/shift.md)
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```
 <!-- /fragments -->
@@ -3634,6 +3641,8 @@ brain.privatecopy). `brain check --public --history` also compares what those co
 title and body of the branch's open PR (read by gh; `--pr-body FILE` reads them before the PR is opened) with the
 private repos of the registry that are on this machine, and refuses, as a `copied` finding, 8 words or more of one of
 their commit subjects and 12 or more of one of their documents (docs/guards.md, « Text copied from a private repo »).
+A public repo made from a public template names that template in `config.json` `public.published_from`: what its default
+branch already holds is no copy.
 The finding names the place and the repo, never the text. `brain merge-ready` reads a PR's text the same way. The
 derived `hosts` also hold each machine another registry names before `config.json` `hosts` declares it: the message
 keys' (`coordination.stream.keys`), a probe's, a schedule's, `members.yaml`'s keys', `permissions.yaml`'s, the memory

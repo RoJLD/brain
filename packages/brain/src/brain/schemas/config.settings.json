@@ -8,7 +8,7 @@
   },
   "masked": {
     "description": "Keys whose value names people, users, hosts, accounts, recipients, repos, headers or environment variables: brain config list and get show <masked> in their place, in text and JSON. A path key's absolute value (it names a home folder) is masked too.",
-    "keys": ["identity.owner", "identity.display_name", "identity.tenant", "public.repos", "public.deny",
+    "keys": ["identity.owner", "identity.display_name", "identity.tenant", "public.repos", "public.published_from", "public.deny",
              "public.public_names", "public.allow", "public.refuse", "public.patterns", "hosts", "secrets",
              "usage.accounts", "vault.recipients", "vault.tenants", "adapters.claude.source", "adapters.claude.sources",
              "adapters.claude.telemetry.env", "engine.repo", "engine.clone", "knowledge.repo", "knowledge.path",
