@@ -1782,6 +1782,12 @@ push guard asks, refuses a passage of a private repo in what leaves for a public
   line breaks hide nothing. Their code is not compared, nor a subject shorter than 8 words.
 - **Not read**: a file of `public.allow`, a line marked `public-check:allow`, a frozen store fixture, and a passage the
   remote's default branch holds already (a template or a licence the private repo took from the public one).
+- **A public template** named in `public.published_from` (`["acme/template"]`): a passage its default branch holds is
+  published already, so a new repo made from it can make its first push. It counts only when it is in `public.repos`
+  too, and when the registry names a checkout of it on this machine, read at its own remote's default branch as last
+  fetched, never at a local commit. Otherwise a note says that it was not read, and its text counts as private. Only
+  this check changes: denied terms, secrets, patterns and graph ids are read all the same. A stamp made under another
+  list is refused.
 - **The engine's own lines** are not a copy: the banner `brain docs render` writes on a README's first line, and the
   legend and the domain table's head of a `FEATURES.md`, are the same in every repo, so the first push of a generated
   file would be refused. Only a line that is exactly one of them is left out, in any file, and only from this check:

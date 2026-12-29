@@ -92,6 +92,7 @@
       "description": "What must never reach a public repo: read by brain boundary (readiness of the engine side) and brain check --public. It stays in the private brain: copying it to a public repo would publish it.",
       "properties": {
         "repos": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}, "description": "The public repos this brain pushes to, owner/name."},
+        "published_from": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}, "description": "The public repos, owner/name, whose published text is no copy in another public repo: a public template the others are made from. Each must be in repos too. brain check --public --history drops a passage of a private repo that the default branch of one of them, as last fetched in its checkout here, already holds; every other check still reads it (brain.privatecopy)."},
         "deny": {
           "type": "object",
           "additionalProperties": false,

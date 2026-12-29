@@ -31,7 +31,7 @@ PATH_KEYS = ("registry", "memory", "records", "source")   # declared paths that 
 DENY = ("people", "users", "hosts", "repos", "paths")
 # public's keys the public checks read, and their type (config.schema.json): another type is unexpected (COMPAT-4)
 PUBLIC_KEYS = {"repos": list, "deny": dict, "allow": dict, "patterns": dict, "refuse": dict, "deny_from_tree": bool, "message_guard": bool,
-               "derive": list, "public_names": dict}
+               "derive": list, "public_names": dict, "published_from": list}
 NO_OWNER = "the owner"
 # The names of the Claude rendering (adapters.claude) when config.json gives none: the engine's own, no person's.
 CLAUDE = {"marketplace": "brain", "plugin": "brain-core", "source": ""}
