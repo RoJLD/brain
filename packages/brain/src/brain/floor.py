@@ -716,8 +716,12 @@ def resolve(path: str) -> str:
 
 def whole(folder: str) -> bool:
     """Whether a PATH entry names one folder wherever the process runs: absolute, on Windows with its drive or share
-    (``\\\\tools`` alone is on the working directory's drive, and absolute for Python before 3.13)."""
-    return bool(folder) and os.path.isabs(folder) and (os.name != "nt" or bool(os.path.splitdrive(folder)[0]))
+    (``\\\\tools`` alone is on the working directory's drive, and absolute for Python before 3.13; a
+    share's own root is not absolute for Python 3.10)."""
+    if os.name != "nt":
+        return os.path.isabs(folder)
+    drive, rest = os.path.splitdrive(folder)
+    return drive[:1] in ("\\", "/") or bool(drive) and rest[:1] in ("\\", "/")
 
 
 def git() -> str:
