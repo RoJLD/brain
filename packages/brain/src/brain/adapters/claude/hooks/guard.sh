@@ -348,7 +348,7 @@ read_until() {
 
 # run_guard KIND: guard.py on the hook's JSON ($input), its output printed and its status returned; stopped at the
 # backstop: BRAIN_GUARD_KILL_S (28) seconds after this script's first line, under
-# hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 27 s), for
+# hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 24 s), for
 # what the Python cannot bound (its start, its imports, a stuck process). Then a complete line the Python wrote stands
 # (its own out-of-time decision), else out_of_time decides; timed_out is set either way and the status is 0. The
 # Python runs in a process substitution read with read -t, builtins otherwise (~15 ms over a plain run on Windows).
