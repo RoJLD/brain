@@ -38,6 +38,7 @@ THRESHOLD = 0.6   # the owner's mandate (2026-12-11): a coordinator hands over a
 THRESHOLD_SOURCE = "the owner's 60 % mandate (2026-12-11)"
 UPDATES = 8       # the chain log's last UPDATE lines a draft carries
 UPDATE_PREFIX = "- UPDATE "
+COPIED = "> "     # before an UPDATE line a draft copies: the note it becomes is not taken for the chain log
 UNATTENDED_ITEM = "wi-brain-unattended-successor-start"
 
 
@@ -55,10 +56,10 @@ def threshold(cfg=None) -> tuple[float, str, str]:
     return (m["handover_at"], src, m["name"]) if src != "default" else (THRESHOLD, THRESHOLD_SOURCE, m["name"])
 
 
-def _first_ids(d: Path) -> dict[str, Path]:
-    """{the first app id of a note's opening: its newest ``*.md``} in the hand-over folder (any age)."""
+def _first_ids(d: Path) -> dict[str, list[Path]]:
+    """{the first app id of a note's opening: its ``*.md``, the newest first} in the hand-over folder (any age)."""
     from . import guards
-    out: dict[str, tuple[float, Path]] = {}
+    out: dict[str, list[tuple[float, Path]]] = {}
     try:
         files = list(d.glob("*.md"))
     except OSError:
@@ -71,16 +72,17 @@ def _first_ids(d: Path) -> dict[str, Path]:
             m = guards.LOCAL_ID.search(f.read_text(encoding="utf-8", errors="replace")[:guards.HANDOVER_HEAD])
         except OSError:
             continue
-        if m and st.st_mtime >= out.get(m.group(0), (0.0, f))[0]:
-            out[m.group(0)] = (st.st_mtime, f)
-    return {h: f for h, (_, f) in out.items()}
+        if m:
+            out.setdefault(m.group(0), []).append((st.st_mtime, f))
+    return {h: [f for _, f in sorted(fs, reverse=True)] for h, fs in out.items()}
 
 
 def ancestors(tree: sessions.Tree, key: str) -> list[str]:
-    """The keys from ``key``'s parent up to its root (a loop cut)."""
+    """The keys from ``key``'s predecessor (Tree.predecessor: a coordinator detached at its hand-over still has one) up
+    to its root (a loop cut)."""
     out, seen = [], {key}
     while True:
-        p = tree.nodes.get(key, {}).get("parent_key")
+        p = tree.predecessor(key)
         if not p or p in seen or p not in tree.nodes:
             return out
         out.append(p)
@@ -99,13 +101,13 @@ def _mtime(f: Path) -> float:
         return 0.0
 
 
-def chain_log(tree: sessions.Tree, key: str, notes: dict[str, Path]) -> Path | None:
+def chain_log(tree: sessions.Tree, key: str, notes: dict[str, list[Path]]) -> Path | None:
     """The chain log: of the notes the session and its ancestors wrote, the last written that holds an ``- UPDATE``
     line (the log the chain keeps appending to: a chain re-rooted on the way, as one was on 2026-12-10, has
     older roots above it), else the topmost; None without one."""
-    mine = [f for f in (notes.get(_host(tree, a)) for a in [key, *ancestors(tree, key)]) if f]
-    logs = [f for f in mine if updates(f, 1)]
-    return max(logs, key=_mtime) if logs else (mine[-1] if mine else None)
+    mine = [fs for fs in (notes.get(_host(tree, a)) for a in [key, *ancestors(tree, key)]) if fs]
+    logs = [f for fs in mine for f in fs if updates(f, 1)]
+    return max(logs, key=_mtime) if logs else (mine[-1][0] if mine else None)
 
 
 def updates(f: Path | None, n: int = UPDATES) -> list[str]:
@@ -127,19 +129,26 @@ def _pr_texts(prs) -> list[str]:
     return out
 
 
+def _waits(rep: dict, state: str) -> str:
+    """What a blocked report waits on; '' once the session went on since (its question was answered: it works now),
+    as brain.budget.kid_state reads it."""
+    still = state in ("idle", "ended", "unknown", "archived", rep.get("turn"))
+    return str(rep.get("waits_on") or "") if rep.get("blocked") and still else ""
+
+
 def child_rows(tree: sessions.Tree, key: str, now: float | None = None) -> list[dict]:
     """Each session ``key`` started: {id, session, name, state, live, items, prs, waits, branch, head}; ``live`` is
-    brain.sessions.alive (a session the app does not know: until its SessionEnd)."""
+    brain.sessions.Tree.is_open; ``waits`` what its last report waits on, while that is still so (:func:`_waits`)."""
     out = []
     for k in tree.children.get(key, []):
         n = tree.nodes[k]
         sid = str(n.get("session") or "")
         rep = sessions.read_report(sid) if sid else {}
+        state = sessions.state_of(n, tree.ends, now)
         out.append({"id": _host(tree, k), "session": sid, "name": str(n.get("name") or rep.get("name") or ""),
-                    "title": str(n.get("title") or "")[:60], "state": sessions.state_of(n, tree.ends, now),
-                    "live": sessions.alive(n, tree.ends), "items": list(rep.get("items") or [])[:5],
-                    "prs": _pr_texts(rep.get("prs")), "waits": str(rep.get("waits_on") or "") if rep.get("blocked")
-                    else "", "branch": str(rep.get("branch") or ""), "head": str(rep.get("head") or "")[:8]})
+                    "title": str(n.get("title") or "")[:60], "state": state,
+                    "live": tree.is_open(k), "items": list(rep.get("items") or [])[:5],
+                    "prs": _pr_texts(rep.get("prs")), "waits": _waits(rep, state), "branch": str(rep.get("branch") or ""), "head": str(rep.get("head") or "")[:8]})
     return out
 
 
@@ -181,9 +190,8 @@ def _prs_waits(own: dict, live: list[dict]) -> tuple[list[str], list[str]]:
 
 
 def _who(tree: sessions.Tree, key: str) -> tuple[str, str, dict]:
-    """(the session's transcript id, its parent's app id, else its key, its own report)."""
-    node = tree.nodes[key]
-    sid, pk = str(node.get("session") or ""), str(node.get("parent_key") or "")
+    """(the session's transcript id, its predecessor's app id, else its key, its own report)."""
+    sid, pk = str(tree.nodes[key].get("session") or ""), tree.predecessor(key)
     return sid, _host(tree, pk) or pk, sessions.read_report(sid) if sid else {}
 
 
@@ -193,7 +201,7 @@ def draft(host: str | None = None, *, chain: str | None = None, n: int = UPDATES
     predecessor, predecessor_note, children, stalled, prs, waits}."""
     from . import childwatch, guards
     now = time.time() if now is None else now
-    tree = sessions.load(now) if tree is None else tree
+    tree = sessions.load(now, fresh=True) if tree is None else tree
     key = _me(tree, host, env)
     sid, parent, own = _who(tree, key)
     notes = _first_ids(paths.brain_home() / guards.HANDOVER_DIR)
@@ -204,7 +212,7 @@ def draft(host: str | None = None, *, chain: str | None = None, n: int = UPDATES
     return {"id": _host(tree, key), "session": sid, "name": str(tree.nodes[key].get("name") or own.get("name") or ""),
             "mode": mode, "threshold": at, "threshold_source": src, "context": _context(sid),
             "chain_log": str(log or ""), "updates": updates(log, n), "predecessor": parent,
-            "predecessor_note": str(notes.get(parent) or ""), "children": kids,
+            "predecessor_note": str(next(iter(notes.get(parent) or []), "")), "children": kids,
             "stalled": [childwatch.describe(r) for r in _stalled(tree, now, {key})], "prs": prs, "waits": waits}
 
 
@@ -241,7 +249,8 @@ def render(d: dict) -> str:
     out += ["", "## Waits on the owner"] + [f"- {w}" for w in d["waits"]] + [
         f"- {TODO}: what else waits on the owner (brain queue), recorded on its item, never only here."]
     if d["updates"]:
-        out += ["", f"## The chain log's last {len(d['updates'])} UPDATE lines"] + d["updates"]
+        out += ["", f"## The chain log's last {len(d['updates'])} UPDATE lines (copies: the log stays in its own note)"]
+        out += [COPIED + u for u in d["updates"]]
     out += ["", "## Left", f"- {TODO}: what the successor does first, and how to resume.", "",
             "## The successor",
             "- brain handover write --from <this file> --successor <name>: the note and its brief beside it.",
@@ -289,7 +298,7 @@ def remote_check(host: str | None = None, *, now: float | None = None, tree: ses
     where the app runs."""
     from . import childwatch
     now = time.time() if now is None else now
-    tree = sessions.load(now) if tree is None else tree
+    tree = sessions.load(now, fresh=True) if tree is None else tree
     key = _me(tree, host, env)
     parent = tree.nodes[key].get("parent_key") or ""
     rows = _stalled(tree, now, {key, parent} - {""})

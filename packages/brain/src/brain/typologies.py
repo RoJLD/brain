@@ -14,7 +14,8 @@ The engine's catalog is ``typologies.yaml`` beside this module (docs/typologies.
   ``scale``) mapped to them (:meth:`Catalog.stage`);
 - **the definition of done** in two layers (wi-brain-done-by-typology): ``done``, the generic sentence, then the
   clauses of the typology packs of an item's kinds (``typology_packs.yaml``, brain.typology_packs; the software
-  pack's: a PR, a test, the docs in the same PR, the scout, the worktree), which an item takes by its typologies
+  pack's: a PR, a test, the docs in the same PR, the scout, the validated drawing, the worktree), which
+  an item takes by its typologies
   (:func:`item_typologies`, :meth:`Catalog.done_clauses`); a clause whose ``evidence`` is ``pr`` makes ``brain item
   close`` require --pr (:func:`requires`), one whose ``evidence`` is ``owner`` (the life pack's) --evidence owner, the
   owner's own mark, which an agent's session cannot give (wi-brain-life-typology). An evidence this engine does not know (a later engine's kind, GP-1) is a

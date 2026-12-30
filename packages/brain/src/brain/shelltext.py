@@ -33,15 +33,17 @@ _SPECIAL = re.compile(r'["$`\\]')   # what a double-quoted text does not hold as
 _ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'?", re.S)
 _CODED = re.compile(r"\\(?:(\\)|x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|([0-7]{1,3}))")   # $'\x5a', $'\u005a', $'\132'
 # Where a ${...} ends: what counts in it, by what is open: the ${...} itself (bash pairs its apostrophes in double
-# quotes and in a heredoc too), a double-quoted text, a $(...) or a parenthesis in it. Backticks end at the next one.
+# quotes and in a heredoc too; dash takes them as characters there, "'"), a double-quoted text, a $(...) or a
+# parenthesis in it. Backticks end at the next one.
 _ANYWHERE = r"\\.|`(?:[^`\\]|\\.)*`|\$[{(]"
 _LITERAL = r"\$'(?:[^'\\]|\\.)*'|'[^']*'"
 _COUNTS = {
     "{": re.compile(rf'{_ANYWHERE}|{_LITERAL}|["}}]', re.S),
     '"': re.compile(rf'{_ANYWHERE}|"', re.S),
-    "(": re.compile(rf'{_ANYWHERE}|{_LITERAL}|(?<![^\s;&|()])#[^\n]*|["()]', re.S),
+    "'": re.compile(rf'{_ANYWHERE}|["}}]', re.S),
+    "(": re.compile(rf'{_ANYWHERE}|{_LITERAL}|(?<![^\s;&|()])#[^\n]*|<<<?|["()\n]', re.S),
 }
-_CLOSES = {"{": "}", '"': '"', "(": ")"}
+_CLOSES = {"{": "}", "'": "}", '"': '"', "(": ")"}
 _ARRAY = re.compile(r"(?:^|[\s;&|(])[A-Za-z_]\w*\+?=$")
 _PS_LITERAL = re.compile(r"'((?:[^']|'')*)'?")
 _PS_ESCAPES = {"n": "\n", "r": "\r", "t": "\t"}
@@ -58,18 +60,31 @@ def _decoded(m: re.Match) -> str:
     return chr(code) if code >= 32 else " "
 
 
-def _closing(s: str, start: int) -> int:
+def _closing(s: str, start: int, lost: set[str], dash: bool = False) -> int:
     """The place of the brace that ends the ``${...}`` at ``start`` of ``s``: past the quotes, the substitutions and the
-    other ``${...}`` it holds, a brace alone counting for nothing; -1 when none does."""
-    at, held = start + 2, ["{"]   # what is open, the last inside the others
+    other ``${...}`` it holds, a brace alone counting for nothing; -1 when none does. The body of a heredoc in a
+    substitution counts for nothing (an apostrophe in it opens no quote); ``lost``: the tags no line closes, kept by the
+    caller so that each is looked for once. ``dash``: the ``${...}`` is in double quotes, read as dash does."""
+    at, held = start + 2, ["'" if dash else "{"]   # what is open, the last inside the others
+    tags: list[str] = []
     while m := _COUNTS[held[-1]].search(s, at):
         at, piece = m.end(), m[0]
         if piece == _CLOSES[held[-1]]:
             held.pop()
             if not held:
                 return m.start()
+        elif piece == "<<" and (h := _HEREDOC.match(s, m.start())):
+            at = h.end()
+            tags.append(h[2] or h[4])
+        elif piece == "\n":
+            for tag in tags if len(lost) <= DEPTH else ():
+                end = None if tag in lost else re.compile(
+                    r"^[ \t]*" + re.escape(tag) + r"[ \t]*\r?(?:$|(?=\)))", re.M).search(s, at)
+                at = end.end() if end else at
+                lost.update(() if end or tag in lost else (tag,))
+            tags = []
         elif piece in ("${", "$(", "(", '"'):
-            held.append(piece[-1])
+            held.append("'" if dash and piece == "${" and held[-1] in "'\"" else piece[-1])
     return -1
 
 
@@ -80,10 +95,12 @@ class Lexer:
     here-string of its body. The heredocs' bodies, and PowerShell's here-strings, join
     ``docs``."""
 
-    def __init__(self, text: str, powershell: bool, docs: list[str], depth: int = 0):
+    def __init__(self, text: str, powershell: bool, docs: list[str], depth: int = 0, dash: bool = False):
         self.s, self.i, self.ps, self.docs, self.depth = text, 0, powershell, docs, depth
         self.unclosed: set[str] = set()   # the closing tags looked for and not found
         self.endless = 0                  # the ${...} that never close
+        self.lost: set[str] = set()       # the heredocs' tags a ${...} looked for and did not find
+        self.dash, self.forked = dash, False   # read as dash reads "${N:-it's}"; whether bash reads one otherwise
         self.block = -1                   # where the last script block of a piped cmdlet ends
 
     def code(self, close: str = "") -> str:
@@ -132,7 +149,12 @@ class Lexer:
         body = self.s[self.i:m.start()]
         self.i = m.end() + self.s.startswith("\n", m.end())
         self.docs.append(body)
-        return NIL + body.translate(_HIDE) if literal else Lexer(body, False, self.docs, self.depth).quoted("")
+        if literal:
+            return NIL + body.translate(_HIDE)
+        inner = Lexer(body, False, self.docs, self.depth, self.dash)
+        text = inner.quoted("")
+        self.forked |= inner.forked
+        return text
 
     def _bare(self, c: str) -> str:
         """The piece at the cursor, outside quotes."""
@@ -252,16 +274,20 @@ class Lexer:
             self.i = m.end()
             return f"${m[2]}{NIL}"
         if s.startswith("${", i):
-            return self._parameter()
+            return self._parameter(quoted)
         self.i += 1
         return c.translate(_HIDE)
 
-    def _parameter(self) -> str:
+    def _parameter(self, quoted: bool) -> str:
         """The ``${...}`` at the cursor, up to its brace: a text for calltext.Call to expand. One that never closes ends
         at the first brace there is, so that the rest of the call is read; past DEPTH of them, so does any other."""
         start, j = self.i, -1
         if not self.ps and self.endless < DEPTH:
-            j = _closing(self.s, start)
+            j = _closing(self.s, start, self.lost)
+            if quoted and "'" in self.s[start:j if j >= 0 else None]:
+                other = _closing(self.s, start, self.lost, True)
+                self.forked |= other != j
+                j = other if self.dash else j
             self.endless += j < 0
         j = self.s.find("}", start) if j < 0 else j
         self.i = len(self.s) if j < 0 else j + 1

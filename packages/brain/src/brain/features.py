@@ -390,15 +390,16 @@ def public_checkout(folder: Path, cfg=None) -> bool:
         return False
 
 
-def denied_lines(text: str, cfg=None) -> list[str]:
+def denied_lines(text: str, cfg=None, view: str = VIEW) -> list[str]:
     """What brain check --public would refuse in a public render ``text`` (a denied term, a personal pattern, a
-    domain's pattern), one line each: a feature that still needs a ``public_title`` or a ``public_id``."""
+    domain's pattern), one line each: a feature that still needs a ``public_title`` or a ``public_id``. ``view``: the
+    file the text is, named with the line."""
     cfg = cfg if cfg is not None else config.load()
     lines = text.splitlines()
     out = []
-    for f in public.scan_lines(VIEW, enumerate(lines, 1), public.rules(cfg)):
+    for f in public.scan_lines(view, enumerate(lines, 1), public.rules(cfg)):
         row = re.search(r"\*\* `(feat-[a-z0-9-]+)`", lines[f.line - 1]) if f.line else None
-        out.append((f"{row.group(1)} ({VIEW}:{f.line})" if row else f"{VIEW}:{f.line}") + f": {f.check}: {f.what}")
+        out.append((f"{row.group(1)} ({view}:{f.line})" if row else f"{view}:{f.line}") + f": {f.check}: {f.what}")
     return out
 
 

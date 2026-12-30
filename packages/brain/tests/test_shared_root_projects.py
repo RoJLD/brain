@@ -197,7 +197,8 @@ def test_the_roots_records_queue_and_audit_view_stay_the_owners(tmp_path, monkey
     capsys.readouterr()
     assert cli.main(["decision", "pending", "--all", "--json"]) == 0
     data = {d["project"]: d for d in json.loads(capsys.readouterr().out)}
-    assert [e["id"] for e in data["lab"]["pending"]] == ["ddr-2026-11-02-pick"] and data["prog"]["pending"] == []
+    assert [e["id"] for e in data["lab"]["pending"]] == ["ddr-2026-11-02-prog-pick"]
+    assert data["prog"]["pending"] == []
     assert cli.main(["decision", "view", "--all"]) == 0
     assert capsys.readouterr().out.count("# Decision queue — ") == 1
     with pytest.raises(SystemExit, match="prog shares its root with lab: notes/audit.md is lab's"):

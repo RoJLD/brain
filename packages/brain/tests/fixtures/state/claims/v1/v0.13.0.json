@@ -1,0 +1,16 @@
+{
+ "claims": {
+  "0123456789abcdef refs/claims/demo/wi-first": {
+   "item": "wi-first",
+   "lease_s": 21600,
+   "lease_until": "2026-01-05T10:00:00Z",
+   "project": "demo",
+   "remote": "origin",
+   "repo": "/srv/ada/brain",
+   "seat": "host-a/claude/ada",
+   "session": "11111111-2222-4333-8444-555555555555",
+   "sha": "0123456789abcdef0123456789abcdef01234567"
+  }
+ },
+ "v": 1
+}

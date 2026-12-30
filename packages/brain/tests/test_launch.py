@@ -85,6 +85,7 @@ class Tools:
         self.envs: dict[str, dict] = {}
         self.reads: tuple | None = listed()      # the private repos GitHub lists for the login; None: no answer in time
         self.hidden: dict[str, tuple] = {}       # a repo asked by its name: gh's answer; not here, a public one
+        self.user: tuple | None = (0, ACCOUNT, "")      # « who am I »: somebody; None: no answer in time
         self.gh_env: tuple | None = None         # what GitHub answers for a GH_TOKEN of the environment, when not self.gh
         self.rules = json.dumps({"hookSpecificOutput": {"additionalContext": "# the rules\nbe kind\n"}})
 
@@ -117,6 +118,11 @@ class Tools:
             if got is None:
                 raise subprocess.TimeoutExpired(argv, 1)
             return got
+        if name == "gh" and argv[1:] == ["api", "-i", "user"]:
+            assert env["GH_HOST"] == "github.com"
+            if self.user is None:
+                raise subprocess.TimeoutExpired(argv, 1)
+            return self.user
         if name == "gh" and env.get("GH_TOKEN") and self.gh_env:
             return self.gh_env
         if name == "gh":
@@ -400,6 +406,46 @@ def test_a_token_near_its_end_is_said(box):
     assert s.state == "done" and "(5 day(s) left: make the next one)" in s.line
 
 
+NOBODY = (1, NO_EXPIRY.replace("200 OK", "401 Unauthorized"), "gh: Requires authentication (HTTP 401)\n")
+
+
+@pytest.mark.parametrize("entry, platform, helper", [
+    ({"github": "login"}, "linux", True), ({}, "win32", "manager"), ({}, "darwin", "osxkeychain"), (RECIPE, "linux", True)])
+def test_an_answer_given_to_nobody_is_no_login(box, entry, platform, helper):
+    """gh, whose keyring does not read, asks without a login: rate_limit answers 200 to anybody, with neither scopes nor
+    an expiry. Where any login passes, the step said done; the clones would have failed."""
+    on_github(box)
+    t = box["tools"]
+    t.gh, t.helper, t.user = (0, NO_EXPIRY, ""), helper, NOBODY
+    c = ctx(box, entry, platform=platform)
+    s = launch._github(c)
+    assert s.state == "todo" and "keyring" in s.line and "a limited token" not in s.line, s.line
+    assert s.commands and not c.logged
+
+
+@pytest.mark.parametrize("user, state, clones", [
+    ((0, NO_EXPIRY, ""), "done", True),                                                    # a token with no expiry
+    ((1, NO_EXPIRY.replace("200 OK", "403 Forbidden"), "gh: (HTTP 403)"), "done", True),   # an app's token: somebody
+    # the hour's anonymous requests are spent: nobody is refused so too
+    ((1, NO_EXPIRY.replace("200 OK", "403 Forbidden").replace("\n\n", "\nX-Ratelimit-Remaining: 0\n\n", 1),
+      "gh: API rate limit exceeded (HTTP 403)"), "unknown", False),
+    ((1, NO_EXPIRY.replace("200 OK", "502 Bad Gateway"), "gh: (HTTP 502)"), "unknown", False),
+    (None, "unknown", False)], ids=["token", "app", "spent", "502", "slow"])
+def test_who_the_login_is_when_nothing_else_says_it(box, user, state, clones):
+    t = box["tools"]
+    t.gh, t.helper, t.user = (0, NO_EXPIRY, ""), True, user
+    c = ctx(box, {"github": "login"})
+    s = launch._github(c)
+    assert (s.state, c.logged) == (state, clones), s.line
+
+
+@pytest.mark.parametrize("answer", [ACCOUNT, TOKEN], ids=["account", "token"])
+def test_a_login_with_scopes_or_an_expiry_is_not_asked_who_it_is(box, answer):
+    box["tools"].gh, box["tools"].helper = (0, answer, ""), True
+    launch._github(ctx(box))
+    assert ["/usr/bin/gh", "api", "-i", "user"] not in box["tools"].calls
+
+
 @pytest.mark.parametrize("helper", [False, "store", "cache", "manager"])
 def test_git_not_using_the_login_is_the_one_command_left(box, helper):
     """Another helper (store, cache) holds nothing of gh's: the clones would fail."""
@@ -427,7 +473,13 @@ def on_github(box) -> None:
     run_git(box["repos"] / "reg", "remote", "set-url", "origin", "https://github.com/ada/reg.git")
 
 
-MINE = ("Ada/Reg", "ada/lab")                   # the machine's own, as GitHub may write their names
+def hooked(box) -> None:
+    """The registry's checkout with its pre-push hook: the clones alone are left."""
+    from brain import prepush
+    prepush.apply(prepush.plan(box["repos"] / "reg"))
+
+
+MINE = ("Ada/Reg", "ada/lab")                 # the machine's own, as GitHub may write their names
 OTHERS = (*MINE, "ada/hidden-one", "ada/hidden-two")
 
 
@@ -482,7 +534,11 @@ NOT_FOUND = (1, '{"message":"Not Found","status":"404"}', "gh: Not Found (HTTP 4
      ["did not say whether the token reads ada/lab"], ["does not read"]),
     (TOKEN, listed("ada/reg"), {"ada/lab": None}, "unknown", ["did not say whether the token reads ada/lab"], []),
     (TOKEN, listed("ada/reg"), {"ada/lab": (0, f"{SECRET} <html>\n", SECRET)}, "unknown", ["did not say whether"], []),
-    (TOKEN, listed("ada/reg", "ada/hidden"), {"ada/lab": None}, "todo", ["reads 1 private repo(s)", "did not say whether"], []),
+    # renamed there, maybe: a repo that GitHub does not answer for may be any one of the list
+    (TOKEN, listed("ada/reg", "ada/hidden"), {"ada/lab": (1, "", "gh: Server Error (HTTP 502)")}, "unknown",
+     ["did not say whether the token reads ada/lab"], ["not this machine's"]),
+    (TOKEN, listed("ada/reg", *(f"ada/hidden-{n}" for n in range(3))), {"ada/lab": None}, "todo",
+     ["reads 1 or more private repo(s)", "did not say whether"], []),
     # an answer that is no answer (an organisation's 403) hides neither what comes before it nor what comes after
     (TOKEN, listed("ada/x"), {"ada/reg": (1, "", "gh: Forbidden (HTTP 403)"), "ada/lab": NOT_FOUND}, "todo",
      ["does not read ada/lab (", "did not say whether the token reads ada/reg"], []),
@@ -509,6 +565,72 @@ def test_a_repo_of_another_owner_is_never_said_to_fit_in_the_token_s_list(box, r
     t.gh, t.helper, t.reads, t.hidden = (0, TOKEN, ""), True, listed(*reads), {h: NOT_FOUND for h in hidden}
     s = launch._github(ctx(box))
     assert s.state == "todo" and "one owner's repos: org/lab" in s.line and "is enough" not in s.line, s.line
+
+
+def of_two_owners(box) -> None:
+    """The machine's repos: ada/reg (the registry), ada/engine, and org/lab."""
+    on_github(box)
+    run_git(box["repos"], "init", "-q", "lab")
+    run_git(box["repos"] / "lab", "remote", "add", "origin", "https://github.com/org/lab.git")
+
+
+@pytest.mark.parametrize("reads, hidden, says, silent", [
+    # made for another owner: nothing of the machine's is in its list, and nothing can be
+    (("bob/x",), ("ada/reg", "org/lab"), ["another owner's repos: make one whose resource owner is ada", "org/lab cannot"],
+     ["ada/reg cannot", "bob"]),
+    (("bob/x",), ("ada/reg",), ["make one whose resource owner is ada"], ["recipe", "bob"]),
+    # it reads the project's, not the registry's own, which no recipe can leave out
+    (("org/lab",), ("ada/reg",), ["make one whose resource owner is ada"], ["ada/reg cannot"]),
+    # the registry is public: the project's owner is the one to make it for
+    (("bob/x",), ("org/lab",), ["make one whose resource owner is org"], ["org/lab cannot", "bob"]),
+    # a token that reads nothing does not say whose it is
+    ((), ("ada/reg",), ["is enough, if its resource owner is ada"], ["another owner's repos:"]),
+])
+def test_a_token_made_for_the_wrong_owner_is_to_make_again(box, reads, hidden, says, silent):
+    """It was said to take the machine's own repos out of its recipe."""
+    of_two_owners(box)
+    t = box["tools"]
+    t.gh, t.helper, t.reads, t.hidden = (0, TOKEN, ""), True, listed(*reads), {h: NOT_FOUND for h in hidden}
+    s = launch._github(ctx(box))
+    assert s.state == "todo" and all(w in s.line for w in says) and not any(w in s.line for w in silent), s.line
+
+
+@pytest.mark.parametrize("due, its, reads_mine, owner", [
+    (["org", "ada"], "org", True, "ada"),       # the registry's, whatever the token reads
+    (["org"], "bob", False, "org"),             # it reads nothing of the machine's
+    (["org"], "bob", True, "bob"),              # it does, or it may: a repo of the machine's that has no name
+    (["eve", "org"], "org", False, "org"),      # a line of its list is missing
+    (["eve", "org"], "", False, "eve")])
+def test_the_owner_a_token_is_to_be_made_for(due, its, reads_mine, owner):
+    assert launch._due_owner(due, its, "ada", reads_mine) == owner
+
+
+def test_a_token_that_may_read_a_repo_with_no_name_is_not_said_to_be_another_s(box):
+    of_two_owners(box)
+    run_git(box["repos"], "init", "-q", "engine")
+    run_git(box["repos"] / "engine", "remote", "add", "origin", "git@work-alias:bob/engine.git")
+    t = box["tools"]
+    t.gh, t.helper, t.reads, t.hidden = (0, TOKEN, ""), True, listed("bob/x"), {"org/lab": NOT_FOUND}
+    s = launch._github(ctx(box))
+    assert s.state == "todo" and "another owner's repos:" not in s.line and "org/lab cannot be in this one's" in s.line, s.line
+
+
+def test_the_registry_s_own_repo_comes_first_wherever_the_registry_lists_it(box):
+    """Its owner is the one the token is made for."""
+    of_two_owners(box)
+    home, rest = REGISTRY.split("lab:\n", 1)
+    (box["repos"] / "reg" / "projects.yaml").write_text(f"lab:\n{rest}{home}", encoding="utf-8")
+    assert launch.github_repos(ctx(box))[0] == ["ada/reg", "org/lab", "ada/engine"]
+
+
+def test_two_owners_are_never_asked_of_one_token_and_a_repo_without_an_answer_is_said(box):
+    of_two_owners(box)
+    t = box["tools"]
+    t.gh, t.helper, t.reads = (0, TOKEN, ""), True, listed("ada/reg")
+    t.hidden = {"org/lab": NOT_FOUND, "ada/engine": (1, "", "gh: Server Error (HTTP 502)")}
+    s = launch._github(ctx(box))
+    assert "only ada/reg, ada/engine, or else org/lab (a token covers one owner's repos" in s.line, s.line
+    assert "org/lab cannot be in this one's list" in s.line and "did not say whether the token reads ada/engine" in s.line
 
 
 @pytest.mark.parametrize("folder", ["repo", "plain"])
@@ -567,6 +689,7 @@ def test_a_token_asked_for_is_due_on_every_system(box, platform):
 def test_the_login_of_a_variable_does_not_hide_the_one_gh_holds(box):
     """gh takes GH_TOKEN first; a timer, whose environment has none, takes the login gh holds. Both are read."""
     on_github(box)
+    hooked(box)
     t = box["tools"]
     t.helper, t.reads = True, listed(*MINE)
     good, wide, dead, none = (0, TOKEN, ""), (0, ACCOUNT, ""), (1, "", "gh: Bad credentials (HTTP 401)"), (4, "", NO_LOGIN)
@@ -825,6 +948,15 @@ def test_the_token_s_line_is_the_same_wherever_it_is_printed():
     assert "'" not in launch.TYPE_TOKEN and "!" not in launch.TYPE_TOKEN
 
 
+def test_the_token_s_rights_are_the_same_wherever_they_are_said():
+    """What the brain writes with it: a push (Contents), a pull request, and the review's status on its head (brain review
+    stamp --pr), which GitHub refuses to a token without that right."""
+    package = Path(__file__).resolve().parents[1]
+    for name in ("installer/start.sh", "installer/preflight.sh", "docs/launch.md"):
+        text = " ".join((package / name).read_text(encoding="utf-8").split())
+        assert launch.TOKEN_RIGHTS in text, name
+
+
 def test_no_secret_a_tool_prints_is_ever_shown_or_passed(box):
     """The token is gh's: nothing of what a tool answers in place of its usual text reaches the plan, the report or
     another command, and no command asks gh for it."""
@@ -842,7 +974,8 @@ def test_the_token_s_repos_are_the_recipe_s(box):
     origin = "https://ada:pw" + "@github.com/ada/reg.git"   # a made-up user and password in a remote  # gitleaks:allow
     run_git(box["repos"] / "reg", "remote", "set-url", "origin", origin)
     s = launch._github(ctx(box))
-    assert "only ada/reg, ada/lab, ada/engine, Contents" in s.line and "ada/other" not in s.line and "pw" not in s.line
+    rights = "Contents, Pull requests and Commit statuses read and write"
+    assert f"only ada/reg, ada/lab, ada/engine, {rights}" in s.line and "ada/other" not in s.line and "pw" not in s.line
 
 
 # --- the Claude login ---
@@ -1004,15 +1137,19 @@ def test_the_gestures_left_hold_only_what_comes_after_them(box):
 
 def test_github_clones_wait_for_the_login(box):
     run_git(box["repos"] / "reg", "remote", "set-url", "origin", "https://github.com/ada/reg.git")
+    before = launch._clones(ctx(box))
+    assert before.state == "todo" and "the pre-push hook to write in reg" in before.line and "GitHub login" in before.line
     _, s = run_apply(box)
     assert s["clones"].state == "waits" and not (box["repos"] / "lab").exists()
-    assert "the pre-push hook to write in reg" in s["clones"].line
+    assert "after the GitHub login" in s["clones"].line and "hook to write" not in s["clones"].line
+    assert hook(box["repos"] / "reg").is_file()        # what is here needs no login: a push to main is refused at once
     assert s["install:capture-timer"].line.startswith("lab's checkout is not here yet")
 
 
 def test_a_login_that_works_clones_even_when_it_is_wider_than_it_should_be(box):
     """What is left to do about the login does not hold the clones back; git not using it does."""
     on_github(box)
+    hooked(box)
     t = box["tools"]
     for answer, reads, helper, github, clones in ((ACCOUNT, listed(), True, "todo", "todo"),
                                                   (TOKEN, listed(*OTHERS), True, "todo", "todo"),
@@ -1089,8 +1226,45 @@ def test_hooks_that_do_not_read_are_said_and_never_written_over(box):
     assert "to write" not in s["clones"].line and f.read_text(encoding="utf-8") == "mine\n"
 
 
-@pytest.mark.parametrize("where", ["global", "repo", pytest.param("off", marks=pytest.mark.skipif(
-    os.name != "posix", reason="/dev/null is POSIX's"))])
+@pytest.mark.parametrize("old", [True, False], ids=["older", "missing"])
+def test_a_hook_that_is_a_link_is_said_as_it_is_and_a_dead_one_is_to_do(box, old):
+    """git runs nothing for a link that leads nowhere: « keeps its own pre-push hook » and done were said."""
+    import shlex
+    from brain import prepush
+    run_apply(box)
+    f, target = hook(box["repos"] / "lab"), box["tmp"] / "dotfiles-pre-push"
+    if old:
+        target.write_text(prepush.HOOK + "# older\n", encoding="utf-8")
+        target.chmod(0o755)
+    f.unlink()
+    try:
+        f.symlink_to(target)
+    except OSError:
+        pytest.skip("no right to make a link here")
+    _, steps = run_apply(box)
+    s = steps["clones"]
+    assert f"a link to {target}" in s.line and "keeps its own" not in s.line, s.line
+    assert f.is_symlink() and target.exists() is old
+    if old:
+        assert s.state == "done" and "an older hook of the brain's" in s.line, s.line
+        return
+    assert (s.who, s.state) == ("owner", "todo") and "lab: no hook runs there" in s.line, s.line
+    second = hook(box["repos"] / "engine")
+    for links in ([f], [f, second]):    # a line for each: PowerShell's rm takes one path
+        if second in links:
+            second.unlink()
+            second.symlink_to(target)
+        *out, last = [shlex.split(x) for x in launch._clones(ctx(box)).commands]
+        assert [w[0] for w in out] == ["rm"] * len(links) and all(len(w) == 2 for w in out), out
+        # the same folder, whatever the spelling: git may write a short Windows name in full
+        assert all(Path(w[1]).name == x.name and Path(w[1]).parent.samefile(x.parent) for w, x in zip(out, links))
+        assert last[-1] == "--apply" and last.count("--repo") == len(links), last
+    f.unlink()          # the lines that are the owner's; the last is the brain's
+    second.unlink()
+    assert run_apply(box)[1]["clones"].state == "done" and f.is_file() and second.is_file()
+
+
+@pytest.mark.parametrize("where", ["global", "repo", "off"])
 def test_a_hooks_folder_that_is_not_the_checkout_s_own_is_left_to_the_owner(box, where):
     """core.hooksPath: a folder every repo of the owner shares, one in the work tree, or none at all."""
     shared = box["tmp"] / "dotfiles"
@@ -1102,11 +1276,12 @@ def test_a_hooks_folder_that_is_not_the_checkout_s_own_is_left_to_the_owner(box,
         box["monkeypatch"].setenv("GIT_CONFIG_GLOBAL", str(conf))
         named = (shared / "pre-push").as_posix()
     else:
-        named = "/dev/null/pre-push" if where == "off" else ".githooks/pre-push"
-        run_git(box["repos"] / "reg", "config", "core.hooksPath", named.removesuffix("/pre-push"))
+        named = "switched off" if where == "off" else ".githooks/pre-push"
+        run_git(box["repos"] / "reg", "config", "core.hooksPath", "/dev/null" if where == "off" else ".githooks")
     for _ in range(2):
         _, s = run_apply(box)
         assert s["clones"].state == "done" and named in s["clones"].line and "core.hooksPath" in s["clones"].line, s["clones"].line
+        assert "/dev/null/pre-push" not in s["clones"].line        # no file anybody can write
     assert [f.name for f in shared.iterdir()] == ["commit-msg"] and not (box["repos"] / "reg" / ".githooks").exists()
     assert hook(box["repos"] / "lab").exists() is (where != "global")
 
@@ -1164,7 +1339,7 @@ OWN = "# the light setup: written by this brain's own installer"
 
 @pytest.mark.parametrize("case, state", [
     ("lacks", "todo"), ("has", "done"), ("another hook", "done"), ("not the installer's", "done"), ("no installer", "done"),
-    ("a short comment", "done"), ("elsewhere", "done")])
+    ("a short comment", "done"), ("a shared comment", "done"), ("elsewhere", "done")])
 def test_the_own_installer_s_checkout_hook_is_the_owner_s_to_put_in_the_engine_s_clone(box, case, state):
     """The brain's own installer writes it, with the settings beside it, for the checkouts that are there when it runs:
     before brain launch makes the engine's clone."""
@@ -1179,7 +1354,10 @@ def test_the_own_installer_s_checkout_hook_is_the_owner_s_to_put_in_the_engine_s
     if case == "elsewhere":     # a real checkout, not beside the registry's: the installer does not look there
         run_git(box["tmp"], "init", "-q", "elsewhere")
     comment = "# see above" if case == "a short comment" else OWN
-    script.write_text(script.read_text(encoding="utf-8") + "# see above\n", encoding="utf-8")
+    shared = "# shellcheck disable=SC2016  # any script's"      # in both, and it says nothing of who wrote the hook
+    script.write_text(f"{script.read_text(encoding='utf-8')}# see above\n{shared}\n", encoding="utf-8")
+    if case == "a shared comment":
+        comment = f"# another tool's hook, made by it\n{shared}"
     hook(box["repos"] / "reg", "post-checkout").write_text(f"#!/bin/sh\n{comment}\nexit 0\n", encoding="utf-8")
     if case in ("has", "another hook"):
         hook(engine, "post-checkout").write_text(f"#!/bin/sh\n{OWN if case == 'has' else 'git lfs'}\n", encoding="utf-8")

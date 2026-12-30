@@ -25,7 +25,8 @@ USAGE = """\
                  night.repos, the gate's refusal, not the merger) or merged alone (brain merge-ready, then gh pr
                  merge --match-head-commit); it stops at the first failure or at the
                  quota stop (the reading plus the night's own spend; unknown stops it too); the digest written after
-                 each lot; exit 1 when it stopped on a failure or was blocked, 130 on SIGTERM, SIGHUP or Ctrl+C (the
+                 each lot; exit 1 when it stopped on a failure or was blocked (an empty queue
+                 alone is nothing to do: exit 0), 130 on SIGTERM, SIGHUP or Ctrl+C (the
                  session's tree stopped, the digest written, then the lock released). In a night's session brain ship,
                  views --pr, decision answer and queue done refuse (BRAIN_AGENT_SESSION=night)
   brain night digest [--date YYYY-MM-DD] [--json]   the morning digest (<BRAIN_HOME>/night/digest-<run id>.json and
@@ -72,8 +73,8 @@ def _plan(args) -> int:
     from .. import nightqueue as nq
     st = nq.settings()
     now = nq._now()
-    p = nq.plan(st, nq.lots_of(nq.load_queue(aside=False)), nq.launcher(st),
-                nq.effective_quota(nq.quota_now(now), [], now))
+    lots = nq.lots_of(nq.load_queue(aside=False))
+    p = nq.plan(st, lots, nq.launcher(st), nq.effective_quota(nq.quota_now(now), [], now), origins=nq.read_origins(lots))
     print(json.dumps(p, indent=1, ensure_ascii=False) if args.json else "\n".join(nq.render_plan(p)))
     return 0 if p["ok"] else 1
 
@@ -102,7 +103,7 @@ def _run(args) -> int:
     finally:
         _restore_signals(old)
     print(json.dumps(d, indent=1, ensure_ascii=False) if args.json else "\n".join(nq.render_digest(d)))
-    return 1 if (d.get("stop") or {}).get("reason") in ("failure", "blocked") else 0
+    return 1 if (d.get("stop") or {}).get("reason") in ("failure", "blocked") and not nq.nothing_to_do(d) else 0
 
 
 SIGNALS = ("SIGTERM", "SIGHUP", "SIGBREAK")   # those a scheduler or a closed terminal sends; Ctrl+C is SIGINT's own

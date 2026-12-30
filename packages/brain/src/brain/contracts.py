@@ -329,6 +329,36 @@ def _allow_surface() -> dict:
             "lift_keys": list(accountlift.LIFT_FIELDS), "namespace": accountlift.NAMESPACE}
 
 
+def _courier_v() -> int:
+    from . import courier
+    return courier.V
+
+
+def _courier_surface() -> dict:
+    """What a writer of a brain.courier/v1 file (a Claude project's script) keeps writing (brain.courier): the keys of
+    its first line, their kinds, its recipients' kinds."""
+    from . import courier
+    return {"keys": list(courier.FIELDS), "kinds": list(courier.KINDS), "to_kinds": list(courier.TO_KINDS), "from": list(courier.FROM),
+            "head": courier.HEAD.pattern}
+
+
+def _cloud_v() -> int:
+    from . import cloud
+    return cloud.V
+
+
+def _cloud_layout_surface() -> dict:
+    """What the owner of a branch of Claude projects keeps writing in its format.json (brain.cloud-projects/v1)."""
+    from . import cloud
+    return {"keys": list(cloud.LAYOUT_KEYS), "fields": list(cloud.FIELDS), "sentences": list(cloud.SENTENCES)}
+
+
+def _cloud_closing_surface() -> dict:
+    """What a Claude project keeps writing in its closing.json (brain.closing/v1): its keys, its states."""
+    from . import cloud
+    return {"keys": list(cloud.CLOSING_KEYS), "states": list(cloud.STATES)}
+
+
 def _next_all_surface() -> dict:
     """What a reader of brain next --all --json keeps reading (brain.backlog): its keys by object, the states and the
     bands of what an item frees; the projects and the items are the stores' data."""
@@ -385,6 +415,8 @@ def _registry() -> tuple[Contract, ...]:
         _schema_contract("standards", "format", "a standards catalog"),
         _schema_contract("modules", "format", "modules.yaml"),
         _schema_contract("loops", "format", "loops.yaml (brain.loops)"),
+        _schema_contract("shift", "format", "a shift's data: its sheet's front matter, or a .yaml file beside a frozen "
+                         "sheet (brain.shiftsheet)"),
         _schema_contract("owner-card", "format", "notes/owner/card.yaml, the owner's card (brain.owner)"),
         _schema_contract("owner-dossier", "format", "notes/owner/dossier/<section>.yaml, a section of the owner's "
                          "dossier (brain.owner)"),
@@ -406,6 +438,14 @@ def _registry() -> tuple[Contract, ...]:
                          "machines/<machine> (brain.msg/v1)"),
         Contract("allow-line", "format", "a line of the account's lift of the usage guard, streams/allow/owner.jsonl "
                  "on a machine's branch machines/<machine> (brain.allow/v1)", _allow_v, _allow_surface),
+        Contract("blob-pointer", "format", "a big file's pointer, a tracked *.blob.yaml, and the mark of its remote "
+                 "(brain.blob)", _blob_v, _blob_surface),
+        Contract("courier", "format", "a message of the courier, <folder>/messages/<id>.md on the branch config.json "
+                 "coordination.courier names (brain.courier/v1)", _courier_v, _courier_surface),
+        Contract("cloud-projects", "format", "how the Claude projects' notes are written, <projects>/format.json on the "
+                 "courier's branch (brain.cloud-projects/v1)", _cloud_v, _cloud_layout_surface),
+        Contract("cloud-closing", "format", "a Claude project's closing record, <projects>/<project>/closing.json on the "
+                 "courier's branch (brain.closing/v1)", _cloud_v, _cloud_closing_surface),
         Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
                  _schema_surface("docgraph"), "schemas/docgraph.schema.json"),
         Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),
@@ -464,6 +504,16 @@ def _registry() -> tuple[Contract, ...]:
             out.append(Contract(f"state-{f.id}", "format", f.where(), _migrated(f.id),
                                 lambda f=f: {"path": f.path, "reads": sorted(f.reads)}))
     return tuple(out)
+
+
+def _blob_v() -> int:
+    from . import blob
+    return blob.POINTER_V
+
+
+def _blob_surface() -> dict:
+    from . import blob
+    return {"keys": list(blob.POINTER_KEYS), "suffix": blob.SUFFIX, "backend": blob.BACKEND, "mark": blob.MARK}
 
 
 def _const_line(module: str, name: str) -> str:

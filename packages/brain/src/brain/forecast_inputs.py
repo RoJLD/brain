@@ -512,5 +512,6 @@ def _gate_text(status: str, props: dict, resolver: gate_data.Resolver | None = N
     if props.get("after_external"):
         if resolver and resolver.status(props["after_external"]) == "done":
             return ""
-        return f"after another project: {str(props['after_external'])[:80]}"
+        text = str(props["after_external"]).strip()   # its first word, the link, is never cut (forecast_joint)
+        return f"after another project: {text[:max(80, len((text.split() or [''])[0]))]}"
     return ""

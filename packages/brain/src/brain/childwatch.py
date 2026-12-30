@@ -267,11 +267,31 @@ def stalled(tree: sessions.Tree | None = None, now: float | None = None, hours: 
     return sorted(out, key=lambda r: -r["silent_h"])
 
 
-def safe_stalled(where: str, parents: set[str] | None = None) -> list[dict] | None:
+def _relieved(tree: sessions.Tree, ids: set[str]) -> set[str]:
+    """The coordinators the sessions ``ids`` took over from, up the chain: archived, and a coordinator by name on each
+    side (brain.guards), so that a lot is never given its siblings, nor a coordinator those of one still at work."""
+    from . import guards
+    out: set[str] = set()
+    for key in filter(None, (tree.key_of(i) for i in ids)):
+        while guards._coordinator(tree.nodes[key]):
+            key = tree.predecessor(key)
+            up = tree.nodes.get(key) or {}
+            if key in out or not up.get("archived") or not (guards._coordinator(up) or guards.chain_root(key, up)):
+                break
+            out.add(key)
+    return out
+
+
+def safe_stalled(where: str, parents: set[str] | None = None, relieved: bool = False) -> list[dict] | None:
     """:func:`stalled`, None on any failure, logged (brain.capture): a probe never breaks brain status, brain alerts,
-    the cockpit or brain resume, and one that failed says nothing of the children it knew (the alerts stay open)."""
+    the cockpit or brain resume, and one that failed says nothing of the children it knew (the alerts stay open).
+    ``relieved``: the children of the coordinators ``parents`` took over from too."""
     try:
-        return stalled(parents=parents)
+        if not relieved or not parents:
+            return stalled(parents=parents)
+        now = time.time()
+        tree = sessions.load(now)
+        return stalled(tree, now, parents=parents | _relieved(tree, parents))
     except Exception as exc:  # noqa: BLE001 - a read-only probe must not take its readers down
         from .capture import _log_error
         _log_error(f"childwatch-{where}", exc)
@@ -311,10 +331,10 @@ def describe(row: dict) -> str:
 
 
 def resume_line(me: dict) -> str:
-    """The coordinator's line in ``brain resume``: its own children that stalled (a predecessor's children, after a
-    hand-over, are in ``brain alerts``), '' when none or on any failure."""
+    """The coordinator's line in ``brain resume``: its children that stalled, those its archived predecessors left it
+    included (:func:`_relieved`), '' when none or on any failure."""
     ids = {i for i in (me.get("host_id"), me.get("session")) if i}
-    mine = safe_stalled("resume", parents=ids) if ids else []
+    mine = safe_stalled("resume", parents=ids, relieved=True) if ids else []
     if not mine:
         return ""
     return f"Stalled children ({len(mine)}): " + "; ".join(describe(r) for r in mine) + "."

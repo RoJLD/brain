@@ -388,6 +388,11 @@ def _unlink(path: Path, tries: int = 20, pause: float = 0.05) -> None:
             time.sleep(pause)
 
 
+def temporary(path: Path) -> Path:
+    """The temporary file :func:`write_atomic` moves over ``path``."""
+    return path.with_name(f"{path.name}.{os.getpid()}.tmp")
+
+
 def write_atomic(path: Path, text: str, mode: int | None = None, *, keep_mode: bool = False, tries: int = 20) -> None:
     """``text`` into ``path`` through a temporary file beside it, synced, then moved over it. A symbolic link is
     written through (the file it points to, a temporary file beside that one): the link stays a link. ``keep_mode``:
@@ -400,7 +405,7 @@ def write_atomic(path: Path, text: str, mode: int | None = None, *, keep_mode: b
     if path.is_symlink():
         path = Path(os.path.realpath(path))
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp = temporary(path)
     fault = faults.fault("write", path)
     try:
         with shutdown.critical():   # a signal waits for the file to be replaced (brain.shutdown)
@@ -427,7 +432,7 @@ def write_atomic(path: Path, text: str, mode: int | None = None, *, keep_mode: b
             try:
                 if mode is not None:   # Windows removes no read-only file
                     os.chmod(tmp, 0o600)
-                tmp.unlink()
+                _unlink(tmp, tries)   # a caller that writes in place at once (tries=1) does not wait here
             except OSError:
                 pass
 

@@ -1129,3 +1129,16 @@ def test_captured_refuses_an_engine_off_the_pin_its_refresh_checks(rendered, mon
     out = answers.record_captured(_project(root), answers.unrecorded("s-1"), owner="Ada", wait=0, at=AT, here=wt)
     assert len(out["recorded"]) == 1 and out["errors"] == []
     assert out["retired"] == [PLAT] and not answers.unrecorded("s-1")   # retired once, by the run that records
+
+
+def test_the_mark_of_a_description_names_the_recommended_option():
+    def rec(*notes, labels=("A", "B")):
+        q = {"question": "Which?", "header": "Pick", "options": [{"label": x, "description": d} if d else {"label": x}
+                                                                 for x, d in zip(labels, notes)]}
+        ddr = capture.ddr_from_question(q, None, AT, {})
+        return ddr["recommendation"]["option"], [o["label"] for o in ddr["options"]]
+    assert rec("slow", "(Recommandé) quick") == ("B", ["B", "A"])
+    assert rec("slow", "quick (Recommended).") == ("B", ["B", "A"])
+    assert rec("(Recommandé) slow", "quick (Recommandé)") == (None, ["A", "B"])   # two: no single one is meant
+    assert rec("not the (recommended) one", "quick") == (None, ["A", "B"])        # prose
+    assert rec("(Recommandé) slow", "", labels=("A", "B (Recommandé)")) == ("B", ["B", "A"])   # the label wins

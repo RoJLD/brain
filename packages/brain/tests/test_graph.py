@@ -269,3 +269,15 @@ def test_every_edge_writer_is_refused_by_the_shared_door(tmp_path, monkeypatch):
             was = files()
             call(s)
             assert files() != was
+
+
+@pytest.mark.parametrize("written", ['"code:demo:src/a.py"', "'code:demo:src/a.py'"])
+def test_a_node_whose_id_is_quoted_is_edited_as_any_other(store, written):
+    schema = store / "schema.yaml"
+    schema.write_text(schema.read_text(encoding="utf-8").replace("node_types: [", "node_types: [CodeRef, ", 1),
+                      encoding="utf-8")
+    f = store / "nodes" / "code.yaml"
+    f.write_text(f"- {{id: {written}, type: CodeRef, status: active, title: A}}\n"
+                 '- {id: "code:demo:src/b.py", type: CodeRef, status: active, title: B}\n', encoding="utf-8")
+    graph.set_item(store, "code:demo:src/a.py", ["title=Moved"])
+    assert [n["title"] for n in graph.load_yaml_list(f)] == ["Moved", "B"]

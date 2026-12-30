@@ -1,0 +1,1 @@
+| a Claude project's closing record (`brain.closing/v1`) | `<projects>/<project>/closing.json` on the same branch, written by the project ([cloud.md](cloud.md); `brain.cloud`, wi-brain-claude-projects-sync): `state`, `at`, `threads`, `missing`, `checked` | `v` 1 | ignored (the file is never written) | said unreadable, never « ready » |

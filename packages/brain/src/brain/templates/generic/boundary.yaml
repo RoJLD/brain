@@ -33,6 +33,7 @@ rules:
   - {glob: "config.json", side: personal, init: "brain init", why: "the brain's contract with the engine"}
   - {glob: "projects.yaml", side: personal, init: "brain init", why: "the registry"}
   - {glob: "boundary.yaml", side: personal, init: "brain init", why: "this file"}
+  - {glob: "members.yaml", side: personal, why: "who belongs to the brain, once there is one"}
   - {glob: "source/**", side: personal, init: "brain init", why: "the neutral source of the agent files"}
   - {glob: "rules/**", side: personal, init: "brain init", why: "the rules for every project"}
   - {glob: "CLAUDE.md", side: personal, init: "brain init", why: "the repo's own rules"}

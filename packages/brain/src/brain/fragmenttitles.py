@@ -10,6 +10,7 @@ every push until a PR rewords the fragment. This check refuses the line first, w
 - the index ``brain check --public`` reads (:func:`brain.privateids.index`: every store of the registry, the public
   repo's published stores aside), the store found as it finds it (config.json, the public repo of the checkout's
   remote, else config.json engine.repo);
+- the ADRs of the same projects' logs on their repos' default branch, fetched and not pulled here;
 - the ADRs of the same projects' decision logs in every worktree of their repos (``git worktree list``) that the
   store does not hold yet: an ADR written in a records worktree whose PR has not merged, or not synced into the
   store, which the public check will refuse once it is. Neither a scientific decision log (the public check refuses
@@ -83,7 +84,7 @@ def drafts(cfg, base: privateids.Index) -> Drafts:
     tops: dict[Path, list[str]] = {}
     seen: set[tuple[str, str]] = set()
     for log, kind in _logs(loaded, labels, base.published):
-        for wt, text in _worktree_texts(log, kind, tops, seen):
+        for wt, text in [*_worktree_texts(log, kind, tops, seen), *_fetched_text(log)]:
             for nid, title in entries(text, kind):
                 _add(out, base, known, nid, title, wt)
     return out
@@ -129,6 +130,32 @@ def _worktree_texts(log: Path, kind: str, tops: dict, seen: set) -> list[tuple[s
             seen.add(key)
             out.append((wt, text))
     return out
+
+
+def _fetched_text(log: Path) -> list[tuple[str, str]]:
+    """(the ref, the text) of the log's fragments that its repo's default branch holds, as last fetched, and this
+    checkout has not: an ADR merged and not pulled here is as private as one of the store. [] when git does not say."""
+    import subprocess
+
+    from . import privatecopy
+    top = _top(log.parent)
+    try:
+        ref = privatecopy.published_ref(top, "origin") if top is not None else ""
+        folder = log.with_suffix("").resolve().relative_to(top).as_posix() if ref else ""
+    except (privatecopy.CopyError, ValueError):
+        return []
+    if not folder:
+        return []
+
+    def git(*args: str, data: bytes | None = None) -> bytes:
+        return subprocess.run(["git", "-C", str(top), *args], capture_output=True, timeout=60, input=data).stdout
+    try:
+        names = git("ls-tree", "-r", "-z", "--name-only", ref, "--", f"{folder}/").decode("utf-8", "replace").split("\0")
+        due = [n for n in names if n.endswith(".md") and "\n" not in n and not (top / n).is_file()]
+        text = git("cat-file", "--batch", data="".join(f"{ref}:{n}\n" for n in due).encode("utf-8")) if due else b""
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [(f"{ref}, not pulled here", text.decode("utf-8", "replace"))] if text else []
 
 
 def _add(out: Drafts, base: privateids.Index, known: set, nid: str, title: str, wt: str) -> None:

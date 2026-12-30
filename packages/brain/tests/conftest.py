@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import zlib
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,37 @@ def pytest_configure(config):
     """The run's hermetic environment, before any test module is imported (one reads a variable at import) and before
     xdist starts its workers, which inherit it (and each clear it again: a worker loads this file too)."""
     hermetic_environment(os.environ, _empty_git_files())
+
+
+def pytest_addoption(parser):
+    parser.addoption("--shard", default="", metavar="K/N", help="run part K of N of the tests, dealt by their id")
+
+
+def shard_of(spec: str) -> tuple[int, int] | None:
+    """``--shard``, ``2/4`` (the second of four parts), as numbers; None when empty. Anything else is an error:
+    a part misread would leave tests unrun, and green."""
+    if not spec:
+        return None
+    k, slash, n = spec.partition("/")
+    if not (slash and k.isdecimal() and n.isdecimal() and 1 <= int(k) <= int(n)):
+        raise pytest.UsageError(f"--shard {spec}: want K/N, K from 1 to N")
+    return int(k), int(n)
+
+
+def in_shard(nodeid: str, k: int, n: int) -> bool:
+    """Whether the test is of part ``k`` of ``n``: by its id alone, so that every worker of every runner deals alike, and
+    a test added moves no other. The path's separators and the folder pytest was started in do not count."""
+    path, sep, rest = nodeid.partition("::")
+    return zlib.crc32((path.replace("\\", "/").rpartition("/")[2] + sep + rest).encode()) % n == k - 1
+
+
+def pytest_collection_modifyitems(config, items):
+    """The tests of the part asked for (the CI's brain-windows), the others deselected, and counted as such."""
+    shard = shard_of(config.getoption("shard"))
+    if shard:
+        out = [i for i in items if not in_shard(i.nodeid, *shard)]
+        items[:] = [i for i in items if in_shard(i.nodeid, *shard)]
+        config.hook.pytest_deselected(items=out)
 
 
 def pytest_unconfigure(config):

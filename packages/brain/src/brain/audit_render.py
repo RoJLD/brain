@@ -54,6 +54,10 @@ def render_text(data: dict, verbose: bool = False) -> list[str]:
             for check, units in p2.items():
                 more = f", e.g. {', '.join(units[:3])}" + (" (-v: all)" if len(units) > 3 else "")
                 out.append(f"  P2 {check:<16} {len(units)} unit(s){more}")
+            drawn = [f["unit"] for f in r["findings"] if f["check"] == "screen.drawing"]
+            if drawn and not verbose:   # a signal: said, not counted as debt (brain.drawings)
+                out.append(f"  signal screen.drawing {len(drawn)} screen(s) not shown faithful to a validated drawing, "
+                           f"e.g. {', '.join(drawn[:3])} (-v: why)")
             if r.get("feature_coverage"):
                 out.append(feature_coverage.text_line(r["feature_coverage"]))
             if r["not_measured"]:

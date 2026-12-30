@@ -65,7 +65,9 @@ def test_cli_ddr_lifecycle(store, capsys):
             "--option", "ntfy: self-hosted push", "--option", "Telegram: a bot", "--why", "no account needed",
             "--about-item", "wi-one", "--at", "2026-10-31T09:00:00Z"]
     assert cli.main(args) == 0
-    ddr_id = "ddr-2026-10-31-notify"
+    (made,) = (root / "records" / "ddr").glob("*.yaml")   # its id carries the project, as brain decision ask's
+    ddr_id = made.stem
+    assert ddr_id.startswith("ddr-2026-10-31-") and ddr_id.endswith("-notify") and ddr_id != "ddr-2026-10-31-notify"
     assert cli.main(["--root", str(root), "record", "ddr", "--id", ddr_id, "--answer", "ntfy",
                      "--at", "2026-10-31T09:10:00Z"]) == 0
     assert cli.main(["--root", str(root), "record", "ddr", "--id", ddr_id, "--applied", "wi-one",
@@ -212,3 +214,114 @@ def test_cli_item_commands(store):
     assert cli.main(["--root", str(root), "item", "set", "wi-new", "status=doing"]) == 0
     assert cli.main(["--root", str(root), "item", "close", "wi-new", "--pr", "demo #1", "--outcome", "ok"]) == 0
     assert cli.main(["--root", str(root), "item", "set", "wi-new", "status=bogus"]) == 1
+
+
+def test_text_read_in_another_code_page_is_a_warning(tmp_path):
+    """les-brain-ps51-script-bom: a script without a BOM, read by Windows PowerShell 5.1."""
+    ddr = tmp_path / "records" / "ddr"
+    ddr.mkdir(parents=True)
+    said = "title: « Le thé, déjà prêt — l'été »\n"
+    (ddr / "good.md").write_text(said, encoding="utf-8")
+    (ddr / "quoted.md").write_text("the mark « \u00c3\u00a9 », quoted once\n", encoding="utf-8")
+    (ddr / "bad.md").write_text("ok\n" + said.encode("utf-8").decode("cp1252", "replace"), encoding="utf-8")
+    (ddr / "old.md").write_text("status: archived\n" + (ddr / "bad.md").read_text(encoding="utf-8"), encoding="utf-8")
+    (warning,) = records.check(tmp_path)[1]
+    assert warning.startswith("records/ddr/bad.md:2: 1 line(s) of UTF-8 text read in another code page")
+
+
+def _index(brain_home, allow=lambda p: True):
+    from research_graph import snapshots
+    return snapshots.disk_index(brain_home / "cache" / "index", allow)
+
+
+def _aged(root):
+    for f in [*(root / "records").rglob("*"), root / "records"]:
+        os.utime(f, (1_700_000_000, 1_700_000_000))   # older than the 2 s a snapshot waits for
+
+
+def test_a_record_locked_for_a_moment_comes_back_at_the_next_read(store, brain_home, monkeypatch):
+    from brain import graph
+    root = _root(store)
+    records.write(root, "ddr", DDR)
+    _aged(root)
+    real, first = graph.load_yaml_file, [True]
+
+    def locked(path):
+        if first and Path(path).stem == DDR["id"]:
+            first.clear()
+            raise PermissionError(13, "locked by another program", str(path))
+        return real(path)
+    monkeypatch.setattr(graph, "load_yaml_file", locked)
+    with _index(brain_home):
+        bad = []
+        assert records.load(root, bad)["ddr"] == [] and len(bad) == 1   # said, and not kept
+        bad.clear()
+        assert [d["id"] for _, d in records.load(root, bad)["ddr"]] == [DDR["id"]] and bad == []
+        assert list((brain_home / "cache" / "index").glob("records-*.pkl"))   # and this one is kept
+
+
+def test_records_sealed_after_an_upgrade_leave_no_snapshot_of_the_engine_before(store, brain_home, monkeypatch):
+    import brain
+    root = _root(store)
+    records.write(root, "ddr", DDR)
+    _aged(root)
+    kept = brain_home / "cache" / "index"
+    with _index(brain_home):
+        records.load(root, kinds=("ddr",))
+        monkeypatch.setattr(brain, "__version__", "999.0.0")
+        assert len(records.load(root, kinds=("ddr",))["ddr"]) == 1
+        assert len(list(kept.glob("records-*.pkl"))) == 1   # written over, not beside
+        monkeypatch.setattr(brain, "__version__", "999.1.0")
+    with _index(brain_home, lambda p: False):
+        assert len(records.load(root, kinds=("ddr",))["ddr"]) == 1
+    assert not list(kept.glob("records-*.pkl"))
+
+
+def _edges_of(root, store, ddr):
+    records.write(root, "ddr", ddr)
+    return {(e["to"], e["type"]) for e in records.graph_view(root, store)[1] if e["from"] == ddr["id"]}
+
+
+def test_a_decision_stamped_applied_reaches_its_adr_and_items_without_links(store):
+    root, bare = _root(store), {k: v for k, v in DDR.items() if k != "links"}
+    applied = {"at": "2026-10-31T09:00:00Z", "session": "s-1", "in": ["adr-2026-10-30-x", "wi-one", "ada/demo#12"]}
+    done = {**bare, "id": "ddr-2026-10-30-stamped", "status": "integrated", "applied": applied,
+            "answer": {"at": "2026-10-30T11:00:00Z", "by": "Ada", "via": "chat", "choices": ["brain"]},
+            "read": {"at": "2026-10-30T12:00:00Z", "session": "s-1"}}
+    assert _edges_of(root, store, done) == {("adr-2026-10-30-x", "answered_in"), ("wi-one", "about")}
+    linked = {**done, "id": "ddr-2026-10-30-linked", "links": {"items": ["wi-two"]}}   # its own links win
+    assert _edges_of(root, store, linked) == {("adr-2026-10-30-x", "answered_in"), ("wi-two", "about")}
+
+
+def test_a_decisions_short_label_is_its_nodes_alias_unless_shared(store, capsys):
+    root = _root(store)
+    for slug, title in (("a", "GE-3 : which shape"), ("b", "CO-2: one"), ("c", "CO-2 — two"), ("d", "Q1 — what"),
+                        ("e", "WI-ONE-1 : free"), ("f", "UTF-8, or not")):
+        records.write(root, "ddr", {**DDR, "id": f"ddr-2026-10-30-{slug}", "title": title})
+    (store / "nodes" / "more.yaml").write_text(
+        "- {id: wi-more, type: WorkItem, status: todo, title: More, props: {aliases: [wi-one-1]}}\n", encoding="utf-8")
+    got = {n["id"][-1]: n["props"].get("aliases") for n in records.graph_view(root, store)[0]}
+    assert got == {"a": ["GE-3"], "b": None, "c": None, "d": None, "e": None, "f": None}
+    records.write_graph(root, store)
+    assert "1 label(s) that several DDRs share are no alias: CO-2" in capsys.readouterr().err
+    assert cli.main(["--root", str(root), "item", "show", "ge-3"]) == 0
+    assert "ddr-2026-10-30-a" in capsys.readouterr().out
+
+
+def test_two_projects_asking_one_title_on_one_day_get_two_ids(tmp_path, monkeypatch, capsys):
+    ids = []
+    registry = tmp_path / "projects.yaml"
+    registry.write_text("".join(f"{n}: {{root: {(tmp_path / n).as_posix()}}}\n" for n in ("one", "two")),
+                        encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(registry))
+    words = ["--title", "Which licence", "--question", "Which?", "--option", "MIT", "--option", "BSL", "--why", "short",
+             "--at", "2026-10-31T09:00:00Z"]
+    for name in ("one", "two"):
+        (tmp_path / name / "notes").mkdir(parents=True)
+        for command in (["decision", "ask"], ["record", "ddr"]):
+            root = tmp_path / name
+            for f in root.glob("records/ddr/*"):
+                f.unlink()
+            assert cli.main(["--root", str(root), *command, *words]) == 0, capsys.readouterr()
+            ids.append(next(root.glob("records/ddr/*.yaml")).stem)
+    assert ids == ["ddr-2026-10-31-one-which-licence"] * 2 + ["ddr-2026-10-31-two-which-licence"] * 2

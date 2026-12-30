@@ -744,13 +744,8 @@ def job_argv() -> list[str]:
 
 
 def _spawn(argv: list[str]) -> None:
-    kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
-    if os.name == "nt":
-        kw["creationflags"] = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-                               | subprocess.CREATE_NO_WINDOW)
-    else:
-        kw["start_new_session"] = True
-    subprocess.Popen(argv, **kw)
+    from . import memory
+    memory._spawn(argv)
 
 
 def session_end(h: Path | None = None, spawn=_spawn) -> str:

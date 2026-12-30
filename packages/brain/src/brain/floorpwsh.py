@@ -14,12 +14,12 @@ import re
 import unicodedata
 from pathlib import Path
 
-from . import floor
+from . import floor, lazyre
 from . import guards as g
 
 # Round 7: the environment through COM (WScript.Shell's Environment(...)), a .NET RegistryKey's writers, and the
 # Environment key piped into a property cmdlet, whatever the statement.
-REGISTRY_NET = re.compile(
+REGISTRY_NET = lazyre.compile(
     r"(?is)WScript\.Shell.*\.Environment\s*\(|\.Environment\s*\(.*WScript\.Shell|"
     r"(?:\bRegistry(?:Key)?\b|OpenSubKey|HKEY_|\bHKCU\b|\bHKLM\b).*\.(?:SetValue|CreateSubKey|DeleteValue|"
     r"DeleteSubKey\w*)\s*\(|OpenSubKey\s*\([^)]*\$true|"
@@ -34,17 +34,17 @@ PIPE_WRITERS = {"rename-item", "ren", "rni", "move-item", "mi", "move", "remove-
                 "set-item", "si"}
 PIPE_SOURCES = {"get-item", "gi", "get-childitem", "gci", "ls", "dir", "resolve-path", "rvpa", "get-itemproperty",
                 "gp"}
-WORD = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^\s|;]+")
+WORD = lazyre.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^\s|;]+")
 # Round 7: .NET's file and folder methods that write, move, remove or re-ACL the object they are called on.
-NET_WRITERS = re.compile(r"(?i)\.(?:MoveTo|CopyTo|Replace|Delete|SetAccessControl|Encrypt|Decrypt)\s*\(")
+NET_WRITERS = lazyre.compile(r"(?i)\.(?:MoveTo|CopyTo|Replace|Delete|SetAccessControl|Encrypt|Decrypt)\s*\(")
 # Round 8 #6: a .NET type held in a variable ($t = [type]'IO.File', $t = [IO.File], $t = 'IO.File' -as [type],
 # $t = [Type]::GetType(...)), then a static member called through it ($t::WriteAllText(...)), which the parser cannot
 # tie to a type: refused under the floor whatever the member.
-TYPE_VAR = re.compile(r"(?i)\$(?:\{)?(\w+)\}?\s*=\s*(?:\[type\]|\[[\w.]+\]\s*(?=$|[;|\n)}])|\S+\s+-as\s+\[type\]|"
-                      r"\[(?:system\.)?type\]::gettype\s*\()")
+TYPE_VAR = lazyre.compile(r"(?i)\$(?:\{)?(\w+)\}?\s*=\s*(?:\[type\]|\[[\w.]+\]\s*(?=$|[;|\n)}])|\S+\s+-as\s+\[type\]|"
+                          r"\[(?:system\.)?type\]::gettype\s*\()")
 # Round 9 #3, as a class: a static member whose receiver is not a literal [Type] (a parenthesised expression, a
 # variable, $_, ${...}), and reflection on a type (GetMethod, InvokeMember, UnderlyingSystemType...). Best-effort.
-TYPE_CALL = re.compile(r"(?i)(?:\)|\}|\$[\w:]+)\s*::\s*\w|\]\s*\.\s*(?:GetMethods?|GetMembers?|InvokeMember|GetField|"
+TYPE_CALL = lazyre.compile(r"(?i)(?:\)|\}|\$[\w:]+)\s*::\s*\w|\]\s*\.\s*(?:GetMethods?|GetMembers?|InvokeMember|GetField|"
                        r"GetProperty|UnderlyingSystemType|GetType)\b|\.Invoke\s*\(\s*\$null\b|"
                        # round 10 #6: a member named by an expression (::("Write"+"AllText")), a method group invoked
                        r"::\s*[(\"'$]|::\s*\w+\s*\.\s*Invoke\s*\(|"
@@ -52,15 +52,15 @@ TYPE_CALL = re.compile(r"(?i)(?:\)|\}|\$[\w:]+)\s*::\s*\w|\]\s*\.\s*(?:GetMethod
 # Round 14 (refused as classes, not spellings): any .git folder, written by anything but git itself (its rebase and
 # am state, its hooks, its gitdir pointer); a path the floor cannot resolve (a glob, a brace, a substitution, a
 # variable, a splat); the names a glob or a brace may reach that the floor keeps.
-GIT_DIR = re.compile(r"(?i)(?:^|[\\/])\.git(?:[\\/]|$)")
-UNREAD = re.compile(r"[*?\[\]{}$`]|^@|^~[^\\/]|%\w+%")   # %VAR%: cmd's variables (review round 14 #2)
-SCRIPT_BLOCK = re.compile(r"(?i)\.\s*InvokeScript\s*\(|\.\s*InvokeCommand\b|\bNewScriptBlock\b|"
-                          r"\[\s*scriptblock\s*\]\s*::\s*Create")
+GIT_DIR = lazyre.compile(r"(?i)(?:^|[\\/])\.git(?:[\\/]|$)")
+UNREAD = lazyre.compile(r"[*?\[\]{}$`]|^@|^~[^\\/]|%\w+%")   # %VAR%: cmd's variables (review round 14 #2)
+SCRIPT_BLOCK = lazyre.compile(r"(?i)\.\s*InvokeScript\s*\(|\.\s*InvokeCommand\b|\bNewScriptBlock\b|"
+                              r"\[\s*scriptblock\s*\]\s*::\s*Create")
 # git's commands that print or name its own folder: a write spelled with one reaches .git (review round 14 #5).
-GIT_SUBST = re.compile(r"(?i)\b(?:git-dir|git-path|git-common-dir|absolute-git-dir)\b|\bGIT_DIR\b")
+GIT_SUBST = lazyre.compile(r"(?i)\b(?:git-dir|git-path|git-common-dir|absolute-git-dir)\b|\bGIT_DIR\b")
 GUARDED_NAMES = (".git", ".claude", "settings.json", "settings.local.json", ".mcp.json", ".claude.json")
-CLAUDE_DIR = re.compile(r"(?i)(?:^|[\\/])\.claude(?:[\\/]|$)")
-HOME_VARS = re.compile(r"(?i)^(?:\$env:(?:USERPROFILE|HOME)|\$\{env:(?:USERPROFILE|HOME)\}|\$HOME|~)(?=$|[\\/])")
+CLAUDE_DIR = lazyre.compile(r"(?i)(?:^|[\\/])\.claude(?:[\\/]|$)")
+HOME_VARS = lazyre.compile(r"(?i)^(?:\$env:(?:USERPROFILE|HOME)|\$\{env:(?:USERPROFILE|HOME)\}|\$HOME|~)(?=$|[\\/])")
 
 
 def _unq(word: str) -> str:
@@ -158,7 +158,7 @@ APPLY_SHORT = {"p": True, "C": True, "z": False, "R": False, "3": False, "N": Fa
 APPLY_READERS = ("stat", "numstat", "summary", "check")
 # git am's forms that apply nothing, spelled whole (an abbreviation is refused: git am has --quiet, --quit and
 # --quoted-cr); what resumes a queue the floor does not read (its patches, its todo's exec lines).
-AM_READ = re.compile(r"^(?:--abort|--quit|--show-current-patch(?:=\w+)?|-h)$")
+AM_READ = lazyre.compile(r"^(?:--abort|--quit|--show-current-patch(?:=\w+)?|-h)$")
 RESUMERS = {"am", "rebase", "cherry-pick", "revert"}
 RESUME = ("--continue", "--skip", "--resolved")
 
@@ -304,39 +304,39 @@ LINK_TYPES = ("symboliclink", "hardlink", "junction")
 # refused, its paths unread.
 UNWRAPPED = {"find", "parallel", "watch", "flock", "chrt", "script", "entr", "fd"}
 # .NET's link makers in PowerShell code; a P/Invoke Add-Type (kernel32's CreateHardLinkW).
-NET_LINK = re.compile(r"(?i)::\s*Create(?:Symbolic|Hard)Link\w*|\.\s*CreateAsSymbolicLink\s*\(|\bCreateJunction\b")
-PS_PARAM = re.compile(r"^[-–—](\w+)(?::(.*))?$", re.S)
+NET_LINK = lazyre.compile(r"(?i)::\s*Create(?:Symbolic|Hard)Link\w*|\.\s*CreateAsSymbolicLink\s*\(|\bCreateJunction\b")
+PS_PARAM = lazyre.compile(r"^[-–—](\w+)(?::(.*))?$", re.S)
 TEXT_READERS = g.TEXT_TOOLS | {"get-content", "gc", "type", "more", "wc", "sort", "uniq", "cut", "diff", "jq"}
 # Inline code (review round 14, a positive rule): the languages and how their programs are named; a link name as a
 # token (islink, readlink and unlink are not; NFKC-normalised first, as Python reads identifiers); what reaches a
 # member or a function by a name held in text; what evaluates text; what runs a program, and a command line that
 # names a link maker; comments and regular-expression literals, taken out before the code is read.
-LANGS = (("python", re.compile(r"^(?:python[\d.]*w?|pythonw|py|pypy[\d.]*)$")),
-         ("node", re.compile(r"^(?:node|nodejs|deno|bun)$")), ("perl", re.compile(r"^perl[\d.]*$")),
-         ("ruby", re.compile(r"^ruby[\d.]*$")), ("php", re.compile(r"^php[\d.]*$")))
-LINK_TOKEN = re.compile(r"(?i)(?<![a-z])(?:sym|hard)?link(?:s?ync|_to|s)?(?![a-z])|\bln(?:_sf?)?\b|mklink|"
-                        r"Create(?:Symbolic|Hard)Link|CreateJunction|copy_function")
-INDIRECT = {"python": re.compile(r"\b(?:getattr|__getattribute__|__dict__|vars|globals|locals|inspect|attrgetter|"
-                                 r"methodcaller|__builtins__|ctypes|_winapi)\b"),
-            "node": re.compile(r"[\w)\]]\s*\[|\bReflect\b"),
-            "perl": re.compile(r"&\s*[{$]|->\s*can\b|\bCORE::|\\&"),
-            "ruby": re.compile(r"\b(?:send|public_send|__send__|method|public_method|singleton_method|"
-                               r"instance_method|const_get)\b"),
-            "php": re.compile(r"[\s\S]")}   # PHP calls a function by a name held in a string: any literal counts
-EVALS = {"python": re.compile(r"(?<![.\w])(?:eval|exec|compile|__import__)\s*\(|\bimport_module\b|"
-                              r"(?<![.\w])getattr\s*\([^,()]*,\s*(?!S\s*[,)])"),
-         "node": re.compile(r"\beval\s*\(|\bFunction\s*\(|\bimport\s*\("), "perl": re.compile(r"\beval\b"),
-         "ruby": re.compile(r"\b(?:instance_)?eval\b"), "php": re.compile(r"\beval\s*\(|\bcreate_function\b")}
-SPAWN = re.compile(r"(?i)\b(?:subprocess|system|popen|spawn\w*|exec\w*|child_process|Open3|shell_exec|passthru|"
-                   r"proc_open|qx)\b|`")
-LINK_COMMAND = re.compile(r"(?i)(?:^|[\s'\"\[,(])(?:ln|gln|link|mklink|fsutil|new-item|ni|junction|subst|cpio|"
+LANGS = (("python", lazyre.compile(r"^(?:python[\d.]*w?|pythonw|py|pypy[\d.]*)$")),
+         ("node", lazyre.compile(r"^(?:node|nodejs|deno|bun)$")), ("perl", lazyre.compile(r"^perl[\d.]*$")),
+         ("ruby", lazyre.compile(r"^ruby[\d.]*$")), ("php", lazyre.compile(r"^php[\d.]*$")))
+LINK_TOKEN = lazyre.compile(r"(?i)(?<![a-z])(?:sym|hard)?link(?:s?ync|_to|s)?(?![a-z])|\bln(?:_sf?)?\b|mklink|"
+                            r"Create(?:Symbolic|Hard)Link|CreateJunction|copy_function")
+INDIRECT = {"python": lazyre.compile(r"\b(?:getattr|__getattribute__|__dict__|vars|globals|locals|inspect|attrgetter|"
+                                     r"methodcaller|__builtins__|ctypes|_winapi)\b"),
+            "node": lazyre.compile(r"[\w)\]]\s*\[|\bReflect\b"),
+            "perl": lazyre.compile(r"&\s*[{$]|->\s*can\b|\bCORE::|\\&"),
+            "ruby": lazyre.compile(r"\b(?:send|public_send|__send__|method|public_method|singleton_method|"
+                                   r"instance_method|const_get)\b"),
+            "php": lazyre.compile(r"[\s\S]")}   # PHP calls a function by a name held in a string: any literal counts
+EVALS = {"python": lazyre.compile(r"(?<![.\w])(?:eval|exec|compile|__import__)\s*\(|\bimport_module\b|"
+                                  r"(?<![.\w])getattr\s*\([^,()]*,\s*(?!S\s*[,)])"),
+         "node": lazyre.compile(r"\beval\s*\(|\bFunction\s*\(|\bimport\s*\("), "perl": lazyre.compile(r"\beval\b"),
+         "ruby": lazyre.compile(r"\b(?:instance_)?eval\b"), "php": lazyre.compile(r"\beval\s*\(|\bcreate_function\b")}
+SPAWN = lazyre.compile(r"(?i)\b(?:subprocess|system|popen|spawn\w*|exec\w*|child_process|Open3|shell_exec|passthru|"
+                       r"proc_open|qx)\b|`")
+LINK_COMMAND = lazyre.compile(r"(?i)(?:^|[\s'\"\[,(])(?:ln|gln|link|mklink|fsutil|new-item|ni|junction|subst|cpio|"
                           r"busybox|coreutils)(?:\.exe)?(?=$|[\s'\",\])])|\bcp\s+-\w*[ls]|\bcp\b[^'\"]*?\s--(?:l|sy)")
 COMMENT = {"python": r"#[^\n]*", "ruby": r"#[^\n]*", "perl": r"#[^\n]*", "node": r"//[^\n]*|/\*.*?\*/",
            "php": r"//[^\n]*|#[^\n]*|/\*.*?\*/"}
-REGEX_LITERAL = re.compile(r"(?:=~|!~|\bif\b|\bunless\b|\bsplit\b|^|[(,=;!&|?:])\s*m?/(?:\\.|[^/\n])+/[a-z]*")
+REGEX_LITERAL = lazyre.compile(r"(?:=~|!~|\bif\b|\bunless\b|\bsplit\b|^|[(,=;!&|?:])\s*m?/(?:\\.|[^/\n])+/[a-z]*")
 UNREAD_CODE = "\0code the floor cannot read"
-INTERPRETER_WORD = re.compile(r"(?:^|[\\/\s])(?:python[\d.]*w?|pythonw|py|pypy[\d.]*|node|nodejs|deno|bun|perl[\d.]*|"
-                              r"ruby[\d.]*|php[\d.]*)(?:\.exe)?\b")
+INTERPRETER_WORD = lazyre.compile(r"(?:^|[\\/\s])(?:python[\d.]*w?|pythonw|py|pypy[\d.]*|node|nodejs|deno|bun|perl[\d.]*|"
+                                  r"ruby[\d.]*|php[\d.]*)(?:\.exe)?\b")
 
 
 def _lang(prog: str) -> str:
@@ -631,7 +631,7 @@ def _link_paths(prog: str, found: list[str], d: str, kept) -> str:
 
 NO_CONTENT = {"mkdir", "md", "rm", "rmdir", "unlink", "remove-item", "ri", "rd", "del", "erase"}
 # A bash word with a brace expansion (a.{txt,bak}), which the parser reads as separate words: quotes taken out first.
-BRACE_WORD = re.compile(r"[^\s;&|()<>]*\{[^{}\s]*,[^{}\s]*\}[^\s;&|()<>]*")
+BRACE_WORD = lazyre.compile(r"[^\s;&|()<>]*\{[^{}\s]*,[^{}\s]*\}[^\s;&|()<>]*")
 
 
 def _unquoted(command: str) -> str:
@@ -652,8 +652,8 @@ def braced(command: str, shell: str) -> str | None:
 
 # --- round 14: a path word as its shell expands it ------------------------------------------------------------------
 
-GLOB = re.compile(r"[*?\[]")
-GUARDED_TEXT = re.compile(r"(?i)\.git\b|\.claude\b|settings(?:\.local)?\.json|rebase-(?:apply|merge)|\.mcp\.json|"
+GLOB = lazyre.compile(r"[*?\[]")
+GUARDED_TEXT = lazyre.compile(r"(?i)\.git\b|\.claude\b|settings(?:\.local)?\.json|rebase-(?:apply|merge)|\.mcp\.json|"
                           r"\b(?:git-dir|git-path|git-common-dir|absolute-git-dir)\b|\bGIT_DIR\b|[\\/]hooks(?:[\\/]|$)")
 
 
@@ -721,7 +721,7 @@ def unresolved_reach(target) -> bool:
 # link members) ----------------------------------------------------------------------------------------------
 
 EXTRACTORS = {"tar", "bsdtar", "unzip", "expand-archive", "7z", "7za", "cpio", "pax"}
-TRANSFORM = re.compile(r"^(?:--transform|--xform|--transf|--xfor|-s)(?:=|$)")   # tar's renames of its members
+TRANSFORM = lazyre.compile(r"^(?:--transform|--xform|--transf|--xfor|-s)(?:=|$)")   # tar's renames of its members
 
 
 def _extractor(words: list[str]) -> list[str]:
@@ -774,7 +774,7 @@ def _extract_real(target: str, d: str, shell: str) -> str | None:
     return g._real(g._path(spelled[0], d)) if spelled[0] else g._real(d)
 
 
-TAR_X = re.compile(r"-?[A-Za-z]*x[A-Za-z]*")   # x, xzf, -xf: a group of tar's short options holding x
+TAR_X = lazyre.compile(r"-?[A-Za-z]*x[A-Za-z]*")   # x, xzf, -xf: a group of tar's short options holding x
 
 
 def _tar_target(args: list[str]) -> str | None:
@@ -933,12 +933,12 @@ def _members(path: str) -> list[str] | None:
 # --- review round 14: text tools that run or write, a folder entered by a glob, git's writers aimed at .git ---------
 
 AWK = {"awk", "gawk", "mawk", "nawk"}
-AWK_RUNS = re.compile(r"\bsystem\s*\(|\|\s*&?\s*(?:getline|\")|\"\s*\|")   # system(), a pipe to or from a command
-AWK_WRITES = re.compile(r"\bprint[f]?\b[^;}\n]*>>?|\bfflush\s*\(\s*\"")
-SED_RUNS = re.compile(r"(?:^|[;\n{}\d$/!])\s*e(?:\s|$|;)|\bs(.)(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[a-zA-Z0-9]*e")
-SED_WRITES = re.compile(r"(?:^|[;\n{}\d$/!])\s*[wW]\s+\S|\bs(.)(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[a-zA-Z0-9]*w\s*\S")
-CD_WORD = re.compile(r"(?i)(?:^|[;&|(\n]\s*)(?:cd|pushd|chdir|set-location|sl|push-location)\s+(?:-\w+\s+)*"
-                     r"('[^']*'|\"(?:[^\"\\]|\\.)*\"|[^\s;&|)]+)")
+AWK_RUNS = lazyre.compile(r"\bsystem\s*\(|\|\s*&?\s*(?:getline|\")|\"\s*\|")   # system(), a pipe to or from a command
+AWK_WRITES = lazyre.compile(r"\bprint[f]?\b[^;}\n]*>>?|\bfflush\s*\(\s*\"")
+SED_RUNS = lazyre.compile(r"(?:^|[;\n{}\d$/!])\s*e(?:\s|$|;)|\bs(.)(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[a-zA-Z0-9]*e")
+SED_WRITES = lazyre.compile(r"(?:^|[;\n{}\d$/!])\s*[wW]\s+\S|\bs(.)(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[a-zA-Z0-9]*w\s*\S")
+CD_WORD = lazyre.compile(r"(?i)(?:^|[;&|(\n]\s*)(?:cd|pushd|chdir|set-location|sl|push-location)\s+(?:-\w+\s+)*"
+                         r"('[^']*'|\"(?:[^\"\\]|\\.)*\"|[^\s;&|)]+)")
 
 
 def scripted(acts) -> str | None:
@@ -988,7 +988,7 @@ def entered(command: str, shell: str) -> str | None:
     return None
 
 
-DOTGLOB = re.compile(r"\bshopt\s+(?:-\w+\s+)*-s\b[^;&|\n]*\bdotglob\b|\bGLOBIGNORE=")
+DOTGLOB = lazyre.compile(r"\bshopt\s+(?:-\w+\s+)*-s\b[^;&|\n]*\bdotglob\b|\bGLOBIGNORE=")
 # git's own writers and where they write: an option's value, or the positional that names the folder.
 GIT_OUTPUTS = {"checkout-index": ("--prefix",), "format-patch": ("-o", "--output-directory"), "archive": ("-o",),
                "bundle": (), "worktree": (), "clone": (), "init": ()}

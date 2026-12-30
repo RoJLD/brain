@@ -477,7 +477,7 @@ def floors(tree: Tree, nid: str) -> list[tuple[str, str]]:
     for x in [nid, *tree.chain(nid)]:
         node = tree.nodes.get(x)
         classes = node.data.get("classes") if node is not None else None
-        if isinstance(classes, dict) and classes.get("floor") is not None:
+        if isinstance(classes, dict) and "floor" in classes:
             out.append((x, classes["floor"]))
     return out
 
@@ -766,7 +766,7 @@ def default_spheres_text(spheres=None) -> str:
 def view_applies(root: Path, cfg: config.Config | None = None) -> bool:
     """brain sync keeps notes/scopes_graph.md at a brain's own root (its config.json's folder), once a tree is
     declared: a brain without one gets no view."""
-    cfg = cfg or config.load(root)
+    cfg = cfg or config.here(root)
     if cfg.file is None or os.path.normcase(str(cfg.root.resolve())) != os.path.normcase(str(Path(root).resolve())):
         return False
     return load(root, cfg).present
@@ -774,7 +774,7 @@ def view_applies(root: Path, cfg: config.Config | None = None) -> bool:
 
 def write_view(root: Path, cfg: config.Config | None = None) -> bool:
     """Write notes/scopes_graph.md; True when it changed."""
-    cfg = cfg or config.load(root)
+    cfg = cfg or config.here(root)
     f = view_file(cfg)
     text = view_text(load(root, cfg))
     if f.is_file() and f.read_text(encoding="utf-8").replace("\r\n", "\n") == text:
@@ -785,7 +785,7 @@ def write_view(root: Path, cfg: config.Config | None = None) -> bool:
 
 
 def view_stale(root: Path, cfg: config.Config | None = None) -> bool:
-    cfg = cfg or config.load(root)
+    cfg = cfg or config.here(root)
     f = view_file(cfg)
     return not f.is_file() or f.read_text(encoding="utf-8").replace("\r\n", "\n") != view_text(load(root, cfg))
 
@@ -801,13 +801,10 @@ CONFIDENTIAL = "confidential"  # a class floor this strict or stricter counts li
 def personal(tree: Tree, name: str) -> bool:
     """Whether project ``name`` belongs to the personal sphere: under the tree's sphere ``personal``, or with a class
     floor (its own or inherited) of confidential or stricter. The one rule of every read that crosses projects or
-    leaves the owner's terminal. A project whose place is unknown is taken for one (fail closed): its chain ends at a
-    node nothing declares (scopes.yaml missing or not read, a parent mistyped) or turns in a cycle."""
-    from .classes import RANK
-    if PERSONAL_SPHERE in (name, *tree.chain(name)) or unplaced(tree, name):
-        return True
-    cls, _ = floor(tree, name)
-    return bool(cls) and RANK.get(cls, 0) >= RANK[CONFIDENTIAL]
+    leaves the owner's terminal. A doubt is taken for a yes (fail closed): a floor that is no class (mistyped, or a
+    later engine's), or a place that is unknown, the chain ending at a node nothing declares (scopes.yaml missing or
+    not read, a parent mistyped) or turning in a cycle."""
+    return PERSONAL_SPHERE in (name, *tree.chain(name)) or withheld(tree, name)
 
 
 def unplaced(tree: Tree, name: str) -> bool:

@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .. import actions, answers, backfill, decisions, graph, paths, provenance, records, transcript
-from ._common import _now, _store
+from .. import actions, answers, backfill, decisions, graph, paths, projects, provenance, queue, records, transcript
+from ._common import _now, _project, _store
 
 ORDER = 10   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 10   # its usage lines' place in brain --help's epilog
@@ -179,7 +179,7 @@ def cmd_record_ddr(args, root: Path) -> int:
         if not (args.title and args.question and args.option):
             raise SystemExit("brain: a new DDR needs --title, --question and 2 to 4 --option (recommended first)")
         options = [_parse_option(o) for o in args.option]
-        ddr = {"v": 1, "id": f"ddr-{now[:10]}-{actions.slug(args.slug or args.title, 48)}", "title": args.title,
+        ddr = {"v": 1, "id": queue.ddr_id(now, slug=args.slug or "", title=args.title, scope=queue.id_scope(_project(args, root), root, projects.load(root))), "title": args.title,
                "question": args.question}
         if args.context:
             ddr["context"] = args.context

@@ -506,6 +506,59 @@ def test_a_detached_head_is_left_alone(venv, pin_repo):
     assert code == 1 and "a detached HEAD" in done[0] and _pin(pin_repo) == "v0.2.2"
 
 
+def test_a_brain_with_no_commit_yet_has_its_pin_written_and_left_to_the_first_commit(venv, pin_repo):
+    """wi-brain-update-no-first-commit: it said « a detached HEAD » and left the pin behind the engine installed."""
+    from conftest import run_git
+    run_git(pin_repo, "update-ref", "-d", "HEAD")   # as after git init and git add
+    ran = []
+    code, done = update.apply(_plan("0.2.2"), runner=_runner(ran))
+    assert code == 0 and _pin(pin_repo) == "v0.2.3", done
+    assert ran[-1][1:3] == ["-m", "brain"] and ran[-1][-1] == "sync"
+    said = "\n".join(done)
+    assert "not committed: this brain has no commit yet" in said and "make its first commit" in said
+    assert "detached" not in said
+    assert "config.json" in run_git(pin_repo, "status", "--porcelain", "-uall")   # nothing committed for them
+
+
+def test_the_files_brain_sync_wrote_are_named_to_commit(venv, pin_repo):
+    """wi-brain-update-names-synced-files: only those, never what was already uncommitted."""
+    from conftest import run_git
+    (pin_repo / "hook.py").write_text("old\n", encoding="utf-8")
+    run_git(pin_repo, "add", "hook.py")
+    run_git(pin_repo, "commit", "-q", "-m", "hook")
+    (pin_repo / "mine.md").write_text("a draft\n", encoding="utf-8")
+    base = _runner([])
+
+    def run(cmd, **kw):
+        if cmd[1:3] == ["-m", "brain"]:
+            (pin_repo / "hook.py").write_text("new\n", encoding="utf-8")
+            (pin_repo / "vues").mkdir()
+            (pin_repo / "vues" / "été.md").write_text("x\n", encoding="utf-8")
+        return base(cmd, **kw)
+    code, done = update.apply(_plan("0.2.3"), runner=run)
+    assert code == 0
+    assert "2 files: hook.py, vues/été.md " in done[-2] + done[-1] and "mine.md" not in "\n".join(done)
+
+
+def test_a_long_changelog_is_shown_by_its_digest(venv):
+    """wi-brain-update-plan-short: 1,224 lines between two versions hid the plan's steps."""
+    head = "## 0.2.3 — 2026-11-05 — a theme"
+    long = [head, "", "### Upgrade", "", "- Run `brain migrate`,", "  once.", "- Nothing else.", "",
+            "### Fixes", "", *[x for i in range(40) for x in (f"- Fix {i}", "  told at length.")], "",
+            "### Changes", "", "- One.", "", "## 0.2.2 — 2026-11-01", "", "### Upgrade", "", "No format changes.", "Two things to do:", "", "### Fixes",
+            "", "- A fix.", "- Another."]
+    assert update.digest(long) == [head, "Upgrade:", "- Run `brain migrate`, …", "- Nothing else.", "Fixes: 40 entries",
+                                   "Changes: 1 entry", "", "## 0.2.2 — 2026-11-01", "Upgrade:", "No format changes. …",
+                                   "Fixes: 2 entries"]
+    info = update.check(fetch=_fetch(), now=NOW, installed="0.2.2")
+    p = update.plan(info, read_changelog=lambda *a: long)
+    text = "\n".join(update.lines(p))
+    assert "In full: https://github.com/RoJLD/brain/blob/v0.2.3/packages/brain/CHANGELOG.md" in text
+    assert "Fix 7" not in text and p["changelog"] == long   # --json keeps it whole
+    short = long[:8]
+    assert update.digest(short) == short
+
+
 def test_git_missing_is_said_not_raised(venv, pin_repo):
     def run(cmd, **kw):
         if cmd[0] == "git":

@@ -111,3 +111,12 @@ def test_every_hook_tries_the_brain_commands_venv(hook):
     assert '"$home/venv/Scripts/python.exe" "$home/venv/bin/python"' in loop and '"${BRAIN_PYTHON:-}"' in loop
     assert loop.index("venv") < loop.index("python3")
     assert 'home="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}"' in text   # Python's home (wi-brain-hook-contracts)
+
+
+def test_a_pointer_with_a_bom_is_read(brain_home, tmp_path, monkeypatch):
+    """wi-brain-installer-root-readers-agree: written by Windows PowerShell 5.1, the installer found the brain and the
+    engine none."""
+    monkeypatch.delenv("BRAIN_PERSONAL", raising=False)
+    brain_home.mkdir(parents=True, exist_ok=True)
+    (brain_home / "personal.json").write_bytes(b"\xef\xbb\xbf" + json.dumps({"root": str(tmp_path)}).encode())
+    assert paths.pointer_root() == tmp_path == paths.personal_root()

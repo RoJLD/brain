@@ -13,7 +13,7 @@ ORDER = 510   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 170   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain collisions [--all] [--frontier] [--stale] [--json]   at zero token: the files each open branch and worktree
-                        of the project's repos touches (against the default branch, uncommitted changes included),
+                        of the project's repos, and of those of the projects its store hosts, touches (against the default branch, uncommitted changes included),
                         crossed with each startable item's predicted surface (its features' CodeRefs, its module, the
                         files it names): the items that can start now, and those that wait on a branch (and its
                         session). A branch idle 7 days with no live session is hidden behind a count (--stale shows it)

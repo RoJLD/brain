@@ -30,7 +30,8 @@ SCHEMAS = KINDS + ("event", "config", "members", "readme", "standards", "modules
                      "docgraph", "catalogue", "reference", "notes", "personas", "queue", "focus",
                      "workspace", "sample", "sample-hour", "brain-api", "msg", "ack", "loops",
                      "lifecycle-report", "owner-card", "owner-dossier",
-                     "stack-health")  # ack: a line of the acks ledger (brain.acks)
+                     "shift", "stack-health")  # ack: a line of the acks ledger (brain.acks)
+# shift: a shift's data, the front matter of its sheet or a file beside a frozen one (brain.shiftsheet);
 # owner-card: the owner's card, notes/owner/card.yaml; owner-dossier: a section of their dossier (brain.owner);
 # loops: a brain's loops.yaml (brain.loops); lifecycle-report: the document a brick's lifecycle verb prints
 # (brain.lifecycle, lifecycle.report/v1); stack-health: the document brain health --json prints (brain.stacks);

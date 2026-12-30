@@ -4,6 +4,7 @@ refusals and the secrets check alone, no memory sync). Owner Ada, invented rules
 
 import io
 import json
+import os
 
 import pytest
 from brain import floor, floorguard, guards, memory
@@ -1007,4 +1008,22 @@ def test_an_acl_on_a_folder_above_a_kept_path_is_refused(repo, tmp_path, monkeyp
                     f"icacls {home} /deny x:(OI)(CI)(RX)", f"chmod -R 000 {home}/.claude"):
         assert "floor" in (bash(repo, command) or ""), command
     assert bash(repo, "chmod +x a.sh") is None and bash(repo, "icacls a.txt /grant x:R") is None
+
+
+@pytest.mark.parametrize("command, paths", [
+    ("chmod 700 /srv", ["700", "/srv"]), ("chown -R ada /srv", ["ada", "/srv"]), ("chgrp ada /srv", ["ada", "/srv"]),
+    ("setfacl -m u:x:r /srv", ["u:x:r", "/srv"]), ("chattr +i /srv", ["/srv"]), ("set-acl /srv x", ["/srv", "x"]),
+    ("icacls /srv /deny x:R", ["/srv", "x:R"]), ("cacls /srv /E /D x", ["/srv", "x"]),
+    ("takeown /F a /R", ["a"]), ("attrib +r a /S /D", ["a"])])
+def test_the_paths_an_acl_command_names(command, paths):
+    words = command.split()
+    assert floorguard._acl_operands(words[0], words) == paths
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a POSIX home folder")
+def test_an_acl_reads_its_paths_the_same_at_any_depth(repo, tmp_path, monkeypatch):
+    kept = type("K", (), {"folders": ["/srv"], "inside": lambda s, p: False, "holds": lambda s, p: False})()
+    for path in ("/srv", "/srv/"):
+        assert floorguard._acl([(["chmod", "700", path], str(tmp_path))], kept), path
+    assert floorguard._acl([(["chmod", "700", "/opt"], str(tmp_path))], kept) is None
 

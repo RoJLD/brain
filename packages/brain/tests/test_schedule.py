@@ -119,6 +119,22 @@ def test_the_windows_task_runs_as_the_user_every_15_minutes_and_at_logon(tmp_pat
                                                                             at="08:00"), PY))
 
 
+def test_the_nights_task_starts_at_its_time_alone_never_on_demand(tmp_path):
+    """wi-brain-night-start-guard: Start-ScheduledTask, schtasks /run or systemctl start would run a night."""
+    night = schedule.Schedule("night", "demo", ["night", "run", "--apply"], at="01:00")
+    plan = schedule.Schedule("night", "demo", ["night", "plan"], at="01:00")
+    off = "<AllowStartOnDemand>false</AllowStartOnDemand>"
+    win = _win(Runs())
+    xml = win.wanted(night, PY)
+    assert off in xml and "AllowStartOnDemand" not in win.wanted(plan, PY)
+    assert not win.same(xml.replace(off, ""), xml)   # one installed before is updated
+    said = win.wanted(plan, PY).replace("</Settings>", off.replace("false", "true") + "</Settings>")
+    assert win.same(said, win.wanted(plan, PY))   # the default, as the Task Scheduler may write it back
+    unit = schedule.Systemd(Runs(), folder=tmp_path)
+    assert "RefuseManualStart=yes" in unit.wanted(night, PY)["service"].split("[Service]")[0]
+    assert "RefuseManualStart" not in unit.wanted(night, PY)["timer"] + unit.wanted(plan, PY)["service"]
+
+
 def test_the_plan_creates_then_finds_the_same_task_and_the_apply_records_it(tmp_path, monkeypatch, capsys):
     reg = _registry(tmp_path, monkeypatch, PASS)
     live = {"xml": None}
@@ -447,6 +463,43 @@ def test_installer_step(tmp_path, monkeypatch, python):
 
 
 # --- the review of #39: one regression test per high and medium finding ---
+
+def test_a_session_s_apply_with_nothing_to_do_is_no_refusal(tmp_path, monkeypatch, capsys):
+    """An installer run in a session, for a brain that declares no schedule here, has nothing to refuse."""
+    reg = _registry(tmp_path, monkeypatch, "")
+    monkeypatch.setattr(schedule, "system", lambda run=None: _win(Runs({})))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert schedule.install(reg, apply=True, here="ada-desktop") == 0
+    out = capsys.readouterr()
+    assert "schedule none declared" in out.out and out.err == ""
+
+
+SHELL = shutil.which("powershell.exe") if sys.platform == "win32" else shutil.which("pwsh")
+
+
+@pytest.mark.skipif(not SHELL, reason="PowerShell")
+@pytest.mark.parametrize("why, stops", [
+    ("the actions are Ada's: not from a Claude Code session's shell (CLAUDECODE is set)", False),
+    ("a newer brain wrote the record", True)])
+def test_installer_goes_on_when_only_a_session_is_refused(tmp_path, why, stops):
+    said = f"brain schedule: install --apply refused: {why}"
+    if sys.platform == "win32":
+        fake = tmp_path / "python.cmd"
+        fake.write_text(f"@echo off\r\necho {said} 1>&2\r\nexit /b 2\r\n", encoding="utf-8", newline="")
+    else:
+        fake = tmp_path / "python"
+        fake.write_text(f'#!/bin/sh\necho "{said}" >&2\nexit 2\n', encoding="utf-8")
+        fake.chmod(0o755)
+    script = tmp_path / "install.ps1"
+    script.write_text("$ErrorActionPreference = 'Stop'\n"
+                      f"$repo = '{tmp_path}'\n$venv_python = '{fake}'\n$Apply = $true\n"
+                      + _schedule_block() + "'the next step'\n", encoding="utf-8")
+    res = subprocess.run([SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                         capture_output=True, text=True, timeout=120)
+    assert (res.returncode != 0) is stops, res.stdout + res.stderr
+    assert ("the next step" in res.stdout) is not stops
+    assert ("in your own terminal: brain schedule install --apply" in res.stdout) is not stops
+
 
 def test_a_session_cannot_apply_and_the_guard_refuses_it(tmp_path, monkeypatch, capsys):
     reg = _registry(tmp_path, monkeypatch, PASS)

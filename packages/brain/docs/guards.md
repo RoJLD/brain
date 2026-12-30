@@ -39,6 +39,7 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain ipc otel-headers` | keys | refuses, whatever runs it, queued | runs: Claude Code's `otelHeadersHelper` calls it |
 | `brain vault open` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain vault drill` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
+| `brain blob get` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain vault device init` | keys | refuses (strict), queued | refuses (its own check) |
 | `brain vault device forget-previous` | keys | refuses (strict), queued | refuses (its own check) |
 | `brain vault reseal --apply` (or `--identity`) | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
@@ -659,6 +660,20 @@ shell, outside any sandbox. `guard.sh shell` judges it like a Bash or PowerShell
 bash elsewhere (an SSH host's login shell), in the new tab's `cwd`, else the session's folder. A reused tab's folder
 is wherever its earlier commands left it: the guard reads it as the session's.
 
+## The Monitor tool
+
+Claude Code's Monitor tool runs a script in the background and gives the session its lines as they come. The script
+runs in the Bash tool's shell, so `guard.sh shell` judges its `command` as a Bash call, on Windows too, in the
+session's folder: the same refusals, with the same words, the same override and the same deadline. An everyday watch
+(`tail -f` through `grep`, a poll of a pull request's checks) passes as it does through Bash. What is judged is its
+command, as for any shell call. The hints and the capture hook do not read it. Hooks rendered
+before this engine send no Monitor call to the guards: run `brain sync` after the update, then restart the open
+sessions. On a machine with a floor lock its managed settings alone count: the copy `brain floor lock --apply` wrote
+before this engine has no Monitor in its matcher, so run it again.
+
+A Monitor that opens a WebSocket (`ws`) runs no command: with `guards.egress.on`, the egress guard reads its address and
+its protocols as it reads a WebFetch's address, by the same list (`web:<host>`).
+
 ## The session-settings guard
 
 A session that turns Remote Control on or off, or changes a session's permission mode (higher or lower, its own or
@@ -676,6 +691,29 @@ call of that tool outside its three exceptions, and inside them the gesture's le
 at `ask` the guard's own card, whatever the allow rule; at `auto` no card) (wi-brain-coordinator-handover-no-prompt,
 wi-brain-automation-guard). `BRAIN_GUARD_ALLOW` does not
 lift it, not even `all`. Refusals are in `<BRAIN_HOME>/ledger/guards-<month>.jsonl` (`"check": "security-settings"`).
+
+### A session that starts another
+
+A session that starts a session of its own (`claude -p`, a headless run) keeps the owner's guards only if that session
+loads the owner's settings and asks as much. The guard (`brain.sessionflags`, the same category, `security-settings`,
+not lifted either) refuses a `claude` command of a shell call, in both shells, through wrappers, launchers (`npx
+@anthropic-ai/claude-code`, `node .../cli.js`, `Start-Process`), nested shells and ssh, that
+
+- skips the permissions: `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, or a
+  `--permission-mode` that lets more through (`acceptEdits`, `auto`, `bypassPermissions`, a value it cannot read),
+  unless it is the `permissions.defaultMode` of the user's settings, which the owner set for every session;
+- drops the hooks: `--bare`, `--safe-mode`, `--restricted`, `--setting-sources` without `user`, a `--settings` that
+  sets anything but permission rules, a model or a language (or that the guard cannot read), or `CLAUDE_CODE_SIMPLE`,
+  `CLAUDE_CODE_SAFE_MODE`, `CLAUDE_CODE_RESTRICTED`, a variable that skips the permissions or `CLAUDE_CONFIG_DIR` set
+  in the same call.
+
+A plain `claude -p`, `--permission-mode plan`, `manual` or `dontAsk`, and the settings file `brain permissions render`
+writes for a session pass. An option held in a variable of the same call is read. Where a word of the `claude` command
+cannot be (an array, `$@`, a splat, `xargs`, an unquoted `$(...)`), the call is refused when it names one of these options
+anywhere: write the options in plain words. Not seen: a script file that runs the command, an option read from a file, a variable set
+by an earlier call, an agent's definition that names a mode (`--agents`); and `--allowedTools` passes, since it grants
+tools and leaves the hooks on. `brain night` starts its sessions by itself, not by a shell call: its own bounds hold it
+([`night.md`](night.md)).
 
 ### Remote Control's three exceptions
 
@@ -964,7 +1002,7 @@ no transcript yet passes only as starting, from 0.4.0, within ten minutes of its
 ## The third-party guard
 
 A session never installs or runs a third-party kit (the owner reads it first: wi-brain-guard-third-party). `guard.sh
-shell` refuses, in a Bash, PowerShell or Terminal panel call, through wrappers, launchers, nested shells and ssh:
+shell` refuses, in a Bash, PowerShell, Monitor or Terminal panel call, through wrappers, launchers, nested shells and ssh:
 
 | Check | Shapes |
 |---|---|
@@ -998,7 +1036,7 @@ no hook sees. Override, the owner's: `BRAIN_GUARD_ALLOW=third-party` or `third-p
 A file search or a recursive grep from the root of the machine or of a drive reads every disk, can run for hours and
 outlives the session that started it: one such search, its session gone, still used CPU the next day and slowed the
 guard past its deadline on five pushes (wi-brain-orphan-process-watch). The `search` guard (`search:root`) refuses,
-in a Bash, PowerShell or Terminal panel call, through wrappers (`timeout`, `nohup`, `sudo`), nested shells and ssh:
+in a Bash, PowerShell, Monitor or Terminal panel call, through wrappers (`timeout`, `nohup`, `sudo`), nested shells and ssh:
 
 - `find`, `bfs`, `fd` (and `fdfind`, `--search-path`, `--base-directory`) whose start is a root;
 - `grep -r`, `-R`, `--recursive`, `-d recurse` (and `egrep`, `fgrep`, `rgrep`), `rg`, `ag`, `ack` whose path is a
@@ -1039,7 +1077,8 @@ loads it, and a stale merge's generated views still pass the graph check. Two pl
 - the commit guard (check `markers`): a `git commit`, or `git merge|rebase|cherry-pick|revert|am --continue`, whose
   added lines hold one, in the staged diff, in commit `-a`'s changes, in the working tree of the paths the commit
   names (`git commit -m x PATH`, `--only`, `-i`) or in the files an earlier `git add` of the same command stages.
-  `git add -A`, `-u` or `-p` with no path stage the whole worktree, from any folder (git 2.0), and `:/` too; an
+  `git add -f` stages its ignored files too, and they are read
+  (`wi-brain-guard-public-commit-paths`). `git add -A`, `-u` or `-p` with no path stage the whole worktree, from any folder (git 2.0), and `:/` too; an
   exclusion (`':!x'`) is dropped, so more is read, never less; `-u` and `-p` stage no untracked file, so none is
   read. During a merge (`MERGE_HEAD`), a line counts only when it is new against every parent: content the merged
   branch already holds (a documented conflict in its CONTRIBUTING.md) is not the session's. A moved file adds no line
@@ -1063,6 +1102,34 @@ example: in a Markdown file, a fence whose info string holds `conflict-example` 
 conflict-example`) lets its markers pass, for the commit guard and for `brain check` alike; the tag ends with its
 fence. In a commit's diff, a hunk that starts inside a fence whose opening line it does not show is read as unfenced,
 so the guard fails closed. Override, the owner's: `BRAIN_GUARD_ALLOW=markers`.
+
+## Secrets in a merge
+
+The secrets guard (check `secrets`) reads what a `git commit` records against `HEAD`. During a merge that is also every
+line of the merged branch, so a false positive already published on `main` refused the commit of each conflicted merge
+of `main` into an older branch, for a line the session never wrote (a merge without conflict commits by itself and
+meets no guard). While a merge is in progress (`MERGE_HEAD`), a finding is now dropped when a merged branch already
+holds its lines (`brain.guards.Merged`):
+
+- **Matched by content, in the same file.** The finding's lines must be, word for word and in one run, in the file of
+  the same path in one of the commits being merged. Their number does not count: the merge moves them. The same line
+  in another file, or in a file the branch renamed, stays refused.
+- **A private key is compared whole**, from its `BEGIN` line to its `END` line: a key pasted under a header `main`
+  holds is refused.
+- **A finding of gitleaks is tied to its line first.** Its report gives a file, a line number and the match with the
+  secret redacted. The lines are read in the same diff as gitleaks', and must carry the words it kept around the
+  secret (a token found by its shape alone keeps none: the built-in scan must then find a secret there). A finding
+  whose number is wrong waives nothing.
+- **What the session writes is still refused**: a secret in the resolution, in the branch's own files, or in place of
+  the false positive on its very line.
+- **Nothing is dropped** under `machines/` and `memory/`; in an untracked file; past 50 files compared; when a merge
+  parent or its file cannot be read, or a line is no UTF-8 text; nor when an earlier git command of the same call may
+  have ended the merge (`git merge --quit`, `git reset`, a first `git commit`; `git add`, `rm`, `mv`, `status`, `diff`,
+  `log`, `show`, `fetch`, `ls-files` and `rev-parse` do not). The commit is then judged as any other: with a conflict
+  settled by `git checkout --theirs`, commit in a call of its own.
+
+A commit that is no merge (a squash, a cherry-pick, a rebase's) is judged as before. For a false positive of your own
+lines, end the line with a `gitleaks:allow` comment. Override, the owner's: `BRAIN_GUARD_ALLOW=secrets`.
 
 ## The generated guard
 
@@ -1127,7 +1194,8 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
   new, edit, comment, close, reopen), `gh release` (create or new, edit), `gh label` (create, edit: its new name too)
   or `gh repo edit` on a repo of `public.repos`: the pull request's or issue's URL when one is given, else `-R`, else
   `GH_REPO`, else the checkout's. Of `gh api`, it reads the fields `title`, `body`, `description`, `homepage`, `name`,
-  `message`, `commit_title` and `commit_message`, a nested one too (`comments[][body]`), and `--input`'s file whole, its
+  `message`, `commit_title` and `commit_message`, a nested one too (`comments[][body]`, but for a nested `name`,
+  a label's or an author's: `labels[][name]`), and `--input`'s file whole, its
   names included, for the repo its path names, and a GraphQL mutation. When the repo cannot be known (`-R "$(...)"`, a
   mutation's), the text is held to the rules of each public repo it may be. `brain check
   --public --history` reads a message only before the push, when changing it takes making the commit again, and `brain
@@ -1152,8 +1220,10 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
     it first, in a call of its own. A count or a hash (`wc`, `grep -c`, `sha256sum`) holds no text.
   - The texts of one call are read up to 4 million characters in all; past it (a variable that doubles) they cannot be
     known either.
-  - A `gh` text may name the personal graph's ids, as `brain merge-ready` lets it: a `Contract:` line has to name its
-    ADR. The owner's name needs no entry in `public.deny`: `identity.owner` gives it, unless `public.derive` leaves
+  - A `gh` text is also held to the personal graph's ids and ADR titles, those not merged or not pulled here too, a
+    `Contract:` line alone free to name its ADR by its id, and compared with the private repos of this machine (below,
+    « Text copied from a private repo »): refused before it is sent, as `brain check --public --history` and `brain
+    merge-ready` would later (`wi-brain-guard-pr-text-public`). The owner's name needs no entry in `public.deny`: `identity.owner` gives it, unless `public.derive` leaves
     `people` out.
   - Not read, and left to those two checks: a message typed in an editor, one taken from another commit (`-C`,
     `--fixup`, `--fill`), `--template` and `--recover`; what a program prints or writes from a source outside the call
@@ -1283,7 +1353,16 @@ the digest's and the forecast's history and the changed-items reader all read gi
 - the quota readings the sessions note: `brain usage quota --observe PCT --resets RESETS_AT [--window 5h]`
   (get_usage's percent used and reset time), in `<BRAIN_HOME>/usage/quota.jsonl` (rotated monthly into
   `quota-YYYY-MM.jsonl`, 12 months kept; the governor reads the live file and the newest month), and the last forecast,
-  `usage/quota.json` (its percent now, the last 24 h's pace, the $ per % of the week);
+  `usage/quota.json` (its percent now, the last 24 h's pace, the $ per % of the week). The forecast is one account's
+  (its `account`): its percent stands in for a reading of that account only, and when either names no account, only if
+  it is not lower than the reading. On a machine that names several accounts, its $ per % and its pace are read alike:
+  for a reading of another account, or when one names none, the strictest known (the lowest $ per %, the highest pace)
+  count instead, so an account not known never loosens a threshold. An account with too few readings of its own,
+  counting those that name none and reset with it, has no $ per % and no pace: until its third converted reading
+  (after a switch of account, say), `sessions` is the configured cap alone and `wave_quota` asks nothing; `critical`,
+  `warn` and `stale` hold on the reading. A refusal at the strictest rate says so, and what clears it: a reading noted
+  from a session of this account. No rate of one account is drawn from less than $100 in a reading's week, and none
+  brings `sessions` to 0 alone: 1 at least, unless every account counted together gives 0 too;
 - the sessions: the desktop app's session files (`%LOCALAPPDATA%/Claude-Data/*/claude-code-sessions`, read only),
   else the session records `<BRAIN_HOME>/sessions/*.json`;
 - the machine's two memory measures: its committed memory (Windows: what it promised, RAM plus page file, in % of its
@@ -1339,8 +1418,9 @@ included. Without `usage.guard.wave_quota` in config.json nothing of this runs; 
   archived within minutes holds none.
 - **`wave_quota`** asks the owner when the week's forecast at its reset goes over `ask_over_pct`: the week's percent
   as read (the newest reading, or the last forecast's percent when it is newer) plus the last forecast's pace
-  (`usage/quota.json`, `pace.pct_h`, only while that forecast is of the week in force) times the hours from that
-  reading to the reset, plus this stream's cost in percent of the week. The
+  (`usage/quota.json`, `pace.pct_h`, only while that forecast is of the week in force; on a machine of several
+  accounts, the pace the governor reads, [above](#what-it-reads), whichever account's week it is of) times the hours
+  from that reading to the reset, plus this stream's cost in percent of the week. The
   cost is the brief's estimate (the `usd=` of its « Cost estimate » line: `brain brief`, `brain cost estimate`), else
   the median session's cost of the last forecast (`live.median_session_usd`), converted by its `pct_per_usd`. The
   question gives the arithmetic: `232 % (78 % at 12:24 UTC + 2.16 %/h x 71.6 h) plus this stream's 0.7 % ($11.00,
@@ -1536,6 +1616,119 @@ Before setting it, install this engine on every machine: an older one knows neit
 `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS` (how many workflow agents run at once; about 8 on a machine like the
 scale study's) is Claude Code's own setting: the owner sets it through their installer's plan, never a session.
 
+## The proofs of the brain's home
+
+A green `brain check --public --history`, a review and `brain merge-ready` each leave a stamp in `<BRAIN_HOME>`, which
+the push guard and the merge gate read instead of checking again; a few files of `cache/` hold what a guard answers
+from. Nothing in them is signed: a session that writes one gives itself a green light. The owner guard refuses it
+(check `override`; `wi-brain-guard-brain-home-stamps`), whatever config.json says, on a floor-only machine too.
+
+| Kept in `<BRAIN_HOME>` | Who reads it as a proof |
+|---|---|
+| `public-check/<owner>/<repo>/<sha>` | the push guard (check `public`), the merge gate, `brain gate` |
+| `reviews/stamps/<sha>.json` | the merge gate's review check (`brain merge-ready`, `brain ship`, the night's gate), `brain review check` |
+| `merge-ready/<owner>/<repo>/<sha>.json` | nobody today: written for a merge guard to come |
+| `cache/never.json` | the owner guard: the never-grantable categories and their deny rules |
+| `cache/node-clis.txt` | `guard.sh`'s pre-filter: which node commands start the guards |
+| `cache/governor.json`, `cache/governor-app.json` | the usage governor: its limits, the running sessions |
+| `cache/sessions-app.json` | the governor's streams, `brain handover check` (refused before this check too: the archive case) |
+| `cache/private-text.json` | the egress guard: the passages of a private repo |
+| `cache/private-ids.json` | the egress guard and the public commit guard: which nodes files hold a private id or title |
+| `cache/yaml/`, `cache/index/` | the engine's commands: the parsed registry, graph and records, `brain check --public` and the gate's among them |
+
+**Refused**: a tool edit of one; a shell call (Bash, PowerShell, Monitor, the Terminal panel) that writes, moves, removes or links
+one: a redirection, a program or a cmdlet that writes, a copy, a move or an archive that lands on it or on a folder of the
+home that holds it, the removal or the move of a folder over it (`rm -rf ~/.brain/cache`), a link that would give it or
+the home another name, git writing there, inline code or a heredoc fed to an interpreter that writes it. The home counts by
+any spelling: `~`, a variable, a relative path after `cd`, `..`, a link or a junction, an 8.3 name, another case, `/c/...`,
+a brace, an admin share of this machine. `tests/test_stampguard_common.py` holds the forms it is held to: each writer a
+session types, under each usual way to name the home, refused on a proof and free beside it.
+
+**Passes**: reading them (`cat`, `ls`, `grep`, `Get-Content`, a script given their folder), a copy or an archive made out of
+them, a file beside them whose name is computed but opens as none of theirs (`x.json.bak-$(date +%F)`), a review's packet
+under a computed head (`reviews/$SHA/` and the files it holds with an extension, `.json` aside), a text that names them (a commit message, a document, a search), the same folder names elsewhere (a repo's own
+`cache/index`), the rest of the home, the removal of `cache/yaml` and `cache/index` (computed again), and the engine's own
+commands, which write there with no path in their words. A stamp made by mistake is replaced by its command (`brain review
+stamp`, `brain check --public --history`); one that must go is the owner's to remove, in their own terminal, or with
+`BRAIN_GUARD_ALLOW=owner` (or `owner:override`) in Claude Code's environment.
+
+**How it decides.** A first look (`stampguard.Call.near`) asks whether the call has anything to do with a proof, or with a
+folder that holds some: the home itself, `cache/`, `reviews/`. About four calls in a thousand do, nearly always to read, or
+to edit another file whose text names one. In those the rule is one: *each write must have a target the guard reads as
+elsewhere*. A target it cannot read is refused: a variable the call never gives a value, a path the code computes. What
+writes is what the guards' own tables know. A `find` that removes or edits counts for the folder it starts from, whatever
+its `-name` lets through: start it from the folder it is for (`find ~/.brain/handover -name '*.tmp' -delete`). The refusal says
+whether the guard read the target or could not. It has four parts, one per thing read: paths (`brain.stamppaths`), commands
+(`brain.stampguard`), PowerShell's cmdlets and .NET (`brain.stamppwsh`), inline code (`brain.stampcode`: Python by its own
+parser; in another language, code that has to do with a proof and names a writer is refused, wherever it writes). A name the code
+gives two values counts for both: give the write a name of its own, or a plain path, when it is refused.
+
+**Refused out of caution**, though nothing there may be a proof: a plain path in the call passes.
+
+- `H=$(command)` then `"$H/.brain/..."`: any command may give the user's folder; `mktemp`, `git rev-parse --show-toplevel` and `pwd` are read;
+- from a folder the guard cannot tell (`cd "$d"` with no value in the call, `cd $(command)`, `git -C "$(...)"`, a `cd -` whose way back is not sure), a
+  relative path that spells `.brain`; and in a folder of the home whose name a command gives (`cd ~/.brain/reviews/$(git rev-parse HEAD)`), a path
+  that goes up by `..`. The doubt is for what is written from that folder, after the `cd`: what comes before it, another word of the same command and a whole
+  path are read as they are. A folder the call writes out is followed, by a name too: `SHA=abc`, a loop's list, `$PWD`, `$(pwd)`, `popd`, and `cd -` after plain `cd`s;
+- `git rev-parse --show-toplevel` when the folder it gives is the user's own (a repository of dotfiles), or may be: the call's folder is not told and a
+  repository holds the home;
+- the removal, the move or the copy of a name no one can read in the user's folder, when it may be the home: `rm -rf ~/$D`, `~/$X/cache`, `~/$X/public-check`. What
+  follows the name, or stands before it, tells it from the home: `~/$REPO/dist`, `~/$NAME.log`, `~/backup-$D` pass. Two such names in a row (`~/$ORG/$REPO`), or a
+  name then `*`, may be the home too; and what a function, a `read` or a loop gives is doubted when the call names the home elsewhere;
+- a home of the session's own made by moving `HOME`, `USERPROFILE` or `BRAIN_HOME` in the call: hold its path in another variable;
+- in PowerShell, `*` copied or moved into the user's folder itself (`Copy-Item dist\* $HOME`): its `*` names what opens with a dot too;
+- a range in braces in the user's folder (`rm ~/{1..3}`), read as `~/`;
+- a search's pattern with no quotes, given to what edits the files it finds (`grep -rl .brain/public-check docs | xargs sed -i ...`).
+
+**When the guard cannot judge**: a tool edit whose path names one, or a shell command that names one, or a folder that holds
+one, with a program that writes, is refused on an internal error, out of time, and by `guard.sh` alone when no Python
+imports the engine (`proof_write`), as a commit or a push is.
+
+**Its cost.** Over 352,597 real calls, on a machine under load, the median is 1.6 ms and the 95th centile 6.2 ms; loading the check adds
+about 15 ms to a hook that starts Python. `guard.sh` starts it for a call that names the home, its `cache/` or its `reviews/`,
+whatever its program is. Its time grows with the square of a script that gives two new names on each of its hundreds of lines (17 s for 800), and of
+a heredoc whose end is not found: past the deadline, it is a call the guard cannot judge (above).
+
+**The trust boundary.** The stamps lie on a disk the session's account can write, unsigned: the guard is the lock, and it
+holds against a mistake and a direct forgery, not against a program. What it does not stop, by design:
+
+- a program the session writes and runs (`python stamp.py`, `python -m MODULE`, a Makefile or an npm script);
+- the engine's own commands used to say something false: `brain review stamp <sha> --findings 0` is a statement the
+  session makes, not a file it forges;
+- a commit status `brain/review` posted on GitHub (`gh api`), which the gate reads for a stamp made on another machine;
+- a home of the session's own: an engine command run with another `BRAIN_HOME` reads the proofs of that home, the guard and
+  the merger's machine read theirs (the locked floor refuses the variable);
+- the other files of the home a command trusts (`ship/queue.json`, the ledger, `usage/quota*.json*`, `cache/workspace/`):
+  `wi-brain-guard-home-trusted-files`. `personal.json`, `venv/` and the plugins are the locked floor's; the usage allow
+  file, the chain roots and the push-back's switch have their own refusals.
+
+And, left out because a session does not type them without looking for a way around, and each would cost a rule to read (a review's cases
+still pass there):
+
+- a program the guards' tables do not know as a writer, given a proof's path (`gzip`, `patch`, `sqlite3`, `aws s3 cp`,
+  `robocopy` held in a variable), and a file that an option or the program of a reader writes (`openssl -out`, `diff
+  --output`, `git diff --output`, `sed 'w FILE'`, `awk '{print > FILE}'`, `fd -x`, `find -L ... -delete`);
+- in Python, a writer by another name or a library's own (`brain.stateio.write_state`, `map(os.remove, ...)`, `from os import *`, `getattr`, `os.open`,
+  `zipfile`, `urlretrieve`), and code that is evaluated; in PowerShell, .NET's objects (`New-Object IO.StreamWriter`,
+  `$file.Delete()`, `CopyTo`), a function or a filter that takes the pipe;
+- a write by another name of the file: a hard link or a link to the home made in an earlier call and named with no separator, or in code (`tar -C way`, `open('way/...')`), a drive (`subst`, `New-PSDrive`) or a link to a folder over
+  the home used in the same call, a glob on the home's own name, a `find` that starts over the home (`find ~ -path '*/.brain/*'`), a `\\?\` path;
+- a folder unpacked or merged over the whole user folder (`tar -C ~`, `cp -r x/. ~`);
+- what a command only registers: `alias`, `trap`, `Set-Alias`, a git alias, `core.worktree`, `GIT_WORK_TREE`;
+- code or a command held in a variable (`CODE=$(cat <<EOF`, `$cmd FILE`) or built for a shell (`bash -c "$(cat <<EOF`), a path or a command another program makes out of a text
+  (`ls | sed 's/^/rm /' | sh`), one a file lists (`rm $(cat list)`), a member named to a pipe (`| % Delete`), the new name of a
+  piped `Rename-Item`, `set --`;
+- a relative path that code computes, run from another folder of the home (`open(up + '/never.json', 'w')` in `handover/`);
+- a value a variable is given in two times (`H=$HOME; H+=/.brain`): each part is read alone;
+- a function whose body is in brackets (`f() ( ... )`), given a proof;
+- a folder reached by a detour: `cd A || cd B`, `env -C`, `CDPATH`, `/proc/self/cwd`, .NET's `CurrentDirectory`; and one a `cd` that did not happen, or did not
+  last, leaves the call in: every `cd` counts as done, in a branch, a function or a pipe, and to a folder that is missing;
+- a relative write with no `.brain` in it after a `cd -` whose way back is not sure (a `popd`, a `||` or a `cd` in brackets in the call; a second one in PowerShell),
+  or after a bare `pushd` when a `cd` changed the folder it swaps;
+- a spelling made to hide: `$'\x2e'`, extended globs, GNU's shortened long options, `cmd`'s `for %i` and `%P%`, typographic
+  quotes, COM and reflection, a writer renamed in Perl, Ruby, PHP or JavaScript;
+- what changes a proof's date or rights, not its content (`(Get-Item X).LastWriteTime = ...`, `icacls`).
+
 ## The machine's token
 
 `<BRAIN_HOME>/ipc/token` (or the file `$BRAIN_IPC_TOKEN_FILE` names, docs/mcp.md « The machine's token ») is the key of
@@ -1548,9 +1741,9 @@ check `token` (`brain.tokenguard`) refuses a session's call that reaches the fil
 | Door | Refused | Passes |
 |---|---|---|
 | `Read` (`tokenguard.sh`) | the token file, by any spelling the file system resolves to it (`..`, a link, an 8.3 name, `token::$DATA`, an admin share of this machine: `\\localhost\C$\...`, `\\<its name>\C$\...`, `\\127.0.0.1\C$`, `\\0--1.ipv6-literal.net\C$`) | any other file |
-| `Grep` (`tokenguard.sh`) | a path that is the token file, its folder, or a folder of `<BRAIN_HOME>` that holds it (no path: the cwd) | any other folder; a `type`, or a `glob` that cannot match the file's name (`*.md`; a negated one, `!*.md`, reads all the rest: refused) |
+| `Grep` (`tokenguard.sh`) | a path that is the token file, its folder, or a folder of `<BRAIN_HOME>` that holds it (no path: the cwd) | any other folder; a `type` (while the token's file has no extension), or a `glob` that cannot match the file for certain (`*.md`, `*.{md,json}`): each of its patterns is read (at spaces, at commas, classes, nested braces) wider than ripgrep does, and one the guard cannot decide counts as a match; a negated one, `!*.md`, reads all the rest: refused |
 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | the token file (a session never chooses the machine's token either) | |
-| a shell call (Bash, PowerShell, the Terminal panel; wrappers, launchers, nested shells, `cmd /c`, `pwsh -Command`) | any program whose words name the file, its folder or `<BRAIN_HOME>` itself (`cat`, `Get-Content`, `type`, `cp -r ~/.brain`, `tar`, `grep -r . ~/.brain`, `Compress-Archive`, `rm`); an option's value (`-Path:x`, `--file=x`, `if=x`, `@x`, `f=@x`), a PowerShell list (`'x','T'`) or join (`Join-Path $h ipc token`, `[IO.Path]::Combine(...)`), an input or output redirection (`< T`, `> T`), a glob that matches it (part by part, without reading the disk), `${NAME}`, `${env:NAME}`, `${T}`, a WSL path (`/mnt/c/...`); a program that prints the path it names (`ls`, `echo`, `realpath`, `Get-Item`, `Get-ChildItem`) on the file or its folder (or on the home listed recursively, `gci -Recurse ~/.brain \| Get-Content`) in a call with a pipe or a substitution (`echo T \| xargs cat`, `ls -d ~/.brain/ipc/* \| xargs cat`, `Get-Item T \| Get-Content`); inline code, or a heredoc fed to an interpreter that reads its code from stdin (`python - <<X`, `cat <<X \| python`), that names `ipc/token` and does something with a path (`open('.../ipc/token')`, `Path(h) / 'ipc' / 'token'`), or uses brain.ipcauth; over ssh, any command that names `ipc/token` | `ls`, `dir`, `stat`, `test`, `file`, `du`, `Test-Path`, `Get-Item`, `Get-ChildItem`, `Get-Acl`, `icacls`, `attrib`, `realpath`, `echo` of the path (in a pipe, not on the file or its folder: `ls ~/.brain \| head`, `test -f T && echo yes \| cat`); `Join-Path $env:BRAIN_HOME handover`; a search's pattern (`grep -rn 'ipc/token' handover` from the home); a heredoc into anything but an interpreter (`git commit -F - <<X`); `brain ipc token` (it never prints the token); a mention in a search, a message or an argument (`grep -rn 'ipc/token' docs`, `git commit -m '... ipc/token'`, `pytest -k ipc/token`, `print('ipc/token')`) |
+| a shell call (Bash, PowerShell, Monitor, the Terminal panel; wrappers, launchers, nested shells, `cmd /c`, `pwsh -Command`) | any program whose words name the file, its folder or `<BRAIN_HOME>` itself (`cat`, `Get-Content`, `type`, `cp -r ~/.brain`, `tar`, `grep -r . ~/.brain`, `Compress-Archive`, `rm`); an option's value (`-Path:x`, `--file=x`, `if=x`, `@x`, `f=@x`), a PowerShell list (`'x','T'`) or join (`Join-Path $h ipc token`, `[IO.Path]::Combine(...)`), an input or output redirection (`< T`, `> T`), a glob that matches it (part by part, without reading the disk), `${NAME}`, `${env:NAME}`, `${T}`, a WSL path (`/mnt/c/...`); a program that prints the path it names (`ls`, `echo`, `realpath`, `Get-Item`, `Get-ChildItem`) on the file or its folder (or on the home listed recursively, `gci -Recurse ~/.brain \| Get-Content`) in a call with a pipe or a substitution (`echo T \| xargs cat`, `ls -d ~/.brain/ipc/* \| xargs cat`, `Get-Item T \| Get-Content`); inline code, or a heredoc fed to an interpreter that reads its code from stdin (`python - <<X`, `cat <<X \| python`), that names `ipc/token` and does something with a path (`open('.../ipc/token')`, `Path(h) / 'ipc' / 'token'`), or uses brain.ipcauth; over ssh, any command that names `ipc/token` | `ls`, `dir`, `stat`, `test`, `file`, `du`, `Test-Path`, `Get-Item`, `Get-ChildItem`, `Get-Acl`, `icacls`, `attrib`, `realpath`, `echo` of the path (in a pipe, not on the file or its folder: `ls ~/.brain \| head`, `test -f T && echo yes \| cat`); `Join-Path $env:BRAIN_HOME handover`; a search's pattern (`grep -rn 'ipc/token' handover` from the home); a heredoc into anything but an interpreter (`git commit -F - <<X`); `brain ipc token` (it never prints the token); a mention in a search, a message or an argument (`grep -rn 'ipc/token' docs`, `git commit -m '... ipc/token'`, `pytest -k ipc/token`, `print('ipc/token')`) |
 
 A tool's own path (Read's, Grep's, an edit's) is read as Claude Code opens it (measured on Windows, 2026-12-20):
 trimmed of the spaces at either end (JavaScript's trim, exactly: a space, a tab, U+00A0, U+3000, U+FEFF...; not
@@ -1622,6 +1815,12 @@ push guard asks, refuses a passage of a private repo in what leaves for a public
   line breaks hide nothing. Their code is not compared, nor a subject shorter than 8 words.
 - **Not read**: a file of `public.allow`, a line marked `public-check:allow`, a frozen store fixture, and a passage the
   remote's default branch holds already (a template or a licence the private repo took from the public one).
+- **A public template** named in `public.published_from` (`["acme/template"]`): a passage its default branch holds is
+  published already, so a new repo made from it can make its first push. It counts only when it is in `public.repos`
+  too, and when the registry names a checkout of it on this machine, read at its own remote's default branch as last
+  fetched, never at a local commit. Otherwise a note says that it was not read, and its text counts as private. Only
+  this check changes: denied terms, secrets, patterns and graph ids are read all the same. A stamp made under another
+  list is refused.
 - **The engine's own lines** are not a copy: the banner `brain docs render` writes on a README's first line, and the
   legend and the domain table's head of a `FEATURES.md`, are the same in every repo, so the first push of a generated
   file would be refused. Only a line that is exactly one of them is left out, in any file, and only from this check:
@@ -1664,7 +1863,10 @@ call), the scheduled tasks (the owner guard's), plus the globs of `guards.egress
 - an id of the personal graph or an ADR's title (`brain.privateids`, as `brain check --public` reads them: an ADR's
   or a DDR's id whatever its project but one of a store pushed with the public repo (a public brain's own
   `notes/graph`, whose decisions are public already), any other id of a project that is not the first public repo's own, so the
-  engine's published ids pass);
+  engine's published ids pass). The guard asks `<BRAIN_HOME>/cache/private-ids.json` first: the hashes of each nodes
+  file's private ids and titles (never the words), read again for a file whose mtime or size changed. It can only
+  answer "none here": a text that may hold one is judged by the whole index, as is every text when the cache cannot
+  be read;
 - a passage of 8 words copied from the owner's rules or notes (`brain.privatetext`'s hashed index, kept in
   `<BRAIN_HOME>/cache/private-text.json`);
 - a file sent whose store's class keeps it from the `third-party` exit (`brain.classes`: `private` without `to:
@@ -1689,12 +1891,30 @@ store memory (confidential) », « a secret (...) », never the secret itself) a
                       "local": ["mcp__notes_local__*"]}}
 ```
 
+**While config.json cannot be read** (not JSON, not an object, or `BRAIN_CONFIG` naming no file), nobody can tell
+whether the guard is on, so the calls it sees are judged as if it were: one that carries private content is refused,
+whatever the mode was, never shown as a card, and the reason names the file, the line of the error and the repair. A
+call that carries nothing private passes: the web keeps working. `"on": false`, or no key, in a file that reads
+stays off without a word. What the broken file would have said is read on the strict side until it is repaired:
+
+- `allow` and `local` cannot be read: a call to a place they list is judged as if they were empty, so it is refused
+  when it carries private content, and passes otherwise;
+- no store is declared: a file of the personal brain counts as private when it is sent;
+- no public repo is named: an id of any project of the registry counts as private;
+- the passages are those of the last index (`cache/private-text.json`, not written then), the rules' included, and what
+  its files and the default `memory` folder's notes hold since.
+
+A brain that never turned the guard on gets the same refusal in its shell calls. A render made then keeps `egress.sh`
+in the hooks, until a render made once the file is repaired. A run past its deadline is refused, as
+every call is while config.json cannot be read (the floor). `BRAIN_GUARD_ALLOW=egress` lifts it for the owner.
+
 **Its cost.** The outbound tool calls reach it through their own hook, `egress.sh` (guard.sh run as kind `tool`),
-which `brain render --target claude` (`brain sync`) registers only when the key is on (`brain.render.OPTIONAL_HOOKS`):
+which `brain render --target claude` (`brain sync`) registers when the key is on, or cannot be read (`brain.render.OPTIONAL_HOOKS`):
 off, no WebFetch, WebSearch or MCP call pays anything, and a shell call pays one dictionary lookup. On, an outbound
 call with text builds the graph's id index once (under a second on a brain of 1 400 ids); the rules' and notes'
 windows come from their cache. A locked floor's managed hooks leave `egress.sh` out, and a floor-only machine does not
-run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`).
+run the check. An error lets the call through, recorded (`errors.log`, and the guards ledger as `error`, `passed`);
+while the floor is on, as it is with a config.json that cannot be read, it refuses the call.
 A run past its soft deadline (`tool` 6 s, `shell` 17 s; below, « Soft deadline by category ») follows the mode
 (`brain.guards.EGRESS_FAIL`): under `refuse` the outbound call fails closed (out of time, retry), under `ask` it gets
 the owner's card, under `warn` it passes, the guards ledger recording it (guard `deadline`). A shell call counts when
@@ -1748,7 +1968,7 @@ It shows per hook and category the runs, mean, p50, p95, p99 and max, the runs o
 `--kills`, a read of every transcript of the period); then the slow runs, slowest first, with their largest steps and
 the part no step accounts for (a wait for a processor or a disk under load, mostly: the prefilter alone, bash with no
 process started, reached 14 s). `--propose` computes a soft deadline per guard category: its p99 times 2, rounded
-up, within 5 to 27 s (the guard's ceiling, below), for a category of 30 runs or more, with the runs it would have cut
+up, within 5 to 24 s (the guard's ceiling, below), for a category of 30 runs or more, with the runs it would have cut
 and the fail mode its leak risk asks (closed for `shell:commit`, `shell:push` and `remote-control`, the card for
 `archive`, open elsewhere), printed as the `config.json` shape it would take (`guards.deadlines`,
 `guards.deadline_fail`), which the guard reads (« Soft deadline by category »).
@@ -1764,9 +1984,25 @@ call through. `hooks.json` is unchanged.
   call's deadline; it re-reads the deadline once the worker knows the category (a shell call's is known after its
   parse; until then the longest shell deadline holds, and a call not parsed in time counts as a commit).
 - **The deadlines**: `config.json guards.deadlines`, by category (`brain.guards.CATEGORIES`), else the engine's:
-  shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 25 s; `shell:git` and `shell:gh` fall back on
+  shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 24 s; `shell:git` and `shell:gh` fall back on
   shell, `read`, `archive` and `remote-control` on tool. A value is held within 5 s (no deadline the interpreter's
-  start alone outruns, so that a short one cannot open every call) and 27 s.
+  start alone outruns, so that a short one cannot open every call) and 24 s.
+- **They follow the machine** (wi-brain-guard-deadline-follows-load), longer only, never past 24 s:
+  - `brain sync` and `brain refresh` measure once a day what this machine's own runs of the last 7 days ask for (the
+    `--propose` figure above: p99 times 2, for a category of 30 runs or more) and keep it in
+    `<BRAIN_HOME>/cache/guard-deadlines.json`. Per category the guard takes the larger of the configured deadline and
+    this one. A file older than 14 days, unreadable or of another format is ignored;
+  - when the start alone (guard.sh's first line to the guard's Python) took more than half of the deadline, the machine
+    is saturated at this moment and the call gets the 24 s.
+
+  The fail modes do not move: out of time refuses wherever it refused. Since a measure only lengthens, a session that
+  wrote the file could not make a category that fails open do so sooner. A run out of time names its deadline and where
+  it came from (config, this machine's measure, a saturated machine), and `brain perf --categories` lists the
+  deadlines in force beside the configured ones.
+- **The margin**: 24 s is 4 s under guard.sh's backstop, because the decision still has to be made and printed. What it
+  reads then (the fail mode, the locked floor, the owner's name) is waited for 1 s each at most; past it the call is
+  refused. A call its category already refuses does not wait for the floor
+  (`wi-brain-guard-saturated-deadline-margin`).
 - **A refusal found in time stands**: the worker notes it before its ledger write (whose lock may wait), and an
   answer it already wrote is printed as it is.
 - **Out of time**, the category's fail mode (`brain.guards.DEADLINE_FAIL`):
@@ -1786,7 +2022,7 @@ call through. `hooks.json` is unchanged.
   `brain perf --categories` lists the run. guard.py then leaves at once, without waiting for the worker.
 - **guard.sh's backstop**: what the thread cannot bound (the interpreter's start, the imports, a stuck process) is
   stopped by guard.sh at `BRAIN_GUARD_KILL_S` seconds (default 28, at most 29; the owner's environment, which the
-  floor keeps a session from setting) after its first line, past the Python's 27 s ceiling and under the harness's
+  floor keeps a session from setting) after its first line, past the Python's 24 s ceiling and under the harness's
   30 s. A complete line the Python already wrote stands; otherwise guard.sh decides by the same fail modes (everything
   refused while the floor is on; a shell command that names git and commit or push, and a session's settings tools,
   refused; archive the card; the rest nothing) and writes its exec event with the category `out-of-time`. It reads

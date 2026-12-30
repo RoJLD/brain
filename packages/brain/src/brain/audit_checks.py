@@ -7,10 +7,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import feature_coverage, features, graph, inventory, langs, links, projects, readme, standards
+from . import drawings, feature_coverage, features, graph, inventory, langs, links, projects, readme, standards
 from .mergedriver import HEAD_LINES
 
-RULESET = 15   # 2: doc.links and test.links measured (wi-brain-doc-test-links); 3: features.md and feature.links
+RULESET = 16   # 2: doc.links and test.links measured (wi-brain-doc-test-links); 3: features.md and feature.links
 #               (wi-brain-feature-matrix); 4: test.coverage measured (wi-brain-test-coverage) and feature.tests
 #               (wi-brain-test-links-auto); 5: cmd.registry (wi-brain-cli-registry); 6: feature.coverage, info in
 #               the full audit, NEW in the scout for an added command or module (wi-brain-audit-feature-coverage); 7: the scout's norm lints
@@ -28,7 +28,9 @@ RULESET = 15   # 2: doc.links and test.links measured (wi-brain-doc-test-links);
 #               (wi-brain-engine-debt, batch 2); 14: features.md on a repo rendered from another repo's store,
 #               the coverage figures masked and P2 when behind its Feature rows (wi-brain-engine-debt, batch 6);
 #               15: doc.dead-ref is info in the dated entries of a declared decision log, which are never rewritten,
-#               but for one the change itself writes (wi-brain-scout-dead-ref-append-only)
+#               but for one the change itself writes (wi-brain-scout-dead-ref-append-only); 16: screen.drawing, info:
+#               a screen sheet whose validated drawing is not named, compared or up to date
+#               (wi-brain-validated-drawing-guard), measured only in a repo that holds screens/*.screen.json
 # the scout's calibration (wi-brain-scout-rule, design section 8: fewer than 10 % wrong per check; the numbers are in
 # the journal and on the item); a detection change that the numbers do not cover clears it until measured again
 CALIBRATED = ("2026-11-02 (83 flagged units checked by hand over brain audit --all and --diff on 50 merges, 2 wrong; "
@@ -94,6 +96,9 @@ CHECKS = {c.id: c for c in (
     Check("feature.coverage", "info", "new+defer", "a command (a module of a command registry's commands/) or a "
           "module beside the registry's cli.py that no feature names: no implemented_by of its file, no title that "
           "says its command or its dotted name"),
+    # a signal (wi-brain-validated-drawing-guard): info, so said on a touched sheet and never asked for
+    Check("screen.drawing", "info", "new+left", "a screen sheet (screens/*.screen.json) that does not name its "
+          "validated drawing, list what it has not taken from it, or carry an accepted comparison that still holds"),
 )}
 
 
@@ -102,7 +107,7 @@ class Pending:
     owner: str        # the item that will measure it
     blocks: bool      # it would carry P0 or P1: the milestone waits on it
     applies: str      # every, code, python, commands, ts, no-code-layer, tools (a repo that declares repos[].tools),
-    #                   standards (a project that declares standards:)
+    #                   standards (a project that declares standards:), screens (a repo that holds screen sheets)
     run: object = None   # a generator's PR sets it (its own ADR): the check is then measured; run(ctx) returns the
     #                      findings, or why this repo cannot be measured (listed as not measured)
 
@@ -393,6 +398,25 @@ def standards_gap(ctx: dict) -> list[dict] | str:
             for gap in standards.gaps(chosen, {c.name: c.lang}, {c.name: set(c.tools)})]
 
 
+NO_SHEETS = "no screens/*.screen.json (its screens are not described as files: brain.drawings)"
+
+
+def screen_drawing(ctx: dict) -> list[dict] | str:
+    """screen.drawing (brain.drawings): each screen sheet of the repo against the drawing it declares."""
+    t, name = ctx["rf"].tree, ctx["rf"].name
+    paths = drawings.sheets(t.files)
+    if not paths:
+        return NO_SHEETS
+    t.prefetch(paths)
+
+    def read(path: str) -> bytes | None:
+        if (t.size(path) or 0) > drawings.FILE_MAX:
+            raise drawings.TooBig(path)
+        return t.data(path)
+    return [finding(name, "screen.drawing", p, "; ".join(bad), "")
+            for p in paths if (bad := drawings.of_text(t.text(p), read))]
+
+
 PENDING = {
     "readme.yaml": Pending("wi-brain-readme-sync", True, "every", readme_yaml),
     "lang.report": Pending("wi-brain-lang-adapters", False, "tools", lang_report),
@@ -407,6 +431,7 @@ PENDING = {
     "test.coverage": Pending("wi-brain-test-coverage", False, "python", test_coverage),
     "feature.tests": Pending("wi-brain-test-links-auto", False, "code", feature_tests),
     "feature.coverage": Pending("wi-brain-audit-feature-coverage", False, "commands", feature_cover),
+    "screen.drawing": Pending("wi-brain-validated-drawing-guard", False, "screens", screen_drawing),
     "module.ts": Pending("wi-brain-audit-ts", False, "ts"),
     "cmd.leaves": Pending("wi-brain-audit-commands", False, "commands"),
     "code.layer": Pending("wi-brain-brain-coderefs", False, "no-code-layer"),

@@ -464,6 +464,66 @@ def test_a_hook_killed_at_its_timeout_raises_an_alert(on, tmp_path):
     assert "hook-timeout:readhint" in [a.key for a in alerts.of_project(_project(tmp_path))]   # carried by brain
 
 
+def _two_that_carry_the_engine(tmp_path, monkeypatch):
+    """The project named brain and the personal brain's own: both show the engine's alerts."""
+    from brain import paths
+
+    mine = _project(tmp_path, "mine")
+    monkeypatch.setenv("BRAIN_PERSONAL", str(mine.root))
+    transcript = paths.projects_dir() / "E--work" / "s-1.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text(_cancelled(datetime.now(timezone.utc) - timedelta(minutes=5),
+                                     'bash "${CLAUDE_PLUGIN_ROOT}/hooks/readhint.sh"', limit=5000) + "\n",
+                          encoding="utf-8")
+    return [_project(tmp_path), mine], transcript
+
+
+def _keys_of(doc: dict) -> set[str]:
+    return {a["key"] for a in doc.get("alerts") or []}
+
+
+def test_one_pass_reads_the_transcripts_once_for_every_project_that_carries_them(on, tmp_path, monkeypatch):
+    """A pass over several projects read every transcript again for each one that carries the engine's alerts."""
+    both, transcript = _two_that_carry_the_engine(tmp_path, monkeypatch)
+    read, real = [], alerts.Path.read_bytes
+
+    def counted(self):
+        if self == transcript:
+            read.append(self)
+        return real(self)
+    monkeypatch.setattr(alerts.Path, "read_bytes", counted)
+    now = datetime.now(timezone.utc)
+    alone = [[a.to_json() for a in alerts.hook_timeout_alerts(alerts.config(p), now)] for p in both]
+    assert len(read) == 2 and all(rows for rows in alone)   # outside a pass: each call reads, as before
+    del read[:]
+    docs = alerts.run(both, quick=True)["projects"]
+    assert len(read) == 1
+    assert [_keys_of(d) & {"hook-timeout:readhint"} for d in docs] == [{"hook-timeout:readhint"}] * 2
+    with alerts.one_pass():   # the same alerts, read once or once each
+        shared = [[a.to_json() for a in alerts.hook_timeout_alerts(alerts.config(p), now)] for p in both]
+    assert shared == alone
+    # nothing is kept from one pass to the next, nor after a pass that broke
+    assert alerts._PASS is None
+    alerts.run(both, quick=True)
+    assert len(read) == 3
+    with pytest.raises(RuntimeError), alerts.one_pass():
+        raise RuntimeError("a pass that breaks")
+    assert alerts._PASS is None
+
+
+def test_what_one_pass_could_not_read_is_said_to_every_project_that_carries_it(on, tmp_path, monkeypatch):
+    both, transcript = _two_that_carry_the_engine(tmp_path, monkeypatch)
+    real = alerts.Path.read_bytes
+
+    def locked(self):
+        if self == transcript:
+            raise PermissionError("in use")
+        return real(self)
+    monkeypatch.setattr(alerts.Path, "read_bytes", locked)
+    docs = alerts.run(both, quick=True)["projects"]
+    assert ["a transcript" in (d.get("unread") or {}).get("engine", "") for d in docs] == [True, True]
+
+
 def test_a_hook_in_exec_form_killed_at_its_timeout_raises_an_alert(on, tmp_path):
     """The locked floor's hooks run in exec form (brain.floorlock): the transcript names them ``command hook <n>``."""
     from brain import paths

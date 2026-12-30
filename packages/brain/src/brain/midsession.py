@@ -140,8 +140,8 @@ def _prune(keep_days: int = KEEP_DAYS) -> None:
     try:
         with os.scandir(state_dir()) as it:
             for e in it:
-                if e.name.endswith((".json", ".mark", TEMP_SAID, f"{TEMP_SAID}.tmp", CLAIM_CHECKED, CLAIM_OUTCOME,
-                                    f"{CLAIM_OUTCOME}.tmp")) \
+                if e.name.endswith((".json", ".mark", TEMP_SAID, f"{TEMP_SAID}.tmp", CLAIM_CHECKED, CLAIM_OUTCOME, CLAIM_PENDING,
+                                    f"{CLAIM_OUTCOME}.tmp", f"{CLAIM_PENDING}.tmp")) \
                         and e.stat().st_mtime < limit:
                     os.remove(e.path)
     except OSError:
@@ -286,6 +286,7 @@ def _start_claim(data: dict) -> str:
 # <session>.root: no contract, no other reader (the tool hook, brain.budget.hook_main, says it with this module's
 # claim_outcome and drop_claim_outcome)
 CLAIM_OUTCOME = ".claim-outcome"
+CLAIM_PENDING = ".claim-pending"   # the line said when the job leaves none in time (wi-brain-claim-job-watchdog)
 
 
 def put_claim_outcome(sid: str, line: str) -> None:
@@ -303,6 +304,25 @@ def put_claim_outcome(sid: str, line: str) -> None:
     _replace(tmp, f)
 
 
+def put_claim_pending(sid: str, line: str, seconds: float) -> None:
+    """Leave the ``line`` that :func:`claim_outcome` gives when the detached claim's job has left none ``seconds`` from
+    now: a job killed before its end says nothing itself. Raises on failure (the caller logs it)."""
+    from .stateio import _replace
+    if not _SID_RE.match(sid):
+        raise ValueError(f"not a session id: {sid!r}")
+    f = state_dir() / f"{sid}{CLAIM_PENDING}"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps({"until": time.time() + seconds, "line": line}), encoding="utf-8", newline="\n")
+    _replace(tmp, f)
+
+
+def _claim_overdue(f: Path) -> str:
+    """The line of a pending mark past its time, '' before it."""
+    d = json.loads(f.read_text(encoding="utf-8"))
+    return str(d["line"]).strip()[:CAP] if time.time() > float(d["until"]) else ""
+
+
 def claim_outcome(sid: str) -> str:
     """The detached claim's line waiting for the session, '' when none waits; read, not removed (the hook removes it
     once printed: :func:`drop_claim_outcome`). One older than the session's judgement (``<session>.claim``, written
@@ -315,12 +335,14 @@ def claim_outcome(sid: str) -> str:
             return ""
         f = state_dir() / f"{sid}{CLAIM_OUTCOME}"
         if not f.is_file():
+            f = f.with_name(f"{sid}{CLAIM_PENDING}")
+        if not f.is_file():
             return ""
         judged = f.with_name(f"{sid}{CLAIM_CHECKED}")
         if not judged.is_file() or f.stat().st_mtime_ns < judged.stat().st_mtime_ns:
             drop_claim_outcome(sid)
             return ""
-        return f.read_text(encoding="utf-8").strip()[:CAP]
+        return _claim_overdue(f) if f.name.endswith(CLAIM_PENDING) else f.read_text(encoding="utf-8").strip()[:CAP]
     except FileNotFoundError:   # said and removed by another hook meanwhile
         return ""
     except Exception as exc:   # noqa: BLE001 - the announcement goes on
@@ -335,7 +357,9 @@ def drop_claim_outcome(sid: str) -> None:
     from .capture import _log_error
     from .stateio import _unlink
     try:
-        _unlink(state_dir() / f"{sid}{CLAIM_OUTCOME}")
+        for kind in (CLAIM_PENDING, CLAIM_OUTCOME):
+            if (state_dir() / f"{sid}{kind}").exists():
+                _unlink(state_dir() / f"{sid}{kind}")
     except Exception as exc:   # noqa: BLE001
         _log_error("claim-outcome", exc)
 

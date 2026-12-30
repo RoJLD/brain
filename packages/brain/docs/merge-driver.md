@@ -533,6 +533,10 @@ of the project (`--all`: every registered project):
   surface: the CodeRefs of the features it `delivers`, the CodeRefs of its module's features (`props.module`,
   `props.modules_secondary`), and the file names its title and props name.
 
+The branches of the projects the store hosts (`backlog:` in the registry, the README's « Hosted projects ») are read
+too, since they deliver this store's items. Such a branch meets an item by its name or by a CodeRef of its repo; by a
+file the item only names (`cli.py`), when the item is of that project's slice: elsewhere the name is the host's own file.
+
 It prints the branches, the files two branches change, then the items in three groups: those that can start now, those
 that wait (on a branch named after them, or on a branch that changes a file of their surface, with its session), and
 those with no known surface. `--json` gives the same as data. A predictor plugs into

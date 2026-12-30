@@ -504,6 +504,14 @@ def test_a_code_id_needs_no_repo_of_the_feature(fstore):
     assert features.load_store(fstore).code("feat-lab-search") == ["code:sib:src/a.py"]
 
 
+def test_the_command_links_a_short_path_of_a_feature_with_no_repo(fstore, tmp_path, monkeypatch):
+    base = _two_checkouts(tmp_path, monkeypatch, fstore)
+    _seed_two_repos(fstore)
+    features.set_feature(fstore, "feat-eng-docs", ["repo="])
+    assert cli.main(base + ["link", "feat-eng-docs", "--code", "src/a.py"]) == 0
+    assert "code:eng:src/a.py" in _code_of(fstore, "feat-eng-docs")
+
+
 def test_a_link_with_no_path_to_place_looks_at_no_checkout(fstore, tmp_path, monkeypatch, capsys):
     """A project whose repos cannot be resolved here (one on another drive: relpath's ValueError) links as before."""
     from brain.commands import _common
@@ -872,3 +880,11 @@ def test_check_holds_a_public_clone_to_the_render_its_writer_writes(fstore, publ
     assert _features_stale(args, public_clone, fstore) is True                   # unless the owner is strict
     view.write_text(features.render(m, "sib", label, public=True).replace("partial", "have", 1), encoding="utf-8")
     assert _features_stale(args, public_clone, fstore) is True
+
+
+def test_a_refused_line_names_the_file_it_is_in(monkeypatch):
+    monkeypatch.setattr(features.public, "rules", lambda cfg: None)
+    monkeypatch.setattr(features.public, "scan_lines", lambda view, lines, rules: [
+        features.public.Finding("denied", view, n, "a term") for n, line in lines if "acme" in line])
+    assert features.denied_lines("a\nacme", {}, "README.md") == ["README.md:2: denied: a term"]
+    assert features.denied_lines("a\nacme", {}) == ["FEATURES.md:2: denied: a term"]

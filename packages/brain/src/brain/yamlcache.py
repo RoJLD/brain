@@ -39,8 +39,8 @@ INDEX_FOLDER_MIN = "sealed"      # the loosest class the index's folder may have
 _FAIL = "sealed"      # the class of what cannot be read: never on disk
 # how file_class reads the classes, part of the fingerprint: raise it when a file's class may come out stricter than
 # before, so that a snapshot an older engine wrote is asked about again (2: a project in no git checkout, a worktree of
-# a repo under a sealed machine path)
-RULES = 2
+# a repo under a sealed machine path; 3: a worktree of a repo nested in the config's, a bare repository's worktrees)
+RULES = 3
 
 
 def gate(root: Path | None) -> Callable[[str], bool]:
@@ -170,9 +170,10 @@ def file_class(f: Path, declared: list, cfg_root: Path, machines: list[tuple[Pat
                floors: dict[str, str], memo: dict | None = None,
                plain: Callable[[Path], list[Path]] = lambda folder: []) -> str:
     """The strictest class of the file ``f``: its declared stores' (the globs, read against the config's repo and
-    its own, or outside any checkout the project roots ``plain`` gives, :func:`_plain_roots`; the deepest machine path
-    that holds it, and that holds the same file in the main checkout when ``f`` is in a worktree) and the floors over
-    its folder (:func:`_floors_over`). ``memo``, kept by the caller for one ``machines``, ``floors`` and ``plain``,
+    its own, the config's also for the same file of the main checkout when ``f`` is in a worktree, or outside any
+    checkout the project roots ``plain`` gives, :func:`_plain_roots`; the deepest machine path that holds it, and
+    that holds the same file in the main checkout when ``f`` is in a worktree) and the floors over its folder
+    (:func:`_floors_over`). ``memo``, kept by the caller for one ``machines``, ``floors`` and ``plain``,
     holds what each folder decides."""
     from . import classes
     p = _resolved(f)
@@ -186,13 +187,18 @@ def file_class(f: Path, declared: list, cfg_root: Path, machines: list[tuple[Pat
                  # a machine path holds the file when it holds its folder, or is the file itself (below)
                  [(d, [(len(base.parts), cls) for base, cls in machines if _rel(d, base) is not None])
                   for d in places],
-                 _floors_over(p.parent, main, floors))
+                 _floors_over(p.parent, main, floors),
+                 # a worktree of a repo nested in the config's: a glob of the config names the main checkout's place
+                 [(d, b) for d in places[1:] for b in dict.fromkeys((cfg_root, repo_of(cfg_root)[1]))
+                  if b is not None and _rel(d, b) is not None])
         if memo is not None:
             memo[folder] = known
-    bases, places, over = known
+    bases, places, over, nested = known
     rels = {rel for base in bases if (rel := _rel(p, base)) is not None}
     found = [s.cls for rel in rels
              if (s := classes.store_of(declared, rel, p.parents[rel.count("/")]) if declared else None) is not None]
+    found += [s.cls for d, base in nested
+              if (s := classes.store_of(declared, _rel(d / p.name, base), base) if declared else None) is not None]
     names = memo.get("\0names") if memo is not None else None
     if names is None:   # each machine path's last name, case-folded once
         names = [(os.path.normcase(base.name), base, cls) for base, cls in machines]
@@ -306,7 +312,7 @@ _REPOS: dict[str, tuple[Path | None, Path | None]] = {}
 
 def repo_of(folder: Path) -> tuple[Path | None, Path | None]:
     """(the top of the git checkout that holds ``folder``, its main checkout: the same, or for a worktree the
-    checkout its ``.git`` file points into); (None, None) outside any."""
+    checkout its ``.git`` file points into, or the bare repository); (None, None) outside any."""
     key = str(folder)
     if key in _REPOS:
         return _REPOS[key]
@@ -319,7 +325,10 @@ def repo_of(folder: Path) -> tuple[Path | None, Path | None]:
         if git.is_file():
             target = git.read_text(encoding="utf-8").strip().removeprefix("gitdir:").strip()
             gitdir = (d / target).resolve()
-            main = gitdir.parents[2] if gitdir.parent.name == "worktrees" else d   # <main>/.git/worktrees/<name>
+            main = d
+            if gitdir.parent.name == "worktrees":   # <main>/.git/worktrees/<name>; a bare repository is its own place
+                common = gitdir.parents[1]
+                main = common.parent if common.name == ".git" else common
             found = (d, main)
             break
     _REPOS[key] = found

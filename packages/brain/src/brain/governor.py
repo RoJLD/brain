@@ -304,10 +304,47 @@ def _tail_log(f: Path, size: int = 65536) -> list[str]:
     return [line for p in stateio.log_files(f)[-2:] for line in _tail_lines(p, size)]
 
 
+def _stands_in(status: dict, r: dict) -> bool:
+    """Whether the last forecast's percent stands in for the reading ``r`` (wi-brain-quota-pools): the same account's
+    does, another's never; when either names no account, only a percent that is not lower, so that an account not known
+    never loosens a threshold."""
+    of, on = status.get("account"), r.get("account")
+    return of == on if of and on else status["pct_now"] >= r["pct"]
+
+
+def _figures(status: dict, r: dict) -> tuple[dict | None, bool]:
+    """({usd_per_pct, pct_h}, None when not known; whether they are the strictest known) for the reading ``r`` when the
+    last forecast's machine names several accounts (its ``guard`` figures, brain.quota): a weekly forecast's own for a
+    reading of its account, or those with the unnamed readings that reset with it when that account has too few; for
+    any other reading the strictest known, so that neither another account's forecast nor one of no known account
+    loosens a cap. (None, False) with one account: the forecast is read as is."""
+    guard = status.get("guard")
+    if not isinstance(guard, dict):
+        return None, False
+    own = {"usd_per_pct": (status.get("conversion") or {}).get("usd_per_pct"),
+           "pct_h": (status.get("pace") or {}).get("pct_h")}
+    strict = not (status.get("account") and status["account"] == r.get("account"))
+    if strict:
+        own = guard.get("strict")
+    elif status.get("window") != "week" or not own["usd_per_pct"]:
+        own = guard.get("near")
+    own = own if isinstance(own, dict) else {}
+    return {k: float(v) if isinstance(v := own.get(k), (int, float)) and not isinstance(v, bool) and v >= least
+            else None for k, least in (("usd_per_pct", 1e-9), ("pct_h", 0))}, strict
+
+
+def strict_hint(q: dict) -> str:
+    """What clears a refusal made on the strictest account's rate (:func:`_figures`), '' when it was not."""
+    return ("; counted at the strictest account's rate, the last forecast not being of the account last read: "
+            "a session of this account that notes its own reading (brain usage quota --observe) replaces it"
+            ) if q.get("strict") else ""
+
+
 def quota_now(now: datetime, lim: dict) -> dict:
     """The windows in force, {window: {pct, at, how}} (how: read, the reading as noted; forecast, the last brain
-    usage quota's percent now; plus the week's last pace up to fresh_minutes past it), the newest reading's time,
-    whether the machine notes readings, and the $ per % of the week."""
+    usage quota's percent now, for a reading it stands in for, :func:`_stands_in`; plus the week's last pace up to
+    fresh_minutes past it), the newest reading's time, whether the machine notes readings, and the $ per % of the
+    week; with several accounts, ``figures``: the $ per % and the pace :func:`_figures` gives."""
     home = paths.brain_home() / "usage"
     readings = []
     for line in _tail_log(home / "quota.jsonl"):
@@ -338,10 +375,19 @@ def quota_now(now: datetime, lim: dict) -> dict:
         if w == "week" and status.get("window") == "week" and isinstance(status.get("pct_now"), (int, float)):
             s_at, s_resets = _dt(status.get("now")), _dt(status.get("resets"))
             if s_at and s_resets and s_resets > now and s_at > at and abs(s_resets - _dt(r["resets"])) < \
-                    timedelta(minutes=5):
-                pct, at, how = float(status["pct_now"]), s_at, "forecast"
+                    timedelta(minutes=5) and _stands_in(status, r):
+                if isinstance(status.get("guard"), dict) and not status.get("conversion"):
+                    pct = max(pct, float(status["pct_now"]))   # nothing converted since: the pace runs from the reading
+                else:
+                    pct, at, how = float(status["pct_now"]), s_at, "forecast"
         base = pct   # as read at ``at``, before the pace: brain.wavegate projects from it
         pace = (status.get("pace") or {}).get("pct_h") if w == "week" else None
+        figures, strict = _figures(status, r) if w == "week" else (None, False)
+        if figures:
+            out["strict"] = strict
+            pooled = status["guard"].get("pooled")
+            out["pooled"] = float(pooled) if isinstance(pooled, (int, float)) and pooled > 0 else None
+            out["figures"], out["usd_per_pct"], pace = figures, figures["usd_per_pct"], figures["pct_h"]
         if isinstance(pace, (int, float)) and pace > 0:
             hours = min(max(0.0, (now - at).total_seconds() / 3600), lim["fresh_minutes"] / 60)
             pct += pace * hours
@@ -830,6 +876,23 @@ def _session_hour(lim: dict, q: dict) -> tuple[float, bool]:
     return (measured if applied else lim["session_hour_usd"]), applied
 
 
+def quota_cap(lim: dict, q: dict, hour_usd: float) -> int | None:
+    """The parallel sessions the week's room pays for, the master's share kept; None without a week or a $ per %. On a
+    machine of several accounts, one account's rate alone never brings it to 0: 1 at least, unless every account
+    pooled (``pooled``, the rate of a machine that tells none apart) gives 0 too."""
+    week = q["windows"].get("week")
+
+    def paid(rate: float) -> int:
+        return max(0, math.floor((100 - week["pct"]) * rate / max(1e-9, lim["wave_hours"] * hour_usd)) - 1)
+
+    if not week or not q["usd_per_pct"]:
+        return None
+    cap = paid(q["usd_per_pct"])
+    if cap == 0 and q.get("figures") and not (q.get("pooled") and paid(q["pooled"]) == 0):
+        return 1
+    return cap
+
+
 def state(payload: dict, now: datetime | None = None) -> dict:
     """What the governor sees for ``payload``: the tool's kind, the project, the caps, the quota, the sessions, the
     memory, the override."""
@@ -852,11 +915,9 @@ def state(payload: dict, now: datetime | None = None) -> dict:
         out["memory"], out["ram_available_gb"] = mem.get("committed"), mem.get("available_gb")
         out["commit_free_gb"] = mem.get("commit_free_gb")
     q = out["quota"]
-    week = q["windows"].get("week")
     out["session_hour_usd"], out["session_hour_applied"] = _session_hour(lim, q)
-    if week and q["usd_per_pct"]:
-        room = (100 - week["pct"]) * q["usd_per_pct"]
-        out["quota_cap"] = max(0, math.floor(room / max(1e-9, lim["wave_hours"] * out["session_hour_usd"])) - 1)
+    if (paid := quota_cap(lim, q, out["session_hour_usd"])) is not None:
+        out["quota_cap"] = paid
     out["override"] = override_until(now)
     if lim.get("wave_quota"):   # the wave quota gate (brain.wavegate): a start_session that starts a stream now
         from . import wavegate
@@ -886,7 +947,8 @@ def _verdicts(s: dict, lim: dict, q: dict, k: str):
     if top and top[1]["pct"] >= lim["critical"]:
         yield ("deny", "critical", f"{what} refused: the {top[0]} quota is at {top[1]['pct']:.0f} % "
                 f"(CRITICAL from {lim['critical']:g} %, {top[1]['how']} at {top[1]['at'][11:16]} UTC; resets "
-                f"{top[1]['resets'][:16].replace('T', ' ')} UTC): finish the live work, start nothing new")
+                f"{top[1]['resets'][:16].replace('T', ' ')} UTC): finish the live work, start nothing new"
+                + (strict_hint(q) if top[0] == "week" and "+" in top[1]["how"] else ""))
     if k in ("session", "workflow") and q["opted_in"] and lim["fresh_minutes"]:
         yield from _stale(s, lim, q, what)
     mem, ram, free = s.get("memory"), s.get("ram_available_gb"), s.get("commit_free_gb")
@@ -926,7 +988,7 @@ def _session_caps(s: dict, lim: dict, q: dict, what: str):
                                     f"left, {lim['wave_hours']:g} h at "
                                     f"${s.get('session_hour_usd') or lim['session_hour_usd']:g} per "
                                     "session-hour" + (" measured" if s.get("session_hour_applied") else "")
-                                    + ", the master's share kept")
+                                    + ", the master's share kept" + strict_hint(q))
     if ss["running"] >= cap:
         yield ("deny", "sessions", f"{what} refused: {ss['running']} session(s) running in parallel, the cap is "
                 f"{cap} ({why}); finish or archive one first" + _beside(ss))

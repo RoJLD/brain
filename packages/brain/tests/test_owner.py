@@ -104,6 +104,38 @@ def test_a_folder_the_dossier_links_to_is_refused_by_both_its_names(brain, capsy
     assert "# Tea" in _shown(brain, capsys, "tea.md")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_a_link_inside_a_linked_folder_is_refused_and_a_link_to_the_root_is_no_folder_of_the_dossier(brain, capsys):
+    for folder in ("kept", "far", "kept/sub"):
+        (brain / folder).mkdir()
+    (brain / "far" / "c.yaml").write_text("a private matter\n", encoding="utf-8")
+    (brain / "far" / "tea.md").write_text("# Tea\n", encoding="utf-8")
+    (brain / "kept" / "c.yaml").symlink_to("../far/c.yaml")
+    (brain / "kept" / "sub" / "back").symlink_to("..")   # a loop
+    (brain / owner.DOSSIER / "archive").symlink_to(brain / "kept")
+    (brain / owner.DOSSIER / "all").symlink_to(brain)
+    for ref in ("kept/c.yaml", "far/c.yaml", f"{owner.DOSSIER}/archive/c.yaml"):
+        assert _shown(brain, capsys, ref) == "refused", ref
+    assert "# Tea" in _shown(brain, capsys, "far/tea.md")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_where_every_inode_is_0_the_files_are_told_by_their_real_names(brain, capsys, monkeypatch):
+    (brain / "kept").mkdir()
+    (brain / "kept" / "old.yaml").write_text("a private matter\n", encoding="utf-8")
+    (brain / owner.DOSSIER / "archive").symlink_to(brain / "kept")
+    (brain / "tea.md").write_text("# Tea\n", encoding="utf-8")
+    real = os.stat
+
+    def stat(path, *a, **kw):
+        st = real(path, *a, **kw)
+        return os.stat_result((st.st_mode, 0, *st[2:]))
+    with monkeypatch.context() as patched:
+        patched.setattr(owner.os, "stat", stat)
+        kept, tea = owner.holds(brain / "kept" / "old.yaml", brain), owner.holds(brain / "tea.md", brain)
+    assert kept and not tea
+
+
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user file modes stop")
 @pytest.mark.parametrize("mode", [0, 0o111])
 def test_a_dossier_this_user_may_not_list_hides_no_other_document(brain, capsys, mode):
@@ -432,6 +464,20 @@ def test_a_source_read_after_the_card_or_changed_since_it_was_read_is_named(brai
     warnings = _card(brain, "sources: [{ref: 'doc.md#part', read: 2026-01-02}, {ref: x, read: 2026-01-13}]\n").warnings
     assert ["sources[0] changed on 2026-01-08" in warnings[0], "sources[1] was read on 2026-01-13" in warnings[1]] == [
         True, True] and len(warnings) == 2
+
+
+def test_a_sources_day_is_its_last_commits_unless_the_file_changed_since(git_repo):
+    doc = git_repo / "doc.md"
+    doc.write_text("x\n", encoding="utf-8")
+    run_git(git_repo, "add", "doc.md")
+    run_git(git_repo, "commit", "-q", "-m", "doc")
+    committed = date.fromisoformat(run_git(git_repo, "log", "-1", "--format=%cs").strip())
+    then = 1767873600   # 2026-01-08 12:00 UTC: a checkout's file time says nothing of the text
+    os.utime(doc, (then, then))
+    assert owner._changed("doc.md#part", git_repo) == committed != date(2026, 1, 8)
+    doc.write_text("another line\n", encoding="utf-8")
+    os.utime(doc, (then, then))
+    assert owner._changed("doc.md", git_repo) == date(2026, 1, 8)   # changed, not committed: the file's own day
 
 
 def test_a_card_in_the_future_or_too_long_to_read_at_every_start_is_a_warning(brain):

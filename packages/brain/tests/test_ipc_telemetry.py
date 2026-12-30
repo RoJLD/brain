@@ -264,4 +264,24 @@ def test_install_telemetry_step_writes_nothing_unless_the_section_asks(tmp_path,
     assert (res.returncode != 0) is (case in ("errors", "crash")), res.stdout + res.stderr
     assert {"off": "skip     Claude Code's telemetry", "errors": "error    telemetry: endpoint off loopback",
             "old": "has no ipc claude-settings yet", "crash": "brain ipc claude-settings --json failed (exit 1)",
-            "none": "once the command is installed"}[case] in res.stdout
+            "none": "adapters.claude.telemetry.enabled is not true (nothing written)"}[case] in res.stdout
+
+
+PLAN_SHELL = shutil.which("powershell.exe") if os.name == "nt" else shutil.which("pwsh")
+
+
+@pytest.mark.skipif(not PLAN_SHELL, reason="PowerShell")
+@pytest.mark.parametrize("enabled", [True, False, None])
+def test_the_first_plan_says_whether_the_apply_turns_the_export_on(tmp_path, enabled):
+    data = {} if enabled is None else {"adapters": {"claude": {"telemetry": {"enabled": enabled}}}}
+    (tmp_path / "config.json").write_text(json.dumps(data), encoding="utf-8")
+    script = tmp_path / "install.ps1"
+    script.write_text("$ErrorActionPreference = 'Stop'\n"
+                      f"$repo = '{tmp_path}'\n$settings_path = '{tmp_path / 'settings.json'}'\n"
+                      f"$venv_python = '{tmp_path / 'absent.exe'}'\n$Apply = $false\n" + _telemetry_block(),
+                      encoding="utf-8")
+    res = subprocess.run([PLAN_SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert ("-Apply turns Claude Code's OTLP export on" in res.stdout) is (enabled is True)
+    assert ("skip     Claude Code's telemetry" in res.stdout) is (enabled is not True)
