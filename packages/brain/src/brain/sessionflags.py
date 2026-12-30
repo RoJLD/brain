@@ -12,8 +12,9 @@ start a session
 
 Read past wrappers, launchers, nested shells and ssh, in both shells (brain.guards.actions). A mode that asks as much
 or more (``plan``, ``manual``, ``default``, ``dontAsk``) passes, as does a plain ``claude -p``: that session loads the
-owner's settings, so the hooks run in it. Not seen (docs/guards.md, « A session that starts another »): a script file
-that runs the command, an option held in a variable, a variable set by an earlier call, an agent's definition
+owner's settings, so the hooks run in it. An option the call names while a word of the ``claude`` command cannot be read
+(an array, ``$@``, a splat, ``xargs``) is taken for that word's. Not seen (docs/guards.md, « A session that starts
+another »): a script file that runs the command, an option read from a file, a variable set by an earlier call, an agent's definition
 (``--agents``) that names a mode, and ``--allowedTools``, which grants tools and leaves the hooks on. Standard library
 only."""
 
@@ -36,6 +37,14 @@ VARIABLES = re.compile(r"(?i)\b(CLAUDE_CODE_(?:SIMPLE|SAFE_MODE|RESTRICTED|(?:\w
 SETTINGS = ("$schema", "permissions", "model", "language")   # what a --settings may set
 PERMISSIONS = ("allow", "ask", "deny", "additionaldirectories", "defaultmode", "disablebypasspermissionsmode")
 MAX_SETTINGS = 1_000_000   # a bigger file is not read
+# a word that holds something the guard does not know: an array, the arguments of a function or a script, PowerShell's
+# splat, what a command prints, a variable that kept its name once the call's own assignments were read
+# (brain.guards.actions), or the sign alone that this reading leaves of an unquoted ${name} and of @(...)
+UNREAD = re.compile(r"[$`]|^@")
+# words a command makes, unquoted, beside claude; claude run on the words that xargs reads
+MADE = re.compile(r"(?i)\bclaude(?:-code)?(?:@\S*)?(?:\.\w+)?(?:[ \t]+[^\s\"'$`;|&]+)*[ \t]+(?:\$\(|`)|\bxargs\b[^|;&]*\bclaude\b")
+OPTIONS = (*SKIPS, *NO_HOOKS, "--permission-mode", "--setting-sources", "--settings")
+WORD = re.compile(r"(?<![\w-])--[a-z][a-z-]+(?![\w-])")   # an option, or the start of one whose rest is held elsewhere
 
 
 def _values(args: list[str], name: str) -> list[str]:
@@ -106,6 +115,19 @@ def _settings_why(value: str, path: str) -> str:
     return next((f"it sets the mode {m}" for m in modes if _more_mode(m)), "")
 
 
+def _hidden(opts: list[str], command: str) -> str:
+    """An option the call names and does not give ``claude`` in plain words, when one of claude's words cannot be read:
+    that word may hold it. '' otherwise: a prompt in a variable passes while the call names no such option."""
+    if not (any(UNREAD.search(a) for a in opts) or MADE.search(command)):
+        return ""
+    text = re.sub(r"[\\`^]\r?\n|['\"\\]", "", command)
+    left = [w for w in WORD.findall(text) if any(o.startswith(w) for o in OPTIONS)]
+    for a in opts:
+        if a.partition("=")[0] in left:
+            left.remove(a.partition("=")[0])
+    return left[0] if left else ""
+
+
 def why(prog: str, args: list[str], command: str, resolve) -> str:
     """What makes the session that the simple command starts one with fewer guards, or ''. ``command``: the call's whole
     text, for a variable given beside it; ``resolve``: a path as the command would open it, '' when it is not here."""
@@ -125,5 +147,8 @@ def why(prog: str, args: list[str], command: str, resolve) -> str:
         said = _settings_why(value, "" if value.lstrip().startswith("{") else resolve(value))
         if said:
             return f"--settings ({said})"
+    hidden = _hidden(opts, command)
+    if hidden:
+        return f"{hidden}, named beside a word of its command that cannot be read (write the options in plain words)"
     named = VARIABLES.search(command)
     return f"{named.group(1)} set for it" if named else ""
