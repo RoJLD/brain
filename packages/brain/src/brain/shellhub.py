@@ -41,13 +41,15 @@ COCKPIT = {
             "title": {"en": "Shell sessions", "fr": "Sessions de shell"},
             "read": "brain.shellhub:sessions",
             "columns": [{"key": "name", "title": "Name"}, {"key": "state", "title": "State"},
+                        {"key": "item", "title": "Item"}, {"key": "waits", "title": "Waits on you"},
                         {"key": "where", "title": "Where"}, {"key": "shell", "title": "Shell"},
                         {"key": "since", "title": "Since"}, {"key": "reach", "title": "Reach it with"}],
-            "sorts": ["name", "state", "since", "where"],
+            "sorts": ["name", "state", "item", "waits", "since", "where"],
             "filters": {"state": ["open", "detached", "stopped", "error"]},
             "id": "name",
             "help": "The shells hub keeps on this Windows machine, and those it opened on a server: open (a window "
-                    "shows it), detached (it runs without one), stopped (a restart or a cut connection ended it).",
+                    "shows it), detached (it runs without one), stopped (a restart or a cut connection ended it). Each with "
+                    "the item it is for and what waits for its owner on it (hub sessions lot NAME says it whole).",
         },
     },
     "tabs": [{"id": "shells", "label": {"en": "Shells", "fr": "Shells"}, "panels": ["agents", "sessions"],
@@ -98,11 +100,21 @@ def _since(started) -> str:
         return ""
 
 
+def _item(lot) -> dict:
+    """The item a session is for and what waits on it, in flat values; a hub before this key gives none."""
+    lot = lot if isinstance(lot, dict) else {}
+    pending = lot.get("pending")
+    titles = [str(p.get("title") or p.get("id") or "") for p in pending if isinstance(p, dict)
+              ] if isinstance(pending, list) else []
+    more = f" (+{len(titles) - 1})" if len(titles) > 1 else ""
+    return {"lot": lot.get("ref") or "", "item": lot.get("id") or "", "waits": titles[0] + more if titles else ""}
+
+
 def sessions(root: Path) -> list[dict]:
     out = []
     for r in _ask("sessions"):
         name, state = r.get("name"), r.get("state")
-        out.append({**r, "state": STATES.get(state, state), "where": r.get("host") or r.get("folder"),
+        out.append({**r, **_item(r.get("lot")), "state": STATES.get(state, state), "where": r.get("host") or r.get("folder"),
                     "since": _since(r.get("started")), "reach": f"hub sessions open {name}" if name else ""})
     return out
 
