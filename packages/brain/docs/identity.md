@@ -53,9 +53,9 @@ memberships:
 - Its data class is confidential (names, accounts): declare it in `config.json` `classes.stores`, e.g.
   `"members": {"class": "confidential", "paths": ["members.yaml"], "waive": {"git-private": "public keys and names,
   read in clear by brain check"}}` ([vault.md](vault.md)).
-- Its side in `boundary.yaml` is personal: add `- {glob: "members.yaml", side: personal, why: "who belongs to the
-  brain"}` to the brain's `boundary.yaml` with the file, or `brain check` reports it as classified by no rule (the
-  template gains the rule with the next minor version: a template change moves what `brain init` wrote once).
+- Its side in `boundary.yaml` is personal. A brain that `brain init` makes now has the rule; in an older one, add
+  `- {glob: "members.yaml", side: personal, why: "who belongs to the brain"}` to `boundary.yaml` with the file, or
+  `brain check` reports it as classified by no rule.
 
 `brain check` and `brain identity check` validate it: the schema, unique `person_id`s, every person, organization and
 tenant named exists, no private key.

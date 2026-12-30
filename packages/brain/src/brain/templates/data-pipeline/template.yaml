@@ -3,7 +3,7 @@
 # templates, the code layers of the graph) and the engine's standards for the data-pipeline profile at the project's
 # stage (projects.yaml standards:, brain standards list --applicable).
 name: data-pipeline
-version: 1
+version: 2
 engine: ">=0.4.0"
 title: "A data pipeline: the software base and the data-pipeline profile's standards"
 extends: _software
