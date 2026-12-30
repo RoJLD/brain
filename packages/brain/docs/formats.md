@@ -893,11 +893,11 @@ it). The states are the text's:
 - **The personal sphere** (LIFE-3, the rule of `brain serve` and `brain graphs --all`: `brain.scopes.personal_sphere`)
   is left out, whatever the scope: what reads a document is not always the owner (a build keeps it in a file, an
   agent's session runs it). Its tree is built over the registry the stacks are read from, and it fails closed: a
-  project whose place it cannot tell, or that it does not hold, counts as personal. A project of it has no row, its
-  stacks are never checked, and `left_out` names it with one fixed reason, `brain.stacks.PERSONAL`: no stack's name,
-  state or detail, nor what else is the matter with its entry. Its declarations still count, unseen, where the text
-  counts them: a stack it brings into this machine's profile is not `OFF`, and a dependency on one of its stacks is no
-  error. A declaration of it that does not load stops nothing and is said nowhere, and a stack name it shares with
+  project whose place it cannot tell, that it does not hold, or whose class floor is no class (a mistyped one) counts
+  as personal, as does one with a floor of confidential or stricter. A project of it has no row, its stacks are never
+  checked, and `left_out` names it with one fixed reason, `brain.stacks.PERSONAL`: no stack's name, state or detail,
+  nor what else is the matter with its entry. Its declarations still count, unseen, where the text counts them: a stack
+  it brings into this machine's profile is not `OFF`, and a dependency on one of its stacks is no error. A declaration of it that does not load stops nothing and is said nowhere, and a stack name it shares with
   another project is no error here. `--project` with such a project gives no row and that line, its entry not looked
   up; a stack named with it, or one of its stacks named alone, is refused (exit 2). Whether a name is a graph adapter's
   is told by the stacks the document reads. `brain health`, in the owner's own terminal, still reads every sphere.

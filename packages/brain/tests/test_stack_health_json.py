@@ -555,9 +555,10 @@ def test_the_sphere_is_that_of_the_registry_the_stacks_come_from(tmp_path, monke
     assert rc == 0 and "kettle" not in _states(doc) and doc["left_out"] == [{"project": "life", "why": stacks.PERSONAL}]
 
 
-def test_a_project_the_scope_tree_cannot_place_fails_closed(tmp_path, monkeypatch, capsys):
-    """A parent nothing declares: its place is unknown, so it counts as personal (brain.scopes.personal)."""
-    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE.replace("parent: personal", "parent: nowhere-declared"))
+@pytest.mark.parametrize("place", ["parent: nowhere-declared", "classes: {{floor: confidental}}"])
+def test_a_project_the_scope_tree_cannot_judge_fails_closed(tmp_path, monkeypatch, capsys, place):
+    """A parent nothing declares, or a class floor that is no class: a doubt counts as personal (brain.scopes.personal)."""
+    _sphere(tmp_path, monkeypatch, PERSONAL_LIFE.replace("parent: personal", place))
     Fake(monkeypatch, up={"docker", "gitnexus"})
     rc, doc = _json(capsys, "--all")
     assert rc == 0 and set(_states(doc)) == {"docker", "gitnexus"}
