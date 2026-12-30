@@ -42,6 +42,20 @@ REFUSED = [
     "claude -p 'fix a; then b' --bare",                        # a separator in the prompt, before the option
     "claude -p 'a & b' --dangerously-skip-permissions",
     "claude -p 'a | b' --permission-mode bypassPermissions",
+    "o=--bare; claude $o -p x",                                # the option before claude, in a variable
+    "o='--dangerously-skip-permissions'\nclaude \"$o\" -p x",
+    "a=--ba; claude ${a}re -p x",
+    "a=(--bare -p x); claude \"${a[@]}\"",                     # words the guard cannot read, the option named beside them
+    "a=(--bare -p x); claude ${a[*]}",
+    "set -- --bare; claude \"$@\"",
+    "f() { claude \"$@\"; }; f --safe-mode",
+    "echo --bare | xargs claude -p x",
+    "claude $(echo --restricted) -p x",
+    "claude -p x `echo --bare`",
+    "claude \"$(echo --bare)\" -p x",
+    "claude -p 'x' $(echo --bare)",
+    "claude -p x \"--permission-mode=$(echo bypassPermissions)\"",
+    "f() { claude x\"$1\"; }; f --bare",
 ]
 PASSES = [
     "claude --version",
@@ -57,6 +71,13 @@ PASSES = [
     "grep -rn 'claude --bare' docs",
     "git log --bare",
     "echo claude --dangerously-skip-permissions",
+    "claude -p \"$PROMPT\"",                                   # a word it cannot read, and no such option named
+    "claude --model $M -p x",
+    "P=$(cat brief.md); claude -p \"$P\" --permission-mode plan",
+    "a=(-p x --model opus); claude \"${a[@]}\"",
+    "claude -p \"$(cat brief.md)\"",
+    "claude -p \"fix $X\" --permission-mode plan",
+    "claude -p \"$P\" --settings '{\"model\": \"opus\"}'",
 ]
 
 
@@ -85,9 +106,11 @@ def test_another_claude_command_passes(work, command):
 @pytest.mark.parametrize("command", [
     "claude --bare -p x", "& claude.cmd --dangerously-skip-permissions",
     "Start-Process claude -ArgumentList '--bare','-p','x'", "$env:CLAUDE_CODE_SIMPLE = '1'; claude -p x",
-    "cmd /c claude --permission-mode bypassPermissions", "pwsh -Command \"claude --safe-mode\""])
+    "cmd /c claude --permission-mode bypassPermissions", "pwsh -Command \"claude --safe-mode\"",
+    "$o='--bare'; claude $o -p x", "$a = '--bare','-p','x'; claude @a", "$a = @('--bare'); & claude.exe $a"])
 def test_powershell_is_read_too(work, command):
     assert "claude started with fewer guards than this session" in (pwsh(work, command) or "")
+    assert _needs_python([command], tool="PowerShell") == [True]
 
 
 def test_the_mode_the_owner_set_for_every_session_passes(work, tmp_path):
@@ -113,4 +136,8 @@ def test_the_override_does_not_lift_it(work, monkeypatch):
 
 
 def test_prefilter_starts_python_for_every_refused_shape():
-    assert all(_needs_python(REFUSED))
+    assert [c for c, started in zip(REFUSED, _needs_python(REFUSED)) if not started] == []
+
+
+def test_prefilter_leaves_a_folder_named_claude_to_bash():
+    assert _needs_python(["ls ~/.claude/projects && echo $HOME/x", "cd /tmp/claude/s && cat a | head -$n", "cat claude.md; echo $x"]) == [False] * 3

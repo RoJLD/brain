@@ -671,6 +671,9 @@ before this engine send no Monitor call to the guards: run `brain sync` after th
 sessions. On a machine with a floor lock its managed settings alone count: the copy `brain floor lock --apply` wrote
 before this engine has no Monitor in its matcher, so run it again.
 
+A Monitor that opens a WebSocket (`ws`) runs no command: with `guards.egress.on`, the egress guard reads its address and
+its protocols as it reads a WebFetch's address, by the same list (`web:<host>`).
+
 ## The session-settings guard
 
 A session that turns Remote Control on or off, or changes a session's permission mode (higher or lower, its own or
@@ -705,7 +708,9 @@ not lifted either) refuses a `claude` command of a shell call, in both shells, t
   in the same call.
 
 A plain `claude -p`, `--permission-mode plan`, `manual` or `dontAsk`, and the settings file `brain permissions render`
-writes for a session pass. Not seen: a script file that runs the command, an option held in a variable, a variable set
+writes for a session pass. An option held in a variable of the same call is read. Where a word of the `claude` command
+cannot be (an array, `$@`, a splat, `xargs`, an unquoted `$(...)`), the call is refused when it names one of these options
+anywhere: write the options in plain words. Not seen: a script file that runs the command, an option read from a file, a variable set
 by an earlier call, an agent's definition that names a mode (`--agents`); and `--allowedTools` passes, since it grants
 tools and leaves the hooks on. `brain night` starts its sessions by itself, not by a shell call: its own bounds hold it
 ([`night.md`](night.md)).
@@ -1097,6 +1102,34 @@ example: in a Markdown file, a fence whose info string holds `conflict-example` 
 conflict-example`) lets its markers pass, for the commit guard and for `brain check` alike; the tag ends with its
 fence. In a commit's diff, a hunk that starts inside a fence whose opening line it does not show is read as unfenced,
 so the guard fails closed. Override, the owner's: `BRAIN_GUARD_ALLOW=markers`.
+
+## Secrets in a merge
+
+The secrets guard (check `secrets`) reads what a `git commit` records against `HEAD`. During a merge that is also every
+line of the merged branch, so a false positive already published on `main` refused the commit of each conflicted merge
+of `main` into an older branch, for a line the session never wrote (a merge without conflict commits by itself and
+meets no guard). While a merge is in progress (`MERGE_HEAD`), a finding is now dropped when a merged branch already
+holds its lines (`brain.guards.Merged`):
+
+- **Matched by content, in the same file.** The finding's lines must be, word for word and in one run, in the file of
+  the same path in one of the commits being merged. Their number does not count: the merge moves them. The same line
+  in another file, or in a file the branch renamed, stays refused.
+- **A private key is compared whole**, from its `BEGIN` line to its `END` line: a key pasted under a header `main`
+  holds is refused.
+- **A finding of gitleaks is tied to its line first.** Its report gives a file, a line number and the match with the
+  secret redacted. The lines are read in the same diff as gitleaks', and must carry the words it kept around the
+  secret (a token found by its shape alone keeps none: the built-in scan must then find a secret there). A finding
+  whose number is wrong waives nothing.
+- **What the session writes is still refused**: a secret in the resolution, in the branch's own files, or in place of
+  the false positive on its very line.
+- **Nothing is dropped** under `machines/` and `memory/`; in an untracked file; past 50 files compared; when a merge
+  parent or its file cannot be read, or a line is no UTF-8 text; nor when an earlier git command of the same call may
+  have ended the merge (`git merge --quit`, `git reset`, a first `git commit`; `git add`, `rm`, `mv`, `status`, `diff`,
+  `log`, `show`, `fetch`, `ls-files` and `rev-parse` do not). The commit is then judged as any other: with a conflict
+  settled by `git checkout --theirs`, commit in a call of its own.
+
+A commit that is no merge (a squash, a cherry-pick, a rebase's) is judged as before. For a false positive of your own
+lines, end the line with a `gitleaks:allow` comment. Override, the owner's: `BRAIN_GUARD_ALLOW=secrets`.
 
 ## The generated guard
 

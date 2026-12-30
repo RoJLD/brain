@@ -63,7 +63,7 @@ Python 3.10 or later. The command depends on PyYAML and on `research-graph` at t
 knowledge; the repo's root README, « Graph templates: layers »).
 
 ```bash
-pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.13.1#subdirectory=packages/brain"
+pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.14.0#subdirectory=packages/brain"
 ```
 
 On Windows, `installer/install.ps1` does it in a venv of its own (`~/.brain/venv`, `BRAIN_HOME`), puts the `brain`
@@ -3692,6 +3692,35 @@ checkout, under the label it has there; one the main checkout tracks is not at t
 The other projects' stores are read where the registry names them, and so are every store for `brain check --all` and
 the registry check.
 
+**Moving nodes to another project's store** (`wi-brain-item-move`, `brain.itemmove`). A store that held several
+projects' items hands each project its own: `brain item move ID... --to PROJECT` (run for the store that holds them,
+`--project` or the project at the root) moves work items, specs or milestones to the store of another registered
+project (`--to-store STORE`, relative to its root, when it has several). `--prop KEY[=TEXT]` (repeatable) names
+instead, or too, the work items of every status that `brain items --prop` lists. It prints a plan and writes nothing
+without `--write`; `--json` gives the plan's counts and files. A node keeps its id (frozen once written, unique
+across the registry) and every key, so what names it in any store, a record or a journal still names it. Its edges
+follow the rule above (an edge belongs to the store of one of its ends):
+
+| The edge | After the move |
+|---|---|
+| its source moves | goes with it, whatever its target |
+| from a node that stays to a moved node | stays, and names the other store's node |
+| from another store's node to a moved node | goes with it |
+| generated (`edges/_generated_*.yaml`) | left as it is: `brain sync` writes it again from its source (counted in the plan) |
+
+A node in its own file (`nodes/<id>.yaml`) arrives in its own file, its text and the text of its own edges file kept,
+so git follows the two files; a node of a shared file arrives in the other store's `nodes/work.yaml` (in its own file
+when that store keeps its work nodes so), and its edges under a dated `moved from <store>` note. Refused whole,
+before anything is written: an id the store does not hold, a generated node, a node of another type, an id or an
+alias the other store answers to already, a type, a status or an edge the other store's `schema.yaml` does not allow,
+a project whose backlog is a slice of another's store, and a result that would not hold the same nodes and edges over
+the two stores. The other store is written first: a run cut between two writes leaves a node in both stores, which
+`brain check --all` refuses, and the same command resumes it (a node or an edge already there, equal, is only taken
+out of the first store; one that differs is refused, both copies kept). Then `brain sync --all` and
+`brain check --all` write the two stores' views and check the registry's edges. What a project's commands read by
+store follows the node: `brain item show`, `set` and `close` name it with the other project's `--project` from then
+on.
+
 A CodeRef (`code:<repo>:<path>`) names a repo by its name or its checkout's folder. An active one whose repo no
 project of the registry lists in its `repos:` (cloned here or not) is never measured: `brain check --all` refuses it,
 a brain's own root without `--all` warns of it, and `brain audit` reports it as `coderef.dangling` (P0, ruleset 11).
@@ -4372,6 +4401,19 @@ rows are read at the cockpit's first read (until one passes) and at each probe (
 read that fails keeps its last rows and shows the error, and is read again at the next probe. A name another project's
 plugin has already, or one of the cockpit's own tabs, is noted and left out. Nothing of it is Textual code. A key this engine does not know is kept and noted, a
 plugin that cannot be loaded is noted (a notification, or stderr with `--once`), and the other panels go on.
+
+One such plugin comes with the `brain` command, `brain.shellhub`, for [shell-hub](https://github.com/RoJLD/shell-hub)'s
+sessions and the coding agents of the machine. It imports nothing of shell-hub: it reads `hub sessions --json` and `hub
+agents --json`, so `hub` must be on the PATH, in a version after 0.8.0. A project of the registry turns it on:
+
+```yaml
+shell-hub: {root: ../shell-hub, title: One hub for every shell, plugin: "brain.shellhub:main"}
+```
+
+Its tab, `Shells` (`brain tui --tab shell-hub-shells`), lists the Claude Code agents, those that wait for an answer
+first, then the shell sessions, each with the command that reaches it and, with a hub after 0.10.0, the item it is for
+(`brain:<project>:<item>`, as in the focus ledger) and what waits for its owner on it. As a project's command, the plugin hands its
+words to `hub`.
 
 ## Tests
 

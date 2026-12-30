@@ -53,6 +53,15 @@
   "<to>",
   "<type>"
  ],
+ "item move": [
+  "--json",
+  "--project",
+  "--prop",
+  "--to",
+  "--to-store",
+  "--write",
+  "<ids>"
+ ],
  "item priority": [
   "--accept",
   "--all",
