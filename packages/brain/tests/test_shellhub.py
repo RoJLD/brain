@@ -19,7 +19,10 @@ AGENTS = [
 ]
 SESSIONS = [
     {"name": "shop", "state": "waiting", "problem": "", "shell": "pwsh", "folder": "/work/shop", "host": "",
-     "started": 1767000000.0},
+     "started": 1767000000.0,
+     "lot": {"ref": "brain:shop:wi-sell", "project": "shop", "id": "wi-sell", "title": "Sell", "status": "doing",
+             "chosen_by": "chosen", "pending": [{"id": "ddr-1", "kind": "decision", "title": "Which price?"},
+                                                {"id": "ddr-2", "kind": "action", "title": "Sign"}]}},
     {"name": "far", "state": "open", "problem": "", "shell": "ssh", "folder": "", "host": "ada@server",
      "started": 1767000000.0},
 ]
@@ -82,8 +85,15 @@ def test_the_cockpit_shows_the_agents_and_the_sessions(hub, registry):
     assert others[1][5] == "-"   # no start known
     far, shop = [cockpit.cells("shell-hub-sessions", r)
                  for r in cockpit.shown("shell-hub-sessions", panels["shell-hub-sessions"], {})]
-    assert far[1:5] == ("far", "open", "ada@server", "ssh") and far[6] == "hub sessions open far"
-    assert shop[1:5] == ("shop", "detached", "/work/shop", "pwsh")
+    assert far[1:5] == ("far", "open", "-", "-") and far[5:7] == ("ada@server", "ssh") and far[8] == "hub sessions open far"
+    assert shop[1:5] == ("shop", "detached", "wi-sell", "Which price? (+1)") and shop[5:7] == ("/work/shop", "pwsh")
+
+
+@pytest.mark.parametrize("lot", [None, "x", {}, {"pending": "x"}, {"pending": ["x"]}])
+def test_a_session_without_an_item(hub, lot):
+    hub(f"print(json.dumps([{{'name': 'shop', 'state': 'open', 'lot': {lot!r}}}]))")
+    row = shellhub.sessions(None)[0]
+    assert (row["lot"], row["item"], row["waits"]) == ("", "", "")
 
 
 def test_an_agent_that_waits_without_a_reason_still_comes_first(hub):
