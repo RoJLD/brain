@@ -497,6 +497,8 @@ def _registry() -> tuple[Contract, ...]:
                  "open items in one order (next-all/v<N>)", _const_v("backlog", "FORMAT"), _next_all_surface),
         _schema_contract("lifecycle-report", "format", "a brick's lifecycle report (lifecycle.report/v<N>): the one "
                          "document a verb prints when asked for JSON; the engine's: brain release verify --json"),
+        _schema_contract("machines", "output", "brain machines --json: the machines the read projects declare, by a "
+                         "closed list of fields (machines/v<N>)"),
         _schema_contract("stack-health", "output", "brain health --json: the state of each stack read"),
     ]
     for f in migrations.FORMATS:

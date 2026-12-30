@@ -355,14 +355,14 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "personas": found(root, "notes/graph/personas.yaml"),
             "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
             "sample-hour": [],
-            "brain-api": [], "msg": [], "lifecycle-report": [], "shift": [], "stack-health": [],
+            "brain-api": [], "msg": [], "lifecycle-report": [], "shift": [], "machines": [], "stack-health": [],
             "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
             "loops": found(root, "loops.yaml"), "owner-card": found(root, "notes/owner/card.yaml"),
             "owner-dossier": found(root, "notes/owner/dossier/*.yaml")}
 
 
 NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample", "sample-hour",
-              "brain-api", "msg", "shift",
+              "brain-api", "msg", "shift", "machines",   # machines: what brain machines --json prints
               "stack-health",       # what brain health --json prints, never a file
               "lifecycle-report")   # what a lifecycle verb prints (brain release verify --json), never a file
 # of the brain; shift: a sheet a person writes wherever they keep it, given to brain shift check by its path; brain-api: what brain serve answers, never a file; msg: lines of a machine's

@@ -112,6 +112,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `code-index-record` | `$BRAIN_HOME/code-index.json` | sealed | truth-local | the repos indexed |
 | `code-map` | `$BRAIN_HOME/code-map` | sealed | derived | the code maps |
 | `atlas` | `$BRAIN_HOME/atlas` | sealed | truth-local | the read projects' graph and lens registries, pinned at a commit (`brain graphs pin`) |
+| `inventory` | `$BRAIN_HOME/inventory` | sealed | truth-local | the machines the read projects declare, by the closed list of fields, pinned at a commit (`brain machines pin`) |
 | `views` | `$BRAIN_HOME/views` | sealed | derived | the renderings as of a point, never in a repo (`brain reference --asof`: `reference/<project>/<point>/`) |
 | `public-check` | `$BRAIN_HOME/public-check` | sealed | derived | the public check's stamps |
 | `launch` | `$BRAIN_HOME/launch` | sealed | derived | the last `brain launch --apply`'s report (`report.json`), whose gestures left `brain queue` lists |
