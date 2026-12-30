@@ -65,6 +65,7 @@ DEFAULT_MODE = "ask"
 EXIT = "third-party"   # brain.classes: the exit an outbound call is
 LOCAL = ("mcp__ccd_*", "mcp__terminal__*", "mcp__*scheduled-tasks__*", "mcp__*scheduled_tasks__*")
 WEB_TOOLS = {"WebFetch": "url", "WebSearch": "query"}
+MONITOR = "Monitor"   # its script is a shell call; the address it opens (ws) is judged here (check_tool)
 LOCAL_HOSTS = frozenset(("localhost", "127.0.0.1", "::1", "0.0.0.0"))   # an HTTP call that stays on the machine
 HTTP = frozenset(("curl", "wget", "http", "https", "xh", "xhs", "iwr", "irm", "invoke-webrequest",
                   "invoke-restmethod"))
@@ -319,15 +320,20 @@ def reason(dest: str, what: str, found: list[str], broken: str = "") -> str:
 
 
 def check_tool(tool: str, inp: dict, cwd: str, cfg: config.Config | None = None):
-    """(check, reason, None) for an outbound tool call (WebFetch, WebSearch, an MCP tool of no local server) that
+    """(check, reason, None) for an outbound tool call (WebFetch, WebSearch, an MCP tool of no local server, a Monitor's
+    WebSocket) that
     carries private content to a destination not allowed; None otherwise, and when the guard is off (never while
     config.json cannot be read: :func:`settings`)."""
     cfg = cfg or config.load()
     s = settings(cfg.data, unreadable(cfg))
-    if not s["on"] or not outbound(tool, s["local"]):
+    ws = inp.get("ws") if tool == MONITOR else None
+    if not s["on"] or not (ws or outbound(tool, s["local"])):
         return None
     cfg = _basis(cfg)
-    if tool in WEB_TOOLS:
+    if ws:   # what a Monitor sends to open a WebSocket: its address and its protocols
+        texts, words = list(_strings(ws)), []
+        dest = f"web:{host(str(ws.get('url') or '')) or '?'}" if isinstance(ws, dict) else "web:?"
+    elif tool in WEB_TOOLS:
         value = inp.get(WEB_TOOLS[tool]) if isinstance(inp.get(WEB_TOOLS[tool]), str) else ""
         dest = f"web:{host(value) or '?'}" if tool == "WebFetch" else "web:search"
         texts, words = [value], []

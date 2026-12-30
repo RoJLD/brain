@@ -671,6 +671,9 @@ before this engine send no Monitor call to the guards: run `brain sync` after th
 sessions. On a machine with a floor lock its managed settings alone count: the copy `brain floor lock --apply` wrote
 before this engine has no Monitor in its matcher, so run it again.
 
+A Monitor that opens a WebSocket (`ws`) runs no command: with `guards.egress.on`, the egress guard reads its address and
+its protocols as it reads a WebFetch's address, by the same list (`web:<host>`).
+
 ## The session-settings guard
 
 A session that turns Remote Control on or off, or changes a session's permission mode (higher or lower, its own or
@@ -705,7 +708,9 @@ not lifted either) refuses a `claude` command of a shell call, in both shells, t
   in the same call.
 
 A plain `claude -p`, `--permission-mode plan`, `manual` or `dontAsk`, and the settings file `brain permissions render`
-writes for a session pass. Not seen: a script file that runs the command, an option held in a variable, a variable set
+writes for a session pass. An option held in a variable of the same call is read. Where a word of the `claude` command
+cannot be (an array, `$@`, a splat, `xargs`, an unquoted `$(...)`), the call is refused when it names one of these options
+anywhere: write the options in plain words. Not seen: a script file that runs the command, an option read from a file, a variable set
 by an earlier call, an agent's definition that names a mode (`--agents`); and `--allowedTools` passes, since it grants
 tools and leaves the hooks on. `brain night` starts its sessions by itself, not by a shell call: its own bounds hold it
 ([`night.md`](night.md)).

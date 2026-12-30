@@ -7,7 +7,7 @@ is one JSON line on stdout, ``permissionDecision: deny`` with a one-line reason 
 plugin's name (config.json adapters.claude); a call that passes prints nothing. A command the desktop app's
 ``run_in_terminal`` types into the owner's Terminal panel (tool_input.command, cwd) is judged as a shell call, PowerShell
 on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's; the command of the Monitor tool
-(tool_input.command; none when it opens a WebSocket) as a Bash one (MONITOR_TOOL). Nine guards, in this order:
+(tool_input.command; when it opens a WebSocket, its address, by the egress guard alone) as a Bash one (MONITOR_TOOL). Nine guards, in this order:
 
 - ``production``: no tool edit under a production checkout (``production:`` in the Brain's projects.yaml), and no git
   command that changes one: commit, checkout, switch, restore, reset, merge, rebase, stash (but list, show), push,
@@ -6292,6 +6292,9 @@ def refusals(payload: dict, strict: bool = False):
     command = inp.get("command") or ""
     if not command:
         _mark("shell")
+        if payload.get("tool_name") == MONITOR_TOOL and inp.get("ws") and not only:   # the address it opens leaves
+            from . import egress
+            yield from _egress(lambda: egress.check_tool(MONITOR_TOOL, inp, cwd, cfg), payload, strict)
         return
     powershell = tool == "PowerShell"
     t = time.perf_counter()
