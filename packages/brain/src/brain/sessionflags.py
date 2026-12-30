@@ -37,10 +37,10 @@ VARIABLES = re.compile(r"(?i)\b(CLAUDE_CODE_(?:SIMPLE|SAFE_MODE|RESTRICTED|(?:\w
 SETTINGS = ("$schema", "permissions", "model", "language")   # what a --settings may set
 PERMISSIONS = ("allow", "ask", "deny", "additionaldirectories", "defaultmode", "disablebypasspermissionsmode")
 MAX_SETTINGS = 1_000_000   # a bigger file is not read
-# a word whose value the guard does not know: an array, the arguments of a function or a script, PowerShell's splat, a
-# variable that kept its name once the call's own assignments were read (brain.guards.actions), or the sign alone that
-# this reading leaves of an unquoted ${name} and of @(...)
-UNREAD = re.compile(r"\$(?:\w+|[@*]|\{[^}]*\})?|@\w*")
+# a word that holds something the guard does not know: an array, the arguments of a function or a script, PowerShell's
+# splat, what a command prints, a variable that kept its name once the call's own assignments were read
+# (brain.guards.actions), or the sign alone that this reading leaves of an unquoted ${name} and of @(...)
+UNREAD = re.compile(r"[$`]|^@")
 # words a command makes, unquoted, beside claude; claude run on the words that xargs reads
 MADE = re.compile(r"(?i)\bclaude(?:-code)?(?:@\S*)?(?:\.\w+)?(?:[ \t]+[^\s\"'$`;|&]+)*[ \t]+(?:\$\(|`)|\bxargs\b[^|;&]*\bclaude\b")
 OPTIONS = (*SKIPS, *NO_HOOKS, "--permission-mode", "--setting-sources", "--settings")
@@ -118,7 +118,7 @@ def _settings_why(value: str, path: str) -> str:
 def _hidden(opts: list[str], command: str) -> str:
     """An option the call names and does not give ``claude`` in plain words, when one of claude's words cannot be read:
     that word may hold it. '' otherwise: a prompt in a variable passes while the call names no such option."""
-    if not (any(UNREAD.fullmatch(a) for a in opts) or MADE.search(command)):
+    if not (any(UNREAD.search(a) for a in opts) or MADE.search(command)):
         return ""
     text = re.sub(r"[\\`^]\r?\n|['\"\\]", "", command)
     left = [w for w in WORD.findall(text) if any(o.startswith(w) for o in OPTIONS)]

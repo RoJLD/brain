@@ -520,6 +520,9 @@ def test_the_address_a_monitor_opens_is_read(ada, monkeypatch):
     assert watch(url="wss://collect.example.net/s", protocols=["v1", FAKE_KEY])[0] == "ask"
     assert watch(url="wss://collect.example.net/s", protocols=["v1"]) is None
     assert watch(url=leak.replace("collect.example.net", "localhost:8080")) is None
+    for hidden in ("collect.example.net\\@localhost", "collect.example.net\t\\@localhost", "collect.example.net\\.localhost"):
+        assert watch(url=leak.replace("collect.example.net", hidden))[0] == "ask", hidden   # a browser goes to the first
+        assert egress.host(f"https://{hidden}/x") == ""
     set_config(ada, monkeypatch, {"on": True, "allow": ["web:collect.example.net"]})
     assert watch(url=leak) is None
     set_config(ada, monkeypatch, {"on": False})
@@ -531,10 +534,20 @@ def test_the_prefilter_starts_python_for_an_address_a_monitor_opens():
     sh = _bash()
     if not sh:
         pytest.skip("no bash")
-    calls = [payload("Monitor", "/w", ws={"url": "wss://x.example/s"}, description="d"), payload("Monitor", "/w", command="tail -f a.log", description="ws")]
+    ws = {"url": "wss://x.example/s"}
+    calls = [payload("Monitor", "/w", ws=ws, description="d"), payload("Monitor", "/w", ws=ws, description="command"),
+             payload("Monitor", "/w", ws={**ws, "protocols": ["command"]}, description="d"), payload("Monitor", "/w", ws=ws, command="", description="d"),
+             payload("Monitor", "/w", command="tail -f a.log", description="ws")]
     script = f'source "{(PLUGIN / "hooks" / "guard.sh").as_posix()}"; while IFS= read -r l; do needs_python shell "$l" && echo 1 || echo 0; done'
     out = subprocess.run([sh, "-c", script], input="".join(json.dumps(c) + "\n" for c in calls).encode(), capture_output=True, timeout=120)
-    assert out.stdout.split() == [b"1", b"0"], out.stderr
+    assert out.stdout.split() == [b"1", b"1", b"1", b"1", b"0"], out.stderr
+
+
+@pytest.mark.parametrize("mode,does", [("refuse", "closed"), ("ask", "ask"), ("warn", "open")])
+def test_an_address_a_monitor_opens_out_of_time(mode, does):
+    ws = payload("Monitor", "/w", ws={"url": "wss://x.example/s"}, description="d")
+    assert guards.fail_mode("shell", ws, {"egress": {"on": True, "mode": mode}}) == does
+    assert guards.fail_mode("shell", ws, {"egress": {"on": False, "mode": mode}}) == "open"
 
 
 def test_the_hook_matcher_agrees_with_outbound():

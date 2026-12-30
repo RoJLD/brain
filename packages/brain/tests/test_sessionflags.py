@@ -52,6 +52,10 @@ REFUSED = [
     "echo --bare | xargs claude -p x",
     "claude $(echo --restricted) -p x",
     "claude -p x `echo --bare`",
+    "claude \"$(echo --bare)\" -p x",
+    "claude -p 'x' $(echo --bare)",
+    "claude -p x \"--permission-mode=$(echo bypassPermissions)\"",
+    "f() { claude x\"$1\"; }; f --bare",
 ]
 PASSES = [
     "claude --version",
@@ -72,6 +76,7 @@ PASSES = [
     "P=$(cat brief.md); claude -p \"$P\" --permission-mode plan",
     "a=(-p x --model opus); claude \"${a[@]}\"",
     "claude -p \"$(cat brief.md)\"",
+    "claude -p \"fix $X\" --permission-mode plan",
     "claude -p \"$P\" --settings '{\"model\": \"opus\"}'",
 ]
 

@@ -6002,7 +6002,9 @@ def _egress_fail(tool: str, inp: dict, guards_cfg: dict) -> str:
     if not (isinstance(e, dict) and e.get("on") is True):
         return "open"
     from . import egress
-    if shell_of(tool) in SHELL_TOOLS:
+    if tool == MONITOR_TOOL and inp.get("ws"):   # the address it opens
+        hit = True
+    elif shell_of(tool) in SHELL_TOOLS:
         hit = bool(EGRESS_SENDERS.search(str(inp.get("command") or "")))
     else:
         hit = egress.outbound(tool, egress._globs(e.get("local")))

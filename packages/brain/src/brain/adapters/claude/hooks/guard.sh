@@ -76,7 +76,8 @@ git_folder_near() {
 
 needs_python() {
   [ "$1" = "shell" ] || return 0
-  no_command "$2" && [[ $2 == *'"ws"'* ]] && return 0   # a Monitor that opens an address: the egress guard reads it
+  local ws='"tool_name"[[:space:]]*:[[:space:]]*"Monitor".*"ws"[[:space:]]*:|"ws"[[:space:]]*:.*"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
+  [[ $2 =~ $ws ]] && return 0   # a Monitor that opens an address, whatever else it says: the egress guard reads it
   case "$2" in *'gh '*) return 0 ;; esac
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 kept found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
@@ -173,7 +174,8 @@ needs_python() {
 # address are no shell text. Both keys are read unescaped, so no text inside a string stands for them.
 no_command() {
   local monitor='"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
-  [[ $1 =~ $monitor && $1 != *'"command"'* ]]
+  local command='"command"[[:space:]]*:'
+  [[ $1 =~ $monitor && ! $1 =~ $command ]]
 }
 
 # commits_or_pushes KIND JSON: whether a shell command names git, then commit or push (any case, any path or quote

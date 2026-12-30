@@ -174,8 +174,11 @@ def outbound(tool: str, local: list[str] | tuple = ()) -> bool:
 
 
 def host(url: str) -> str:
-    """The host of ``url`` (a scheme added when it has none), lowercased; '' when it has none."""
+    """The host of ``url`` (a scheme added when it has none), lowercased; '' when it has none, or when a browser would
+    read another one: a backslash is its slash (evil.example\\@localhost), and it drops tabs and line ends."""
     u = url.strip()
+    if re.search(r"[\\\x00-\x20\x7f]", u.partition("?")[0].partition("#")[0]):
+        return ""
     if "://" not in u:
         u = "http://" + u
     try:
