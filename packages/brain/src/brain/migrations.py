@@ -82,6 +82,7 @@ FORMATS: tuple[Format, ...] = (
     Format("memory-sync", "memory-sync/state.json", "memory-sync", 1, "brain.memory.sync_dir"),
     Format("machine", "machine.json", "machine.json", 1, "brain.machine.machine_file"),
     Format("spool", "spool/spool.json", "spool", 1, "brain.spool.index_file"),
+    Format("blob", "blob/blob.json", "blob", 1, "brain.blob.index_file"),
     Format("session-archive", "session-archive/index.json", "session-archive", 1, "brain.sessionarchive.index_file"),
     Format("net", "net/breakers.json", "net", 1, "brain.net.path"),
     Format("outbox", "outbox/queue.json", "outbox", 1, "brain.outbox.path"),

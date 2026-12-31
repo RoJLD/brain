@@ -40,7 +40,7 @@ repo. It refuses, one finding per line, exit code 1:
 - ``copied``: with ``--history``, a passage of a private repo of this machine (brain.privatecopy,
   wi-brain-public-check-host-and-private-text): 8 words of one of its commit subjects, 12 of one of its documents, in
   what the commits read add, in their messages or in the PR's title and body, unless the remote's default branch
-  holds it already. A line that is exactly one the engine writes in every generated README.md or FEATURES.md
+  holds it already, or the default branch of a repo of ``public.published_from`` (a public template). A line that is exactly one the engine writes in every generated README.md or FEATURES.md
   (:func:`generated_lines`) is left out of this check only. The finding names the place and the repo, never the
   passage.
 
@@ -57,7 +57,7 @@ boundary sends to the engine instead (the extraction's dry run: no history, no s
 A green check with ``--history`` writes the stamp ``<BRAIN_HOME>/public-check/<owner>/<repo>/<sha>`` (HEAD's sha, the
 repo's GitHub owner and name): the ``public`` guard (brain.guards) refuses a ``git push`` to a repo of
 ``public.repos`` until every commit it pushes has one. A stamp is a derived file keyed by what it was checked under
-(``v`` 2, ``key``: the engine version, the sha256 of config.json's public deny, allow, patterns and refuse, and
+(``v`` 2, ``key``: the engine version, the sha256 of config.json's public deny, allow, patterns, refuse and published_from, and
 whether gitleaks read the history; wi-brain-public-stamp-binding): the guard refuses one whose key differs from
 now's, and one without a key (0.2.5 and older), naming the fix, « rerun brain check --public --history ». Its
 ``base`` says the range it read, which the merge gate holds against the PR's commits (:func:`base_refusal`,
@@ -144,6 +144,14 @@ def public_repos(cfg: config.Config) -> list[str]:
     return [r for r in repos if isinstance(r, str) and r] if isinstance(repos, list) else []
 
 
+def published_from(cfg: config.Config) -> list[str]:
+    """public.published_from: the public repos whose published text is no copy in another public repo
+    (brain.privatecopy), each once."""
+    pub = cfg.data.get("public") if isinstance(cfg.data.get("public"), dict) else {}
+    names = pub.get("published_from")
+    return list(dict.fromkeys(n for n in names if isinstance(n, str) and n)) if isinstance(names, list) else []
+
+
 def engine_repo(cfg: config.Config) -> str:
     """The public repo the engine side leaves for: config.json engine.repo when it is one of public.repos, else the
     first of them, else ''."""
@@ -194,7 +202,8 @@ def gitleaks_exe() -> str | None:
 
 def rules_hash(cfg: config.Config) -> str:
     """sha256 of the rules a check applies from config.json: public.deny (as brain.config reads it), allow, patterns
-    and refuse, in a canonical form (key order and whitespace do not count)."""
+    and refuse, and published_from when it names a repo (a config without it keeps the hash it had), in a canonical
+    form (key order and whitespace do not count)."""
     pub = cfg.data.get("public") if isinstance(cfg.data.get("public"), dict) else {}
 
     def as_map(key: str) -> dict:
@@ -203,6 +212,8 @@ def rules_hash(cfg: config.Config) -> str:
 
     canon = {"deny": [list(t) for t in config.deny_terms(cfg)], "allow": config.allowed(cfg),
              "patterns": as_map("patterns"), "refuse": as_map("refuse")}
+    if sources := published_from(cfg):
+        canon["published_from"] = sorted(s.lower() for s in sources)
     return hashlib.sha256(json.dumps(canon, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
@@ -244,7 +255,7 @@ def _stamp_refusal(slug: str, sha: str, cfg: config.Config) -> str:
         return (f"was stamped by brain {key.get('engine')}, not this brain {now['engine']} (if a rerun does not clear "
                 "it, the hook and the brain command run different engine copies: brain sync)")
     if key.get("rules") != now["rules"]:
-        return ("was stamped under other rules (config.json public.deny, allow, patterns or refuse changed since, or "
+        return ("was stamped under other rules (config.json public.deny, allow, patterns, refuse or published_from changed since, or "
                 "the scope tree that public.deny_from_tree reads, or a registry public.derive reads: a new machine, "
                 "project, person, spec or module)")
     if key.get("gitleaks") is not now["gitleaks"]:
@@ -572,7 +583,9 @@ def copied(found: list[privatecopy.Passage], r: Rules, cfg: config.Config, slug:
                           "config.json public.public_names when it is public") from exc
     note = (f"private repos compared: {done.repos}" + (f" ({done.absent} of the registry not on this machine: not "
                                                         "compared)" if done.absent else "")
-            + (f" ({done.no_git} folder(s) in no git checkout: not compared)" if done.no_git else "")) if kept else ""
+            + (f" ({done.no_git} folder(s) in no git checkout: not compared)" if done.no_git else "")
+            + (f"; public.published_from not read, its text counts as private: {', '.join(done.unread)} (in public.repos, "
+               "a checkout the registry names, its default branch fetched?)" if done.unread else "")) if kept else ""
     return [Finding("copied", c.path, c.line, c.what, c.commit) for c in done.copies], note
 
 

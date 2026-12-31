@@ -98,6 +98,7 @@ SCHEMAS = {
     "readme": (f"{SRC}/schemas/readme.schema.json",),   # a repo's readme.yaml (brain.readme)
     "modules": (f"{SRC}/schemas/modules.schema.json",),   # an entry of a store's modules.yaml (brain.modulemap)
     "loops": (f"{SRC}/schemas/loops.schema.json",),   # a brain's loops.yaml (brain.loops)
+    "shift": (f"{SRC}/schemas/shift.schema.json",),   # a shift's data, in or beside its sheet (brain.shiftsheet)
     "owner-card": (f"{SRC}/schemas/owner-card.schema.json",),   # the owner's card, notes/owner/card.yaml (brain.owner)
     "owner-dossier": (f"{SRC}/schemas/owner-dossier.schema.json",),   # a section of their dossier (brain.owner)
     "standards": (f"{SRC}/schemas/standards.schema.json",),   # a standards catalog (brain.standards)
@@ -117,6 +118,8 @@ SCHEMAS = {
     "brain-api": (f"{SRC}/schemas/brain-api.schema.json",),   # an answer of brain serve (brain.readapi)
     # what a lifecycle verb prints, brain release verify --json (brain.lifecycle)
     "lifecycle-report": (f"{SRC}/schemas/lifecycle-report.schema.json",),
+    "machines": (f"{SRC}/schemas/machines.schema.json",),   # what brain machines --json prints (brain.machines)
+    "stack-health": (f"{SRC}/schemas/stack-health.schema.json",),   # what brain health --json prints (brain.stacks)
     # the workspace document, brain workspace explain --json and its cache (brain.workspace)
     "workspace": (f"{SRC}/schemas/workspace.schema.json",),
     "packs": (f"{SRC}/templates/generic/packs.yaml",),

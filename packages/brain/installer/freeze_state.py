@@ -33,7 +33,7 @@ AT, LATER = "2026-01-05T09:00:00Z", "2026-01-05T10:00:00Z"
 HOST, REPO = "host-a", "/srv/ada/brain"
 SESSION = "11111111-2222-4333-8444-555555555555"
 APP_ID = "local_11111111-2222-4333-8444-666666666666"
-SHA, KEY_A, KEY_B = "0123456789abcdef" * 4, "aaaa1111bbbb2222", "cccc3333dddd4444"   # invented
+SHA, KEY_A, KEY_B = "0123456789abcdef" * 4, "aaaa1111bbbb2222", "cccc3333dddd4444"   # invented, gitleaks:allow
 SEALED = "sessions/sessions-20260105T090000Z.tar.gz.age"
 
 
@@ -97,6 +97,15 @@ def spool() -> None:
                              "files": 3, "recipients": [KEY_A, KEY_B], "at": AT, "sent": ""}
     data["stores"]["sessions"] = {"at": AT, "fingerprint": SHA, "recipients": [KEY_A, KEY_B], "file": SEALED}
     m._save(st, data)
+
+
+def blob() -> None:
+    from brain import blob as m
+    m._record(lambda data: (
+        data["objects"].update({f"videos/{SHA}": {
+            "name": "first-film.mp4", "size": 4096, "remote": "nas", "at": AT, "sealed_sha256": SHA[::-1],
+            "bytes": 4352, "scan": {"verdict": "unscanned", "why": "a binary file"}, "sent": LATER}}),
+        data["remotes"].update({"nas": {"path": "/srv/ada/blobs", "at": LATER}})))
 
 
 def session_archive() -> None:
@@ -166,7 +175,8 @@ WRITERS = {   # brain.migrations.FORMATS' id: (the file under $BRAIN_HOME, its w
     "vault": ("vault/state.json", vault), "vault-device": ("vault/device.json", vault_device),
     "usage": ("usage/sessions.json", usage), "cockpit": ("tui.json", cockpit),
     "memory-sync": ("memory-sync/state.json", memory_sync), "machine": ("machine.json", machine),
-    "spool": ("spool/spool.json", spool), "session-archive": ("session-archive/index.json", session_archive),
+    "spool": ("spool/spool.json", spool), "blob": ("blob/blob.json", blob),
+    "session-archive": ("session-archive/index.json", session_archive),
     "net": ("net/breakers.json", net), "outbox": ("outbox/queue.json", outbox), "ship": ("ship/queue.json", ship),
     "claims": ("claims/held.json", claims), "night": ("night/queue.json", night),
     "successions": ("handover/successions.json", successions), "pushback": ("owner/pushback.json", pushback)}

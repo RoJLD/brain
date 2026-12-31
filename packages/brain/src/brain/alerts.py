@@ -122,6 +122,7 @@ import re
 import socket
 import stat
 import subprocess
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -946,23 +947,38 @@ def _engine_hooks() -> set[str]:
     return {p.stem for p in (Path(__file__).resolve().parent / "adapters" / "claude" / "hooks").glob("*.sh")}
 
 
-def hook_timeout_alerts(cfg: Config, now: datetime, gaps: Gaps | None = None) -> list[Alert]:
-    """The engine's hooks Claude Code killed at their timeout in the last ERROR_HOURS (wi-brain-hook-timeout-trace):
-    a killed hook writes no exec event, but the harness records each kill in the session's transcript, a
-    ``hook_cancelled`` attachment with ``timedOut``, the command, its duration and the timeout. Read at zero token
-    from the transcripts (brain.paths.projects_dir(), the subagents' included) written in the window, only the lines
-    that hold that attachment parsed. Key ``hook-timeout:<script>[-<argument>]``, at level error for a guard and for
-    inject-rules (an unchecked call, a session without the rules), warn otherwise; ``levels: engine:`` sets both.
-    A hook in exec form (the locked floor's managed settings, brain.floorlock) is recorded as ``command hook <n>``,
-    without its script: key ``hook-timeout:exec-<event>-<tool>-<timeout>s``, at level error for a 30 s timeout
-    (every guard's and the rules', TIMEOUT_EXEC_ERROR_S), warn otherwise."""
-    since = now - timedelta(hours=ERROR_HOURS)
+# What one pass over several projects (run) has read once for all of them; None outside a pass. It lives as long as
+# the pass and no longer: never in a file, never from one pass to the next of a process that stays.
+_PASS: dict | None = None
+
+
+@contextmanager
+def one_pass():
+    """One pass over several projects: a reading that is the same for each of them is made once (the transcripts'
+    killed hooks). Left as it was at the end, whatever happened."""
+    global _PASS
+    before, _PASS = _PASS, {}
+    try:
+        yield
+    finally:
+        _PASS = before
+
+
+def _killed_hooks(since: datetime) -> tuple[list[tuple[tuple[str, str], datetime, float, int]], list[str]]:
+    """(each of the engine's hooks killed at its timeout that the transcripts written since ``since`` hold, in the
+    files' order: its key, when, how long it ran in seconds, its timeout in seconds; why a part was not read).
+    Inside :func:`one_pass` the transcripts are listed and read by the first project that asks, and the others get the
+    same answer: a later project's window starts a little later, which only leaves entries out, so it filters what the
+    first one read. A kill written after that reading is seen by the next pass."""
+    if _PASS is not None and "killed_hooks" in _PASS:
+        return _PASS["killed_hooks"]
     root, mine = paths.projects_dir(), _engine_hooks()
-    seen: dict[tuple[str, str], list] = {}
+    kills: list[tuple[tuple[str, str], datetime, float, int]] = []
+    why: list[str] = []
     files = []
     listed, unread = _jsonl(root)
-    if unread and unread != [f"{root.as_posix()} not found"] and gaps is not None:
-        gaps.add("engine", f"the transcripts: {unread[0]}", lambda key, was: key.startswith("hook-timeout:"))
+    if unread and unread != [f"{root.as_posix()} not found"]:
+        why.append(f"the transcripts: {unread[0]}")
     for f in listed:
         try:
             if f.stat().st_mtime >= since.timestamp():
@@ -975,9 +991,7 @@ def hook_timeout_alerts(cfg: Config, now: datetime, gaps: Gaps | None = None) ->
         except FileNotFoundError:   # gone since the listing
             continue
         except OSError as exc:
-            if gaps is not None:
-                gaps.add("engine", f"a transcript: {type(exc).__name__}",
-                         lambda key, was: key.startswith("hook-timeout:"))
+            why.append(f"a transcript: {type(exc).__name__}")
             continue
         at = data.find(CANCELLED)
         while at >= 0:
@@ -990,7 +1004,7 @@ def hook_timeout_alerts(cfg: Config, now: datetime, gaps: Gaps | None = None) ->
                 continue
             att = line.get("attachment") if isinstance(line, dict) else None
             when = _ts(line.get("timestamp")) if isinstance(att, dict) and att.get("timedOut") is True else None
-            if not when or not since <= when <= now:
+            if not when:
                 continue
             command, limit = str(att.get("command") or ""), int(att.get("timeoutMs") or 0) // 1000
             m = HOOK_SCRIPT.search(command)
@@ -1001,12 +1015,37 @@ def hook_timeout_alerts(cfg: Config, now: datetime, gaps: Gaps | None = None) ->
                 key = ("exec", f"{hook}-{limit}s")
             else:
                 continue
-            row = seen.setdefault(key, [0, when, when, 0.0, limit])
-            row[0] += 1
-            row[1] = min(row[1], when)
-            if when >= row[2]:   # the limit of the latest kill
-                row[2], row[4] = when, limit or row[4]
-            row[3] = max(row[3], float(att.get("durationMs") or 0) / 1000)
+            kills.append((key, when, float(att.get("durationMs") or 0) / 1000, limit))
+    if _PASS is not None:
+        _PASS["killed_hooks"] = (kills, why)
+    return kills, why
+
+
+def hook_timeout_alerts(cfg: Config, now: datetime, gaps: Gaps | None = None) -> list[Alert]:
+    """The engine's hooks Claude Code killed at their timeout in the last ERROR_HOURS (wi-brain-hook-timeout-trace):
+    a killed hook writes no exec event, but the harness records each kill in the session's transcript, a
+    ``hook_cancelled`` attachment with ``timedOut``, the command, its duration and the timeout. Read at zero token
+    from the transcripts (brain.paths.projects_dir(), the subagents' included) written in the window, only the lines
+    that hold that attachment parsed. Key ``hook-timeout:<script>[-<argument>]``, at level error for a guard and for
+    inject-rules (an unchecked call, a session without the rules), warn otherwise; ``levels: engine:`` sets both.
+    A hook in exec form (the locked floor's managed settings, brain.floorlock) is recorded as ``command hook <n>``,
+    without its script: key ``hook-timeout:exec-<event>-<tool>-<timeout>s``, at level error for a 30 s timeout
+    (every guard's and the rules', TIMEOUT_EXEC_ERROR_S), warn otherwise."""
+    since = now - timedelta(hours=ERROR_HOURS)
+    kills, unread = _killed_hooks(since)
+    if gaps is not None:   # said to each project that carries them, whoever read the transcripts
+        for why in unread:
+            gaps.add("engine", why, lambda key, was: key.startswith("hook-timeout:"))
+    seen: dict[tuple[str, str], list] = {}
+    for key, when, lasted, limit in kills:
+        if not since <= when <= now:
+            continue
+        row = seen.setdefault(key, [0, when, when, 0.0, limit])
+        row[0] += 1
+        row[1] = min(row[1], when)
+        if when >= row[2]:   # the limit of the latest kill
+            row[2], row[4] = when, limit or row[4]
+        row[3] = max(row[3], lasted)
     out = []
     for (script, arg), (n, first, last, longest, limit) in sorted(seen.items()):
         name = f"{script} {arg}".strip()
@@ -1649,19 +1688,21 @@ def run(projs: list[projects.Project], *, quick: bool = False, root: Path | None
     scope = None if quick else checkouts(root)   # each main checkout read once, carried by one project
     free, unread = ({}, "") if quick else ready_read(root, _now())   # every store of the registry read once
     out = []
-    for p in projs:
-        d = {"project": p.name, "found": True}
-        try:
-            d["found"] = _there(p.root) and p.root.is_dir()   # raises when no one can tell
-            if d["found"]:
-                measured = {} if quick else {"audit": status.audit_of(p), **status.probed(p, stack_reg, index, scope),
-                                             "premises": premise_rows(p), "ready": free.get(p.name) or [],
-                                             "failed": {"ready": unread}}
-                d.update(status.alerts_of(p, measured, stack_reg, sched, last))
-        except Exception as exc:  # noqa: BLE001 - a disk that fails under one project's reading, say
-            _log_error(f"alerts {p.name}", exc)
-            d["error"] = f"not read ({type(exc).__name__}: {exc}); its open alerts are as the last pass left them"
-        out.append(d)
+    with one_pass():   # what is the same for every project is read once, and forgotten when the pass ends
+        for p in projs:
+            d = {"project": p.name, "found": True}
+            try:
+                d["found"] = _there(p.root) and p.root.is_dir()   # raises when no one can tell
+                if d["found"]:
+                    measured = {} if quick else {"audit": status.audit_of(p),
+                                                 **status.probed(p, stack_reg, index, scope),
+                                                 "premises": premise_rows(p), "ready": free.get(p.name) or [],
+                                                 "failed": {"ready": unread}}
+                    d.update(status.alerts_of(p, measured, stack_reg, sched, last))
+            except Exception as exc:  # noqa: BLE001 - a disk that fails under one project's reading, say
+                _log_error(f"alerts {p.name}", exc)
+                d["error"] = f"not read ({type(exc).__name__}: {exc}); its open alerts are as the last pass left them"
+            out.append(d)
     return {"projects": out, "quick": quick}
 
 

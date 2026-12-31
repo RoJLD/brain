@@ -58,8 +58,26 @@ drop_discards() {
   while ((left-- > 0)) && [[ $kept =~ $discard ]]; do kept=${kept/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[2]}"}; done
 }
 
+# git_folder_near READS JSON HOME: whether the git commands needs_python takes out of the text (READS, each whole) run
+# in the brain's home: their -C folders, as written and with their variables (PowerShell's env: form too) replaced by the
+# hook's own environment, or the call's working folder, name .brain, HOME (BRAIN_HOME's own name), BRAIN_HOME or ipc.
+# In any case: the caller sets nocasematch.
+git_folder_near() {
+  local all=$1 left=64 value cwd='"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  local variable='\$(env:|\{)?([A-Za-z_][A-Za-z0-9_]*)\}?' edge='(^|[^A-Za-z0-9_.-])' end='([^A-Za-z0-9_-]|$)'
+  while ((left-- > 0)) && [[ $all =~ $variable ]]; do
+    value=${BASH_REMATCH[2]}
+    all=${all/"${BASH_REMATCH[0]}"/"${!value:-}"}
+  done
+  all="$1 $all"
+  [[ $2 =~ $cwd ]] && all+=" ${BASH_REMATCH[1]}"
+  [[ $all == *brain_home* || $all =~ $edge(\.brain|ipc)$end ]] || [[ -n $3 && $all =~ $edge"$3"$end ]]
+}
+
 needs_python() {
   [ "$1" = "shell" ] || return 0
+  local ws='"tool_name"[[:space:]]*:[[:space:]]*"Monitor".*"ws"[[:space:]]*:|"ws"[[:space:]]*:.*"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
+  [[ $2 =~ $ws ]] && return 0   # a Monitor that opens an address, whatever else it says: the egress guard reads it
   case "$2" in *'gh '*) return 0 ;; esac
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 kept found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
@@ -70,9 +88,10 @@ needs_python() {
   local gitread='(^|[^A-Za-z0-9_.-]|\\[nrt])git(\.exe)?[[:space:]]+((-C[[:space:]]+([A-Za-z0-9_./:~+=-]|\\\\[A-Za-z0-9_.-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})+|--no-pager|-P)[[:space:]]+)*(status|log|diff|show|rev-parse|ls-files|ls-tree|blame|describe|shortlog|rev-list|merge-base|cat-file|name-rev|grep|check-ignore|count-objects|var|version|whatchanged|show-ref|for-each-ref)([^A-Za-z0-9_-])'
   local rest="$text " reads='' left=64
   while ((left-- > 0)) && [[ $rest =~ $gitread ]]; do
+    reads+="${BASH_REMATCH[0]} "
     rest=${rest/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} ${BASH_REMATCH[7]}"}
-    reads=1
   done
+  rest=${rest% }   # the added space, taken back: the checks below read the end of the text
   case "$rest" in *git*) return 0 ;; esac
   [[ -n $reads && $rest =~ --output|--open-files-in-pager|[[:space:]]-O ]] && return 0
   proof_near "$2" && return 0   # its folder (cwd) is read too: Python, whatever its program is
@@ -109,8 +128,8 @@ needs_python() {
   # third-party guard's claude plugin and skills add (_kit_command; its downloaders and shells are in the lists
   # already): claude or skills, then plugin or add as a later word, whatever comes between (a quote after a quoted claude.exe, global
   # options such as --model opus, a line continuation), and a claude command with an option, or a variable beside it,
-  # that starts a session with fewer guards (brain/sessionflags.py), whatever text comes between: a prompt may hold a
-  # separator.
+  # that starts a session with fewer guards (brain/sessionflags.py), whatever text comes between, the option before it
+  # or after: a prompt may hold a separator, and a variable the option.
   # One subject per line, each ending in its |, here and in the lists like it: a new word or gesture is a line of its
   # own, so that two pull requests that add one seldom write the same line.
   local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|'
@@ -147,6 +166,7 @@ needs_python() {
   owner_power+='schedule[^|;&]*install([^A-Za-z0-9_-]|$)|'
   owner_power+='night[^|;&]*run([^A-Za-z0-9_-]|$)|'
   owner_power+='vault[^|;&]*(open|drill|device|reseal)([^A-Za-z0-9_-]|$)|'
+  owner_power+='blob[^|;&]*get([^A-Za-z0-9_-]|$)|'
   owner_power+='secrets[^|;&]*(env|import|reseal)([^A-Za-z0-9_-]|$)|'
   owner_power+='queue[^|;&]*apply([^A-Za-z0-9_-]|$)|'
   owner_power+='release[^|;&]*(tag|apply)([^A-Za-z0-9_-]|$)|'
@@ -155,8 +175,10 @@ needs_python() {
   owner_power+='(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?[^|;&]*[^A-Za-z0-9_-](update|uninstall)([^A-Za-z0-9_-]|$)|'
   owner_power+='brain[^|;&]*[^A-Za-z0-9_-]launch([^A-Za-z0-9_-][^|;&]*)?--a|'
   owner_power+='(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?([[:space:]]|\\[nrt])[^|;&]*[$`%@]|'
-  owner_power+='[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|night|vault|secrets|queue|handover|update|uninstall|launch|ipc|release|task|owner)([^A-Za-z0-9_-]|$)|'
+  owner_power+='[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|night|vault|blob|secrets|queue|handover|update|uninstall|launch|ipc|release|task|owner)([^A-Za-z0-9_-]|$)|'
   owner_power+='claude.*--(allow-)?(dangerously|permission-mode|setting|safe-mode|bare|restricted)|'
+  owner_power+='--(allow-)?(dangerously|permission-mode|setting|safe-mode|bare|restricted).*claude|'
+  owner_power+="$before"'claude(-code(@[^[:space:]"\\]*)?)?(\.(exe|cmd|ps1))?(\\"|'"'"')?([[:space:]]|\\[nrt])(.*[^\\])?[$`%@]|'
   owner_power+='claude_code_(simple|safe_mode|restricted)|'
   owner_power+='dangerously_skip_permissions|'
   owner_power+='claude_config_dir|'
@@ -184,6 +206,7 @@ needs_python() {
   [[ $rest =~ $token_home || $rest == *brain_home* || $rest == *brain_ipc_token_file* ]] && named=1
   [[ -n $tokfile && $rest == *"$tokfile"* ]] && named=1
   [[ -n $homename && ( $rest == *[\\/]"$homename"[\\/\"]* || $rest == *[\\/]"$homename" ) ]] && named=1
+  [[ -n $reads && -z $named ]] && git_folder_near "$reads" "$2" "$homename" && named=1
   shopt -u nocasematch
   [ -n "$named" ] && [ -n "$(floor_setting "$(brain_config "${root:-}")" refuse_token_read guards)" ] && return 0
   # plain: the text with its quotes (JSON's \" too), escaping backslashes and PowerShell backticks dropped (b\rain,
@@ -226,7 +249,8 @@ needs_python() {
 # address are no shell text. Both keys are read unescaped, so no text inside a string stands for them.
 no_command() {
   local monitor='"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
-  [[ $1 =~ $monitor && $1 != *'"command"'* ]]
+  local command='"command"[[:space:]]*:'
+  [[ $1 =~ $monitor && ! $1 =~ $command ]]
 }
 
 # commits_or_pushes KIND JSON: whether a shell command names git, then commit or push (any case, any path or quote
@@ -291,6 +315,7 @@ owner_gesture() {
   always+="brain$s[^A-Za-z0-9_-]launch$s[[:space:]]--a|"
   always+="otel-headers|"
   always+="vault$s[^A-Za-z0-9_-](open|drill)$e|"
+  always+="blob$s[^A-Za-z0-9_-]get$e|"
   always+="vault$s[^A-Za-z0-9_-]reseal$s[[:space:]]--(a|i)|"
   always+="secrets$s[^A-Za-z0-9_-](env|import)$e|"
   always+="secrets$s[^A-Za-z0-9_-]reseal$s[[:space:]]--a|"
@@ -438,7 +463,7 @@ read_until() {
 
 # run_guard KIND: guard.py on the hook's JSON ($input), its output printed and its status returned; stopped at the
 # backstop: BRAIN_GUARD_KILL_S (28) seconds after this script's first line, under
-# hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 27 s), for
+# hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 24 s), for
 # what the Python cannot bound (its start, its imports, a stuck process). Then a complete line the Python wrote stands
 # (its own out-of-time decision), else out_of_time decides; timed_out is set either way and the status is 0. The
 # Python runs in a process substitution read with read -t, builtins otherwise (~15 ms over a plain run on Windows).

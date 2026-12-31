@@ -333,8 +333,8 @@ def test_an_old_copy_is_kept_when_the_new_one_does_not_open(lab, brain_home, tmp
     before = sealed_now(lab, brain_home)
     real = vault.Age.encrypt
 
-    def spoiled(self, keys, *args, stdin=None):
-        real(self, keys, *args, stdin=stdin)
+    def spoiled(self, keys, *args, **kw):
+        real(self, keys, *args, **kw)
         out = Path(args[args.index("-o") + 1])
         if out.name.endswith(".age.part"):
             out.write_bytes(out.read_bytes().split(b"\n--\n")[0] + b"\n--\nd3Jvbmc=")
