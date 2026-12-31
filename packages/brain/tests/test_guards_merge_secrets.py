@@ -303,3 +303,32 @@ def test_only_so_many_files_are_read(repo, monkeypatch):
     merge(repo, main={f"s{i}.py": STATE for i in range(4)})
     resolve(repo)
     assert guards.commit_secrets(str(repo), [], False) == ["s2.py:2 (assignment)", "s3.py:2 (assignment)"]
+
+
+# --- what git SUB --continue records ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("command", ["git merge --continue", "git merge --cont", "git add -A && git merge --continue"])
+def test_a_merge_continue_is_read_as_its_commit(repo, scan, command):
+    """The merged branch's own lines pass, the session's do not."""
+    merge(repo)
+    resolve(repo)
+    assert bash(repo, command) is None
+    resolve(repo, {"mine.py": f'state_token = "{REAL}"\n'})
+    reason = bash(repo, command) or ""
+    assert "git merge --continue refused: mine.py:1 (" in reason and REAL not in reason, reason or "it passed"
+
+
+@pytest.mark.parametrize("command", ["git rebase --continue", "git cherry-pick --continue", "git revert --continue",
+                                     "git am --continue", "git am --resolved", "git am -r", "git rebase --con"])
+def test_the_other_continues_are_read_too(repo, scan, command):
+    write(repo, {"mine.py": f'state_token = "{REAL}"\n'})
+    run_git(repo, "add", "-A")
+    reason = bash(repo, command) or ""
+    assert "--continue refused: mine.py:1 (" in reason and REAL not in reason, reason or "it passed"
+
+
+def test_an_abort_or_a_skip_is_not_read(repo, scan):
+    write(repo, {"mine.py": f'state_token = "{REAL}"\n'})
+    run_git(repo, "add", "-A")
+    for command in ("git merge --abort", "git rebase --skip", "git am --abort", "git rebase --edit-todo"):
+        assert bash(repo, command) is None, command

@@ -1105,7 +1105,8 @@ so the guard fails closed. Override, the owner's: `BRAIN_GUARD_ALLOW=markers`.
 
 ## Secrets in a merge
 
-The secrets guard (check `secrets`) reads what a `git commit` records against `HEAD`. During a merge that is also every
+The secrets guard (check `secrets`) reads what a `git commit`, or `git merge|rebase|cherry-pick|revert|am
+--continue` (`git am -r` too), records against `HEAD`. During a merge that is also every
 line of the merged branch, so a false positive already published on `main` refused the commit of each conflicted merge
 of `main` into an older branch, for a line the session never wrote (a merge without conflict commits by itself and
 meets no guard). While a merge is in progress (`MERGE_HEAD`), a finding is now dropped when a merged branch already
