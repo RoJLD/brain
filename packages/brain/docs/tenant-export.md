@@ -8,7 +8,7 @@ A tenant is another brain, with its own root, registry and keys. The operator th
 written by the tenant's brain. This page is the contract of that file, so that either side can be replaced: another
 writer in the tenant's instance, another console at the operator's.
 
-**What exists today.** The format and its schema. The engine has neither the writer (`brain tenant export`) nor the
+**What exists today.** The format and its schema. The engine has neither the writer (a command that exports a tenant) nor the
 reader yet: `brain status --all` says whether the declared file is there and when it was last written, without opening
 it.
 
