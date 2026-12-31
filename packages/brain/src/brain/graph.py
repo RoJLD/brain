@@ -87,6 +87,62 @@ def load_yaml_all(text: str) -> list:
     return list(y.load_all(text, Loader=yamlio.LOADER))
 
 
+class Written(float):
+    """A number with a point, and the text its file writes it by: the version 24.10 is not 24.1."""
+    written = ""
+
+
+class WrittenInt(int):
+    """A whole number, and the text its file writes it by: 010 is not 8, nor 24:04 1444."""
+    written = ""
+
+
+def load_yaml_written(text: str):
+    """The data of a YAML text as :func:`load_yaml` gives it, but as the file writes it where YAML would read more
+    into it: a number keeps its text (:class:`Written`, :class:`WrittenInt`), and a key is its text (``no``, ``~`` and
+    ``24.10`` are names, not a boolean, nothing and 24.1)."""
+    y = _yaml()
+    from research_graph import yamlio
+    text_tag, merge_tag = "tag:yaml.org,2002:str", "tag:yaml.org,2002:merge"
+
+    class Loader(yamlio.LOADER):
+        def flatten_mapping(self, node):
+            """The merges, resolved here and not by PyYAML, whose versions differ (6.0.4 lets the last of a list win,
+            6.0.5 reads one ``<<`` of two): the mapping's own keys win, then the first of a list, as YAML says, and
+            the later of two ``<<``."""
+            merges = [v for k, v in node.value if k.tag == merge_tag]
+            if merges:
+                own, kept = [(k, v) for k, v in node.value if k.tag != merge_tag], {}
+                node.value = own   # before the others are read: a mapping may merge itself
+                every = [x for v in reversed(merges) for x in (v.value if isinstance(v, y.SequenceNode) else [v])]
+                for one in reversed(every):   # the one that wins is written last
+                    if not isinstance(one, y.MappingNode):
+                        raise y.constructor.ConstructorError("while constructing a mapping", node.start_mark,
+                                                             f"expected a mapping for merging, but found {one.id}",
+                                                             one.start_mark)
+                    self.flatten_mapping(one)
+                    kept.update({k.value if isinstance(k, y.ScalarNode) else id(k): (k, v) for k, v in one.value})
+                node.value = [*kept.values(), *own]
+            super().flatten_mapping(node)
+
+        def construct_mapping(self, node, deep=False):
+            if isinstance(node, y.MappingNode):
+                self.flatten_mapping(node)   # the merges first: << is no name
+                node.value = [(y.ScalarNode(text_tag, k.value, k.start_mark, k.end_mark)
+                               if isinstance(k, y.ScalarNode) else k, v) for k, v in node.value]
+            return super().construct_mapping(node, deep=deep)
+
+    def keep(kind, read):
+        def number(loader, node):
+            out = kind(getattr(loader, read)(node))
+            out.written = node.value
+            return out
+        return number
+    Loader.add_constructor("tag:yaml.org,2002:float", keep(Written, "construct_yaml_float"))
+    Loader.add_constructor("tag:yaml.org,2002:int", keep(WrittenInt, "construct_yaml_int"))
+    return y.load(text, Loader=Loader)
+
+
 def repeated_keys(text: str) -> list[str]:
     """The keys a YAML text writes twice in one mapping, quoted or not, each with its path (``shop.parent``): a load
     keeps the last one in silence, or the readers, who take a key's text, do (7 and '7')."""

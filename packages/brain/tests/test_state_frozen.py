@@ -40,7 +40,7 @@ from brain import (
 STATE = Path(__file__).parent / "fixtures" / "state"
 FROZEN = sorted(STATE.glob("*/v*/*.json"))
 REGISTERED = [f for f in migrations.FORMATS if not f.repo]
-SHA, KEY_A, KEY_B = "0123456789abcdef" * 4, "aaaa1111bbbb2222", "cccc3333dddd4444"
+SHA, KEY_A, KEY_B = "0123456789abcdef" * 4, "aaaa1111bbbb2222", "cccc3333dddd4444"   # invented, gitleaks:allow
 SEALED = "sessions/sessions-20260105T090000Z.tar.gz.age"
 
 
