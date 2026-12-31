@@ -461,7 +461,8 @@ def test_the_installer_s_proof_step_shows_the_verify_and_never_fails_on_it(tmp_p
     calls = tmp_path / "calls.txt"
     if sys.platform == "win32":
         fake = tmp_path / "python.cmd"
-        fake.write_text(f"@echo off\r\necho %*>\"{calls}\"\r\necho {said} 1>&2\r\nexit /b {code}\r\n", encoding="ascii")
+        fake.write_text(f"@echo off\r\necho %*>\"{calls}\"\r\necho {said} 1>&2\r\nexit /b {code}\r\n", encoding="ascii",
+                        newline="")
     else:
         fake = tmp_path / "python"
         fake.write_text(f"#!/bin/sh\necho \"$@\" > '{calls}'\necho \"{said}\" >&2\nexit {code}\n", encoding="utf-8")

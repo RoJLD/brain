@@ -1,0 +1,26 @@
+tree a89a5c1de13c4f9b96d64c69a96c79f0a9a1771d
+parent 654611b1abee67d19c17df52ec2ee8219645823e
+parent ce99097a1b680e4801dfc4890a3f61dc0d72a7fb
+author Robin DENIS <78423680+RoJLD@users.noreply.github.com> 1798036054 +0100
+committer GitHub <noreply@github.com> 1798036054 +0100
+gpgsig -----BEGIN PGP SIGNATURE-----
+ 
+ wsFcBAABCAAQBQJrK9pWCRC1aQ7uu5UhlAAAJ+0QAIRLUJ6NDWlX+aTiobDO4UC6
+ 7rEiqX/X7Qmc4JyKT7y+91GSso++z+9c/vxBf7ekC6PnDkVF5Kv4lBUQrVeKCLUt
+ SVkDZQ3SDCxmm5ZVCAU5hrTHfGNugMjQI2AXMIQEF3qOgljPIo7DZJdEEQepkCiR
+ jutRQFXh4DYR2OBLe0ZZvj4A92wnU8U9jaDQn2aoLlAT83bScQzxd0zG8fOwLBil
+ PNPYuAy/MWyf18oNenNAYx7JQi8YaEts9qDrGW6+EVG7rrnNfPVrsIsu1NuAawRN
+ uPreBiUk9IJEDGMjaH/u5WAL/3G/0dp7NCEgcM7MxXvU5zS9A3jo99dVlnvpXptH
+ DGQni9XacwNTng/ec+8w6fpzBUy3dDzNooNJJCV/hU6qgUaPQIbNy63ISRenDuyb
+ 00DUi47MzpVz5i87x/DJcesWWja5I42poLEKQUGitHuQkr0u6jbyvQ4ubRWLPIj/
+ rx4asGsnW35WfRl7vfsm25mCKSVk4h3aha6g563OPBmdjPVFhu+4hxIhoGZu0aOs
+ B2jfbmubdpPZinOLPXsInhLCcaeevLqDvZ7I3C1RkCFp86qH+RBLss+Jflrf5Zxs
+ 2pIudCJdE67r6CsOh12W0j+0SVvMzvLgzfN9Dni0ODki7gIuYYQXAg9a8+j7sDvl
+ 2dIQxrRxzVhMSZ9yYyju
+ =6NDk
+ -----END PGP SIGNATURE-----
+ 
+
+Merge pull request #507 from RoJLD/chore/release-0.12.1
+
+Release 0.12.1: wave s17, Linux servers without a desktop, a merger per repo, brain next --all, claims that stop double work, post-quantum reseal

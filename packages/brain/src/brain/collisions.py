@@ -9,12 +9,18 @@ worktree its uncommitted changes too (``git status --porcelain``, untracked file
 when it is on another branch or has uncommitted changes. The session of a worktree is the desktop app's
 (brain.tidy's reading of its leases and session files): live, archived, gone or unknown. A file the merge driver
 resolves (``git check-attr merge`` says ``brain``: the views, the logs, the graph's YAML) is listed apart and never
-counts as a collision: two branches meet there at no cost (wi-brain-generated-merge).
+counts as a collision: two branches meet there at no cost (wi-brain-generated-merge). In a repo whose git config
+defines no such driver, git merges these files as text: they count as any other. A renamed file counts by both its
+names, since a branch that edits it under the old one meets the rename.
 
 **Stale branches.** A branch or worktree idle :data:`STALE_DAYS` days (no commit on its tip, no uncommitted file
 written since) with no live session behind it is stale: it is hidden from the collisions, the overlaps and the items'
 waits behind one count (``brain collisions --stale`` shows it again; ``brain tidy --app`` proposes the removals). A
 live session keeps its branch shown however old it is.
+
+**The projects the store hosts** (``backlog:`` in the registry, brain.hosted): their repos' branches are read too, since
+they deliver this store's items. One meets an item by a CodeRef of its repo, or by its name; by a file the item only
+names (``cli.py``), when the item is of that project's slice.
 
 **What an item will touch** (its predicted surface), from the graph:
 
@@ -41,7 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import projects, resume, tidy
+from . import hosted, mergedriver, paths, projects, resume, tidy
 
 FILE_NAME = re.compile(r"(?<![\w/.-])((?:\w[\w.-]*/)*\w[\w-]*\.(?:py|md|ps1|psm1|sh|ya?ml|json|jsonl|toml|txt|ts|js|cfg|ini))"
                        r"(?![\w-])")
@@ -123,13 +129,15 @@ def _lines(repo, *args: str) -> list[str]:
     return [x for x in tidy._out(repo, *args).splitlines() if x.strip()]
 
 
+def _changed(repo, base: str, tip: str) -> list[str]:
+    """The files ``tip`` changes since its merge base with ``base``, a renamed one by both its names."""
+    return [x for x in tidy._out(repo, "diff", "--name-only", "--no-renames", "-z", f"{base}...{tip}").split("\0") if x]
+
+
 def _status_paths(worktree: str) -> list[str]:
-    out = []
-    for line in tidy._out(worktree, "status", "--porcelain", "--untracked-files=all").splitlines():
-        if len(line) > 3:
-            path = line[3:].split(" -> ")[-1].strip().strip('"')
-            out.append(path)
-    return out
+    """The uncommitted files of a worktree, a renamed one by both its names."""
+    rows = tidy._out(worktree, "status", "--porcelain", "--no-renames", "-z", "--untracked-files=all").split("\0")
+    return [x[3:] for x in rows if len(x) > 3]
 
 
 def _tip_time(repo, ref: str) -> float:
@@ -162,20 +170,17 @@ def mark_stale(branches: list[Branch], now: float, days: int = STALE_DAYS) -> li
 
 
 def _driver_paths(repo, paths: list[str]) -> set[str]:
-    """The paths whose merge attribute is the brain driver's."""
-    if not paths:
+    """The paths whose merge attribute is the brain driver's; none where the repo's git config defines no such driver
+    (git then merges them as text, whatever the attribute says)."""
+    if not paths or not tidy._out(repo, "config", "--get", f"merge.{mergedriver.NAME}.driver").strip():
         return set()
     try:
-        r = subprocess.run(["git", "-C", str(repo), "check-attr", "--stdin", "merge"],  # bytes: LF on Windows too
-                           input="".join(f"{x}\n" for x in paths).encode("utf-8"), capture_output=True, timeout=60)
+        r = subprocess.run(["git", "-C", str(repo), "check-attr", "-z", "--stdin", "merge"],
+                           input="".join(f"{x}\0" for x in paths).encode("utf-8"), capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return set()
-    out = set()
-    for line in r.stdout.decode("utf-8", "replace").splitlines():
-        path, _, rest = line.rpartition(": merge: ")
-        if rest.strip() == "brain":
-            out.add(path)
-    return out
+    said = r.stdout.decode("utf-8", "replace").split("\0")   # path, attribute, value
+    return {path for path, value in zip(said[::3], said[2::3], strict=False) if value == mergedriver.NAME}
 
 
 def branches_of(p: projects.Project, state: list | None = None) -> tuple[list[Branch], list[str]]:
@@ -201,7 +206,7 @@ def branches_of(p: projects.Project, state: list | None = None) -> tuple[list[Br
             dirty = _status_paths(wt.path)
             if wt.main and wt.branch == default and not dirty:
                 continue
-            committed = _lines(path, "diff", "--name-only", f"{base}...{wt.head}") if wt.head else []
+            committed = _changed(path, base, wt.head) if wt.head else []
             if not state:
                 state.append(tidy.app_state())
             known, sid = tidy.session_state(wt.path, state[0])
@@ -214,7 +219,7 @@ def branches_of(p: projects.Project, state: list | None = None) -> tuple[list[Br
             if b in seen or b == default:
                 continue
             out.append(_branch(p.name, name, folders.get(name, Path(path).name), b, path,
-                               _lines(path, "diff", "--name-only", f"{base}...{b}"), [],
+                               _changed(path, base, b), [],
                                active=_tip_time(path, f"refs/heads/{b}")))
     return out, errors
 
@@ -345,19 +350,24 @@ def _named_after(nid: str, project: str, branch: str) -> bool:
     return any(c and (tail == c or tail.startswith(c + "-")) for c in {short, short.removeprefix(f"{project}-")})
 
 
-def _touches(item: Item, b: Branch) -> list[str]:
+def _touches(item: Item, b: Branch, named: bool = True) -> list[str]:
+    """The files of ``b`` the item will touch; without ``named`` (a hosted project's branch, an item outside its slice),
+    those a CodeRef of its repo says alone: a bare name is the host's own file."""
     hit = []
     for f in b.files:
-        if any(repo in ("", b.folder, b.repo) and f == path for repo, path in item.paths):
+        if any(repo in (("", b.folder, b.repo) if named else (b.folder, b.repo)) and f == path
+               for repo, path in item.paths):
             hit.append(f)
-        elif any(f == n or f.endswith("/" + n) for n in item.names):
+        elif named and any(f == n or f.endswith("/" + n) for n in item.names):
             hit.append(f)
     return hit
 
 
-def items_of(p: projects.Project, branches: list[Branch], frontier: bool = False) -> list[Item]:
+def items_of(p: projects.Project, branches: list[Branch], frontier: bool = False,
+             guests: dict[str, hosted.Scope] | None = None) -> list[Item]:
     """The startable items of ``p`` (todo, nothing they depend on open; P0/P1 unless ``frontier``), each with its
-    surface and the branches it would meet."""
+    surface and the branches it would meet: ``p``'s and those of the projects its stores host (``guests``, by name)."""
+    guests = guests or {}
     out: list[Item] = []
     for store in p.stores or [p.root / "notes" / "graph"]:
         if not (store / "schema.yaml").is_file():
@@ -369,11 +379,12 @@ def items_of(p: projects.Project, branches: list[Branch], frontier: bool = False
             paths, names = surface(n, st)
             it = Item(n["id"], str(n.get("title") or ""), resume._priority(n), paths, names)
             for b in branches:
-                if b.project != p.name:
+                guest = guests.get(b.project)
+                if b.project != p.name and (guest is None or projects._norm(guest.store) != projects._norm(store)):
                     continue
-                if b.branch and _named_after(n["id"], p.name, b.branch):
+                if b.branch and any(_named_after(n["id"], name, b.branch) for name in {p.name, b.project}):
                     it.on.append(b.label)
-                hit = _touches(it, b)
+                hit = _touches(it, b, guest is None or guest.keep(n))
                 if hit:
                     it.waits.append({"branch": b.label, "repo": b.repo, "worktree": b.worktree, "session": b.session,
                                      "state": b.state, "files": hit})
@@ -381,26 +392,59 @@ def items_of(p: projects.Project, branches: list[Branch], frontier: bool = False
     return out
 
 
+def _guests_of(p: projects.Project) -> dict[str, tuple[projects.Project, hosted.Scope]]:
+    """The projects ``p``'s stores host, by name (brain.hosted.guests); none for a project hosted itself."""
+    if hosted.declared(p) is not None:
+        return {}
+    return {g.name: (g, sc) for store in projects.stores_of(p)
+            for g, sc in hosted.guests(store, p.registry_dir or p.root)}
+
+
 def report(projs: list[projects.Project], frontier: bool = False, stale: bool = False,
            now: float | None = None) -> Report:
-    """The collisions of ``projs``; the stale branches (:func:`mark_stale`) hidden behind ``Report.stale`` unless
-    ``stale``."""
+    """The collisions of ``projs``, their items crossed with the branches of the projects they host too; the stale
+    branches (:func:`mark_stale`) hidden behind ``Report.stale`` unless ``stale``."""
     at = datetime.now(timezone.utc) if now is None else datetime.fromtimestamp(now, timezone.utc)
     rep = Report([p.name for p in projs], at.strftime("%Y-%m-%d %H:%M UTC"))
     state: list = []
-    for p in projs:
-        if not p.root.is_dir():
-            rep.errors.append(f"{p.name}: {p.root} not found")
-            continue
-        bs, errs = branches_of(p, state)
-        idle = mark_stale(bs, at.timestamp())
+    read: dict[str, tuple[list[Branch], list[str]]] = {}
+    asked = {p.name for p in projs}
+
+    def told(p: projects.Project, bs: list[Branch], errs: list[str]) -> list[Branch]:
+        """Report ``bs``; the ones shown."""
+        idle = [b for b in bs if b.stale]
         if not stale:
             rep.stale += idle
             bs = [b for b in bs if not b.stale]
         rep.branches += bs
         rep.errors += errs
-        rep.items += items_of(p, bs, frontier)
+        return bs
+
+    def branches(p: projects.Project) -> tuple[list[Branch], list[str]]:
+        """``p``'s branches and what could not be read, read once, whether asked for itself or as a host's guest."""
+        if p.name not in read:
+            read[p.name] = branches_of(p, state) if p.root.is_dir() else ([], [f"{p.name}: {p.root} not found"])
+            mark_stale(read[p.name][0], at.timestamp())
+        return read[p.name]
+    for p in projs:
+        mine = told(p, *branches(p))
+        if not p.root.is_dir():
+            continue
+        guests, met = _guests_of(p), list(mine)
+        have = _places(p) if guests else {}
+        for g, _ in guests.values():
+            theirs, errs = branches(g)
+            both = {name for place, name in _places(g).items() if place in have}   # a repo already read here
+            have = {**_places(g), **have}
+            theirs = [b for b in theirs if b.repo not in both]
+            met += [b for b in theirs if stale or not b.stale] if g.name in asked else told(g, theirs, errs)
+        rep.items += items_of(p, met, frontier, {name: sc for name, (_, sc) in guests.items()})
     return rep
+
+
+def _places(p: projects.Project) -> dict[str, str]:
+    """Each git repository of ``p`` by its main checkout -> its name."""
+    return {projects._norm(paths.main_checkout(path) or path): name for name, path, _ in tidy._repos(p)}
 
 
 def item_line(rep: Report, nid: str) -> list[str]:

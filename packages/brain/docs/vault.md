@@ -95,7 +95,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `memory-sync` | `$BRAIN_HOME/memory-sync` | sealed | truth-local | the memory export's state, alerts and backups |
 | `schedules` | `$BRAIN_HOME/schedules` | sealed | truth-local | the scheduled tasks this machine installed |
 | `alerts` | `$BRAIN_HOME/alerts` | sealed | truth-local | the alerts already raised |
-| `machine.json` | `$BRAIN_HOME/machine.json` | sealed | truth-local | this machine's first sight: name, OS install anchor (a sha256), local id |
+| `machine.json` | `$BRAIN_HOME/machine.json` | sealed | truth-local | this machine's first sight: name, OS install anchor (a sha256), local id; its seats, each with a sha256 of its Claude account's id when it keeps one |
 | `facts.json` | `$BRAIN_HOME/facts.json` | sealed | derived | the machine's last facts with their source |
 | `content` | `$BRAIN_HOME/content` | sealed | derived | the snapshot of the brain's rules at main's commit, and the compiled content's work folders (brain.compiled) |
 | `compiled` | `$BRAIN_HOME/compiled` | sealed | derived | the compiled content the session start injects, each level within its budget |
@@ -112,6 +112,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `code-index-record` | `$BRAIN_HOME/code-index.json` | sealed | truth-local | the repos indexed |
 | `code-map` | `$BRAIN_HOME/code-map` | sealed | derived | the code maps |
 | `atlas` | `$BRAIN_HOME/atlas` | sealed | truth-local | the read projects' graph and lens registries, pinned at a commit (`brain graphs pin`) |
+| `inventory` | `$BRAIN_HOME/inventory` | sealed | truth-local | the machines the read projects declare, by the closed list of fields, pinned at a commit (`brain machines pin`) |
 | `views` | `$BRAIN_HOME/views` | sealed | derived | the renderings as of a point, never in a repo (`brain reference --asof`: `reference/<project>/<point>/`) |
 | `public-check` | `$BRAIN_HOME/public-check` | sealed | derived | the public check's stamps |
 | `launch` | `$BRAIN_HOME/launch` | sealed | derived | the last `brain launch --apply`'s report (`report.json`), whose gestures left `brain queue` lists |
@@ -126,6 +127,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `archive` | `$BRAIN_HOME/archive` | sealed | truth-local | the branch archives' bundles when `config.json` `branches.archive.mode` is `bundle` and names no store (`brain.branches`: `<owner>/<name>`, else the repo's name, then `<date>/<branch>.bundle` or `.sha`), kept until the owner's `brain branches prune --apply` past their retention |
 | `migrate` | `$BRAIN_HOME/migrate` | sealed | log | the applied-steps log of `brain migrate --apply` (`applied.jsonl`: each step applied to a file, its versions and its backup) |
 | `spool` | `$BRAIN_HOME/spool` | sealed | truth-local | the sealed copies waiting to leave the machine and their index (`brain spool push`) |
+| `blob` | `$BRAIN_HOME/blob` | sealed | truth-local | the sealed copies of the big files kept out of git, and their index (`brain blob`) |
 | `session-archive` | `$BRAIN_HOME/session-archive` | sealed | truth-local | the session archive's index by session record, and its staged copies while a run seals them (`brain session-archive`) |
 | `cockpit` | `$BRAIN_HOME/tui.json` | sealed | truth-local | the cockpit's settings |
 | `update-check` | `$BRAIN_HOME/update.json` | sealed | derived | the last engine tags read |
@@ -187,12 +189,15 @@ is read through a closed list of keys:
 - **the desktop app's session metadata** (`$LOCALAPPDATA/Claude-Data/*/claude-code-sessions`, read by the session
   tree, the governor, `brain tidy` and the SessionStart capture): `sessionId`, `cliSessionId`, `title`, `createdAt`,
   `lastActivityAt`, `isArchived`, `completedTurns`, `model`, `effort`, `branch`, `lineageDetached`, `prs` (counted),
-  `cwd`, and in `spawnedFrom` its `sessionId`, `taskId`, `name` and `sideSession`. The keys that hold texts
+  `cwd`, `autoArchiveExempt`, `displayParentSessionId`, `sshConfig` (that it is there, never what it holds), and in `spawnedFrom` its `sessionId`, `taskId`, `name`, `sideSession` and `userFork`. The keys that hold texts
   (`lastTurnReport`, `pendingSystemReminder`, `promptAppendSnapshot`, `remoteMcpServersConfig`, `spawnSeed`, and an
   e-mail address in most files) are never read and never reach a store: a test of the engine holds every reader to
   the list and scans what they write;
 - **the app's worktrees** (`git-worktrees.json`): each worktree's `path` and `leasedBy`;
-- **the notes a family of sessions shares** (`side-session-notes`): read whole by `brain resume` and the briefs.
+- **the notes a family of sessions shares** (`side-session-notes`): read whole by `brain resume` and the briefs;
+- **Claude Code's state file** (`~/.claude.json`, or `$CLAUDE_CONFIG_DIR`'s): `accountUuid` in `oauthAccount`, the
+  account of the CLI's login, to compare its digest with the one a seat keeps (`brain.seat`). The id is never kept,
+  printed nor logged, and the names, the address, the projects, the servers and the keys beside it are never looked at.
 
 ## The vault: the owner's steps, once per machine
 

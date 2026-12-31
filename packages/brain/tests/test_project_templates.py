@@ -58,7 +58,7 @@ def test_a_profile_s_brain_checks_and_selects_its_standards(fresh, capsys, name)
     assert {"glob": ".github/**", "side": "engine", "target": ".github/",
             "why": "the CI jobs and the issue template"} in rules
     config = yaml.safe_load((fresh / "config.json").read_text(encoding="utf-8"))
-    assert config["template"] == {"name": name, "version": 1}
+    assert config["template"] == {"name": name, "version": 2}
     assert cli.main(["--root", str(fresh), "check"]) == 0, capsys.readouterr().out
 
 
@@ -152,8 +152,9 @@ def test_a_profile_over_an_existing_brain_says_what_it_does_not_append(fresh, ca
 # its version and updates its digest here, in the same PR.
 # wi-brain-decision-premises moved every graph schema to the decisions layer v2 (version 2 of each template).
 # wi-brain-config-key-nodes added the settings layer v1 to brain init's default schema (generic's graph).
-DIGESTS = {"cli": "9209c4da488b1199", "data-pipeline": "4b09aee429698592", "generic": "63bccfdbe3d2fd2c",
-           "local-client": "efd4cd7cd191eeca", "research": "dfa4225256c129c0", "service": "200c4a708c4e5438"}
+# wi-brain-template-members-rule classified members.yaml in the boundary (version 2 of each template's manifest).
+DIGESTS = {"cli": "fd7a0b28f8cd01be", "data-pipeline": "e30dc3b989150970", "generic": "3f3bd21f2bd31d3f",
+           "local-client": "f088d62e94a207c2", "research": "cb0e6eb37bcf327d", "service": "bbfd7341ee979574"}
 
 
 def _digest(name: str) -> str:

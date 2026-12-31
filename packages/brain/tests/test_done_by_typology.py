@@ -40,7 +40,7 @@ def test_the_catalog_holds_the_generic_sentence_and_the_clauses_of_software_and_
     assert typologies.self_check() == []
     assert [c.id for c in cat.done] == ["documented", "verified", "linked", "integrated", "recorded"]
     soft = [c.id for c in cat.clauses["software"]]
-    assert soft == ["pr", "test", "same-pr-docs", "scout", "worktree"]
+    assert soft == ["pr", "test", "same-pr-docs", "scout", "drawing", "worktree"]
     assert [c.id for c in cat.clauses["research"]] == ["preregistered", "verdict", "reproducible"]
     # hardware-cad's pack came with its first project (STD-5); the other kinds: named, not designed (TYPO scope)
     assert set(cat.clauses) == {"software", "research", "hardware-cad", "life"}

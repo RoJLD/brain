@@ -65,6 +65,21 @@ _FENCE = re.compile(r"^ {0,3}(```|~~~)")
 _CHECK = re.compile(r"^\[( |x|X)\][ \t]+")
 _TOKEN = re.compile(r"(?<![\w/.\\-])((?=[a-z0-9_.]*-)[a-z][a-z0-9]*(?:[-_.][a-z0-9]+)+)(?![\w/\\-])")
 _PROP = re.compile(r"(?<![\w-])([a-z][a-z0-9]*(?:-[a-z0-9]+)+)[ \t]+`?props\.([A-Za-z_][\w]*)")
+# a pull request as a point names it: owner/repo#N, or its address on GitHub (read before a link's target is dropped)
+_PR = re.compile(r"(?<![\w./-])([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)#(\d+)\b|"
+                 r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)/pull/(\d+)\b")
+# with what GitHub's address may add to it, and nothing else that is glued to it
+_PR_END = re.compile(_PR.pattern + r"(?:/(?:files|commits|checks)\b)?(?:#(?:issuecomment-|discussion_r|"
+                                   r"pullrequestreview-)\d+)?")
+# the words that only say where a pull request stands, in English and in French: any other word is something left, a
+# review first of all, which a merge does not make, and « PR » itself but before a name: a second one, not named
+_PR_WORDS = frozenset("""draft open opened ready merge merges merged merging close closed to be is are its it the for of
+    on and or wait waits waiting awaits pending not yet still ouvert ouverte ouvertes à fusionner fusionné fusionnée
+    fusionnées fermé fermée attend attendent attente en le les sa son et ou est sont de du pas encore""".split())
+_PR_SAID = re.compile(r"(?:\b(?:prs?|pull requests?)\b[\s:*`\[(]*)?\0")   # a name, and « PR » before it
+_PR_TITLE = re.compile(r"\W*(?:open |draft )?(?:prs?|pull requests?)\W*")   # a sub-heading that says no more
+_TO_OPEN = re.compile(r"\bto (?:re)?open\b")
+_LANGUAGE = re.compile(r"[\w+#.-]*")   # all a fence's opening line may say
 _NOW = re.compile(r"^now\b[ \t]*(?:[:—–-]|$|\()", re.IGNORECASE)
 _NONE = re.compile(r"^none\.?$", re.IGNORECASE)
 # a node's id in a store's YAML: block (``- id: x``, ``  id: x``) or flow (``{id: x, ...}``), quoted or not
@@ -89,6 +104,9 @@ class Point:
     props: list[str] = field(default_factory=list)     # the "<id> props.<key>" it claims, each found set
     why: str = ""     # why it is unresolved
     shape: str = ""   # a Left point not in the v1 shape (its id, now or none first): advice, never an error
+    # the pull requests it names, (repo, number) each once; no annotation, so no field: leftovers/v1's JSON is unchanged
+    prs = ()
+    only_prs = False   # it says nothing beside them but where they stand, nor does its section around it
 
 
 @dataclass
@@ -97,6 +115,9 @@ class Note:
     points: list[Point] = field(default_factory=list)
     sections: list[str] = field(default_factory=list)
     error: str = ""
+    # its left sections that say something and hold no point (a fenced block, their own heading); no annotation, so no
+    # field: leftovers/v1's JSON is unchanged
+    unsaid = ()
 
     def count(self, kind: str) -> int:
         return sum(1 for p in self.points if p.kind == kind)
@@ -185,18 +206,28 @@ def is_left_heading(title: str) -> bool:
     return any(re.match(re.escape(s) + r"(?![a-z])", t) for s in SECTIONS)
 
 
-def _points(lines: list[str]) -> list[tuple[str, int, str, bool]]:
-    """(section, line, text, ticked) of every point of the note's left sections: each top-level list item (its bullet
-    at the margin) with its continuation and nested lines, or each paragraph outside a list; a fenced block is
-    skipped; a sub-heading starts a new point of the same section."""
-    out: list[tuple[str, int, str, bool]] = []
+def _past_its_name(title: str) -> str:
+    """What a left section's heading says past the words that make it one (:data:`SECTIONS`)."""
+    t = re.sub(r"[*_`]", "", title).strip().lower()
+    return t[max((len(s) for s in SECTIONS if t.startswith(s)), default=0):]
+
+
+def _points(lines: list[str]) -> tuple[list[tuple[str, int, str, bool, int]], list[tuple[str, list[str]]]]:
+    """((section, line, text, ticked, its section's rank) of every point of the note's left sections: each top-level
+    list item (its bullet at the margin) with its continuation and nested lines, or each paragraph outside a list; a
+    fenced block is skipped; a sub-heading starts a new point of the same section; (its title, what it says outside its
+    points: its heading past the words of :data:`SECTIONS`, its sub-headings, its fenced blocks) of each section)."""
+    out: list[tuple[str, int, str, bool, int]] = []
     section, level, fence, blank = "", 0, "", False
+    said: list[tuple[str, list[str]]] = []
+    beside: list[str] = []
     cur: dict | None = None
 
     def flush():
         nonlocal cur
         if cur is not None:
-            out.append((section, cur["line"], " ".join(x.strip() for x in cur["parts"] if x.strip()), cur["ticked"]))
+            out.append((section, cur["line"], " ".join(x.strip() for x in cur["parts"] if x.strip()), cur["ticked"],
+                        len(said) - 1))
         cur = None
 
     for i, raw in enumerate(lines, 1):
@@ -205,17 +236,25 @@ def _points(lines: list[str]) -> list[tuple[str, int, str, bool]]:
         if fence:
             if f and f.group(1) == fence:
                 fence = ""
+                beside.append(line[f.end():].strip("`~ "))   # not a fence's end, by Markdown's rule, when it says more
+            else:
+                beside.append(line)
             continue
         if f:
-            fence = f.group(1)
+            fence, rest = f.group(1), line[f.end():].strip()
+            beside.append("" if _LANGUAGE.fullmatch(rest) else rest)
             continue
         h = _HEADING.match(line)
         if h:
             flush()
             n = len(h.group(1))
             if section and n > level:   # a sub-heading inside a left section: the same section goes on
+                beside.append(h.group(2))
                 continue
             section, level = (h.group(2).strip(), n) if is_left_heading(h.group(2)) else ("", 0)
+            beside = [_past_its_name(section)]
+            if section:
+                said.append((section, beside))
             continue
         if not section:
             continue
@@ -238,7 +277,7 @@ def _points(lines: list[str]) -> list[tuple[str, int, str, bool]]:
             cur = {"line": i, "parts": [line], "ticked": False, "list": False}
         blank = False
     flush()
-    return out
+    return out, said
 
 
 def _clean(text: str) -> str:
@@ -247,9 +286,24 @@ def _clean(text: str) -> str:
     return re.sub(r"[*`]", "", text).strip()
 
 
-def classify(section: str, line: int, text: str, ticked: bool, known: Known) -> Point:
+def _only_prs(text: str) -> bool:
+    """Whether ``text`` says nothing but pull requests, each named, and where they stand (:data:`_PR_WORDS`)."""
+    said = _PR_SAID.sub(" ", _PR_END.sub("\0", text).lower())
+    return not _TO_OPEN.search(said) and all(w in _PR_WORDS for w in re.findall(r"[^\W_]+|#", said))
+
+
+def _named(text: str) -> set[tuple[str, str]]:
+    """The pull requests ``text`` names, (repo, number) each."""
+    return {(a or c, b or d) for a, b, c, d in _PR.findall(text)}
+
+
+def classify(section: str, line: int, text: str, ticked: bool, known: Known, beside=()) -> Point:
     words = _clean(text)
     p = Point(section, line, words[:300])
+    p.prs = tuple(sorted(_named(text)))
+    p.only_prs = bool(p.prs) and _only_prs(text) and all(_PR_TITLE.fullmatch(x.lower()) or _only_prs(x) for x in beside)
+    if p.only_prs:   # those named beside it wait too
+        p.prs = tuple(sorted(_named(text).union(*map(_named, beside))))
     head = words.lstrip("~ ").strip()
     if _NONE.match(head):
         p.kind = "none"
@@ -282,13 +336,26 @@ def classify(section: str, line: int, text: str, ticked: bool, known: Known) -> 
     return p
 
 
+def names_only_prs(p: Point) -> bool:
+    """Whether an unresolved point is about pull requests alone: no word beside them but where they stand
+    (:data:`_PR_WORDS`), so no node, known or not, nor in the note's left sections outside their points (a sub-heading,
+    a fenced block). Once each is merged or closed nothing is left of it (the archive gate, brain.guards.leftovers_of,
+    asks GitHub)."""
+    return p.kind == "unresolved" and p.only_prs
+
+
 def parse(text: str, known: Known, path: str = "") -> Note:
     lines = text.splitlines()
     note = Note(path)
-    for section, line, words, ticked in _points(lines):
+    points, said = _points(lines)
+    beside = [x for _, xs in said for x in xs]
+    for section, line, words, ticked, _ in points:
         if section not in note.sections:
             note.sections.append(section)
-        note.points.append(classify(section, line, words, ticked, known))
+        note.points.append(classify(section, line, words, ticked, known, beside))
+    held = {k for *_, k in points}
+    note.unsaid = tuple(title for k, (title, xs) in enumerate(said) if k not in held and any(
+        re.search(r"\w", x) and not _NONE.match(x.strip(" :—–-(")) for x in xs))
     return note
 
 
@@ -409,9 +476,10 @@ def _note_path(path: str) -> bool:
         return False
 
 
-def notes_in_transcript(transcript: Path) -> list[Path]:
+def notes_in_transcript(transcript: Path, strict: bool = False) -> list[Path]:
     """The notes a transcript's Write calls created (:data:`NOTE_DIRS`, ``<BRAIN_HOME>/handover``), each once, that
-    still exist. Only the lines that name a notes folder are parsed (mmap: a long transcript is not read as text)."""
+    still exist. Only the lines that name a notes folder are parsed (mmap: a long transcript is not read as text).
+    A transcript that cannot be read gives none (``strict``: its error)."""
     found: list[str] = []
     marks = [d.encode() for d in NOTE_DIRS] + [b"handover"]
     try:
@@ -434,6 +502,8 @@ def notes_in_transcript(transcript: Path) -> list[Path]:
                     if any(mm.find(w, s, e) != -1 for w in _WRITE_MARKS):   # parsed only when a Write call is there
                         found += _written(mm[s:e])
     except (OSError, ValueError):
+        if strict:
+            raise
         return []
     out = []
     for f in dict.fromkeys(found):
@@ -460,12 +530,12 @@ def _written(raw: bytes) -> list[str]:
     return out
 
 
-def notes_of_session(host_id: str) -> list[Path]:
+def notes_of_session(host_id: str, strict: bool = False) -> list[Path]:
     """The notes the desktop app's session ``host_id`` wrote (its transcript, found through its app file); [] when
     none or when its transcript is not on this machine."""
     from . import asks
     _, f = asks.of_host(host_id)
-    return notes_in_transcript(f) if f is not None else []
+    return notes_in_transcript(f, strict) if f is not None else []
 
 
 def group_folder(coordinator: str) -> Path | None:

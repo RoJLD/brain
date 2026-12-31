@@ -7,7 +7,9 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   other files only is fresh;
 - **merge-check**: ``brain merge-check`` on the head against the merge base: nothing the base brought up to it is lost
   (its lines in the journals, decision logs, edge files and CHANGELOGs, its nodes), a head that merged an older base
-  included; a no-op for a head that merged nothing;
+  included; a no-op for a head that merged nothing; a node field both sides changed is said, to check by eye, and stops
+  no merge, but for what main alone added or changed inside it, or a merge that holds the merge base's value again
+  (brain.mergecheck.loses);
 - **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
@@ -368,6 +370,15 @@ def _fresh(g: Gate, repo: Path, base_ref: str) -> str:
     return mb
 
 
+KEPT = "nothing the base brought is lost"   # merge-check's passing detail, mergecheck.by_eye's clause after it
+
+
+def by_eye(g: Gate) -> str:
+    """The clause of the gate's merge-check on the fields both sides changed ('' without any): the merger repeats it in
+    the merge's reason."""
+    return next((c["detail"].partition(KEPT)[2] for c in g.checks if c["check"] == "merge-check"), "")
+
+
 def _merge_check(g: Gate, repo: Path, mb: str) -> None:
     """brain merge-check on the head against the merge base: what the base brought up to it is not lost (a head that
     merged an older base too); a no-op for a head that merged nothing."""
@@ -376,9 +387,10 @@ def _merge_check(g: Gate, repo: Path, mb: str) -> None:
     except (OSError, ValueError):
         project = None
     r = mergecheck.check(repo, project if project and project.registered else None, mb, fetch=False, head=g.head)
-    lost = mergecheck.failed(r)
-    g.add("merge-check", not lost, f"{len(r['lost'])} line(s) or node change(s) and {len(r['lost_ids'])} node id(s) "
-                                   "of the base lost" if lost else "nothing the base brought is lost")
+    lost = mergecheck.loses(r)
+    said = (f"{len(mergecheck.only_lost(r))} line(s) or node change(s) and {len(r['lost_ids'])} node id(s) of the base "
+            "lost") if lost else KEPT
+    g.add("merge-check", not lost, said + mergecheck.by_eye(r))
 
 
 def carried_review(repo: Path, head: str, base_sha: str, stamp_of=None) -> tuple[dict | None, str]:
@@ -496,9 +508,11 @@ def _public(g: Gate, data: dict, cfg: config.Config, repo: Path, remote: str) ->
         g.add("public", *_public_head(g, data, cfg, repo, remote))
     else:
         g.add("public", True, "n/a: not a public repo")
-    rules = public.rules(cfg)
+    rules = public.rules(cfg, g.slug)   # with the private graph's ids and titles, for a public repo
+    if pub:
+        public.with_drafts(rules, cfg, [], True)
     text = [str(data.get("title") or ""), *str(data.get("body") or "").splitlines()]
-    found = public.scan_lines("PR title and body", enumerate(text), rules)   # line 0: the title
+    found = public.scan_pr("PR title and body", enumerate(text), rules)   # line 0: the title
     if not pub:   # a private repo's PR may name its owner, projects and hosts: a secret alone blocks
         found = [f for f in found if f.check == "secret"]
     else:   # nor a passage of a private repo of this machine (brain.privatecopy), as the check before the push

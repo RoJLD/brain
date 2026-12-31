@@ -11,6 +11,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 from brain import guards, permissions, sessions
@@ -115,25 +116,148 @@ def test_the_folder_must_be_clean(lab, tmp_path):
     (repo / "a.txt").write_text("a", encoding="utf-8")
     git(repo, "add", "a.txt")
     git(repo, "commit", "-qm", "a")
-    work(lab, K, prs=["MERGED"], cwd=str(repo))
+    work(lab, K, prs=["MERGED"], cwd=str(repo), worktreePath=str(repo))
     assert passed(arc(lab, K))
     (repo / "b.txt").write_text("b", encoding="utf-8")   # untracked
     (repo / "a.txt").write_text("changed", encoding="utf-8")
     asked(lab, arc(lab, K), f"{repo} has 2 uncommitted change(s) the archive would remove with its worktree")
 
 
-@pytest.mark.parametrize("cwd,why", [("", "its folder cannot be read from its app file"),
+@pytest.mark.parametrize("wt,why", [("", "its worktree cannot be read from its app file"),
+                                    ("relative/wt", "is not an absolute path"),
+                                    (3, "its worktree cannot be read from its app file")])
+def test_a_worktree_the_guard_cannot_read_asks(lab, wt, why):
+    work(lab, K, worktreePath=wt)
+    asked(lab, arc(lab, K), why)
+
+
+def test_a_worktree_that_is_no_checkout_asks(lab, tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    work(lab, K, cwd=str(plain), worktreePath=str(plain))
+    asked(lab, arc(lab, K), f"{plain} is not the top of a checkout git can read")
+
+
+@pytest.mark.parametrize("folder", ["plain", "dirty", "dirty/sub"])
+def test_a_folder_the_session_merely_ran_in_holds_nothing_to_lose(lab, tmp_path, folder):
+    """The app removes its own worktree (its file's ``worktreePath``), never another folder: the plain folder a session
+    ran in, a main checkout with changes included, stays whatever is archived."""
+    d = tmp_path / folder
+    d.mkdir(parents=True)
+    if folder != "plain":
+        git(tmp_path / "dirty", "init", "-q")
+    (d / "a.txt").write_text("not committed", encoding="utf-8")
+    work(lab, K, prs=["MERGED"], cwd=str(d))
+    assert passed(arc(lab, K))
+
+
+@pytest.mark.parametrize("cwd,why", [("", "its worktree cannot be read from its app file"),
                                      ("relative/wt", "is not an absolute path"),
-                                     (None, "its folder cannot be read from its app file")])
+                                     (None, "its worktree cannot be read from its app file")])
 def test_a_folder_the_guard_cannot_read_asks(lab, cwd, why):
+    """It may be a worktree: nothing says so, nor that it is not."""
     work(lab, K, cwd=cwd)
     asked(lab, arc(lab, K), why)
 
 
-def test_a_folder_that_is_no_checkout_asks(lab, tmp_path):
+@pytest.fixture
+def linked(tmp_path):
+    """A worktree of a repo, made by hand (git worktree add), one change not committed."""
+    repo = _repo(tmp_path, "main-checkout")
+    git(repo, "worktree", "add", "-q", str(tmp_path / "wt"), "-b", "lot")
+    (tmp_path / "wt" / "b.txt").write_text("b", encoding="utf-8")
+    return tmp_path / "wt"
+
+
+@pytest.mark.parametrize("rows", [
+    None,                                               # no register at all
+    {},                                                 # it leases nothing
+    {"w": {"path": "WT", "leasedBy": X}},               # to another session
+    {"w": {"path": "WT", "leasedBy": ""}},              # to no one
+    {"w": {"path": "WT"}}, {"w": "WT"}, ["WT"],         # a shape this engine does not know
+    {"w": {"leasedBy": K}}, {"w": {"path": "", "leasedBy": K}}, {"w": {"path": 3, "leasedBy": K}},
+])
+@pytest.mark.parametrize("inside", ["", "sub"])
+def test_a_linked_worktree_it_ran_in_is_judged_whatever_the_register_says(lab, linked, rows, inside):
+    (linked / "sub").mkdir()
+    cwd = linked / inside if inside else linked
+    work(lab, K, prs=["MERGED"], cwd=str(cwd))
+    if rows is not None:
+        text = json.dumps({"worktrees": rows}).replace('"WT"', json.dumps(str(linked)))
+        register(lab).write_text(text, encoding="utf-8")
+    decision, reason = hook(arc(lab, K))
+    assert decision == "ask" and "archive_session is left to Ada's approval" in reason, reason
+    if rows in (None, {}):
+        assert f"{linked} has 1 uncommitted change(s)" in reason, reason
+
+
+def test_a_clean_linked_worktree_passes_and_is_judged_once(lab, linked, monkeypatch):
+    (linked / "b.txt").unlink()
+    work(lab, K, prs=["MERGED"], cwd=str(linked), worktreePath=str(linked))
+    register(lab, w=(str(linked), K))
+    seen = []
+    real = guards.folder_why
+    monkeypatch.setattr(guards, "folder_why", lambda f, d=None: seen.append(f) or real(f, d))
+    assert passed(arc(lab, K)) and seen == [str(linked)]
+
+
+def test_a_register_row_leased_without_a_path_is_an_unknown_shape(lab):
+    register(lab, w=("C:/wt", X))
+    assert sessions.app_worktrees(K) == ([], True) and sessions.app_worktrees(X) == (["C:/wt"], True)
+    for path in ("", None, 3):
+        register(lab, w=(path, K), v=("C:/v", K))
+        assert sessions.app_worktrees(K) == (["C:/v"], False), path
+    for row in ("C:/wt", None, {"path": "C:/wt"}, {"path": "C:/wt", "leasedBy": None}):   # whose it is, no one says
+        register(lab).write_text(json.dumps({"worktrees": {"w": row}}), encoding="utf-8")
+        assert sessions.app_worktrees(K) == ([], False), row
+
+
+@pytest.mark.parametrize("cwd", ["main", "gone"])
+def test_a_lease_beside_a_row_of_an_unknown_shape_is_still_judged(lab, linked, tmp_path, cwd):
+    """What the register does name counts, whatever else it holds."""
+    folder = tmp_path / ("main-checkout" if cwd == "main" else "nowhere")
+    work(lab, K, prs=["MERGED"], cwd=str(folder))
+    rows = {"w": {"path": str(linked), "leasedBy": K}, "odd": {"path": "C:/elsewhere", "leasedBy": None}}
+    register(lab).write_text(json.dumps({"worktrees": rows}), encoding="utf-8")
+    asked(lab, arc(lab, K), f"{linked} has 1 uncommitted change(s)")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is Windows'")
+def test_a_junction_into_a_linked_worktree_leads_to_it(lab, linked, tmp_path):
+    (linked / "sub").mkdir()
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(tmp_path / "way"), str(linked / "sub")], check=True,
+                   capture_output=True, timeout=60)
+    work(lab, K, prs=["MERGED"], cwd=str(tmp_path / "way"))
+    asked(lab, arc(lab, K), "wt has 1 uncommitted change(s)")
+
+
+def register(lab, **leases):
+    """The app's register of worktrees: {name: (path, the session leasing it)}."""
+    f = lab.cwd / "appdata" / "Claude-Data" / "claude_t" / "git-worktrees.json"
+    f.write_text(json.dumps({"worktrees": {n: {"path": p, "leasedBy": h} for n, (p, h) in leases.items()}}),
+                 encoding="utf-8")
+    return f
+
+
+def test_a_worktree_the_apps_register_leases_to_it_is_judged_too(lab, tmp_path):
+    repo = _repo(tmp_path, "extra")
+    (repo / "b.txt").write_text("b", encoding="utf-8")
+    work(lab, K)
+    register(lab, extra=(str(repo), X))
+    assert passed(arc(lab, K))   # another session's
+    register(lab, extra=(str(repo), K))
+    asked(lab, arc(lab, K), f"{repo} has 1 uncommitted change(s)")
+    work(lab, K, worktreePath=str(tmp_path / "gone"))
+    asked(lab, arc(lab, K), f"{repo} has 1 uncommitted change(s)")
+
+
+def test_a_register_it_cannot_read_judges_the_sessions_folder_as_before(lab, tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
     work(lab, K, cwd=str(plain))
+    register(lab).write_text("{", encoding="utf-8")
+    asked(lab, arc(lab, K), f"{plain} is not the top of a checkout git can read")
+    work(lab, K, cwd=str(plain), worktreePath=str(tmp_path / "gone"))
     asked(lab, arc(lab, K), f"{plain} is not the top of a checkout git can read")
 
 
@@ -515,9 +639,12 @@ def test_the_doctor_warns_of_a_withheld_rule(tmp_path, monkeypatch):
 def test_app_work_reads_only_the_prs_and_the_folder(lab):
     work(lab, K, prs=["merged", {"prNumber": 2}], cwd="C:/x", title="secret text")
     assert sessions.app_work(K) == {"prs": [("acme/x", "10", "MERGED"), ("", "2", "")], "cwd": "C:/x",
-                                    "folders": ["C:/x"]}
+                                    "folders": ["C:/x"], "worktree": None}
     work(lab, K, cwd="C:/x", worktreePath="D:/wt")
-    assert sessions.app_work(K)["folders"] == ["C:/x", "D:/wt"]
+    got = sessions.app_work(K)
+    assert got["folders"] == ["C:/x", "D:/wt"] and got["worktree"] == "D:/wt"
+    work(lab, K, cwd="C:/x", worktreePath=["D:/wt"])
+    assert sessions.app_work(K)["worktree"] == ""   # there, and not readable: never « no worktree »
     assert sessions.app_work("local_77777777-0000-4000-8000-777777777777") is None
 
 
@@ -542,7 +669,7 @@ def test_what_git_ignores_but_caches_asks(lab, tmp_path):
     repo = _repo(tmp_path)
     (repo / "__pycache__").mkdir()
     (repo / "__pycache__" / "x.pyc").write_bytes(b"0")
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     assert passed(arc(lab, K))   # a cache goes with the worktree
     (repo / ".env").write_text("A=1", encoding="utf-8")
     asked(lab, arc(lab, K), "1 path(s) git ignores that the archive would remove with its worktree: .env")
@@ -552,7 +679,7 @@ def test_a_folder_inside_another_checkout_asks(lab, tmp_path):
     repo = _repo(tmp_path)
     sub = repo / "sub"
     sub.mkdir()
-    work(lab, K, cwd=str(sub))
+    work(lab, K, cwd=str(sub), worktreePath=str(sub))
     asked(lab, arc(lab, K), f"{sub} is not the top of a checkout git can read")
 
 
@@ -571,11 +698,10 @@ def test_the_hook_outlives_its_git_calls():
 
 
 def test_every_folders_git_calls_share_one_deadline(lab, tmp_path, monkeypatch):
-    """Two folders (cwd and worktreePath) make ten git calls: they share GIT_TOTAL_S, and past it the card asks."""
+    """A folder makes five git calls: those of every folder share GIT_TOTAL_S, and past it the card asks."""
     import time
     a, b = _repo(tmp_path, "a"), _repo(tmp_path, "b")
     work(lab, K, cwd=str(a), worktreePath=str(b))
-    assert passed(arc(lab, K))
     seen = []
     real = guards._git_timeout
 
@@ -583,10 +709,13 @@ def test_every_folders_git_calls_share_one_deadline(lab, tmp_path, monkeypatch):
         seen.append(deadline)
         return real(deadline)
     monkeypatch.setattr(guards, "_git_timeout", spy)
-    assert passed(arc(lab, K)) and len(seen) == 10 and len(set(seen)) == 1
+    assert passed(arc(lab, K)) and len(seen) == 5 and len(set(seen)) == 1   # the worktree alone, never the cwd
+    seen.clear()
+    assert guards.folders_why([str(a), str(b)]) == "" and len(seen) == 10 and len(set(seen)) == 1
     with pytest.raises(subprocess.TimeoutExpired):
         real(time.monotonic() - 1)
-    assert 0 < real(time.monotonic() + 1) <= 1 and real(None) == guards.GIT_S
+    # two clock readings: their difference may pass 1 by a rounding (1.0000000000000568 seen)
+    assert 0 < real(time.monotonic() + 1) <= 1 + 1e-6 and real(None) == guards.GIT_S
     monkeypatch.setattr(guards, "GIT_TOTAL_S", 0)
     monkeypatch.setattr(guards, "_git_timeout", real)
     asked(lab, arc(lab, K), "git cannot read the config of")
@@ -608,7 +737,7 @@ def test_a_filter_the_target_repo_declares_asks_and_never_runs(lab, tmp_path):
     git(repo, "config", "filter.x.clean", f'"{sys.executable}" "{script}"')
     marker.unlink(missing_ok=True)
     os.utime(repo / "a.txt", (1, 1))   # stat dirty: git status would run the clean filter to compare
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     asked(lab, arc(lab, K), f"{repo}'s git config declares filter.x.clean: a program git would run")
     assert not marker.exists()
 
@@ -617,7 +746,7 @@ def test_a_filter_the_target_repo_declares_asks_and_never_runs(lab, tmp_path):
 def test_an_include_in_the_target_repo_asks(lab, tmp_path, key, value):
     repo = _repo(tmp_path)
     git(repo, "config", key, value)
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     asked(lab, arc(lab, K), "'s git config declares include")
 
 
@@ -626,7 +755,7 @@ def test_submodules_ask(lab, tmp_path):
     (repo / ".gitmodules").write_text("", encoding="utf-8")
     git(repo, "add", ".gitmodules")
     git(repo, "commit", "-qm", "m")
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     asked(lab, arc(lab, K), f"{repo} has submodules")
 
 
@@ -637,7 +766,7 @@ def test_a_nested_repo_without_gitmodules_asks(lab, tmp_path):
     git(repo, "add", "sub")
     git(repo, "commit", "-qm", "n")
     assert not (repo / ".gitmodules").exists()
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     asked(lab, arc(lab, K), f"{repo} holds nested repo(s) git status would enter: sub")
     assert nested.is_dir()
 
@@ -661,7 +790,7 @@ def test_git_runs_without_the_hooks_variables_nor_the_system_and_global_config(m
 
 def test_a_clean_repo_still_passes_under_the_safe_git(lab, tmp_path):
     repo = _repo(tmp_path)
-    work(lab, K, cwd=str(repo))
+    work(lab, K, cwd=str(repo), worktreePath=str(repo))
     assert passed(arc(lab, K))
 
 

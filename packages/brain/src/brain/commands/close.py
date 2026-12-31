@@ -29,7 +29,8 @@ USAGE = """\
                  the same command removes it); the plan, then --write (refused while the PR is not merged); --pr N
                  alone reads the repo of the current folder; from the main checkout, or one behind origin's default
                  branch, a WARNING first, with the commands that record the close in a fresh worktree, or bring this
-                 one up to date (--json's checkout); it refuses nothing
+                 one up to date (--json's checkout); it refuses nothing; an item with a mockup (props.mockup) and
+                 neither props.mockup_compared nor props.mockup_gaps gets one line that says so (--json's drawing)
 """
 
 

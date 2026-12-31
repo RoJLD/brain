@@ -47,7 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import (alerts, audit, chain, codeindex, config, cost, forecast, graph, notes, projects, quiet, quota, records,
-               resume, stacks, usage)
+               resume, stackreads, stacks, usage)
 
 STATUS_ORDER = ("todo", "doing", "blocked", "done", "dropped")
 QUICK = "skipped (--quick)"
@@ -180,7 +180,9 @@ def stacks_of(p: projects.Project, reg: dict, off: dict | None = None) -> list[d
 
 
 def code_index_of(p: projects.Project, ix, repos: dict, rec: dict, entries) -> list[dict]:
-    return [{"repo": r.name, "state": s.state, "why": s.why}
+    """Each of ``p``'s indexed repos and its state; an OK one says when GitNexus did not answer (``entries`` None)."""
+    return [{"repo": r.name, "state": s.state, "why": s.why + (f"; {codeindex.UNLISTED}" if entries is None
+                                                               and s.state == "OK" else "")}
             for r in codeindex.of_project(repos, p.name).values() for s in [codeindex.state(ix, r, rec.get(r.name),
                                                                                              entries)]]
 
@@ -232,6 +234,16 @@ def records_of(p: projects.Project) -> dict:
 
 # --- one project, every project ---
 
+def _failed(out: dict) -> dict[str, str]:
+    """{a source of brain.alerts: why its measure in ``out`` failed}."""
+    failed = {src: str(out[key]["error"]) for key, src in (("stacks", "stack"), ("code_index", "code-index"),
+                                                          ("audit", "audit"))
+              if isinstance(out.get(key), dict) and out[key].get("error")}
+    if "children" in out and out["children"] is None:
+        failed["child"] = "the probe failed (ledger/errors.log)"
+    return {**failed, **(out.get("failed") or {})}
+
+
 def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, last: dict) -> dict:
     """The project's open alerts (brain.alerts) from what this status measured; {"error": ...} on a bad alerts:."""
     def rows(key):
@@ -239,15 +251,17 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
 
     watched = {n for n, s in stack_reg.items() if s.watch} if isinstance(stack_reg, dict) else set()
     try:
-        found = alerts.of_project(p, stacks_rows=rows("stacks"), index_rows=rows("code_index"),
-                                  audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None,
-                                  sched=sched, watched=watched, checkout_rows=rows("checkouts"),
-                                  last_open=(last.get(p.name) or {}).get("open"), branch_rows=rows("branches"),
-                                  premise_rows=rows("premises"), child_rows=rows("children"),
-                                  ready_rows=rows("ready"))
+        found, unread = alerts.read_project(
+            p, stacks_rows=rows("stacks"), index_rows=rows("code_index"),
+            audit=out.get("audit") if "counts" in (out.get("audit") or {}) else None, sched=sched, watched=watched,
+            checkout_rows=rows("checkouts"), last_open=(last.get(p.name) or {}).get("open"),
+            branch_rows=rows("branches"), premise_rows=rows("premises"), child_rows=rows("children"),
+            ready_rows=rows("ready"), failed=_failed(out), bad_stacks=getattr(stack_reg, "bad", {}).get(p.name, ""))
     except alerts.AlertsError as exc:
         return {"error": str(exc)}
     d = alerts.summary(found, (last.get(p.name) or {}).get("last_pass"))
+    if unread:
+        d["unread"] = unread   # source -> why: its open alerts are the last pass's
     from . import schedule
     try:
         w = schedule.watch(schedule.parse(p))  # the dead-man of the alerts pass this project schedules here
@@ -287,8 +301,11 @@ def probed(p: projects.Project, stack_reg, index, checkouts: alerts.Checkouts | 
     each read once, carried by one project) and its repos' unmerged idle branches (brain.alerts.branch_rows, the same
     scope); ``stack_reg`` and ``index`` as ``_probes`` reads them. brain status, brain alerts and the cockpit's probe
     all read them here."""
+    bad = getattr(stack_reg, "bad", {})   # brain.stackreads: the projects whose stacks could not be read
     return {"stacks": ({"error": str(stack_reg)} if isinstance(stack_reg, Exception)
-                       else stacks_of(p, stack_reg or {})),
+                       else {"error": bad[p.name]} if p.name in bad
+                       else [{**r, "why": f"{r['why']}; {stackreads.UNSURE}"} if bad and r["state"] == "OFF" else r
+                             for r in stacks_of(p, stack_reg or {})]),
             "code_index": ({"error": str(index)} if isinstance(index, Exception)
                            else code_index_of(p, *index) if index and index[0] else []),
             "checkouts": alerts.checkout_rows(p, checkouts),   # a dirty main checkout (wi-brain-main-checkout-clean)
@@ -308,13 +325,19 @@ def _probes(root: Path | None, quick: bool) -> tuple:
     if quick:
         return None, None
     try:
-        stack_reg = stacks.load(root)
+        stack_reg = stackreads.load(root)
     except stacks.StackError as exc:
         stack_reg = exc
+    bad = getattr(stack_reg, "bad", {})
+    if bad and not any(s.index for s in stack_reg.values()):   # one of them may declare the stack that indexes
+        return stack_reg, codeindex.CodeIndexError("; ".join(dict.fromkeys(bad.values())))
     try:
-        ix, repos = codeindex.load(root)
+        ix, repos = codeindex.load(root, reg=stack_reg if isinstance(stack_reg, dict) else None)
         index = (ix, repos, codeindex.read_record(), codeindex.registry(ix) if ix and repos else None)
-    except codeindex.CodeIndexError as exc:
+        far = stacks.unreached(root) if ix is None else []
+        if far:   # one of them may declare the stack that indexes
+            index = codeindex.CodeIndexError("; ".join(far))
+    except (codeindex.CodeIndexError, OSError) as exc:   # OSError: a repo of code_index: on a dead share
         index = exc
     return stack_reg, index
 
@@ -351,7 +374,7 @@ def _alert_configs(projs: list[projects.Project]) -> list:
     for p in projs:
         try:
             out.append(alerts.config(p))
-        except alerts.AlertsError:
+        except (alerts.AlertsError, OSError):
             pass  # reported in the project's alerts row
     return out
 

@@ -595,15 +595,25 @@ def doctor(root: Path | None, quick: bool = False, doc: dict | None = None) -> d
                         "planned_fit": would_fit(reg, facts)},
         "drift": {"allows": gain, "lost": loss},
         "capabilities": rows,
-        "inventory": {"providers": ["local"], "nodes": [doc["brain"]["machine"]],
-                      "note": "this machine alone: no inventory provider is declared (wi-brain-inventory-providers)"},
+        "inventory": _inventory(root, doc["brain"]["machine"]),
         "facts": facts,
         "sources": sourced,
         "identity": ident,
-        "warnings": ch.warnings + warnings + provider_errors + _unguarded(root) + _temp_full(),
+        "warnings": ch.warnings + warnings + provider_errors + _unguarded(root) + _temp_full() + _seat_in_use(os.environ),
         "errors": errors,
     }
     return doc
+
+
+def _inventory(root: Path | None, me: str) -> dict:
+    """The inventory providers and the names of the machines they give, this one first (brain.machines.doctor_block);
+    never raised."""
+    from . import machines
+    try:
+        return machines.doctor_block(config.load(root), me)
+    except Exception as exc:   # the doctor reports, it never breaks
+        return {"providers": ["local"], "nodes": [me],
+                "note": f"this machine alone: the providers could not be read ({type(exc).__name__}; brain machines)"}
 
 
 def _temp_full() -> list[str]:
@@ -614,6 +624,17 @@ def _temp_full() -> list[str]:
         return tempsweep.warnings()
     except Exception as exc:   # the doctor reports, it never breaks
         return [f"temp: the temp filesystem could not be read ({type(exc).__name__})"]
+
+
+def _seat_in_use(env) -> list[str]:
+    """The Claude account in use when it is not the default seat's (brain.seat.beside_default), as doctor's warning; never
+    raised."""
+    from . import seat
+    try:
+        use = seat.beside_default(env)
+        return [f"seat: {use.said()}"] if use and use.said() else []
+    except Exception as exc:   # the doctor reports, it never breaks
+        return [f"seat: the Claude account in use cannot be read ({type(exc).__name__})"]
 
 
 def _unguarded(root: Path | None) -> list[str]:

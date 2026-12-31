@@ -315,7 +315,7 @@ def check(repo_dir: Path, facts: Facts, cfg=None) -> Report:
     rep.errors += gone(spec, repo_dir)
     rep.text = render(spec, facts, repo_dir)
     if facts.public:
-        rep.errors += [f"{VIEW} (public): {line}" for line in features.denied_lines(rep.text, cfg)]
+        rep.errors += [f"public: {line}" for line in features.denied_lines(rep.text, cfg, VIEW)]
     old = _existing(Path(repo_dir) / VIEW)
     if old is None:
         rep.stale = f"{VIEW} is missing"

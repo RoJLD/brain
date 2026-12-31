@@ -5,7 +5,10 @@ default, as 0.5.1) and redacts the token whatever the key says. The tests run as
 
 import json
 import os
+import random
+import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 from test_guards import PLUGIN, decide, payload
@@ -228,6 +231,47 @@ def test_other_reads_pass(machine):
     assert _token_refusal(decide(payload("Grep", machine, pattern="x", path=home(), glob="tok*")))
     assert _token_refusal(decide(payload("Grep", machine, pattern="x", path=home(), glob="**/ipc/*")))
     assert _token_refusal(decide(payload("Grep", machine, pattern="x", path=home(), glob="!*.md")))   # all the rest
+
+
+@pytest.mark.parametrize("glob", [
+    "*.md token", "*.md,token", "*.md, tok*", "*.{md,json} token",      # several patterns: one that matches is enough
+    "[^a]oken", "[!a]oken", "[]t]oken", "tok[a-z]n",                    # the classes ripgrep reads
+    "{a,t}{b,o}ken", "{x,{y,token}}", "ipc/{a,t}{x,o}ken",              # two groups of braces, one in the other
+    "tok\\en", "ipc\\token", "/ipc/token", "ipc/**/token", "i*/t*", "**", "#x", " ", "TOKEN",
+    "{token", "tok[en", "*}", "token\\",                                # not decided here: counted as a match
+    "*.md !*.txt"])
+def test_a_grep_glob_that_may_reach_the_token_is_refused(machine, glob):
+    assert _token_refusal(decide(payload("Grep", machine, pattern="x", path=home(), glob=glob)))
+
+
+@pytest.mark.parametrize("glob", ["*.md *.json", "*.md,*.txt", "*.{md,json,txt}", "{a,b}{c,d}", "[a-c]*.md", "docs/**",
+                                  "token.md", "ipc/", "tokens/*", "*.md " * 40, "*a" * 200])
+def test_a_grep_glob_that_cannot_reach_the_token_passes(machine, glob):
+    assert decide(payload("Grep", machine, pattern="x", path=home(), glob=glob)) is None
+
+
+def test_a_type_filters_the_token_only_while_its_file_has_no_extension(machine, monkeypatch):
+    assert decide(payload("Grep", machine, pattern="x", path=home(), type="json")) is None
+    monkeypatch.setenv("BRAIN_IPC_TOKEN_FILE", str(Path(home()) / "ipc" / "token.json"))
+    assert _token_refusal(decide(payload("Grep", machine, pattern="x", path=home(), type="json")))
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="no ripgrep here")
+def test_no_glob_that_ripgrep_matches_is_passed(tmp_path):
+    """The reading is wider than ripgrep's: every glob of a drawn set by which the real one reads the file may match."""
+    (tmp_path / "ipc").mkdir()
+    (tmp_path / "ipc" / "token").write_text("x\n", encoding="utf-8")
+    draw = random.Random(39)
+    bits = ["ipc", "token", "tok", "en", "*", "**", "/", "?", "[a-z]", "[^a]", "[!x]", "{", "}", ",", "\\", "[", "]", "a", "!"]
+    missed = []
+    for _ in range(300):
+        glob = "".join(draw.choice(bits) for _ in range(draw.randint(1, 6)))
+        got = subprocess.run(["rg", "-l", "--hidden", "--no-config", f"--glob={glob}", "x", "."], cwd=tmp_path,
+                             capture_output=True, text=True, timeout=30)
+        if "token" in got.stdout and not tokenguard._may_match(glob, tmp_path / "ipc" / "token"):
+            missed.append(glob)
+    assert missed == []
+
 
 
 @pytest.mark.parametrize("value", [None, False])
@@ -648,10 +692,13 @@ def test_the_read_hook_is_opt_in(machine, tmp_path):
 
 def test_prefilter_reads_the_home_only_under_the_key(machine, tmp_path, monkeypatch):
     from test_guards import _needs_python
-    shapes = ["ls ~/.brain/ledger", "cat ~/.BRAIN/cache/x.md", "grep -r x \"$BRAIN_HOME\""]
-    assert all(_needs_python(shapes))
+    shapes = ["ls ~/.brain/ledger", "cat ~/.BRAIN/ledger/x.md", "grep -r x \"$BRAIN_HOME/ledger\""]
+    proofs = ["cat ~/.BRAIN/cache/x.md", "grep -r x \"$BRAIN_HOME\""]
+    assert all(_needs_python(shapes + proofs))
     _off(tmp_path, monkeypatch, False)
     assert not any(_needs_python(shapes))   # the key off: the home named starts no Python
+    # but where it holds the proofs of the brain's home (brain.stampguard): any program may write there by a relative name
+    assert all(_needs_python(proofs))
 
 
 def test_prefilter_starts_python_for_the_shell_shapes(machine, tmp_path):
@@ -660,6 +707,51 @@ def test_prefilter_starts_python_for_the_shell_shapes(machine, tmp_path):
     commands = [_fmt(c, True).replace(home(True), "~/.brain") for c in BASH if "ip?" not in c]
     started = [s for k in range(0, len(commands), 12) for s in _needs_python(commands[k:k + 12])]   # bash per chunk
     assert all(started), [c for c, s in zip(commands, started) if not s]
+
+
+def test_prefilter_keeps_the_folder_of_git_when_it_is_the_brains_home(machine, tmp_path, monkeypatch):
+    """The differential test (wi-brain-guard-git-c-names-brain-home): the home and its folders, each way a git command's
+    folder spells them, by the full check and by the bash prefilter: whatever the first refuses, the second starts
+    Python for."""
+    from test_guards import _needs_python
+    brain = home(True)
+    name, above = os.path.basename(brain), os.path.dirname(brain)
+    monkeypatch.setenv("USERPROFILE" if os.name == "nt" else "HOME", above)
+    monkeypatch.setenv("ADA_PLACE", brain)
+    monkeypatch.setenv("ADA_FOLDER", f"{brain}/ipc")
+    monkeypatch.setenv("ADA_ABOVE", above)
+    bases = [brain, f"{above}/./{name}", f"../{name}", f"~/{name}", "$BRAIN_HOME", "${BRAIN_HOME}", "$ADA_PLACE",
+             "${ADA_PLACE}", f"$ADA_ABOVE/{name}", f"${{ADA_ABOVE}}/{name}"]
+    folders = [b + end for b in bases for end in ("", "/", "/.", "/ipc", "/ipc/", "/./ipc", "/ledger/..",
+                                                  "/ledger/../ipc")] + ["$ADA_FOLDER", "${ADA_FOLDER}/"]
+    commands = [f"git -C {f} grep x" for f in folders]
+    commands += [f"git {o} -C {f} log" for f in folders[::7] for o in ("--no-pager", f"-C {above}")]
+    refused = [_token_refusal(decide(payload("Bash", machine, command=c, description="run"))) for c in commands]
+    assert all(refused), [c for c, r in zip(commands, refused) if not r]
+    started = _needs_python(commands)
+    assert all(started), [c for c, s in zip(commands, started) if not s]
+    ps = [f"git -C {f} grep x" for f in (home() + os.sep + "ipc", "$env:BRAIN_HOME/ipc", "$env:ADA_FOLDER")]
+    assert all(_needs_python(ps, tool="PowerShell"))
+    # the ordinary folder of a git command, by path, by a variable of the environment or one that is not set
+    monkeypatch.setenv("ADA_CHECKOUT", "/srv/ada/lab")
+    plain = [f"git -C {d} status" for d in ("/srv/ada/lab", "../lab", "~/lab", "$ADA_CHECKOUT", "${ADA_CHECKOUT}/src",
+                                            "$ADA_UNSET/lab", "/srv/ada/ipc-tools")] + ["git log"]
+    assert [c for c, s in zip(plain, _needs_python(plain)) if s] == []
+
+
+def test_prefilter_reads_the_working_folder_of_a_git_command(machine):
+    """A git command that names no folder runs in the call's: in the brain's home, it is judged."""
+    from test_capture import _bash
+    sh = _bash()
+    if not sh:
+        pytest.skip("no bash")
+    calls = [payload("Bash", where, command=c) for where, c in (
+        (home(True) + "/ipc", "git grep x"), (home(True) + "/ledger", "git -C .. grep x"), ("/srv/ada/lab", "git log"))]
+    script = (f'source "{(PLUGIN / "hooks" / "guard.sh").as_posix()}"; '
+              'while IFS= read -r l; do needs_python shell "$l" && echo 1 || echo 0; done')
+    out = subprocess.run([sh, "-c", script], input="".join(json.dumps(p) + "\n" for p in calls).encode(),
+                         capture_output=True, timeout=600)
+    assert out.stdout.split() == [b"1", b"1", b"0"], out.stderr
 
 
 # --- beside the locked floor -----------------------------------------------------------------------------------------

@@ -264,6 +264,32 @@ def test_two_options_the_marker_alone_tells_apart_are_refused(store):
     assert batch._value(cased, "go") == (["GO"], "", "")
 
 
+def test_twins_that_hold_a_comma_are_not_read_as_smaller_options():
+    options = [{"label": x} for x in ("Beta, gamma", "Beta, gamma (Recommandé)", "Beta", "gamma", "Delta")]
+    twins = {"id": "ddr-twins", "multi_select": True, "options": options}
+    for text in ("Beta, gamma", "Delta, Beta, gamma (Recommandé)", "Beta, gamma, Delta"):
+        with pytest.raises(batch.BatchError, match=r"'Beta, gamma.*' names 2 options"):
+            batch._value(twins, text)
+    assert batch._value(twins, "gamma, Delta, Beta") == (["gamma", "Delta", "Beta"], "", "")
+
+
+def test_a_label_that_is_the_marker_alone_is_not_what_a_blank_answer_names():
+    ddr = {"id": "ddr-blank", "options": [{"label": "(Recommandé)"}, {"label": "Stop"}]}
+    assert batch._value(ddr, "(Recommandé)") == (["(Recommandé)"], "", "")
+    assert batch._value(ddr, [" "]) == ([], "", "")
+    with pytest.raises(batch.BatchError, match="' ' is not an option's exact label: "):   # and no hint
+        batch._value(ddr, " ")
+
+
+def test_the_hint_names_the_one_label_a_text_shortens_or_extends():
+    ddr = {"id": "ddr-hint", "options": [{"label": x} for x in ("Go now (Recommandé)", "Stop", "Stop later")]}
+    for text, near in (("Go", "Go now (Recommandé)"), ("go NOW and tell me", "Go now (Recommandé)"),
+                       ("Stop l", None), ("Sto", None), ("Wait", None)):
+        with pytest.raises(batch.BatchError) as said:
+            batch._value(ddr, text)
+        assert (f"(it shortens or extends {near!r})" if near else "is not an option's exact label: ") in str(said.value)
+
+
 # --- the command ---
 
 def test_cli_batch_and_answer(tmp_path, monkeypatch, store, capsys):

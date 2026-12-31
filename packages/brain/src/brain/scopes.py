@@ -276,8 +276,14 @@ def check(root: Path | None = None, cfg: config.Config | None = None) -> tuple[l
     warnings: list[str] = []
     errors += _types_errors(cfg, tree)
     data, f, _ = raw(cfg)
+    named = os.environ.get(ENV) or cfg.data.get("scopes")
+    if f is None and isinstance(named, str) and named:   # read as no tree: every floor it declares is lost
+        by = ENV if os.environ.get(ENV) else config.FILE
+        errors.append(f"the scope tree {named!r}, named by {by}, is no file here")
     if f is not None and not tree.problems:
         errors += _file_errors(data, f, tree)
+        errors += [e for k in graph.repeated_keys(f.read_text(encoding="utf-8"))
+                   for e in schema.tolerate(f"{f.name}: the key {k} is {schema.REPEATED}", hint="a note here;")]
     try:
         named_global = GLOBAL in projects.raw(root if root is not None else cfg.root)
     except Exception:  # noqa: BLE001 - as in _registry_nodes: projects.check reports a registry it cannot read
@@ -471,7 +477,7 @@ def floors(tree: Tree, nid: str) -> list[tuple[str, str]]:
     for x in [nid, *tree.chain(nid)]:
         node = tree.nodes.get(x)
         classes = node.data.get("classes") if node is not None else None
-        if isinstance(classes, dict) and classes.get("floor") is not None:
+        if isinstance(classes, dict) and "floor" in classes:
             out.append((x, classes["floor"]))
     return out
 
@@ -523,12 +529,41 @@ def facets(tree: Tree, nid: str) -> dict:
     return out
 
 
+def _stray_floors(data: dict) -> list[str]:
+    """The keys of a node, other than ``classes``, that hold a class floor: one indented under ``rules`` or ``vault``,
+    say, which nothing reads."""
+    from .classes import CLASSES
+
+    def floor_in(value) -> bool:
+        seen, todo = set(), [value]
+        while todo:
+            x = todo.pop()
+            if not isinstance(x, (dict, list)) or id(x) in seen:   # an alias may hold itself
+                continue
+            seen.add(id(x))
+            if isinstance(x, dict):
+                inner = x.get("classes")
+                if isinstance(x.get("floor"), str) and x["floor"] in CLASSES:
+                    return True
+                if isinstance(inner, dict) and "floor" in inner:   # a mistyped class too
+                    return True
+            todo += x.values() if isinstance(x, dict) else x
+        return False
+    return [str(k) for k, x in data.items() if k != "classes" and floor_in(x)]
+
+
 def _floor_errors(tree: Tree) -> list[str]:
     from .classes import CLASSES, RANK
     errors = []
     for n in tree.nodes.values():   # a container's floor (scopes.yaml), or a project's own (projects.yaml, DENY-1)
+        errors += [e for key in _stray_floors(n.data) for e in schema.tolerate(
+            f"{_where(n)}: a class floor under {key}: is not read (it goes beside it: classes: {{floor: <class>}})",
+            hint="a note here;")]
         cls = n.data.get("classes")
         if cls is None:
+            if "classes" in n.data:
+                errors += schema.tolerate(f"{_where(n)}: classes: is empty, it sets no floor (classes is {{floor: "
+                                          "<class>}, or no key at all)", hint="a note here;")
             continue
         if not isinstance(cls, dict) or set(map(str, cls)) - {"floor"}:
             errors.append(f"{_where(n)}: classes is {{floor: <class>}}")
@@ -731,7 +766,7 @@ def default_spheres_text(spheres=None) -> str:
 def view_applies(root: Path, cfg: config.Config | None = None) -> bool:
     """brain sync keeps notes/scopes_graph.md at a brain's own root (its config.json's folder), once a tree is
     declared: a brain without one gets no view."""
-    cfg = cfg or config.load(root)
+    cfg = cfg or config.here(root)
     if cfg.file is None or os.path.normcase(str(cfg.root.resolve())) != os.path.normcase(str(Path(root).resolve())):
         return False
     return load(root, cfg).present
@@ -739,7 +774,7 @@ def view_applies(root: Path, cfg: config.Config | None = None) -> bool:
 
 def write_view(root: Path, cfg: config.Config | None = None) -> bool:
     """Write notes/scopes_graph.md; True when it changed."""
-    cfg = cfg or config.load(root)
+    cfg = cfg or config.here(root)
     f = view_file(cfg)
     text = view_text(load(root, cfg))
     if f.is_file() and f.read_text(encoding="utf-8").replace("\r\n", "\n") == text:
@@ -750,7 +785,7 @@ def write_view(root: Path, cfg: config.Config | None = None) -> bool:
 
 
 def view_stale(root: Path, cfg: config.Config | None = None) -> bool:
-    cfg = cfg or config.load(root)
+    cfg = cfg or config.here(root)
     f = view_file(cfg)
     return not f.is_file() or f.read_text(encoding="utf-8").replace("\r\n", "\n") != view_text(load(root, cfg))
 
@@ -766,15 +801,32 @@ CONFIDENTIAL = "confidential"  # a class floor this strict or stricter counts li
 def personal(tree: Tree, name: str) -> bool:
     """Whether project ``name`` belongs to the personal sphere: under the tree's sphere ``personal``, or with a class
     floor (its own or inherited) of confidential or stricter. The one rule of every read that crosses projects or
-    leaves the owner's terminal. A project whose place is unknown is taken for one (fail closed): its chain ends at a
-    node nothing declares (scopes.yaml missing or not read, a parent mistyped) or turns in a cycle."""
-    from .classes import RANK
+    leaves the owner's terminal. A doubt is taken for a yes (fail closed): a floor that is no class (mistyped, or a
+    later engine's), or a place that is unknown, the chain ending at a node nothing declares (scopes.yaml missing or
+    not read, a parent mistyped) or turning in a cycle."""
+    return PERSONAL_SPHERE in (name, *tree.chain(name)) or withheld(tree, name)
+
+
+def unplaced(tree: Tree, name: str) -> bool:
+    """Whether the place of ``name`` is unknown: its chain ends at a node nothing declares or turns in a cycle."""
     chain = tree.chain(name)
     top = tree.nodes.get(chain[-1]) if chain else None
-    if PERSONAL_SPHERE in (name, *chain) or (chain and (top is None or top.parent != GLOBAL)):
-        return True
-    cls, _ = floor(tree, name)
-    return bool(cls) and RANK.get(cls, 0) >= RANK[CONFIDENTIAL]
+    return bool(chain) and (top is None or top.parent != GLOBAL)
+
+
+def in_personal(tree: Tree, name: str) -> bool:
+    """Whether ``name`` is under the declared sphere ``personal`` for certain, for a read that this grants:
+    :func:`personal` answers yes to a doubt, and to a confidential floor in any sphere, because it hides."""
+    return PERSONAL_SPHERE in tree.chain(name) and not tree.problems and not unplaced(tree, name)
+
+
+def withheld(tree: Tree, name: str) -> bool:
+    """Whether what ``name`` holds never leaves the brain in clear: a class floor of confidential or stricter anywhere
+    along its chain, a floor that is no class, a place that is unknown. A declaration of another shape is passed over
+    when the tree is read: a caller that writes asks :func:`check` first."""
+    from .classes import CLASSES, RANK
+    return unplaced(tree, name) or any(c not in CLASSES or RANK[c] >= RANK[CONFIDENTIAL]
+                                       for _, c in floors(tree, name))
 
 
 def known(tree: Tree | None, names) -> str:
@@ -797,9 +849,11 @@ def personal_ids(reg: dict, tree: Tree) -> set[str]:
 @dataclass(frozen=True)
 class Sphere:
     """The personal sphere's projects (the read-only ones too) and their stores, for a read that leaves them out:
-    :func:`personal_sphere`'s; empty, it leaves out nothing."""
+    :func:`personal_sphere`'s; empty, it leaves out nothing. ``here``: the project the session that reads works in
+    (brain.agenda ``unseen``), '' for none."""
     names: frozenset[str] = frozenset()
     stores: frozenset[str] = frozenset()
+    here: str = ""
 
     def holds(self, store: Path) -> bool:
         """Whether a project of the sphere lists ``store`` as its own (another project may share or overlay it)."""
@@ -809,9 +863,10 @@ class Sphere:
 NO_SPHERE = Sphere()
 
 
-def personal_sphere(root: Path | None, reg: dict | None = None) -> Sphere:
-    """The personal sphere of the brain at ``root`` (``reg``: its registry, when already read)."""
-    tree = load(root)
+def personal_sphere(root: Path | None, reg: dict | None = None, tree: Tree | None = None) -> Sphere:
+    """The personal sphere of the brain at ``root`` (``reg``: its registry, ``tree``: its scope tree, when already
+    read)."""
+    tree = load(root) if tree is None else tree
     reg = projects.load(root) if reg is None else reg
     names = frozenset(n for n, node in tree.nodes.items() if node.is_project and personal(tree, n))
     return Sphere(names, frozenset(projects._norm(Path(s).resolve()) for n in names & set(reg)

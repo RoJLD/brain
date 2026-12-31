@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import git_init, run_git
 
-from brain import cli, decisions, detail, paths, projects, queue, status
+from brain import cli, decisions, detail, paths, projects, queue, sessions, status
 
 AT = "2026-11-02T10:00:00Z"
 
@@ -176,6 +176,91 @@ def test_milestone_session_and_alert(demo, brain_home):
     assert dict(a["sections"])["Message"][0].startswith("x is down x is down") and a["actions"] == []
     assert detail.find({"alerts": {"projects": [{"project": "demo", "alerts": [{"key": "stack:x"}]}]}},
                        "stack:x")[0] == "alerts"
+
+
+KID, KID_CLI = "local_22222222-2222-4222-8222-222222222222", "bbbbbbbb-0000-4000-8000-000000000002"
+LEAD, LEAD_CLI = "local_11111111-1111-4111-8111-111111111111", "aaaaaaaa-0000-4000-8000-000000000001"
+
+
+@pytest.fixture
+def family(demo, tmp_path, brain_home):
+    """Ada's coordinator and the archived session it started, in the desktop app's files, each with its report; wi-one
+    is in the wave wave-s1, planned as 0.4.0, and closed by a pull request."""
+    p, _ = demo
+    store = p.stores[0]
+    with open(store / "nodes" / "work.yaml", "a", encoding="utf-8") as fh:
+        fh.write("- {id: wave-s1, type: Milestone, status: pending, title: \"Wave 1\",\n"
+                 "   props: {kind: wave, seq: 1, release: 0.4.0}}\n"
+                 "- {id: wi-three, type: WorkItem, status: done, title: \"Third\", props: {pr: \"demo #7\"}}\n")
+    with open(store / "edges" / "work.yaml", "a", encoding="utf-8") as fh:
+        fh.write("- {from: wi-three, to: wave-s1, type: part_of}\n")
+    d = tmp_path / "appdata" / "Claude-Data" / "c" / "claude-code-sessions" / "a" / "o"
+    d.mkdir(parents=True)
+    for host, sid, extra in ((LEAD, LEAD_CLI, {}), (KID, KID_CLI, {"isArchived": True, "spawnedFrom": {
+            "sessionId": LEAD, "name": "l1-three"}})):
+        (d / f"{host}.json").write_text(json.dumps({"sessionId": host, "cliSessionId": sid, "title": f"T {host[6]}",
+                                                    "lastActivityAt": 1_762_164_000_000, **extra}), encoding="utf-8")
+    sessions.write_report(KID_CLI, {
+        "v": 1, "session": KID_CLI, "host_id": KID, "name": "l1-three", "at": AT, "ddrs": ["ddr-2026-11-02-x"],
+        "items": ["wi-three", "wi-two", "wi-gone", "wi-one"], "prs": [{"repo": "ada/demo", "number": 7,
+                                                                       "items": ["wi-three"]}],
+        "roles": {"wi-three": "delivered", "wi-two": "acted", "wi-gone": "assigned", "wi-one": "mentioned"}})
+    sessions.write_report(LEAD_CLI, {"v": 1, "session": LEAD_CLI, "host_id": LEAD, "at": AT, "items": ["wi-one"],
+                                     "roles": {"wi-one": "acted"}})
+    return p
+
+
+def _row(host, sid, **kw):
+    return {"session_id": sid, "host_id": host, "state": "idle", "project": "demo", "age_s": 30, "title": "T", **kw}
+
+
+def test_a_session_shows_the_items_it_worked_on_with_their_state_and_pr(family):
+    p, st = family, status._store(family)
+    d = detail.of("sessions", _row(KID, KID_CLI), project=p, store=st)
+    s = dict(d["sections"])
+    assert s["Items worked on (3)"] == ["delivered: wi-three [done]: Third; demo #7", "acted: wi-two [doing]: Second",
+                                        "assigned: wi-gone (not in a graph read here)"]
+    assert s["Items only mentioned"] == [f"1, named by brain sessions show {KID_CLI} --json"]
+    assert s["DDRs"] == ["ddr-2026-11-02-x"]
+    assert [(x["id"], x["project"]) for x in d["links"] if x["kind"] == "item"] == [("wi-three", "demo"),
+                                                                                    ("wi-two", "demo")]
+    # a session of a project without these items: read in the graphs the cockpit has read
+    far = detail.session(_row(KID, KID_CLI), cp=SimpleNamespace(stores={"demo": st}))
+    assert dict(far["sections"])["Items worked on (3)"] == s["Items worked on (3)"]
+
+
+def test_a_master_shows_its_childrens_items_by_wave(family):
+    st = status._store(family)
+    s = dict(detail.of("sessions", _row(LEAD, LEAD_CLI, kids=1, role="master"), project=family, store=st)["sections"])
+    assert s["Items worked on (1)"] == ["acted: wi-one [todo]: First: with a colon, and a comma"]
+    assert s["Its sessions' items, wave-s1 (0.4.0)"] == ["l1-three, delivered: wi-three [done]: Third; demo #7"]
+    assert s["Its sessions' items, no wave"] == ["l1-three, acted: wi-two [doing]: Second",
+                                                 "l1-three, assigned: wi-gone (not in a graph read here)"]
+
+
+def test_an_item_lists_the_sessions_that_worked_on_it(family):
+    st = status._store(family)
+
+    def sessions_of(nid):
+        return dict(detail.item(nid, family, st)["sections"]).get("Sessions")
+    assert sessions_of("wi-three") == ["delivered: l1-three, 2026-11-02, archived; PR demo#7 "
+                                       "(brain sessions show local_22222222)"]
+    assert sessions_of("wi-one") == ["acted: local_11111111, 2026-11-02 (brain sessions show local_11111111)",
+                                     "1 more only mention it"]
+    assert sessions_of("ms-x") is None
+
+
+def test_the_detail_of_a_session_off_the_panel(family):
+    """An archived session keeps its items: its id or its name opens its detail, though no panel lists it."""
+    st = status._store(family)
+    cp = SimpleNamespace(snapshot=lambda: {"panels": {}}, found=[family], stores={"demo": st}, choices={"demo": family})
+    d = detail.lookup(cp, "l1-three")
+    assert d["id"] == KID_CLI and "archived, off the panel" in d["sections"][0][1][0]
+    assert dict(d["sections"])["Items worked on (3)"][0].startswith("delivered: wi-three")
+    assert detail.lookup(cp, "wi-nowhere") is None
+    # one the panel lists is its row there, whichever id or name asks for it
+    cp.snapshot = lambda: {"panels": {"sessions": {"rows": [_row(KID, KID_CLI, title="On the panel")]}}}
+    assert {detail.lookup(cp, ref)["title"] for ref in ("l1-three", KID, KID_CLI)} == {"On the panel"}
 
 
 def test_anchor_line(tmp_path):
@@ -474,7 +559,7 @@ def test_brain_tui_detail_prints_a_row_or_a_node(demo, capsys):
     assert cli.main(["--root", str(p.root), "tui", "--detail", "ms-x", "--quick"]) == 0
     assert capsys.readouterr().out.startswith("Milestone X")
     assert cli.main(["--root", str(p.root), "tui", "--detail", "nothing-here", "--quick"]) == 1
-    assert "no row, DDR, item or milestone" in capsys.readouterr().err
+    assert "no row, DDR, item, milestone or session" in capsys.readouterr().err
 
 
 def test_an_actions_own_command_and_brain_queue_apply(demo, monkeypatch, capsys):

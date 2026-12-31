@@ -7,8 +7,9 @@ import shutil
 
 import pytest
 
-from brain import cli, config, projects, scopes
+from brain import cli, config, graph, projects, schema, scopes
 from brain.commands import _stores
+from conftest import run_git
 
 TREE = """\
 v: 1
@@ -228,6 +229,25 @@ def test_status_scope_on_a_multi_project_node_adds_the_totals(brain, capsys):
     assert [p["project"] for p in data["projects"]] == ["alpha", "beta"] and "total" in data
 
 
+def test_a_linked_worktree_of_the_brain_has_its_own_view(brain, tmp_path, monkeypatch):
+    """The views pass runs in one: load() names the main checkout's config.json there."""
+    brain("alpha: {root: ., parent: finance}\nbeta: {root: ../beta}\ngamma: {root: ../gamma}\n")
+    _tree(brain.root)
+    monkeypatch.delenv("BRAIN_CONFIG")
+    monkeypatch.setenv("BRAIN_PERSONAL", str(brain.root))
+    for a in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "x"],
+              ["worktree", "add", "-q", str(tmp_path / "wt")]):
+        run_git(brain.root, *a)
+    wt = tmp_path / "wt"
+    _tree(wt, TREE.replace("Professional", "Work"))
+    assert config.load(wt).root == brain.root.resolve() and config.here(wt).root == wt.resolve()
+    assert scopes.view_applies(wt) and scopes.view_stale(wt) and scopes.write_view(wt) and not scopes.view_stale(wt)
+    assert "Work" in (wt / scopes.VIEW).read_text(encoding="utf-8") and not (brain.root / scopes.VIEW).exists()
+    other = tmp_path / "beta"   # another repo, whose config.json is an app's
+    (other / config.FILE).write_text('{"port": 1}', encoding="utf-8")
+    assert not scopes.view_applies(other) and config.here(other).root == brain.root.resolve()
+
+
 def test_sync_writes_the_view_and_the_registry_check_reads_the_tree(brain, monkeypatch, capsys):
     brain("alpha: {root: ., parent: finance}\nbeta: {root: ../beta}\ngamma: {root: ../gamma}\n")
     _tree(brain.root)
@@ -430,3 +450,68 @@ def test_a_project_floor_binds_its_stores_and_never_loosens_its_container(brain)
     brain("alpha: {root: .}\nbeta: {root: ../beta, classes: {floor: Private}}\ngamma: {root: ../gamma}\n")
     assert scopes.check(brain.root)[0] == ["project beta: classes.floor is one of public, private, confidential, "
                                            "sealed, resident, secret, not 'Private'"]
+
+
+def test_a_floor_nothing_reads_is_noted_in_read_mode_and_refused_in_strict(brain, monkeypatch, capsys):
+    """A key written twice, an empty classes:, a floor indented under another key: each reads as « no floor »."""
+    brain("alpha: {root: ., parent: pro, parent: acme}\nbeta: {root: ../beta, classes: }\n"
+          "gamma: {root: ../gamma, standards: {classes: {floor: private}}}\n")
+    _tree(brain.root, TREE + "  bank: {type: folder, rules: [{floor: secret}], vault: {floor: 80}}\n"
+          "  safe: {type: folder, classes: {floor: secret}, classes: {floor: public}}\n")
+    monkeypatch.setenv("BRAIN_STRICT", "1")
+    errors = scopes.check(brain.root)[0] + projects.check(brain.root)
+    want = ["scopes.yaml: the key scopes.safe.classes is written twice: only the last one is read",
+            "project beta: classes: is empty, it sets no floor",
+            "project gamma: a class floor under standards: is not read", "scope bank: a class floor under rules: is not read",
+            "projects.yaml: the key alpha.parent is written twice: only the last one is read"]
+    for w in want:
+        assert [e for e in errors if e.startswith(w)], w
+    assert not [e for e in errors if "vault" in e]   # a number is no class
+    monkeypatch.setenv("BRAIN_STRICT", "0")
+    capsys.readouterr()
+    schema._NOTED.clear()
+    kept = scopes.check(brain.root)[0] + projects.check(brain.root)
+    noted = capsys.readouterr().err
+    assert not [e for e in kept for w in want if e.startswith(w)] and all(f"brain: note: {w}" in noted for w in want)
+
+
+@pytest.mark.parametrize("text, want", [
+    ("", []), ("a: 1\n", []), ("- {a: 1, a: 2}\n- b\n", ["a"]), ("a: {b: 1, c: {b: 1, b: 2}}\na: 2\n", ["a", "a.c.b"]),
+    ("a: &x {b: 1, b: 2}\nc: *x\n", ["c.b"]), ("a: &x {b: *x}\n", []),   # an alias read once, one that holds itself
+    ("a: &x {b: 1}\nc: {<<: *x, <<: *x}\n", []), ("{[1]: {a: 1, a: 2}}\n", ["?.a"]),
+    ("7: {a: 1}\n'7': {a: 2}\n", ["7"])])   # one name for the readers, who take a key's text
+def test_the_keys_a_yaml_text_writes_twice(text, want):
+    assert graph.repeated_keys(text) == want
+
+
+def test_an_alias_that_holds_itself_ends_no_check(brain):
+    _tree(brain.root, TREE + "  odd: {type: folder, rules: &r {a: *r}}\n")
+    assert scopes.check(brain.root) == ([], [])
+    _tree(brain.root, TREE + "  odd: {type: folder, rules: &r {a: *r, b: [{floor: secret}]}}\n")
+    assert "scope odd: a class floor under rules: is not read" in scopes.check(brain.root)[0][0]
+
+
+def test_a_scope_tree_named_and_missing_is_an_error(brain, monkeypatch):
+    (brain.root / config.FILE).write_text(json.dumps({"v": 1, "identity": {"owner": "Ada"}, "scopes": "tree.yaml"}),
+                                          encoding="utf-8")
+    assert scopes.check(brain.root)[0] == ["the scope tree 'tree.yaml', named by config.json, is no file here"]
+    (brain.root / "tree.yaml").write_text(TREE, encoding="utf-8")
+    assert scopes.check(brain.root)[0] == []
+    monkeypatch.setenv("BRAIN_SCOPES", str(brain.root / "gone.yaml"))
+    assert "named by BRAIN_SCOPES, is no file here" in scopes.check(brain.root)[0][0]
+
+
+def test_check_all_says_a_store_with_nodes_and_no_schema(brain, monkeypatch, capsys):
+    """The agenda reads its nodes: the check that skipped it in silence says that nothing checks it."""
+    (brain.root.parent / "beta" / "notes" / "graph" / "schema.yaml").unlink()
+    shutil.rmtree(brain.root.parent / "gamma" / "notes")
+    monkeypatch.setenv("BRAIN_STRICT", "1")
+    cli.main(["--root", str(brain.root), "check", "--all"])
+    out = capsys.readouterr().out
+    assert "== beta: error: beta: " in out and "holds nodes and no schema.yaml: nothing of it is checked" in out
+    assert "== gamma: no store at " in out and ", beta" in out.splitlines()[-1]   # what failed
+    monkeypatch.setenv("BRAIN_STRICT", "0")
+    schema._NOTED.clear()
+    cli.main(["--root", str(brain.root), "check", "--all"])
+    said = capsys.readouterr()
+    assert "beta" not in said.out.splitlines()[-1] and "== beta: no schema at " in said.out and "holds nodes and no schema.yaml" in said.err

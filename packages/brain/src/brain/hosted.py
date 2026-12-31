@@ -40,7 +40,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import projects, waves
+from . import paths, projects, waves
 
 KEY = "backlog"
 KEYS = ("in", "where")
@@ -51,8 +51,21 @@ CLAUSES = (*LEAVES, *JOINS)
 WHERE_KEYS = tuple(LEAVES)   # what --where K=V accepts
 
 
+class GuestName(str):
+    """The name of a repo read as a hosted project's: its tags, if any, are its own versions, never the releases of the
+    waves of the store that hosts it (brain.closemerged.span reads it by day)."""
+
+
 class HostedError(ValueError):
     """A project's backlog that cannot be resolved: a bad key, a host that is not loaded, a cycle, no store."""
+
+
+class NoStoreError(HostedError):
+    """A host whose ``store`` holds no schema at its registered place (not checked out on this machine, most often): the
+    registry is right."""
+
+    def __init__(self, project: str, host: str, store: Path):
+        super().__init__(f"project {project}: its host {host} has no graph store at {store.as_posix()}")
 
 
 @dataclass
@@ -276,19 +289,22 @@ def chain_errors(loaded: dict[str, projects.Project], root: Path | None = None) 
             continue
         try:
             scope_of(p, root)
+        except NoStoreError:
+            continue
         except HostedError as exc:
-            if "has no graph store" not in str(exc):
-                out.append(str(exc))
+            out.append(str(exc))
     return out
 
 
-def scope_of(p: projects.Project, root: Path | None = None) -> Scope:
-    """Where ``p``'s backlog lives (see the module's docstring); :class:`HostedError` when it cannot be resolved."""
+def scope_of(p: projects.Project, root: Path | None = None, present: bool = True) -> Scope:
+    """Where ``p``'s backlog lives (see the module's docstring); :class:`HostedError` when it cannot be resolved. Without
+    ``present``, a host whose store is not at its registered place is no error: for a read that leaves the slice out
+    wherever it meets it (another branch, a linked worktree)."""
     reg = projects.load(root) if declared(p) is not None else {}
-    return _resolve(p, reg, root, [])
+    return _resolve(p, reg, root, [], present)
 
 
-def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str]) -> Scope:
+def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str], present: bool = True) -> Scope:
     if p.name in seen:
         raise HostedError(f"project {seen[0]}: its backlog's hosts come back on {p.name} "
                           f"({' -> '.join([*seen, p.name])}): a host chain ends at a project with a store")
@@ -296,8 +312,8 @@ def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str])
     entry = declared(p)
     if entry is None:   # its own store, as before (a missing one too: the resolver everywhere refuses it later)
         store = projects.stores_of(p)[0]
-        if len(seen) > 1 and not (store / "schema.yaml").is_file():
-            raise HostedError(f"project {seen[0]}: its host {p.name} has no graph store at {store.as_posix()}")
+        if present and len(seen) > 1 and not (store / "schema.yaml").is_file():
+            raise NoStoreError(seen[0], p.name, store)
         repos, unread = _repos(p)
         return Scope(p.name, store, None, "", seen, repos, p.root, p.lifecycle, unread)
     found = errors(f"project {p.name}", entry)
@@ -311,15 +327,63 @@ def _resolve(p: projects.Project, reg: dict, root: Path | None, seen: list[str])
         raise HostedError(f"project {p.name}: its backlog's host {name!r} is not a loaded project of the registry "
                           "(a write entry: a read-only one, a mount or a tombstone holds no store the brain plans)")
     if store_ref.strip():
-        return _in_store(p, host, store_ref.strip(), entry["where"], seen)
-    up = _resolve(host, reg, root, seen)
+        return _in_store(p, host, store_ref.strip(), entry["where"], seen, present)
+    up = _resolve(host, reg, root, seen, present)
     where = entry["where"] if up.where is None else {"all": [up.where, entry["where"]]}
     repos, unread = _repos(p)
     return Scope(p.name, up.store, where, up.owner, up.chain, _merged_repos(repos, up.repos), up.root, up.lifecycle,
                  [*unread, *up.unread])
 
 
-def _in_store(p: projects.Project, host: projects.Project, ref: str, where: dict, seen: list[str]) -> Scope:
+def guests(store: Path, root: Path | None = None) -> list[tuple[projects.Project, Scope]]:
+    """The registered projects whose backlog is a slice of ``store``, at any depth of their chain, each with its scope
+    (its ``store`` the one asked), in the registry's order (wi-brain-hosted-repos-overlay): whose repos deliver the
+    store's items beside its owner's. A store read in a linked worktree is its main checkout's (brain.projects.places).
+    One whose backlog cannot be resolved is in no store (``brain check --all`` says it)."""
+    want, out = {projects._norm(x) for x in projects.places(store)}, []
+    for p in projects.load(root).values():
+        if declared(p) is None:
+            continue
+        try:
+            sc = scope_of(p, root, present=False)
+        except HostedError:
+            continue
+        if want & {projects._norm(x) for x in projects.places(sc.store)}:
+            out.append((p, replace(sc, store=store)))
+    return out
+
+
+def _place(repo) -> str:
+    """What tells a repo from another: its main checkout, whichever of its worktrees is named."""
+    return projects._norm(paths.main_checkout(repo.path) or repo.path)
+
+
+def with_guests(repos: list, store: Path, root: Path | None = None, sliced: bool = False) -> tuple[list, list[str]]:
+    """(``repos``, then those of the projects ``store`` hosts (:func:`guests`) not listed yet, by main checkout, named by
+    a :class:`GuestName`; why some are left out: a bad ``repos:`` entry, or a repo whose name another one read holds,
+    since « <repo> #N » names one). ``sliced``: ``repos`` are a hosted slice's (:attr:`Scope.repos`), whose own are a
+    hosted project's too."""
+    out, unread, at = list(repos), [], {}
+    for p, _ in guests(store, root):
+        at = at or {_place(r): k for k, r in enumerate(out)}
+        own, why = _repos(p)
+        unread += why
+        for r in own:
+            place, guest = _place(r), replace(r, name=GuestName(r.name))
+            if place in at:
+                if sliced and at[place] < len(repos):
+                    out[at[place]] = guest
+            elif any(r.name == x.name for x in out):
+                unread.append(f"project {p.name}: its repo {r.name} ({r.path}) is not read: another repo read here has "
+                              "that name (name: in its repos: entry)")
+            else:
+                at[place] = len(out)
+                out.append(guest)
+    return out, unread
+
+
+def _in_store(p: projects.Project, host: projects.Project, ref: str, where: dict, seen: list[str],
+              present: bool = True) -> Scope:
     """``in: <host>:<store>``: one of the host's own stores, relative to its root."""
     if declared(host) is not None:
         raise HostedError(f"project {p.name}: backlog.in {host.name}:{ref}: {host.name} is hosted itself (its items "
@@ -330,8 +394,8 @@ def _in_store(p: projects.Project, host: projects.Project, ref: str, where: dict
         raise HostedError(f"project {p.name}: backlog.in {host.name}:{ref}: not one of {host.name}'s stores ("
                           + ", ".join(projects._rel(s, host.root) for s in projects.stores_of(host)) + ")")
     store = stores[wanted]
-    if not (store / "schema.yaml").is_file():
-        raise HostedError(f"project {p.name}: its host {host.name} has no graph store at {store.as_posix()}")
+    if present and not (store / "schema.yaml").is_file():
+        raise NoStoreError(p.name, host.name, store)
     (own, unread), (theirs, up) = _repos(p), _repos(host)
     return Scope(p.name, store, where, host.name, [*seen, host.name], _merged_repos(own, theirs), host.root,
                  host.lifecycle, [*unread, *up])

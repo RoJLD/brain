@@ -158,10 +158,13 @@ holds the standard steps for the whole release, and a PR's fragment adds only it
 - The items named for this release are merged, each reviewed, CI green on Windows (the `brain` job) included.
 - **The merged PRs close their items first**: `brain wave close-merged X.Y.Z` reads, in each repo of the project,
   the PRs merged since the last release tag (git alone: GitHub's merge or squash commits on the default branch),
-  maps each to its items by the changelog fragment it added (`changes/<item>.md`, or a slug that starts with the
-  item's id) or an item id in its title, and plans each open item's close (`--pr "<repo> #N"`, the PR's title as
-  the outcome, dated by its merge; a revert takes its PR out); `--write` closes them, refused while a repo could not
-  be read. It lists the items already closed, the PRs and fragments that name no item and the wave's open items no
+  maps each to its items by the changelog fragment it added (`changes/<item>.md`, or `<item>-<section>.md`) or an item
+  id in its title, and plans the close of each open item a fragment is named after (`--pr "<repo> #N"`, the PR's title
+  as the outcome, dated by its merge; a revert takes its PR out); `--write` closes them, refused while a repo could not
+  be read. It leaves open, and says, an item that still holds work (`props.left`, `props.open`,
+  `props.external_blocker`, a `progress` that says « left: », a standing one) and one that a title alone names: close
+  by hand those that are finished. Read the plan before `--write`: a fragment may be a part's, its rest recorded
+  nowhere. The repos of the projects the store hosts are read too, from the day the wave before was reached. It lists the items already closed, the PRs and fragments that name no item and the wave's open items no
   merged PR names: those are carried or dropped next. Fetch first: the default branch is read as last fetched.
 - **The version PR closes its wave** (the closure rule). Where a store plans the releases as waves (a Milestone of
   kind wave whose release is a label, `packages/brain/docs/formats.md`, « Milestone kinds »), the wave of this
@@ -279,6 +282,10 @@ pytest packages/brain/tests/test_old_stores.py packages/brain/tests/test_formats
 The same run freezes each format's file as `vP` wrote it, `tests/fixtures/formats/<format>/v<N>/vP.<ext>`
 (`packages/brain/docs/formats.md`, « Fixtures »).
 
+A state file of `$BRAIN_HOME` that `vP` added, or whose `v` moved, is frozen by `installer/freeze_state.py`, run by the
+Python `vP` is installed in (`packages/brain/docs/formats.md`, « The state files »); `test_state_frozen.py` names the
+one that lacks its fixture, and the `unreleased.json` that this file replaces: remove it.
+
 A test that fails there is a change that breaks a brain `vP` made: fix it, or it is a format that moves (a minor
 version, with its `### Upgrade` step).
 
@@ -349,7 +356,12 @@ git push origin vX.Y.Z
 
 Signing needs, once: the key made in the owner's own terminal, its public half and the `releaser` role in the
 personal brain's `members.yaml`, `brain identity allowed-signers --write` committed there, and git's
-`gpg.format ssh` and `user.signingkey` set (identity.md gives the lines). A tag made with `-a` by mistake is
+`gpg.format ssh` and `user.signingkey` set (identity.md gives the lines). Strangers verify with the copy of that file
+at this repo's root (`allowed_signers`, copied as is from the brain) and the fingerprints `SECURITY.md` gives (a test
+compares them). A key added or rotated reaches it by a PR (the file and the fingerprint) that ships in a release
+signed by a key the file already held, before any tag the new key signs; a key revoked leaves it by a PR merged before
+the next tag, announced at once; both as [`SECURITY.md`](../SECURITY.md) says (« When a key changes »). A tag made
+with `-a` by mistake is
 unsigned: delete it before pushing it (`git tag -d vX.Y.Z`) and sign it again; once pushed, a tag is never moved.
 
 **A fix that cannot wait** (« The version policy ») is tagged the same way from `release/X.Y`, at the merge of its
@@ -361,10 +373,11 @@ reworded during the cherry-pick is yours to see.
 
 CI's `release-tag` job then checks that the tag, both `__version__` and the pin agree. It does not check the theme of
 the tag message: `release-check` checked it in the section heading, and the owner copies it. It says whether the
-tag carries an SSH signature (a notice, or a warning for an unsigned one) and never fails on it: the keys that
-verify it are in the owner's `allowed_signers`, not in this repo, so the verification is `brain update`'s and the
-installer's, before they install (refused only where `config.json` `engine.verify_tags` is on). Once it is green,
-`brain update --check` on a machine at `vP` shows the new version and its `### Upgrade`. A tag is never moved: a
+tag carries an SSH signature (a notice, or a warning for an unsigned one) and never fails on it: the job runs from
+the tag's own commit, workflow included, so a forged tag would bring its own `allowed_signers`. The verification
+belongs to `brain update` and the installer, against the brain's own keys before they install (refused only where
+`config.json` `engine.verify_tags` is on), and to a stranger's kept copy ([`SECURITY.md`](../SECURITY.md)). Once it
+is green, `brain update --check` on a machine at `vP` shows the new version and its `### Upgrade`. A tag is never moved: a
 mistake is a new version, a patch when its fix needs nothing beyond the standard steps (« The version policy »).
 
 ## 4. The pin and the machines
@@ -408,11 +421,32 @@ steps for that version; in general:
   terminal). The release that adds it is installed with the installer's `-Apply` by hand. By hand, the same: `<installer> -Apply` (its plan first), then restart the
   sessions. The mechanical part is one command, run in a branch of that brain with the tag's engine:
   `brain release pin vX.Y.Z [--planning ROOT]` (default: the brain checkout holding the current folder) prints the
-  plan (`--json` as data) and `--write` writes it, refused on the brain's default branch: `engine.pin` moved in `config.json` (its keys, order, indent, line endings and BOM kept),
+  plan (`--json` as data) and `--write` writes it, refused on the brain's default branch: `engine.pin` moved in `config.json` (its keys, order, indent, one-line arrays, line endings and BOM kept),
   the engine stores its `classes:` block leaves at their default added there (`brain classes --suggest`'s lines, the
   running engine's), the adapter plugin's shim `PIN` line when the brain keeps one; it lists the tag's Upgrade steps
   since the pin that name `config.json` (read from the code host; the standard install step aside), to make by hand, and the brain's open PRs whose title
-  or body names the version (the lot PRs that waited for the tag). `brain sync`, the ADR and the journal stay by hand.
+  or body names the version (the lot PRs that waited for the tag). `--write` then runs the rest of the pin PR's
+  mechanical part (wi-brain-pin-pr-one-pass, `brain.pinpass`), in this order, stopping at the first step that fails:
+
+  | Step | What it writes | Done when |
+  |---|---|---|
+  | features | the statuses the CHANGELOG's sections after the old pin give: a feature whose delivering items they name is `have` once all its items are done and named by the CHANGELOG up to the tag, `partial` while one is left or was done after the tag (« done, not named by the changelog »); a status written there (`feat-x: have`) as it is. Of two releases that give one, the newer. Never lowered, never a `no`, only a feature the engine's repo delivers; what is named and not moved is listed with why (one already `have` aside) | the pin's record is written |
+  | adr | « Engine pinned at vX.Y.Z »: the facts filled, the why, the revisit and the target compatibility TODO | an ADR's title says « pinned at vX.Y.Z » |
+  | journal | its entry under the same title, with the Upgrade steps to make; what the owner runs next TODO | an entry's title says it |
+  | sync | `brain sync --offline`: the plugins, the agents' files, the views, `FEATURES.md`, `docs/reference/` once the brain keeps it | run each time (it writes only what moved) |
+
+  An interrupted run resumes by the same command: each step reads on disk whether it is done (nothing else is
+  recorded), the plan says `resume   from <step>` (`again    only sync is left` once the records are written, since
+  sync runs each time), a failed run `stopped  at <step>`, and the old pin is then read on the default branch as last
+  fetched. Keep « pinned at vX.Y.Z » in the two titles, else the next run writes them again; an entry the default branch
+  holds does not count, so a tag pinned again after a rollback gets its own. When the CHANGELOG cannot be read, no
+  status is set and both records say « the changelog was not read »: run the command again once it can be, it sets the
+  statuses and lists the Upgrade steps, then complete those two lines. When the default branch holds the pin and this
+  branch was cut before, the command writes nothing (exit 2): update the branch.
+  Run it with the tag's engine: `brain sync` refuses another, so an older engine writes the pin and the records, stops
+  at sync, and the tag's resumes there. A status the review lowers after the records stands. By hand: the
+  Upgrade steps that name `config.json` (then the command again, to render what they move), the TODOs, the statuses
+  read again, the commits, the PR.
 - **Each install verifies the tag** first, against the brain's `allowed_signers`: `verify   vX.Y.Z: signed by <you>`
   in the plan of `brain update` and of the installer, else why not; with `engine.verify_tags` on, an unsigned tag is
   refused there, and so is a rollback to one (every tag up to v0.3.1): turn it off first to roll back. The check runs
@@ -466,12 +500,14 @@ short path (on Windows, pip fails on long ones):
    standard step **Refresh the public stamp**):
    - a brain with an installer of its own: `brain release apply` (or the installer's `-Apply`), which installs the
      engine at the pin, now `vN-1`, in place in `<BRAIN_HOME>/venv`;
-   - a brain from `brain init`: never `pip install` into `<BRAIN_HOME>/venv`, which `brain update` made a link to the
-     active slot, `<BRAIN_HOME>/venvs/vN` (`packages/brain/src/brain/slots.py`): `vN-1` would overwrite that slot. Its
-     update keeps the slots before it, so when `<BRAIN_HOME>/venvs/vN-1` is there, switch the link back to it, the
-     rename the update's watchdog makes (`"<BRAIN_HOME>/venvs/vN-1/Scripts/python" -I -c "from brain import slots;
-     slots.switch(slots.slot('vN-1'))"`, `bin/python` outside Windows); else run `$D/venv`'s `brain` until the fix.
-     Do not run `brain update` before the fix is tagged: it installs the latest tag, `vN` again.
+   - a brain from `brain init`: `brain update --to vN-1` on each machine, in place of steps 1 to 5 when that version is
+     still in its slots (`brain update --check` names them; three are kept): it runs step 2's checks from the slot,
+     switches the link, moves the pin and runs `brain sync` (`packages/brain/README.md`, « Updates »). An engine
+     without the option (0.13.1 and before) switches the link by hand (`"<BRAIN_HOME>/venvs/vN-1/Scripts/python" -I -c
+     "from brain import slots; slots.switch(slots.slot('vN-1'))"`, `bin/python` outside Windows). With no slot left,
+     run `$D/venv`'s `brain` until the fix, and never `pip install` into `<BRAIN_HOME>/venv`, a link to the active
+     slot: `vN-1` would overwrite it. Do not run a plain `brain update` before the fix is tagged: it installs the
+     latest tag, `vN` again.
 6. **The way forward**, once the fix is tagged: `brain release pin vN+1 --write` as for any release (« 4. The pin and
    the machines »), from `vN-1`'s pin, then each machine's usual install (`brain release apply`, or `brain update` for
    a brain from `brain init`). Back to `vN` itself, when the rollback was a precaution, is the same command; the drill

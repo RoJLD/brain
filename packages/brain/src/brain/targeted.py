@@ -378,7 +378,25 @@ def run(top: Path, tests: list[str], python: str = "", workers: str = "", extra:
         rc = subprocess.run(cmd, cwd=cwd, env=_env(extra), stdout=_handle(out),
                             stderr=_handle(sys.stderr)).returncode
         worst = max(worst, exit_code(rc))
+    if worst == 1 and (why := no_pytest(python)):
+        print(f"brain test: {why}", file=sys.stderr, flush=True)   # last: what brain gate and the merger quote
     return worst
+
+
+def no_pytest(python: str = "") -> str:
+    """Why no test ran, and how to go on, when the interpreter has no pytest: an ordinary install of the brain leaves
+    it out, and so does the new environment of an update. '' when it has it. Asked only after a red run."""
+    py = python or sys.executable
+    try:
+        done = subprocess.run([py, "-c", "import pytest"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""   # the run's own failure says it
+    if b"No module named 'pytest'" not in done.stderr:
+        return ""
+    return f"no test ran: pytest is not installed there; {py} -m pip install pytest pytest-xdist, then again"
+
+
+REAP_S = 30.0   # how long a stopped pytest is waited for
 
 
 def run_logged(top: Path, tests: list[str], log: Path, deadline: float, python: str = "", workers: str = "",
@@ -389,8 +407,9 @@ def run_logged(top: Path, tests: list[str], log: Path, deadline: float, python: 
     ``said``: the deadline the log names (the run's whole one, when a wait for a test slot spent part of it)."""
     import time
 
+    from . import proctree
     end = time.monotonic() + max(1.0, float(deadline))
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     worst = 0
     with log.open("a", encoding="utf-8", newline="\n") as out:
         for cwd, cmd in commands(top, tests, python, workers, extra):
@@ -401,34 +420,27 @@ def run_logged(top: Path, tests: list[str], log: Path, deadline: float, python: 
                 out.write("--- not run: the deadline was reached ---\n")
                 return 124, True
             try:
-                proc = subprocess.Popen(cmd, cwd=cwd, env=_env(extra), stdout=out, stderr=subprocess.STDOUT,
-                                        stdin=subprocess.DEVNULL, **group)
+                tree = proctree.Tree(cmd, cwd=cwd, env=_env(extra), stdout=out, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.DEVNULL, **group)
             except (OSError, ValueError) as exc:
                 out.write(f"--- pytest did not start: {exc} ---\n")
                 return 127, False
-            try:
-                rc = proc.wait(timeout=left)
-            except subprocess.TimeoutExpired:
-                _stop(proc)
-                out.write(f"\n--- stopped at the deadline ({int(deadline if said is None else said)} s): its process "
-                          "tree killed ---\n")
-                return 124, True
-            except BaseException:   # an interrupt (Ctrl+C, a kill of brain): pytest in its own group would outlive it
-                _stop(proc)
-                out.write("\n--- interrupted: its process tree killed ---\n")
-                raise
+            with tree:
+                try:
+                    rc = tree.child.wait(timeout=left)
+                except subprocess.TimeoutExpired:
+                    tree.kill(REAP_S)
+                    out.write(f"\n--- stopped at the deadline ({int(deadline if said is None else said)} s): its "
+                              "process tree killed ---\n")
+                    return 124, True
+                except BaseException:   # an interrupt (Ctrl+C, a kill of brain): pytest in its own group outlives it
+                    tree.kill(REAP_S)
+                    out.write("\n--- interrupted: its process tree killed ---\n")
+                    raise
             worst = max(worst, exit_code(rc))
+        if worst == 1 and (why := no_pytest(python)):
+            out.write(f"\nbrain test: {why}\n")
     return worst, False
-
-
-def _stop(proc: subprocess.Popen) -> None:
-    """pytest's process tree stopped (brain.formats._kill_tree), then reaped for 30 s at most."""
-    from .formats import _kill_tree
-    _kill_tree(proc)
-    try:
-        proc.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        pass
 
 
 def exit_code(rc: int) -> int:

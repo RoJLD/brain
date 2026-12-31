@@ -1,0 +1,21 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "keys": [
+   "v",
+   "state",
+   "at",
+   "threads",
+   "missing",
+   "checked"
+  ],
+  "states": [
+   "closing",
+   "ready",
+   "resumed"
+  ]
+ },
+ "v": 1,
+ "where": "a Claude project's closing record, <projects>/<project>/closing.json on the courier's branch (brain.closing/v1)"
+}

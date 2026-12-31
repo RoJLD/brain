@@ -47,7 +47,6 @@ import json
 import os
 import re
 import shlex
-import signal
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -434,24 +433,6 @@ def resolve_exe(args: list[str], top: Path) -> list[str]:
         return [str(local.resolve()), *args[1:]]
     found = _on_path(prog)
     return [found, *args[1:]] if found else args
-
-
-def _kill_tree(proc: subprocess.Popen) -> None:
-    """Stop ``proc``, a plain Popen, and what it started: brain.engineclone, brain.ship and brain.targeted call it.
-    ``taskkill /T`` ends one process after another, so a child started during the walk runs on: a program started
-    through brain.proctree, as :func:`run_one` does, has no such gap."""
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=30,
-                           stdin=subprocess.DEVNULL)
-        else:
-            os.killpg(proc.pid, signal.SIGKILL)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    try:
-        proc.kill()
-    except OSError:
-        pass
 
 
 def run_one(f: Format, top: Path) -> Result:

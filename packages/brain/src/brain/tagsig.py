@@ -7,8 +7,9 @@ public keys before it is installed, so that a tag pushed from a compromised acco
   one line per releaser key, valid for the namespace ``git`` only (a tag or commit signature; a ``brain-decision``
   signature verifies nothing here, nor the reverse). It is **generated** from members.yaml
   (``brain identity allowed-signers --write``), never edited by hand, and committed with the brain; the engine's
-  installer reads it before the brain command exists. Publishing it elsewhere later is an export of that file, not a
-  code change. Without the file, ``brain update`` generates the same text from members.yaml in a temporary folder.
+  installer reads it before the brain command exists. ``brain update`` prefers members.yaml's releaser keys (the same
+  text, written to a temporary folder), else reads this file: a brain that names no releaser of its own copies it from
+  the engine repository's root, where the releasing brain's file is published as is (SECURITY.md).
 - :func:`verify_remote` fetches the tag alone into a temporary repo (``git fetch --depth 1``), runs
   ``git verify-tag`` there with that file, and returns the commit the signed tag names. pip then installs the tag (a
   release is read by its tag, brain.skew), and :func:`installed_commit` checks that the commit pip recorded is that
@@ -67,8 +68,8 @@ def _releaser_ids(data: dict) -> set[str]:
 
 
 def _bare(key: str) -> str:
-    """A public key without its comment (type and base64 only): the comment often names a machine, and the file may
-    be published one day."""
+    """A public key without its comment (type and base64 only): the comment often names a machine, and the engine's
+    file is published (SECURITY.md)."""
     return " ".join(key.split()[:2])
 
 
@@ -253,7 +254,8 @@ def verify(root: Path | None, repo: str, tag: str, *, runner=subprocess.run) -> 
     (:func:`signers`); no network when there is none (status no-signers)."""
     allowed, source = signers(root)
     if not allowed:
-        return verdict(NO_SIGNERS, tag, why=f"no {RELEASER} key (members.yaml, else {FILE} beside config.json)")
+        return verdict(NO_SIGNERS, tag, why=f"no {RELEASER} key (members.yaml, else {FILE} beside config.json: "
+                                            "a copy of the one the engine publishes, SECURITY.md)")
     return verify_remote(repo_url(repo), tag, allowed, source=source, runner=runner)
 
 

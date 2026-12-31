@@ -95,6 +95,14 @@ def test_a_later_version_is_refused_and_judged_no_further():
     assert notes == []
 
 
+def test_a_version_too_long_for_a_number_is_refused_never_a_crash():
+    """wi-brain-docgraph-version-bound: Python refuses an int of more than 4,300 digits (brain.catalogue's twin)."""
+    doc = {**fixture("older"), "schema": "docgraph/v" + "9" * 5000}
+    assert docgraph.newer(doc) == ""   # no version this engine can compare: the schema refuses it
+    assert any("must be 'docgraph/v1'" in e for e in docgraph.validate(doc)[0])
+    assert "later contract" in docgraph.newer({"schema": "docgraph/v999999"})
+
+
 def test_another_contract_is_an_error():
     doc = fixture("older")
     doc["schema"] = "brain.status/v1"

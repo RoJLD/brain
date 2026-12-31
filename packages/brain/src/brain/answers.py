@@ -66,6 +66,7 @@ from . import faults, paths, secretscan, timing
 
 ASKED, CAPTURED, RECORDED = "asked", "answer", "answer-recorded"
 MARK_RE = re.compile(r"\s*\((?:recommandée?|recommended)\)\s*$", re.I)
+MARKED_RE = re.compile(r"\A\s*\((?:recommandée?|recommended)\)|\((?:recommandée?|recommended)\)[.\s]*\Z", re.I)
 ID_SUFFIX_RE = re.compile(r"\s*\((ddr-[a-z0-9-]+)\)\s*$")
 # The question tool's placeholder for a question the owner did not answer (they sent a message instead), as Claude
 # Code returns it: "[User did not answer this question — they sent a message instead. ...]".
@@ -185,8 +186,10 @@ def resolve(asked: dict, q: dict, raw) -> tuple[list[str], str, list[str]]:
     ddr_labels = asked.get("options") or []
     if tool == asked.get("labels") and len(tool) == len(ddr_labels):
         to_ddr = dict(zip(tool, ddr_labels))
-    else:  # the session changed the labels: only one that is a DDR label once the mark is dropped
-        to_ddr = {t: MARK_RE.sub("", t) for t in tool if MARK_RE.sub("", t) in ddr_labels}
+    else:  # the session changed the labels: only one that is a DDR label, as it was shown, once the mark is dropped
+        from . import termtext
+        written = {**{termtext.visible(x): x for x in ddr_labels}, **{x: x for x in ddr_labels}}
+        to_ddr = {t: written[bare] for t in tool if (bare := MARK_RE.sub("", t)) in written}
     lost = {t for t in tool if t not in to_ddr}
     if isinstance(raw, (list, tuple)):
         items = [str(r) for r in raw if not unanswered(r)]

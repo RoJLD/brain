@@ -13,9 +13,9 @@ USAGE = """\
   brain launch [--apply] [--json]   settle the machine it runs on from its recipe (config.json hosts.<machine>: its
                  profile, projects, harnesses, schedules, GitHub credential, the projects' own install commands), step
                  by step, each read from the machine: {owner}'s gestures with their exact commands (the lingering
-                 session, the GitHub token typed into gh, the engine and its plugin, git's identity, the seat, the
-                 notification topic), what the brain does (the profile, the clones, the schedules, the install
-                 commands) and the checks (the rules a session starts with, brain doctor). The plan changes nothing;
+                 session, the GitHub token typed into gh, the Claude login, the engine and its plugin, git's identity,
+                 the seat, the notification topic), what the brain does (the profile, the clones, the schedules, the
+                 install commands) and the checks (the rules a session starts with, brain doctor). The plan changes nothing;
                  --apply, {owner}'s in their own terminal, does the brain's steps, then reads everything again; what
                  is left of {owner}'s goes to brain queue. --json: a lifecycle.report/v1 document. Exit 1 when a step
                  failed, 2 when refused (docs/launch.md)

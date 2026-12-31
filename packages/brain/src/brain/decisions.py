@@ -26,7 +26,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import actions, config, defaults, graph, midsession, records, selftime, sessions
+from . import actions, config, defaults, graph, midsession, records, selftime, sessions, termtext
 
 KINDS = ("decision", "action", "permission")
 VIEW = "notes/decision_queue.md"
@@ -95,11 +95,15 @@ def ask(root: Path, *, title: str, question: str, options: list[str], why: str, 
         items: list[str] | None = None, specs: list[str] | None = None, adrs: list[str] | None = None,
         project: str = "", session: str = "", slug: str = "", dry_run: bool = False,
         low_stakes: bool = False, rules: list[str] | None = None,
-        notes: list[str] | None = None, touches: dict[int, list[str]] | None = None) -> tuple[dict, Path | None]:
+        notes: list[str] | None = None, touches: dict[int, list[str]] | None = None,
+        scope: str = "") -> tuple[dict, Path | None]:
     """Write a pending decision. Refused without 2 to 4 options, without the reason of the recommendation, or when
     the recommended option is not the first. ``low_stakes``: decided by default 24 h later without an answer
     (brain.defaults), refused on the topics a default never decides. ``touches``: {option index: node ids}, what each
-    option would touch (an option's ``touches``, read by brain decision impact)."""
+    option would touch (an option's ``touches``, read by brain decision impact). ``scope`` (brain.queue.id_scope): what
+    the id carries so that two projects asking the same title on one day get two (brain.queue.ddr_id)."""
+    from . import queue   # which reads this module
+
     opts = [parse_option(o) for o in options or []]
     for i, ids in (touches or {}).items():
         if 0 <= i < len(opts) and ids:
@@ -110,7 +114,7 @@ def ask(root: Path, *, title: str, question: str, options: list[str], why: str, 
         raise QueueError("a decision needs --why: the reason of the recommendation (the first option)")
     if recommend and recommend != opts[0]["label"]:
         raise QueueError(f"the recommended option {recommend!r} must come first (first is {opts[0]['label']!r})")
-    ddr = {"v": 1, "id": f"ddr-{at[:10]}-{actions.slug(slug or title, 48)}", "kind": "decision", "title": title,
+    ddr = {"v": 1, "id": queue.ddr_id(at, slug=slug, title=title, scope=scope), "kind": "decision", "title": title,
            "question": question}
     for k, v in (("context", context), ("blocks", blocks)):
         if v:
@@ -161,11 +165,13 @@ def find(root: Path, ref: str, exact: bool = False) -> tuple[Path, dict]:
 
 
 def _choice(ddr: dict, text: str) -> str:
-    """An option label from its label (any case), its number (1-based) or the start of its label."""
+    """An option label from its label (any case, or as the views write it), its number (1-based) or the start of its
+    label."""
     labels = [o["label"] for o in ddr.get("options", [])]
-    for lab in labels:
-        if text == lab or text.lower() == lab.lower():
-            return lab
+    for written in (labels, [termtext.visible(lab) for lab in labels]):   # as it was recorded before as it is shown
+        for lab, said in zip(labels, written):
+            if text.lower() == said.lower():
+                return lab
     if text.isdigit() and 1 <= int(text) <= len(labels):
         return labels[int(text) - 1]
     starts = [lab for lab in labels if lab.lower().startswith(text.lower())]
@@ -178,7 +184,12 @@ def answer(root: Path, ref: str, choices: list[str], *, other: str = "", notes: 
            via: str = "cli", at: str, again: bool = False, check=None, dry_run: bool = False) -> dict:
     """Record an answer to the DDR ``ref``, by ``by`` (config.json's owner by default); ``check(ddr_id, choices,
     other)`` returns a refusal ('' when it may be recorded: brain.answers.refusal). ``dry_run``: every check made,
-    the DDR as it would be written returned (validated), nothing written."""
+    the DDR as it would be written returned (validated), nothing written. Never in a night's session
+    (brain.nightmark), whoever calls."""
+    from . import nightmark
+    night = "" if dry_run else nightmark.refusal("the owner's answer to a decision")
+    if night:
+        raise QueueError(night)
     by = by or config.owner_of()
     _, ddr = find(root, ref)
     if ddr.get("status") != "pending" and not again:
@@ -333,7 +344,7 @@ def render_pending(data: dict, width: int = 118) -> list[str]:
             [f"{b['id']}: {b['external_blocker']}" for b in s["blocked_on_owner"]])
         add(f"specs still proposed{tag}", [f"{p['id']} ({p['age_days']} d): {p['title']}" for p in
                                            s["proposed_specs"]])
-    return lines
+    return [termtext.visible(x) for x in lines]
 
 
 # --- generated view ---
@@ -390,7 +401,7 @@ def view(root: Path, name: str) -> str:
                 f"{_cell(', '.join(d['applied'].get('in', [])))} | {_day(d.get('archived'))} |"
                 for d in reversed(by["archived"])]
         out.append("")
-    return "\n".join(out).rstrip() + "\n"
+    return termtext.visible("\n".join(out)).rstrip() + "\n"   # an escape sequence of one text would rewrite another
 
 
 def _sign(d: dict, signs: dict[str, str]) -> str:

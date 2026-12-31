@@ -1,6 +1,7 @@
 """Append-only edits of a project's markdown logs: ``brain journal add`` (notes/journal.md) and ``brain adr new``
-(notes/decisions.md), and the text I/O that keeps a file's line endings, used by every brain edit; their dated
-sections read back for ``brain journal last`` and ``brain adr show`` (brain.reads).
+(notes/decisions.md), and the text I/O that keeps a file's line endings and replaces it in one step (:func:`write`),
+used by every brain edit; their dated sections read back for ``brain journal last`` and ``brain adr show``
+(brain.reads).
 
 A file keeps its line endings (a CRLF checkout stays CRLF) and only grows: each write checks that the old text, less
 its trailing blank lines, is a prefix of the new one. A line that matches a secret pattern is refused.
@@ -14,16 +15,20 @@ alone.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
 import re
 import secrets as _secrets
+import stat
+import sys
 import textwrap
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from research_graph import fragments as frags
 
-from . import actions, secretscan
+from . import actions, secretscan, shutdown, stateio
 
 WIDTH = 118
 _DAY_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2})\b")
@@ -43,8 +48,77 @@ def read(path: Path) -> tuple[str, str]:
     return raw.replace("\r\n", "\n"), ("\r\n" if "\r\n" in raw else "\n")
 
 
-def write(path: Path, text: str, nl: str = "\n") -> None:
-    path.write_bytes(text.replace("\n", nl).encode("utf-8"))
+# A disk that takes no more, or fails: a write in place would be cut there too. Any other refusal to replace a file (a
+# reader holds it open, on Windows; its folder takes no new file; it is mounted by itself, in a container; its name
+# leaves no room for a longer one) says nothing of writing over it.
+_DISK = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EFBIG, errno.EIO})
+
+
+def write(path: Path, text: str, nl: str = "\n", in_place: bool = False) -> None:
+    """``text`` into ``path``, its lines ended by ``nl``, in one step (brain.stateio.write_atomic): a write refused, cut
+    or interrupted leaves the file as it was. A symbolic link is written through, and the file keeps its mode and its
+    group. One that cannot be replaced, or whose replacement would be another file (:func:`_replaceable`), is written in
+    place, at once: what another program saved while we waited would be lost under a text that does not hold it. So is
+    any file with ``in_place``, for a folder whose readers watch its own time, which a move changes."""
+    path = Path(os.path.realpath(path)) if path.is_symlink() else path
+    text = text.replace("\n", nl)
+    old = False if in_place else _replaceable(path)
+    if old is not False:
+        try:
+            with shutdown.critical():   # the new file and its group: a signal waits for both
+                stateio.write_atomic(path, text, keep_mode=True, tries=1)
+                if old and os.name != "nt" and path.stat().st_gid != old.st_gid:
+                    with contextlib.suppress(OSError):
+                        os.chown(path, -1, old.st_gid)
+            return
+        except OSError as exc:
+            if exc.errno in _DISK:
+                raise
+    _in_place(path, text.encode("utf-8"))
+    if old is not False:   # Windows: a program that held the new file open kept it from being moved, then removed
+        with contextlib.suppress(OSError):
+            stateio._unlink(stateio.temporary(path))
+
+
+def _replaceable(path: Path) -> os.stat_result | None | bool:
+    """The stat of the file a new one may take the place of, None when there is none yet. False when ``path`` is to be
+    written as it is: a file of another user, of a group this one is not in, with an access list (its own, or one its
+    folder gives to each new file) or several names, no regular file; or one the plain write refuses, and says why (a
+    folder that is not there, a read-only file)."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return None if path.parent.is_dir() else False
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1 or not os.access(path, os.W_OK):
+        return False
+    if os.name != "nt" and (st.st_uid != os.geteuid() or st.st_gid not in (os.getegid(), *os.getgroups())):
+        return False
+    if hasattr(os, "listxattr"):   # Linux
+        for held, name in ((path, "system.posix_acl_access"), (path.parent, "system.posix_acl_default")):
+            with contextlib.suppress(OSError):
+                if name in os.listxattr(held):
+                    return False
+    return st
+
+
+def _in_place(path: Path, data: bytes) -> None:
+    """``data`` written over ``path``; its old content is put back when the write is cut short. What holds anything but
+    the start of ``data`` then, or was refused as it opened, is another writer's: left."""
+    old = path.read_bytes() if path.is_file() and os.access(path, os.R_OK) else None
+    with shutdown.critical():
+        try:
+            path.write_bytes(data)
+        except BaseException as exc:
+            if old is None or isinstance(exc, OSError) and exc.filename is not None:   # open() names its file
+                raise
+            try:
+                if data.startswith(path.read_bytes()):
+                    path.write_bytes(old)
+            except OSError as left:
+                print(f"brain: {path}: cut short, and not put back ({left.strerror or left})", file=sys.stderr)
+            raise
 
 
 def _append(path: Path, old: str, new: str, nl: str) -> None:
@@ -98,6 +172,26 @@ def wrap(lines: list[str], width: int = WIDTH) -> list[str]:
         for lead, body in _group(str(text)):
             out += [body] if lead is None else _fill(body, lead or "- ", width)
     return out
+
+
+def bullets(text: str) -> str:
+    """The lines of a file or of stdin, one bullet each: ``- `` before each unmarked line that starts at the margin,
+    where :func:`wrap` would join them into one. An indented line, or one after a list line of the file's own, still
+    continues it (a hard-wrapped bullet); code, table, quote and heading lines are kept."""
+    out, code, listed = [], False, False
+    for line in text.splitlines():
+        fence = line.lstrip().startswith("```")
+        kept = code or fence or line.startswith(("|", ">", "#"))
+        if fence:
+            code = not code
+        if kept or not line.strip():
+            listed = False
+        elif _LIST_RE.match(line):
+            listed = True
+        elif not listed and not line[0].isspace():
+            line = f"- {line}"
+        out.append(line)
+    return "\n".join(out)
 
 
 # --- journal ---
@@ -185,9 +279,34 @@ def _newline(path: Path) -> str:
     return read(path)[1] if path.is_file() else "\n"
 
 
+def _merged(path: Path) -> set[str]:
+    """The ids of the journal's entries the default branch holds, as last fetched, seen from another branch: another
+    stream's work, or an earlier PR's. Empty on the default branch itself, and where git names none."""
+    from . import claims   # which reads a log through this module
+    at = path.parent
+    try:
+        ref = claims.default_ref(at)
+    except claims.ClaimError:
+        return set()
+    if actions.git(at, "rev-parse", "--abbrev-ref", "HEAD") == ref.partition("/")[2]:
+        return set()
+    names = actions.git(at, "ls-tree", "-r", "--name-only", ref, "--", f"{frags.folder(path).name}/").splitlines()
+    legacy = actions.git(at, "show", f"{ref}:./{path.name}")
+    return {Path(n).stem for n in names} | {e["id"] for e in adr_entries(legacy, "journal")}
+
+
+def own_entry(path: Path, day: str) -> dict | None:
+    """The entry a line of ``day`` continues in a journal kept as fragments: the last of the day, less those the
+    default branch holds already when this is another branch (:func:`_merged`); None when there is none."""
+    found = [s for s in log_sections(path, "journal") if s["day"] == day]
+    merged = _merged(path) if found else set()
+    return next((s for s in reversed(found) if s["id"] not in merged), None)
+
+
 def journal_fragment(path: Path, lines: list[str], title: str, day: str, width: int = WIDTH) -> tuple[str, Path]:
     """A journal's new fragment: with a title, the entry ``journal-<day>-<slug>``; without, the lines as a
-    continuation of the journal's last entry, which must be the day's. Returns ('entry' or 'lines', its file)."""
+    continuation of the day's last entry (:func:`own_entry`: never one another stream merged). Returns ('entry' or
+    'lines', its file)."""
     body = wrap(lines, width)
     secs = log_sections(path, "journal")
     meta = {"format": str(frags.FORMAT), "kind": "journal", "at": _now()}
@@ -199,10 +318,13 @@ def journal_fragment(path: Path, lines: list[str], title: str, day: str, width: 
     else:
         if not body:
             raise NotesError("journal add: nothing to add (give lines, or --title for a new entry)")
-        last = secs[-1] if secs else None
-        if last is None or last["day"] != day:
-            raise NotesError(f"{path.name}: the last entry is {last['day'] if last else 'none'}, not {day}: give "
+        if not secs or secs[-1]["day"] != day:
+            raise NotesError(f"{path.name}: the last entry is {secs[-1]['day'] if secs else 'none'}, not {day}: give "
                              f"--title to start the {day} entry")
+        last = own_entry(path, day)
+        if last is None:
+            raise NotesError(f"{path.name}: the last entry of {day} (« {secs[-1]['title']} ») is on the default "
+                             "branch already, another stream's or an earlier PR's: give --title to start your own")
         meta["continues"] = last["id"]
         fid = f"{last['id']}.cont-{meta['at'][11:19].replace(':', '')}-{_secrets.token_hex(2)}"
         text = "\n".join(body) + "\n"

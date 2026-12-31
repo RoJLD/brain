@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import hook_stderr
 from test_capture import PLUGIN, _bash
 
 import brain
@@ -48,7 +49,7 @@ def _hook(script: str, payload: dict, python: str, brain_home: Path) -> None:
     env = dict(os.environ, BRAIN_HOME=str(brain_home), BRAIN_PYTHON=python, CLAUDE_PLUGIN_ROOT=str(PLUGIN))
     out = subprocess.run([_sh(), str(HOOKS / script)], input=json.dumps(payload), capture_output=True, text=True,
                          env=env, timeout=60)
-    assert out.returncode == 0 and out.stderr == "", out.stderr
+    assert out.returncode == 0 and hook_stderr(out) == "", out.stderr
 
 
 # --- the writers write the fixtures' formats ---------------------------------------------------------------------

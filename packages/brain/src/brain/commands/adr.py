@@ -7,6 +7,7 @@ import contextlib
 import errno
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -26,7 +27,8 @@ USAGE = """\
                  each with its text and whether a later ADR supersedes it; --titles: their headings only
   brain adr new TITLE --context C --decision D --why W --revisit R [--why-not-script S] [--decides ID]...   appended
                  to the log, or, once its fragments' folder exists (notes/decisions/), written as notes/decisions/<id>.md
-                 (docs/formats.md, « A log's fragments »)
+                 (docs/formats.md, « A log's fragments »); its edges next: exit 1 when one cannot be written, named
+                 with the command that adds it, the ADR kept in its log
   brain adr new --reverses ADR --trigger T --decision D --why W --migration M ...   REVERSAL: <title>, supersedes
   brain adr new ... --scope S --target ID=COMPAT[:note]... [--leaves-open T]   a one-way door (a persisted format, a
                  public contract or CLI key, a licence, a security invariant, an identity or key, the graph's schema):
@@ -122,6 +124,7 @@ def _check_adr_edges(store: Path, decides: list[str], reverses: str) -> None:
 TRANSIENT = frozenset({errno.EINVAL, errno.EACCES, errno.EPERM, errno.EBUSY, errno.EAGAIN})
 TRY_S, MOVE_S = 2.0, 1.0   # how long one layer file is tried, the first second to move the new one in its place
 LOCK_TTL, LOCK_WAIT = 60.0, 20.0
+_COPY_RE = re.compile(r"\.(.+\.yaml)\.([0-9]+)(?:\.[0-9]+)?\.tmp")   # _beside's names: the layer's, the process
 # The files of one ADR together, past which each gets two tries: the next adr new waits on them. A file cut short has
 # its own TRY_S to be put back.
 ALL_S = LOCK_WAIT / 2
@@ -162,33 +165,77 @@ def _append(store: Path, group: list[dict], name: str, note: str, types: dict[st
     """``group`` at the end of the layer file ``name``, by graph.append_edges on a copy of it, put in its place in one
     move: a write refused or cut anywhere leaves the file as it was. A file another writer changed meanwhile is read
     again (EAGAIN: :func:`_patiently`); one a reader still holds open at ``move_until``, which Windows then refuses to
-    replace, is written in place."""
+    replace, is written in place, as is one whose folder still takes no new file then."""
     graph.check_edges(store, group, types)   # against the store's own nodes, which the copy does not hold
     path = graph.layer_file(store, name)
     path = path.resolve() if path.is_symlink() else path   # the file itself is written, never the link
     before = path.read_bytes() if path.is_file() else None
     if before is not None and not os.access(path, os.W_OK):
         raise PermissionError(errno.EACCES, "read-only", str(path))
-    with tempfile.TemporaryDirectory(prefix="brain-adr-") as tmp:
-        copy = Path(tmp)
-        for rel in ("schema.yaml", graph.WORK_EDGES, name):   # the work layer's: the line ends of a new file
-            (copy / rel).parent.mkdir(exist_ok=True)
-            if (store / rel).is_file():
-                shutil.copyfile(store / rel, copy / rel)
-        graph.append_edges(copy, group, name, note)
-        after = (copy / name).read_bytes()
+    after = _with_edges(store, group, name, note)
     path.parent.mkdir(exist_ok=True)
-    fresh = path.with_name(f".{path.name}.{os.getpid()}.tmp")   # beside it: a move within one disk
+    fresh, moved = _beside(path), False
     try:
-        fresh.write_bytes(after)
-        if before is not None:
-            shutil.copymode(path, fresh)
-        moved = _moved(fresh, path, before, move_until)
+        try:
+            fresh.write_bytes(after)
+        except PermissionError:
+            if before is None or time.monotonic() < move_until:
+                raise
+            fresh = _elsewhere(path, after)
+            _unchanged(path, before)
+        else:
+            if before is not None:
+                shutil.copymode(path, fresh)
+            moved = _moved(fresh, path, before, move_until)
     except BaseException:
         _drop(fresh)
         raise
     if not moved:
-        _in_place(path, before or b"", after, fresh)
+        _in_place(path, before, after, fresh)
+
+
+def _with_edges(store: Path, group: list[dict], name: str, note: str) -> bytes:
+    """The layer file ``name`` with ``group`` at its end: graph.append_edges on a copy, in a temporary folder."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="brain-adr-") as tmp:
+            copy = Path(tmp)
+            for rel in ("schema.yaml", graph.WORK_EDGES, name):   # the work layer's: the line ends of a new file
+                (copy / rel).parent.mkdir(exist_ok=True)
+                if (store / rel).is_file():
+                    (copy / rel).write_bytes((store / rel).read_bytes())
+            graph.append_edges(copy, group, name, note)
+            return (copy / name).read_bytes()
+    except OSError as exc:
+        if exc.filename and Path(exc.filename).is_relative_to(store):
+            raise
+        raise OSError(exc.errno, f"the temporary folder: {exc.strerror or exc}") from exc   # not the layer's trouble
+
+
+def _beside(path: Path) -> Path:
+    """The name of a copy beside ``path`` (a move within one disk): one no file has, since a copy left by a process that
+    had our number may hold the only content there is."""
+    names = (path.with_name(f".{path.name}.{os.getpid()}{n}.tmp") for n in ("", *(f".{i}" for i in range(1, 1000))))
+    return next(f for f in names if not f.exists())
+
+
+def _writing(pid: int) -> bool:
+    """Whether another process ``pid`` runs; never this one, which has written nothing yet."""
+    try:
+        return pid != os.getpid() and filelock.pid_alive(pid)
+    except OverflowError:   # no process has such a number
+        return False
+
+
+def _elsewhere(path: Path, after: bytes) -> Path:
+    """``after`` in a file of the temporary folder, for a ``path`` whose own folder takes no new file."""
+    fd, name = tempfile.mkstemp(prefix=f"brain-{path.stem}-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(after)
+    except BaseException:
+        _drop(Path(name))
+        raise
+    return Path(name)
 
 
 def _drop(fresh: Path) -> None:
@@ -196,13 +243,40 @@ def _drop(fresh: Path) -> None:
         fresh.unlink(missing_ok=True)
 
 
+def _say_leftovers(store: Path) -> None:
+    """The copies (:func:`_append`) that a ``brain adr new`` killed in the middle left beside the layers, its process
+    gone: one whose layer holds all it has is removed, any other is named on stderr, since it may hold the only copy
+    of some edges."""
+    folders = {f.resolve().parent: f.resolve().parent for f in (store / "edges").glob("*.yaml") if f.is_symlink()}
+    folders[(store / "edges").resolve()] = store / "edges"
+    for f in (f for d in folders.values() for f in sorted(d.glob(".*.yaml.*.tmp"))):
+        m = _COPY_RE.fullmatch(f.name)
+        if not m or _writing(int(m.group(2))):
+            continue
+        name = m.group(1)
+        try:
+            whole = f.with_name(name).read_bytes().startswith(f.read_bytes())
+        except OSError:   # no layer to compare it with: it may be the only copy
+            whole = False
+        if whole:
+            _drop(f)
+        else:
+            print(f"brain: warning: {f}: left by a brain adr new that was stopped; it may hold edges that {name} "
+                  "lacks: compare them, then delete it", file=sys.stderr)
+
+
+def _unchanged(path: Path, before: bytes | None) -> None:
+    """EAGAIN when ``path`` no longer holds ``before``: another writer changed it."""
+    if (path.read_bytes() if path.is_file() else None) != before:
+        raise BlockingIOError(errno.EAGAIN, "changed by another writer meanwhile", str(path))
+
+
 def _moved(fresh: Path, path: Path, before: bytes | None, until: float) -> bool:
     """``fresh`` put in ``path``'s place, which still holds ``before`` (else EAGAIN: another writer changed it); False
     when a reader still holds it open at ``until``."""
     pause = 0.05
     while True:
-        if (path.read_bytes() if path.is_file() else None) != before:
-            raise BlockingIOError(errno.EAGAIN, "changed by another writer meanwhile", str(path))
+        _unchanged(path, before)
         try:
             os.replace(fresh, path)
             return True
@@ -213,24 +287,29 @@ def _moved(fresh: Path, path: Path, before: bytes | None, until: float) -> bool:
         pause = min(2 * pause, 0.4)
 
 
-def _in_place(path: Path, before: bytes, after: bytes, fresh: Path) -> None:
-    """``after`` written over ``before``; a write cut short, by the system or by an interrupt, is put back (what holds
-    anything but the start of ``after`` is another writer's: left), and one refused once whole is done. ``fresh``, the
-    whole copy, goes once ``path`` is known to be whole."""
+def _in_place(path: Path, before: bytes | None, after: bytes, fresh: Path) -> None:
+    """``after`` written over ``before`` (None: no file). A write refused as the file opens has put nothing in it, and
+    what it holds is left. One cut short, by the system or by an interrupt, is put back (what holds anything but the
+    start of ``after`` is another writer's: left), and one refused once whole is done. ``fresh``, the whole copy, goes
+    once ``path`` is known to be whole."""
     try:
         path.write_bytes(after)
     except BaseException as exc:
+        if isinstance(exc, OSError) and exc.filename is not None:   # open() names its file, a write does not
+            _drop(fresh)
+            raise
         until, cut = time.monotonic() + TRY_S, False
         try:
             now = _patiently(lambda: path.read_bytes() if path.exists() else before, until)
             cut = now not in (before, after) and after.startswith(now)
             if cut:
-                _patiently(lambda: path.write_bytes(before), until)
+                _patiently(path.unlink if before is None else lambda: path.write_bytes(before), until)
         except BaseException as left:   # a second interrupt too
             why = getattr(left, "strerror", "") or str(left) or type(left).__name__
-            said = (f"cut short, and not put back ({why}): its whole content is in {fresh.name}, beside it" if cut else
-                    f"maybe cut short, it cannot be read ({why}): compare it with {fresh.name}, beside it, the whole "
-                    "content it was to have")
+            kept = f"{fresh.name}, beside it" if fresh.parent == path.parent else str(fresh)
+            said = (f"cut short, and not put back ({why}): its whole content is in {kept}" if cut else
+                    f"maybe cut short, it cannot be read ({why}): compare it with {kept}, the whole content it was to "
+                    "have")
             if isinstance(exc, OSError) and isinstance(left, OSError):
                 raise OSError(errno.EIO, said) from left
             print(f"brain: {path}: {said}", file=sys.stderr)
@@ -449,6 +528,7 @@ def cmd_adr(args, root: Path) -> int:
         planned = [(premises.REST, t, p) for t, p in rests] + [(premises.REVISIT, t, p) for t, p in revisits]
         planned += [(premises.AFFECTS, t, p) for t, p in _explicit_affects(args.affects)]
         with _store_lock(store):
+            _say_leftovers(store)
             out, edges, review = _write_adr(args, root, store, path, fields, decides, _distinct(planned))
     except (notes.NotesError, graph.GraphError, premises.PremiseError) as exc:
         print(f"brain: {exc}", file=sys.stderr)

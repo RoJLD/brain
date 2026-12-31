@@ -170,6 +170,7 @@ def ask(pr_text: str, repo_dir, slug: str = "", remote: str = "origin", runner=N
     local queue) and labelled; nothing queued here. The request as a dict: repo, pr, title, status ``requested``,
     merger, label. ShipError as brain.ship.queue_pr gives it."""
     from . import ship
+    ship._refuse_night("brain ship")
     runner = runner or ship.run
     url_slug, pr = ship.parse_pr(pr_text)
     top, remote_slug = ship.locate(runner, repo_dir, remote)

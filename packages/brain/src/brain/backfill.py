@@ -19,7 +19,9 @@ is left out whole and counted (``ar-late``), and its session's SR waits for a la
 is not closed without what the next run finds; a session quiet for ``LATE_DAYS`` waits no more (a repo that never
 answers would hold it for good), and an action found for it afterwards joins its SR. The report says how many, and
 which lookups. A commit the live hook recorded without items is completed on its way to the records
-(``actions.completed``): git may have been too slow for it then. One that ``brain record ar --import`` took to the
+(``actions.completed``): git may have been too slow for it then. It waits as long as git is too slow for a checkout that
+may hold it; one that git does not name in time is that of the repo its own files name (``actions.name_in_files``), so a
+registered repo that never answers holds no other repo's commit. One that ``brain record ar --import`` took to the
 records before stays without: an AR written is never changed.
 """
 
@@ -231,7 +233,7 @@ class _Backfill:
             self.by_session[a["session"]["id"]].append(a)
         self.srs = {sr.get("session_id"): (f, sr) for f, sr in recs["sr"]}
         self.published: set[str] = set()
-        self.unnamed = False   # a known repo whose name did not come in time: no AR can be called unpublished
+        self.unnamed: list[Path] = []   # the known repos git did not name in time: no AR can be called unpublished
         self.late: list[str] = []
         self.late_sessions: set[str] = set()
         self.fresh: dict[str, list[dict]] = defaultdict(list)   # session -> the ARs this run writes
@@ -257,7 +259,7 @@ class _Backfill:
                 try:
                     named[history.name(r)].append(r)
                 except actions.GitTimeout as exc:
-                    self.unnamed = True
+                    self.unnamed.append(r)
                     self.late.append(str(exc))
             self.published |= set(named)
             self._complete(found_ars, named, history)
@@ -270,20 +272,31 @@ class _Backfill:
     def _complete(self, found_ars: list[list[dict]], named: dict[str, list[Path]], history: actions.History) -> None:
         """The commits the hook recorded without items, not in the records yet, completed in place from their repo: a
         known one (``named``), else one a command of the transcripts ran in. One git is still too slow for, or whose
-        repo may be the one it did not name in time, is left to a later run."""
+        repo may be the one it did not name in time (its own files do not say either), is left to a later run. A
+        checkout named by its files alone is asked first, once for all its commits, whether git answers there."""
         bare = [(ars, a) for ars in found_ars for a in ars if a["kind"] == "commit" and a.get("source") == "hook"
                 and a.get("sha") and not a.get("items") and a["id"] not in self.have_ids and a.get("repo")]
-        tops, sure = history.tops() if bare else ([], True)
-        sure = sure and not self.unnamed
+        tops, late = history.tops() if bare else ([], [])
+        late, sure = [*late, *self.unnamed] if bare else [], True
         for top in tops:
             try:
                 named[history.name(top)].append(top)
             except actions.GitTimeout:
-                sure = False
+                late.append(top)
+        silent = set()
+        for d in dict.fromkeys(late):
+            name = actions.name_in_files(d)
+            sure = sure and bool(name)
+            if name in {a["repo"] for _, a in bare}:
+                try:
+                    actions.git(d, "rev-parse", "--verify", "-q", "HEAD")
+                    named[name].append(d)
+                except actions.GitTimeout:
+                    silent.add(name)
         for ars, a in bare:
             i = ars.index(a)
             try:
-                ars[i:i + 1] = actions.completed(a, named.get(a["repo"], []), sure)
+                ars[i:i + 1] = actions.completed(a, named.get(a["repo"], []), sure and a["repo"] not in silent)
             except actions.GitTimeout as exc:
                 del ars[i]
                 history.late.append(actions.Late(a["at"], "commit", str(exc)))
@@ -324,12 +337,14 @@ class _Backfill:
         return True
 
     def _skip(self, a: dict) -> str:
-        """Why an AR is not written ('' when it is): an unpublished repo's (left to a later run while a known repo's
-        name did not come in time: it may be that one), or one already recorded."""
+        """Why an AR is not written ('' when it is): one already recorded, or an unpublished repo's (left to a later run
+        while a known repo's name did not come in time: it may be that one)."""
+        fp = _fingerprint(a)
+        if a["id"] in self.have_ids or (fp and fp in self.have_fp):
+            return "ar-known"
         if a.get("repo") and a["repo"] not in self.published:
             return "ar-late" if self.unnamed else "ar-unpublished"
-        fp = _fingerprint(a)
-        return "ar-known" if a["id"] in self.have_ids or (fp and fp in self.have_fp) else ""
+        return ""
 
     def session(self, sid: str, path: Path, stats: tuple, ddrs: list[str] | None, end_reason: str) -> None:
         """A quiet session's SR: written when new, rewritten when ``update`` and its transcript grew, else kept; left
@@ -401,7 +416,8 @@ def format_report(report: dict[str, Counter], dry_run: bool = False) -> str:
                     if total["sr-stale"] else ""))
     late = getattr(report, "late", [])
     if _left(total) or late:
-        lines.append(f"git too slow: {_left(total) or 'nothing'} left to the next run (run it again): "
+        lines.append((f"git too slow: {_left(total)} left to the next run (run it again): " if _left(total) else
+                      "git too slow, nothing left out: ")
                      + "; ".join(late[:LATE_SHOWN]) + (f"; and {len(late) - LATE_SHOWN} more"
                                                        if len(late) > LATE_SHOWN else ""))
     return "\n".join(lines)

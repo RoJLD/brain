@@ -165,9 +165,13 @@ def test_verify_names_a_user_s_folder_and_its_writers(tmp_path):
     """The apply's check reads owners and DACL entries, not the token (it runs elevated)."""
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "f.txt").write_text("x", encoding="utf-8")
+    if os.name != "nt" and floorlock.elevated():   # what root writes is root's: given to a user
+        for p in (tmp_path / "sub" / "f.txt", tmp_path / "sub", tmp_path):
+            os.chown(p, 65534, 65534)
     wrong = floorlock.verify(tmp_path)
     assert any("sub" in w and "f.txt" in w for w in wrong)
-    if not floorlock.elevated():   # an elevated administrator's files are owned by Administrators (CI's runner)
+    # An elevated administrator's files are owned by Administrators (CI's Windows runner).
+    if os.name != "nt" or not floorlock.elevated():
         assert any("owned by" in w for w in wrong)
     if os.name == "nt":
         assert any("writable by S-1-" in w for w in wrong)   # the user's own entry (or OWNER RIGHTS)

@@ -161,12 +161,14 @@ def register(sub, ctx) -> None:
                                                          "kept)")
     ms.add_argument("--all", action="store_true", help="every registered project's orphans, printed (not --write)")
     mp = mi.add_parser("apply", help=f"once {who} has validated: write the part_of edges of the proposals, clear "
-                                     "them (without --write: the plan)")
+                                     "them; a guess of the signals that no longer stands is cleared and attached "
+                                     "to nothing (without --write: the plan)")
     mp.add_argument("--only", action="append", help="only these items (repeatable, or comma-separated)")
     mp.add_argument("--skip", action="append", help="leave these proposals (repeatable, or comma-separated)")
     mp.add_argument("--set", action="append", help=f"ID=MS: {who}'s milestone for an item instead of its proposal, "
                                                    "or for an item without one (repeatable)")
-    mp.add_argument("--write", action="store_true", help="write the edges and clear the proposals")
+    mp.add_argument("--write", action="store_true", help="write the edges and clear the proposals, the signals' "
+                                                         "outdated guesses included")
     mpa = mi.add_parser("path", help="the order of the milestones from their items' dependencies (a declared one "
                                      "wins): ranks, parallel lanes, mutual waits as knots, the longest p50 chain")
     mpa.add_argument("--check", action="store_true", help="list the mutual waits (knots), their pairs each way and "

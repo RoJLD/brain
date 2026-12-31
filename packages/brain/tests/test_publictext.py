@@ -655,6 +655,15 @@ def test_a_call_that_grows_costs_no_more_than_its_budget(files, command, tool):
     assert time.process_time() - start < 10
 
 
+def test_a_replacement_too_long_to_write_out_is_unknown_and_its_texts_are_read(files):
+    """``${N/A/B}``: its size is known before it is done, so nothing of that size is ever built."""
+    call = calltext.Call(str(files))
+    done = call._swapped("c", "aa", "a", "Zebulon", True)
+    assert done == "ZebulonZebulon"
+    long = call._swapped("c", "a" * 3000, "a", "Zebulon" * 1000, True)
+    assert len(long) <= 2 and any("Zebulon" in t for t in call.maybe(long))
+
+
 def test_past_the_budget_the_words_of_a_message_are_still_read(files):
     command = "a=xxxx; " + "a=$a$a; " * 60 + 'git commit -m "$a" -m "Zebulon asked"'
     assert "its text holds" in publictext.check([], False, command, cwd=str(files))
@@ -667,14 +676,6 @@ def test_a_worktrees_git_folder_is_the_one_its_file_names(files, tmp_path):
         said = run_git(tmp_path / "wt" / "sub", "rev-parse", *asked).strip()
         assert Path(calltext._git_path(asked, str(tmp_path / "wt" / "sub"))) == Path(said)
     assert calltext._git_path(["HEAD"], str(files)) is None
-
-
-def test_a_gh_text_names_a_private_id_a_git_message_does_not(files, monkeypatch):
-    seen = []
-    monkeypatch.setattr(public, "rules", lambda cfg, slug: seen.append(slug) or public.Rules([], [], [], [], []))
-    command = "MSG=x; git commit -m \"$MSG\"; gh pr create -t x -b \"$MSG\""
-    assert publictext.check([], False, command, cwd=str(files)) is None
-    assert seen == ["acme/engine", ""]   # rules() reads the graph's ids for a repo it is given only
 
 
 @pytest.mark.parametrize("command", [

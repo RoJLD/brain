@@ -16,6 +16,21 @@ def test_the_template_runs_no_background_maintenance(tmp_path):
     assert get("maintenance.auto") == "false" and get("gc.auto") == "0"
 
 
+def test_a_commit_or_a_stash_in_a_clone_starts_no_upkeep_that_outlives_it(tmp_path, make_repo, monkeypatch):
+    """A clone's own configuration names no upkeep: the run's global one turns it off (conftest._empty_git_files). A
+    detached `git maintenance run --auto` may write in .git once the commit has returned: a lot that a test had just
+    dated old then read « written 0 h ago »."""
+    src, c, trace = make_repo("src", {"a.txt": "a\n"}), tmp_path / "c", tmp_path / "trace.txt"
+    conftest.run_git(src, "clone", "-q", str(src), str(c))
+    monkeypatch.setenv("GIT_TRACE", str(trace))   # every command git starts
+    make_repo.commit(c, {"a.txt": "b\n"})
+    (c / "a.txt").write_text("c\n", encoding="utf-8")
+    conftest.run_git(c, "stash", "-q")
+    ran = trace.read_text(encoding="utf-8", errors="replace")
+    assert "git commit" in ran and "git stash" in ran
+    assert "maintenance" not in ran and "git gc" not in ran, ran
+
+
 def test_a_lock_in_the_template_is_not_copied(tmp_path):
     template = conftest._template("work")
     lock = template / ".git" / "objects" / "maintenance.lock"

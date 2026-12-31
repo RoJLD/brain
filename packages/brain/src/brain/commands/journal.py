@@ -15,7 +15,9 @@ USAGE_ORDER = 70   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain journal add [LINE|-|@FILE]... [--title T]   a new dated entry, or lines at the end of today's (append-only);
                  once the journal's fragments' folder exists (notes/journal/), each as a file of its own
-                 (docs/formats.md, « A log's fragments »)
+                 (docs/formats.md, « A log's fragments »), where the lines continue the last entry of the day this
+                 branch wrote (refused when every entry of the day is on the default branch: --title); @FILE and -:
+                 one bullet a line, an indented line continuing the one before
   brain journal last [N] [--titles] [--json]   the last N dated entries (default 1; 0: all), instead of reading the
                  journal by hand; --titles: their headings only
 """
@@ -40,7 +42,7 @@ def cmd_last(args, root: Path) -> int:
 
 def cmd_journal(args, root: Path) -> int:
     path = Path(args.file).resolve() if args.file else _project(args, root).journal
-    lines = [_text(x) for x in args.lines or []]
+    lines = [notes.bullets(_text(x)) if x == "-" or x.startswith("@") else x for x in args.lines or []]
     day = args.date or date.today().isoformat()
     try:
         if notes.fragmented(path):   # a fragment of its own (notes/journal/<id>.md)
@@ -64,7 +66,7 @@ def register(sub, ctx) -> None:
         dest="journal_cmd", required=True)
     ja = jo.add_parser("add", help="a new dated entry (--title), or lines at the end of today's entry")
     ja.add_argument("lines", nargs="*", help="one line each (a bullet unless it is one already); '-' reads stdin, "
-                                             "@FILE reads FILE")
+                                             "@FILE reads FILE, each of their lines a bullet too")
     ja.add_argument("--title", help="start a new entry: ## <date> — <title>")
     ja.add_argument("--date", help="YYYY-MM-DD (default: today)")
     ja.add_argument("--file", help="the journal (default: the project's, notes/journal.md)")

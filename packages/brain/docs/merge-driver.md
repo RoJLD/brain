@@ -77,9 +77,15 @@ regenerates it`). The conflict style follows `merge.conflictStyle` (`diff3` and 
 
 ### After a merge
 
-The views the driver kept from one side are listed in the worktree's git folder (`brain-refresh`):
-`brain merge-driver status` shows them, `brain check` names them, and `brain refresh` clears the list once it passes.
-So the routine after `git merge origin/main` is `brain refresh`, then commit, then `brain merge-check`.
+The views the driver kept from one side are listed in the worktree's git folder (`brain-refresh`): `brain merge-driver
+status` shows them, `brain check` names them, and `brain refresh` takes off the list what it wrote, once it passes. A
+mark goes with the command that regenerates its view: `notes/audit.md` waits for `brain audit --write` (`brain views
+--write` runs it), a page of a public reference render for `brain reference --write`, and on a machine that lacks a
+project the graph names, the views `brain refresh` holds back wait for a machine that has it. A refresh that does not
+cover the project that owns the root (`--project` of one that shares it, `--all` from a worktree) clears none. `brain
+refresh` names them with their command. In a main checkout on the default branch it only checks, so it clears none
+(`--on-main` writes there). So the routine after `git merge origin/main` is `brain refresh`, then commit, then `brain
+merge-check`.
 
 A branch that does not commit its views meets none of this: `brain views --reset` before the merge, `brain refresh`
 after it, `brain views --unstage` before each commit, and the default branch gets its views from the one writer,
@@ -99,7 +105,29 @@ against the result. What main brought since the merge base must be in the result
 - **lost**: in the journals, the decision logs (and the fragments of a log kept as one file an entry, `notes/journal/`
   beside `notes/journal.md`), the graph's curated edge files and every `CHANGELOG*.md`, a line main added that the
   result lacks, compared as content (a reordered edge or a CHANGELOG section the merge driver moved is not lost); in
-  a curated node file, a field or prop main changed on a node that the result does not keep;
+  a curated node file, a field or prop main alone changed on a node that the result does not keep;
+- **both changed**: such a field the branch changed too. The resolution had to choose, so it is listed apart, « check
+  it by eye », and fails nothing (`--json`: its row in `lost`, marked `both`). What main alone added or changed inside
+  it is no choice of the branch's: a list's entry (a question in `props.open`) or a mapping's key that the result does
+  not hold is **lost** (its row marked `mains` too). A text the branch wrote in place of the list (what `brain item
+  set` writes) excuses nothing: the result, a list or a text, must still name main's entry, whole words. A mapping the
+  branch wrote as another type was chosen whole: by eye. An entry both sides reworded may be joined in a new one: when
+  the merge wrote as many new entries as main's are missing, and the branch's wordings are gone too, the field is by
+  eye. A date is compared as its text, since the merge driver writes one without quotes again with them. The field is
+  lost too when a side shows nothing of the node (the branch removed it, a file that does not parse), and when the
+  merge commit holds the merge base's value again; a third value may join the two sides' (one count on each side,
+  added up): by eye. A file with a tag that does not hold (`!!int x`) stops the check (exit 2), never read as nothing
+  lost. `brain gate` and `brain merge-ready` say how many fields are to check by eye and name the first ones, and stop
+  on none; `brain ship` says it in the reason of each merge it makes, alone or in a train. « The branch changed it »
+  is read from its value before the newest merge, so a field an earlier merge had dropped reads as changed by both
+  once main changes it again: that earlier merge's own check is the one that says it lost;
+- **changed after the merge**: a field main alone changed, that the merge commit holds as main has it, and that a
+  later commit of the branch moved on to a new value (a count main raised to 52, then the branch to 53) is in that
+  same group: the merge lost nothing. Of a list or a mapping, the result must hold each of main's entries and keys as
+  main has them, and none main took out; of a text, read part by part (« ; » separates them), the result must still
+  name each part main added, the field's first text included, and none main took out of several: a question of main's
+  removed there, or a count moved on inside a mapping, reads as lost. One that went back to its value before main's
+  change is lost: an old copy written over main's work reads the same;
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in the branch).
 
@@ -150,7 +178,9 @@ takes this checkout's `FETCH_HEAD` only under four conditions:
 
 It never reads it in place of a fetch it can run, because a PR lands in seconds.
 
-A field both sides changed on a node stays `brain merge-check`'s « check it by eye », never a refusal. A merge that
+A field both sides changed on a node is no refusal of the guard's, even for what main alone added or changed inside it:
+that one stops `brain merge-check`, `brain gate` and `brain merge-ready`. A field to check by eye, one the branch moved
+on after the merge included, passes the push without a word: `brain merge-check` is what names it. A merge that
 resolved nothing, followed by the branch's own change to a file main moves, passes: GitHub's merge keeps both. The
 override is the owner's: `BRAIN_GUARD_ALLOW=merges:stale`.
 
@@ -175,7 +205,9 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   les-brain-stale-base-ci: a green CI on a stale base is not the merged tree; merge main, the CI runs again). A PR
   behind main on other files only is fresh;
 - **merge-check**: `brain merge-check` (above) on that head against the merge base: nothing main brought up to it is
-  lost, a head that merged an older main included; a no-op for a head that merged nothing;
+  lost, a head that merged an older main included; a no-op for a head that merged nothing. A field both sides changed
+  is said with the check's answer, to check by eye, and stops no merge, but for what main alone added or changed inside
+  it, or a merge that holds the merge base's value again;
 - **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one failed blocks at
   once, and so does a head with no check at all. One still running, none failed and nothing else blocking, is awaited
   (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`
@@ -389,12 +421,33 @@ order (never a `running` one a live merger holds):
 A step that fails, or raises, marks the PR `failed` with its reason, and the merger goes on with the next PR. Every
 `--batch N` PRs merged in a repo onto one base (5 by default), the full suite runs once on that base as it is after
 them; each other pending batch is tested before the run ends, a smaller one too, even when the run stops on a red
-one, and a batch that cannot be tested (the lock lost) is marked `untested` on its entries. When the full suite
-fails, a bisection over the batch's merges finds the first one the suite fails from, and confirms it: the suite fails
-again there and passes on its parent. Then that PR is marked `culprit`; a failure that does not come back is
+one, and a batch that cannot be tested (the lock lost) is marked `untested` on its entries. The suite is not run
+again when the batch's last merge has the very tree a proof of the same run passed the whole suite on (its targeted
+tests had widened to every module, wi-brain-train-parallel-proof): the batch is green by that proof, and the line says
+so (`the proof at 1a2b3c4d passed the whole suite on this very tree: not run again`). A bisection reads that answer
+too; the confirmation of a culprit never does, it runs the suite on both commits. A proof whose worktree held a file
+its commit has not (views that git ignores) never counts for it. When the full suite fails, a
+bisection over the batch's merges finds the first one the suite fails from, and confirms it: the suite fails again
+there and passes on its parent. Then that PR is marked `culprit`; a failure that does not come back is
 flaky, and one already there before the PR's merge is main's own: no culprit either way. A red suite (or one that
 cannot answer: pytest missing, no answer in time) marks the base red in the queue file and stops the run before the
 next PR. A red base's PRs wait, left queued, until `brain ship --run --force` ships them and a green suite clears it.
+
+The merger's test runs (the targeted tests, a train's proof, the full suite) go on several processes when its Python
+has pytest-xdist: half the machine's logical processors, 8 at most, taken from the machine's test pool
+([`tests-graph.md`](tests-graph.md)). Without pytest-xdist they run on one process, said once; `pip install
+pytest-xdist` in the brain's venv (`<BRAIN_HOME>/venv`) turns them on. On a busy machine a run waits five minutes for
+half of its workers, then goes on one process. A run red on several processes runs once more on one, in a worktree
+of its own, and that run decides: a test that fails only beside others stops no train and names no culprit. The red
+answer stands when that run finds no test slot for half an hour, or does not answer.
+
+When the run is over and its lock released, it prints, for each pull request it merged, the three open items closest to
+its title and to those of the items it names, none of which it names (`brain.mergednear`): work delivered under another
+item's name stays open when nobody looks for it. They are read in the planning store of the project whose repo it is
+(its host's, else that of the brain that registers it). Without one on this machine, for a pull request of the planning
+repo itself, or when anything there fails, nothing is said and the run's answer is the same. A run an agent's session
+started shows no store nor item of the personal sphere. Close is not delivered: a reader checks, then closes.
+
 The merger never reverts main: that is the owner's call. Batches count per repo and base: two repos never mix, nor
 two bases of one repo.
 
@@ -470,13 +523,19 @@ Before a wave, the coordinator needs to know which items can run in parallel. `b
 of the project (`--all`: every registered project):
 
 - every linked worktree and every local branch the default branch does not hold, with the files it changes against
-  the default branch (`git diff --name-only <default>...<branch>`) and, for a worktree, its uncommitted changes
+  the default branch (`git diff --name-only --no-renames <default>...<branch>`: a renamed file by both its names, since
+  a branch that edits it under the old one meets the rename) and, for a worktree, its uncommitted changes
   (untracked files included), and the desktop app's session of the worktree (live, archived, gone or unknown);
 - the files the merge driver resolves (`git check-attr merge` says `brain`) are counted apart: two branches meet there
-  at no cost;
+  at no cost. Where the repo's git config defines no driver (`brain merge-driver install --apply` does), git merges them
+  as text, so they count as any other file;
 - each startable item (todo, nothing it depends on open; P0 and P1, or `--frontier` for all), with its predicted
   surface: the CodeRefs of the features it `delivers`, the CodeRefs of its module's features (`props.module`,
   `props.modules_secondary`), and the file names its title and props name.
+
+The branches of the projects the store hosts (`backlog:` in the registry, the README's « Hosted projects ») are read
+too, since they deliver this store's items. Such a branch meets an item by its name or by a CodeRef of its repo; by a
+file the item only names (`cli.py`), when the item is of that project's slice: elsewhere the name is the host's own file.
 
 It prints the branches, the files two branches change, then the items in three groups: those that can start now, those
 that wait (on a branch named after them, or on a branch that changes a file of their surface, with its session), and
@@ -508,7 +567,11 @@ writes the brief a coordinator hands to a sub-session, so that it edits only wha
   when it is a lot whose live parent is not known on the machine), which also tells the sub-session to sign its
   reports with its own id, read by `brain sessions self`, and
   the shared notes folder (`--notes`, else the desktop app's folder for that session when it exists);
+- the item's prerequisites still open, or merged and not released yet, read as `brain next` reads them;
 - the item's subgraph (every edge in and out, the other node's type, status, title and anchor);
+- for a brainstorm (an item whose title starts with the word, or whose id ends with `-brainstorm`), its context
+  (`python -m brain.speccontext <item|words>`): the lessons, the backlog's neighbours, the features, the vision's parts
+  and the decisions in force;
 - its line of `brain collisions`;
 - how to start: each repo's checkout and default branch (a session card cannot carry a source branch, so the brief
   says how to start from one);

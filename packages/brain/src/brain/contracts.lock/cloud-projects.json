@@ -1,0 +1,26 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "fields": [
+   "updated",
+   "state",
+   "waits"
+  ],
+  "keys": [
+   "v",
+   "threads",
+   "fields",
+   "done",
+   "none",
+   "sentences"
+  ],
+  "sentences": [
+   "start",
+   "close",
+   "resume"
+  ]
+ },
+ "v": 1,
+ "where": "how the Claude projects' notes are written, <projects>/format.json on the courier's branch (brain.cloud-projects/v1)"
+}

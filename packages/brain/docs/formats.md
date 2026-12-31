@@ -49,12 +49,18 @@ their default.
 | Format | Where | Version | Unknown field or key (read mode) | Higher `v` |
 |---|---|---|---|---|
 | acks ledger line | `<BRAIN_HOME>/ledger/acks-<yyyy-mm>.jsonl`, by the month of `at` (`brain.acks`, wi-brain-msg-ack-watch): `sent`, one per message a session sent by SendMessage (the PostToolUse hook), and `ack-in`, one per message from another session that acks ids (the Stop hook); metadata only, never a message's text | `v` per line (`ack.schema.json`): `v`, `kind`, `at`, `ids` required; `acks`, `session`, `host_id`, `cwd`, `to`, `from`, `delivery`, `app_msg`, `length` optional; a `delivery` a reader does not know is read as delivered | a reader takes the keys it knows; the schema allows any other key, so an additive key keeps `v` | a line of a higher `v` is skipped at read |
+| the account's lift of the usage guard (`brain.allow/v1`) | a line of `streams/allow/owner.jsonl` on a machine's branch `machines/<machine>`, written by `brain usage allow` alone ([guards.md](guards.md#one-lift-for-the-accounts-machines-usageguardallow_scope); `brain.accountlift`, wi-brain-usage-allow-across-machines): `kind` `allow`, `at`, `machine`, `account` (the alias of the machine's default seat, empty when it declares none), `checks` (each check it lifts, critical, wave_quota or warn, with its allows in force, when each was typed and its end: `{"critical": [{"at": "2026-11-04T09:00:00.000Z", "until": "2026-11-04T11:00:00.000Z"}]}`; empty: the lift is ended), `reason`, `sig` (as a message's, namespace `brain-allow`) | `v` 1, on each line | kept (the line is never rewritten); a check it does not know is left out, a line that names none it knows counts for nothing | the line counts for nothing |
 | AR | `records/ar/<yyyy-mm>.jsonl`, one line each | `v` per line (`ar.schema.json`) | a warning; the line is never rewritten | the line is skipped and counted (a warning; an error in strict mode) |
 | atlas pin (machine-local, sealed) | `$BRAIN_HOME/atlas/<project>.json`: the graph and lens registries of an access: read project, pinned at a commit; written whole and atomically by `brain graphs pin` (a refusal writes nothing), read by `brain graphs --atlas --all` ([graphs.md](graphs.md), « A read project's registries »; brain.atlaspin); keys `v`, `project`, `pinned` (`ref`, `at`), `graphs` and `lenses` (each `file` and `doc`, the registry as parsed, or `null`) | `v` 1 | a top-level key: ignored by the reader, dropped at the next pin (a pin rewrites the whole file); a key of a registry's entry: kept in `doc`, the atlas reads only the keys it maps | refused: the project's atlas shows one entry, state `unreadable`, its reason the `v` it read (pin again with this engine, or update it) |
 | automation.json | `<BRAIN_HOME>/automation.json`, the machine's levels, which may only lower config.json's (written by hand, never by the engine) | `v` (`brain.automation.SECTION_V`; absent reads 1) | a note of `brain automation explain`, the file kept as written | every gesture reads `manual` (fail closed), as for a file that cannot be read |
+| a big file's pointer | `blobs/<store>/<file>.blob.yaml` in the repo, or any tracked `*.blob.yaml` ([blob.md](blob.md); `brain.blob`, wi-brain-blob-store): `sha256` of the file in clear, `size`, `class`, `backend`, `remote`, `store`, `name` | `v` 1 | ignored; `brain blob put` rewrites the pointer without it | refused: an error of `brain check`, and `brain blob get` stops |
+| the sealed object store | a folder config.json `storage.remotes` names ([blob.md](blob.md)): its mark `.brain-blob.json`, each object `<store>/<aa>/<sha256>.age` (or `.gpg`) and its manifest `<object>.json` (`store`, `class`, `sha256`, `size`, `adapter`, `sealed_sha256`, `bytes`, `created`, `recipients`: fingerprints, `scan`) | `v` 1 in the mark and in each manifest | ignored, copied with the manifest | - (a later layout is a folder beside this one) |
 | claim (`claim/v1`) | `claim.json`, the one file of the root commit a ref `refs/claims/<project>/<item>` points at, on the planning repo's remote ([the README](../README.md), « Claims »; wi-brain-claims, OW-1); fixture `tests/fixtures/claims/claim-v1.json` | `v` 1 | kept and reported (`brain claims` names it; a renew keeps it) | read as it is (a release, a break or a release on merge deletes it from its sha, the last one never a newer `v`'s; a renew rewrites the known fields and keeps the others) |
+| a Claude project's closing record (`brain.closing/v1`) | `<projects>/<project>/closing.json` on the same branch, written by the project ([cloud.md](cloud.md); `brain.cloud`, wi-brain-claude-projects-sync): `state`, `at`, `threads`, `missing`, `checked` | `v` 1 | ignored (the file is never written) | said unreadable, never « ready » |
+| the Claude projects' layout (`brain.cloud-projects/v1`) | `<projects>/format.json` on the branch config.json `coordination.courier` names, written by its owner ([cloud.md](cloud.md); `brain.cloud`, wi-brain-claude-projects-sync): `threads`, `fields`, `done`, `none`, `sentences` | `v` 1 | ignored (the file is never written) | refused: `brain cloud` says to update the engine |
 | config.json | the brain's root | `v` (`config.schema.json`) | a note on stderr; the file is kept as written. Its `automation` section (since 0.7.0, [automation.md](automation.md#the-levels-configjsons-automation-section)) has a `v` of its own: a gesture id or a key of it this engine does not know is a note and ignored, a level it does not know reads `manual`; an older engine notes the whole section and keeps every default. A key of `hosts.<machine>` this engine does not know (the recipe's, « The machine's files ») is a note, and refused in strict mode | refused (an `automation.v` above 1: every gesture reads `manual`, and `brain config --check` refuses it) |
 | cost audit record | `<BRAIN_HOME>/usage/<project>/audits.jsonl`, one line per `brain cost audit --write` (`brain.auditrecord`) | `v` per line | kept: a reader takes the keys it knows (`at`, `since`, `until`, `sessions`, `cost`, `estimates`, `context`) | the series (`brain.auditrecord.series`: one line per window, its `since` and its end, `until` or the day of `at`, the last line winning) skips the line; `brain digest` names it by its `path` alone |
+| the courier's message (`brain.courier/v1`) | a file `<folder>/messages/<id>.md` on the branch config.json `coordination.courier` names, written by a Claude project, or by this engine to one ([messages.md](messages.md#the-courier); `brain.courier`, wi-brain-projects-courier): its first line `<!-- brain.courier/v1 {JSON} -->` (`v`, `id`, `at`, `from`, `to`, `kind`, `subject`, `reply_to`), then its title and its body | `v` 1, in the first line | ignored (the file is never rewritten) | the file is skipped and counted, like one that does not follow the format |
 | DDR signature | `records/ddr/<id>.sig`, beside its record | none: an SSH signature (namespace `brain-decision`) over the answer's payload | - | - (an older engine ignores the file and reads the record as before) |
 | DDR | `records/ddr/<id>.yaml` | `v` (`ddr.schema.json`) | a warning; `brain` rewrites keep it | refused; never overwritten |
 | docs/reference.yaml | a repo's `docs/`, opt-in ([views.md](views.md), « The technical reference ») | `v` (`reference.schema.json`) | ignored, the file kept as written (in strict mode, CI: `brain reference` and `brain check` report it) | refused |
@@ -73,6 +79,7 @@ their default.
 | loops.yaml | the brain's root ([loops.md](loops.md), `brain.loops`, since 0.12.0) | `v` (`loops.schema.json`) | kept and noted in read mode; in strict mode (CI) refused by `brain check` and `brain loops --check` | the file is left unread, a warning (`brain update`) |
 | machine hour line | `<BRAIN_HOME>/ledger/machine-hours-<yyyy-mm>.jsonl`, one line per host and hour of the days beyond the last 30 (`brain.sampletick`), kept for good | `v` per line (`sample-hour.schema.json`), `kind: hour` | kept out of the reading, never an error; a missing key is unknown, never 0 | the line is skipped |
 | machine ledger line | `<BRAIN_HOME>/ledger/machine-<yyyy-mm-dd>.jsonl`, one sample a minute from `brain sample --tick` (`brain.sampletick`), gzipped past two days (`.jsonl.gz`), the last 30 days that have samples; `brain sample --out` writes the same line to a caller's file | `v` per line (`sample.schema.json`), `kind: sample` | kept out of the reading, never an error; a missing key is unknown, never 0 | the line is skipped; a day that holds one is never compacted |
+| machines pin (machine-local, sealed) | `$BRAIN_HOME/inventory/<provider>.json`: the machines an access: read project declares, by the closed list of fields, pinned at a commit; written whole and atomically by `brain machines pin` (a refusal writes nothing), read by `brain machines` and `brain doctor` ([machines.md](machines.md), « The pin »; brain.machines); keys `v`, `provider`, `project`, `pinned` (`ref`, `committed`, `at`), `dropped` and `nodes` (the `machines/v1` document's, without `provider`) | `v` 1 | never read out: the closed list is applied again at each read; dropped at the next pin (a pin rewrites the whole file) | refused: the provider's state is `unreadable`, with no machine (pin again with this engine, or update it) |
 | members.yaml | the brain's root, beside config.json ([identity.md](identity.md)) | `v` (`members.schema.json`) | ignored, the file kept as written (in strict mode, CI: reported by `brain check` with the other identity findings). `groups` and a grant's `group`, `scope`, `grade`, `since` and `until` since 0.6.0 (brain.access), `v` unchanged: an older engine ignores them silently in read mode (strict, CI: refused), reports a grant to a group as a membership without a `person_id` (a warning, an error under `identity.require_signed`) and reads a `decider` or `releaser` granted by `scope:` alone as the whole brain's (`project:` is read by both; brain check warns), so they land once every machine runs 0.6.0; a grade this engine does not know reads as none, never above | refused |
 | the seal of a message body | a message line's `seal` (`{alg, to, data}`, and `parts` and `sum` when its keys are classic and post-quantum), its plaintext `brain.msg/v1 body <id>` then the text, the head salted (`brain.msg/v1 body <id> <salt>`) with `parts` | `alg` (`age`) | - | an `alg` this engine does not know: the body is not opened (said), the headers read |
 | the signature of a message line | a message line's `sig` (`{alg, key, data}`): an SSH signature (sshsig, Ed25519, made by `brain.ed25519`; `ssh-keygen -Y verify` checks it), namespace `brain-msg`, over the canonical JSON of the line without `sig` ([messages.md](messages.md#the-signature)) | `alg` (`ssh-ed25519`) | - | an `alg` this engine does not know: the line reads as badly signed, refused |
@@ -88,13 +95,17 @@ their default.
 | readme.yaml | a repo's root, opt-in ([views.md](views.md), « Generated READMEs ») | `v` (`readme.schema.json`) | ignored, the file kept as written (in strict mode, CI: `brain docs check` and `brain check` report it) | refused |
 | schema.yaml `templates:`, `endpoints:`, `edge_props:` | a store's `schema.yaml`, when composed from layers (`research_graph layers`); `edge_props:` since the concept layer (an edge type's `required`, `values`, `required_if`) | none: the store's schema | all optional; an older engine ignores them (its `check` then verifies no endpoints and no edge props, and `brain item link` writes an edge whatever its props or its ends' types); a rule key inside an `edge_props:` entry this engine does not know is read and left out of the check | - |
 | scopes.yaml | beside config.json (config.json `scopes`, `$BRAIN_SCOPES`; [the README](../README.md#the-scope-tree)) | `v` | a container's unknown key: a note, kept (in strict mode, CI: `brain check --all` reports it); the keys the inheritance resolver will read (`rules`, `notify`, `quiet`, `capabilities`, `never`, `budgets`, `members`, `language`) are accepted as declared; a container's `aliases` is known since 0.6.0 (brain.projectids: an older engine notes it, and does not resolve it); a container's `perimeter` and `distribution`, the default its projects inherit, since the release after 0.11.0 (an older engine notes them; strict: refused), a value this engine does not know a note (strict: an error), kept by its readers | refused |
+| a shift's data | the front matter of its sheet (a `.md` file), or a `.yaml` file beside a sheet already frozen, wherever a person keeps them ([shift.md](shift.md); `brain.shiftsheet`): its steps, stops, forbidden hours, what it touches, its conditions, what its freeze stands on; read by `brain shift check`, never written by the engine | `v` 1 (`shift.schema.json`) | noted by `brain shift check` (in a condition: refused in every mode, since it could be a command) | refused, exit 1 |
 | SR | `records/sr/<yyyy-mm>/<id>.yaml` | `v` (`sr.schema.json`) | a warning; rewrites keep it | refused; never overwritten (`brain record backfill` counts it `sr-refused`) |
 | standards catalog | the engine's `src/brain/catalogs/*.yaml`; a brain's local ones that `projects.yaml` `standards.catalogs` names ([standards.md](standards.md)) | `v` (`standards.schema.json`) | a note, the row kept; a vocabulary value this engine does not know (a profile, stage, enforcement...) too (in strict mode, CI: `brain standards check` and `brain check --all` report it) | refused: its rows are not read |
+| `stream/<key>/allow.json` | the newest line of the account's lift, and the newest dated ahead of this machine's clock, as they were written (derived; their signatures are checked at each read). Beside it, two markers of the usage guard's hook: `stream/<key>/allow-fetch`, empty, whose date is the last fetch it started, and `cache/allow-remote.json`, the remote's URL git gave, kept an hour at most | `v` 1 | - | read as none: rebuilt from the stream |
 | `stream/<key>/verified.json` | the signatures already checked, by the line's digest (derived) | `v` 1 | - | read as none: every line is verified again |
 | template.yaml | a template's folder | `engine:` range | a note (in CI: refused), `extends` and `append` (wi-brain-project-templates) and `takes` (spec-brain-typology-packs E1 bis) included: a template that uses them names the engine that knows them in `engine:`; a graph's keys are strict: a graph's `layers` (wi-brain-graph-templates) is refused by an older engine, so a template that uses it names the engine that knows it in `engine:` | `engine:` is checked **first**: a template for a newer engine says "it needs brain >=X", not "unknown key(s)" |
 | tenant export | the file a tenant mount names (`projects.yaml` `tenant: {export: ...}`), written by the tenant's brain ([tenant-export.md](tenant-export.md)) | `v` (`tenant-export.schema.json`) | dropped by the reader and counted, never printed; a writer adds none (strict) | refused; the last export read is kept |
 | typologies.yaml | the engine's `src/brain/typologies.yaml` (the typology catalog, [typologies.md](typologies.md)); a brain's labels and own ids in config.json `typologies` | `v` (the engine's: a brain never writes it) | - (config.json `typologies`: a key of an id this engine does not know a note, the id read; an older engine reads `typologies` itself as an unknown config.json key: a note, refused in strict mode, CI) | - |
 | typology_packs.yaml | the engine's `src/brain/typology_packs.yaml` (the typology packs it ships, [typologies.md](typologies.md#typology-packs)); a brain takes one in `source/packs.yaml` with `from: engine` | `v` (the engine's: a brain never writes it) | - (a brain's pack keys are packs.yaml's, below) | - |
+| `usage/allow-ended.jsonl` | the ends of the account's lift this machine has read or was given ([guards.md](guards.md#one-lift-for-the-accounts-machines-usageguardallow_scope); `brain.accountlift`), one line each, never rewritten: `at`, `machine`; no allow typed at or before the newest holds here (one dated more than 5 minutes ahead waits for its hour) | `v` 1, on each line | ignored | read by its `at` all the same: an end is never dropped; an older engine does not read the file |
+| `usage/allow.json` | the owner's override of the usage guard on this machine, written by `brain usage allow` ([guards.md](guards.md#overriding-it-the-owner-only)), removed at its end: `at`, `until`, `reason`, `checks`; with `usage.guard.allow_scope` `account`, also `account`: each of the account's checks it lifts, with its allows, when each was typed and its own end (`{"critical": [{"at": ..., "until": ...}]}`), and `account_of`: the alias of the account they are for, that of the machine's default seat (empty: none declared); a machine whose default seat names another one ignores `account` | `v` 1 | ignored: an older engine, or this one with `allow_scope` put back to `machine`, takes every check of `checks` until `until`; without `checks` (0.5.0) every check but `stale` | - (not looked at) |
 <!-- /fragments -->
 
 AR lines are parsed one by one (`brain.records.parse_ar`): a line that is not a JSON object (a conflict marker, a
@@ -270,7 +281,9 @@ at: 2026-12-10T18:03:11.000000Z
   errors of `brain check`.
 - **A continuation**: `brain journal add` without `--title` writes the lines as a fragment of their own,
   `<entry id>.cont-<HHMMSS>-<4 hex>.md`, with no heading and `continues: <entry id>` (the day's last entry, in either
-  form): two lots that add lines to the same entry still write two files.
+  form): two lots that add lines to the same entry still write two files. On another branch than the default one, an
+  entry the default branch holds already (another stream's, as last fetched) is never continued: the day's last entry
+  of the branch's own is, else the command asks for `--title`.
 - **The order**: the legacy file's entries as they are, each followed by its continuations; then the fragments by
   (date, `at`, id), each followed by its continuations by `at`. `brain journal last`, `brain adr show`, `brain resume`,
   `brain digest`, `brain adr revisit` and `target`, the pins, the review's decision gate (a head's fragments through
@@ -345,7 +358,35 @@ and `dropped` is `- [ ]`, `- [/]`, `- [ ]` (blocked stays open), `- [x]` and `- 
 `NEEDS-ACTION`, `COMPLETED` with its `COMPLETED` time, `CANCELLED`); its priority P0 to P3 is `[priority:: highest]`,
 `high`, `medium`, `low` (`PRIORITY:1`, `3`, `5`, `7`); its id is VTODO's `UID`. An RRULE outside the subset (an
 `UNTIL`, a `COUNT`, an hourly `FREQ`, a `BYSETPOS`) has no `every`: an importer keeps the task without it and says so.
-The import and export themselves are a later item's (wi-brain-tasks-interop): this table is their contract.
+This table is the contract of the import and the export.
+
+**The VTODO export** (`brain agenda --ics FILE`, `brain.vtodo`, wi-brain-tasks-interop) writes the owner's tasks, open
+and closed, as one RFC 5545 calendar. It only reads the stores. A milestone `pending` or `reached` is `NEEDS-ACTION` or
+`COMPLETED`; a task put aside (`deferred`) is not written; `COMPLETED` is the day of closing at noon UTC. Beyond the
+table, for what RFC 5545 asks of the dates:
+
+- `DTSTART` and `DUE` have one type, and `DUE` is the later: a `start` takes the type of the `due` (its day as written,
+  or that day's midnight in the due's zone), and one that is not before it is no `DTSTART`. `X-BRAIN-START` holds the
+  `start` whenever `DTSTART` does not say it exactly.
+- A recurring task has its `RRULE` only when an application repeats it as `brain task done` does. The date that
+  command moves, the first of `due`, `scheduled` and `start`, is then on the rule's days: under a rule that names days,
+  or goes by months or years, the same day in UTC; under a monthly one, not after the 28th; under a yearly one, not 29
+  February. It is `DTSTART`, unless it is the `due`: the occurrences are then equally spaced, and `DTSTART` is the `start` when it is on the rule's days, else the
+  occurrence before the `due`. Otherwise (a `due` every month, every year or on several days of the week, among
+  others) the task's own dates are written alone. `X-BRAIN-EVERY` always holds `every` as written. A closed task has
+  no `RRULE`: its next occurrence is another item.
+- An id two projects share is written once, the second said. A date outside its grammar is not written, an `every`
+  outside it only as `X-BRAIN-EVERY`; their task is.
+- A status the table has no word for (a milestone's `active`, say) is not written, and its task is named.
+- Nothing confidential or stricter is written: a project under such a class floor, every store it lists or that is
+  inside its root or a checkout its `repos:` or `production:` name (a project registered deeper, or at the same root,
+  keeps those it lists; a checkout named so that an entry is registered at is that entry's), the items it keeps in another project's store (`backlog:`), and a store `config.json` classes
+  so ([README](../README.md), « The tasks in a calendar », says what the registry cannot place). No file is written while the strict checks (an unknown key is an error, in every mode, and
+  so is a key written twice) find one in `config.json`, the registry or the scope tree, nor while a store of the scope
+  does not parse, nor, when a project or a store of the scope is not here, over an export that holds tasks no store of
+  this machine holds.
+
+The import, and the adapters of a service (CalDAV, Todoist, TickTick), are not built.
 
 - **Where they are checked.** On a task: a WorkItem or a Milestone whose kinds take the owner's clause of done (the
   `life` pack's, [typologies.md](typologies.md#the-definition-of-done-by-typology): its `props.typology`, else its
@@ -426,10 +467,11 @@ projects) keeps its `v` 1 unwritten, so that brain 0.2.5, which reads every key 
 | `release/verified.json` | `v` 1 (derived: written whole by each verify, not through `brain.stateio`; `started`, `partial` and `skipped` added after 0.12.0, which that engine and those before it ignore: they read a partial verify as passed) | `brain release verify` runs and reports its checks, says it recorded nothing and removes the previous record, so `brain release status` reads no verify on this machine rather than an older pass |
 | `vault/device.json` | `v` 1 (`keystore`: where the key is kept, read to find it again; 0.12.0 and before ignore it, [vault.md](vault.md#the-keystore-is-chosen-by-itself)) | `brain vault device init` (`--rotate` too) and `device forget-previous` refuse before the keystore is touched |
 | `sessions/<id>.json`, `<id>.state.json` | `v` 1 (the SR's schema, `capture.SR_V`; `STATS_V`) | the Stop hook writes neither (a newer brain's session) and logs nothing |
-| `sessions/<id>.report.json`, `<id>.plan.json` | `v` 1 | `sessions.write_report` returns None, the plan hook keeps the file |
+| `sessions/<id>.report.json`, `<id>.plan.json` | `v` 1 (the report's optional keys since 0.12.2: `roles`, an item's id to `delivered`, `acted`, `assigned` or `mentioned`; `items` on a pull request the session opened, the ids it delivers; `work`, what the roles come from: `wrote`, `claimed`, `closed`, `unproven`, `opened`, `titles`. `items` stays the list of ids, those worked on first, and an older engine ignores the rest) | `sessions.write_report` returns None, the plan hook keeps the file |
 | `sessions/<id>.background.jsonl` | `v` 1 per line (`background.V`; append-only: `started` lines, the capture hook's, with `task`, `tool`, `output`, `pid`, `pgid`, `start`, `boot`, `command`, and `stopped` lines, the SessionEnd reaper's, with `task`, `pid`, `by`, `killed`; brain.background, docs/guards.md « A search over the whole machine, and the background commands a session leaves ») | none: each line is appended under the folder's lock; a reader skips a line it cannot parse and a line of another `event` |
 | `budget/<session>.json` | `v` 1 | the budget watch gives no notice and sets its mark `IDLE_S` ahead, so bash starts no Python meanwhile |
 | `spool/spool.json` | `v` 1 (`spool.INDEX_V`) | `brain spool push` refuses before sealing anything (exit 2; `--dry-run` only reads it); `status` and `brain health spool` still read it |
+| `blob/blob.json` | `v` 1 (`blob.INDEX_V`; [blob.md](blob.md)) | `brain blob put`, `send` and `free --apply` refuse before sealing or sending anything (exit 2); `status`, `verify`, `get` and `brain check` still read it |
 | `session-archive/index.json` | `v` 1 (`sessionarchive.INDEX_V`) | `brain session-archive run` refuses before reading a transcript (exit 2; `--dry-run` only reads it); `status` and `brain health session-archive` still read it |
 | `claims/held.json` | `v` 1 (`claims.HELD_V`; the claims this machine took, for the Stop hook's renewal) | `brain claim` claims, renews and releases on the remote as usual and says on stderr that the record was not written; the hook then renews nothing (`brain claim --renew` does) |
 | `stream/<key>/state.json` | `v` 1 (derived: the last push and fetch of the seat stream) | read as none: `brain stream` says never, and the hook's fetch period starts over |
@@ -472,7 +514,12 @@ id and family, never the id), `local_id`, `since`, and `asked` (the date each do
 first sight; a doubt never rewrites it. `seats` (wi-brain-seat-identity, `brain.seat`), additive: a list of
 `{account, harness, provider, plan, default}`, the accounts that work on this machine, written by `brain seat set
 --apply` alone (every other key kept); an older engine reads the file as before (it reads its keys by name), and an
-entry whose account is not an alias is skipped, never used. `<BRAIN_HOME>/facts.json` (`v: 1`, derived): `machine`, `at` and `facts`,
+entry whose account is not an alias is skipped, never used. An entry's `login` (wi-brain-seat-account-detect, in the
+version after 0.12.1), optional: 64 hexadecimal digits, `sha256("<the account's id, lower case>\0claude account")`,
+the Claude account the seat names, never its id; another value reads as none. An engine up to 0.12.1 does not see it,
+and its own `brain seat set --apply` writes the entries back without it: the seats then read as before, until
+`--login` is given again. `<BRAIN_HOME>/cache/seat-unkept.json` (derived): `{<login>: <UTC day>}`, the accounts no seat
+keeps that a session's start has said today. `<BRAIN_HOME>/facts.json` (`v: 1`, derived): `machine`, `at` and `facts`,
 `{fact: {value, source}}` with `value` true, false, a text or null (unknown) and `source` agent, probed,
 `nodes-file@<ref>:<sha256[:12]>`, declared or unknown; rewritten by each `brain doctor`. The status document's `brain`
 block gains `hardware` (`ecc`, `battery`, each true, false or null, and their sources), an optional key.
@@ -534,6 +581,7 @@ over. Each class keeps (`stateio.LOG_RETENTION`, this month counted):
 | starts | `usage/starts.jsonl`, `usage/starts-YYYY-MM[-n].jsonl` (the governor's brainstorm starts, read for 10 minutes; and its stream starts, let through or asked about, while `usage.guard.wave_quota` is on: `"stream": true`, `name`, `asked`, read for a minute) | 2 months |
 | quota | `usage/quota.jsonl`, `usage/quota-YYYY-MM[-n].jsonl` (`brain usage quota --observe`'s readings) | 12 months |
 | notify | `notify/YYYY-MM.jsonl` (the notifications' audit: one file per month already; the older months go at a month's first line) | 6 months |
+| tidy | `ledger/tidy.log`, `ledger/tidy-YYYY-MM[-n].log` (what each `brain tidy --apply` removed, kept at its last look or failed to remove: a time, then the command's own line; for the owner to read, no program reads it) | 3 months |
 
 An `errors.log.1` left by an older engine (which cut errors.log at 1 MB into that one file) stays as it is. A reader
 of a rotated log's history reads its files in order (`stateio.log_files`: the monthly files by month, then the live
@@ -567,6 +615,8 @@ foreign one is never written here.
 | `quota.load_status` | the quota forecast | derived (local) | `{}` is right: rebuilt |
 | `update._read_cache` | `update.json` | derived (local) | `{}` is right: the tags are asked again |
 | `asks.recent` | `cache/asks.json` | derived (local) | `{}` is right: the transcripts are read again; `v` 1, any other read as none; by transcript and stat (size, mtime), its pending question; never read by the guards (a session may write it) |
+| `guards.measured_deadlines` | `cache/guard-deadlines.json` | derived (local) | `{}` is right: the configured deadlines stand; `v` 1, any other read as none, as is one older than 14 days; written by `brain.hooktiming.remeasure` (brain sync, brain refresh); it only lengthens a deadline, within 27 s, so a session that writes it opens nothing |
+| `queue.scan` | `cache/denials.json` | derived (local) | `{}` is right: the transcripts are read again; `v` 1 and the denials' `markers` it was made with, any other read as none; the stat (size, mtime) of each transcript that holds no marker, never a text; never read by the guards |
 | `tidy.hygiene_read` | `cache/hygiene/<project>.json` | derived (local) | none is right: brain check says the line is not measured; `v` 1, any other read as none, as is one whose `root` (the main checkout measured) is not the project's; written by `brain tidy`, refresh's tidy, the alerts pass and `brain check --hygiene` |
 | `net.blocked`, `net.failed` | `net/breakers.json` | truth-local | through `brain.stateio`; losing it costs one timeout per service |
 | `outbox.put`, `outbox.replay` | `outbox/queue.json` | truth-local | through `brain.stateio`; a newer brain's is read-only (nothing queued, said) |
@@ -593,7 +643,9 @@ a file without a format line (an older engine's) or with its own; another format
 Two marks are written and read by bash alone, empty files whose presence is the fact (wi-brain-hook-timeout-trace):
 `<BRAIN_HOME>/session-rules/<session>.ok`, written by `inject-rules.sh` once it printed the rules, and
 `<session>.seen`, written by `budget.sh` at the session's first tool call, when it checks the first and says a missing
-one to the session. Nothing reads them later; a folder without them (a machine whose inject-rules predates 0.7.1) is
+one to the session. (`<BRAIN_HOME>/budget/<session>.due`, empty, is the budget hook's own: a line waits for the main
+thread. `<BRAIN_HOME>/announce/<session>.temp` is Python's alone: the filling filesystems the session was
+told of, brain.tempfull.) Nothing reads the two later; a folder without them (a machine whose inject-rules predates 0.7.1) is
 not checked.
 
 `inject-rules.sh` reads the contract's `rule` lines instead of the first `"rules"` array in config.json's text (which
@@ -633,8 +685,9 @@ The merge gate takes a stamp only when no commit of the PR beyond its base is on
 (wi-brain-public-stamp-says-its-range); one without `base` says no range, and the gate runs the check itself. The push
 guard does not read `base`. The check states no range, exits 1 and stamps nothing in a shallow clone (its history is
 cut: `git fetch --unshallow`) and where the remote has branches and no known default one (a clone of one branch: `git
-remote set-branches --add origin main && git fetch origin`; for another default branch, its name there, then `git
-remote set-head origin --auto`). In a shallow clone the gate takes no stamp that names a base either. A default branch
+remote set-branches --add origin <default branch> && git fetch origin`, then, for another one than `main`, `git
+remote set-head origin --auto`; after a name the remote does not have, `git remote set-branches origin <the branches
+you want>` writes the list again). In a shallow clone the gate takes no stamp that names a base either. A default branch
 renamed on the remote leaves `origin/HEAD` on the old one: more commits are read, never fewer, until `git fetch
 --prune origin && git remote set-head origin --auto`.
 
@@ -769,6 +822,103 @@ run writes exactly those keys. An additive key keeps `v` 1; a rename, a removal,
 meaning is `v` 2. A reader ignores a key it does not know and skips a row of `projects` whose `kind` it does not know
 (a container that adds up the rows below it may come); a count that is not known is null, never 0.
 
+**Out: the stacks' health.** `brain health --json` prints what `brain health` says of the stacks, as one document for a
+program that shows what runs (a map of a machine's software; `brain.stacks.reading`, wi-brain-health-json), published
+as `schemas/stack-health.schema.json` (registered in `SCHEMAS`, `stack-health`; the contract `stack-health`, an
+`output` whose keys are held as those of « The contract registry »). It starts nothing, and it is the only thing on
+stdout:
+
+```json
+{
+ "v": 1,
+ "machine": "workshop",
+ "scope": "all",
+ "stacks": [
+  {"id": "kettle", "project": "lab", "state": "OK", "known": true, "why": "", "at": "2026-12-17T09:00:00Z"},
+  {"id": "oven", "project": "lab", "state": "DOWN", "known": false, "why": "http://127.0.0.1:4173/: timed out", "at": "2026-12-17T09:00:00Z"},
+  {"id": "scale", "project": "garden", "state": "STALE", "known": true, "why": "scale differs from the compose file; brain up scale applies it", "at": "2026-12-17T09:00:03Z"},
+  {"id": "grafana", "project": "garden", "state": "OFF", "known": false, "why": "outside this machine's profile, default; brain profile set --with grafana adds it; its check did not pass: docker not found", "at": "2026-12-17T09:00:04Z"}
+ ],
+ "left_out": [{"project": "far", "why": "its root is not on this machine: its stacks are not read"}]
+}
+```
+
+`stacks` has one row per stack read: its `id` and its `project` in the registry, its `state`, `known` (whether its
+check gave a verdict), `why` in words and `at`, the UTC time its check began (the age of the reading is counted from
+it). The states are the text's:
+
+| `state` | It means | `why` |
+|---|---|---|
+| `OK` | its declared check passed: it answered | `''`, or why its containers could not be compared with its compose file (it runs; whether it is up to date is not known) |
+| `STALE` | it answered, and its containers differ from its compose file | which ones, and the command that applies the file |
+| `DOWN` | in this machine's profile, and its check did not pass | which way: refused, no answer in time, an error, an answer that is not HTTP, a check that could not run, a bundle not applied; `known` says whether that is a fault |
+| `OFF` | its check did not pass, and it is outside this machine's profile (not a failure) | the profile, then why its check did not pass |
+
+- **In fault, or not known: `known`.** `DOWN` is the text's word for both, and `known` tells them apart without reading
+  `why`. A reader reads `known` before `state`: whatever the state, a row whose `known` is `false` is shown as not
+  known, never as stopped, as a fault nor as running. `DOWN` with `known` `true` is a fault: the stack is stopped, or
+  it runs and answers an error. The document does not say which of the two (`why` does, for a person), so a reader that
+  writes « stopped » alone is wrong about the second.
+
+  | `known` | The check ended so |
+  |---|---|
+  | `true` | it passed (always so for `OK` and `STALE`); the connection was refused, at its own address or at the one it redirects to; an HTTP error was answered; the command ended with an error of its own |
+  | `false` | nothing was asked: its tool or its folder is missing (a shell's 126 and 127 too), its address cannot be asked, its bundle is not applied; or no answer came that could be read: none in time, the connection closed or reset, something else than HTTP, a certificate refused, the command killed |
+
+  An `OK` row means « it runs », never « it is up to date »: a stack whose containers could not be compared with its
+  compose file is `OK` too, `known` `true` (it answered), its `why` saying what failed. A reader does not learn that it
+  was not compared by matching the text of `why`, which is prose and may hold an address or a path; if a reader needs
+  it as data, that is an additive key, asked for then.
+
+  The first check that does not pass decides, in the order declared (the addresses, then the command), and the others are
+  not asked. No answer in time is `false` though the check ran: a stopped local service refuses the connection, at once
+  on Linux and after about two seconds on Windows, within the three an address is given, so a silence tells a slow or
+  stuck stack sooner than a stopped one. A command's own error is taken at its word: a `health.cmd` that also fails for
+  another reason (no right on Docker's socket) reads as a fault, and so does a wrapper's own code for a time out or a
+  kill (`timeout`'s 124, a shell's 128 and more, `curl`'s 28): only the shell's 126 and 127 (cmd.exe's 9009) say that
+  nothing ran. A refusal met through a redirect to another scheme is read as one where Python keeps it as the cause
+  (3.14 does). A host with two addresses (`localhost` on IPv4 and IPv6) is read by the last one tried: a stack stuck
+  on the first, with nothing listening on the second, reads as refused.
+- **What is not known never reads as running.** A check that raises is `DOWN` with its reason, and so is one still
+  waiting after a minute (`brain.stacks.READ_LIMIT`); the other stacks keep their rows. The text has no such net: there,
+  an answer that is not HTTP or a missing folder still stops the whole command. A reader treats a stack without a row,
+  a missing or cut document, a higher `v` and a row too old for it as not read, never as running nor as stopped.
+- **What it covers.** `scope` says what was asked: `all` (`--all`), `watched` (no name), `project` (`--project P`),
+  `named`. `left_out` names the projects that declare stacks of which none has a row, and why: they are of the personal
+  sphere (below), their root does not answer (a share out of reach: not surely gone), their stacks file is in a root
+  this `machine` does not hold, or the registry does not load their entry (`brain check --all` names its fault). A
+  stack declared in the registry itself keeps its row, its project cloned here or not. The code index and the machine's
+  own checks (`vault`, `spool`, `session-archive`, `ipc`, `branches`, the graph adapters) are not stacks: they are not
+  run, `--all` included, and one named with `--json` is refused (exit 2). A named stack's dependencies are checked as
+  the text checks them: an unknown one or a cycle is exit 2, said in the text's words, or by one fixed sentence when
+  the fault is reached through the personal sphere.
+- **The personal sphere** (LIFE-3, the rule of `brain serve` and `brain graphs --all`: `brain.scopes.personal_sphere`)
+  is left out, whatever the scope: what reads a document is not always the owner (a build keeps it in a file, an
+  agent's session runs it). Its tree is built over the registry the stacks are read from, and it fails closed: a
+  project whose place it cannot tell, that it does not hold, or whose class floor is no class (a mistyped one) counts
+  as personal, as does one with a floor of confidential or stricter. A project of it has no row, its stacks are never
+  checked, and `left_out` names it with one fixed reason, `brain.stacks.PERSONAL`: no stack's name, state or detail,
+  nor what else is the matter with its entry. Its declarations still count, unseen, where the text counts them: a stack
+  it brings into this machine's profile is not `OFF`, and a dependency on one of its stacks is no error. A declaration of it that does not load stops nothing and is said nowhere, and a stack name it shares with
+  another project is no error here. `--project` with such a project gives no row and that line, its entry not looked
+  up; a stack named with it, or one of its stacks named alone, is refused (exit 2). Whether a name is a graph adapter's
+  is told by the stacks the document reads. `brain health`, in the owner's own terminal, still reads every sphere.
+- **Its exit codes** are the text's for the stacks it gives a row: 0 when every one is `OK` or `OFF`, 1 when one is
+  `DOWN` or `STALE` (the document is there), 2 when there is no document (no registry, one that cannot be read, an
+  unknown stack or project): stdout is then empty and stderr says why. Where the text stops on such a registry with a
+  traceback, or reads a missing one as no stack declared, `--json` exits 2; a stack of the personal sphere that is down
+  sets the text's exit code, never the document's. One case is outside `brain health`: before any command, `brain`
+  itself reads the registry to resolve `--project` (and, when config.json names no owner, to name its store), and a
+  registry it cannot parse stops it there with a traceback, exit 1 and an empty stdout, as for every command. So a
+  reader trusts stdout, never the exit code alone: an empty stdout is no reading, whatever the exit code.
+- **What `why` may hold**: a local address, a path, a line of a command's output. It is for a person, never parsed; a
+  line that looks like a secret is dropped (`brain.secretscan`), and a reader that publishes leaves `why` out.
+
+An additive key keeps `v` 1; a rename, a removal, a retype, a new state or scope, or a new meaning is `v` 2. Its
+fixtures, `tests/fixtures/formats/stack-health/v1/`, are the engine's document (`older`) and a newer one with keys of
+its own (`newer`); `tests/test_stack_health_json.py` checks the real output of `brain health --json` against the schema
+and against the text. A brain holds no file of it (the upgrade test's `NOT_STORED`).
+
 **Out: the workspace document.** `brain workspace explain --json` prints what a session of a project gets
 (`brain.workspace.resolve`, wi-brain-workspace-explain; [typologies.md](typologies.md#the-workspace)), and
 `<BRAIN_HOME>/cache/workspace/<project>[--<item>].json` holds the same document for the SessionStart hook and, later,
@@ -842,6 +992,18 @@ lifecycle-report/v1/`, are the engine's verify with its tests left out (`older`)
 rolled back, with keys of its own (`newer`); `tests/test_lifecycle.py` reads both. A brain holds no file of it (the
 upgrade test's `NOT_STORED`).
 
+**Out: the machines of the read projects.** `machines/v1` ([machines.md](machines.md), wi-brain-inventory-providers) is
+what `brain machines --json` prints: the machines the projects the brain only reads declare, from copies pinned at a
+commit, published as `schemas/machines.schema.json` (registered in `SCHEMAS`, `machines`; the contract `machines`, an
+`output`). Its list of fields is **closed**, in the code and in the schema (`additionalProperties: false` at every
+level): no key of a read project passes by itself, and no address, MAC, serial number, port, token, account or path is
+in it. `inventory.cpu`, `memory`, `gpus` and `platform` carry the status document's names. It has a top-level `v`; every
+key is always there. An additive key, a decision of the engine's, keeps `v`; a rename, a removal, a retype, a new state
+or a new verb bumps it. In read mode a later key is a note, never an error. Its fixtures,
+`tests/fixtures/formats/machines/v1/`, are the engine's document (`older`) and one with later keys (`newer`);
+`tests/test_machines.py` reads both and holds the real output to the schema. A brain holds no file of it (the upgrade
+test's `NOT_STORED`); the pinned copy it is read from is a row of « The formats ».
+
 **Out: the read API.** `brain-api/v1` ([serve.md](serve.md), wi-brain-api-serve) is what `brain serve` answers on loopback, published as `schemas/brain-api.schema.json` (registered in `SCHEMAS`, `brain-api`; the contract
 `brain-api`, an `interface`): its paths (`$defs.paths`), the envelope `{v, generated_at, project, source_mtime, data}`
 and the error `{v, error: {status, code, message}}`. Versioned by its id (`v: brain-api/v1`, an enum so that the
@@ -890,6 +1052,25 @@ only, as do the queue document (printed, never stored) and the focus ledger (`in
 timer), and the status document too: `brain doctor --json` prints the machine's own inventory, which a public fixture
 never holds.
 
+### The state files
+
+The files of `$BRAIN_HOME` that `brain.migrations` registers have theirs too (wi-brain-state-formats-fixtures):
+`tests/fixtures/state/<format>/v<N>/<tag>.json`, what that tag's own writers leave in an empty home, on an invented
+machine. The Python the tag is installed in runs the script, which writes nothing outside a temporary folder and the
+fixtures:
+
+```bash
+DIR/venv/bin/python packages/brain/installer/freeze_state.py v0.13.0    # DIR: freeze_store.py v0.13.0 --work DIR --keep
+```
+
+`tests/test_state_frozen.py` reads each through its owner's reader (the file neither moved nor changed), writes over it
+(nothing lost, the backup made) and holds a higher `v` as it was. It fails on a registered file, or a version of one,
+that has no fixture. Frozen from v0.2.4 (the files it had, most without a `v`) and v0.13.0; `usage/v1` alone is written
+by hand, since no released engine wrote it. A format no release has yet (`blob`) holds `unreleased.json`, written by
+the same script run on the checkout that adds it; the first release that has the format freezes its own `<tag>.json`,
+and the test then fails until `unreleased.json` is removed. The stores the migrations leave out
+(`migrations.EXCLUDED`: the marks of a session, the caches, the logs) have none.
+
 ### The old stores
 
 A reader tested on its format alone can still refuse a whole brain an older engine made: brain #33's `brain lesson
@@ -920,7 +1101,7 @@ A format whose `v` is bumped ships its migration (wi-brain-migrate): a step per 
 holds: the brain's `config.json` (the `brain config migrate` of the boundary design is this command) and these
 truth-local files of `$BRAIN_HOME`: `schedules/installed.json`, `alerts/state.json`, `vault/state.json`,
 `vault/device.json`, `usage/sessions.json`, `tui.json`, `memory-sync/state.json`, `machine.json`,
-`spool/spool.json`, `session-archive/index.json`, `net/breakers.json`, `outbox/queue.json`, `ship/queue.json`,
+`spool/spool.json`, `blob/blob.json`, `session-archive/index.json`, `net/breakers.json`, `outbox/queue.json`, `ship/queue.json`,
 `owner/pushback.json` and `night/queue.json`
 (`brain.migrations.FORMATS`). A log is never rewritten (its reader upcasts a line), a derived file is rebuilt, and a
 session's own files live as long as their session: none of them is migrated (`brain.migrations.EXCLUDED` names each
@@ -1055,8 +1236,8 @@ and adds what nothing declared:
 
 | Kind | The contracts | Its version |
 |---|---|---|
-| `format` | every record and file schema (`ddr`, `sr`, `ar`, `event`, `config`, `members`, `readme`, `standards`, `modules`, `permissions`, `reference`, `notes`, `personas`, `focus`, `docgraph`, `catalogue`, `owner-card`, `owner-dossier`); the store's `schema.yaml` as `brain init` writes it (`store-schema`); `projects.yaml`'s keys (`projects`) and its stacks' (`stacks`); `template.yaml`'s keys (`template`); each machine-local state file of `brain.migrations` (`state-<id>`); research_graph's layer catalogue (`graph-layers`: each layer's version and the digest of its file) | the schema's `properties.v.const`, or its id's `/v<N>` (`docgraph/v1`); a state file's `known_v`; none for the store schema, `projects`, `stacks` and `template` |
-| `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`), `brain graphs --atlas --json` (`graphs-atlas`: its keys and vocabularies), `brain modules --entries --json` (`modules-entries`: its keys), `brain next --all --json` (`next-all`: its keys), `brain owner sections --json` (`owner-sections`: its keys, the section ids, their floors and extensions, the card's fields and reaches); the workspace document (`workspace`), registered as a `format` since its cache is persisted | the schema's `v`; `brain.status/v<N>`; `brain.atlas.ATLAS`; `brain.hubentries.V`; `next-all/v<N>` (`brain.backlog.V`); `owner-sections`' `v` |
+| `format` | every record and file schema (`ddr`, `sr`, `ar`, `event`, `config`, `members`, `readme`, `standards`, `modules`, `permissions`, `reference`, `notes`, `personas`, `focus`, `docgraph`, `catalogue`, `owner-card`, `owner-dossier`, `shift`); the store's `schema.yaml` as `brain init` writes it (`store-schema`); `projects.yaml`'s keys (`projects`) and its stacks' (`stacks`); `template.yaml`'s keys (`template`); each machine-local state file of `brain.migrations` (`state-<id>`); research_graph's layer catalogue (`graph-layers`: each layer's version and the digest of its file) | the schema's `properties.v.const`, or its id's `/v<N>` (`docgraph/v1`); a state file's `known_v`; none for the store schema, `projects`, `stacks` and `template` |
+| `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`), `brain machines --json` (`machines`), `brain health --json` (`stack-health`), `brain graphs --atlas --json` (`graphs-atlas`: its keys and vocabularies), `brain modules --entries --json` (`modules-entries`: its keys), `brain next --all --json` (`next-all`: its keys), `brain owner sections --json` (`owner-sections`: its keys, the section ids, their floors and extensions, the card's fields and reaches); the workspace document (`workspace`), registered as a `format` since its cache is persisted | the schema's `v`; `brain.status/v<N>`; `brain.atlas.ATLAS`; `brain.hubentries.V`; `next-all/v<N>` (`brain.backlog.V`); `owner-sections`' `v` |
 | `interface` | the CLI (`cli`: each command leaf, its positionals and its flags; `research-graph-cli`: the same of `research_graph`); `brain serve`'s HTTP read API (`brain-api`: its paths, envelope and error, [serve.md](serve.md)); the hook files bash reads (`hook-budget-mark`, `hook-announce-mark`, `hook-node-clis`, `hook-contract`, « The hook contract » above) | none for the CLI; `brain-api/v<N>`'s `N` (`brain.readapi.API`); a hook file's format line |
 
 Each version is read from its one source, never retyped. A `--json` output the table does not name is the engine's

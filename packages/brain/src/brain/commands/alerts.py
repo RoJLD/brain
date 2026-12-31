@@ -23,10 +23,11 @@ USAGE = """\
                  and idle config.json branches.idle_days days or more with their PR (brain branches), and on
                  the brain's own project this machine's dependency probes, run by the pass (brain probes; brain
                  status shows them in the project's section); --quick: the files and events only, the probes' last
-                 run; --fail-on: exit 1 when one is open at that level or above; --notify: the pass a scheduled
-                 task runs, which sends each new, risen or failed alert through brain notify at its level (resolved
-                 ones at info) and records
-                 the changes in $BRAIN_HOME/alerts (--dry-run: what it would send, nothing recorded); without its
+                 run; a source that is not read (--quick, an error, a file or a repo that is not here) keeps its alerts
+                 as the last pass left them, and an error is named (« not read »); --fail-on: exit 1 when one is
+                 open at that level or above; --notify: the pass a scheduled task runs, which sends each new, risen
+                 or failed alert through brain notify at its level (resolved ones at info) and records the changes in
+                 $BRAIN_HOME/alerts (--dry-run: what it would send, nothing recorded); without its
                  channel's variable ($BRAIN_NTFY_TOPIC) it sends nothing and says so in one line; one pass at a
                  time per machine: a second one, while the first runs, is skipped (exit 0, one line on stderr);
                  the pass (not --quick) also measures again one project's stale worktrees and merged branches line
@@ -69,7 +70,8 @@ def cmd_alerts(args, root: Path) -> int:
 
 def _report(args, root: Path, scope: list) -> int:
     data = alerts.run(scope, quick=args.quick, root=root)
-    sent = alerts.notify_pass(data, {p.name: p for p in scope}, dry_run=args.dry_run) if args.notify else None
+    sent = (alerts.notify_pass(data, {p.name: p for p in scope}, dry_run=args.dry_run, root=root) if args.notify
+            else None)
     if args.notify and not args.dry_run and not args.quick:   # brain check's hygiene line (wi-brain-check-hygiene-cache)
         from .. import tidy   # here: the scheduled pass alone needs it
         for line in tidy.hygiene_refresh(scope):
@@ -91,8 +93,8 @@ def register(sub, ctx) -> None:
     al.add_argument("--project", default=argparse.SUPPRESS, help="a registered project (same as brain --project)")
     al.add_argument("--all", action="store_true", help="every project of the registry")
     al.add_argument("--quick", action="store_true", help="the files and events only: no scheduler, stack, code index, "
-                                                         "audit or main checkout probe, and the dependency probes' "
-                                                         "last run")
+                                                         "audit or main checkout probe (their alerts as the last "
+                                                         "pass left them), and the dependency probes' last run")
     al.add_argument("--json", action="store_true", help="stable keys, no timestamp of its own")
     al.add_argument("--fail-on", choices=list(alerts.LEVELS), help="exit 1 when an alert at this level or above is "
                                                                     "open")

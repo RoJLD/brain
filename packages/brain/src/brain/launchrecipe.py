@@ -46,7 +46,7 @@ class Recipe:
     projects: tuple[str, ...] = ()          # beside the registry's own
     harnesses: tuple[str, ...] = (CLAUDE,)
     schedules: bool = True
-    github: str = ""                        # login, token, or '': any working one
+    github: str = ""                        # login, token, or '': what the system says (brain.launch._login)
     item: str = ""
     install: tuple[Install, ...] = ()
 

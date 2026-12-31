@@ -13,10 +13,10 @@ extension and alias dropped), its words anywhere after it, in order, and one of 
 
 No agent session decrypts (threat T05, wi-brain-no-agent-decrypt-test): every gesture that decrypts a sealed file or
 reads a stored secret is marked ``decrypts`` and refused by the guard ``always``, whatever ``guards.owner_strict``
-says: brain vault open, drill and reseal --apply (it opens each sealed file with the device key), age and rage -d,
+says: brain vault open, drill and reseal --apply (it opens each sealed file with the device key), brain blob get, age and rage -d,
 gpg -d (any spelling of --decrypt), sops's decrypting forms, secret-tool lookup and search, systemd-creds decrypt,
 macOS's security find-*-password
-with -w or -g, PowerShell's Get-Secret and Get-StoredCredential; brain vault open, drill and reseal --apply refuse
+with -w or -g, PowerShell's Get-Secret and Get-StoredCredential; brain vault open, drill, reseal --apply and brain blob get refuse
 themselves in an agent's session too. brain vault canary is not one: it opens only the nonce it has just sealed,
 never a sealed store (tests/test_gestures.py classifies every vault command).
 
@@ -49,15 +49,17 @@ import os
 import re
 from dataclasses import dataclass
 
+from . import lazyre
+
 AGENT_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "BRAIN_AGENT_SESSION")
-RUNNER = re.compile(r"^brain(?:\.(?:exe|cmd|bat|ps1))?$")   # the brain command, its Windows launchers
+RUNNER = lazyre.compile(r"^brain(?:\.(?:exe|cmd|bat|ps1))?$")   # the brain command, its Windows launchers
 MODULES = ("brain", "brain.cli", "brain.__main__")           # python -m brain, -mbrain, -m brain.cli
 VALUE_OPTS = ("--root", "--project", "--store")              # brain's options before the subcommand that take a value
 LAUNCHERS = ("uv", "uvx", "poetry", "pipx", "pdm", "hatch", "rye")  # ... run brain
-UNRESOLVED = re.compile(r"[$`%]")                            # a word the guard cannot resolve ($x, %x%, a backquote)
-SPLAT = re.compile(r"@(?:[a-z_]\w*)?", re.I)   # PowerShell's splat (@args), or an array literal @(...) whose words the
+UNRESOLVED = lazyre.compile(r"[$`%]")                            # a word the guard cannot resolve ($x, %x%, a backquote)
+SPLAT = lazyre.compile(r"@(?:[a-z_]\w*)?", re.I)   # PowerShell's splat (@args), or an array literal @(...) whose words the
                                                # guard's reader splits off: any words
-PYTHON = re.compile(r"^(?:python[0-9.]*[tw]?(?:-dbg)?|pythonw|py|pypy[0-9.]*)(?:\.exe)?$")   # whose -c runs brain's modules
+PYTHON = lazyre.compile(r"^(?:python[0-9.]*[tw]?(?:-dbg)?|pythonw|py|pypy[0-9.]*)(?:\.exe)?$")   # whose -c runs brain's modules
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,7 @@ GESTURES: tuple[Gesture, ...] = (
             "it)", loose=True, cli="none"),
     Gesture(("vault", "open"), "keys", "it decrypts a sealed store with a key", decrypts=True),
     Gesture(("vault", "drill"), "keys", "it opens the recovery key's canary with that key", decrypts=True),
+    Gesture(("blob", "get"), "keys", "it decrypts a big file with the device key", decrypts=True),
     Gesture(("vault", "device", "init"), "keys", "it creates this machine's device key", guard="strict"),
     Gesture(("vault", "device", "forget-previous"), "keys", "it deletes the previous device key from the keystore",
             guard="strict"),
@@ -197,7 +200,8 @@ CATALOGUE: tuple[Automation, ...] = (
                     "release apply (release-apply's gesture) does too, after an install"),
     Automation("session-archive", "archive a finished session", "session", "auto", "ask",
                ("Remote Control off first, under the guard's archive case (wi-brain-guard-rc-archive): a session "
-                "the caller started, its turn finished, or the caller's predecessor at a hand-over",
+                "the caller started, its turn finished, or the caller's predecessor at a hand-over; with config.json "
+                "automation.archive_scope at chain, also one a coordinator the caller relieved started",
                 "its PRs merged and its worktree clean (the definition of done), none of its children blocking"),
                note="brain.guards.archive checks the family, the turn, the children, the PRs and the folder (the "
                     "Remote Control off is set_remote_control's own case, and the app refuses an archive while it is "
@@ -263,6 +267,8 @@ CATALOGUE: tuple[Automation, ...] = (
                commands=("brain vault open",)),
     Automation("vault-drill", "open the recovery key's canary", "terminal", "manual", "manual", floor="keys",
                commands=("brain vault drill",)),
+    Automation("blob-get", "bring a big file back from its sealed copy", "terminal", "manual", "manual", floor="keys",
+               commands=("brain blob get",)),
     Automation("vault-device-init", "create this machine's device key", "terminal", "manual", "manual",
                floor="keys", commands=("brain vault device init",)),
     Automation("vault-device-forget-previous", "delete the previous device key", "terminal", "manual", "manual",
@@ -615,10 +621,10 @@ def session_markers(data: dict | None = None) -> bool:
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
                "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_PID")
 MARKER_NAMES = (*AGENT_ENV, *SESSION_ENV)
-_MARKER = re.compile(r"(?i)^(?:CLAUDE\w*|BRAIN_AGENT_SESSION)\*?$")
+_MARKER = lazyre.compile(r"(?i)^(?:CLAUDE\w*|BRAIN_AGENT_SESSION)\*?$")
 CLEARING = {"unset": "", "export": "-n", "declare": "+x", "typeset": "+x"}   # the shell's, with the flag that clears
 PS_REMOVE = {"remove-item", "ri", "rm", "del", "erase", "clear-item", "cli", "rmdir", "rd"}
-CODE_CLEARS = re.compile(
+CODE_CLEARS = lazyre.compile(
     r"(?i)SetEnvironmentVariable\s*\(\s*(?:['\"]?(?:CLAUDE|BRAIN_AGENT)|\$)|-UseNewEnvironment\b|"
     r"\.Environment\.(?:Clear|Remove)\s*\(|\bdel\s+os\.environ\b|\benviron\.(?:pop|clear)\s*\(|\b(?:unsetenv|putenv)\b")
 
@@ -631,7 +637,7 @@ def _names_marker(word: str, named: bool) -> bool:
 
 
 _EMPTY_VALUES = ("", "$null")
-_ENV_CLEARS_ALL = re.compile(r"-[a-z]*i")
+_ENV_CLEARS_ALL = lazyre.compile(r"-[a-z]*i")
 
 
 def _empty_assignment(words: list[str]) -> str:

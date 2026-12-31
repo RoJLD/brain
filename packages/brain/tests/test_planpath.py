@@ -257,7 +257,8 @@ def test_an_empty_graph_says_so(store):
     assert "no arc between two milestones" in out[0] and "no forecast yet: brain forecast" in out[-1]
 
 
-def test_the_cockpit_s_plan_panel_carries_the_layers(st):
+def test_the_cockpit_s_plan_panel_carries_the_layers(st, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")   # the glyphs, whatever terminal runs the suite
     lay = cockpit.milestone_layers(st, FC, "demo")
     assert lay == planpath.layers(st, FC, "demo")
     panel = {"projects": [{"project": "demo", "path": lay}]}
@@ -280,7 +281,8 @@ def _root(st, store, fc=FC):
     return root
 
 
-def test_brain_milestone_path_prints_checks_and_gives_its_json(st, store, capsys):
+def test_brain_milestone_path_prints_checks_and_gives_its_json(st, store, capsys, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")   # the glyphs, whatever terminal runs the suite
     root = _root(st, store)
     assert cli.main(["--root", str(root), "milestone", "path", "--width", "120"]) == 0
     out = capsys.readouterr().out
@@ -310,7 +312,8 @@ def test_the_check_passes_once_the_knot_is_settled_by_a_declared_order(st, store
     assert {(o["from"], o["to"]) for o in lay["overruled"]} >= {("ms-demo-e", "ms-demo-d")}
 
 
-def test_brain_tui_once_prints_the_path_view(st, store, capsys):
+def test_brain_tui_once_prints_the_path_view(st, store, capsys, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")   # the glyphs, whatever terminal runs the suite
     root = _root(st, store)
     assert cli.main(["--root", str(root), "tui", "--once", "--quick", "--tab", "milestones", "--view", "path"]) == 0
     out = capsys.readouterr().out

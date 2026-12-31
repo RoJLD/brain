@@ -111,3 +111,39 @@ def test_an_expansion_that_never_ends_hides_nothing_after_its_first_brace():
     assert _lex("V=${V:-$(echo }; echo b")[0].endswith("; echo b")
     many = "${V:-$(echo } " * 20_000   # each is looked at once, not each up to the end of the text
     assert _lex(many + "; echo b")[0].endswith("; echo b")
+
+
+def test_a_heredoc_in_an_expansion_opens_no_quote_with_its_apostrophe():
+    """wi-brain-message-guard-lows: the odd quote of the body paired with a later one of the call hid what is between."""
+    body = "BODY=\"${BODY:-$(cat <<'EOF'\nIt's fixed.\nEOF\n)}\"; echo b; echo '{}'"
+    assert _lex(body)[0].count("; echo") == 2
+    assert _lex("V=\"${V:-$(cat <<A <<-'B'\nit's\nA\n\t}\"\n\tB\n)}\"; echo b")[0].endswith("; echo b")
+    assert _lex("V=${V:-$(cat <<EOF\nit's\nEOF)}; echo b")[0].endswith("; echo b")
+    assert _lex("V=${V:-$(echo $((1 <<2)) 'a'\n)}; echo b")[0].endswith("; echo b")   # a shift, no heredoc
+    many = "${V:-$(cat <<a\n)} " * 5_000   # a tag no line closes is looked for once
+    assert _lex(many + "; echo b")[0].endswith("; echo b")
+
+
+def test_an_apostrophe_in_a_quoted_default_is_read_as_bash_and_as_dash():
+    text = "echo \"${M:-it's}\"; echo b; echo '{}'"
+    bash, dash = (shelltext.Lexer(text, False, [], dash=d) for d in (False, True))
+    assert "; echo b" not in bash.code() and bash.forked
+    assert dash.code().count("; echo") == 2 and dash.forked
+    same = shelltext.Lexer("echo \"${M:-it}\" '${N:-it}' ${O:-'}'}", False, [])
+    same.code()
+    assert not same.forked   # out of double quotes both pair it
+
+
+def test_the_expansions_that_never_close_are_looked_at_up_to_the_depth():
+    """Past the first one the next is still read to its own brace; past DEPTH of them, to the first brace there is."""
+    lexer = shelltext.Lexer("${A:-\"} ${V:-'}'}", False, [])
+    lexer.code()
+    assert lexer.endless == 1
+    one = shelltext.Lexer("${A:-$(x } " * (shelltext.DEPTH + 3), False, [])
+    one.code()
+    assert one.endless == shelltext.DEPTH
+
+
+def test_powershell_closes_no_brace_as_bash_does():
+    code, _ = _lex("echo ${a'b}; echo b; echo 'c'", True)
+    assert code.count("; echo") == 2 and shelltext.UNKNOWN in code

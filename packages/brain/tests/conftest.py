@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import zlib
 from pathlib import Path
 
 import pytest
@@ -25,8 +26,9 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT
 # OTEL_EXPORTER_OTLP_HEADERS may carry the machine's token: none reaches a test
 FAMILIES = ("BRAIN_", "CLAUDE", "GIT_", "RESEARCH_GRAPH_", "OTEL_")
 # a token that would reach the owner's GitHub account, the repo gh writes to (brain.publictext), the editor a test would
-# open on the owner's screen
-CLEARED = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_REPO", "EDITOR", "VISUAL"})
+# open on the owner's screen, the credentials that say a session is not on the claude CLI's login (brain.seat)
+CLEARED = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_REPO", "EDITOR", "VISUAL",
+                     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"})
 RUNNER = frozenset({"BRAIN_TEST_ROOT", "BRAIN_TEST_WORKERS"})   # the suite's own knobs, read by this file alone
 PINNED = frozenset({"BRAIN_HOME", "BRAIN_SELFTIME", "BRAIN_NOTIFY", "BRAIN_STRICT", "BRAIN_PERMISSIONS",
                     "BRAIN_CONFIG", "CLAUDE_CONFIG_DIR", "LOCALAPPDATA", "CLAUDE_CODE_TMPDIR",
@@ -76,14 +78,18 @@ def clear_leftovers(monkeypatch) -> list[str]:
 
 def _empty_git_files() -> str:
     """The run's global git configuration: no setting but the user's default ignore and attributes files
-    ($XDG_CONFIG_HOME/git/ignore, git/attributes, which git reads without a setting) pointed at an empty file."""
+    ($XDG_CONFIG_HOME/git/ignore, git/attributes, which git reads without a setting) pointed at an empty file, and no
+    upkeep in the background: a commit or a stash in a clone starts ``git maintenance run --auto --detach``, which a
+    recent git (2.56) lets remove its objects/maintenance.lock after the commit has returned, so a folder a test has
+    just dated old reads as written now. Here and not in a clone's own configuration: every repository gets it."""
     paths = []
     for suffix in (".gitconfig", ".empty"):
         fd, path = tempfile.mkstemp(prefix="brain-tests-", suffix=suffix)
         os.close(fd)
         paths.append(path)
     empty = Path(paths[1]).as_posix()
-    Path(paths[0]).write_text(f"[core]\n\texcludesFile = {empty}\n\tattributesFile = {empty}\n", encoding="utf-8")
+    Path(paths[0]).write_text(f"[core]\n\texcludesFile = {empty}\n\tattributesFile = {empty}\n"
+                              "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n", encoding="utf-8")
     _GIT_FILES[:] = paths
     return paths[0]
 
@@ -92,6 +98,37 @@ def pytest_configure(config):
     """The run's hermetic environment, before any test module is imported (one reads a variable at import) and before
     xdist starts its workers, which inherit it (and each clear it again: a worker loads this file too)."""
     hermetic_environment(os.environ, _empty_git_files())
+
+
+def pytest_addoption(parser):
+    parser.addoption("--shard", default="", metavar="K/N", help="run part K of N of the tests, dealt by their id")
+
+
+def shard_of(spec: str) -> tuple[int, int] | None:
+    """``--shard``, ``2/4`` (the second of four parts), as numbers; None when empty. Anything else is an error:
+    a part misread would leave tests unrun, and green."""
+    if not spec:
+        return None
+    k, slash, n = spec.partition("/")
+    if not (slash and k.isdecimal() and n.isdecimal() and 1 <= int(k) <= int(n)):
+        raise pytest.UsageError(f"--shard {spec}: want K/N, K from 1 to N")
+    return int(k), int(n)
+
+
+def in_shard(nodeid: str, k: int, n: int) -> bool:
+    """Whether the test is of part ``k`` of ``n``: by its id alone, so that every worker of every runner deals alike, and
+    a test added moves no other. The path's separators and the folder pytest was started in do not count."""
+    path, sep, rest = nodeid.partition("::")
+    return zlib.crc32((path.replace("\\", "/").rpartition("/")[2] + sep + rest).encode()) % n == k - 1
+
+
+def pytest_collection_modifyitems(config, items):
+    """The tests of the part asked for (the CI's brain-windows), the others deselected, and counted as such."""
+    shard = shard_of(config.getoption("shard"))
+    if shard:
+        out = [i for i in items if not in_shard(i.nodeid, *shard)]
+        items[:] = [i for i in items if in_shard(i.nodeid, *shard)]
+        config.hook.pytest_deselected(items=out)
 
 
 def pytest_unconfigure(config):
@@ -208,6 +245,8 @@ def brain_home(tmp_path, monkeypatch):
     monkeypatch.setattr(tagsig, "repo_url", lambda repo: (tmp_path / "no-network" / repo).as_uri())
     from brain import guards  # nor asks GitHub a PR's state at an archive: no gh unless the test fakes one
     monkeypatch.setattr(guards, "gh_exe", lambda: None)
+    from brain import tidy   # nor whose PR a review's worktree is on
+    monkeypatch.setattr(tidy, "pr_list", lambda repo: None)
     from brain import public  # nor a branch's open PR for the public check
 
     monkeypatch.setattr(public, "gh_prs", lambda *args: [])
@@ -240,6 +279,18 @@ def views_strict(tmp_path, monkeypatch):
     cfg.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setenv("BRAIN_CONFIG", str(cfg))
     return cfg
+
+
+# Git Bash looks for /tmp as it starts, before the script's first line; once in a while a Windows runner does not find
+# it, bash says so and runs the script as usual: not the hook's word
+NO_TMP = [f"{bash}: warning: could not find /tmp, please create!\n" for bash in ("bash.exe", "/usr/bin/bash")]
+
+
+def hook_stderr(out: subprocess.CompletedProcess) -> str:
+    """What a hook run by bash said on stderr: all of it, '' when it is nothing but Git Bash's one line about /tmp
+    (:data:`NO_TMP`); that line with anything else beside it is returned whole."""
+    said = out.stderr.decode("utf-8", "replace") if isinstance(out.stderr, bytes) else out.stderr
+    return "" if said in NO_TMP else said
 
 
 def run_git(cwd, *args):

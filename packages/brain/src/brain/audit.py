@@ -34,7 +34,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import config, graph, paths, projects
+from . import config, graph, mergedriver, paths, projects
 from .audit_checks import (
     CALIBRATED,
     CHECKS,
@@ -304,6 +304,7 @@ def main(args, root: Path | None) -> int:
                                  f"(brain --project {proj.name} --root <worktree> audit --write)")
             if args.write:
                 f, changed = write_view(proj.root, render_view(_public(p)))
+                mergedriver.clear(proj.root, {VIEW})   # kept from one side by a merge: regenerated
                 print(f"view: {f.relative_to(proj.root).as_posix()} {'written' if changed else 'unchanged'}")
             if args.items:
                 store = proj.stores[0] if proj.stores else proj.root / "notes" / "graph"

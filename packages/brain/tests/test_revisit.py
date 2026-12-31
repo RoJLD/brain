@@ -4,6 +4,8 @@
 import json
 from datetime import date, datetime, timezone
 
+import pytest
+
 from brain import cli, digest, projects, resume, revisit
 
 from conftest import git_init, run_git
@@ -356,3 +358,54 @@ def test_a_project_outside_git_reads_its_store_and_no_config(tmp_path, monkeypat
     assert POT not in got   # no git: no config history
     assert got[KETTLE][("node", "ms-first-pot")]["day"] == ""   # no git to date it: kept, said
     assert got[KETTLE][("node", "wi-kettle-sensor")]["day"] == "2026-02-03"
+
+
+def _said(text, nodes=None):
+    return [(t.kind, t.ref) for t in revisit.triggers(text, "2026-01-10", _ctx(nodes))]
+
+
+WAVES = {"wave-s3": {"id": "wave-s3", "type": "Milestone", "status": "reached",
+                     "props": {"kind": "wave", "seq": 3, "reached": "2026-02-15", "shipped_as": "0.3.0"}},
+         "wi-lid": {"id": "wi-lid", "type": "WorkItem", "status": "done", "props": {"done": "2026-02-01"}}}
+
+
+@pytest.mark.parametrize("text", [
+    "the timer cannot be made safe (then 0.3.0); a spill hides a leak",   # cases 53, 13, 20 of the reading of 2026-12
+    "a pot boils over: then wi-lid closes first, after a week",
+    "le couvercle fuit (alors wi-lid) ; la bouilloire refroidit",
+    "the update breaks the kettle, in which case the next one goes back to a window after a week of tea",
+    "the kettle serves fewer than three cups after a week of use",
+    "la bouilloire ne sert pas plus d'une fois par jour après une semaine d'usage",
+    "les estimations restent fausses après deux semaines de calibration"])
+def test_a_consequence_and_a_span_of_something_else_are_no_trigger(text):
+    assert _said(text, WAVES) == []
+
+
+@pytest.mark.parametrize("text, kind, ref", [
+    ("a pot boils over (then 9.9.9), or wi-lid closes", "node", "wi-lid"),   # the clause ends with its bracket
+    ("a pot boils over: then a lid; 0.3.0 ships", "wave", "wave-s3"),
+    ("the pot moves and then wi-lid closes", "node", "wi-lid"),
+    ("l'eau bout alors que wi-lid est fait", "node", "wi-lid"),
+    ("after a week of the decision", "date", "after a week"),
+    ("after a week, if nobody spoke", "date", "after a week"),
+    ("the pot keeps a tool (the lineage, wi-lid)", "node", "wi-lid")])   # named as a tool: still the reader's to judge
+def test_what_stands_beside_a_consequence_is_still_read(text, kind, ref):
+    assert _said(text, WAVES) == [(kind, ref)]
+
+
+def test_a_config_key_the_adrs_own_pr_sets_is_not_a_trigger_until_it_moves_again(tmp_path, monkeypatch):
+    root = git_init(tmp_path / "own")
+    (root / "notes" / "graph" / "nodes").mkdir(parents=True)
+    log = root / "notes" / "decisions.md"
+    log.write_text("# Decisions\n", encoding="utf-8")
+    _commit(root, monkeypatch, "2026-01-05", {"pot": {"timer_s": 240}}, "start")
+    log.write_text("# Decisions\n\n## 2026-01-10 — A longer timer\n\n**Decision.** 300.\n\n"
+                   "**Revisit if.** `pot.timer_s` is read again.\n", encoding="utf-8")
+    _commit(root, monkeypatch, "2026-01-12", {"pot": {"timer_s": 300}}, "the decision, merged two days later")
+
+    def flagged():
+        return _flagged(revisit.report(root / "notes" / "graph", [log], root, TODAY))
+    assert flagged() == {}
+    _commit(root, monkeypatch, "2026-01-20", {"pot": {"timer_s": 360}}, "longer still")
+    (t,) = flagged()["adr-2026-01-10-a-longer-timer"].values()
+    assert t["day"] == "2026-01-20" and "300 as the ADR's own PR set it, 360 now" in t["evidence"]

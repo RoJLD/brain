@@ -220,3 +220,31 @@ def test_a_failed_count_never_costs_the_turn_its_snapshot(tmp_path, brain_home, 
     assert capture.main(["stop"], stdin=io.BytesIO(json.dumps(payload).encode())) == 0
     assert (brain_home / "sessions" / "s-1.json").is_file()
     assert "stop contract: PermissionError" in (brain_home / "ledger" / "errors.log").read_text(encoding="utf-8")
+
+
+# The tools whose payload the capture hook reads (hooks.json's PostToolUse matchers) and the observed payload each has
+# under tests/fixtures/claude; "" says that none was recorded yet: its reader's tests hold a payload written by hand.
+TOOL_PAYLOADS = {"Bash": "claude/hooks/post-tool-use.json", "PowerShell": "",
+                 "AskUserQuestion": "ask_tool_results.json", "SendMessage": "claude/acks/sendmessage-delivered.json",
+                 "TodoWrite": "", "mcp__ccd_turn__update_plan": "",
+                 "mcp__ccd_turn__wrap_up": ""}
+
+
+def test_every_event_and_tool_the_hooks_hand_to_capture_has_its_payload_fixture():
+    """A payload assumed, not observed (lesson les-brain-contract-observed): payload_contract finds nothing to say of
+    an event it does not list, so an event or a tool added to hooks.json without its fixture would be read unchecked."""
+    hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+    events, tools = set(), set()
+    for matchers in hooks.values():
+        for m in matchers:
+            for h in m["hooks"]:
+                if "capture.sh" in h["command"]:
+                    event = h["command"].split('capture.sh"', 1)[1].split()[0]
+                    events.add(event)
+                    if event == "post-tool-use":
+                        tools |= set(m["matcher"].strip("^$").strip("()").split("|"))
+    assert events == set(capture.PAYLOAD_KEYS) == {f.stem for f in (CLAUDE / "hooks").glob("*.json")
+                                                   if f.stem != "post-tool-use-background"}
+    assert tools == set(TOOL_PAYLOADS), "a tool the capture hook reads: record its real payload as a fixture"
+    for tool, name in TOOL_PAYLOADS.items():
+        assert not name or json.loads((CLAUDE.parent / name).read_text(encoding="utf-8")), tool

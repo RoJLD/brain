@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import hook_stderr
 from test_capture import _bash
 from test_guards import PLUGIN, decide, payload
 from test_tokenguard import TOKEN, _token_refusal, machine  # noqa: F401 - machine: a fixture
@@ -36,7 +37,7 @@ def _starts(calls, raw: bool = False) -> list[bool]:
     script = (f'source "{(PLUGIN / "hooks" / "tokenguard.sh").as_posix()}"; '
               'while IFS= read -r l; do reads_token "$l" && echo 1 || echo 0; done')
     out = subprocess.run([sh, "-c", script], input=lines.encode("utf-8"), capture_output=True, timeout=60)
-    assert out.returncode == 0 and not out.stderr, out.stderr
+    assert out.returncode == 0 and hook_stderr(out) == "", out.stderr
     got = [x == b"1" for x in out.stdout.split()]
     assert len(got) == len(calls)
     return got

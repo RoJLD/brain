@@ -25,4 +25,4 @@ def register(sub, ctx) -> None:
 
 
 def run(args, root: Path) -> int:
-    return show("brain today", args, root, 1)
+    return show("brain today", args, root)

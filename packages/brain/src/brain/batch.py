@@ -42,7 +42,7 @@ import re
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import config, decisions, defaults, queue
+from . import config, decisions, defaults, queue, termtext
 
 SIZE = 4  # the question tool's maximum per call
 HEADER = 12  # the question tool's chip
@@ -160,12 +160,12 @@ def question(ddr: dict) -> dict:
             label = f"{label} {RECOMMENDED}"
             if rec.get("why"):
                 desc = f"{desc} {WHY}{' '.join(str(rec['why']).split())}".strip()
-        opts.append({"label": label, "description": desc or "-"})
+        opts.append({"label": termtext.visible(label), "description": termtext.visible(desc) or "-"})
     text = " ".join(str(ddr.get("question") or ddr.get("title") or "").split())
     if ddr.get("blocking"):
         text = f"{BLOCKING} {text}"
-    return {"question": text, "header": header(ddr.get("title", "")), "options": opts,
-            "multiSelect": bool(ddr.get("multi_select"))}
+    return {"question": termtext.visible(text), "header": header(termtext.visible(ddr.get("title", ""))),
+            "options": opts, "multiSelect": bool(ddr.get("multi_select"))}
 
 
 def check_questions(questions: list[dict]) -> list[str]:
@@ -322,7 +322,7 @@ def render(data: dict, width: int = WIDTH) -> list[str]:
             rec = f" -> recommended: {e['recommended']}" if e.get("recommended") else ""
             lines.append(_cut(f"    {e['header']:<12} {e['unblocks']:>3}  {e['id']}: {e['title']}{rec}", width))
     lines += _footer(data)
-    return lines
+    return [termtext.visible(x) for x in lines]
 
 
 def _footer(data: dict) -> list[str]:
@@ -377,7 +377,7 @@ def zen(data: dict, minutes: int = MINUTES, width: int = WIDTH) -> list[str]:
                               f"{x['title']} · unblocks {x['unblocks']}: "
                               + ", ".join(e["header"] for e in x["entries"]), width))
     lines += _footer(data)
-    return lines
+    return [termtext.visible(x) for x in lines]
 
 
 # --- the session's answers, in one call ---
@@ -411,7 +411,8 @@ def decode(data: bytes) -> str:
 
 
 def _norm(text) -> str:
-    return " ".join(_FLAG_RE.sub("", str(text or "")).split()).casefold()
+    """A question's text as it is compared: the tool gives back the one it was shown (:func:`question`)."""
+    return termtext.visible(" ".join(_FLAG_RE.sub("", str(text or "")).split())).casefold()
 
 
 def _ddr_for(entries: list[dict], key: str) -> dict:
@@ -434,14 +435,15 @@ def _ddr_for(entries: list[dict], key: str) -> dict:
 
 def _unmarked(text) -> str:
     """A label without its ``(Recommandé)`` marker: the tool's text and the DDR's own labels are compared so."""
-    return _MARK_RE.sub("", str(text)).strip()
+    return _MARK_RE.sub("", termtext.visible(str(text))).strip()
 
 
 def _named(ddr: dict, text) -> list[str]:
     """The labels a text names, the marker ignored on both sides and in any case (labels that differ by their case
-    alone are one, the first): several when the marker alone tells them apart."""
+    alone are one, the first): several when the marker alone tells them apart. A blank text names none, and a label
+    that is the marker alone answers to a marker alone."""
     t = _unmarked(text).casefold()
-    hits = [o["label"] for o in ddr.get("options") or [] if _unmarked(o["label"]).casefold() == t]
+    hits = [o["label"] for o in ddr.get("options") or [] if _unmarked(o["label"]).casefold() == t and str(text).strip()]
     return list({lab.casefold(): lab for lab in reversed(hits)}.values())[::-1]
 
 
@@ -456,12 +458,16 @@ def _label(ddr: dict, text) -> str | None:
 
 
 def _split(ddr: dict, text: str) -> tuple[list[str], str]:
-    """A multi_select answer joined by ', ' (labels may hold ', ' themselves): the labels found, the rest as other."""
+    """A multi_select answer joined by ', ' (labels may hold ', ' themselves): the labels found, the rest as other;
+    :func:`_inexact` on a part that names several options, never read as smaller ones."""
     tokens = str(text).split(", ")
     picked, other, i = [], [], 0
     while i < len(tokens):
         for j in range(len(tokens), i, -1):
-            lab = _label(ddr, ", ".join(tokens[i:j]))
+            part = ", ".join(tokens[i:j])
+            if len(_named(ddr, part)) > 1:
+                raise _inexact(ddr, part)
+            lab = _label(ddr, part)
             if lab:
                 picked.append(lab)
                 i = j

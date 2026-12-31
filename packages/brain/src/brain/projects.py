@@ -93,9 +93,11 @@ the registry keeps :func:`load`.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -560,6 +562,101 @@ def holders(root: Path | None = None) -> list[Project]:
 def stores_of(p: Project) -> list[Path]:
     """The stores brain sync and check run for ``p``: those it lists, else its root's notes/graph (``stores: []``)."""
     return list(p.stores) or [p.root / "notes" / "graph"]
+
+
+def declared(root: Path | None = None) -> dict[str, Project]:
+    """Every entry of the registry with its place and its stores, the ones :func:`load` skips included (read only, ended,
+    a notes home, an invalid access, refused at a shared root), for a read that must know whose a folder is and never
+    walks into it. A tenant mount and a malformed entry have none (check() names the latter), nor has a read-only
+    or an ended one that names no root: the default root is the registry's own folder, never its place (it is a notes
+    home's)."""
+    f, out = registry_file(root), {}
+    for name, entry in raw(root).items():
+        if f is None or is_mount(entry) or not (entry is None or isinstance(entry, dict)):
+            continue
+        if (is_read_only(entry) or is_tombstone(entry)) and "root" not in (entry or {}):
+            continue
+        try:
+            out[str(name)] = _project(str(name), entry or {}, _resolve_root(str((entry or {}).get("root") or "."),
+                                                                            f.parent))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def places(folder: Path) -> list[Path]:
+    """Where ``folder`` is, then what it is in the main checkout of each linked worktree above it: a repository of its
+    own may lie inside a worktree (a submodule, a clone), whose main checkout says whose it is."""
+    here = folder.resolve()
+    # os.path: before Python 3.14 Path.is_file raises in a folder this account cannot read
+    mains = [(top, paths.linked_main(top)) for top in (here, *here.parents) if os.path.isfile(top / ".git")]
+    return list(dict.fromkeys([here, *(main / here.relative_to(top) for top, main in mains if main is not None)]))
+
+
+def nearest(folder: Path, among: Iterable[tuple[str, Path]]) -> list[set[str]]:
+    """For each place of ``folder`` (:func:`places`): the names, ``among`` these (:func:`roots`), of the deepest root
+    that holds it, several when they share that root, none when no root does."""
+    among, out = list(among), []
+    for place in places(folder):
+        found = [(len(r.parts), n) for n, r in among if place.is_relative_to(r)]
+        deepest = max(found, default=(0, ""))[0]
+        out.append({n for depth, n in found if depth == deepest})
+    return out
+
+
+def roots(root: Path | None = None, withheld: Iterable[str] = (), here: str = "") -> list[tuple[str, Path]]:
+    """(an entry of the registry, its root) for :func:`nearest`, resolved; when the registry read is a linked worktree's,
+    an entry of that worktree has its root at each of its places (:func:`places`) too. Then the places of the other
+    checkouts each of ``withheld`` names (:func:`_checkouts`), but of one an entry is registered at, and of one that
+    ``here``, the project a session works in, names too or that lies in its root: a doubt hides a folder, and what a
+    visible project names opens none that a hidden root holds."""
+    f, reg = registry_file(root), declared(root)
+    top = paths.worktree_top(f.parent) if f is not None else None
+    top = top if paths.linked_main(top) is not None else None
+    out = [(n, d.root.resolve()) for n, d in reg.items()]
+    out += [(n, x) for n, r in out if top is not None and r.is_relative_to(top) for x in places(r)[1:]]
+    names = set(withheld) & set(reg)
+    names -= set(tombstones(root)) if names else set()   # their repos: are names (brain.projectids.TOMBSTONE_KEYS)
+    own = {r for _, r in out} | {x for r in (_checkouts(reg[here]) if names and here in reg else ()) for x in places(r)}
+    named = [(n, r) for n in sorted(names) for r in _checkouts(reg[n])]
+    return out + [(n, x) for n, r in named if own.isdisjoint(places(r)) and here not in set().union(*nearest(r, out))
+                  for x in places(r)]
+
+
+def _checkouts(p: Project) -> list[Path]:
+    """The checkouts ``p`` names beside its root, its ``repos:`` and its ``production:``, resolved as :func:`repos_of`
+    does; a malformed one is passed over."""
+    named = [e.get("path") if isinstance(e, dict) else e for e in (p.repos if isinstance(p.repos, list) else [])]
+    for x in p.production:
+        try:
+            named.append(os.path.relpath(x, p.root))
+        except ValueError:   # on another drive
+            named.append(str(x))
+    out = []
+    for x in named:
+        if isinstance(x, str) and x:
+            with contextlib.suppress(OSError, ValueError, RuntimeError):   # a null character, links that loop
+                out.append(_resolve_root(x, p.root))
+    return out
+
+
+def holder(p: Project, among: Iterable[tuple[str, Path]], withheld: Iterable[str] = ()) -> str:
+    """The name ``p`` goes by for who may read it: the entry of the registry (``among``: :func:`roots`) whose root is its
+    folder, or its folder's place in the main checkout, whatever name it is read under (a folder of a registered
+    checkout has the checkout's: brain.resume ``project_for``); else the deepest one whose root holds it
+    (:func:`nearest`); its own when none does. Of several (a root they share, a worktree inside another project's), its
+    own at its root, else one of ``withheld`` (those the caller does not show): a doubt hides a folder and never shows
+    it. A folder read as one of ``withheld`` is that one's whoever holds it: it has its name and its layout, so what is
+    read of it would be too (a folder the registry does not name only bears its own name)."""
+    among, withheld = list(among), frozenset(withheld)
+    if p.registered and p.name in withheld:
+        return p.name
+    for place in places(p.root):
+        found = {n for n, r in among if r == place}
+        if found:
+            return p.name if p.registered and p.name in found else max(found & withheld or found)
+    found = set().union(*nearest(p.root, among))
+    return max(found & withheld or found, default=p.name)
 
 
 def lifecycle_for(p: Project, store: Path) -> dict | None:
@@ -1128,6 +1225,10 @@ def check(root: Path | None = None) -> list[str]:
             errors += _lifecycle_errors(where, entry["lifecycle"], root)
         errors += formats.errors(where, entry)
         errors += _backlog_errors(where, entry)
+    f = registry_file(root)
+    if f is not None and f.is_file():
+        errors += [e for k in graph.repeated_keys(f.read_text(encoding="utf-8"))
+                   for e in schema.tolerate(f"{f.name}: the key {k} is {schema.REPEATED}", hint="a note here;")]
     loaded, refused = _load(root)
     for _, why in refused.values():
         errors += why
@@ -1305,7 +1406,7 @@ def _repo_only(entry) -> bool:
 def code_refs(store: Path) -> list[tuple[str, str]]:
     """(id, status) of each CodeRef node of a store, read from its node files."""
     out: list[tuple[str, str]] = []
-    for f in sorted((store / "nodes").glob("*.yaml")):
+    for f in graph.listing(store / "nodes", "*.yaml"):
         if "CodeRef" not in f.read_text(encoding="utf-8", errors="replace"):
             continue
         data = graph.load_yaml_file(f)
@@ -1318,7 +1419,7 @@ def code_refs(store: Path) -> list[tuple[str, str]]:
 def node_ids(store: Path) -> dict[str, str]:
     """The ids of a store's nodes, generated ones included, each with the name of the file that holds it."""
     out: dict[str, str] = {}
-    for f in sorted((store / "nodes").glob("*.yaml")):
+    for f in graph.listing(store / "nodes", "*.yaml"):
         data = graph.load_yaml_file(f)
         for n in data if isinstance(data, list) else []:
             if isinstance(n, dict) and n.get("id"):
@@ -1329,7 +1430,8 @@ def node_ids(store: Path) -> dict[str, str]:
 def collisions(projs: list[Project]) -> dict:
     """The ids found in more than one store of these projects (research_graph check sees one store at a time):
     {stores: the number read, collisions: [{id, where: [project:store/nodes/file], waived: reason or ''}], stale:
-    [project: id waived but no longer shared]}. A store two entries name (a worktree's registry) is read once."""
+    [project: id waived but no longer shared]}. A store two entries name (a worktree's registry) is read once. While a
+    project is not on this machine, no waiver is called stale: its store may be the one it speaks of."""
     seen: dict[str, list[tuple[str, str]]] = {}
     read: set[str] = set()
     for p in projs:
@@ -1347,7 +1449,8 @@ def collisions(projs: list[Project]) -> dict:
         names = {n for n, _ in where}
         reason = next((f"{p.name}: {p.shared_ids[nid]}" for p in projs if p.name in names and nid in p.shared_ids), "")
         out.append({"id": nid, "where": [w for _, w in where], "waived": reason})
-    stale = sorted(f"{p.name}: {nid}" for p in projs for nid in p.shared_ids if nid not in shared)
+    away = any(p.stores and not p.root.is_dir() for p in projs)
+    stale = [] if away else sorted(f"{p.name}: {nid}" for p in projs for nid in p.shared_ids if nid not in shared)
     return {"stores": len(read), "collisions": out, "stale": stale}
 
 
@@ -1401,7 +1504,7 @@ def describe(p: Project) -> dict:
     """A project's entry, resolved, with stable keys: what brain projects prints and the views read."""
     try:
         repos = [r.name for r in repos_of(p)]
-    except RepoError as exc:
+    except ValueError as exc:   # RepoError, or a path on another Windows drive than the root's
         repos = [f"error: {exc}"]
     stacks = sorted(map(str, p.stacks)) if isinstance(p.stacks, dict) else ([p.stacks] if p.stacks else [])
     return {"name": p.name, "title": p.title, "root": str(p.root), "found": p.root.is_dir(),
@@ -1409,7 +1512,7 @@ def describe(p: Project) -> dict:
             "overlays": [_up(o, p.root) for o in p.overlays], "journals": [_rel(j, p.root) for j in p.journals],
             "decisions": [_rel(d, p.root) for d in p.decision_logs],
             "ledgers": {k: _rel(v, p.root) for k, v in p.ledgers.items()},
-            "production": [os.path.relpath(x, p.root).replace(os.sep, "/") for x in p.production],
+            "production": [_up(x, p.root) for x in p.production],
             "repos": repos,
             "code_index": [e if isinstance(e, str) else str((e or {}).get("path")) for e in p.code_index],
             "stacks": stacks, "shared_ids": sorted(map(str, p.shared_ids)), "plugin": p.plugin, "access": "write",

@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 import yaml
@@ -285,15 +286,20 @@ def test_a_commit_the_hook_recorded_without_items_is_completed(store, machine, g
     assert {p: p.read_bytes() for p in (root / "records").rglob("*") if p.is_file()} == before
 
 
-def _bare(root, git_repo, brain_home, session=SID):
-    """The AR the hook wrote without items for the repo's last commit, in the ledger; the commit's SHA."""
-    sha = run_git(git_repo, "rev-parse", "HEAD").strip()
+def _bare(root, git_repo, brain_home, session=SID, sha=""):
+    """The AR the hook wrote without items for the repo's last commit (or ``sha``), in the ledger; the commit's SHA."""
+    sha = sha or run_git(git_repo, "rev-parse", "HEAD").strip()
     ar = {"v": 1, "id": f"ar-2026-10-30-commit-demo-{sha[:10]}", "kind": "commit", "at": "2026-10-30T10:00:05Z",
           "repo": "RoJLD/demo", "sha": sha, "subject": "Raise it", "session": {"id": session, "tool": "claude-code"},
           "source": "hook", "tool_use_id": "toolu_bare"}
     with open(brain_home / "ledger" / "ar-2026-10.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps(ar) + "\n")
     return sha
+
+
+def _nameless(git_repo):
+    """The checkout's own files do not say its repo's name for sure: git alone does."""
+    run_git(git_repo, "config", "include.path", "none")
 
 
 def _items(root):
@@ -328,6 +334,7 @@ def test_a_bare_commit_of_a_repo_known_by_its_pull_request_is_completed(store, m
 def test_a_bare_commit_waits_while_its_repo_has_no_name(store, machine, git_repo, monkeypatch, tmp_path, brain_home):
     root = _root(store)
     _late_machine(git_repo, machine, monkeypatch)
+    _nameless(git_repo)
     _bare(root, git_repo, brain_home)
     reg = tmp_path / "registry.yaml"
     reg.write_text(f"demo: {{root: {git_repo.as_posix()}}}\n", encoding="utf-8")
@@ -409,6 +416,7 @@ def test_a_bare_commit_waits_for_a_registered_repo_not_named(store, machine, git
     """Its repo is published by a pull request, and no command ran in a folder of it: only the registry knows where."""
     root = _root(store)
     _registered(monkeypatch, tmp_path, git_repo)
+    _nameless(git_repo)
     _quiet_session(machine)
     _in_ledger(brain_home, git_repo, "commit", "pr")
     needs = {"remote": 500}
@@ -424,6 +432,7 @@ def test_a_bare_commit_waits_for_a_commands_folder_not_named(store, machine, git
     """The repo is not registered: a folder a command ran in is found in time, its repo's name is not."""
     root = _root(store)
     run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    _nameless(git_repo)
     t = machine / f"{QUIET}.jsonl"
     t.write_text(_call(QUIET, "toolu_q1", "gh pr create --fill", str(git_repo), "2026-10-30T10:00:00Z",
                        "2026-10-30T10:00:10Z", "https://github.com/RoJLD/demo/pull/3\n"), encoding="utf-8")
@@ -452,3 +461,181 @@ def test_an_update_rewrites_a_grown_session_whole_rather_than_joining_it(store, 
     assert backfill.run(root, now=later, update=True)["2026-10"]["sr-updated"] == 1
     new = yaml.safe_load(f.read_text("utf-8"))
     assert new["end"] == sr["end"] and len(new["actions"]) == 1   # its numbers too, not the push alone
+
+
+# --- the reviews' last findings (wi-brain-writers-review-lows)
+
+def _late_in(monkeypatch, *late):
+    """git's lookups that start as these (folder, command...)s do not end in time; the list may be changed."""
+    real, late = actions.git, list(late)
+
+    def git(d, *args, **kw):
+        if any((Path(d), *args)[:len(x)] == x for x in late):
+            raise actions.GitTimeout(f"git {args[0]} in {d}: no answer in 120 s")
+        return real(d, *args, **kw)
+    monkeypatch.setattr(actions, "git", git)
+    return late
+
+
+def _two_registered(git_repo, tmp_path, monkeypatch, other_url):
+    """RoJLD/demo's checkout, and another registered one whose origin is ``other_url``."""
+    run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    other = git_init(tmp_path / "other")
+    run_git(other, "remote", "add", "origin", other_url)
+    reg = tmp_path / "registry.yaml"
+    reg.write_text(f"demo: {{root: {git_repo.as_posix()}}}\nother: {{root: {other.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    return other
+
+
+GONE = "0123456789" * 4   # a commit no checkout holds any more
+
+
+@pytest.mark.parametrize("ran", [False, True])
+def test_a_silent_repo_that_is_another_one_holds_no_commit(store, machine, git_repo, monkeypatch, tmp_path, brain_home,
+                                                           ran):
+    """git never answers there, its own files name it: a commit of RoJLD/demo that no checkout holds is not in that
+    one, whether or not a session's command ran in it."""
+    root = _root(store)
+    other = _two_registered(git_repo, tmp_path, monkeypatch, "https://github.com/RoJLD/other.git")
+    _quiet_session(machine)
+    if ran:
+        (other / "sub").mkdir()
+        t = machine / "77770000-1111-2222-3333-444455556666.jsonl"
+        t.write_text(_call(t.stem, "toolu_o1", "git push", str(other / "sub"), "2026-10-30T10:00:00Z",
+                           "2026-10-30T10:00:10Z"), encoding="utf-8")
+        _old(t)
+    _bare(root, git_repo, brain_home, session=QUIET, sha=GONE)
+    _late_in(monkeypatch, (other, "remote"), (other, "rev-parse"), (other / "sub", "rev-parse"))
+    report = backfill.run(root, now=NOW)
+    assert _items(root) == [None] and report["2026-10"]["ar-commit"] == 1
+    assert [x for x in report.late if x.startswith("git remote in ")]   # the silent repo is still said
+    (sr,) = [s for _, s in records.load(root)["sr"] if s["session_id"] == QUIET]
+    assert sr["actions"] == [f"ar-2026-10-30-commit-demo-{GONE[:10]}"] and records.check(root) == ([], [])
+
+
+@pytest.mark.parametrize("files", ["the same repo", "unsure"])
+def test_a_silent_repo_that_may_be_the_commits_holds_it_at_any_age(store, machine, git_repo, monkeypatch, tmp_path,
+                                                                    brain_home, files):
+    root = _root(store)
+    other = _two_registered(git_repo, tmp_path, monkeypatch, "https://github.com/RoJLD/demo.git")
+    if files == "unsure":
+        run_git(other, "config", "url.https://github.com/New/.insteadOf", "https://github.com/RoJLD/")
+    _quiet_session(machine)
+    _bare(root, git_repo, brain_home, session=QUIET, sha=GONE)
+    late = _late_in(monkeypatch, (other, "remote"), (other, "rev-parse"))
+    for days in (0, 40):
+        report = backfill.run(root, now=NOW + timedelta(days=days))
+        assert _items(root) == [] and report["2026-10"]["ar-late"] >= 1
+    late.clear()
+    backfill.run(root, now=NOW + timedelta(days=40))
+    assert _items(root) == [None]
+
+
+def test_a_commit_held_by_a_checkout_git_does_not_name_is_completed_there(store, machine, git_repo, monkeypatch,
+                                                                           tmp_path, brain_home):
+    """The first registered checkout lacks it, and the one that has it is named by its files alone."""
+    root = _root(store)
+    old = shutil.copytree(git_repo, tmp_path / "aaa-old")
+    _late_machine(git_repo, machine, monkeypatch)
+    run_git(old, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    _bare(root, git_repo, brain_home)
+    reg = tmp_path / "registry.yaml"
+    reg.write_text(f"old: {{root: {old.as_posix()}}}\ndemo: {{root: {git_repo.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    _late_in(monkeypatch, (git_repo, "remote"))
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a"]]
+
+
+@pytest.mark.parametrize("slow", ["remote", "show", "rev-parse"])
+def test_one_slow_run_costs_an_old_commit_nothing(store, machine, git_repo, monkeypatch, tmp_path, brain_home, slow):
+    """A month old, and git too slow for the whole of the first run: the next one gives its items and its ADR."""
+    root = _root(store)
+    log = git_repo / "notes" / "decisions.md"
+    log.write_text((log.read_text(encoding="utf-8") if log.is_file() else "# Decisions\n")
+                   + "\n## 2026-10-30 — Raise it (ADR)\n\nBody.\n", encoding="utf-8")
+    run_git(git_repo, "add", "notes/decisions.md")
+    _registered(monkeypatch, tmp_path, git_repo)
+    work = git_repo / "notes" / "graph" / "nodes" / "work.yaml"
+    work.write_text(work.read_text(encoding="utf-8").replace("priority: P1", "priority: P0"), encoding="utf-8")
+    run_git(git_repo, "commit", "-qam", "Raise it")
+    _quiet_session(machine)
+    _bare(root, git_repo, brain_home, session=QUIET)
+    late = _late_in(monkeypatch, (git_repo, slow))
+    later = NOW + timedelta(days=30)
+    backfill.run(root, now=later)
+    assert _items(root) == []
+    late.clear()
+    report = backfill.run(root, now=later)
+    assert _items(root) == [["wi-a"]] and report["2026-10"]["ar-adr"] == 1 and report.late == []
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_a_commit_is_read_from_the_top_of_its_checkout(store, machine, git_repo, monkeypatch, tmp_path, brain_home,
+                                                       registered):
+    """A command ran in a folder of the repo, which git is once too slow to place: its files name the repo, and the
+    commit's items are not looked for under that folder."""
+    root = _root(store)
+    if registered:
+        _registered(monkeypatch, tmp_path, git_repo)
+    else:
+        run_git(git_repo, "remote", "add", "origin", "https://github.com/RoJLD/demo.git")
+    (git_repo / "src").mkdir()
+    work = git_repo / "notes" / "graph" / "nodes" / "work.yaml"   # the graph alone: no decision log
+    work.write_text(work.read_text(encoding="utf-8").replace("priority: P1", "priority: P0"), encoding="utf-8")
+    run_git(git_repo, "commit", "-qam", "Raise it")
+    t = machine / f"{QUIET}.jsonl"
+    t.write_text(_call(QUIET, "toolu_q1", "gh pr create --fill", str(git_repo / "src"), "2026-10-30T10:00:00Z",
+                       "2026-10-30T10:00:10Z", "https://github.com/RoJLD/demo/pull/3\n"), encoding="utf-8")
+    _old(t)
+    _in_ledger(brain_home, git_repo, "commit")
+    late = _late_in(monkeypatch, (git_repo / "src", "rev-parse", "--show-toplevel"), (git_repo, "remote"))
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a"]]
+    late.clear()
+    backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a"]]
+
+
+def test_a_silent_checkout_is_asked_once_for_all_its_commits(store, machine, git_repo, monkeypatch, tmp_path,
+                                                              brain_home):
+    """Each of them could wait for it in vain: 5 s and more apiece."""
+    root = _root(store)
+    other = _two_registered(git_repo, tmp_path, monkeypatch, "https://github.com/RoJLD/demo.git")
+    _quiet_session(machine)
+    for i in range(8):
+        _bare(root, git_repo, brain_home, session=QUIET, sha=f"{i}" * 40)
+    _bare(root, git_repo, brain_home, session=QUIET)   # and one that the other checkout holds
+    late = _late_in(monkeypatch, (other, "remote"), (other, "rev-parse"))
+    asked, git = [], actions.git
+    monkeypatch.setattr(actions, "git", lambda d, *a, **k: (asked.append((Path(d), *a)), git(d, *a, **k))[1])
+    report = backfill.run(root, now=NOW)
+    assert _items(root) == [["wi-a", "wi-b"]] and report["2026-10"]["ar-late"] == 9   # with the scratch repo's
+    assert len([x for x in asked if x[:2] == (other, "rev-parse") and "--verify" in x]) == 1
+    late.clear()
+    backfill.run(root, now=NOW)
+    assert len(_items(root)) == 9
+
+
+def test_a_run_that_leaves_nothing_does_not_ask_for_another(store, machine, git_repo, monkeypatch, tmp_path):
+    root = _root(store)
+    other = _two_registered(git_repo, tmp_path, monkeypatch, "https://github.com/RoJLD/other.git")
+    _late_in(monkeypatch, (other, "remote"))
+    report = backfill.run(root, now=NOW)
+    report["2026-10"].pop("ar-late", None)
+    report["2026-10"].pop("sr-late", None)
+    text = backfill.format_report(report)
+    assert "git too slow, nothing left out: git remote in " in text and "run it again" not in text
+
+
+def test_an_action_already_recorded_is_not_left_to_the_next_run(store, machine, git_repo, monkeypatch, tmp_path,
+                                                                brain_home):
+    root = _root(store)
+    _registered(monkeypatch, tmp_path, git_repo)
+    _quiet_session(machine)
+    _in_ledger(brain_home, git_repo, "push")
+    known = backfill.run(root, now=NOW)["2026-10"]["ar-known"]
+    slow_git(monkeypatch, {"remote": 500})
+    counts = backfill.run(root, now=NOW)["2026-10"]
+    assert counts["ar-known"] > known and counts["ar-late"] == 1   # the scratch repo's alone

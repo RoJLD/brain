@@ -649,7 +649,7 @@ def test_a_duration_is_checked(tmp_path, monkeypatch):
 
 
 def test_grant_writes_the_duration_and_the_provenance(tmp_path, monkeypatch):
-    root = _brain(tmp_path, monkeypatch)
+    _brain(tmp_path, monkeypatch)
     line, _ = permissions.grant(None, rule="Bash(make lint)", selectors={"project": "mine"}, why="the linter, for a week",
                                 days=7, today="2026-11-02", origin="perm-1", asked_by="sess-1", for_=["wi-a", "ms-b"],
                                 by="Ada, 2026-11-02")
@@ -724,7 +724,8 @@ def test_install_adds_the_user_scope_and_never_removes(tmp_path, render, apply):
                      '"withheld": ["rules[3]: allow T is withheld on this machine"], "errors": []}',
                "error": '{"allow": [], "ask": [], "deny": [], "errors": ["rules[0]: too broad"]}'}.get(render)
     code = {"error": 1, "old": 2, "crash": 1}.get(render, 0)   # old: argparse's exit; crash: a traceback, no JSON
-    fake.write_text(f"@echo off\r\n{'echo ' + payload if payload else ''}\r\nexit /b {code}\r\n", encoding="utf-8")
+    fake.write_text(f"@echo off\r\n{'echo ' + payload if payload else ''}\r\nexit /b {code}\r\n", encoding="utf-8",
+                    newline="")
     script = tmp_path / "install.ps1"   # the installer's permissions step, run as install.ps1 runs it
     script.write_text("$ErrorActionPreference = 'Stop'\n"
                       f"$repo = '{repo}'\n$settings_path = '{settings}'\n$allow_file = '{repo / 'allow-rules.txt'}'\n"
@@ -802,3 +803,32 @@ def test_install_reads_an_empty_settings_file_as_a_missing_one(tmp_path, text):
     assert res.returncode == 0, res.stdout + res.stderr
     assert json.loads(settings.read_text(encoding="utf-8-sig")) == {"permissions": {"allow": ["Bash(brain up)"]}}
     assert Path(str(settings) + ".bak").read_bytes() == text.encode("utf-8")
+
+
+PLAN_SHELL = shutil.which("powershell.exe") if os.name == "nt" else shutil.which("pwsh")
+
+
+@pytest.mark.skipif(not PLAN_SHELL, reason="PowerShell")
+def test_the_first_plan_names_the_rules_it_cannot_list(tmp_path):
+    """No brain command yet: the plan the owner agrees to says that permissions.yaml holds more, and how much."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "allow-rules.txt").write_text("Bash(brain up)\n", encoding="utf-8")
+    script = tmp_path / "install.ps1"
+    script.write_text("$ErrorActionPreference = 'Stop'\n"
+                      f"$repo = '{repo}'\n$settings_path = '{tmp_path / 'settings.json'}'\n"
+                      f"$allow_file = '{repo / 'allow-rules.txt'}'\n$venv_python = '{tmp_path / 'absent.exe'}'\n"
+                      "$Apply = $false\n" + _install_block(), encoding="utf-8")
+
+    def plan():
+        res = subprocess.run([PLAN_SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                             capture_output=True, text=True, timeout=60)
+        assert res.returncode == 0, res.stdout + res.stderr
+        return res.stdout
+    assert "not in this plan" not in plan()
+    (repo / "permissions.yaml").write_text(
+        "v: 1\nrules:\n  # - {allow: no}\n  - {allow: \"Shell(a *)\", why: x}\n  - {deny: \"Shell(b)\", why: y}\n"
+        "  - ask: Shell(c)\n    why: z\n", encoding="utf-8")
+    out = plan()
+    assert "allow    Bash(brain up) in" in out
+    assert f"not in this plan: the rules of {repo / 'permissions.yaml'} (3 declared" in out

@@ -30,7 +30,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -60,20 +60,20 @@ def bounded(argv: list[str], *, timeout: float = TIMEOUT_S, **kw) -> subprocess.
     """subprocess.run's contract, its whole process tree stopped at the deadline (git's https or ssh helper holds the
     pipes after git itself is killed, on Windows): TimeoutExpired then. An interruption (Ctrl+C, which its own process
     group does not receive) stops the tree too."""
-    from .formats import _kill_tree
+    from . import proctree
     kw.pop("capture_output", None)
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **group, **kw)
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except (subprocess.TimeoutExpired, KeyboardInterrupt):
-        _kill_tree(proc)
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
+    with proctree.Tree(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **group, **kw) as tree:
         try:
-            proc.communicate(timeout=5)
-        except (subprocess.TimeoutExpired, OSError, ValueError):
-            pass
-        raise
-    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+            out, err = tree.child.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            tree.kill()
+            try:
+                tree.child.communicate(timeout=5)
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                pass
+            raise
+    return subprocess.CompletedProcess(argv, tree.child.returncode, out, err)
 
 
 def _git(repo: Path, args: list[str], runner: Runner) -> tuple[int, str]:
@@ -119,16 +119,25 @@ def find(root: Path | None = None, cfg=None) -> tuple[Path | None, str]:
     return found, (f"{note}: the registry's checkout of {repo} instead" if note and found else note)
 
 
+def _checkouts(p) -> list[Path]:
+    """The folders of a registered project's repos; none with a bad ``repos:`` entry. A production checkout on another
+    drive than the root (Windows: no relative path leads to it, a plain ValueError) is taken as declared."""
+    from . import projects
+    for one, apart in ((p, []), (replace(p, production=[]), p.production)):
+        try:
+            return [*(Path(r.path) for r in projects.repos_of(one)), *apart]
+        except projects.RepoError:
+            return []
+        except ValueError:
+            continue
+    return []
+
+
 def _registered(cfg, repo: str, root: Path | None) -> Path | None:
     """The first checkout of the registry's projects whose origin is ``repo`` (owner/name, any case)."""
     from . import projects, public
     for p in projects.load(root or cfg.root).values():
-        try:
-            repos = projects.repos_of(p)
-        except projects.RepoError:
-            continue
-        for r in repos:
-            path = Path(r.path)
+        for path in _checkouts(p):
             if not path.is_dir():
                 continue
             try:

@@ -313,6 +313,7 @@ def test_junctions_into_production_are_unlinked_before_the_worktree_goes(repo, t
 
 def test_a_worktree_whose_folder_is_gone_is_pruned_except_in_production(repo, tmp_path, capsys):
     wt = add_worktree(repo, tmp_path, "gone")
+    (wt.parent / "another").mkdir()   # the folder above holds something: no empty mount point
     shutil.rmtree(wt)
     (s,) = one().of("prune")
     assert s.remove and s.why == "its folder is gone"
@@ -498,7 +499,7 @@ def test_brain_tidy_include_ignored_leaves_the_cache_alone(repo, capsys):
 def test_an_apply_that_fails_forgets_the_cached_line(repo, monkeypatch, capsys):
     merged(repo, "feat/a")
     tidy.hygiene_write("demo", {"branches": 1})
-    monkeypatch.setattr(tidy, "apply_repo", lambda rp, **k: ["failed  delete feat/a: no"])
+    monkeypatch.setattr(tidy, "apply_repo", lambda rp, lines, **k: lines.append("failed  delete feat/a: no"))
     assert cli.main(["--project", "demo", "tidy", "--apply"]) == 1
     assert not tidy.hygiene_file("demo").exists()
 
@@ -508,7 +509,12 @@ def test_an_apply_whose_recheck_kept_a_step_forgets_the_cached_line(repo, monkey
     left are not known (both skeptics of the review: the cache said nothing was left)."""
     merged(repo, "feat/a")
     tidy.hygiene_write("demo", {"branches": 1})
-    monkeypatch.setattr(tidy, "apply_repo", lambda rp, **k: ["kept feat/a: its worktree stays"])
+
+    def kept(rp, lines=None, **k):
+        lines = [] if lines is None else lines
+        lines.append("kept feat/a: its worktree stays")
+        return lines
+    monkeypatch.setattr(tidy, "apply_repo", kept)
     assert cli.main(["--project", "demo", "tidy", "--apply"]) == 0
     assert not tidy.hygiene_file("demo").exists()
     tidy.hygiene_write("demo", {"branches": 1})
@@ -832,7 +838,9 @@ def test_brain_tidy_lists_then_applies_the_temp_sweep(repo, tmp_path, monkeypatc
     uid = f"claude-{os.getuid()}" if hasattr(os, "getuid") else "claude"
     s = tmp_path / "claude-tmp" / uid / "-slug" / "0b7e64f1-0395-4414-9b76-56b0875f800b"
     s.mkdir(parents=True)
+    (s / "out.txt").touch()   # a folder without a file is counted, not named
     old = time.time() - 3 * 86400
+    os.utime(s / "out.txt", (old, old))
     os.utime(s, (old, old))
     monkeypatch.setattr(tempsweep, "holds", lambda: tempsweep.Holds(readable=True))
     assert tidy.main([demo()]) == 0

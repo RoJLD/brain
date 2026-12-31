@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SessionStart: the watched stacks that are down and a silent alerts pass (hooks/health.py, brain.stacks.hook_main,
+# SessionStart: /tmp or the home disk filling, the watched stacks that are down and a silent alerts pass (hooks/health.py, brain.stacks.hook_main,
 # brain.schedule's dead-man), as hook context; prints
 # nothing when all is well, nothing for an on-demand stack that is simply stopped, never fails (errors go to
 # <BRAIN_HOME>/ledger/errors.log). Bounded to ~1.5 s of checks. Uses guard.sh's interpreter, in its order, so that

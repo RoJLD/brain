@@ -8,10 +8,12 @@
               waits on it; an action's or a permission's ask; an item prop's text; a denied call's occurrences; the
               items and milestones it unblocks; how to answer it;
   frontier    an item (``item``): its full title, status and props, its spec sections (documented_in, specified_by),
-              its ADRs (decided_by), its PR, its code and tests, what it waits on and what waits on it;
+              its ADRs (decided_by), its PR, its code and tests, what it waits on, what waits on it and the sessions
+              that worked on it;
   agenda      a task's item, as the frontier's, or its milestone (brain.agenda);
   milestones  a milestone's trigger and its items by status;
-  sessions    a session's plan step by step, folder, branch, model, context and budget, cost, transcript;
+  sessions    a session's plan step by step, folder, branch, model, context and budget, cost, transcript; the items it
+              worked on with their state and PR, and those of the sessions it started, by wave (brain.sessionwork);
   alerts      an alert's level, source, subject, since and full message, and the command for more;
   graphs      a graph layer's or an external graph's counts, freshness, the commands that write and regenerate it,
               and what reads it (brain.graphtab).
@@ -54,8 +56,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (cockpit, config, decisions, graph, graphtab, paths, plan, queue, resume, secretscan, status, timing,
-               transcript, update)
+from . import (cockpit, config, decisions, graph, graphtab, paths, plan, queue, resume, secretscan, sessions,
+               sessionwork, status, termtext, timing, transcript, update)
 
 LOG = "cockpit"  # <BRAIN_HOME>/ledger/cockpit-<month>.jsonl
 OUTPUT_MAX = 4000  # the end of a command's output kept in the log
@@ -117,16 +119,22 @@ def _store(cp, p) -> resume.Store | None:
 
 
 def _flat(text) -> str:
+    """``text`` on one line, as it was written: the owner's own words go to a record so."""
     return " ".join(str(text or "").split())
 
 
+def _seen(text) -> str:
+    """``text`` on one line, to be read on a screen (brain.termtext)."""
+    return termtext.visible(_flat(text))
+
+
 def _detail(panel: str, ref: str, title: str) -> dict:
-    return {"panel": panel, "id": ref, "title": _flat(title), "sections": [], "links": [], "actions": [],
+    return {"panel": panel, "id": ref, "title": _seen(title), "sections": [], "links": [], "actions": [],
             "refused": ""}
 
 
 def _section(d: dict, heading: str, lines) -> None:
-    lines = [str(x) for x in lines if x not in (None, "")]
+    lines = [termtext.visible(str(x)) for x in lines if x not in (None, "")]
     if lines:
         d["sections"].append((heading, lines))
 
@@ -145,7 +153,7 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
     elif name == "milestones":
         d = milestone(r["id"], p, st, row=r)
     elif name == "sessions":
-        d = session(r)
+        d = session(r, p, st, cp)
     elif name == "alerts":
         d = alert(r)
     elif name in cockpit.PLUGGED:
@@ -223,7 +231,7 @@ def _queue_ddr(d: dict, e: dict, p, st, ddr: dict, head: list[str]) -> None:
     asked = ddr.get("asked") or {}
     head.append(f"asked {str(asked.get('at') or '')[:16].replace('T', ' ')} by {asked.get('by') or '?'}"
                 f" via {asked.get('via') or '?'}")
-    d["title"] = _flat(ddr.get("title")) or d["title"]
+    d["title"] = _seen(ddr.get("title")) or d["title"]
     _section(d, e["id"], head)
     _section(d, "Question" if decisions.kind_of(ddr) == "decision" else "What", [_flat(ddr.get("question"))])
     _section(d, "Context", [_flat(ddr.get("context"))])
@@ -235,11 +243,15 @@ def _queue_ddr(d: dict, e: dict, p, st, ddr: dict, head: list[str]) -> None:
     _queue_ddr_links(d, e, p, st, ddr)
 
 
+def option_text(o: dict, mark: str = "") -> str:
+    """An option on one line: its label, ``mark``, its consequences."""
+    return termtext.visible(o["label"]) + mark + (f": {_seen(o['consequences'])}" if o.get("consequences") else "")
+
+
 def _queue_ddr_options(d: dict, ddr: dict) -> None:
     """A decision's options, numbered, the recommended one marked, each with its consequences, then why."""
     rec = (ddr.get("recommendation") or {}).get("option")
-    opts = [f"{i}. {o['label']}" + (" (recommended)" if o["label"] == rec else "")
-            + (f": {_flat(o['consequences'])}" if o.get("consequences") else "")
+    opts = [f"{i}. {option_text(o, ' (recommended)' if o['label'] == rec else '')}"
             for i, o in enumerate(ddr.get("options") or [], 1)]
     opts.append("Other: free text" + ("; several choices possible" if ddr.get("multi_select") else ""))
     _section(d, "Options", opts)
@@ -344,9 +356,14 @@ def split(text: str) -> list[str]:
             for w in re.findall(r"\"[^\"]*\"|'[^']*'|\S+", text)]
 
 
-def shown(words: list[str]) -> str:
+def typed(words: list[str]) -> str:
     """A command as the owner would type it: a word with a space or a quote quoted."""
     return " ".join(f'"{w}"' if not w or re.search(r"[\s\"'`;&|<>]", w) else w for w in words)
+
+
+def shown(words: list[str]) -> str:
+    """:func:`typed`, to be read on a screen: a character a terminal acts on written as its code."""
+    return termtext.visible(typed(words))
 
 
 def _brain(root, *words: str) -> list[str]:
@@ -383,11 +400,11 @@ def queue_actions(e: dict, p, ddr: dict | None = None, via: str = "brain tui") -
         for words in (given or commands(*texts))[:1]:
             steps = [words]
             if ddr is not None:
-                steps.append(_brain(root, "queue", "done", e["id"], "--note", f"applied in {via}: {shown(words)}"))
+                steps.append(_brain(root, "queue", "done", e["id"], "--note", f"applied in {via}: {typed(words)}"))
             plan_of = preview(words)  # an install.ps1 -Apply: its plan first, then run by a window (INST-2)
             out.append(Action("apply", "Apply", e["project"], e["id"], where, steps=steps, preview=plan_of,
                               handover=plan_of is not None,
-                              plan=[f"runs {shown(words)} in {where}, as {config.name_of()}",
+                              plan=[f"runs {shown(words)} in {termtext.visible(str(where))}, as {config.name_of()}",
                                     "then marks the entry done" if ddr is not None else
                                     "then the model clears the item's prop by a PR",
                                     *(["in a new window once the cockpit has closed (an install cannot replace the "
@@ -545,6 +562,7 @@ def item(nid: str, p, st, row: dict | None = None) -> dict:
                                                        + _edges(st, nid, "gated_by")))
     down = sorted(cockpit.downstream(st).get(nid, ())) if st else []
     _section(d, "Waiting on it", _titled(st, [x for x in down if x not in ms]))
+    _section(d, "Sessions", sessionwork.item_lines(nid))
     for s in specs:
         d["links"] += _spec_links(s, p, st)
     for x in docs + others:
@@ -553,7 +571,7 @@ def item(nid: str, p, st, row: dict | None = None) -> dict:
         d["links"] += _node_links(a, p, st, "ADR")
     url = pr_url(pr, p) if pr else ""
     if url:
-        d["links"].append({"label": f"PR {_flat(pr)}", "kind": "url", "url": url})
+        d["links"].append({"label": f"PR {_seen(pr)}", "kind": "url", "url": url})
     for c in code:
         parts = c.split(":", 2)
         f = _file_of(parts[2], p, parts[1]) if len(parts) == 3 else None
@@ -584,12 +602,55 @@ def milestone(mid: str, p, st, row: dict | None = None) -> dict:
     return d
 
 
+def _item_home(nid: str, p, st, cp) -> tuple[str, resume.Store | None]:
+    """(the project, its graph) that holds an item: the row's own, else one the cockpit has read; ('', None)."""
+    if st is not None and nid in st.nodes:
+        return (p.name if p is not None else ""), st
+    return next(((name, s) for name, s in (getattr(cp, "stores", None) or {}).items() if nid in s.nodes), ("", None))
+
+
+def _item_line(nid: str, st) -> str:
+    """An item as a session's detail shows it: its id, status, priority, title and what closed it."""
+    n = (st.nodes.get(nid) if st else None) or {}
+    if not n:
+        return f"{nid} (not in a graph read here)"
+    proof = graph.proof(n.get("props"))
+    return _titled(st, [nid])[0] + (f"; {proof}" if proof else "")
+
+
+def _session_items(d: dict, r: dict, p, st, cp) -> None:
+    """The items the session worked on, by role, the DDRs its report names; for a session that started others, the items
+    they worked on, by wave; a link to each item's own detail."""
+    rep = sessionwork.current(sessions.read_report(r["session_id"]), str(r.get("host_id") or ""))
+    for s in {id(s): s for s in (st, *(getattr(cp, "stores", None) or {}).values()) if s is not None}.values():
+        rep = sessionwork.with_graph(rep, sessions.snapshot(r["session_id"]), s.nodes)
+    homes = {i: _item_home(i, p, st, cp) for i in rep.get("items") or []}
+    own = sessionwork.worked(rep)
+    _section(d, f"Items worked on ({len(own)})", [f"{role}: {_item_line(i, homes[i][1])}" for i, role in own])
+    left = [i for i in rep.get("items") or [] if i not in dict(own)]
+    if isinstance(rep.get("roles"), dict):
+        _section(d, "Items only mentioned", [f"{len(left)}, named by brain sessions show {r['session_id']} --json"]
+                 if left else [])
+    else:   # an older engine's report, which keeps no role
+        _section(d, "Items named", [_item_line(i, homes[i][1]) for i in left])
+    _section(d, "DDRs", rep.get("ddrs") or [])
+    kids = sessionwork.family_of(r["session_id"]) if r.get("kids") else []
+    homes.update({k["item"]: _item_home(k["item"], p, st, cp) for k in kids})
+    for wave, rows in sessionwork.by_wave(kids, homes):
+        _section(d, f"Its sessions' items, {wave}",
+                 [f"{x['name']}, {x['role']}: {_item_line(x['item'], homes[x['item']][1])}" for x in rows])
+    ids = dict.fromkeys([*(i for i, _ in own), *(k["item"] for k in kids)])
+    d["links"] += [{"label": f"the item {i}", "kind": "item", "id": i, "project": homes[i][0]}
+                   for i in ids if homes[i][1] is not None]
+
+
 def _transcript(sid: str) -> Path | None:
     root = paths.projects_dir()
     return next(iter(sorted(root.glob(f"*/{sid}.jsonl"))), None) if root.is_dir() else None
 
 
-def session(r: dict) -> dict:
+def session(r: dict, p=None, st=None, cp=None) -> dict:
+    """A session's detail; the items it worked on read in ``st``, else in a graph the cockpit ``cp`` has read."""
     d = _detail("sessions", r["session_id"], r.get("title") or r.get("branch") or r["session_id"])
     _section(d, r["session_id"], [f"{r['state']}, {r['project']}, last write {cockpit.ago(r.get('age_s', 0))} ago"
                                   f" ({r.get('last_write') or '-'})"])
@@ -610,6 +671,7 @@ def session(r: dict) -> dict:
     mark = {"completed": "[x]", "in_progress": "[>]", "pending": "[ ]"}
     _section(d, f"Plan ({plan.label(steps) or 'none'}; from {'the hook' if hook else 'the transcript'})",
              [f"{mark.get(s['status'], '[ ]')} {i}. {s['content']}" for i, s in enumerate(steps, 1)])
+    _session_items(d, r, p, st, cp)
     _section(d, "Transcript", [str(f) if f else "not on this machine"])
     if r.get("folder") and Path(r["folder"]).is_dir():
         d["links"].append({"label": "the session's folder", "kind": "file", "path": r["folder"], "line": None})
@@ -650,7 +712,8 @@ def alert(r: dict) -> dict:
 
 def lookup(cp, ref: str) -> dict | None:
     """``brain tui --detail ID``: the row of the panels ``ref`` names, else a DDR or a graph node of a project in
-    scope (an item or a milestone off the frontier, an answered DDR); None when nothing has that id."""
+    scope (an item or a milestone off the frontier, an answered DDR), else a session off the panel, an archived one
+    included; None when nothing has that id."""
     found = find(cp.snapshot()["panels"], ref)
     if found is not None:
         return of(*found, cp)
@@ -664,7 +727,26 @@ def lookup(cp, ref: str) -> dict | None:
             return milestone(ref, p, st)
         if n:
             return item(ref, p, st)
-    return None
+    return _off_panel(cp, ref)
+
+
+def _off_panel(cp, ref: str) -> dict | None:
+    """The detail of a session by its app id or its name: its row of the panel, else (archived, or older than the
+    panel's window) read from its own files; None when it names none, or several."""
+    tree = sessions.load(briefs=False)
+    hits = tree.resolve(ref)
+    r = sessions.row(tree, hits[0]) if len(hits) == 1 else {}
+    if not r.get("session"):
+        return None
+    listed = find(cp.snapshot()["panels"], r["session"])
+    if listed is not None:
+        return of(*listed, cp)
+    last = sessions.last_seen(tree.nodes[hits[0]]) / 1000
+    d = session({**r, "session_id": r["session"], "project": "off the panel", "age_s": max(0.0, time.time() - last),
+                 "last_write": transcript.iso(datetime.fromtimestamp(last, timezone.utc)),
+                 "folder": sessions.snapshot(r["session"]).get("folder")}, cp=cp)
+    d["refused"] = refused()
+    return d
 
 
 def as_json(d: dict) -> str:
@@ -696,10 +778,12 @@ def lines(d: dict, width: int = cockpit.WIDTH) -> list[str]:
 
 def link_text(x: dict) -> str:
     if x["kind"] == "url":
-        return f"{x['label']}: {x['url']}"
-    if x["kind"] == "item":
-        return f"{x['label']} (its detail)"
-    return f"{x['label']}: {x['path']}" + (f":{x['line']}" if x.get("line") else "")
+        said = f"{x['label']}: {x['url']}"
+    elif x["kind"] == "item":
+        said = f"{x['label']} (its detail)"
+    else:
+        said = f"{x['label']}: {x['path']}" + (f":{x['line']}" if x.get("line") else "")
+    return termtext.visible(said)
 
 
 # --- opening and running ---
@@ -748,11 +832,12 @@ def refused(env: dict | None = None) -> str:
     (brain.gestures.lock_marker). Under config.json guards.gestures_session_markers (off by default), any agent marker
     (brain.gestures.MARKER_NAMES: CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, the brain's own agents' BRAIN_AGENT_SESSION, the
     variables Claude Code sets for each session), so that a session that clears one still has another; the owner
-    guard refuses clearing them under guards.gestures_wide."""
-    from . import gestures
+    guard refuses clearing them under guards.gestures_wide. A night's session is refused by its own marker
+    (brain.nightmark), whatever that setting says."""
+    from . import gestures, nightmark
     var = gestures.lock_marker(os.environ if env is None else env)
     return (f"the actions are {config.name_of()}'s: not from a Claude Code session's shell ({var} is set)"
-            if var else "")
+            if var else nightmark.refusal("the owner's action", env))
 
 
 def script_argv(script: Path, args: list[str]) -> list[str]:

@@ -2,6 +2,7 @@
 process tree stopped there, exit 124), and three lines out: PASSED, FAILED or TIMEOUT with the counts and the log, the
 failed tests' ids, the next command. pytest runs for real on a small repo."""
 
+import contextlib
 import json
 import time
 from pathlib import Path
@@ -103,18 +104,20 @@ def test_the_next_command_keeps_the_runs_own_flags(tmp_path):
 
 def test_an_interrupted_run_stops_pytest_and_its_tree(tmp_path, monkeypatch):
     """Ctrl+C or a kill of brain while pytest runs in its own process group: its tree is stopped, never left."""
-    from brain import targeted
+    from brain import proctree, targeted
     stopped = []
 
-    class Proc:
-        pid = 4242
+    class Tree(contextlib.nullcontext):
+        def __init__(self, *a, **k):
+            super().__init__()
+            self.child = self
 
         def wait(self, timeout=None):
-            if not stopped:
-                raise KeyboardInterrupt
-            return 1
-    monkeypatch.setattr(targeted.subprocess, "Popen", lambda *a, **k: Proc())
-    monkeypatch.setattr("brain.formats._kill_tree", lambda proc: stopped.append(proc.pid))
+            raise KeyboardInterrupt
+
+        def kill(self, wait):
+            stopped.append(4242)
+    monkeypatch.setattr(proctree, "Tree", Tree)
     log = tmp_path / "pytest.log"
     with pytest.raises(KeyboardInterrupt):
         targeted.run_logged(tmp_path, ["tests/test_a.py"], log, 60)
@@ -151,3 +154,27 @@ def test_the_lines_of_an_empty_selection_and_of_a_run_with_no_ids(tmp_path):
     many = verdict.PytestSummary({"failed": 12}, [f"t.py::t{i}" for i in range(12)])
     assert verdict.test_lines(1, False, 540, many, tmp_path / "l.log", 1, "r", "a")[1].endswith(
         "t.py::t9 and 2 more (the log)")
+
+
+@pytest.fixture
+def bare(tmp_path):
+    """An interpreter without pytest: a venv of its own."""
+    import venv
+    venv.create(tmp_path / "bare", with_pip=False)
+    return next(p for p in ((tmp_path / "bare" / d) for d in ("bin/python", "Scripts/python.exe")) if p.exists())
+
+
+def test_an_interpreter_without_pytest_is_named_with_the_line_to_install_it(lab, bare, capfd):
+    """wi-brain-install-keeps-dev: the merge queue refused a pull request on « No module named pytest » alone."""
+    assert lab(PASS, "--python", str(bare)) != 0
+    log = Path(capfd.readouterr().out.splitlines()[0].rsplit("log: ", 1)[1])
+    said = log.read_text(encoding="utf-8")
+    assert f"no test ran: pytest is not installed there; {bare} -m pip install pytest" in said
+
+
+def test_a_red_run_with_pytest_says_nothing_of_it(tmp_path, bare):
+    import sys
+
+    from brain import targeted
+    assert targeted.no_pytest(sys.executable) == "" == targeted.no_pytest(str(tmp_path / "none"))
+    assert str(bare) in targeted.no_pytest(str(bare))

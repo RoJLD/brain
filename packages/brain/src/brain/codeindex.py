@@ -24,8 +24,10 @@ their branch head. ``brain index`` alone prints each repo's state and changes no
 it sets its settings off first).
 
 ``brain health code-index`` (and ``brain health --all``) reports STALE when a repo's branch moved past its indexed
-commit, it was never indexed, or GitNexus no longer lists it; exit code 1 then. No hook and no schedule (the owner,
-2026-11-02): a repo is reindexed after a merge, or when brain health says so.
+commit, it was never indexed, or GitNexus no longer lists it; exit code 1 then. No hook runs it and the engine
+schedules nothing: a repo is reindexed after a merge, when brain health says so, or every night by a schedule the owner
+declares (docs/code-index.md « Kept fresh »). ``brain alerts`` says a STALE index at info, and at warn from FAR_BEHIND
+commits behind.
 
 This module is the ``gitnexus`` backend of the code index; brain.codebackends picks it or codebase-memory-mcp
 (brain.cbm): ``brain index`` and ``brain health code-index`` hand the declared repos to the latter when no stack
@@ -56,6 +58,7 @@ STORE = "/data/gitnexus/repos"
 TIMEOUT = 2400.0  # GitNexus fails an analyze job after 30 min
 SNAPSHOT_TIMEOUT, GIT_TIMEOUT, URL_TIMEOUT, QUERY_TIMEOUT = 600.0, 30.0, 10.0, 120.0
 POLL = 2.0
+FAR_BEHIND = 500  # commits past the index: over three busy days of a very active repo, so nightly runs were missed
 RECORD = "code-index.json"
 SERVICE = "gitnexus"   # its breaker in brain.net (the REST API and the MCP endpoint)
 SHORT_TIMEOUT = 120.0  # a docker command that times out within this opens the docker breaker (a longer one: a job)
@@ -245,12 +248,13 @@ def _repo_path(path: Path) -> Path:
     return main.resolve() if main else path
 
 
-def load(root: Path | None = None, opt_in: bool = False) -> tuple[Indexer | None, dict[str, Repo]]:
+def load(root: Path | None = None, opt_in: bool = False,
+         reg: dict[str, stacks.Stack] | None = None) -> tuple[Indexer | None, dict[str, Repo]]:
     """The indexing stack (None when no stack declares index:) and the declared repos, in declaration order. Declared
     repos with neither GitNexus's stack nor codebase-memory-mcp are a declaration error, unless ``opt_in`` (xerj
-    named): an opt-in backend never stands for a counted one."""
+    named): an opt-in backend never stands for a counted one. ``reg``: the stacks, when they are read already."""
     try:
-        reg = stacks.load(root)
+        reg = stacks.load(root) if reg is None else reg
     except stacks.StackError as exc:
         raise CodeIndexError(str(exc)) from exc
     found = [s for s in reg.values() if s.index]
@@ -332,6 +336,17 @@ def registry(ix: Indexer) -> list | None:
 
 def _entry(entries: list | None, ix: Indexer, name: str) -> dict | None:
     return next((e for e in entries or [] if isinstance(e, dict) and e.get("path") == ix.target(name)), None)
+
+
+UNLISTED = "GitNexus did not say whether it still lists it"   # brain.status, brain.alerts: it was asked
+PAST = re.compile(r" is (\d+) commits? past the index\b")   # what state() says of a branch that moved on
+
+
+def behind(why: str | None) -> int:
+    """The commits a STALE state's ``why`` counts from the index to the branch; 0 when it holds no count (the
+    indexed commit gone from the repo, an index placed by GitNexus alone)."""
+    m = PAST.search(str(why or ""))
+    return int(m.group(1)) if m else 0
 
 
 def state(ix: Indexer, r: Repo, rec: dict | None, entries: list | None) -> State:

@@ -479,3 +479,46 @@ def test_another_store_s_nodes_keep_their_id_alone_in_the_snapshot(tmp_path):
     assert a.nodes["wi-far"]["title"] == "farword" and b.nodes["wi-far"]["title"] == "farword2"
     assert b.nodes["wi-far"]["status"] == "done" and snapshots.stats["hits"] == 1
     _same(b, load_store(store, foreign=far2))
+
+
+def test_a_folder_that_does_not_list_for_an_instant_is_not_kept(tmp_path, monkeypatch):
+    """Between two listings that worked, one that failed: glob gave an empty folder, and the snapshot kept it."""
+    store = _store(tmp_path)
+    _age(store)
+    want = set(load_store(store).nodes)
+    real = os.listdir
+
+    def locked(where="."):
+        if os.fspath(where).endswith("nodes"):
+            raise PermissionError(13, "locked", str(where))
+        return real(where)
+    with snapshots.disk_index(tmp_path / "index", lambda p: True):
+        with monkeypatch.context() as m:
+            m.setattr(os, "listdir", locked)
+            assert snapshots.cached("t", "k", [(str(store / "nodes"), "*.yaml")],
+                                    lambda: [str(f) for f in snapshots.listing(store / "nodes", "*.yaml")]) == []
+        assert len(snapshots.cached("t", "k", [(str(store / "nodes"), "*.yaml")],
+                                    lambda: [str(f) for f in snapshots.listing(store / "nodes", "*.yaml")])) > 1
+        assert set(load_store(store).nodes) == want
+
+
+def test_a_folder_that_is_not_there_lists_as_empty(tmp_path):
+    before = len(snapshots.missed)
+    (tmp_path / "file").write_text("x", encoding="utf-8")
+    assert snapshots.listing(tmp_path / "none", "*") == [] == snapshots.listing(tmp_path / "file", "*")
+    assert len(snapshots.missed) == before
+
+
+def test_another_networkx_writes_over_the_snapshot_not_beside_it(tmp_path, monkeypatch):
+    store = _store(tmp_path)
+    _age(store)
+    index = tmp_path / "index"
+    with snapshots.disk_index(index, lambda p: True):
+        want = set(load_store(store).nodes)
+        monkeypatch.setattr(nx, "__version__", "0.0")
+        snapshots.stats.update(hits=0, writes=0)
+        assert set(load_store(store).nodes) == want and snapshots.stats["writes"] == 1
+        assert len(list(index.glob("store-*.pkl"))) == 1
+    with snapshots.disk_index(index, lambda p: False):   # sealed since
+        assert set(load_store(store).nodes) == want
+    assert not list(index.glob("store-*.pkl"))

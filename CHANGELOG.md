@@ -3,6 +3,28 @@
 The repo's two distributions share one tag series: a tag `vX.Y.Z` is both `research-graph` X.Y.Z and `brain` X.Y.Z
 (`packages/brain/CHANGELOG.md` for the brain command).
 
+## 0.14.0 — 2026-12-29
+
+### Fixes
+
+- `sync` writes a decision that a later one supersedes (a `supersedes` edge to it) with the status `superseded`, or
+  `retired` in a store whose schema has only that word for an ADR, instead of `active`; one with neither word keeps
+  `active`. The next `sync --write` marks the old ones (`wi-brain-adr-reverses-status`).
+- A snapshot is not kept when a folder of the store could not be listed for an instant while it was built
+  (`snapshots.listing`), and the one of a loaded store no longer has networkx's version in its file name: another
+  version writes over it, and a store sealed since removes it (`wi-brain-read-snapshot-lows`).
+
+## 0.13.1 — 2026-12-26
+
+- No change in `research-graph`: the version moves with the shared tag.
+
+## 0.13.0 — 2026-12-25
+
+### Fixes
+
+- `research_graph.yamlio.loads` can read a date that does not exist as its text (`bad_dates_as_text`), for `brain
+  merge-check`; every other reader refuses it as before (`wi-brain-merge-check-both-lows`).
+
 ## 0.12.1 — 2026-12-23
 
 ### Added

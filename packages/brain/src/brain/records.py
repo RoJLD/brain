@@ -3,7 +3,8 @@
 Every write is secret-scanned and validated first. AR files are append-only. ``graph()`` turns the records into
 generated graph nodes and edges (``nodes/_generated_records.yaml``, ``edges/_generated_records.yaml``):
 - Session (an SR), DDR, Action (an AR) nodes;
-- ``raised_by`` DDR -> Session, ``answered_in`` DDR -> ADR, ``about`` DDR -> WorkItem / Milestone / Spec,
+- ``raised_by`` DDR -> Session, ``answered_in`` DDR -> ADR, ``about`` DDR -> WorkItem / Milestone / Spec (its links,
+  else what ``applied.in`` names),
   ``produced_by`` Action or ADR -> Session, ``touches`` Session or Action -> WorkItem / Milestone / Spec.
 An edge whose endpoint is not in the store is left out (and counted), so the store always loads.
 
@@ -23,7 +24,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from . import defaults, graph, paths, schema, secretscan
+from . import defaults, graph, notes, paths, schema, secretscan
 
 RECORDS_DIR = "records"
 HEADERS = {
@@ -150,10 +151,10 @@ def append_ars(root: Path, ars: list[dict], have: set[str] | None = None) -> lis
     return written
 
 
-def write(root: Path, kind: str, rec: dict, replace: bool = False) -> Path | None:
+def write(root: Path, kind: str, rec: dict, replace: bool = False, dry_run: bool = False) -> Path | None:
     """Validate and write one record; None when an AR with that id is already there. A rewrite keeps the fields of
     the file it replaces that this engine does not know, and never replaces a record a newer brain wrote. A DDR is
-    refused under config.json engine.min (brain.skew.below_min)."""
+    refused under config.json engine.min (brain.skew.below_min). ``dry_run``: the same answer, nothing written."""
     if kind == "ddr":
         from . import skew
 
@@ -178,16 +179,19 @@ def write(root: Path, kind: str, rec: dict, replace: bool = False) -> Path | Non
                 rec, carry = keep_unknown(kind, old, rec)
     rec = validate(kind, rec, carry)
     path = record_path(root, kind, rec)
+    if kind == "ar" and rec["id"] in ar_ids(root):
+        return None
+    if kind != "ar" and path.exists() and not replace:
+        raise SystemExit(f"brain: {path.relative_to(root)} exists (use --replace to rewrite it)")
+    if dry_run:
+        return path
     path.parent.mkdir(parents=True, exist_ok=True)
     if kind == "ar":
-        if rec["id"] in ar_ids(root):
-            return None
         with open(path, "a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
         return path
-    if path.exists() and not replace:
-        raise SystemExit(f"brain: {path.relative_to(root)} exists (use --replace to rewrite it)")
-    path.write_text(HEADERS[kind] + _dump_yaml(rec), encoding="utf-8", newline="\n")
+    # a DDR there already is written in place: the mid-session hook takes a move into its folder for a new decision
+    notes.write(path, HEADERS[kind] + _dump_yaml(rec), in_place=kind == "ddr" and path.exists())
     return path
 
 
@@ -226,13 +230,16 @@ def ddrs_holding(root: Path, text: str) -> list[tuple[Path, dict]]:
     return _kind_cached(base, "ddr", lambda: _kind(base, "ddr", keep))[0]
 
 
+_missed: list[str] = []   # the record files _kind left out for an OSError (the same rule as brain.crossstore)
+
+
 def _kind(base: Path, kind: str, keep=None) -> tuple[list[tuple[Path, dict]], list[Bad]]:
     """The records of one kind under ``base`` (records/), and what is left out of them; ``keep``: the record files
     to read (a DDR or SR file), default all."""
     out: list[tuple[Path, dict]] = []
     bad: list[Bad] = []
     if kind == "ar":
-        for f in sorted((base / "ar").glob("*.jsonl")):
+        for f in graph.listing(base / "ar", "*.jsonl"):
             for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                 if line.strip():
                     rec, why, newer = parse_ar(line)
@@ -241,12 +248,15 @@ def _kind(base: Path, kind: str, keep=None) -> tuple[list[tuple[Path, dict]], li
                     else:
                         out.append((f.with_name(f"{f.name}:{i}"), rec))
         return out, bad
-    for f in sorted((base / kind).glob("*.yaml" if kind == "ddr" else "*/*.yaml")):
+    folders = [base / "ddr"] if kind == "ddr" else graph.listing(base / kind, "*")
+    for f in (f for d in folders for f in graph.listing(d, "*.yaml")):
         if keep is not None and not keep(f):
             continue
         try:
             rec = graph.load_yaml_file(f)
         except Exception as exc:   # a YAML error, a conflict marker: reported, the other records still load
+            if isinstance(exc, OSError):   # a lock of a moment changes no size nor time: never kept
+                _missed.append(str(f))
             bad.append(Bad(f, f"not readable YAML ({type(exc).__name__})"))
             continue
         if not isinstance(rec, dict):
@@ -287,18 +297,40 @@ def _kind_cached(base: Path, kind: str, refused=None) -> tuple[list[tuple[Path, 
         return (refused or (lambda: _kind(base, kind)))()
     from . import __version__
     code = [__file__, schema.__file__]   # an engine edited in place rebuilds its snapshots
-    key = f"{os.path.normcase(os.path.abspath(base))}|{kind}|brain {__version__}"
+    # the version is in the snapshot, not in its key (as brain.resume.read_store): records sealed after an upgrade must
+    # find the file to remove
+    key = f"{os.path.normcase(os.path.abspath(base))}|{kind}"
+    before = len(_missed)
 
     def encode(found):
+        if len(_missed) > before:   # given, not kept: the next read finds the record
+            raise OSError(f"not kept, not read: {', '.join(_missed[before:])}")
         recs, left = found
-        return [(str(f), rec) for f, rec in recs], [(str(b.where), b.reason, b.newer) for b in left]
+        return __version__, [(str(f), rec) for f, rec in recs], [(str(b.where), b.reason, b.newer) for b in left]
 
     def decode(data):
-        recs, left = data
+        version, recs, left = data
+        if version != __version__:
+            raise ValueError(f"written by brain {version}")   # a miss: built again and written over
         return [(Path(f), rec) for f, rec in recs], [Bad(Path(w), r, n) for w, r, n in left]
 
     return snapshots.cached("records", key, _sources(base, kind), lambda: _kind(base, kind), encode, decode,
                             code=code, refused=refused)
+
+
+# what an accented letter, a guillemet or a dash becomes when its UTF-8 bytes are read as Windows-1252
+_MISREAD_RE = re.compile("[\u00c2\u00c3][\u00a0-\u00bf\u20ac\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160"
+                         "\u2039\u0152\u017d\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a"
+                         "\u0153\u017e\u0178]|\u00e2\u20ac[\u00a0-\u00bf\u2018-\u201d\u02dc\u2122\u0153\u017e]")
+
+
+_ARCHIVED_RE = re.compile(r"^status: archived\s*$", re.M)
+
+
+def misread(text: str) -> list[int]:
+    """The lines (from 1) of ``text`` that hold UTF-8 read in the Windows-1252 code page. A line that quotes one such
+    pair, to speak of it, holds at most one: two are asked for in a line."""
+    return [n for n, line in enumerate(text.splitlines(), 1) if len(_MISREAD_RE.findall(line)) > 1]
 
 
 def check(root: Path, mode: str | None = None) -> tuple[list[str], list[str]]:
@@ -330,8 +362,15 @@ def check(root: Path, mode: str | None = None) -> tuple[list[str], list[str]]:
                 errors.append(f"{rel}: file name must be {rid}.yaml")
     for f in sorted((root / RECORDS_DIR).rglob("*")):
         if f.is_file() and f.suffix in (".yaml", ".jsonl", ".json", ".md"):
-            for line, name in secretscan.scan_lines(f.read_text(encoding="utf-8", errors="replace")):
+            text = f.read_text(encoding="utf-8", errors="replace")
+            for line, name in secretscan.scan_lines(text):
                 errors.append(f"{f.relative_to(root).as_posix()}:{line}: matches secret pattern {name}")
+            if _ARCHIVED_RE.search(text):   # read and settled: left as it was written
+                continue
+            if garbled := misread(text):
+                warnings.append(f"{f.relative_to(root).as_posix()}:{garbled[0]}: {len(garbled)} line(s) of UTF-8 text "
+                                "read in another code page (« \u00c3\u00a9 » for « \u00e9 »): Windows PowerShell 5.1 "
+                                "reads a script without a BOM so; save it with one, or give brain the text by @FILE")
     return errors, warnings
 
 
@@ -352,16 +391,18 @@ def ledger_records(kind: str, session: str = "", since: str = "") -> list[dict]:
     return out
 
 
-def import_ledger(root: Path, kinds=("ar", "ddr"), session: str = "", since: str = "") -> dict[str, int]:
+def import_ledger(root: Path, kinds=("ar", "ddr"), session: str = "", since: str = "",
+                  dry_run: bool = False) -> dict[str, int]:
+    """The ledger's records written to the repo; {kind: how many}. ``dry_run``: how many would be, nothing written."""
     counts = {}
     for kind in kinds:
-        n = 0
+        got: set[str] = set()   # the ids written, or that would be
         for rec in ledger_records(kind, session, since):
-            if kind == "ddr" and record_path(root, "ddr", rec).exists():
+            if kind == "ddr" and (record_path(root, "ddr", rec).exists() or rec["id"] in got):
                 continue
-            if write(root, kind, rec) is not None:
-                n += 1
-        counts[kind] = n
+            if write(root, kind, rec, dry_run=dry_run) is not None:
+                got.add(rec["id"])
+        counts[kind] = len(got)
     return counts
 
 
@@ -372,6 +413,26 @@ def _title(text: str, n: int = 90) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+_LABEL_RE = re.compile(r"^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+[a-z]?)(?=\s|:)")   # GE-3, WAVES-1; never Q1 or D6
+
+
+def label_aliases(ddrs: list[dict], index: dict) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """({a DDR's id: the short label its title starts with, ``GE-3``}, {a label left out: the DDRs that share it}):
+    the label becomes its node's alias (research_graph.aliases), so what people type resolves. One that two DDRs
+    share, or that another node of ``index`` answers to (its id or an alias), names no single node: left out."""
+    from research_graph import aliases
+    taken = {aliases.fold(x) for nid, (_, n) in index.items() for x in (nid, *aliases.of(n.get("props")))}
+    taken |= {aliases.fold(str(d.get("id"))) for d in ddrs}
+    held: dict[str, list[tuple[str, str]]] = {}
+    for d in ddrs:
+        m = _LABEL_RE.match(str(d.get("title") or ""))
+        if m:
+            held.setdefault(aliases.fold(m.group(1)), []).append((str(d["id"]), m.group(1)))
+    one = {rows[0][0]: rows[0][1] for key, rows in held.items() if len(rows) == 1 and key not in taken}
+    shared = {rows[0][1]: sorted(i for i, _ in rows) for rows in held.values() if len(rows) > 1}
+    return one, shared
+
+
 def graph_view(root: Path, store: Path) -> tuple[list[dict], list[dict], int]:
     """(nodes, edges, links left out) generated from the records (what :func:`load` leaves out is counted in a note:
     brain record check lists it)."""
@@ -380,10 +441,14 @@ def graph_view(root: Path, store: Path) -> tuple[list[dict], list[dict], int]:
     if bad:
         print(f"brain: note: {len(bad)} record(s) or AR line(s) left out of the graph (brain record check lists them)",
               file=sys.stderr)
-    known = set(graph.node_index(store).keys())
+    index = graph.node_index(store)
     for f in ("_generated_records.yaml",):
         for n in graph.load_yaml_list(store / "nodes" / f):
-            known.discard(n.get("id"))
+            index.pop(str(n.get("id")), None)
+    known = set(index)
+    types = {nid: n.get("type") for nid, (_, n) in index.items()}
+    decided = {nid for nid, t in types.items() if t in ("ADR", "SDR")}
+    aliases, _ = label_aliases([d for _, d in recs["ddr"]], index)
     nodes, edges = [], []
     by_session: dict[str, str] = {}
     for f, sr in recs["sr"]:
@@ -404,6 +469,8 @@ def graph_view(root: Path, store: Path) -> tuple[list[dict], list[dict], int]:
             props["answer"] = ", ".join(d["answer"].get("choices") or []) or _title(d["answer"].get("other", ""), 60)
         if d.get("blocking"):
             props["blocking"] = True
+        if d["id"] in aliases:
+            props["aliases"] = [aliases[d["id"]]]
         nodes.append({"id": d["id"], "type": "DDR", "status": d["status"], "title": _title(d["title"]),
                       "anchor": f"{f.relative_to(root).as_posix()}#{d['id']}", "props": props})
     for f, a in recs["ar"]:
@@ -439,9 +506,13 @@ def graph_view(root: Path, store: Path) -> tuple[list[dict], list[dict], int]:
         session = links.get("session") or by_session.get(asker or "")
         if session:
             link(d["id"], session, "raised_by")
-        for adr in links.get("adrs", []):
+        # what it names, else what it was applied in (a stamp of brain record ddr --applied writes no links; its other
+        # words, a PR or a path, are no node's)
+        applied = [str(x) for x in (d.get("applied") or {}).get("in") or [] if str(x) in ids]
+        for adr in links.get("adrs") or [x for x in applied if x in decided]:
             link(d["id"], adr, "answered_in")
-        for x in links.get("items", []) + links.get("specs", []):
+        for x in (links.get("items", []) + links.get("specs", [])
+                  or [x for x in applied if types.get(x) in graph.OWN_TYPES]):
             link(d["id"], x, "about")
     for _, a in recs["ar"]:
         session = by_session.get(a["session"]["id"])
@@ -474,6 +545,11 @@ def _graph_texts(root: Path, store: Path) -> tuple[str, str, int, int, int]:
 
 def write_graph(root: Path, store: Path) -> tuple[int, int, int]:
     nodes, edges, n, e, left_out = _graph_texts(root, store)
+    _, shared = label_aliases([d for _, d in load(root, kinds=("ddr",))["ddr"]], {})
+    if shared:
+        said = sorted(shared)
+        print(f"brain: note: {len(said)} label(s) that several DDRs share are no alias: {', '.join(said[:8])}"
+              + (" ..." if len(said) > 8 else ""), file=sys.stderr)
     (store / "nodes" / "_generated_records.yaml").write_text(nodes, encoding="utf-8", newline="\n")
     (store / "edges").mkdir(exist_ok=True)
     (store / "edges" / "_generated_records.yaml").write_text(edges, encoding="utf-8", newline="\n")

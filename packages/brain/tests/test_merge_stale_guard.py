@@ -445,7 +445,7 @@ def test_only_the_nodes_main_changed_are_parsed(monkeypatch):
     mb, base = _store(_rows()), _store(_rows(s5=("status", "done")))
     parsed = []
     real = mergecheck.graph.load_yaml
-    monkeypatch.setattr(mergecheck.graph, "load_yaml", lambda text: parsed.append(len(text)) or real(text))
+    monkeypatch.setattr(mergecheck.graph, "load_yaml", lambda text, **kw: parsed.append(len(text)) or real(text, **kw))
     assert mergecheck.lost_nodes(base, mb, mb, mb) == ([("wi-5", "status", "done")], [])
     assert parsed and max(parsed) < 200 and len(parsed) <= 3, parsed
     parsed.clear()

@@ -399,7 +399,7 @@ def test_cli_view_fail_on_raise_resolve_and_notify(tmp_path, monkeypatch, capsys
     assert cli.main(["alerts", "--project", "demo", "--quick"]) == 0
     out = capsys.readouterr().out
     assert out.splitlines() == ["demo: 1 open (1 error); last notify pass never (--quick: scheduler, stacks, code "
-                                "index, audit and main checkouts not read)",
+                                "index, audit and main checkouts not read, their alerts as the last pass left them)",
                                 "  ERROR    freshness:prices  MISSING (age 3 d) [freshness]"]
     assert cli.main(["alerts", "--project", "demo", "--quick", "--fail-on", "error"]) == 1
     assert cli.main(["alerts", "--project", "demo", "--quick", "--fail-on", "critical"]) == 0

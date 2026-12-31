@@ -231,18 +231,23 @@ def parse(name: str, conf) -> dict:
 def declared(cfg: config.Config | None = None) -> tuple[list[dict], list[str]]:
     """(the probes config.json declares, parsed; the errors of the bad ones, which are left out)."""
     cfg = cfg or config.load()
+    raw, bad = cfg.data.get(FILE), unparsed(cfg)
+    return ([parse(name, conf) for name, conf in raw.items() if str(name) not in bad] if isinstance(raw, dict) else [],
+            list(bad.values()))
+
+
+def unparsed(cfg: config.Config) -> dict[str, str]:
+    """{the name of a probe whose declaration is bad: its error}, under '' when ``probes`` itself is no object."""
     raw = cfg.data.get(FILE)
-    if raw is None:
-        return [], []
-    if not isinstance(raw, dict):
-        return [], [f"config.json {FILE}: an object of name -> probe"]
-    out, errors = [], []
-    for name, conf in raw.items():
+    if raw is not None and not isinstance(raw, dict):
+        return {"": f"config.json {FILE}: an object of name -> probe"}
+    out = {}
+    for name, conf in (raw or {}).items():
         try:
-            out.append(parse(name, conf))
+            parse(name, conf)
         except ProbeError as exc:
-            errors.append(str(exc))
-    return out, errors
+            out[str(name)] = str(exc)
+    return out
 
 
 def check(cfg: config.Config | None = None) -> list[str]:
@@ -539,6 +544,21 @@ def last() -> dict:
     rows = [{"name": k, **v} for k, v in sorted(st.data.items()) if not k.startswith("_") and isinstance(v, dict)
             and v.get("state") in STATES]
     return {"host": meta.get("host") or "", "at": meta.get("at") or "", "probes": rows, "errors": [], "saved": True}
+
+
+def unread(cfg: config.Config | None = None) -> dict[str, str]:
+    """What hides a probe from :func:`last` though it may still be declared: {its name: why}, '' for every one: a
+    config.json that does not load, a bad declaration, a state file that cannot be read. brain.alerts keeps their open
+    alerts; a probe that was taken out of config.json is in none."""
+    cfg = cfg or config.load()
+    if cfg.error:
+        return {"": cfg.error}
+    out = unparsed(cfg)
+    if _LATEST.get(str(state_file())) is None:
+        st = stateio.load(state_file(), known=STATE_V, check=_shape, aside=False)
+        if st.status == "unreadable":
+            out[""] = st.refusal()
+    return out
 
 
 # --- the views ---

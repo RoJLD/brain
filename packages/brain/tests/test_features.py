@@ -227,6 +227,16 @@ def test_an_edge_types_name_is_no_word_of_the_feature(search, fstore):
     assert search("Spec X") == ["feat-lab-core"]   # the node at its other end is
 
 
+def test_a_propertys_name_is_no_word_of_the_feature(search, fstore):
+    """« which PR merged it » is no question about every feature a merged PR has stamped."""
+    features.add(fstore, "feat-lab-stamped", "Fast path", "engine", "lab", props={
+        "status_pr": "ada/lab#7", "status_merged": "2026-11-02", "evidence": [{"seen_on": "a quartz bench"}]})
+    for text in ("domain", "repo", "value", "pr", "merged", "status", "evidence", "seen", "which PR merged it"):
+        assert search(text) == [], text
+    for text in ("engine", "ada", "2026-11-02", "quartz bench"):   # what they hold is
+        assert search(text) == ["feat-lab-stamped"], text
+
+
 def test_a_ligature_is_found_by_its_letters(search):
     search.add("feat-lab-heart", "Le cœur de l'œuvre")
     search.add("feat-lab-paper", "Curriculum vitæ")
@@ -234,11 +244,12 @@ def test_a_ligature_is_found_by_its_letters(search):
     assert search("vitae") == search("vitæ") == ["feat-lab-paper"]
 
 
-def test_an_index_of_the_older_search_is_built_again(fstore, monkeypatch):
-    """Its text is not folded: read as it is, an accent would find nothing."""
+@pytest.mark.parametrize("version", [1, 2])
+def test_an_index_of_the_older_search_is_built_again(fstore, monkeypatch, version):
+    """Its text is not folded (1), or holds the names of the properties (2): read as it is, it answers wrong."""
     _seed(fstore)
     with monkeypatch.context() as older:
-        older.setattr(features, "INDEX_VERSION", 1)
+        older.setattr(features, "INDEX_VERSION", version)
         db = features.open_index(fstore, "lab")
         db.execute("DELETE FROM features")
         db.commit()
@@ -479,6 +490,26 @@ def test_a_feature_whose_code_is_all_retired_keeps_its_repo(fstore, tmp_path):
     assert features.load_store(fstore).code("feat-eng-docs") == []
     places = [("plan", fstore.parent.parent), ("eng", tmp_path)]
     assert features.place_code(fstore, "feat-eng-docs", ["new.py"], places, "plan")[0] == ["code:eng:new.py"]
+
+
+def test_a_code_id_needs_no_repo_of_the_feature(fstore):
+    """code:<repo>:<path>, the form the refusal of a short path asks for, is taken; a short one is still refused."""
+    _seed(fstore)
+    features.set_feature(fstore, "feat-lab-search", ["repo="])
+    for code in (["src/a.py"], ["code:sib:src/a.py", "src/b.py"]):
+        with pytest.raises(features.FeatureError, match="no repo prop, so a short CodeRef has no repo"):
+            features.link(fstore, "feat-lab-search", code=code)
+    assert features.link(fstore, "feat-lab-search", code=["code:sib:src/a.py"]) == [
+        {"from": "feat-lab-search", "to": "code:sib:src/a.py", "type": "implemented_by"}]
+    assert features.load_store(fstore).code("feat-lab-search") == ["code:sib:src/a.py"]
+
+
+def test_the_command_links_a_short_path_of_a_feature_with_no_repo(fstore, tmp_path, monkeypatch):
+    base = _two_checkouts(tmp_path, monkeypatch, fstore)
+    _seed_two_repos(fstore)
+    features.set_feature(fstore, "feat-eng-docs", ["repo="])
+    assert cli.main(base + ["link", "feat-eng-docs", "--code", "src/a.py"]) == 0
+    assert "code:eng:src/a.py" in _code_of(fstore, "feat-eng-docs")
 
 
 def test_a_link_with_no_path_to_place_looks_at_no_checkout(fstore, tmp_path, monkeypatch, capsys):
@@ -849,3 +880,11 @@ def test_check_holds_a_public_clone_to_the_render_its_writer_writes(fstore, publ
     assert _features_stale(args, public_clone, fstore) is True                   # unless the owner is strict
     view.write_text(features.render(m, "sib", label, public=True).replace("partial", "have", 1), encoding="utf-8")
     assert _features_stale(args, public_clone, fstore) is True
+
+
+def test_a_refused_line_names_the_file_it_is_in(monkeypatch):
+    monkeypatch.setattr(features.public, "rules", lambda cfg: None)
+    monkeypatch.setattr(features.public, "scan_lines", lambda view, lines, rules: [
+        features.public.Finding("denied", view, n, "a term") for n, line in lines if "acme" in line])
+    assert features.denied_lines("a\nacme", {}, "README.md") == ["README.md:2: denied: a term"]
+    assert features.denied_lines("a\nacme", {}) == ["FEATURES.md:2: denied: a term"]

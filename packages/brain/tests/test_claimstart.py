@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 import test_claims
 from brain import budget, claims, claimstart, midsession
-from conftest import run_git
+from conftest import hook_stderr, run_git
 from test_capture import PLUGIN, _bash
 from test_claims import SID_A, SID_B, _remote_refs
 from test_midsession import _age
@@ -269,6 +269,25 @@ def test_the_outcome_is_removed_once_said_a_stale_one_ignored_and_old_ones_prune
     assert not f.exists()
 
 
+def test_a_job_that_dies_before_its_line_is_said_once_its_time_is_past(remote, seats, brain_home, tmp_path, jobs):
+    """wi-brain-claim-job-watchdog: killed, it writes nothing itself."""
+    a, *_others = remote
+    _transcript(tmp_path, SID_A)
+    judged = brain_home / "announce" / f"{SID_A}{midsession.CLAIM_CHECKED}"
+    judged.parent.mkdir(parents=True, exist_ok=True)
+    judged.write_text("judged\n", encoding="utf-8")
+    assert STARTED in claimstart.at_start(_payload(a.repo), cfg_data=ON)
+    assert midsession.claim_outcome(SID_A) == ""   # in time
+    f = brain_home / "announce" / f"{SID_A}{midsession.CLAIM_PENDING}"
+    f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "until": 1}), encoding="utf-8")
+    said = midsession.claim_outcome(SID_A)
+    assert "was not taken" in said and "brain claims --fresh" in said
+    midsession.put_claim_outcome(SID_A, "Brain: claimed repo/wi-a")   # late: the job's own line wins
+    assert midsession.claim_outcome(SID_A) == "Brain: claimed repo/wi-a"
+    midsession.drop_claim_outcome(SID_A)
+    assert not f.exists() and midsession.claim_outcome(SID_A) == ""
+
+
 def test_a_parallel_hooks_removal_is_no_error_and_a_refused_removal_is_tried_again(brain_home, monkeypatch):
     """Two hooks at once (parallel tool calls): the one that finds the outcome gone between its look and its read
     says nothing and logs nothing; a removal Windows refuses while a reader holds the file (PermissionError) is tried
@@ -499,7 +518,7 @@ def test_the_bash_fast_path_leaves_for_an_item_until_the_session_was_judged(tmp_
         env = dict(os.environ, BRAIN_HOME=str(brain_home), BRAIN_PYTHON=fake.as_posix(), CLAUDE_PLUGIN_ROOT=str(PLUGIN))
         out = subprocess.run([bash, str(PLUGIN / "hooks" / "midsession.sh")], input=json.dumps(payload),
                              capture_output=True, text=True, env=env, timeout=60)
-        assert out.returncode == 0 and out.stderr == ""
+        assert out.returncode == 0 and hook_stderr(out) == ""
         return ran.read_text(encoding="utf-8").count("ran") if ran.exists() else 0
     assert runs(plain) == 0                                    # the fast path
     assert runs({**plain, "prompt": "Build wi-a."}) == 1       # an item named: Python judges its claim
@@ -541,7 +560,7 @@ def test_the_tool_hook_leaves_its_fast_path_while_the_outcome_waits_and_says_it_
                    BRAIN_BUDGET_WATCH=watch)
         out = subprocess.run([bash, str(PLUGIN / "hooks" / "budget.sh")], input=json.dumps(payload),
                              capture_output=True, text=True, env=env, timeout=60)
-        assert out.returncode == 0 and out.stderr == ""
+        assert out.returncode == 0 and hook_stderr(out) == ""
         return json.loads(out.stdout) if out.stdout else {}
 
     def started() -> int:

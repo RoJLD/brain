@@ -316,6 +316,49 @@ def _owner_surface() -> dict:
             "sections": {s.id: [s.floor, s.anthropos or None] for s in owner.SECTIONS}}
 
 
+def _allow_v() -> int:
+    from . import accountlift
+    return accountlift.V
+
+
+def _allow_surface() -> dict:
+    """What another machine's reader of a brain.allow/v1 line keeps reading (brain.accountlift): its keys, the checks
+    it may name, the keys of each allow of a check, its signature's namespace."""
+    from . import accountlift, governor
+    return {"keys": list(accountlift.FIELDS), "kind": accountlift.KIND, "checks": list(governor.ACCOUNT),
+            "lift_keys": list(accountlift.LIFT_FIELDS), "namespace": accountlift.NAMESPACE}
+
+
+def _courier_v() -> int:
+    from . import courier
+    return courier.V
+
+
+def _courier_surface() -> dict:
+    """What a writer of a brain.courier/v1 file (a Claude project's script) keeps writing (brain.courier): the keys of
+    its first line, their kinds, its recipients' kinds."""
+    from . import courier
+    return {"keys": list(courier.FIELDS), "kinds": list(courier.KINDS), "to_kinds": list(courier.TO_KINDS), "from": list(courier.FROM),
+            "head": courier.HEAD.pattern}
+
+
+def _cloud_v() -> int:
+    from . import cloud
+    return cloud.V
+
+
+def _cloud_layout_surface() -> dict:
+    """What the owner of a branch of Claude projects keeps writing in its format.json (brain.cloud-projects/v1)."""
+    from . import cloud
+    return {"keys": list(cloud.LAYOUT_KEYS), "fields": list(cloud.FIELDS), "sentences": list(cloud.SENTENCES)}
+
+
+def _cloud_closing_surface() -> dict:
+    """What a Claude project keeps writing in its closing.json (brain.closing/v1): its keys, its states."""
+    from . import cloud
+    return {"keys": list(cloud.CLOSING_KEYS), "states": list(cloud.STATES)}
+
+
 def _next_all_surface() -> dict:
     """What a reader of brain next --all --json keeps reading (brain.backlog): its keys by object, the states and the
     bands of what an item frees; the projects and the items are the stores' data."""
@@ -372,6 +415,8 @@ def _registry() -> tuple[Contract, ...]:
         _schema_contract("standards", "format", "a standards catalog"),
         _schema_contract("modules", "format", "modules.yaml"),
         _schema_contract("loops", "format", "loops.yaml (brain.loops)"),
+        _schema_contract("shift", "format", "a shift's data: its sheet's front matter, or a .yaml file beside a frozen "
+                         "sheet (brain.shiftsheet)"),
         _schema_contract("owner-card", "format", "notes/owner/card.yaml, the owner's card (brain.owner)"),
         _schema_contract("owner-dossier", "format", "notes/owner/dossier/<section>.yaml, a section of the owner's "
                          "dossier (brain.owner)"),
@@ -391,6 +436,16 @@ def _registry() -> tuple[Contract, ...]:
                          "(brain.sampletick)"),
         _schema_contract("msg", "format", "a message line, streams/msg/<writer>.jsonl on a machine's branch "
                          "machines/<machine> (brain.msg/v1)"),
+        Contract("allow-line", "format", "a line of the account's lift of the usage guard, streams/allow/owner.jsonl "
+                 "on a machine's branch machines/<machine> (brain.allow/v1)", _allow_v, _allow_surface),
+        Contract("blob-pointer", "format", "a big file's pointer, a tracked *.blob.yaml, and the mark of its remote "
+                 "(brain.blob)", _blob_v, _blob_surface),
+        Contract("courier", "format", "a message of the courier, <folder>/messages/<id>.md on the branch config.json "
+                 "coordination.courier names (brain.courier/v1)", _courier_v, _courier_surface),
+        Contract("cloud-projects", "format", "how the Claude projects' notes are written, <projects>/format.json on the "
+                 "courier's branch (brain.cloud-projects/v1)", _cloud_v, _cloud_layout_surface),
+        Contract("cloud-closing", "format", "a Claude project's closing record, <projects>/<project>/closing.json on the "
+                 "courier's branch (brain.closing/v1)", _cloud_v, _cloud_closing_surface),
         Contract("docgraph", "format", "a documentation graph (docgraph/v<N>)", _id_v("docgraph"),
                  _schema_surface("docgraph"), "schemas/docgraph.schema.json"),
         Contract("catalogue", "format", "a module catalogue (catalogue/v<N>)", _id_v("catalogue"),
@@ -444,12 +499,25 @@ def _registry() -> tuple[Contract, ...]:
                          "document a verb prints when asked for JSON; the engine's: brain release verify --json"),
         _schema_contract("tenant-export", "format", "a tenant's export, the file a mount's tenant: {export: ...} names "
                          "(docs/tenant-export.md)"),
+        _schema_contract("machines", "output", "brain machines --json: the machines the read projects declare, by a "
+                         "closed list of fields (machines/v<N>)"),
+        _schema_contract("stack-health", "output", "brain health --json: the state of each stack read"),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above
             out.append(Contract(f"state-{f.id}", "format", f.where(), _migrated(f.id),
                                 lambda f=f: {"path": f.path, "reads": sorted(f.reads)}))
     return tuple(out)
+
+
+def _blob_v() -> int:
+    from . import blob
+    return blob.POINTER_V
+
+
+def _blob_surface() -> dict:
+    from . import blob
+    return {"keys": list(blob.POINTER_KEYS), "suffix": blob.SUFFIX, "backend": blob.BACKEND, "mark": blob.MARK}
 
 
 def _const_line(module: str, name: str) -> str:

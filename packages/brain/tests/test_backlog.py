@@ -3,7 +3,9 @@
 kiosk whose items live in alpha's store, lab that is read only."""
 
 import json
+import os
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -187,6 +189,41 @@ def test_git_that_fails_leaves_the_items_open_and_is_said(brain, monkeypatch):
     assert any(e.startswith("alpha: the merges of alpha could not be read (git ") for e in d["errors"])
     monkeypatch.setattr(lots, "merged_of", lambda *a: ({"skipped": {"alpha": f"{closemerged.NO_LEDGER} at HEAD"}}, {}))
     assert data(brain)["errors"] == []   # a planning repo, left out by design
+
+
+def test_brain_projects_and_the_queue_read_a_project_with_a_production_folder_on_another_drive(tmp_path, monkeypatch):
+    from brain import projects, queue
+    (tmp_path / "lab").mkdir()
+    p = projects.Project("lab", tmp_path / "lab", production=[tmp_path / "away"])
+
+    def drives(path, *start):
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+    monkeypatch.setattr(os.path, "relpath", drives)
+    said = projects.describe(p)
+    assert said["repos"] == ["error: path is on mount 'D:', start on mount 'C:'"]
+    assert said["production"] == [(tmp_path / "away").as_posix()]
+    assert [name for _, name in queue.Placer([p]).roots] == ["lab"]
+
+
+def test_a_production_checkout_on_another_drive_is_said_and_the_others_are_read(brain, monkeypatch, capsys):
+    """On Windows os.path.relpath raises between a root on C: and a checkout on D:: brain next --all and --scope say
+    whose merged items were not read, and list every project."""
+    (brain / "projects.yaml").write_text(REGISTRY.replace("{root: .}", "{root: ., production: ../far}"),
+                                         encoding="utf-8")
+    relpath = os.path.relpath
+
+    def drives(path, *start):
+        if Path(path).name == "far":
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+        return relpath(path, *start)
+    monkeypatch.setattr(os.path, "relpath", drives)
+    d = data(brain)
+    assert d["errors"] == ["alpha: the merged items could not be read (path is on mount 'D:', start on mount 'C:')"]
+    rows = by(d["projects"], "project")
+    assert rows["alpha"]["open"] == 9 and rows["beta"]["open"] == 3
+    for argv in (["next", "--all"], ["next", "--scope", "global"]):
+        assert cli.main(argv) == 0, argv
+        assert "not read: alpha: the merged items could not be read (path is on mount 'D:'" in capsys.readouterr().out
 
 
 def test_an_item_another_worker_holds_is_claimed_and_claims_that_fail_are_said(brain, monkeypatch):
@@ -446,6 +483,24 @@ def test_the_alerts_pass_says_what_it_could_not_read(brain, monkeypatch):
     assert row["key"] == "ready:not-read" and "git failed" in row["message"]
     monkeypatch.setattr(releasedeps, "read", lambda root: releasedeps.Gate("off", "v1", error="no clone here"))
     assert "alpha" not in alerts.ready_rows(brain, now)
+
+
+def test_an_item_that_waits_on_a_project_that_is_not_here_is_unknown_not_closed(brain, tmp_path):
+    """Its prerequisite's project renamed or not mounted: whether the item is free to start is not known here."""
+    now = datetime(2026, 11, 10, 9, tzinfo=timezone.utc)
+    beta, was = projects.load(brain)["beta"], {"level": "info", "message": "free to start", "source": "ready"}
+    last = {f"ready:{i}": was for i in ("wi-beta-one", "wi-far", "wi-gone")}
+    nodes = [*BETA, node("wi-far"), node("wi-gone", status="done")]
+    write(tmp_path / "beta", nodes, [*BETA_EDGES, edge("wi-far", "wi-elsewhere"), edge("wi-gone", "wi-elsewhere")])
+
+    def kept():
+        rows = alerts.ready_rows(brain, now).get("beta") or []
+        found, unread = alerts.read_project(beta, ready_rows=rows, last_open=last, now=now)
+        return {a.key for a in found if a.source == "ready"} & set(last), unread
+    assert kept()[0] == set()   # every project is here: an id in no store is brain check's to say
+    (tmp_path / "kiosk").rmdir()
+    held, unread = kept()
+    assert held == {"ready:wi-far"} and "wi-elsewhere" in unread["ready"]   # one that is done waits on nothing
 
 
 def test_the_alerts_pass_announces_it_once_at_info(brain, monkeypatch):

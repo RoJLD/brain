@@ -1,0 +1,26 @@
+{
+ "entries": [
+  {
+   "branch": "feat/first-page",
+   "by": "11111111-2222-4333-8444-555555555555",
+   "dir": "/srv/ada/brain",
+   "pr": 7,
+   "queued": "2026-12-26T00:46:44Z",
+   "reason": "",
+   "remote": "origin",
+   "repo": "ada/brain",
+   "status": "queued",
+   "title": "The first page",
+   "updated": "2026-12-26T00:46:44Z"
+  }
+ ],
+ "red": {
+  "ada/brain@main": {
+   "at": "2026-12-26T00:46:44Z",
+   "culprit": 6,
+   "detail": "1 failed",
+   "sha": "0123456789abcdef0123456789abcdef01234567"
+  }
+ },
+ "v": 1
+}

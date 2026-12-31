@@ -57,8 +57,8 @@ copies them.
 | Reach | The sessions that receive it | What has this reach |
 |---|---|---|
 | `everywhere` | every session on the owner's machines, an employer's project included | the card's `v`, `person`, `updated`, `level`, `way_of_working` |
-| `own` | the sessions of the owner's own spheres, and of a folder the registry does not know | the card's `priority`, `pushback`, `goals`, `constraints`, `sources`; the whole dossier |
-| `personal` | the sessions of the personal sphere only | nothing in version 1 |
+| `own` | the sessions of the owner's own spheres, and of a folder the registry does not know | the card's `priority`, `pushback`, `goals`, `constraints`, `sources` |
+| `personal` | the sessions of the personal sphere only | the whole dossier |
 
 A session receives what has its reach and the wider ones above it. A field, or a key inside a field, that this engine
 does not know has no known reach: it stays in the file and shows at `personal` only, so an older engine never sends a
@@ -67,14 +67,21 @@ three) is left out below `personal` in the same way.
 
 The errors follow the reach. Below `personal`, `brain owner show` gives the place of a value that is not valid and never
 the value, says of a key it does not know the field it is in and never its name, and tells all the errors of the fields
-left out in one line that names none of them. `brain owner check` takes no reach and says the card's and the private
-sections' errors in full, values included: it is for the owner's own sessions, not an employer's.
+left out in one line that names none of them. `brain owner check` takes no reach: it says the card's errors in full,
+values included, so it is for the owner's own sessions, not an employer's; a section's give the place, with no value
+but a class name of the engine's. `brain owner show --section <id> --reach personal` says a private section's in full.
+
+A reach is what the caller asks for (`--reach`, `own` by default), not a lock: a session of another project that asks
+for `personal` in the repo that holds the dossier is answered. What must not be read at all is confidential, and sealed.
 
 ## The dossier
 
 One file per section, `notes/owner/dossier/<section>.yaml`, in the repo that holds it (`brain --project <its id> owner
-...` reads another repo's). Its reach is `own`: a session at `everywhere` receives nothing of it, not even which
-sections hold something. One file each, so that a confidential section is sealed alone and a private one stays readable:
+...` reads another repo's). Its reach is `personal`: a session of the owner's other projects (`own`, the default) or of
+an employer's (`everywhere`) receives nothing of it: `brain owner show` does not say which sections hold something.
+`brain owner check` and a refused `propose` take no reach: they name a section whose file is at fault, or whose class
+refuses the proposal, and nothing it says. One file each, so that a confidential section is sealed alone and a private
+one stays readable:
 
 ```yaml
 v: 1
@@ -116,7 +123,7 @@ looks like a secret: nothing of that file is printed until the secret is in a ke
 
 The ids are frozen: one may be added, none is renamed. `brain owner sections` prints this table, the card's fields and
 the dossier's reach, and `--json` gives them to a program (the contract `owner-sections`; the dossier's reach is its
-top-level key `dossier`, `{"reach": "own"}`):
+top-level key `dossier`, `{"reach": "personal"}`):
 
 | Section | Floor | Anthropos extension |
 |---|---|---|
@@ -143,22 +150,27 @@ a key that reads `class` or `section` in another spelling (`Class: confidential`
 class. A key in another word or language (`classe:`) is an unknown key like any other, and says no class; a file with no
 `section` key at all is an error and has its name's floor.
 
-**A confidential section's lines are never printed**, by any command, at any reach: what a command prints, a cloud model
-may read. `brain owner show` gives its id, class, state and number of lines and, with `--json`, its `home` (`local` when
-the file says none, null when it is not one of the two) and its `updated` (null when it is not a day), and nothing else
-of the file. Its owner opens it, or a local model's session does. An error there gives the path of a value that is not
-valid, never the value; a key the engine does not know is placed (in `lines[0]`, else in the file), never named: YAML
-reads `- a fact: its detail` as one (write it as `- {text: "a fact: its detail"}`).
+**A confidential section's lines are never printed**, by any command that reads the dossier, at any reach: what a
+command prints, a cloud model may read. `brain spec show`, which prints a document by its path, refuses the card's and
+the dossier's files, a link of that repo to or from one included; a dossier linked from another repo is not known there.
+`brain check --public` quotes the e-mail address or the home folder it finds in any file. A program given such a file
+as a plain text (`@FILE`, `cat`) reads it all the same: seal it.
+`brain owner show` gives its id, class, state and number of lines and, with `--json`, its `home` (`local` when the file
+says none, null when it is not one of the two) and its `updated` (null when it is not a day), and nothing else of the
+file. Its owner opens it, or a local model's session does. An error there gives the path of a value that is not valid,
+never the value; a key the engine does not know is placed (in `lines[0]`, else in the file), never named: YAML reads
+`- a fact: its detail` as one (write it as `- {text: "a fact: its detail"}`).
 
 ## The commands
 
 The first three only read.
 
 - `brain owner show [--reach R] [--section ID] [--json]`: the card as a session at that reach receives it (`own` by
-  default), the names of the known fields that reach leaves out, and of those whose value breaks the format, then, at `own` and `personal`, the sections that hold something.
-  At `everywhere` one line says that the dossier is not received (`"dossier": null` in JSON). `--section` prints one
-  section's lines, when its class allows it. Exit 1 when a file breaks its format; 2 for a `--section` at `everywhere`,
-  before any file is read, or for an id that is no section's.
+  default), the names of the known fields that reach leaves out, and of those whose value breaks the format, then, at
+  `personal`, the sections that hold something. Below it one line says that the dossier is not received (`"dossier":
+  null` in JSON). `--section` prints one section's lines, when its class allows it. Exit 1 when a file read at that
+  reach breaks its format; 2 for a `--section` below `personal`, before any file is read, or for an id that is no
+  section's.
 - `brain owner check [--json]`: exit 1 on an error, 0 with warnings alone.
 - `brain owner sections [--json]`: the vocabulary above, from the engine alone; it reads no brain.
 - `brain owner set FIELD VALUE... [--add] [--dry-run] [--json]`: the owner's gesture, below.
@@ -173,7 +185,7 @@ by the command itself, exit 2, before it reads a file ([guards.md](guards.md), `
 | `brain owner check` | |
 |---|---|
 | Error | a file that is no document of its format, a secret included; a schema not kept; a person that `members.yaml` does not hold (when there is one); an amount of money in a constraint; a class under its section's floor, or a `class` or `section` key in another spelling; a section file named otherwise than its `section`; a line with neither text nor ref; a confidential section that is not empty (a comment counts) and that git tracks in clear, its clear file still in git once it is sealed included; another file in the dossier's folder; a folder that cannot be read |
-| Warning | a priority set more than 14 days ago; a source read after the card's `updated`, or changed on this machine since it was read; an `updated` in the future; a card over 40 lines once rendered |
+| Warning | a priority set more than 14 days ago, or on a day to come; a source read after the card's `updated`, or changed on this machine since it was read; an `updated` in the future; a card over 40 lines once rendered |
 
 An amount of money is digits beside a common currency, its sign, code or name, before or after them (`EUR 500`, `2M€`,
 `euros 500`, `500 Swiss francs`). The check reads no meaning, so it has limits both ways:
@@ -204,16 +216,22 @@ a list that is replaced (`--add` keeps them). A comment that ends the changed li
 card is not there or cannot be read, when the change would break the format or bring a secret or, in a
 constraint, an amount of money, or
 when the new text does not read back as the same card with that one change (an alias, for instance: edit it by hand).
-Then commit the card: the command does not.
+The file is compared again just before the write: when an editor or another command changed it meanwhile, nothing is
+written and the command is to be run again. Then commit the card: the command does not.
 
 ### Propose a change
 
-A session never writes the card. It asks: `brain owner propose` takes the same field and value, judges them as `set`
+A session never writes the card. That is a rule, not a lock: `brain owner set` is refused to a session, but nothing
+refuses an edit of the file itself, by an editing tool or a shell, and the engine reads the card as it stands on the
+disk. A session's change of the card goes through a pull request the owner merges: read one of `notes/owner/card.yaml`
+as a proposal.
+
+A session asks instead: `brain owner propose` takes the same field and value, judges them as `set`
 would, and records a pending decision in the brain that holds the card (`brain decision pending`), with three options:
 
 | Option | What follows |
 |---|---|
-| Accept | for a field, the owner runs the `brain owner set` line the option gives, one that bash and PowerShell read alike, else one for each; for a section, no command writes it: the owner writes the line in the section's file, or a session does by a pull request |
+| Accept | for a field, the owner runs the `brain owner set` line the option gives, one that bash and PowerShell 7 read alike, else one for each, PowerShell's first; for a section, no command writes it: the owner writes the line in the section's file, or a session does by a pull request |
 | Edit | the answer's free text gives the value to write instead |
 | Reject | nothing changes |
 
@@ -221,11 +239,31 @@ would, and records a pending decision in the brain that holds the card (`brain d
 run it in that brain or in a git worktree of it (`brain --root <the worktree> owner propose ...`). A worktree has its
 own card, which `set`, `propose` and `brain check` read and change there, even where `$BRAIN_CONFIG`,
 `$BRAIN_PERSONAL` or `$CLAUDE_BRAIN_DIR` names the main checkout. The same question is not asked twice while it
-waits.
+waits; `propose priority.set today` asks for the day the owner accepts, so it is one question from one day to the next.
+
+**Copy the line from `brain decision view`** (or the queue's page, `notes/decision_queue.md`), without the backquotes
+around it, never from the record's own file: YAML doubles the quotes of a text there and folds a long line.
+
+**Nothing hidden in the line.** `propose` refuses, for a field or a section, a value that holds a character a terminal
+acts on or does not show, and names it (`U+202E (RIGHT-TO-LEFT OVERRIDE)`): a control character, a tab and a line break
+included, a mark that turns the text's direction, one that Unicode calls ignorable (the zero-width ones, the fillers,
+the variation selectors, the tags). One joiner (U+200C, U+200D) or one selector (U+FE0E, U+FE0F) beside a character
+outside ASCII passes, since Persian and the emojis need them; an emoji made of tags (the flag of Scotland) does not.
+`--%` alone is refused too: PowerShell 7 drops it even between quotes. Spaces are not judged: a view of the queue may
+show several as one. `--why` and `--item` are refused in the same way, since an escape sequence there rewrites the line
+above it on the screen; the why keeps its line breaks and tabs. `set`, which the owner types, takes a text of several
+lines.
+
+Any session may write any text with `brain decision ask`, and the question quotes the card's present value, so
+`brain decision view`, `pending` and `batch`, the questions `batch` gives the question tool and the cockpit's details
+write each of these characters as its code, `[U+001B]` (`brain/termtext.py`), and send none to the terminal. The
+record keeps what was written, the owner's own words included. The value and the line stand in Markdown code spans: a
+rendered page hides no tag nor comment of them.
 
 Named after a section of the dossier (`brain owner propose home "the shed leaks" --why ...`), it proposes a line for
 that section, in the repo that holds the dossier. **A confidential section is refused**, by its floor, by the class its
-file declares, or because its file cannot be read: only its owner or a local model's session writes there. The check
+file declares, or because its file cannot be read: only its owner or a local model's session writes there. A line
+proposed for a private section waits in the decision queue, which has no reach: every session of that repo reads it. The check
 reads the section's name, not the meaning of a text: a private fact written into another field is not recognised. The
 push-back's switch is not proposed either.
 
@@ -244,7 +282,11 @@ and the owner then chooses. The switch says whether it does, in two layers, the 
 |---|---|
 | `brain owner pushback snooze` | quiet today; `3d`, `3 days`, `2w` or `2 weeks`: that many days, today counted, 365 at most. Then the card's default is back |
 | `brain owner pushback off` | quiet until `on` |
-| `brain owner pushback on` | clears the machine's state when the card's default is `on`; else holds `on` here |
+| `brain owner pushback on` | clears the machine's state when the card's default is `on`; else, or when the card says no default that can be read, holds `on` here |
+
+A snooze says the state that follows it: the card's default on the day after its last one. When the card is there but
+is not read, or the state its `pushback` gives is not one, the command says so (`note` in JSON) instead of naming a
+default.
 
 A day ends at midnight in the machine's own time zone. `brain owner show` prints the state that holds and where it comes
 from (`--json`: `pushback`, with `state`, `until`, `from` and `note`; null at the reach `everywhere` and without a card).
@@ -252,7 +294,9 @@ A state file that cannot be read changes nothing: the card's default holds, and 
 
 **A stale priority.** A priority set more than 14 days ago is no ground to push back on: a session asks the owner to
 confirm it first. `brain check`, in the brain that holds the card, and `brain owner check` warn of it, by its age and
-never its words, until `brain owner set priority.set today` or a new `priority.now`.
+never its words, until `brain owner set priority.set today` or a new `priority.now`. Both warn of a day to come, which
+would never grow old (tomorrow passes: it may be that day already on a machine further east); a missing or invalid day
+is an error of `brain owner check`, and `brain check` warns of it.
 
 ## What never reaches a public repo
 

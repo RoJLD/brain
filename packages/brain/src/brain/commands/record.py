@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .. import actions, answers, backfill, decisions, graph, paths, provenance, records, transcript
-from ._common import _now, _store
+from .. import actions, answers, backfill, decisions, graph, paths, projects, provenance, queue, records, transcript
+from ._common import _now, _project, _store
 
 ORDER = 10   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 10   # its usage lines' place in brain --help's epilog
@@ -58,10 +58,14 @@ def cmd_record_sr(args, root: Path) -> int:
     return 0
 
 
+def _imported(args) -> str:
+    return "dry run: would import" if args.dry_run else "imported"
+
+
 def cmd_record_ar(args, root: Path) -> int:
     if args.import_:
-        counts = records.import_ledger(root, ("ar",), args.session or "", args.since or "")
-        print(f"imported {counts['ar']} AR(s) from {paths.ledger_dir()}")
+        counts = records.import_ledger(root, ("ar",), args.session or "", args.since or "", args.dry_run)
+        print(f"{_imported(args)} {counts['ar']} AR(s) from {paths.ledger_dir()}")
         return 0
     if args.from_transcript or (args.session and not args.kind):
         path = _transcript_for(argparse.Namespace(transcript=args.from_transcript, session=args.session))
@@ -112,11 +116,14 @@ _parse_option = decisions.parse_option
 
 def _one_writer(ddr: dict, before: dict | None) -> None:
     """The answers' one-writer rule (brain.answers.refusal) on an answer this command writes: in an agent's session,
-    only one this session's question tool captured; an answer the record already held passes as it is."""
+    only one this session's question tool captured; an answer the record already held passes as it is. In a night's
+    session, none (brain.nightmark)."""
     ans = ddr.get("answer") if isinstance(ddr, dict) and isinstance(ddr.get("answer"), dict) else None
     if not ans or ans == (before or {}).get("answer"):
         return   # no answer written (a record that is no mapping fails its schema later)
-    why = answers.refusal(str(ddr.get("id") or ""), list(ans.get("choices") or []), str(ans.get("other") or ""))
+    from .. import nightmark
+    why = nightmark.refusal("the owner's answer to a decision") or \
+        answers.refusal(str(ddr.get("id") or ""), list(ans.get("choices") or []), str(ans.get("other") or ""))
     if why:
         raise SystemExit(f"brain: {why}")
 
@@ -131,8 +138,12 @@ def _existing(root: Path, ddr) -> dict | None:
 def cmd_record_ddr(args, root: Path) -> int:
     yaml = graph._yaml()
     if args.import_:
-        counts = records.import_ledger(root, ("ddr",), args.session or "", args.since or "")
-        print(f"imported {counts['ddr']} DDR(s) from {paths.ledger_dir()}")
+        from .. import nightmark
+        night = nightmark.refusal("brain record ddr --import")   # a captured decision may carry its answer
+        if night:
+            raise SystemExit(f"brain: {night}")
+        counts = records.import_ledger(root, ("ddr",), args.session or "", args.since or "", args.dry_run)
+        print(f"{_imported(args)} {counts['ddr']} DDR(s) from {paths.ledger_dir()}")
         return 0
     now = args.at or _now()
     if args.id:  # stamp an existing DDR: answer, read, applied, archived
@@ -157,8 +168,10 @@ def cmd_record_ddr(args, root: Path) -> int:
         if args.archive:
             ddr["archived"] = {"at": now, "session": args.session or "unknown"}
             ddr["status"] = "archived"
-        out = records.write(root, "ddr", ddr, replace=True)
-        print(f"updated {out.relative_to(root).as_posix()} ({ddr['status']})")
+        out = records.write(root, "ddr", ddr, replace=True, dry_run=args.dry_run)
+        name = out.relative_to(root).as_posix()
+        print(f"dry run: {name} would be {ddr['status']}, nothing written" if args.dry_run else
+              f"updated {name} ({ddr['status']})")
         return 0
     if args.file:
         ddr = yaml.safe_load(Path(args.file).read_text(encoding="utf-8"))
@@ -166,7 +179,7 @@ def cmd_record_ddr(args, root: Path) -> int:
         if not (args.title and args.question and args.option):
             raise SystemExit("brain: a new DDR needs --title, --question and 2 to 4 --option (recommended first)")
         options = [_parse_option(o) for o in args.option]
-        ddr = {"v": 1, "id": f"ddr-{now[:10]}-{actions.slug(args.slug or args.title, 48)}", "title": args.title,
+        ddr = {"v": 1, "id": queue.ddr_id(now, slug=args.slug or "", title=args.title, scope=queue.id_scope(_project(args, root), root, projects.load(root))), "title": args.title,
                "question": args.question}
         if args.context:
             ddr["context"] = args.context

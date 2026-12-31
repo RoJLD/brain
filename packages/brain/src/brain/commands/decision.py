@@ -6,7 +6,8 @@ import json
 import sys
 from pathlib import Path
 
-from .. import answerapply, answers, batch, config, decisions, defaults, graph, notes, notify, records, skew
+from .. import answerapply, answers, batch, config, decisions, defaults, graph, nightmark, notes, notify, projects
+from .. import queue, records, skew
 from ._common import (
     _notify_project,
     _now,
@@ -323,7 +324,8 @@ def cmd_decision(args, root: Path) -> int:
                 blocking=args.blocking, due=args.due or "", recommend=args.recommend or "", items=args.item,
                 specs=args.spec, adrs=args.adr, project=_project(args, root).name, session=args.session or "",
                 slug=args.slug or "", dry_run=args.dry_run, low_stakes=args.low_stakes, rules=args.rule,
-                notes=args.note, touches=touches)
+                notes=args.note, touches=touches,
+                scope=queue.id_scope(_project(args, root), root, projects.load(root)))
             if out is None:
                 print(records._dump_yaml(ddr), end="")
                 if args.blocking and not args.no_notify:
@@ -342,6 +344,8 @@ def cmd_decision(args, root: Path) -> int:
                       f"{ddr['default']['after']} unless {config.name_of()} answers (brain decision defaulted)")
             if args.blocking and not args.no_notify:
                 print("\n".join(notify.decision(_notify_project(args, root), ddr)))
+        elif sub == "answer" and not args.dry_run and nightmark.refusal("brain decision answer"):
+            raise decisions.QueueError(nightmark.refusal("brain decision answer"))
         elif sub == "answer" and args.captured:
             return cmd_answer_captured(args, root)
         elif sub == "defaulted":

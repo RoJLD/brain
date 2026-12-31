@@ -20,15 +20,13 @@ import traceback
 from datetime import date
 from pathlib import Path
 
-from . import notes
-
 GENERATED_PREFIX = "_generated_"
 # the decision premises (the decisions layer v2, research_graph.premises): they do not take a node pair's one edge
 PREMISE_EDGES = ("rests_on", "revisit_when", "affects")
 NODE_KEYS = ("id", "type", "status", "title", "level", "repo", "anchor", "props")
 _PLAIN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-/]*$")
 _RESERVED = {"true", "false", "yes", "no", "on", "off", "null", "y", "n"}
-_NODE_START_RE = re.compile(r"^- \{id:\s*([^,\s}]+)")
+_NODE_START_RE = re.compile(r"""^- \{id:\s*(?:"([^"\\]+)"|'([^']+)'|([^,\s}"']+))""")   # quoted: a CodeRef's
 _EMPTY_FLOW_RE = re.compile(r"(?m)^\[\][ \t]*\n?")
 
 
@@ -55,13 +53,14 @@ def _yaml():
     return yaml
 
 
-def load_yaml(text: str):
+def load_yaml(text: str, bad_dates_as_text: bool = False):
     """The data of a YAML text, through libyaml when PyYAML has it (research_graph.yamlio: the one helper of every
-    load, wi-brain-yaml-fast-load)."""
+    load, wi-brain-yaml-fast-load); ``bad_dates_as_text``: a date that does not exist is its text, not an error."""
     _yaml()
     from research_graph import yamlio
 
-    return yamlio.loads(text)
+    # the argument only when asked: a research_graph older than the engine lacks it, and still loads
+    return yamlio.loads(text, True) if bad_dates_as_text else yamlio.loads(text)
 
 
 def load_yaml_file(path: Path):
@@ -73,12 +72,96 @@ def load_yaml_file(path: Path):
     return yamlio.load(path)
 
 
+def unreadable() -> tuple[type[BaseException], ...]:
+    """What :func:`load_yaml_file` raises for a file that does not load: not there or locked, not UTF-8, not YAML, an
+    impossible date or a tag that does not hold (``!!bool x``, ``!!timestamp x``), nested without end."""
+    return (OSError, ValueError, LookupError, TypeError, AttributeError, OverflowError, RecursionError,
+            _yaml().YAMLError)
+
+
 def load_yaml_all(text: str) -> list:
     """The documents of a multi-document YAML text, through libyaml."""
     y = _yaml()
     from research_graph import yamlio
 
     return list(y.load_all(text, Loader=yamlio.LOADER))
+
+
+class Written(float):
+    """A number with a point, and the text its file writes it by: the version 24.10 is not 24.1."""
+    written = ""
+
+
+class WrittenInt(int):
+    """A whole number, and the text its file writes it by: 010 is not 8, nor 24:04 1444."""
+    written = ""
+
+
+def load_yaml_written(text: str):
+    """The data of a YAML text as :func:`load_yaml` gives it, but as the file writes it where YAML would read more
+    into it: a number keeps its text (:class:`Written`, :class:`WrittenInt`), and a key is its text (``no``, ``~`` and
+    ``24.10`` are names, not a boolean, nothing and 24.1)."""
+    y = _yaml()
+    from research_graph import yamlio
+    text_tag, merge_tag = "tag:yaml.org,2002:str", "tag:yaml.org,2002:merge"
+
+    class Loader(yamlio.LOADER):
+        def flatten_mapping(self, node):
+            """The merges, resolved here and not by PyYAML, whose versions differ (6.0.4 lets the last of a list win,
+            6.0.5 reads one ``<<`` of two): the mapping's own keys win, then the first of a list, as YAML says, and
+            the later of two ``<<``."""
+            merges = [v for k, v in node.value if k.tag == merge_tag]
+            if merges:
+                own, kept = [(k, v) for k, v in node.value if k.tag != merge_tag], {}
+                node.value = own   # before the others are read: a mapping may merge itself
+                every = [x for v in reversed(merges) for x in (v.value if isinstance(v, y.SequenceNode) else [v])]
+                for one in reversed(every):   # the one that wins is written last
+                    if not isinstance(one, y.MappingNode):
+                        raise y.constructor.ConstructorError("while constructing a mapping", node.start_mark,
+                                                             f"expected a mapping for merging, but found {one.id}",
+                                                             one.start_mark)
+                    self.flatten_mapping(one)
+                    kept.update({k.value if isinstance(k, y.ScalarNode) else id(k): (k, v) for k, v in one.value})
+                node.value = [*kept.values(), *own]
+            super().flatten_mapping(node)
+
+        def construct_mapping(self, node, deep=False):
+            if isinstance(node, y.MappingNode):
+                self.flatten_mapping(node)   # the merges first: << is no name
+                node.value = [(y.ScalarNode(text_tag, k.value, k.start_mark, k.end_mark)
+                               if isinstance(k, y.ScalarNode) else k, v) for k, v in node.value]
+            return super().construct_mapping(node, deep=deep)
+
+    def keep(kind, read):
+        def number(loader, node):
+            out = kind(getattr(loader, read)(node))
+            out.written = node.value
+            return out
+        return number
+    Loader.add_constructor("tag:yaml.org,2002:float", keep(Written, "construct_yaml_float"))
+    Loader.add_constructor("tag:yaml.org,2002:int", keep(WrittenInt, "construct_yaml_int"))
+    return y.load(text, Loader=Loader)
+
+
+def repeated_keys(text: str) -> list[str]:
+    """The keys a YAML text writes twice in one mapping, quoted or not, each with its path (``shop.parent``): a load
+    keeps the last one in silence, or the readers, who take a key's text, do (7 and '7')."""
+    y = _yaml()
+    from research_graph import yamlio
+
+    out, seen, todo = [], set(), [(y.compose(text, Loader=yamlio.LOADER), "")]
+    while todo:
+        node, at = todo.pop()
+        if id(node) in seen:   # an alias
+            continue
+        seen.add(id(node))
+        if isinstance(node, y.SequenceNode):
+            todo += [(v, at) for v in node.value]
+        elif isinstance(node, y.MappingNode):
+            keys = [k.value for k, _ in node.value if isinstance(k, y.ScalarNode)]   # as written: 7 and '7' are one
+            out += [f"{at}{k}" for k in dict.fromkeys(keys) if keys.count(k) > 1 and k != "<<"]
+            todo += [(v, f"{at}{k.value if isinstance(k, y.ScalarNode) else '?'}.") for k, v in node.value]
+    return sorted(out)
 
 
 def fmt(value) -> str:
@@ -136,6 +219,16 @@ def load_yaml_list(path: Path) -> list:
     return data if isinstance(data, list) else []
 
 
+def listing(folder: Path, pattern: str) -> list[Path]:
+    """``sorted(folder.glob(pattern))``, a folder that cannot be listed noted, so that no snapshot keeps what was built
+    without it (research_graph.snapshots.listing)."""
+    try:
+        from research_graph.snapshots import listing as listed
+    except ImportError:   # a pinned research-graph older than this engine
+        return sorted(folder.glob(pattern))
+    return listed(folder, pattern)
+
+
 def load_schema(store: Path) -> dict:
     return load_yaml_file(store / "schema.yaml") or {}
 
@@ -184,7 +277,7 @@ def _block(lines: list[str], nid: str) -> tuple[int, int]:
     """Line span [start, end) of a node's block: its ``- {id: <nid>`` line and the indented lines after it."""
     for i, line in enumerate(lines):
         m = _NODE_START_RE.match(line)
-        if m and m.group(1) == nid:
+        if m and next(g for g in m.groups() if g) == nid:
             j = i + 1
             while j < len(lines) and lines[j].startswith(" ") and lines[j].strip():
                 j += 1
@@ -193,6 +286,7 @@ def _block(lines: list[str], nid: str) -> tuple[int, int]:
 
 
 def _read(path: Path) -> tuple[str, str]:
+    from . import notes   # here, not at the top: a guard hook reads graphs on every call and writes none
     return notes.read(path) if path.exists() else ("", "\n")
 
 
@@ -212,6 +306,7 @@ def _write_checked(path: Path, text: str, expect: list, nl: str = "\n") -> None:
         got = []
     if got != expect:
         raise GraphError(f"{path}: the edit would change more than the target node; nothing written")
+    from . import notes
     notes.write(path, text, nl)
 
 

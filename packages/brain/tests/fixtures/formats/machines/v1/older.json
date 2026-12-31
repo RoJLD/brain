@@ -1,0 +1,18 @@
+{
+ "v": 1,
+ "format": "machines/v1",
+ "providers": [
+  {"id": "orchard", "project": "lab", "state": "pinned", "reason": "", "pinned": {"ref": "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "committed": "2026-12-16T18:00:00Z", "at": "2026-12-17T09:00:00Z"}, "machines": 2, "dropped": {"model": 1}},
+  {"id": "cellar", "project": "cellar", "state": "unpinned", "reason": "not pinned on this machine: brain machines pin cellar --from <a clone> --ref <commit>", "pinned": null, "machines": 0, "dropped": {}}
+ ],
+ "nodes": [
+  {"name": "pear", "provider": "orchard", "aliases": ["old-pear"], "family": "compute", "roles": ["worker"], "model": "Acme Orchard 5",
+   "inventory": {"cpu": {"model": "Acme Core 7", "cores": 16}, "memory": {"total_bytes": 34359738368}, "gpus": [{"vendor": "acme", "name": "A-900", "vram_bytes": 17179869184}], "platform": {"os": "linux", "distro": "ubuntu", "version": "24.04", "arch": "amd64"}},
+   "disks": [{"total_bytes": 1000000000000}], "lifecycle": "staging", "zone": "home",
+   "target": {"name": "pear-2", "when": "reinstall", "roles": ["control"], "platform": {"os": "linux", "distro": "debian", "version": "13", "arch": null}},
+   "remote": ["wake", "shutdown"]},
+  {"name": "fig", "provider": "orchard", "aliases": [], "family": null, "roles": [], "model": null,
+   "inventory": {"cpu": {"model": null, "cores": null}, "memory": {"total_bytes": null}, "gpus": [], "platform": {"os": null, "distro": null, "version": null, "arch": null}},
+   "disks": [], "lifecycle": null, "zone": null, "target": null, "remote": []}
+ ]
+}

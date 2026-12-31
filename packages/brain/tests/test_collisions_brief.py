@@ -65,6 +65,7 @@ def project(tmp_path, monkeypatch):
     (main / "notes" / "graph" / "edges" / "work.yaml").write_text(EDGES, encoding="utf-8")
     (main / "notes" / "journal.md").write_text("# Journal\n", encoding="utf-8")
     (main / ".gitattributes").write_text("notes/journal.md merge=brain\n", encoding="utf-8")
+    run_git(main, "config", "merge.brain.driver", "true")   # defined: its files are never a collision
     for f in ("src/app.py", "src/other.py", "docs/x.md"):
         (main / f).write_text("x\n", encoding="utf-8")
     run_git(main, "add", "-A")

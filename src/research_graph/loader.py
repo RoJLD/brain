@@ -137,7 +137,7 @@ def load_store(store_dir: str | Path, schema: Schema | None = None,
         if snapshots.active():
             store = Path(store_dir)
             ids = sorted(str(k) for k in (foreign or {}))
-            key = f"{os.path.normcase(os.path.abspath(store))}|networkx {nx.__version__}|{snapshots.digest(ids)}"
+            key = f"{os.path.normcase(os.path.abspath(store))}|{snapshots.digest(ids)}"
             code = [__file__, premises.__file__, sys.modules[Schema.__module__].__file__]
             return snapshots.cached("store", key, snapshots.store_sources(store),
                                     lambda: _load_store(store, None, foreign), _own_data,
@@ -181,6 +181,7 @@ def _own_data(g: nx.DiGraph) -> dict:
     others = [n for n, a in data["node"].items() if FOREIGN in a]
     data["node"] = {n: ({} if n in others else a) for n, a in data["node"].items()}
     data["foreign"] = others
+    data["networkx"] = nx.__version__   # here, not in the key: the key names the file a store now sealed must find
     return data
 
 
@@ -188,6 +189,8 @@ def _with_foreign(data: dict, foreign: Mapping) -> nx.DiGraph:
     """The graph of :func:`_own_data`'s snapshot, each other store's node given back its attributes from
     ``foreign``, as :func:`_add_edges` gives them."""
     from . import snapshots
+    if data.pop("networkx") != nx.__version__:
+        raise ValueError("written with another networkx")   # a miss: built again and written over
     others = data.pop("foreign")
     g = snapshots.graph_of(data)
     for nid in others:
@@ -198,6 +201,7 @@ def _with_foreign(data: dict, foreign: Mapping) -> nx.DiGraph:
 def _load_store(store: Path, schema: Schema | None, foreign: Mapping[str, Mapping | str] | None,
                 lenient: bool = False) -> nx.DiGraph:
     """:func:`load_store` (``lenient``: :func:`load_lenient`), always from the store's files."""
+    from . import snapshots
 
     structural: list[str] = []
     if schema is None and not (store / "schema.yaml").exists():
@@ -213,12 +217,12 @@ def _load_store(store: Path, schema: Schema | None, foreign: Mapping[str, Mappin
         schema = load_schema(store / "schema.yaml")
 
     raw_nodes: list = []
-    for nf in sorted((store / "nodes").glob("*.yaml")):
+    for nf in snapshots.listing(store / "nodes", "*.yaml"):
         raw_nodes.extend(_load_yaml_list(nf))
     raw_edges = _load_yaml_list(store / "edges.yaml")
     # Layer edges (work, data, risk, platform) live beside edges.yaml, which `sync` regenerates.
     if (store / "edges").is_dir():
-        for ef in sorted((store / "edges").glob("*.yaml")):
+        for ef in snapshots.listing(store / "edges", "*.yaml"):
             raw_edges.extend(_load_yaml_list(ef))
 
     errors: list[str] = []

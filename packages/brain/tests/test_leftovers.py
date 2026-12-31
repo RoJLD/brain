@@ -360,6 +360,16 @@ def test_a_coordinators_handover_note_written_by_the_command_is_read(lab, notes,
     assert "coordinator-2026-12-08-f.md:4 « the wave's retro »" in left, left
 
 
+def test_a_transcript_it_cannot_read_hides_no_hand_over_note(lab, notes, gate, brain_home, monkeypatch):
+    def locked(*a, **kw):
+        raise PermissionError("in use")
+    work(lab, K, prs=["MERGED"])
+    lab.note(host=K, text=f"From {K}\n## Left\n- the map's republish\n")
+    monkeypatch.setattr(leftovers.mmap, "mmap", locked)
+    decision, reason = hook(arc(lab, K))
+    assert decision == "deny" and "the map's republish" in reason, reason
+
+
 def test_ask_mode_names_what_the_archive_case_would_ask_too(lab, notes, gate):
     gate("ask")
     (notes / "lot.md").write_text("## Follow-up\n- the map\n", encoding="utf-8")
@@ -375,3 +385,132 @@ def test_a_note_it_cannot_read_refuses_nothing(lab, notes, gate, monkeypatch):
     work(lab, K, prs=["MERGED"])
     monkeypatch.setattr(leftovers, "MAX_NOTE_BYTES", 4)
     assert guards.archive_leftovers(arc(lab, K)) == ""
+
+
+# --- a point that names a pull request, merged or closed (wi-brain-archivable-after-merge) ---
+
+def test_the_pull_requests_a_point_names_are_read_from_its_raw_text(known):
+    n = note("## Left\n- acme/x#12: the review\n- [the page](https://github.com/acme/y/pull/7/files) and acme/x#12\n"
+             "- #9, brain #480, v1/x#y, issues https://github.com/acme/x/issues/3\n", known)
+    assert [p.prs for p in n.points] == [(("acme/x", "12"),), (("acme/x", "12"), ("acme/y", "7")), ()]
+    assert [p.kind for p in n.points] == ["unresolved"] * 3   # the check itself asks nobody: only the gate reads their state
+    assert "prs" not in leftovers.report([n])["notes"][0]["points"][0]   # leftovers/v1 as it was
+
+
+@pytest.fixture
+def states(monkeypatch):
+    """GitHub as the gate asks it: {(repo, number): state}, an unknown one answers nothing."""
+    seen = {}
+    monkeypatch.setattr(guards, "gh_exe", lambda: "fake-gh")
+    monkeypatch.setattr(guards, "gh_pr_state", lambda exe, repo, number, deadline: seen.get((repo, number), ""))
+    return seen
+
+
+@pytest.mark.parametrize("state,decision", [("MERGED", None), ("CLOSED", None), ("OPEN", "deny"), ("", "deny")])
+def test_a_point_that_names_only_a_pull_request_is_settled_once_it_is_done(lab, notes, gate, states, state, decision):
+    (notes / "lot.md").write_text("## Left\n- acme/x#12: waits for its merge\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states[("acme/x", "12")] = state
+    got, reason = hook(arc(lab, K))
+    assert (got == "deny") is (decision == "deny"), reason
+    if decision:
+        assert "leave 1 point(s) to no item" in reason and "lot.md:2" in reason, reason
+
+
+@pytest.mark.parametrize("point", [
+    "acme/x#12 and acme/x#13",                        # one of them is open
+    "acme/x#12, then wi-lab-no-such-item",            # an unknown id is an error, whatever it names beside
+    "wi-lab-ui-page props.nowhere, see acme/x#12",    # a prop it claims and that is not set
+    "now: merge acme/x#12",                           # a now point is ticked, never settled
+    "acme/x#12 merged; the map's republish by hand is still to do",
+    "acme/x#12: revoke the token it leaked",
+    "acme/x#12 merged, #13 still open",               # a bare number names no repo: nobody can ask for it
+    "acme/x#12 merged; https://github.com/acme/x/issues/77 to fix",
+    "[the page](https://github.com/acme/x/pull/12)",
+    "acme/x#12/revoke-the-token",                     # nothing glued to it is dropped unread
+    "https://github.com/acme/x/pull/12#then-the-docs",
+    "the map's republish",
+    "acme/x#12, still to be reviewed", "acme/x#12: à relire", "acme/x#12 waits for its review",   # a merge reads nothing
+    "acme/x#12, ready for a last relecture",
+    "acme/x#12 is closed, not merged: open a pull request for it", "acme/x#12 closed, a PR is still to open",
+    "acme/x#12 est fermée, la pull request est encore à fusionner", "acme/x#12 merged, and a draft PR is still open",
+    "acme/x#12 merged, CI not green yet", "acme/x#12 closed, to open", "acme/x#12 merged, draft PR still open",
+])
+def test_a_merged_pull_request_settles_nothing_else(lab, notes, gate, states, point):
+    (notes / "lot.md").write_text(f"## Left\n- {point}\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states.update({("acme/x", "12"): "MERGED", ("acme/x", "13"): "OPEN"})
+    assert hook(arc(lab, K))[0] == "deny"
+
+
+@pytest.mark.parametrize("point", [
+    "acme/x#12", "acme/x#12: open, waits for its merge", "PR acme/x#12 to merge", "acme/x#12, à fusionner",
+    "https://github.com/acme/x/pull/12/files, not merged yet", "https://github.com/acme/x/pull/12#issuecomment-7", "[acme/x#12](https://github.com/acme/x/pull/12)",
+])
+def test_a_point_may_say_where_its_pull_request_stands(lab, notes, gate, states, point):
+    (notes / "lot.md").write_text(f"## Left\n- {point}\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states[("acme/x", "12")] = "MERGED"
+    assert passed(arc(lab, K))
+
+
+def test_a_points_pull_request_is_asked_within_the_gates_one_deadline(lab, notes, gate, monkeypatch):
+    """One answer per pull request and guard run, and the four seconds of the pull requests' check."""
+    asked_, ends = [], set()
+    monkeypatch.setattr(guards, "gh_exe", lambda: "fake-gh")
+    monkeypatch.setattr(guards, "gh_pr_state", lambda exe, repo, number, deadline: (
+        asked_.append((repo, number)), ends.add(deadline), "MERGED")[-1])
+    (notes / "lot.md").write_text("## Left\n- acme/x#10\n- acme/x#12\n- acme/x#12: merged\n", encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["OPEN"])   # acme/x#10, which the archive case asks too
+    assert hook(arc(lab, K))[0] == "ask"
+    assert sorted(asked_) == [("acme/x", "10"), ("acme/x", "12")] and len(ends) == 1
+
+
+@pytest.mark.parametrize("text,settled", [
+    ("## Left\n### Republish the map once merged\n- acme/x#12\n", False),
+    ("## Left\n- acme/x#12\n### Then republish the map\n", False),
+    ("## Left\n- acme/x#12\n\n```bash\nbrain migrate --apply\n```\n", False),
+    ("## Left\n- acme/x#12\n  ~~~\n  revoke the token\n  ~~~\n", False),
+    ("## Left\n```\nrevoke the token\n```\n- acme/x#12\n", False),
+    ("## Left: the map to republish\n- acme/x#12\n", False),
+    ("## Left\n- acme/x#12\n\n```brain migrate --apply```\n", False),
+    ("## Left\n- acme/x#12\n~~~ revoke the token\n~~~\n", False),
+    ("## Left\n- acme/x#12\n```bash title=\"revoke the token\"\n```\n", False),
+    ("## Left\n- acme/x#12\n\n````md\n```bash\n# revoke the token\ngh secret delete T\n```\n````\n", False),
+    ("## Left\n- acme/x#12\n\n## Not done\n```bash\nbrain migrate --apply\n```\n", False),
+    ("## Left\n- acme/x#12\n```\n``` revoke the token\n", False),
+    ("## Left\n### Pull requests to open\n- acme/x#12\n", False),
+    ("## Left\n### Pull requests\n- PR acme/x#12, not merged yet\n", True),
+    ("## Left\n```bash\n```\n- acme/x#12\n", True),
+    ("## Left\n```\n```\n- acme/x#12\n", True),
+    ("## Left\n- acme/x#12\n## How it works\n```\nbrain migrate --apply\n```\n", True),
+    ("## How it works\n```\nbrain migrate --apply\n```\n## Left\n- acme/x#12\n", True),
+])
+def test_what_stands_beside_a_pull_request_in_its_section_is_left_too(lab, notes, gate, states, text, settled):
+    """A sub-heading, a fenced block and the heading's own words are no point: a pull request merged settles its point
+    only when the section says nothing else."""
+    (notes / "lot.md").write_text(text, encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states[("acme/x", "12")] = "MERGED"
+    decision, reason = hook(arc(lab, K))
+    assert (decision == "deny") is not settled, reason
+
+
+@pytest.mark.parametrize("text", [
+    "## Left\n### acme/x#14, not merged yet\n- waits for acme/x#12\n",
+    "## Left: acme/x#14 waits for\n- acme/x#12\n",
+    "## Left\n- acme/x#12 to merge\n```\nhttps://github.com/acme/x/pull/14\n```\n",
+])
+def test_a_pull_request_named_beside_the_point_is_asked_too(lab, notes, gate, states, text):
+    (notes / "lot.md").write_text(text, encoding="utf-8")
+    written(lab, K, notes / "lot.md")
+    work(lab, K, prs=["MERGED"])
+    states.update({("acme/x", "12"): "MERGED", ("acme/x", "14"): "OPEN"})
+    assert hook(arc(lab, K))[0] == "deny"
+    states[("acme/x", "14")] = "MERGED"
+    assert passed(arc(lab, K))

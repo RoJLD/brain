@@ -214,3 +214,100 @@ def test_the_guide_names_uv_and_takes_no_python_by_the_launchers_default():
     guide = GUIDE.read_text(encoding="utf-8")
     need = guide[guide.index("### 1. What you need"):guide.index("### 2. The brain command")]
     assert "uv python install" in need and "py -3 " not in guide
+
+
+# --- what the PowerShell scripts of this repo are written with ---
+
+def _powershell_faults(raw: bytes) -> list[str]:
+    """What Windows PowerShell 5.1 reads or does otherwise than the script says, by line: a character past ASCII in a
+    file with no byte order mark (read in the ANSI code page), a .NET file call on a relative path (it resolves
+    against the process's folder, not the shell's), a ConvertTo-Json with no -Depth (it cuts at 2, with a warning)."""
+    bom, text, out = raw.startswith(b"\xef\xbb\xbf"), raw.decode("utf-8-sig"), []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not bom and not line.isascii():
+            out.append(f"{n}: not ASCII, and the file has no byte order mark")
+        code = "" if line.lstrip().startswith("#") else line
+        if re.search(r"\[(?:System\.)?IO\.(?:File|Directory)\]::\w+\(\s*['\"](?![A-Za-z]:|[\\/$])", code, re.I):
+            out.append(f"{n}: a .NET file call on a relative path")
+        if any("-depth" not in call.lower() for call in re.findall(r"ConvertTo-Json[^|;)}]*", code, re.I)):
+            out.append(f"{n}: ConvertTo-Json without -Depth")
+    return out
+
+
+@pytest.mark.parametrize("line, fault", [
+    ("Write-Host 'd\u00e9j\u00e0'", "not ASCII"),   # what \\u00e9 in an edit becomes
+    ("$t = [IO.File]::ReadAllText('notes\\x.md')", "relative path"),
+    ('[System.IO.File]::WriteAllText("out.json", $t)', "relative path"),
+    ("$d | ConvertTo-Json | Set-Content $f", "without -Depth")])
+def test_a_powershell_fault_is_found(line, fault):
+    assert [fault in f for f in _powershell_faults(line.encode("utf-8"))] == [True]
+
+
+def test_a_sound_powershell_line_has_no_fault():
+    assert _powershell_faults("\ufeffWrite-Host 'd\u00e9j\u00e0'".encode("utf-8")) == []
+    for line in ("[IO.File]::ReadAllText($path)", "[IO.File]::ReadAllText('C:\\x.md')",
+                 '[IO.File]::ReadAllText("$root\\x.md")', "[IO.File]::Move((Join-Path $d 'a'), $b)",
+                 "$t = ($data | ConvertTo-Json -Depth 32)", "# ConvertTo-Json cuts what is deep"):
+        assert _powershell_faults(line.encode("utf-8")) == [], line
+
+
+def test_the_powershell_scripts_have_none_of_these_faults():
+    """Lessons les-brain-edit-unicode-escape-ps1, les-brain-dotnet-relative-path and
+    les-brain-convertto-json-depth-truncates: none of the three stops a script, so only its reader sees them."""
+    scripts = [f for f in ROOT.rglob("*.ps1") if not {".git", ".venv", "node_modules"} & set(f.parts)]
+    assert INSTALLER in scripts
+    found = {f.relative_to(ROOT).as_posix(): faults for f in scripts if (faults := _powershell_faults(f.read_bytes()))}
+    assert not found
+
+
+# --- an install cut before its end (wi-brain-installer-cut-venv) ---
+def venv(tmp_path: Path, **packages: bool) -> Path:
+    """The brain's venv with these packages, each whole (its RECORD written) or half written."""
+    home = tmp_path / "brain-home" / "venv"
+    exe = home / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    site = home / ("Lib/site-packages" if WINDOWS else "lib/python3.12/site-packages")
+    site.mkdir(parents=True)
+    for name, whole in packages.items():
+        info = site / f"{name}-1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Name: {name}\n", encoding="utf-8")
+        if whole:
+            (info / "RECORD").write_text("", encoding="utf-8")
+    return home
+
+
+@needs_ps
+@pytest.mark.parametrize("packages", [{}, {"pip": False}, {"pip": True, "pyyaml": False},
+                                      {"pip": True, "brain": False}])
+def test_a_venv_left_by_a_cut_install_is_rebuilt(tmp_path, packages):
+    """It has its python, so it was taken as good, and pip failed at every later run."""
+    home = venv(tmp_path, **packages)
+    exe = python(tmp_path / "bin", "3.12.3")
+    r = plan(tmp_path, path=(tmp_path / "bin",))
+    assert r.returncode == 0, flat(r)
+    line = next(x for x in r.stdout.splitlines() if x.startswith("rebuild  venv"))
+    assert str(home) in line and str(exe) in line, line
+    assert "same     venv" not in r.stdout and (home / "bin" / "python").exists() is not WINDOWS   # a plan: as it was
+
+
+@needs_ps
+@pytest.mark.parametrize("packages", [{"pip": True}, {"pip": True, "pyyaml": True}, {"brain": True},
+                                      {"pip": True, "brain": True, "textual": False}])
+def test_a_venv_whole_or_holding_the_engine_is_kept(tmp_path, packages):
+    venv(tmp_path, **packages)
+    python(tmp_path / "bin", "3.12.3")
+    r = plan(tmp_path, path=(tmp_path / "bin",))
+    assert "same     venv" in r.stdout and "rebuild " not in r.stdout, flat(r)
+
+
+@needs_ps
+@pytest.mark.skipif(WINDOWS, reason="a link needs a right there")
+def test_a_venv_that_is_a_link_is_never_rebuilt(tmp_path):
+    home = venv(tmp_path)
+    home.rename(tmp_path / "slot")
+    home.symlink_to(tmp_path / "slot", target_is_directory=True)
+    python(tmp_path / "bin", "3.12.3")
+    r = plan(tmp_path, path=(tmp_path / "bin",))
+    assert "same     venv" in r.stdout and "rebuild " not in r.stdout, flat(r)

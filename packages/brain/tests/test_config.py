@@ -174,3 +174,15 @@ def test_check_all_reports_a_broken_config(tmp_path, monkeypatch, capsys):
     root = _brain(tmp_path, monkeypatch, {"v": 1, "identity": {"owner": "Bob"}})
     assert cli.check_registry(root, list(projects.load(root).values())) == 1
     assert "identity.owner 'Bob'" in capsys.readouterr().out
+
+
+def test_a_key_written_twice_is_noted_in_read_mode_and_refused_in_strict(tmp_path, monkeypatch, capsys):
+    root = _brain(tmp_path, monkeypatch, '{"v": 1, "identity": {"owner": "Bob", "owner": "Ada"}, "memory": "a", "v": 1}')
+    (root / "a").mkdir()
+    said = [f"config.json: the key '{k}' is written twice: only the last one is read" for k in ("owner", "v")]
+    monkeypatch.setenv("BRAIN_STRICT", "1")
+    assert config.check(root) == said and config.load(root).data["identity"] == {"owner": "Ada"}
+    monkeypatch.setenv("BRAIN_STRICT", "0")
+    notes = []
+    assert config.check_config(config.load(root), notes) == []
+    assert notes == [f"{s} (a note here; strict in CI)" for s in said]

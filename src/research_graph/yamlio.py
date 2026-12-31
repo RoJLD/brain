@@ -55,9 +55,24 @@ disk_stats = {"hits": 0, "writes": 0}   # the disk entries read and written (dis
 _disk: list[tuple[str, Callable[[str], bool]]] = []
 
 
-def loads(text: str):
-    """The data of a YAML text (libyaml when available)."""
-    return yaml.load(text, Loader=LOADER)
+class _DatesAsText(LOADER):
+    """The loader, a date that does not exist (``2026-02-30``) read as its text."""
+
+
+def _date_or_text(loader, node):
+    try:
+        return loader.construct_yaml_timestamp(node)
+    except ValueError:
+        return loader.construct_scalar(node)
+
+
+_DatesAsText.add_constructor("tag:yaml.org,2002:timestamp", _date_or_text)   # its own table: LOADER's is copied
+
+
+def loads(text: str, bad_dates_as_text: bool = False):
+    """The data of a YAML text (libyaml when available). A date that does not exist raises ValueError, or with
+    ``bad_dates_as_text`` is its text (brain merge-check compares two sides, and refuses neither for it)."""
+    return yaml.load(text, Loader=_DatesAsText if bad_dates_as_text else LOADER)
 
 
 def _on() -> bool:

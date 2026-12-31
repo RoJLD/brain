@@ -62,7 +62,7 @@ unless `--force`; a failed fetch may be tried again at once. Nothing installs a 
 schedule is the owner's decision (a scheduled task is one).
 
 **The egress guard** sees each call before it leaves: the URL is judged as a `WebFetch` of it (brain.egress, when
-`guards.egress.on`), so a URL that carries the brain's private content (a secret, a private id, a passage of the
+`guards.egress.on`, or while config.json cannot be read), so a URL that carries the brain's private content (a secret, a private id, a passage of the
 rules) to a host the owner did not list is skipped with the guard's reason. **The network helper** (brain.net) runs
 each call under its service's breaker (`gh:api`, `http:<host>`): a source down or slow costs one timeout per window,
 said in one line, and the other signals go on.

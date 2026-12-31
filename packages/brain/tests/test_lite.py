@@ -84,7 +84,7 @@ def _shims(folder: Path, marks: Path) -> None:
     for name in HIDDEN:
         if os.name == "nt":
             (folder / f"{name}.cmd").write_text(f"@echo off\r\necho {name} %*>>\"{marks}\"\r\nexit /b 1\r\n",
-                                                encoding="utf-8")
+                                                encoding="utf-8", newline="")
         else:
             f = folder / name
             f.write_text(f"#!/bin/sh\necho {name} \"$*\" >> '{marks}'\nexit 1\n", encoding="utf-8")

@@ -209,7 +209,8 @@ brain test --changed --slot-wait 600    # wait 10 minutes at most for the worker
   would not let it delete the file.
 - **No queue**: takers poll; a large ask (at least half of `-n 12` free) can lose to small ones until its wait ends.
 - **Who takes**: `brain test`; `brain gate` and `brain ship` through it (their tests step runs `brain test`), and
-  `brain ship`'s full suite every N one worker itself. A pytest started by hand takes nothing.
+  `brain ship`'s full suite every N takes its own (half the logical processors, 8 at most). A pytest
+  started by hand takes nothing.
 - **Fails open**: a pool that cannot be used (BRAIN_HOME on a network share, a folder that cannot be written) runs the
   tests without a slot, said once.
 
@@ -231,6 +232,18 @@ brain test --changed --slot-wait 600    # wait 10 minutes at most for the worker
   glob; a glob that matches a file is never stale, whether or not that file has a finding to waive. The trend leaves
   it out of its past weeks: today's globs against a past week's tree would count a file added since as stale then,
   and its fix as a fall of the debt.
+- `screen.drawing` (info, on a touched sheet; ruleset 16; `brain.drawings`): a repo that describes its screens as files
+  (`screens/<screen>.screen.json`, a trial format, `v` 0) says in each sheet's `drawing` which picture the owner
+  validated (`views`, each an `image` of the repo and its `sha256`), what the screen has not taken from it (`gaps`,
+  `[]` when nothing) and the comparison (`compared`: `on`, `by`, `verdict` `proposed` or `accepted`, and per view the
+  `drawing`'s hash, the screen's `image` and `sha256`; `drawn`, `{path: sha256}`, the files that draw the screen as they
+  were then, hashed with LF line ends), or `{none: why}`. The check says what is missing: no drawing named, a picture
+  absent or not the one hashed, no list of gaps, no comparison, one a session proposed and nobody accepted, one the
+  drawing or the files that draw the screen have outlived. A screen not built (`written`, `missing`) is asked for its
+  pictures alone, one being redone (`redo`) for its gaps too. It is a signal: never counted as debt, never refused. It
+  does not judge the pictures, and the scout says it on a touched sheet alone: the full audit reads them all. A picture
+  kept in Git LFS is judged by the hash its pointer names, its content not fetched. A picture or a drawn file over
+  32 MiB, and a sheet over 1,048,576 characters or nested too deep, are said and not judged.
 - `feature.tests` (P2, never in the scout): a `have` or `partial` feature with code in the repo (a module or a
   script its CodeRefs name, whichever repo owns the feature; a data file is no code a test imports) that no test
   module of the repo is `tested_by`, by the links derived now.

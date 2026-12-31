@@ -4,6 +4,7 @@ refuses a push to main or master and a non-fast-forward push outside refs/claims
 that came from no pull request."""
 
 import json
+import os
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -110,6 +111,73 @@ def test_install_plans_writes_and_never_overwrites_another_hook(tmp_path, capsys
     got = json.loads(capsys.readouterr().out)
     assert got[0]["state"] == "foreign" and hook.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"
     assert prepush.plan(tmp_path / "nowhere").state == "error"
+
+
+@pytest.mark.parametrize("body", [b"#!/bin/sh\n# caf\xe9\nexit 0\n", b"\x7fELF\x02\x01\xff\xfe\x00"])
+def test_a_hook_that_is_no_utf_8_text_is_another_s_and_is_kept(clone, body):
+    hook = clone / ".git" / "hooks" / "pre-push"
+    hook.write_bytes(body)
+    assert prepush.plan(clone).state == "foreign" and prepush.install([clone], do_apply=True) == 1
+    assert hook.read_bytes() == body
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no execute bit")
+def test_the_brain_s_hook_that_git_would_not_run_is_written_again(clone):
+    hook = clone / ".git" / "hooks" / "pre-push"
+    hook.chmod(0o644)
+    assert prepush.plan(clone).state == "update"
+    assert prepush.install([clone], do_apply=True) == 0 and os.access(hook, os.X_OK) and prepush.plan(clone).state == "ok"
+
+
+def _link(hook: Path, target: Path) -> None:
+    hook.unlink(missing_ok=True)
+    try:
+        hook.symlink_to(target)
+    except OSError:
+        pytest.skip("no right to make a link here")
+
+
+@pytest.mark.parametrize("old", [prepush.HOOK + "# older\n", None], ids=["older", "broken"])
+def test_a_hook_that_is_a_link_is_never_written_through(clone, tmp_path, capsys, old):
+    """What it points to is outside the checkout: the owner's file, changed or made through the link."""
+    hook, target = clone / ".git" / "hooks" / "pre-push", tmp_path / "dotfiles-pre-push"
+    if old:
+        target.write_text(old, encoding="utf-8")
+    _link(hook, target)
+    assert prepush.plan(clone).state == "foreign" and prepush.install([clone], do_apply=True) == 1
+    said = capsys.readouterr().out      # why: not « is not the brain's », which an older one is
+    assert f"a link to {target}" in said and ("older" if old else "missing") in said and "not the brain's" not in said, said
+    assert hook.is_symlink() and (target.read_text(encoding="utf-8") == old if old else not target.exists())
+
+
+@pytest.mark.parametrize("given, shown", [
+    ("\\\\?\\C:\\dotfiles\\pre-push", "C:\\dotfiles\\pre-push"),
+    ("\\\\?\\UNC\\server\\share\\pre-push", "\\\\server\\share\\pre-push"),
+    ("\\\\server\\share\\pre-push", "\\\\server\\share\\pre-push"),
+    ("../dotfiles/pre-push", "../dotfiles/pre-push")])
+def test_where_a_link_leads_is_said_as_its_owner_writes_it(given, shown):
+    assert prepush._plain(given) == shown
+
+
+def test_a_link_to_the_brain_s_own_hook_is_fine(clone, tmp_path):
+    hook, target = clone / ".git" / "hooks" / "pre-push", tmp_path / "dotfiles-pre-push"
+    hook.replace(target)
+    _link(hook, target)
+    assert prepush.plan(clone).state == "ok"
+
+
+@pytest.mark.parametrize("inner", [".git/hooks", "elsewhere"])
+def test_a_git_before_2_31_does_not_name_a_folder_after_an_option(clone, monkeypatch, inner):
+    """It knows no --path-format and prints it back, then the path as it is, from the folder it was asked in."""
+    real = prepush._git
+
+    def older(repo, *args):
+        if "--path-format=absolute" not in args:
+            return real(repo, *args)
+        return subprocess.CompletedProcess(args, 0, f"--path-format=absolute\n{inner}\n", "")
+    monkeypatch.setattr(prepush, "_git", older)
+    p = prepush.plan(clone)
+    assert Path(p.file) == clone / inner / "pre-push" and p.state == ("ok" if inner == ".git/hooks" else "write")
 
 
 def test_install_honours_core_hookspath_and_reaches_worktrees(tmp_path):

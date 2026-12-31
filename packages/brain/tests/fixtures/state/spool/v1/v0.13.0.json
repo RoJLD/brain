@@ -1,0 +1,31 @@
+{
+ "files": {
+  "sessions/sessions-20260105T090000Z.tar.gz.age": {
+   "at": "2026-01-05T09:00:00Z",
+   "bytes": 2048,
+   "files": 3,
+   "kind": "snapshot",
+   "recipients": [
+    "aaaa1111bbbb2222",
+    "cccc3333dddd4444"
+   ],
+   "sent": "",
+   "seq": 1,
+   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+   "store": "sessions"
+  }
+ },
+ "last": {},
+ "stores": {
+  "sessions": {
+   "at": "2026-01-05T09:00:00Z",
+   "file": "sessions/sessions-20260105T090000Z.tar.gz.age",
+   "fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+   "recipients": [
+    "aaaa1111bbbb2222",
+    "cccc3333dddd4444"
+   ]
+  }
+ },
+ "v": 1
+}

@@ -96,7 +96,7 @@ def _argv() -> list[str]:
 
 
 def _env() -> dict:
-    return dict(proctree.unmarked(os.environ), **ENV)   # its node outlives the night's lot that starts it
+    return dict(proctree.outliving(os.environ), **ENV)   # its node outlives the night's lot that starts it
 
 
 def prefix(repo: str) -> str:

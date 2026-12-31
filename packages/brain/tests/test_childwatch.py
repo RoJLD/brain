@@ -241,6 +241,29 @@ def test_work_git_cannot_read_is_said_and_never_taken_for_none(tmp_path, monkeyp
     assert childwatch.git_work(str(wt)) == {}
 
 
+@pytest.mark.parametrize("where", [".", "wt"], ids=["the folder", "one above it"])
+def test_a_folder_that_cannot_be_entered_is_said_and_never_taken_for_no_work(tmp_path, where):
+    """git says nothing of it, and neither its .git nor the folder itself can be looked for from outside."""
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("a mode that shuts a folder to its owner")
+    folder = tmp_path / "wt" / "lot"
+    folder.mkdir(parents=True)
+    shut = folder if where == "." else tmp_path / "wt"
+    shut.chmod(0o000)
+    try:
+        assert childwatch.git_work(str(folder)) == {"error": f"{folder} cannot be entered: permission denied"}
+    finally:
+        shut.chmod(0o755)
+    assert childwatch.git_work(str(folder)) == {} == childwatch.git_work(str(tmp_path / "gone"))
+
+
+def test_a_folder_that_refuses_its_look_is_said_on_every_system(tmp_path, monkeypatch):
+    def refused(self, **_kw):
+        raise PermissionError(13, "Permission denied", str(self))
+    monkeypatch.setattr(childwatch.Path, "stat", refused)
+    assert "permission denied" in childwatch.git_work(str(tmp_path))["error"]
+
+
 def test_a_repo_whose_path_holds_a_space_is_read(tmp_path):
     (tmp_path / "my repos").mkdir()
     wt = _worktree(tmp_path / "my repos", dirty=True)
@@ -369,3 +392,24 @@ def test_of_project_carries_the_child_rows_for_the_brains_own_project(tmp_path, 
     assert [a.key for a in got if a.source == "child"] == [f"child:{CHILD}"]
     assert not [a for a in alerts.of_project(other, child_rows=rows, probe_rows=[]) if a.source == "child"]
     assert sessions.short(CHILD) in childwatch.describe(rows[0])
+
+
+def test_a_successors_resume_line_names_the_children_its_archived_predecessors_left(tmp_path, brain_home, monkeypatch):
+    _ledger_child(tmp_path, brain_home, MID_TURN, 5)
+    me, old = "local_99999999-9999-4999-8999-999999999999", "local_88888888-8888-4888-8888-888888888888"
+    real = sessions.load()
+
+    def tree(**up):
+        t = sessions.Tree({h: {"host_id": h, "session": h[6:14], **n} for h, n in {
+            old: {"name": "coordinator-a1", "archived": True},
+            PARENT: {"name": "coordinator-a2", "parent": old, "detached": True, "archived": True, **up},
+            me: {"name": "coordinator-a3", "parent": PARENT, "detached": True}}.items()}, {}, None, {})
+        t.nodes[CHILD] = {**real.nodes[CHILD], "parent_key": PARENT}
+        monkeypatch.setattr(sessions, "load", lambda now=None: t)
+        return t
+    assert childwatch._relieved(tree(), {me}) == {PARENT, old}
+    assert childwatch.resume_line({"host_id": me}).startswith("Stalled children (1): child lot-x")
+    assert childwatch._relieved(tree(archived=False), {me}) == set()   # still at work: its children are its own
+    assert childwatch.resume_line({"host_id": me}) == ""
+    assert childwatch._relieved(tree(name="lot-y"), {me}) == set()     # started by a lot: no succession
+    assert childwatch._relieved(tree(), {CHILD}) == set()              # a lot is not given its siblings

@@ -8,8 +8,9 @@ from pathlib import Path
 
 from conftest import run_git
 from test_audit import README, _found, _measure
+from test_inventory import mem
 
-from brain import config, moves, projects
+from brain import audit, config, moves, projects
 from brain.commands._stores import _moved_names, check_registry
 
 TABLE = {"D:/work/old-notes": {"to": "D:/work/notes", "date": "2026-11-20", "note": "the folder rename"},
@@ -56,6 +57,21 @@ def test_doc_dead_ref_flags_an_old_prefix_with_its_new_one(monkeypatch):
     f = next(f for f in res["repos"][0]["findings"] if f["unit"] == "README.md#plugins/kit/engine/cli.py")
     assert f["why"].startswith("README.md:") and f["fix"] == "write packages/brain/src/brain/cli.py"
     assert not any(u.startswith("docs/x.md#") for _, u in found)
+
+
+def test_an_old_prefix_in_a_declared_decision_log_is_history(monkeypatch):
+    """wi-brain-scout-dead-ref-append-only: an entry cannot be told to write the new prefix; a page can."""
+    t = _table()
+    monkeypatch.setattr(moves, "table", lambda cfg=None: t)
+    line = "Run plugins/kit/engine/cli.py.\n"
+    p = projects.Project("demo", Path("/m/lab"), [], decision_logs=[Path("/m/lab/docs/decisions.md")])
+    res = audit.measure(p, [projects.Repo("lab", Path("/m/lab"))], {"lab": mem(
+        {"README.md": README, "docs/decisions.md": f"## 2026-01-02 — It\n\n{line}", "docs/x.md": line,
+         "src/lab/__init__.py": ""}, "lab")})
+    found = _found(res, "lab", info=True)
+    assert found[("doc.dead-ref", "docs/decisions.md#plugins/kit/engine/cli.py")] == "info"
+    assert found[("doc.dead-ref", "docs/x.md#plugins/kit/engine/cli.py")] == "P0"
+    assert res["repos"][0]["counts"]["P0"] == 1
 
 
 def test_brain_check_flags_the_brains_instructions_memory_skills_and_scripts(tmp_path, monkeypatch, capsys):

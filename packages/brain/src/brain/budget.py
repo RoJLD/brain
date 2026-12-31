@@ -52,8 +52,10 @@ it to remind a master past 80 % that calls start_session (brain.governor; ST-4: 
 
 Cost: ``budget.sh`` compares the transcript's mtime with ``<BRAIN_HOME>/budget/<session>.mark`` in bash builtins and
 starts no Python while the mark is newer. Python sets the mark's mtime in the future: the next check is due in
-``CHECK_S`` seconds (sooner as the budget nears), never again once every notice is given, every ``IDLE_S`` when
-there is nothing to watch (an estimate recorded later is then found). Each run reads only the transcript's new bytes
+``CHECK_S`` seconds (sooner as the budget nears), and at the latest in brain.tempfull.LOOK_S, whatever is left to
+watch, since the same hook looks at the disks (brain.tempfull). What a look finds due at a subagent's call waits for the
+main thread: ``<session>.due`` is there until then, and once the mark is past, bash starts Python for the main
+thread's call alone. Each run reads only the transcript's new bytes
 (``<session>.json`` keeps the offsets, the context, the cost and the notices given); marks older than ``KEEP_DAYS``
 are pruned. ``<session>.json`` is written by this Python only (bash reads the mark), through brain.stateio: a backup
 beside it, an atomic write (~10 ms, once per check, not per tool call); one a newer brain wrote is left to it and its
@@ -80,7 +82,7 @@ CHILD_MIN, CHILD_MAX = 4_000, 120_000
 _START_RE = re.compile(r"__start_session$")
 CHECK_S = ((50, 120), (75, 30), (101, 10))  # (below this percent of a budget, the next check in seconds)
 IDLE_S = 1800  # nothing to watch: look again (an estimate recorded since) this often
-DONE_S = 10 * 365 * 86400  # every notice given: never again
+DONE_S = 10 * 365 * 86400  # every notice given: nothing left to watch (the mark: LOOK_S)
 KEEP_DAYS = 14
 # The .mark's last line (wi-brain-hook-contracts): its format, which budget.sh trusts; a line 1 reader (bash before
 # 0.3.2) still reads the transcript there.
@@ -147,9 +149,8 @@ def _prune(keep_days: int = KEEP_DAYS) -> None:
                 kin = e.name.endswith((".json" + stateio.BACKUP, ".json" + stateio.SIDECAR))
                 if (own or kin or ".json" + stateio.ASIDE in e.name) and e.stat().st_mtime < limit:
                     os.remove(e.path)
-                    mark = Path(e.path).with_suffix(".mark")
-                    if own and mark.exists():
-                        os.remove(mark)
+                    for kin_of in (".mark", ".due") if own else ():
+                        Path(e.path).with_suffix(kin_of).unlink(missing_ok=True)
     except OSError:
         pass
 
@@ -324,7 +325,7 @@ def children(state: dict) -> list[dict]:
         sid = n.get("session") or ""
         out.append({"host_id": n.get("host_id") or "", "session": sid, "name": n.get("name") or "",
                     "title": n.get("title") or "", "source": n.get("source") or "",
-                    "live": sessions.alive(n, ends), "ended": ends.get(sid, "")})
+                    "live": tree.is_open(k), "ended": ends.get(sid, "")})
         state.setdefault("kids", {}).setdefault(n.get("host_id") or n.get("session") or k, state.get("ctx", 0))
     return out
 
@@ -525,6 +526,16 @@ def master_summary(state: dict) -> dict | None:
             "host_id": state.get("host_id") or "", "at": time.time()}
 
 
+def _lot(state: dict) -> bool:
+    """Whether a session with children is an ordinary lot that started one, not a coordinator: another session started
+    it, and neither its name nor its title says coordinator (brain.guards). False where the app's file of it is not on
+    this machine: nothing says which it is there."""
+    from . import guards, sessions
+
+    me = sessions.app_meta(state.get("host_id") or "") if state.get("host_id") else {}
+    return bool(me.get("parent")) and not guards._coordinator(me, titles=True)
+
+
 def _watch_master(state: dict, data: dict, legacy: bool) -> None:
     """A master's children (``state["_children"]``, for this check only) and budget: its app id from the
     environment (when it is this session's: brain.sessions.host_for); the app asked once for a state kept from
@@ -541,9 +552,12 @@ def _watch_master(state: dict, data: dict, legacy: bool) -> None:
     if is_master(state) and not state.get("budget") and not state.get("master_budget"):
         state["master_budget"] = sessions.master_budget(str(data.get("cwd") or "."))
     if is_master(state) and "handover_pct" not in state:   # read once per master: config.json is not read per call
-        from . import handoverdraft
-        at, src, mode = handoverdraft.threshold()
-        state.update(handover_pct=int(round(at * 100)), handover_src=src, handover_mode=mode)
+        if _lot(state):   # its own budget's 80 % rule holds: no hand-over step
+            state["handover_pct"] = None
+        else:
+            from . import handoverdraft
+            at, src, mode = handoverdraft.threshold()
+            state.update(handover_pct=int(round(at * 100)), handover_src=src, handover_mode=mode)
 
 
 def check(data: dict) -> str:
@@ -576,14 +590,25 @@ def check(data: dict) -> str:
     out = [] if data.get("agent_id") else notices(state)
     state["master"] = master_summary(state)
     state.pop("_children", None)
-    _save(st, state, next_check(state))
+    from .tempfull import LOOK_S   # the hook also looks at the disks (hook_main): never later than that
+    _save(st, state, min(next_check(state), LOOK_S))
     return "\n".join(out)
 
 
 def master_of(session: str) -> dict | None:
-    """The master's summary the watch last kept for ``session`` (brain.governor, brain.alerts)."""
-    state = _load(session) if _SID_RE.match(session or "") else None
-    return (state or {}).get("master")
+    """The master's summary the watch last kept for ``session`` (brain.governor)."""
+    return master_read(session)[0]
+
+
+def master_read(session: str) -> tuple[dict | None, str]:
+    """(:func:`master_of`, why the session's state could not be read, '' when it was or there is none): brain.alerts
+    tells a master that is no more from a file its writer holds."""
+    if not _SID_RE.match(session or ""):
+        return None, ""
+    st = stateio.load(_file(session), known=STATE_V, aside=False)
+    if st.status in ("ok", "newer"):
+        return st.data.get("master"), ""
+    return None, "" if st.status == "missing" else st.why or st.status
 
 
 def expire(session: str) -> None:
@@ -596,6 +621,23 @@ def expire(session: str) -> None:
         pass
 
 
+def _due(session: str) -> Path:
+    """Whose presence says that a line waits for the main thread: ``budget.sh`` then starts Python for its call alone."""
+    return state_dir() / f"{session}.due"
+
+
+def owe(session: str) -> None:
+    """Leave what is due at a subagent's call to the main thread's next one, which starts Python; the subagents' calls
+    do not, however many come first."""
+    if not _SID_RE.match(session or ""):
+        return
+    try:
+        _due(session).touch()
+    except OSError:   # the disk may be the full one: each call then starts Python until the main thread's
+        pass
+    expire(session)
+
+
 def read_payload(stdin=None) -> dict:
     raw = stdin.read() if stdin is not None else getattr(sys.stdin, "buffer", sys.stdin).read()
     if isinstance(raw, bytes):   # the real stdin: UTF-8 bytes; a text stream in its place has no buffer
@@ -605,6 +647,39 @@ def read_payload(stdin=None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+LOOK_WAIT_S = 2.0   # how long the hook waits for the disks: one that is away answers after the hook's own timeout
+
+
+def _disks(sid: str, agent: bool) -> tuple[str | None, object]:
+    """:func:`_look`, waited for LOOK_WAIT_S at most, in a thread that dies with the hook: killed while it waits, the
+    hook would lose the budget's notice, already marked given. A main thread's look that answered owes nothing more."""
+    import threading
+    got: list = []
+    look = threading.Thread(target=lambda: got.append(_look(sid, agent)), daemon=True)
+    look.start()
+    look.join(LOOK_WAIT_S)
+    if got and not agent and _SID_RE.match(sid):
+        try:
+            _due(sid).unlink(missing_ok=True)
+        except OSError:
+            pass
+    return got[0] if got else ("", None)
+
+
+def _look(sid: str, agent: bool) -> tuple[str | None, object]:
+    """(the line of a filling disk, '' when none, None when one is due and a subagent calls; what to call once it is
+    printed): brain.tempfull.notice."""
+    try:
+        from . import tempfull
+        if agent:
+            return (None if tempfull.due(sid) else ""), None
+        return tempfull.notice(sid)
+    except Exception as exc:   # noqa: BLE001 - the watch's notices and the claim's outcome still go out
+        from .capture import _log_error
+        _log_error("temp-full", exc)
+        return "", None
+
+
 def hook_main(argv: list[str], stdin=None) -> int:
     """PostToolUse hook: the hook JSON on stdin, the notices as additionalContext on stdout. Before them, the outcome
     of the claim the session's first prompt started detached (brain.claimstart), while it waits: budget.sh leaves its
@@ -612,7 +687,10 @@ def hook_main(argv: list[str], stdin=None) -> int:
     one message, then removed (brain.midsession.claim_outcome, drop_claim_outcome: a stale one ignored), so a lot
     whose task is its only prompt hears it at its next tool call (wi-brain-claim-outcome-posttooluse). A subagent's
     call (the payload's own ``agent_id``) leaves it to the main thread's next call or prompt; two hooks at once may
-    each say it: said twice, never lost. Never fails: an error goes to <BRAIN_HOME>/ledger/errors.log."""
+    each say it: said twice, never lost. With them, /tmp or the home disk filling (brain.tempfull: once per session
+    and level), looked at whenever the watch runs, every LOOK_S at the latest; due at a subagent's call, it waits for the
+    main thread's next one. Never fails: an
+    error goes to <BRAIN_HOME>/ledger/errors.log."""
     def _log_error(where: str, exc: BaseException) -> None:   # loaded on an error only, as before
         from .capture import _log_error as log
         log(where, exc)
@@ -623,18 +701,23 @@ def hook_main(argv: list[str], stdin=None) -> int:
         if not data.get("agent_id"):
             from . import midsession
             said = midsession.claim_outcome(sid)
-        out = ""
+        out, full, printed = "", "", None
         if os.environ.get("BRAIN_BUDGET_WATCH", "1") != "0":
             try:
                 out = check(data)
             except Exception as exc:   # noqa: BLE001 - the watch's error never keeps the outcome unsaid
                 _log_error("budget-watch", exc)
-        text = "\n".join(x for x in (said, out) if x)
+            full, printed = _disks(sid, bool(data.get("agent_id")))   # after the budget: a slow disk never keeps it
+            if full is None:   # a subagent is not told: check()'s mark must not hide it from the main thread
+                owe(sid)
+        text = "\n".join(x for x in (said, full, out) if x)
         if text:
             event = argv[0] if argv else str(data.get("hook_event_name") or "PostToolUse")
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}},
                              ensure_ascii=True))
             sys.stdout.flush()
+        if full and printed:
+            printed()
         if said:   # said: never before, so an error above leaves it for the next call
             midsession.drop_claim_outcome(sid)
     except BaseException as exc:  # noqa: BLE001 - a hook never blocks a tool call, SystemExit included

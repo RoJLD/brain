@@ -41,7 +41,8 @@ sentence, every item's whatever its kind (`documented`, `verified`, `linked`, `i
 clauses of each entry an item's typologies belong to (a sub-profile takes its entry's):
 
 - `software` (the software pack's): `pr` (merged by a pull request, after local verification), `test`,
-  `same-pr-docs` (README, docs, CHANGELOG and the script's help in the same PR), `scout`, `worktree`;
+  `same-pr-docs` (README, docs, CHANGELOG and the script's help in the same PR), `scout`, `drawing` (a screen beside
+  its validated drawing), `worktree`;
 - `research`: `preregistered`, `verdict`, `reproducible`;
 - `hardware-cad`: `physical-evidence`, `failsafe-tested`, `design-checked`;
 - `life` (`wi-brain-life-typology`, a person's own life: its areas, goals and next actions): `owner-marks-done`,

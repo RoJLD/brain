@@ -342,6 +342,48 @@ def test_a_release_with_no_item_takes_down_this_sessions_claims_only(remote):
     assert claims.release(b, "lab", ["wi-a"], seat=A)   # named, by the seat (a coordinator's release)
 
 
+def test_a_session_keeps_its_claims_when_the_account_of_its_seat_moves(remote):
+    """Its Claude account given to another seat of the machine while it works (brain.seat): the same worker."""
+    a, b, bare = remote
+    moved = "box1/claude-code/second"
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+    [again] = claims.take(a, "lab", ["wi-a"], seat=moved, session=SID_A, now=T0 + timedelta(hours=1))
+    assert (again.lease_until, again.seat) == ("2026-12-07T17:00:00Z", A)   # renewed, under the seat it was taken with
+    assert claims.renew(a, "lab", None, seat=moved, session=SID_A, now=T0) and claims.renew(
+        a, "lab", ["wi-a"], seat=moved, session=SID_A, now=T0)
+    assert claims.release(a, "lab", None, seat=moved, session=SID_A) and _remote_refs(bare) == {}
+
+
+def test_a_claim_is_released_by_name_from_the_other_account_of_the_machine(remote):
+    """A successor (a hand-over, a fork, a /clear) or the owner's terminal may be on the machine's other account."""
+    a, _, bare = remote
+    moved = "box1/claude-code/second"
+    for session in (SID_B, ""):
+        claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+        with pytest.raises(claims.ClaimError):   # still another worker's: taken over by name, never by a claim
+            claims.take(a, "lab", ["wi-a"], seat=moved, session=SID_B, now=T0)
+        assert claims.renew(a, "lab", ["wi-a"], seat=moved, session=session, now=T0)[0].seat == A
+        assert claims.release(a, "lab", ["wi-a"], seat=moved, session=session) and _remote_refs(bare) == {}
+
+
+def test_a_release_refused_names_the_line_that_works(remote):
+    a, _, _ = remote
+    claims.take(a, "lab", ["wi-a"], seat="box1/cursor/ide", session=SID_A, now=T0)
+    with pytest.raises(claims.ClaimError, match="`BRAIN_SEAT=cursor/ide brain claim wi-a --release`"):
+        claims.release(a, "lab", ["wi-a"], seat=A)
+    with pytest.raises(claims.ClaimError, match="brain claim --break, once its lease has run out") as exc:
+        claims.release(a, "lab", ["wi-a"], seat=B)   # another machine
+    assert "BRAIN_SEAT" not in str(exc.value)
+
+
+@pytest.mark.parametrize("holder", ["box1/cursor/x;rm -rf .", "box1/cursor/$(id)", "box1/cur sor/ide", "box1/cursor/",
+                                    "box1/cursor/ide\n"])
+def test_the_line_a_refusal_names_never_carries_what_is_no_seat(holder):
+    """A claim is another writer's text: only a seat goes into a command to paste."""
+    said = claims._elsewhere(claims.Claim("lab", "wi-a", holder), A)
+    assert said == "brain claim --break, once its lease has run out"
+
+
 def test_a_lot_is_all_or_none_whatever_fails_after_its_first_item(remote, monkeypatch):
     a, _, bare = remote
     claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, now=T0)
@@ -834,3 +876,44 @@ def test_the_release_lines_of_the_docs_and_the_procedure_pass_the_real_parser():
         words = line.replace("\n", " ").replace("<id>", "wi-a").replace("ITEM", "wi-a").replace("ID", "wi-a").split()
         words = [w for w in words if w] if '"' not in line else ["close", "wi-a", "--pr", "repo #7", "--write"]
         p.parse_args(words[1:] if words[0] == "brain" else words)
+
+
+# --- a claim gone from the remote ---
+
+def _broken_elsewhere(remote, monkeypatch, tmp_path):
+    a, b, _ = remote
+    claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)
+    with monkeypatch.context() as m:
+        m.setenv("BRAIN_HOME", str(tmp_path / "home-b"))
+        claims.break_(b, "lab", ["wi-a"], now=T0 + timedelta(hours=7))
+    return a
+
+
+def test_the_hook_drops_a_claim_gone_from_the_remote_without_an_error(remote, monkeypatch, tmp_path):
+    _broken_elsewhere(remote, monkeypatch, tmp_path)
+    monkeypatch.setattr(claims, "_now", lambda: T0 + timedelta(hours=7))
+    said = []
+    monkeypatch.setattr(claims, "_log", said.append)
+    assert claims.hook(SID_A, spawn=lambda argv: None) == 1
+    assert claims.hook_main(SID_A) == 0 and claims.held() == {} and said == []
+
+
+def test_a_release_by_name_of_a_claim_already_gone_is_done_and_a_typo_is_not(remote, monkeypatch, tmp_path):
+    a = _broken_elsewhere(remote, monkeypatch, tmp_path)
+    claims.take(a, "lab", ["wi-b"], seat=A, session=SID_A, now=T0)
+    assert [c.item for c in claims.release(a, "lab", ["wi-a", "wi-b"], seat=A)] == ["wi-b"]
+    assert claims.held() == {} and claims.read(a) == []
+    with pytest.raises(claims.ClaimError, match="wi-a is not claimed"):   # no record of it any more: a name to check
+        claims.release(a, "lab", ["wi-a"], seat=A)
+
+
+def test_a_claim_gone_between_the_read_and_the_push_is_released(remote, monkeypatch):
+    a, _, _ = remote
+    c = claims.take(a, "lab", ["wi-a"], seat=A, session=SID_A, now=T0)[0]
+    push = claims._push
+
+    def late(st, ref, new, expect):
+        push(st, ref, new, expect)
+        return "stale info"
+    monkeypatch.setattr(claims, "_push", late)
+    assert [x.ref for x in claims.release(a, "lab", ["wi-a"], seat=A)] == [c.ref] and claims.held() == {}

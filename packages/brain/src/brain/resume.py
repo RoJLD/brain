@@ -91,13 +91,39 @@ def _load_list(path: Path) -> list:
 
 
 def _nodes(store: Path) -> dict[str, dict]:
-    return {str(n["id"]): n for f in sorted((store / "nodes").glob("*.yaml")) for n in _load_list(f)
+    return {str(n["id"]): n for f in graph.listing(store / "nodes", "*.yaml") for n in _load_list(f)
             if isinstance(n, dict) and n.get("id")}
 
 
 def _edges(store: Path) -> list[dict]:
-    files = [store / "edges.yaml", *sorted((store / "edges").glob("*.yaml"))]
+    files = [store / "edges.yaml", *graph.listing(store / "edges", "*.yaml")]
     return [e for f in files for e in _load_list(f) if isinstance(e, dict) and e.get("from")]
+
+
+def read_store(store: Path) -> tuple[dict[str, dict], list[dict]]:
+    """(the nodes by id, the edges) of a store as its files write them, no schema applied. Within a command's snapshot
+    index (research_graph.snapshots), read from their snapshot while no file of the store changed: one file opened, not
+    one per item. The YAML cache keeps an entry per file, and every checkout of the machine shares its bound: a store of
+    thousands of files found part of its entries gone at each run."""
+    def build():
+        return _nodes(store), _edges(store)
+    try:
+        from research_graph import snapshots
+    except ImportError:   # a pinned research-graph older than this engine: no snapshot
+        return build()
+    if not snapshots.active():
+        return build()
+    from . import __version__
+
+    def decode(data):
+        version, found = data
+        if version != __version__:
+            raise ValueError(f"written by brain {version}")   # a miss: built again and written over
+        return found
+    # the engine's version is in the snapshot, not in its key: the key names the file, and a store sealed after an
+    # upgrade must find the one to remove
+    return snapshots.cached("nodes", os.path.normcase(os.path.abspath(store)), snapshots.store_sources(store), build,
+                            lambda found: (__version__, found), decode, code=[__file__, graph.__file__])
 
 
 def _priority(node: dict) -> str:
@@ -122,7 +148,7 @@ class Store:
 
     @classmethod
     def load(cls, store: Path) -> "Store":
-        return cls(_nodes(store), _edges(store))
+        return cls(*read_store(store))
 
     def status(self, nid: str) -> str:
         return str((self.nodes.get(nid) or {}).get("status") or "")
@@ -169,7 +195,7 @@ def _header(project: projects.Project, repo: str) -> Section:
     return s
 
 
-def _milestones(st: Store) -> Section:
+def _milestones(st: Store, store: Path | None = None) -> Section:
     ms = [m for m in st.of_type("Milestone") if m.get("status") != "dropped"]
     pending = [m for m in ms if m.get("status") != "reached"]
     reached = [m for m in ms if m.get("status") == "reached"]
@@ -181,10 +207,12 @@ def _milestones(st: Store) -> Section:
         s.lines.append(_row(f"- {m['id']} {done}/{len(live)} done", m.get("title", "")))
     if reached:
         s.lines.append(_row("Reached", ", ".join(m["id"] for m in reached), WIDTH * 4))
-    ix = milestones.Index(st.nodes, st.edges)
+    ix = milestones.index(store) if store else milestones.Index(st.nodes, st.edges)
     orphans = ix.orphans()
     if ms and orphans:
-        proposed = sum(1 for o in orphans if (st.nodes[o].get("props") or {}).get(milestones.PROPOSED))
+        # a guess that no longer stands waits on brain milestone suggest --write, not on the owner
+        proposed = sum(1 for o in orphans if (st.nodes[o].get("props") or {}).get(milestones.PROPOSED)
+                       and not ix.outdated(o))
         s.lines.append(f"Outside every milestone: {len(orphans)} open item(s), {proposed} with a proposal waiting on "
                        f"{config.name_of()} (`brain milestone suggest`).")
     if not ms:
@@ -507,7 +535,7 @@ def build(project: projects.Project, *, budget: int = BUDGET, offline: bool = Fa
     repo = (main or project.root).name
     sections = [_header(project, repo)]
     if store:
-        sections += [_milestones(st), _work(st)]
+        sections += [_milestones(st, store), _work(st)]
     now = now or datetime.now(timezone.utc)
     sections += [_decisions(project, st), _revisit(project, store, now.date().isoformat()), _git(project, offline),
                  _journal(project), _handover(st, notes_dirs(notes)), _now(project, now, health)]

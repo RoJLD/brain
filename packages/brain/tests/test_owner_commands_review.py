@@ -206,8 +206,8 @@ def test_the_accept_line_is_read_alike_by_both_shells(tmp_path, shell):
         pytest.skip(f"no {shell}")
     script = tmp_path / "argv.py"
     script.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
-    line = owneredit._command("constraints", VALUES, True)
-    assert "in bash" not in line and "\n" not in line
+    [(shells, line)] = owneredit._command("constraints", VALUES, True).items()
+    assert shells == "" and "\n" not in line
     call = line.replace("brain owner set", f"{'& ' if shell == 'pwsh' else ''}'{sys.executable}' -X utf8 '{script}'", 1)
     argv = [exe, "-NoProfile", "-Command", call] if shell == "pwsh" else [exe, "-c", call]
     out = subprocess.run(argv, capture_output=True, timeout=60)
@@ -216,13 +216,14 @@ def test_the_accept_line_is_read_alike_by_both_shells(tmp_path, shell):
 
 @pytest.mark.parametrize("char", list('$`\\!"\u201c\u201d\u201e'))
 def test_an_apostrophe_beside_a_character_double_quotes_do_not_hold_gets_two_lines(char):
-    line = owneredit._command("goals.short", [f"l'or {char}x"], False)
-    assert line.startswith("in bash, ") and f"in PowerShell 7, brain owner set goals.short 'l''or {char}x'" in line
+    lines = owneredit._command("goals.short", [f"l'or {char}x"], False)
+    assert list(lines) == ["PowerShell 7", "bash"]   # pasted in bash, the first runs nothing else
+    assert lines["PowerShell 7"] == f"brain owner set goals.short 'l''or {char}x'"
 
 
 @pytest.mark.parametrize("char", list("'\u2018\u2019\u201a\u201b"))
 def test_every_quote_powershell_reads_is_doubled(char):
-    assert owneredit._command("goals.short", [f"l{char}or $x"], False).endswith(f"'l{char}{char}or $x'")
+    assert owneredit._command("goals.short", [f"l{char}or $x"], False)["PowerShell 7"].endswith(f"'l{char}{char}or $x'")
 
 
 def test_a_double_quote_is_never_left_inside_the_common_form():
@@ -230,9 +231,9 @@ def test_a_double_quote_is_never_left_inside_the_common_form():
 
 
 def test_a_value_no_single_form_can_quote_gets_a_line_for_each_shell():
-    line = owneredit._command("goals.short", ["l'or \"pur\" $5"], False)
-    assert line == ("in bash, brain owner set goals.short 'l'\"'\"'or \"pur\" $5' ; in PowerShell 7, brain owner set "
-                    "goals.short 'l''or \"pur\" $5'")
+    said = owneredit._to_paste("goals.short", ["l'or \"pur\" $5"], False)
+    assert said == (", in PowerShell 7: `brain owner set goals.short 'l''or \"pur\" $5'` ; in bash: `brain owner set "
+                    "goals.short 'l'\"'\"'or \"pur\" $5'`")
 
 
 def test_the_accept_line_sets_what_was_proposed(ada, capsys):
@@ -240,9 +241,9 @@ def test_the_accept_line_sets_what_was_proposed(ada, capsys):
         assert _run(ada, capsys, "owner", "propose", "goals.short", "--why", "x", "--", value)[0] == 0
     import shlex
     for _, ddr in decisions.load(ada):
-        words = shlex.split(ddr["options"][0]["consequences"].split(": ", 1)[1])
+        words = shlex.split(ddr["options"][0]["consequences"].split("`")[1])
         assert _run(ada, capsys, *words[1:])[0] == 0
-        assert f"« {owner.read_card(ada).data['goals']['short']} »" in ddr["question"]
+        assert f"« `{owner.read_card(ada).data['goals']['short']}` »" in ddr["question"]
 
 
 # --- the edit ---

@@ -112,6 +112,11 @@ ledger yet, so today's last peak may lack it. Exit 2 on a bad `--day` or `--sinc
   projects only where it reads it.
 - **The cockpit** (`brain.cockpit`, the TUI) stays out of `brain next` and `brain queue`: `brain.tidy` and `brain
   queue apply` import `brain.detail` where they use it.
+- **The guards' patterns** (`brain.lazyre`): a guard process judges one call and exits, and most of its patterns are
+  for calls it is not judging. `lazyre.compile` keeps a pattern's text and compiles it at its first use; `.pattern`
+  is read without compiling. A pattern at the top of a module the guards import goes through it.
+- **The guards' imports**: `brain.notes`, `brain.inventory`, `brain.privatecopy` and `brain.fragmenttitles` load in
+  the check that reads them.
 
 A command module may still import its domain modules at its top: they are the command's own and load only when it
 runs. A module shared by many commands keeps its top-level imports to what every caller needs.
@@ -128,15 +133,18 @@ types a safe YAML load gives and refuses every other class: an entry is data, ne
 or written is skipped, never an error. The cache is disposable (deleting the folder costs one full parse), versioned,
 and off under `RESEARCH_GRAPH_YAML_CACHE=0`; nothing opens it but a command (no environment variable names a folder).
 
-**Only files of class private or below go to disk** (`brain.yamlcache`): a file's class is the strictest of
-config.json `classes.stores` (its glob read against the config's repo and against the repo that holds the file, so a
-worktree of a project's repo is classed as its main checkout; the deepest machine path that holds it, as
-`$BRAIN_HOME/...` or `~/...`) and of the class floor of every registered project whose repo holds it, as
-`brain.jsonld` reads a store's class. A confidential, sealed, resident, secret or tenant file stays in memory for the
-process, and the entry it may have left from before is removed. It fails closed: a config.json named or found but
-unreadable, malformed classes, an unreadable registry or scope tree keep every file in memory; a project whose floor
-cannot be read keeps its repo's files in memory. On the owner's records, `records/ddr/**` is confidential: `brain
-item show` re-parses its 826 DDR files on each run, which is most of what is left of its time.
+**Only files of class private or below go to disk** (`brain.yamlcache`): a file's class is the strictest of config.json
+`classes.stores` (its glob read against the config's repo and against the repo that holds the file, so a worktree of a
+project's repo is classed as its main checkout; the deepest machine path that holds it, as `$BRAIN_HOME/...` or `~/...`,
+or that holds the same file in the main checkout of its worktree) and of the class floor of every registered project
+whose repo holds it, as `brain.jsonld` reads a store's class. Where a project's root, or a store of its own, is in no
+git checkout, that folder stands for the repo: the floor holds the files under it, a checkout inside it included, and a
+glob is read from such a root too, for a file in no checkout. A link is classed where it leads. A confidential, sealed,
+resident, secret or tenant file stays in memory for the process, and the entry it may have left from before is removed
+when the file is read again. It fails closed: a config.json named or found but unreadable, malformed classes, an
+unreadable registry or scope tree keep every file in memory; a project whose floor cannot be read keeps its repo's files
+in memory. On the owner's records, `records/ddr/**` is confidential: `brain item show` re-parses its 826 DDR files on
+each run, which is most of what is left of its time.
 
 **The folder is bounded**: the first write of each process sweeps it, removing the entries not rewritten for 30
 days, then the oldest ones until it holds at most 256 MiB (`yamlio.DISK_MAX_BYTES`; every worktree of a project adds
@@ -162,6 +170,8 @@ YAML cache, behind the same class gate):
 |---|---|---|
 | `store` | `research_graph.loader.load_store` (a store with its own schema) | schema.yaml, edges.yaml, `nodes/*.yaml`, `edges/*.yaml`; the loader's own module files |
 | `foreign` | `brain.crossstore.foreign_nodes` (the other stores' nodes a store's edges name) | the store's files and every other registered store's `nodes/*.yaml`, as the store's checkout sees them (a linked worktree's own, `brain.projects.seen_from`); the registry's list of stores in its key |
+| `holders` | `brain.crossstore.engine_args` (which stores hold those nodes: research_graph's `--foreign-store` options) | the same as `foreign` |
+| `nodes` | `brain.resume.read_store` (the store's nodes and edges as its files write them, no schema applied: `brain queue`, `brain next`, `brain usage --by`) | the same as `store`; the resume and graph modules |
 | `records` | `brain.records.load`, one per kind (`ddr`, `sr`, `ar`) | `records/ddr/*.yaml`, `records/sr/*/*.yaml`, `records/ar/*.jsonl`; the records and schema modules |
 
 - **Valid while unchanged.** A snapshot is read only when its sources' **stamp** is the one it was made from: every
@@ -174,6 +184,11 @@ YAML cache, behind the same class gate):
   an engine edited in place rebuilds. A store's snapshot keeps another store's node by its id alone: its type,
   title, status and store are put back from the loader's `foreign` on each read, so no other store's text is
   written with it.
+- **The engine's version.** `nodes` keeps it inside the snapshot: another version's is a miss, written over, and a
+  store sealed after an upgrade finds the file to remove. `records` and `store` keep versions in the key that names
+  the file: what an earlier engine wrote is not found again, and leaves with the sweep.
+- **A file that could not be read** (a lock of a moment on Windows): `holders` and `foreign` give the answer without it,
+  as before, and do not keep it, since a lock changes neither the size nor the time.
 - **Racy writes.** A snapshot is written only when every source is older than 2 s: a later write to a source then
   always moves its time, even on a coarse clock. A result read from younger files is built and used, not written;
   one whose sources changed while it was built is not written either.
@@ -191,7 +206,8 @@ YAML cache, behind the same class gate):
   the snapshot it may have left is removed. The YAML cache keeps its ceiling, private: a confidential file's parse
   never goes to `cache/yaml`, only the built result to `cache/index`. Every source file is classed when a snapshot
   is written; the snapshot keeps the gate's fingerprint (a digest of the declared classes, the machine paths, the
-  floors, the ceiling and each source folder resolved with its repo), and a read of the same files under the same
+  floors, the ceiling, the version of the rules that read them (`brain.yamlcache.RULES`) and each source folder resolved
+  with its repo), and a read of the same files under the same
   fingerprint takes that verdict instead of classing each file again; any change of the classes classes them anew,
   and a refusal removes the snapshot. When the DDRs' snapshot is refused, `brain
   item show` reads their bytes and parses only the ones that hold the item's id (`brain.records.ddrs_holding`: a
@@ -284,7 +300,9 @@ machine. Two changes:
 - the checkout of a folder and its main one come from the file system (`brain.paths.git_place`) for a plain checkout
   and a linked worktree; git answers for any other shape, with one of its variables set, or for another account's
   folder;
-- the archive guard parses only the records of a transcript that may count (`brain.asks._counts`).
+- the archive guard parses only the records of a transcript that may count (`brain.asks._counts`). It reads the end of
+  the file first, and the whole of it when no tail settles the answer: nothing in the last 64 MB sets or clears a
+  question, or the last one there closes a turn that a program started.
 
 Cold processes, main and the change in turn, on 22 cores. « Loaded »: 89 % of CPU, beside a suite of 4 workers and
 other work; « quieter »: 80 to 83 %, no suite. An idle measure is still to be taken.
@@ -294,9 +312,80 @@ other work; « quieter »: 80 to 83 %, no suite. An idle measure is still to be 
 | a commit in a public repo | quieter | 12.2 s | 5.1 s | 131, then 14 |
 | the push of a new branch | quieter | 6.4, 7.8 s | 2.7, 2.9 s | 122, then 32 |
 | a push refused at once | loaded | 12.3, 14.5, 22.4 s | 1.5, 2.8, 3.5 s | 37, then 3 |
-| an archive's question, a transcript of 433 MB | loaded | 12.6, 14.2 s | 0.2, 0.3 s | |
+| an archive's question, a transcript of 433 MB | loaded | 12.6, 14.2 s | 0.2, 0.3 s; 2.5, 2.9 s read whole | |
 
 The private ids a public repo refuses are read from the stores' files at each commit (2.6 to 3.6 s of a commit for
 1,970 node files), not kept between processes: a session could write such a cache, and nothing after the commit guard
 would catch what a forged one hides. What else is left of a commit is gitleaks (1 s, 11 to 16 s loaded) and the guard's
 own git runs. The archive guard still parses every session file of the desktop app (3.6 s for 234 files, loaded).
+
+## Measured (2026-12-25): what `brain queue` opens
+
+On a loaded Windows machine a queue took 100 to 187 s, and 26 to 66 s of it was CPU: the rest was waiting for files to
+open. A profile put 54 to 122 s in `open()` alone, against 5 s in the reads (an open took 4 to 30 ms, by the load).
+It opened about 14,000 files at each run:
+
+- **the store**, one file per item (4,269 of them), each through its YAML cache entry. The YAML cache was at its bound
+  (256 MiB, 79,000 entries: every checkout of a store has its own), so part of the entries were gone at each run,
+  parsed and written again. `research_graph pending` then read the whole store a second time to name the other stores
+  its edges reach. Both are snapshots of the read index now (`nodes`, `holders`);
+- **the transcripts** of the last 7 days (about 3,050, 4.8 GB with the subagents'), read whole to look for a denied
+  call: 77 of them held a denial's marker. `<BRAIN_HOME>/cache/denials.json` keeps the size and time of the others,
+  which are not opened again until one of the two changes;
+- **the desktop app's session files** (353, 206 MB), parsed whole for two keys: `brain.sessions.app_index`, whose cache
+  the queue read already for its questions, answers for both.
+
+Fresh processes, main and the change in turn, each the second run of its engine, on 22 cores (96 % of CPU when first
+read; the load moved between runs and is most of the spread: at its quietest `usage` gains nothing, and a
+later queue run, more loaded, took 16 s). The outputs were compared byte for byte: the same, but
+for the guard refusals counted between two runs.
+
+| Command | Before | After | Files opened |
+|---|---|---|---|
+| `brain queue --json` | 112, 90, 23 s | 8.3, 6.1, 8.6 s | 9,300 to 17,400, then 1,450 |
+| `brain usage --by day --json` | 142, 20, 97 s | 18.7, 19.4, 18.6 s | 6,200 to 14,800, then 1,820 |
+
+What is left:
+
+- **A store that changed is read whole again**: one item edited, or a pull, and the next run builds every snapshot of
+  that store (36 to 164 s here, as before the change). Its route: a snapshot that parses again only the files that
+  changed.
+- **The YAML cache at its bound** still costs every command that reads a store by its files; an entry carries its
+  engine's version but not its name, so two versions on one machine rewrite each other's.
+- **A queue on unchanged files** (6 to 9 s): the imports (about 3 s, networkx 0.9 s), the listing and stat of 23,000
+  transcripts (about 2.5 s), the transcripts that hold a marker (1.5 s), about 30 git runs that place folders outside
+  any registered project (1 s).
+- **`brain usage`** resolves the path of each transcript, twice (`paths.relative_transcript`), and scans the changed
+  ones whole.
+
+`tests/test_queue_work.py` holds it: the same document as a queue that keeps nothing between two runs, and a second run
+that opens no file of the store and only the transcripts that hold a denial. It counts files, never time.
+
+## Measured (2026-12-26): what the guard does before it judges
+
+A guard judged by Python paid the same start whatever the call: about 390 patterns compiled, and modules no check of
+that call reads. Two checks then did far more than their question asked:
+
+- **an outbound call** (a message, a `curl`, a web fetch) and a commit to a public repo parsed every nodes file of the
+  private graph again (about 2,500) to know whether the text names one of its ids. `cache/private-ids.json` keeps the
+  hashes per file, and only a text that may hold one is judged by the whole index;
+- **a commit** asked `git rev-parse` the same questions several times: the answers are kept for the one call judged.
+
+One call per fresh process, the version before and this one in turn, on a 4-core Linux container (its `git` goes
+through a wrapper, which makes the last three rows slower than a plain machine). Medians:
+
+| Call | Before | After |
+|---|---|---|
+| `rm` of a file | 268 ms | 193 ms |
+| a file edit | 189 ms | 122 ms |
+| a test command | 205 ms | 140 ms |
+| a message sent | 1,640 ms | 191 ms |
+| `curl` | 1,686 ms | 263 ms |
+| a web fetch | 1,714 ms | 188 ms |
+| `git push` | 830 ms | 653 ms |
+| a commit | 1,533 ms | 1,344 ms |
+| a commit to a public repo | 3,089 ms | 1,439 ms |
+
+The decisions were compared on 23,338 calls built from the commands of the guards' own tests, before and after: the
+same answer and the same text for each. What is left above the budget of a hook is Python's own start, the standard
+library's `dataclasses` (10 to 20 ms) and, for a commit, one `git` process per question.

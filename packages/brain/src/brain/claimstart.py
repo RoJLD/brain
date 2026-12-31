@@ -17,7 +17,7 @@ role (« you are the coordinator », « tu es le coordinateur »: it hands items
 third layer (brain.sameitem) is its net. The item must be open (not done nor dropped) in the graph of the project of
 the session's folder, as ``brain claim`` reads it there, and the session's transcript must hold no turn yet
 (brain.succession.first_prompt; no transcript: nothing, fail closed): a session forked or handed over from another
-claims nothing (its predecessor's claim, of the same seat, is released by name, ``brain claim ITEM --release``, then
+claims nothing (its predecessor's claim, of the same machine, is released by name, ``brain claim ITEM --release``, then
 taken again), and one cleared (``/clear``, a new session id) is told its item is held by its former self, which the
 same two commands settle. Claimed as ``brain claim``
 claims (brain.claims.take): this seat, this session (the payload's ``session_id``), its folder's branch, the note
@@ -36,7 +36,8 @@ push alone taking 5 to 7 s (wi-brain-claimstart-test-budget, brain#500).
 claims --fresh`` reads meanwhile. At the first prompt or tool call after the job is done (the tool hook, budget.sh,
 for a lot whose task is its only prompt: wi-brain-claim-outcome-posttooluse), one line: claimed; held by another
 worker (named: do not build it); or not taken (why, and the ``brain claim`` line to run): a job that could not start
-is said at once, as not taken. Nothing when claims are off or nothing was to claim.
+is said at once, as not taken; one that left no line :data:`OVERDUE` seconds after its start (killed), at the first
+prompt, or tool call that leaves the tool hook's fast path, after that. Nothing when claims are off or nothing was to claim.
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ from . import claims
 # push, fetch, fetch, push), as four of brain claim's calls (claims.GIT_TIMEOUT each). Nothing waits on it: it only
 # bounds a hung git. That take ran 40 s on a machine whose processors were all busy (2026-12-22)
 BUDGET = 4 * claims.GIT_TIMEOUT
+OVERDUE = BUDGET + 60   # seconds after which a job that left no line is said dead: its budget, and its start on a busy machine
 NOTE = "taken at the session's first prompt"
 ITEM = re.compile(r"wi-[a-z0-9]+(?:-[a-z0-9]+)*")
 SID = re.compile(r"[A-Za-z0-9._-]{1,128}")
@@ -187,6 +189,12 @@ def start(t: Target) -> str:
     except Exception as exc:   # noqa: BLE001 - said to the session, whatever stopped the spawn
         _log(t, f"its job did not start: {type(exc).__name__}: {exc}")
         return not_taken(t, f"its background job did not start: {type(exc).__name__}: {exc}")
+    try:
+        from . import midsession
+        midsession.put_claim_pending(t.session, not_taken(t, f"its background job left no answer in {OVERDUE:.0f} s; `brain "
+                                                             "claims --fresh` says whether it landed"), OVERDUE)
+    except Exception as exc:   # noqa: BLE001 - the job runs; only its silence would not be said
+        _log(t, f"its pending mark was not left: {type(exc).__name__}: {exc}")
     return (f"Brain: the claim of {t.project}/{t.item}, this session's task, is being taken in the background (claims "
             f"are on): the next prompt or tool call after its job is done says whether it was taken (seconds, a minute "
             f"or more on a loaded machine). Meanwhile `brain claims --fresh`: this session listed on {t.item}, it is "
@@ -240,9 +248,10 @@ def not_taken(t: Target, why: str) -> str:
 
 def held_line(project: str, item: str, why: str, seat: str = "") -> str:
     """What a session whose task's item another worker holds is told: not to build it, and how the holder is found."""
-    same = f" If the holder is a session of this seat (`{seat}`) this one takes over from, `brain claim {item} " \
-           f"--release` releases it (a seat's session may release its claims by name), then `brain claim {item}`." \
-        if seat and seat in why else ""
+    here = claims.place(seat)
+    same = f" If the holder is a session of this machine (`{here}`) this one takes over from, `brain claim {item} " \
+           f"--release` releases it (a session may release by name a claim of its own machine and harness, whichever " \
+           f"the account), then `brain claim {item}`." if here and f"{here}/" in why else ""
     return (f"Brain: {project}/{item}, this session's task, is held by another worker ({why}). Do not build it: two "
             f"machines on one item lose a lot. Tell whoever started this session; `brain claims` names the holder, "
             f"and `brain claim {item} --break` takes down a claim whose lease has run out.{same}")

@@ -390,6 +390,11 @@ def test_without_the_app_the_records_count_as_before(ada, brain_home, monkeypatc
     assert count() == (3, 1)
     with filelock.Lock("night", ttl=60):
         assert count() == (3, 2)
+        (brain_home / "night").mkdir()
+        lots = [{"id": "wi-a", "state": "running", "sessions": ["p-1", "p-2"]}]
+        (brain_home / "night" / "digest-2026-11-03T010000Z.json").write_text(json.dumps({"v": 1, "lots": lots}),
+                                                                             encoding="utf-8")
+        assert count() == (2, 1)   # its lot's turns wrote a record: the night is beside, not in the count too
 
 
 def test_the_cap_follows_the_weeks_room(ada, brain_home):

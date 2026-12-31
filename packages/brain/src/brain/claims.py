@@ -55,6 +55,7 @@ API's ref update is not a compare-and-swap for a renew or a release.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -97,6 +98,10 @@ class ClaimError(Exception):
 
 
 # --- names, times, the payload ---
+
+class ClaimGone(ClaimError):
+    """The remote holds no such claim: released on a merge, broken, or never taken."""
+
 
 def check_name(kind: str, value: str) -> str:
     """``value`` when it is a valid project or item name for a ref (letters, digits, ``.``, ``_``, ``-``; no ``..``,
@@ -566,8 +571,8 @@ def _take_one(st: Store, project: str, item: str, *, seat: str, lot: str, sessio
     if holder is None:
         raise ClaimError(f"the remote {st.remote} refused {c.ref} ({why}) and holds no claim of it: claims fail "
                          "closed", 2)
-    if session and holder.seat == seat and holder.session == session:   # this session's already: the lot named
-        return renew(st, project, [item], seat=seat, lease=lease, now=now, lot=lot or None)[0], False
+    if own(holder, seat, session):   # this session's already: the lot named
+        return renew(st, project, [item], seat=seat, lease=lease, now=now, session=session, lot=lot or None)[0], False
     raise ClaimError(f"{project}/{item} is claimed by {_who(holder, now)}: nothing claimed")
 
 
@@ -593,24 +598,47 @@ def _undo(st: Store, taken: list[Claim]) -> None:
     _cache_clear(st)
 
 
+def place(seat: str) -> str:
+    """``<machine>/<harness>`` of a seat, '' for what is not one: where its sessions run, whichever the account."""
+    return seat.rpartition("/")[0]
+
+
+def own(c: Claim, seat: str, session: str) -> bool:
+    """Whether ``c`` is this very session's: its session id, known, at the same :func:`place`. The account of its seat
+    may have moved since it was taken (a seat given its Claude account, the app switched to another:
+    brain.seat.session_login): the session is still the worker that took it."""
+    return bool(session) and c.session == session and place(c.seat) == place(seat)
+
+
+def _elsewhere(c: Claim, seat: str) -> str:
+    """What releases a claim another place holds: from this machine, the line that takes its seat; else its lease. The
+    holder is another writer's text: it goes into a command to paste only once it is a seat whole."""
+    from .seat import SEAT_RE
+    there, here = c.seat.split("/"), seat.split("/")
+    if SEAT_RE.fullmatch(c.seat) and there[0] == here[0]:
+        return f"`BRAIN_SEAT={'/'.join(there[1:])} brain claim {c.item} --release` releases it from this machine"
+    return "brain claim --break, once its lease has run out"
+
+
 def _mine(st: Store, project: str, items: list[str] | None, seat: str, session: str = "") -> list[Claim]:
-    """The remote's claims of ``project`` that ``items`` name, each this seat's (a coordinator of the seat may
-    release a lot's claims by name); with ``items`` None, this session's own claims (the seat and a known session
-    id: two sessions of one seat are two workers, one never takes the other's down unnamed). ClaimError (1) for one
-    held by another seat or absent, or for no ITEM and no session id."""
+    """The remote's claims of ``project`` that ``items`` name, each held at this seat's :func:`place` (a coordinator
+    releases a lot's claims by name, a successor its predecessor's, the owner's terminal any of them, whichever of the
+    machine's accounts each is on); with ``items`` None, this session's own claims (:func:`own`: two sessions of one
+    seat are two workers, one never takes the other's down unnamed). ClaimError (1) for one held at another place or
+    absent, or for no ITEM and no session id."""
     if items is None and not session:
         raise ClaimError("no session id here (CLAUDE_CODE_SESSION_ID): name the items")
     claims = [c for c in read(st) if c.project == project]
     if items is None:
-        return [c for c in claims if c.seat == seat and c.session == session]
+        return [c for c in claims if own(c, seat, session)]
     out = []
     for item in items:
         c = _find(claims, project, check_name("item", item))
         if c is None:
-            raise ClaimError(f"{project}/{item} is not claimed")
-        if c.seat != seat:
+            raise ClaimGone(f"{project}/{item} is not claimed")
+        if place(c.seat) != place(seat):
             raise ClaimError(f"{project}/{item} is claimed by {c.seat or 'an unknown seat'}, not by {seat}: "
-                             "brain claim --break, once its lease has run out")
+                             f"{_elsewhere(c, seat)}")
         out.append(c)
     return out
 
@@ -659,17 +687,32 @@ def _moved(st: Store, old: Claim, why: str, doing: str) -> None:
     now = _find(read(st), old.project, old.item)
     if now is not None and now.sha == old.sha:
         raise ClaimError(f"the remote {st.remote} refused {old.ref} ({why}): claims fail closed", 2)
-    raise ClaimError(f"{old.ref} moved while it was {doing} ({why}): brain claims shows who holds it")
+    raise (ClaimGone if now is None else ClaimError)(f"{old.ref} moved while it was {doing} ({why}): brain claims shows who holds it")
 
+
+
+def _still_there(st: Store, project: str, items: list[str]) -> list[str]:
+    """``items`` less those this machine's record holds and the remote does not, their record dropped."""
+    there = {c.item for c in read(st) if c.project == project}
+    rows = held()
+    gone = [i for i in items if i not in there and f"{st.key()} {NS}/{project}/{i}" in rows]
+    if gone:
+        _drop_held(st, [f"{NS}/{project}/{i}" for i in gone])
+    return [i for i in items if i not in gone]
 
 
 def release(st: Store, project: str, items: list[str] | None, *, seat: str, session: str = "") -> list[Claim]:
-    """Delete this seat's claims that ``items`` name (this session's own when None), each from its sha."""
-    out = []
-    for c in _mine(st, check_name("project", project), items, seat, session):
+    """Delete this seat's claims that ``items`` name (this session's own when None), each from its sha. One this
+    machine recorded and the remote no longer holds (released on its merge, or broken) is done already: its record is
+    dropped, and it is not in the list."""
+    project, out = check_name("project", project), []
+    if items is not None:
+        items = _still_there(st, project, items)
+    for c in _mine(st, project, items, seat, session):
         why = _push(st, c.ref, "", c.sha)
         if why:
-            _moved(st, c, why, "released")
+            with contextlib.suppress(ClaimGone):   # gone since it was read: released, by another hand
+                _moved(st, c, why, "released")
         out.append(c)
     _cache_clear(st)
     _drop_held(st, [c.ref for c in out])
@@ -945,6 +988,8 @@ def hook_main(session: str) -> int:
                         expect={f"{NS}/{row['project']}/{row['item']}": row["sha"]})
             if not got:
                 _drop_held(st, [f"{NS}/{row['project']}/{row['item']}"])
+        except ClaimGone:   # released on its merge, or broken: nothing left to renew
+            _drop_held(st, [f"{NS}/{row['project']}/{row['item']}"])
         except ClaimError as exc:
             code = 1
             _log(f"renew {row.get('project')}/{row.get('item')}: {exc}")

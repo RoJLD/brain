@@ -357,10 +357,19 @@ def inside(root: Path, rel: str) -> Path | None:
 
 def _in_project(root: Path, ref: str, rel: str) -> Path:
     """:func:`inside`, else a ReadError that says the same whether a file is there or not."""
+    _not_the_owners(ref, rel)
     path = inside(root, rel)
     if path is None:
         raise ReadError(f"{ref}: no such file in the project")
     return path
+
+
+def _not_the_owners(ref: str, path, root: Path | None = None) -> None:
+    """A ReadError when ``path`` is the owner's card or in their dossier: as it is written, and with ``root`` by its
+    links too (brain.owner.holds)."""
+    from . import owner
+    if owner.holds(path, root) if root else owner.named(path):
+        raise ReadError(f"{ref}: the owner's card and dossier are no spec: brain owner show (docs/owner.md)")
 
 
 def spec_file(root: Path, stores: list[Path], ref: str) -> tuple[Path, str]:
@@ -376,6 +385,7 @@ def spec_file(root: Path, stores: list[Path], ref: str) -> tuple[Path, str]:
         if not anchor:
             raise ReadError(f"{ref}: a {hit[1].get('type')} with no anchor (no file to read)")
         return _in_project(root, ref, anchor.split("#", 1)[0]), ""
+    _not_the_owners(ref, ref)
     typed = Path(ref)
     path = root / typed if typed.is_absolute() or ".." in typed.parts else inside(root, ref)
     if path is not None and path.is_file():
@@ -424,6 +434,7 @@ def spec_show(root: Path, stores: list[Path], ref: str, sec: str = "", toc: bool
     """{file, section, title, text, toc}: the whole spec, its section ``sec`` (or the one a Doc id names), or with
     ``toc`` its headings only."""
     path, from_id = spec_file(root, stores, ref)
+    _not_the_owners(ref, path, root)
     if not path.is_file():
         raise ReadError(f"{ref}: {path} is not on this machine")
     text = notes.read(path)[0]

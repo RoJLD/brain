@@ -437,7 +437,7 @@ def test_installer_step(repo, tmp_path, python, apply):
     run_git(repo, "config", "--unset", "merge.brain.driver")
     bin_ = tmp_path / "bin"
     old = tmp_path / "old.cmd"
-    old.write_text("@echo off\r\nexit /b 2\r\n", encoding="utf-8")
+    old.write_text("@echo off\r\nexit /b 2\r\n", encoding="utf-8", newline="")
     exe = {"venv": Path(sys.executable), "none": tmp_path / "absent.exe", "old": old}[python]
     script = tmp_path / "install.ps1"
     script.write_text("$ErrorActionPreference = 'Stop'\n$windows = $true\n"

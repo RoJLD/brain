@@ -280,7 +280,7 @@ def test_a_session_proposes_a_change_as_a_pending_decision(brain, card, capsys, 
     assert ddr["status"] == "pending" and ddr["links"]["items"] == ["wi-tea-house"]
     assert [o["label"] for o in ddr["options"]] == ["Accept", "Edit", "Reject"]
     assert "brain owner set priority.now 'hire a baker'" in ddr["options"][0]["consequences"]
-    assert "« hire a baker »" in ddr["question"] and "« open the second tea house »" in ddr["question"]
+    assert "« `hire a baker` »" in ddr["question"] and "« `open the second tea house` »" in ddr["question"]
     code, _, err = _run(brain, capsys, "propose", "priority.now", "hire a baker", "--why", "again")
     assert code == 2 and "already asked" in err and len(_ddrs(brain)) == 1
     assert _run(brain, capsys, "propose", "priority.now", "hire two", "--why", "more")[0] == 0   # another value
@@ -291,9 +291,9 @@ def test_a_proposal_adds_to_a_list_or_to_a_private_section(brain, card, capsys):
     _run(brain, capsys, "propose", "priority.detours", "stamps", "--add", "--why", "seen twice")
     _run(brain, capsys, "propose", "home", "the shed leaks", "--why", "she said so")
     detour, home = sorted(_ddrs(brain), key=lambda d: d["id"])
-    assert "add « stamps »" in detour["question"]
+    assert "add « `stamps` »" in detour["question"]
     assert "set --add priority.detours stamps" in detour["options"][0]["consequences"]
-    assert "add the line « the shed leaks »" in home["question"]
+    assert "add the line « `the shed leaks` »" in home["question"]
     assert "the shed leaks" not in (brain / owner.DOSSIER / "home.yaml").read_text(encoding="utf-8")
 
 
@@ -335,7 +335,7 @@ def test_a_proposal_is_recorded_beside_the_card_only(brain, card, tmp_path, caps
 
 def test_a_dry_proposal_prints_the_decision(brain, card, capsys):
     code, out, _ = _run(brain, capsys, "propose", "goals.mid", "rest", "--why", "x", "--dry-run")
-    assert code == 0 and "goals.mid of the owner" in out and "« rest »" in out and _ddrs(brain) == []
+    assert code == 0 and "goals.mid of the owner" in out and "« `rest` »" in out and _ddrs(brain) == []
 
 
 # --- brain check: the stale priority ---

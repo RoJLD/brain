@@ -658,3 +658,18 @@ def test_the_selector_shows_each_new_count_and_keeps_its_value(tmp_path, monkeyp
         app._scope_counts()
         assert select.value == "acme" and _label(app) == "acme · 4 due"
     _run(check)
+
+
+def test_the_selector_says_a_count_that_lacks_a_store(tmp_path, monkeypatch):
+    """The snapshot's ``partial`` reaches the selector, its project's count and global's."""
+    from types import SimpleNamespace
+    snapshot, counts = FakeCockpit.snapshot, {"due": {"demo": 1, "acme": 2}, "uncounted": 0, "partial": ["acme"]}
+    monkeypatch.setattr(FakeCockpit, "snapshot", lambda self: {**snapshot(self), **counts})
+
+    async def check(app, pilot, fake):
+        fake.choices = {n: SimpleNamespace(root=tmp_path) for n in ("demo", "acme")}
+        assert [str(label) for label, _ in app._scopes()] == [
+            "global: every project · 3+ due", "demo · 1 due", "acme · 2+ due"]
+        counts.update(due={"demo": 1}, uncounted=1, partial=[])   # one that has no count at all
+        assert [str(label) for label, _ in app._scopes()] == ["global: every project · 1+ due", "demo · 1 due", "acme"]
+    _run(check)

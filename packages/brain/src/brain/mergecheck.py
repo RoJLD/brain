@@ -12,8 +12,17 @@ HEAD while a merge is not committed yet) and their merge base, against the resul
 - **lost**: in the files that only grow (the journals, the decision logs, the graph's curated edge files, the
   CHANGELOGs), each line main added that the result lacks, compared as content (a multiset of lines), so a line the
   merge driver moved (a reordered edge, a CHANGELOG section) is not lost; in a curated node file, each field or prop
-  main changed on a node whose value the result does not keep (the branch's own change to the same field shows here
-  too: check it by eye);
+  main alone changed on a node whose value the result does not keep;
+- **both changed** (wi-brain-merge-check-both-changed): such a field the branch changed too. The resolution had to
+  choose, so it is a group of its own, « check it by eye », and fails nothing, here, in ``brain gate`` and in ``brain
+  merge-ready`` (:func:`both_changed`, :func:`loses`); ``--json`` lists it with the lost ones, its row marked ``both``.
+  What main alone added or changed inside it, a list's entry or a mapping's key, is lost when the result does not hold
+  it (its row marked ``mains`` too: :func:`_own`), and so is the field when a side shows nothing of the node (the
+  branch removed it, a file that does not parse), or when the merge commit holds the merge base's value again
+  (:func:`_neither`);
+- **changed after the merge**: a field main alone changed that the merge commit held as main has it, moved on to a new
+  value by a later commit of the branch, is in that same group: the merge lost nothing. One that went back to what it
+  was before main's change (an old copy written over it) is lost;
 - **lost ids**: a node main has that the result lacks, unless the branch removed it on purpose (it was in the merge
   base and is not in ours).
 
@@ -27,8 +36,9 @@ behind or lost something, 2 on a git error.
 **At the push** (wi-brain-merge-stale-main-2: the lesson regressed after brain merge-check shipped, since nothing ran
 it): the guard ``merges:stale`` runs :func:`stale` on each branch a ``git push`` sends that carries a merge of the
 base. It fetches the base again (bounded), then refuses the push when the resolution lost what it merged (the check
-against the base as merged), when it lost what a fresh base holds, or when the base has moved since the merge on a
-watched file the branch changes too (a resolution made against a stale main: merge the fresh base again first).
+against the base as merged; a field both sides changed excepted, whatever its row is marked), when it lost what a fresh
+base holds, or when the base has moved since the merge on a watched file the branch changes too (a resolution made
+against a stale main: merge the fresh base again first).
 """
 
 from __future__ import annotations
@@ -36,7 +46,9 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
+from datetime import date
 from pathlib import Path
+from typing import Callable
 
 import yaml
 from research_graph import fragments
@@ -121,47 +133,72 @@ def _contains(repo: Path, ancestor: str, rev: str) -> bool:
 MERGES_READ = 50   # the merges of a branch's first-parent chain the checks walk, newest first
 
 
-def _brought_from(repo: Path, base_sha: str, head: str) -> str:
-    """The first parent of the newest merge on ``head``'s first-parent chain that brought ``base_sha`` in (its first
-    parent lacks it), else ''. The walk stops at that merge: one git call for the chain (--parents names each merge's
+def _brought_by(repo: Path, base_sha: str, head: str) -> tuple[str, str]:
+    """(the newest merge on ``head``'s first-parent chain that brought ``base_sha`` in, its first parent, which lacks
+    it), else ('', ''). The walk stops at that merge: one git call for the chain (--parents names each merge's
     first parent) and one per merge read, not two per merge of the branch (each of them was read, and a branch that
     merged main often ran the push guard past its deadline, wi-brain-push-guard-merge-timeout)."""
     for row in git(repo, "rev-list", "--first-parent", "--merges", "--parents", "-n", str(MERGES_READ), head,
                    f"^{base_sha}").splitlines():
         shas = row.split()
         if len(shas) > 1 and not _contains(repo, base_sha, shas[1]):
-            return shas[1]
-    return ""
+            return shas[0], shas[1]
+    return "", ""
 
 
 def sides(repo: Path, base_sha: str, worktree: bool, head: str = "HEAD") -> dict[str, str]:
-    """{"ours": the branch before the merge, "mb": its merge base with the base, "merge": MERGE_HEAD or ''}: while a
-    merge is uncommitted, ours is HEAD; else the newest merge commit since the base's history (its first parent), else
-    ``head`` (no merge: nothing of main to lose)."""
+    """{"ours": the branch before the merge, "mb": its merge base with the base, "merge": MERGE_HEAD or '',
+    "commit": the merge commit or ''}: while a merge is uncommitted, ours is HEAD; else the newest merge commit since
+    the base's history (its first parent), else ``head`` (no merge: nothing of main to lose)."""
     merge = _rev(repo, "MERGE_HEAD") if worktree else ""
-    ours = (_brought_from(repo, base_sha, head) or head) if not merge else head
-    ours_sha = _rev(repo, ours)
+    commit, before = _brought_by(repo, base_sha, head) if not merge else ("", "")
+    ours_sha = _rev(repo, before or head)
     mb = git(repo, "merge-base", ours_sha, base_sha, allow=(0, 1)).strip()
-    return {"ours": ours_sha, "mb": mb, "merge": merge}
+    return {"ours": ours_sha, "mb": mb, "merge": merge, "commit": commit}
+
+
+def _load(text: str):
+    """The data of a YAML text; yaml.YAMLError when it is no YAML. A date that does not exist is its text; a tag that
+    does not hold (``!!int x``) is an AuditError: never a file read as holding nothing."""
+    try:
+        return graph.load_yaml(text, bad_dates_as_text=True)
+    except yaml.YAMLError:
+        raise
+    except graph.unreadable() as exc:
+        raise AuditError(f"a file of the graph does not load ({type(exc).__name__}: {exc}): fix it, then check "
+                         "again") from exc
 
 
 def _nodes(text: str) -> dict[str, dict]:
     """id -> the node's fields flattened (status, title, props.<k>...), from a node file's text."""
     try:
-        data = graph.load_yaml(text) if text else []
+        data = _load(text) if text else []
     except yaml.YAMLError:
         return {m.group(1): {} for m in (_ID.match(ln) for ln in text.splitlines()) if m}
     return _flatten(data)
 
 
 def _flatten(data) -> dict[str, dict]:
+    """id -> its fields, the props one level down (a props that is no mapping is one field, whole)."""
     out = {}
     for n in data if isinstance(data, list) else []:
         if isinstance(n, dict) and n.get("id"):
-            flat = {k: v for k, v in n.items() if k not in ("id", "props")}
-            flat.update({f"props.{k}": v for k, v in (n.get("props") or {}).items()})
+            flat = {k: _plain(v) for k, v in n.items() if k not in ("id", "props")}
+            props = n.get("props") or {}
+            flat.update({f"props.{k}": _plain(v) for k, v in props.items()} if isinstance(props, dict)
+                        else {"props": _plain(props)})
             out[str(n["id"])] = flat
     return out
+
+
+def _plain(v):
+    """A value with each date as the text the engine writes for it (graph.fmt): the merge driver writes a date without
+    quotes again with them, the same value."""
+    if isinstance(v, date):   # a datetime is one
+        return str(v)
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    return {_plain(k): _plain(x) for k, x in v.items()} if isinstance(v, dict) else v
 
 
 # --- a node file read node by node (wi-brain-push-guard-merge-timeout) --------------------------------------------
@@ -224,7 +261,7 @@ def _block_fields(blocks: dict[str, str], nid: str) -> dict:
     if text is None:
         return {}
     try:
-        got = _flatten(graph.load_yaml(text + "\n"))   # an item's last line ends: a block scalar's value
+        got = _flatten(_load(text + "\n"))   # an item's last line ends: a block scalar's value
     except yaml.YAMLError as exc:
         raise _Whole from exc
     if list(got) != [nid]:
@@ -318,13 +355,19 @@ def check(repo: Path, project: projects.Project | None = None, base: str = "", f
     by_main = _changed(repo, s["mb"], base_sha)   # one call: only the files main changed are read, in one batch
     moved = sorted(p for p in files if p in by_main)
     sides_ = _Sides(repo, {"base": base_sha, "mb": s["mb"], "ours": s["ours"], "result": "" if worktree else head},
-                    blobs)
+                    blobs, _merged_apart(repo, s["commit"], worktree, head))
     sides_.load(moved)
     for path in moved:
         lost, gone = _check_file(sides_, path, files[path])
         out["lost"] += lost
         out["lost_ids"] += gone
     return out
+
+
+def _merged_apart(repo: Path, commit: str, worktree: bool, head: str) -> str:
+    """The merge commit when the result is not it, a side of its own: a later commit of the branch, or the working tree
+    is the result; else ''."""
+    return commit if worktree or commit != _rev(repo, head) else ""
 
 
 def _check_file(sides_: _Sides, path: str, kind: str) -> tuple[list[dict], list[dict]]:
@@ -375,7 +418,7 @@ def _units(text: str) -> list[tuple[int, str]]:
 def _edge(unit: str) -> dict | None:
     """The edge an item holds, None for a comment or an item that is not one edge."""
     try:
-        data = graph.load_yaml(unit) if unit.startswith("-") else None
+        data = _load(unit) if unit.startswith("-") else None
     except yaml.YAMLError:
         return None
     edge = data[0] if isinstance(data, list) and len(data) == 1 else None
@@ -446,10 +489,11 @@ class _Blobs:
 
 
 class _Sides:
-    """The files of each side of a check (base, mb, ours, result), a commit or the working tree ('')."""
+    """The files of each side of a check (base, mb, ours, result), a commit or the working tree (''); ``merged``: the
+    merge commit when the result is not it, a side read only for a field the result does not keep."""
 
-    def __init__(self, repo: Path, revs: dict[str, str], blobs: _Blobs):
-        self.repo, self.revs, self.blobs = repo, revs, blobs
+    def __init__(self, repo: Path, revs: dict[str, str], blobs: _Blobs, merged: str = ""):
+        self.repo, self.revs, self.blobs, self.merged = repo, {**revs, "merged": merged}, blobs, merged
         self._homes: dict[tuple[str, str], dict[str, list[str]]] = {}
         self._edges: dict[tuple[str, str], set[str]] = {}
 
@@ -458,8 +502,9 @@ class _Sides:
         return self.blobs.tree(self.revs[side])
 
     def load(self, paths: list[str]) -> None:
-        """``paths`` on every side that is a commit, in one batch."""
-        self.blobs.read(self.tree(side).get(p, "") for side, rev in self.revs.items() if rev for p in paths)
+        """``paths`` on every side that is a commit, in one batch (``merged`` is read when it is asked)."""
+        self.blobs.read(self.tree(side).get(p, "") for side, rev in self.revs.items() if rev and side != "merged"
+                        for p in paths)
 
     def text(self, side: str, path: str) -> str:
         if not self.revs[side]:
@@ -526,7 +571,7 @@ def _items(text: str, ids: list[str]) -> list[str]:
     if blocks is not None:
         return [blocks[nid] for nid in ids]
     try:
-        data = graph.load_yaml(text)
+        data = _load(text)
     except yaml.YAMLError:
         return []   # not read: the node stays lost, said
     nodes = {str(n["id"]): n for n in data if isinstance(n, dict) and n.get("id")} if isinstance(data, list) else {}
@@ -540,7 +585,8 @@ def _check_nodes(sides_: _Sides, path: str) -> tuple[list[dict], list[dict]]:
     ours_b, kept = _blocks(base), _blocks(sides_.text("result", path))
     ids = _ids(base) if ours_b is None or kept is None else {n for n, item in ours_b.items() if kept.get(n) != item}
     mb, ours, result = (sides_.complete(side, path, ids) for side in ("mb", "ours", "result"))
-    lost, gone = _node_losses(path, [base, mb[0]], ours[0], result[0])
+    merged = (lambda: sides_.complete("merged", path, ids)[0]) if sides_.merged else None
+    lost, gone = _node_losses(path, [base, mb[0]], ours[0], result[0], merged)
     for x in lost:
         where = result[1].get(x["text"].split(" ", 1)[0])
         x["text"] += f" (moved to {where})" if where else ""
@@ -562,14 +608,131 @@ def _check_edges(sides_: _Sides, path: str) -> list[dict]:
             and (not _holds(mb, u) or (_has_version(ours, u) and not _has_version(result, u)))]
 
 
-def _node_losses(path: str, texts: list[str], ours: str, result: str) -> tuple[list[dict], list[dict]]:
-    """A node file's lost fields (``both``: the branch changed the field too, a « check it by eye ») and lost ids."""
+def _node_losses(path: str, texts: list[str], ours: str, result: str,
+                 merged: Callable[[], str] | None = None) -> tuple[list[dict], list[dict]]:
+    """A node file's lost fields and lost ids. ``both``: the branch changed the field too (before the merge, or after
+    it: :func:`_moved_on`), a « check it by eye »; ``mains`` beside it: main alone changed what the row says, a side
+    shows nothing of the node, or the merge kept neither side's value, so it is lost. ``merged``: the text of the merge
+    commit, when the result is a later state (None: the result is the merge)."""
     changed, gone = lost_nodes(*texts, ours, result)
     ids = list(dict.fromkeys(nid for nid, _, _ in changed))   # nothing changed: nothing parsed again
-    o, m = (_fields(ours, ids), _fields(texts[1], ids)) if ids else ({}, {})
-    lost = [{"path": path, "line": 0, "text": f"{nid} {k}: {v}",
-             "both": o.get(nid, {}).get(k) != m.get(nid, {}).get(k)} for nid, k, v in changed]
+    if not ids:
+        return [], [{"path": path, "id": nid} for nid in gone]
+    o, m, r = [_fields(t, ids) for t in (ours, texts[1], result)]
+    at = _fields(merged(), ids) if merged else r
+    lost = []
+    for nid, k, v in changed:
+        was, branch, now, then = (side[nid].get(k) for side in (m, o, r, at))
+        row = {"path": path, "line": 0, "text": f"{nid} {k}: {v}", "both": branch != was}
+        lost.append(row)
+        if not row["both"]:
+            row["both"] = bool(r[nid]) and _moved_on(was, v, then, now)
+            continue
+        # a side that shows nothing of the node (removed, a file that does not parse): no choice of the branch's is read
+        read = all((o[nid], r[nid], m[nid] or nid not in _ids(texts[1])))
+        own, why = _lost_in(was, branch, v, then, now, bool(at[nid])) if read else ([v], UNREAD)
+        if own:
+            row.update(text=f"{nid} {k}: {'; '.join(str(x) for x in own)}{why}", mains=True)
     return lost, [{"path": path, "id": nid} for nid in gone]
+
+
+ALONE = " (main alone, in a field both sides changed)"
+UNREAD = " (the node cannot be read on one side)"
+NEITHER = " (both sides changed it, the merge holds the merge base's value again)"
+
+
+def _lost_in(was, branch, mains, then, now, read: bool) -> tuple[list, str]:
+    """(what is lost of a field both sides changed, why): what main alone added in it, else main's value when the merge
+    commit (``read``: it shows the node) kept neither side's; ([], '') for a choice, to check by eye."""
+    own = _own(was, branch, mains, now, then)
+    if own:
+        return own, ALONE   # what a later commit wrote joins nothing: _own reads the merge commit too
+    return ([mains], NEITHER) if read and _neither(was, then, now) else ([], "")
+
+
+def _moved_on(was, mains, then, now) -> bool:
+    """Whether a commit after the merge moved on a field main alone changed: the merge commit held main's value, and
+    the result holds a new one, not the merge base's again (an old copy written over main's work reads so). Of a list
+    or a mapping, the result must hold each of main's entries or keys as main has it, and none that main took out."""
+    return then == mains and now not in (mains, was) and _keeps(was, mains, now)
+
+
+def _keeps(was, mains, now) -> bool:
+    """Whether a new value holds main's list or mapping whole, and nothing main took out of it; a text, part by part
+    (:func:`_keeps_text`); any other value, yes."""
+    if isinstance(mains, list):
+        return isinstance(now, list) and all(x in now for x in mains) \
+            and not any(x in now for x in _entries(was) if x not in mains)
+    if isinstance(mains, dict):
+        return isinstance(now, dict) and all(k in now and now[k] == v for k, v in mains.items()) \
+            and not (isinstance(was, dict) and any(k in now for k in was if k not in mains))
+    return not isinstance(mains, str) or _keeps_text(was, mains, now)
+
+
+def _keeps_text(was, mains: str, now) -> bool:
+    """:func:`_keeps` for a text, whose parts « ; » separates (« q1; q2 », as brain decision apply writes answers): the
+    new value names each part main added, none main took out of several is back. A text main wrote where there was none
+    or a list, or around the old one, is main's too; one single value for another was moved on."""
+    had = _parts(was)
+    if len(had) > 1 and any(_names(now, x) for x in had if not _names(mains, x)):
+        return False
+    parts = _parts(mains)
+    single = len(had) == len(parts) == 1 and not isinstance(was, list) and not _names(mains, was)
+    return single or _names(now, mains) or all(_names(now, x) for x in parts if not _names(was, x))
+
+
+def _parts(value) -> list:
+    """The parts of a text that « ; » separates; a list's entries."""
+    return [x.strip(" ,") for x in value.split(";") if x.strip(" ,")] if isinstance(value, str) else _entries(value)
+
+
+def _neither(was, then, now) -> bool:
+    """Whether the merge commit holds the merge base's value again in a field both sides changed, no side's work kept.
+    A value a later commit moved was chosen there; a third value may join the two sides' (one count on each side,
+    added up): by eye."""
+    return now == then == was
+
+
+def _own(was, branch, mains, kept, then=None) -> list:
+    """What main alone added or changed inside a value both sides changed, and the result does not hold: a list's
+    entries (:func:`_own_entries`), a mapping's keys, read key by key. [] for any other value, or a mapping (or a list)
+    the branch wrote as another type (as a mapping): it was chosen whole. ``then``: the merge commit's value."""
+    if isinstance(mains, list) and not isinstance(branch, dict):
+        return _own_entries(was, branch, mains, kept, then)
+    if not isinstance(mains, dict) or not isinstance(branch, (dict, type(None))):
+        return []
+    was, branch, kept, then = (side if isinstance(side, dict) else {} for side in (was, branch, kept, then))
+    out = []
+    for k, v in mains.items():
+        if v != was.get(k) and v != kept.get(k):
+            own = [v] if branch.get(k) == was.get(k) else _own(was.get(k), branch.get(k), v, kept.get(k), then.get(k))
+            out += [f"{k}: {x}" for x in own]
+    return out
+
+
+def _own_entries(was, branch, mains: list, kept, then) -> list:
+    """The entries of main's list that neither the merge base, nor the branch, nor the result holds. A text beside a
+    list (the form brain item set writes) holds itself and each entry it names. An entry both sides reworded may be
+    joined in one the merge commit wrote (``then``), which the result still holds: when main's missing entries are no
+    more than the base's that both dropped, than the branch's wordings that are gone too and than those of no side,
+    none is lost, the field stays to check by eye."""
+    missing = [x for x in mains if not any(_names(side, x) for side in (was, branch, kept))]
+    dropped = [x for x in _entries(was) if x not in mains and not _names(branch, x)]
+    reworded = [x for x in _entries(branch) if not _names(was, x) and not _names(kept, x)]
+    joined = [x for x in _entries(kept) if x in _entries(then) and not any(_names(s, x) for s in (was, branch, mains))]
+    return [] if len(missing) <= min(len(dropped), len(reworded), len(joined)) else missing
+
+
+def _entries(value) -> list:
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
+def _names(value, entry) -> bool:
+    """Whether a field's value holds an entry: in its list, or in its text, whole words."""
+    if entry in _entries(value):
+        return True
+    return isinstance(value, str) and isinstance(entry, str) and bool(entry.strip()) \
+        and bool(re.search(rf"(?<![\w-]){re.escape(entry.strip())}(?![\w-]|\.\w)", value))
 
 
 FETCH_TIMEOUT = 20   # seconds the push guard gives git fetch at most; past it, not refreshed: refused (stale)
@@ -674,7 +837,8 @@ def _changed(repo: Path, a: str, b: str) -> set[str]:
 
 def _lost(r: dict) -> list[str]:
     """What a check lost that the push guard refuses: a node id, a line of an append-only file, a node field only
-    main changed. A field both sides changed stays brain merge-check's « check it by eye »."""
+    main changed. A field both sides changed stays brain merge-check's, one marked ``mains`` included: merge-check and
+    merge-ready fail on that, the guard refuses no push it let through."""
     return [x["id"] for x in r["lost_ids"]] + [f"{x['path']}: {str(x['text'])[:60]}" for x in r["lost"]
                                                if x["line"] or not x.get("both")]
 
@@ -733,8 +897,44 @@ def _stale_against(repo: Path, head: str, project: projects.Project | None, base
     return ""
 
 
-def failed(r: dict) -> bool:
-    return r["behind"] or bool(r["lost"]) or bool(r["lost_ids"])
+def both_changed(r: dict) -> list[dict]:
+    """The node fields main and the branch both changed whose main value the result does not keep, less those marked
+    ``mains`` (what main alone added or changed inside one is lost: :func:`only_lost`): the resolution chose,
+    or a later commit of the branch did, so it is checked by eye, never a loss. « The branch changed it » is read from
+    its value before the newest merge: a field an earlier merge had dropped (its own check said it lost) reads so
+    too once main changes it again, one more reason to look."""
+    return [x for x in r["lost"] if not x.get("line") and x.get("both") and not x.get("mains")]
+
+
+def only_lost(r: dict) -> list[dict]:
+    """What the result lost for sure: a line of a file that only grows, an edge, a field main alone changed, what
+    it alone added or changed inside one both changed."""
+    return [x for x in r["lost"] if x.get("line") or not x.get("both") or x.get("mains")]
+
+
+def loses(r: dict) -> bool:
+    """What brain merge-check, brain gate and brain merge-ready fail on: behind, or something lost (a field both sides
+    changed is none, but for what main alone added or changed inside it)."""
+    return r["behind"] or bool(only_lost(r)) or bool(r["lost_ids"])
+
+
+def by_eye(r: dict) -> str:
+    """The fields both sides changed as a clause (« ; 1 field(s) ... (wi-a status) »), '' without any."""
+    names = [str(x.get("text") or "").split(": ", 1)[0] for x in both_changed(r)]   # an id may hold a colon
+    if not names:
+        return ""
+    shown = ", ".join(names[:3]) + (", ..." if len(names) > 3 else "")
+    return f"; {len(names)} field(s) both sides changed, to check by eye ({shown})"
+
+
+SHOWN = 40   # the rows of a group render prints
+OK = "ok: nothing main brought since the merge base is lost"   # render's last line, by_eye's clause after it
+
+
+def _rows(label: str, rows: list[dict]) -> list[str]:
+    out = [f"  {label:<8} {x['path']}" + (f":{x['line']}" if x["line"] else "") + f": {str(x['text'])[:100]}"
+           for x in rows[:SHOWN]]
+    return out + ([f"  ... {len(rows) - SHOWN} more"] if len(rows) > SHOWN else [])
 
 
 def render(r: dict) -> list[str]:
@@ -742,16 +942,16 @@ def render(r: dict) -> list[str]:
     if r["behind"]:
         return [head, f"behind: {r['base']} is not merged into this branch; git merge {r['base']}, resolve, then run "
                       "brain merge-check again"]
-    lines = [head + f": {len(r['lost'])} of main's line(s) or node change(s) lost, {len(r['lost_ids'])} node id(s) "
-                    "lost"]
-    lines += [f"  lost id  {x['path']}: {x['id']}" for x in r["lost_ids"]]
-    lines += [f"  lost     {x['path']}" + (f":{x['line']}" if x["line"] else "") + f": {str(x['text'])[:100]}"
-              for x in r["lost"][:40]]
-    if len(r["lost"]) > 40:
-        lines.append(f"  ... {len(r['lost']) - 40} more")
-    if failed(r):
+    lost, both = only_lost(r), both_changed(r)
+    lines = [head + f": {len(lost)} of main's line(s) or node change(s) lost, {len(r['lost_ids'])} node id(s) lost"
+             + (f"; {len(both)} field(s) both sides changed" if both else "")]
+    if both:   # before the lost ones: who keeps the last lines of a failure (brain ship) keeps what was lost
+        lines += ["both sides changed, main's value not kept (check it by eye; it fails nothing here):",
+                  *_rows("both", both)]
+    lines += [f"  lost id  {x['path']}: {x['id']}" for x in r["lost_ids"]] + _rows("lost", lost)
+    if loses(r):
         lines.append(f"put each lost line or value back from {r['base']} (git show {r['base']}:<path>), unless the "
                      "branch changes it on purpose; then run it again")
     else:
-        lines.append("ok: nothing main brought since the merge base is lost")
+        lines.append(OK + by_eye(r))
     return lines
