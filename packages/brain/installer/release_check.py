@@ -119,6 +119,7 @@ SCHEMAS = {
     # what a lifecycle verb prints, brain release verify --json (brain.lifecycle)
     "lifecycle-report": (f"{SRC}/schemas/lifecycle-report.schema.json",),
     "machines": (f"{SRC}/schemas/machines.schema.json",),   # what brain machines --json prints (brain.machines)
+    "stack-health": (f"{SRC}/schemas/stack-health.schema.json",),   # what brain health --json prints (brain.stacks)
     # the workspace document, brain workspace explain --json and its cache (brain.workspace)
     "workspace": (f"{SRC}/schemas/workspace.schema.json",),
     "packs": (f"{SRC}/templates/generic/packs.yaml",),

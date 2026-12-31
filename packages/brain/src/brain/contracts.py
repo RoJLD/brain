@@ -499,6 +499,7 @@ def _registry() -> tuple[Contract, ...]:
                          "document a verb prints when asked for JSON; the engine's: brain release verify --json"),
         _schema_contract("machines", "output", "brain machines --json: the machines the read projects declare, by a "
                          "closed list of fields (machines/v<N>)"),
+        _schema_contract("stack-health", "output", "brain health --json: the state of each stack read"),
     ]
     for f in migrations.FORMATS:
         if f.id != "config":   # config.json is the config schema's contract above
