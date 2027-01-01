@@ -144,8 +144,11 @@ A checkpoint is no failure: the night goes on with the next lot.
 **What survives a crash.** A lot that ran to its end (done or checkpointed) leaves the queue at once, before its PRs
 are gated, so a lot that pushed never runs twice. The digest is written after each lot and once more at the end,
 whatever ends the run: an exception or a signal writes it with the stop `crash`, then the error goes on. `brain night`
-killed outright (the task's time limit, `Stop-ScheduledTask`, `kill -9`) stops nothing it had started: the running
-session and its tools may run on. Look for them before another night.
+killed outright (the task's time limit, `Stop-ScheduledTask`, `kill -9`) has no time to stop anything itself. On Windows
+the system ends the running turn with it, its tools included, and a stack the lot brought up during that turn too:
+bring it up again in the morning. Not ended there: what a scheduled task or WMI started for the session, and a session
+whose job object could not be made. On Linux and macOS the running session and its tools may run on: look for them
+before another night.
 
 ## The morning: the digest
 
