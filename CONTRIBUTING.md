@@ -29,7 +29,8 @@ project named `lab`).
      wrote, and the last release reads back what your change writes (an unknown key tolerated, never an error; the
      `compat-prev` job below runs exactly that). Say in the pull request how your change keeps it, and add a
      `Compat:` line when a schema narrows ([`packages/brain/docs/formats.md`](packages/brain/docs/formats.md),
-     « The schema diff »). Each public contract is declared in `brain.contracts`: a change to one rewrites its
+     « The schema diff »). Each public contract is declared by its part of the engine, in
+     `packages/brain/src/brain/declared/`: a change to one rewrites its
      file in the lock folder `contracts.lock/` (`brain contracts --write`) and its pull request carries a
      `Contract: <id> v<N> adr-<id>` line, the version it carries and the owner's decision (« The contract
      registry »);
