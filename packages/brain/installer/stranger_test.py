@@ -1,7 +1,7 @@
 """The stranger test (wi-brain-stranger-install-test): install the brain from the public repo into a fresh venv, as
 someone who has never seen its author's machine would, then run the Lite scenario; its verdict is a pilot's go.
 
-    python stranger_test.py [--ref v0.13.0 | --source DIR] [--pre-tag] [--deny people:NAME ...] [--work DIR] [--keep]
+    python stranger_test.py [--ref v0.14.0 | --source DIR] [--pre-tag] [--deny people:NAME ...] [--work DIR] [--keep]
                             [--json] [--upgrade-from TAG|DIR [--fault NAME]]
 
 Standard library only, on Windows, Linux or macOS, run from a checkout of the repo (it reads brain.depslock from it; a
@@ -341,10 +341,13 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
     both are read from their fixtures (tests/test_sampletick.py). ``focus`` is the focus ledger brain focus record appends to (since 0.8.0);
     ``ack`` the acks ledger the hooks append to (brain.acks, since the release after 0.10.0); ``loops`` the brain's
     loops.yaml, written by hand (brain.loops, since the release after 0.11.0); ``owner-card`` and ``owner-dossier``
-    the owner's card and the sections of their dossier, by hand too (brain.owner, since the release after 0.12.0)."""
+    the owner's card and the sections of their dossier, by hand too (brain.owner, since the release after 0.12.0).
+    Any other format says its place in its own fixture folder (:func:`places`)."""
     def found(base: Path, pattern: str) -> list[Path]:
         return sorted(base.glob(pattern)) if base.is_dir() else []
-    return {"ar": found(root, "records/ar/*.jsonl"), "config": found(root, "config.json"),
+    bases = {"brain": root, "home": home}
+    added = {fmt: found(bases[base], rest) if base in bases else [] for fmt, (base, rest) in places().items()}
+    return {**added, "ar": found(root, "records/ar/*.jsonl"), "config": found(root, "config.json"),
             "ddr": found(root, "records/ddr/*.yaml"), "event": found(home / ".brain" / "ledger", "**/exec-*.jsonl"),
             "packs": found(root, "source/packs.yaml"), "permissions": found(root, "permissions.yaml"),
             "projects": found(root, "projects.yaml"), "members": found(root, "members.yaml"),
@@ -355,16 +358,40 @@ def where(root: Path, home: Path) -> dict[str, list[Path]]:
             "personas": found(root, "notes/graph/personas.yaml"),
             "focus": found(home / ".brain" / "ledger" / "focus", "*.jsonl"), "queue": [], "workspace": [], "sample": [],
             "sample-hour": [],
-            "brain-api": [], "msg": [], "lifecycle-report": [], "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
+            "brain-api": [], "msg": [], "lifecycle-report": [], "shift": [], "machines": [], "stack-health": [],
+            "ack": found(home / ".brain" / "ledger", "acks-*.jsonl"),
             "loops": found(root, "loops.yaml"), "owner-card": found(root, "notes/owner/card.yaml"),
             "owner-dossier": found(root, "notes/owner/dossier/*.yaml")}
 
 
 NOT_STORED = ("template", "status", "docgraph", "catalogue", "notes", "queue", "workspace", "sample", "sample-hour",
-              "brain-api", "msg",
+              "brain-api", "msg", "shift", "machines",   # machines: what brain machines --json prints
+              "stack-health",       # what brain health --json prints, never a file
               "lifecycle-report")   # what a lifecycle verb prints (brain release verify --json), never a file
-# of the brain; brain-api: what brain serve answers, never a file; msg: lines of a machine's
+# of the brain; shift: a sheet a person writes wherever they keep it, given to brain shift check by its path; brain-api: what brain serve answers, never a file; msg: lines of a machine's
 # branch in the seat stream's bare repo (brain.stream), read through git, never a file of the brain
+
+
+PLACE = "place.txt"
+
+
+def places() -> dict[str, tuple[str, str]]:
+    """{format: (base, rest)} from each format's ``place.txt``, beside its fixtures (tests/fixtures/formats/<format>/):
+    one line, ``brain <glob>`` (its files in the brain's repo), ``home <glob>`` (in the home folder) or ``none <why>``
+    (no file of a brain holds it). A new format adds its folder, and no line here that two pull requests would both
+    write (wi-brain-engine-hot-files). Any other line is refused."""
+    out = {}
+    for f in sorted(FORMATS.glob(f"*/{PLACE}")):
+        base, _, rest = f.read_text(encoding="utf-8").strip().partition(" ")
+        if base not in ("brain", "home", "none") or not rest.strip() or "\n" in rest:
+            raise ValueError(f"{f}: one line, « brain <glob> », « home <glob> » or « none <why> »")
+        out[f.parent.name] = (base, rest.strip())
+    return out
+
+
+def not_stored() -> set[str]:
+    """The formats no file of a brain holds: :data:`NOT_STORED`, and those whose ``place.txt`` says ``none``."""
+    return {*NOT_STORED, *(fmt for fmt, (base, _) in places().items() if base == "none")}
 
 
 def formats() -> list[tuple[str, int]]:
@@ -379,9 +406,10 @@ def fixture(fmt: str, which: str, v: int = 1) -> Path:
 def written(root: Path, home: Path) -> dict:
     """The step that checks the older engine wrote every registered format (a format with no place here fails it:
     a new format joins the upgrade test with its fixtures)."""
-    places = where(root, home)
-    missing = [f"{fmt} v{v}" for fmt, v in formats() if fmt not in NOT_STORED and not places.get(fmt)]
-    out = "\n".join(f"{fmt}: {', '.join(p.name for p in places.get(fmt, [])) or '-'}" for fmt, _ in formats())
+    held = where(root, home)
+    unheld = not_stored()
+    missing = [f"{fmt} v{v}" for fmt, v in formats() if fmt not in unheld and not held.get(fmt)]
+    out = "\n".join(f"{fmt}: {', '.join(p.name for p in held.get(fmt, [])) or '-'}" for fmt, _ in formats())
     return {"step": "formats", "cmd": "every registered format written", "rc": int(bool(missing)),
             "ok": not missing and bool(formats()), "out": out + ("\nmissing: " + ", ".join(missing) if missing else "")}
 
@@ -446,9 +474,9 @@ def add_newer(root: Path, home: Path, fault: str = "") -> dict:
     UNREACHED's newer fixture is its older one, which adds nothing."""
     out: list[str] = []
     reached: set[str] = set()
-    places = where(root, home)
+    held = where(root, home)
     for fmt, v in formats():
-        for f in places.get(fmt, []):
+        for f in held.get(fmt, []):
             if f.suffix == ".jsonl":
                 add = additive_lines(fmt, v)
                 with f.open("a", encoding="utf-8", newline="\n") as fh:
@@ -464,7 +492,8 @@ def add_newer(root: Path, home: Path, fault: str = "") -> dict:
                 reached.add(fmt)
             what = (f"+{len(add)} line(s)" if f.suffix == ".jsonl" else "+keys") if add else "unchanged"
             out.append(f"{fmt}: {f.name} {what}")
-    missing = [f"{fmt} v{v}" for fmt, v in formats() if fmt not in NOT_STORED and fmt not in reached]
+    unheld = not_stored()
+    missing = [f"{fmt} v{v}" for fmt, v in formats() if fmt not in unheld and fmt not in reached]
     if missing:
         out.append("reached no file: " + ", ".join(missing))
     return {"step": "newer data", "cmd": "HEAD's additive fixtures laid over the brain", "rc": int(bool(missing)),
@@ -799,7 +828,7 @@ def parse_deny(values: list[str]) -> list[tuple[str, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--ref", default="v0.13.0", help="the tag (or, with --pre-tag, the branch) to install")
+    ap.add_argument("--ref", default="v0.14.0", help="the tag (or, with --pre-tag, the branch) to install")
     ap.add_argument("--source", help="install this local checkout of the repo instead (a dry run of the harness)")
     ap.add_argument("--pre-tag", action="store_true", help="research-graph from --ref, then brain with --no-deps")
     ap.add_argument("--deny", action="append", default=[], help="category:term that must appear nowhere")

@@ -55,7 +55,7 @@ def test_apply_writes_a_brain_that_checks_and_points_to_it(fresh, monkeypatch, c
     assert f"the runbook: https://github.com/RoJLD/brain/blob/v{__version__}/packages/brain/docs/vault.md" in out
     assert data == {"v": 1, "identity": {"owner": "Ada", "kind": "person"}, "registry": "projects.yaml",
                     "rules": ["rules/global.md"], "memory": "memory", "records": "records",
-                    "template": {"name": "generic", "version": 1},
+                    "template": {"name": "generic", "version": 2},
                     "engine": {"repo": init.ENGINE_REPO, "pin": f"v{__version__}"}, "tier": {"base": "lite"},
                     "modules": {},
                     "adapters": {"claude": {"marketplace": "brain", "plugin": "brain-core"}},
@@ -273,7 +273,7 @@ def test_the_generic_template_writes_a_publishable_brain(fresh, capsys):
     """The default template: README, boundary.yaml at readiness_max 0, the fixtures folder, LF endings; brain check
     runs the boundary and the engine side's public scan from the first commit, and passes."""
     assert cli.main(["init", str(fresh), "--owner", "Ada", "--apply"]) == 0
-    assert "template generic v1" in capsys.readouterr().out
+    assert "template generic v2" in capsys.readouterr().out
     for rel in ("README.md", "boundary.yaml", "fixtures/README.md", ".gitattributes"):
         assert (fresh / rel).is_file(), rel
     assert (fresh / "README.md").read_text(encoding="utf-8").startswith("# Ada's brain")
@@ -290,18 +290,22 @@ def test_the_generic_template_writes_a_publishable_brain(fresh, capsys):
 
 
 def test_members_yaml_takes_the_boundary_rule_its_docs_give(fresh, capsys):
-    """members.yaml (docs/identity.md): the template has no rule for it yet (a template change moves what brain init
-    wrote once), so the boundary names it until the owner adds the line the docs give; then it classifies it."""
+    """members.yaml (docs/identity.md): the template classifies it (wi-brain-template-members-rule); a brain made
+    before has no rule for it, so the boundary names it until the owner adds the line the docs give."""
     assert cli.main(["init", str(fresh), "--owner", "Ada", "--apply"]) == 0
     committed(fresh)
     members = Path(__file__).parent / "fixtures" / "formats" / "members" / "v1" / "older.yaml"
     (fresh / "members.yaml").write_text(members.read_text(encoding="utf-8"), encoding="utf-8")
     run_git(fresh, "add", "-A")
+    assert cli.main(["--root", str(fresh), "boundary", "--check"]) == 0, capsys.readouterr().out
+    older = [ln for ln in (fresh / "boundary.yaml").read_text(encoding="utf-8").splitlines(True) if "members.yaml" not in ln]
+    (fresh / "boundary.yaml").write_text("".join(older), encoding="utf-8", newline="\n")
+    run_git(fresh, "add", "-A")
     capsys.readouterr()
     assert cli.main(["--root", str(fresh), "boundary", "--check"]) == 1
     assert "members.yaml: no rule of boundary.yaml classifies it" in capsys.readouterr().out
     docs = (Path(__file__).parents[1] / "docs" / "identity.md").read_text(encoding="utf-8")
-    rule = re.search(r'`(- \{glob: "members\.yaml", side: personal, why: "who belongs to the\s+brain"\})`', docs)
+    rule = re.search(r'`(- \{glob: "members\.yaml", side: personal, why: "who belongs to the brain"\})`', docs)
     assert rule, "docs/identity.md gives the boundary line"
     with (fresh / "boundary.yaml").open("a", encoding="utf-8", newline="\n") as fh:
         fh.write("  " + re.sub(r"\s+", " ", rule.group(1)) + "\n")

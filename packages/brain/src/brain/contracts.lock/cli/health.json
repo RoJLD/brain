@@ -2,6 +2,7 @@
  "health": [
   "--all",
   "--hook",
+  "--json",
   "--project",
   "<stacks>"
  ]

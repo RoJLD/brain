@@ -63,7 +63,7 @@ Python 3.10 or later. The command depends on PyYAML and on `research-graph` at t
 knowledge; the repo's root README, « Graph templates: layers »).
 
 ```bash
-pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.13.0#subdirectory=packages/brain"
+pip install "brain @ git+https://github.com/RoJLD/brain.git@v0.14.0#subdirectory=packages/brain"
 ```
 
 On Windows, `installer/install.ps1` does it in a venv of its own (`~/.brain/venv`, `BRAIN_HOME`), puts the `brain`
@@ -836,6 +836,11 @@ gesture an ADR decided in advance) and last run, with the measured-loop fields f
 code; `brain loops` lists them, `brain check` refuses one without a stop condition or a budget, `brain sync` renders
 `notes/loops_graph.md`, and a macro loop two periods past its last run raises an alert (source `loop`).
 
+A shift is data too ([`docs/shift.md`](docs/shift.md)): a planned series of gestures a person plays from a sheet
+carries its steps, durations, stops, forbidden hours and what it touches in the sheet's front matter, or in a file
+beside a sheet already frozen. `brain shift check` refuses a sheet and data that do not say the same thing; it plays
+nothing, and never says a shift may start.
+
 What a session knows of its owner is data too ([`docs/owner.md`](docs/owner.md)): a short card in the personal brain,
 `notes/owner/card.yaml`, each field with the reach that says which sessions receive it (an employer's project gets the
 level and the way of working, never the goals), and a dossier of 14 sections, one file each, read on demand by the
@@ -1105,6 +1110,9 @@ brain graphs pin PROJECT --from CLONE --ref REF [--graphs PATH] [--lenses PATH]
 brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
                                                # knowledge.adapters) against this machine: its requirements, its
                                                # fallback, its state folder (docs/tiers.md)
+brain health [STACK]... [--all] --json         # the stacks' states as data (OK, DOWN, STALE, OFF), known or not, why
+                                               # and when read; starts nothing, shows no stack of the personal
+                                               # sphere (docs/formats.md, « Out: the stacks' health »)
 brain item show ID [--history] [--json]        # its organ (its module, by hand or derived from its links), props in
                                                # full, edges both ways, the ids its props name, its blockers,
                                                # the ADRs behind it (direct, inherited, superseded) and its specs, the
@@ -1125,6 +1133,12 @@ brain agenda --ics FILE [--project P | --scope REF | --all]   # the tasks as an 
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
+brain machines [--json]                        # the machines the read projects declare, from copies pinned at a
+                                               # commit: names, hardware, system, plans, by a closed list of fields
+                                               # (never an address nor a serial number; docs/machines.md)
+brain machines pin PROVIDER --from CLONE --ref REF
+                                               # read a provider's file (config.json inventory.providers) from a local
+                                               # clone with git show only, keep the closed list of its machines
 brain next --all | --scope REF [--top N] [--explain] [--json]   # every project's wave and items by state, then the
                                                # whole backlog by size and effect, the small ones first
                                                # (docs/next-all.md)
@@ -1138,6 +1152,8 @@ brain owner pushback snooze 3d                 # the owner's gesture, on this ma
 brain owner propose priority.now "hire a baker" --why "the lease is signed"   # what a session may do: ask, a
                                                # decision in the owner's queue
 brain review-owed [--json]                     # the PRs merged without their review round, still to review
+brain shift check FILE... [--json]             # a shift's data against its sheet: each step has its heading, each
+                                               # block its step, each SHA-256 is the file's (docs/shift.md)
 brain spec show REF [--section N | --toc] [--json]   # a Spec node, a Doc id (doc:<repo>:<path>::<key>) or a path
 ```
 <!-- /fragments -->
@@ -3066,7 +3082,13 @@ opened and the subject, thread, item and project wherever they are shown (the Se
 approval. Threads, states (the latest status line wins) and the inbox are views computed at
 read. The SessionStart hook says in one line what waits for the session (from `<BRAIN_HOME>/stream/inbox.json`, headers
 only, the lines whose signature is verified) and starts a detached fetch when the last one is older than `coordination.stream.fetch_minutes`: a coordinator on
-another machine or account sees what is addressed to it without a copy and paste.
+another machine or account sees what is addressed to it without a copy and paste. A Claude project in the cloud, which
+holds no key, leaves its messages on a branch `config.json` `coordination.courier` names (`brain.courier`,
+wi-brain-projects-courier): `brain msg` lists them marked « not signed », and they never move a signed message's state;
+`brain msg send --to project:NAME` leaves one there for a project, in clear.
+
+The same branch can hold each Claude project's notes and its own word that nothing is missing: `brain cloud close NAME` and
+`brain cloud resume NAME` give the sentences that close a project on one account and resume it on another ([`docs/cloud.md`](docs/cloud.md)).
 
 Each fact is true, false or unknown: an unknown fact satisfies neither `FACT` nor `not FACT` in a `recommend_when`,
 and a requirement unknown counts as missing. `brain doctor` probes ECC memory (WMI on Windows, EDAC on Linux) and a
@@ -3628,6 +3650,8 @@ brain.privatecopy). `brain check --public --history` also compares what those co
 title and body of the branch's open PR (read by gh; `--pr-body FILE` reads them before the PR is opened) with the
 private repos of the registry that are on this machine, and refuses, as a `copied` finding, 8 words or more of one of
 their commit subjects and 12 or more of one of their documents (docs/guards.md, « Text copied from a private repo »).
+A public repo made from a public template names that template in `config.json` `public.published_from`: what its default
+branch already holds is no copy.
 The finding names the place and the repo, never the text. `brain merge-ready` reads a PR's text the same way. The
 derived `hosts` also hold each machine another registry names before `config.json` `hosts` declares it: the message
 keys' (`coordination.stream.keys`), a probe's, a schedule's, `members.yaml`'s keys', `permissions.yaml`'s, the memory
@@ -3670,6 +3694,35 @@ A store the worktree lacks and the main checkout holds untracked (ignored, a rep
 checkout, under the label it has there; one the main checkout tracks is not at the worktree's commit and is not read.
 The other projects' stores are read where the registry names them, and so are every store for `brain check --all` and
 the registry check.
+
+**Moving nodes to another project's store** (`wi-brain-item-move`, `brain.itemmove`). A store that held several
+projects' items hands each project its own: `brain item move ID... --to PROJECT` (run for the store that holds them,
+`--project` or the project at the root) moves work items, specs or milestones to the store of another registered
+project (`--to-store STORE`, relative to its root, when it has several). `--prop KEY[=TEXT]` (repeatable) names
+instead, or too, the work items of every status that `brain items --prop` lists. It prints a plan and writes nothing
+without `--write`; `--json` gives the plan's counts and files. A node keeps its id (frozen once written, unique
+across the registry) and every key, so what names it in any store, a record or a journal still names it. Its edges
+follow the rule above (an edge belongs to the store of one of its ends):
+
+| The edge | After the move |
+|---|---|
+| its source moves | goes with it, whatever its target |
+| from a node that stays to a moved node | stays, and names the other store's node |
+| from another store's node to a moved node | goes with it |
+| generated (`edges/_generated_*.yaml`) | left as it is: `brain sync` writes it again from its source (counted in the plan) |
+
+A node in its own file (`nodes/<id>.yaml`) arrives in its own file, its text and the text of its own edges file kept,
+so git follows the two files; a node of a shared file arrives in the other store's `nodes/work.yaml` (in its own file
+when that store keeps its work nodes so), and its edges under a dated `moved from <store>` note. Refused whole,
+before anything is written: an id the store does not hold, a generated node, a node of another type, an id or an
+alias the other store answers to already, a type, a status or an edge the other store's `schema.yaml` does not allow,
+a project whose backlog is a slice of another's store, and a result that would not hold the same nodes and edges over
+the two stores. The other store is written first: a run cut between two writes leaves a node in both stores, which
+`brain check --all` refuses, and the same command resumes it (a node or an edge already there, equal, is only taken
+out of the first store; one that differs is refused, both copies kept). Then `brain sync --all` and
+`brain check --all` write the two stores' views and check the registry's edges. What a project's commands read by
+store follows the node: `brain item show`, `set` and `close` name it with the other project's `--project` from then
+on.
 
 A CodeRef (`code:<repo>:<path>`) names a repo by its name or its checkout's folder. An active one whose repo no
 project of the registry lists in its `repos:` (cloned here or not) is never measured: `brain check --all` refuses it,
@@ -3770,8 +3823,8 @@ A hook costs every tool call its time, so the launchers start nothing they do no
 Python with bash builtins (`hooks/common.sh`, no `$(...)`), and `guard.sh` starts Python only for a shell command that
 may write, names `gh`, a program of the owner and power guards, `claude` then `plugin` or `skills` then `add` (whatever
 comes between: a quoted `claude.exe`, global options, a line continuation), or git other than to
-read (`git [-C DIR] status`, `log`, `diff`, `show`, `rev-parse`... without `--output`: `brain.guards.GIT_READS`,
-checked against the guards' tables). In Python a guard reads the registry through libyaml and does not import `urllib.request`.
+read (`git [-C DIR] status`, `log`, `diff`, `show`, `rev-parse`... without `--output`, in a folder that is not the brain's home:
+`brain.guards.GIT_READS`, checked against the guards' tables). In Python a guard reads the registry through libyaml and does not import `urllib.request`.
 
 **The owner's gestures** (`brain.gestures`, [docs/guards.md](docs/guards.md#the-owners-gestures-declared-once)): every
 command or flag only the owner runs (`brain usage allow`, `brain schedule install --apply`, `brain vault open`, `drill`,
@@ -4090,15 +4143,15 @@ event names the path its call took (`category`: prefilter, cannot-run, edit, rea
 shell, shell:gh, shell:git, shell:commit, shell:push) and the seconds of its parts (`steps`: the start, the config
 read, the parse, each check, the ledger writes). The view gives per hook and category n, mean, p50, p95, p99 and max,
 the slow runs with why (their largest steps), `--kills` the timeout kills from the transcripts filed under their tool
-call's category, and `--propose` a soft deadline per guard category (p99 x 2 within 5-27 s, as `config.json` would hold
+call's category, and `--propose` a soft deadline per guard category (p99 x 2 within 5-24 s, as `config.json` would hold
 it). docs/guards.md, « Timing by category ».
 
 **The guard's soft deadline per category** (`brain.guards`, since 0.8.0): the guard judges a call within its
 category's deadline, counted from guard.sh's first line (`config.json guards.deadlines`, else shell 17 s, edit 5 s,
-tool 6 s, commit and push 25 s), inside the one 30 s harness entry. Out of time, a commit, a push or a session's
+tool 6 s, commit and push 24 s), inside the one 30 s harness entry. Out of time, a commit, a push or a session's
 security setting is refused (out of time, retry), `archive_session` asks the owner's card, any other call goes
-through; `guards.deadline_fail` only tightens. The deadline follows the machine, longer only and within 27 s: the one its
-own last 7 days ask for (`brain sync` measures it once a day), and 27 s at once when the start alone ate half of it.
+through; `guards.deadline_fail` only tightens. The deadline follows the machine, longer only and within 24 s: the one its
+own last 7 days ask for (`brain sync` measures it once a day), and 24 s at once when the start alone ate half of it.
 guard.sh stops a Python still running at 28 s (`BRAIN_GUARD_KILL_S`) and
 decides the same way. docs/guards.md, « Soft deadline by category ».
 
@@ -4177,6 +4230,9 @@ each copy checked by sha256, and `brain health spool` gives the last push's age.
 owner's matches dropped, scanned by the engine's patterns then gitleaks (absent or failing: nothing archived), sealed
 and indexed by session record (`brain session-archive run [--dry-run]`).
 
+A file too big for git (a video, a book, a dataset) goes to the sealed object store, a folder on another disk, and git
+holds its pointer: `brain blob put STORE FILE`, `brain blob get POINTER` ([`docs/blob.md`](docs/blob.md)).
+
 ```
 brain classes [--check] [--suggest] [--matrix] [PATH...]
 brain vault status | seal STORE | canary [--due HH:MM] | recipient add NAME [--replace] | recipient remove NAME | reseal [--apply]
@@ -4185,6 +4241,7 @@ brain vault device init [--rotate] | device forget-previous | open FILE | drill 
 brain health vault
 brain spool push [STORE...] [--dry-run] | status | verify
 brain health spool
+brain blob put STORE FILE... | send | get POINTER | status | verify | free [--apply]
 brain session-archive run [--dry-run] [--max N] | status
 brain health session-archive
 ```
@@ -4347,6 +4404,19 @@ rows are read at the cockpit's first read (until one passes) and at each probe (
 read that fails keeps its last rows and shows the error, and is read again at the next probe. A name another project's
 plugin has already, or one of the cockpit's own tabs, is noted and left out. Nothing of it is Textual code. A key this engine does not know is kept and noted, a
 plugin that cannot be loaded is noted (a notification, or stderr with `--once`), and the other panels go on.
+
+One such plugin comes with the `brain` command, `brain.shellhub`, for [shell-hub](https://github.com/RoJLD/shell-hub)'s
+sessions and the coding agents of the machine. It imports nothing of shell-hub: it reads `hub sessions --json` and `hub
+agents --json`, so `hub` must be on the PATH, in a version after 0.8.0. A project of the registry turns it on:
+
+```yaml
+shell-hub: {root: ../shell-hub, title: One hub for every shell, plugin: "brain.shellhub:main"}
+```
+
+Its tab, `Shells` (`brain tui --tab shell-hub-shells`), lists the Claude Code agents, those that wait for an answer
+first, then the shell sessions, each with the command that reaches it and, with a hub after 0.10.0, the item it is for
+(`brain:<project>:<item>`, as in the focus ledger) and what waits for its owner on it. As a project's command, the plugin hands its
+words to `hub`.
 
 ## Tests
 

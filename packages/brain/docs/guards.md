@@ -39,6 +39,7 @@ one is also an entry of the automation catalogue ([automation.md](automation.md)
 | `brain ipc otel-headers` | keys | refuses, whatever runs it, queued | runs: Claude Code's `otelHeadersHelper` calls it |
 | `brain vault open` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain vault drill` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
+| `brain blob get` | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
 | `brain vault device init` | keys | refuses (strict), queued | refuses (its own check) |
 | `brain vault device forget-previous` | keys | refuses (strict), queued | refuses (its own check) |
 | `brain vault reseal --apply` (or `--identity`) | keys | refuses, queued (it decrypts: T05) | refuses (its own check) |
@@ -670,6 +671,9 @@ before this engine send no Monitor call to the guards: run `brain sync` after th
 sessions. On a machine with a floor lock its managed settings alone count: the copy `brain floor lock --apply` wrote
 before this engine has no Monitor in its matcher, so run it again.
 
+A Monitor that opens a WebSocket (`ws`) runs no command: with `guards.egress.on`, the egress guard reads its address and
+its protocols as it reads a WebFetch's address, by the same list (`web:<host>`).
+
 ## The session-settings guard
 
 A session that turns Remote Control on or off, or changes a session's permission mode (higher or lower, its own or
@@ -704,7 +708,9 @@ not lifted either) refuses a `claude` command of a shell call, in both shells, t
   in the same call.
 
 A plain `claude -p`, `--permission-mode plan`, `manual` or `dontAsk`, and the settings file `brain permissions render`
-writes for a session pass. Not seen: a script file that runs the command, an option held in a variable, a variable set
+writes for a session pass. An option held in a variable of the same call is read. Where a word of the `claude` command
+cannot be (an array, `$@`, a splat, `xargs`, an unquoted `$(...)`), the call is refused when it names one of these options
+anywhere: write the options in plain words. Not seen: a script file that runs the command, an option read from a file, a variable set
 by an earlier call, an agent's definition that names a mode (`--agents`); and `--allowedTools` passes, since it grants
 tools and leaves the hooks on. `brain night` starts its sessions by itself, not by a shell call: its own bounds hold it
 ([`night.md`](night.md)).
@@ -1096,6 +1102,34 @@ example: in a Markdown file, a fence whose info string holds `conflict-example` 
 conflict-example`) lets its markers pass, for the commit guard and for `brain check` alike; the tag ends with its
 fence. In a commit's diff, a hunk that starts inside a fence whose opening line it does not show is read as unfenced,
 so the guard fails closed. Override, the owner's: `BRAIN_GUARD_ALLOW=markers`.
+
+## Secrets in a merge
+
+The secrets guard (check `secrets`) reads what a `git commit` records against `HEAD`. During a merge that is also every
+line of the merged branch, so a false positive already published on `main` refused the commit of each conflicted merge
+of `main` into an older branch, for a line the session never wrote (a merge without conflict commits by itself and
+meets no guard). While a merge is in progress (`MERGE_HEAD`), a finding is now dropped when a merged branch already
+holds its lines (`brain.guards.Merged`):
+
+- **Matched by content, in the same file.** The finding's lines must be, word for word and in one run, in the file of
+  the same path in one of the commits being merged. Their number does not count: the merge moves them. The same line
+  in another file, or in a file the branch renamed, stays refused.
+- **A private key is compared whole**, from its `BEGIN` line to its `END` line: a key pasted under a header `main`
+  holds is refused.
+- **A finding of gitleaks is tied to its line first.** Its report gives a file, a line number and the match with the
+  secret redacted. The lines are read in the same diff as gitleaks', and must carry the words it kept around the
+  secret (a token found by its shape alone keeps none: the built-in scan must then find a secret there). A finding
+  whose number is wrong waives nothing.
+- **What the session writes is still refused**: a secret in the resolution, in the branch's own files, or in place of
+  the false positive on its very line.
+- **Nothing is dropped** under `machines/` and `memory/`; in an untracked file; past 50 files compared; when a merge
+  parent or its file cannot be read, or a line is no UTF-8 text; nor when an earlier git command of the same call may
+  have ended the merge (`git merge --quit`, `git reset`, a first `git commit`; `git add`, `rm`, `mv`, `status`, `diff`,
+  `log`, `show`, `fetch`, `ls-files` and `rev-parse` do not). The commit is then judged as any other: with a conflict
+  settled by `git checkout --theirs`, commit in a call of its own.
+
+A commit that is no merge (a squash, a cherry-pick, a rebase's) is judged as before. For a false positive of your own
+lines, end the line with a `gitleaks:allow` comment. Override, the owner's: `BRAIN_GUARD_ALLOW=secrets`.
 
 ## The generated guard
 
@@ -1781,6 +1815,12 @@ push guard asks, refuses a passage of a private repo in what leaves for a public
   line breaks hide nothing. Their code is not compared, nor a subject shorter than 8 words.
 - **Not read**: a file of `public.allow`, a line marked `public-check:allow`, a frozen store fixture, and a passage the
   remote's default branch holds already (a template or a licence the private repo took from the public one).
+- **A public template** named in `public.published_from` (`["acme/template"]`): a passage its default branch holds is
+  published already, so a new repo made from it can make its first push. It counts only when it is in `public.repos`
+  too, and when the registry names a checkout of it on this machine, read at its own remote's default branch as last
+  fetched, never at a local commit. Otherwise a note says that it was not read, and its text counts as private. Only
+  this check changes: denied terms, secrets, patterns and graph ids are read all the same. A stamp made under another
+  list is refused.
 - **The engine's own lines** are not a copy: the banner `brain docs render` writes on a README's first line, and the
   legend and the domain table's head of a `FEATURES.md`, are the same in every repo, so the first push of a generated
   file would be refused. Only a line that is exactly one of them is left out, in any file, and only from this check:
@@ -1928,7 +1968,7 @@ It shows per hook and category the runs, mean, p50, p95, p99 and max, the runs o
 `--kills`, a read of every transcript of the period); then the slow runs, slowest first, with their largest steps and
 the part no step accounts for (a wait for a processor or a disk under load, mostly: the prefilter alone, bash with no
 process started, reached 14 s). `--propose` computes a soft deadline per guard category: its p99 times 2, rounded
-up, within 5 to 27 s (the guard's ceiling, below), for a category of 30 runs or more, with the runs it would have cut
+up, within 5 to 24 s (the guard's ceiling, below), for a category of 30 runs or more, with the runs it would have cut
 and the fail mode its leak risk asks (closed for `shell:commit`, `shell:push` and `remote-control`, the card for
 `archive`, open elsewhere), printed as the `config.json` shape it would take (`guards.deadlines`,
 `guards.deadline_fail`), which the guard reads (« Soft deadline by category »).
@@ -1944,21 +1984,25 @@ call through. `hooks.json` is unchanged.
   call's deadline; it re-reads the deadline once the worker knows the category (a shell call's is known after its
   parse; until then the longest shell deadline holds, and a call not parsed in time counts as a commit).
 - **The deadlines**: `config.json guards.deadlines`, by category (`brain.guards.CATEGORIES`), else the engine's:
-  shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 25 s; `shell:git` and `shell:gh` fall back on
+  shell 17 s, edit 5 s, tool 6 s, `shell:commit` and `shell:push` 24 s; `shell:git` and `shell:gh` fall back on
   shell, `read`, `archive` and `remote-control` on tool. A value is held within 5 s (no deadline the interpreter's
-  start alone outruns, so that a short one cannot open every call) and 27 s.
-- **They follow the machine** (wi-brain-guard-deadline-follows-load), longer only, never past 27 s:
+  start alone outruns, so that a short one cannot open every call) and 24 s.
+- **They follow the machine** (wi-brain-guard-deadline-follows-load), longer only, never past 24 s:
   - `brain sync` and `brain refresh` measure once a day what this machine's own runs of the last 7 days ask for (the
     `--propose` figure above: p99 times 2, for a category of 30 runs or more) and keep it in
     `<BRAIN_HOME>/cache/guard-deadlines.json`. Per category the guard takes the larger of the configured deadline and
     this one. A file older than 14 days, unreadable or of another format is ignored;
   - when the start alone (guard.sh's first line to the guard's Python) took more than half of the deadline, the machine
-    is saturated at this moment and the call gets the 27 s.
+    is saturated at this moment and the call gets the 24 s.
 
   The fail modes do not move: out of time refuses wherever it refused. Since a measure only lengthens, a session that
   wrote the file could not make a category that fails open do so sooner. A run out of time names its deadline and where
   it came from (config, this machine's measure, a saturated machine), and `brain perf --categories` lists the
   deadlines in force beside the configured ones.
+- **The margin**: 24 s is 4 s under guard.sh's backstop, because the decision still has to be made and printed. What it
+  reads then (the fail mode, the locked floor, the owner's name) is waited for 1 s each at most; past it the call is
+  refused. A call its category already refuses does not wait for the floor
+  (`wi-brain-guard-saturated-deadline-margin`).
 - **A refusal found in time stands**: the worker notes it before its ledger write (whose lock may wait), and an
   answer it already wrote is printed as it is.
 - **Out of time**, the category's fail mode (`brain.guards.DEADLINE_FAIL`):
@@ -1978,7 +2022,7 @@ call through. `hooks.json` is unchanged.
   `brain perf --categories` lists the run. guard.py then leaves at once, without waiting for the worker.
 - **guard.sh's backstop**: what the thread cannot bound (the interpreter's start, the imports, a stuck process) is
   stopped by guard.sh at `BRAIN_GUARD_KILL_S` seconds (default 28, at most 29; the owner's environment, which the
-  floor keeps a session from setting) after its first line, past the Python's 27 s ceiling and under the harness's
+  floor keeps a session from setting) after its first line, past the Python's 24 s ceiling and under the harness's
   30 s. A complete line the Python already wrote stands; otherwise guard.sh decides by the same fail modes (everything
   refused while the floor is on; a shell command that names git and commit or push, and a session's settings tools,
   refused; archive the card; the rest nothing) and writes its exec event with the category `out-of-time`. It reads

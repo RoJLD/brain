@@ -7,7 +7,7 @@ is one JSON line on stdout, ``permissionDecision: deny`` with a one-line reason 
 plugin's name (config.json adapters.claude); a call that passes prints nothing. A command the desktop app's
 ``run_in_terminal`` types into the owner's Terminal panel (tool_input.command, cwd) is judged as a shell call, PowerShell
 on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's; the command of the Monitor tool
-(tool_input.command; none when it opens a WebSocket) as a Bash one (MONITOR_TOOL). Nine guards, in this order:
+(tool_input.command; when it opens a WebSocket, its address, by the egress guard alone) as a Bash one (MONITOR_TOOL). Nine guards, in this order:
 
 - ``production``: no tool edit under a production checkout (``production:`` in the Brain's projects.yaml), and no git
   command that changes one: commit, checkout, switch, restore, reset, merge, rebase, stash (but list, show), push,
@@ -92,7 +92,8 @@ on Windows, else bash (TERMINAL_TOOL), in its cwd, else the session's; the comma
   patterns of brain.secretscan (an assignment counts when its value is quoted or ends the line). A line marked
   ``gitleaks:allow`` passes. So does a line that is only the SHA-256 of a file of the same repo (``"src/token.ts":
   "<64 hex digits>"``, a copied folder's manifest), once the file it names is read and gives that digest
-  (is_file_digest); any other value of that shape is refused.
+  (is_file_digest); any other value of that shape is refused. During a merge, a finding whose lines are word for word
+  in the same file of a merged branch came with that branch and passes (Merged), never under machines/ or memory/.
 - ``markers`` (wi-brain-guard-conflict-markers): no conflict marker in what a git commit (or git merge, rebase,
   cherry-pick, revert or am --continue) records: an added line of the staged diff, of commit -a's, of the paths the
   commit names or of an earlier git add's files (git add -A or -u with no path: the whole worktree), starting with
@@ -192,7 +193,7 @@ transcript's tool call.
 Soft deadline by category (wi-brain-guard-soft-deadline, the owner's decision of 2026-11-29): Claude Code kills a guard at its hooks.json timeout (30 s), and a killed guard lets the call through unchecked.
 So :func:`main` judges the call in a worker thread and waits for it no longer than the call's deadline, counted from
 guard.sh's first line (BRAIN_HOOK_T0): config.json ``guards.deadlines`` by category, else DEADLINES (shell 17 s, edit
-5 s, tool 6 s, shell:commit and shell:push 25 s; shell:git and shell:gh read shell's, read, archive and remote-control
+5 s, tool 6 s, shell:commit and shell:push 24 s; shell:git and shell:gh read shell's, read, archive and remote-control
 tool's), within DEADLINE_MIN_S and DEADLINE_MAX_S. It follows the machine, longer only (wi-brain-guard-deadline-follows-load):
 the machine's own measured value for the category when it is larger (measured_deadlines), and DEADLINE_MAX_S when the
 start alone took more than half of the deadline (the machine is saturated now). Out of time, the category's fail mode decides (DEADLINE_FAIL):
@@ -4391,11 +4392,15 @@ def _secret_names(line: str, path: str = "") -> list[str]:
     return secretscan.find_in_line(line, path)
 
 
-def scan_diff(diff: str) -> list[str]:
+def scan_diff(diff: str, merged: Merged | None = None) -> list[str]:
     """``file:line (pattern)`` for every added line of a unified diff that looks like a secret (brain.diffs reads
-    it; a line under a strict folder is judged by its path, brain.secretscan.STRICT)."""
-    return [f"{path}:{n} ({names[0]})" for path, rows in diffs.added_lines(diff).items() for n, text in rows
-            if (names := _secret_names(text, path))]
+    it; a line under a strict folder is judged by its path, brain.secretscan.STRICT), less those ``merged`` holds."""
+    out: list[str] = []
+    for path, rows in diffs.added_lines(diff).items():
+        added = dict(rows) if merged else {}
+        out += [f"{path}:{n} ({names[0]})" for n, text in rows if (names := _secret_names(text, path))
+                and not (merged and merged.holds(path, added, n, n))]
+    return out
 
 
 def scan_text(path: str, text: str) -> list[str]:
@@ -4478,6 +4483,106 @@ def _leak_is_digest(repo: str, f: dict) -> bool:
             and is_file_digest(repo, str(f.get("File")), n, match=match))
 
 
+class Leak(str):
+    """A hit of gitleaks, ``file:line (rule)``, and what its report says of it."""
+    found: dict = {}
+
+
+def _leak(f: dict) -> Leak:
+    hit = Leak(f"{f.get('File')}:{f.get('StartLine')} ({f.get('RuleID')})")
+    hit.found = f
+    return hit
+
+
+HELD_FILES = 50   # the most files of a merged branch a commit's findings are compared with; past it they stay
+
+
+class Merged:
+    """What the branches a merge in progress brings (``heads``) already hold: a finding whose lines are, word for word
+    and in one run, in the same file of one of them came with that branch and is not the session's. Matched by the
+    lines' content, never by their number, which the merge moves. Nothing is held under a strict folder, nor when git
+    does not show the parent's file: the finding stays, as in a commit that is no merge."""
+
+    def __init__(self, repo: str, heads: list[str]):
+        self.repo, self.heads = repo, heads
+        self.files: dict[tuple[str, str], list[str]] = {}
+        self.staged: dict[str, dict[int, str]] | None = None
+
+    def _lines(self, head: str, path: str) -> list[str]:
+        """The lines of ``path`` in ``head``, as brain.diffs gives a diff's; [] when they cannot be read whole."""
+        key = (head, path)
+        if key not in self.files:
+            if len(self.files) >= HELD_FILES * len(self.heads):
+                return []
+            try:
+                text = _git_out(self.repo, "cat-file", "blob", f"{head}:{path}", strict=True)
+            except (GuardError, ValueError):   # no such file there, no such commit, git failed
+                text = ""
+            self.files[key] = [line.removesuffix("\r") for line in text.split("\n")] if text else []
+        return self.files[key]
+
+    def holds(self, path: str, rows: dict[int, str], first: int, last: int) -> bool:
+        """Whether the added lines ``first`` to ``last`` of ``path`` (``rows``: number -> text) are a merged branch's.
+        The line that opens a private key says nothing of the key: it is compared with its block, to its END line."""
+        if secretscan.strict(path):
+            return False
+        block: list[str] = []
+        n, inside = first, False
+        while n <= last or inside:
+            text = rows.get(n)
+            if text is None or "\ufffd" in text:   # not an added line, or bytes that are no text: nothing is proved
+                return False
+            block.append(text)
+            inside = secretscan.in_pem(text, inside)
+            n += 1
+        for head in self.heads if block else ():
+            lines, at = self._lines(head, path), -1
+            for _ in range(lines.count(block[0])):
+                at = lines.index(block[0], at + 1)
+                if lines[at:at + len(block)] == block:
+                    return True
+        return False
+
+    def leak(self, hit: str) -> bool:
+        """:meth:`holds` for a hit of gitleaks on the index: its lines are read in the diff gitleaks reads (textconv
+        included) and must carry the match it reports, its secret redacted: a wrong number waives nothing."""
+        f = getattr(hit, "found", {})
+        path, first, last, match = (f.get(k) for k in ("File", "StartLine", "EndLine", "Match"))
+        if not (isinstance(path, str) and isinstance(first, int) and isinstance(last, int) and isinstance(match, str)):
+            return False
+        if self.staged is None:
+            try:
+                diff = _git_out(self.repo, *diffs.argv("diff", "--cached", "-U0", "--textconv"), strict=True)
+            except GuardError:
+                diff = ""
+            self.staged = {name: dict(rows) for name, rows in diffs.added_lines(diff).items()}
+        rows = self.staged.get(path, {})
+        return (0 < first <= last and self.holds(path, rows, first, last)
+                and _carries("\n".join(rows[n] for n in range(first, last + 1)), match))
+
+
+def _carries(text: str, match: str) -> bool:
+    """Whether ``text`` holds ``match``, a match of gitleaks with its secret redacted: the words kept around the
+    secret, in order; when it keeps none (a token found by its own shape), a secret's shape by the built-in scan."""
+    kept, at = match.replace("\r", "").split("REDACTED"), 0
+    for words in kept:
+        at = text.find(words, at)
+        if at < 0:
+            return False
+        at += len(words)
+    return len(kept) > 1 and (any(re.search(r"\w{3}", words) for words in kept) or bool(secretscan.find(text)))
+
+
+def _merged(repo: str) -> Merged | None:
+    """The branches that a merge in progress in ``repo`` brings; None when there is none, or when it cannot be read:
+    the commit is then judged as any other."""
+    try:
+        heads = [h for h in _merge_heads(repo) if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", h)]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return Merged(repo, heads) if heads else None
+
+
 def gitleaks(repo: str) -> list[str] | None:
     """gitleaks on the index of ``repo`` (``git --staged``, then the older ``protect --staged``): its hits, or None
     when it is not installed or fails. It is not started for an index that is HEAD's (``git add x && git commit`` in one
@@ -4505,8 +4610,7 @@ def gitleaks(repo: str) -> list[str] | None:
             if r.returncode == 1 and os.path.exists(report):
                 with open(report, encoding="utf-8") as fh:
                     found = json.load(fh) or []
-                return [f"{f.get('File')}:{f.get('StartLine')} ({f.get('RuleID')})" for i, f in enumerate(found)
-                        if i >= DIGESTS_READ or not _leak_is_digest(repo, f)]
+                return [_leak(f) for i, f in enumerate(found) if i >= DIGESTS_READ or not _leak_is_digest(repo, f)]
     return None
 
 
@@ -4573,21 +4677,25 @@ def staged_new(repo: str, specs: list[str], full: bool = True, strict: bool = Fa
     return [n for n in dict.fromkeys(out) if n]
 
 
-def commit_secrets(repo: str, specs: list[str], every_tracked: bool, untracked: list[str] | None = None) -> list[str]:
+def commit_secrets(repo: str, specs: list[str], every_tracked: bool, untracked: list[str] | None = None,
+                   merging: bool = True) -> list[str]:
     """The secrets a commit in ``repo`` would record: the index, plus ``specs`` (paths a git add before it stages,
     or the commit names) or every tracked change (commit -a), and the untracked files a git add stages
-    (``untracked``: its paths; default ``specs``)."""
+    (``untracked``: its paths; default ``specs``). During a merge, a line that a merged branch's own file holds is not
+    the session's (:class:`Merged`); not ``merging``: a merge in progress now is over when the commit runs."""
     untracked = specs if untracked is None else untracked
+    merged = _merged(repo) if merging else None
     staged = gitleaks(repo)
     if staged is None:
-        staged = _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0"))), True)
+        staged = _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0")), merged), True)
     else:   # gitleaks honours gitleaks:allow everywhere: the strict folders are read by the built-in scan too
+        staged = [hit for hit in staged if not (merged and merged.leak(hit))]
         staged += scan_diff(_git_out(repo, *diffs.argv("diff", "--cached", "-U0", "--",
                                                        *(f":(top){d}" for d in secretscan.STRICT))))
     hits = list(staged)
     if specs or every_tracked:
-        hits += _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "-U0", "HEAD", "--", *specs))),
-                                 False)
+        hits += _without_digests(repo, scan_diff(_git_out(repo, *diffs.argv("diff", "-U0", "HEAD", "--", *specs)),
+                                                 merged), False)
     if untracked:   # by their path from the top, so that a strict folder is one from a subfolder too
         top = _git_out(repo, "rev-parse", "--show-toplevel").strip() or repo
         for name in staged_new(repo, untracked):
@@ -4596,6 +4704,9 @@ def commit_secrets(repo: str, specs: list[str], every_tracked: bool, untracked: 
 
 
 CONTINUES = {"merge", "rebase", "cherry-pick", "revert", "am"}   # git SUB --continue commits what the index holds
+# git's commands that leave a merge in progress as it is: after any other in the same call (merge --quit, reset, a
+# first commit), a commit's secrets are judged as those of a commit that is no merge
+KEEP_MERGE = {"add", "stage", "rm", "mv", "status", "diff", "log", "show", "ls-files", "rev-parse", "fetch"}
 COMMIT_VALUES = "mFCct"   # git commit's short options that take a value; its long ones:
 COMMIT_LONGS = {"--message", "--file", "--reuse-message", "--reedit-message", "--fixup", "--squash", "--author",
                 "--date", "--template", "--cleanup", "--trailer"}
@@ -4604,12 +4715,14 @@ WHOLE_TREE = ":/"   # the pathspec of the whole worktree, from any of its folder
 
 class Commit(NamedTuple):
     """A git commit (or SUB --continue) of a call: its folder, what it is, the pathspecs it records from the working
-    tree (a git add's before it, its own), commit -a, the pathspecs whose untracked files a git add stages."""
+    tree (a git add's before it, its own), commit -a, the pathspecs whose untracked files a git add stages, whether a
+    merge in progress when the call starts still is when it runs (KEEP_MERGE)."""
     repo: str
     what: str
     specs: list[str]
     every: bool
     untracked: list[str]
+    merging: bool = True
 
 
 def _pathspec(spec: str, d: str) -> str | None:
@@ -4665,6 +4778,7 @@ def _commits(cmds: list[tuple[list[str], str]], continues: bool = False):
     that path's working tree), commit -a."""
     added: list[str] = []
     untracked: list[str] = []
+    merging = True
     for words, d in cmds:
         if _prog(words[0]) != "git":
             continue
@@ -4672,15 +4786,16 @@ def _commits(cmds: list[tuple[list[str], str]], continues: bool = False):
         if not parts:
             continue
         d, sub, args = parts
+        still, merging = merging, merging and sub in KEEP_MERGE
         if sub in ("add", "stage"):   # git stage is git add
             specs, new = _add_specs(args, d)
             added, untracked = added + specs, untracked + new
         elif sub == "commit" and "--help" not in args:
             pos, opts = _operands(args, COMMIT_VALUES, COMMIT_LONGS)
             every = any(re.match(r"^-[A-Za-z]*a[A-Za-z]*$", a) or a == "--all" for a in opts)
-            yield Commit(d, "git commit", added + _named_specs(pos, opts, d), every, list(untracked))
+            yield Commit(d, "git commit", added + _named_specs(pos, opts, d), every, list(untracked), still)
         elif continues and sub in CONTINUES and "--continue" in args:
-            yield Commit(d, f"git {sub} --continue", list(added), False, list(untracked))
+            yield Commit(d, f"git {sub} --continue", list(added), False, list(untracked), still)
 
 
 def _pushes(cmds: list[tuple[list[str], str]]):
@@ -4709,7 +4824,7 @@ def check_config(cmds: list[tuple[list[str], str]]) -> str | None:
 
 def check_secrets(cmds: list[tuple[list[str], str]]) -> str | None:
     for c in _commits(cmds):
-        hits = commit_secrets(c.repo, c.specs, c.every, c.untracked)
+        hits = commit_secrets(c.repo, c.specs, c.every, c.untracked, c.merging)
         if hits:
             more = f" and {len(hits) - 1} more" if len(hits) > 1 else ""
             return (f"git commit refused: {hits[0]}{more} looks like a secret; take it out of the commit "
@@ -5781,15 +5896,17 @@ def _protect(what: str) -> None:
 
 
 # The soft deadline per category (the module docstring): seconds from guard.sh's first line, under the harness's 30 s
-DEADLINES = {"shell": 17.0, "edit": 5.0, "tool": 6.0, "shell:commit": 25.0, "shell:push": 25.0}
+DEADLINES = {"shell": 17.0, "edit": 5.0, "tool": 6.0, "shell:commit": 24.0, "shell:push": 24.0}
 DEADLINE_MIN_S = 5.0     # a config.json value below is raised to it: no deadline that the start alone outruns, so
 #                          that a short one cannot open every call (brain perf --categories --propose's floor, 5 s)
-DEADLINE_MAX_S = 27.0    # under guard.sh's backstop (BRAIN_GUARD_KILL_S, 28 s) and hooks.json's timeout (30 s)
+DEADLINE_MAX_S = 24.0    # 4 s under guard.sh's backstop (BRAIN_GUARD_KILL_S, 28 s; hooks.json's timeout is 30 s): a
+#                          decision out of time waits up to 3 s for what it reads (_within), and must be out before it
 # What a category does out of time; any other is open. brain perf --categories --propose prints the same
 # (brain.hooktiming); config.json guards.deadline_fail only tightens it (FAIL_RANK).
 DEADLINE_FAIL = {"shell:commit": "closed", "shell:push": "closed", "remote-control": "closed", "archive": "ask"}
 FAIL_RANK = {"open": 0, "ask": 1, "closed": 2}
 RECORD_WAIT_S = 1.0      # out of time, the guards ledger's line is waited for this long at most (its lock: 5 s)
+READ_WAIT_S = 1.0        # and so is each thing the decision reads: the fail mode, the floor, the owner's name (_within)
 OUT_OF_TIME_STEP = "out-of-time"   # the exec event's step of a run past its deadline: that deadline
 OUT_OF_TIME = False      # set by main when the deadline passed: guard.py then leaves without waiting for the worker
 _local = threading.local()   # the worker thread's _Clock (refusals' tags reach it through _mark) and git answers (_run)
@@ -5885,7 +6002,9 @@ def _egress_fail(tool: str, inp: dict, guards_cfg: dict) -> str:
     if not (isinstance(e, dict) and e.get("on") is True):
         return "open"
     from . import egress
-    if shell_of(tool) in SHELL_TOOLS:
+    if tool == MONITOR_TOOL and inp.get("ws"):   # the address it opens
+        hit = True
+    elif shell_of(tool) in SHELL_TOOLS:
         hit = bool(EGRESS_SENDERS.search(str(inp.get("command") or "")))
     else:
         hit = egress.outbound(tool, egress._globs(e.get("local")))
@@ -6014,13 +6133,20 @@ def _out_of_time(clock: _Clock, cfg, stdout) -> int:
                                      "decide how to fail (ledger/errors.log), so it refuses.")
 
 
-def _floor_now(wait: float = RECORD_WAIT_S) -> str:
-    """_floor_state, waited ``wait`` seconds at most (config.json and the lock file read again): 'unknown' past it."""
+def _within(read, late: str) -> str:
+    """``read()``, waited READ_WAIT_S at most: ``late`` past it, or on an error. The decision out of time is written
+    before guard.sh's backstop whatever a read meets (a disk that hangs, an import the worker holds)."""
     got: list[str] = []
-    t = threading.Thread(target=lambda: got.append(_floor_state()), daemon=True)
+
+    def run() -> None:
+        try:
+            got.append(read())
+        except Exception as exc:  # noqa: BLE001 - said in the log; ``late`` stands
+            _log("deadline", exc)
+    t = threading.Thread(target=run, daemon=True)
     t.start()
-    t.join(wait)
-    return got[0] if got else "unknown"
+    t.join(READ_WAIT_S)
+    return got[0] if got else late
 
 
 def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
@@ -6034,12 +6160,15 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     if refused:   # the worker had found a refusal and was writing it to the ledger: refused, as it decided
         plugin = config.claude(cfg)["plugin"] if cfg is not None else "brain"
         return _emit(stdout, "deny", f"{plugin} guard: {refused}.")
-    floor_state = _floor_now()
-    mode = fail_mode(cat, payload, clock.conf, floor_state, guarded)
+    # the floor is read only for a call it would close: one already closed is refused without waiting for it
+    mode, floor_state = _within(lambda: fail_mode(cat, payload, clock.conf, guarded=guarded), "closed"), "off"
+    if mode != "closed":
+        floor_state = _within(_floor_state, "unknown")
+        mode = mode if floor_state == "off" else "closed"
     try:
-        plugin, owner = config.claude(cfg)["plugin"], config.owner(cfg)
+        plugin = config.claude(cfg)["plugin"]
     except Exception:  # noqa: BLE001
-        plugin, owner = "brain", "the owner"
+        plugin = "brain"
     what = cat or ("shell" if isinstance(payload, dict) and _is_shell(payload) else "unread")
     whence = {"measured": "measured from this machine's own run times: brain perf --categories",
               "saturated": f"the longest: the machine is saturated, the guard's start alone took {clock.started:.1f} s",
@@ -6047,13 +6176,14 @@ def _decide_out_of_time(clock: _Clock, cfg, stdout) -> int:
     took = f"its checks of this {what} call took more than its {limit:g} s deadline ({whence})"
     if mode == "closed":
         why = ("and while the locked floor is on (or config.json cannot be read) no call is let through unchecked"
-               if floor_state != "off" and fail_mode(cat, payload, clock.conf, guarded=guarded) != "closed"
+               if floor_state != "off"
                else f"and {guarded} is not let through unchecked" if guarded
                else f"and a {what} call is not let through unchecked")
         reason = (f"{plugin} guard: out of time, retry: {took}, {why}. Retry it: the next run is usually faster "
                   "(brain perf --categories shows the slow runs).")
         _emit(stdout, "deny", reason)
     elif mode == "ask":
+        owner = _within(lambda: config.owner(cfg), "the owner")
         reason = f"{plugin} guard: out of time: {took}, so the call is left to {owner}'s approval."
         _emit(stdout, "ask", reason)
     else:
@@ -6164,6 +6294,9 @@ def refusals(payload: dict, strict: bool = False):
     command = inp.get("command") or ""
     if not command:
         _mark("shell")
+        if payload.get("tool_name") == MONITOR_TOOL and inp.get("ws") and not only:   # the address it opens leaves
+            from . import egress
+            yield from _egress(lambda: egress.check_tool(MONITOR_TOOL, inp, cwd, cfg), payload, strict)
         return
     powershell = tool == "PowerShell"
     t = time.perf_counter()

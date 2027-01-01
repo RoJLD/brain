@@ -259,13 +259,14 @@ def owner(root: Path | None) -> tuple[dict[str, Adapter], list[str]]:
     return out, errs
 
 
-def _taken(root: Path | None) -> dict[str, str]:
-    """{name: what holds it}: the capabilities, the stacks, the bundles and brain health's own check names."""
+def _taken(root: Path | None, reg: dict | None = None) -> dict[str, str]:
+    """{name: what holds it}: the capabilities, the stacks (``reg``'s when given, else the registry's), the bundles and
+    brain health's own check names."""
     from . import branches, bundles, codeindex, ipchealth, sessionarchive, spool, stacks, vault
     taken = {c: "a capability" for c in tiers.capabilities()[0]}
     taken.update({b: "a bundle" for b in bundles.names()})
     try:
-        taken.update({s: "a stack" for s in stacks.load(root)})
+        taken.update({s: "a stack" for s in (stacks.load(root) if reg is None else reg)})
     except stacks.StackError:
         pass
     for mod in (codeindex, branches, vault, spool, sessionarchive, ipchealth):
@@ -274,9 +275,10 @@ def _taken(root: Path | None) -> dict[str, str]:
     return taken
 
 
-def declared(root: Path | None) -> tuple[dict[str, Adapter], list[str]]:
+def declared(root: Path | None, stacks_read: dict | None = None) -> tuple[dict[str, Adapter], list[str]]:
     """Every declaration, the engine's then the owner's, and the errors: their shapes, an owner's id that is an
-    engine adapter's, and an id that is a capability's, a stack's or a brain health check's."""
+    engine adapter's, and an id that is a capability's, a stack's (``stacks_read``'s when given: :func:`names`) or a
+    brain health check's."""
     eng, errs = engine()
     own, own_errs = owner(root)
     errs += own_errs
@@ -287,7 +289,7 @@ def declared(root: Path | None) -> tuple[dict[str, Adapter], list[str]]:
                         "declaration never replaces the engine's")
             continue
         out[aid] = a
-    taken = _taken(root)
+    taken = _taken(root, stacks_read)
     for aid, a in out.items():
         if aid in taken:
             where = "tiers.yaml: adapters" if a.origin == ENGINE else f"{config.FILE}: knowledge.adapters"
@@ -300,12 +302,14 @@ def check(root: Path | None) -> list[str]:
     return declared(root)[1]
 
 
-def names(root: Path | None) -> set[str]:
+def names(root: Path | None, stacks_read: dict | None = None) -> set[str]:
     """The ids brain health takes as adapters, with :data:`CHECK`: never one another entry or check holds (brain
-    check refuses that id; brain health keeps reading the name as before). Never raises: a broken file names none."""
+    check refuses that id; brain health keeps reading the name as before). ``stacks_read``: the stacks that hold a
+    name, when not the whole registry's (brain health --json, without the personal sphere). Never raises: a broken
+    file names none."""
     try:
-        reg, _ = declared(root)
-        taken = _taken(root)
+        reg, _ = declared(root, stacks_read)
+        taken = _taken(root, stacks_read)
     except Exception:  # noqa: BLE001 - health never breaks on a declaration it cannot read; brain check says why
         return {CHECK}
     return {i for i in reg if i not in taken} | {CHECK}

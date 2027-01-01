@@ -31,7 +31,7 @@ PATH_KEYS = ("registry", "memory", "records", "source")   # declared paths that 
 DENY = ("people", "users", "hosts", "repos", "paths")
 # public's keys the public checks read, and their type (config.schema.json): another type is unexpected (COMPAT-4)
 PUBLIC_KEYS = {"repos": list, "deny": dict, "allow": dict, "patterns": dict, "refuse": dict, "deny_from_tree": bool, "message_guard": bool,
-               "derive": list, "public_names": dict}
+               "derive": list, "public_names": dict, "published_from": list}
 NO_OWNER = "the owner"
 # The names of the Claude rendering (adapters.claude) when config.json gives none: the engine's own, no person's.
 CLAUDE = {"marketplace": "brain", "plugin": "brain-core", "source": ""}
@@ -370,9 +370,10 @@ def check_config(cfg: Config, notes: list[str] | None = None) -> list[str]:
             if who != ident["owner"]:
                 errors.append(f"{FILE}: identity.owner {ident['owner']!r}, but {store}/schema.yaml says owner: {who}")
     # what the schema cannot say of a probe: each kind's keys, durations, the program
-    from . import automation, depprobes, launch, runmodes, typologies
+    from . import automation, depprobes, launch, machines, runmodes, typologies
     errors += depprobes.check(cfg)
     errors += launch.check(cfg)   # the machines' recipes: the projects and the install commands they name
+    errors += machines.check(cfg)   # an inventory provider's id, its units, a path named after an address or a key
     errors += typologies.check(cfg)   # a brain's labels and own ids of the typology catalog
     errors += automation.check(cfg)   # the automation levels: the floor, an id or level this engine does not know
     errors += runmodes.check(cfg)   # a run mode's session cap above the usage guard's

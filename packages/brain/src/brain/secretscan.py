@@ -141,18 +141,20 @@ def _cells(line: str) -> list[str] | None:
     return [c.strip() for c in s.strip("|").split("|")] if s.startswith("|") else None
 
 
+def in_pem(line: str, inside: bool) -> bool:
+    """Whether the line after ``line`` is still in a private key's block; ``inside``: whether ``line`` is."""
+    begin = _PEM_BEGIN.search(line)
+    return bool(begin or inside) and not _PEM_END.search(line[begin.end():] if begin else line)
+
+
 def _pem_body(lines: list[str], hits: list[list[str]]) -> None:
     """``private-key`` on each line of a PEM block after its BEGIN line, its END line included (to the end of
     ``lines`` when it has none)."""
     inside = False
     for i, line in enumerate(lines):
-        begin = _PEM_BEGIN.search(line)
-        if begin:
-            inside = not _PEM_END.search(line[begin.end():])
-        elif inside:
-            if "private-key" not in hits[i]:
-                hits[i].append("private-key")
-            inside = not _PEM_END.search(line)
+        if inside and "private-key" not in hits[i]:   # a BEGIN line has it already, by its own pattern
+            hits[i].append("private-key")
+        inside = in_pem(line, inside)
 
 
 def _hits(lines: list[str]) -> list[list[str]]:

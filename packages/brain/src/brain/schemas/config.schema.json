@@ -92,6 +92,7 @@
       "description": "What must never reach a public repo: read by brain boundary (readiness of the engine side) and brain check --public. It stays in the private brain: copying it to a public repo would publish it.",
       "properties": {
         "repos": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}, "description": "The public repos this brain pushes to, owner/name."},
+        "published_from": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"}, "description": "The public repos, owner/name, whose published text is no copy in another public repo: a public template the others are made from. Each must be in repos too. brain check --public --history drops a passage of a private repo that the default branch of one of them, as last fetched in its checkout here, already holds; every other check still reads it (brain.privatecopy)."},
         "deny": {
           "type": "object",
           "additionalProperties": false,
@@ -129,6 +130,29 @@
       "properties": {
         "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*/v[0-9]+$", "description": "The inventory contract's id the report carries (schema), the owner's machines brick's format; default brain.status/v1."},
         "nodes_file": {"type": "object", "additionalProperties": false, "required": ["checkout", "file", "fields"], "description": "A nodes file another tool keeps (a cluster's genome): read at a git ref of a local checkout, never its working copy, through a declarative table of field paths (brain.machine.nodes_file).", "properties": {"checkout": {"type": "string", "minLength": 1, "description": "The local checkout that holds it."}, "ref": {"type": "string", "minLength": 1, "description": "The ref read (git show REF:FILE); origin/main."}, "file": {"type": "string", "minLength": 1, "description": "Its path in the repo."}, "nodes": {"type": "string", "description": "The dotted path of the nodes (a mapping by name or a list); nodes."}, "key": {"type": "string", "description": "In a list, the field that holds a node's name; name."}, "node": {"type": "string", "description": "This machine's name there, when it differs (else its name or aliases)."}, "version_path": {"type": "string", "description": "The dotted path of the file's version; version."}, "versions": {"type": "array", "items": {"type": ["string", "integer"]}, "description": "The versions this brain reads; another is refused loudly."}, "fields": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}, "description": "{fact: dotted path in the node}, ecc: hardware.ecc say."}}},
+        "providers": {"type": "object", "description": "The read projects whose machines brain machines gives, by provider id (lower-case letters, digits, - and _): the project, the file of its machines and what its fields mean. Pinned at a commit by brain machines pin (brain.machines, docs/machines.md): the closed list of fields is kept, never the file.", "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["project", "file", "fields"], "properties": {
+          "project": {"type": "string", "minLength": 1, "description": "An access: read project of the registry, by its name."},
+          "file": {"type": "string", "minLength": 1, "description": "The YAML file's path in that repository."},
+          "nodes": {"type": "string", "minLength": 1, "description": "The dotted path of the machines in it (a mapping by name or a list); nodes."},
+          "key": {"type": "string", "minLength": 1, "description": "In a list, the field that holds a machine's name; name."},
+          "version_path": {"type": "string", "minLength": 1, "description": "The dotted path of the file's version; version."},
+          "versions": {"type": "array", "items": {"type": ["string", "integer"]}, "description": "The versions this provider reads, as the file writes them (\"3.10\" is not 3.1): a pin of another is refused. None: any."},
+          "fields": {"type": "object", "additionalProperties": false, "description": "Which field of a machine means what: the closed list's names here, each with a dotted path in the machine (hardware.cpu; hardware.disks[].size for each item of a list) or a list of paths (aliases, roles and disks join them all, any other takes the first that declares something: a value left empty does not). A path named after an address, a serial number, a port, a key or an account is refused.", "properties": {
+            "aliases": {"$ref": "#/$defs/machine_path", "description": "The other names of the same machine."},
+            "family": {"$ref": "#/$defs/machine_path", "description": "Its family, in the project's own word."},
+            "roles": {"$ref": "#/$defs/machine_path", "description": "What it is for, the main role first."},
+            "model": {"$ref": "#/$defs/machine_path", "description": "The make and model of its chassis."},
+            "cpu": {"type": "object", "additionalProperties": false, "properties": {"model": {"$ref": "#/$defs/machine_path"}, "cores": {"$ref": "#/$defs/machine_path", "description": "Logical processors, as the status document counts them."}}},
+            "memory": {"type": "object", "additionalProperties": false, "properties": {"total": {"$ref": "#/$defs/machine_path"}, "unit": {"$ref": "#/$defs/machine_unit"}}},
+            "gpus": {"type": "object", "additionalProperties": false, "description": "each: the path of the graphics card, or of the list of them; the other paths start from a card.", "properties": {"each": {"$ref": "#/$defs/machine_path"}, "vendor": {"$ref": "#/$defs/machine_path"}, "name": {"$ref": "#/$defs/machine_path"}, "vram": {"$ref": "#/$defs/machine_path"}, "unit": {"$ref": "#/$defs/machine_unit"}}},
+            "disks": {"type": "object", "additionalProperties": false, "properties": {"total": {"$ref": "#/$defs/machine_path", "description": "The size of each disk."}, "unit": {"$ref": "#/$defs/machine_unit"}}},
+            "platform": {"$ref": "#/$defs/machine_platform"},
+            "lifecycle": {"$ref": "#/$defs/machine_path", "description": "Where it is in its life (staging, say), in the project's own word."},
+            "zone": {"$ref": "#/$defs/machine_path", "description": "Its zone of trust, never an address."},
+            "target": {"type": "object", "additionalProperties": false, "description": "What the project plans for it.", "properties": {"name": {"$ref": "#/$defs/machine_path"}, "when": {"$ref": "#/$defs/machine_path"}, "roles": {"$ref": "#/$defs/machine_path"}, "platform": {"$ref": "#/$defs/machine_platform"}}}
+          }},
+          "remote": {"type": "object", "additionalProperties": false, "description": "What proves that a verb can be asked of a machine from afar: a path that must hold (true, a number other than 0, a mapping with a value neither empty nor false and that does not say enabled: false, or one of the words true, yes, on, 1, enabled), or a list of alternatives, each a path or a list of paths that must all hold. Only whether they hold is read, never what they say.", "properties": {"wake": {"$ref": "#/$defs/machine_proof"}, "shutdown": {"$ref": "#/$defs/machine_proof"}}}
+        }}},
         "agent_json": {"type": "object", "additionalProperties": false, "required": ["path"], "description": "An infra agent's report (a brain.status/v1 document) read before the local probe, when the infra-node capability is on and the report is less than 24 h old.", "properties": {"path": {"type": "string", "minLength": 1, "description": "Its file; {machine} is replaced by this machine's name."}}}
       }
     },
@@ -318,7 +342,12 @@
               "to": {"type": "array", "items": {"enum": ["git-public", "git-private", "offsite", "backup", "devices", "third-party", "cloud-model", "local-model"]}, "description": "The exits the store takes; one its class says never for is refused, an opt-in one needs naming here."},
               "waive": {"type": "object", "additionalProperties": {"type": "string", "minLength": 15}, "description": "{exit: reason of 15 characters or more}: a refusal of its class kept as a known, printed gap (the confidential stores in clear in the private remote until the encrypted-git trial decides)."},
               "project": {"type": "string", "minLength": 1, "description": "The registry's project the store belongs to, for its scope floor and its recipients along the scope chain; default the brain's own project."},
-              "why": {"type": "string", "description": "Why this class."}
+              "why": {"type": "string", "description": "Why this class."},
+              "storage": {"type": "object", "required": ["v", "backend"], "additionalProperties": false, "description": "Where the store's big files live. Optional: without it, in git. packages/brain/docs/blob.md.", "properties": {
+                "v": {"const": 1},
+                "backend": {"enum": ["git", "sealed"], "description": "git (the default), or sealed: brain blob keeps the files out of git, sealed to the store's recipients; refused for a class that never leaves the machine."},
+                "remote": {"type": "string", "minLength": 1, "description": "A name of storage.remotes, never a path."}
+              }}
             }
           }
         }
@@ -415,7 +444,7 @@
         "refuse_token_read": {"type": "boolean","description": "true: the owner guard refuses a session's Read, Grep, edit or shell call that reaches the machine's IPC token file (<BRAIN_HOME>/ipc/token or $BRAIN_IPC_TOKEN_FILE; check owner:token, brain.tokenguard; docs/guards.md, the machine's token). The MCP server follows it too. Optional; default false: no check, as 0.5.1 (a refusal 0.6.0 adds, the MCP server's included)."},
         "gestures_wide": {"type": "boolean", "description": "true: the owner guard matches the owner's gestures (brain.gestures) through words it cannot resolve too (a variable, a command substitution, a PowerShell splat or array: brain schedule install $f, brain schedule $(echo install) --apply) and through Python's inline code that drives brain's modules (python -c \"main(['schedule', 'install', '--apply'])\"); docs/guards.md, the owner's gestures. The MCP server follows it too. Optional; default false: matched as 0.5.1 (refusals 0.6.0 adds, the MCP server's included)."},
         "gestures_session_markers": {"type": "boolean", "description": "true: an agent's session is read from every marker of brain.gestures.MARKER_NAMES (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, BRAIN_AGENT_SESSION and the variables Claude Code sets for each session: CLAUDE_CODE_SESSION_ID, CLAUDE_PID...), so that the acting gestures (schedule install --apply, update, uninstall --apply, queue apply, handover root, tidy --remote --apply, the cockpit's actions) refuse themselves while any is set and the command line's gate reads them too; docs/guards.md, the lock under the guard. Optional; default false: as 0.5.1, the acting gestures read CLAUDECODE alone and the gate CLAUDECODE, CLAUDE_CODE_ENTRYPOINT and BRAIN_AGENT_SESSION (refusals 0.6.0 adds).", "default": false},
-        "deadlines": {"type": "object", "description": "The guard's soft deadline per category, in seconds from guard.sh's first line (brain.guards.deadline, wi-brain-guard-soft-deadline; docs/guards.md, « Soft deadline by category »): a key is a category of brain.guards.CATEGORIES (shell:commit, shell:push, shell, shell:git, shell:gh, edit, read, tool, archive, remote-control), and shell or tool for the categories that fall back on them. Out of time, the category's fail mode decides (deadline_fail). brain perf --categories --propose prints values from the history. Optional; default shell 17, edit 5, tool 6, shell:commit and shell:push 25; 5 to 27 (no deadline the interpreter's start alone outruns; under guard.sh's 28 s backstop and the harness's 30 s timeout). Out of time while the locked floor is on, every category fails closed.", "additionalProperties": {"type": "number", "minimum": 5, "maximum": 27}},
+        "deadlines": {"type": "object", "description": "The guard's soft deadline per category, in seconds from guard.sh's first line (brain.guards.deadline, wi-brain-guard-soft-deadline; docs/guards.md, « Soft deadline by category »): a key is a category of brain.guards.CATEGORIES (shell:commit, shell:push, shell, shell:git, shell:gh, edit, read, tool, archive, remote-control), and shell or tool for the categories that fall back on them. Out of time, the category's fail mode decides (deadline_fail). brain perf --categories --propose prints values from the history. Optional; default shell 17, edit 5, tool 6, shell:commit and shell:push 24; held within 5 to 24 (no deadline the interpreter's start alone outruns; under guard.sh's 28 s backstop and the harness's 30 s timeout). Out of time while the locked floor is on, every category fails closed.", "additionalProperties": {"type": "number", "minimum": 5, "maximum": 27}},
         "deadline_fail": {"type": "object", "description": "What a category does when its soft deadline passes, tightening the engine's (brain.guards.DEADLINE_FAIL: closed for shell:commit, shell:push and remote-control, ask for archive, open for the others): open (the call goes through), ask (the owner's card) or closed (refused: out of time, retry). A value looser than the engine's is ignored: a commit or push always fails closed. Optional; default none.", "additionalProperties": {"enum": ["open", "ask", "closed"]}},
         "archive_waits": {"type": "boolean", "description": "true: the archive gate (brain.guards.archive_waits_on, wi-brain-archive-gate; docs/guards.md, « The archive gate »): the guard refuses archive_session, whoever calls, while its target waits on the owner (an unanswered question, an open PR, a pending DDR it asked); BRAIN_GUARD_ALLOW=owner:archive-waits lifts it, the owner's alone. Optional; default false: no check (the refusal 0.10.0 adds; the key valid in config.json since 0.11.0).", "default": false},
         "archive_leftovers": {"enum": ["refuse", "ask"], "description": "The leftovers gate (brain.guards.archive_leftovers, brain.leftovers, wi-brain-lot-leftovers-harvest; docs/guards.md, « The leftovers gate »): while a note the target of an archive_session call wrote leaves a point to no item (a Left, Not done, Follow-up or For whoever continues point naming no node of the registered stores, or a now point not ticked), refuse denies the call (BRAIN_GUARD_ALLOW=owner:archive-leftovers lifts it) and ask puts it to the owner's card. Optional; absent: off."},
@@ -495,6 +524,16 @@
         "max_age_days": {"type": "integer", "minimum": 1, "description": "How old the last push without an error may be before brain health spool warns; default 7."}
       }
     },
+    "storage": {
+      "type": "object", "additionalProperties": false,
+      "description": "brain blob: where the sealed copies of the big files go, each place named once. Optional. packages/brain/docs/blob.md.",
+      "properties": {
+        "remotes": {"type": "object", "description": "{name: {path, hosts}}: a folder of its own on another disk (a mounted share, a NAS).", "additionalProperties": {"type": "object", "additionalProperties": false, "properties": {
+          "path": {"type": "string", "minLength": 1, "description": "The folder (~ and environment variables expanded, a relative one from the brain's root)."},
+          "hosts": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}, "description": "{machine: path}: the folder's path on a machine where it differs."}
+        }}}
+      }
+    },
     "session_archive": {
       "type": "object", "additionalProperties": false,
       "description": "brain session-archive: the agents' transcripts, filtered and scanned (gitleaks), sealed into the spool and indexed by session record. Optional, off by default: nothing runs and no scheduled task is created until enabled is true. packages/brain/docs/vault.md.",
@@ -519,6 +558,15 @@
       "properties": {
         "claims": {"enum": ["on", "off"], "description": "Claims (brain claim, brain claims; brain.claims, wi-brain-claims): on, each claim a create-only ref refs/claims/<project>/<item> on the planning repo's remote, and a claim that cannot reach it fails closed; off, brain claim claims nothing. Unset: on once this machine declares a second seat (machine.json seats), off with one or none."},
         "ack_minutes": {"type": "integer", "minimum": 1, "maximum": 10080, "description": "Cross-session acks (brain.acks, wi-brain-msg-ack-watch): a message sent by SendMessage that carries id: m-... and got no ack m-... back within this many minutes is listed by brain queue (ack-<id>) and in the sending session's end-of-turn report (default 30; at most a week)."},
+        "courier": {
+          "type": "object", "additionalProperties": false, "required": ["branch"],
+          "description": "The courier (brain.courier, wi-brain-projects-courier): a branch of the stream's remote where writers that hold no machine key, Claude projects in the cloud, leave brain.courier/v1 messages, neither signed nor sealed; brain msg reads them, marked « not signed », and leaves there, in clear, its own messages to those projects (--to project:NAME). Unset: none is read nor sent.",
+          "properties": {
+            "branch": {"type": "string", "pattern": "^(?!machines(/|$))[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$", "description": "The branch, never a machine's (machines/<machine>)."},
+            "folder": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "description": "Its top folder, which holds messages/<id>.md (default courier)."},
+            "projects": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", "description": "A top folder of the same branch that holds one folder per Claude project: brain msg projects lists them, brain cloud reads their notes. Unset: only the projects that wrote or were written to are known."}
+          }
+        },
         "stream": {
           "type": "object", "additionalProperties": false,
           "description": "The seat stream (brain stream, brain msg; brain.stream, brain.msg, wi-brain-seat-stream, wi-brain-agent-threads): each machine writes its branch machines/<machine> of the planning repo's remote, one append-only JSONL file per writer and kind (messages, heartbeats, the account's lift of the usage guard), and reads the others' by a fetch.",
@@ -583,6 +631,10 @@
     }
   },
   "$defs": {
+    "machine_path": {"type": ["string", "array"], "minLength": 1, "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "machine_unit": {"enum": ["B", "MB", "MiB", "GB", "GiB", "TB", "TiB"], "description": "The unit of the file's numbers; required with a size."},
+    "machine_platform": {"type": "object", "additionalProperties": false, "description": "Its system, under the status document's names.", "properties": {"os": {"$ref": "#/$defs/machine_path"}, "distro": {"$ref": "#/$defs/machine_path"}, "version": {"$ref": "#/$defs/machine_path"}, "arch": {"$ref": "#/$defs/machine_path"}}},
+    "machine_proof": {"type": ["string", "array"], "minLength": 1, "minItems": 1, "items": {"$ref": "#/$defs/machine_path"}},
     "run_mode": {
       "type": "object",
       "additionalProperties": false,

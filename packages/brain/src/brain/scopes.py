@@ -863,9 +863,10 @@ class Sphere:
 NO_SPHERE = Sphere()
 
 
-def personal_sphere(root: Path | None, reg: dict | None = None) -> Sphere:
-    """The personal sphere of the brain at ``root`` (``reg``: its registry, when already read)."""
-    tree = load(root)
+def personal_sphere(root: Path | None, reg: dict | None = None, tree: Tree | None = None) -> Sphere:
+    """The personal sphere of the brain at ``root`` (``reg``: its registry, ``tree``: its scope tree, when already
+    read)."""
+    tree = load(root) if tree is None else tree
     reg = projects.load(root) if reg is None else reg
     names = frozenset(n for n, node in tree.nodes.items() if node.is_project and personal(tree, n))
     return Sphere(names, frozenset(projects._norm(Path(s).resolve()) for n in names & set(reg)

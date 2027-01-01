@@ -845,6 +845,11 @@ def check_registry(root: Path | None, projs: list[projects.Project], every: bool
     errors += [f"stream: {e}" for e in msg.check(config.load(root).data)]
     errors += _scopes_check(root)
     errors += [f"alerts: {e}" for e in alerts.check(projects.load(root))]
+    from .. import blob   # the pointers of the big files kept out of git (wi-brain-blob-store)
+    lost, unsure = blob.check(config.load(root))
+    errors += lost
+    for w in unsure:
+        print(f"warning: {w}")
     from .. import schedule
     errors += [f"schedules: {e}" for e in schedule.check(projects.load(root))]
     from .. import schedview

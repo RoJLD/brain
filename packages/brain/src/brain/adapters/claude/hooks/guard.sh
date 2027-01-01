@@ -58,8 +58,26 @@ drop_discards() {
   while ((left-- > 0)) && [[ $kept =~ $discard ]]; do kept=${kept/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[2]}"}; done
 }
 
+# git_folder_near READS JSON HOME: whether the git commands needs_python takes out of the text (READS, each whole) run
+# in the brain's home: their -C folders, as written and with their variables (PowerShell's env: form too) replaced by the
+# hook's own environment, or the call's working folder, name .brain, HOME (BRAIN_HOME's own name), BRAIN_HOME or ipc.
+# In any case: the caller sets nocasematch.
+git_folder_near() {
+  local all=$1 left=64 value cwd='"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
+  local variable='\$(env:|\{)?([A-Za-z_][A-Za-z0-9_]*)\}?' edge='(^|[^A-Za-z0-9_.-])' end='([^A-Za-z0-9_-]|$)'
+  while ((left-- > 0)) && [[ $all =~ $variable ]]; do
+    value=${BASH_REMATCH[2]}
+    all=${all/"${BASH_REMATCH[0]}"/"${!value:-}"}
+  done
+  all="$1 $all"
+  [[ $2 =~ $cwd ]] && all+=" ${BASH_REMATCH[1]}"
+  [[ $all == *brain_home* || $all =~ $edge(\.brain|ipc)$end ]] || [[ -n $3 && $all =~ $edge"$3"$end ]]
+}
+
 needs_python() {
   [ "$1" = "shell" ] || return 0
+  local ws='"tool_name"[[:space:]]*:[[:space:]]*"Monitor".*"ws"[[:space:]]*:|"ws"[[:space:]]*:.*"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
+  [[ $2 =~ $ws ]] && return 0   # a Monitor that opens an address, whatever else it says: the egress guard reads it
   case "$2" in *'gh '*) return 0 ;; esac
   local command='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"' text=$2 kept found
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
@@ -70,23 +88,39 @@ needs_python() {
   local gitread='(^|[^A-Za-z0-9_.-]|\\[nrt])git(\.exe)?[[:space:]]+((-C[[:space:]]+([A-Za-z0-9_./:~+=-]|\\\\[A-Za-z0-9_.-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})+|--no-pager|-P)[[:space:]]+)*(status|log|diff|show|rev-parse|ls-files|ls-tree|blame|describe|shortlog|rev-list|merge-base|cat-file|name-rev|grep|check-ignore|count-objects|var|version|whatchanged|show-ref|for-each-ref)([^A-Za-z0-9_-])'
   local rest="$text " reads='' left=64
   while ((left-- > 0)) && [[ $rest =~ $gitread ]]; do
+    reads+="${BASH_REMATCH[0]} "
     rest=${rest/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]} ${BASH_REMATCH[7]}"}
-    reads=1
   done
+  rest=${rest% }   # the added space, taken back: the checks below read the end of the text
   case "$rest" in *git*) return 0 ;; esac
   [[ -n $reads && $rest =~ --output|--open-files-in-pager|[[:space:]]-O ]] && return 0
   proof_near "$2" && return 0   # its folder (cwd) is read too: Python, whatever its program is
   drop_discards "$text" "$2"
   case "$kept" in *'>'*) return 0 ;; esac
   local before='(^|[^A-Za-z0-9_.-]|\\[nrt])'
-  local writers="$before"'(rm|rmdir|unlink|shred|tee|touch|mkdir|truncate|mv|cp|ln|install|rsync|scp|chmod|chown|chgrp|sort|curl|perl|ruby|awk|gawk|dd|tar|bsdtar|unzip|patch|wget|find|xargs|py|node|bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|iex|invoke-expression|set-content|add-content|clear-content|out-file|tee-object|export-csv|export-clixml|new-item|remove-item|rename-item|copy-item|move-item|start-transcript|expand-archive|compress-archive|invoke-webrequest|invoke-restmethod|sc|ac|clc|epcsv|ni|md|ri|rd|del|erase|rni|ren|cpi|copy|mi|move|iwr|irm|rename|mklink|xcopy|robocopy|new-psdrive|subst|mount|bindfs|7za?|cpio|pax|setenvironmentvariable)([^A-Za-z0-9_-]|$)|python|\[(system\.)?io\.|\.(moveto|copyto|replace|delete|setaccesscontrol|setvalue|createsubkey|opensubkey|environment)[[:space:]]*\(|wscript\.shell|'"$before"'sed[^|;&]*[[:space:]]-(-in-place|[A-Za-z]*i)'
+  local writers="$before"'(rm|rmdir|unlink|shred|tee|touch|mkdir|truncate|mv|cp|ln|install|rsync|scp|chmod|chown|chgrp|sort|'
+  writers+='curl|perl|ruby|awk|gawk|dd|'
+  writers+='tar|bsdtar|unzip|patch|wget|'
+  writers+='find|xargs|py|node|bash|sh|zsh|dash|ksh|'
+  writers+='pwsh|powershell|cmd|iex|invoke-expression|'
+  writers+='set-content|add-content|clear-content|out-file|tee-object|export-csv|export-clixml|'
+  writers+='new-item|remove-item|rename-item|copy-item|move-item|'
+  writers+='start-transcript|expand-archive|compress-archive|'
+  writers+='invoke-webrequest|invoke-restmethod|'
+  writers+='sc|ac|clc|epcsv|ni|md|ri|rd|del|erase|rni|ren|cpi|copy|mi|move|iwr|irm|'
+  writers+='rename|mklink|xcopy|robocopy|new-psdrive|subst|mount|bindfs|7za?|cpio|pax|'
+  writers+='setenvironmentvariable)([^A-Za-z0-9_-]|$)|'
+  writers+='python|'
+  writers+='\[(system\.)?io\.|'
+  writers+='\.(moveto|copyto|replace|delete|setaccesscontrol|setvalue|createsubkey|opensubkey|environment)[[:space:]]*\(|'
+  writers+='wscript\.shell|'
+  writers+="$before"'sed[^|;&]*[[:space:]]-(-in-place|[A-Za-z]*i)'
   # (.NET's [Environment]::SetEnvironmentVariable is a writer: it may set a variable the floor reads, FLOOR_ENV.)
   # The owner and power guards' programs (brain/guards.py: _owner_command, _power_command and their tables), the
   # --arm flag, the programs that decrypt (age, rage, gpg, sops, secret-tool, systemd-creds, security, Get-Secret,
-  # Get-StoredCredential: brain/gestures.py, T05), the owner's gestures (brain/gestures.py: usage allow, schedule
-  # install, vault open|drill|device|reseal,
-  # queue apply, release tag and apply, task add|done|defer, owner set|pushback, brain's update, uninstall and launch; tests/test_gestures.py checks each;
-  # a brain usage, schedule, night, vault, queue, release, task or owner command with a word the guard may not resolve, for guards.gestures_wide: brain schedule $x --apply), brain
+  # Get-StoredCredential: brain/gestures.py, T05), the owner's gestures (brain/gestures.py, a line below for each;
+  # tests/test_gestures.py checks each;
+  # a brain command of theirs with a word the guard may not resolve, for guards.gestures_wide: brain schedule $x --apply), brain
   # handover and the chain root
   # hook (midsession, auto_root: _root_override), the words ipc, token (the machine's token file, brain/tokenguard.py)
   # and otel-headers
@@ -94,9 +128,69 @@ needs_python() {
   # third-party guard's claude plugin and skills add (_kit_command; its downloaders and shells are in the lists
   # already): claude or skills, then plugin or add as a later word, whatever comes between (a quote after a quoted claude.exe, global
   # options such as --model opus, a line continuation), and a claude command with an option, or a variable beside it,
-  # that starts a session with fewer guards (brain/sessionflags.py), whatever text comes between: a prompt may hold a
-  # separator.
-  local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|new-service|set-service|remove-service|nssm|crontab|at|batch|atrm|systemctl|systemd-run|systemd-creds|launchctl|reg|new-itemproperty|set-itemproperty|sp|install\.ps1|ssh-keygen|age-keygen|r?age|sops|get-secret|get-storedcredential|gpg2?|cmdkey|set-secret|remove-secret|register-secretvault|unregister-secretvault|set-secretstorepassword|reset-secretstore|new-storedcredential|remove-storedcredential|security|secret-tool|docker|npm|pnpm|yarn|az|gcloud|aws|argocd|net|new-localuser|set-localuser|remove-localuser|rename-localuser|enable-localuser|disable-localuser|add-localgroupmember|remove-localgroupmember|useradd|usermod|userdel|passwd|chpasswd|chage|groupadd|groupmod|groupdel|gpasswd|setx|k3s|microk8s|kubectl|kubecolor|oc|helm|https?|xh|shutdown|poweroff|reboot|halt|psshutdown|rtcwake|logoff|pm-suspend|pm-hibernate|pm-suspend-hybrid|stop-computer|restart-computer|init|telinit|loginctl|pmset|osascript|dbus-send|busctl|gdbus|rundll32|nircmd|wmic|invoke-cimmethod|invoke-wmimethod|bcdedit|efibootmgr|ipmitool|racadm|k3s-killall\.sh|k3s-uninstall\.sh|k3s-agent-uninstall\.sh|wakeonlan|wol|etherwake|ether-wake|wakemeonlan|mc-wol|wolcmd|send-wol|invoke-wakeonlan|send-wakeonlan|sigma_node_power|forge_boot|pxe_router|telegram-send|tg|telegram|power|ssh|plink|start-process|saps|start|brain_guard_allow|ipc|token|otel-headers|0xff|gh|git|255)([^A-Za-z0-9_-]|$)|--arm([^A-Za-z0-9_-]|$)|usage[^|;&]*allow([^A-Za-z0-9_-]|$)|handover([^A-Za-z0-9_-]|$)|midsession|auto_root|schedule[^|;&]*install([^A-Za-z0-9_-]|$)|night[^|;&]*run([^A-Za-z0-9_-]|$)|vault[^|;&]*(open|drill|device|reseal)([^A-Za-z0-9_-]|$)|secrets[^|;&]*(env|import|reseal)([^A-Za-z0-9_-]|$)|queue[^|;&]*apply([^A-Za-z0-9_-]|$)|release[^|;&]*(tag|apply)([^A-Za-z0-9_-]|$)|task[^|;&]*(add|done|defer)([^A-Za-z0-9_-]|$)|owner[^|;&]*(set|pushback)([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?[^|;&]*[^A-Za-z0-9_-](update|uninstall)([^A-Za-z0-9_-]|$)|brain[^|;&]*[^A-Za-z0-9_-]launch([^A-Za-z0-9_-][^|;&]*)?--a|(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?([[:space:]]|\\[nrt])[^|;&]*[$`%@]|[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|night|vault|secrets|queue|handover|update|uninstall|launch|ipc|release|task|owner)([^A-Za-z0-9_-]|$)|claude.*--(allow-)?(dangerously|permission-mode|setting|safe-mode|bare|restricted)|claude_code_(simple|safe_mode|restricted)|dangerously_skip_permissions|claude_config_dir|claudecode|claude_code_entrypoint|brain_agent_session|win32shutdown|setsuspendstate|exitwindowsex|initiatesystemshutdown|win32_operatingsystem|'"$before"'(claude(\.exe)?|skills(@[^[:space:]]*)?)(([^A-Za-z0-9_-]|\\[nrt]).*)?([[:space:]]|\\[nrt])(plugins?|add)([^A-Za-z0-9_-]|$)'
+  # that starts a session with fewer guards (brain/sessionflags.py), whatever text comes between, the option before it
+  # or after: a prompt may hold a separator, and a variable the option.
+  # One subject per line, each ending in its |, here and in the lists like it: a new word or gesture is a line of its
+  # own, so that two pull requests that add one seldom write the same line.
+  local owner_power="$before"'(schtasks|register-scheduledtask|set-scheduledtask|unregister-scheduledtask|enable-scheduledtask|disable-scheduledtask|register-scheduledjob|set-scheduledjob|unregister-scheduledjob|'
+  owner_power+='new-service|set-service|remove-service|'
+  owner_power+='nssm|crontab|at|batch|atrm|systemctl|systemd-run|systemd-creds|launchctl|'
+  owner_power+='reg|new-itemproperty|set-itemproperty|sp|'
+  owner_power+='install\.ps1|'
+  owner_power+='ssh-keygen|age-keygen|r?age|sops|get-secret|get-storedcredential|gpg2?|'
+  owner_power+='cmdkey|set-secret|remove-secret|register-secretvault|unregister-secretvault|set-secretstorepassword|reset-secretstore|new-storedcredential|remove-storedcredential|'
+  owner_power+='security|secret-tool|'
+  owner_power+='docker|npm|pnpm|yarn|az|gcloud|aws|argocd|'
+  owner_power+='net|new-localuser|set-localuser|remove-localuser|rename-localuser|enable-localuser|disable-localuser|add-localgroupmember|remove-localgroupmember|useradd|usermod|userdel|passwd|chpasswd|chage|groupadd|groupmod|groupdel|gpasswd|'
+  owner_power+='setx|'
+  owner_power+='k3s|microk8s|kubectl|kubecolor|oc|helm|'
+  owner_power+='https?|xh|'
+  owner_power+='shutdown|poweroff|reboot|halt|psshutdown|rtcwake|logoff|pm-suspend|pm-hibernate|pm-suspend-hybrid|'
+  owner_power+='stop-computer|restart-computer|init|telinit|loginctl|pmset|'
+  owner_power+='osascript|dbus-send|busctl|gdbus|rundll32|nircmd|'
+  owner_power+='wmic|invoke-cimmethod|invoke-wmimethod|'
+  owner_power+='bcdedit|efibootmgr|ipmitool|racadm|'
+  owner_power+='k3s-killall\.sh|k3s-uninstall\.sh|k3s-agent-uninstall\.sh|'
+  owner_power+='wakeonlan|wol|etherwake|ether-wake|wakemeonlan|mc-wol|wolcmd|send-wol|invoke-wakeonlan|send-wakeonlan|'
+  owner_power+='sigma_node_power|forge_boot|pxe_router|'
+  owner_power+='telegram-send|tg|telegram|'
+  owner_power+='power|'
+  owner_power+='ssh|plink|'
+  owner_power+='start-process|saps|start|'
+  owner_power+='brain_guard_allow|ipc|token|otel-headers|0xff|gh|git|255)([^A-Za-z0-9_-]|$)|'
+  owner_power+='--arm([^A-Za-z0-9_-]|$)|'
+  owner_power+='usage[^|;&]*allow([^A-Za-z0-9_-]|$)|'
+  owner_power+='handover([^A-Za-z0-9_-]|$)|'
+  owner_power+='midsession|'
+  owner_power+='auto_root|'
+  owner_power+='schedule[^|;&]*install([^A-Za-z0-9_-]|$)|'
+  owner_power+='night[^|;&]*run([^A-Za-z0-9_-]|$)|'
+  owner_power+='vault[^|;&]*(open|drill|device|reseal)([^A-Za-z0-9_-]|$)|'
+  owner_power+='blob[^|;&]*get([^A-Za-z0-9_-]|$)|'
+  owner_power+='secrets[^|;&]*(env|import|reseal)([^A-Za-z0-9_-]|$)|'
+  owner_power+='queue[^|;&]*apply([^A-Za-z0-9_-]|$)|'
+  owner_power+='release[^|;&]*(tag|apply)([^A-Za-z0-9_-]|$)|'
+  owner_power+='task[^|;&]*(add|done|defer)([^A-Za-z0-9_-]|$)|'
+  owner_power+='owner[^|;&]*(set|pushback)([^A-Za-z0-9_-]|$)|'
+  owner_power+='(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?[^|;&]*[^A-Za-z0-9_-](update|uninstall)([^A-Za-z0-9_-]|$)|'
+  owner_power+='brain[^|;&]*[^A-Za-z0-9_-]launch([^A-Za-z0-9_-][^|;&]*)?--a|'
+  owner_power+='(^|[^A-Za-z0-9_.-]|-[A-Za-z]*m)brain(\.(exe|cmd|bat|ps1))?([[:space:]]|\\[nrt])[^|;&]*[$`%@]|'
+  owner_power+='[$][A-Za-z_{(][^|;&[:space:]]*[[:space:]]+[^|;&]*(usage|schedule|night|vault|blob|secrets|queue|handover|update|uninstall|launch|ipc|release|task|owner)([^A-Za-z0-9_-]|$)|'
+  owner_power+='claude.*--(allow-)?(dangerously|permission-mode|setting|safe-mode|bare|restricted)|'
+  owner_power+='--(allow-)?(dangerously|permission-mode|setting|safe-mode|bare|restricted).*claude|'
+  owner_power+="$before"'claude(-code(@[^[:space:]"\\]*)?)?(\.(exe|cmd|ps1))?(\\"|'"'"')?([[:space:]]|\\[nrt])(.*[^\\])?[$`%@]|'
+  owner_power+='claude_code_(simple|safe_mode|restricted)|'
+  owner_power+='dangerously_skip_permissions|'
+  owner_power+='claude_config_dir|'
+  owner_power+='claudecode|'
+  owner_power+='claude_code_entrypoint|'
+  owner_power+='brain_agent_session|'
+  owner_power+='win32shutdown|'
+  owner_power+='setsuspendstate|'
+  owner_power+='exitwindowsex|'
+  owner_power+='initiatesystemshutdown|'
+  owner_power+='win32_operatingsystem|'
+  owner_power+="$before"'(claude(\.exe)?|skills(@[^[:space:]]*)?)(([^A-Za-z0-9_-]|\\[nrt]).*)?([[:space:]]|\\[nrt])(plugins?|add)([^A-Za-z0-9_-]|$)'
   # node-clis.txt: line 1 the alternation, line 2 its format (brain.guards.NODE_CLI_FORMAT; none before 0.3.2): with
   # another format the pre-filter cannot read the CLIs, so the guards read the command
   local clis='' form='' cache="${BRAIN_HOME:-${USERPROFILE:-$HOME}/.brain}/cache/node-clis.txt"
@@ -112,6 +206,7 @@ needs_python() {
   [[ $rest =~ $token_home || $rest == *brain_home* || $rest == *brain_ipc_token_file* ]] && named=1
   [[ -n $tokfile && $rest == *"$tokfile"* ]] && named=1
   [[ -n $homename && ( $rest == *[\\/]"$homename"[\\/\"]* || $rest == *[\\/]"$homename" ) ]] && named=1
+  [[ -n $reads && -z $named ]] && git_folder_near "$reads" "$2" "$homename" && named=1
   shopt -u nocasematch
   [ -n "$named" ] && [ -n "$(floor_setting "$(brain_config "${root:-}")" refuse_token_read guards)" ] && return 0
   # plain: the text with its quotes (JSON's \" too), escaping backslashes and PowerShell backticks dropped (b\rain,
@@ -154,7 +249,8 @@ needs_python() {
 # address are no shell text. Both keys are read unescaped, so no text inside a string stands for them.
 no_command() {
   local monitor='"tool_name"[[:space:]]*:[[:space:]]*"Monitor"'
-  [[ $1 =~ $monitor && $1 != *'"command"'* ]]
+  local command='"command"[[:space:]]*:'
+  [[ $1 =~ $monitor && ! $1 =~ $command ]]
 }
 
 # commits_or_pushes KIND JSON: whether a shell command names git, then commit or push (any case, any path or quote
@@ -200,10 +296,8 @@ proof_write() {
 }
 
 # owner_gesture KIND JSON: whether a shell command names a gesture of the owner-only registry (brain/gestures.py's
-# GESTURES: usage allow, handover root, schedule install --apply, night run --apply, launch --apply, ipc otel-headers, vault open, drill and reseal
-# --apply|--identity, release tag and apply, task add, done and defer, owner set and pushback, install.ps1 -Apply, and what decrypts, T05: age, rage, gpg and sops's
-# decrypting forms, secret-tool lookup and search, systemd-creds decrypt, security find-*-password, Get-Secret, Get-StoredCredential; under config.json
-# guards.owner_strict also vault device init and forget-previous, brain update, uninstall --apply, queue apply): what
+# GESTURES, a line of `always` below for each, and what decrypts, T05; under config.json guards.owner_strict also the
+# lines of `strict`): what
 # guard.py's protected refuses on an internal error or out of time (T29), refused
 # here too when the Python cannot run or is stopped at the backstop. Read on the text and on it with quotes and
 # escapes dropped, any case; wider than the guards on purpose (it only ever runs while they cannot judge the call):
@@ -214,8 +308,29 @@ owner_gesture() {
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   plain=${text//'\"'/}; plain=${plain//\\\\/}; plain=${plain//"'"/}; plain=${plain//'`'/}
   local e='([^A-Za-z0-9_-]|$)' b='(^|[^A-Za-z0-9_.-]|\\[nrt])' s='[^|;&]*'
-  local always="usage$s[^A-Za-z0-9_-]allow$e|handover$s[^A-Za-z0-9_-]root$e|schedule$s[^A-Za-z0-9_-]install$s[[:space:]]--a|night$s[^A-Za-z0-9_-]run$s[[:space:]]--a|brain$s[^A-Za-z0-9_-]launch$s[[:space:]]--a|otel-headers|vault$s[^A-Za-z0-9_-](open|drill)$e|vault$s[^A-Za-z0-9_-]reseal$s[[:space:]]--(a|i)|secrets$s[^A-Za-z0-9_-](env|import)$e|secrets$s[^A-Za-z0-9_-]reseal$s[[:space:]]--a|release$s[^A-Za-z0-9_-](tag|apply)$e|${b}task$s[^A-Za-z0-9_-](add|done|defer)$e|brain$s[^A-Za-z0-9_-]owner$s[^A-Za-z0-9_-](set|pushback)$e|install\.ps1$s[[:space:]][-–—]a|${b}(r?age|gpg2?|sops)(\.exe)?([[:space:]]|\\\\[nrt])($s[[:space:]])?(-d|--decr[a-z-]*|decrypt|exec-env|exec-file)$e|secret-tool$s[[:space:]](lookup|search)$e|systemd-creds$s[[:space:]]decrypt$e|security$s[[:space:]]find-(generic|internet)-password|${b}get-(secret|storedcredential)$e"
-  local strict="vault$s[^A-Za-z0-9_-]device$s[^A-Za-z0-9_-](init|forget-previous)$e|${b}brain$s[^A-Za-z0-9_-](update$e|uninstall$s[[:space:]]--a)|queue$s[^A-Za-z0-9_-]apply$e"
+  local always="usage$s[^A-Za-z0-9_-]allow$e|"
+  always+="handover$s[^A-Za-z0-9_-]root$e|"
+  always+="schedule$s[^A-Za-z0-9_-]install$s[[:space:]]--a|"
+  always+="night$s[^A-Za-z0-9_-]run$s[[:space:]]--a|"
+  always+="brain$s[^A-Za-z0-9_-]launch$s[[:space:]]--a|"
+  always+="otel-headers|"
+  always+="vault$s[^A-Za-z0-9_-](open|drill)$e|"
+  always+="blob$s[^A-Za-z0-9_-]get$e|"
+  always+="vault$s[^A-Za-z0-9_-]reseal$s[[:space:]]--(a|i)|"
+  always+="secrets$s[^A-Za-z0-9_-](env|import)$e|"
+  always+="secrets$s[^A-Za-z0-9_-]reseal$s[[:space:]]--a|"
+  always+="release$s[^A-Za-z0-9_-](tag|apply)$e|"
+  always+="${b}task$s[^A-Za-z0-9_-](add|done|defer)$e|"
+  always+="brain$s[^A-Za-z0-9_-]owner$s[^A-Za-z0-9_-](set|pushback)$e|"
+  always+="install\.ps1$s[[:space:]][-–—]a|"
+  always+="${b}(r?age|gpg2?|sops)(\.exe)?([[:space:]]|\\\\[nrt])($s[[:space:]])?(-d|--decr[a-z-]*|decrypt|exec-env|exec-file)$e|"
+  always+="secret-tool$s[[:space:]](lookup|search)$e|"
+  always+="systemd-creds$s[[:space:]]decrypt$e|"
+  always+="security$s[[:space:]]find-(generic|internet)-password|"
+  always+="${b}get-(secret|storedcredential)$e"
+  local strict="vault$s[^A-Za-z0-9_-]device$s[^A-Za-z0-9_-](init|forget-previous)$e|"
+  strict+="${b}brain$s[^A-Za-z0-9_-](update$e|uninstall$s[[:space:]]--a)|"
+  strict+="queue$s[^A-Za-z0-9_-]apply$e"
   shopt -s nocasematch
   if [[ $text =~ $always || $plain =~ $always ]]; then
     found=0
@@ -348,7 +463,7 @@ read_until() {
 
 # run_guard KIND: guard.py on the hook's JSON ($input), its output printed and its status returned; stopped at the
 # backstop: BRAIN_GUARD_KILL_S (28) seconds after this script's first line, under
-# hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 27 s), for
+# hooks.json's 30 s timeout and past the Python's own deadlines (brain/guards.py, at most DEADLINE_MAX_S: 24 s), for
 # what the Python cannot bound (its start, its imports, a stuck process). Then a complete line the Python wrote stands
 # (its own out-of-time decision), else out_of_time decides; timed_out is set either way and the status is 0. The
 # Python runs in a process substitution read with read -t, builtins otherwise (~15 ms over a plain run on Windows).
