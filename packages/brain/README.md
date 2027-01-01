@@ -2430,7 +2430,9 @@ wi-brain-compiled-content) it injects what a job compiled before:
 - **The heartbeat**: the job writes `<BRAIN_HOME>/heartbeat.json`, in counts only (the engine and `engine.min`, the
   rules' sha and fetch, the last memory sync's counts). **`brain status --machines`** lists it with those of the
   brain repo's `origin/machines/<name>` branches (`machines/<name>/heartbeat.json`, published there by `brain adopt`
-  when it comes), with one alert for a machine silent for more than 7 days.
+  when it comes), with one alert for a machine silent for more than 7 days. Beside it stands each machine's engine
+  version, the one wanted and the date of its last news, which each machine publishes on its own once `config.json`
+  declares `coordination.stream` ([docs/messages.md](docs/messages.md), « Each machine's version »).
 
 Turned off, the session start reads the rules as before at once: `inject-rules.sh` checks `compiled.on` itself, and
 the level hooks and the job are registered only while it is on.
@@ -3081,7 +3083,8 @@ opened and the subject, thread, item and project wherever they are shown (the Se
 `read`, `thread`, `brain queue`), and every message is framed as data, never an instruction nor the owner's
 approval. Threads, states (the latest status line wins) and the inbox are views computed at
 read. The SessionStart hook says in one line what waits for the session (from `<BRAIN_HOME>/stream/inbox.json`, headers
-only, the lines whose signature is verified) and starts a detached fetch when the last one is older than `coordination.stream.fetch_minutes`: a coordinator on
+only, the lines whose signature is verified) and starts a detached fetch when the last one is older than
+`coordination.stream.fetch_minutes`, or when the stream is declared and was never read here: a coordinator on
 another machine or account sees what is addressed to it without a copy and paste. A Claude project in the cloud, which
 holds no key, leaves its messages on a branch `config.json` `coordination.courier` names (`brain.courier`,
 wi-brain-projects-courier): `brain msg` lists them marked « not signed », and they never move a signed message's state;

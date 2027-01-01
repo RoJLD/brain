@@ -186,7 +186,8 @@ streams/beat/<writer>.jsonl    brain.beat/v1 lines: {v, kind: beat, at, seat, se
 streams/allow/owner.jsonl      brain.allow/v1 lines: the owner's lift of the usage guard for the account's machines
                                (guards.md); no message: brain msg neither writes nor reads one
 streams/quota/, streams/cost/  kept for the pools' readings and cost buckets (wi-brain-quota-pools)
-reports/                       the lifecycle reports (wi-brain-fleet-report-branch), never touched here
+reports/<brick>.jsonl          lifecycle.report/v1 lines (lifecycle.md): this machine's reports of one brick, the
+                               newest last; brain msg fetch writes the engine's, brain.jsonl (brain.fleet), and no other
 ```
 
 A writer is the session's id, else `<harness>-<account>`. Here, the branch lives in a private bare repo,
@@ -204,11 +205,38 @@ branch, so a reinstalled machine keeps its history.
                             "keys": {"box1": "age1...", "box2": "age1..."}}}
 ```
 
-- `remote`: a remote of the brain's repo (`origin` by default) or a URL. A public repo is refused: a stream names its
-  machine, its seats and its sessions.
-- `sync`: `off` keeps everything on this machine; unset, it is on once the remote resolves.
+- `remote`: a remote of the brain's repo (`origin` by default) or a URL. A repo that `public.repos` lists is refused: a
+  stream names its machine, its seats and its sessions. It is known by the `<owner>/<repo>` its URL ends with, whatever
+  the host, so behind an SSH host alias too; the same name on another host is refused as well, and a repo renamed since
+  is not known by its old name. No host is asked whether another one is public: name a private one.
+- `sync`: `off` keeps everything on this machine, and so does any value other than `on` (`false`, `OFF`:
+  `brain config --check` reports it); unset, it is on once the remote resolves.
 - `fetch_minutes`: the SessionStart hook starts a detached `brain msg fetch` when the last read is older (default 10;
-  `0`: never).
+  `0`: never). A machine that never ran a `brain msg` command has no last read: once `coordination.stream` is declared,
+  the hook starts its first fetch too. When the remote does not answer, it is tried again after the same minutes, not at
+  each start.
+
+### Each machine's version
+
+`brain msg fetch`, the read the session start already spawns, also writes this machine's engine version on its branch,
+in `reports/brain.jsonl`, and pushes it: a `lifecycle.report/v1` status ([lifecycle.md](lifecycle.md)) that holds the
+machine's name, the version installed, the version wanted (`engine.pin`) and the time, and nothing else. It is written
+when one of the versions changes, else once a day. The other reads (`brain msg inbox --fetch`, `brain stream --fetch`)
+do not publish it. No task and no setting is added.
+
+Nothing is published until `config.json` declares `coordination.stream` (any of its keys: `"sync": "on"` is enough):
+without it the remote would be the clone's own `origin`, public perhaps. Nothing either while `sync` holds anything but
+`on`, to a repo that `public.repos` lists (as `remote` above knows it), or from a machine whose identity is in doubt
+(`brain doctor`). When one of these holds the version back, `brain msg fetch` by hand says so in one line.
+
+`brain status --machines` shows every machine with these, as of the last fetch:
+
+- a machine that went silent keeps its last version and that date: nothing says it is off;
+- a version dated more than an hour ahead of this machine's clock is left out, and said once per machine with how many
+  there are: one of the two clocks is wrong;
+- a machine whose engine is older than this function cannot publish: once declared in `config.json` `hosts`, it says
+  « no news yet » until its first update;
+- the state of the guards and of the floor is never published: `brain floor status` says it on the machine itself.
 
 ### A machine with a deploy key of its own
 

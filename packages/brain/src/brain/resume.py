@@ -585,7 +585,8 @@ def announce(cwd: str | Path, now: float | None = None) -> str:
 
 def _messages() -> str:
     """The messages waiting for this session (brain.msg.notice: the inbox cache alone, no git), and a detached
-    ``brain msg fetch`` started for a stream whose last read is older than its fetch period; '' on any failure."""
+    ``brain msg fetch`` started for a stream whose last read is older than its fetch period, or a declared one never
+    read here; '' on any failure."""
     try:
         from . import msg
         line, due = msg.notice()

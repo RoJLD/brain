@@ -653,14 +653,19 @@ def machines(cfg: config.Config, h: Path | None = None, now: float | None = None
 def render_machines(rows: list[dict]) -> list[str]:
     if not rows:
         return ["no heartbeat: none written here yet (brain rules compile) and no machines/<name> branch fetched"]
-    silent = [r["machine"] for r in rows if r["silent"]]
+    never = [r["machine"] for r in rows if not r.get("at")]
+    silent = [r["machine"] for r in rows if r["silent"] and r.get("at")]
     out = [f"ALERT: silent for more than {SILENT_DAYS} days: {', '.join(silent)}"] if silent else []
-    out.append(f"{'machine':<16} {'age':>6}  {'engine':<8} {'min':<4} {'rules':<9} {'fetch':<8} memory")
+    if never:
+        out.append(f"no news yet (an engine that does not publish its version, or never seen): {', '.join(never)}")
+    out.append(f"{'machine':<16} {'engine':<10} {'wanted':<10} {'last news':<20} {'age':>6}  {'min':<4} {'rules':<9} "
+               f"{'fetch':<8} memory")
     for r in rows:
         mem = r.get("memory") or {}
         mn = {True: "ok", False: "LOW", None: "?"}.get(r.get("engine_min_ok"), "?")
         age = "?" if r.get("age_days") is None else f"{r['age_days']}d"
-        out.append(f"{r['machine']:<16} {age:>6}  {str(r.get('engine', '?')):<8} {mn:<4} "
+        out.append(f"{r['machine']:<16} {str(r.get('engine') or '?'):<10} {str(r.get('desired') or '?'):<10} "
+                   f"{str(r.get('at') or '-'):<20} {age:>6}  {mn:<4} "
                    f"{str((r.get('rules') or {}).get('sha', ''))[:7]:<9} {str((r.get('rules') or {}).get('fetch', '')):<8} "
                    f"{mem.get('result') or '-'} +{mem.get('imported', 0)}/-{mem.get('exported', 0)} "
                    f"conflicts {mem.get('conflicts', 0)} held {mem.get('held', 0)}")
