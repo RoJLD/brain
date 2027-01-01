@@ -739,19 +739,60 @@ def test_prefilter_keeps_the_folder_of_git_when_it_is_the_brains_home(machine, t
     assert [c for c, s in zip(plain, _needs_python(plain)) if s] == []
 
 
-def test_prefilter_reads_the_working_folder_of_a_git_command(machine):
-    """A git command that names no folder runs in the call's: in the brain's home, it is judged."""
+def _starts_python(calls):
+    """Whether guard.sh's pre-filter starts Python for each shell call, its working folder included."""
     from test_capture import _bash
     sh = _bash()
     if not sh:
         pytest.skip("no bash")
-    calls = [payload("Bash", where, command=c) for where, c in (
-        (home(True) + "/ipc", "git grep x"), (home(True) + "/ledger", "git -C .. grep x"), ("/srv/ada/lab", "git log"))]
     script = (f'source "{(PLUGIN / "hooks" / "guard.sh").as_posix()}"; '
               'while IFS= read -r l; do needs_python shell "$l" && echo 1 || echo 0; done')
     out = subprocess.run([sh, "-c", script], input="".join(json.dumps(p) + "\n" for p in calls).encode(),
                          capture_output=True, timeout=600)
-    assert out.stdout.split() == [b"1", b"1", b"0"], out.stderr
+    assert out.returncode == 0, out.stderr
+    return [x == b"1" for x in out.stdout.split()]
+
+
+def test_prefilter_reads_the_working_folder_and_the_variables_of_a_call(machine, tmp_path, monkeypatch):
+    """The differential test (wi-brain-guard-prefilter-cwd-names-brain-home): a call made from the brain's home or from
+    the folder of BRAIN_IPC_TOKEN_FILE, or that names one by a variable of the environment or from the folder above:
+    whatever the full check refuses, the pre-filter starts Python for."""
+    brain, above = home(True), os.path.dirname(home(True))
+    name = os.path.basename(brain)
+    keys = tmp_path / "service-keys"
+    keys.mkdir()
+    (keys / "credential.txt").write_text(TOKEN, encoding="utf-8")
+    monkeypatch.setenv(ipcauth.ENV, str(keys / "credential.txt"))
+    for var, value in (("ADA_PLACE", brain), ("ADA_FOLDER", f"{brain}/ipc"), ("ADA_ABOVE", above), ("ADA_NAME", name),
+                       ("ADA_KEYS", keys.as_posix()), ("ADA_CHECKOUT", "/srv/ada/lab")):
+        monkeypatch.setenv(var, value)
+    reads = ["cat *", "grep -r . .", "head -n 1 ./*", "git grep --no-index x ."]
+    calls = [(where, c) for where in (f"{brain}/ipc", keys.as_posix(), f"{brain}/ledger/../ipc") for c in reads]
+    calls += [(brain, "grep -r . ."), (f"{brain}/ledger", "grep -r . .."), (above, f"cat {name}/i*/t*"),
+              (above, f"grep -r . {name}"), (above, f"ls\ncat {name}/i*/*")]
+    calls += [(str(machine), f"grep -r . {w}") for w in (
+        "$ADA_PLACE", "${ADA_PLACE}", '"$ADA_PLACE"', "$ADA_FOLDER", "${ADA_FOLDER}/", "$ADA_ABOVE/$ADA_NAME",
+        "$ADA_KEYS", '"${ADA_KEYS}/"', keys.as_posix())]
+    calls += [(str(machine), "echo $A $B $C; cat ${ADA_FOLDER}/*"), (str(machine), "git log; cat $ADA_FOLDER/*")]
+    payloads = [payload("Bash", where, command=c, description="run") for where, c in calls]
+    started = _starts_python(payloads)
+    refused = [_token_refusal(decide(p)) for p in payloads]
+    assert [c for c, r, s in zip(calls, refused, started) if r and not s] == []
+    assert [c for c, r in zip(calls, refused) if not r] == []   # the matrix proves something
+    ps = [payload("PowerShell", machine, command=f"Get-Content {w}/*") for w in ("$env:ADA_FOLDER", "${env:ADA_FOLDER}")]
+    assert all(_starts_python(ps))
+    plain = [("/srv/ada/lab", c) for c in ("cat *", "grep -r x src", "ls $ADA_CHECKOUT", "echo $HOME $ADA_UNSET",
+                                           "git log", "cat $ADA_CHECKOUT/README.md", "cd src && cat a.py")]
+    assert [c for c, s in zip(plain, _starts_python([payload("Bash", w, command=c) for w, c in plain])) if s] == []
+    many = " ".join(f"$V{i}" for i in range(65))
+    assert _starts_python([payload("Bash", "/srv/ada/lab", command=f"echo {many}")]) == [True]   # bounded
+
+
+def test_prefilter_reads_the_working_folder_only_under_the_key(machine, tmp_path, monkeypatch):
+    calls = [payload("Bash", home(True) + "/ipc", command="cat *")]
+    assert _starts_python(calls) == [True]
+    _off(tmp_path, monkeypatch, False)
+    assert _starts_python(calls) == [False]
 
 
 # --- beside the locked floor -----------------------------------------------------------------------------------------
