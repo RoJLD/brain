@@ -627,22 +627,22 @@ def test_the_root_changelog_needs_no_theme(repo, capsys):
 
 def test_every_registered_format_has_its_schema_declared():
     folders = {p.name for p in (PACKAGE / "tests" / "fixtures" / "formats").iterdir() if p.is_dir()}
-    assert folders <= set(release_check.SCHEMAS)
-    assert set(release_check.SCHEMAS) - folders == {"store"}
+    assert folders <= set(release_check.registered(ROOT))
+    assert set(release_check.registered(ROOT)) - folders == {"store"}
 
 
 def test_every_json_schema_of_the_engine_is_registered():
-    registered = {path for paths in release_check.SCHEMAS.values() for path in paths}
+    registered = {path for paths in release_check.registered(ROOT).values() for path in paths}
     found = {p.relative_to(ROOT).as_posix() for p in (PACKAGE / "src" / "brain" / "schemas").glob("*.schema.json")}
     assert found and found <= registered
 
 
 def test_every_format_has_its_schema_file():
-    assert [name for name, paths in release_check.SCHEMAS.items() if not paths] == []   # permissions: since 0.3.3
+    assert [name for name, paths in release_check.registered(ROOT).items() if not paths] == []   # permissions: since 0.3.3
 
 
 def test_every_registered_schema_file_exists():
-    for paths in release_check.SCHEMAS.values():
+    for paths in release_check.registered(ROOT).values():
         for path in paths:
             assert (ROOT / path).is_file(), path
 
@@ -1088,6 +1088,34 @@ def test_a_whole_new_format_is_a_patchs(repo, capsys):
     finally:
         release_check.SCHEMAS.clear()
         release_check.SCHEMAS.update(old)
+
+
+def test_a_schema_named_nowhere_is_registered_by_its_file(repo, capsys):
+    """A new format needs no line of SCHEMAS: its file is judged as one named there, new in a patch, then moving when
+    it narrows or goes."""
+    widgets = "packages/brain/src/brain/schemas/widgets.schema.json"
+    assert "widgets" not in release_check.SCHEMAS and "widgets" not in release_check.registered(repo)
+    versions(repo, "0.2.6")
+    changelogs(repo, "0.2.6")
+    write(repo, widgets, '{"properties": {"v": {"const": 1}}, "required": ["v"]}\n')
+    write(repo, "packages/brain/src/brain/schemas/config.settings.json", "{}\n")   # no schema
+    commit(repo)
+    assert release_check.registered(repo)["widgets"] == release_check.registered(repo, "HEAD")["widgets"] == (widgets,)
+    assert set(release_check.registered(repo)) == {*release_check.SCHEMAS, "widgets"}
+    assert release_check.new_formats(repo, "v0.2.5") == {"widgets"}
+    rc, text = run(repo, capsys)
+    assert rc == 0, text
+    assert f"no reader changed (compatible with a patch): {widgets}" in text
+    git(repo, "tag", "v0.2.6")
+    write(repo, widgets, '{"properties": {"v": {"const": 1}}, "required": ["v", "x"]}\n')
+    commit(repo)
+    assert release_check.new_formats(repo, "v0.2.6") == set()
+    changed = release_check.changed_schemas(repo, "v0.2.6")
+    assert release_check.moved_schemas(repo, "v0.2.6", changed) == ([widgets], [])
+    git(repo, "rm", "-q", widgets)
+    commit(repo)
+    changed = release_check.changed_schemas(repo, "v0.2.6")
+    assert release_check.moved_schemas(repo, "v0.2.6", changed) == ([widgets], [])
 
 
 def test_a_first_schema_of_a_format_registered_without_one_is_a_patchs(repo, capsys):

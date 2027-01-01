@@ -62,6 +62,32 @@ def test_every_registered_format_has_a_place_in_the_upgrade_test(st, tmp_path):
         assert st.fixture(fmt, "older", v).is_file() and st.fixture(fmt, "newer", v).is_file()
 
 
+def test_a_format_says_its_place_beside_its_fixtures(st, tmp_path, monkeypatch):
+    """A new format's place.txt is read with no line of where() or NOT_STORED."""
+    monkeypatch.setattr(st, "FORMATS", tmp_path / "formats")
+    for fmt, line in {"widgets": "brain notes/widgets/*.yaml", "ticks": "home .brain/ledger/ticks-*.jsonl",
+                      "printed": "none what brain widgets --json prints"}.items():
+        (tmp_path / "formats" / fmt / "v1").mkdir(parents=True)
+        (tmp_path / "formats" / fmt / "place.txt").write_text(line + "\n", encoding="utf-8")
+    root, home = tmp_path / "brain", tmp_path / "home"
+    held = [root / "notes" / "widgets" / "a.yaml", home / ".brain" / "ledger" / "ticks-2026-01.jsonl"]
+    for f in held:
+        f.parent.mkdir(parents=True)
+        f.write_text("", encoding="utf-8")
+    where = st.where(root, home)
+    assert (where["widgets"], where["ticks"], where["printed"]) == ([held[0]], [held[1]], [])
+    assert "printed" in st.not_stored() and not {"widgets", "ticks"} & st.not_stored()
+
+
+@pytest.mark.parametrize("line", ["", "brain", "elsewhere x/*.yaml", "brain a.yaml\nhome b.yaml"])
+def test_a_place_that_cannot_be_read_is_refused(st, tmp_path, monkeypatch, line):
+    monkeypatch.setattr(st, "FORMATS", tmp_path)
+    (tmp_path / "widgets").mkdir()
+    (tmp_path / "widgets" / "place.txt").write_text(line, encoding="utf-8")
+    with pytest.raises(ValueError, match="one line"):
+        st.places()
+
+
 def test_a_missing_format_fails_the_formats_step(st, tmp_path):
     root, home = tmp_path / "brain", tmp_path / "home"
     (root / "records" / "ar").mkdir(parents=True)

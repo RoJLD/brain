@@ -4,11 +4,12 @@ change to a declared contract carries its version and an ADR."""
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from brain import cli, contracts, migrations, queue, schema
+from brain import cli, contracts, declared, migrations, queue, schema
 
 LOCK = contracts.LOCK_PATH
 
@@ -24,6 +25,37 @@ def test_every_schema_and_every_migrated_format_is_a_contract():
         assert c.version() is None or (isinstance(c.version(), int) and c.version() >= 1)
         if c.schema:
             assert (contracts.LOCK.parent / c.schema).is_file(), c.schema
+
+
+def _declare(monkeypatch, tmp_path, name: str, text: str) -> None:
+    """A module of brain.declared for this test alone, the registry read again."""
+    (tmp_path / f"{name}.py").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(declared, "__path__", [*declared.__path__, str(tmp_path)])
+    monkeypatch.setattr(contracts, "_CACHE", [])
+    monkeypatch.delitem(sys.modules, f"brain.declared.{name}", raising=False)
+
+
+WIDGETS = """from brain.contracts import Contract, unversioned
+
+CONTRACTS = (Contract("{id}", "output", "brain widgets --json", unversioned, lambda: ["a"]),)
+"""
+
+
+def test_a_new_contract_is_a_new_file_and_no_shared_line(monkeypatch, tmp_path):
+    before = {c.id for c in contracts.registry()}
+    _declare(monkeypatch, tmp_path, "zz_widgets", WIDGETS.format(id="widgets"))
+    assert set(contracts.by_id()) - before == {"widgets"}
+
+
+def test_an_id_declared_twice_is_refused(monkeypatch, tmp_path):
+    _declare(monkeypatch, tmp_path, "zz_again", WIDGETS.format(id="queue"))
+    with pytest.raises(ValueError, match="the contract queue is declared twice"):
+        contracts.registry()
+
+
+def test_every_schema_file_is_a_kind():
+    assert set(schema.SCHEMAS) == {p.name.removesuffix(".schema.json") for p in schema.SCHEMA_DIR.glob("*.schema.json")}
+    assert schema.SCHEMAS[:3] == schema.KINDS and len(set(schema.SCHEMAS)) == len(schema.SCHEMAS)
 
 
 def test_versions_come_from_their_one_source():

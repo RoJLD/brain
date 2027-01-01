@@ -1232,7 +1232,9 @@ A public contract is what a reader outside a change keeps reading across an upgr
 older engine, a session's bash hooks. `brain.contracts` declares each one once, with its version, and holds every
 change to one to that version and a decision (wi-brain-contract-registry). The registry gathers what the formats'
 schemas (`brain.schema.SCHEMAS`), the migrations (`brain.migrations.FORMATS`) and the hook files already declared,
-and adds what nothing declared:
+and adds what nothing declared. Each part of the engine declares its own in a module of `src/brain/declared/`
+(`owner.py`, `queue.py`...), found by listing the folder: a new contract is a new file there, or a line of its part's,
+and an id declared twice is refused:
 
 | Kind | The contracts | Its version |
 |---|---|---|
