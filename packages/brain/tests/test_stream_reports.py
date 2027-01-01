@@ -159,6 +159,16 @@ def test_a_clock_a_little_ahead_is_no_wrong_one_and_each_brick_is_said_on_its_ow
     assert [u.split(":")[0] for u in got.unread] == ["alpha/garden", "alpha/orchard"]
 
 
+def test_ahead_is_judged_by_the_now_it_is_given_not_by_this_machine_s_clock(tmp_path, remote):
+    then = datetime(2020, 3, 1, 9, 0, 0, tzinfo=timezone.utc)   # past for every run of this test
+    st = _store(tmp_path, remote, "alpha")
+    stream.put_report(st, _report(at=then), now=then)
+    late = then + timedelta(hours=2)
+    assert stream.put_report(st, _report(at=late, running="9.9.9"), now=late)
+    assert stream.reports(st, now=then).last["alpha"]["notes"] == _report(at=then)
+    assert stream.reports(st, now=late).last["alpha"]["notes"]["from"] == "9.9.9"
+
+
 def test_a_branch_that_moved_on_the_remote_keeps_the_reports_of_both_sides(tmp_path, remote):
     # The same machine from two stores (a reinstall, a second clone): each wrote a report the other lacks.
     first, second = _store(tmp_path, remote, "alpha", "one"), _store(tmp_path, remote, "alpha", "two")
