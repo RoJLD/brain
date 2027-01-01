@@ -265,8 +265,10 @@ latter before the push (packages/brain/README.md, « The changelog fragments aga
 it only grows: an `older` file is what a released engine wrote, and is never edited. By hand:
 
 - a format whose `v` moved adds its folder `v<N>` with `older` and `newer` files, and a migration (`formats.md`);
-- a new format adds its folder and its entry in `SCHEMAS` (`packages/brain/installer/release_check.py`), and the upgrade
-  test places it, or fails;
+- a new format adds its folder, and its schema file in `src/brain/schemas/`, registered under its own name
+  (`release_check.SCHEMAS` names only a format made of other files, or one whose file moved). A `place.txt` in the
+  folder tells the upgrade test where a brain holds the format, or it fails: one line, `brain <glob>` (in the brain's
+  repo), `home <glob>` (in the home folder) or `none <why>` (no file holds it);
 - an additive change under the same `v` extends the `newer` file only.
 
 And by a script, **the old store** (wi-brain-old-store-fixture): the brain `vP`'s engine writes through its own
