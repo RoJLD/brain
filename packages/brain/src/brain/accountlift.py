@@ -678,7 +678,7 @@ def _send(look: Account, said: dict, rec: dict, names: list, hours: float, reaso
     if look.st is None:
         if not undeclared:
             stream.open_store(look.root, look.cfg_data)   # a public remote says so itself
-        raise msg.MsgError(undeclared or "the stream does not sync: no remote, or coordination.stream.sync is off")
+        raise msg.MsgError(undeclared or "the stream does not sync: no remote, or coordination.stream.sync is not on")
     try:
         said["read"] = stream.fetch(look.st, timeout=SEND_TIMEOUT).fetched
     except (stream.StreamError, OSError):

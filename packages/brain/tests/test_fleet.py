@@ -118,6 +118,32 @@ def test_a_fetch_in_a_clone_whose_owner_declared_no_stream_pushes_nothing_to_its
     assert capsys.readouterr().err == "" and _branches(remote) == []
 
 
+@pytest.mark.parametrize("declared", [{"sync": False}, {"sync": "OFF"},
+                                      {"sync": "on", "remote": "git@github-perso:acme/site.git"}])
+def test_a_malformed_sync_or_a_public_repo_behind_an_alias_gets_nothing(tmp_path, remote, brain_home, monkeypatch,
+                                                                       declared):
+    """What the session start would run, on a remote git does reach."""
+    root = _planning(tmp_path, remote, {"v": 1, "public": {"repos": ["acme/site"]},
+                                        "coordination": {"stream": declared}})
+    for k, v in {"BRAIN_CONFIG": str(root / "config.json"), "BRAIN_MACHINE": "alpha", "GIT_CONFIG_COUNT": "1",
+                 "GIT_CONFIG_KEY_0": f"url.{remote.as_posix()}.insteadOf",
+                 "GIT_CONFIG_VALUE_0": "git@github-perso:acme/site.git"}.items():
+        monkeypatch.setenv(k, v)
+    cli.main(["--root", str(root), "msg", "fetch", "--quiet"])
+    assert _branches(remote) == []
+
+
+def test_only_brain_msg_fetch_publishes_and_no_other_read_does(tmp_path, remote, brain_home, monkeypatch):
+    root = _planning(tmp_path, remote, CFG)
+    monkeypatch.setenv("BRAIN_CONFIG", str(root / "config.json"))
+    monkeypatch.setenv("BRAIN_MACHINE", "alpha")
+    for read in (["msg", "inbox", "--fetch"], ["stream", "--fetch"]):
+        assert cli.main(["--root", str(root), *read]) == 0
+        assert _branches(remote) == [], read
+    assert cli.main(["--root", str(root), "msg", "fetch", "--quiet"]) == 0
+    assert _branches(remote) == ["refs/heads/machines/alpha"]
+
+
 def test_a_version_published_by_a_wrong_clock_gives_way_to_the_next(tmp_path, remote):
     now = _real_now()
     st = _store(tmp_path, remote, "alpha")

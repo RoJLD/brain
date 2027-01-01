@@ -530,6 +530,38 @@ def test_sync_off_writes_here_only_and_a_public_remote_is_refused(fleet):
         stream.open_store(fleet.root, fleet.config)
 
 
+@pytest.mark.parametrize("url", [
+    "git@github.com:acme/site.git", "git@github-perso:acme/site.git", "git@github.com-perso:Acme/Site",
+    "ssh://git@github.com:22/acme/site.git", "ssh://git@ssh.github.com:443/acme/site.git", "ssh://git@box/acme/site/",
+    "https://GitHub.com/acme/site.git", "https://ada@github.com/acme/site"])
+def test_a_repo_public_repos_lists_is_refused_however_its_url_names_it(fleet, url):
+    """An SSH host alias hides the host: a URL is known by the owner and the name it ends with."""
+    fleet.config["public"] = {"repos": ["acme/tools", "acme/site"]}
+    _git("init", "--quiet", str(fleet.root))
+    _git("remote", "add", "origin", url, cwd=fleet.root)
+    with fleet.on("alpha"):
+        for remote in ("origin", url):
+            fleet.config["coordination"]["stream"] = {"sync": "on", "remote": remote}
+            with pytest.raises(stream.StreamError, match="public"):
+                stream.open_store(fleet.root, fleet.config, create=False)
+
+
+@pytest.mark.parametrize("url", ["git@github-perso:acme/site-plans.git", "https://github.com/ada/site.git",
+                                 "git@github-perso:site.git", "ssh://git@acme/site.git/plans"])
+def test_a_repo_public_repos_does_not_list_is_not_refused(fleet, url):
+    fleet.config["public"] = {"repos": ["acme/site"]}
+    fleet.config["coordination"]["stream"] = {"remote": url}
+    with fleet.on("alpha"):
+        assert stream.open_store(fleet.root, fleet.config, create=False).sync
+
+
+@pytest.mark.parametrize("sync", [False, True, None, 0, "OFF", "Off", "no", ""])
+def test_a_sync_that_is_not_on_keeps_everything_here(fleet, sync):
+    fleet.config["coordination"]["stream"]["sync"] = sync
+    with fleet.on("alpha"):
+        assert not fleet.store().sync
+
+
 def test_writer_and_branch_names_never_escape(fleet):
     assert stream.writer_name("local_ab/x y") == "local_ab-x-y"
     assert stream.path_of("msg", "s1") == "streams/msg/s1.jsonl"
@@ -727,7 +759,8 @@ def test_a_declared_stream_never_read_here_is_due_its_first_fetch(fleet, monkeyp
             assert msg.notice() == ("", [str(fleet.root)]), name
 
 
-@pytest.mark.parametrize("stream_cfg", [{}, {"sync": "off"}, {"sync": "on", "fetch_minutes": 0}, None])
+@pytest.mark.parametrize("stream_cfg", [{}, {"sync": "off"}, {"sync": False}, {"sync": "OFF"},
+                                        {"sync": "on", "fetch_minutes": 0}, None])
 def test_a_stream_not_declared_or_kept_here_or_never_fetched_is_not_due(fleet, stream_cfg):
     fleet.config["coordination"]["stream"] = stream_cfg
     fleet.save()

@@ -894,13 +894,13 @@ def to_owner() -> list[tuple[str, dict]]:
 
 
 def _never_read(cfg, stores: dict) -> list[str]:
-    """The brain's root when its config.json declares a stream (``coordination.stream``: its ``sync`` not ``off``, its
-    ``fetch_minutes`` over 0) the cache holds no entry of: this machine never ran a ``brain msg`` command, and no other
-    fetch would start. The first one leaves the entry, whether the remote answered or not, and the period holds from
-    there (a remote ``public.repos`` lists leaves none: refused at each start, before any network). Read from the files
-    alone: no git."""
-    said = stream.settings(cfg.data)
-    if cfg.file is None or not said or said.get("sync") == "off" or not stream.fetch_minutes(cfg.data):
+    """The brain's root when its config.json declares a stream (``coordination.stream``: its ``sync`` unset or ``on``,
+    its ``fetch_minutes`` over 0) the cache holds no entry of: this machine never ran a ``brain msg`` command, and no
+    other fetch would start. The first one leaves the entry, whether the remote answered or not, and the period holds
+    from there (a remote ``public.repos`` lists leaves none: refused at each start, before any network). Read from the
+    files alone: no git."""
+    if cfg.file is None or not stream.settings(cfg.data) or not stream.sync_on(cfg.data) \
+            or not stream.fetch_minutes(cfg.data):
         return []
 
     def real(root) -> str:

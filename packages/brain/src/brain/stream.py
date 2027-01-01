@@ -30,10 +30,11 @@ its line, and writes a commit with a temporary index (git plumbing), the local r
 
 ``remote`` is a remote's name in the brain's repo (``origin`` by default) or a URL: a machine with a deploy key of
 its own (``wi-brain-fleet-report-branch``, the owner's gesture) names an SSH host alias whose key is that deploy key,
-``git@<alias>:<owner>/<repo>.git``; the engine never names a key file. A remote that config.json ``public.repos``
-lists is refused (a stream names its machine, its seats and its sessions); whether another one is public is the
-owner's to know: no host is asked. ``sync`` ``off`` keeps everything here (no push, no fetch); unset, it is on once
-a remote resolves. A push is a fast-forward of this machine's own branch, never a force: the pre-push hook
+``git@<alias>:<owner>/<repo>.git``; the engine never names a key file. A remote whose URL ends with the
+``owner/name`` of a repo config.json ``public.repos`` lists is refused, whatever its host, an alias included (a stream
+names its machine, its seats and its sessions); whether another one is public is the owner's to know: no host is
+asked. ``sync`` ``off`` keeps everything here (no push, no fetch), and so does any value but ``on``; unset, it is on
+once a remote resolves. A push is a fast-forward of this machine's own branch, never a force: the pre-push hook
 (brain.prepush) lets it through. A push refused as non-fast-forward (this machine's branch moved on the remote: a
 reinstall, a second clone) fetches the remote's tip and merges it in: each file the union of both sides' lines,
 none lost, none twice. A push that cannot reach the remote is no error: the lines wait here, the next push carries
@@ -123,6 +124,12 @@ def settings(cfg_data: dict | None = None) -> dict:
     coord = cfg_data.get("coordination") if isinstance(cfg_data, dict) else None
     s = coord.get("stream") if isinstance(coord, dict) else None
     return s if isinstance(s, dict) else {}
+
+
+def sync_on(cfg_data: dict | None = None) -> bool:
+    """Whether the settings let the stream leave this machine: ``sync`` unset or ``on``. Any other value (``false``,
+    ``OFF``: brain config --check reports it) keeps everything here, as ``off`` does."""
+    return settings(cfg_data).get("sync", "on") == "on"
 
 
 def fetch_minutes(cfg_data: dict | None = None) -> int:
@@ -242,14 +249,15 @@ def remote_url(root: Path | None, cfg_data: dict) -> str:
 
 
 def _public(url: str, cfg_data: dict) -> bool:
-    """Whether ``url`` is one of the brain's public repos (config.json ``public.repos``, read from ``cfg_data``)."""
+    """Whether ``url`` ends with the ``owner/name`` of one of the brain's public repos (config.json ``public.repos``,
+    read from ``cfg_data``), whatever its host, its port and its case: an SSH host alias says nothing of the host behind
+    it, and the same name on another host is most often that repo's mirror."""
     pub = cfg_data.get("public") if isinstance(cfg_data, dict) else None
     repos = pub.get("repos") if isinstance(pub, dict) else None
-    if not repos:   # a hook opens the store too: brain.public is imported only for a brain that has public repos
+    if not isinstance(repos, list):
         return False
-    from . import public
-    slug = public.repo_slug(url).lower()
-    return bool(slug) and slug in {r.lower() for r in repos if isinstance(r, str)}
+    parts = [p for p in re.split(r"[:/\\]+", url.strip().lower()) if p]
+    return "/".join(parts[-2:]).removesuffix(".git") in {r.lower() for r in repos if isinstance(r, str)}
 
 
 def open_store(root: Path | None = None, cfg_data: dict | None = None, machine_name: str = "", *,
@@ -262,11 +270,11 @@ def open_store(root: Path | None = None, cfg_data: dict | None = None, machine_n
         cfg_data = config.load(root).data
     url = remote_url(root, cfg_data) if url is None else url
     if url and _public(url, cfg_data):
-        raise StreamError("the stream's remote is a public repo: a stream names its machine, its seats and its "
-                          "sessions, it lives on a private planning repo's remote (coordination.stream.remote)")
-    sync = settings(cfg_data).get("sync")
+        raise StreamError("the stream's remote is a public repo (its URL ends with a name of public.repos): a stream "
+                          "names its machine, its seats and its sessions, it lives on a private planning repo's remote "
+                          "(coordination.stream.remote)")
     st = Store(paths.brain_home() / "stream" / key_of(url), url, machine_name or machine.name(),
-               bool(url) and sync != "off")
+               bool(url) and sync_on(cfg_data))
     if create and not (st.repo / "HEAD").is_file():
         st.home.mkdir(parents=True, exist_ok=True)
         _ok(git(st.repo, "init", "--bare", "--quiet", str(st.repo)), "git init --bare (the stream's repo)")
@@ -422,7 +430,7 @@ def push(st: Store, timeout: float = 60) -> Sync:
     error: :attr:`Sync.error` says why and the lines wait here."""
     out = Sync()
     if not st.sync:
-        out.skipped = "sync off (no remote, or coordination.stream.sync is off)"
+        out.skipped = "sync off (no remote, or coordination.stream.sync is not on)"
         return out
     head = tip(st)
     if not head:
@@ -492,7 +500,7 @@ def fetch(st: Store, timeout: float = 60) -> Sync:
     it."""
     out = Sync()
     if not st.sync:
-        out.skipped = "sync off (no remote, or coordination.stream.sync is off)"
+        out.skipped = "sync off (no remote, or coordination.stream.sync is not on)"
         return out
     try:
         r = git(st.repo, "fetch", "--no-tags", "--prune", "--quiet", "--no-write-fetch-head", st.url,

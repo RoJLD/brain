@@ -6,7 +6,8 @@ holds four facts and no other: the machine's name, the version installed, the ve
 time. No path, no step, no fault, no state of a guard or of the floor: what would say that a machine is exposed is
 read on that machine. ``brain msg fetch`` calls it, the one the session start already spawns: no task and no setting is
 added. Nothing is published until the owner declares the stream (config.json ``coordination.stream``), and never to a
-repository ``public.repos`` lists: the stream refuses it, and asks no host whether another one is public.
+remote whose URL ends with the ``owner/name`` of a repository ``public.repos`` lists: the stream refuses it, and asks no
+host whether another one is public.
 
 :func:`rows` is what ``brain status --machines`` shows: the heartbeats (brain.compiled), the published versions, and the
 machines ``config.json`` ``hosts`` declares that never wrote. A machine whose engine is older than this module publishes
