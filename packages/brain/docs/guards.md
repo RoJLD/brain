@@ -3,10 +3,10 @@
 Two PreToolUse hooks of the engine's Claude Code plugin keep the owner's say over how sessions run. Both are scripts,
 not rules: they decide before the call, at zero token, and never break a session (an error goes to
 `<BRAIN_HOME>/ledger/errors.log` and lets the call through, but for what the floor and the owner-only registry
-protect, which it refuses: a git commit, a git push, an owner's gesture, a shell call the guard cannot read, a
-session's Remote Control or permission mode and the scheduled-tasks tool; the desktop app's `archive_session` asks the
-owner's card: see « An internal error fails closed on what is protected » and « The public and secrets checks fail
-closed »).
+protect, which it refuses: a git commit (a `--continue` too), a git push, an owner's gesture, a shell call the guard
+cannot read, a session's Remote Control or permission mode and the scheduled-tasks tool; the desktop app's
+`archive_session` asks the owner's card: see « An internal error fails closed on what is protected » and « The public
+and secrets checks fail closed »).
 
 | Hook | Tools | Decides |
 |---|---|---|
@@ -1253,7 +1253,8 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
   person who commits from their own terminal can run it from a pre-commit hook, one line in `.git/hooks/pre-commit`:
   `exec brain boundary --staged`. Override, the owner's: `BRAIN_GUARD_ALLOW=public:boundary`.
 - **The public and secrets checks fail closed** (`public:config`; COMPAT-4, wi-brain-guards-fail-closed; the
-  2026-11-04 REVERSAL of the internal-error policy, for these checks only). They refuse every `git commit` and
+  2026-11-04 REVERSAL of the internal-error policy, for these checks only). They refuse every `git commit`,
+  `git merge|rebase|cherry-pick|revert|am --continue` (cut short too, and `git am`'s `-r` and `--resolved`) and
   `git push`, whatever the repo, while the configuration they read is unexpected, the reason naming the fix:
   `config.json` unreadable or not an object (fix it: `brain config --check`), `public` or one of its keys (`repos`, `deny`, `allow`,
   `patterns`, `refuse`, `deny_from_tree`, `message_guard`, `derive`, `public_names`) of another type (`brain config
@@ -1268,7 +1269,8 @@ Guards the lessons registry asked for (`brain lessons --follow`), and an advice:
   Override, the owner's: `BRAIN_GUARD_ALLOW=public:config` (not for guard.sh's refusal, which runs without Python).
 - **An internal error fails closed on what is protected** (threat T29, wi-brain-guard-error-fail-closed). A check
   that raises, or the guard itself, goes to `ledger/errors.log` and refuses what the floor and the owner-only registry
-  protect (`brain.guards.protected`): a `git commit`, a `git push`, a gesture of `brain.gestures`' registry (a strict
+  protect (`brain.guards.protected`): a `git commit`, a `--continue` in any form the checks above read, a `git push`, a
+  gesture of `brain.gestures`' registry (a strict
   one under `guards.owner_strict` only; the decrypting commands always), a shell call the guard cannot read (it may be
   one), a session's Remote Control or permission mode, and the desktop app's scheduled-tasks tool; `archive_session`
   asks the owner's card. Any other call goes through, logged in the guards ledger too where it exists (check `error`,
@@ -2025,10 +2027,10 @@ call through. `hooks.json` is unchanged.
   stopped by guard.sh at `BRAIN_GUARD_KILL_S` seconds (default 28, at most 29; the owner's environment, which the
   floor keeps a session from setting) after its first line, past the Python's 24 s ceiling and under the harness's
   30 s. A complete line the Python already wrote stands; otherwise guard.sh decides by the same fail modes (everything
-  refused while the floor is on; a shell command that names git and commit or push, and a session's settings tools,
-  refused; archive the card; the rest nothing) and writes its exec event with the category `out-of-time`. It reads
-  no `guards.deadline_fail`: a category that key tightens fails closed at the Python's deadline only. The Python runs
-  in a process substitution read with `read -t`: ~15 ms over a plain run on Windows; a bash before 5.0 (macOS's
+  refused while the floor is on; a shell command that names git and commit, push or a `--continue`, and a session's
+  settings tools, refused; archive the card; the rest nothing) and writes its exec event with the category
+  `out-of-time`. It reads no `guards.deadline_fail`: a category that key tightens fails closed at the Python's
+  deadline only. The Python runs in a process substitution read with `read -t`: ~15 ms over a plain run on Windows; a bash before 5.0 (macOS's
   `/bin/bash`) runs it unbounded, as before. A Python still running 8 s before the backstop has the decision's reads
   started then, beside it (the locked floor and `guards.owner_strict`, a subshell and `awk` each), its output still
   read meanwhile; past the backstop the decision takes their answer, waited for until 29 s after guard.sh's first
@@ -2047,12 +2049,14 @@ week.
 - **Every start is refused as stale**: a session reads get_usage, then notes each window it shows
   (`brain usage quota --observe 41 --resets 2026-11-09T12:00Z`). A machine that never notes a reading is not checked.
 - **The hook seems silent**: `brain perf --engine --task "hook governor"` shows each run's time and the errors it
-  caught (`ledger/errors.log` has their text); a missing Python lets every call through, but a git commit, a git
-  push, an owner's gesture and the scheduled-tasks tool, which guard.sh refuses (« the guards cannot run »: `brain
-  update`, or `install.ps1 -Apply`).
+  caught (`ledger/errors.log` has their text); a missing Python lets every call through, but what guard.sh refuses
+  (« the guards cannot run »: `brain update`, or `install.ps1 -Apply`): a git commit, a
+  `git merge|rebase|cherry-pick|revert|am --continue`, a git push, an owner's gesture, a write into the proofs of the
+  brain's home, a session's Remote Control or permission mode and the scheduled-tasks tool; `archive_session` asks the
+  owner's card, and while the locked floor is on every call the guards would judge is refused.
 - **A commit or a gesture is refused with « the X guard failed on ... »**: a guard's internal error (T29);
   `ledger/errors.log` has its traceback's line. Run the call in your own terminal, or lift that guard for the session
   (`BRAIN_GUARD_ALLOW=X:error` in Claude Code's environment) until a fixed engine is installed.
-- **Every commit and push is refused with « cannot trust the configuration »**: `brain config --check` shows what is
-  wrong in `config.json`; `brain config` shows which file was found and the personal brain `personal.json` names.
+- **Every commit, `--continue` and push is refused with « cannot trust the configuration »**: `brain config --check`
+  shows what is wrong in `config.json`; `brain config` shows which file was found and the personal brain `personal.json` names.
 - **A cap looks wrong**: `brain usage guard` shows the count and where it comes from (`app` or `records`).

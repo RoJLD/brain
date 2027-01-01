@@ -5743,8 +5743,8 @@ SHELL_CATEGORIES = ("shell", "shell:gh", "shell:git", "shell:commit", "shell:pus
 
 def shell_category(cmds: list[tuple[list[str], str]]) -> str:
     """The category of a shell call from its simple commands (calls): shell:push for a git push among them, else
-    shell:commit for a git commit or a merge|rebase|cherry-pick|revert|am --continue, else shell:git for a git that
-    is not a read (GIT_READS), else shell:gh for gh, else shell."""
+    shell:commit for a git commit or a merge|rebase|cherry-pick|revert|am --continue (_continues: its short forms
+    too), else shell:git for a git that is not a read (GIT_READS), else shell:gh for gh, else shell."""
     rank = 0
     for words, d in cmds:
         prog = _prog(words[0])
@@ -5757,7 +5757,7 @@ def shell_category(cmds: list[tuple[list[str], str]]) -> str:
         sub, args = parts[1], parts[2]
         if sub == "push":
             return SHELL_CATEGORIES[4]
-        if sub == "commit" or (sub in CONTINUES and "--continue" in args):
+        if sub == "commit" or _continues(sub, args):
             rank = 3
         elif sub not in GIT_READS:
             rank = max(rank, 2)
@@ -5787,7 +5787,7 @@ def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, comma
         return "a git commit"
     for words, d, *_ in actions(cmds, "ps" if powershell else "bash", command=command):
         parts = git_parts(words, d) if _prog(words[0]) == "git" else None   # nested: bash -c 'git push', sudo
-        if parts and (parts[1] == "push" or parts[1] == "commit" or (parts[1] in CONTINUES and "--continue" in parts[2])):
+        if parts and (parts[1] in ("push", "commit") or _continues(parts[1], parts[2])):
             return "a git push" if parts[1] == "push" else "a git commit"
         g = gestures.match(words)
         if g is not None and (g.guard == "always" or gestures.strict()):

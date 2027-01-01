@@ -36,6 +36,24 @@ CALLS = [
     ("git-read", "Bash", "git log --oneline -3", ""),
     ("branch", "Bash", "git checkout -b topic", ""),
 ]
+# git SUB --continue commits what the index holds: whole, cut short as git allows, and git am's other names for it
+# (apart from CALLS, so that not every check is made to raise on each of them)
+CONTINUED = [
+    ("merge-continue", "Bash", "git merge --continue", "a git commit"),
+    ("merge-cont", "Bash", "git merge --cont", "a git commit"),
+    ("rebase-con", "Bash", "git rebase --con", "a git commit"),
+    ("cherry-pick-cont", "PowerShell", "git cherry-pick --cont", "a git commit"),
+    ("revert-cont", "Bash", "git revert --cont", "a git commit"),
+    ("am-cont", "Bash", "git am --cont", "a git commit"),
+    ("am-r", "Bash", "git am -r", "a git commit"),
+    ("am-resolved", "Bash", "git am --resolved", "a git commit"),
+    ("merge-continue-nested", "Bash", "bash -c 'git merge --continue'", "a git commit"),
+    ("merge-cont-nested", "Bash", "bash -c 'git merge --cont'", "a git commit"),
+    ("am-r-wrapped", "Bash", "sudo git am -r", "a git commit"),
+    ("merge-abort", "Bash", "git merge --abort", ""),
+    ("rebase-skip", "Bash", "git rebase --skip", ""),
+    ("am-patch", "Bash", "git am --3way fix.patch", ""),
+]
 # Each check of the shell path (guards.refusals), as the module attribute a test makes raise, and its guard
 CHECKS = [("check_production", "production"), ("check_shell_writes", "production"), ("check_owner", "owner"),
           ("check_power", "power"), ("check_third_party", "third-party"), ("check_attribution", "attribution"),
@@ -79,7 +97,7 @@ def _errors(brain_home) -> str:
 
 # --- what is protected ---------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("tool,command,what", [c[1:] for c in CALLS], ids=[c[0] for c in CALLS])
+@pytest.mark.parametrize("tool,command,what", [c[1:] for c in CALLS + CONTINUED], ids=[c[0] for c in CALLS + CONTINUED])
 def test_protected_names_what_the_floor_and_the_registry_protect(work, tool, command, what):
     powershell = tool == "PowerShell"
     assert guards.protected(guards.calls(command, str(work), powershell), powershell, command) == what
@@ -117,6 +135,17 @@ def test_each_check_that_raises_refuses_a_protected_call(work, brain_home, monke
     assert f"the {guard} guard failed on {what} (RuntimeError), so it refuses" in reason, reason
     assert f"BRAIN_GUARD_ALLOW={guard} (or {guard}:error)" in reason   # the guard's own override lifts it
     assert [(r["guard"], r["decision"]) for r in rows] == [(guard, "denied")], rows
+
+
+@pytest.mark.parametrize("tool,command,what", [c[1:] for c in CONTINUED], ids=[c[0] for c in CONTINUED])
+def test_the_secrets_check_that_raises_refuses_a_continue_however_short(work, monkeypatch, tool, command, what):
+    monkeypatch.setattr(guards, "check_secrets", _boom)
+    hso = _decide(payload(tool, work, command=command))
+    if not what:
+        assert hso is None, command
+        return
+    assert hso is not None and hso["permissionDecision"] == "deny", command
+    assert f"the secrets guard failed on {what} (RuntimeError), so it refuses" in hso["permissionDecisionReason"]
 
 
 def test_the_token_check_that_raises_refuses_a_commit(work, monkeypatch):
@@ -219,7 +248,7 @@ def _bash_functions(lines: list[str], call: str) -> list[str]:
     return out.stdout.decode().split("<end>")[:-1]
 
 
-@pytest.mark.parametrize("tool,command,what", [c[1:] for c in CALLS], ids=[c[0] for c in CALLS])
+@pytest.mark.parametrize("tool,command,what", [c[1:] for c in CALLS + CONTINUED], ids=[c[0] for c in CALLS + CONTINUED])
 def test_the_error_the_deadline_and_the_backstop_agree(work, monkeypatch, tool, command, what):
     """One call, four doors: a check's error, the guard's own error, the soft deadline's fail mode (guards.fail_mode
     given what the worker found) and guard.sh's backstop (out_of_time) all refuse it, or all let it through."""

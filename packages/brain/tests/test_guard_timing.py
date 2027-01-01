@@ -79,6 +79,27 @@ def test_the_category_of_a_payload_is_the_runs(on, tmp_path, kind, payload, cate
     assert _guard_event(on, payload, kind)["category"] == category
 
 
+@pytest.mark.parametrize("command", ["git merge --continue", "git merge --cont", "git rebase --con",
+                                     "git cherry-pick --cont", "git revert --cont", "git am --cont", "git am -r",
+                                     "git am --resolved"])
+def test_a_continue_however_short_has_a_commits_category_and_deadline(tmp_path, command):
+    """The short forms of --continue, and git am's other names for it, wait as long as the full form and are refused
+    out of time as it is."""
+    cat = guards.shell_category(guards.calls(command, str(tmp_path)))
+    assert cat == "shell:commit"
+    assert guards.deadline(cat) == 24 and guards.fail_mode(cat, _payload("Bash", tmp_path, command=command)) == "closed"
+
+
+@pytest.mark.parametrize(("command", "category"), [
+    ("git merge main", "shell:git"), ("git merge --abort", "shell:git"), ("git merge --commit main", "shell:git"),
+    ("git rebase --skip", "shell:git"), ("git rebase --edit-todo", "shell:git"), ("git rebase -r main", "shell:git"),
+    ("git cherry-pick --quit", "shell:git"), ("git revert HEAD", "shell:git"), ("git am --abort", "shell:git"),
+    ("git am --reject fix.patch", "shell:git"), ("git checkout --conflict=diff3 a.txt", "shell:git"),
+    ("git log -r --cont", "shell"), ("git push --cont", "shell:push")])
+def test_what_continues_nothing_keeps_its_category(tmp_path, command, category):
+    assert guards.shell_category(guards.calls(command, str(tmp_path))) == category
+
+
 def test_every_category_is_listed():
     assert set(guards.SHELL_CATEGORIES) <= set(guards.CATEGORIES)
     assert len(set(guards.CATEGORIES)) == len(guards.CATEGORIES)
