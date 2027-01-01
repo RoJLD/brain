@@ -38,7 +38,9 @@ USAGE = """\
   brain msg list [--to KIND:ID] [--item ID] [--state open|answered|handled] [--json]   every message's headers
   brain msg fetch [--quiet] | push [--json]   the seat stream read from (written to) the remote, by hand; fetch reads
                  the courier too (config.json coordination.courier: the unsigned messages of Claude projects, listed
-                 by inbox, list, read and thread with the words « not signed »)
+                 by inbox, list, read and thread with the words « not signed »), then, once config.json declares
+                 coordination.stream, writes this machine's engine version on its branch and pushes it (brain status
+                 --machines shows them)
   brain msg key init [--rotate]   this machine's two message keys, straight into the OS keystore: the age identity
                  that opens the bodies sealed to it and the ed25519 key that signs its lines; the owner's, in their
                  own terminal (refused in an agent session); prints the brain msg key add line to run
@@ -558,7 +560,8 @@ def register(sub, ctx) -> None:
     ls.add_argument("--item")
     ls.add_argument("--state", choices=msg.STATUSES)
     ls.add_argument("--json", action="store_true")
-    fe = s.add_parser("fetch", help="read every machine's stream from the remote")
+    fe = s.add_parser("fetch", help="read every machine's stream from the remote, and publish this machine's version "
+                                    "on its own (a declared coordination.stream only)")
     fe.add_argument("--quiet", action="store_true")
     fe.add_argument("--json", action="store_true")
     pr = s.add_parser("projects", help="the Claude projects a message can go to, by the courier")

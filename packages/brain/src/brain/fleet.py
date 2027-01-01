@@ -5,7 +5,8 @@ part; on wi-brain-fleet-report-branch's reports).
 holds four facts and no other: the machine's name, the version installed, the version wanted (``engine.pin``) and the
 time. No path, no step, no fault, no state of a guard or of the floor: what would say that a machine is exposed is
 read on that machine. ``brain msg fetch`` calls it, the one the session start already spawns: no task and no setting is
-added. The stream refuses a public remote, so a version is never published in the open.
+added. Nothing is published until the owner declares the stream (config.json ``coordination.stream``), and never to a
+repository ``public.repos`` lists: the stream refuses it, and asks no host whether another one is public.
 
 :func:`rows` is what ``brain status --machines`` shows: the heartbeats (brain.compiled), the published versions, and the
 machines ``config.json`` ``hosts`` declares that never wrote. A machine whose engine is older than this module publishes
@@ -33,8 +34,12 @@ def status_report(name: str, pin: str | None, now: datetime | None = None) -> di
 
 def publish(st: stream.Store, cfg_data: dict, now: datetime | None = None) -> str:
     """This machine's version written on its branch (when it changed, else once a day) and pushed; why it was not,
-    '' when it was or had nothing to say. Held while the stream does not sync and while the machine's identity is in
-    doubt (a copied home would write another machine's branch). Never raises for a stream or a remote that fails."""
+    '' when it was or had nothing to say. Held until the owner declares the stream (``coordination.stream``: the
+    remote taken without one is the clone's own ``origin``, public perhaps), while the stream does not sync and while
+    the machine's identity is in doubt (a copied home would write another machine's branch). Never raises for a stream
+    or a remote that fails."""
+    if not stream.settings(cfg_data):
+        return "config.json declares no stream (coordination.stream)"
     if not st.sync:
         return "the stream does not sync"
     from . import filelock
@@ -54,19 +59,23 @@ def publish(st: stream.Store, cfg_data: dict, now: datetime | None = None) -> st
 
 
 def _age(at: object, now: datetime) -> float | None:
+    """The days since ``at``, never under 0: a clock a little ahead of this one reads 0, one further ahead than
+    ``stream.REPORT_AHEAD_HOURS`` says no age (None), as what is no time does."""
     try:
         then = datetime.strptime(str(at), lifecycle.NOW).replace(tzinfo=timezone.utc)
     except ValueError:
         return None
-    return round((now - then).total_seconds() / 86400, 1)
+    past = (now - then).total_seconds()
+    return None if past < -3600 * stream.REPORT_AHEAD_HOURS else max(0.0, round(past / 86400, 1))
 
 
 def rows(beats: list[dict], reports: stream.Reports | None, cfg_data: dict, now: datetime | None = None) -> list[dict]:
-    """One row per machine: its heartbeat's (``beats``, brain.compiled.machines) as it is, with ``desired``; the
-    published version over it when that one is newer; and a row without a version for a declared machine that never
-    wrote."""
+    """One row per machine. Its heartbeat's (``beats``, brain.compiled.machines), with ``desired`` added and its age
+    never under 0 (:func:`_age`). The published version, unless the heartbeat is newer, takes that row's ``engine``,
+    ``at``, ``age_days`` and ``silent``; the heartbeat's other facts stay, as old as it is. A declared machine that
+    never wrote has a row without a version."""
     now = now or datetime.now(timezone.utc)
-    out = {r["machine"]: {**r, "desired": None} for r in beats}
+    out = {r["machine"]: {**r, "desired": None, "age_days": _age(r.get("at"), now)} for r in beats}
     for name, bricks in (reports.last if reports else {}).items():
         rep = bricks.get(BRICK)
         if rep is None:

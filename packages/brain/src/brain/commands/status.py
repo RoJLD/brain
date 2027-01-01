@@ -22,10 +22,11 @@ USAGE = """\
                  id, a path pro/acme, global = --all, . the project here, .. its parent), with the totals when it
                  holds several; --quick reads the files only (no audit, stack, code index or scheduler probe)
   brain status --machines [--json]   each machine, its engine's version, the one wanted and the date of its last
-                 news (brain.fleet): published on its branch of the seat stream by brain msg fetch, read as of the last
-                 fetch; a declared machine that never wrote says no news yet; beside them its heartbeat, in counts
-                 only (brain.compiled; brain rules compile writes this machine's): engine.min, the rules' sha and
-                 fetch, the last memory sync; one alert for a machine silent for more than 7 days
+                 news (brain.fleet): published on its branch of the seat stream by brain msg fetch once config.json
+                 declares coordination.stream, read as of the last fetch; a declared machine that never wrote says no
+                 news yet; beside them its heartbeat, in counts only (brain.compiled; brain rules compile writes this
+                 machine's): engine.min, the rules' sha and fetch, the last memory sync; one alert for a machine
+                 silent for more than 7 days
 """
 
 

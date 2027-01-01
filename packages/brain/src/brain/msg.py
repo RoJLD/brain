@@ -52,7 +52,7 @@ machine, its account, its agent, its session, a role, all; the owner's with ``ow
 not its own. The SessionStart hook (brain.resume) says in one line how many wait, from the cache :func:`save_inbox`
 writes (``<BRAIN_HOME>/stream/inbox.json``: headers only, each message's resolved thread among them, never a body),
 counting only the lines whose signature is verified here, and starts a detached fetch when the last one is older than
-``coordination.stream.fetch_minutes``.
+``coordination.stream.fetch_minutes``, or when config.json declares a stream that was never read here.
 
 **The courier** (:mod:`brain.courier`, off until config.json declares it): the unsigned messages a Claude project in
 the cloud leaves on a branch of its own are read beside these, each marked as such (:attr:`Message.sig` ``courier``);
@@ -893,25 +893,43 @@ def to_owner() -> list[tuple[str, dict]]:
     return sorted(out, key=lambda x: str(x[1].get("at") or ""))
 
 
+def _never_read(cfg, stores: dict) -> list[str]:
+    """The brain's root when its config.json declares a stream (``coordination.stream``: its ``sync`` not ``off``, its
+    ``fetch_minutes`` over 0) the cache holds no entry of: this machine never ran a ``brain msg`` command, and no other
+    fetch would start. The first one leaves the entry, whether the remote answered or not, and the period holds from
+    there (a remote ``public.repos`` lists leaves none: refused at each start, before any network). Read from the files
+    alone: no git."""
+    said = stream.settings(cfg.data)
+    if cfg.file is None or not said or said.get("sync") == "off" or not stream.fetch_minutes(cfg.data):
+        return []
+
+    def real(root) -> str:
+        return os.path.normcase(os.path.realpath(str(root)))
+    root = cfg.file.parent
+    held = {real(e["root"]) for e in stores.values() if isinstance(e, dict) and e.get("root")}
+    return [] if real(root) in held else [str(root)]
+
+
 def notice(env=None, now_: datetime | None = None) -> tuple[str, list[str]]:
     """(the SessionStart line, the roots whose stream is due a fetch): how many messages wait for this session, from
-    the cache alone (no git). '' when none waits or nothing was ever read here."""
-    from . import seat
+    the cache alone (no git). '' when none waits or nothing was ever read here. Due: a store whose last read is older
+    than its fetch period, and before them the brain whose declared stream was never read here (:func:`_never_read`)."""
+    from . import config, seat
     env = os.environ if env is None else env
+    cfg = config.load()   # the stream declared, the owner's names for the guard (config.load reports, never raises)
     try:
         data = json.loads(inbox_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return "", []
+        return "", _never_read(cfg, {})
     if not isinstance(data, dict) or data.get("v") != 1 or not isinstance(data.get("stores"), dict):
-        return "", []
+        return "", _never_read(cfg, {})
     s, _ = seat.current(env)
-    from . import config
-    cfg_data = config.load().data   # the owner's names for the guard (config.load reports, never raises)
+    cfg_data = cfg.data
     from . import filelock
     sess = next((env[v] for v in filelock.SESSION_ENV if env.get(v)), "")
     who = Me(str(s) if s else "", "", s.account if s else "", s.harness if s else "", sess)
     waiting: list[tuple[str, dict, str]] = []
-    due: list[str] = []
+    due = _never_read(cfg, data["stores"])   # first: spawn_fetch starts two at most
     now_ = now_ or datetime.now(timezone.utc)
     for key, entry in data["stores"].items():
         if not isinstance(entry, dict):

@@ -9,7 +9,7 @@ import pytest
 from brain import __version__, cli, compiled, fleet, machine, stream
 
 T0 = datetime(2027, 3, 1, 9, 0, 0, tzinfo=timezone.utc)
-CFG = {"engine": {"pin": "v9.8.7"}}
+CFG = {"engine": {"pin": "v9.8.7"}, "coordination": {"stream": {"remote": "origin"}}}
 
 
 @pytest.fixture
@@ -27,6 +27,26 @@ def _store(tmp_path, remote, name, sync=True):
     return st
 
 
+def _planning(tmp_path, remote, cfg):
+    """A brain's repo whose origin is ``remote``, with that config.json."""
+    root = tmp_path / "planning"
+    root.mkdir()
+    subprocess.run(["git", "init", "--quiet", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "remote", "add", "origin", str(remote)], check=True)
+    (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    return root
+
+
+def _branches(remote):
+    r = subprocess.run(["git", f"--git-dir={remote}", "for-each-ref", "--format=%(refname)"], capture_output=True,
+                       text=True, check=True)
+    return r.stdout.split()
+
+
+def _real_now():
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
 def _put(st, version, at, desired="9.8.7"):
     """A report as another engine version wrote it."""
     rep = {**fleet.status_report(st.machine, "v9.8.7", at), "from": version, "to": version, "desired": desired}
@@ -37,7 +57,7 @@ def test_what_is_published_is_the_name_the_two_versions_and_the_time(tmp_path, r
     alpha, beta = _store(tmp_path, remote, "alpha"), _store(tmp_path, remote, "beta")
     assert fleet.publish(alpha, CFG, T0) == ""
     stream.fetch(beta)
-    rep = stream.reports(beta).last["alpha"]["brain"]
+    rep = stream.reports(beta, T0).last["alpha"]["brain"]
     assert rep == {"v": 1, "brick": "brain", "verb": "status", "mode": None, "machine": "alpha", "ring": None,
                    "from": __version__, "to": __version__, "desired": "9.8.7", "ok": True, "partial": False,
                    "refused": None, "steps": [], "rolled_back": False,
@@ -76,13 +96,56 @@ def test_nothing_is_written_without_a_sync_or_with_a_doubtful_identity(tmp_path,
     assert fleet.publish(st, CFG, T0) == "a copied home" and not stream.tip(st)
 
 
+@pytest.mark.parametrize("coordination", [None, {}, {"claims": "on"}, {"stream": {}}, {"stream": "on"}])
+def test_nothing_is_published_until_the_owner_declares_the_stream(tmp_path, remote, coordination):
+    st = _store(tmp_path, remote, "alpha")
+    cfg = {"engine": CFG["engine"], **({} if coordination is None else {"coordination": coordination})}
+    why = fleet.publish(st, cfg, T0)
+    assert not stream.tip(st) and _branches(remote) == []
+    assert "coordination.stream" in why and "\n" not in why
+
+
+def test_a_fetch_in_a_clone_whose_owner_declared_no_stream_pushes_nothing_to_its_origin(
+        tmp_path, remote, brain_home, monkeypatch, capsys):
+    root = _planning(tmp_path, remote, {"v": 1})
+    monkeypatch.setenv("BRAIN_CONFIG", str(root / "config.json"))
+    monkeypatch.setenv("BRAIN_MACHINE", "alpha")
+    assert cli.main(["--root", str(root), "msg", "fetch"]) == 0
+    assert _branches(remote) == []
+    said = capsys.readouterr().err
+    assert said.count("\n") == 1 and "was not published" in said and "coordination.stream" in said
+    assert cli.main(["--root", str(root), "msg", "fetch", "--quiet"]) == 0
+    assert capsys.readouterr().err == "" and _branches(remote) == []
+
+
+def test_a_version_published_by_a_wrong_clock_gives_way_to_the_next(tmp_path, remote):
+    now = _real_now()
+    st = _store(tmp_path, remote, "alpha")
+    assert fleet.publish(st, CFG, now + timedelta(days=400)) == ""
+    assert fleet.publish(st, CFG, now) == ""
+    row = fleet.rows([], stream.reports(st), {}, now)[0]
+    assert (row["at"], row["age_days"], row["silent"]) == (stream.iso(now), 0.0, False)
+
+
+def test_no_age_is_negative(tmp_path, remote):
+    now = _real_now()
+    st = _store(tmp_path, remote, "alpha")
+    _put(st, "9.8.0", now + timedelta(minutes=30))   # a clock a little ahead of this one
+    far = {"v": 1, "machine": "beta", "at": stream.iso(now + timedelta(days=2)), "engine": "9.7.0",
+           "age_days": -2.0, "silent": False, "source": "local"}   # a heartbeat of a wrong clock: no age
+    near = {**far, "machine": "gamma", "at": stream.iso(now + timedelta(minutes=5)), "age_days": -0.0}
+    got = fleet.rows([far, near], stream.reports(st), {}, now)
+    assert [(r["machine"], str(r["age_days"])) for r in got] == [("alpha", "0.0"), ("beta", "None"), ("gamma", "0.0")]
+    assert not any("-0.0d" in ln or "-2.0d" in ln for ln in compiled.render_machines(got))
+
+
 def test_an_older_or_silent_or_unseen_machine_keeps_its_row(tmp_path, remote):
     alpha, beta = _store(tmp_path, remote, "alpha"), _store(tmp_path, remote, "beta")
     _put(beta, "9.7.0", T0 - timedelta(days=12))
     stream.push(beta)
     fleet.publish(alpha, CFG, T0)
     stream.fetch(alpha)
-    got = fleet.rows([], stream.reports(alpha), {"hosts": {"Gamma": {}, "beta": {}}}, T0)
+    got = fleet.rows([], stream.reports(alpha, T0), {"hosts": {"Gamma": {}, "beta": {}}}, T0)
     assert [(r["machine"], r["engine"], r["desired"], r["at"], r["age_days"], r["silent"]) for r in got] == [
         ("alpha", __version__, "9.8.7", "2027-03-01T09:00:00Z", 0.0, False),
         ("beta", "9.7.0", "9.8.7", "2027-02-17T09:00:00Z", 12.0, True),
@@ -99,24 +162,20 @@ def test_the_newest_of_a_heartbeat_and_a_published_version_is_shown_and_the_hear
     _put(st, "9.8.0", T0)
     beat = {"v": 1, "machine": "alpha", "at": "2027-02-28T09:00:00Z", "engine": "9.7.0", "engine_min_ok": True,
             "rules": {"sha": "abc"}, "memory": {"result": "ok"}, "age_days": 1.0, "silent": False, "source": "local"}
-    row = fleet.rows([beat], stream.reports(st), {}, T0)[0]
+    row = fleet.rows([beat], stream.reports(st, T0), {}, T0)[0]
     assert (row["engine"], row["rules"], row["source"]) == ("9.8.0", {"sha": "abc"}, "local")
     newer = {**beat, "at": "2027-03-02T09:00:00Z", "engine": "9.8.7"}
-    assert fleet.rows([newer], stream.reports(st), {}, T0)[0]["engine"] == "9.8.7"
+    assert fleet.rows([newer], stream.reports(st, T0), {}, T0)[0]["engine"] == "9.8.7"
 
 
 def test_a_version_is_filtered_before_it_reaches_a_terminal(tmp_path, remote):
     st = _store(tmp_path, remote, "alpha")
     _put(st, "9.8.0\x1b[31m red", T0)
-    assert fleet.rows([], stream.reports(st), {}, T0)[0]["engine"] == "9.8.031mred"
+    assert fleet.rows([], stream.reports(st, T0), {}, T0)[0]["engine"] == "9.8.031mred"
 
 
 def test_the_detached_fetch_publishes_and_the_status_shows_it(tmp_path, remote, brain_home, monkeypatch, capsys):
-    root = tmp_path / "planning"
-    root.mkdir()
-    subprocess.run(["git", "init", "--quiet", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "remote", "add", "origin", str(remote)], check=True)
-    (root / "config.json").write_text(json.dumps({**CFG, "hosts": {"beta": {}}}), encoding="utf-8")
+    root = _planning(tmp_path, remote, {**CFG, "hosts": {"beta": {}}})
     monkeypatch.setenv("BRAIN_CONFIG", str(root / "config.json"))
     monkeypatch.setenv("BRAIN_MACHINE", "alpha")
     assert cli.main(["--root", str(root), "msg", "fetch", "--quiet"]) == 0

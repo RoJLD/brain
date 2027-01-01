@@ -30,8 +30,9 @@ its line, and writes a commit with a temporary index (git plumbing), the local r
 
 ``remote`` is a remote's name in the brain's repo (``origin`` by default) or a URL: a machine with a deploy key of
 its own (``wi-brain-fleet-report-branch``, the owner's gesture) names an SSH host alias whose key is that deploy key,
-``git@<alias>:<owner>/<repo>.git``; the engine never names a key file. A public remote is refused (a stream names its
-machine, its seats and its sessions). ``sync`` ``off`` keeps everything here (no push, no fetch); unset, it is on once
+``git@<alias>:<owner>/<repo>.git``; the engine never names a key file. A remote that config.json ``public.repos``
+lists is refused (a stream names its machine, its seats and its sessions); whether another one is public is the
+owner's to know: no host is asked. ``sync`` ``off`` keeps everything here (no push, no fetch); unset, it is on once
 a remote resolves. A push is a fast-forward of this machine's own branch, never a force: the pre-push hook
 (brain.prepush) lets it through. A push refused as non-fast-forward (this machine's branch moved on the remote: a
 reinstall, a second clone) fetches the remote's tip and merges it in: each file the union of both sides' lines,
@@ -58,7 +59,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PREFIX = "machines"                    # the branch of a machine: refs/heads/machines/<machine>
@@ -66,6 +67,7 @@ MIRROR = "refs/brain-stream"           # the local mirror of the remote's machin
 TOP = "streams"                        # the tree's folder of the streams
 REPORTS = "reports"                    # beside it, the lifecycle reports of this machine's bricks (LC-5)
 REPORT_KEEP_HOURS = 24                 # an unchanged report is written again after this long: the machine still reports
+REPORT_AHEAD_HOURS = 1                 # a report dated further ahead of now than this is a wrong clock's
 KINDS = ("msg", "beat", "allow")       # the kinds this engine writes; quota and cost are the pools'
 RESERVED = ("quota", "cost")
 BEAT_V = 1
@@ -485,16 +487,21 @@ def _paths(st: Store, commit: str, kind: str = "", top: str = TOP) -> list[str]:
 
 
 def fetch(st: Store, timeout: float = 60) -> Sync:
-    """Every machine's branch of the remote into the local mirror (pruned), its time noted. An unreachable remote
-    is no error: :attr:`Sync.error` says why, the mirror stays as the last fetch left it."""
+    """Every machine's branch of the remote into the local mirror (pruned), its time noted. An unreachable remote,
+    one that never answers included, is no error: :attr:`Sync.error` says why, the mirror stays as the last fetch left
+    it."""
     out = Sync()
     if not st.sync:
         out.skipped = "sync off (no remote, or coordination.stream.sync is off)"
         return out
-    r = git(st.repo, "fetch", "--no-tags", "--prune", "--quiet", "--no-write-fetch-head", st.url,
-            f"+refs/heads/{PREFIX}/*:{MIRROR}/*", timeout=timeout)
-    if r.returncode != 0:
-        out.error = f"the remote could not be read ({_last(r.stderr) or 'git fetch'}): the last fetch stands"
+    try:
+        r = git(st.repo, "fetch", "--no-tags", "--prune", "--quiet", "--no-write-fetch-head", st.url,
+                f"+refs/heads/{PREFIX}/*:{MIRROR}/*", timeout=timeout)
+        why = "" if r.returncode == 0 else _last(r.stderr) or "git fetch"
+    except StreamError as exc:
+        why = str(exc)
+    if why:
+        out.error = f"the remote could not be read ({why}): the last fetch stands"
         return out
     out.fetched = True
     out.machines = machines(st)
@@ -635,7 +642,8 @@ def last_beats(st: Store) -> dict[str, dict]:
 class Reports:
     """The newest report of each brick of each machine, and what could not be taken for one."""
     last: dict[str, dict[str, dict]] = field(default_factory=dict)   # {machine: {brick: report}}
-    unread: list[str] = field(default_factory=list)    # a line that is no report this engine reads, said by its file
+    # a line that is no report this engine reads, said by its file; the reports dated in the future, once per file
+    unread: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)   # a report that names another machine, or another brick
 
 
@@ -663,8 +671,9 @@ def put_report(st: Store, rep: dict, *, now: datetime | None = None, keep_hours:
     """One lifecycle report of a brick of this machine, appended to ``reports/<brick>.jsonl`` on this machine's
     branch; the new commit's sha. A report that says what the brick's last one said is not written again before
     ``keep_hours`` have passed since that one: '' is returned, and the branch grows with what changes, plus one line
-    a day that says the machine still reports. StreamError for a document that is no ``lifecycle.report/v1``, and
-    for one whose ``machine`` is not this store's: a branch holds its own machine's reports and no other."""
+    a day that says the machine still reports. After a last one dated later than ``now`` (a wrong clock's), it is
+    written at once. StreamError for a document that is no ``lifecycle.report/v1``, and for one whose ``machine`` is
+    not this store's: a branch holds its own machine's reports and no other."""
     from . import lifecycle
     try:
         rep = lifecycle.read(rep, "the report")
@@ -690,12 +699,15 @@ def put_report(st: Store, rep: dict, *, now: datetime | None = None, keep_hours:
     return _append(st, path, _line(rep), f"report: {rep['verb']} of {rep['brick']}", unless=unchanged)
 
 
-def reports(st: Store) -> Reports:
+def reports(st: Store, now: datetime | None = None) -> Reports:
     """The newest report of each brick, on this machine's branch and on the mirror of the others'. A line that is no
     report this engine reads (not JSON, a newer format, a broken document) is said in :attr:`Reports.unread` and
     never taken for one; a report whose ``machine`` is not its branch's, or whose ``brick`` is not its file's, is
-    refused: only a machine writes its branch, so the branch says whose report it is."""
+    refused: only a machine writes its branch, so the branch says whose report it is. A report finished more than
+    ``REPORT_AHEAD_HOURS`` after ``now`` is a wrong clock's, and would stay the newest until that date: it is left
+    out, and how many of them a brick of a machine has is said once, in :attr:`Reports.unread` too."""
     from . import lifecycle
+    limit = iso((now or datetime.now(timezone.utc)) + timedelta(hours=REPORT_AHEAD_HOURS))
     out = Reports()
     refs = [(st.machine, st.branch)] + [(m, st.mirror(m)) for m in machines(st) if m != st.machine]
     for m, ref in refs:
@@ -706,7 +718,7 @@ def reports(st: Store) -> Reports:
         r = git(st.repo, "cat-file", "--batch", data="".join(f"{head}:{p}\n" for p in paths), raw=True)
         blobs = _batch(r.stdout if r.returncode == 0 else b"")
         for p, blob in zip(paths, blobs + [None] * (len(paths) - len(blobs)), strict=False):
-            brick = p.rsplit("/", 1)[-1][:-len(".jsonl")]
+            brick, ahead = p.rsplit("/", 1)[-1][:-len(".jsonl")], 0
             for n, raw in enumerate((blob or b"").split(b"\n"), 1):
                 if not raw.strip():
                     continue
@@ -723,7 +735,13 @@ def reports(st: Store) -> Reports:
                     out.refused.append(f"{where}: a report of {rep.get('brick')!r} on {rep.get('machine')!r}, "
                                        f"found in the file of {brick} on the branch of {m}: refused")
                     continue
+                if str(rep.get("finished") or "") > limit:   # compared as text, as below: a time in another form too
+                    ahead += 1
+                    continue
                 kept = out.last.setdefault(m, {})
                 if str(rep.get("finished") or "") >= str(kept.get(brick, {}).get("finished") or ""):
                     kept[brick] = rep
+            if ahead:
+                out.unread.append(f"{m}/{brick}: {ahead} report(s) dated more than {REPORT_AHEAD_HOURS} h from now, "
+                                  "left out: a clock is wrong, that machine's or this one's")
     return out
