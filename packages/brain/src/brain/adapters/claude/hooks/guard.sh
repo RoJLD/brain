@@ -270,8 +270,10 @@ commits_or_pushes() {
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   local edge='(^|[^A-Za-z0-9_.-]|\\[nrt])'
   local gitcp="${edge}git(\.exe)?([^A-Za-z0-9_.-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?(commit|push)([^A-Za-z0-9_-]|$)"
+  # what git SUB --continue commits, cut short as git allows, and am's -r and --resolved
+  local cont="${edge}git(\.exe)?([^A-Za-z0-9_.-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?((merge|rebase|cherry-pick|revert|am)([^A-Za-z0-9_-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?--co(n[a-z]*)?|am([^A-Za-z0-9_-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?(-[a-z0-9]*r[a-z0-9]*|--resolved?))([^A-Za-z0-9_-]|$)"
   shopt -s nocasematch
-  [[ $text =~ $gitcp ]] && found=0 || found=1
+  [[ $text =~ $gitcp || $text =~ $cont ]] && found=0 || found=1
   shopt -u nocasematch
   return $found
 }
@@ -368,11 +370,12 @@ scheduled_tool() {
   [[ $2 =~ $tool ]]
 }
 
-# refuse_cannot_run WHY: the refusal of a commit or push while the guards cannot run, one JSON line on stdout.
+# refuse_cannot_run WHY: the refusal of a commit, a --continue or a push while the guards cannot run, one JSON line on
+# stdout.
 refuse_cannot_run() {
   local why=${1//\\/\\\\}
   why=${why//\"/\\\"}
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so the public and secrets checks refuse git commit and git push: run brain update (or the installer, install.ps1 -Apply), then retry. The SessionStart health says the same."}}\n' "$why"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so the public and secrets checks refuse git commit, git merge|rebase|cherry-pick|revert|am --continue and git push: run brain update (or the installer, install.ps1 -Apply), then retry. The SessionStart health says the same."}}\n' "$why"
 }
 
 # refuse_floor WHY: while the locked floor is on, every call the guards cannot judge is refused (fail closed).

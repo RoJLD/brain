@@ -4772,9 +4772,19 @@ def _add_specs(args: list[str], d: str) -> tuple[list[str], list[str]]:
     return specs, [] if tracked else [Forced(s) for s in specs] if force else specs
 
 
+def _continues(sub: str, args: list[str]) -> bool:
+    """Whether git ``sub`` goes on and commits what the index holds: --continue, cut short as git allows, and am's
+    other names for it, -r (alone or among other letters and digits: -3r) and --resolved."""
+    opts = args[:args.index("--")] if "--" in args else args
+    return sub in CONTINUES and any(
+        (len(a) > 3 and "--continue".startswith(a))
+        or (sub == "am" and ((len(a) > 7 and "--resolved".startswith(a)) or re.match(r"^-[A-Za-z0-9]*r", a)))
+        for a in opts)
+
+
 def _commits(cmds: list[tuple[list[str], str]], continues: bool = False):
     """A Commit for each git commit of ``cmds``, and, with ``continues``, each git merge|rebase|cherry-pick|revert|am
-    --continue: what a git add earlier in the call stages, the commit's own pathspecs (git commit -m x path records
+    --continue (:func:`_continues`): what a git add earlier in the call stages, the commit's own pathspecs (git commit -m x path records
     that path's working tree), commit -a."""
     added: list[str] = []
     untracked: list[str] = []
@@ -4794,7 +4804,7 @@ def _commits(cmds: list[tuple[list[str], str]], continues: bool = False):
             pos, opts = _operands(args, COMMIT_VALUES, COMMIT_LONGS)
             every = any(re.match(r"^-[A-Za-z]*a[A-Za-z]*$", a) or a == "--all" for a in opts)
             yield Commit(d, "git commit", added + _named_specs(pos, opts, d), every, list(untracked), still)
-        elif continues and sub in CONTINUES and "--continue" in args:
+        elif continues and _continues(sub, args):
             yield Commit(d, f"git {sub} --continue", list(added), False, list(untracked), still)
 
 
@@ -4809,10 +4819,10 @@ def _pushes(cmds: list[tuple[list[str], str]]):
 
 
 def check_config(cmds: list[tuple[list[str], str]]) -> str | None:
-    """The public and secrets checks fail closed (COMPAT-4, wi-brain-guards-fail-closed): a git commit or git push is
-    refused while the configuration they read is unexpected (config.unexpected), the reason naming the fix. Only
+    """The public and secrets checks fail closed (COMPAT-4, wi-brain-guards-fail-closed): a git commit (a
+    --continue too) or git push is refused while the configuration they read is unexpected (config.unexpected), the reason naming the fix. Only
     then is config.json read: every other call never pays for it."""
-    what = next(("git commit" for _ in _commits(cmds)), None) or next(("git push" for _ in _pushes(cmds)), None)
+    what = next((c.what for c in _commits(cmds, continues=True)), None) or next(("git push" for _ in _pushes(cmds)), None)
     if not what:
         return None
     why = config.unexpected()
@@ -4823,11 +4833,11 @@ def check_config(cmds: list[tuple[list[str], str]]) -> str | None:
 
 
 def check_secrets(cmds: list[tuple[list[str], str]]) -> str | None:
-    for c in _commits(cmds):
+    for c in _commits(cmds, continues=True):
         hits = commit_secrets(c.repo, c.specs, c.every, c.untracked, c.merging)
         if hits:
             more = f" and {len(hits) - 1} more" if len(hits) > 1 else ""
-            return (f"git commit refused: {hits[0]}{more} looks like a secret; take it out of the commit "
+            return (f"{c.what} refused: {hits[0]}{more} looks like a secret; take it out of the commit "
                     f"({config.owner_of()} adds keys themself), or end a false positive's line with a "
                     "gitleaks:allow comment")
     return None
@@ -5733,8 +5743,8 @@ SHELL_CATEGORIES = ("shell", "shell:gh", "shell:git", "shell:commit", "shell:pus
 
 def shell_category(cmds: list[tuple[list[str], str]]) -> str:
     """The category of a shell call from its simple commands (calls): shell:push for a git push among them, else
-    shell:commit for a git commit or a merge|rebase|cherry-pick|revert|am --continue, else shell:git for a git that
-    is not a read (GIT_READS), else shell:gh for gh, else shell."""
+    shell:commit for a git commit or a merge|rebase|cherry-pick|revert|am --continue (_continues: its short forms
+    too), else shell:git for a git that is not a read (GIT_READS), else shell:gh for gh, else shell."""
     rank = 0
     for words, d in cmds:
         prog = _prog(words[0])
@@ -5747,7 +5757,7 @@ def shell_category(cmds: list[tuple[list[str], str]]) -> str:
         sub, args = parts[1], parts[2]
         if sub == "push":
             return SHELL_CATEGORIES[4]
-        if sub == "commit" or (sub in CONTINUES and "--continue" in args):
+        if sub == "commit" or _continues(sub, args):
             rank = 3
         elif sub not in GIT_READS:
             rank = max(rank, 2)
@@ -5777,7 +5787,7 @@ def protected(cmds: list[tuple[list[str], str]], powershell: bool = False, comma
         return "a git commit"
     for words, d, *_ in actions(cmds, "ps" if powershell else "bash", command=command):
         parts = git_parts(words, d) if _prog(words[0]) == "git" else None   # nested: bash -c 'git push', sudo
-        if parts and (parts[1] == "push" or parts[1] == "commit" or (parts[1] in CONTINUES and "--continue" in parts[2])):
+        if parts and (parts[1] in ("push", "commit") or _continues(parts[1], parts[2])):
             return "a git push" if parts[1] == "push" else "a git commit"
         g = gestures.match(words)
         if g is not None and (g.guard == "always" or gestures.strict()):
