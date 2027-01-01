@@ -4774,11 +4774,11 @@ def _add_specs(args: list[str], d: str) -> tuple[list[str], list[str]]:
 
 def _continues(sub: str, args: list[str]) -> bool:
     """Whether git ``sub`` goes on and commits what the index holds: --continue, cut short as git allows, and am's
-    other names for it, -r and --resolved."""
+    other names for it, -r (alone or among other letters and digits: -3r) and --resolved."""
     opts = args[:args.index("--")] if "--" in args else args
     return sub in CONTINUES and any(
         (len(a) > 3 and "--continue".startswith(a))
-        or (sub == "am" and ((len(a) > 7 and "--resolved".startswith(a)) or re.match(r"^-[A-Za-z]*r", a)))
+        or (sub == "am" and ((len(a) > 7 and "--resolved".startswith(a)) or re.match(r"^-[A-Za-z0-9]*r", a)))
         for a in opts)
 
 

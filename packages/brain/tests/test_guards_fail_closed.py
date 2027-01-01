@@ -152,7 +152,7 @@ def test_guard_sh_refuses_commits_and_pushes_when_the_guards_cannot_run(tmp_path
                     '& "C:\\Program Files\\Git\\cmd\\git.exe" push origin HEAD',
                     "cd x && git add -A && git commit -m y", "git\tcommit -m x", "git \\\n  push",
                     "git merge --continue", "git -C x rebase --cont", "git cherry-pick --continue", "git am -r",
-                    "git revert --continue", "git am --resolved"):
+                    "git am -3r", "git revert --continue", "git am --resolved"):
         rc, out = _guard_sh(tmp_path, command, python=python)
         assert rc == 0 and out, command
         hso = json.loads(out)["hookSpecificOutput"]

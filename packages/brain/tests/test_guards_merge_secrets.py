@@ -319,7 +319,8 @@ def test_a_merge_continue_is_read_as_its_commit(repo, scan, command):
 
 
 @pytest.mark.parametrize("command", ["git rebase --continue", "git cherry-pick --continue", "git revert --continue",
-                                     "git am --continue", "git am --resolved", "git am -r", "git rebase --con"])
+                                     "git am --continue", "git am --resolved", "git am -r", "git am -3r",
+                                     "git rebase --con"])
 def test_the_other_continues_are_read_too(repo, scan, command):
     write(repo, {"mine.py": f'state_token = "{REAL}"\n'})
     run_git(repo, "add", "-A")
