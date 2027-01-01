@@ -33,7 +33,7 @@ AT, LATER = "2026-01-05T09:00:00Z", "2026-01-05T10:00:00Z"
 HOST, REPO = "host-a", "/srv/ada/brain"
 SESSION = "11111111-2222-4333-8444-555555555555"
 APP_ID = "local_11111111-2222-4333-8444-666666666666"
-SHA, KEY_A, KEY_B = "0123456789abcdef" * 4, "aaaa1111bbbb2222", "cccc3333dddd4444"   # invented
+SHA, KEY_A, KEY_B = "0123456789abcdef" * 4, "aaaa1111bbbb2222", "cccc3333dddd4444"   # invented, gitleaks:allow
 SEALED = "sessions/sessions-20260105T090000Z.tar.gz.age"
 
 

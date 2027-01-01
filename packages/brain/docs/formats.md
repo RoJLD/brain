@@ -79,6 +79,7 @@ their default.
 | loops.yaml | the brain's root ([loops.md](loops.md), `brain.loops`, since 0.12.0) | `v` (`loops.schema.json`) | kept and noted in read mode; in strict mode (CI) refused by `brain check` and `brain loops --check` | the file is left unread, a warning (`brain update`) |
 | machine hour line | `<BRAIN_HOME>/ledger/machine-hours-<yyyy-mm>.jsonl`, one line per host and hour of the days beyond the last 30 (`brain.sampletick`), kept for good | `v` per line (`sample-hour.schema.json`), `kind: hour` | kept out of the reading, never an error; a missing key is unknown, never 0 | the line is skipped |
 | machine ledger line | `<BRAIN_HOME>/ledger/machine-<yyyy-mm-dd>.jsonl`, one sample a minute from `brain sample --tick` (`brain.sampletick`), gzipped past two days (`.jsonl.gz`), the last 30 days that have samples; `brain sample --out` writes the same line to a caller's file | `v` per line (`sample.schema.json`), `kind: sample` | kept out of the reading, never an error; a missing key is unknown, never 0 | the line is skipped; a day that holds one is never compacted |
+| machines pin (machine-local, sealed) | `$BRAIN_HOME/inventory/<provider>.json`: the machines an access: read project declares, by the closed list of fields, pinned at a commit; written whole and atomically by `brain machines pin` (a refusal writes nothing), read by `brain machines` and `brain doctor` ([machines.md](machines.md), « The pin »; brain.machines); keys `v`, `provider`, `project`, `pinned` (`ref`, `committed`, `at`), `dropped` and `nodes` (the `machines/v1` document's, without `provider`) | `v` 1 | never read out: the closed list is applied again at each read; dropped at the next pin (a pin rewrites the whole file) | refused: the provider's state is `unreadable`, with no machine (pin again with this engine, or update it) |
 | members.yaml | the brain's root, beside config.json ([identity.md](identity.md)) | `v` (`members.schema.json`) | ignored, the file kept as written (in strict mode, CI: reported by `brain check` with the other identity findings). `groups` and a grant's `group`, `scope`, `grade`, `since` and `until` since 0.6.0 (brain.access), `v` unchanged: an older engine ignores them silently in read mode (strict, CI: refused), reports a grant to a group as a membership without a `person_id` (a warning, an error under `identity.require_signed`) and reads a `decider` or `releaser` granted by `scope:` alone as the whole brain's (`project:` is read by both; brain check warns), so they land once every machine runs 0.6.0; a grade this engine does not know reads as none, never above | refused |
 | the seal of a message body | a message line's `seal` (`{alg, to, data}`, and `parts` and `sum` when its keys are classic and post-quantum), its plaintext `brain.msg/v1 body <id>` then the text, the head salted (`brain.msg/v1 body <id> <salt>`) with `parts` | `alg` (`age`) | - | an `alg` this engine does not know: the body is not opened (said), the headers read |
 | the signature of a message line | a message line's `sig` (`{alg, key, data}`): an SSH signature (sshsig, Ed25519, made by `brain.ed25519`; `ssh-keygen -Y verify` checks it), namespace `brain-msg`, over the canonical JSON of the line without `sig` ([messages.md](messages.md#the-signature)) | `alg` (`ssh-ed25519`) | - | an `alg` this engine does not know: the line reads as badly signed, refused |
@@ -820,6 +821,103 @@ run writes exactly those keys. An additive key keeps `v` 1; a rename, a removal,
 meaning is `v` 2. A reader ignores a key it does not know and skips a row of `projects` whose `kind` it does not know
 (a container that adds up the rows below it may come); a count that is not known is null, never 0.
 
+**Out: the stacks' health.** `brain health --json` prints what `brain health` says of the stacks, as one document for a
+program that shows what runs (a map of a machine's software; `brain.stacks.reading`, wi-brain-health-json), published
+as `schemas/stack-health.schema.json` (registered in `SCHEMAS`, `stack-health`; the contract `stack-health`, an
+`output` whose keys are held as those of « The contract registry »). It starts nothing, and it is the only thing on
+stdout:
+
+```json
+{
+ "v": 1,
+ "machine": "workshop",
+ "scope": "all",
+ "stacks": [
+  {"id": "kettle", "project": "lab", "state": "OK", "known": true, "why": "", "at": "2026-12-17T09:00:00Z"},
+  {"id": "oven", "project": "lab", "state": "DOWN", "known": false, "why": "http://127.0.0.1:4173/: timed out", "at": "2026-12-17T09:00:00Z"},
+  {"id": "scale", "project": "garden", "state": "STALE", "known": true, "why": "scale differs from the compose file; brain up scale applies it", "at": "2026-12-17T09:00:03Z"},
+  {"id": "grafana", "project": "garden", "state": "OFF", "known": false, "why": "outside this machine's profile, default; brain profile set --with grafana adds it; its check did not pass: docker not found", "at": "2026-12-17T09:00:04Z"}
+ ],
+ "left_out": [{"project": "far", "why": "its root is not on this machine: its stacks are not read"}]
+}
+```
+
+`stacks` has one row per stack read: its `id` and its `project` in the registry, its `state`, `known` (whether its
+check gave a verdict), `why` in words and `at`, the UTC time its check began (the age of the reading is counted from
+it). The states are the text's:
+
+| `state` | It means | `why` |
+|---|---|---|
+| `OK` | its declared check passed: it answered | `''`, or why its containers could not be compared with its compose file (it runs; whether it is up to date is not known) |
+| `STALE` | it answered, and its containers differ from its compose file | which ones, and the command that applies the file |
+| `DOWN` | in this machine's profile, and its check did not pass | which way: refused, no answer in time, an error, an answer that is not HTTP, a check that could not run, a bundle not applied; `known` says whether that is a fault |
+| `OFF` | its check did not pass, and it is outside this machine's profile (not a failure) | the profile, then why its check did not pass |
+
+- **In fault, or not known: `known`.** `DOWN` is the text's word for both, and `known` tells them apart without reading
+  `why`. A reader reads `known` before `state`: whatever the state, a row whose `known` is `false` is shown as not
+  known, never as stopped, as a fault nor as running. `DOWN` with `known` `true` is a fault: the stack is stopped, or
+  it runs and answers an error. The document does not say which of the two (`why` does, for a person), so a reader that
+  writes « stopped » alone is wrong about the second.
+
+  | `known` | The check ended so |
+  |---|---|
+  | `true` | it passed (always so for `OK` and `STALE`); the connection was refused, at its own address or at the one it redirects to; an HTTP error was answered; the command ended with an error of its own |
+  | `false` | nothing was asked: its tool or its folder is missing (a shell's 126 and 127 too), its address cannot be asked, its bundle is not applied; or no answer came that could be read: none in time, the connection closed or reset, something else than HTTP, a certificate refused, the command killed |
+
+  An `OK` row means « it runs », never « it is up to date »: a stack whose containers could not be compared with its
+  compose file is `OK` too, `known` `true` (it answered), its `why` saying what failed. A reader does not learn that it
+  was not compared by matching the text of `why`, which is prose and may hold an address or a path; if a reader needs
+  it as data, that is an additive key, asked for then.
+
+  The first check that does not pass decides, in the order declared (the addresses, then the command), and the others are
+  not asked. No answer in time is `false` though the check ran: a stopped local service refuses the connection, at once
+  on Linux and after about two seconds on Windows, within the three an address is given, so a silence tells a slow or
+  stuck stack sooner than a stopped one. A command's own error is taken at its word: a `health.cmd` that also fails for
+  another reason (no right on Docker's socket) reads as a fault, and so does a wrapper's own code for a time out or a
+  kill (`timeout`'s 124, a shell's 128 and more, `curl`'s 28): only the shell's 126 and 127 (cmd.exe's 9009) say that
+  nothing ran. A refusal met through a redirect to another scheme is read as one where Python keeps it as the cause
+  (3.14 does). A host with two addresses (`localhost` on IPv4 and IPv6) is read by the last one tried: a stack stuck
+  on the first, with nothing listening on the second, reads as refused.
+- **What is not known never reads as running.** A check that raises is `DOWN` with its reason, and so is one still
+  waiting after a minute (`brain.stacks.READ_LIMIT`); the other stacks keep their rows. The text has no such net: there,
+  an answer that is not HTTP or a missing folder still stops the whole command. A reader treats a stack without a row,
+  a missing or cut document, a higher `v` and a row too old for it as not read, never as running nor as stopped.
+- **What it covers.** `scope` says what was asked: `all` (`--all`), `watched` (no name), `project` (`--project P`),
+  `named`. `left_out` names the projects that declare stacks of which none has a row, and why: they are of the personal
+  sphere (below), their root does not answer (a share out of reach: not surely gone), their stacks file is in a root
+  this `machine` does not hold, or the registry does not load their entry (`brain check --all` names its fault). A
+  stack declared in the registry itself keeps its row, its project cloned here or not. The code index and the machine's
+  own checks (`vault`, `spool`, `session-archive`, `ipc`, `branches`, the graph adapters) are not stacks: they are not
+  run, `--all` included, and one named with `--json` is refused (exit 2). A named stack's dependencies are checked as
+  the text checks them: an unknown one or a cycle is exit 2, said in the text's words, or by one fixed sentence when
+  the fault is reached through the personal sphere.
+- **The personal sphere** (LIFE-3, the rule of `brain serve` and `brain graphs --all`: `brain.scopes.personal_sphere`)
+  is left out, whatever the scope: what reads a document is not always the owner (a build keeps it in a file, an
+  agent's session runs it). Its tree is built over the registry the stacks are read from, and it fails closed: a
+  project whose place it cannot tell, that it does not hold, or whose class floor is no class (a mistyped one) counts
+  as personal, as does one with a floor of confidential or stricter. A project of it has no row, its stacks are never
+  checked, and `left_out` names it with one fixed reason, `brain.stacks.PERSONAL`: no stack's name, state or detail,
+  nor what else is the matter with its entry. Its declarations still count, unseen, where the text counts them: a stack
+  it brings into this machine's profile is not `OFF`, and a dependency on one of its stacks is no error. A declaration of it that does not load stops nothing and is said nowhere, and a stack name it shares with
+  another project is no error here. `--project` with such a project gives no row and that line, its entry not looked
+  up; a stack named with it, or one of its stacks named alone, is refused (exit 2). Whether a name is a graph adapter's
+  is told by the stacks the document reads. `brain health`, in the owner's own terminal, still reads every sphere.
+- **Its exit codes** are the text's for the stacks it gives a row: 0 when every one is `OK` or `OFF`, 1 when one is
+  `DOWN` or `STALE` (the document is there), 2 when there is no document (no registry, one that cannot be read, an
+  unknown stack or project): stdout is then empty and stderr says why. Where the text stops on such a registry with a
+  traceback, or reads a missing one as no stack declared, `--json` exits 2; a stack of the personal sphere that is down
+  sets the text's exit code, never the document's. One case is outside `brain health`: before any command, `brain`
+  itself reads the registry to resolve `--project` (and, when config.json names no owner, to name its store), and a
+  registry it cannot parse stops it there with a traceback, exit 1 and an empty stdout, as for every command. So a
+  reader trusts stdout, never the exit code alone: an empty stdout is no reading, whatever the exit code.
+- **What `why` may hold**: a local address, a path, a line of a command's output. It is for a person, never parsed; a
+  line that looks like a secret is dropped (`brain.secretscan`), and a reader that publishes leaves `why` out.
+
+An additive key keeps `v` 1; a rename, a removal, a retype, a new state or scope, or a new meaning is `v` 2. Its
+fixtures, `tests/fixtures/formats/stack-health/v1/`, are the engine's document (`older`) and a newer one with keys of
+its own (`newer`); `tests/test_stack_health_json.py` checks the real output of `brain health --json` against the schema
+and against the text. A brain holds no file of it (the upgrade test's `NOT_STORED`).
+
 **Out: the workspace document.** `brain workspace explain --json` prints what a session of a project gets
 (`brain.workspace.resolve`, wi-brain-workspace-explain; [typologies.md](typologies.md#the-workspace)), and
 `<BRAIN_HOME>/cache/workspace/<project>[--<item>].json` holds the same document for the SessionStart hook and, later,
@@ -892,6 +990,18 @@ new meaning is `v` 2, which `brain.lifecycle.read` refuses by the format's name.
 lifecycle-report/v1/`, are the engine's verify with its tests left out (`older`) and another brick's failed update,
 rolled back, with keys of its own (`newer`); `tests/test_lifecycle.py` reads both. A brain holds no file of it (the
 upgrade test's `NOT_STORED`).
+
+**Out: the machines of the read projects.** `machines/v1` ([machines.md](machines.md), wi-brain-inventory-providers) is
+what `brain machines --json` prints: the machines the projects the brain only reads declare, from copies pinned at a
+commit, published as `schemas/machines.schema.json` (registered in `SCHEMAS`, `machines`; the contract `machines`, an
+`output`). Its list of fields is **closed**, in the code and in the schema (`additionalProperties: false` at every
+level): no key of a read project passes by itself, and no address, MAC, serial number, port, token, account or path is
+in it. `inventory.cpu`, `memory`, `gpus` and `platform` carry the status document's names. It has a top-level `v`; every
+key is always there. An additive key, a decision of the engine's, keeps `v`; a rename, a removal, a retype, a new state
+or a new verb bumps it. In read mode a later key is a note, never an error. Its fixtures,
+`tests/fixtures/formats/machines/v1/`, are the engine's document (`older`) and one with later keys (`newer`);
+`tests/test_machines.py` reads both and holds the real output to the schema. A brain holds no file of it (the upgrade
+test's `NOT_STORED`); the pinned copy it is read from is a row of « The formats ».
 
 **Out: the read API.** `brain-api/v1` ([serve.md](serve.md), wi-brain-api-serve) is what `brain serve` answers on loopback, published as `schemas/brain-api.schema.json` (registered in `SCHEMAS`, `brain-api`; the contract
 `brain-api`, an `interface`): its paths (`$defs.paths`), the envelope `{v, generated_at, project, source_mtime, data}`
@@ -1121,12 +1231,14 @@ A public contract is what a reader outside a change keeps reading across an upgr
 older engine, a session's bash hooks. `brain.contracts` declares each one once, with its version, and holds every
 change to one to that version and a decision (wi-brain-contract-registry). The registry gathers what the formats'
 schemas (`brain.schema.SCHEMAS`), the migrations (`brain.migrations.FORMATS`) and the hook files already declared,
-and adds what nothing declared:
+and adds what nothing declared. Each part of the engine declares its own in a module of `src/brain/declared/`
+(`owner.py`, `queue.py`...), found by listing the folder: a new contract is a new file there, or a line of its part's,
+and an id declared twice is refused:
 
 | Kind | The contracts | Its version |
 |---|---|---|
 | `format` | every record and file schema (`ddr`, `sr`, `ar`, `event`, `config`, `members`, `readme`, `standards`, `modules`, `permissions`, `reference`, `notes`, `personas`, `focus`, `docgraph`, `catalogue`, `owner-card`, `owner-dossier`, `shift`); the store's `schema.yaml` as `brain init` writes it (`store-schema`); `projects.yaml`'s keys (`projects`) and its stacks' (`stacks`); `template.yaml`'s keys (`template`); each machine-local state file of `brain.migrations` (`state-<id>`); research_graph's layer catalogue (`graph-layers`: each layer's version and the digest of its file) | the schema's `properties.v.const`, or its id's `/v<N>` (`docgraph/v1`); a state file's `known_v`; none for the store schema, `projects`, `stacks` and `template` |
-| `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`), `brain graphs --atlas --json` (`graphs-atlas`: its keys and vocabularies), `brain modules --entries --json` (`modules-entries`: its keys), `brain next --all --json` (`next-all`: its keys), `brain owner sections --json` (`owner-sections`: its keys, the section ids, their floors and extensions, the card's fields and reaches); the workspace document (`workspace`), registered as a `format` since its cache is persisted | the schema's `v`; `brain.status/v<N>`; `brain.atlas.ATLAS`; `brain.hubentries.V`; `next-all/v<N>` (`brain.backlog.V`); `owner-sections`' `v` |
+| `output` | the documents a program reads: `brain queue --json` (`queue`), `brain doctor --json` (`status`), `brain machines --json` (`machines`), `brain health --json` (`stack-health`), `brain graphs --atlas --json` (`graphs-atlas`: its keys and vocabularies), `brain modules --entries --json` (`modules-entries`: its keys), `brain next --all --json` (`next-all`: its keys), `brain owner sections --json` (`owner-sections`: its keys, the section ids, their floors and extensions, the card's fields and reaches); the workspace document (`workspace`), registered as a `format` since its cache is persisted | the schema's `v`; `brain.status/v<N>`; `brain.atlas.ATLAS`; `brain.hubentries.V`; `next-all/v<N>` (`brain.backlog.V`); `owner-sections`' `v` |
 | `interface` | the CLI (`cli`: each command leaf, its positionals and its flags; `research-graph-cli`: the same of `research_graph`); `brain serve`'s HTTP read API (`brain-api`: its paths, envelope and error, [serve.md](serve.md)); the hook files bash reads (`hook-budget-mark`, `hook-announce-mark`, `hook-node-clis`, `hook-contract`, « The hook contract » above) | none for the CLI; `brain-api/v<N>`'s `N` (`brain.readapi.API`); a hook file's format line |
 
 Each version is read from its one source, never retyped. A `--json` output the table does not name is the engine's

@@ -14,7 +14,9 @@ for the quota readings and the cost buckets of the pools (wi-brain-quota-pools):
 know. A ``<writer>`` is the session that writes (its id), else ``<harness>-<account>`` of its seat: one writer per file. Every
 line is a JSON object with its own ``v``; a line of a newer ``v``, or one this engine cannot parse, is skipped and
 counted, never rewritten. The lifecycle reports of LC-5 (``wi-brain-fleet-report-branch``) live beside, under
-``reports/``: this module never touches another top folder.
+``reports/``: one append-only file per brick of this machine, ``reports/<brick>.jsonl``, each line a
+``lifecycle.report/v1`` document (brain.lifecycle) whose ``machine`` is this branch's (:func:`put_report`,
+:func:`reports`). This module never touches another top folder.
 
 **Where it is kept here.** A private bare repo, ``<BRAIN_HOME>/stream/<key>/repo.git`` (``<key>``: a digest of the
 remote's URL, ``local`` without one), never a working checkout: an append reads the file at the branch's tip, adds
@@ -28,9 +30,11 @@ its line, and writes a commit with a temporary index (git plumbing), the local r
 
 ``remote`` is a remote's name in the brain's repo (``origin`` by default) or a URL: a machine with a deploy key of
 its own (``wi-brain-fleet-report-branch``, the owner's gesture) names an SSH host alias whose key is that deploy key,
-``git@<alias>:<owner>/<repo>.git``; the engine never names a key file. A public remote is refused (a stream names its
-machine, its seats and its sessions). ``sync`` ``off`` keeps everything here (no push, no fetch); unset, it is on once
-a remote resolves. A push is a fast-forward of this machine's own branch, never a force: the pre-push hook
+``git@<alias>:<owner>/<repo>.git``; the engine never names a key file. A remote whose URL ends with the
+``owner/name`` of a repo config.json ``public.repos`` lists is refused, whatever its host, an alias included (a stream
+names its machine, its seats and its sessions); whether another one is public is the owner's to know: no host is
+asked. ``sync`` ``off`` keeps everything here (no push, no fetch), and so does any value but ``on``; unset, it is on
+once a remote resolves. A push is a fast-forward of this machine's own branch, never a force: the pre-push hook
 (brain.prepush) lets it through. A push refused as non-fast-forward (this machine's branch moved on the remote: a
 reinstall, a second clone) fetches the remote's tip and merges it in: each file the union of both sides' lines,
 none lost, none twice. A push that cannot reach the remote is no error: the lines wait here, the next push carries
@@ -56,12 +60,15 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PREFIX = "machines"                    # the branch of a machine: refs/heads/machines/<machine>
 MIRROR = "refs/brain-stream"           # the local mirror of the remote's machine branches
-TOP = "streams"                        # the tree's folder of the streams (reports/ is LC-5's)
+TOP = "streams"                        # the tree's folder of the streams
+REPORTS = "reports"                    # beside it, the lifecycle reports of this machine's bricks (LC-5)
+REPORT_KEEP_HOURS = 24                 # an unchanged report is written again after this long: the machine still reports
+REPORT_AHEAD_HOURS = 1                 # a report dated further ahead of now than this is a wrong clock's
 KINDS = ("msg", "beat", "allow")       # the kinds this engine writes; quota and cost are the pools'
 RESERVED = ("quota", "cost")
 BEAT_V = 1
@@ -117,6 +124,12 @@ def settings(cfg_data: dict | None = None) -> dict:
     coord = cfg_data.get("coordination") if isinstance(cfg_data, dict) else None
     s = coord.get("stream") if isinstance(coord, dict) else None
     return s if isinstance(s, dict) else {}
+
+
+def sync_on(cfg_data: dict | None = None) -> bool:
+    """Whether the settings let the stream leave this machine: ``sync`` unset or ``on``. Any other value (``false``,
+    ``OFF``: brain config --check reports it) keeps everything here, as ``off`` does."""
+    return settings(cfg_data).get("sync", "on") == "on"
 
 
 def fetch_minutes(cfg_data: dict | None = None) -> int:
@@ -236,14 +249,15 @@ def remote_url(root: Path | None, cfg_data: dict) -> str:
 
 
 def _public(url: str, cfg_data: dict) -> bool:
-    """Whether ``url`` is one of the brain's public repos (config.json ``public.repos``, read from ``cfg_data``)."""
+    """Whether ``url`` ends with the ``owner/name`` of one of the brain's public repos (config.json ``public.repos``,
+    read from ``cfg_data``), whatever its host, its port and its case: an SSH host alias says nothing of the host behind
+    it, and the same name on another host is most often that repo's mirror."""
     pub = cfg_data.get("public") if isinstance(cfg_data, dict) else None
     repos = pub.get("repos") if isinstance(pub, dict) else None
-    if not repos:   # a hook opens the store too: brain.public is imported only for a brain that has public repos
+    if not isinstance(repos, list):
         return False
-    from . import public
-    slug = public.repo_slug(url).lower()
-    return bool(slug) and slug in {r.lower() for r in repos if isinstance(r, str)}
+    parts = [p for p in re.split(r"[:/\\]+", url.strip().lower()) if p]
+    return "/".join(parts[-2:]).removesuffix(".git") in {r.lower() for r in repos if isinstance(r, str)}
 
 
 def open_store(root: Path | None = None, cfg_data: dict | None = None, machine_name: str = "", *,
@@ -256,11 +270,11 @@ def open_store(root: Path | None = None, cfg_data: dict | None = None, machine_n
         cfg_data = config.load(root).data
     url = remote_url(root, cfg_data) if url is None else url
     if url and _public(url, cfg_data):
-        raise StreamError("the stream's remote is a public repo: a stream names its machine, its seats and its "
-                          "sessions, it lives on a private planning repo's remote (coordination.stream.remote)")
-    sync = settings(cfg_data).get("sync")
+        raise StreamError("the stream's remote is a public repo (its URL ends with a name of public.repos): a stream "
+                          "names its machine, its seats and its sessions, it lives on a private planning repo's remote "
+                          "(coordination.stream.remote)")
     st = Store(paths.brain_home() / "stream" / key_of(url), url, machine_name or machine.name(),
-               bool(url) and sync != "off")
+               bool(url) and sync_on(cfg_data))
     if create and not (st.repo / "HEAD").is_file():
         st.home.mkdir(parents=True, exist_ok=True)
         _ok(git(st.repo, "init", "--bare", "--quiet", str(st.repo)), "git init --bare (the stream's repo)")
@@ -321,17 +335,24 @@ def append(st: Store, kind: str, writer: str, record: dict, message: str = "") -
     """``record`` appended as one line to ``streams/<kind>/<writer>.jsonl`` on this machine's branch, under the
     local lock; the new commit's sha. The first append of a fresh store seeds the branch from the remote's (a
     reinstalled machine keeps its history), when it can be read."""
+    return _append(st, path_of(kind, writer), _line(record), message or f"stream: {kind} by {writer}")
+
+
+def _append(st: Store, path: str, line: bytes, message: str, unless=None) -> str:
+    """``line`` appended to ``path`` on this machine's branch, under the local lock; the new commit's sha.
+    ``unless(content)``, read under the lock with the file as it is: true leaves the branch as it is, and '' is
+    returned."""
     from . import filelock
-    path = path_of(kind, writer)
-    line = _line(record)
     try:
         with _lock(st).acquire(wait=30.0):
             old = tip(st)
             if not old and st.sync:
                 _seed(st)
                 old = tip(st)
-            content = _read_blob(st, old, path) + line
-            new = _commit(st, [old] if old else [], {path: content}, message or f"stream: {kind} by {writer}")
+            before = _read_blob(st, old, path)
+            if unless is not None and unless(before):
+                return ""
+            new = _commit(st, [old] if old else [], {path: before + line}, message)
             _ok(git(st.repo, "update-ref", st.branch, new, old or "0" * 40), "git update-ref (the stream's branch)")
     except filelock.Held as exc:
         raise StreamError(f"the stream's lock is held ({exc}): try again") from None
@@ -409,7 +430,7 @@ def push(st: Store, timeout: float = 60) -> Sync:
     error: :attr:`Sync.error` says why and the lines wait here."""
     out = Sync()
     if not st.sync:
-        out.skipped = "sync off (no remote, or coordination.stream.sync is off)"
+        out.skipped = "sync off (no remote, or coordination.stream.sync is not on)"
         return out
     head = tip(st)
     if not head:
@@ -453,7 +474,8 @@ def _merge_remote(st: Store) -> bool:
         if base.returncode == 0:
             return False
         files: dict[str, bytes] = {}
-        for path in sorted(set(_paths(st, ours)) | set(_paths(st, theirs))):
+        # The reports beside the streams are append-only lines too: the same union keeps both sides'.
+        for path in sorted({p for c in (ours, theirs) for top in (TOP, REPORTS) for p in _paths(st, c, top=top)}):
             a, b = _read_blob(st, ours, path), _read_blob(st, theirs, path)
             seen = set(a.splitlines())
             extra = [ln for ln in b.splitlines() if ln and ln not in seen]
@@ -464,25 +486,30 @@ def _merge_remote(st: Store) -> bool:
     return True
 
 
-def _paths(st: Store, commit: str, kind: str = "") -> list[str]:
+def _paths(st: Store, commit: str, kind: str = "", top: str = TOP) -> list[str]:
     if not commit:
         return []
-    where = f"{TOP}/{kind}/" if kind else f"{TOP}/"
+    where = f"{top}/{kind}/" if kind else f"{top}/"
     r = git(st.repo, "ls-tree", "-r", "--name-only", commit, "--", where)
     return [p for p in r.stdout.splitlines() if p.endswith(".jsonl")] if r.returncode == 0 else []
 
 
 def fetch(st: Store, timeout: float = 60) -> Sync:
-    """Every machine's branch of the remote into the local mirror (pruned), its time noted. An unreachable remote
-    is no error: :attr:`Sync.error` says why, the mirror stays as the last fetch left it."""
+    """Every machine's branch of the remote into the local mirror (pruned), its time noted. An unreachable remote,
+    one that never answers included, is no error: :attr:`Sync.error` says why, the mirror stays as the last fetch left
+    it."""
     out = Sync()
     if not st.sync:
-        out.skipped = "sync off (no remote, or coordination.stream.sync is off)"
+        out.skipped = "sync off (no remote, or coordination.stream.sync is not on)"
         return out
-    r = git(st.repo, "fetch", "--no-tags", "--prune", "--quiet", "--no-write-fetch-head", st.url,
-            f"+refs/heads/{PREFIX}/*:{MIRROR}/*", timeout=timeout)
-    if r.returncode != 0:
-        out.error = f"the remote could not be read ({_last(r.stderr) or 'git fetch'}): the last fetch stands"
+    try:
+        r = git(st.repo, "fetch", "--no-tags", "--prune", "--quiet", "--no-write-fetch-head", st.url,
+                f"+refs/heads/{PREFIX}/*:{MIRROR}/*", timeout=timeout)
+        why = "" if r.returncode == 0 else _last(r.stderr) or "git fetch"
+    except StreamError as exc:
+        why = str(exc)
+    if why:
+        out.error = f"the remote could not be read ({why}): the last fetch stands"
         return out
     out.fetched = True
     out.machines = machines(st)
@@ -614,4 +641,115 @@ def last_beats(st: Store) -> dict[str, dict]:
         s = rec.get("seat")
         if isinstance(s, str) and str(rec.get("at") or "") >= str(out.get(s, {}).get("at") or ""):
             out[s] = rec
+    return out
+
+
+# --- the lifecycle reports (LC-5; wi-brain-fleet-report-branch) ---
+
+@dataclass
+class Reports:
+    """The newest report of each brick of each machine, and what could not be taken for one."""
+    last: dict[str, dict[str, dict]] = field(default_factory=dict)   # {machine: {brick: report}}
+    # a line that is no report this engine reads, said by its file; the reports dated in the future, once per file
+    unread: list[str] = field(default_factory=list)
+    refused: list[str] = field(default_factory=list)   # a report that names another machine, or another brick
+
+
+def report_path(brick: str) -> str:
+    """``reports/<brick>.jsonl``; StreamError for a brick whose id cannot name a file as it is."""
+    if not isinstance(brick, str) or not WRITER_RE.fullmatch(brick) or ".." in brick or brick.endswith(".lock"):
+        raise StreamError(f"{brick!r} cannot name a brick's reports (letters, digits, '.', '_', '-', 100 at most)")
+    return f"{REPORTS}/{brick}.jsonl"
+
+
+def _when(text) -> datetime | None:
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _said_alike(a: dict, b: dict) -> bool:
+    """Two reports that say the same but for when they were taken."""
+    times = ("started", "finished")
+    return {k: v for k, v in a.items() if k not in times} == {k: v for k, v in b.items() if k not in times}
+
+
+def put_report(st: Store, rep: dict, *, now: datetime | None = None, keep_hours: float = REPORT_KEEP_HOURS) -> str:
+    """One lifecycle report of a brick of this machine, appended to ``reports/<brick>.jsonl`` on this machine's
+    branch; the new commit's sha. A report that says what the brick's last one said is not written again before
+    ``keep_hours`` have passed since that one: '' is returned, and the branch grows with what changes, plus one line
+    a day that says the machine still reports. After a last one dated later than ``now`` (a wrong clock's), it is
+    written at once. StreamError for a document that is no ``lifecycle.report/v1``, and for one whose ``machine`` is
+    not this store's: a branch holds its own machine's reports and no other."""
+    from . import lifecycle
+    try:
+        rep = lifecycle.read(rep, "the report")
+    except lifecycle.ReportError as exc:
+        raise StreamError(str(exc)) from None
+    if rep.get("machine") != st.machine:
+        raise StreamError(f"the report names the machine {rep.get('machine')!r}: this branch holds the reports of "
+                          f"{st.machine} only")
+    path = report_path(rep["brick"])
+    at = now or datetime.now(timezone.utc)
+
+    def unchanged(content: bytes) -> bool:
+        lines = [ln for ln in content.split(b"\n") if ln.strip()]
+        try:
+            last = json.loads(lines[-1].decode("utf-8")) if lines else None
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            return False
+        if not isinstance(last, dict) or not _said_alike(last, rep):
+            return False
+        then = _when(last.get("finished"))
+        return then is not None and 0 <= (at - then).total_seconds() < keep_hours * 3600
+
+    return _append(st, path, _line(rep), f"report: {rep['verb']} of {rep['brick']}", unless=unchanged)
+
+
+def reports(st: Store, now: datetime | None = None) -> Reports:
+    """The newest report of each brick, on this machine's branch and on the mirror of the others'. A line that is no
+    report this engine reads (not JSON, a newer format, a broken document) is said in :attr:`Reports.unread` and
+    never taken for one; a report whose ``machine`` is not its branch's, or whose ``brick`` is not its file's, is
+    refused: only a machine writes its branch, so the branch says whose report it is. A report finished more than
+    ``REPORT_AHEAD_HOURS`` after ``now`` is a wrong clock's, and would stay the newest until that date: it is left
+    out, and how many of them a brick of a machine has is said once, in :attr:`Reports.unread` too."""
+    from . import lifecycle
+    limit = iso((now or datetime.now(timezone.utc)) + timedelta(hours=REPORT_AHEAD_HOURS))
+    out = Reports()
+    refs = [(st.machine, st.branch)] + [(m, st.mirror(m)) for m in machines(st) if m != st.machine]
+    for m, ref in refs:
+        head = tip(st, ref)
+        paths = _paths(st, head, top=REPORTS)
+        if not paths:
+            continue
+        r = git(st.repo, "cat-file", "--batch", data="".join(f"{head}:{p}\n" for p in paths), raw=True)
+        blobs = _batch(r.stdout if r.returncode == 0 else b"")
+        for p, blob in zip(paths, blobs + [None] * (len(paths) - len(blobs)), strict=False):
+            brick, ahead = p.rsplit("/", 1)[-1][:-len(".jsonl")], 0
+            for n, raw in enumerate((blob or b"").split(b"\n"), 1):
+                if not raw.strip():
+                    continue
+                where = f"{m}/{brick} line {n}"
+                try:
+                    rep = lifecycle.read(json.loads(raw.decode("utf-8")), where)
+                except lifecycle.ReportError as exc:
+                    out.unread.append(str(exc))
+                    continue
+                except (UnicodeDecodeError, ValueError, RecursionError):
+                    out.unread.append(f"{where}: not JSON")
+                    continue
+                if rep.get("machine") != m or rep.get("brick") != brick:
+                    out.refused.append(f"{where}: a report of {rep.get('brick')!r} on {rep.get('machine')!r}, "
+                                       f"found in the file of {brick} on the branch of {m}: refused")
+                    continue
+                if str(rep.get("finished") or "") > limit:   # compared as text, as below: a time in another form too
+                    ahead += 1
+                    continue
+                kept = out.last.setdefault(m, {})
+                if str(rep.get("finished") or "") >= str(kept.get(brick, {}).get("finished") or ""):
+                    kept[brick] = rep
+            if ahead:
+                out.unread.append(f"{m}/{brick}: {ahead} report(s) dated more than {REPORT_AHEAD_HOURS} h from now, "
+                                  "left out: a clock is wrong, that machine's or this one's")
     return out

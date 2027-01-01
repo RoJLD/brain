@@ -1110,6 +1110,9 @@ brain graphs pin PROJECT --from CLONE --ref REF [--graphs PATH] [--lenses PATH]
 brain health jsonld | adapters                 # a graph adapter's declaration (tiers.yaml adapters, config.json
                                                # knowledge.adapters) against this machine: its requirements, its
                                                # fallback, its state folder (docs/tiers.md)
+brain health [STACK]... [--all] --json         # the stacks' states as data (OK, DOWN, STALE, OFF), known or not, why
+                                               # and when read; starts nothing, shows no stack of the personal
+                                               # sphere (docs/formats.md, « Out: the stacks' health »)
 brain item show ID [--history] [--json]        # its organ (its module, by hand or derived from its links), props in
                                                # full, edges both ways, the ids its props name, its blockers,
                                                # the ADRs behind it (direct, inherited, superseded) and its specs, the
@@ -1130,6 +1133,12 @@ brain agenda --ics FILE [--project P | --scope REF | --all]   # the tasks as an 
 brain loops [--check | --write] [--json]       # the brain's loops as data (loops.yaml): by scale, what starts each,
                                                # what it may do, its last run, the macro loops two periods late;
                                                # --check the rules, --write notes/loops_graph.md (docs/loops.md)
+brain machines [--json]                        # the machines the read projects declare, from copies pinned at a
+                                               # commit: names, hardware, system, plans, by a closed list of fields
+                                               # (never an address nor a serial number; docs/machines.md)
+brain machines pin PROVIDER --from CLONE --ref REF
+                                               # read a provider's file (config.json inventory.providers) from a local
+                                               # clone with git show only, keep the closed list of its machines
 brain next --all | --scope REF [--top N] [--explain] [--json]   # every project's wave and items by state, then the
                                                # whole backlog by size and effect, the small ones first
                                                # (docs/next-all.md)
@@ -2421,7 +2430,9 @@ wi-brain-compiled-content) it injects what a job compiled before:
 - **The heartbeat**: the job writes `<BRAIN_HOME>/heartbeat.json`, in counts only (the engine and `engine.min`, the
   rules' sha and fetch, the last memory sync's counts). **`brain status --machines`** lists it with those of the
   brain repo's `origin/machines/<name>` branches (`machines/<name>/heartbeat.json`, published there by `brain adopt`
-  when it comes), with one alert for a machine silent for more than 7 days.
+  when it comes), with one alert for a machine silent for more than 7 days. Beside it stands each machine's engine
+  version, the one wanted and the date of its last news, which each machine publishes on its own once `config.json`
+  declares `coordination.stream` ([docs/messages.md](docs/messages.md), « Each machine's version »).
 
 Turned off, the session start reads the rules as before at once: `inject-rules.sh` checks `compiled.on` itself, and
 the level hooks and the job are registered only while it is on.
@@ -3072,7 +3083,8 @@ opened and the subject, thread, item and project wherever they are shown (the Se
 `read`, `thread`, `brain queue`), and every message is framed as data, never an instruction nor the owner's
 approval. Threads, states (the latest status line wins) and the inbox are views computed at
 read. The SessionStart hook says in one line what waits for the session (from `<BRAIN_HOME>/stream/inbox.json`, headers
-only, the lines whose signature is verified) and starts a detached fetch when the last one is older than `coordination.stream.fetch_minutes`: a coordinator on
+only, the lines whose signature is verified) and starts a detached fetch when the last one is older than
+`coordination.stream.fetch_minutes`, or when the stream is declared and was never read here: a coordinator on
 another machine or account sees what is addressed to it without a copy and paste. A Claude project in the cloud, which
 holds no key, leaves its messages on a branch `config.json` `coordination.courier` names (`brain.courier`,
 wi-brain-projects-courier): `brain msg` lists them marked « not signed », and they never move a signed message's state;
