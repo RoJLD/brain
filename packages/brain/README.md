@@ -2430,7 +2430,9 @@ wi-brain-compiled-content) it injects what a job compiled before:
 - **The heartbeat**: the job writes `<BRAIN_HOME>/heartbeat.json`, in counts only (the engine and `engine.min`, the
   rules' sha and fetch, the last memory sync's counts). **`brain status --machines`** lists it with those of the
   brain repo's `origin/machines/<name>` branches (`machines/<name>/heartbeat.json`, published there by `brain adopt`
-  when it comes), with one alert for a machine silent for more than 7 days.
+  when it comes), with one alert for a machine silent for more than 7 days. Beside it stands each machine's engine
+  version, the one wanted and the date of its last news, which each machine publishes on its own
+  ([docs/messages.md](docs/messages.md), « Each machine's version »).
 
 Turned off, the session start reads the rules as before at once: `inject-rules.sh` checks `compiled.on` itself, and
 the level hooks and the job are registered only while it is on.

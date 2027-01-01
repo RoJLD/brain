@@ -187,7 +187,7 @@ streams/allow/owner.jsonl      brain.allow/v1 lines: the owner's lift of the usa
                                (guards.md); no message: brain msg neither writes nor reads one
 streams/quota/, streams/cost/  kept for the pools' readings and cost buckets (wi-brain-quota-pools)
 reports/<brick>.jsonl          lifecycle.report/v1 lines (lifecycle.md): this machine's reports of one brick, the
-                               newest last; brain msg neither writes nor reads one (brain.stream.put_report, reports)
+                               newest last; brain msg fetch writes the engine's, brain.jsonl (brain.fleet), and no other
 ```
 
 A writer is the session's id, else `<harness>-<account>`. Here, the branch lives in a private bare repo,
@@ -210,6 +210,21 @@ branch, so a reinstalled machine keeps its history.
 - `sync`: `off` keeps everything on this machine; unset, it is on once the remote resolves.
 - `fetch_minutes`: the SessionStart hook starts a detached `brain msg fetch` when the last read is older (default 10;
   `0`: never).
+
+### Each machine's version
+
+`brain msg fetch`, the read the session start already spawns, also writes this machine's engine version on its branch,
+in `reports/brain.jsonl`, and pushes it: a `lifecycle.report/v1` status ([lifecycle.md](lifecycle.md)) that holds the
+machine's name, the version installed, the version wanted (`engine.pin`) and the time, and nothing else. It is written
+when one of the versions changes, else once a day. No task and no setting is added; `sync` `off` publishes nothing, and
+neither does a machine whose identity is in doubt (`brain doctor`).
+
+`brain status --machines` shows every machine with these, as of the last fetch:
+
+- a machine that went silent keeps its last version and that date: nothing says it is off;
+- a machine whose engine is older than this function cannot publish: once declared in `config.json` `hosts`, it says
+  « no news yet » until its first update;
+- the state of the guards and of the floor is never published: `brain floor status` says it on the machine itself.
 
 ### A machine with a deploy key of its own
 

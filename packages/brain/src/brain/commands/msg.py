@@ -400,6 +400,11 @@ def _fetch(args, root: Path) -> int:
     cfg = _cfg(root)
     st = _store(cfg, root)
     sync = _fetch_all(st, cfg.data, args.quiet)
+    if sync.fetched:   # an unreachable remote is said once; this machine's version goes with the next fetch
+        from .. import fleet
+        why = fleet.publish(st, cfg.data)
+        if why and not args.quiet:
+            print(f"brain msg: this machine's version was not published: {why}", file=sys.stderr)
     b = msg.board(st, cfg.data)
     msg.save_inbox(st, b, _brain_root(cfg, root), stream.fetch_minutes(cfg.data))
     if getattr(args, "json", False):

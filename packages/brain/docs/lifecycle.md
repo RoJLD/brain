@@ -95,7 +95,8 @@ it, the step before it that failed, or, in a plan, what the apply will do. Three
 
 A machine keeps the reports of its bricks on its own branch of the seat stream (`machines/<machine>`, messages.md),
 beside its streams: `reports/<brick>.jsonl`, append-only, one report per line, the newest last. The code is
-`brain/stream.py`; no command writes or shows them yet.
+`brain/stream.py`. The engine's own status is written by `brain msg fetch` and shown by `brain status --machines`
+(messages.md, « Each machine's version »); no command writes or shows another brick's yet.
 
 - `brain.stream.put_report(store, report)` appends one. The report's `machine` is the store's, or it is refused: a
   branch holds its own machine's reports and no other. A report that says what the brick's last one said, its times
@@ -121,5 +122,7 @@ The machine's last verify stays in `$BRAIN_HOME/release/verified.json`, the engi
 `brain launch --json` is the second: the brick is `machine`, the verb `install` (a plan, or `--apply`), and each step
 carries `state`, `who` and `commands` beside the format's keys ([launch.md](launch.md), « Stage 2 »).
 
-Nothing else emits the report yet: `status`, `update` and `rollback` of the engine, the applications of the hub and the
+A status of the engine, without a step, is what each machine publishes on its branch (above).
+
+Nothing else emits the report yet: the verbs `status`, `update` and `rollback` of the engine, the applications of the hub and the
 log of the runs on a machine come with their own items.
