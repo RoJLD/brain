@@ -88,6 +88,9 @@ folder and everything under it, matched case-insensitively. A declared file is a
 is: `brain views` lists it, `--unstage`, `--reset`, the gate and a catch-up's `take_base` handle it as one. A file
 under a `fixtures`, `fixture` or `testdata` folder is a test's data, never a view (the writer does not write it).
 
+A project may declare the same files in `projects.yaml` instead, under `owned:` with `kind: generated` and the command
+that writes them ([guards.md](guards.md), « Owned files »): the two lists add up.
+
 ### The generated guard: `guards.generated`
 
 With `config.json` `guards.generated` true (off by default), the commit guard refuses a session's commit of a view
