@@ -271,7 +271,7 @@ commits_or_pushes() {
   local edge='(^|[^A-Za-z0-9_.-]|\\[nrt])'
   local gitcp="${edge}git(\.exe)?([^A-Za-z0-9_.-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?(commit|push)([^A-Za-z0-9_-]|$)"
   # what git SUB --continue commits, cut short as git allows, and am's -r and --resolved
-  local cont="${edge}git(\.exe)?([^A-Za-z0-9_.-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?((merge|rebase|cherry-pick|revert|am)([^A-Za-z0-9_-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?--co(n[a-z]*)?|am([^A-Za-z0-9_-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?(-[a-z0-9]*r|--resolved?))([^A-Za-z0-9_-]|$)"
+  local cont="${edge}git(\.exe)?([^A-Za-z0-9_.-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?((merge|rebase|cherry-pick|revert|am)([^A-Za-z0-9_-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?--co(n[a-z]*)?|am([^A-Za-z0-9_-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?(-[a-z0-9]*r[a-z0-9]*|--resolved?))([^A-Za-z0-9_-]|$)"
   shopt -s nocasematch
   [[ $text =~ $gitcp || $text =~ $cont ]] && found=0 || found=1
   shopt -u nocasematch

@@ -81,7 +81,7 @@ def test_the_category_of_a_payload_is_the_runs(on, tmp_path, kind, payload, cate
 
 @pytest.mark.parametrize("command", ["git merge --continue", "git merge --cont", "git rebase --con",
                                      "git cherry-pick --cont", "git revert --cont", "git am --cont", "git am -r",
-                                     "git am -3r", "git am --resolved"])
+                                     "git am -3r", "git am -r3", "git am -rq", "git am --resolved"])
 def test_a_continue_however_short_has_a_commits_category_and_deadline(tmp_path, command):
     """The short forms of --continue, and git am's other names for it, wait as long as the full form and are refused
     out of time as it is."""
