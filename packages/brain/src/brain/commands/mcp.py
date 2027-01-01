@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sys
 
-from .. import ipcauth, mcpserver, neutral
+from .. import ipcauth, mcpserver, neutral, schema
+from . import _declare
 from ._common import root_of
 
 ORDER = 445   # its place in brain --help's list of commands (brain.commands)
@@ -18,9 +20,16 @@ USAGE = """\
                                   launches it); --http: Streamable HTTP on a loopback address only (default
                                   127.0.0.1:8791, path /mcp), each request with the machine's token (brain ipc
                                   token); starts no service
-  brain mcp tools                 the server's tools, their kind (read, write) and what they do
+  brain mcp tools [--all [--json]]   the server's tools, their kind (read, write) and what they do; --all: every
+                                  command and what its module declares of it (read, write, {owner}'s...), whether a
+                                  tool runs it, could, waits or never will, and why; exits 1 on a wrong declaration
+                                  where files are read strictly (CI, BRAIN_STRICT=1)
 """
 NO_PROJECT = {"mcp"}   # its parsers that take no --project after them
+DECLARE = {   # what each form does (brain.commands._declare)
+    "mcp serve": {"kind": "interactive"},
+    "mcp tools": {"kind": "read", "expose": "machine"},
+}
 
 
 def register(sub, ctx) -> None:
@@ -31,14 +40,32 @@ def register(sub, ctx) -> None:
     sv.add_argument("--host", default="127.0.0.1", help="--http: the loopback address to bind (default 127.0.0.1)")
     sv.add_argument("--port", type=int, default=mcpserver.DEFAULT_PORT,
                     help=f"--http: the port (default {mcpserver.DEFAULT_PORT}; 0: any free one)")
-    me.add_parser("tools", help="the server's tools, their kind and what they do")
+    to = me.add_parser("tools", help="the server's tools, their kind and what they do")
+    to.add_argument("--all", action="store_true", help="every command: what its module declares of it, and whether a "
+                                                       "tool runs it, could, waits or never will")
+    to.add_argument("--json", action="store_true", help="--all: the same as data (cli-leaves, v1)")
+
+
+def _tools(args) -> int:
+    """brain mcp tools: the server's own, or with --all every command's declaration (brain.commands._declare)."""
+    if not args.all:
+        if args.json:
+            print("brain mcp: --json goes with --all", file=sys.stderr)
+            return 2
+        print("\n".join(mcpserver.tools_table()))
+        return 0
+    doc = _declare.document(root_of(args))
+    print(json.dumps(doc, indent=1, ensure_ascii=False) if args.json else "\n".join(_declare.render(doc)))
+    wrong = _declare.all_faults()
+    for line in wrong:
+        print(f"brain mcp: {line}", file=sys.stderr)
+    return 1 if wrong and schema.mode() == schema.STRICT else 0
 
 
 def early(args) -> int:
     """Machine-wide: the brain served is --root's, else the personal brain (brain.neutral.brain_root)."""
     if args.mcp_cmd == "tools":
-        print("\n".join(mcpserver.tools_table()))
-        return 0
+        return _tools(args)
     if args.http and not mcpserver.bindable(args.host):   # before anything is read
         print(f"brain mcp: binds a loopback address only, not {args.host}", file=sys.stderr)
         return 2

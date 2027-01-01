@@ -1,0 +1,25 @@
+{
+ "mcp serve": {
+  "flags": {},
+  "kind": "interactive",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "it holds a terminal or runs until it is stopped",
+  "runs": false,
+  "toolset": ""
+ },
+ "mcp tools": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--all",
+   "--json"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "machine"
+ }
+}

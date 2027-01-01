@@ -75,6 +75,12 @@ USAGE = """\
                  machines too (brain.accountlift: a signed line of the seat stream, 24 hours at most), and it says
                  which machines will see it, or why it could not be sent
 """
+DECLARE = {   # what each form does (brain.commands._declare); the ledger is a derived store
+    "usage": {"kind": "read", "flags": {"--rescan": "read"}, "expose": "machine"},
+    "usage quota": {"kind": "read", "flags": {"--observe": "write"}, "expose": "machine"},
+    "usage guard": {"kind": "read", "expose": "machine"},
+    "usage allow": {"kind": "owner"},
+}
 
 
 def cmd_usage(args, root: Path) -> int:
