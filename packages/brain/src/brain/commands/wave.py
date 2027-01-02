@@ -23,6 +23,7 @@ from .. import (
     projects,
     propose,
     typologies,
+    update,
     waveclose,
     waveimport,
     waverename,
@@ -140,6 +141,19 @@ USAGE = """\
                  store instead, the slice's filter kept; the other wave commands, which act on whole waves, refuse it
                  (exit 2) and name the last host of its chain, whose waves they are
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "wave add": {"kind": "write", "expose": "graph"},
+    "wave close": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "wave rename": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "wave close-merged": {"kind": "read", "flags": {"--write": "write"}, "hide": ("--repo-dir",), "expose": "graph"},
+    "wave import": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "wave check": {"kind": "read", "expose": "graph"},
+    "wave plan": {"kind": "read", "expose": "graph"},
+    "wave placements": {"kind": "read", "flags": {"--all": "read"}, "expose": "graph"},
+    "wave propose": {"kind": "read", "flags": {"--all": "read"}, "hide": ("--against",), "expose": "graph"},
+    "wave retro": {"kind": "read", "flags": {"--seen": "write", "--all": "read"}, "hide": ("--repo-dir",),
+                   "expose": "graph"},
+}
 
 
 def _ids(values: list[str] | None) -> list[str]:
@@ -289,7 +303,8 @@ def _check(args, root: Path, store: Path) -> int:
     wid = plan.resolve(args.version)
     release = plan.label(wid) if wid else args.version
     if waves.release_key(release):
-        for line in nextrelease.lines(nextrelease.forecast([r.path for r in _project_repos(args, root)]), release):
+        fc = nextrelease.forecast([r.path for r in _project_repos(args, root)], engine=update.engine()[0])
+        for line in nextrelease.lines(fc, release):
             print(line)
     return 1 if found else 0
 

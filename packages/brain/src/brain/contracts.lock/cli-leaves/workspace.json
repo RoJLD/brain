@@ -1,0 +1,19 @@
+{
+ "workspace explain": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--agent",
+   "--item",
+   "--json",
+   "--machine",
+   "--project",
+   "--refresh"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ }
+}

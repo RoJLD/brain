@@ -22,6 +22,11 @@ USAGE = """\
                  and no line <!-- thinking: open[: note] --> outside code; props.keep_proposed opts out; --write
                  flips the ready ones (status, props.activated, props.activated_by), as brain sync does by itself
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "spec show": {"kind": "read", "expose": "core"},
+    "spec activate": {"kind": "read", "flags": {"--write": "write"}, "hide": ("--all",),
+                      "expose": "graph"},
+}
 
 
 def cmd_show(args, root: Path) -> int:

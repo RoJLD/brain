@@ -1,0 +1,159 @@
+{
+ "tech": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--expertise",
+   "--json",
+   "--module",
+   "--project"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "tech add": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph-write"
+ },
+ "tech alternatives": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "<tech>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "tech dependents": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "<tech>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "tech deps": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "<tech>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "tech limit": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph-write"
+ },
+ "tech measure": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "--today",
+   "<tech>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "tech rings": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--expertise",
+   "--json",
+   "--module",
+   "--project"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "tech triggers": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--offline",
+   "--project",
+   "--today",
+   "<tech>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "tech why": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "<tech>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ }
+}

@@ -81,6 +81,9 @@ def test_a_ref_git_cannot_read_cannot_tell(repo, capsys):
 # brain.nextrelease
 
 
+ENGINE = "demo/engine"
+
+
 @pytest.fixture
 def engine(repo):
     """The fixture repo as an engine checkout: the preview's two scripts committed at their place."""
@@ -88,13 +91,14 @@ def engine(repo):
         write(repo, f"packages/brain/installer/{name}", (PACKAGE / "installer" / name).read_text(encoding="utf-8"))
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "the scripts")
+    git(repo, "remote", "add", "origin", f"https://github.com/{ENGINE}.git")
     return repo
 
 
 def test_the_forecast_runs_the_commits_own_preview(engine):
     merge(engine, "schema-c", 9, CONFIG_SCHEMA, MOVED)
     (engine / "packages/brain/installer/release_check.py").write_text("raise SystemExit(3)\n", encoding="utf-8")
-    fc = nextrelease.forecast([engine.parent / "elsewhere", engine], ref=main_branch(engine))
+    fc = nextrelease.forecast([engine.parent / "elsewhere", engine], ref=main_branch(engine), engine=ENGINE)
     assert "error" not in fc, fc   # the broken working-tree copy played no part
     assert fc["kind"] == "minor" and fc["repo"] == str(engine) and fc["tipped_by"]["pr"] == 9
 
@@ -106,13 +110,28 @@ def test_the_default_ref_is_the_remotes_default_branch_else_head(engine, tmp_pat
     assert nextrelease.default_ref(clone) == f"origin/{main_branch(engine)}"
 
 
+def test_another_projects_script_at_that_path_is_never_run(engine):
+    (engine / "packages/brain/installer/release_check.py").write_text(
+        "import pathlib; pathlib.Path(__file__).with_name('ran').touch()\n", encoding="utf-8")
+    git(engine, "commit", "-qam", "its own script")
+    git(engine, "remote", "set-url", "origin", "git@github.com:demo/other.git")
+    assert nextrelease.checkout([engine], ENGINE) is None
+    assert "not run: no remote of it is demo/engine" in nextrelease.forecast([engine], engine=ENGINE)["error"]
+    git(engine, "config", "url.https://github.com/.insteadOf", "gh:")
+    git(engine, "remote", "set-url", "origin", f"gh:{ENGINE}")
+    assert nextrelease.checkout([engine], ENGINE) == engine   # as git resolves the remote
+    git(engine, "remote", "set-url", "origin", f"git@github.com:{ENGINE.upper()}.git")
+    assert nextrelease.checkout([engine], ENGINE) == engine
+    assert nextrelease.checkout([engine], "") is None
+
+
 def test_no_engine_checkout_no_forecast(tmp_path):
-    assert nextrelease.forecast([tmp_path]) is None
+    assert nextrelease.forecast([tmp_path], engine=ENGINE) is None
     assert nextrelease.lines(None, "0.2.6") == []
 
 
 def test_a_ref_without_the_scripts_is_said(engine):
-    fc = nextrelease.forecast([engine], ref="v0.2.5")   # the tag predates changelog.py in this repo
+    fc = nextrelease.forecast([engine], ref="v0.2.5", engine=ENGINE)   # the tag predates changelog.py in this repo
     assert "has no changelog.py" in fc["error"]
     assert nextrelease.lines(fc, "9.9.9") == [f"release forecast unknown: {fc['error']}"]
 
@@ -121,8 +140,9 @@ def test_a_preview_that_predates_the_forecast_is_said(engine, monkeypatch):
     def old(cmd, **kw):
         return subprocess.CompletedProcess(cmd, 2, "", "release_check.py: error: unrecognized arguments: --ref x")
     monkeypatch.setattr(nextrelease.subprocess, "run", old)
+    monkeypatch.setattr(nextrelease, "_clones", lambda *a: True)
     monkeypatch.setattr(nextrelease, "_git", lambda repo, *a, **k: "text")
-    assert "predates the forecast" in nextrelease.forecast([engine], ref="x")["error"]
+    assert "predates the forecast" in nextrelease.forecast([engine], ref="x", engine=ENGINE)["error"]
 
 
 @pytest.mark.parametrize("outcome", ["timeout", "garbage", "no-kind"])
@@ -132,8 +152,9 @@ def test_a_preview_that_hangs_or_prints_garbage_is_unknown(engine, monkeypatch, 
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
         return subprocess.CompletedProcess(cmd, 0, "not json" if outcome == "garbage" else '{"kind": "major"}', "")
     monkeypatch.setattr(nextrelease.subprocess, "run", run)
+    monkeypatch.setattr(nextrelease, "_clones", lambda *a: True)
     monkeypatch.setattr(nextrelease, "_git", lambda repo, *a, **k: "text")
-    fc = nextrelease.forecast([engine], ref="x", timeout=0.1)
+    fc = nextrelease.forecast([engine], ref="x", timeout=0.1, engine=ENGINE)
     assert fc["error"] and nextrelease.lines(fc, "0.2.6")[0].startswith("release forecast unknown:")
 
 
@@ -193,14 +214,15 @@ def test_a_drifted_shape_is_unknown_not_a_crash(engine, monkeypatch):
     def run(cmd, **kw):
         return subprocess.CompletedProcess(cmd, 0, '{"kind": "minor", "patch": "0.2.6"}', "")
     monkeypatch.setattr(nextrelease.subprocess, "run", run)
-    fc = nextrelease.forecast([engine], ref="HEAD")
+    monkeypatch.setattr(nextrelease, "_clones", lambda *a: True)
+    fc = nextrelease.forecast([engine], ref="HEAD", engine=ENGINE)
     assert "another engine's shape" in fc["error"]
     assert nextrelease.lines({"kind": "minor", "patch": "0.2.6", "minor": "0.3.0", "reasons": [{}],
                               "tipped_by": {}}, "0.2.6")   # lines() reads with defaults, never raises
 
 
 def test_a_commit_already_previewed_is_read_from_the_cache(engine, monkeypatch):
-    first = nextrelease.forecast([engine], ref="HEAD")
+    first = nextrelease.forecast([engine], ref="HEAD", engine=ENGINE)
     assert "error" not in first, first
     assert nextrelease.cache_file().is_file()
 
@@ -211,9 +233,9 @@ def test_a_commit_already_previewed_is_read_from_the_cache(engine, monkeypatch):
             raise AssertionError("the preview ran again")
         return real(cmd, **kw)
     monkeypatch.setattr(nextrelease.subprocess, "run", boom)
-    again = nextrelease.forecast([engine], ref="HEAD")
+    again = nextrelease.forecast([engine], ref="HEAD", engine=ENGINE)
     assert again == first
     write(engine, OTHER, "x = 3\n")
     git(engine, "commit", "-qam", "a new commit")
     with pytest.raises(AssertionError, match="ran again"):   # a new commit: a new preview
-        nextrelease.forecast([engine], ref="HEAD")
+        nextrelease.forecast([engine], ref="HEAD", engine=ENGINE)

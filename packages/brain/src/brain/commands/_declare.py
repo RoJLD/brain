@@ -18,6 +18,8 @@ value changes the kind. The fields:
 - ``expose``: a family of :data:`FAMILIES`, or ``"no: <reason>"``. Left out where the reason is derived: a kind that
   is never offered, a command under a prefix of brain.mcpguards;
 - ``output``: ``json`` or ``text``; left out, ``json`` when the form has a ``--json`` of its own;
+- ``hide``: the options its tool never shows, whatever they do (another project's text, any folder of the machine, an
+  option that only serves one left out); the forms under it hide them too;
 - ``long``: its slowest form may pass the default deadline of a tool call;
 - ``runs``: it starts a command line written in a project's files or in config.json, or imports a project's plugin.
 
@@ -44,7 +46,7 @@ FORMAT = "cli-leaves"
 KINDS = ("read", "propose", "write", "owner", "interactive", "hook")   # weakest first
 OFFERED = ("read", "propose")
 FAMILIES = ("core", "graph", "records", "audit", "agents", "machine")
-FIELDS = ("kind", "flags", "expose", "output", "long", "runs")
+FIELDS = ("kind", "flags", "hide", "expose", "output", "long", "runs")
 OUTPUTS = ("json", "text")
 STATES = ("served", "ready", "waits", "closed")
 # The keys of a form in the document `brain mcp tools --all --json` prints
@@ -54,6 +56,9 @@ NO = "no:"
 WATCHED = ("--write", "--apply", "--out", "--record", "--accept", "--personal", "--delete", "--reset", "--seen",
            "--rescan", "--identity", "--unstage", "--propose", "--init", "--notify", "--hook", "--tick", "--public",
            "--interactive", "--wait", "--observe", "--commit", "--set", "--backfill", "--clear")
+# The options that may read past the project here, the personal sphere included: an offered form hides each, or says in
+# its flags that it reads no other project
+ACROSS = ("--all", "--scope", "--deny")
 CLOSED = {"owner": "the owner's", "interactive": "it holds a terminal or runs until it is stopped",
           "hook": "a hook's entry, which nobody calls"}
 NOT_DECLARED = "not declared"
@@ -75,6 +80,7 @@ class Form:
     flags: dict[str, str] = field(default_factory=dict)   # its own, over those of the forms above it
     family: str = ""
     reason: str = ""                    # why it is not offered; '' when it is, or waits
+    hide: tuple[str, ...] = ()          # the options its tool never shows
     output: str = "text"
     long: bool = False
     runs: bool = False
@@ -89,12 +95,12 @@ class Form:
 
     @property
     def offers(self) -> tuple[str, ...]:
-        """What its tool shows: its arguments, and its options but those stronger than its kind."""
+        """What its tool shows: its arguments, and its options but those stronger than its kind and those hidden."""
         if self.reason or self.kind not in OFFERED:
             return ()
         top = KINDS.index(self.kind)
-        return tuple(sorted([*self.args, *(o for o in self.options
-                                           if KINDS.index(self.flags.get(o, "read")) <= top)]))
+        return tuple(sorted([*self.args, *(o for o in self.options if o not in self.hide
+                                           and KINDS.index(self.flags.get(o, "read")) <= top)]))
 
     def row(self) -> dict:
         """What the declaration says, resolved: the lock's entry."""
@@ -198,8 +204,12 @@ def _form(mod: ModuleType, path: str, table: dict, over: list[str], broken: str,
                       if o in (*options, *above)})
     flags.update(_flags(entry))
     for names in parsed["spellings"]:   # -w is --write: one option, one kind
-        given = [flags[o] for o in names if o in flags]
-        flags.update({o: max(given, key=KINDS.index) for o in names if given and o not in flags})
+        given = max((flags[o] for o in names if o in flags), key=KINDS.index, default="")
+        for o in names if given else ():
+            opposite = o.startswith("--no-") and f"--{o[5:]}" in names   # --no-x undoes --x: never weaker than the form
+            flags.setdefault(o, max(given, kind, key=KINDS.index) if opposite and kind else given)
+    named = {o for key in (*over, path) for o in _hidden(table.get(key))}
+    hide = tuple(sorted({o for names in parsed["spellings"] if named & set(names) for o in names}))
     expose = entry.get("expose")
     derived = _derived(f"{project} {path}".strip(), kind)
     reason = derived
@@ -210,7 +220,7 @@ def _form(mod: ModuleType, path: str, table: dict, over: list[str], broken: str,
             reason = expose.removeprefix(NO).strip()
     output = entry.get("output")
     return Form(**{**base, "output": output if isinstance(output, str) and output in OUTPUTS else base["output"]},
-                declared=True, kind=kind, flags=flags,
+                declared=True, kind=kind, flags=flags, hide=hide,
                 family=expose if isinstance(expose, str) and expose in FAMILIES else "",
                 reason=wrong[0] if wrong else reason, long=entry.get("long") is True, runs=entry.get("runs") is True,
                 faults=tuple(wrong))
@@ -220,6 +230,12 @@ def _flags(entry) -> dict[str, str]:
     """An entry's flags that name a kind this engine knows."""
     flags = entry.get("flags") if isinstance(entry, dict) else None
     return {o: k for o, k in flags.items() if isinstance(k, str) and k in KINDS} if isinstance(flags, dict) else {}
+
+
+def _hidden(entry) -> tuple[str, ...]:
+    """The options an entry hides."""
+    hide = entry.get("hide") if isinstance(entry, dict) else None
+    return tuple(o for o in hide if isinstance(o, str)) if isinstance(hide, (list, tuple)) else ()
 
 
 def _derived(path: str, kind: str) -> str:
@@ -251,6 +267,11 @@ def _shape(path: str, entry: dict, known: set[str]) -> list[str]:
             wrong.append(f"{option} is {to!r}, none of {', '.join(KINDS)}")
         if option not in known:
             wrong.append(f"its flags name {option}, which its parser does not have")
+    hide = entry.get("hide", ())
+    if not isinstance(hide, (list, tuple)):
+        wrong.append("hide is not a list of options")
+    else:
+        wrong += [f"it hides {o!r}, which its parser does not have" for o in hide if o not in known]
     if expose is not None and expose not in FAMILIES:
         if not isinstance(expose, str) or not expose.startswith(NO):
             wrong.append(f"expose {expose!r} is no family ({', '.join(FAMILIES)}), nor 'no: <reason>'")
@@ -308,7 +329,10 @@ def faults(mod: ModuleType, parser: argparse.ArgumentParser) -> list[str]:
         wrong += [f"{name}: {f.path!r}: {w}" for w in f.faults]
         if f.kind in OFFERED:
             wrong += [f"{name}: {f.path!r} is a {f.kind} with {o}, which its flags do not mention"
-                      for o in f.options if o in WATCHED and o not in f.flags]
+                      for o in f.options if o in WATCHED and o not in f.flags and o not in f.hide]
+            wrong += [f"{name}: {f.path!r} is offered with {o}, which may read other projects: hide it, or name it in "
+                      "its flags when it reads this one alone"
+                      for o in f.options if not f.reason and o in ACROSS and o not in f.flags and o not in f.hide]
         wrong += [f"{name}: {line}" for line in _against_gestures(f)]
     paths = {f.path for f in every}
     return wrong + [f"{name}: DECLARE names {key!r}, which its parser does not have"
@@ -339,10 +363,12 @@ def _against_gestures(f: Form) -> list[str]:
     if f.kind == "owner" and not bare and not any(owners_option(o) for o in f.options):
         out.append(f"{f.path!r} is declared the owner's, and no gesture of brain.gestures says so")
     for value in f.values if f.kind not in CLOSED else ():
-        why = "the owner's in brain.gestures" if owners(value) else _derived(f"{f.path} {value}", "")
+        kind, why = "owner", "the owner's in brain.gestures"
+        if not owners(value):   # a prefix of the MCP guards alone is no gesture: the value is closed as a write
+            kind, why = "write", "" if _derived(f.path, "") else _derived(f"{f.path} {value}", "")
         if why:
             out.append(f"{f.path!r} takes {value!r}, which a form of its own must name ({why}). Add to DECLARE:\n"
-                       f'       "{f.path} {value}": {{"kind": "owner"}},')
+                       f'       "{f.path} {value}": {{"kind": "{kind}"}},')
     return out
 
 

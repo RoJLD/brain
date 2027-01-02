@@ -34,6 +34,18 @@ USAGE = """\
                  by the premises' evaluator (met when it holds; --write files a revisit DDR, as brain sync does), else
                  a dated review in the weekly digest
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "tech": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "tech add": {"kind": "write", "expose": "graph"},
+    "tech limit": {"kind": "write", "expose": "graph"},
+    "tech why": {"kind": "read", "expose": "graph"},
+    "tech alternatives": {"kind": "read", "expose": "graph"},
+    "tech deps": {"kind": "read", "expose": "graph"},
+    "tech dependents": {"kind": "read", "expose": "graph"},
+    "tech measure": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "tech triggers": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "tech rings": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+}
 
 
 def cmd_tech(args, root: Path) -> int:

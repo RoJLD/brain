@@ -1,0 +1,17 @@
+{
+ "check": {
+  "flags": {
+   "--public": "write"
+  },
+  "kind": "read",
+  "long": true,
+  "offers": [
+   "--hygiene",
+   "--project"
+  ],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "core"
+ }
+}

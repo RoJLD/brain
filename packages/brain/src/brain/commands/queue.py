@@ -43,7 +43,7 @@ USAGE = """\
                  id, a path of ids, global = --all, . or ..), one group each, then their totals
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "queue": {"kind": "read", "expose": "records", "long": True},
+    "queue": {"kind": "read", "hide": ("--all", "--scope"), "expose": "records", "long": True},
     "queue add": {"kind": "write", "flags": {"--dry-run": "read"}, "expose": "records"},
     "queue apply": {"kind": "owner"},
     "queue order": {"kind": "write", "expose": "no: the owner's own order of their queue"},

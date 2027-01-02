@@ -150,6 +150,15 @@ def test_since_and_until_override_the_range(root, engine):
     assert [x.number for x in p.prs] == [4, 5]
 
 
+@pytest.mark.parametrize("option", ["--since", "--until"])
+def test_a_ref_git_would_read_as_an_option_is_refused(root, engine, tmp_path, capsys, option):
+    kept = tmp_path / "kept.txt"
+    kept.write_text("mine", encoding="utf-8")
+    assert cli.main(["--root", str(root), "wave", "close-merged", "1.1.0", "--repo-dir", str(engine),
+                     f"{option}=--output={kept}"]) == 1
+    assert "is no ref" in capsys.readouterr().err and kept.read_text(encoding="utf-8") == "mine"
+
+
 def test_no_tag_before_the_release_is_said_and_exits_1(root, engine, capsys):
     assert cli.main(["--root", str(root), "wave", "close-merged", "1.1.0", "--repo-dir", str(engine),
                      "--since", ""]) == 0   # an empty --since is the default: the tag

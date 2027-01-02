@@ -1,0 +1,12 @@
+{
+ "scopes": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [],
+  "output": "json",
+  "reason": "it names every project, the personal sphere's too",
+  "runs": false,
+  "toolset": ""
+ }
+}

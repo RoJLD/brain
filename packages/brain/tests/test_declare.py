@@ -15,7 +15,7 @@ def _module(table, options=("--json",), **more):
     """A command module `fake` with a leaf `fake see` (``options``), a group that runs bare, and its DECLARE."""
     def register(sub, ctx):
         me = sub.add_parser("fake", aliases=["fk"])
-        me.add_argument("--all", action="store_true")
+        me.add_argument("--each", action="store_true")
         see = me.add_subparsers(dest="c").add_parser("see")
         see.add_argument("id")
         for o in options:
@@ -40,7 +40,7 @@ def test_a_form_is_a_leaf_a_bare_group_or_a_split_value_and_never_an_alias():
     assert list(found) == ["fake", "fake see"] and wrong == []
     see = found["fake see"]
     assert see.toolset == "graph" and see.offers == ("--json", "<id>") and see.output == "json"
-    assert see.above == ("--all",)
+    assert see.above == ("--each",)
     usage = {f.path: f for f in _declare.leaves([_registry.module_of("usage")])}
     assert set(usage) == {"usage", "usage quota", "usage guard", "usage allow"}
     assert "<what>" not in usage["usage"].offers   # else a read tool could be asked for usage allow
@@ -102,16 +102,41 @@ def test_an_option_whose_name_says_it_writes_must_be_mentioned():
 
 
 def test_the_kind_of_a_call_is_the_strongest_its_options_give():
-    table = {"fake": {**READ, "flags": {"--all": "write"}},
+    table = {"fake": {**READ, "flags": {"--each": "write"}},
              "fake see": {**READ, "flags": {"--write": "write", "--apply": "owner", "--json": "read"}}}
     see = _read(_module(table, options=("--json", "--write", "--apply")))[0]["fake see"]
     for words, kind in (([], "read"), (["x", "--write"], "write"), (["--wri"], "write"), (["--write=1"], "write"),
-                        (["--json", "--ap", "--write"], "owner"), (["--all"], "write"), (["--other"], "read")):
+                        (["--json", "--ap", "--write"], "owner"), (["--each"], "write"), (["--other"], "read")):
         assert _declare.kind_of(see, words) == kind, words
     update, = _declare.leaves([_registry.module_of("update")])
     assert _declare.kind_of(update, []) == "owner" and _declare.kind_of(update, ["--check"]) == "read"
     usage = {f.path: f for f in _declare.leaves([_registry.module_of("usage")])}
     assert _declare.kind_of(usage["usage allow"], ["--rescan"]) == "owner"   # a form above never weakens it
+
+
+def test_an_offered_read_that_may_reach_another_project_says_so():
+    """The personal sphere is a project among the others: `--all` prints its items' titles."""
+    def read(entry):
+        return _read(_module({"fake": READ, "fake see": entry}, options=("--all",)))
+
+    line, = read(READ)[1]
+    assert "'fake see' is offered with --all, which may read other projects" in line
+    for entry in ({**READ, "hide": ("--all",)}, {**READ, "flags": {"--all": "read"}},
+                  {"kind": "read", "expose": "no: a reason"}):
+        assert read(entry)[1] == []
+    rows = _declare.document()["leaves"]
+    for path in ("mcp tools", "next", "queue", "resume", "status", "usage", "usage quota", "milestone suggest",
+                 "spec activate"):
+        assert not {"--all", "--scope", "--deny"} & set(rows[path]["offers"]), path
+
+
+def test_a_hidden_option_is_never_shown_and_one_the_parser_lacks_is_a_fault():
+    table = {"fake": {**READ, "hide": ["--each"]}, "fake see": {**READ, "hide": ("--json",)}}
+    found, wrong = _read(_module(table))
+    assert wrong == [] and found["fake"].offers == () and found["fake see"].offers == ("<id>",)
+    for hide, why in ((["--nope"], "it hides '--nope'"), ("--json", "hide is not a list")):
+        found, wrong = _read(_module({**table, "fake see": {**READ, "hide": hide}}))
+        assert found["fake see"].reason.startswith(why) and any(why in line for line in wrong)
 
 
 def test_every_spelling_of_an_option_has_its_kind():
@@ -128,10 +153,32 @@ def test_every_spelling_of_an_option_has_its_kind():
 
 def test_an_owners_value_left_inside_an_offered_form_is_listed():
     usage = _registry.module_of("usage")
-    table = {"usage": {**READ, "flags": {"--rescan": "read", "--observe": "write"}}}
+    table = {"usage": {**READ, "flags": {"--rescan": "read", "--observe": "write"}, "hide": ("--all", "--scope")}}
     mod = types.SimpleNamespace(__name__=usage.__name__, register=usage.register, DECLARE=table)
     line, = _read(mod)[1]
     assert "takes 'allow'" in line and '"usage allow": {"kind": "owner"}' in line
+
+
+def test_the_opposite_of_a_weaker_option_keeps_the_forms_kind():
+    def register(sub, ctx):
+        sub.add_parser("go").add_argument("--dry-run", action=argparse.BooleanOptionalAction)
+
+    mod = types.SimpleNamespace(__name__="brain.commands.go", register=register,
+                                DECLARE={"go": {"kind": "write", "expose": "graph", "flags": {"--dry-run": "read"}}})
+    form = _read(mod)[0]["go"]
+    assert _declare.kind_of(form, ["--dry-run"]) == "read" and _declare.kind_of(form, ["--no-dry-run"]) == "write"
+
+
+def test_the_line_to_paste_for_a_value_under_an_mcp_prefix_passes_once_pasted():
+    def register(sub, ctx):
+        sub.add_parser("queue").add_argument("what", nargs="?", choices=("list", "done"))
+
+    table = {"queue": READ}
+    mod = types.SimpleNamespace(__name__="brain.commands.queue", register=register, DECLARE=table)
+    line, = _read(mod)[1]
+    assert '"queue done": {"kind": "write"}' in line
+    table |= {"queue list": READ, "queue done": {"kind": "write"}}
+    assert _read(mod)[1] == []
 
 
 def test_a_table_that_disagrees_with_the_owners_gestures_is_listed():
@@ -161,7 +208,13 @@ def test_every_command_is_listed_with_its_state_and_no_two_share_a_tool_name(mon
     assert rows["queue"]["state"] == "ready" and rows["queue"]["toolset"] == "records"
     assert rows["queue add"]["state"] == "waits" and rows["queue add"]["toolset"] == "records-write"
     assert rows["queue done"]["reason"] == "the MCP guards refuse brain queue done"
-    assert rows["queue apply"]["reason"] == "the owner's" and rows["status"]["reason"] == "not declared"
+    assert rows["queue apply"]["reason"] == "the owner's" and rows["ship"]["reason"] == "not declared"
+    # a read that starts a project's own command is offered in its family, never in the default one; brain check only
+    # does with --formats, which it hides
+    assert [p for p, r in rows.items() if r["runs"] and r["toolset"] == "core"] == []
+    assert rows["check"]["offers"] == ["--hygiene", "--project"] and rows["check"]["output"] == "text"
+    assert "--write" not in rows["resume"]["offers"]   # it replaces the pack the next session reads
+    assert rows["status"]["runs"] and rows["status"]["toolset"] == "machine"
     assert {frozenset(r) for r in rows.values()} == {frozenset(   # cli-leaves v1's keys
         ("module", "state", "tool", "kind", "flags", "toolset", "reason", "output", "long", "runs", "offers"))}
     assert set(_declare.KEYS) == set(rows["queue"]) and {r["state"] for r in rows.values()} == set(_declare.STATES)

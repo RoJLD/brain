@@ -21,6 +21,9 @@ USAGE = """\
                  resolves to today's session; cached in <BRAIN_HOME>/cache/workspace/<project>[--<item>].json by
                  its inputs' hash (--refresh rebuilds it); --json prints the workspace/v1 document
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "workspace explain": {"kind": "read", "expose": "graph"},
+}
 
 
 def cmd_workspace(args, root: Path) -> int:

@@ -1,0 +1,33 @@
+{
+ "spec activate": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "spec show": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "--section",
+   "--toc",
+   "<ref>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "core"
+ }
+}

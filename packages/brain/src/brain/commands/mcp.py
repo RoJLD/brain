@@ -29,7 +29,8 @@ USAGE = """\
 NO_PROJECT = {"mcp"}   # its parsers that take no --project after them
 DECLARE = {   # what each form does (brain.commands._declare)
     "mcp serve": {"kind": "interactive"},
-    "mcp tools": {"kind": "read", "expose": "machine", "runs": True},
+    # --all names each project that plugs its commands, the personal sphere's too, and --plugins runs their code
+    "mcp tools": {"kind": "read", "hide": ("--all", "--plugins", "--json"), "output": "text", "expose": "machine"},
 }
 
 

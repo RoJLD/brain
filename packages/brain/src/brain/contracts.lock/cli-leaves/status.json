@@ -1,0 +1,17 @@
+{
+ "status": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--machines",
+   "--project",
+   "--quick"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": true,
+  "toolset": "machine"
+ }
+}

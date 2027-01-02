@@ -4,7 +4,6 @@
   "kind": "read",
   "long": true,
   "offers": [
-   "--all",
    "--axis",
    "--days",
    "--explain",
@@ -13,7 +12,6 @@
    "--no-graph",
    "--no-transcripts",
    "--project",
-   "--scope",
    "--tree"
   ],
   "output": "json",

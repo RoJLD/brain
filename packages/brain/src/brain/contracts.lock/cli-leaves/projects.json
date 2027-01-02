@@ -1,0 +1,24 @@
+{
+ "projects": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [],
+  "output": "json",
+  "reason": "it names every project, the personal sphere's too",
+  "runs": false,
+  "toolset": ""
+ },
+ "projects clone": {
+  "flags": {
+   "--apply": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [],
+  "output": "json",
+  "reason": "it names every project, the personal sphere's too",
+  "runs": false,
+  "toolset": ""
+ }
+}

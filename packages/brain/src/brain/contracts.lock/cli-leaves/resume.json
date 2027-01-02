@@ -1,0 +1,20 @@
+{
+ "resume": {
+  "flags": {
+   "--hook": "hook",
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--budget",
+   "--health",
+   "--offline",
+   "--project"
+  ],
+  "output": "text",
+  "reason": "",
+  "runs": true,
+  "toolset": "records"
+ }
+}
