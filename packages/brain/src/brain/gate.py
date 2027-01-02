@@ -18,9 +18,9 @@ The steps, in order (the cheap ones first; each runs even when one before it fai
    behind, on other files only, it passes and is told so; what it had merged before is still checked. A node field
    both sides changed is told, « check it by eye », and fails nothing, but for what main alone added or
    changed inside it (wi-brain-merge-check-both-changed);
-3. **review**: ``brain review stamp`` recorded the review of HEAD with no finding open (or HEAD is only git's own
-   merge of the base into a reviewed head: brain.mergeready.carried_review); a change whose every file config.json
-   ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views) needs none
+3. **review**: ``brain review stamp`` recorded the review of HEAD with no finding open but a low filed as an item
+   (or HEAD is only git's own merge of the base into a reviewed head: brain.mergeready.carried_review); a change whose every
+   file config.json ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views) needs none
    (brain.mergeready.review_exempt);
 4. **views**: in a repo with a graph store (``notes/graph/schema.yaml``), ``brain refresh --offline``: the views
    regenerated and the store checked (``brain check``); a file it rewrote is a change to commit, but a view on a

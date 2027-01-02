@@ -189,6 +189,12 @@ def _said(args, c: dict, f: Path, wave: str, note: str) -> None:
 def _said_lows(rec: dict) -> None:
     """The open lows: those filed as items no longer hold the merge, the others do until they are."""
     filed, unfiled = review.standing(rec)[1], review.unfiled_lows(rec)
+    for line in review.unread(rec["note"]):
+        print(f"review: not read as a finding: {line[:100]}\n  write « - <severity> <lens> <outcome>: text » on one "
+              "line (docs/review.md), or take the severity out of its first words", file=sys.stderr)
+    why = review.doubt(rec) if rec["rows"] else ""
+    if why:
+        print(f"review: {why}: the counts decide, and no filed low is let go", file=sys.stderr)
     if filed:
         print(f"review: {filed} low finding(s) left open and filed as follow-up items: they do not hold the merge")
     for r in unfiled:

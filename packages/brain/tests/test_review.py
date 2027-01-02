@@ -565,9 +565,51 @@ def test_a_low_filed_as_an_item_is_posted_as_success_and_its_id_stays_here(pr, b
 
 @pytest.mark.parametrize("text, item", [
     ("wi-eng-typo, a word twice", "wi-eng-typo"), ("wi-eng-typo: a word twice", "wi-eng-typo"),
-    ("the test of wi-eng-typo reads nothing", ""), ("wi- is no id", ""), ("no item", "")])
+    ("the test of wi-eng-typo reads nothing", ""), ("wi- is no id", ""), ("no item", ""),
+    ("wi-eng-typo", "wi-eng-typo"), ("wi-eng-typo's fragment names the wrong option", ""),
+    ("wi-fi drops are not described", ""), ("wi-eng-typo_y, a word twice", ""), ("wi-eng-typo-, a word twice", "")])
 def test_the_item_a_low_is_filed_as_is_read_on_its_line(text, item):
     assert review.follow_up({"text": text}) == item
+
+
+FILED = "- low docs open: wi-eng-typo, a word twice\n"
+
+
+@pytest.mark.parametrize("line", [
+    "- high: a cut write", "- medium performance open: a slow read", "- high correctness open:", "- **High** tests: x",
+    "- severity=high nope: x", "- high a cut write"])
+def test_a_line_that_names_a_severity_and_is_not_read_lets_no_low_go(line, brain_home):
+    def read(note):
+        c = review.counts_of(note)
+        return review.standing(json.loads(review.stamp("a" * 40, c["findings"], c["fixed"], note=note).read_text()))
+    assert review.unread(FILED + line + "\n") == [line]
+    assert read(FILED + line + "\n") == (1, 0)
+    prose = "# The high points\n- the lenses: docs\n- a high wall\n  - high: nested\n"
+    assert review.unread(FILED + prose) == [] and read(FILED + prose) == (0, 1)
+
+
+def test_a_stamps_own_high_count_holds_beside_a_filed_low(brain_home):
+    def read(findings, fixed, high, note=FILED):
+        return review.standing(json.loads(review.stamp("a" * 40, findings, fixed, note=note, high=high).read_text()))
+    assert read(1, 0, 1) == (1, 0)
+    assert read(2, 1, 2) == (1, 0)
+    assert read(2, 1, 1) == (0, 1)   # the high one is the fixed one
+
+
+def test_the_stamp_says_when_its_counts_and_its_note_differ(pr, brain_home, tmp_path, capsys):
+    repo, base, head = pr
+    note = tmp_path / "review.md"
+    stamp = ["review", "stamp", "HEAD", "--note", str(note), "--repo", str(repo)]
+    note.write_text("- high correctness: a\n- low docs: b\n- low tests: c\n", encoding="utf-8")
+    for fixed in (3, 2):   # lines without an outcome: nothing advises to file a low the counts call fixed
+        assert cli.main([*stamp, "--findings", "3", "--fixed", str(fixed)]) == 0
+        err = capsys.readouterr().err
+        assert f"the note leaves 3 finding line(s) open, the counts {3 - fixed}" in err and "names no item" not in err
+        assert review.unfiled_lows(review.check(head)) == []
+    note.write_text(FILED + "- high: x\n", encoding="utf-8")
+    assert cli.main(stamp) == 0
+    out = capsys.readouterr()
+    assert "not read as a finding: - high: x" in out.err and "filed as follow-up" not in out.out
 
 
 def test_the_status_review_trusts_the_latest_status_of_a_signer_only():

@@ -56,7 +56,8 @@ the lines that concern it; a line no test holds is a finding.
    see (dynamic dispatch, another repo, a generated file). A clean result of a narrow query is no proof of absence; a
    negative claim without its query is unproven, and neither keeps nor refutes a finding on its own word.
 4. Each kept finding is fixed with a test that fails before the fix, or contested with evidence in a PR comment. A
-   scope finding is fixed by taking the change out of the PR into a follow-up item.
+   scope finding is fixed by taking the change out of the PR into a follow-up item. A low one may be filed instead
+   (« A low finding becomes a task », below).
 
 **Copies and mutants** (`wi-brain-review-scratch-swept`). Whatever a review copies, breaks or runs on the side goes
 under one folder, `~/.cache/brain-tmp/review-<pr>/<owner>-<repo>/` (`$XDG_CACHE_HOME/brain-tmp` when set), never in the
@@ -159,16 +160,26 @@ confirmed lines and `--findings` differ.
 
 An open **high** or **medium** finding holds the merge until it is fixed or contested. An open **low** one does not,
 once it is filed (`wi-brain-mergeready-low-follow-up`): add it to the backlog (`brain item add`; one item may hold
-several lows of the same review), then leave its line open and start its text with the item's id:
+several lows of the same review), then leave its line open and start its text with the item's id,
+a comma or a colon after it:
 
 ```markdown
 - low tests open: wi-lab-empty-note, no test reads an empty note
 ```
 
 `brain review stamp` says how many lows are filed and names each open one that is not; `brain gate`, `brain merge-ready`,
-`brain ship`, the night queue and the alert of the green pull requests then go on. Everything in doubt still holds: a low
-whose text does not start with a `wi-` id, a stamp with counts and no note, a note whose open lines are not as many as
-the stamp's open findings. Nothing checks that the item exists (its own pull request may still be open): name the one you filed.
+`brain ship`, the night queue and the alert of the green pull requests then go on.
+These let no low go, and the stamp says why:
+
+- an open low whose text does not start with an item's id;
+- a note whose open lines are not as many as the stamp's open findings;
+- a note with a bullet that names a severity before its colon and is not read as a finding (`- high: ...`);
+- a `--high` larger than the findings that are not filed lows.
+
+Counts given with `--findings` and `--fixed` win over the note: when they leave nothing open, the review passes, even if a
+line of the note says `open` (the stamp says that the two differ).
+
+Nothing checks that the item exists (its own pull request may still be open): name the one you filed.
 The `brain/review` status counts such a low among the findings and not among the open ones, « reviewed: 3 finding(s),
 2 fixed, 0 contested, 0 open », so that a merger on an older engine reads the same answer; the item's id stays on the
 machine. The local stamp keeps it `open`, for the rounds and the error score.

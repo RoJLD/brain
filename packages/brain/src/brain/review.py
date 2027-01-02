@@ -47,6 +47,7 @@ MAX_FILE = 400_000   # a touched file larger than this is listed, not copied
 
 # The error score (wi-brain-review-error-score): a review note's finding lines, « - high correctness A.b fixed: ... »
 FINDING = re.compile(r"^[-*]\s+([^:]+?):\s+(.*)$")   # a bullet at the line's start: a nested one is prose
+BULLET = re.compile(r"^[-*]\s+(.*)$")   # the same bullet, whatever it says
 SEVERITIES = ("high", "medium", "low")
 VOCABULARY = {"severity": SEVERITIES, "outcome": ("fixed", "contested", "open", "refuted"),
               "when": ("before", "after"), "covered": ("covered", "uncovered")}
@@ -167,7 +168,8 @@ def _readme(p: Packet) -> str:
              "only with the query that shows it and that query's coverage (what it searched, what it could not "
              "see); a claim without them is unproven, neither kept nor refuted on its word.",
              "4. Fix each kept finding with a test that fails before the fix, or contest it with evidence in the PR; "
-             "a scope finding is fixed by taking the change out of the PR into a follow-up item.",
+             "a scope finding is fixed by taking the change out of the PR into a follow-up item. A low one may be filed "
+             "instead (brain item add), its line left open and starting with the item's id.",
              f"5. `brain review stamp {p.head} --findings N --fixed M --contested K --note review.md`.", "",
              f"## Lenses ({len(p.lenses)})", ""]
     lines += [f"- **{name}**: {asks[name]}" for name in p.lenses if name in asks]
@@ -265,34 +267,68 @@ def _open_rows(rec: dict) -> list[dict]:
 
 
 def follow_up(row: dict) -> str:
-    """The item an open low finding was filed as: the ``wi-`` id its text starts with, '' when it starts with none (an
-    item named further on is part of what the finding says)."""
+    """The item an open low finding was filed as: the ``wi-`` id its text starts with, a comma, a colon or the text's
+    end after it; else '' (an item the finding speaks of, « wi-x's fragment... », is part of what it says)."""
     from .sameitem import ITEM
-    m = re.match(rf"{ITEM.pattern}(?![\w-])", str(row.get("text") or "").strip())
-    return m.group(0) if m else ""
+    m = re.match(rf"({ITEM.pattern})\s*(?:[,:]|$)", str(row.get("text") or "").strip())
+    return m.group(1) if m else ""
+
+
+def unread(note: str) -> list[str]:
+    """The note's bullets that name a severity before their colon (or begin with one, without a colon) and that
+    :func:`parse_note` reads as prose: each may be a finding no count holds."""
+    out = []
+    for line in (note or "").splitlines():
+        m = BULLET.match(line)
+        if not m or parse_note(line):
+            continue
+        head, colon, _ = m.group(1).partition(":")
+        words = [w.partition("=")[2] or w for w in re.split(r"[\s*_`,()\[\]]+", head.lower()) if w]
+        if any(w in SEVERITIES for w in (words if colon else words[:1])):
+            out.append(line.strip())
+    return out
+
+
+def doubt(rec: dict) -> str:
+    """Why a stamp's filed lows let nothing go, '' when they may: the note and the counts do not tell the same open
+    findings, or a finding of a higher severity may be among them."""
+    rows, left = _open_rows(rec), int(rec.get("open") or 0)
+    if len(rows) != left:
+        return f"the note leaves {len(rows)} finding line(s) open, the counts {left}"
+    prose = unread(str(rec.get("note") or ""))
+    if prose:
+        return f"{len(prose)} line(s) of the note name a severity and are not read as findings"
+    filed = sum(1 for r in rows if r.get("severity") == "low" and follow_up(r))
+    high = rec.get("high")
+    if isinstance(high, int) and high > int(rec.get("findings") or 0) - filed:
+        return f"the stamp says {high} high finding(s), more than the filed lows leave"
+    return ""
 
 
 def standing(rec: dict | None) -> tuple[int, int]:
     """(the findings left open that hold the merge, the low ones filed as follow-up items, which do not) of a stamp or
     of a status read back (wi-brain-mergeready-low-follow-up). A low is let go only by its own line in the note: it
-    says low, is left open and names its item. A note whose open lines are not as many as the stamp's open findings
-    lets nothing go: what it does not describe may be a high. A status has no lines: its ``open`` is already what
-    holds, and the findings its counts leave over are the filed ones (:func:`status_description`)."""
+    says low, is left open and names its item; and only when nothing leaves a :func:`doubt`. A status has no lines:
+    its ``open`` is already what holds, and the findings its counts leave over are the filed ones
+    (:func:`status_description`)."""
     rec = rec or {}
     left = int(rec.get("open") or 0)
     if "rows" not in rec:
         over = int(rec.get("findings") or 0) - int(rec.get("fixed") or 0) - int(rec.get("contested") or 0) - left
         return left, max(over, 0)
-    rows = _open_rows(rec)
-    if len(rows) != left:
+    if doubt(rec):
         return left, 0
-    filed = sum(1 for r in rows if r.get("severity") == "low" and follow_up(r))
+    filed = sum(1 for r in _open_rows(rec) if r.get("severity") == "low" and follow_up(r))
     return left - filed, filed
 
 
 def unfiled_lows(rec: dict) -> list[dict]:
-    """The open low finding lines that name no item: filed and named, they would no longer hold the merge."""
-    return [r for r in _open_rows(rec) if r.get("severity") == "low" and not follow_up(r)]
+    """The open low finding lines that name no item: filed and named, they would no longer hold the merge. [] when the
+    open lines are not the stamp's open findings: filing one would change nothing."""
+    rows = _open_rows(rec)
+    if len(rows) != int(rec.get("open") or 0):
+        return []
+    return [r for r in rows if r.get("severity") == "low" and not follow_up(r)]
 
 
 def said(rec: dict) -> str:
