@@ -825,7 +825,9 @@ attaches nothing. The owner validates with `brain milestone apply --only ID --wr
 `apply` clears it, attaching nothing, once the item is closed or placed, or the milestone no longer pending, and
 `brain milestone suggest --only ID --write` moves it to what the links say now, or clears it when they say nothing
 any more (without `--only`, it also proposes for the other open items in no milestone). `suggest` never changes a
-proposal that was given by hand.
+proposal that was given by hand. The generated board shows the proposal as `ms-x?` beside the item, under « No
+milestone », and the roadmap says for how many items each pending milestone is proposed; a guess that no longer stands
+is in neither.
 
 What holds a node without being work is written as data, `props.gate` ([`docs/gates.md`](docs/gates.md)): a calendar
 count of days (from a date or an item's end, with a reset rule), a counter to reach (`ddr.answered`, `items.done`, or
@@ -1838,7 +1840,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   and a branch that has to merge its base is told `brain views --reset && git merge BASE`.
 - **`brain merge-ready PR`**: the merge gate, before `gh pr merge`: the PR open and not a draft, main not moved under
   a file it touches since their merge base, `brain merge-check` on a head that merged main, every CI check green on
-  the head (one failed blocks at once; one still running, nothing else blocking, is awaited for config.json
+  the head (one failed blocks at once, unless a newer run of the same event, for the same PR, has that check green on the
+  same commit: left out, and said; one still running, nothing else blocking, is awaited for config.json
   `merge.ci_wait_seconds` at most, default 2700, read again every `merge.ci_poll_seconds`, default 20, then blocks
   naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
   block only `brain ship`'s local checks answer), the review's stamp for the head (or its `brain/review` commit status) with no finding open but a low filed as an item (none for a PR
@@ -1848,8 +1851,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   with claims on, no earlier open PR naming an item its changelog fragments name (`same-item`, « One item, one open
   PR »); exit 0, a stamp and the head to merge (`gh pr merge --match-head-commit`),
   else the list of what blocks
-  ([`docs/merge-driver.md`](docs/merge-driver.md)). `--with PR...` checks PRs merged together: each through the gate,
-  then all merged on the base by `git merge-tree` with the repo's merge driver, the merge order and the PR GitHub
+  ([`docs/merge-driver.md`](docs/merge-driver.md)). `--test` also merges the PR onto the base as it is now, as GitHub
+  does, and runs `brain test --changed --strict` there in a scratch worktree.
+  `--with PR...` checks PRs merged together: each through the gate, then all merged on the base by `git merge-tree` with the repo's merge driver, the merge order and the PR GitHub
   will see conflicting said, the tests `brain impact` chooses for the set (run by `--test` in a scratch worktree),
   and a stamp per head naming the set.
 - **`brain ship PR`** (brain.ship): the local merge queue. The session queues its PR (`<BRAIN_HOME>/ship/queue.json`,
@@ -2289,11 +2293,12 @@ What each finished item teaches is a node of the graph, so it can be found, coun
   pushes to its PRs after they were opened), the known lessons of the signals that fired and five questions; the
   session answers in a few lines (`--record --note ...` writes them on the item). `brain retro --wave W`: a wave's
   deep retro.
-- **`brain lesson add|seen`**: a Lesson node (`nodes/lessons.yaml`) with its trigger, anti-pattern and check, learned
+- **`brain lesson add|seen|settle`**: a Lesson node (`nodes/lessons.yaml`) with its trigger, anti-pattern and check, learned
   from an item or a PR; a lesson close to a known one is refused, to be marked `seen` instead. A lesson seen twice
   (once if severe) with nothing fixing it, or recurring after its fix, files an item proposal, its fix a script
   first, a rule last. `seen --caught` records a catch (a guard's refusal, a failing check stopped it first): counted
-  apart, never a regression nor a proposal.
+  apart, never a regression nor a proposal. `settle` gives the status of one whose cause is dealt with (enforced,
+  resolved, archived), refused without what shows it.
 - **`brain lessons --follow`**: each lesson and what it led to (the item, its PR, whether it recurred since), and the
   friction per item by week. **`brain lesson rules`**: the iron rules (`Σ-NAME`) cited in each registered repo's
   Markdown, read only. **`brain lint lessons`**: the lessons a script could check (guard candidates) and those that
@@ -2675,7 +2680,7 @@ pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its 
 files of a RAM `/tmp`. `brain tidy` lists those runs with the same rules, and `--apply` removes them. A run whose
 `.lock` names a live process stays, and so does pytest's `pytest-current` link. New runs stay out of `/tmp`: when
 pytest would write in a shared system temp folder (no `TMPDIR`, or `TMPDIR=/tmp`), every engine command that runs
-pytest (`brain test`, `brain coverage`, `brain merge-ready PR --with PR --test`, `brain release verify`, `brain ship`) and the
+pytest (`brain test`, `brain coverage`, `brain merge-ready PR [--with PR] --test`, `brain release verify`, `brain ship`) and the
 engine suite's conftest set its temp root (`PYTEST_DEBUG_TEMPROOT`) to `~/.cache/brain-tmp/pytest`, whose runs tidy
 judges one by one in the same way. pytest keeps its numbering, its locks and its last three runs there. An explicit `--basetemp`, an
 explicit `PYTEST_DEBUG_TEMPROOT` and the suite's `BRAIN_TEST_ROOT` win. A `TMPDIR` of its own (a lot's copy) or a

@@ -472,6 +472,56 @@ def test_without_a_job_the_child_still_runs_and_taskkill_stops_it(tmp_path, monk
         assert _nothing_left(pidfile)
 
 
+# a caller killed outright: it starts its child, says so once the child runs, then waits to be killed
+CALLER = ("import subprocess, sys, time\nfrom brain import proctree\n"
+          "t = proctree.Tree([sys.executable, '-c', sys.argv[1]], ends_with_me=sys.argv[2] == 'yes', "
+          "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\ntime.sleep(120)\n")
+
+
+@WINDOWS
+@pytest.mark.parametrize("bound", ["yes", "no"])
+def test_a_caller_killed_outright_takes_the_tree_with_it_when_asked(tmp_path, bound):
+    """Ended from outside, as the Task Scheduler ends a task past its limit: no line of the caller runs after that."""
+    pidfile = tmp_path / "held.pid"
+    caller = subprocess.Popen([sys.executable, "-c", CALLER, holder(pidfile), bound], stdin=subprocess.DEVNULL)
+    try:
+        _wait_for(pidfile)
+    finally:
+        caller.kill()   # TerminateProcess
+        caller.wait(timeout=60)
+    if bound == "yes":
+        assert _nothing_left(pidfile)
+        return
+    time.sleep(2)
+    assert not all_gone(pidfile)   # what the night did before: the control of the case above
+    for pid in pidfile.read_text(encoding="utf-8").split():
+        subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, timeout=60)
+
+
+def test_a_tree_that_ends_with_its_caller_still_stops_nothing_when_closed(tmp_path):
+    """A stack spared at the end of a turn runs on."""
+    pidfile = tmp_path / "held.pid"
+    with proctree.Tree([sys.executable, "-c", holder(pidfile)], ends_with_me=True, stdin=subprocess.DEVNULL) as tree:
+        _wait_for(pidfile)
+    try:
+        time.sleep(1)
+        assert tree.child.poll() is None and not all_gone(pidfile)
+    finally:
+        tree.child.kill()
+        tree.child.wait(timeout=60)
+
+
+def test_the_nights_runner_asks_for_a_tree_that_ends_with_it(tmp_path, monkeypatch):
+    asked = []
+
+    class Tree(proctree.Tree):
+        def __init__(self, argv, **kw):
+            asked.append(kw.get("ends_with_me"))
+            super().__init__(argv, **kw)
+    monkeypatch.setattr(nq.proctree, "Tree", Tree)
+    assert nq.default_runner([sys.executable, "-c", "pass"], tmp_path, 60).rc == 0 and asked == [True]
+
+
 def _started(monkeypatch, then=lambda: None):
     """The children Tree starts, ``then`` called as each one's Popen returns."""
     started = []
