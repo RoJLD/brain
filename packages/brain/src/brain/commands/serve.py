@@ -12,7 +12,9 @@ USAGE_ORDER = 409   # its usage lines' place in brain --help's epilog, after bra
 USAGE = f"""\
   brain serve [--host H] [--port N] [--watch S] [--parent-pid PID]   the brain's read API, in the foreground
                                   (brain.readapi, {readapi.API}): GET /v1/health, /v1/projects, /v1/items,
-                                  /v1/items/<id>, /v1/queue, /v1/decisions/pending, /v1/structure, each ?project=<id>
+                                  /v1/items/<id>, /v1/queue, /v1/decisions/pending, /v1/structure, /v1/status,
+                                  /v1/next, /v1/milestones, /v1/forecast, /v1/features, /v1/journal, /v1/adr/<id>,
+                                  /v1/specs/<id>, /v1/cockpit, each ?project=<id>
                                   (default: the project it runs in), as JSON in an envelope; each project's graph loaded once and its
                                   answers kept until its files change (looked at every S seconds, default
                                   {readapi.WATCH_S:g}); a loopback address only (default 127.0.0.1:{readapi.DEFAULT_PORT}; 0: any free

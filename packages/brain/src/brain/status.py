@@ -273,15 +273,17 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
 
 
 def collect(p: projects.Project, *, quick: bool = False, stack_reg: dict | None = None, index: tuple | None = None,
-            queue: dict | None = None, sched: dict | None = None, checkouts: alerts.Checkouts | None = None) -> dict:
+            queue: dict | None = None, sched: dict | None = None, checkouts: alerts.Checkouts | None = None,
+            st: resume.Store | None = None) -> dict:
     """The status of one project (the TUI's and the HTML views' data). ``stack_reg`` (brain.stacks.load),
     ``index`` ((indexer, repos, record, GitNexus's entries), from brain.codeindex) and ``sched`` (the scheduler's
     tasks, brain.alerts.read_scheduler) are read once for every project; an Exception stands for a registry error;
-    ``checkouts`` (brain.alerts.checkouts) is the run's main checkouts, each read once (None: a scope of its own)."""
+    ``checkouts`` (brain.alerts.checkouts) is the run's main checkouts, each read once (None: a scope of its own);
+    ``st``: the project's graph when already read (brain serve keeps it)."""
     out = {"project": p.name, "title": p.title, "root": str(p.root), "found": p.root.is_dir()}
     if not out["found"]:
         return out
-    st = _store(p)
+    st = _store(p) if st is None else st
     out.update(items=items(st), decisions=decisions_of(p, st, queue), milestones=milestones(st))
     if quick:
         out.update(audit={"skipped": QUICK}, stacks={"skipped": QUICK}, code_index={"skipped": QUICK})

@@ -17,11 +17,13 @@ runs in):
 - ``/v1/queue``: ``brain queue --json`` v1 without the transcripts' denied calls (``--no-transcripts``); ``all=1``:
   every project's, as ``--all``;
 - ``/v1/decisions/pending``: ``brain decision pending --json``; ``all=1``: every project's;
+- ``/v1/status``, ``/v1/next``, ``/v1/milestones``, ``/v1/forecast``, ``/v1/features``, ``/v1/journal``,
+  ``/v1/adr/<id>``, ``/v1/specs/<id>``, ``/v1/cockpit``: the plan, the documents and the cockpit's panels (brain.apireads says each);
 - ``/v1/structure``: a project in numbers only (:func:`structure`), the one read a project of the personal sphere has.
 
 **The envelope**: ``{v: "brain-api/v1", generated_at, project, source_mtime, data}``, ``data`` the command's own
-``--json`` document for the same read, or the server's own for health, projects and structure (``project`` null for a
-read of no project or of all of them; ``redacted``, when present, the count of lines the secret scan dropped). **An
+``--json`` document for the same read, or the server's own for health, projects, structure and cockpit (``project`` null
+for a read of no project or of all of them; ``redacted``, when present, the count of lines the secret scan dropped). **An
 error**: ``{v, error: {status, code, message}}`` with the HTTP status. A reader ignores a key it does not know; an
 endpoint or a key added is additive, a key removed or renamed is a ``brain-api/v2`` served beside v1
 (schemas/brain-api.schema.json, the contract ``brain-api`` of brain.contracts).
@@ -57,7 +59,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import __version__, ipcauth, scopes, secretscan
+from . import __version__, apireads, ipcauth, scopes, secretscan
 
 API = "brain-api/v1"
 DEFAULT_PORT = 8792            # brain mcp serve --http takes 8791
@@ -70,7 +72,8 @@ ANSWERS_MAX = 64               # answers kept per project (the oldest dropped fi
 FETCH_SITES = ("same-origin", "none")
 STRUCTURE = "/v1/structure"    # the one path a project of the personal sphere is answered on
 PATHS = ("/v1/health", "/v1/projects", "/v1/items", "/v1/items/{id}", "/v1/queue", "/v1/decisions/pending",
-         STRUCTURE)
+         STRUCTURE, *apireads.READS)
+BY_ID = {"/v1/items/": "/v1/items/{id}", **apireads.BY_ID}   # the paths whose last step is a node's id
 ERROR_CODES = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
                405: "method_not_allowed", 413: "payload_too_large", 500: "internal_error"}
 
@@ -87,7 +90,8 @@ ITEM_FILTERS = {"status": True, "priority": True, "prop": True, "text": False, "
                 "wave": False, "repo": False, "all": False, "limit": False}
 PARAMS = {"/v1/health": set(), "/v1/projects": set(), "/v1/items": {"project", *ITEM_FILTERS},
           "/v1/items/{id}": {"project"}, "/v1/queue": {"project", "all"},
-          "/v1/decisions/pending": {"project", "all"}, STRUCTURE: {"project"}}
+          "/v1/decisions/pending": {"project", "all"}, STRUCTURE: {"project"},
+          **{path: {"project", *names} for path, names in apireads.PARAMS.items()}}
 
 
 class ApiError(Exception):
@@ -120,17 +124,17 @@ def error_body(status: int, message: str, code: str = "") -> dict:
 # --- the request: path and parameters ---------------------------------------------------------------------------------
 
 def route(raw_path: str) -> tuple[str, str]:
-    """(the endpoint of :data:`PATHS`, the item id of ``/v1/items/<id>`` or ''); ApiError 404 for any other path. An
-    id is one step of the path: its slashes (a Doc's, a Test's, a Workflow's) come percent-encoded (``%2F``), and it is
+    """(the endpoint of :data:`PATHS`, the id of ``/v1/items/<id>`` and its like or ''); ApiError 404 for any other
+    path. An id is one step of the path: its slashes (a Doc's, a Test's, a Workflow's) come percent-encoded (``%2F``), and it is
     decoded once."""
     path = urlsplit(raw_path).path
     if path in PATHS:
         return path, ""
-    if path.startswith("/v1/items/"):
-        step = path[len("/v1/items/"):]
+    for head, endpoint in BY_ID.items():
+        step = path[len(head):] if path.startswith(head) else ""
         nid = unquote(step)
         if "/" not in step and ID.fullmatch(nid) and not CLIMBS.search(nid):
-            return "/v1/items/{id}", nid
+            return endpoint, nid
     raise ApiError(404, "no such endpoint; brain-api/v1 serves " + ", ".join(PATHS))
 
 
@@ -149,7 +153,7 @@ def params(raw_path: str, endpoint: str) -> dict[str, list[str]]:
         raise ApiError(400, f"{endpoint} takes {', '.join(sorted(allowed)) or 'no parameter'}, not "
                             f"{', '.join(unknown)}")
     for name, values in got.items():
-        if len(values) > 1 and not ITEM_FILTERS.get(name, False):
+        if len(values) > 1 and not (endpoint == "/v1/items" and ITEM_FILTERS.get(name, False)):
             raise ApiError(400, f"{name} is given once")
         for v in values:
             if len(v) > 300:
@@ -185,10 +189,10 @@ def _props(got: dict) -> dict:
     return props
 
 
-def _limit(got: dict) -> int:
-    limit = (got.get("limit") or ["0"])[0].strip()
-    if not limit.isdigit() or int(limit) > 100_000:
-        raise ApiError(400, "limit is a whole number (0: all)")
+def _limit(got: dict, name: str = "limit", default: str = "0") -> int:
+    limit = (got.get(name) or [default])[0].strip()
+    if not re.fullmatch("[0-9]{1,6}", limit) or int(limit) > 100_000:
+        raise ApiError(400, f"{name} is a whole number (0: all)")
     return int(limit)
 
 
@@ -231,8 +235,8 @@ MD = re.compile(r"\.md$")
 def watched(p, others=(), files=()) -> list[tuple[str, int, int]]:
     """What a project's reads depend on: its stores (every YAML, the module registry and waves included), the
     registry's other stores (``others``: a graph loads the nodes of theirs its edges name), its DDRs, its notes and
-    specs (the logs, the journals, the specs' questions), its last forecast, the owner's queue order (BRAIN_HOME) and
-    ``files`` (the registry, the scope tree, config.json). Sorted: the signature a change is told by."""
+    specs (the logs and the journals, with their fragments' folders, the specs' questions), its last forecast, the owner's queue order
+    (BRAIN_HOME) and ``files`` (the registry, the scope tree, config.json). Sorted: the signature a change is told by."""
     from . import forecast, paths
     out: list = []
     for s in [*p.stores, *others]:
@@ -242,8 +246,9 @@ def watched(p, others=(), files=()) -> list[tuple[str, int, int]]:
     _scan(p.root / "records" / "ddr", YAML, False, out)
     _scan(p.root / "notes", MD, False, out)
     _scan(p.root / "docs" / "specs", MD, True, out)
-    for j in getattr(p, "journals", []) or []:
-        _scan(Path(j).parent, re.compile("^" + re.escape(Path(j).name) + "$"), False, out)
+    for log in {Path(f) for f in [*(getattr(p, "journals", None) or []), *(getattr(p, "decision_logs", None) or [])]}:
+        _scan(log.parent, re.compile("^" + re.escape(log.name) + "$"), False, out)
+        _scan(log.with_suffix(""), MD, True, out)
     _scan(forecast.folder(p.name), re.compile(r"^latest\.json$"), False, out)
     _scan(paths.ledger_dir(), re.compile(r"^queue-.*\.jsonl$"), False, out)
     return sorted(set(out))
@@ -295,7 +300,7 @@ class Cached:
     sig: tuple = ()
     newest: float | None = None
     memo: dict = field(default_factory=dict)
-    answers: dict = field(default_factory=dict)   # key -> the envelope's JSON bytes
+    answers: dict = field(default_factory=dict)   # key -> (the signatures it was made from, its JSON bytes, when)
     hot: list = field(default_factory=list)       # the keys asked, the last first
     names: set = field(default_factory=set)       # of the all=1 answers: the projects they were made from
 
@@ -335,6 +340,7 @@ class Reader:
         self.state_lock = threading.Lock()
         self.cache: dict[str, Cached] = {}
         self.day = date.today()
+        self.sessions: tuple = ((), None)   # (the registry's file as read, the cockpit's transcripts: _sessions)
 
     # the registry, read on each request (a few milliseconds): a project added or moved is seen at once
     def registry(self) -> dict:
@@ -451,7 +457,7 @@ class Reader:
             if owner == "*":
                 holder.names.update(n for n, _, _ in states)
             holder.answers.pop(key, None)
-            holder.answers[key] = (tuple(c.sig for _, _, c in states), body)
+            holder.answers[key] = (tuple(c.sig for _, _, c in states), body, time.monotonic())
             while len(holder.answers) > ANSWERS_MAX:   # the oldest first (a dict keeps its insertion order)
                 holder.answers.pop(next(iter(holder.answers)))
             holder.hot = [key, *[k for k in holder.hot if k != key]][:HOT_MAX]
@@ -466,6 +472,9 @@ class Reader:
         holder = self.cache.get("*") if owner == "*" else states[0][2]
         got = holder.answers.get(key) if holder is not None else None
         if got is None or got[0] != tuple(c.sig for _, _, c in states):
+            return None
+        fresh = apireads.FRESH.get(key[0])   # it also reads what the watch does not look at: kept a while only
+        if fresh is not None and time.monotonic() - got[2] >= fresh:
             return None
         return got[1]
 
@@ -505,6 +514,8 @@ class Reader:
                                                     if s not in stores):   # there, but not readable: never left out
             raise ApiError(500, f"a store of {p.name} cannot be read by this account", "read_failed")
         private = self.private_ids()
+        if endpoint in apireads.PARAMS:
+            return self._read(endpoint, nid, got, held, stores, c, private)
         if endpoint == "/v1/items/{id}" and nid in private:
             raise ApiError(404, f"no such node in {p.name}")
         reads_of = {"/v1/items": lambda: _items(p, stores, got, private),
@@ -516,6 +527,44 @@ class Reader:
                 data = reads_of[endpoint]()
             except reads.ReadError as exc:
                 raise ApiError(500, str(exc), "read_failed") from None
+        return _dump(envelope(scopes.scrub(data, private), p.name, c.newest))
+
+    def _sessions(self):
+        """The transcripts the cockpit read, kept between two reads (brain.cockpit.Sessions); new ones once the
+        registry changed, which says what project a session's folder belongs to."""
+        from . import cockpit, projects, queue
+        sig = cockpit.signature([f for f in [projects.registry_file(self.root)] if f])
+        if self.sessions[1] is None or self.sessions[0] != sig:
+            self.sessions = sig, cockpit.Sessions(queue.Placer(list(self.registry().values())))
+        return self.sessions[1]
+
+    def _read(self, endpoint: str, nid: str, got: dict, p, stores: list[Path], c: Cached, private: set[str]) -> bytes:
+        """One of brain.apireads' answers, its refusals said as this API's."""
+        from . import features, reads
+        if not os.path.isdir(p.root) or len(stores) < len(p.stores):
+            raise ApiError(404, f"{p.name} is not on this machine in full (its root or one of its stores is missing)",
+                           "not_here")
+        for name in apireads.PARAMS["/v1/features"]:
+            words(got, name, allowed=features.STATUSES if name == "status" else ())
+        last, toc, section = _limit(got, "last", "1"), flag(got, "toc"), (got.get("section") or [""])[0].strip()
+        if toc and section:
+            raise ApiError(400, "section or toc, not both")
+        made = {"/v1/status": lambda: apireads.status(p, self.root, c.memo),
+                "/v1/next": lambda: apireads.next_(p, self.root),
+                "/v1/milestones": lambda: apireads.milestones(p, self.root, c.memo),
+                "/v1/forecast": lambda: apireads.forecast(p),
+                "/v1/features": lambda: apireads.features(p, stores, got),
+                "/v1/journal": lambda: apireads.journal(p, last, private),
+                apireads.ADR: lambda: apireads.adr(p, stores, nid, private),
+                apireads.SPEC: lambda: apireads.spec(p, stores, nid, section, toc, private),
+                "/v1/cockpit": lambda: apireads.cockpit(p, self.root, c.memo, self._sessions())}
+        with reads.memoized(c.memo):
+            try:
+                data = made[endpoint]()
+            except apireads.Missing as exc:
+                raise ApiError(404, str(exc)) from None
+            except apireads.Withheld as exc:
+                raise ApiError(403, str(exc), "personal_sphere") from None
         return _dump(envelope(scopes.scrub(data, private), p.name, c.newest))
 
     def _all(self, endpoint: str, targets: list, states) -> bytes:

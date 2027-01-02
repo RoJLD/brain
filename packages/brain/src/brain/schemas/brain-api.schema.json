@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "brain/schemas/brain-api.schema.json",
   "title": "brain-api/v1, an answer of brain serve's read API",
-  "description": "The public contract of brain serve (brain.readapi; packages/brain/docs/serve.md): every answer is JSON, either an envelope (status 200) whose data is the command's own --json document for the same read (the server's own for health, projects and structure), or an error with its HTTP status. The paths it serves are $defs.paths. Read tolerantly: a key this schema does not name is allowed at every level and a reader ignores it; an endpoint or a key added is additive; a key removed or renamed, or a path's meaning changed, is a new id (brain-api/v2) served beside v1 for a transition. tests/fixtures/formats/brain-api/v1/ holds an envelope and an error.",
+  "description": "The public contract of brain serve (brain.readapi; packages/brain/docs/serve.md): every answer is JSON, either an envelope (status 200) whose data is the command's own --json document for the same read (the server's own for health, projects, structure and cockpit), or an error with its HTTP status. The paths it serves are $defs.paths. Read tolerantly: a key this schema does not name is allowed at every level and a reader ignores it; an endpoint or a key added is additive; a key removed or renamed, or a path's meaning changed, is a new id (brain-api/v2) served beside v1 for a transition. tests/fixtures/formats/brain-api/v1/ holds an envelope and an error.",
   "type": "object",
   "required": ["v"],
   "properties": {
@@ -10,7 +10,7 @@
     "generated_at": {"type": "string", "format": "date-time", "description": "When the answer was computed (UTC); a kept answer keeps its time, but for /v1/structure, stamped when it is asked."},
     "project": {"type": ["string", "null"], "description": "The registry id the read is of; null for a read of no project (health, projects) or of every one (all=1)."},
     "source_mtime": {"type": ["string", "null"], "format": "date-time", "description": "The newest modification time of the files the read depends on (UTC); null when it reads no project's files, and for /v1/structure."},
-    "data": {"description": "The read itself: the command's own --json document (brain items, item show, queue, decision pending), or the server's for health, projects and structure."},
+    "data": {"description": "The read itself: the command's own --json document (brain items, item show, queue, decision pending, status, next, features list, journal last, adr show, spec show), the cockpit's panel for milestones, a part of the saved forecast, or the server's for health, projects, structure and cockpit."},
     "redacted": {"type": "integer", "minimum": 1, "description": "Present only when the secret scan dropped lines from data: how many."},
     "error": {
       "type": "object",
@@ -29,7 +29,8 @@
   "$defs": {
     "paths": {
       "description": "The paths of brain-api/v1, each answered to GET and HEAD; {id} is a node id (no slash). Every path but /v1/health needs the machine's token.",
-      "enum": ["/v1/health", "/v1/projects", "/v1/items", "/v1/items/{id}", "/v1/queue", "/v1/decisions/pending", "/v1/structure"]
+      "enum": ["/v1/health", "/v1/projects", "/v1/items", "/v1/items/{id}", "/v1/queue", "/v1/decisions/pending", "/v1/structure",
+               "/v1/status", "/v1/next", "/v1/milestones", "/v1/forecast", "/v1/features", "/v1/journal", "/v1/adr/{id}", "/v1/specs/{id}", "/v1/cockpit"]
     },
     "envelope": {
       "description": "An answer with status 200.",
@@ -61,6 +62,33 @@
               "title": {"type": "string"},
               "personal": {"type": "boolean"}
             }
+          }
+        }
+      }
+    },
+    "milestones": {
+      "description": "data of /v1/milestones: the plan panel of brain tui --json for one project. trees holds the work by milestone and by wave, bands each row's dates of the last forecast, path the document of brain milestone path --json (its own v).",
+      "type": "object",
+      "required": ["project", "trees", "bands", "path"],
+      "properties": {"project": {"type": "string"}, "trees": {"type": "object"}, "bands": {"type": "object"}, "path": {"type": "object"}}
+    },
+    "cockpit": {
+      "description": "data of /v1/cockpit: one project's panels as counts and states; no probe is run, and a session has no title, folder or branch.",
+      "type": "object",
+      "required": ["cockpit", "scope", "read_at", "panels"],
+      "properties": {
+        "cockpit": {"enum": [1]},
+        "scope": {"type": "string", "description": "The project."},
+        "read_at": {"type": "string", "format": "date-time"},
+        "panels": {
+          "type": "object",
+          "required": ["queue", "alerts", "milestones", "frontier", "sessions"],
+          "properties": {
+            "queue": {"type": "object", "description": "The owner's queue by kind, and by band under bands."},
+            "alerts": {"type": "object", "description": "The open alerts: open, counts by level, alerts; what a probe measures is as the last pass left it."},
+            "milestones": {"type": "object", "description": "reached, and pending: each one's items and done."},
+            "frontier": {"type": "array", "description": "The items that can start, first the next one."},
+            "sessions": {"type": "object", "required": ["hours", "by_state", "rows"], "description": "The sessions written in the last hours: how many in each state, then each one's state and numbers."}
           }
         }
       }
