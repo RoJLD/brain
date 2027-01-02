@@ -18,7 +18,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
-from brain import apireads, cli, contracts, graph, ipcauth, ipchealth, msg, readapi, reads, schema
+from brain import apireads, cli, contracts, graph, ipcauth, ipchealth, msg, readapi, reads, schema, scopes
 
 FIXTURES = Path(__file__).parent / "fixtures" / "formats" / "brain-api" / "v1"
 SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"   # a key's shape, never a real one
@@ -707,7 +707,12 @@ def plan(brain, store):
         "- {id: feat-wing, type: Feature, status: have, title: Wing, props: {domain: flight, value: high}}\n"
         "- {id: feat-tail, type: Feature, status: planned, title: Tail, props: {domain: flight, value: low}}\n",
         encoding="utf-8")
-    (store / "edges" / "plan.yaml").write_text("- {from: wi-one, to: ms-x, type: part_of}\n"
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write("- {id: wave-1.1.0, type: Milestone, status: pending, title: Wave 1.1.0, props: {kind: wave, "
+                "release: 1.1.0}}\n- {id: wi-wave, type: WorkItem, status: todo, title: In the wave, props: {priority: "
+                "P2, estimate: 50k, where: src/a.py}}\n")
+    (store / "edges" / "plan.yaml").write_text("- {from: wi-wave, to: wave-1.1.0, type: part_of}\n"
+                                               "- {from: wi-one, to: ms-x, type: part_of}\n"
                                                "- {from: wi-two, to: adr-2026-10-30-x, type: decided_by}\n",
                                                encoding="utf-8")
     return brain
@@ -718,6 +723,30 @@ def _command(capsys, *argv):
     capsys.readouterr()
     cli.main(list(argv))
     return json.loads(capsys.readouterr().out)
+
+
+def _still(lots):
+    """A wave's lots without the moment's caps, nor the merges (not read by brain serve)."""
+    return {k: v for k, v in lots.items() if k not in ("caps", "merged", "slot")}
+
+
+def _data_valid(name, data):
+    """``data`` against the schema's own $defs."""
+    whole, errors = schema.load("brain-api"), []
+    schema._validate(data, whole["$defs"][name], whole, name, errors, [])
+    assert errors == []
+
+
+def _session(tmp_path, monkeypatch, folder, *todos):
+    """A transcript of a session in ``folder`` with a plan, under a temporary CLAUDE_CONFIG_DIR."""
+    f = tmp_path / "claude" / "projects" / "w-alpha" / "s-plan.jsonl"
+    f.parent.mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    f.write_text("".join(json.dumps(r) + "\n" for r in (
+        {"type": "user", "cwd": str(folder), "gitBranch": "claude/x", "message": {"content": "go"}},
+        {"type": "assistant", "message": {"model": "claude-opus-5-5", "content": [
+            {"type": "tool_use", "id": "toolu_1", "name": "TodoWrite", "input": {"todos": [
+                {"content": c, "status": state} for c, state in todos]}}]}})), encoding="utf-8")
 
 
 @pytest.mark.parametrize("path, argv", [
@@ -740,7 +769,9 @@ def test_a_document_is_its_commands(plan, httpd, capsys, path, argv):
 def test_next_is_the_commands_but_for_what_it_says_it_did_not_read(plan, httpd, capsys):
     got, said = _get(httpd, "/v1/next")[1]["data"], _command(capsys, "next", "--json")
     assert set(got) == set(said)
-    left = {*apireads.UNREAD, "ageing", "claims"}
+    left = {*apireads.UNREAD, "ageing", "claims", "lots"}
+    assert got["current"]["id"] == "wave-1.1.0"
+    assert _still(got["lots"]) == _still(said["lots"]) and got["lots"]["rounds"]
     assert {k: v for k, v in got.items() if k not in left} == {k: v for k, v in said.items() if k not in left}
     assert all(got[k] is None for k in apireads.UNREAD) and got["ageing"]["skipped"] == apireads.NOT_READ
 
@@ -758,12 +789,15 @@ def test_status_is_the_quick_status_and_writes_no_quota(plan, httpd, capsys):
     got = _get(httpd, "/v1/status")[1]["data"]
     assert not quota.status_file().exists()
     said = _command(capsys, "status", "--quick", "--json")
-    assert set(got) == set(said) and got["projects"] == said["projects"]
+    assert set(got) == set(said)
+    assert [{**p, "alerts": None} for p in got["projects"]] == [{**p, "alerts": None} for p in said["projects"]]
+    assert got["projects"][0]["alerts"]["open"] == said["projects"][0]["alerts"]["open"]
 
 
 def test_the_milestones_are_the_path_and_the_tree(plan, httpd, capsys):
     status, doc, _ = _get(httpd, "/v1/milestones")
-    assert status == 200 and {"trees", "bands", "path"} <= set(doc["data"])
+    assert status == 200
+    _data_valid("milestones", doc["data"])
     assert doc["data"]["path"] == _command(capsys, "milestone", "path", "--json")
     assert "ms-x" in json.dumps(doc["data"]["trees"])
 
@@ -774,7 +808,8 @@ def test_the_forecast_is_the_one_saved_without_its_long_parts(plan, httpd):
     forecast.save({"project": "alpha", "as_of": "2026-10-30T08:00:00Z", "milestones": [{"id": "ms-x"}],
                    "items": [{"id": "wi-one"}], "past": {"wi-two": {}}, "inputs": {"a": "b"}})
     data = _get(httpd, "/v1/forecast")[1]["data"]   # a forecast saved since is seen at once
-    assert data == {"project": "alpha", "as_of": "2026-10-30T08:00:00Z", "milestones": [{"id": "ms-x"}]}
+    assert data == {"project": "alpha", "as_of": "2026-10-30T08:00:00Z", "milestones": [{"id": "ms-x"}],
+                    "left_out": ["items", "past", "inputs"]}
 
 
 def test_the_cockpit_gives_states_and_no_session_title(plan, httpd, monkeypatch):
@@ -788,7 +823,8 @@ def test_the_cockpit_gives_states_and_no_session_title(plan, httpd, monkeypatch)
     panels = doc["data"]["panels"]
     assert panels["sessions"]["by_state"]["asking"] == 1 and panels["sessions"]["rows"][0]["session_id"] == "s1"
     assert "rivate" not in json.dumps(doc) and "/work/alpha" not in json.dumps(panels["sessions"])
-    assert [r["id"] for r in panels["frontier"]] == ["wi-one"] and panels["milestones"]["pending"][0]["items"] == 1
+    _data_valid("cockpit", doc["data"])
+    assert [r["id"] for r in panels["frontier"]] == ["wi-one", "wi-wave"] and panels["milestones"]["pending"][0]["items"] == 1
 
 
 def test_an_unwatched_source_is_read_again_after_a_while(plan, httpd, monkeypatch):
@@ -849,14 +885,181 @@ def test_the_new_paths_refuse_what_they_do_not_take(plan, httpd, path):
     assert _get(httpd, path)[0] == 400
 
 
-def test_no_new_path_reaches_the_network_or_starts_a_brain_command(plan, httpd, monkeypatch):
-    """Git alone is run, for a read on this machine."""
+def test_no_new_path_reaches_the_network_or_starts_a_brain_command(plan, httpd, monkeypatch, tmp_path, make_repo):
+    """Git alone is run, for a read on this machine, and no socket leaves the loopback."""
+    motor = make_repo("motor", {"a": "1\n"})
+    subprocess.run(["git", "-C", str(motor), "tag", "v0.1.0"], check=True)
+    f = plan / "config.json"
+    f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")),
+                             "engine": {"repo": "acme/motor", "pin": "v0.1.0", "clone": str(motor)}}), encoding="utf-8")
+    _session(tmp_path, monkeypatch, plan, ("Fly", "in_progress"))
     ran, real = [], subprocess.Popen.__init__
     monkeypatch.setattr(subprocess.Popen, "__init__", lambda self, args, *a, **kw: ran.append(args) or real(self, args, *a, **kw))
+    reached, connect = [], socket.socket.connect
+
+    def loopback(self, address):
+        if self.family in (socket.AF_INET, socket.AF_INET6) and address[0] not in ("127.0.0.1", "::1"):
+            reached.append(address)
+            raise OSError("refused by the test")
+        return connect(self, address)
+    monkeypatch.setattr(socket.socket, "connect", loopback)
     for path in NEW:
         assert _get(httpd, path)[0] == 200, path
     words = [[str(w) for w in args] for args in ran]
+    assert words and not reached
     assert all(Path(w[0]).stem == "git" and not {"fetch", "pull", "push", "ls-remote", "clone"} & set(w) for w in words)
+
+
+@pytest.mark.parametrize("form", ["{}", "`{}`", "({}).", "claude/{}", "life:{}", "wi-one/{}", "https://x.test/a/{}",
+                                  "{}/notes", "_{}_", "{}_b", "@{}", "x={};", "{}-", "- {}:", "{}\\n"])
+def test_a_personal_id_is_seen_however_it_is_glued(plan, httpd, form):
+    said = form.format(LIFE_ITEM)
+    _to_owner(plan, {"subject": f"About {said}"}, {"subject": "Which runner?", "item": "wi-one"})
+    for name, add in (("journal.md", f"\n## 2026-10-31 — Third\n\nOn {said} now\n"),
+                      ("decisions.md", f"\n## 2026-10-31 — Y (ADR)\n\nOn {said} now\n")):
+        f = plan / "notes" / name
+        f.write_text(f.read_text(encoding="utf-8") + add, encoding="utf-8")
+    (plan / "docs" / "x.md").write_text(f"# Spec X\n\nOn {said.upper()} now\n", encoding="utf-8")
+    status, doc, _ = _get(httpd, "/v1/journal?last=2")
+    assert status == 200 and [e["title"] for e in doc["data"]] == ["Second"] and doc["withheld"] == 1
+    _valid(doc)
+    assert [_get(httpd, p)[0] for p in ("/v1/adr/adr-2026-10-31-y", "/v1/specs/spec-x")] == [403, 403]
+    assert LIFE_ITEM not in json.dumps(_get(httpd, "/v1/queue")[1])
+
+
+def test_an_id_within_another_is_not_the_personal_one():
+    ids = scopes.Ids({LIFE_ITEM, "doc:life:notes/plan.md"})
+    for text in (f"{LIFE_ITEM}-b", f"x-{LIFE_ITEM}", f"{LIFE_ITEM}2", f"é{LIFE_ITEM}", "", "notes/plan.md"):
+        assert not ids.named_in(text), text
+    assert ids.named_in("see (doc:life:notes/plan.md).") and not scopes.Ids().named_in(LIFE_ITEM)
+
+
+def test_the_alerts_are_counted_and_name_nothing(plan, httpd, monkeypatch):
+    from brain import alerts
+    found = [alerts.Alert("alpha", f"child:{i}", "warn", "child", f"The {LIFE_TITLE} session", f"stalled on {LIFE_ITEM}")
+             for i in range(2)]
+    monkeypatch.setattr(alerts, "read_project", lambda *a, **kw: (found, {"branch": "claude/private-word"}))
+    for path in ("/v1/status", "/v1/cockpit"):
+        status, doc, _ = _get(httpd, path)
+        got = doc["data"]["projects"][0]["alerts"] if path == "/v1/status" else doc["data"]["panels"]["alerts"]
+        assert status == 200 and got["alerts"] == [{"level": "warn", "source": "child", "count": 2}], path
+        assert got["open"] == 2 and got["unread"] == ["branch"]
+        assert not [w for w in (LIFE_ITEM, LIFE_TITLE, "private-word") if w in json.dumps(doc)], path
+
+
+def test_a_sessions_plan_is_given_in_numbers(plan, httpd, tmp_path, monkeypatch):
+    _session(tmp_path, monkeypatch, plan, (f"Call the clinic about {LIFE_ITEM}", "in_progress"), ("Rest", "pending"))
+    status, doc, _ = _get(httpd, "/v1/cockpit")
+    row, = doc["data"]["panels"]["sessions"]["rows"]
+    assert status == 200 and row["plan"] == {"step": 1, "total": 2, "done": 0} and "step" not in row
+    assert "clinic" not in json.dumps(doc) and LIFE_ITEM not in json.dumps(doc)
+
+
+@pytest.mark.parametrize("lost", ["a broken file", "the folder"])
+def test_no_text_is_served_while_the_personal_ids_are_not_all_known(plan, httpd, lost):
+    (plan / "docs" / "x.md").write_text(f"# Spec X\n\n{LIFE_ITEM}\n", encoding="utf-8")
+    texts = ("/v1/specs/spec-x", "/v1/journal", "/v1/adr/adr-2026-10-30-x")
+    assert [_get(httpd, p)[0] for p in texts] == [403, 200, 200]
+    life = plan.parent / "life"
+    if lost == "the folder":
+        life.rename(plan.parent / "life-moved")
+    else:
+        (life / "notes" / "graph" / "nodes" / "work.yaml").write_text("- {id: wi-half, title: [\n", encoding="utf-8")
+    for path in texts:
+        status, doc, _ = _get(httpd, path)
+        assert status == 500 and doc["error"]["code"] == "read_failed" and LIFE_ITEM not in json.dumps(doc), path
+    assert _get(httpd, "/v1/features")[0] == 200
+
+
+@pytest.mark.parametrize("cls, kept", [("sealed", True), ("confidential", True), ("private", False), ("seald", True)])
+def test_a_file_is_served_by_its_own_class(plan, httpd, cls, kept):
+    f = plan / "config.json"
+    f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "classes": {"stores": {
+        "kept": {"class": cls, "paths": ["docs/**", "notes/journal.md", "notes/decisions.md"]},
+        "repo": {"class": "private", "paths": ["**"]}}}}), encoding="utf-8")
+    for path in ("/v1/specs/spec-x", "/v1/specs/spec-x?toc=1", "/v1/journal", "/v1/adr/adr-2026-10-30-x", "/v1/adr/wi-two"):
+        status, doc, _ = _get(httpd, path)
+        assert status == (403 if kept else 200), path
+        assert not kept or "fly" not in json.dumps(doc), path
+
+
+def test_a_file_under_a_nested_personal_project_is_kept_back(plan, httpd, store):
+    inner = plan / "inner"
+    shutil.copytree(plan.parent / "life" / "notes", inner / "notes")
+    (inner / "plan.md").write_text("# Its own\n\nA word.\n", encoding="utf-8")
+    with (plan / "projects.yaml").open("a", encoding="utf-8") as f:
+        f.write("inner: {root: inner, parent: personal}\n")
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write("- {id: spec-in, type: Spec, status: active, title: In, anchor: inner/plan.md}\n")
+    status, doc, _ = _get(httpd, "/v1/specs/spec-in")
+    assert status == 403 and "A word" not in json.dumps(doc)
+    assert _get(httpd, "/v1/specs/spec-x")[0] == 200
+
+
+def test_a_backlog_held_by_a_personal_project_is_not_planned_here(plan, httpd):
+    (plan.parent / "guest").mkdir()
+    with (plan / "projects.yaml").open("a", encoding="utf-8") as f:
+        f.write("guest: {root: ../guest, backlog: {in: vault, where: {repo: guest}}}\n")
+    nodes = plan.parent / "vault" / "notes" / "graph" / "nodes" / "work.yaml"
+    nodes.write_text(nodes.read_text(encoding="utf-8") + "- {id: wave-9, type: Milestone, status: pending, title: "
+                     "The vault's wave, props: {kind: wave, release: 9.0.0}}\n", encoding="utf-8")
+    status, doc, _ = _get(httpd, "/v1/next?project=guest")
+    assert status in (403, 404) and "wave" not in json.dumps(doc)
+    from brain import projects
+    with pytest.raises(apireads.Withheld):
+        apireads.next_(projects.load(plan)["guest"], plan, scopes.load(plan))
+
+
+def test_a_decision_left_out_is_counted_its_title_too(plan, httpd, store):
+    (store / "nodes" / "_generated_decisions.yaml").write_text(
+        "- {id: adr-2026-10-30-x, type: ADR, title: X, status: active}\n"
+        f"- {{id: adr-2026-10-31-y, type: ADR, title: After {LIFE_ITEM}, status: active}}\n", encoding="utf-8")
+    with (store / "edges" / "plan.yaml").open("a", encoding="utf-8") as f:
+        f.write("- {from: wi-two, to: adr-2026-10-31-y, type: decided_by}\n"
+                "- {from: spec-x, to: adr-2026-10-31-y, type: decided_by}\n")
+    status, doc, _ = _get(httpd, "/v1/adr/wi-two")
+    assert status == 200 and [e["id"] for e in doc["data"]["adrs"]] == ["adr-2026-10-30-x"] and doc["withheld"] == 1
+    assert _get(httpd, "/v1/adr/spec-x")[0] == 403
+    status, doc, _ = _get(httpd, "/v1/adr/wi-one")   # specified by spec-x: it inherits the decision
+    assert status == 200 and doc["data"]["inherited"] == [] and doc["withheld"] == 1 and LIFE_ITEM not in json.dumps(doc)
+
+
+def test_the_counts_of_the_queue_are_those_of_the_queue_served(plan, httpd):
+    _to_owner(plan, {"subject": f"About {LIFE_ITEM}", "item": "wi-one"}, {"subject": "Which runner?", "item": "wi-one"})
+    counts = _get(httpd, "/v1/queue")[1]["data"]["counts"]
+    for got in (_get(httpd, "/v1/cockpit")[1]["data"]["panels"]["queue"],
+                _get(httpd, "/v1/status")[1]["data"]["projects"][0]["decisions"]["queue"]):
+        assert {k: v for k, v in got.items() if k != "bands"} == counts
+
+
+def test_the_quota_names_no_item(plan, httpd):
+    from brain import quota
+    quota.save_status({"line": "week 10 %", "live": {"items": ["wi-other"]}, "queue": {"first": ["wi-other"]}})
+    got = _get(httpd, "/v1/status")[1]["data"]["quota"]
+    assert got["line"] == "week 10 %" and "wi-other" not in json.dumps(got)
+
+
+def test_a_store_that_does_not_load_is_no_missing_decision(plan, httpd, store):
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write("- {id: odd, type: Unheard, status: todo, title: Odd}\n")
+    status, doc, _ = _get(httpd, "/v1/adr/wi-two")
+    assert status == 500 and doc["error"]["code"] == "read_failed"
+
+
+def test_a_features_domain_is_any_text(plan, httpd, store):
+    with (store / "nodes" / "features.yaml").open("a", encoding="utf-8") as f:
+        f.write("- {id: feat-x, type: Feature, status: have, title: X, props: {domain: machine santé/b, value: low}}\n")
+    status, doc, _ = _get(httpd, "/v1/features?domain=" + quote("machine santé/b"))
+    assert status == 200 and [r["id"] for r in doc["data"]] == ["feat-x"]
+
+
+def test_a_spec_is_never_made_for_no_one(plan, httpd, monkeypatch):
+    made, real = [], apireads.spec
+    monkeypatch.setattr(apireads, "spec", lambda *a: made.append(1) or real(*a))
+    assert _get(httpd, "/v1/specs/spec-x")[0] == 200
+    _touch(plan / "docs" / "x.md")
+    httpd.reader.watch_once()
+    assert len(made) == 1
 
 
 def test_a_project_missing_in_part_is_not_answered_as_whole(plan, httpd, brain):

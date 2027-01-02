@@ -4,7 +4,7 @@
 A read through the ``brain`` command starts a process and loads the graph each time (6 to 42 s on a loaded machine);
 this server loads each project's graph once, keeps its answers, and reads them again when the project's files change
 (a watch of their sizes and modification times, every ``--watch`` seconds, as the cockpit's). It answers GET and HEAD
-only, with JSON; no endpoint runs a command, writes a file or answers a question.
+only, with JSON; no endpoint runs a command, writes a record or answers a question.
 
 **Endpoints** (:data:`PATHS`), each per project (``?project=<id>`` of the registry; default: the project the server
 runs in):
@@ -23,7 +23,8 @@ runs in):
 
 **The envelope**: ``{v: "brain-api/v1", generated_at, project, source_mtime, data}``, ``data`` the command's own
 ``--json`` document for the same read, or the server's own for health, projects, structure and cockpit (``project`` null
-for a read of no project or of all of them; ``redacted``, when present, the count of lines the secret scan dropped). **An
+for a read of no project or of all of them; ``redacted``, when present, the count of lines the secret scan dropped;
+``withheld``, when present, the count of entries and texts left out for the personal sphere or their class). **An
 error**: ``{v, error: {status, code, message}}`` with the HTTP status. A reader ignores a key it does not know; an
 endpoint or a key added is additive, a key removed or renamed is a ``brain-api/v2`` served beside v1
 (schemas/brain-api.schema.json, the contract ``brain-api`` of brain.contracts).
@@ -106,13 +107,17 @@ def iso(ts: float | None = None) -> str:
     return datetime.fromtimestamp(time.time() if ts is None else ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def envelope(data, project: str | None, source_mtime: float | None, generated_at: str | None = None) -> dict:
-    """An answer of brain-api/v1: ``data`` passed through the secret scan, ``redacted`` its dropped lines, if any."""
+def envelope(data, project: str | None, source_mtime: float | None, generated_at: str | None = None,
+             withheld: int = 0) -> dict:
+    """An answer of brain-api/v1: ``data`` passed through the secret scan, ``redacted`` its dropped lines, if any;
+    ``withheld``: the entries and the texts left out of it, if any (brain.apireads.Shown)."""
     data, dropped = secretscan.clean(data)
     out = {"v": API, "generated_at": generated_at or iso(), "project": project,
            "source_mtime": None if source_mtime is None else iso(source_mtime), "data": data}
     if dropped:
         out["redacted"] = dropped
+    if withheld:
+        out["withheld"] = withheld
     return out
 
 
@@ -364,7 +369,7 @@ class Reader:
         return Inputs([s for stores in held.values() for s in stores],
                       frozenset(s for n, stores in held.items() if seen.personal(n) for s in stores), files)
 
-    def private_ids(self) -> set[str]:
+    def private_ids(self) -> scopes.Ids:
         """The ids the stores of the personal sphere's projects hold: never in an answer, even as another store's
         foreign node (a cross-store edge) or an alias (FE-3)."""
         return scopes.personal_ids({n: whole(q) for n, q in self.registry().items()}, self.tree())
@@ -452,6 +457,8 @@ class Reader:
             if hit is not None:
                 return hit
             body = make()
+        if apireads.FRESH.get(key[0]) == 0:   # read at each request: never kept, never made before anyone asks
+            return body
         with self.state_lock:
             holder = self._holder(owner, states)
             if owner == "*":
@@ -538,26 +545,28 @@ class Reader:
             self.sessions = sig, cockpit.Sessions(queue.Placer(list(self.registry().values())))
         return self.sessions[1]
 
-    def _read(self, endpoint: str, nid: str, got: dict, p, stores: list[Path], c: Cached, private: set[str]) -> bytes:
+    def _read(self, endpoint: str, nid: str, got: dict, p, stores: list[Path], c: Cached, private: scopes.Ids) -> bytes:
         """One of brain.apireads' answers, its refusals said as this API's."""
-        from . import features, reads
+        from . import config, features, projects, reads
         if not os.path.isdir(p.root) or len(stores) < len(p.stores):
             raise ApiError(404, f"{p.name} is not on this machine in full (its root or one of its stores is missing)",
                            "not_here")
-        for name in apireads.PARAMS["/v1/features"]:
-            words(got, name, allowed=features.STATUSES if name == "status" else ())
+        for name, allowed in (("status", features.STATUSES), ("value", features.VALUES)):   # the others are free text
+            words(got, name, allowed=allowed)
+        shown = apireads.Shown(private, self.tree(), config.load(self.root),
+                               [(q.root.resolve(), q.name) for q in projects.guarded(self.root)])
         last, toc, section = _limit(got, "last", "1"), flag(got, "toc"), (got.get("section") or [""])[0].strip()
         if toc and section:
             raise ApiError(400, "section or toc, not both")
-        made = {"/v1/status": lambda: apireads.status(p, self.root, c.memo),
-                "/v1/next": lambda: apireads.next_(p, self.root),
+        made = {"/v1/status": lambda: apireads.status(p, self.root, c.memo, private),
+                "/v1/next": lambda: apireads.next_(p, self.root, shown.tree),
                 "/v1/milestones": lambda: apireads.milestones(p, self.root, c.memo),
                 "/v1/forecast": lambda: apireads.forecast(p),
                 "/v1/features": lambda: apireads.features(p, stores, got),
-                "/v1/journal": lambda: apireads.journal(p, last, private),
-                apireads.ADR: lambda: apireads.adr(p, stores, nid, private),
-                apireads.SPEC: lambda: apireads.spec(p, stores, nid, section, toc, private),
-                "/v1/cockpit": lambda: apireads.cockpit(p, self.root, c.memo, self._sessions())}
+                "/v1/journal": lambda: apireads.journal(p, last, shown),
+                apireads.ADR: lambda: apireads.adr(p, stores, nid, shown),
+                apireads.SPEC: lambda: apireads.spec(p, stores, nid, section, toc, shown),
+                "/v1/cockpit": lambda: apireads.cockpit(p, self.root, c.memo, self._sessions(), private)}
         with reads.memoized(c.memo):
             try:
                 data = made[endpoint]()
@@ -565,7 +574,10 @@ class Reader:
                 raise ApiError(404, str(exc)) from None
             except apireads.Withheld as exc:
                 raise ApiError(403, str(exc), "personal_sphere") from None
-        return _dump(envelope(scopes.scrub(data, private), p.name, c.newest))
+            except reads.ReadError as exc:
+                raise ApiError(500, str(exc), "read_failed") from None
+        data = shown.clean(scopes.scrub(data, private))
+        return _dump(envelope(data, p.name, c.newest, withheld=shown.withheld))
 
     def _all(self, endpoint: str, targets: list, states) -> bytes:
         from . import decisions, queue

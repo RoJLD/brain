@@ -12,6 +12,7 @@
     "source_mtime": {"type": ["string", "null"], "format": "date-time", "description": "The newest modification time of the files the read depends on (UTC); null when it reads no project's files, and for /v1/structure."},
     "data": {"description": "The read itself: the command's own --json document (brain items, item show, queue, decision pending, status, next, features list, journal last, adr show, spec show), the cockpit's panel for milestones, a part of the saved forecast, or the server's for health, projects, structure and cockpit."},
     "redacted": {"type": "integer", "minimum": 1, "description": "Present only when the secret scan dropped lines from data: how many."},
+    "withheld": {"type": "integer", "minimum": 1, "description": "Present only when entries or texts were left out of data, for the personal sphere or their class: how many."},
     "error": {
       "type": "object",
       "required": ["status", "code", "message"],
@@ -85,10 +86,10 @@
           "required": ["queue", "alerts", "milestones", "frontier", "sessions"],
           "properties": {
             "queue": {"type": "object", "description": "The owner's queue by kind, and by band under bands."},
-            "alerts": {"type": "object", "description": "The open alerts: open, counts by level, alerts; what a probe measures is as the last pass left it."},
+            "alerts": {"type": "object", "description": "The open alerts: open, counts by level, alerts (each level and source with its count, no subject nor message); what a probe measures is as the last pass left it."},
             "milestones": {"type": "object", "description": "reached, and pending: each one's items and done."},
             "frontier": {"type": "array", "description": "The items that can start, first the next one."},
-            "sessions": {"type": "object", "required": ["hours", "by_state", "rows"], "description": "The sessions written in the last hours: how many in each state, then each one's state and numbers."}
+            "sessions": {"type": "object", "required": ["hours", "by_state", "rows"], "description": "The sessions written in the last hours: how many in each state, then each one's state and numbers, its plan's step, total and done among them."}
           }
         }
       }

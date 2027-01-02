@@ -763,7 +763,6 @@ class Placer:
         return next((name for root, name in self.roots if c == root), "")
 
 
-NODE_WORD = re.compile(r"[\w@][\w@.:/-]*")   # what a node's id looks like in a sentence
 MSG_PREFIX = "msg-"   # a message to the owner's entry: msg-<the message's id> (brain.msg, wi-brain-msg-owner-queue)
 LAUNCH_PREFIX = "launch-"   # a gesture the last brain launch --apply left on this machine: launch-<step> (brain.launch)
 
@@ -812,7 +811,9 @@ def _names_hidden(h: dict, hidden: set[str] | frozenset[str]) -> bool:
     if not hidden:
         return False
     texts = [str(h.get(k) or "") for k in ("item", "thread", "thread_from", "subject")] + [_message_thread(h)]
-    return any(w in hidden or w.rstrip(".:-/") in hidden for t in texts for w in (t, *NODE_WORD.findall(t)))
+    from . import scopes
+    ids = scopes.Ids.of(hidden)
+    return any(ids.named_in(t) for t in texts)
 
 
 def _message_cfg() -> dict | None:

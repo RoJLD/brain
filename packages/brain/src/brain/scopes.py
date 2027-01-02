@@ -839,11 +839,65 @@ def known(tree: Tree | None, names) -> str:
     return ", ".join([*told, *rest]) or "none"
 
 
-def personal_ids(reg: dict, tree: Tree) -> set[str]:
+TOKEN = re.compile(r"(?:[^\W_]|-)+")   # letters, digits and hyphens: any other character ends an id in a text
+
+
+class Ids(frozenset):
+    """Nodes' ids, and whether a text names one (:meth:`named_in`). ``unread``: the projects whose ids could not all
+    be read, so that a text these ids do not match may still name one of theirs."""
+
+    def __new__(cls, ids=(), unread=()):
+        self = super().__new__(cls, ids)
+        self.unread, self._by_token = tuple(unread), None
+        return self
+
+    @classmethod
+    def of(cls, ids) -> Ids:
+        return ids if isinstance(ids, cls) else cls(ids)
+
+    def _index(self) -> dict[str, list]:
+        """{the first token of an id: the patterns of the ids that start so}: a text is cut into tokens once, whatever
+        the number of ids."""
+        if self._by_token is None:
+            out: dict[str, list] = {}
+            for nid in map(str.casefold, self):
+                words = [w.strip("-") for w in TOKEN.findall(nid)]
+                rx = re.compile(r"(?<![^\W_])(?<![^\W_]-)" + re.escape(nid) + r"(?!-*[^\W_])")
+                out.setdefault(next((w for w in words if w), ""), []).append(rx)
+            self._by_token = out
+        return self._by_token
+
+    def named_in(self, text: str) -> bool:
+        """Whether ``text`` holds one of the ids, whatever its case, with no letter, digit or hyphen that would make it
+        another id on either side: in a branch, a URL, between underscores or quotes."""
+        if not self or not text:
+            return False
+        text, index = text.casefold(), self._index()
+        words = {w.strip("-") for w in TOKEN.findall(text)} | {""}
+        return any(rx.search(text) for w in words & index.keys() for rx in index[w])
+
+
+def personal_ids(reg: dict, tree: Tree) -> Ids:
     """The ids the stores of the personal sphere's projects (``reg``: the registry's) hold: never in an answer, even
-    as another store's foreign node (a cross-store edge) or an alias."""
-    from . import crossstore
-    return {nid for n, p in reg.items() if personal(tree, n) for s in p.stores for nid in crossstore._ids(s)}
+    as another store's foreign node (a cross-store edge) or an alias. Its ``unread``: the projects with a root or a
+    store that is not on this machine, or a file that does not read; what does read is still given."""
+    ids, unread = set(), []
+    for name, p in reg.items():
+        if not personal(tree, name):
+            continue
+        whole = os.path.isdir(p.root)
+        for s in p.stores:
+            whole &= os.path.isdir(s / "nodes")
+            for f in graph.listing(s / "nodes", "*.yaml"):
+                try:
+                    data = graph.load_yaml_file(f)
+                except (graph._yaml().YAMLError, OSError, ValueError):
+                    data = False
+                whole &= data is None or isinstance(data, list)
+                ids.update(str(n["id"]) for n in data or [] if isinstance(n, dict) and n.get("id"))
+        if not whole:
+            unread.append(name)
+    return Ids(ids, unread)
 
 
 @dataclass(frozen=True)
@@ -880,7 +934,7 @@ def _names(value, ids: set[str]) -> bool:
     return isinstance(value, dict) and any(isinstance(v, str) and v in ids for v in value.values())
 
 
-def scrub(obj, ids: set[str]):
+def scrub(obj, ids: set[str] | frozenset[str]):
     """``obj`` without what names a node of ``ids``: a list loses such an element, a mapping such a value (None in its
     place) or key, at every depth. The personal sphere's nodes reach a graph as another store's foreign nodes."""
     if not ids:
