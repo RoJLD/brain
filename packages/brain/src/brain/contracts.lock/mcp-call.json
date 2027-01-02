@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/mcp-call.schema.json",
+ "v": 1,
+ "where": "<BRAIN_HOME>/ledger/mcp-calls-<yyyy-mm>.jsonl (brain.actor)"
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/mcp-call.schema.json",
+  "title": "A line of the MCP calls ledger: one tool call a client made to the Brain's MCP server",
+  "description": "One line of $BRAIN_HOME/ledger/mcp-calls-<yyyy-mm>.jsonl (brain.actor; wi-brain-agent-attribution), by the month of 'at', written by brain mcp serve for every tool call, refused ones included, so that the agents whose transcripts the Brain cannot read are at least counted. Metadata only: no line holds an argument or an answer. A key this schema does not name is allowed and a reader ignores it, so an additive key keeps v; a rename, a removal or a retype bumps v (a reader skips a line of another v). tests/fixtures/formats/mcp-call/v1/ holds an older and a newer line.",
+  "type": "object",
+  "required": ["v", "at", "actor", "tool", "kind", "failed"],
+  "properties": {
+    "v": {"const": 1, "description": "The line's version (brain.actor.V)."},
+    "at": {"type": "string", "format": "date-time", "description": "UTC: when the call ended."},
+    "actor": {
+      "type": "object",
+      "required": ["agent", "client", "known_by"],
+      "description": "Who called, as an action record's actor (ar.schema.json).",
+      "properties": {
+        "agent": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 40},
+        "client": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 40, "description": "The name the client gave at initialize, as an id; unknown when it gave none."},
+        "version": {"type": "string", "maxLength": 40},
+        "known_by": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 40, "description": "declared: the client said so."}
+      }
+    },
+    "tool": {"type": "string", "minLength": 1, "maxLength": 100, "description": "The tool's name, one the server serves."},
+    "kind": {"type": "string", "minLength": 1, "maxLength": 20, "description": "read or write, as the server declares the tool."},
+    "failed": {"type": "boolean", "description": "The client got an error: wrong arguments, a guard's refusal, a command that failed."}
+  }
+}

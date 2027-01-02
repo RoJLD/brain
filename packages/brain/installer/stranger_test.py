@@ -676,6 +676,8 @@ def upgrade(work: Path, env: dict, scripts: Path, prev: tuple[str, str], head: t
     # the acks ledger (brain.acks): the hooks' lines on the messages between sessions; an engine before it never
     # reads it
     shutil.copyfile(fixture("ack", "older"), home / ".brain" / "ledger" / "acks-2026-11.jsonl")
+    # the MCP calls ledger (brain.actor): the server's lines on its clients' calls; an engine before it never reads it
+    shutil.copyfile(fixture("mcp-call", "older"), home / ".brain" / "ledger" / "mcp-calls-2027-01.jsonl")
     (root / "standards").mkdir(exist_ok=True)   # a local standards catalog (brain.standards): opt-in too
     shutil.copyfile(fixture("standards", "older"), root / "standards" / "local.yaml")
     # the brain's loops (brain.loops): written by hand; an engine before it never reads it, HEAD's sync renders its
