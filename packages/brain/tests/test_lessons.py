@@ -691,3 +691,12 @@ def test_an_optional_step_of_a_procedure_says_it_never_stops_it():
                 step = section.split(".", 1)[0]
                 assert not stops or f"(step {step}) never stops the close" in " ".join(opening.split()), step
     assert optional >= 2   # the retro and the cost review of close-item
+
+
+def test_the_settle_command_says_the_status_or_why_not(lstore, capsys):
+    _lesson(lstore)
+    args = ["--root", str(lstore.parents[1]), "lesson", "settle", "les-demo-merge-stale-main"]
+    assert cli.main([*args, "enforced", "--pr", "acme #190"]) == 1
+    assert "what checks it" in capsys.readouterr().err
+    assert cli.main([*args, "enforced", "--by", "hook-guards"]) == 0
+    assert "settle: les-demo-merge-stale-main [enforced] seen 1;" in capsys.readouterr().out
