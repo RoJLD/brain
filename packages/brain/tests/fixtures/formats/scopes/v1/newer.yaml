@@ -1,0 +1,6 @@
+# scopes.yaml with a newer brain's additive keys: one of the file, one of a container.
+v: 1
+colours: {pro: blue}
+scopes:
+  pro: {type: sphere, title: Professional, emblem: owl}
+  acme: {type: company, title: ACME SA, parent: pro, classes: {floor: confidential}}

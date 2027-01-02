@@ -148,8 +148,9 @@ KEYS = {
                        "cadence; brain schedule list shows them and flags a task below its floor (brain.schedview)",
     "shared_ids": "ids its stores may share with another store, {id: reason of 15 characters or more}; any other id "
                   "found in two stores fails brain check --all",
-    "usage": "the usage governor's caps for this project, {sessions: N, brainstorms: N}: lower than config.json "
-             "usage.guard's, never higher (brain.governor)",
+    "usage": "the usage governor's caps for this project, {sessions: N, brainstorms: N, warn: PCT, critical: PCT}: "
+             "lower than config.json usage.guard's, never higher (brain.governor); with scopes.yaml at v: 2, for the "
+             "projects under it too (brain.inherit)",
     "plugin": "its command plugin, whose subcommands brain <project> ... runs: an entry point name of the group "
               "brain.plugins, or module:attr (brain.plugins)",
     "tenant": "makes the entry a tenant mount: another brain, opaque, that no command reads into; {export: where the "
@@ -1192,7 +1193,9 @@ def check(root: Path | None = None) -> list[str]:
         if is_knowledge(entry):
             errors += _check_knowledge(where, entry)
             continue
-        unknown = sorted(set(map(str, entry)) - set(KEYS))
+        from . import inherit   # here: it reads this module
+        errors += inherit.project_errors(where, entry)
+        unknown = sorted(set(map(str, entry)) - set(KEYS) - inherit.NODE_SETTINGS)
         if unknown:   # read mode: a newer brain's key, noted and kept; strict (CI): an error
             errors += schema.tolerate(f"{where}: unknown key(s) {', '.join(unknown)} (brain projects --keys lists them)")
         errors += _software_errors(where, entry)
@@ -1250,6 +1253,8 @@ def check(root: Path | None = None) -> list[str]:
         if p.formats is not None or p.migrations is not None:   # its repos known: their names, then its checkouts
             errors += formats.check_project(f"project {p.name}", {"formats": p.formats, "migrations": p.migrations},
                                             {r.name: r.path for r in repos}, repos[0].name if repos else "")
+    from . import inherit
+    errors += inherit.entry_gate_errors(root, raw(root))
     return errors + list(view_clashes(holders(root)).values())
 
 

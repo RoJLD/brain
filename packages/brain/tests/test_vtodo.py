@@ -1032,7 +1032,8 @@ def test_a_floor_written_where_nothing_reads_it_refuses(brain, capsys, monkeypat
     monkeypatch.setenv("BRAIN_STRICT", strict)
     _swap(brain / "lab" / name, old, new)
     code, out, err = _run(capsys, "--ics", "-", "--all")
-    assert code == 1 and out == "" and "hold 1 error(s)" in err and "cannot be told" in err
+    errors = 2 if new.startswith("rules") else 1   # rules is itself refused on a container: it was never read
+    assert code == 1 and out == "" and f"hold {errors} error(s)" in err and "cannot be told" in err
 
 
 @pytest.mark.parametrize("strict", ["0", "1"])

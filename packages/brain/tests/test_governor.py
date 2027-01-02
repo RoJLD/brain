@@ -597,7 +597,7 @@ def test_config_errors_are_reported_and_leave_the_defaults(ada, brain_home, tmp_
                       "at position 0)"]
     ada(lab_usage={"brainstorms": "two", "cpus": 2})
     assert projects.check() == ["project lab: usage.brainstorms: a whole number of 0 or more",
-                                "project lab: usage.cpus: unknown (known: sessions, brainstorms)"]
+                                "project lab: usage.cpus: unknown (known: sessions, brainstorms, warn, critical)"]
     assert "usage" in projects.KEYS
 
 

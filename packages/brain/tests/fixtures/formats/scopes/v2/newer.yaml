@@ -1,0 +1,5 @@
+# scopes.yaml at v: 2 with a newer brain's additive key of a container.
+v: 2
+scopes:
+  pro: {type: sphere, title: Professional, usage: {sessions: 4}, emblem: owl}
+  acme: {type: company, title: ACME SA, parent: pro, classes: {floor: confidential}}

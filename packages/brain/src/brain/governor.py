@@ -36,7 +36,9 @@ The checks, in order; the first that holds decides:
   ``session_hour_usd``; by default the measured value is shown, never applied. The headless sessions running now
   (``claude -p``, an SDK run, the lot of a night) are said beside that count and are not part of it;
 - ``brainstorms``: a new brainstorm while ``brainstorms`` are open on the machine (every project; SCALE-2/3): the cap
-  is config.json's, which a project's ``usage: {brainstorms: N}`` in projects.yaml may lower for itself, never raise.
+  is config.json's, which a project's ``usage: {brainstorms: N}`` in projects.yaml may lower for itself, never raise,
+  and so may a node of the scope tree for every project under it (scopes.yaml ``v: 2``), here as for ``sessions``,
+  ``warn`` and ``critical`` (brain.inherit; ``brain scope explain usage`` says whose holds).
   A session is a brainstorm when its brief says ``Task class: brainstorm`` or carries ``#brainstorm`` (the session
   record's ``task_class``), or its title matches ``brainstorm_title`` (default: it starts with "Brainstorm"); an
   open brainstorm is one not archived and active in the last ``brainstorm_hours``. A brainstorm start this hook lets
@@ -86,7 +88,10 @@ DEFAULTS = {"enabled": True, "warn": 80.0, "critical": 95.0, "sessions": 8, "bra
             "brainstorm_hours": 12, "brainstorm_title": r"^\W*brainstorm\b", "wave_quota": None,
             "test_workers": None, "app_working": 5, "app_starts_per_message": 10, "allow_scope": "machine"}
 WHOLE = ("test_workers", "app_working", "app_starts_per_message")   # read by brain test and brain wave plan only
-LOWER_ONLY = ("sessions", "brainstorms")   # what a project's usage: may lower for itself, never raise
+# what a node's usage: may lower for what is under it, never raise (brain.inherit: a container's from scopes.yaml v: 2
+# on, a project's own always); WARNS: percents, the others whole numbers
+WARNS = ("warn", "critical")
+LOWER_ONLY = ("sessions", "brainstorms", *WARNS)
 SESSION_TOOL = re.compile(r"^mcp__.+__start_session$")
 AGENT_TOOLS = ("Agent", "Task")
 WORKFLOW_TOOLS = ("Workflow",)
@@ -201,7 +206,8 @@ def limits_of(data: dict | None) -> tuple[dict, list[str]]:
 
 
 def project_limits(entry) -> tuple[dict, list[str]]:
-    """A registry entry's usage: {sessions, brainstorms}, whole numbers of 0 or more, and what is wrong in it."""
+    """A node's usage: {sessions, brainstorms} whole numbers of 0 or more, {warn, critical} percents, and what is wrong
+    in it."""
     usage = entry.get("usage") if isinstance(entry, dict) else None
     if usage is None:
         return {}, []
@@ -211,54 +217,179 @@ def project_limits(entry) -> tuple[dict, list[str]]:
     for key, value in usage.items():
         if key not in LOWER_ONLY:
             errors.append(f"usage.{key}: unknown (known: {', '.join(LOWER_ONLY)})")
-        elif not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            errors.append(f"usage.{key}: a whole number of 0 or more")
+        elif not isinstance(value, (int, float) if key in WARNS else int) or isinstance(value, bool) or value < 0:
+            errors.append(f"usage.{key}: a {'' if key in WARNS else 'whole '}number of 0 or more")
         else:
             out[key] = value
     return out, errors
 
 
-def _sources(cwd: str) -> list:
-    env = [os.environ.get(k) for k in ("BRAIN_CONFIG", "BRAIN_PROJECTS", "CLAUDE_BRAIN_DIR", "BRAIN_PERSONAL")]
-    files = [Path(e).expanduser() for e in env[:2] if e]
-    for base in paths.bases(cwd):
-        files += [base / "config.json", base / "projects.yaml"]
+CACHE_V = 2   # the cache's shape: another engine's is built again
+
+
+def _sources(base: Path | str | None) -> list:
+    env = [os.environ.get(k) for k in ("BRAIN_CONFIG", "BRAIN_PROJECTS", "BRAIN_SCOPES", "CLAUDE_BRAIN_DIR",
+                                       "BRAIN_PERSONAL")]
+    files = [Path(e).expanduser() for e in env[:3] if e]
+    for folder in paths.bases(base):
+        files += [folder / name for name in ("config.json", "projects.yaml", "scopes.yaml")]
     # the defaults are part of the key: an engine with other defaults never reads the limits an older one cached
-    return [env, json.dumps(DEFAULTS, sort_keys=True), *[[str(f), _stat(f)] for f in files]]
+    return [CACHE_V, env, json.dumps(DEFAULTS, sort_keys=True), *[[str(f), _stat(f)] for f in files]]
+
+
+def _fresh(kept, key: list) -> bool:
+    """Whether the cache still answers: the same sources, and the tree's file unchanged where config.json names it."""
+    if not isinstance(kept, dict) or kept.get("key") != key or not isinstance(kept.get("settings"), dict):
+        return False
+    tree = kept.get("tree")
+    return tree is None or (isinstance(tree, list) and len(tree) == 2 and _stat(Path(str(tree[0]))) == tree[1])
+
+
+def _last_good(kept, base) -> tuple[dict, dict, dict]:
+    """(limits, projects, when each was last read whole) of the cache's settings for the same brain, each {} without
+    one: what holds while a file that gave them cannot be read."""
+    kept = kept if isinstance(kept, dict) and kept.get("base") == str(base) else {}
+    st = kept.get("settings") if isinstance(kept.get("settings"), dict) else {}
+    lim, found, read = (x if isinstance(x, dict) else {} for x in (st.get("limits"), st.get("projects"), kept.get("read")))
+    return (lim, {n: p for n, p in found.items() if isinstance(p, dict) and isinstance(p.get("own"), dict)
+                  and isinstance(p.get("above"), dict) and isinstance(p.get("roots"), list)}, read)
+
+
+def _held(what: str, at) -> str:
+    return f" (the last {what} read hold" + (f", of {at[:16].replace('T', ' ')} UTC)" if isinstance(at, str) and at else ")")
+
+
+def _tighter(now: dict, before: dict, least) -> dict:
+    """``now``, and each cap of ``before`` that it lacks or has looser; ``least``: the number in a value."""
+    return {**now, **{k: v for k, v in before.items() if k in LOWER_ONLY and (k not in now or least(v) < least(now[k]))}}
+
+
+def _registry_fault(root, good: dict) -> str:
+    """Why the registry gives no project: it is no mapping, or none is left where one was read before."""
+    from . import graph, projects
+    f = projects.registry_file(root)
+    data = graph.load_yaml(f.read_text(encoding="utf-8")) if f is not None and f.is_file() else None
+    if isinstance(data, dict) or (data is None and not good):
+        return ""
+    return f"{projects.REGISTRY} is " + ("not a mapping" if data is not None else "missing or empty") + \
+        "; {} is a registry with no project"
+
+
+def _tree_faults(cfg, src, good: dict) -> list[str]:
+    """Why what the groups hand down is not known for any project: config.json or the tree's file cannot be read, its v
+    is not one this engine reads, or the file that handed a cap down is gone."""
+    from . import scopes
+    out = [f for f in (cfg.error, *src.tree.problems, src.wrong) if f]
+    if not out and any(p["above"] for p in good.values()) and not scopes.raw(cfg)[0]:
+        out = [f"{scopes.FILE} is missing or empty; v: 1 alone hands nothing down"]
+    return out
+
+
+def _projects(cfg, good: dict, at=None) -> tuple[dict, list[str]]:
+    """({name: {roots, limits, from, own, above}}, what is wrong): each project's caps, ``from`` naming the node of each:
+    the tighter of its ``own`` and of what its ancestors in the scope tree hand down (``above``, {cap: [value, node]},
+    brain.inherit). What cannot be read keeps the last good caps (``good``, read ``at``), never looser for a broken file:
+    all of them for the registry, those from above for the tree or a chain, a project's own for its entry. What can be
+    read counts as it is written, looser included."""
+    from . import inherit, projects
+    held = _held("caps", at) if good else ""
+    try:
+        if fault := _registry_fault(cfg.root, good):
+            return good, [f"registry: {fault}{held}"]
+        raw = projects.raw(cfg.root)
+        src = inherit.source_of(cfg)
+        loaded = projects.guarded(cfg.root)   # a project not loaded yet keeps its caps
+    except (Exception, SystemExit) as exc:   # a registry that does not load leaves the last good caps
+        return good, [f"registry: {exc}{held}"]
+    faults = _tree_faults(cfg, src, good)
+    errors, out = [f + held for f in faults if f != cfg.error], {}   # config.json's is said with the limits
+    for p in loaded:
+        before = good.get(p.name) or {"own": {}, "above": {}}
+        own, wrong = project_limits(raw.get(p.name))
+        errors += [f"project {p.name}: {e}" + (held if before["own"] else "") for e in wrong]
+        if wrong:
+            own = _tighter(own, before["own"], lambda v: v)
+        down, broken = inherit.handed([f"usage.{k}" for k in LOWER_ONLY], p.name, src)
+        above = {k: list(down[f"usage.{k}"]) for k in LOWER_ONLY if f"usage.{k}" in down}
+        if faults or (broken and src.v >= inherit.SETTINGS_V):   # at v: 1 a group hands nothing down, broken or not
+            errors += [] if faults else [e + held for e in broken]
+            above = _tighter(above, before["above"], lambda v: v[0])
+        best = {k: min(c, key=lambda v: v[0]) for k in LOWER_ONLY
+                if (c := [*([above[k]] if k in above else []), *([[own[k], p.name]] if k in own else [])])}
+        out[p.name] = {"roots": [os.path.normcase(os.path.abspath(r)) for r in (str(p.root), *map(str, p.production))],
+                       "limits": {k: v for k, (v, _) in best.items()}, "from": {k: node for k, (_, node) in best.items()},
+                       "own": own, "above": above}
+    return out, list(dict.fromkeys(errors))
+
+
+def _limits(cfg, over, good: dict, at=None) -> tuple[dict, list[str]]:
+    """(the limits of the brain's own config.json ``cfg``, each cap lowered by the file ``$BRAIN_CONFIG`` names, ``over``,
+    what is wrong). A config.json that cannot be read, or is gone, keeps the last good limits (``good``, read ``at``)."""
+    usage = _usage(cfg)
+    lim, errors = limits_of(usage.get("guard"))
+    fault = cfg.error or ("config.json is gone" if cfg.file is None and at else "")
+    if fault:
+        lim.update({k: v for k, v in good.items() if k in DEFAULTS})
+        errors.append(fault + (_held("limits", at) if good else ""))
+    if over is None:
+        return lim, errors
+    guard = _usage(over).get("guard")
+    lower, wrong = project_limits({"usage": {k: v for k, v in guard.items() if k in LOWER_ONLY}}
+                                  if isinstance(guard, dict) else None)
+    lim.update({k: min(lim[k], v) for k, v in lower.items()})
+    return lim, errors + [f"$BRAIN_CONFIG: {e}" for e in ([over.error] if over.error else []) + wrong]
+
+
+def _owner(cfg) -> str:
+    """Whose allow a refusal names; a registry that cannot be read never stops the guard for it."""
+    from . import config
+    try:
+        return config.owner(cfg)
+    except Exception:  # noqa: BLE001 - its stores are found through the registry, whose fault is said already
+        return config.NO_OWNER
+
+
+def _usage(cfg) -> dict:
+    return cfg.data["usage"] if isinstance(cfg.data.get("usage"), dict) else {}
+
+
+def _tree_file(cfg) -> list | None:
+    """[the scope tree's file, its stat] when config.json names it, where :func:`_sources` does not look."""
+    named = cfg.data.get("scopes")
+    if not isinstance(named, str) or not named:
+        return None
+    f = cfg.root / named
+    return [str(f), _stat(f)]
 
 
 def settings(cwd: str) -> dict:
-    """{limits, errors, projects: {name: {roots, limits}}, owner, plugin, master_budget}: built from config.json and the registry
-    (brain.config, brain.projects, PyYAML: ~100 ms), kept in <BRAIN_HOME>/cache/governor.json under the key of their
-    files' mtimes and sizes (~1 ms)."""
-    key = _sources(cwd)
+    """{limits, errors, projects: {name: {roots, limits, from, own, above}}, owner, plugin, master_budget}: built from the
+    personal brain's config.json, registry and scope tree (brain.paths.brain_dir, whatever the folder ``cwd`` holds;
+    PyYAML: ~100 ms), kept in <BRAIN_HOME>/cache/governor.json under the key of their files' mtimes and sizes (~1 ms).
+    A config.json that ``$BRAIN_CONFIG`` names elsewhere only lowers the caps (:data:`LOWER_ONLY`); the rest, the registry
+    and the tree stay the brain's own (brain.config.anchored)."""
+    base = paths.brain_dir(cwd or None, worktree=False) or cwd or None
+    key = _sources(base)
     cache = paths.brain_home() / "cache" / "governor.json"
     kept = _read_json(cache)
-    if isinstance(kept, dict) and kept.get("key") == key and isinstance(kept.get("settings"), dict):
+    if _fresh(kept, key):
         return kept["settings"]
-    from . import config, projects   # the slow path: only when a source changed
+    from . import config   # the slow path: only when a source changed
 
-    cfg = config.load(Path(cwd) if cwd else None)
-    usage = cfg.data.get("usage") if isinstance(cfg.data.get("usage"), dict) else {}
-    lim, errors = limits_of(usage.get("guard"))
-    projs: dict = {}
-    try:
-        raw = projects.raw(cfg.root)
-        for p in projects.guarded(cfg.root):   # a project not loaded yet keeps its caps
-            name = p.name
-            own, errs = project_limits(raw.get(name))
-            errors += [f"project {name}: {e}" for e in errs]
-            roots = [str(p.root), *map(str, p.production)]
-            projs[name] = {"roots": [os.path.normcase(os.path.abspath(r)) for r in roots], "limits": own}
-    except (Exception, SystemExit) as exc:   # a registry that does not load leaves the global caps
-        errors.append(f"registry: {exc}")
-    mb = usage.get("master_budget")   # a master's budget without a brief (brain.sessions, brain.budget)
-    out = {"limits": lim, "errors": errors, "projects": projs, "owner": config.owner(cfg),
+    named = config.load(Path(base) if base else None)
+    cfg = config.anchored(named) or named
+    good, known, read = _last_good(kept, base)
+    lim, errors = _limits(cfg, named if cfg is not named else None, good, read.get("limits"))
+    projs, errs = _projects(cfg, known, read.get("projects"))
+    now = _iso(_now())
+    read = {"limits": now if cfg.file is not None and not cfg.error else read.get("limits"),
+            "projects": now if not errs and not cfg.error else read.get("projects")}
+    mb = _usage(cfg).get("master_budget")   # a master's budget without a brief (brain.sessions, brain.budget)
+    out = {"limits": lim, "errors": errors + errs, "projects": projs, "owner": _owner(cfg),
            "plugin": config.claude(cfg)["plugin"],
            "master_budget": mb if isinstance(mb, int) and not isinstance(mb, bool) and mb > 0 else None}
     try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"key": key, "settings": out}, ensure_ascii=False), encoding="utf-8")
+        _write_whole(cache, {"key": key, "base": str(base), "tree": _tree_file(cfg), "read": read, "settings": out})
     except OSError:
         pass
     return out
@@ -270,13 +401,47 @@ def project_of(folder: str, st: dict) -> str:
     best, depth = "", -1
     for name, p in st["projects"].items():
         for r in p["roots"]:
-            if (f == r or f.startswith(r.rstrip("\\/") + os.sep)) and len(r) > depth:
+            if _under(f, r) and len(r) > depth:
                 best, depth = name, len(r)
     return best
 
 
+def project_here(folder: str, st: dict) -> str:
+    """The project whose caps hold in ``folder`` (:func:`place`)."""
+    return place(folder, [(r, name) for name, p in st["projects"].items() for r in p["roots"]])
+
+
+def place(folder: str | Path, roots: list[tuple[str, str]]) -> str:
+    """The project of ``roots``, [(its root or production checkout, its name)], that ``folder`` belongs to: the deepest
+    that holds it; '' for none. A linked worktree is its main checkout's wherever it is kept, another project's folder
+    included: the work goes to worktrees, whose place says nothing of the project. One registered at or under the
+    worktree's own top is itself."""
+    def holds(d) -> tuple[str, str]:
+        f = os.path.normcase(os.path.abspath(d))
+        return max((rn for rn in roots if _under(f, rn[0])), key=lambda rn: len(rn[0]), default=("", ""))
+    root, name = holds(folder or ".")
+    here = Path(folder or ".").resolve()
+    twin = paths.main_twin(here)
+    if twin == here or (name and _under(os.path.normcase(os.path.realpath(root)),
+                                        os.path.normcase(str(paths.worktree_top(here))))):
+        return name
+    return holds(twin)[1] or name
+
+
+def _under(f: str, root: str) -> bool:
+    return f == root or f.startswith(root.rstrip("\\/") + os.sep)
+
+
+def cap_from(st: dict, project: str, key: str) -> str:
+    """The node that lowers ``key`` for ``project`` under config.json's, '' when config.json's holds."""
+    p = st["projects"].get(project) or {}
+    value = (p.get("limits") or {}).get(key)
+    return str((p.get("from") or {}).get(key) or project) if value is not None and value < st["limits"][key] else ""
+
+
 def caps(st: dict, project: str) -> dict:
-    """The caps in force for ``project``: config.json's, each lowered by the project's own, never raised."""
+    """The caps in force for ``project``: config.json's, each lowered by what its chain hands down and its own, never
+    raised."""
     lim = dict(st["limits"])
     own = (st["projects"].get(project) or {}).get("limits") or {}
     for k in LOWER_ONLY:
@@ -813,12 +978,13 @@ def _names(checks, hours: float) -> list[str]:
     return names
 
 
-def _write_allow(f: Path, rec: dict) -> None:
+def _write_whole(f: Path, rec: dict) -> None:
+    """Whole or absent, never deleted first: a hook never reads half of it, nor none."""
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, f)   # whole or absent, never deleted first: a hook never reads half an override, nor none
+        os.replace(tmp, f)
     finally:
         _unlink(tmp)
 
@@ -853,7 +1019,7 @@ def allow(hours: float = ALLOW_HOURS, reason: str = "", now: datetime | None = N
     part = {"account": account.part(names, now + timedelta(hours=hours)), "account_of": account.account} \
         if account else {}
     rec.update(part)
-    _write_allow(f, rec)
+    _write_whole(f, rec)
     _ledger({"check": "allow", "decision": "allowed", "checks": rec["checks"], "added": names, "since": rec["at"],
              "until": rec["until"], "reason": reason, **part})
     return rec
@@ -902,11 +1068,12 @@ def state(payload: dict, now: datetime | None = None) -> dict:
     cwd = str(inp.get("cwd") or payload.get("cwd") or os.getcwd()) if kind(tool) == "session" else \
         str(payload.get("cwd") or os.getcwd())
     st = settings(str(payload.get("cwd") or os.getcwd()))
-    project = project_of(cwd, st)
+    project = project_here(cwd, st)
     lim = caps(st, project)
     k = kind(tool)
     out = {"now": _iso(now), "tool": tool, "kind": k, "project": project, "caps": lim, "owner": st["owner"],
-           "plugin": st["plugin"], "errors": st["errors"], "quota": quota_now(now, lim)}
+           "plugin": st["plugin"], "errors": st["errors"], "quota": quota_now(now, lim),
+           "caps_from": {k: node for k in LOWER_ONLY if (node := cap_from(st, project, k))}}
     if k == "session":
         out["sessions"] = sessions_now(now, lim)
         out["brainstorm"] = is_brainstorm(inp, lim)
@@ -946,7 +1113,7 @@ def _verdicts(s: dict, lim: dict, q: dict, k: str):
     top = wins[0] if wins else None
     if top and top[1]["pct"] >= lim["critical"]:
         yield ("deny", "critical", f"{what} refused: the {top[0]} quota is at {top[1]['pct']:.0f} % "
-                f"(CRITICAL from {lim['critical']:g} %, {top[1]['how']} at {top[1]['at'][11:16]} UTC; resets "
+                f"(CRITICAL from {lim['critical']:g} %{_of(s, 'critical')}, {top[1]['how']} at {top[1]['at'][11:16]} UTC; resets "
                 f"{top[1]['resets'][:16].replace('T', ' ')} UTC): finish the live work, start nothing new"
                 + (strict_hint(q) if top[0] == "week" and "+" in top[1]["how"] else ""))
     if k in ("session", "workflow") and q["opted_in"] and lim["fresh_minutes"]:
@@ -962,7 +1129,13 @@ def _verdicts(s: dict, lim: dict, q: dict, k: str):
         yield from _session_caps(s, lim, q, what)
     if top and top[1]["pct"] >= lim["warn"]:
         yield ("ask", "warn", f"{what}: the {top[0]} quota is at {top[1]['pct']:.0f} % (WARN from "
-                f"{lim['warn']:g} %, CRITICAL from {lim['critical']:g} %); start it anyway?")
+                f"{lim['warn']:g} %{_of(s, 'warn')}, CRITICAL from {lim['critical']:g} %{_of(s, 'critical')}); start it anyway?")
+
+
+def _of(s: dict, cap: str) -> str:
+    """Whose ``cap`` is, for a refusal: the group or the project that lowers it; '' when config.json's holds."""
+    node = (s.get("caps_from") or {}).get(cap)
+    return f" of {node}" if node else ""
 
 
 def _stale(s: dict, lim: dict, q: dict, what: str):
@@ -982,7 +1155,8 @@ def _beside(ss: dict) -> str:
 def _session_caps(s: dict, lim: dict, q: dict, what: str):
     """A new session's caps, in order: the parallel sessions, the brainstorms, then the wave quota gate's."""
     ss = s["sessions"]
-    cap, why = int(lim["sessions"]), f"usage.guard.sessions {lim['sessions']:g}"
+    cap, why = int(lim["sessions"]), (f"usage.sessions {lim['sessions']:g}{of}" if (of := _of(s, "sessions")) else
+                                      f"usage.guard.sessions {lim['sessions']:g}")
     if s.get("quota_cap") is not None and s["quota_cap"] < cap:
         cap, why = s["quota_cap"], (f"what the week's room pays for: {100 - q['windows']['week']['pct']:.0f} % "
                                     f"left, {lim['wave_hours']:g} h at "
@@ -996,7 +1170,8 @@ def _session_caps(s: dict, lim: dict, q: dict, what: str):
         names = ", ".join(t for t in ss["brainstorm_titles"][:4] if t)
         yield ("deny", "brainstorms", f"a new brainstorm refused: {ss['brainstorms']} brainstorm(s) open on this "
                 f"machine ({names or 'not named'}), the cap is {lim['brainstorms']:g}"
-                + (f" for {s['project']}" if s["project"] else "") + "; finish or archive one first")
+                + (f" for {s['project']}" if s["project"] else "")
+                + (f", usage.brainstorms{of}" if (of := _of(s, "brainstorms")) else "") + "; finish or archive one first")
     if s.get("wave"):   # the wave quota gate (brain.wavegate): streams, then wave_quota
         from . import wavegate
         yield from wavegate.verdicts(s["wave"])

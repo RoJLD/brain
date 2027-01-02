@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/scopes.schema.json",
+  "title": "scopes.yaml, the containers of the scope tree",
+  "description": "The scope tree's containers, beside config.json (brain.scopes, brain.inherit). It describes the format for brain schema diff and the contract registry; brain.scopes reads the file itself, says more (the tree's own rules, a setting not applied yet) and refuses a v above the one it knows. A test keeps the two in step.",
+  "type": [
+    "object",
+    "null"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 2,
+      "description": "The format's version: 2, from which a container hands settings down. A file at 1 is read too and holds none."
+    },
+    "scopes": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/container"
+      },
+      "description": "{id: container}; an id is kebab-case, unique across the containers and the projects, and never renamed."
+    }
+  },
+  "$defs": {
+    "container": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "A container: its place in the tree, its class floor and facets, and the settings it hands down to what is under it.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Its type's id (brain scopes --types lists them)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Its name, for the views."
+        },
+        "parent": {
+          "type": "string",
+          "description": "The node it sits under: a container, a project, or global (the default)."
+        },
+        "status": {
+          "enum": [
+            "active",
+            "archived"
+          ],
+          "description": "active (the default) or archived."
+        },
+        "classes": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "{floor: <class>}: the least class of every store under it (brain.classes)."
+        },
+        "vault": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "{recipients}: who its stores are sealed to (brain.vault)."
+        },
+        "lifecycle": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Its typologies (brain.typologies)."
+        },
+        "also_under": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Shortcuts shown under other nodes, for display only."
+        },
+        "aliases": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "The ids it had, never reused (brain.projectids)."
+        },
+        "perimeter": {
+          "type": "string",
+          "description": "The perimeter its projects inherit (brain.projects.FACETS)."
+        },
+        "distribution": {
+          "type": "string",
+          "description": "The distribution its projects inherit (brain.projects.FACETS)."
+        },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Since v 2. The usage caps of what is under it (brain.governor): each one only lowers the level above's.",
+          "properties": {
+            "sessions": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "A new session is refused while that many run on the machine."
+            },
+            "brainstorms": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "A new brainstorm is refused while that many are open on the machine."
+            },
+            "warn": {
+              "type": "number",
+              "minimum": 0,
+              "description": "The percent of a quota window from which a start is asked."
+            },
+            "critical": {
+              "type": "number",
+              "minimum": 0,
+              "description": "The percent of a quota window from which a start is refused."
+            }
+          }
+        }
+      }
+    }
+  }
+}
