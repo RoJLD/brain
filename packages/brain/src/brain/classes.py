@@ -158,7 +158,9 @@ ENGINE_STORES = {
     "cache": Known("$BRAIN_HOME/cache", "sealed", "derived",
                    "the app metadata's picked keys (a closed list), the governor's and the guards' caches (the deadlines this machine measured among them), the "
                    "release forecast per engine checkout (brain.nextrelease), brain check's hygiene line per "
-                   "project (brain.tidy), the graphs' search index (brain graphs search, brain.graphsearch)"),
+                   "project (brain.tidy), the graphs' search index (brain graphs search, brain.graphsearch), what the "
+                   "cockpit last probed (cockpit-probes.json: every project's alerts, audit findings and digest text, "
+                   "the confidential ones' included) and each project's last audit counts (audit/)"),
     "memory-sync": Known("$BRAIN_HOME/memory-sync", "sealed", "truth-local",
                          "the memory export's state, alerts and backups"),
     "schedules": Known("$BRAIN_HOME/schedules", "sealed", "truth-local", "the scheduled tasks this machine installed"),
@@ -240,6 +242,9 @@ ENGINE_STORES = {
                              "the session archive's index by session record, and its staged copies while a run "
                              "seals them (brain session-archive)"),
     "cockpit": Known("$BRAIN_HOME/tui.json", "sealed", "truth-local", "the cockpit's settings"),
+    "cockpit-views": Known("$BRAIN_HOME/cockpit-views.yaml", "sealed", "truth-local",
+                           "the views saved from the cockpit, until the personal brain's own file holds them"),
+    "themes": Known("$BRAIN_HOME/themes", "sealed", "truth-local", "the cockpit's colour themes the owner imported"),
     "update-check": Known("$BRAIN_HOME/update.json", "sealed", "derived", "the last engine tags read, and when"),
     "net": Known("$BRAIN_HOME/net", "sealed", "truth-local", "the external services' circuit breakers (brain.net)"),
     "watch": Known("$BRAIN_HOME/watch", "sealed", "truth-local",

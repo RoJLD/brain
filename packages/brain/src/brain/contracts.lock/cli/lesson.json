@@ -45,5 +45,13 @@
   "--pr",
   "--project",
   "<id>"
+ ],
+ "lesson settle": [
+  "--by",
+  "--pr",
+  "--project",
+  "--reason",
+  "<id>",
+  "<status>"
  ]
 }

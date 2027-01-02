@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/tenant-export.schema.json",
+ "v": 1,
+ "where": "a tenant's export, the file a mount's tenant: {export: ...} names (docs/tenant-export.md)"
+}

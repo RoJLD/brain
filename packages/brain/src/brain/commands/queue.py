@@ -16,14 +16,15 @@ ORDER = 100   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 100   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain queue [--project P | --all] [--kind decision|action|permission]... [--days N] [--no-graph] [--no-transcripts]
-              [--explain] [--json]   {owner}'s queue: decisions (DDRs, items' props.open, spec questions), actions
+              [--explain] [--tree [--axis band|project]] [--json]   {owner}'s queue: decisions (DDRs, items' props.open, spec questions), actions
                          only they may do (keys, money, arming, visibility, accounts, scheduled tasks, legal reading)
                          and permissions an agent lacked (denied tool calls in the last N days of transcripts, default
                          7; expired once their session is archived or gone); ranked in three bands (now, this week,
                          when you can) by a zero-token score of what each holds up: the priority and count of the open
                          items and milestones downstream, the critical path's slip per day of waiting and the nearest
                          milestone (the last brain forecast), a stated deadline, the minutes it takes, its age;
-                         --explain shows each term; then the lane of the priorities proposed and not validated
+                         --explain shows each term; --tree each entry over what it holds up (the items, the milestones
+                         with their median and what a day of waiting costs each); then the lane of the priorities proposed and not validated
                          (by level, the first ones: brain item priority validates them by batches); then what each
                          gate written on a node holds (props.gate); then the messages sessions sent with no ack back
                          past coordination.ack_minutes, or not delivered (ack-<id>, brain.acks)
@@ -35,9 +36,10 @@ USAGE = """\
                  guards ledger
   brain queue done ID [--note TEXT]   {owner} did the action or granted the permission (a denial or a guard refusal:
                  until refused again; a message with no ack back, ack-<id>: until it is sent again)
-  brain queue apply ID   {owner}'s Apply: the action's exact command (queue add --command CMD [--cwd DIR], else the one
+  brain queue apply ID [--tty]   {owner}'s Apply: the action's exact command (queue add --command CMD [--cwd DIR], else the one
                  its text names) shown, an install.ps1 -Apply's plan run first, run on the owner's y, logged as their action in
                  $BRAIN_HOME/ledger/cockpit-<month>.jsonl, then queue done; refused in a Claude Code session's shell
+                 (--tty: it keeps this terminal, for a question or a password; its output is neither kept nor logged)
   brain queue --scope REF [...]   the queue of the projects of a node's subtree in the scope tree (brain scopes: an
                  id, a path of ids, global = --all, . or ..), one group each, then their totals
 """
@@ -102,6 +104,8 @@ def cmd_queue(args, root: Path) -> int:
                          with_graph=not args.no_graph, transcripts=not args.no_transcripts)
     shown = data if args.all else [d for d in data if d["project"] != queue.OUTSIDE
                                    and (not names or d["project"] in names)]
+    if args.tree:
+        return _queue_tree(shown, args)
     if args.json:
         print(json.dumps(shown if many else shown[0], ensure_ascii=False, indent=1))
         return 0
@@ -116,6 +120,22 @@ def cmd_queue(args, root: Path) -> int:
               f"{sum(1 for d in shown if d['entries'])} of {len(shown)} group(s): {total['decision']} decision(s), "
               f"{total['action']} action(s), "
               f"{total['permission']} permission(s)")
+    return 0
+
+
+def _queue_tree(groups: list[dict], args) -> int:
+    """--tree: each entry over what it holds up, by band or (--axis project) by project (brain.board_plan)."""
+    import shutil
+
+    from .. import board_plan, boards
+    doc = {"v": boards.V, "projects": [{"project": args.scope or (groups[0]["project"] if len(groups) == 1 else "all"),
+                         "trees": board_plan.queue_trees(groups)}]}
+    if args.json:
+        print(json.dumps(doc, ensure_ascii=False, indent=1))
+        return 0
+    width = shutil.get_terminal_size((118, 30)).columns if sys.stdout.isatty() else 118
+    rows = boards.lines(doc, args.axis, max(60, width))
+    print("\n".join(rows or [f"nothing waits on {config.name_of()}"]))
     return 0
 
 
@@ -154,11 +174,16 @@ def _queue_apply(args, root: Path) -> int:
     if not yes:
         print("nothing run")
         return 1
-    results = detail.run(a, a.steps)
+    results = detail.run(a, a.steps, **({"tty": True} if args.tty else {}))
     for r in results:
         print(f"{'ok' if r['exit'] == 0 else 'failed, exit ' + str(r['exit'])} in {r['seconds']} s: {r['command']}")
         if r["output"]:
             print(r["output"])
+    if args.tty:   # a window of its own would close on what it says
+        try:
+            input("Enter closes ")
+        except EOFError:
+            pass
     return 0 if len(results) == len(a.steps) and all(r["exit"] == 0 for r in results) else 1
 
 
@@ -179,6 +204,8 @@ def register(sub, ctx) -> None:
     qu.add_argument("--json", action="store_true", help="the data the TUI's panel reads, each entry with its how, "
                                                         "band, score terms and the items it unblocks")
     qu.add_argument("--explain", action="store_true", help="each entry's score, term by term, and why its band")
+    qu.add_argument("--tree", action="store_true", help="each entry over the items and milestones it holds up")
+    qu.add_argument("--axis", choices=("band", "project"), default="band", help="with --tree, what it is grouped by")
     qs = qu.add_subparsers(dest="queue_cmd")
     qa = qs.add_parser("add", help=f"put an action or a permission to {who}: a DDR of that kind (a permission in a "
                                    f"category only {who} may do is written as an action)")
@@ -211,6 +238,9 @@ def register(sub, ctx) -> None:
                                      "answers y, logged as their action, then the action marked done; never from a "
                                      "Claude Code session's shell")
     qp.add_argument("id", help="a pending action DDR's id (or a part only it has)")
+    qp.add_argument("--tty", action="store_true",
+                    help="the command keeps this terminal, for a question or a password: its output is neither kept nor "
+                         "logged, and the end waits for Enter (the cockpit opens its terminal so)")
     qo = qs.add_parser("order", help=f"{who}'s own order: the entry first in its band, at position N (and --band to "
                                      "move it); it wins over the score; --clear gives it back to the score")
     qo.add_argument("id", help="an entry's id, as brain queue shows it")

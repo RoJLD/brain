@@ -96,6 +96,8 @@ class Action:
     note: bool = False  # done: an optional note says what was done
     preview: list[str] | None = None  # apply: the plan run first, its output shown in the confirmation
     handover: bool = False  # an engine install: run by a window once the cockpit exits, then it relaunches (brain.handover)
+    line: str = ""  # apply: the command as its DDR wrote it, what a copy takes
+    origin: str = ""  # where it comes from when its words do not say it: guard, a refused call (brain.commandblocks)
     gated: bool = False  # apply: a plan that fails keeps Run off (the setup wizards: never an apply after a failed plan)
 
 
@@ -160,6 +162,8 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
         d = plugged(name, r)
     elif name == "graphs":
         d = graph_row(r)
+    elif name in cockpit.BOARDS:
+        d = board_row(name, r)
     else:
         raise KeyError(name)
     d["refused"] = refused()
@@ -169,7 +173,8 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
 def find(panels: dict, ref: str) -> tuple[str, dict] | None:
     """The row ``ref`` names in the panels (an id, a session id or its start, an alert's key, or ``<project>/<id>``,
     which names one row when several projects hold the same id: a graph's ``notes/graph#work``): (panel, row)."""
-    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "agenda", "graphs", *cockpit.PLUGGED):
+    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "agenda", "graphs", *cockpit.TABLE_BOARDS,
+                 *cockpit.PLUGGED):
         for r in cockpit.entries(name, panels.get(name)):
             if (ref in (r.get("id"), r.get("key")) or (name == "sessions" and r["session_id"].startswith(ref))
                     or (name != "sessions" and ref == cockpit.row_key(name, r))):
@@ -215,6 +220,7 @@ def _queue(e: dict, p, st) -> dict:
         how.append(f"the narrow rules proposed: brain permissions grant {e['id']} (a PR, never a direct write)")
     _section(d, "How", how)
     d["actions"] = queue_actions(e, p, ddr)
+    d["source"] = e.get("source") or ""
     return d
 
 
@@ -237,6 +243,8 @@ def _queue_ddr(d: dict, e: dict, p, st, ddr: dict, head: list[str]) -> None:
     _section(d, "Context", [_flat(ddr.get("context"))])
     _section(d, "Blocks", [_flat(ddr.get("blocks"))])
     _section(d, "Command", [ddr.get("command", "") + (f" (in {ddr['cwd']})" if ddr.get("cwd") else "")])
+    if ddr.get("command"):
+        d["command"] = {"line": ddr["command"], "cwd": str(p.root / ddr["cwd"] if ddr.get("cwd") else p.root)}
     if decisions.kind_of(ddr) == "decision":
         _queue_ddr_options(d, ddr)
     _queue_ddr_answer(d, ddr)
@@ -403,8 +411,11 @@ def queue_actions(e: dict, p, ddr: dict | None = None, via: str = "brain tui") -
                 steps.append(_brain(root, "queue", "done", e["id"], "--note", f"applied in {via}: {typed(words)}"))
             plan_of = preview(words)  # an install.ps1 -Apply: its plan first, then run by a window (INST-2)
             out.append(Action("apply", "Apply", e["project"], e["id"], where, steps=steps, preview=plan_of,
-                              handover=plan_of is not None,
-                              plan=[f"runs {shown(words)} in {termtext.visible(str(where))}, as {config.name_of()}",
+                              handover=plan_of is not None, line=(ddr or {}).get("command") or "",
+                              origin="guard" if e.get("source") in ("denial", "guard") else "",
+                              plan=[*(["a guard refused this call to a session, which wrote its command: read it whole"]
+                                      if ddr and ddr.get("guard") else []),
+                                    f"runs {shown(words)} in {termtext.visible(str(where))}, as {config.name_of()}",
                                     "then marks the entry done" if ddr is not None else
                                     "then the model clears the item's prop by a PR",
                                     *(["in a new window once the cockpit has closed (an install cannot replace the "
@@ -698,6 +709,17 @@ def graph_row(r: dict) -> dict:
     return d
 
 
+def board_row(name: str, r: dict) -> dict:
+    """A board's row or node (brain.boards): the sections its module gives (a table's ``detail``, a node's own)."""
+    b = cockpit.BOARDS[name]
+    sections = r["detail"] if isinstance(r.get("detail"), list) else b.detail(r) if getattr(b, "detail", None) else []
+    d = _detail(name, r.get("id") or r.get("key", ""), str(r.get("title") or r.get("label") or r.get("id") or ""))
+    for heading, body in sections:
+        _section(d, heading, body)
+    _section(d, "From", [b.help["detail"].replace("{owner}", config.name_of())])
+    return d
+
+
 def alert(r: dict) -> dict:
     d = _detail("alerts", r.get("key", ""), r.get("message") or r.get("key", ""))
     _section(d, r.get("key", ""), [f"{r.get('level', '?')} in {r.get('project', '?')}, since "
@@ -750,25 +772,31 @@ def _off_panel(cp, ref: str) -> dict | None:
 
 
 def as_json(d: dict) -> str:
-    return json.dumps({**d, "actions": [{**a.__dict__, "cwd": str(a.cwd or "")} for a in d["actions"]]},
+    from . import commandblocks
+    return json.dumps({**d, "actions": [{**a.__dict__, "cwd": str(a.cwd or "")} for a in d["actions"]],
+                       "blocks": commandblocks.as_data(commandblocks.of(d))},
                       ensure_ascii=False, indent=1, default=str)
 
 
 def lines(d: dict, width: int = cockpit.WIDTH) -> list[str]:
     """A detail as text (``brain tui --detail ID``), each line wrapped at ``width`` (0: not wrapped)."""
+    from . import cockpitwords, commandblocks
+    blocks = commandblocks.of(d)
     out = [f"{d['title']}"]
-    for heading, body in d["sections"]:
-        out += ["", heading]
+    for heading, body in commandblocks.sections(d, blocks):
+        out += ["", cockpitwords.head(heading)]
         for x in body:
             out += (textwrap.wrap(x, width, initial_indent="  ", subsequent_indent="    ") or ["  "]) if width else [
                 f"  {x}"]
+    out += commandblocks.text_lines(blocks)
     if d["links"]:
         out += ["", "Open (o in the TUI)"]
         out += ["  " + link_text(x) for x in d["links"]]
-    if d["actions"]:
+    acts = [a for a in d["actions"] if not commandblocks.why_not(a)]
+    if acts:
         out += ["", "Actions (in the TUI, after a confirmation)" + (f": refused here, {d['refused']}"
                                                                      if d.get("refused") else "")]
-        for a in d["actions"]:
+        for a in acts:
             cmd = ("; then ".join(shown(s) for s in a.steps) if a.steps else
                    shown(_brain(a.cwd, "decision", "answer", a.ref, "<option>...", "--via", "tui", "--by",
                                 config.owner_of())))
@@ -948,9 +976,14 @@ def log(row: dict) -> Path:
     return f
 
 
-def run(a: Action, steps: list[list[str]], runner=None, env: dict | None = None) -> list[dict]:
+TTY_NOTE = "run in a terminal of its own: its output is not kept"
+
+
+def run(a: Action, steps: list[list[str]], runner=None, env: dict | None = None, tty: bool = False) -> list[dict]:
     """Run an action's steps in order (the next one only when the last exited 0), each logged as the owner's action;
-    each step's {command, exit, seconds, output}. Refused in a Claude Code session's shell (``env``: os.environ)."""
+    each step's {command, exit, seconds, output}. Refused in a Claude Code session's shell (``env``: os.environ).
+    ``runner``: in subprocess.run's place (brain.runstream's reads the output as it comes). ``tty``: the action's own
+    first step keeps this terminal, for a question or a password, and what it prints is neither read nor logged."""
     why = refused(env)
     if why:
         raise PermissionError(why)
@@ -959,13 +992,15 @@ def run(a: Action, steps: list[list[str]], runner=None, env: dict | None = None)
     child = {**os.environ, "PYTHONIOENCODING": "utf-8",
              "PYTHONPATH": os.pathsep.join(x for x in (pkg, os.environ.get("PYTHONPATH")) if x)}
     out = []
-    for words in steps:
+    for i, words in enumerate(steps):
+        own = tty and not i
         start, t0 = transcript.iso(datetime.now(timezone.utc)), time.monotonic()
         try:
-            proc = runner(argv(words, a.cwd), cwd=str(a.cwd) if a.cwd else None, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-                          timeout=limit(words, a.cwd), env=child)
-            code, text = proc.returncode, ((proc.stdout or "") + (proc.stderr or "")).strip()
+            how = {} if own else {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace",
+                                  "stdin": subprocess.DEVNULL, "timeout": limit(words, a.cwd)}
+            proc = runner(argv(words, a.cwd), cwd=str(a.cwd) if a.cwd else None, env=child, **how)
+            code = proc.returncode
+            text = TTY_NOTE if own else ((proc.stdout or "") + (proc.stderr or "")).strip()
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             code, text = None, f"{type(exc).__name__}: {exc}"
         text, _ = secretscan.clean_text(text)

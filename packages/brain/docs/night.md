@@ -115,7 +115,7 @@ which names its folder `<BRAIN_HOME>/night/runs/<run id>/` and its digest. For e
    the PR's repo (`merge.repos.<owner/name>.merger`, else `merge.merger`): with none declared, the night merges nothing,
    where a day's `brain ship` still merges on any machine. Else that PR alone is merged, never through `brain ship --run`
    (it would take the queue's other entries and, on the merger, every repo's ship requests): `brain merge-ready PR --slug OWNER/NAME` gates it (open, fresh, nothing of
-   main lost, every CI check green at the head, the review stamp with no finding left open, the public check's
+   main lost, every CI check green at the head, the review stamp with no finding left open but a low filed as an item, the public check's
    stamp), then `gh pr merge --match-head-commit <head>` merges that head with the repo's allowed method, and the PR
    is read back. A PR the gate refuses, or whose head moved during the gate, is held with its reason; a merge that
    did not land is a failure.
@@ -144,8 +144,12 @@ A checkpoint is no failure: the night goes on with the next lot.
 **What survives a crash.** A lot that ran to its end (done or checkpointed) leaves the queue at once, before its PRs
 are gated, so a lot that pushed never runs twice. The digest is written after each lot and once more at the end,
 whatever ends the run: an exception or a signal writes it with the stop `crash`, then the error goes on. `brain night`
-killed outright (the task's time limit, `Stop-ScheduledTask`, `kill -9`) stops nothing it had started: the running
-session and its tools may run on. Look for them before another night.
+killed outright (the task's time limit, `Stop-ScheduledTask`, `kill -9`) has no time to stop anything itself. On Windows
+the system ends the running turn with it, its tools included, and a stack the lot brought up during that turn too:
+bring it up again in the morning. It also ends an engine's own job that a turn left running (the memory's sync) and a
+command of the merge gate in flight. Not ended there: what a scheduled task or WMI started for the session, and a session
+whose job object could not be made. On Linux and macOS the running session and its tools may run on: look for them
+before another night.
 
 ## The morning: the digest
 

@@ -9,10 +9,10 @@ it), has a GitHub remote and a checkout on this machine. Its PR **waits** when i
     ``merge.repos.<owner/name>.ci: false``) and its head shows no check;
   - GitHub sees no conflict. It computes that when asked, and answers « unknown » the first time: the repo is asked
     once more AGAIN seconds later, and a PR still unknown then is listed and says so;
-  - its review is not known to be unfinished. A stamp for the head with a finding left open keeps it out: it waits on
-    its author. No stamp here is « review: unknown on this machine »: a stamp is a file of the machine that made it, so
-    such a PR is listed, and is not said to be unreviewed. A PR of records or docs alone needs none
-    (``review_exempt``).
+  - its review is not known to be unfinished. A stamp for the head with a finding left open keeps it out (but a low one
+    filed as a follow-up item, brain.review.standing): it waits on its author. No stamp here is « review: unknown on
+    this machine »: a stamp is a file of the machine that made it, so such a PR is listed, and is not said to be
+    unreviewed. A PR of records or docs alone needs none (``review_exempt``).
 
 It has waited since the last of its checks ended or its stamp was written, else since it was opened. Whose word it
 needs: the owner's; or a coordinator's too, where the run mode in force grants this repo's merges (brain.runmodes) and
@@ -164,7 +164,7 @@ def waiting(p: dict, slug: str, cfg: config.Config, mode: dict) -> dict | None:
         return None
     files = [str(f.get("path") or "") for f in p.get("files") or [] if isinstance(f, dict)]
     stamp, note = _review(str(p.get("headRefOid") or ""), slug, cfg, files)
-    if stamp and int(stamp.get("open") or 0):
+    if stamp and review.standing(stamp)[0]:
         return None
     notes = ([note] if note else []) + (["no CI in this repo"] if no_ci else []) + \
         ([] if p.get("mergeable") == "MERGEABLE" else ["conflicts: not computed yet by GitHub"])

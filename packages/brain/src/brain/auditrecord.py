@@ -88,6 +88,8 @@ def append_record(project: str, rec: dict) -> Path:
 def audit_records(project: str) -> list[dict]:
     """The project's audit records as written, oldest first (the raw log: :func:`series` is what a KPI reads); a
     line that is not a JSON object, or that holds a byte that is not UTF-8, is skipped."""
+    if paths.other_brain():   # one's own, found by name alone: nothing of it is the other brain's
+        return []
     try:
         data = audits_path(project).read_bytes()
     except OSError:
@@ -123,6 +125,8 @@ def series(project: str) -> list[dict]:
 def latest_audit(project: str) -> dict | None:
     """The latest audit of ``project``: its last record in ``audits.jsonl``, else the newest ``audit-*.md`` (by
     mtime) as ``{"path": ...}`` alone; None when none was written."""
+    if paths.other_brain():
+        return None
     recs = audit_records(project)
     if recs:
         return recs[-1]

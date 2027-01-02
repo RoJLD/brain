@@ -97,6 +97,36 @@ def test_no_review_stamp_or_findings_left_open_block(pr):
     assert _blocks(g) == {"review"} and "1 finding(s) left open" in g.checks[4]["detail"]
 
 
+LOW = "- high correctness fixed: a cut write\n- low tests open: wi-lab-empty-note, an empty note is not tested\n"
+
+
+def test_an_open_low_filed_as_an_item_does_not_hold_the_merge(pr):
+    """wi-brain-mergeready-low-follow-up: only its own line, low, open and naming its item, lets a finding go."""
+    head = pr.data["headRefOid"]
+    review.stamp(head, 2, 1, note=LOW)
+    g = _gate(pr)
+    assert g.ready, g.checks
+    assert g.checks[4]["detail"] == "reviewed: 2 finding(s), 1 fixed, 1 low filed as follow-up"
+    review.stamp(head, 2, 1, note=LOW.replace("wi-lab-empty-note, ", ""))
+    g = _gate(pr)
+    assert _blocks(g) == {"review"} and g.checks[4]["detail"].startswith("1 finding(s) left open (1 low: file each")
+    for severity in ("medium", "high"):
+        review.stamp(head, 2, 1, note=LOW.replace("low", severity))
+        g = _gate(pr)
+        assert _blocks(g) == {"review"} and g.checks[4]["detail"] == "1 finding(s) left open"
+    review.stamp(head, 3, 1, note=LOW)   # an open finding the note does not describe: nothing is let go
+    g = _gate(pr)
+    assert _blocks(g) == {"review"} and g.checks[4]["detail"] == "2 finding(s) left open"
+
+
+def test_a_filed_low_reads_the_same_by_the_status_of_another_machine(pr, monkeypatch):
+    _posted_statuses(monkeypatch, {**SIGNED, "description": "reviewed: 2 finding(s), 1 fixed, 0 contested, 0 open"})
+    g = _gate(pr)
+    assert g.ready, g.checks
+    assert g.checks[4]["detail"] == ("reviewed: 2 finding(s), 1 fixed, 1 low filed as follow-up "
+                                     "(GitHub's brain/review status by owner)")
+
+
 def test_a_draft_a_conflict_or_a_private_name_in_a_public_repos_pr_blocks(pr, monkeypatch):
     review.stamp(pr.data["headRefOid"], 0, 0)
     pr.data.update(isDraft=True)
@@ -1663,3 +1693,72 @@ def test_a_field_both_sides_changed_stops_no_merge_and_a_real_loss_still_does(pr
     assert mergeready.by_eye(g) == ""
     g.add("merge-check", True, said[0][1])
     assert mergeready.by_eye(g) == "; 1 field(s) both sides changed, to check by eye (wi-a status)"
+
+
+def _run(run, conclusion, at, name="tests", flow="CI", trigger="pull_request #7"):
+    return {"trigger": trigger, "__typename": "CheckRun", "workflowName": flow, "name": name, "conclusion": conclusion,
+            "status": "COMPLETED" if conclusion else "IN_PROGRESS", "startedAt": f"2026-12-25T{at}:00Z",
+            "detailsUrl": f"https://github.com/owner/lab/actions/runs/{run}/job/9{run}"}
+
+
+OLD_RED = _run(1, "FAILURE", "00:01")
+
+
+@pytest.mark.parametrize("later, left", [
+    (_run(2, "SUCCESS", "03:00"), ["SUCCESS"]),            # the PR reopened: the same commit, green since
+    (_run(2, "", "03:00"), [""]),                          # running: awaited, not refused at once
+    (_run(2, "SKIPPED", "03:00"), ["FAILURE", "SKIPPED"]),   # it ran nothing: it answers nothing
+    (_run(2, "FAILURE", "03:00"), ["FAILURE", "FAILURE"]),
+    (_run(1, "SUCCESS", "03:00"), ["FAILURE", "SUCCESS"]),   # two jobs of one name in one run
+    (_run(2, "SUCCESS", "00:00"), ["FAILURE", "SUCCESS"]),   # green first, red since
+    (_run(0, "SUCCESS", "03:00"), ["FAILURE", "SUCCESS"]),   # an older run run again: its merge commit is the old one
+    (_run(2, "SUCCESS", "03:00", trigger="push #7"), ["FAILURE", "SUCCESS"]),   # it tested the head alone
+    (_run(2, "SUCCESS", "03:00", trigger="pull_request #8"), ["FAILURE", "SUCCESS"]),   # another base
+    (_run(2, "SUCCESS", "03:00", trigger=""), ["FAILURE", "SUCCESS"]),
+    (_run(2, "SUCCESS", "03:00", name="lint"), ["FAILURE", "SUCCESS"]),
+    (_run(2, "SUCCESS", "03:00", flow="Nightly"), ["FAILURE", "SUCCESS"]),
+    ({**_run(2, "SUCCESS", "03:00"), "detailsUrl": "https://ci.example/2"}, ["FAILURE", "SUCCESS"])])
+def test_an_old_red_run_is_left_out_once_a_later_run_of_the_same_commit_answers_it(later, left):
+    """wi-brain-merge-gate-superseded-run, in either order of GitHub's list."""
+    for rollup in ([OLD_RED, later], [later, OLD_RED]):
+        assert sorted(c["conclusion"] for c in mergeready.ci_checks(rollup)) == sorted(left)
+        assert mergeready.ci(rollup)[0] is (left == ["SUCCESS"])
+        assert mergeready._running_only(rollup) is (left == [""])
+
+
+def test_the_trigger_of_a_run_is_read_only_where_a_later_run_may_answer_and_the_gate_says_what_it_left_out(pr):
+    def data(*rows):
+        return {"url": "https://github.com/owner/lab/pull/7",
+                "statusCheckRollup": [{k: v for k, v in r.items() if k != "trigger"} for r in rows]}
+    asked = []
+
+    def read(slug, run, cwd):
+        asked.append((slug, run))
+        return "pull_request #7"
+    green = _run(12, "SUCCESS", "03:00")
+    red, lint = _run(9, "FAILURE", "00:01"), _run(9, "FAILURE", "00:01", name="lint")
+    assert mergeready.ci(data(red, green)["statusCheckRollup"])[0] is False   # unread: it still counts
+    d = mergeready.with_triggers(data(red, green, lint), "", read=read)
+    assert asked == [("owner/lab", 9), ("owner/lab", 12)]
+    assert mergeready.ci(d["statusCheckRollup"])[1] == (
+        "failed: lint (failure); left out: tests (failure in run 9), answered by run 12")
+    asked.clear()
+    mergeready.with_triggers(data(lint, green), "owner/lab", read=read)
+    assert asked == []
+    pr.data["statusCheckRollup"] = mergeready.with_triggers(data(red, green), "owner/lab",
+                                                            read=read)["statusCheckRollup"]
+    review.stamp(pr.data["headRefOid"], 0, 0)
+    g = _gate(pr)
+    assert g.ready and {c["check"]: c["detail"] for c in g.checks}["ci"] == (
+        "1 check(s) green; left out: tests (failure in run 9), answered by run 12")
+
+
+@pytest.mark.parametrize("out, rc, said", [
+    ('{"event": "pull_request", "pull_requests": [{"number": 7}]}', 0, "pull_request #7"),
+    ('{"event": "pull_request", "pull_requests": []}', 0, ""),
+    ('{"event": "push", "pull_requests": [{"number": 7}, {"number": 8}]}', 0, ""),
+    ('[]', 0, ""), ("not json", 0, ""), ("", 1, "")])
+def test_what_started_a_run_is_its_event_and_its_one_pr_or_nothing(monkeypatch, out, rc, said):
+    import subprocess
+    monkeypatch.setattr(mergeready.subprocess, "run", lambda a, **k: subprocess.CompletedProcess(a, rc, out, ""))
+    assert mergeready._trigger("owner/lab", 3, None) == said
