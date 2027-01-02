@@ -357,7 +357,7 @@ class Account:
     def _keep(f: Path, data: dict) -> None:
         """A derived file written whole; one that cannot be is made again at the next look."""
         with contextlib.suppress(OSError):
-            governor._write_allow(f, data)
+            governor._write_whole(f, data)
 
     def read(self, fresh: bool = False) -> None:
         """The newest line, from the derived file while nothing moved since it was written (``fresh``: never)."""
@@ -735,7 +735,7 @@ def _hold(rec: dict, new: dict) -> None:
     """``rec``, allow.json's, with ``new``, written again."""
     rec.update(new)
     try:
-        governor._write_allow(governor.allow_file(), rec)
+        governor._write_whole(governor.allow_file(), rec)
     except OSError as exc:   # it was written a moment ago: what it says then stands
         _log("governor account lift", exc)
 

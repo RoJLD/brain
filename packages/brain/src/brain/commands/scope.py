@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from .. import config, inherit, paths, projects, scopes, status
+from .. import config, inherit, projects, scopes, status
 
 ORDER = 196   # its place in brain --help's list of commands (brain.commands), after brain scopes
 USAGE_ORDER = 226   # its usage lines' place in brain --help's epilog
