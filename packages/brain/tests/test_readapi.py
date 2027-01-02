@@ -335,9 +335,14 @@ def test_the_watch_keeps_a_personal_projects_counts_and_nothing_else(life, httpd
     stay live."""
     _get(httpd, "/v1/items")
     _get(httpd, "/v1/structure")
+    _get(httpd, "/v1/queue?all=1")
+    _get(httpd, "/v1/decisions/pending?all=1")
+    httpd.reader.watch_once()
+    assert len(httpd.reader.cache["*"].answers) == 2
     f = brain / "projects.yaml"
     f.write_text(f.read_text(encoding="utf-8").replace("{root: .,", "{root: ., parent: personal,"), encoding="utf-8")
     httpd.reader.watch_once()
+    assert "*" not in httpd.reader.cache   # its rows were in the answers of every project too
     cached = httpd.reader.cache["alpha"]
     assert {k[0] for k in [*cached.answers, *cached.hot]} == {readapi.STRUCTURE} and cached.memo == {}
     assert _get(httpd, "/v1/items")[0] == 403 and _get(httpd, "/v1/structure")[0] == 200
@@ -362,6 +367,46 @@ def test_a_structure_is_never_counted_from_a_part(life, httpd, brain, missing):
     _valid(doc)
     assert status == 404 and doc["error"]["code"] == "not_here" and "data" not in doc
     assert not [w for w in ("notes", "other", str(brain.parent)) if w in doc["error"]["message"]]
+
+
+def _no_store_declared(brain):
+    f = brain / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("{root: ../life,", "{root: ../life, stores: [],"),
+                 encoding="utf-8")
+
+
+def test_stores_none_reads_the_roots_own_graph(life, httpd, brain):
+    """``stores: []`` is the root's notes/graph, as for the rest of the engine: counted, watched, and zeros only when
+    there is none."""
+    _no_store_declared(brain)
+    data = _get(httpd, "/v1/structure?project=life")[1]["data"]
+    assert data["items"]["todo"] == 2 and data["milestones"]["total"] == 2 and data["decisions"]["waiting"] == 1
+    with open(life / "nodes" / "work.yaml", "a", encoding="utf-8") as fh:
+        fh.write("- {id: wi-life-e, type: WorkItem, status: todo, title: Another}\n")
+    assert _get(httpd, "/v1/structure?project=life")[1]["data"]["items"]["todo"] == 3
+    shutil.rmtree(life)
+    status, doc, _ = _get(httpd, "/v1/structure?project=life")
+    assert status == 200 and not any(doc["data"]["items"].values()) and doc["data"]["decisions"]["waiting"] == 0
+
+
+def test_a_personal_project_with_no_store_declared_crosses_no_more(life, httpd, brain, store):
+    _no_store_declared(brain)
+    _link(store, "wi-one", LIFE_ITEM)
+    for path in ("/v1/items", "/v1/items?all=1", "/v1/items/wi-one", "/v1/queue", "/v1/decisions/pending?all=1"):
+        body = json.dumps(_get(httpd, path)[1])
+        assert LIFE_ITEM not in body and LIFE_TITLE not in body, path
+    before = _get(httpd, "/v1/items")[1]["source_mtime"]
+    os.utime(life / "nodes" / "work.yaml", (4_000_000_000, 4_000_000_000))
+    assert _get(httpd, "/v1/items")[1]["source_mtime"] == before
+
+
+def test_a_kept_answer_reads_the_registry_once(httpd, monkeypatch):
+    from brain import projects
+    _get(httpd, "/v1/items")
+    reads_of, real = [], projects.load
+    monkeypatch.setattr(projects, "load", lambda *a, **k: reads_of.append(a) or real(*a, **k))
+    assert _get(httpd, "/v1/items?project=alpha")[0] == 200
+    assert len(reads_of) == 1
 
 
 def test_a_structure_tells_no_time_of_a_change(life, httpd, monkeypatch):

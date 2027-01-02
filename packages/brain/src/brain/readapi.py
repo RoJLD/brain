@@ -43,6 +43,7 @@ starts it as its child while the page is served, and ``--parent-pid`` makes it e
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
 import json
 import os
@@ -248,6 +249,36 @@ def watched(p, others=(), files=()) -> list[tuple[str, int, int]]:
     return sorted(set(out))
 
 
+def whole(p):
+    """``p`` with the stores the rest of the engine reads for it (brain.projects.stores_of): one registered with
+    ``stores: []`` holds its root's notes/graph, when there is one."""
+    from . import projects
+    if p.stores:
+        return p
+    q = copy.copy(p)
+    q.stores = [s for s in projects.stores_of(p) if s.is_dir()]
+    return q
+
+
+@dataclass
+class Seen:
+    """One reading of the registry and the scope tree, for all that a request or a look of the watch asks of them."""
+    reg: dict
+    tree: object
+
+    def personal(self, name: str) -> bool:
+        return scopes.personal(self.tree, name)
+
+
+@dataclass
+class Inputs:
+    """What every project's reads also depend on: every store of the registry, those of the personal sphere's projects
+    among them (a change there is seen, its time is no other project's), and the files that declare them."""
+    stores: list
+    private: frozenset
+    files: list
+
+
 @dataclass
 class Cached:
     """A project's state: its files' signature, the graphs loaded for it (brain.reads.memoized) and its answers."""
@@ -256,6 +287,7 @@ class Cached:
     memo: dict = field(default_factory=dict)
     answers: dict = field(default_factory=dict)   # key -> the envelope's JSON bytes
     hot: list = field(default_factory=list)       # the keys asked, the last first
+    names: set = field(default_factory=set)       # of the all=1 answers: the projects they were made from
 
 
 class _Unsaid(io.TextIOBase):
@@ -305,31 +337,28 @@ class Reader:
     def tree(self):
         return scopes.load(self.root)
 
-    def inputs(self) -> tuple[list[Path], list[Path]]:
-        """(every store of the registry, the registry's, the scope tree's and config.json's files): what every
-        project's reads also depend on."""
+    def seen(self) -> Seen:
+        return Seen(self.registry(), self.tree())
+
+    def inputs(self, seen: Seen) -> Inputs:
         from . import config, projects
-        reg = self.registry()
         cfg = config.load(self.root)
         files = [f for f in (projects.registry_file(self.root), cfg.file, scopes.scopes_file(cfg)) if f]
-        return [s for q in reg.values() for s in q.stores], files
+        held = {n: whole(q).stores for n, q in seen.reg.items()}
+        return Inputs([s for stores in held.values() for s in stores],
+                      frozenset(s for n, stores in held.items() if seen.personal(n) for s in stores), files)
 
     def private_ids(self) -> set[str]:
         """The ids the stores of the personal sphere's projects hold: never in an answer, even as another store's
         foreign node (a cross-store edge) or an alias (FE-3)."""
-        return scopes.personal_ids(self.registry(), self.tree())
-
-    def private_stores(self) -> set[Path]:
-        """The stores of the personal sphere's projects: a change there is seen, its time is no other project's."""
-        tree = self.tree()
-        return {s for n, q in self.registry().items() if scopes.personal(tree, n) for s in q.stores}
+        return scopes.personal_ids({n: whole(q) for n, q in self.registry().items()}, self.tree())
 
     def default(self) -> str:
         from . import resume
         p = resume.project_for(self.root)
         return p.name if p.registered else ""
 
-    def project(self, got: dict, endpoint: str = ""):
+    def project(self, got: dict, endpoint: str = "", seen: Seen | None = None):
         """The project a request names (its ``project``, else the server's own), checked against the registry and the
         personal sphere, whose projects :data:`STRUCTURE` alone answers."""
         name = (got.get("project") or [""])[0].strip() or self.default()
@@ -337,28 +366,26 @@ class Reader:
             raise ApiError(400, "project is required: this server runs in no registered project")
         if not PROJECT.match(name):
             raise ApiError(400, "project is a registry id")
-        reg = self.registry()
-        if name not in reg:
+        seen = seen or self.seen()
+        if name not in seen.reg:
             raise ApiError(404, f"no project {name} in the registry")
-        if endpoint != STRUCTURE and scopes.personal(self.tree(), name):
+        if endpoint != STRUCTURE and seen.personal(name):
             raise ApiError(403, f"{name} belongs to the personal sphere: brain serve answers it by its structure only "
                                 f"({STRUCTURE}?project={name})", "personal_sphere")
-        return reg[name]
+        return seen.reg[name]
 
-    def shared(self) -> list:
+    def shared(self, seen: Seen) -> list:
         """The registered projects outside the personal sphere whose root exists: what ``all=1`` reads."""
-        tree = self.tree()
-        return [p for n, p in self.registry().items() if not scopes.personal(tree, n) and p.root.is_dir()]
+        return [p for n, p in seen.reg.items() if not seen.personal(n) and p.root.is_dir()]
 
     # the watch
-    def refresh(self, name: str, p) -> Cached:
+    def refresh(self, name: str, p, inputs: Inputs) -> Cached:
         """The project's state, its answers dropped when a watched file changed (or the day did: a rank ages)."""
-        others, extra = self.inputs()
-        others = [s for s in others if s not in p.stores]
-        files = watched(p, others, extra)
+        p = whole(p)
+        others = [s for s in inputs.stores if s not in p.stores]
+        files = watched(p, others, inputs.files)
         sig = tuple(files)
-        private = self.private_stores()
-        hidden = tuple(str(s) + os.sep for s in others if s in private)
+        hidden = tuple(str(s) + os.sep for s in others if s in inputs.private)
         today = date.today()
         with self.state_lock:
             c = self.cache.get(name)
@@ -384,13 +411,14 @@ class Reader:
         if endpoint == "/v1/projects":
             return 200, _dump(envelope(self.projects(), None, None))
         every = endpoint in ("/v1/queue", "/v1/decisions/pending") and flag(got, "all")
+        seen = self.seen()
         if every:
-            targets = self.shared()
-            states = [(p.name, p, self.refresh(p.name, p)) for p in targets]
+            targets, inputs = self.shared(seen), self.inputs(seen)
+            states = [(p.name, p, self.refresh(p.name, p, inputs)) for p in targets]
             key = (endpoint, "all")
             return 200, self._kept_or_made("*", key, states, lambda: self._all(endpoint, targets, states))
-        p = self.project(got, endpoint)
-        c = self.refresh(p.name, p)
+        p = self.project(got, endpoint, seen)
+        c = self.refresh(p.name, p, self.inputs(seen))
         key = (endpoint, nid, tuple(sorted((k, tuple(v)) for k, v in got.items() if k != "project")))
         body = self._kept_or_made(p.name, key, [(p.name, p, c)], lambda: self._one(endpoint, nid, got, p, c))
         if endpoint == STRUCTURE:   # kept as its counts alone, stamped when asked: the time of a change is not said
@@ -410,6 +438,8 @@ class Reader:
             body = make()
         with self.state_lock:
             holder = self._holder(owner, states)
+            if owner == "*":
+                holder.names.update(n for n, _, _ in states)
             holder.answers.pop(key, None)
             holder.answers[key] = (tuple(c.sig for _, _, c in states), body)
             while len(holder.answers) > ANSWERS_MAX:   # the oldest first (a dict keeps its insertion order)
@@ -441,16 +471,17 @@ class Reader:
 
     def _one(self, endpoint: str, nid: str, got: dict, p, c: Cached) -> bytes:
         from . import decisions, queue, reads
-        stores = [s for s in p.stores if (s / "schema.yaml").is_file()]
+        held = whole(p)
+        stores = [s for s in held.stores if (s / "schema.yaml").is_file()]
         if endpoint == STRUCTURE:
-            if not p.root.is_dir() or len(stores) < len(p.stores):   # a part of it read as the whole would be a lie
+            if not p.root.is_dir() or len(stores) < len(held.stores):   # a part of it read as the whole would be a lie
                 raise ApiError(404, f"{p.name} is not on this machine in full (its root or one of its stores is "
                                     "missing): no count is given", "not_here")
             memo = {} if scopes.personal(self.tree(), p.name) else c.memo   # the graph of a personal one is not kept
             said, failed = _Unsaid(), ""
             try:
                 with said, reads.memoized(memo):
-                    data = structure(p, stores)
+                    data = structure(held, stores)
             except Exception as exc:   # noqa: BLE001 - its text may quote the store: its type alone is said
                 failed = type(exc).__name__
             if failed or said.lines:
@@ -491,16 +522,21 @@ class Reader:
         with self.state_lock:
             names = [n for n in self.cache if n != "*"]
         try:
-            reg, tree = self.registry(), self.tree()
+            seen = self.seen()
+            inputs = self.inputs(seen)
         except ApiError:
             return made
+        with self.state_lock:   # the all=1 answers that hold a project that left, or moved into the sphere
+            every = self.cache.get("*")
+            if every is not None and any(n not in seen.reg or seen.personal(n) for n in every.names):
+                del self.cache["*"]
         for name in names:
-            p = reg.get(name)
+            p = seen.reg.get(name)
             if p is None:   # gone from the registry
                 with self.state_lock:
                     self.cache.pop(name, None)
                 continue
-            if scopes.personal(tree, name):   # maybe moved into the sphere since: its counts alone stay
+            if seen.personal(name):   # maybe moved into the sphere since: its counts alone stay
                 with self.state_lock:
                     kept = self.cache.get(name)
                     if kept is not None:
@@ -509,7 +545,7 @@ class Reader:
                         kept.memo = {}
             with self.state_lock:
                 before = self.cache[name].sig if name in self.cache else None
-            c = self.refresh(name, p)
+            c = self.refresh(name, p, inputs)
             if before is None or c.sig == before:
                 continue
             for key in list(c.hot):

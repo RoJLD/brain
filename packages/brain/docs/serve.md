@@ -75,7 +75,7 @@ An error carries the HTTP status and a code:
 | 403 | `forbidden` | a Host or Origin that is not loopback, a `Sec-Fetch-Site` that is neither `same-origin` nor `none` |
 | 403 | `personal_sphere` | a project of the personal sphere, on any path but `/v1/structure` (see below) |
 | 404 | `not_found` | a path outside the list, an unknown project, an unknown node |
-| 404 | `not_here` | `/v1/structure` of a project whose root or one of whose stores is missing on this machine: no partial count is given |
+| 404 | `not_here` | `/v1/structure` of a project whose root or one of whose stores is missing on this machine: no partial count is given (`stores: []` is its root's `notes/graph`, when there is one) |
 | 405 | `method_not_allowed` | any method but GET and HEAD (`Allow: GET, HEAD`) |
 | 413 | `payload_too_large` | a request body over 1 MB |
 | 500 | `read_failed`, `internal_error` | a store that does not load (`brain check` says why), a read that broke (the log says why) |
