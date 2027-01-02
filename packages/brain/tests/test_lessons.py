@@ -54,6 +54,45 @@ def test_add_writes_the_node_and_its_edges(lstore):
     assert {(e["to"], e["type"]) for e in edges} == {("wi-one", "learned_from"), ("wi-two", "led_to")}
 
 
+@pytest.mark.parametrize("status, kw, edge", [
+    ("enforced", {"by": ["hook-guards"]}, ("hook-guards", "enforced_by")),
+    ("resolved", {"by": ["wi-two"]}, ("wi-two", "led_to")),
+    ("resolved", {"pr": "acme #190"}, None),
+    ("archived", {"reason": "the tool it speaks of is gone"}, None),
+])
+def test_settle_gives_the_status_with_what_shows_it(lstore, status, kw, edge):
+    _lesson(lstore)
+    node = lessons.settle(lstore, "les-demo-merge-stale-main", status, today="2026-11-09", **kw)["node"]
+    assert node["status"] == status and node["props"]["settled"] == "2026-11-09"
+    assert node["props"].get("settled_by", "") == (kw.get("by") or [kw.get("pr", "")])[0]
+    assert node["props"].get("settled_why", "") == kw.get("reason", "")
+    assert node["props"]["prs"] == "acme #185"  # where it was seen, not what fixed it
+    edges = {(e["to"], e["type"]) for e in graph.load_yaml_list(lstore / lessons.EDGES)}
+    assert edges == {("wi-one", "learned_from")} | ({edge} if edge else set())
+
+
+@pytest.mark.parametrize("lid, status, kw, why", [
+    ("les-demo-merge-stale-main", "enforced", {"pr": "acme #190"}, "what checks it"),
+    ("les-demo-merge-stale-main", "resolved", {"reason": "done"}, "what fixed it"),
+    ("les-demo-merge-stale-main", "archived", {"by": ["wi-two"]}, "why it no longer serves"),
+    ("les-demo-merge-stale-main", "open", {"reason": "x"}, "one of"),
+    ("les-demo-merge-stale-main", "resolved", {"by": ["wi-nope"]}, "unknown node"),
+    ("wi-one", "archived", {"reason": "x"}, "no such lesson"),
+])
+def test_settle_refuses_a_status_with_no_evidence_and_writes_nothing(lstore, lid, status, kw, why):
+    _lesson(lstore)
+    before = (lstore / lessons.FILE).read_bytes()
+    with pytest.raises(lessons.LessonError, match=why):
+        lessons.settle(lstore, lid, status, **kw)
+    assert (lstore / lessons.FILE).read_bytes() == before
+
+
+def test_a_settled_lesson_seen_again_has_regressed(lstore):
+    _lesson(lstore)
+    lessons.settle(lstore, "les-demo-merge-stale-main", "resolved", pr="acme #190")
+    assert lessons.seen(lstore, "les-demo-merge-stale-main", pr="acme #200")["regressed"]
+
+
 def test_add_needs_the_lesson_type_its_props_and_known_nodes(store, lstore):
     with pytest.raises(lessons.LessonError, match="needs its check"):
         _lesson(lstore, check=" ")

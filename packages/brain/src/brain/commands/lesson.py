@@ -1,5 +1,5 @@
 """``brain lesson`` (alias: brain lessons): the lessons of the graph: list (bare), --follow their lineage, add, seen,
-rules.
+settle, rules.
 """
 
 from __future__ import annotations
@@ -28,13 +28,16 @@ USAGE = """\
                  with no fix, or recurring after its fix (regressed), it files an item proposal led_to it and shows the
                  three open items closest to it, as brain item add does (brain.neighbours); --caught:
                  the net (a guard's refusal, a failing check) stopped it first: counted apart, never a regression
+  brain lesson settle ID enforced|resolved|archived [--by NODE]... [--pr "repo #N"] [--reason R]   its cause is dealt
+                 with: enforced names what checks it (--by), resolved what fixed it (--by or --pr), archived why
+                 (--reason)
   brain lesson rules [--all] [--repo NAME] [--top N] [--json]   the iron rules (Σ-NAME, Sigma-NAME) cited in each
                  registered repo's tracked Markdown, read only, with the lessons that restate them
 """
 
 
 def cmd_lesson(args, root: Path) -> int:
-    """brain lesson [add|seen|list|rules] (brain.lessons); bare, or brain lessons: the list, --follow the lineage."""
+    """brain lesson [add|seen|settle|list|rules] (brain.lessons); bare, or brain lessons: the list, --follow the lineage."""
     sub_cmd = getattr(args, "lesson_cmd", None) or "list"
     if sub_cmd == "rules":
         return _lesson_rules(args, root)
@@ -48,6 +51,8 @@ def cmd_lesson(args, root: Path) -> int:
                               prs=args.pr or "", rule=args.rule or "", led_to=args.led_to or "",
                               enforced_by=args.enforced_by, why_not_script=args.why_not_script or "",
                               source=args.source or "", status=args.status or "", new=args.new)
+        elif sub_cmd == "settle":
+            out = lessons.settle(store, args.id, args.status, by=args.by, pr=args.pr or "", reason=args.reason or "")
         else:
             out = lessons.seen(store, args.id, frm=args.frm, pr=args.pr or "", caught=args.caught)
     except (lessons.LessonError, graph.GraphError) as exc:
@@ -101,7 +106,7 @@ def _lesson_rules(args, root: Path) -> int:
 
 def register(sub, ctx) -> None:
     le = sub.add_parser("lesson", aliases=list(ALIASES),
-                        help="the lessons of the graph: list (bare), --follow their lineage, add, seen, rules")
+                        help="the lessons of the graph: list (bare), --follow their lineage, add, seen, settle, rules")
     le.add_argument("--project", default=argparse.SUPPRESS, help="a registered project (same as brain --project)")
     le.add_argument("--follow", action="store_true", help="each lesson's lineage and the friction per item by week")
     le.add_argument("--status", choices=lessons.STATUSES, help="only the lessons of this status")
@@ -139,6 +144,13 @@ def register(sub, ctx) -> None:
     lse.add_argument("--pr", help="the PR it recurred in")
     lse.add_argument("--caught", action="store_true", help="the net stopped it before any harm (a guard's refusal, "
                      "a failing check): counted as caught, never a regression, no item filed")
+    lst = les.add_parser("settle", help="its cause is dealt with: the new status, with what shows it")
+    lst.add_argument("id")
+    lst.add_argument("status", choices=("enforced", "resolved", "archived"))
+    lst.add_argument("--by", action="append", help="the hook, test or workflow node that checks it, or the item that "
+                                                   "fixed it (repeatable)")
+    lst.add_argument("--pr", help='the PR that fixed it, e.g. "my-brain #185"')
+    lst.add_argument("--reason", help="why, in a sentence (needed to archive)")
     lru = les.add_parser("rules", help="the iron rules cited in each registered repo's tracked Markdown (read only)")
     lru.add_argument("--all", action="store_true", help="every registered project's repos")
     lru.add_argument("--repo", action="append", help="one repo of the registry (repeatable)")

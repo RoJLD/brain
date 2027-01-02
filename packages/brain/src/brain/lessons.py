@@ -13,7 +13,7 @@ A **Lesson** node (``nodes/lessons.yaml``) carries what a finished item, PR or i
   that checks it), ``led_to`` (the item that fixes it).
 
 Its status: open (nothing checks it yet), enforced (something does), resolved (the fix made it impossible), regressed
-(it recurred after a fix), archived.
+(it recurred after a fix), archived. ``brain lesson settle`` moves it there with its evidence.
 
 **Dedup.** ``brain lesson add`` compares the new lesson's words (title, trigger, anti-pattern) with every lesson's
 (brain.lint's content words: Jaccard, or the share of the shorter found in the other): past ``NEAR`` it refuses and
@@ -275,6 +275,41 @@ def seen(store: Path, lid: str, frm: list[str] | None = None, pr: str = "", toda
     graph.append_edges(store, edges, EDGES, f"{today}: {lid} (brain lesson seen{' --caught' if caught else ''})")
     out = _proposal(store, lid, today, propose and not caught, force=regressed)
     return {"node": Registry.load(store).nodes[lid], **out, "regressed": regressed, "caught": caught}
+
+
+def _settling(reg: Registry, lid: str, status: str, by: list[str], pr: str, reason: str) -> list[dict]:
+    """The edges that say what settled a lesson; LessonError when the status has no evidence."""
+    node = reg.nodes.get(lid)
+    if not node or node.get("type") != LESSON:
+        raise LessonError(f"{lid}: no such lesson")
+    need = {"enforced": (by, "say what checks it now (--by <hook, test or workflow node>)"),
+            "resolved": (by or pr, "say what fixed it (--by <item> or --pr <pr>)"),
+            "archived": (reason, "say why it no longer serves (--reason)")}
+    if status not in need:
+        raise LessonError(f"{lid}: {status!r}: one of {', '.join(need)}")
+    if not need[status][0]:
+        raise LessonError(f"{lid}: {status}: {need[status][1]}")
+    _known(reg, by)
+    linked = {e["to"] for e in reg.edges if e.get("from") == lid}   # one edge per node pair
+    return [e for t in by for e in _edges(lid, LED if reg.nodes[t].get("type") == "WorkItem" else ENFORCED, [t],
+                                          skip=linked)]
+
+
+def settle(store: Path, lid: str, status: str, by: list[str] | None = None, pr: str = "", reason: str = "",
+           today: str | None = None) -> dict:
+    """A lesson whose cause is dealt with: enforced, resolved or archived, never without its evidence (``by``: the
+    nodes that check or fix it, an item linked ``led_to`` and any other ``enforced_by``; ``pr``: the PR that fixed it;
+    ``reason``). Writes settled, settled_by and settled_why; ``seen`` stays the command of an occurrence, and turns it
+    regressed if it comes back. Returns {"node"}."""
+    today = today or date.today().isoformat()
+    by, reason = list(dict.fromkeys(by or [])), reason.strip()
+    edges = _settling(Registry.load(store), lid, status, by, _pr_list(pr), reason)
+    graph.check_edges(store, edges)   # the endpoints' door, before the status is written
+    evidence = _pr_list(", ".join(by), pr)
+    graph.set_item(store, lid, [f"status={status}", f"settled={today}", f"settled_by={evidence}",
+                                f"settled_why={reason}"])
+    graph.append_edges(store, edges, EDGES, f"{today}: {lid} (brain lesson settle)")
+    return {"node": Registry.load(store).nodes[lid]}
 
 
 def proposal_id(reg: Registry, lid: str) -> str:
