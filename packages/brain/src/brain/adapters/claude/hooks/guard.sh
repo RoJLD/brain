@@ -58,20 +58,25 @@ drop_discards() {
   while ((left-- > 0)) && [[ $kept =~ $discard ]]; do kept=${kept/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[2]}"}; done
 }
 
-# git_folder_near READS JSON HOME: whether the git commands needs_python takes out of the text (READS, each whole) run
-# in the brain's home: their -C folders, as written and with their variables (PowerShell's env: form too) replaced by the
-# hook's own environment, or the call's working folder, name .brain, HOME (BRAIN_HOME's own name), BRAIN_HOME or ipc.
-# In any case: the caller sets nocasematch.
-git_folder_near() {
+# home_near TEXT READS JSON HOME KEYS: whether a call reaches the brain's home by what its words alone do not spell: the
+# text with its variables (PowerShell's env: form too) replaced by the hook's own environment, the git commands
+# needs_python takes out of it (READS, each whole) and the call's working folder, where one names .brain, HOME
+# (BRAIN_HOME's own name), BRAIN_HOME, ipc or KEYS (the name of the folder of the file BRAIN_IPC_TOKEN_FILE names).
+# At most 64 variables: past that, the guards read the call. In any case: the caller sets nocasematch.
+home_near() {
   local all=$1 left=64 value cwd='"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)"'
-  local variable='\$(env:|\{)?([A-Za-z_][A-Za-z0-9_]*)\}?' edge='(^|[^A-Za-z0-9_.-])' end='([^A-Za-z0-9_-]|$)'
-  while ((left-- > 0)) && [[ $all =~ $variable ]]; do
+  local variable='\$\{?(env:)?([A-Za-z_][A-Za-z0-9_]*)\}?' edge='(^|[^A-Za-z0-9_.-]|\\[nrt])' end='([^A-Za-z0-9_-]|$)'
+  while [[ $all =~ $variable ]]; do
+    ((left-- > 0)) || return 0
     value=${BASH_REMATCH[2]}
-    all=${all/"${BASH_REMATCH[0]}"/"${!value:-}"}
+    case "$value" in all|text|rest|reads|kept) value= ;; *) value=${!value:-} ;; esac   # this script's own, not the environment's
+    all=${all/"${BASH_REMATCH[0]}"/"$value"}
   done
-  all="$1 $all"
-  [[ $2 =~ $cwd ]] && all+=" ${BASH_REMATCH[1]}"
-  [[ $all == *brain_home* || $all =~ $edge(\.brain|ipc)$end ]] || [[ -n $3 && $all =~ $edge"$3"$end ]]
+  [[ $all == "$1" ]] && all=
+  all+=" $2"
+  [[ $3 =~ $cwd ]] && all+=" ${BASH_REMATCH[1]}"
+  [[ $all == *brain_home* || $all =~ $edge(\.brain|ipc)$end ]] || [[ -n $4 && $all =~ $edge"$4"$end ]] ||
+    [[ -n $5 && $all =~ $edge"$5"$end ]]
 }
 
 needs_python() {
@@ -200,13 +205,16 @@ needs_python() {
   # the machine's token (brain/tokenguard.py), only under config.json guards.refuse_token_read (read by awk, no
   # Python): the brain's home named (.brain, BRAIN_HOME's folder, $BRAIN_HOME), the token file's name or
   # $BRAIN_IPC_TOKEN_FILE, any case; the words ipc and token are in owner_power
-  local tokfile=${BRAIN_IPC_TOKEN_FILE:-} homename=${BRAIN_HOME:-} token_home='[\\/]\.brain([\\/"]|$)' named=
+  local tokfile=${BRAIN_IPC_TOKEN_FILE:-} homename=${BRAIN_HOME:-} edge='(^|[^A-Za-z0-9_.-]|\\[nrt])' keys='' named=
+  local token_home="$edge"'\.brain([\\/"]|$)'
+  [[ $tokfile == *[\\/]* ]] && { keys=${tokfile%[\\/]*}; keys=${keys%[\\/]}; keys=${keys##*[\\/]}; }
   tokfile=${tokfile%[\\/]}; tokfile=${tokfile##*[\\/]}; homename=${homename%[\\/]}; homename=${homename##*[\\/]}
   shopt -s nocasematch
   [[ $rest =~ $token_home || $rest == *brain_home* || $rest == *brain_ipc_token_file* ]] && named=1
   [[ -n $tokfile && $rest == *"$tokfile"* ]] && named=1
-  [[ -n $homename && ( $rest == *[\\/]"$homename"[\\/\"]* || $rest == *[\\/]"$homename" ) ]] && named=1
-  [[ -n $reads && -z $named ]] && git_folder_near "$reads" "$2" "$homename" && named=1
+  [[ -n $homename && $rest =~ $edge"$homename"([\\/\"]|$) ]] && named=1
+  [[ -n $keys && $rest =~ $edge"$keys"([^A-Za-z0-9_-]|$) ]] && named=1
+  [ -n "$named" ] || { home_near "$text" "$reads" "$2" "$homename" "$keys" && named=1; }
   shopt -u nocasematch
   [ -n "$named" ] && [ -n "$(floor_setting "$(brain_config "${root:-}")" refuse_token_read guards)" ] && return 0
   # plain: the text with its quotes (JSON's \" too), escaping backslashes and PowerShell backticks dropped (b\rain,
@@ -262,8 +270,10 @@ commits_or_pushes() {
   [[ $2 =~ $command ]] && text=${BASH_REMATCH[1]}
   local edge='(^|[^A-Za-z0-9_.-]|\\[nrt])'
   local gitcp="${edge}git(\.exe)?([^A-Za-z0-9_.-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?(commit|push)([^A-Za-z0-9_-]|$)"
+  # what git SUB --continue commits, cut short as git allows, and am's -r and --resolved
+  local cont="${edge}git(\.exe)?([^A-Za-z0-9_.-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?((merge|rebase|cherry-pick|revert|am)([^A-Za-z0-9_-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?--co(n[a-z]*)?|am([^A-Za-z0-9_-]|\\\\[nrt])(.*([^A-Za-z0-9_-]|\\\\[nrt]))?(-[a-z0-9]*r[a-z0-9]*|--resolved?))([^A-Za-z0-9_-]|$)"
   shopt -s nocasematch
-  [[ $text =~ $gitcp ]] && found=0 || found=1
+  [[ $text =~ $gitcp || $text =~ $cont ]] && found=0 || found=1
   shopt -u nocasematch
   return $found
 }
@@ -360,11 +370,12 @@ scheduled_tool() {
   [[ $2 =~ $tool ]]
 }
 
-# refuse_cannot_run WHY: the refusal of a commit or push while the guards cannot run, one JSON line on stdout.
+# refuse_cannot_run WHY: the refusal of a commit, a --continue or a push while the guards cannot run, one JSON line on
+# stdout.
 refuse_cannot_run() {
   local why=${1//\\/\\\\}
   why=${why//\"/\\\"}
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so the public and secrets checks refuse git commit and git push: run brain update (or the installer, install.ps1 -Apply), then retry. The SessionStart health says the same."}}\n' "$why"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"brain guard: the guards cannot run (%s), so the public and secrets checks refuse git commit, git merge|rebase|cherry-pick|revert|am --continue and git push: run brain update (or the installer, install.ps1 -Apply), then retry. The SessionStart health says the same."}}\n' "$why"
 }
 
 # refuse_floor WHY: while the locked floor is on, every call the guards cannot judge is refused (fail closed).

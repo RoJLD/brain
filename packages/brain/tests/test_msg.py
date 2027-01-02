@@ -530,6 +530,38 @@ def test_sync_off_writes_here_only_and_a_public_remote_is_refused(fleet):
         stream.open_store(fleet.root, fleet.config)
 
 
+@pytest.mark.parametrize("url", [
+    "git@github.com:acme/site.git", "git@github-perso:acme/site.git", "git@github.com-perso:Acme/Site",
+    "ssh://git@github.com:22/acme/site.git", "ssh://git@ssh.github.com:443/acme/site.git", "ssh://git@box/acme/site/",
+    "https://GitHub.com/acme/site.git", "https://ada@github.com/acme/site"])
+def test_a_repo_public_repos_lists_is_refused_however_its_url_names_it(fleet, url):
+    """An SSH host alias hides the host: a URL is known by the owner and the name it ends with."""
+    fleet.config["public"] = {"repos": ["acme/tools", "acme/site"]}
+    _git("init", "--quiet", str(fleet.root))
+    _git("remote", "add", "origin", url, cwd=fleet.root)
+    with fleet.on("alpha"):
+        for remote in ("origin", url):
+            fleet.config["coordination"]["stream"] = {"sync": "on", "remote": remote}
+            with pytest.raises(stream.StreamError, match="public"):
+                stream.open_store(fleet.root, fleet.config, create=False)
+
+
+@pytest.mark.parametrize("url", ["git@github-perso:acme/site-plans.git", "https://github.com/ada/site.git",
+                                 "git@github-perso:site.git", "ssh://git@acme/site.git/plans"])
+def test_a_repo_public_repos_does_not_list_is_not_refused(fleet, url):
+    fleet.config["public"] = {"repos": ["acme/site"]}
+    fleet.config["coordination"]["stream"] = {"remote": url}
+    with fleet.on("alpha"):
+        assert stream.open_store(fleet.root, fleet.config, create=False).sync
+
+
+@pytest.mark.parametrize("sync", [False, True, None, 0, "OFF", "Off", "no", ""])
+def test_a_sync_that_is_not_on_keeps_everything_here(fleet, sync):
+    fleet.config["coordination"]["stream"]["sync"] = sync
+    with fleet.on("alpha"):
+        assert not fleet.store().sync
+
+
 def test_writer_and_branch_names_never_escape(fleet):
     assert stream.writer_name("local_ab/x y") == "local_ab-x-y"
     assert stream.path_of("msg", "s1") == "streams/msg/s1.jsonl"
@@ -696,14 +728,94 @@ def test_the_session_start_says_what_waits_and_starts_a_fetch_when_due(fleet, mo
         assert spawned == [[str(fleet.root)]]
 
 
+CACHES = {"none": None, "broken": "{not json", "another format": json.dumps({"v": 2, "stores": {}}),
+          "a list": "[]", "empty": json.dumps({"v": 1, "stores": {}})}
+
+
+def _leave_cache(text):
+    msg.inbox_file().parent.mkdir(parents=True, exist_ok=True)
+    msg.inbox_file().unlink(missing_ok=True)
+    if text is not None:
+        msg.inbox_file().write_text(text, encoding="utf-8")
+
+
 def test_the_notice_is_silent_when_nothing_was_read_or_the_cache_is_broken(fleet):
+    del fleet.config["coordination"]["stream"]   # a brain that declares no stream
+    fleet.save()
     with fleet.on("alpha"):
+        for name, text in CACHES.items():
+            _leave_cache(text)
+            assert msg.notice() == ("", []), name
+
+
+def test_a_declared_stream_never_read_here_is_due_its_first_fetch(fleet, monkeypatch):
+    def never(*a, **k):
+        raise AssertionError("the hook started a process")
+    monkeypatch.setattr(subprocess, "run", never)
+    monkeypatch.setattr(subprocess, "Popen", never)
+    with fleet.on("alpha"):
+        for name, text in CACHES.items():
+            _leave_cache(text)
+            assert msg.notice() == ("", [str(fleet.root)]), name
+
+
+@pytest.mark.parametrize("stream_cfg", [{}, {"sync": "off"}, {"sync": False}, {"sync": "OFF"},
+                                        {"sync": "on", "fetch_minutes": 0}, None])
+def test_a_stream_not_declared_or_kept_here_or_never_fetched_is_not_due(fleet, stream_cfg):
+    fleet.config["coordination"]["stream"] = stream_cfg
+    fleet.save()
+    with fleet.on("alpha"):
+        for name, text in CACHES.items():
+            _leave_cache(text)
+            assert msg.notice() == ("", []), name
+
+
+def test_the_first_fetch_comes_before_the_due_ones_of_other_brains(fleet):
+    """spawn_fetch starts two at most: a folder that is gone is due for ever, and would keep the first one out."""
+    with fleet.on("alpha"):
+        old = {"root": "", "machine": "alpha", "sync": True, "at": "2026-01-01T00:00:00Z", "fetch_minutes": 10,
+               "messages": []}
+        gone = [str(fleet.tmp / n) for n in ("gone", "gone-too")]
+        _leave_cache(json.dumps({"v": 1, "stores": {str(n): {**old, "root": r} for n, r in enumerate(gone)}}))
+        assert msg.notice() == ("", [str(fleet.root), *gone])
+
+
+def test_a_machine_that_never_ran_brain_msg_publishes_its_version_from_the_session_start(fleet, monkeypatch):
+    from brain import machine, resume
+    monkeypatch.setattr(machine, "in_doubt", lambda cfg=None: "")
+    started = []
+    monkeypatch.setattr(msg, "spawn_fetch", started.append)
+    with fleet.on("alpha"):
+        resume.hook_main(["SessionStart"], stdin=io.BytesIO(json.dumps({"cwd": str(fleet.tmp)}).encode()))
+        assert started == [[str(fleet.root)]]
+        code, out, err = _cli("--root", started[0][0], "msg", "fetch", "--quiet")   # what the hook starts, run here
+        assert (code, out, err) == (0, "", "")
+        assert "refs/heads/machines/alpha" in _git("--git-dir", str(fleet.remote), "for-each-ref").stdout
         assert msg.notice() == ("", [])
-        msg.inbox_file().parent.mkdir(parents=True, exist_ok=True)
-        msg.inbox_file().write_text("{not json", encoding="utf-8")
+        later = datetime.now(timezone.utc) + timedelta(minutes=11)
+        assert msg.notice(now_=later) == ("", [str(fleet.root)])   # once: the entry it left, not two
+
+
+@pytest.mark.parametrize("how", ["away", "silent"])
+def test_a_first_fetch_that_fails_is_tried_again_after_the_fetch_period_only(fleet, monkeypatch, how):
+    if how == "away":
+        fleet.config["coordination"]["stream"]["remote"] = str(fleet.tmp / "away.git")
+        fleet.save()
+    else:   # a remote that never answers: git is stopped at its timeout
+        run = subprocess.run
+
+        def hangs(argv, *a, **k):
+            if "fetch" in argv:
+                raise subprocess.TimeoutExpired(argv, k.get("timeout"))
+            return run(argv, *a, **k)
+        monkeypatch.setattr(subprocess, "run", hangs)
+    with fleet.on("alpha"):
+        assert msg.notice()[1] == [str(fleet.root)]
+        code, _, _ = _cli("--root", str(fleet.root), "msg", "fetch", "--quiet")
+        assert code == 2
         assert msg.notice() == ("", [])
-        msg.inbox_file().write_text(json.dumps({"v": 2, "stores": {}}), encoding="utf-8")
-        assert msg.notice() == ("", [])
+        later = datetime.now(timezone.utc) + timedelta(minutes=11)
+        assert msg.notice(now_=later) == ("", [str(fleet.root)])
 
 
 # --- the command line ---

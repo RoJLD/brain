@@ -569,7 +569,8 @@ def test_a_project_of_the_personal_sphere_is_named_by_the_fixed_line_whatever_el
                                                                                          capsys):
     """Its root not on this machine, its entry not loaded: only the fixed line, never what is the matter with it."""
     far = "far: {{root: {tmp}/not-cloned, parent: personal, stacks: ops/stacks.yaml}}\n"
-    typo = "typo: {{root: t, parent: personal, access: raed, stacks: {{one: {{start: [a], health: {{cmd: [b]}}}}}}}}\n"
+    typo = ("typo: {{root: t, parent: personal, access: raed,\n"
+            "  stacks: {{one: {{start: [a], health: {{cmd: [b]}}}}}}}}\n")
     _sphere(tmp_path, monkeypatch, far, typo)
     Fake(monkeypatch, up={"docker", "gitnexus"})
     rc, doc = _json(capsys, "--all")

@@ -91,6 +91,28 @@ it, the step before it that failed, or, in a plan, what the apply will do. Three
 - `brain.lifecycle.read` does both for the engine, and refuses a document that breaks the schema. A program in another
   language reads the schema file; `tests/fixtures/formats/lifecycle-report/v1/` holds two documents to test against.
 
+### On a machine's branch
+
+A machine keeps the reports of its bricks on its own branch of the seat stream (`machines/<machine>`, messages.md),
+beside its streams: `reports/<brick>.jsonl`, append-only, one report per line, the newest last. The code is
+`brain/stream.py`. The engine's own status is written by `brain msg fetch`, once `config.json` declares
+`coordination.stream`, and shown by `brain status --machines` (messages.md, « Each machine's version »); no command
+writes or shows another brick's yet.
+
+- `brain.stream.put_report(store, report)` appends one. The report's `machine` is the store's, or it is refused: a
+  branch holds its own machine's reports and no other. A report that says what the brick's last one said, its times
+  aside, is not written again before a day has passed since that one, so the branch grows with what changes, plus one
+  line a day that says the machine still reports. After a last one dated in the future, it is written at once.
+- `brain.stream.reports(store)` gives the newest report of each brick of each machine, this one's and, after a fetch,
+  the others'. A line that is no report this engine reads (not JSON, a higher `v`, a document that breaks the schema)
+  is named in `unread` and never taken for one. A report whose `machine` is not its branch's, or whose `brick` is not
+  its file's, is named in `refused`: only a machine writes its branch, so the branch says whose report it is.
+- A report whose `finished` is more than an hour ahead of the reader's clock is never the newest: a wrong clock wrote
+  it, or reads it, and it would hide every later one until that date. `unread` says once per machine and brick how many
+  there are.
+- How old a machine's word is: the `finished` of its newest report. A machine that is silent has no new line; nothing
+  here says it is off.
+
 ## The engine's verbs
 
 The engine is the brick `brain`. `brain release verify --json` is its first report: the checks are the steps (those
@@ -104,5 +126,7 @@ The machine's last verify stays in `$BRAIN_HOME/release/verified.json`, the engi
 `brain launch --json` is the second: the brick is `machine`, the verb `install` (a plan, or `--apply`), and each step
 carries `state`, `who` and `commands` beside the format's keys ([launch.md](launch.md), « Stage 2 »).
 
-Nothing else emits the report yet: `status`, `update` and `rollback` of the engine, the applications of the hub and the
+A status of the engine, without a step, is what each machine publishes on its branch (above).
+
+Nothing else emits the report yet: the verbs `status`, `update` and `rollback` of the engine, the applications of the hub and the
 log of the runs on a machine come with their own items.

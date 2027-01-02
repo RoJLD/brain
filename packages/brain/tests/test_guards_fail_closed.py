@@ -150,14 +150,16 @@ def _guard_sh(tmp_path, command, kind="shell", python=True):
 def test_guard_sh_refuses_commits_and_pushes_when_the_guards_cannot_run(tmp_path, python):
     for command in ("git commit -m x", "git push origin main", 'GIT -C "C:\\work\\x" push', "git -c a=b commit -m x",
                     '& "C:\\Program Files\\Git\\cmd\\git.exe" push origin HEAD',
-                    "cd x && git add -A && git commit -m y", "git\tcommit -m x", "git \\\n  push"):
+                    "cd x && git add -A && git commit -m y", "git\tcommit -m x", "git \\\n  push",
+                    "git merge --continue", "git -C x rebase --cont", "git cherry-pick --continue", "git am -r",
+                    "git am -3r", "git am -r3", "git am -rq", "git revert --continue", "git am --resolved"):
         rc, out = _guard_sh(tmp_path, command, python=python)
         assert rc == 0 and out, command
         hso = json.loads(out)["hookSpecificOutput"]
         assert hso["permissionDecision"] == "deny" and "the guards cannot run" in hso["permissionDecisionReason"]
-        assert "brain update" in hso["permissionDecisionReason"]
+        assert "brain update" in hso["permissionDecisionReason"] and "--continue" in hso["permissionDecisionReason"]
         assert ("cannot import brain" if python else "no Python 3 found") in hso["permissionDecisionReason"]
-    for command in ("git status", "rm -rf build", "echo x > f", "gitleaks detect"):
+    for command in ("git status", "git merge --abort", "git merge main", "git rebase --skip", "rm -rf build", "echo x > f", "gitleaks detect"):
         assert _guard_sh(tmp_path, command, python=python) == (0, ""), command
     assert _guard_sh(tmp_path, "git commit -m x", kind="edit", python=python) == (0, "")
     if python:   # the interpreter BRAIN_PYTHON chose: the reason says to fix it, brain update would not
@@ -176,7 +178,8 @@ def test_the_prefilter_always_starts_python_for_a_commit_or_a_push():
     from test_guards import _needs_python
     shapes = ["git commit -m x", "GIT push", '"git" push origin main', "git.exe commit -m x",
               '& "C:\\Program Files\\Git\\cmd\\git.exe" push', "git -c user.name=x commit -m y", "git --no-pager push",
-              "ls\ngit push", "git -C x push", "git add . && git commit -m x"]
+              "ls\ngit push", "git -C x push", "git add . && git commit -m x", "git merge --continue",
+              "git rebase --cont", "git am -r", "git cherry-pick --continue"]
     assert _needs_python(shapes) == [True] * len(shapes)
 
 
