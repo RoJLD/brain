@@ -62,6 +62,23 @@ same as data, format `cli-leaves`, `"v": 1`):
 | `waits` | a write: none is offered before a client's calls carry its name |
 | `closed` | never offered, with the reason: the owner's, interactive, a hook's entry, under a prefix the guards refuse, or not declared |
 
+Each form of `leaves`, by its path (`queue add`; a project's own command after its project's name), has these keys:
+
+| Key | What it holds |
+|---|---|
+| `module` | the command's module, or the project's name; empty for a tool that runs no command |
+| `state` | one of the four above |
+| `tool` | the tool that runs it, when `served`; else empty |
+| `kind` | what it does (below); for a `served` command whose module has no table yet, its tool's own kind; empty when none can be told |
+| `flags` | each option that the table names, every spelling of it, and the kind the form takes with it |
+| `toolset` | the family for a read (`records`), the family and the kind for the rest (`records-write`): a consent given for reads never covers a write; empty when it is not offered |
+| `reason` | why it is `closed` or `waits`; else empty |
+| `output`, `long`, `runs` | as declared (below) |
+| `offers` | the arguments and options its tool shows: none of an option stronger than the form; empty for a write, and until the module has its table |
+
+A project's own commands (`brain.plugins`) take one `closed` row per project: reading them imports the plugin, which
+runs the project's code. `--plugins` does it.
+
 It comes from a table in the command's own module (`DECLARE`, `brain.commands._declare`), one entry per form: a leaf,
 a group that also runs with no subcommand, or a value of its first argument that changes what it does (`usage allow`).
 
@@ -80,17 +97,19 @@ DECLARE = {
 | `expose` | a family (`core`, `graph`, `records`, `audit`, `agents`, `machine`), or `"no: <reason>"` | refused, except where the reason is derived: `owner`, `interactive`, `hook`, a prefix the guards refuse |
 | `output` | `json`, `text` | `json` when the form has its own `--json` |
 | `long` | `True`: its slowest form may pass a tool call's deadline | `False` |
-| `runs` | `True`: it starts a command line written in a project's files or in `config.json` | `False` |
+| `runs` | `True`: it starts a command line written in a project's files or in `config.json`, or imports a project's plugin | `False` |
 
 The table says what is offered, never what is allowed: the guards below judge the real call. A command never fails
 because of its table. A form that is not declared, or declared with a field, a kind or an option this engine does not
 know, still runs and is not offered; the engine's tests refuse it, with the line to paste. A module with no `DECLARE`
-passes for now. What is the owner's has one source, `brain.gestures`, and the tests hold each table to it both ways. A
+passes for now. What is the owner's has one source, `brain.gestures`, and the tests hold each table to it both ways: a first argument
+that can be the owner's (`usage allow`) needs a form of its own. A
 project's own command module (`brain.plugins`) declares its commands the same way, with
-`DECLARE_V` when its table is not v1's; its rows come last, under the project's name.
+`DECLARE_V` when its table is not v1's; its rows come last, under the project's name
+(`--plugins`).
 
-The lock of the contract `cli-leaves` ([formats.md](formats.md#the-contract-registry)) lists what each offered form
-would show (`offers`), so an option added to one shows in the pull request.
+The lock of the contract `cli-leaves` ([formats.md](formats.md#the-contract-registry)) holds these keys, the
+names of the states and what each offered form would show (`offers`), so a change of any shows in the pull request.
 
 ## The guards
 

@@ -19,7 +19,7 @@ value changes the kind. The fields:
   is never offered, a command under a prefix of brain.mcpguards;
 - ``output``: ``json`` or ``text``; left out, ``json`` when the form has a ``--json`` of its own;
 - ``long``: its slowest form may pass the default deadline of a tool call;
-- ``runs``: it starts a command line written in a project's files or in config.json.
+- ``runs``: it starts a command line written in a project's files or in config.json, or imports a project's plugin.
 
 The table says what is **offered**, never what is allowed: brain.mcpguards judges the real call. A form that is not
 declared, or declared with something this engine does not know, still runs and is not offered, its reason shown; the
@@ -33,6 +33,8 @@ written for another engine, and says so by ``DECLARE_V`` (absent: 1).
 from __future__ import annotations
 
 import argparse
+import contextlib
+import sys
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from types import ModuleType
@@ -44,11 +46,14 @@ OFFERED = ("read", "propose")
 FAMILIES = ("core", "graph", "records", "audit", "agents", "machine")
 FIELDS = ("kind", "flags", "expose", "output", "long", "runs")
 OUTPUTS = ("json", "text")
+STATES = ("served", "ready", "waits", "closed")
+# The keys of a form in the document `brain mcp tools --all --json` prints
+KEYS = ("module", "state", "tool", "kind", "flags", "toolset", "reason", "output", "long", "runs", "offers")
 NO = "no:"
 # The options a read must mention in its flags, as a read too: their name says that they may change something
 WATCHED = ("--write", "--apply", "--out", "--record", "--accept", "--personal", "--delete", "--reset", "--seen",
            "--rescan", "--identity", "--unstage", "--propose", "--init", "--notify", "--hook", "--tick", "--public",
-           "--interactive", "--wait")
+           "--interactive", "--wait", "--observe", "--commit", "--set", "--backfill", "--clear")
 CLOSED = {"owner": "the owner's", "interactive": "it holds a terminal or runs until it is stopped",
           "hook": "a hook's entry, which nobody calls"}
 NOT_DECLARED = "not declared"
@@ -63,6 +68,8 @@ class Form:
     options: tuple[str, ...] = ()       # its own option strings
     above: tuple[str, ...] = ()         # the options of the groups above it, which may come before its name
     args: tuple[str, ...] = ()          # its positionals, <name>
+    spellings: tuple[tuple[str, ...], ...] = ()   # the option strings of each option, its own and those above
+    values: tuple[str, ...] = ()        # the choices of its first positional, when the table splits none
     declared: bool = False
     kind: str = ""                      # '' when none can be told
     flags: dict[str, str] = field(default_factory=dict)   # its own, over those of the forms above it
@@ -121,6 +128,10 @@ def _options(parser: argparse.ArgumentParser) -> tuple[str, ...]:
     return tuple(o for a in parser._actions if not isinstance(a, argparse._HelpAction) for o in a.option_strings)
 
 
+def _spellings(parser: argparse.ArgumentParser) -> tuple[tuple[str, ...], ...]:
+    return tuple(tuple(a.option_strings) for a in parser._actions if a.option_strings)
+
+
 def _positionals(parser: argparse.ArgumentParser) -> list[argparse.Action]:
     return [a for a in parser._actions if not a.option_strings and not isinstance(a, argparse._SubParsersAction)]
 
@@ -146,8 +157,9 @@ def _name(mod: ModuleType) -> str:
     return mod.__name__.rsplit(".", 1)[-1]
 
 
-def forms(mod: ModuleType, parser: argparse.ArgumentParser) -> list[Form]:
-    """Each form that ``mod`` gives ``parser``, which holds its parsers alone, in the parser's order."""
+def forms(mod: ModuleType, parser: argparse.ArgumentParser, project: str = "") -> list[Form]:
+    """Each form that ``mod`` gives ``parser``, which holds its parsers alone, in the parser's order. ``project``: the
+    one whose plugin ``mod`` is, its name typed before the path."""
     table, broken, out = _table(mod), _module_faults(mod), []
     for path, sub, above in _parsers(parser):
         up = tuple(o for p in above for o in _options(p))
@@ -158,16 +170,19 @@ def forms(mod: ModuleType, parser: argparse.ArgumentParser) -> list[Form]:
         shown = args[1:] if split else args   # a split value is a form of its own, never an argument of the others
         for key in (path, *(f"{path} {v}" for v in (values if split else ()))):
             over = [*parents, path] if key != path else parents
-            out.append(_form(mod, key, table, over, broken, options=_options(sub), above=up,
-                             args=tuple(f"<{a.dest}>" for a in shown)))
+            out.append(_form(mod, key, table, over, broken, project, options=_options(sub), above=up,
+                             args=tuple(f"<{a.dest}>" for a in shown), values=() if split else tuple(values),
+                             spellings=tuple(g for p in (sub, *above) for g in _spellings(p))))
     return out
 
 
-def _form(mod: ModuleType, path: str, table: dict, over: list[str], broken: str, options: tuple[str, ...],
-          above: tuple[str, ...], args: tuple[str, ...]) -> Form:
-    """The form ``path`` resolved from its entry; its faults kept, and the first one its reason."""
+def _form(mod: ModuleType, path: str, table: dict, over: list[str], broken: str, project: str,
+          **parsed: tuple) -> Form:
+    """The form ``path`` resolved from its entry; its faults kept, and the first one its reason. ``parsed``: what its
+    parser gives (:class:`Form`'s options, above, args, spellings, values)."""
     entry = table.get(path)
-    base = {"path": path, "module": _name(mod), "options": options, "above": above, "args": args,
+    options, above = parsed["options"], parsed["above"]
+    base = {"path": path, "module": _name(mod), **parsed,
             "output": "json" if "--json" in options else "text"}
     if broken:
         return Form(**base, reason=broken, faults=(broken,))
@@ -182,8 +197,11 @@ def _form(mod: ModuleType, path: str, table: dict, over: list[str], broken: str,
         flags.update({o: max(k, kind, key=KINDS.index) for o, k in _flags(table.get(key)).items()
                       if o in (*options, *above)})
     flags.update(_flags(entry))
+    for names in parsed["spellings"]:   # -w is --write: one option, one kind
+        given = [flags[o] for o in names if o in flags]
+        flags.update({o: max(given, key=KINDS.index) for o in names if given and o not in flags})
     expose = entry.get("expose")
-    derived = _derived(path, kind)
+    derived = _derived(f"{project} {path}".strip(), kind)
     reason = derived
     if not derived and kind:
         if expose is None:
@@ -304,19 +322,27 @@ def _against_gestures(f: Form) -> list[str]:
     def owners(*more: str) -> bool:
         return gestures.match(["brain", *f.path.split(" "), *more], wide=False) is not None
 
+    def owners_option(option: str) -> bool:   # by any of its spellings
+        return any(owners(o) for o in next((g for g in f.spellings if option in g), (option,)))
+
     if not f.kind:
         return []
     bare, out = owners(), []
     if bare and f.kind != "owner":
         out.append(f"{f.path!r} is the owner's in brain.gestures, declared {f.kind}")
     for option in f.options:
-        kind, match = f.flags.get(option, f.kind), owners(option)
+        kind, match = f.flags.get(option, f.kind), owners_option(option)
         if match and kind != "owner":
             out.append(f"{f.path!r} with {option} is the owner's in brain.gestures, declared {kind}")
         elif not match and kind == "owner":
             out.append(f"{f.path!r} with {option} is declared the owner's, and no gesture of brain.gestures says so")
-    if f.kind == "owner" and not bare and not any(owners(o) for o in f.options):
+    if f.kind == "owner" and not bare and not any(owners_option(o) for o in f.options):
         out.append(f"{f.path!r} is declared the owner's, and no gesture of brain.gestures says so")
+    for value in f.values if f.kind not in CLOSED else ():
+        why = "the owner's in brain.gestures" if owners(value) else _derived(f"{f.path} {value}", "")
+        if why:
+            out.append(f"{f.path!r} takes {value!r}, which a form of its own must name ({why}). Add to DECLARE:\n"
+                       f'       "{f.path} {value}": {{"kind": "owner"}},')
     return out
 
 
@@ -337,10 +363,11 @@ def leaves(mods: Iterable[ModuleType] | None = None) -> list[Form]:
 
 
 def surface() -> dict[str, dict]:
-    """The declared forms, for the lock of the contract ``cli-leaves``: an option added to an offered form shows in a
-    PR as a change of its ``offers``. A module with no DECLARE yet has no entry."""
+    """The lock of the contract ``cli-leaves``: under ``""``, the document's keys and the names of the states; then the
+    declared forms, so an option added to an offered form shows in a PR as a change of its ``offers``. A module with no
+    DECLARE yet has no entry."""
     from . import _registry
-    return {f.path: f.row() for f in leaves(m for m in _registry.load() if hasattr(m, "DECLARE"))}
+    return {"": {"keys": list(KEYS), "states": list(STATES)}} | {f.path: f.row() for f in leaves(m for m in _registry.load() if hasattr(m, "DECLARE"))}
 
 
 def tool_name(path: str) -> str:
@@ -358,27 +385,31 @@ def state(f: Form, served: Iterable[str]) -> tuple[str, str]:
     return ("ready", "") if f.kind in OFFERED else ("waits", WAITS)
 
 
-def document(root=None) -> dict:
+def document(root=None, load: bool = False) -> dict:
     """``brain mcp tools --all --json`` (``cli-leaves``, v1): each form and its state, the server's own tools that run
-    no form, then the projects' commands."""
+    no form, then the projects' commands. ``load`` imports each project's plugin, which runs its code; else one closed
+    row names it."""
     from .. import mcpserver
-    served = {t.name for t in mcpserver.TOOLS if t.argv}
+    served = {t.name: t for t in mcpserver.TOOLS if t.argv}
     rows = {}
     for f in leaves():
         what, why = state(f, served)
         rows[f.path] = {"module": f.module, "state": what, "tool": tool_name(f.path) if what == "served" else "",
                         **f.row(), "reason": why}
+        if what == "served" and not f.declared:   # the server's own word, until the module has its table
+            rows[f.path] |= {"kind": served[tool_name(f.path)].kind, "reason": ""}
     for t in mcpserver.TOOLS:
         if t.func:
             rows[t.name] = {"module": "", "state": "served", "tool": t.name,
                             **Form(t.name, "", kind=t.kind, args=tuple(f"<{p}>" for p in t.properties)).row()}
-    rows.update(_plugged(root))
+    rows.update(_plugged(root, load))
     return {"v": V, "leaves": rows}
 
 
-def _plugged(root) -> dict[str, dict]:
+def _plugged(root, load: bool) -> dict[str, dict]:
     """The commands of the projects that plug theirs (brain.plugins), each path after its project's name; one closed
-    row for a plugin with no parser to read, or that does not load."""
+    row for a plugin not imported (without ``load``), with no parser to read, or that does not load. What a plugin
+    prints as it loads goes to stderr: stdout is the document's."""
     from .. import plugins
     from . import _registry
     rows: dict[str, dict] = {}
@@ -391,14 +422,18 @@ def _plugged(root) -> dict[str, dict]:
         return {"module": name, "state": "closed", "tool": "", **Form(name, name, reason=why).row()}
 
     for name, ref in plugged.items():
+        if not load:
+            rows[name] = closed(name, "a project's plugin, not read: --plugins imports it, which runs its code")
+            continue
         try:
-            obj = plugins.resolve(ref)
-            if plugins.shape(obj) != "module":
-                rows[name] = closed(name, "a plugin with no parser to read")
-                continue
-            parser = argparse.ArgumentParser()
-            obj.register(parser.add_subparsers(), _registry.Context("", ""))
-            for f in forms(obj, parser):
+            with contextlib.redirect_stdout(sys.stderr):
+                obj = plugins.resolve(ref)
+                if plugins.shape(obj) != "module":
+                    rows[name] = closed(name, "a plugin with no parser to read")
+                    continue
+                parser = argparse.ArgumentParser()
+                obj.register(parser.add_subparsers(), _registry.Context("", ""))
+            for f in forms(obj, parser, name):
                 what, why = state(f, ())
                 rows[f"{name} {f.path}"] = {"module": name, "state": what, "tool": "", **f.row(), "reason": why}
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - a plugin's error is its own
@@ -416,7 +451,7 @@ def render(doc: dict) -> list[str]:
         count[r["state"]] = count.get(r["state"], 0) + 1
         what = f"{r['state']:<6} {r['kind'] or '-':<11} {r['toolset'] or '-':<16}"
         lines.append(f"{path:<{width}}  {what} {r['reason']}".rstrip())
-    total = ", ".join(f"{count[s]} {s}" for s in ("served", "ready", "waits", "closed") if s in count)
+    total = ", ".join(f"{count[s]} {s}" for s in STATES if s in count)
     return [*lines, "", f"{len(rows)} forms: {total}"]
 
 

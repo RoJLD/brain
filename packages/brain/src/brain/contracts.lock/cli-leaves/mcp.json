@@ -15,11 +15,12 @@
   "long": false,
   "offers": [
    "--all",
-   "--json"
+   "--json",
+   "--plugins"
   ],
   "output": "json",
   "reason": "",
-  "runs": false,
+  "runs": true,
   "toolset": "machine"
  }
 }

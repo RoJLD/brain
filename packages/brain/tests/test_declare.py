@@ -114,6 +114,26 @@ def test_the_kind_of_a_call_is_the_strongest_its_options_give():
     assert _declare.kind_of(usage["usage allow"], ["--rescan"]) == "owner"   # a form above never weakens it
 
 
+def test_every_spelling_of_an_option_has_its_kind():
+    def register(sub, ctx):
+        see = sub.add_parser("see")
+        see.add_argument("-w", "--write", action="store_true")
+
+    mod = types.SimpleNamespace(__name__="brain.commands.see", register=register,
+                                DECLARE={"see": {**READ, "flags": {"--write": "write"}}})
+    found, wrong = _read(mod)
+    assert wrong == [] and found["see"].offers == ()
+    assert _declare.kind_of(found["see"], ["-w"]) == "write"
+
+
+def test_an_owners_value_left_inside_an_offered_form_is_listed():
+    usage = _registry.module_of("usage")
+    table = {"usage": {**READ, "flags": {"--rescan": "read", "--observe": "write"}}}
+    mod = types.SimpleNamespace(__name__=usage.__name__, register=usage.register, DECLARE=table)
+    line, = _read(mod)[1]
+    assert "takes 'allow'" in line and '"usage allow": {"kind": "owner"}' in line
+
+
 def test_a_table_that_disagrees_with_the_owners_gestures_is_listed():
     """brain.gestures is the one source: `queue apply` and `vault open` are the owner's whatever a table says."""
     queue = _registry.module_of("queue")
@@ -144,13 +164,28 @@ def test_every_command_is_listed_with_its_state_and_no_two_share_a_tool_name(mon
     assert rows["queue apply"]["reason"] == "the owner's" and rows["status"]["reason"] == "not declared"
     assert {frozenset(r) for r in rows.values()} == {frozenset(   # cli-leaves v1's keys
         ("module", "state", "tool", "kind", "flags", "toolset", "reason", "output", "long", "runs", "offers"))}
+    assert set(_declare.KEYS) == set(rows["queue"]) and {r["state"] for r in rows.values()} == set(_declare.STATES)
+    # a served tool says what it does before its module has a table
+    assert all(r["kind"] and not r["reason"] for r in rows.values() if r["state"] == "served")
+    assert rows["queue order"]["state"] == "closed"   # the owner's own order
+    assert "--window" not in rows["usage quota"]["offers"]   # it would replace the week's forecast the gate reads
 
 
-def test_a_projects_own_commands_are_listed_and_a_broken_plugin_breaks_nothing(monkeypatch):
-    mods = {"a": _module({"fake": READ, "fake see": READ}), "b": lambda argv: 0}
-    monkeypatch.setattr(plugins, "declared", lambda root: {"lab": "a", "opaque": "b", "gone": "c"})
-    monkeypatch.setattr(plugins, "resolve", lambda ref: mods[ref])
-    rows = _declare.document()["leaves"]
+def test_a_projects_own_commands_are_listed_and_a_broken_plugin_breaks_nothing(monkeypatch, capsys):
+    def update(sub, ctx):
+        sub.add_parser("update")
+
+    mods = {"a": _module({"fake": READ, "fake see": READ}), "b": lambda argv: 0,
+            "d": types.SimpleNamespace(__name__="own", register=update, run=lambda a, r: 0, DECLARE={"update": READ})}
+    monkeypatch.setattr(plugins, "declared", lambda root: {"lab": "a", "opaque": "b", "gone": "c", "own": "d"})
+    monkeypatch.setattr(plugins, "resolve", lambda ref: print("loading") or mods[ref])
+    rows = _declare.document()["leaves"]   # by default no project's code runs
+    assert capsys.readouterr() == ("", "") and "lab fake see" not in rows
+    assert rows["lab"]["state"] == "closed" and "--plugins" in rows["lab"]["reason"]
+    rows = _declare.document(load=True)["leaves"]
+    out = capsys.readouterr()
+    assert out.out == "" and "loading" in out.err   # stdout is the document's
+    assert rows["own update"]["state"] == "ready"   # `brain own update` is not `brain update`
     assert rows["lab fake see"]["state"] == "ready" and rows["lab fake see"]["tool"] == ""
     assert rows["opaque"]["reason"] == "a plugin with no parser to read"
     assert rows["gone"]["reason"] == "its plugin does not load: KeyError"
@@ -170,7 +205,8 @@ def test_the_command_prints_the_table_and_fails_on_a_wrong_one_only_where_files_
 
 
 def test_the_lock_holds_the_declared_modules_alone():
-    surface = contracts.by_id()["cli-leaves"].row()["surface"]
+    surface = dict(contracts.by_id()["cli-leaves"].row()["surface"])
+    assert surface.pop("") == {"keys": list(_declare.KEYS), "states": list(_declare.STATES)}
     assert {k.split()[0] for k in surface} == {
         m.__name__.rsplit(".", 1)[1].replace("_", "-") for m in _registry.load() if hasattr(m, "DECLARE")}
     assert surface["queue"]["offers"] and surface["queue add"]["offers"] == []

@@ -45,7 +45,7 @@ DECLARE = {   # what each form does (brain.commands._declare)
     "queue": {"kind": "read", "expose": "records", "long": True},
     "queue add": {"kind": "write", "flags": {"--dry-run": "read"}, "expose": "records"},
     "queue apply": {"kind": "owner"},
-    "queue order": {"kind": "write", "expose": "records"},
+    "queue order": {"kind": "write", "expose": "no: the owner's own order of their queue"},
     "queue done": {"kind": "write"},
 }
 
