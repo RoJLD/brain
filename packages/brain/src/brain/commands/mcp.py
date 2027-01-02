@@ -20,8 +20,8 @@ USAGE = """\
                                   launches it); --http: Streamable HTTP on a loopback address only (default
                                   127.0.0.1:8791, path /mcp), each request with the machine's token (brain ipc
                                   token); starts no service
-  brain mcp tools [--all [--plugins] [--json]]   the server's tools, their kind (read, write) and what they do; --all: every
-                                  command and what its module declares of it (read, write, {owner}'s...), whether a
+  brain mcp tools [--all [--plugins] [--json]]   the server's tools, their kind (read, write) and what they do; --all:
+                                  every command and what its module declares of it (read, write, {owner}'s...), whether a
                                   tool runs it, could, waits or never will, and why; --plugins: the projects' own
                                   commands too, which imports their plugins; exits 1 on a wrong declaration
                                   where files are read strictly (CI, BRAIN_STRICT=1)

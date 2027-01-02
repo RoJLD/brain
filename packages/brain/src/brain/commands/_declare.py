@@ -367,7 +367,8 @@ def surface() -> dict[str, dict]:
     declared forms, so an option added to an offered form shows in a PR as a change of its ``offers``. A module with no
     DECLARE yet has no entry."""
     from . import _registry
-    return {"": {"keys": list(KEYS), "states": list(STATES)}} | {f.path: f.row() for f in leaves(m for m in _registry.load() if hasattr(m, "DECLARE"))}
+    return {"": {"keys": list(KEYS), "states": list(STATES)}} | {
+        f.path: f.row() for f in leaves(m for m in _registry.load() if hasattr(m, "DECLARE"))}
 
 
 def tool_name(path: str) -> str:
