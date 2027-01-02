@@ -727,7 +727,7 @@ def test_a_tab_label_says_its_state_in_digits_and_signs(tmp_path, monkeypatch):
               "alerts": {"projects": [{"project": "d", "alerts": [{"key": "k"}]}]}}
     snap = {"panels": panels}
     assert [cockpit.tab_count(n, snap) for n in ("queue", "sessions", "health", "frontier")] == ["2", "1!", "1", ""]
-    assert cockpit.tab_count("queue", {}) == "" and cockpit.tab_count("health", {"panels": {"alerts": None}}) == ""
+    assert cockpit.tab_count("queue", {}) == "" and cockpit.tab_count("health", {"panels": {"alerts": None}}) == "-"
     assert cockpit.tab_label("sessions", snap) == "2 Sessions 1!" and cockpit.tab_label("frontier", snap) == "3 Frontier"
     monkeypatch.setenv("BRAIN_LANG", "fr")
     assert cockpit.tab_label("health", snap) == "8 Santé 1" and cockpit.tab_question("queue").startswith("Que dois-je")

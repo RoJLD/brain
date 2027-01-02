@@ -14,12 +14,12 @@ from textual.app import SystemCommand
 from textual.screen import ModalScreen, Screen
 from textual.widgets import DataTable, Select
 
-from . import agendatab, cockpit, graphtab
+from . import agendatab, cockpit, cockpitviews, graphtab
 from .tui_boards import BoardTree
-from .tui_screens import ColumnsScreen
+from .tui_screens import AskScreen, ColumnsScreen
 
 
-STYLES = {"sessions": {"asking": "bold magenta", "running": "green", "stale": "yellow", "idle": "cyan", "waiting": "blue",
+STYLES = {"sessions": {"asking": "bold magenta", "running": "green", "stale": "yellow", "idle": "cyan", "waiting": "blue", "drain": "dark_orange",
                        "ended": "dim"},
           "alerts": {"critical": "bold red", "error": "red", "warn": "yellow", "info": "dim"},
           "agenda": agendatab.STYLES,
@@ -53,13 +53,80 @@ class PaletteAndColumns:
         yield from super().get_system_commands(screen)
         if isinstance(screen, ModalScreen):  # a dialog is open: the panels' keys are off, and so are their entries
             return
-        for entry in cockpit.palette(self.cockpit.choices, self._narrow()):
+        for entry in cockpit.palette(self.cockpit.choices, self._narrow(), self._views()[0]):
             title = entry["title"].replace("[", "\\[")  # the palette reads it as markup: a title or a project's name is text
             yield SystemCommand(title, entry["help"], partial(self.palette_do, *entry["do"]))
 
     def palette_do(self, what: str, *args) -> None:
         {"tab": self.action_tab, "view": self._palette_view, "scope": self._palette_scope, "sort": self._palette_sort,
-         "filter": self._palette_filter, "columns": self._palette_columns, "reset": self._palette_reset}[what](*args)
+         "filter": self._palette_filter, "columns": self._palette_columns, "reset": self._palette_reset,
+         "saved": self.show_view, "save_view": self.action_save_view}[what](*args)
+
+    def _views(self) -> tuple[dict, list[str]]:
+        try:
+            return cockpitviews.load(getattr(self.cockpit, "root", None))
+        except Exception as exc:  # noqa: BLE001 - a personal brain that cannot be read: the engine's own views
+            return {}, [f"{type(exc).__name__}: {exc}"]
+
+    def _state(self) -> dict:
+        """What tui.json keeps of the screen (brain.tui's _save)."""
+        tabs = {t: {"view": v} for t, v in self.tab_views.items()}
+        if self.plan_axis != cockpit.MODES["plan"]["default"] or "milestones" in tabs:   # the Tree's axis (g)
+            tabs.setdefault("milestones", {"view": cockpit.tab_view("milestones")})["axis"] = self.plan_axis
+        self._saved_axes(tabs)
+        return {"scope": self.scope, "panels": self.views, "settings": self.settings, "tab": self.tab, "tabs": tabs,
+                "columns": self.chosen, "queries": self.queries_kept()}
+
+    def show_view(self, name: str) -> None:
+        """A saved view (brain.cockpitviews): what it names is set, the rest stays."""
+        views, notes = self._views()
+        if name not in views:
+            self.notify("; ".join([f"no view {name!r}", *notes]), title="view", severity="error")
+            return
+        new = cockpitviews.over(self._state(), views[name])
+        self.views = {n: cockpit.view_of(n, v) for n, v in new["panels"].items()}
+        self.chosen, self.entered, self.queries = dict(new["columns"]), {}, dict(new["queries"])
+        for t, v in (new.get("tabs") or {}).items():
+            self.tab_views[t] = v["view"]
+            self._axis_from(t, v.get("axis"))
+        self.action_tab(new["tab"])
+        for n in cockpit.COLUMNS:
+            self._rebuild_columns(n)
+        self._layout()
+        self._draw_tables()
+        self._focus_body()
+        if new["scope"] != self.scope:
+            self._show_scope(new["scope"])
+        self._save()
+
+    def _axis_from(self, tab: str, axis: str | None) -> None:
+        for p in cockpit.tab_panels(tab) if axis else ():
+            if p in cockpit.TREE_BOARDS and axis in cockpit.board_axes(p):
+                self.board_axes[p] = axis
+            elif p == "plan" and axis in cockpit.MODES["plan"]["axes"]:
+                self.plan_axis = axis
+
+    def _show_scope(self, scope: str) -> None:
+        if scope in [v for _, v in self._scopes()]:
+            self.action_pick_node(scope)
+        else:
+            self.notify(f"{scope}: nothing of it to show on this machine", title="view", severity="warning")
+
+    def action_save_view(self) -> None:
+        self.push_screen(AskScreen("Save this view", "a name: lower-case letters, digits and dashes"), self._save_view)
+
+    def _save_view(self, name: str | None) -> None:
+        if not name:
+            return
+        try:
+            v = cockpitviews.of_state(self._state())
+            f = cockpitviews.save_draft(name, v)
+        except (cockpitviews.ViewError, OSError) as exc:
+            self.notify(str(exc), title="save this view", severity="error")
+            return
+        self.copy_to_clipboard(cockpitviews.text(name, v))
+        self.notify(f"{name} is kept on this machine ({f}). To share it, its lines are copied: paste them in "
+                    f"{cockpitviews.FILE} beside config.json, on a branch.", title="save this view", timeout=12)
 
     def _palette_view(self, tab: str, view: str) -> None:
         self.action_tab(tab)
@@ -87,7 +154,7 @@ class PaletteAndColumns:
         self.chosen, self.entered, self.tab_views = {}, {}, {}
         self.plan_axis, self.plan_open = cockpit.MODES["plan"]["default"], None   # the Tree's axis and folds too
         self.plan_urgent = False   # and its P0/P1 filter
-        self.board_axes, self.board_tags = {}, {}
+        self.board_axes, self.board_tags, self.queries = {}, {}, {}
         for tree in self.query(BoardTree):
             tree.moved.clear()
         self._save()

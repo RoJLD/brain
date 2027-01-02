@@ -3,6 +3,7 @@
   "--all",
   "--axis",
   "--boards",
+  "--brain",
   "--detail",
   "--filter",
   "--hours",

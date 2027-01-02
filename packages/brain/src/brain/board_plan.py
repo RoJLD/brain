@@ -134,7 +134,57 @@ def pert_lines(data: dict, width: int) -> list[str]:
     return out
 
 
+def icebox_rows(st: resume.Store, today=None) -> list[dict]:
+    """What was put aside (status ``deferred``): items and ideas, since when, why, the trigger that would bring each back,
+    and how many open nodes wait on it: what pushes to thaw it."""
+    from datetime import datetime, timezone
+
+    from . import cockpit, ranking
+    today = today or datetime.now(timezone.utc)
+    down, ranker, rows = cockpit.downstream(st), ranking.Ranker(st.nodes, st.edges), []
+    for n in st.nodes.values():
+        if n.get("status") != "deferred" or n.get("type") not in ("WorkItem", "Idea"):
+            continue
+        props = n.get("props") or {}
+        aside = props.get("deferred") if isinstance(props.get("deferred"), dict) else {"why": props.get("deferred")}
+        since = str(props.get("deferred_on") or aside.get("since") or "")[:10]
+        trigger = props.get("trigger") or props.get("triggers") or props.get("revisit") or props.get("thaw") or ""
+        rows.append({"id": n["id"], "type": n["type"], "priority": cockpit._priority(n),
+                     "title": " ".join(str(n.get("title") or "").split()), "since": since,
+                     "age_days": cockpit._days(since, today) if since else None, "why": str(aside.get("why") or ""),
+                     "trigger": str(trigger), "unblocks": cockpit.unblocks(st, n["id"], down),
+                     "score": ranker.score(n["id"]).score if n["type"] == "WorkItem" else None})
+    return rows
+
+
+def read_icebox(cp) -> dict:
+    return {"projects": [{"project": p.name, "rows": icebox_rows(cp.stores[p.name])} for p in cp.found
+                         if p.name in cp.stores]}
+
+
+def _push(r: dict) -> tuple:
+    return (-r["unblocks"], -(r["score"] or 0), r["priority"] or "P9", -(r["age_days"] or 0), r["id"])
+
+
 BOARDS = (
+    boards.Table("icebox", {"en": "Icebox", "fr": "Congélateur"}, read_icebox, "graph",
+                 ("P", "Unblocks", "Score", "Aside", "Id", "Title", "Back when"),
+                 lambda r: tuple(map(boards.cell, (r["priority"], r["unblocks"], r["score"], f"{r['age_days']} d" if r[
+                     "age_days"] is not None else "", r["id"], r["title"], r["trigger"]))),
+                 {"push": _push, "age": lambda r: -(r["age_days"] or 0), "priority": lambda r: (r["priority"] or "P9", r["id"])},
+                 {"what": "What was put aside: the items and ideas whose status is deferred, those that open items or pending "
+                          "milestones wait on first, then by score. Enter: why it was put aside and what would bring it "
+                          "back.",
+                  "from": "the graph's deferred nodes, their props deferred_on, trigger and deferred",
+                  "read": "when a graph file changes, while this view is shown",
+                  "detail": "brain items --status deferred; brain tui --view icebox"},
+                 "Nothing is put aside in {scope}", "Title",
+                 filters={"type": (boards.ALL, "WorkItem", "Idea"), "waited": (boards.ALL, "yes")},
+                 keep={"waited": lambda r, v: r["unblocks"] > 0},
+                 sort_columns={"Unblocks": "push", "Aside": "age", "P": "priority"},
+                 detail=lambda r: [["Put aside", [f"since {r['since'] or 'no date'}", r["why"]]],
+                                   ["What would bring it back", [r["trigger"] or "no trigger written"]],
+                                   ["What waits on it", [f"{r['unblocks']} open items and pending milestones"]]]),
     boards.Tree("qtree", {"en": "Queue", "fr": "File"}, read_queue, "graph",
                 {"what": "What waits on {owner}, each entry over what it holds up: band > entry > the open items (priority, "
                          "slack) and the pending milestones (◆, their median, the days each slips per day of waiting). "

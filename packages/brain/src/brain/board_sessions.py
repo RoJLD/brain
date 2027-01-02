@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import boards, usage, workflowruns
 
-STATES = ("asking", "running", "waiting", "stale", "idle", "ended")
+STATES = ("asking", "running", "waiting", "drain", "stale", "idle", "ended")
 GLYPHS = {"asking": "?", "running": "●", "waiting": "◔", "stale": "!", "idle": "○", "ended": "✓", "done": "✓"}
 STYLE = {"asking": "ask", "running": "good", "waiting": "", "stale": "warn", "idle": "", "ended": "dim", "done": "dim"}
 
@@ -21,9 +21,9 @@ def _mark(state: str) -> str:
 
 
 def state_of(r: dict) -> str:
-    """A session's state, ``waiting`` for an idle one with a background task of its own still running."""
-    from . import background
-    return background.shown_state(r)
+    """A session's state as its row shows it: ``waiting`` on a background task, ``drain`` for a master past 80 %."""
+    from . import cockpit
+    return cockpit.shown_state(r)
 
 
 def _below(r: dict, kids: dict, seen: set) -> list[dict]:
@@ -128,7 +128,7 @@ BOARDS = (boards.Tree(
     {"what": "Each session under the one that started it, with what its family costs (its share of the sessions shown) and "
              "its children by state; each workflow under the session that launched it: its agents done, its tokens, the "
              "PRs, comments and pushes its agents asked for, each agent with its phase. Sorted by state: asking, running, "
-             "waiting (its turn ended on a background task), stale, idle, ended. Keys: g by master or by project, f the "
+             "waiting (its turn ended on a background task), drain (a master past 80 % of its budget), stale, idle, ended. Keys: g by master or by project, f the "
              "sessions not ended, ←/→ fold, Enter the detail, x asks the session to stop the workflow under the cursor.",
      "from": "the sessions panel, and each workflow's journal and agents' transcripts beside its session's "
              "(brain.workflowruns)",

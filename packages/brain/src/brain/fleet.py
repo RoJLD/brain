@@ -59,6 +59,19 @@ def publish(st: stream.Store, cfg_data: dict, now: datetime | None = None) -> st
         return str(exc)
 
 
+def published(cfg, root) -> tuple[stream.Reports | None, list[str]]:
+    """(the versions the machines published, as the last fetch left them, None when the stream cannot be opened; what was
+    refused or could not be read)."""
+    try:
+        st = stream.open_store(cfg.file.parent if cfg.file is not None else root, cfg.data, create=False)
+        if not (st.repo / "HEAD").is_file():
+            return None, []
+        got = stream.reports(st)
+    except (stream.StreamError, OSError) as exc:
+        return None, [f"the machines' versions could not be read: {exc}"]
+    return got, [*got.refused, *got.unread]
+
+
 def _age(at: object, now: datetime) -> float | None:
     """The days since ``at``, never under 0: a clock a little ahead of this one reads 0, one further ahead than
     ``stream.REPORT_AHEAD_HOURS`` says no age (None), as what is no time does."""

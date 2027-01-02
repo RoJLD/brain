@@ -139,12 +139,11 @@ def test_escape_goes_back_one_step_at_a_time():
     async def check(app, pilot, fake):
         await pilot.press("slash", *"nothing", "enter")  # kept: the focus back on the table
         assert app.search == "nothing" and app.focused is app.query_one("#sessions")
-        assert "Escape clears the search" in _why(app, "frontier")
-        app.query_one("#frontier").focus()
+        assert "Escape clears the search" in _why(app, "sessions")
         await pilot.press("m")
-        assert app.screen.maximized is app.query_one("#frontier") and app.check_action("back", ())
+        assert app.screen.maximized is app.query_one("#sessions") and app.check_action("back", ())
         await pilot.press("escape")  # the search
-        assert app.search == "" and app.screen.maximized is app.query_one("#frontier")
+        assert app.search == "" and app.screen.maximized is app.query_one("#sessions")
         assert app.check_action("back", ())
         await pilot.press("escape")  # the full view
         assert app.screen.maximized is None and app.tab == "overview" and not app.check_action("back", ())
@@ -558,7 +557,7 @@ def test_run_gives_the_app_its_tab_and_views(monkeypatch):
     seen = {}
 
     class App:
-        handover = None
+        handover = next_brain = None
 
         def __init__(self, *a):
             seen["args"] = a
@@ -568,7 +567,7 @@ def test_run_gives_the_app_its_tab_and_views(monkeypatch):
 
     monkeypatch.setattr(tui, "CockpitApp", App)
     assert tui.run(FakeCockpit(), tab="health", tabs={"overview": {"view": "digest"}}) == 0
-    assert seen["args"][-3:] == ("health", {"overview": {"view": "digest"}}, None)
+    assert seen["args"][-4:] == ("health", {"overview": {"view": "digest"}}, None, None)
 
 
 def test_a_plugged_projects_tab_shows_its_panel_as_one_of_the_cockpits_tables(monkeypatch):

@@ -20,7 +20,8 @@ USAGE = """\
                  provider, harness and account too); --all adds the totals and the ids
                  shared across stores; --scope: the projects of a node's subtree in the scope tree (brain scopes: an
                  id, a path pro/acme, global = --all, . the project here, .. its parent), with the totals when it
-                 holds several; --quick reads the files only (no audit, stack, code index or scheduler probe)
+                 holds several; the audit is the last one while no commit came since and it is under a day old, its time
+                 said (--fresh measures it again); --quick reads the files only (no audit, stack, code index or scheduler probe)
   brain status --machines [--json]   each machine, its engine's version, the one wanted and the date of its last
                  news (brain.fleet): published on its branch of the seat stream by brain msg fetch once config.json
                  declares coordination.stream, read as of the last fetch; a declared machine that never wrote says no
@@ -33,16 +34,9 @@ USAGE = """\
 def _reports(cfg, root: Path):
     """The versions the machines published, as the last fetch left them; None when the stream cannot be opened. What
     was refused or could not be read is said on stderr."""
-    from .. import stream
-    try:
-        st = stream.open_store(cfg.file.parent if cfg.file is not None else root, cfg.data, create=False)
-        if not (st.repo / "HEAD").is_file():
-            return None
-        got = stream.reports(st)
-    except (stream.StreamError, OSError) as exc:
-        print(f"brain status: the machines' versions could not be read: {exc}", file=sys.stderr)
-        return None
-    for why in got.refused + got.unread:
+    from .. import fleet
+    got, said = fleet.published(cfg, root)
+    for why in said:
         print(f"brain status: {why}", file=sys.stderr)
     return got
 
@@ -58,7 +52,7 @@ def cmd_status(args, root: Path) -> int:
         print(json.dumps(rows, indent=1) if args.json else "\n".join(compiled.render_machines(rows)))
         return 0
     scope = _scope(args, root)
-    data = status.run(scope, every=scope_every(args, scope), quick=args.quick, root=root)
+    data = status.run(scope, every=scope_every(args, scope), quick=args.quick, root=root, fresh=args.fresh)
     node = getattr(args, "scope_node", "")
     if node:
         data["scope"] = node
@@ -75,6 +69,8 @@ def register(sub, ctx) -> None:
     stt.add_argument("--scope", help="the projects of a node's subtree in the scope tree: an id, a path of ids "
                                      "(pro/acme), global (= --all), . (the project here) or .. (its parent)")
     stt.add_argument("--quick", action="store_true", help="the files only: no audit, stack or code index probe")
+    stt.add_argument("--fresh", action="store_true", help="the audit measured again, even when no commit came since "
+                                                          "the last one")
     stt.add_argument("--json", action="store_true", help="stable keys, no timestamp")
     stt.add_argument("--machines", action="store_true", help="each machine's engine version, the one wanted and "
                                                              "the date of its last news, with its heartbeat")

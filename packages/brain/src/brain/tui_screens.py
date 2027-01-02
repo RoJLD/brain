@@ -317,12 +317,22 @@ class ResourcesScreen(ModalScreen):
         try:  # asked between the sample's steps: closing the screen or quitting never waits on the whole read
             lines = resources_view.render(self.sampler.sample(stop=lambda: worker.is_cancelled,
                                                               docker_timeout=resources_containers.TUI_DOCKER_TIMEOUT))
+            lines += resources_view.machine_rows(self._machines())
         except resources.Cancelled:
             return
         except Exception as exc:  # said in the screen, never fatal
             lines = [f"the sample failed: {type(exc).__name__}: {exc}"]
         if not worker.is_cancelled:
             self.app.call_from_thread(self._show, lines)
+
+    def _machines(self) -> list[dict]:
+        """The Fleet's machines; none where nothing of it can be read: the sample stays."""
+        from . import compiled, config, fleet
+        try:
+            cfg = config.load(getattr(self.sampler, "root", None))
+            return fleet.rows(compiled.machines(cfg), fleet.published(cfg, cfg.root)[0], cfg.data)
+        except Exception:  # noqa: BLE001 - brain status --machines says why
+            return []
 
     def _show(self, lines: list[str]) -> None:
         self.busy = False

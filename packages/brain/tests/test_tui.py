@@ -206,7 +206,9 @@ def test_sort_filter_and_search_change_the_tables_and_are_remembered():
         assert app.focused is app.query_one("#search")
         await pilot.press(*"tui")
         assert _ids(app, "frontier") == ["wi-two"]
-        assert _why(app, "queue") == "2 hidden by search 'tui': Escape clears the search"  # its one line says why
+        assert len(_ids(app, "queue")) == 2   # the bar is the focused panel's: the others keep theirs
+        await pilot.press(*"x")
+        assert _why(app, "frontier") == "3 hidden by search 'tuix': Escape clears the search"  # its one line says why
         assert "q" not in [b for b in "tui"] and app.is_running  # the letters went to the search, not the keys
         await pilot.press("escape")  # cleared, back to the panel
         assert app.search == "" and app.focused is app.query_one("#frontier") and len(_ids(app, "frontier")) == 3
@@ -251,12 +253,13 @@ def test_a_column_title_sorts_and_the_project_selector_changes_the_scope():
 
 def test_the_app_starts_from_the_views_it_is_given():
     async def check(app, pilot, fake):
-        assert _ids(app, "frontier") == ["wi-two", "wi-three", "wi-one"] and app.query_one("#sessions").row_count == 2
-        await pilot.press("slash", *"task end")  # every table: the sessions' titles too
+        assert app.query_one("#sessions").row_count == 2
+        assert app.queries == {"*": "task"}   # --search: every panel's
+        await pilot.press("slash", *"end")  # no panel has had the focus yet: every panel's again
         assert app.query_one("#sessions").row_count == 1
-        assert _why(app, "frontier") == "3 hidden by search 'task end': Escape clears the search"
-        assert app.query_one("#sessions").border_subtitle == "1 of 2 shown; state all; search 'task end'; sort state"
-    _run(check, views={"sessions": {"state": "all"}, "frontier": {"sort": "unblocks"}})
+        assert _why(app, "frontier") == "3 hidden by search 'end': Escape clears the search"
+        assert app.query_one("#sessions").border_subtitle == "1 of 2 shown; state all; search 'end'; sort state"
+    _run(check, views={"sessions": {"state": "all"}, "frontier": {"sort": "unblocks"}}, search="task")
 
 
 def test_the_panels_say_why_they_are_empty_and_what_a_probe_waits_for():
