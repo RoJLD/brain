@@ -382,3 +382,15 @@ def test_the_installer_refuses_before_any_venv_and_locks_at_the_verified_commit(
     assert "$sig.status -eq 'verified') { $sig.commit }" in lock and "verify_tags" not in lock
     assert "if ($Apply) { throw" in lock and "-Engine installs what it names" in lock
     assert "$locked_since = [version]'0.9.0'" in text and depslock.LOCKED_SINCE == (0, 9, 0)
+
+
+def test_a_rollback_leaves_out_every_extra_the_older_release_lacks():
+    lacks = ("meaning", "terminal")
+
+    def read(repo, ref, groups):
+        for g in groups:
+            if g in lacks:
+                raise depslock.Missing(g, f"https://x/{g}.txt")
+        return {g: LOCK_FILES["base"] for g in groups}
+    got = update.lock("a/b", "v0.14.0", "v0.14.0", ["tui", *lacks], read)
+    assert got["status"] == "locked" and got["groups"] == ["base", "tui"] and got["dropped"] == ["meaning", "terminal"]

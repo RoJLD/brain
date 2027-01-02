@@ -810,7 +810,8 @@ file of it.
 
 **Out: the graphs' search.** `brain graphs search WORDS --json` prints the hits of a search inside every graph layer
 of the scope's stores (`brain.graphsearch`, [graphs.md](graphs.md#searching-the-graphs)), read by the TUI's Graphs
-tab (its query line) and any program: `v` 1, `query`, `scope`, `engine` (`fts5` or `scan`), `notice`, `hits` (each
+tab (its query line) and any program: `v` 1, `query`, `scope`, `engine` (`fts5` or `scan`; with `--meaning`, `meaning` or
+`words`), `notice`, `hits` (each
 `id, type, layer, store, project, title, snippet, score, open`), `stores` (each `project, store, class, nodes,
 rebuilt`) and `skipped` (each `project, store, class, why`). Its keys are declared once (`brain.graphsearch.KEYS`)
 and locked as the contract `graphs-search`; `tests/test_graphsearch.py` checks that a real search writes exactly

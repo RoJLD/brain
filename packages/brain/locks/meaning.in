@@ -1,0 +1,9 @@
+# The meaning group's input (brain.depslock.inputs), generated from pyproject.toml and
+# packages/brain/pyproject.toml by installer/deps_lock.py --refresh: never edited by hand.
+networkx>=3.2
+numpy>=1.26
+onnxruntime>=1.19
+pyyaml>=6
+setuptools>=77
+tokenizers>=0.20,<1
+tomli>=2; python_version < '3.11'

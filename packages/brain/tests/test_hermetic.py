@@ -34,6 +34,8 @@ PASSTHROUGH = {
            "every hook a test starts, from the subprocess's cwd",
     "NODEFAULTCURRENTDIRECTORYINEXEPATH": "set, never read for a decision: the guard sets it so that no program comes "
                                           "from the working directory (brain.floor.git, brain.floorhook.pin)",
+    "ORT_DISABLE_TELEMETRY": "set, never read for a decision: brain.meaning sets it before onnxruntime loads, so that "
+                             "it sends nothing; never cleared, a machine's own opt-out stays",
     "HOME": "the user's home: every path the engine derives from it is pinned (BRAIN_HOME, CLAUDE_CONFIG_DIR, ...)",
     "USERPROFILE": "the same on Windows",
     "APPDATA": "Windows' roaming folder: the keystore's and the cockpit's defaults, overridden where a test reads them",

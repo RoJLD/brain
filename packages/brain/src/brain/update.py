@@ -262,11 +262,15 @@ def _site_packages(py: Path) -> list[Path]:
     return [venv / "Lib" / "site-packages", *sorted(venv.glob("lib/python3*/site-packages"))]
 
 
+# an extra -> the packages that say it is installed (the meaning extra is installed by its lock alone: brain.meaning)
+EXTRAS = {"tui": ("textual",), "terminal": ("pyte",), "meaning": ("onnxruntime", "tokenizers")}
+
+
 def extras(py: Path) -> list[str]:
-    """The extras installed in that venv, kept by the update: tui when Textual is there, terminal when pyte is."""
-    there = [d for d in _site_packages(py) if d.is_dir()]
-    return [extra for extra, dist in (("tui", "textual"), ("terminal", "pyte"))
-            if any(any(d.glob(f"{dist}-*.dist-info")) for d in there)]
+    """The extras installed in that venv, kept by the update: those whose packages (:data:`EXTRAS`) are all there."""
+    sites = [d for d in _site_packages(py) if d.is_dir()]
+    return [name for name, packages in EXTRAS.items()
+            if all(any(any(d.glob(f"{p}-*.dist-info")) for d in sites) for p in packages)]
 
 
 def spec(repo: str, tag: str, extra: list[str]) -> str:
@@ -276,7 +280,7 @@ def spec(repo: str, tag: str, extra: list[str]) -> str:
     return f"{name} @ git+https://github.com/{repo}.git@{tag}#subdirectory=packages/brain"
 
 
-LATER = ("terminal",)   # the extras that came after the first locked release
+LATER = ("terminal", "meaning")   # the extras that came after the first locked release
 
 
 def read_lock(repo: str, ref: str, groups: list[str]) -> dict[str, str] | None:
@@ -291,14 +295,15 @@ def lock(repo: str, tag: str, ref: str, extra: list[str], reader=None) -> dict:
     groups = depslock.groups_for(extra)
     out = {"status": "unlocked", "groups": groups, "files": None, "ref": ref, "why": ""}
     try:
-        try:
-            files = (reader or read_lock)(repo, ref, groups)
-        except depslock.Missing as exc:   # an older release (a rollback): without the extra it does not have
-            if exc.group not in LATER:
-                raise
-            out["dropped"] = [exc.group]
-            groups = out["groups"] = [g for g in groups if g != exc.group]
-            files = (reader or read_lock)(repo, ref, groups)
+        while True:
+            try:
+                files = (reader or read_lock)(repo, ref, groups)
+                break
+            except depslock.Missing as exc:   # an older release (a rollback): without each extra it does not have
+                if exc.group not in LATER or exc.group not in groups:
+                    raise
+                out["dropped"] = [*out.get("dropped", []), exc.group]
+                groups = out["groups"] = [g for g in groups if g != exc.group]
     except Exception as exc:   # by design: the plan never raises; a locked release's lock unread refuses the install
         if depslock.required(tag):
             return {**out, "status": "refused", "why": f"its dependency lock could not be read ({exc})"}

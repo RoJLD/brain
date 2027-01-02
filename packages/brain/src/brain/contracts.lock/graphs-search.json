@@ -14,7 +14,9 @@
   ],
   "engines": [
    "fts5",
-   "scan"
+   "scan",
+   "meaning",
+   "words"
   ],
   "hit": [
    "id",
