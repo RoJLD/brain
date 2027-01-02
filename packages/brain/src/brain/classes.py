@@ -616,12 +616,13 @@ def scope_chain(cfg: config.Config, project: str, nodes: dict[str, dict] | None 
     return tree.chain(tree.canonical(project))   # an old name (an alias) names its project
 
 
-def floor(cfg: config.Config, project: str, nodes: dict[str, dict] | None = None) -> tuple[str, str]:
+def floor(cfg: config.Config, project: str, nodes: dict[str, dict] | None = None, tree=None) -> tuple[str, str]:
     """(the strictest class floor along the project's scope chain, its own entry's included (projects.yaml classes:
-    {floor}, DENY-1), and the node that sets it), ('', '') without one."""
+    {floor}, DENY-1), and the node that sets it), ('', '') without one. ``nodes`` and ``tree``: the scope tree when a
+    caller that asks for many projects has read it."""
     nodes = scope_nodes(cfg) if nodes is None else nodes
     from . import scopes
-    tree = scopes.load(cfg.root, cfg)
+    tree = scopes.load(cfg.root, cfg) if tree is None else tree
     project = tree.canonical(project)   # an old name (an alias) names its project: its floor holds
     best, where = "", ""
     for node, f in scopes.floors(tree, project) if project in tree.nodes else []:

@@ -7,12 +7,14 @@ import hashlib
 import io
 import json
 import sqlite3
+import sys
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from brain import cli, graphsearch, jsonld, meaning
+from brain import cli, graphsearch, jsonld, meaning, scopes
 
 np = pytest.importorskip("numpy")   # the extra brain[meaning]; the CI installs it
 
@@ -33,7 +35,7 @@ NODES = {
     "work.yaml": "- {id: wi-backup, type: WorkItem, status: todo, title: Backup backup backup}\n",
 }
 DOCS = {
-    "docs/specs/night.md": "# The night shift\n\n" + "filler " * 162 + "the watchman hums quietly\n",
+    "docs/specs/night.md": "# The night shift\n\n" + "filler " * 138 + "the watchman hums quietly\n",
     "notes/decisions.md": "# Decisions\n\n## 2026-01-02 — No cloud\n\nNothing leaves the quokka house.\n\n"
                           "## 2026-01-03 — Tea\n\nThe marmot drinks green tea.\n",
     "records/ddr/ddr-1.md": "a secret wombat deliberation\n",
@@ -166,6 +168,39 @@ def test_a_search_never_fetches_anything(lab, capsys, monkeypatch):
     assert _ask(capsys, "quokka")["engine"] == "words"
 
 
+def _packages(tmp_path, monkeypatch, runtime: str) -> None:
+    """A stand-in onnxruntime (its source) and tokenizers, in the real ones' place."""
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "onnxruntime.py").write_text(runtime, encoding="utf-8")
+    (site / "tokenizers.py").write_text("", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(site))
+    for name in ("onnxruntime", "tokenizers"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(meaning, "model_missing", lambda: [])
+
+
+def test_the_runtimes_telemetry_is_off_before_it_loads_and_by_its_own_call(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORT_DISABLE_TELEMETRY", "0")
+    _packages(tmp_path, monkeypatch, "import os\nAT_LOAD = os.environ.get('ORT_DISABLE_TELEMETRY')\nCALLS = []\n"
+                                     "def disable_telemetry_events():\n    CALLS.append(1)\n")
+    runtime = meaning._runtime()
+    assert runtime.AT_LOAD == "1" and runtime.CALLS == [1]
+
+
+def test_an_extra_that_does_not_load_or_a_model_that_does_not_run_leaves_the_words(lab, tmp_path, capsys, monkeypatch):
+    _packages(tmp_path, monkeypatch, "raise ImportError('DLL load failed')\n")
+    doc = _ask(capsys, "quokka")
+    assert doc["engine"] == "words" and "DLL load failed" in doc["notice"]
+    assert _ids(doc, "ADR") == ["adr-2026-01-02-no-cloud"]
+
+    def broken(texts):
+        raise RuntimeError("out of memory")
+    monkeypatch.setattr(meaning, "encoder", lambda: (broken, ""))
+    doc = _ask(capsys, "quokka")
+    assert doc["engine"] == "words" and "out of memory" in doc["notice"] and doc["hits"]
+
+
 def test_the_question_words_that_say_nothing_are_left_out_unless_there_is_no_other():
     assert meaning.asked("Est-ce qu'on a déjà une Sauvegarde chiffrée ?") == ["sauvegarde", "chiffree"]
     assert meaning.asked("qui est là") == ["qui", "est", "la"]
@@ -197,7 +232,6 @@ def test_a_ddrs_record_is_never_read_nor_a_document_classed_above_the_store(lab,
 
     def confidential(self, f):
         if Path(f).name == "night.md":
-            from types import SimpleNamespace
             return "docs/specs/night.md", SimpleNamespace(cls="confidential", name="specs")
         return real(self, f)
     monkeypatch.setattr(jsonld.Declared, "store_of", confidential)
@@ -228,7 +262,7 @@ def test_a_store_turned_sealed_leaves_neither_word_nor_vector(lab, model, capsys
     held = _bytes()
     assert vec not in held and b"quokka" not in held and b"watchman" not in held
     con = sqlite3.connect(graphsearch.index_path(graphsearch.MEANING))
-    assert [con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in meaning.TABLES] == [0, 0, 0]
+    assert [con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in meaning.TABLES] == [0, 0, 0, 0]
     con.close()
 
 
@@ -236,6 +270,165 @@ def test_a_confidential_store_needs_its_flag(lab, model, capsys, monkeypatch):
     monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: ("confidential", "declared so"))
     assert _ask(capsys, "quokka")["hits"] == []
     assert _ids(_ask(capsys, "quokka", "--confidential"), "ADR")[0] == "adr-2026-01-02-no-cloud"
+
+
+def _registry(lab, text: str) -> None:
+    (lab.parent / "reg" / "projects.yaml").write_text(f"lab: {{root: {lab.as_posix()}}}\n{text}", encoding="utf-8")
+
+
+def _spec_at(lab, anchor: str) -> None:
+    (lab / "notes" / "graph" / "nodes" / "specs.yaml").write_text(
+        f"- {{id: spec-x, type: Spec, status: active, title: X, anchor: '{anchor}'}}\n", encoding="utf-8")
+
+
+def _rows(sql: str) -> list[tuple]:
+    con = sqlite3.connect(graphsearch.index_path(graphsearch.MEANING))
+    try:
+        return con.execute(sql).fetchall()
+    finally:
+        con.close()
+
+
+def test_a_document_under_another_projects_floor_is_not_read(lab, model, capsys):
+    (lab / "acme").mkdir()
+    (lab / "acme" / "plan.md").write_text("the platypus deal\n", encoding="utf-8")
+    _spec_at(lab, "acme/plan.md")
+    _registry(lab, "")
+    _ask(capsys, "deal")
+    assert b"platypus" in _bytes()   # no project holds it
+    _registry(lab, f"acme: {{root: {(lab / 'acme').as_posix()}, classes: {{floor: sealed}}}}\n")
+    _ask(capsys, "deal")
+    assert b"platypus" not in _bytes()
+
+
+def test_a_document_of_the_personal_sphere_is_read_for_a_store_of_that_sphere_only(lab, model, capsys, monkeypatch):
+    (lab / "home").mkdir()
+    (lab / "home" / "plan.md").write_text("the platypus deal\n", encoding="utf-8")
+    _spec_at(lab, "home/plan.md")
+    _registry(lab, f"home: {{root: {(lab / 'home').as_posix()}}}\n")
+    monkeypatch.setattr(scopes, "personal", lambda tree, name: name == "home")
+    _ask(capsys, "deal")
+    assert b"platypus" not in _bytes()
+    monkeypatch.setattr(scopes, "personal", lambda tree, name: True)
+    _ask(capsys, "deal")
+    assert b"platypus" in _bytes()
+
+
+def _sealed(monkeypatch, name: str) -> None:
+    """The document ``name`` declared sealed, as config.json's classes.stores would say it."""
+    real = jsonld.Declared.store_of
+    monkeypatch.setattr(jsonld.Declared, "store_of", lambda self, f: (
+        name, SimpleNamespace(cls="sealed", name="s")) if Path(f).name == name else real(self, f))
+    key = meaning.Rules.key
+    monkeypatch.setattr(meaning.Rules, "key", lambda self: [*key(self), name])
+
+
+def test_a_document_turned_sealed_leaves_neither_word_nor_vector(lab, model, capsys, monkeypatch):
+    _ask(capsys, "quokka")
+    vec = _rows("SELECT vec FROM passages WHERE text LIKE '%watchman%'")[0][0]
+    assert vec in _bytes() and b"watchman" in _bytes()
+    _sealed(monkeypatch, "night.md")
+    assert _ids(_ask(capsys, "quokka"), "Spec")   # the spec stays, by its own title
+    assert vec not in _bytes() and b"watchman" not in _bytes() and b"quokka" in _bytes()
+
+
+def test_a_document_turned_sealed_leaves_at_a_search_of_another_project(lab, model, capsys, monkeypatch):
+    other = lab.parent / "other" / "notes" / "graph"
+    (other / "nodes").mkdir(parents=True)
+    (other / "schema.yaml").write_text(SCHEMA, encoding="utf-8")
+    _registry(lab, f"other: {{root: {(lab.parent / 'other').as_posix()}}}\n")
+    _ask(capsys, "quokka")
+    vec = _rows("SELECT vec FROM passages WHERE text LIKE '%watchman%'")[0][0]
+    _sealed(monkeypatch, "night.md")
+    assert cli.main(["graphs", "search", "--meaning", "quokka", "--project", "other", "--json"]) == 0
+    assert vec not in _bytes() and b"watchman" not in _bytes() and b"quokka" in _bytes()
+    assert "spec-night" in _ids(_ask(capsys, "night"), "Spec")   # back by its title at its own search
+
+
+@pytest.mark.parametrize("fts5_own", [True, False])
+def test_a_word_taken_out_of_a_document_leaves_the_file(lab, model, capsys, monkeypatch, fts5_own):
+    monkeypatch.setattr(meaning, "SECURE_DELETE", fts5_own and meaning.SECURE_DELETE)   # an older SQLite has none
+    _ask(capsys, "quokka")
+    log = lab / "notes" / "decisions.md"
+    log.write_text(log.read_text(encoding="utf-8").replace("marmot", "badger"), encoding="utf-8")
+    _ask(capsys, "badger")
+    assert b"marmot" not in _bytes() and b"badger" in _bytes()
+
+
+def test_a_document_written_while_the_store_is_read_is_found_by_the_next_search(lab, model, capsys, monkeypatch):
+    real, log = meaning.Index.replace, lab / "notes" / "decisions.md"
+
+    def late(self, con, s):
+        n = real(self, con, s)
+        log.write_text(log.read_text(encoding="utf-8").replace("green tea", "black coffee"), encoding="utf-8")
+        nodes = lab / "notes" / "graph" / "nodes"
+        (nodes / "late.yaml").write_text("- {id: feat-late, type: Feature, status: have, title: Late}\n",
+                                         encoding="utf-8")
+        return n
+    monkeypatch.setattr(meaning.Index, "replace", late)
+    _ask(capsys, "quokka")
+    monkeypatch.setattr(meaning.Index, "replace", real)
+    doc = _ask(capsys, "coffee", "--limit", "1")
+    assert doc["stores"][0]["rebuilt"] and _ids(doc, "ADR") == ["adr-2026-01-03-tea"]
+    assert _ids(_ask(capsys, "late", "--limit", "1"), "Feature") == ["feat-late"]
+
+
+def test_a_document_that_comes_nearer_than_the_checkouts_top_is_read(lab, model, capsys):
+    _spec_at(lab, "specs/late.md")
+    _ask(capsys, "platypus")
+    (lab / "notes" / "specs").mkdir()
+    (lab / "notes" / "specs" / "late.md").write_text("the platypus came\n", encoding="utf-8")
+    doc = _ask(capsys, "platypus", "--limit", "1")
+    assert doc["stores"][0]["rebuilt"] and "platypus" in next(h for h in doc["hits"] if h["type"] == "Spec")["snippet"]
+
+
+@pytest.mark.parametrize("anchor", ["//host.invalid/share/x.md", r"\\host.invalid\share\x.md", "C:/x.md", "C:x.md",
+                                    "/x.md"])
+def test_an_anchor_with_a_drive_a_root_or_a_share_is_never_resolved(lab, monkeypatch, anchor):
+    store = graphsearch.Store("k", lab / "notes" / "graph", "lab", "notes/graph")
+    texts = meaning.Texts(store, lab, None)
+    monkeypatch.setattr(Path, "resolve", lambda self, *a, **k: pytest.fail(f"resolved {self}"))
+    assert texts.file(anchor) is None and texts.seen == {}
+
+
+def test_a_private_document_is_not_read_for_a_public_store(lab, model, capsys, monkeypatch):
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: ("public", "declared so"))
+    _ask(capsys, "quokka")
+    assert b"watchman" not in _bytes()
+
+
+def test_one_changed_document_is_the_only_one_read_and_written_again(lab, model, capsys, monkeypatch):
+    _ask(capsys, "quokka")
+    before = dict(_rows("SELECT id, row FROM docs"))
+    read = []
+    real = meaning.Texts.read
+    monkeypatch.setattr(meaning.Texts, "read", lambda self, path: read.append(path.name) or real(self, path))
+    log = lab / "notes" / "decisions.md"
+    log.write_text(log.read_text(encoding="utf-8").replace("green tea", "black coffee"), encoding="utf-8")
+    _ask(capsys, "coffee")
+    after = dict(_rows("SELECT id, row FROM docs"))
+    assert set(read) == {"decisions.md"}
+    assert [i for i in after if after[i] != before[i]] == ["adr-2026-01-03-tea"]
+
+
+def test_a_store_drops_the_nodes_gone_and_keeps_one_row_for_an_id_said_twice(lab, model, capsys):
+    _ask(capsys, "quokka")
+    nodes = lab / "notes" / "graph" / "nodes"
+    (nodes / "records.yaml").unlink()
+    (nodes / "twice.yaml").write_text(NODES["features.yaml"], encoding="utf-8")
+    _ask(capsys, "quokka")
+    assert sorted(_rows("SELECT id FROM docs")) == sorted(_rows("SELECT id FROM nodes"))
+    assert ("ddr-1",) not in _rows("SELECT id FROM docs")
+
+
+def test_every_word_is_in_a_passage_and_none_is_longer_than_the_model_reads():
+    body = " ".join(f"`wi-brain-x{i}`, word{i}" for i in range(400)) + " " + "x" * 2000 + " " + "字" * 300
+    got = meaning.passages("A title of some words", body)
+    assert all(sum(map(meaning._cost, p.split())) <= meaning.PASSAGE_TOKENS for p in got)
+    said = " ".join(p.removeprefix("A title of some words. ") for p in got[1:])
+    assert said.replace(" ", "") == body.replace(" ", "")
+    long = meaning.passages(" ".join(["title"] * 200), "body")
+    assert sum(p.count("title") for p in long[:-1]) == 200 and long[-1].endswith(". body")
 
 
 # --- the setup --------------------------------------------------------------------------------------------------------
@@ -280,5 +473,33 @@ def test_apply_without_the_extra_says_how_to_install_it(lab, capsys, monkeypatch
     monkeypatch.setattr(meaning, "extra_missing", lambda: ["tokenizers"])
     assert cli.main(["graphs", "meaning", "--project", "lab", "--apply"]) == 1
     said = capsys.readouterr().out
-    assert "--require-hashes -r https://raw.githubusercontent.com/" in said and "/locks/meaning.txt" in said
+    assert "--require-hashes -r " in said and "/locks/meaning.txt" in said.replace("\\", "/")
     assert "install brain" not in said   # a stranger's package on PyPI
+
+
+def test_the_lock_named_is_the_checkouts_own_else_the_releases(tmp_path, monkeypatch):
+    package = tmp_path / "packages" / "brain"
+    monkeypatch.setattr(meaning, "__file__", str(package / "src" / "brain" / "meaning.py"))
+    assert "-r https://raw.githubusercontent.com/RoJLD/brain/v" in meaning.install()
+    (package / "locks").mkdir(parents=True)
+    (package / "locks" / "meaning.txt").write_text("", encoding="utf-8")
+    (package / "pyproject.toml").write_text("", encoding="utf-8")
+    assert str(package / "locks" / "meaning.txt") in meaning.install()
+
+
+def test_a_damaged_model_file_is_fetched_again(lab, capsys, monkeypatch):
+    files = {"tokenizer.json": b"{}", "onnx/model.onnx": b"weights"}
+    _pin(monkeypatch, files)
+    asked = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: asked.append(request.full_url)
+                        or io.BytesIO(files[request.full_url.split(meaning.MODEL["revision"] + "/")[1]]))
+    monkeypatch.setattr(meaning, "extra_missing", lambda: [])
+    monkeypatch.setattr(meaning, "Encoder", lambda: toy)
+    meaning.model_dir().mkdir(parents=True)
+    (meaning.model_dir() / "tokenizer.json").write_bytes(b"{}")
+    (meaning.model_dir() / "model.onnx").write_bytes(b"\0" * 7)   # the right size, the wrong bytes
+    assert cli.main(["graphs", "meaning", "--project", "lab"]) == 0
+    assert "to fetch" in capsys.readouterr().out
+    assert cli.main(["graphs", "meaning", "--project", "lab", "--apply"]) == 0
+    assert [a.rsplit("/", 1)[-1] for a in asked] == ["model.onnx"]
+    assert (meaning.model_dir() / "model.onnx").read_bytes() == b"weights"

@@ -1,6 +1,6 @@
-"""``brain graphs search --meaning QUESTION`` and ``brain graphs meaning``: « do we already have something that does
-X? », asked as a sentence, in the owner's language, over the features, specs, ADRs and DDRs of the stores ``brain
-graphs search`` reads (wi-brain-feature-vectors; docs/graphs.md, « Searching by meaning »).
+"""``brain graphs search --meaning QUESTION`` and ``brain graphs meaning``: « do we already have something that does X?
+», asked as a sentence, in the owner's language, over the features, specs, ADRs and DDRs of the stores ``brain graphs
+search`` reads (wi-brain-feature-vectors; docs/graphs.md, « Searching by meaning »).
 
 **Two arms, fused.** Words: any word of the question (a prefix each, accents folded, the French and English words that
 say nothing left out), ranked by BM25. Meaning: the question and every passage turned into vectors by a small
@@ -11,19 +11,24 @@ longest texts crowd the others out.
 **What is read.** A feature: its title and the props that are prose. A spec: its whole document. An ADR: its whole
 entry, in the log or in its own file. A DDR: what its node holds (its title, recommendation and answer), never its
 record. A text is read only through its node's anchor, inside the store's own checkout, a Markdown file, and only when
-its file is classed no stricter than the store (brain.jsonld ``Declared``); otherwise the node's own words stand alone.
+it is classed no stricter than the store (:class:`Rules`: its declared class, private without one, and the class floor
+of every project whose folder holds it), and of no project of the personal sphere unless the store is; otherwise the
+node's own words stand alone.
 
-**The index** is a file of its own beside the other searches' (``<BRAIN_HOME>/cache/graphs-search/index-meaning.sqlite``),
-under the same lock and the same rules (brain.graphsearch): a sealed store is never indexed, a store that turns sealed
-or goes away has its rows and its vectors scrubbed, a confidential one is searched only with ``--confidential``. A
-vector gives back part of its text: it is classed as its text. A passage keeps its vector as long as its words do not
-change, so a changed store costs its changed passages only.
+**The index** is a file of its own beside the other searches'
+(``<BRAIN_HOME>/cache/graphs-search/index-meaning.sqlite``), under the same lock and the same rules (brain.graphsearch):
+a sealed store is never indexed, a store that turns sealed or goes away has its rows and its vectors scrubbed, a
+confidential one is searched only with ``--confidential``. A vector gives back part of its text: it is classed as its
+text, and a document whose class now forbids it leaves the file at the next search, of any project. A changed store
+costs its node files read again, and of its documents those that changed: a node whose text did not change keeps its
+rows, a passage whose words did not its vector.
 
-**The model is never fetched by a search.** ``brain graphs meaning`` says what is missing and ``--apply`` fetches the
-pinned files (:data:`MODEL`, each checked against its sha256) beside the index and encodes every passage;
-nothing of the owner's leaves the machine. It needs the extra ``meaning`` (onnxruntime, tokenizers, numpy). Without the
-extra or the model the search answers with the words alone and says so; a search that finds a few new passages encodes
-them first (:data:`SEARCH_SECONDS` at most), and says how many are left.
+**A search uses no network.** The model is never fetched by one, and the telemetry onnxruntime's own builds send by
+default is turned off before it is loaded (:func:`_runtime`). ``brain graphs meaning`` says what is missing and
+``--apply`` fetches the pinned files (:data:`MODEL`, each checked against its sha256) beside the index and encodes every
+passage; nothing of the owner's leaves the machine. It needs the extra ``meaning`` (onnxruntime, tokenizers, numpy).
+Without the extra or the model the search answers with the words alone and says so; a search that finds a few new
+passages encodes them first (:data:`SEARCH_SECONDS` at most), and says how many are left.
 """
 
 from __future__ import annotations
@@ -31,10 +36,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 import unicodedata
-from pathlib import Path
+from functools import lru_cache
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import classes, graphs, graphsearch, paths, projects, scopes
 
@@ -42,11 +49,11 @@ ENGINE = graphsearch.MEANING   # the index's file, and the JSON's ``engine`` whe
 WORDS = "words"                # the JSON's ``engine`` when the words ran alone
 EXTRA = "meaning"              # the pip extra
 KINDS = ("Feature", "Spec", "ADR", "DDR")   # the node types searched, in the answer's order
-TABLES = ("nodes", "passages", "files")     # what holds a store's rows
+TABLES = ("nodes", "passages", "docs", "files")     # what holds a store's rows
 LIMIT = 5              # hits of each kind
-PASSAGE_WORDS = 80     # a passage's words, under its title: the model reads 128 tokens
-TITLE_WORDS = 30
-MAX_TOKENS = 128
+MAX_TOKENS = 128       # what the model reads of a text
+PASSAGE_TOKENS = 100   # a passage's size with its title, in tokens as _cost estimates them: under MAX_TOKENS in truth
+TITLE_TOKENS = 30      # the title's part of it
 RRF_K = 60             # reciprocal rank fusion's constant, the literature's
 DEPTH = 50             # how deep each arm is read
 WEIGHTS = (4.0, 3.0, 1.0)   # bm25's: the id's words, the title, the body
@@ -103,29 +110,54 @@ def extra_missing() -> list[str]:
 
 
 def install() -> str:
-    """The command that installs the extra's packages, each by its hash, from this engine's own lock. Never by the
-    name brain: on PyPI it is somebody else's package."""
+    """The command that installs the extra's packages, each by its hash, from this engine's own lock: the checkout's
+    file when the engine runs from one, else its release's. Never by the name brain: on PyPI it is somebody else's
+    package."""
     import sys
 
     from . import __version__, depslock
-    url = depslock.RAW.format(repo="RoJLD/brain", ref=f"v{__version__}", group=EXTRA)
-    return f'"{sys.executable}" -m pip install --require-hashes -r {url}'
+    package = Path(__file__).resolve().parents[2]
+    own = package / "locks" / f"{EXTRA}.txt"
+    lock = (f'"{own}"' if own.is_file() and (package / "pyproject.toml").is_file()
+            else depslock.RAW.format(repo="RoJLD/brain", ref=f"v{__version__}", group=EXTRA))
+    return f'"{sys.executable}" -m pip install --require-hashes -r {lock}'
+
+
+def _local(file: str) -> Path:
+    return model_dir() / file.rsplit("/", 1)[-1]
 
 
 def model_missing() -> list[str]:
-    """The model's files not there, or not of their pinned size (their hashes are checked when they are fetched)."""
-    folder = model_dir()
+    """The model's files not there, or not of their pinned size: what a search asks, at no cost."""
     return [f for f, (_, size) in MODEL["files"].items()
-            if not (folder / f.rsplit("/", 1)[-1]).is_file() or (folder / f.rsplit("/", 1)[-1]).stat().st_size != size]
+            if not _local(f).is_file() or _local(f).stat().st_size != size]
 
 
-def fetch(out=None) -> None:
-    """The model's missing files fetched at the pinned revision, each written aside, checked against its sha256, then
+def model_wrong() -> list[str]:
+    """The model's files to fetch: the missing ones, and those whose sha256 is not the pinned one (a file damaged on
+    the disk): what ``brain graphs meaning`` asks."""
+    missing = model_missing()
+    return [f for f, (want, _) in MODEL["files"].items() if f in missing or _sha256(_local(f)) != want]
+
+
+def _sha256(path: Path) -> str:
+    got = hashlib.sha256()
+    try:
+        with path.open("rb") as f:
+            while chunk := f.read(1 << 20):
+                got.update(chunk)
+    except OSError:
+        return ""
+    return got.hexdigest()
+
+
+def fetch(files: list[str], out=None) -> None:
+    """The model's ``files`` fetched at the pinned revision, each written aside, checked against its sha256, then
     renamed into place: a file that is not the pinned one is never kept."""
     import urllib.request
     folder = model_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    for file in model_missing():
+    for file in files:
         want, size = MODEL["files"][file]
         name = file.rsplit("/", 1)[-1]
         tmp = folder / f"{name}.{os.getpid()}.tmp"
@@ -141,6 +173,8 @@ def fetch(out=None) -> None:
                     read += len(chunk)
                     got.update(chunk)
                     f.write(chunk)
+                f.flush()
+                os.fsync(f.fileno())   # on the disk before its name is: a power cut leaves no file of zeros
             if got.hexdigest() != want:
                 raise ModelError(f"brain graphs meaning: {name} is not the pinned file (its sha256 differs): not kept")
             os.replace(tmp, folder / name)
@@ -150,14 +184,24 @@ def fetch(out=None) -> None:
             tmp.unlink(missing_ok=True)
 
 
+def _runtime():
+    """onnxruntime, its telemetry off. Its official builds send events and a device identifier to Microsoft by default
+    (its docs/Privacy.md): the variable, read when it loads, keeps the sender and the identifier from being made, and
+    the call covers the Windows builds that trace events and ignore the variable."""
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+    import onnxruntime
+    onnxruntime.disable_telemetry_events()
+    return onnxruntime
+
+
 class Encoder:
     """Texts to unit vectors: the model's token vectors averaged over the real tokens, on this machine's processor."""
 
     def __init__(self) -> None:
-        import onnxruntime
-        import tokenizers
         folder = model_dir()
         try:
+            onnxruntime = _runtime()
+            import tokenizers
             self.tokenizer = tokenizers.Tokenizer.from_file(str(folder / "tokenizer.json"))
             self.tokenizer.enable_truncation(MAX_TOKENS)
             self.tokenizer.enable_padding(pad_id=1, pad_token="<pad>")
@@ -181,6 +225,14 @@ class Encoder:
         return (pooled / np.maximum(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-12)).astype("float32")
 
 
+def _vectors(encode, texts: list[str]):
+    """``encode(texts)``; a :class:`ModelError` whatever it raises: a search then answers by the words alone."""
+    try:
+        return encode(texts)
+    except Exception as exc:
+        raise ModelError(f"the model does not run ({graphs._one(exc)})") from None
+
+
 def encoder():
     """(the encoder, '') or (None, why the words answer alone)."""
     fix = "brain graphs meaning says what to do"
@@ -191,7 +243,11 @@ def encoder():
     try:
         return Encoder(), ""
     except ModelError as exc:
-        return None, f"words only: {exc}: {fix}"
+        return None, _words_only(exc)
+
+
+def _words_only(exc: ModelError) -> str:
+    return f"words only: {exc}: brain graphs meaning --apply checks the model's files and fetches a wrong one again"
 
 
 # --- the texts --------------------------------------------------------------------------------------------------------
@@ -218,38 +274,85 @@ def _bases(store: Path, project_root: Path | None) -> list[Path]:
     return [] if top is None else [d for d in store.parents if d.is_relative_to(top)]
 
 
-class Texts:
-    """The documents the nodes of one store are anchored at, read once each and only when they may be:
-    ``seen`` holds each path asked for, for the store's stamp."""
+def _rooted(rel: str) -> bool:
+    """An anchor's path that starts from a drive, a root or a network share, on any system: never resolved (on Windows
+    that alone would open the share)."""
+    win = PureWindowsPath(rel)
+    return bool(win.drive or win.root or PurePosixPath(rel).root)
 
-    def __init__(self, store: graphsearch.Store, root: Path | None, declared) -> None:
+
+class Rules:
+    """Which documents a store's index may hold: read once for a call. A document's class is the strictest of its
+    declared store's (config.json ``classes.stores``, private without one) and of the class floor of every project whose
+    folder holds it, as brain.jsonld ``store_class`` classes a store; a document of a project of the personal sphere
+    is read for a store of that sphere only. Raises when one of them cannot be read: no document is read then."""
+
+    def __init__(self, root: Path) -> None:
+        from . import config, jsonld
+        cfg = config.load(root)
+        self.declared = jsonld.Declared(cfg)
+        nodes, tree = classes.scope_nodes(cfg), scopes.load(cfg.root, cfg)
+        self.sphere = scopes.personal_sphere(cfg.root, tree=tree)
+        self.holders = []   # (a project's folder, its floor's rank, of the personal sphere)
+        for p in projects.guarded(cfg.root):   # those the brain only reads or refuses to load too: a folder, a floor
+            fl = classes.floor(cfg, p.name, nodes, tree)[0]
+            self.holders.append((Path(p.root).resolve(), graphsearch._rank(fl) if fl else 0,
+                                 scopes.personal(tree, tree.canonical(p.name))))
+        self._under: dict[Path, tuple[int, bool]] = {}
+
+    def key(self) -> list:
+        """What the stamps hold of the rules: a document's class may change while no file of the store does."""
+        return [[repr(s) for s in self.declared.stores], sorted([str(r), rank, own] for r, rank, own in self.holders),
+                sorted(self.sphere.stores)]
+
+    def _held(self, folder: Path) -> tuple[int, bool]:
+        """(the strictest floor's rank, whether the personal sphere holds it) of the projects above ``folder``, there
+        and in the other checkouts of its repo."""
+        if folder not in self._under:
+            places = [place for place, *_ in self.declared._folder(folder)]
+            over = [(rank, own) for root, rank, own in self.holders if any(p.is_relative_to(root) for p in places)]
+            self._under[folder] = max((r for r, _ in over), default=0), any(own for _, own in over)
+        return self._under[folder]
+
+    def may(self, path: Path, store: Path, cls: str) -> bool:
+        """Whether the document at ``path`` (resolved) may be in the index for ``store``, of class ``cls``."""
+        floor, personal = self._held(path.parent)
+        if personal and not self.sphere.holds(store):
+            return False
+        held = self.declared.store_of(path)[1]
+        return max(floor, graphsearch._rank(held.cls if held is not None else "private")) <= graphsearch._rank(cls)
+
+
+class Texts:
+    """The documents the nodes of one store are anchored at, read once each and only when they may be: ``seen`` holds
+    each path asked for with its stat, taken before it is read, for the store's stamp."""
+
+    def __init__(self, store: graphsearch.Store, root: Path | None, rules: Rules | None) -> None:
+        self.store, self.rules = store, rules
         self.bases = _bases(store.path, root)
-        self.rank = graphsearch._rank(store.cls)
-        self.declared = declared
-        self.seen: set[str] = set()
+        self.seen: dict[str, list] = {}
         self._text: dict[Path, str] = {}
         self._entries: dict[Path, dict[str, str]] = {}
 
-    def file(self, anchor: str) -> Path | None:
-        """The Markdown file ``anchor`` names, inside the checkout and classed no stricter than the store."""
+    def file(self, anchor: str) -> tuple[Path, list] | None:
+        """(the Markdown file ``anchor`` names, its stat), inside the checkout and of a class the store may hold."""
         rel = anchor.partition("#")[0]
-        if not rel.endswith(".md") or not self.bases:
+        if not rel.endswith(".md") or not self.bases or _rooted(rel):
             return None
         for base in self.bases:
-            path = (base / rel).resolve()
+            try:
+                path = (base / rel).resolve()
+            except (OSError, ValueError, RuntimeError):   # a name no system takes, a loop of links
+                return None
             if not path.is_relative_to(self.bases[-1]):
                 return None
+            named = str(base / rel)   # remembered where it is not there too: the stamp moves when it comes
+            stat = self.seen.setdefault(named, _stat(named))
             if path.is_file():
-                self.seen.add(str(path))
-                return path if self._may(path) else None
-        self.seen.add(str(self.bases[-1] / rel))   # not there yet: the stamp moves when it comes
+                fits = len(stat) > 1 and stat[1] <= MAX_FILE
+                may = self.rules is not None and self.rules.may(path, self.store.path, self.store.cls)
+                return (path, stat) if fits and may else None
         return None
-
-    def _may(self, path: Path) -> bool:
-        if self.declared is None or path.stat().st_size > MAX_FILE:
-            return False
-        held = self.declared.store_of(path)[1]
-        return graphsearch._rank(held.cls if held is not None else "private") <= max(self.rank, classes.RANK["private"])
 
     def read(self, path: Path) -> str:
         if path not in self._text:
@@ -270,33 +373,81 @@ class Texts:
         return self.read(path) if not fragment or len(found) <= 1 else ""
 
 
-def body_of(node: dict, texts: Texts) -> str:
-    """What a node says: its document's text for a spec and an ADR that may be read, else its own prose."""
-    kind, anchor = node.get("type"), str(node.get("anchor") or "")
-    if kind in ("Spec", "ADR") and (path := texts.file(anchor)) is not None:
-        got = texts.read(path) if kind == "Spec" else texts.entry(path, str(node["id"]), anchor.partition("#")[2])
+def body_of(node: dict, path: Path | None, texts: Texts) -> str:
+    """What a node says: the text of its document (``path``: one that may be read) for a spec and an ADR, else its own
+    prose."""
+    if path is not None:
+        fragment = str(node.get("anchor") or "").partition("#")[2]
+        got = texts.read(path) if node.get("type") == "Spec" else texts.entry(path, str(node["id"]), fragment)
         if got.strip():
             return " ".join(got.split())
     props = {k: v for k, v in (node.get("props") or {}).items() if k not in BOOKKEEPING}
     return " ".join(graphsearch.text(props).split())
 
 
+@lru_cache(maxsize=1 << 16)
+def _cost(word: str) -> int:
+    """About how many tokens the model makes of ``word``, without its tokenizer (the index is built without the extra
+    too): one for 4 letters, 2 digits or a sign; one for 2 letters of another alphabet than the Latin one, one for each
+    character of a script that writes no spaces."""
+    cost = 0
+    for run in re.findall(r"[^\W\d_]+|\d+|[^\w\s]|_", word):
+        high, size = ord(max(run)), len(run)
+        cost += (size + 1) // 2 if run.isdigit() else size if high >= 0x2E80 or 0xE00 <= high < 0x1000 else (
+            (size + 1) // 2 if high > 0x24F else (size + 3) // 4)
+    return cost or 1
+
+
+def _windows(words: list[str], room: int) -> list[str]:
+    """The words in windows of ``room`` tokens at most (as :func:`_cost` counts them), every one in a window; a word
+    longer than a window alone is cut."""
+    out, part, used = [], [], 0
+    for word in words:
+        for piece in [word] if _cost(word) <= room else [word[i:i + room] for i in range(0, len(word), room)]:
+            cost = _cost(piece)
+            if part and used + cost > room:
+                out.append(" ".join(part))
+                part, used = [], 0
+            part.append(piece)
+            used += cost
+    return [*out, " ".join(part)] if part else out
+
+
+def _head(title: str) -> str:
+    """The title's first words, above each passage."""
+    return (_windows(title.split(), TITLE_TOKENS) or [""])[0]
+
+
 def passages(title: str, body: str) -> list[str]:
-    """The document in windows of :data:`PASSAGE_WORDS` words, each under its title, and the title alone."""
-    words, head = body.split(), " ".join(title.split()[:TITLE_WORDS])
-    return [title] + [f"{head}. {' '.join(words[i:i + PASSAGE_WORDS])}" for i in range(0, len(words), PASSAGE_WORDS)]
+    """The title alone, then the document in windows the model reads whole (:data:`PASSAGE_TOKENS`), each under its
+    title; the end of a title longer than one is a passage of its own."""
+    first, *more = _windows(title.split(), PASSAGE_TOKENS) or [""]
+    head = _head(title)
+    room = PASSAGE_TOKENS - sum(map(_cost, head.split())) - 1   # the full stop's
+    return [first, *more, *(f"{head}. {w}" for w in _windows(body.split(), room))]
 
 
 # --- the index --------------------------------------------------------------------------------------------------------
 
+SECURE_DELETE = sqlite3.sqlite_version_info >= (3, 42)   # FTS5's own: a deleted row's words leave its segments at once
+
+
 def create(con: sqlite3.Connection) -> None:
     """The index's own tables (brain.graphsearch ``_create`` adds the shared ones). ``passages.vec`` is null until the
-    passage is encoded; ``files`` are the documents a store's rows were read from."""
+    passage is encoded; ``docs`` says of each node what its rows were made from (``row``: its row of ``nodes``,
+    ``sig``: the node and its document's stat, ``hash``: its text, ``path``: the document read, if one was); ``files``
+    are the paths a store's documents were looked for at."""
     con.execute("CREATE VIRTUAL TABLE nodes USING fts5(store UNINDEXED, layer UNINDEXED, id UNINDEXED, type UNINDEXED, "
                 "title UNINDEXED, name, head, body, tokenize='unicode61 remove_diacritics 2')")
+    if SECURE_DELETE:
+        con.execute("INSERT INTO nodes(nodes, rank) VALUES ('secure-delete', 1)")
     con.execute("CREATE TABLE passages (store TEXT, layer TEXT, id TEXT, type TEXT, n INTEGER, hash TEXT, text TEXT, "
                 "vec BLOB)")
     con.execute("CREATE INDEX passages_store ON passages (store, type)")
+    con.execute("CREATE INDEX passages_doc ON passages (store, id)")
+    con.execute("CREATE INDEX passages_hash ON passages (hash)")
+    con.execute("CREATE TABLE docs (store TEXT, id TEXT, row INTEGER, sig TEXT, hash TEXT, path TEXT, "
+                "PRIMARY KEY (store, id))")
     con.execute("CREATE TABLE files (store TEXT, path TEXT)")
 
 
@@ -312,55 +463,117 @@ def _stat(path: str) -> list:
         return [path]
 
 
+def _digest(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode("utf-8", "replace")).hexdigest()
+
+
 class Index:
-    """How a store's rows are written and stamped here (brain.graphsearch ``refresh``'s two hooks)."""
+    """How a store's rows are written, stamped and taken out here (brain.graphsearch ``refresh``'s hooks)."""
 
     def __init__(self, con: sqlite3.Connection, root: Path, scope: list[projects.Project]) -> None:
-        from . import config, jsonld
         self.con = con
         self.roots = {p.name: p.root for p in scope}
+        self.salt = graphsearch.engine_key()
+        self.stamps: dict[str, str] = {}   # a store read by this call -> its stamp, from what was seen before reading
         try:
-            self.declared = jsonld.Declared(config.load(root))
-        except Exception:   # no class can be read, whatever it raises: no document is, the nodes' own words only
-            self.declared = None
+            self.rules: Rules | None = Rules(root)
+        except Exception:   # a class cannot be read, whatever it raises: no document is, the nodes' own words only
+            self.rules = None
+        self._key = self.rules.key() if self.rules is not None else None
+
+    def _stamp(self, files: str, seen: list[list]) -> str:
+        return _digest([files, MODEL["revision"], sorted(seen), self._key])
 
     def stamped(self, s: graphsearch.Store, salt: str) -> str:
-        files = [r[0] for r in self.con.execute("SELECT path FROM files WHERE store = ? ORDER BY path", (s.key,))]
-        seen = [graphsearch.stamp(s, salt), MODEL["revision"], [_stat(f) for f in files],
-                self._rules()]
-        return hashlib.sha256(json.dumps(seen).encode("utf-8")).hexdigest()
-
-    def _rules(self) -> list:
-        """The declared classes: a document's may change while no file of the store does."""
-        return [] if self.declared is None else [repr(s) for s in self.declared.stores]
+        paths = self.con.execute("SELECT path FROM files WHERE store = ?", (s.key,))
+        return self._stamp(graphsearch.stamp(s, salt), [_stat(r[0]) for r in paths.fetchall()])
 
     def replace(self, con: sqlite3.Connection, s: graphsearch.Store) -> int:
-        """The store's documents and passages written again, each passage whose words did not change with the vector
-        it had."""
+        """The store's rows brought up to its files, in :func:`brain.graphsearch.refresh`'s transaction: a node whose
+        entry and document are as they were is left alone, its document not read; the others' rows are written again
+        when their text changed. How many nodes."""
         from research_graph import layers as rg_layers
-        texts = Texts(s, self.roots.get(s.project), self.declared)
+        files = graphsearch.stamp(s, self.salt)   # before a node file is read: one that changes now is read again
+        texts = Texts(s, self.roots.get(s.project), self.rules)
         schema, _ = graphs._schema(s.path)
         by_type = graphs._type_layers(schema, rg_layers.catalogue())
-        had = dict(con.execute("SELECT hash, vec FROM passages WHERE store = ? AND vec IS NOT NULL", (s.key,)))
-        for table in TABLES:
-            con.execute(f"DELETE FROM {table} WHERE store = ?", (s.key,))
-        count = 0
+        had = {r[0]: r[1:] for r in con.execute("SELECT id, row, sig, hash, path FROM docs WHERE store = ?", (s.key,))}
+        kept: set[str] = set()
         for nf in graphsearch._node_files(s.path):
             for node in graphs._yaml_list(nf) or []:
                 kind, nid = str(node.get("type") or ""), str(node.get("id") or "")
-                if kind not in KINDS or not nid:
+                if kind not in KINDS or not nid or nid in kept:
                     continue
-                layer, title = by_type.get(kind) or "", str(node.get("title") or node.get("name") or "")
-                body = body_of(node, texts)
-                con.execute("INSERT INTO nodes (store, layer, id, type, title, name, head, body) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                            (s.key, layer, nid, kind, title, fold(nid), fold(title), fold(body)))
-                rows = [(s.key, layer, nid, kind, n, h, text, had.get(h))
-                        for n, text in enumerate(passages(title, body)) for h in [_hash(text)]]
-                con.executemany("INSERT INTO passages VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
-                count += 1
+                kept.add(nid)
+                self._node(con, s, node, by_type.get(kind) or "", texts, had.get(nid))
+        for nid in sorted(set(had) - kept):
+            self._leave(con, s, had[nid], None)
+            self._remove(con, s.key, nid, had[nid][0])
+        con.execute("DELETE FROM files WHERE store = ?", (s.key,))
         con.executemany("INSERT INTO files VALUES (?, ?)", [(s.key, f) for f in sorted(texts.seen)])
-        return count
+        self.stamps[s.key] = self._stamp(files, list(texts.seen.values()))
+        return len(kept)
+
+    def _node(self, con: sqlite3.Connection, s: graphsearch.Store, node: dict, layer: str, texts: Texts,
+              was: tuple | None) -> None:
+        kind, nid, title = str(node["type"]), str(node["id"]), str(node.get("title") or node.get("name") or "")
+        found = texts.file(str(node.get("anchor") or "")) if kind in ("Spec", "ADR") else None
+        path = str(found[0]) if found else None
+        sig = _digest([self.salt, layer, node, path, found and found[1]])
+        if was is not None and was[1] == sig:
+            return
+        body = body_of(node, found[0] if found else None, texts)
+        parts = passages(title, body)
+        text = _digest([layer, kind, title, body, parts])
+        self._leave(con, s, was, path)
+        if was is not None and was[2] == text:
+            con.execute("UPDATE docs SET sig = ?, path = ? WHERE store = ? AND id = ?", (sig, path, s.key, nid))
+            return
+        rows = [(s.key, layer, nid, kind, n, h, part, self._vector(con, s.key, h))
+                for n, part in enumerate(parts) for h in [_hash(part)]]
+        if was is not None:
+            self._remove(con, s.key, nid, was[0])
+        row = con.execute("INSERT INTO nodes (store, layer, id, type, title, name, head, body) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                          (s.key, layer, nid, kind, title, fold(nid), fold(title), fold(body))).lastrowid
+        con.executemany("INSERT INTO passages VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        con.execute("INSERT INTO docs VALUES (?, ?, ?, ?, ?, ?)", (s.key, nid, row, sig, text, path))
+
+    @staticmethod
+    def _vector(con: sqlite3.Connection, key: str, words: str) -> bytes | None:
+        """The vector the store already has for the same words, wherever they were in it."""
+        got = con.execute("SELECT vec FROM passages WHERE hash = ? AND store = ? AND vec IS NOT NULL LIMIT 1",
+                          (words, key)).fetchone()
+        return got[0] if got else None
+
+    @staticmethod
+    def _remove(con: sqlite3.Connection, key: str, nid: str, row: int) -> None:
+        con.execute("DELETE FROM nodes WHERE rowid = ?", (row,))
+        con.execute("DELETE FROM passages WHERE store = ? AND id = ?", (key, nid))
+        con.execute("DELETE FROM docs WHERE store = ? AND id = ?", (key, nid))
+        if not SECURE_DELETE:   # the words stay in FTS5's segments until they are merged: a scrub merges them
+            graphsearch.mark_scrub(con)
+
+    def _leave(self, con: sqlite3.Connection, s: graphsearch.Store, was: tuple | None, path: str | None) -> None:
+        """The scrub marked pending when the node's rows were made from a document its class now keeps out."""
+        if was is not None and was[3] and was[3] != path and not (
+                self.rules is not None and self.rules.may(Path(was[3]), s.path, s.cls)):
+            graphsearch.mark_scrub(con)
+
+    def outside(self, con: sqlite3.Connection, key: str, cls: str) -> None:
+        """A store outside the call's scope: the nodes read from a document that may no longer be in its index leave it,
+        and the store is read again at its next search."""
+        docs = con.execute("SELECT id, row, path FROM docs WHERE store = ? AND path IS NOT NULL", (key,)).fetchall()
+        gone = {p for p in {d[2] for d in docs}
+                if self.rules is None or not self.rules.may(Path(p), Path(key), cls)}
+        if not gone:
+            return
+        with con:
+            graphsearch.mark_scrub(con)
+            for nid, row, path in docs:
+                if path in gone:
+                    self._remove(con, key, nid, row)
+            con.execute("UPDATE stores SET stamp = '' WHERE key = ?", (key,))
 
 
 def _in(keys: list[str]) -> str:
@@ -387,7 +600,7 @@ def encode_missing(con: sqlite3.Connection, keys: list[str], encode, seconds: fl
         if time.monotonic() >= until:
             break
         part = todo[i:i + BATCH]
-        vectors = encode([t for _, t in part]).astype("float16")
+        vectors = _vectors(encode, [t for _, t in part]).astype("float16")
         with con:
             con.executemany(f"UPDATE passages SET vec = ? WHERE hash = ? AND vec IS NULL AND {_in(keys)}",
                             [(v.tobytes(), h, *keys) for v, (h, _) in zip(vectors, part, strict=True)])
@@ -446,10 +659,10 @@ def _snippet(con: sqlite3.Connection, doc: tuple, title: str, row: int | None, w
         text = next((t for t in every if any(w in fold(t) for w in words)), every[0] if every else title)
     else:
         text = found[0]
-    head = " ".join(title.split()[:TITLE_WORDS]) + ". "
-    text = text.removeprefix(head)
+    text = text.removeprefix(f"{_head(title)}. ")
     said = text.split()
-    at = next((i for i, w in enumerate(said) if any(x.startswith(q) for x in graphsearch.terms(fold(w)) for q in words)), 0)
+    at = next((i for i, w in enumerate(said)
+               if any(x.startswith(q) for x in graphsearch.terms(fold(w)) for q in words)), 0)
     start = max(0, at - SNIPPET_BEFORE)
     part = " ".join(said[start:])
     cut = part if len(part) <= SNIPPET else part[:SNIPPET].rsplit(" ", 1)[0] + "..."
@@ -462,7 +675,8 @@ def _hits(con: sqlite3.Connection, by_key: dict, keys: list[str], question: str,
     for kind in KINDS if keys else ():
         near = _by_meaning(con, keys, vector, kind, layer) if vector is not None else {}
         for doc, score in fuse(_by_words(con, keys, words, kind, layer), list(near))[:limit]:
-            la, title = con.execute("SELECT layer, title FROM nodes WHERE store = ? AND id = ?", doc).fetchone()
+            la, title = con.execute("SELECT layer, title FROM nodes WHERE rowid = (SELECT row FROM docs WHERE "
+                                    "store = ? AND id = ?)", doc).fetchone()
             out.append(graphsearch._hit(by_key[doc[0]], (doc[0], la, doc[1], kind, title, _snippet(
                 con, doc, title, near.get(doc), words), round(score, 5))))
     return out
@@ -488,13 +702,17 @@ def search(root: Path, scope: list[projects.Project], question: str, *, every: b
     encode, notice = encoder()
     with _opened(root, scope, without, wait) as (con, by_key, rebuilt, hidden):
         searched = [k for k in rebuilt if graphsearch.left_out(by_key[k], confidential) is None]
+        vector = None
         if encode is not None:
-            encode_missing(con, searched, encode, SEARCH_SECONDS)
-            have, total = coverage(con, searched)
-            if have < total:
-                notice = (f"{total - have} of {total} passages are not encoded yet, found by their words only: "
-                          "brain graphs meaning --apply encodes them")
-        vector = encode([question])[0] if encode is not None else None
+            try:
+                encode_missing(con, searched, encode, SEARCH_SECONDS)
+                have, total = coverage(con, searched)
+                if have < total:
+                    notice = (f"{total - have} of {total} passages are not encoded yet, found by their words only: "
+                              "brain graphs meaning --apply encodes them")
+                vector = _vectors(encode, [question])[0]
+            except ModelError as exc:
+                vector, notice = None, _words_only(exc)
         hits = _hits(con, by_key, searched, question, vector, graphsearch._layer_value(layer), limit)
         counts = dict(con.execute("SELECT key, nodes FROM stores").fetchall())
     return {"v": graphsearch.V, "query": " ".join(question.split()), "scope": "all" if every else "project",
@@ -519,12 +737,10 @@ class _opened:
         con = self.held.__enter__()
         try:
             index = Index(con, self.root, kept)
-            # a first reading learns the documents the nodes name: stamped again with them, or it would be read twice
-            rebuilt = graphsearch.refresh(con, stores, classify, replace=index.replace, stamped=index.stamped)
-            salt = graphsearch.engine_key()
-            with con:
-                con.executemany("UPDATE stores SET stamp = ? WHERE key = ?",
-                                [(index.stamped(s, salt), s.key) for s in stores if rebuilt.get(s.key)])
+            rebuilt = graphsearch.refresh(con, stores, classify, replace=index.replace, stamped=index.stamped,
+                                          outside=index.outside)
+            with con:   # the documents a reading learnt, each as it was before it was read
+                con.executemany("UPDATE stores SET stamp = ? WHERE key = ?", [(v, k) for k, v in index.stamps.items()])
         except BaseException:
             self.held.__exit__(None, None, None)
             raise
@@ -548,14 +764,14 @@ def setup(root: Path, scope: list[projects.Project], *, apply: bool = False,
         out(f"extra    missing: {', '.join(lack)}; install its locked packages in the brain's own venv: {install()}")
         return 1 if apply else 0
     out("extra    installed")
-    missing = model_missing()
+    missing = model_wrong()
     size = sum(MODEL["files"][f][1] for f in missing)
     if missing and not apply:
         out(f"model    to fetch: {MODEL['name']} ({MODEL['licence']}), {_mb(size)} from huggingface.co into "
             f"{model_dir().as_posix()}")
     elif missing:
-        fetch(lambda line: out(f"model    {line}"))
-    if not model_missing():
+        fetch(missing, lambda line: out(f"model    {line}"))
+    if apply or not missing:
         out(f"model    {MODEL['name']} on this machine")
     encode = Encoder() if apply else None
     while True:

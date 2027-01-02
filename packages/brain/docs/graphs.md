@@ -330,29 +330,41 @@ brain graphs search --meaning "why no cloud vault?" --layer decisions --limit 10
   that made it a hit and the command that opens it. `--layer`, `--project`, `--all`, `--confidential` and `--json` work
   as for the search by words, and so do the store classes: what that search leaves out, this one does too.
 - **Two arms, fused** by reciprocal rank within each kind: any word of the question (a prefix each, accents folded, the
-  words that say nothing left out, `bm25`), and the distance between the question and each passage of 80 words, as
-  vectors. A document counts by its best passage.
+  words that say nothing left out, `bm25`), and the distance between the question and each passage, as vectors. A
+  passage is some 45 words under the document's title: what the model reads whole (128 tokens), so every word of a
+  document is in a vector. A document counts by its best passage.
 - **What is read**: a feature's title and prose props; a spec's whole document; an ADR's own entry; for a DDR, what its
   node holds, never its record. A document is read through its node's anchor: a Markdown file inside the store's
-  checkout, classed no stricter than the store. Otherwise the node's own words stand alone.
+  checkout, classed no stricter than the store. Its class is the strictest of its declared one (`classes.stores`,
+  private without one: a public store reads public documents only) and of the class floor of each project whose folder
+  holds it; a document of a project of the personal sphere is read only for a store of that sphere. Otherwise the
+  node's own words stand alone.
 - **The model** is paraphrase-multilingual-MiniLM-L12-v2 (Apache-2.0, 118 MB in 8-bit weights, 9 MB of tokenizer),
   pinned by revision and sha256, run on the processor. Only `brain graphs meaning --apply` uses the network, to fetch
-  it from huggingface.co; nothing of yours is sent, and a search never fetches anything. It needs the extra
+  it from huggingface.co; nothing of yours is sent, and a search never fetches anything. onnxruntime, which runs the
+  model, sends events and a device identifier to Microsoft by default (its own `docs/Privacy.md`): the brain turns
+  that off before loading it (`ORT_DISABLE_TELEMETRY=1`, then its `disable_telemetry_events`). A model file damaged on
+  the disk is fetched again by `--apply`. It needs the extra
   `meaning` (onnxruntime, tokenizers, numpy), locked by hash in `locks/meaning.txt`: `brain graphs meaning` prints the
-  command that installs it. Never `pip install brain`: that name on PyPI is not this engine.
-- **Without the extra or the model** the search still answers, by any word of the question; `engine` is then `words`
-  and `notice` (on stderr in text) says what is missing.
+  command that installs it, from the checkout's own lock or from its release's (an engine installed from a commit
+  between two releases has none there: take the file of a clone). `brain update` keeps the extra. Never
+  `pip install brain`: that name on PyPI is not this engine.
+- **Without the extra or the model**, or when one does not load or run, the search still answers, by any word of the
+  question; `engine` is then `words` and `notice` (on stderr in text) says what is missing.
 - **The index** is `<BRAIN_HOME>/cache/graphs-search/index-meaning.sqlite`, the model in a folder beside it: derived,
   never in git, scrubbed like the other when a store turns sealed (a vector gives back part of its text, so it has its
-  text's class). A passage whose words did not change keeps its vector. A search encodes the new ones first, for 15
+  text's class). A document that turns stricter than its store leaves it the same way, at the next search of any
+  project; a word taken out of a document leaves at the next search of its project. After a change the store's node
+  files are read again, and of its documents those that changed: a node whose text did not change keeps its rows, a
+  passage whose words did not its vector. A search encodes the new ones first, for 15
   seconds at most, and says how many are left; the first build is `--apply`'s.
 
 **What it finds, measured** on 2027-01-02 with this code: 120 features, specs and ADRs drawn at random in a brain of
-1,907 such documents, each asked in French and in English. The right one is among the first five of its kind 65 % of
-the time in French (54 % by words alone, 95 % interval of the gain 2.5 to 19 points) and 78 % in English (68 %). On
-ADRs asked in French the meaning adds nothing over the words (53 % both). Once the model is loaded (under a second)
-a question takes some 30 ms; encoding runs at about 50 passages a second on four cores. The questions were written by
-an agent, not by the brain's owner.
+1,907 such documents, each asked in French and in English. The right one is among the first five of its kind 64 % of
+the time in French (54 % by words alone, 95 % interval of the gain 2 to 19 points) and 78 % in English (68 %). On ADRs
+asked in French the meaning adds little (58 % against 53 %, two questions of 40). Once the model is loaded (under a
+second) a question takes some 35 ms; encoding runs at about 80 passages a second on four cores, and that brain has
+37,000. The questions were written by an agent, not by the brain's owner.
 
 ## What it does not do yet
 

@@ -342,13 +342,14 @@ def _replace(con: sqlite3.Connection, s: Store) -> int:
 
 
 def refresh(con: sqlite3.Connection, stores: list[Store], classify=None, *, replace=_replace,
-            stamped=stamp) -> dict[str, bool]:
+            stamped=stamp, outside=None) -> dict[str, bool]:
     """The index brought up to the stores: each indexable store whose stamp changed has its rows replaced in one
     transaction; a store of ``NEVER`` or stricter, or no store at all, loses its rows. A store the index holds
     outside the scope loses them too when it is gone from the disk or, read again by ``classify`` (``(store,
     project) -> (class, why)``), has become ``NEVER`` or stricter. Rows dropped are scrubbed from the file
     (:func:`scrub`). Returns {key: rebuilt} for the indexable stores. ``replace`` and ``stamped`` are how a store's rows
-    are written and what says it changed (brain.meaning has its own)."""
+    are written and what says it changed, ``outside(con, key, class)`` what else leaves a store outside the scope that
+    stays (brain.meaning has its own); one that marks the scrub pending (:data:`SCRUB`) gets it at the end."""
     known = dict(con.execute("SELECT key, stamp FROM stores").fetchall())
     salt = engine_key()
     rebuilt: dict[str, bool] = {}
@@ -368,15 +369,17 @@ def refresh(con: sqlite3.Connection, stores: list[Store], classify=None, *, repl
             con.execute("INSERT OR REPLACE INTO stores VALUES (?, ?, ?, ?, ?, ?)",
                         (s.key, s.project, s.label, s.cls, now, n))
         rebuilt[s.key] = True
-    outside = set(known) - {s.key for s in stores}
-    readers = dict(con.execute("SELECT key, project FROM stores").fetchall()) if outside else {}
-    for key in sorted(outside):
+    others = set(known) - {s.key for s in stores}
+    readers = dict(con.execute("SELECT key, project FROM stores").fetchall()) if others else {}
+    for key in sorted(others):
         # outside the scope, whether it is an overlay is not known here: read as one (an unknown owner drops it)
-        if not Path(key).is_dir() or (classify and _rank(classify(Path(key), readers.get(key) or "", overlay=True)[0])
-                                      >= classes.RANK[NEVER]):
+        cls = classify(Path(key), readers.get(key) or "", overlay=True)[0] if classify and Path(key).is_dir() else ""
+        if not Path(key).is_dir() or (cls and _rank(cls) >= classes.RANK[NEVER]):
             _drop(con, key)
             dropped = True
-    if dropped:
+        elif outside is not None:
+            outside(con, key, cls or "private")
+    if dropped or scrub_pending(con):
         scrub(con)
     return rebuilt
 
@@ -393,13 +396,18 @@ def _drop(con: sqlite3.Connection, key: str) -> None:
     """A store's rows deleted, and the scrub marked pending in the same transaction (:data:`SCRUB`): a scrub cut
     short runs again at the next open."""
     with con:
-        con.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (SCRUB,))
+        mark_scrub(con)
         for table in _tables(con):
             con.execute(f"DELETE FROM {table} WHERE store = ?", (key,))
         con.execute("DELETE FROM stores WHERE key = ?", (key,))
 
 
 SCRUB = "scrub_pending"   # meta's key while dropped rows may still lie in the file's free pages or FTS5's segments
+
+
+def mark_scrub(con: sqlite3.Connection) -> None:
+    """The scrub marked pending, in the transaction that deletes what must leave the file."""
+    con.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (SCRUB,))
 
 
 def scrub_pending(con: sqlite3.Connection) -> bool:

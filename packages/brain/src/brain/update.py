@@ -262,9 +262,15 @@ def _site_packages(py: Path) -> list[Path]:
     return [venv / "Lib" / "site-packages", *sorted(venv.glob("lib/python3*/site-packages"))]
 
 
+# an extra -> the packages that say it is installed (the meaning extra is installed by its lock alone: brain.meaning)
+EXTRAS = {"meaning": ("onnxruntime", "tokenizers"), "tui": ("textual",)}
+
+
 def extras(py: Path) -> list[str]:
-    """The extras installed in that venv, kept by the update: tui when Textual is there."""
-    return ["tui"] if any(any(d.glob("textual-*.dist-info")) for d in _site_packages(py) if d.is_dir()) else []
+    """The extras installed in that venv, kept by the update: those whose packages (:data:`EXTRAS`) are all there."""
+    sites = [d for d in _site_packages(py) if d.is_dir()]
+    return [name for name, packages in EXTRAS.items()
+            if all(any(any(d.glob(f"{p}-*.dist-info")) for d in sites) for p in packages)]
 
 
 def spec(repo: str, tag: str, extra: list[str]) -> str:

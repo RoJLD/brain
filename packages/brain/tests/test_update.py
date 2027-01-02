@@ -752,3 +752,13 @@ def test_a_brain_without_public_repos_has_no_stamps_step(venv, pinned):
     ran = []
     update.apply(p, runner=lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
     assert not any("--refresh" in c for c in ran)
+
+
+def test_the_extras_kept_are_those_whose_packages_are_all_there(venv, brain_home):
+    py = update.venv_python()
+    site = next(d for d in update._site_packages(py) if d.is_dir())
+    assert update.extras(py) == ["tui"]
+    (site / "onnxruntime-1.0.0.dist-info").mkdir()
+    assert update.extras(py) == ["tui"]
+    (site / "tokenizers-0.20.0.dist-info").mkdir()
+    assert update.extras(py) == ["meaning", "tui"]
