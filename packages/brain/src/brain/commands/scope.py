@@ -9,8 +9,8 @@ from pathlib import Path
 from .. import inherit, scopes, status
 from .scopes import here as project_here
 
-ORDER = 192   # its place in brain --help's list of commands (brain.commands), after brain scopes
-USAGE_ORDER = 222   # its usage lines' place in brain --help's epilog
+ORDER = 196   # its place in brain --help's list of commands (brain.commands), after brain scopes
+USAGE_ORDER = 226   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain scope explain [KEY] [--scope REF] [--at PATH] [--json]   a setting's value on a node of the scope tree and
                  what each level asked, from the engine's default through config.json and the node's ancestors to its
