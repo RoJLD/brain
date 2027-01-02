@@ -1,0 +1,25 @@
+{
+ "kind": "format",
+ "schema": "",
+ "surface": {
+  "keys": [
+   "v",
+   "kind",
+   "at",
+   "machine",
+   "repo",
+   "head",
+   "pr",
+   "findings",
+   "fixed",
+   "contested",
+   "filed",
+   "note",
+   "sig"
+  ],
+  "kind": "review",
+  "namespace": "brain-review"
+ },
+ "v": 1,
+ "where": "a pull request's review signed by its machine, streams/review/stamp.jsonl on a machine's branch machines/<machine> (brain.review/v1)"
+}

@@ -59,7 +59,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import config, mergecheck, paths, privatecopy, public, resume, review
+from . import config, mergecheck, paths, privatecopy, public, resume, review, reviewproof
 from .inventory import AuditError, git
 
 FOLDER = "merge-ready"
@@ -318,7 +318,7 @@ def review_exempt(slug: str, cfg: config.Config, files) -> str:
     """Why the PR of ``files`` needs no review stamp: every file matches a glob of config.json
     ``merge.repos.<slug>.review_exempt`` (records, docs, views: the review-every-pr rule asks code PRs only); '' when
     it needs one (no glob, no file, or a file no glob covers: a code PR, fail closed)."""
-    globs = repo_settings(slug, cfg).get("review_exempt")
+    globs = repo_settings(slug, reviewproof.governing(cfg)).get("review_exempt")   # as the review it spares
     globs = [x for x in globs if isinstance(x, str) and x] if isinstance(globs, list) else []
     files = sorted(files)
     if not globs or not files:
@@ -439,20 +439,26 @@ def _review_of(g: Gate, repo: Path | None, base_sha: str, exempt: str,
                cfg: config.Config | None) -> tuple[dict | None, str, str]:
     """(the head's review stamp, how it is held, why none): this machine's, else the head's brain/review status from
     a signer (not read for an exempt PR), else one carried from a reviewed first parent (its stamp or its status),
-    never past a signer's status of the head that cannot be read."""
+    never past a signer's status of the head that cannot be read. Under config.json ``merge.review_proof: signed``, a
+    line signed by the machine that reviewed stands in the status's place (brain.reviewproof)."""
     st = review.check(g.head)
     if st:
         return st, "", ""
     signers = review_signers(g.slug, cfg)
 
-    def posted(sha: str) -> tuple[dict | None, str]:   # a stamp of another machine: the PR head's commit status
-        return review.status_review(g.slug, sha, signers, repo)
-    why = ""
+    proofs = reviewproof.Proofs(cfg, g.slug) if reviewproof.signed(cfg) else None
+
+    def posted(sha: str) -> tuple[dict | None, str, bool]:   # another machine's: (its stamp, how or why, unread)
+        if proofs is not None:
+            return proofs.of(sha)
+        st, why = review.status_review(g.slug, sha, signers, repo)
+        return st, why, st is None and bool(why) and "not a signer" not in why
+    why, unread = "", False
     if not exempt:
-        st, why = posted(g.head)
+        st, why, unread = posted(g.head)
         if st:
             return st, why, ""
-    if (why and "not a signer" not in why) or repo is None or not base_sha:   # a signer's status unread: no carry
+    if unread or repo is None or not base_sha:   # the head's own could not be read: no carry
         return None, "", why
     st, how = carried_review(repo, g.head, base_sha,
                              stamp_of=lambda sha: review.check(sha) or (None if exempt else posted(sha)[0]))
