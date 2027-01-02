@@ -37,7 +37,7 @@ USAGE = """\
 
 
 def cmd_lesson(args, root: Path) -> int:
-    """brain lesson [add|seen|settle|list|rules] (brain.lessons); bare, or brain lessons: the list, --follow the lineage."""
+    """brain lesson [add|seen|settle|list|rules] (brain.lessons); bare: the list, --follow the lineage."""
     sub_cmd = getattr(args, "lesson_cmd", None) or "list"
     if sub_cmd == "rules":
         return _lesson_rules(args, root)
@@ -72,6 +72,10 @@ def _lesson_said(sub_cmd: str, out: dict) -> None:
     if out.get("filed"):
         print(f"filed {out['filed']} (priority_proposed, led_to from {node['id']}): the fix to choose, a script "
               "first; wi-brain-ideation-board turns these into ideas once it exists")
+    if out.get("open"):
+        print(f"not done yet: {', '.join(out['open'])}: the lesson says it is fixed before its item does")
+    if out.get("replaced"):
+        print(f"the earlier reason is replaced: {out['replaced']}")
     if out.get("linked"):
         print(f"linked {node['id']} led_to {out['linked']}: an open item close to it carries the fix (brain item "
               "unlink to undo)")

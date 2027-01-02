@@ -69,6 +69,7 @@ FIXED = ("enforced", "resolved")
 SEVERITIES = ("high", "medium", "low")
 SIGNALS = ("merges", "guards", "tests", "waits", "tokens", "owner", "rework", "other")
 REQUIRED = ("trigger", "anti_pattern", "check")
+RECORDS = ("ADR", "DDR", "Idea", "Lesson", "Milestone", "Session", "Spec")  # they tell of a fix, and check nothing
 RECUR = 2  # a lesson seen this many times with no fix files a proposal (once when severe)
 NEAR = lint.NEAR
 CONTAIN = lint.CONTAIN
@@ -277,6 +278,21 @@ def seen(store: Path, lid: str, frm: list[str] | None = None, pr: str = "", toda
     return {"node": Registry.load(store).nodes[lid], **out, "regressed": regressed, "caught": caught}
 
 
+def _shows(reg: Registry, lid: str, status: str, by: list[str]) -> None:
+    """Each node given must be able to check or fix the lesson; LessonError for the one that is not."""
+    _known(reg, by)
+    if lid in by:
+        raise LessonError(f"{lid}: a lesson does not settle itself")
+    for t in by:
+        kind = reg.nodes[t].get("type")
+        if kind in RECORDS:
+            raise LessonError(f"{t}: {kind} node: it tells of a fix, it is none: name what checks the lesson or the "
+                              "item that fixed it")
+    if status == "enforced" and all(reg.nodes[t].get("type") == "WorkItem" for t in by):
+        raise LessonError(f"{lid}: enforced: an item checks nothing: name the hook, test or workflow it made (--by), "
+                          "or say resolved")
+
+
 def _settling(reg: Registry, lid: str, status: str, by: list[str], pr: str, reason: str) -> list[dict]:
     """The edges that say what settled a lesson; LessonError when the status has no evidence."""
     node = reg.nodes.get(lid)
@@ -289,8 +305,9 @@ def _settling(reg: Registry, lid: str, status: str, by: list[str], pr: str, reas
         raise LessonError(f"{lid}: {status!r}: one of {', '.join(need)}")
     if not need[status][0]:
         raise LessonError(f"{lid}: {status}: {need[status][1]}")
-    _known(reg, by)
-    linked = {e["to"] for e in reg.edges if e.get("from") == lid}   # one edge per node pair
+    _shows(reg, lid, status, by)
+    # one edge per node pair: what fixes it wins over learned_from, as in add; another link of the pair is kept
+    linked = {e["to"] for e in reg.edges if e.get("from") == lid and e.get("type") != LEARNED}
     return [e for t in by for e in _edges(lid, LED if reg.nodes[t].get("type") == "WorkItem" else ENFORCED, [t],
                                           skip=linked)]
 
@@ -298,18 +315,27 @@ def _settling(reg: Registry, lid: str, status: str, by: list[str], pr: str, reas
 def settle(store: Path, lid: str, status: str, by: list[str] | None = None, pr: str = "", reason: str = "",
            today: str | None = None) -> dict:
     """A lesson whose cause is dealt with: enforced, resolved or archived, never without its evidence (``by``: the
-    nodes that check or fix it, an item linked ``led_to`` and any other ``enforced_by``; ``pr``: the PR that fixed it;
-    ``reason``). Writes settled, settled_by and settled_why; ``seen`` stays the command of an occurrence, and turns it
-    regressed if it comes back. Returns {"node"}."""
+    nodes that check or fix it, an item linked ``led_to`` and any other ``enforced_by``, in the place of a
+    ``learned_from`` to the same node; ``pr``: the PR that fixed it; ``reason``). Writes settled (the day),
+    settled_by (every node and PR given, those of an earlier settling kept) and settled_why (the last reason only).
+    ``seen`` stays the command of an occurrence: it turns an enforced or resolved lesson regressed, and leaves an
+    archived one archived. Returns {"node", "open": the items given that are not done, "replaced": the reason this
+    one takes the place of}."""
     today = today or date.today().isoformat()
     by, reason = list(dict.fromkeys(by or [])), reason.strip()
-    edges = _settling(Registry.load(store), lid, status, by, _pr_list(pr), reason)
-    graph.check_edges(store, edges)   # the endpoints' door, before the status is written
-    evidence = _pr_list(", ".join(by), pr)
+    reg = Registry.load(store)
+    edges = _settling(reg, lid, status, by, _pr_list(pr), reason)
+    graph.check_edges(store, edges)   # the endpoints' door, before anything is written
+    old = _props(reg.nodes[lid])
+    was = str(old.get("settled_why") or "")
+    for t in set(reg.out(lid, LEARNED)) & {e["to"] for e in edges}:
+        graph.unlink(store, lid, t, LEARNED)
+    evidence = _pr_list(old.get("settled_by", ""), ", ".join(by), pr)
     graph.set_item(store, lid, [f"status={status}", f"settled={today}", f"settled_by={evidence}",
                                 f"settled_why={reason}"])
     graph.append_edges(store, edges, EDGES, f"{today}: {lid} (brain lesson settle)")
-    return {"node": Registry.load(store).nodes[lid]}
+    return {"node": Registry.load(store).nodes[lid], "replaced": was if was != reason else "",
+            "open": [t for t in by if reg.nodes[t].get("type") == "WorkItem" and reg.nodes[t].get("status") != "done"]}
 
 
 def proposal_id(reg: Registry, lid: str) -> str:
@@ -388,7 +414,8 @@ def rows(store: Path) -> list[dict]:
                 "pr": _props(reg.nodes.get(t) or {}).get("pr", ""),
                 **_evidence(_props(reg.nodes.get(t) or {})),
                 "done": str(_props(reg.nodes.get(t) or {}).get("done", ""))[:10]} for t in reg.out(n["id"], LED)]
-        fixed_on = max((x["done"] for x in led if x["done"]), default="")
+        settled = str(p.get("settled") or "") if n.get("status") != "archived" else ""  # archived is no fix
+        fixed_on = max([x["done"] for x in led if x["done"]] + [settled])
         last = str(p.get("last_seen") or p.get("learned") or "")
         again = str(p.get("last_seen") or "")  # a sighting after the first one (brain lesson seen)
         out.append({"id": n["id"], "status": n.get("status", ""), "title": " ".join(str(n.get("title", "")).split()),
@@ -400,6 +427,8 @@ def rows(store: Path) -> list[dict]:
                     "learned_from": reg.out(n["id"], LEARNED), "enforced_by": reg.out(n["id"], ENFORCED),
                     "led_to": led, "fixed_on": fixed_on,
                     "recurred_since_fix": bool(fixed_on and again > fixed_on) or n.get("status") == "regressed",
+                    "settled": str(p.get("settled") or ""), "settled_by": p.get("settled_by", ""),
+                    "settled_why": p.get("settled_why", ""),
                     "why_not_script": p.get("why_not_script", ""), "source": p.get("source", "")})
     return out
 
@@ -414,7 +443,7 @@ def render_list(rs: list[dict]) -> list[str]:
     by = Counter(r["status"] for r in rs)
     lines = [f"{len(rs)} lesson(s): " + ", ".join(f"{by[s]} {s}" for s in STATUSES if by[s])]
     for r in rs:
-        fix = ", ".join(r["enforced_by"]) or ", ".join(x["id"] for x in r["led_to"]) or "-"
+        fix = ", ".join(r["enforced_by"]) or ", ".join(x["id"] for x in r["led_to"]) or r["settled_by"] or "-"
         caught = f", caught {r['caught']}" if r.get("caught") else ""
         lines.append(f"  {r['id']} [{r['status']}] seen {r['seen']}{caught}, {r['severity'] or '-'}, "
                      f"{r['signal'] or '-'}; "
@@ -458,7 +487,10 @@ def _lineage(r: dict) -> list[str]:
     lines += ["  learned from " + ", ".join(sources)] if sources else []
     lines += [_led(x) for x in r["led_to"]]
     lines += ["  enforced by " + ", ".join(r["enforced_by"])] if r["enforced_by"] else []
-    if r["led_to"] or r["enforced_by"]:
+    if r["settled"]:
+        lines.append(f"  settled {r['settled']}" + (f" by {r['settled_by']}" if r["settled_by"] else "")
+                     + (f": {r['settled_why']}" if r["settled_why"] else ""))
+    if r["led_to"] or r["enforced_by"] or r["settled"]:
         return lines + ["  recurred since its fix: " + ("yes" if r["recurred_since_fix"] else "no")]
     why = f" (why not a script: {r['why_not_script']})" if r["why_not_script"] else ""
     return lines + [f"  no fix yet{why}"]

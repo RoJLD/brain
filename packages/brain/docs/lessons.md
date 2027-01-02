@@ -84,7 +84,13 @@ brain retro --wave 0.3.2
 - **Settled.** `settle` gives the status of a lesson whose cause is dealt with, never without what shows it: `enforced`
   names what checks it (`--by` a hook, a test, a workflow), `resolved` what fixed it (`--by` an item, or `--pr`),
   `archived` says why it no longer serves (`--reason`). An item given with `--by` is linked `led_to`, any other node
-  `enforced_by`. If it comes back, `seen` turns it regressed.
+  `enforced_by`, in the place of a `learned_from` to the same node. An item alone does not make a lesson enforced, and
+  a record (an ADR, a milestone, a session...) is refused: it tells of a fix. Hook nodes come with research-graph's
+  `delivery` layer, Test and Workflow nodes with its `docs_tests` layer: a store with neither says `resolved` with the
+  PR that brought the check.
+  `settled_by` keeps what earlier settlings gave; `settled` and `settled_why` hold the last one, and the command prints
+  the reason it replaces. If the lesson comes back, `seen` turns an enforced or resolved one regressed; an archived one
+  stays archived.
 - **The lineage.** `brain lessons --follow` prints each lesson, where it was learned, what it led to (the item, its
   status and PR), what enforces it and whether it recurred since its fix; then the friction per item by ISO week,
   from the retros recorded on the items. It should fall.

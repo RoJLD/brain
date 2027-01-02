@@ -78,9 +78,14 @@ def test_settle_gives_the_status_with_what_shows_it(lstore, status, kw, edge):
     ("les-demo-merge-stale-main", "open", {"reason": "x"}, "one of"),
     ("les-demo-merge-stale-main", "resolved", {"by": ["wi-nope"]}, "unknown node"),
     ("wi-one", "archived", {"reason": "x"}, "no such lesson"),
+    ("les-demo-merge-stale-main", "resolved", {"by": ["les-demo-merge-stale-main"]}, "does not settle itself"),
+    ("les-demo-merge-stale-main", "enforced", {"by": ["wi-two"]}, "an item checks nothing"),
+    ("les-demo-merge-stale-main", "enforced", {"by": ["hook-guards", "ms-x"]}, "Milestone node"),
 ])
 def test_settle_refuses_a_status_with_no_evidence_and_writes_nothing(lstore, lid, status, kw, why):
     _lesson(lstore)
+    (lstore / "nodes" / "ms.yaml").write_text("- {id: ms-x, type: Milestone, status: pending, title: M}\n",
+                                              encoding="utf-8")
     before = (lstore / lessons.FILE).read_bytes()
     with pytest.raises(lessons.LessonError, match=why):
         lessons.settle(lstore, lid, status, **kw)
@@ -691,6 +696,48 @@ def test_an_optional_step_of_a_procedure_says_it_never_stops_it():
                 step = section.split(".", 1)[0]
                 assert not stops or f"(step {step}) never stops the close" in " ".join(opening.split()), step
     assert optional >= 2   # the retro and the cost review of close-item
+
+
+def test_settled_by_the_item_it_was_learned_from_the_fix_takes_the_edge(lstore):
+    _lesson(lstore)
+    assert lessons.settle(lstore, "les-demo-merge-stale-main", "resolved", by=["wi-one"])["open"] == ["wi-one"]
+    edges = [(e["to"], e["type"]) for e in graph.load_yaml_list(lstore / lessons.EDGES)]
+    assert edges == [("wi-one", "led_to")]
+    out = lessons.seen(lstore, "les-demo-merge-stale-main", frm=["wi-one"])  # its fix's own work
+    assert not out["regressed"] and out["filed"] is None
+
+
+def test_an_archived_lesson_seen_again_stays_archived(lstore):
+    _lesson(lstore)
+    lessons.settle(lstore, "les-demo-merge-stale-main", "archived", reason="the tool is gone")
+    for pr in ("acme #200", "acme #201"):
+        out = lessons.seen(lstore, "les-demo-merge-stale-main", pr=pr)
+        assert (out["node"]["status"], out["regressed"], out["filed"]) == ("archived", False, None)
+
+
+def test_settling_again_keeps_the_earlier_evidence(lstore):
+    _lesson(lstore)
+    lid = "les-demo-merge-stale-main"
+    lessons.settle(lstore, lid, "resolved", pr="acme #190", reason="the script does it")
+    out = lessons.settle(lstore, lid, "enforced", by=["hook-guards"])
+    assert out["node"]["props"]["settled_by"] == "acme #190, hook-guards"
+    assert out["replaced"] == "the script does it" and "settled_why" not in out["node"]["props"]
+
+
+def test_the_list_the_lineage_and_the_rows_say_what_settled_it(lstore):
+    _lesson(lstore)
+    lid = "les-demo-merge-stale-main"
+    lessons.settle(lstore, lid, "resolved", pr="acme #190", reason="the script does it", today="2026-11-05")
+    (row,) = lessons.rows(lstore)
+    assert (row["settled"], row["settled_by"], row["settled_why"]) == ("2026-11-05", "acme #190", "the script does it")
+    follow = "\n".join(lessons.render_follow([row], []))
+    assert "settled 2026-11-05 by acme #190: the script does it" in follow
+    assert "no fix yet" not in follow and "recurred since its fix: no" in follow
+    assert "fix acme #190:" in lessons.render_list([row])[1]
+    lessons.seen(lstore, lid, pr="acme #200", today="2026-11-07")
+    assert lessons.rows(lstore)[0]["recurred_since_fix"]
+    lessons.settle(lstore, lid, "enforced", by=["hook-guards"], today="2026-11-09")
+    assert not lessons.rows(lstore)[0]["recurred_since_fix"]
 
 
 def test_the_settle_command_says_the_status_or_why_not(lstore, capsys):
