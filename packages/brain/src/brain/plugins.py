@@ -105,9 +105,27 @@ def target(argv: list[str], commands) -> tuple[list[str], str, str, list[str]] |
             if nid != word and nid in plugged:
                 projectids.canonical(word, root, what="brain")   # the notice that says why (an alias, a merge)
                 word = nid
-    except Exception:  # noqa: BLE001 - a registry that cannot be read leaves argparse's own error
+    except Exception as exc:  # noqa: BLE001 - what cannot be read leaves argparse's own error
+        if registry_fault(exc) is not None:   # but a registry that does not parse is said by brain.cli, not as a typo
+            raise
         return None
     return (before, word, plugged[word], after) if word in plugged else None
+
+
+def registry_fault(exc: BaseException) -> Path | None:
+    """The projects.yaml whose own failure to parse ``exc`` is, None for any other error: the file that
+    brain.projects.raw was reading when it was raised, found in its traceback, so whatever way led to that file (the
+    default registry, --root, BRAIN_ROOT, the current folder, a worktree). Read on a failure alone."""
+    from . import graph
+    if isinstance(exc, OSError) or not isinstance(exc, graph.unreadable()):
+        return None
+    found, tb = None, exc.__traceback__
+    while tb is not None:
+        frame = tb.tb_frame
+        if frame.f_code.co_name == "raw" and frame.f_globals.get("__name__") == "brain.projects":
+            found = frame.f_locals.get("f")
+        tb = tb.tb_next
+    return found
 
 
 def _prefix(before: list[str]) -> argparse.Namespace:

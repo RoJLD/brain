@@ -1,9 +1,11 @@
 """wi-brain-registry-unreadable-traceback: a projects.yaml that does not parse ends any command in one line (the file,
 the line, what is wrong), exit 2, never a traceback; another error stays one."""
 
+import subprocess
+
 import pytest
 import yaml
-from brain import cli, config, projects
+from brain import cli, config, paths, projects
 
 CUT = "app:\n  root: .\n  aliases: [old, older\n"   # saved half-written, in the middle of a list
 
@@ -44,7 +46,8 @@ def test_the_stacks_document_keeps_its_own_line(registry, capsys):
 
 @pytest.mark.parametrize("data, said", [
     (b"app:\n  root: .\n  title: \xff\n", "line 3: a byte that is not UTF-8"),
-    (b"app:\n  lineage: [{at: 2026-13-45}]\n", "month must be in 1..12")])
+    (b"app:\n  lineage: [{at: 2026-13-45}]\n", "a date or a time that does not exist"),
+    (b"app:\n  root: .\n  title: \x01\n", "line 3: a character that YAML does not take")])
 def test_the_other_ways_a_registry_does_not_load(registry, capsys, data, said):
     registry.write_bytes(data)
     assert cli.main(["projects"]) == 2
@@ -57,6 +60,78 @@ def test_the_registry_of_root_is_named(tmp_path, monkeypatch, capsys):
     (tmp_path / "other" / "projects.yaml").write_text(CUT, encoding="utf-8")
     assert cli.main(["--root", str(tmp_path / "other"), "--project", "app", "next"]) == 2
     assert str(tmp_path / "other" / "projects.yaml") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("text", [
+    "x: !zebra 3", "x: !!int 'zebra'", "x: !!float 'zebra'", "x: !!bool 'zebra'", "x: !zebra!t 3", "x: *zebra",
+    "x: !!timestamp zebra", "zebra: [a\nb: c", "x: &zebra", "x: 'zebra\n", "x: \"\\zebra\"", "\tzebra: 1", "zebra\nb: 1",
+    "x: {a: 'it''s zebra'\ny: 1"])
+def test_the_line_holds_none_of_the_files_text(registry, capsys, text):
+    registry.write_text(text, encoding="utf-8")
+    try:
+        yaml.safe_load(text)
+    except Exception:  # noqa: BLE001 - what does not load is what is tested
+        assert cli.main(["projects"]) == 2
+        err = capsys.readouterr().err
+        assert "zebra" not in err and err.count("\n") == 1 and "does not parse" in err
+
+
+@pytest.fixture
+def found(tmp_path, monkeypatch, store):
+    """A brain whose projects.yaml is cut, beside a good one that the default way finds."""
+    monkeypatch.delenv("BRAIN_PROJECTS", raising=False)
+    monkeypatch.delenv("BRAIN_ROOT", raising=False)
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "projects.yaml").write_text("app: {root: .}\n", encoding="utf-8")
+    (good / "config.json").write_text('{"v": 1, "identity": {"owner": "Ada"}}', encoding="utf-8")
+    monkeypatch.delenv("BRAIN_PERSONAL", raising=False)
+    monkeypatch.setattr(paths, "pointer_root", lambda: good)
+    monkeypatch.chdir(good)
+    assert projects.raw() == {"app": {"root": "."}}
+    root = store.parent.parent
+    (root / "projects.yaml").write_text(CUT, encoding="utf-8")
+    return root
+
+
+def _says(capsys, file, *argv):
+    assert cli.main([*argv]) == 2
+    err = capsys.readouterr().err
+    assert str(file) in err and "line 4" in err and err.count("\n") == 1
+
+
+@pytest.mark.parametrize("way", ["cwd", "BRAIN_ROOT"])
+def test_the_registry_found_from_the_folder_is_named(found, monkeypatch, capsys, way):
+    if way == "cwd":
+        monkeypatch.chdir(found)
+    else:
+        monkeypatch.setenv("BRAIN_ROOT", str(found))
+    _says(capsys, found / "projects.yaml", "next")
+
+
+def test_the_registry_of_a_linked_worktree_is_named(found, tmp_path, monkeypatch, capsys):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *args], cwd=found, check=True,
+                       capture_output=True)
+    (found / "projects.yaml").write_text("app: {root: .}\n", encoding="utf-8")
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "one")
+    wt = tmp_path / "wt"
+    git("worktree", "add", "-q", str(wt))
+    (wt / "projects.yaml").write_text(CUT, encoding="utf-8")
+    monkeypatch.setattr(paths, "pointer_root", lambda: found)   # the main checkout's registry reads
+    monkeypatch.chdir(wt)
+    for line in ("next", "--project app next"):
+        _says(capsys, wt / "projects.yaml", *line.split())
+
+
+def test_a_plugged_projects_command_says_the_registry_not_a_typo(registry, capsys):
+    registry.write_text(CUT, encoding="utf-8")
+    _says(capsys, registry, "app", "sub")
+    registry.write_text("app: {root: .}\n", encoding="utf-8")
+    with pytest.raises(SystemExit):   # a registry that reads: argparse's own error, as before
+        cli.main(["app", "sub"])
 
 
 def test_another_error_is_not_the_registrys(registry, monkeypatch):
