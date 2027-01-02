@@ -54,7 +54,6 @@ FILE = "plan_graph.md"
 VIEW = f"notes/{FILE}"   # the view of a project's first store at a root it owns
 OPEN = ("todo", "doing", "blocked")
 CLOSED = ("reached", "dropped")   # a wave no longer current: it may hold no open item
-SATISFIED = chain.SATISFIED   # research_graph's satisfied prerequisites
 RELEASE_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 RELEASE_IN_RE = re.compile(r"^\s*v?(\d+\.\d+\.\d+)(?![\d.])")   # a free-text props.wave that names a release
 SEQ_RE = re.compile(r"^wave-s(\d+)$")   # a wave's id that carries its place, never a version
@@ -217,6 +216,10 @@ class Plan:
     def status(self, nid: str) -> str:
         return str((self.nodes.get(nid) or self.foreign.get(nid) or {}).get("status") or "")
 
+    def met(self, nid: str) -> bool:
+        """Whether ``nid``, a prerequisite, is met: its type and its status (brain.chain), this store's or another's."""
+        return chain.met((self.nodes.get(nid) or self.foreign.get(nid) or {}).get("type"), self.status(nid))
+
     def is_item(self, nid: str) -> bool:
         """A work item of the plan: of its scope, when it has one (brain.hosted.Scope.narrow); another stays a node its edges
         name, read as a prerequisite and never planned."""
@@ -310,7 +313,7 @@ class Plan:
         """What ``nid`` waits on: its prerequisites not satisfied, and, with :attr:`gate` read, those merged in the
         engine but not in the release the brain pins (:meth:`unreleased`)."""
         held = self.unreleased(nid)
-        return [d for d in self.deps.get(nid, ()) if self.status(d) not in SATISFIED or d in held]
+        return [d for d in self.deps.get(nid, ()) if not self.met(d) or d in held]
 
     def unreleased(self, nid: str) -> dict[str, str]:
         """The prerequisites of ``nid`` done in an engine PR the pinned release does not hold yet -> that PR

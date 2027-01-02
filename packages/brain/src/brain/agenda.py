@@ -156,22 +156,22 @@ def open_tasks(nodes: Iterable[dict], cat: typologies.Catalog, lifecycle=None) -
     return [n for n in nodes if n.get("id") and _open(n) and tasks.is_task(n, cat, lifecycle)]
 
 
-def _held(found: list[dict], st: resume.Store, elsewhere: Callable[[], dict[str, str]]) -> set[str]:
-    """The tasks of ``found`` not started yet and behind an item that is not done. ``elsewhere`` gives the statuses of
-    the other stores' items, read only when an edge names one."""
+def _held(found: list[dict], st: resume.Store, elsewhere: Callable[[], dict[str, dict]]) -> set[str]:
+    """The tasks of ``found`` not started yet and behind an item that is not done. ``elsewhere`` gives the
+    other stores' items, read only when an edge names one."""
     waits = chain.prerequisites(st.edges)
-    behind = {n["id"]: chain.unmet(waits.get(n["id"], ()), st.status) for n in found if n.get("status") == "todo"}
+    behind = {n["id"]: chain.unmet(waits.get(n["id"], ()), st.status, st.type) for n in found
+              if n.get("status") == "todo"}
     if any(t not in st.nodes for ts in behind.values() for t in ts):
-        other = elsewhere()
-        behind = {i: chain.unmet(ts, lambda t: st.status(t) if t in st.nodes else other.get(t, ""))
-                  for i, ts in behind.items()}
+        every = resume.Store({**elsewhere(), **st.nodes}, [])
+        behind = {i: chain.unmet(ts, every.status, every.type) for i, ts in behind.items()}
     return {i for i, ts in behind.items() if ts}
 
 
 def rows(st: resume.Store, cat: typologies.Catalog, lifecycle, first: date, days: int = 1, tz: tzinfo | None = None,
-         elsewhere: Callable[[], dict[str, str]] = dict) -> tuple[list[dict], list[str]]:
+         elsewhere: Callable[[], dict[str, dict]] = dict) -> tuple[list[dict], list[str]]:
     """(the rows of one project's open tasks, in order; the ids whose dates are outside the grammar). ``elsewhere``:
-    the statuses of the other stores' items (a prerequisite can be another project's)."""
+    the other stores' items (a prerequisite can be another project's)."""
     last, found = first + timedelta(days=days - 1), open_tasks(st.nodes.values(), cat, lifecycle)
     held, out, unread = _held(found, st, elsewhere), [], []
     for n in found:
@@ -265,28 +265,28 @@ def listed(stores: Iterable[Path]) -> None:
             os.listdir(s / "nodes")
 
 
-def _elsewhere(root: Path | None, stores: Iterable[Path], without: scopes.Sphere) -> dict[str, str]:
-    """{id: status} of the other stores' nodes the edges of ``stores`` name; not those of a store the caller does not
+def _elsewhere(root: Path | None, stores: Iterable[Path], without: scopes.Sphere) -> dict[str, dict]:
+    """{id: node} of the other stores' nodes the edges of ``stores`` name; not those of a store the caller does not
     see, whose item then holds the task that waits on it."""
-    out: dict[str, str] = {}
+    out: dict[str, dict] = {}
     for s in stores:
         others = [(label, o) for label, o in crossstore._others(root, s) if not _left_out(o, without)]
         for nid, n in (crossstore._foreign_nodes(root, s, others) or {}).items():
-            out.setdefault(nid, str(n.get("status") or ""))
+            out.setdefault(nid, n)
     return out
 
 
 @dataclass(frozen=True)
 class Read:
     """One project as :func:`collect` read it, for what a caller adds to its part (``more``): ``project`` holds the
-    stores the caller sees, ``store`` their graph, ``rows`` the agenda's, ``elsewhere`` the statuses of the other
-    stores' items, ``hidden`` the items of these stores that are left out (:func:`split`): to count, never to show."""
+    stores the caller sees, ``store`` their graph, ``rows`` the agenda's, ``elsewhere`` the other stores'
+    items, ``hidden`` the items of these stores that are left out (:func:`split`): to count, never to show."""
     project: projects.Project
     store: resume.Store
     rows: list[dict]
     cat: typologies.Catalog
     first: date
-    elsewhere: Callable[[], dict[str, str]]
+    elsewhere: Callable[[], dict[str, dict]]
     hidden: dict[str, dict] = field(default_factory=dict)
 
 
@@ -386,9 +386,8 @@ def _project(p: projects.Project, st: resume.Store | None, sphere: str, cat: typ
         base["tasks_left_out"] = len(open_tasks(hidden.values(), cat, p.lifecycle))
 
         @cache   # read once, whoever asks: the rows, then each goal of the review
-        def elsewhere() -> dict[str, str]:   # an item left out of this graph holds a task until it is done, as any
-            return {**_elsewhere(root, mine.stores, without),
-                    **{i: str(n.get("status") or "") for i, n in hidden.items()}}
+        def elsewhere() -> dict[str, dict]:   # an item left out of this graph holds a task until it is done, as any
+            return {**_elsewhere(root, mine.stores, without), **hidden}
         found, unread = rows(whole, cat, p.lifecycle, first, days, elsewhere=elsewhere)
         added = more(Read(mine, whole, found, cat, first, elsewhere, hidden)) if more else {}
     except Exception as exc:  # noqa: BLE001 - one broken store never hides the others: its error is its own line

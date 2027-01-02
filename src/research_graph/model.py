@@ -106,6 +106,12 @@ SATISFIED = frozenset({"done", "reached", "validated", "active", "live"})
 WORK_OPEN = frozenset({"todo", "doing", "blocked"})
 
 
+def met(node_type: str | None, status: str | None) -> bool:
+    """Whether a prerequisite of that type and status is met: one of :data:`SATISFIED`, but for an Idea at ``active``,
+    which is being brainstormed and not decided yet (brain.chain.met, its twin, says the same)."""
+    return status in SATISFIED and not (node_type == "Idea" and status == "active")
+
+
 class LayeredGraph(ResearchGraph):
     """Queries over the work, data, risk and platform layers of the research graph."""
 
@@ -150,7 +156,7 @@ class LayeredGraph(ResearchGraph):
         return seen
 
     def _satisfied(self, nid: str) -> bool:
-        return self._status(nid) in SATISFIED
+        return met(self._type(nid), self._status(nid))
 
     def prerequisites(self, nid: str) -> list[str]:
         """Direct prerequisites of a work item: its ``depends_on`` / ``gated_by`` targets."""

@@ -13,6 +13,10 @@ NODES = {k: {"id": k, "type": "Milestone" if k.startswith("ms-") else "WorkItem"
          for k, s in STATUS.items()}
 
 
+def _kind(nid):
+    return (NODES.get(nid) or {}).get("type", "")
+
+
 def _open(nid):
     return STATUS.get(nid) in ("todo", "doing", "blocked")
 
@@ -34,10 +38,10 @@ def test_a_cycle_is_walked_once_and_the_item_never_frees_itself():
 def test_can_start_is_a_todo_item_with_every_prerequisite_satisfied():
     deps = chain.prerequisites(EDGES)
     assert deps["wi-d"] == ["wi-a", "wi-b"]
-    unmet = {k: chain.unmet(deps.get(k, ()), lambda i: STATUS.get(i, "")) for k in STATUS}
+    unmet = {k: chain.unmet(deps.get(k, ()), lambda i: STATUS.get(i, ""), _kind) for k in STATUS}
     assert unmet["wi-d"] == ["wi-a", "wi-b"] and unmet["wi-e"] == []
     assert [k for k in STATUS if chain.can_start(STATUS[k], unmet[k])] == ["wi-a", "wi-e"]
-    assert chain.unmet(["wi-nowhere"], lambda i: "") == ["wi-nowhere"]   # an unknown one is never satisfied
+    assert chain.unmet(["wi-nowhere"], lambda i: "", lambda i: "") == ["wi-nowhere"]   # an unknown one is never satisfied
 
 
 def test_the_status_and_the_waves_say_the_same_startable_items():

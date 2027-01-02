@@ -53,7 +53,6 @@ JOURNAL_BULLETS = 4
 NOTES_MAX = 8
 REVISIT_MAX = 6   # the flagged ADRs the pack lists; brain adr revisit has them all
 PACK_DIR = "resume"
-SATISFIED = chain.SATISFIED   # a todo item whose depends_on / gated_by targets all have one is on the frontier
 WORK_OPEN = ("todo", "doing", "blocked")
 PRIORITIES = ("P0", "P1")
 _ID_RE = re.compile(r"\b(?:wi|ms)-[a-z0-9][a-z0-9-]*[a-z0-9]")
@@ -153,12 +152,15 @@ class Store:
     def status(self, nid: str) -> str:
         return str((self.nodes.get(nid) or {}).get("status") or "")
 
+    def type(self, nid: str) -> str:
+        return str((self.nodes.get(nid) or {}).get("type") or "")
+
     def of_type(self, node_type: str) -> list[dict]:
         return sorted((n for n in self.nodes.values() if n.get("type") == node_type), key=lambda n: n["id"])
 
     def blockers(self, nid: str) -> list[str]:
         return sorted(e["to"] for e in self.edges if e["from"] == nid and e.get("type") in ("depends_on", "gated_by")
-                      and self.status(e["to"]) not in SATISFIED)
+                      and not chain.met(self.type(e["to"]), self.status(e["to"])))
 
     def milestone_items(self, mid: str) -> list[str]:
         """The work items part of a milestone, through its sub-milestones."""

@@ -23,6 +23,7 @@ from pathlib import Path
 GENERATED_PREFIX = "_generated_"
 # the decision premises (the decisions layer v2, research_graph.premises): they do not take a node pair's one edge
 PREMISE_EDGES = ("rests_on", "revisit_when", "affects")
+GENERATED_EDGES = ("overlaps",)   # the ideas layer's, from the triage: they do not take it either
 NODE_KEYS = ("id", "type", "status", "title", "level", "repo", "anchor", "props")
 _PLAIN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-/]*$")
 _RESERVED = {"true", "false", "yes", "no", "on", "off", "null", "y", "n"}
@@ -596,6 +597,8 @@ def link(store: Path, src: str, etype: str, dst: str, edges_file: str = "edges/w
     accepted as one end, the other being the store's own."""
     if etype in PREMISE_EDGES and via == "brain item link":   # the strict writer is brain.premises'
         raise GraphError(f"{etype}: a premise, written by brain decision premise add (its vocabulary checked)")
+    if etype in GENERATED_EDGES and via == "brain item link":
+        raise GraphError(f"{etype}: a generated edge (the triage of the ideas), never written by hand")
     index = node_index(store)
     src, dst = (end if end in pending or end in foreign else canonical(store, end, index) for end in (src, dst))
     _check_ends(index, src, dst, pending, foreign)
@@ -615,8 +618,10 @@ def link(store: Path, src: str, etype: str, dst: str, edges_file: str = "edges/w
 
 
 def _same_slot(have, want) -> bool:
-    """Two edge types that compete for a node pair's one edge: two non-premise types, or the same premise type."""
-    if have in PREMISE_EDGES or want in PREMISE_EDGES:
+    """Two edge types that compete for a node pair's one edge: two types that take it, or the same type of those
+    that do not (:data:`PREMISE_EDGES`, :data:`GENERATED_EDGES`)."""
+    beside = PREMISE_EDGES + GENERATED_EDGES
+    if have in beside or want in beside:
         return have == want
     return True
 

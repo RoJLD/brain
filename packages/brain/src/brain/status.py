@@ -87,7 +87,7 @@ def frontier(st: resume.Store) -> list[dict]:
     """The todo items whose depends_on and gated_by targets are all satisfied (brain.chain; the cockpit lists them)."""
     deps = chain.prerequisites(st.edges)
     return [n for n in st.of_type("WorkItem")
-            if chain.can_start(str(n.get("status")), chain.unmet(deps.get(n["id"], ()), st.status))]
+            if chain.can_start(str(n.get("status")), chain.unmet(deps.get(n["id"], ()), st.status, st.type))]
 
 
 def items(st: resume.Store) -> dict:

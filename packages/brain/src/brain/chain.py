@@ -19,6 +19,12 @@ SATISFIED = frozenset({"done", "reached", "validated", "active", "live"})   # re
 WAITS = ("depends_on", "gated_by")   # the edges from an item to what it waits on
 
 
+def met(node_type: str | None, status: str | None) -> bool:
+    """Whether a prerequisite of that type and status is met: one of :data:`SATISFIED`, but for an Idea at ``active``,
+    which is being brainstormed and not decided yet (research_graph.model.met, its twin, says the same)."""
+    return status in SATISFIED and not (node_type == "Idea" and status == "active")
+
+
 def prerequisites(edges: Iterable[dict], kinds: tuple[str, ...] = WAITS) -> dict[str, list[str]]:
     """node -> what it waits on, in the edges' order."""
     out: dict[str, list[str]] = {}
@@ -56,9 +62,9 @@ def downstream(starts: Iterable[str], down: Mapping[str, Iterable[str]], is_open
     return seen
 
 
-def unmet(targets: Iterable[str], status: Callable[[str], str]) -> list[str]:
-    """The prerequisites among ``targets`` not satisfied yet, in their order."""
-    return [t for t in targets if status(t) not in SATISFIED]
+def unmet(targets: Iterable[str], status: Callable[[str], str], kind: Callable[[str], str]) -> list[str]:
+    """The prerequisites among ``targets`` not met yet (:func:`met`), in their order; ``kind``: a node's type."""
+    return [t for t in targets if not met(kind(t), status(t))]
 
 
 def can_start(status: str, waits_on: Iterable[str]) -> bool:

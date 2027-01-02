@@ -152,9 +152,10 @@ def test_a_profile_over_an_existing_brain_says_what_it_does_not_append(fresh, ca
 # its version and updates its digest here, in the same PR.
 # wi-brain-decision-premises moved every graph schema to the decisions layer v2 (version 2 of each template).
 # wi-brain-config-key-nodes added the settings layer v1 to brain init's default schema (generic's graph).
+# wi-brain-ideation-board moved research's graph to the ideas layer v2 (its template's version bumped).
 # wi-brain-template-members-rule classified members.yaml in the boundary (version 2 of each template's manifest).
 DIGESTS = {"cli": "fd7a0b28f8cd01be", "data-pipeline": "e30dc3b989150970", "generic": "3f3bd21f2bd31d3f",
-           "local-client": "f088d62e94a207c2", "research": "cb0e6eb37bcf327d", "service": "bbfd7341ee979574"}
+           "local-client": "f088d62e94a207c2", "research": "d6a82ce8b673874d", "service": "bbfd7341ee979574"}
 
 
 def _digest(name: str) -> str:
