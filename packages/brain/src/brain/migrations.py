@@ -100,6 +100,8 @@ EXCLUDED = {
     "brain.sessions": "a session's own report (sessions/<id>.report.json)",
     "brain.plan": "a session's own plan file (sessions/<id>.plan.json)",
     "brain.formats": "derived: the format checks' cached results, rebuilt by brain formats check",
+    "brain.auditcache": "derived: each project's last measured audit, measured again when a commit or the graph moved",
+    "brain.cockpit_probes": "derived: the cockpit's last probes, read again by its first probe",
     "brain.depprobes": "derived: the dependency probes' last run, rebuilt by the next probe",
 }
 

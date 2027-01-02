@@ -34,10 +34,9 @@ tree [--axis waves]``), from the same function.
 
 from __future__ import annotations
 
-import os
 from datetime import date
 
-from . import forecast, projects, resume, sessions, waves
+from . import forecast, icons, projects, resume, sessions, waves
 
 AXES = ("milestones", "waves")
 URGENT = ("P0", "P1")   # the f filter's priorities
@@ -55,8 +54,8 @@ GATES = {"ddr": ("⧗", "DDR"), "action": ("⚑", "action"), "outside": ("⇢", 
 
 
 def words() -> bool:
-    """The legacy console (``TERM=linux``): words instead of glyphs (UX-13)."""
-    return os.environ.get("TERM") == "linux"
+    """Words instead of glyphs: a legacy console, or the owner's choice (UX-13, brain.icons)."""
+    return icons.words()
 
 
 def _kind(n: dict) -> str:

@@ -482,8 +482,9 @@ projects) keeps its `v` 1 unwritten, so that brain 0.2.5, which reads every key 
 `columns`, `settings`, `settings.titles`): a newer brain's panel view, tab or setting survives a save of this one. Its
 `settings` are `theme`, `tz` (`local`, `utc`), `lang` (`en`, `fr`), `titles` (a free title per panel), `scenarios` (the
 saved changes of plan, `{project: {name: [change]}}`, kept by the what-if dialog), and `refresh`
-and `probe` (seconds, from 0.25 to 86400; a value of another type or out of that range is left out), the others edited by the cockpit's
-settings tab. A
+and `probe` (seconds, from 0.25 to 86400; a value of another type or out of that range is left out), `terminal` (`auto`, `wt`,
+`powershell`, `suspend`, or a command with `{cwd}`), `icons` (`auto`, `glyphs`, `words`), `typing` (`off`, `on`) and
+`favourites` (a theme per key, `1` to `3`), the others edited by the cockpit's settings tab. A
 key it knows is its own: a title the owner removed is removed. `budget/<session>.json` is written by the hook's Python
 only (bash reads its `.mark`), once per check, never per tool call: the backup and the synced write cost about 10 ms
 there; the prune of states older than `KEEP_DAYS` takes their `.bak` and set-aside copies too.
@@ -603,6 +604,8 @@ foreign one is never written here.
 | `schedule.last_pass` | `alerts/state.json` (`_pass`) | truth-local | through `alerts.state_load` |
 | `usage.load` | `usage/sessions.json` | truth-local | through `brain.stateio` |
 | `vault.device` | `vault/device.json` | truth-local | through `brain.stateio` (`device init`, the rotation's `forget-previous`) |
+| `cockpitviews.load` | `cockpit-views.yaml` (beside config.json; a draft in `<BRAIN_HOME>`) | truth-local | its own reader: a newer `v` read as far as it is known, an unknown key, tab or panel left out and said, a file that cannot be read never replaced |
+| `cockpitthemes.load` | `themes/<name>.yaml` (in `<BRAIN_HOME>`; `v` 1, [cockpit-terminal.md](cockpit-terminal.md#themes)) | truth-local | its own reader: checked before it is kept; a newer `v`, an unknown field or a colour that is none leaves that theme out, and says why |
 | `cockpit.load_state` | `tui.json` | truth-local | through `brain.stateio`; the save keeps the keys it does not know |
 | `memory.load_state` | `memory-sync/state.json` | truth-local | through `brain.stateio` (the 3-way base) |
 | `cockpit.snapshot_of`, `sessions.snapshot` | `sessions/<id>.json` | truth-local | read-only here, `{}` is right; its writer, the Stop hook (`capture.stop`), through `brain.stateio` |

@@ -36,9 +36,10 @@ USAGE = """\
                  guards ledger
   brain queue done ID [--note TEXT]   {owner} did the action or granted the permission (a denial or a guard refusal:
                  until refused again; a message with no ack back, ack-<id>: until it is sent again)
-  brain queue apply ID   {owner}'s Apply: the action's exact command (queue add --command CMD [--cwd DIR], else the one
+  brain queue apply ID [--tty]   {owner}'s Apply: the action's exact command (queue add --command CMD [--cwd DIR], else the one
                  its text names) shown, an install.ps1 -Apply's plan run first, run on the owner's y, logged as their action in
                  $BRAIN_HOME/ledger/cockpit-<month>.jsonl, then queue done; refused in a Claude Code session's shell
+                 (--tty: it keeps this terminal, for a question or a password; its output is neither kept nor logged)
   brain queue --scope REF [...]   the queue of the projects of a node's subtree in the scope tree (brain scopes: an
                  id, a path of ids, global = --all, . or ..), one group each, then their totals
 """
@@ -173,11 +174,16 @@ def _queue_apply(args, root: Path) -> int:
     if not yes:
         print("nothing run")
         return 1
-    results = detail.run(a, a.steps)
+    results = detail.run(a, a.steps, **({"tty": True} if args.tty else {}))
     for r in results:
         print(f"{'ok' if r['exit'] == 0 else 'failed, exit ' + str(r['exit'])} in {r['seconds']} s: {r['command']}")
         if r["output"]:
             print(r["output"])
+    if args.tty:   # a window of its own would close on what it says
+        try:
+            input("Enter closes ")
+        except EOFError:
+            pass
     return 0 if len(results) == len(a.steps) and all(r["exit"] == 0 for r in results) else 1
 
 
@@ -232,6 +238,9 @@ def register(sub, ctx) -> None:
                                      "answers y, logged as their action, then the action marked done; never from a "
                                      "Claude Code session's shell")
     qp.add_argument("id", help="a pending action DDR's id (or a part only it has)")
+    qp.add_argument("--tty", action="store_true",
+                    help="the command keeps this terminal, for a question or a password: its output is neither kept nor "
+                         "logged, and the end waits for Enter (the cockpit opens its terminal so)")
     qo = qs.add_parser("order", help=f"{who}'s own order: the entry first in its band, at position N (and --band to "
                                      "move it); it wins over the score; --clear gives it back to the score")
     qo.add_argument("id", help="an entry's id, as brain queue shows it")

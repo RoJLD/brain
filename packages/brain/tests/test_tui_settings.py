@@ -131,8 +131,9 @@ def test_a_setup_wizard_picks_then_plans_then_applies_each_step_logged(monkeypat
         await app.workers.wait_for_complete()
         await pilot.pause(0.1)
         assert ran[-1] == ("first-run", "apply", [["brain", "profile", "set", "default", "--apply"]])
-        assert isinstance(app.screen, tui_screens.ResultScreen)  # what it printed
-        await pilot.press("escape")
+        assert app.query_one("#drawer").display  # what it printed, in the drawer
+        assert app.runs[1].lines == ["ok", "ok in 0 s: brain profile set default --apply"]
+        app.action_drawer_hide()
         _cursor_on(app, "instance")
         await pilot.press("enter")
         await pilot.press("enter")  # the first template
