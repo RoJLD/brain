@@ -5,8 +5,8 @@ screen.
 
 Every run keeps the rules of the others: shown, confirmed, logged as the owner's (UX-9), and only what
 brain.commandblocks' ``RUN_POLICY`` lets run. What the command prints there is drawn, never kept nor logged, since a
-question may be answered with a secret; what is typed is written to the command and nowhere else. Typing needs
-``settings.typing`` on (UX-15 left it off).
+question may be answered with a secret; what is typed is written to the command and nowhere else. Only such a
+command takes typing, never a shell of its own; ``settings.typing`` off leaves the output alone.
 """
 
 from __future__ import annotations
@@ -132,7 +132,10 @@ class PtyRun(runstream.Run):
     def write(self, text: str) -> None:
         pty = self.pty
         if pty is not None and text:
-            pty.write(text)
+            try:
+                pty.write(text)
+            except (OSError, EOFError):   # the command has just ended
+                pass
 
     def resize(self, rows: int, columns: int) -> None:
         self.size = (rows, columns)

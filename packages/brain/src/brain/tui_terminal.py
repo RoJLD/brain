@@ -1,5 +1,5 @@
 """A run's terminal in the drawer (brain.ptyrun; wi-brain-tui-embedded-terminal): pyte keeps the screen the command draws,
-this widget shows it. Its keys go to the command when typing is on, all but ``ctrl+]``, which gives the focus back to the
+this widget shows it. Its keys go to the command while it runs and typing is on, all but ``ctrl+]``, which gives the focus back to the
 drawer; off, they are the drawer's."""
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ class TermView(ScrollView, can_focus=True):
     def __init__(self, run: ptyrun.PtyRun, typing: bool, **kw) -> None:
         import pyte
         super().__init__(**kw)
-        self.pty, self.typing = run, typing
+        self.pty, self.typing = run, typing   # typing: until its run has ended (the drawer says when)
         self.page = pyte.HistoryScreen(ptyrun.COLUMNS, ptyrun.ROWS, history=ptyrun.HISTORY)
         self.stream = pyte.ByteStream(self.page)
         self.page.write_process_input = run.write   # the answers a program asks its terminal (where is the cursor?)

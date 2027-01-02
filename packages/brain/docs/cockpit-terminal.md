@@ -34,8 +34,8 @@ The confirmation offers three places:
 - `t`: in a terminal, for a command that asks a question or a password. The cockpit opens `brain queue apply ID --tty`,
   which shows the command and asks before it runs it.
 - `c`: in the cockpit's own terminal, drawn in the drawer. It needs the `terminal` extra (`pip install "brain[tui,terminal]"`).
-  As shipped it shows output only: `typing` in the settings (`,`) lets your keys reach the command, and `ctrl+]` gives them
-  back to the cockpit.
+  Your keys reach the command while it runs, and `ctrl+]` gives them back to the cockpit. Only a command you confirmed
+  runs there, never a shell. `typing: off` in the settings (`,`) shows its output alone.
 
 The output of `t` and `c` is neither kept nor logged: the ledger says that the command ran, and its exit code.
 

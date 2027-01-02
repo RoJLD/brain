@@ -9,7 +9,7 @@ screen, copied whole. Tab goes from one to the next. On one, or in the detail fo
   T   opens a terminal in its folder, with nothing typed in it (brain.terminals, settings.terminal)
 
 The drawer (``e``) docks under the panels: a tab per run, its output as it comes, secrets dropped. ``x`` stops the one
-shown with all it started, ``c`` copies its output, Escape puts the drawer away; the run goes on. It takes no typing: a
+shown with all it started, ``c`` copies its output, Escape puts the drawer away; the run goes on. Its lines take no typing: a
 command with a question runs in a terminal of its own (``t`` in the confirmation), or, with the optional extra, in one the
 drawer draws (``c`` there; brain.ptyrun).
 """
@@ -175,7 +175,7 @@ class BlocksApp:
         if tty:
             from .tui_terminal import TermView
             shown.run = ptyrun.PtyRun(say, lambda data: self.call_from_thread(self._drawer_bytes, n, data))
-            shown.screen = TermView(shown.run, typing=self.settings.get("typing") == "on", id=f"out-{n}")
+            shown.screen = TermView(shown.run, typing=self.settings.get("typing", "on") == "on", id=f"out-{n}")
             outputs.mount(shown.screen)
             self.call_after_refresh(self._drawer_focus)
         else:
@@ -234,6 +234,8 @@ class BlocksApp:
         if error:
             self._drawer_line(n, error)
         shown.state = "ok" if ok else "stopped" if shown.run and shown.run.stopped else "failed"
+        if shown.screen is not None:
+            shown.screen.typing = False   # its keys are the drawer's again
         if tab := self._q("#runs").query(f"#run-{n}"):
             tab.first(Tab).label = Content(shown.label)
         self.refresh_bindings()

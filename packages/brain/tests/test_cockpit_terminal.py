@@ -275,7 +275,7 @@ def test_the_drawer_draws_a_terminal_and_types_in_it_only_when_allowed(home, tmp
             await pilot.pause(0.1)
             if "name?" in app.runs[1].screen.text():
                 break
-        app.runs[1].screen.focus()
+        assert app.focused is app.runs[1].screen   # the command that asks has the keys
         await pilot.press("a", "d", "a", "enter")
         if typing == "off":
             await pilot.pause(0.3)
@@ -287,7 +287,10 @@ def test_the_drawer_draws_a_terminal_and_types_in_it_only_when_allowed(home, tmp
                 break
         assert ("said ada" in app.runs[1].screen.text()) == (typing == "on")
         assert app.runs[1].state == ("ok" if typing == "on" else "stopped")
-    _run(check, {"typing": typing})
+        app.runs[1].screen.pty.write("late")       # it has ended: nothing to write to
+        await pilot.press("escape")                # and the keys are the drawer's again
+        assert not app.query_one("#drawer").display
+    _run(check, {"typing": "off"} if typing == "off" else {})   # on unless the settings say otherwise
     (log,) = paths.ledger_dir().glob("cockpit-*.jsonl")
     assert "ada" not in json.loads(log.read_text(encoding="utf-8").splitlines()[0])["output"]
 

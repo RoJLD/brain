@@ -93,9 +93,9 @@ def cockpit_settings(state: dict | None = None, themes: tuple = (), running: dic
         Setting("cockpit", "icons", got.get("icons") or "auto", f"{where}.icons",
                 f"{HERE}: glyphs, words, or auto (words where the terminal does not draw the glyphs)", "choice",
                 icons.CHOICES, "auto"),
-        Setting("cockpit", "typing", got.get("typing") or "off", f"{where}.typing",
-                f"{HERE}: on, your keys reach a command run in the cockpit's terminal (brain[terminal])", "choice",
-                cockpit.TYPING, "off"),
+        Setting("cockpit", "typing", got.get("typing") or "on", f"{where}.typing",
+                f"{HERE}: on, your keys reach a confirmed command run in the cockpit's terminal (brain[terminal]); off, its output only", "choice",
+                cockpit.TYPING, "on"),
         *(Setting("cockpit", f"favourites.{i}", (got.get("favourites") or {}).get(str(i)) or "", f"{where}.favourites.{i}",
                   f"{HERE}; {key} shows it", "choice", tuple(themes))
           for i, key in enumerate(("F6", "F7", "F8"), 1)),
