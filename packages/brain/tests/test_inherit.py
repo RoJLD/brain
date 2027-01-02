@@ -661,7 +661,8 @@ def test_a_folder_is_placed_as_the_usage_guard_places_it(brain, capsys):
         "nested": {"root": "../ledger/nested", "usage": {"sessions": 1}}}), encoding="utf-8")
     st = governor.settings(str(brain))
     apart = brain.parent / "apart"   # no project: only its git folder lies in one
-    run_git(brain.parent, "init", "-q", "--separate-git-dir", str(outer / "gits"), str(apart))
+    (outer / "kept").mkdir()
+    run_git(brain.parent, "init", "-q", "--separate-git-dir", str(outer / "kept" / "gits"), str(apart))
     assert governor.project_here(str(apart), st) == ""
     assert _explained(capsys, "--at", apart)[:2] == ("global", 8)
     for d in (outer, outer / "other", outer / "nested", outer / "nested" / "src", live, live / "src", tree,
