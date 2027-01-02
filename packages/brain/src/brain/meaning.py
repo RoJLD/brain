@@ -340,7 +340,7 @@ class Texts:
     def file(self, anchor: str) -> tuple[Path, list] | None:
         """(the Markdown file ``anchor`` names, its stat), inside the checkout and of a class the store may hold."""
         rel = anchor.partition("#")[0]
-        if not rel.endswith(".md") or not self.bases or _rooted(rel):
+        if not rel.endswith(".md") or "\0" in rel or not self.bases or _rooted(rel):
             return None
         for base in self.bases:
             try:
@@ -384,7 +384,9 @@ def body_of(node: dict, path: Path | None, texts: Texts) -> str:
         got = texts.read(path) if node.get("type") == "Spec" else texts.entry(path, str(node["id"]), fragment)
         if got.strip():
             return " ".join(got.split())
-    props = {k: v for k, v in (node.get("props") or {}).items() if k not in BOOKKEEPING}
+    props = node.get("props")
+    if isinstance(props, dict):
+        props = {k: v for k, v in props.items() if k not in BOOKKEEPING}
     return " ".join(graphsearch.text(props).split())
 
 
@@ -460,7 +462,7 @@ def _stat(path: str) -> list:
     try:
         st = os.stat(path)
         return [path, st.st_size, st.st_mtime_ns]
-    except OSError:
+    except (OSError, ValueError):
         return [path]
 
 
@@ -471,16 +473,41 @@ def secure(con: sqlite3.Connection) -> None:
             con.execute("INSERT INTO nodes(nodes, rank) VALUES ('secure-delete', 1)")
 
 
-def sweep(root: Path, classify) -> None:
-    """What a search by words does for this index, when there is one: what may no longer be in it leaves it. Another
-    search that holds it does it itself."""
+SWEPT = "swept"   # meta's key: the classes the whole index was last checked against
+
+
+def sweep(root: Path, classify) -> str:
+    """What a search by words does for this index, when there is one: what is read as forbidden in it leaves it. A store
+    whose class cannot be read, or whose folder is away, waits for the next search by meaning, which fails closed: its
+    vectors take minutes to make again. The documents are classed again only when a class moved. Another search that
+    holds the index does this itself. '' or what went wrong: never the end of a search that does not read it."""
     if not graphsearch.index_path(ENGINE).is_file() or not graphsearch.fts5_available():
-        return
+        return ""
     try:
         with graphsearch.opened(ENGINE, 0.0) as con:
-            graphsearch.refresh(con, [], classify, outside=Index(con, root, []).outside)
+            index = Index(con, root, [])
+            seen = {key: classify(Path(key), project or "", overlay=True)[0]
+                    for key, project in con.execute("SELECT key, project FROM stores ORDER BY key").fetchall()
+                    if Path(key).is_dir()}
+            seen = {key: cls for key, cls in seen.items() if not isinstance(cls, graphsearch.Unread)}
+            for key in [k for k, cls in seen.items() if graphsearch._rank(cls) >= classes.RANK[graphsearch.NEVER]]:
+                graphsearch._drop(con, key)
+                del seen[key]
+            now = _digest([index._key, seen])
+            if index.rules is not None and con.execute("SELECT 1 FROM meta WHERE key = ? AND value = ?",
+                                                       (SWEPT, now)).fetchone() is None:
+                for key, cls in seen.items():
+                    index.outside(con, key, cls)
+                with con:
+                    con.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (SWEPT, now))
+            if graphsearch.scrub_pending(con):
+                graphsearch.scrub(con)
     except graphsearch.Busy:
-        return
+        return ""
+    except (sqlite3.Error, OSError, graphsearch.SearchError) as exc:
+        return (f"the index of the search by meaning could not be cleaned ({graphs._one(exc)}): what turned sealed may "
+                f"still be in {graphsearch.index_path(ENGINE).as_posix()}, which can be deleted")
+    return ""
 
 
 def _digest(value) -> str:
@@ -530,6 +557,7 @@ class Index:
         for nid in sorted(set(had) - kept):
             self._leave(con, s, had[nid], None)
             self._remove(con, s.key, nid, had[nid][0])
+        con.execute("DELETE FROM meta WHERE key = ?", (SWEPT,))   # new documents: the next sweep looks at them
         con.execute("DELETE FROM files WHERE store = ?", (s.key,))
         con.executemany("INSERT INTO files VALUES (?, ?)", [(s.key, f) for f in sorted(texts.seen)])
         self.stamps[s.key] = self._stamp(files, list(texts.seen.values()))

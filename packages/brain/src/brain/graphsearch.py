@@ -198,13 +198,18 @@ class Store:
     error: str = ""
 
 
+class Unread(str):
+    """The class of a store whose own cannot be read: :data:`NEVER`, so nothing of it is indexed or shown; but a search
+    that does not read a store's index erases nothing of it for a class it did not read (brain.meaning ``sweep``)."""
+
+
 def _class(cfg, store: Path, project: str) -> tuple[str, str]:
     """(the store's class, why); ``sealed`` when it cannot be read: the index fails closed."""
     from . import jsonld
     try:
         return jsonld.store_class(cfg, store, project)
     except Exception as exc:   # a floor or a config that cannot be read, whatever it raises: never index the store
-        return NEVER, f"its class cannot be read, {graphs._one(exc)}: the index fails closed"
+        return Unread(NEVER), f"its class cannot be read, {graphs._one(exc)}: the index fails closed"
 
 
 def _rank(cls: str) -> int:
@@ -235,8 +240,8 @@ def classifier(root: Path | None):
         cfg = config.load(root)
     except Exception as exc:   # no config, whatever it raises: every store's class is unknown, so none is indexed
         failed = graphs._one(exc)
-        return lambda store, project, overlay=False: (NEVER, f"config.json cannot be read, {failed}: the index fails "
-                                                             "closed")
+        return lambda store, project, overlay=False: (Unread(NEVER), f"config.json cannot be read, {failed}: the "
+                                                                     "index fails closed")
     own = owners(root)
 
     read: dict[tuple, tuple[str, str]] = {}   # asked once each: a search asks for its own index, then brain.meaning's
@@ -249,12 +254,13 @@ def classifier(root: Path | None):
 
     def strictest(store: Path, project: str, overlay: bool) -> tuple[str, str]:
         if own is None and overlay:   # another project's store whose owner cannot be read: never indexed
-            return NEVER, "owner unknown: the project registry cannot be read, so its own project's class is unknown"
+            return Unread(NEVER), "owner unknown: the project registry cannot be read, so its own project's class is unknown"
         names = [project, *(n for n in (own or {}).get(str(Path(store).resolve()), []) if n != project)]
         best = ("", "")
         for name in names:
             cls, why = _class(cfg, store, name)
-            if not best[0] or _rank(cls) > _rank(best[0]):
+            read_one = isinstance(best[0], Unread) and not isinstance(cls, Unread) and _rank(cls) == _rank(best[0])
+            if not best[0] or _rank(cls) > _rank(best[0]) or read_one:
                 best = (cls, why if name == project else f"{why}; its own project {name}'s class")
         return best
     return classify
@@ -548,11 +554,12 @@ def search(root: Path, scope: list[projects.Project], words: str, *, every: bool
         counts = dict(con.execute("SELECT key, nodes FROM stores").fetchall())
         searched = [k for k in rebuilt if left_out(by_key[k], confidential) is None]
         found = _query(con, engine, searched, ts, _layer_value(layer), limit)
+    notice = NOTICE if engine == "scan" else ""
     if index_path(MEANING).is_file():   # its own index is cleaned here too: its next search may never come
         from . import meaning
-        meaning.sweep(root, classify)
+        notice = notice or meaning.sweep(root, classify)
     doc = {"v": V, "query": " ".join(ts), "scope": "all" if every else "project", "engine": engine,
-           "notice": NOTICE if engine == "scan" else ""}
+           "notice": notice}
     return {**doc, "hits": [_hit(by_key[row[0]], row) for row in found],   # the stores searched only (skipped: why)
             "stores": [{"project": by_key[k].project, "store": by_key[k].label, "class": by_key[k].cls,
                         "nodes": counts.get(k, 0), "rebuilt": rebuilt[k]} for k in searched],

@@ -444,6 +444,60 @@ def test_a_search_by_words_takes_out_of_this_index_what_turned_sealed(lab, model
     assert b"quokka" not in _bytes()
 
 
+def _plain(capsys) -> dict:
+    capsys.readouterr()
+    assert cli.main(["graphs", "search", "clock", "--project", "lab", "--json"]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def test_a_damaged_index_never_ends_a_search_by_words(lab, model, capsys):
+    _ask(capsys, "quokka")
+    path = graphsearch.index_path(graphsearch.MEANING)
+    held = bytearray(path.read_bytes())
+    for page in range(2 * 4096, len(held), 4096):   # its first pages say it is sound
+        held[page:page + 4096] = b"\xff" * 4096
+    path.write_bytes(held)
+    doc = _plain(capsys)
+    assert _ids(doc, "Feature") == ["feat-clock"]
+
+
+@pytest.mark.parametrize("error", [sqlite3.DatabaseError("malformed"), OSError("disk full"),
+                                   graphsearch.SearchError("lock refused")])
+def test_what_keeps_the_index_from_being_cleaned_is_said(lab, model, capsys, monkeypatch, error):
+    _ask(capsys, "quokka")
+
+    def refuse(*a):
+        raise error
+    monkeypatch.setattr(meaning, "secure", refuse)
+    doc = _plain(capsys)
+    assert _ids(doc, "Feature") == ["feat-clock"] and "could not be cleaned" in doc["notice"]
+
+
+def test_a_search_by_words_erases_nothing_for_a_class_it_cannot_read(lab, model, capsys, monkeypatch):
+    _ask(capsys, "quokka")
+    vectors = _rows("SELECT count(vec) FROM passages")
+    with monkeypatch.context() as m:
+        m.setattr(jsonld, "store_class", lambda *a: (_ for _ in ()).throw(ValueError("conflict marks")))
+        assert _plain(capsys)["skipped"][0]["class"] == "sealed"   # it shows nothing of the store all the same
+        assert _rows("SELECT count(vec) FROM passages") == vectors
+        assert _ask(capsys, "quokka")["hits"] == [] and _rows("SELECT count(*) FROM passages") == [(0,)]
+
+
+def test_the_documents_are_classed_again_only_when_a_class_moved(lab, model, capsys, monkeypatch):
+    _ask(capsys, "quokka")
+    asked = []
+    real = meaning.Rules.may
+    monkeypatch.setattr(meaning.Rules, "may", lambda self, path, *a: asked.append(path) or real(self, path, *a))
+    _plain(capsys)
+    assert asked
+    asked.clear()
+    _plain(capsys)
+    assert asked == []
+    _sealed(monkeypatch, "night.md")
+    _plain(capsys)
+    assert asked and b"watchman" not in _bytes()
+
+
 def test_an_index_made_under_an_older_sqlite_still_loses_a_deleted_word(lab, model, capsys, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(meaning, "SECURE_DELETE", False)
@@ -467,6 +521,15 @@ def test_a_node_with_keys_that_are_no_text_is_searched_as_the_others(lab, model,
         "- {id: feat-odd, type: Feature, status: have, title: Odd,\n   props: {2026-01-02: platypus, on: yes, 3: x, a: b}}\n",
         encoding="utf-8")
     assert _ids(_ask(capsys, "platypus", "--limit", "1"), "Feature") == ["feat-odd"]
+
+
+@pytest.mark.parametrize("props", ["a platypus", "[a platypus]", "7"])
+def test_props_that_are_no_mapping_and_an_anchor_no_system_takes_end_nothing(lab, model, capsys, props):
+    (lab / "notes" / "graph" / "nodes" / "odd.yaml").write_text(
+        f"- {{id: feat-odd, type: Feature, status: have, title: Odd, props: {props}}}\n"
+        '- {id: spec-odd, type: Spec, status: active, title: Odd spec, anchor: "docs/\\0x.md"}\n', encoding="utf-8")
+    doc = _ask(capsys, "odd platypus")
+    assert "feat-odd" in _ids(doc, "Feature") and "spec-odd" in _ids(doc, "Spec")
 
 
 # --- the setup --------------------------------------------------------------------------------------------------------
