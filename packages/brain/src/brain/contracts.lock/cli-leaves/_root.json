@@ -1,0 +1,23 @@
+{
+ "": {
+  "keys": [
+   "module",
+   "state",
+   "tool",
+   "kind",
+   "flags",
+   "toolset",
+   "reason",
+   "output",
+   "long",
+   "runs",
+   "offers"
+  ],
+  "states": [
+   "served",
+   "ready",
+   "waits",
+   "closed"
+  ]
+ }
+}

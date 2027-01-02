@@ -78,7 +78,16 @@ def declared_patterns(root: Path | None = None) -> tuple[str, ...]:
     if root is None:
         return out
     from . import ownedpaths   # here: it imports this module
-    return tuple(dict.fromkeys((*out, *ownedpaths.generated_patterns(root))))
+    owned, errors = [], {}
+    for brain in (None, root):   # both lists add up: a checkout's own registry may be older than the brain's
+        try:
+            owned += ownedpaths.generated_patterns(root, brain)
+        except Exception as exc:  # noqa: BLE001 - a registry that cannot be read stops no view: brain check refuses it
+            errors[type(exc).__name__] = None
+    for name in errors:
+        print(f"brain views: projects.yaml cannot be read ({name}): its owned files are not counted as views",
+              file=sys.stderr)
+    return tuple(dict.fromkeys((*out, *owned)))
 
 
 _GLOBS: dict[str, re.Pattern] = {}
