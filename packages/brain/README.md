@@ -1427,6 +1427,8 @@ Each one is the generic brain (its files unchanged), plus:
   dependencies, an estimate marked (e) with its author and date, the exit criterion served, a proposed owner), and
   the ADR template among its docs' templates (scope, target compatibility, a precise « Revisit if »): `_software`'s
   `issue-task.md` and `_project`'s `adr.md`;
+- the actions of that CI named by their commit, a token that only reads, and `.github/dependabot.yml`, which raises the
+  actions once a month;
 - the boundary's rule for `.github/**` (the engine side: nothing private in it).
 
 The bases `_project` (the ADR template: nothing of a code host, so a project that is not code, or not on GitHub, extends

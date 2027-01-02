@@ -3,7 +3,7 @@
 # templates, the code layers of the graph) and the engine's standards for the service profile at the project's stage
 # (projects.yaml standards:, brain standards list --applicable).
 name: service
-version: 2
+version: 3
 engine: ">=0.4.0"
 title: "A service: the software base and the service profile's standards"
 extends: _software

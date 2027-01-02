@@ -16,7 +16,7 @@ from brain import __version__, cli, init, skew, standards
 
 PROFILES = {"cli": [], "local-client": [], "service": ["operations", "fleet"], "data-pipeline": ["data", "operations"],
             "research": ["ideas", "research", "data"]}
-SOFTWARE = (".github/workflows/ci.yml", ".github/ISSUE_TEMPLATE/task.md", "docs/templates/adr.md", "docs/formats.md",
+SOFTWARE = (".github/workflows/ci.yml", ".github/dependabot.yml", ".github/ISSUE_TEMPLATE/task.md", "docs/templates/adr.md", "docs/formats.md",
             "tests/conftest.py", "tests/test_harness.py", "fixtures/formats/README.md")
 
 
@@ -31,6 +31,13 @@ def fresh(tmp_path, monkeypatch, brain_home):
     root = tmp_path / "ada-brain"
     root.mkdir()
     return root
+
+
+def test_the_templates_ci_names_its_actions_by_their_commit_and_only_reads():
+    text = (init.TEMPLATES / "_software" / "ci.yml").read_text(encoding="utf-8")
+    uses = [line.strip() for line in text.splitlines() if "uses:" in line]
+    assert uses and all(re.search(r"@[0-9a-f]{40} # v\d", u) for u in uses), uses
+    assert yaml.safe_load(text)["permissions"] == {"contents": "read"}
 
 
 def test_the_profiles_are_the_engines_templates_and_the_bases_are_not():
@@ -58,7 +65,7 @@ def test_a_profile_s_brain_checks_and_selects_its_standards(fresh, capsys, name)
     assert {"glob": ".github/**", "side": "engine", "target": ".github/",
             "why": "the CI jobs and the issue template"} in rules
     config = yaml.safe_load((fresh / "config.json").read_text(encoding="utf-8"))
-    assert config["template"] == {"name": name, "version": 2}
+    assert config["template"] == {"name": name, "version": 3}
     assert cli.main(["--root", str(fresh), "check"]) == 0, capsys.readouterr().out
 
 
@@ -153,8 +160,9 @@ def test_a_profile_over_an_existing_brain_says_what_it_does_not_append(fresh, ca
 # wi-brain-decision-premises moved every graph schema to the decisions layer v2 (version 2 of each template).
 # wi-brain-config-key-nodes added the settings layer v1 to brain init's default schema (generic's graph).
 # wi-brain-template-members-rule classified members.yaml in the boundary (version 2 of each template's manifest).
-DIGESTS = {"cli": "fd7a0b28f8cd01be", "data-pipeline": "e30dc3b989150970", "generic": "3f3bd21f2bd31d3f",
-           "local-client": "f088d62e94a207c2", "research": "cb0e6eb37bcf327d", "service": "bbfd7341ee979574"}
+# The CI names its actions by commit, and comes with its dependabot.yml (version 3 of each profile).
+DIGESTS = {"cli": "4f58288bfbd59088", "data-pipeline": "834477ef5f9b5f5e", "generic": "3f3bd21f2bd31d3f",
+           "local-client": "36df66865b118b56", "research": "f393e9e0a4c38b8d", "service": "480940e3ea673013"}
 
 
 def _digest(name: str) -> str:
