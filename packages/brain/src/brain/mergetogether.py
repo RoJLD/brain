@@ -19,6 +19,10 @@ first on PYTHONPATH, no git hook run), removed afterwards (pruned when its remov
 choice that failed is not ready. Ready means every PR ready alone, every head merged as it is, and the tests green
 when they ran; each head ready as it is gets its stamp (brain.mergeready.stamp), which names the PRs it was checked
 with, even when the set is not ready (the first ones may merge while a later one gets its new head).
+
+One PR alone is tested the same way by ``brain merge-ready PR --test`` (:func:`check_alone`,
+wi-brain-merge-queue-combined-ci): green on a main that moved since on other files, it is merged onto main as it is now,
+as GitHub merges it, and the tests impact chooses run there.
 """
 
 from __future__ import annotations
@@ -37,6 +41,8 @@ from .inventory import AuditError, git
 
 TEXT_DRIVER = "git merge-file --marker-size=%L %A %O %B"   # a merge with no driver of its own, as GitHub's
 TEST_TIMEOUT = 1800
+MERGED_TREE = "merged-tree"   # the check check_alone adds to a PR's gate
+PROSE = (".md", ".rst")       # an empty choice of tests is enough for these; a .txt may be requirements.txt or data
 
 
 @dataclass
@@ -273,6 +279,38 @@ def check(repo: Path, prs: list[str], slug: str = "", remote: str = "", fetch: b
     elif test:
         t.tests_note += "; none to run"
     return t
+
+
+def _merge_tested(g: mergeready.Gate, repo: Path, base: str, python: str, project: str) -> tuple[bool, str]:
+    """(whether the tests of GitHub's merge of ``g``'s head onto the commit ``base`` pass, what ran or what stops)."""
+    step = integrate(repo, base, [(g.pr, g.head)])[1][0]
+    if step.as_text or not step.merged:
+        return False, f"GitHub's merge conflicts on {', '.join(step.as_text or step.conflicts)}: merge {g.base} into it"
+    tests, note, failed = chosen_tests(repo, base, step.github, project)
+    if failed:
+        return False, failed
+    where = f"the merge onto {g.base} at {base[:8]}"
+    if not tests:
+        code = sorted(f for f in mergeready._names(repo, base, step.github) if not f.lower().endswith(PROSE))
+        return (False, f"no test was chosen for {', '.join(code[:3])}{' ...' if len(code) > 3 else ''}: merge {g.base} "
+                       "into the PR, its CI then runs on the merged tree") if code else (True, f"{where}: prose alone")
+    rc, tail = run_tests(repo, step.github, tests, python)
+    return (False, f"pytest exit {rc} on {where} ({note}): {tail}") if rc else (True, f"{note}, green on {where}")
+
+
+def check_alone(g: mergeready.Gate, repo: Path, remote: str = "", python: str = "", project: str = "") -> None:
+    """The check :data:`MERGED_TREE` added to one PR's gate: its merge onto the base as last fetched was tested. A
+    head that holds the base's tip is that merge already, and the CI the gate found green ran on it, unless every
+    check was skipped. Nothing runs while another check blocks."""
+    from .mergetrain import ci_proved   # mergetrain imports this module
+    if not g.ready:
+        g.add(MERGED_TREE, False, "not tested: what blocks above comes first")
+        return
+    base = git(repo, "rev-parse", "--verify", f"{remote or 'origin'}/{g.base}^{{commit}}").strip()
+    if ci_proved(g.rollup) and git(repo, "merge-base", base, g.head, allow=(0, 1)).strip() == base:
+        g.add(MERGED_TREE, True, f"the head holds {g.base} at {base[:8]}: its CI ran on the merged tree")
+        return
+    g.add(MERGED_TREE, *_merge_tested(g, repo, base, python, project))
 
 
 def stamps(t: Together) -> list[Path]:

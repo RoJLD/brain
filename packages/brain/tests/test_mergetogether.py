@@ -170,8 +170,8 @@ def test_brain_merge_ready_with_exits_by_the_answer(prs, monkeypatch, capsys):
     assert cli.main([*base, "--with", "2,3"]) == 1
     text = capsys.readouterr().out
     assert "not ready; merge order: #1, #2, #3" in text and "then  #2" in text and text.count("stamp: ") == 2
-    assert cli.main([*base, "--test"]) == 2
-    assert "--test and --python go with --with" in capsys.readouterr().err
+    assert cli.main([*base, "--python", "py"]) == 2
+    assert "--python goes with --test" in capsys.readouterr().err
 
 
 def test_a_wait_on_a_later_prs_ci_gates_the_earlier_prs_again(prs, monkeypatch, make_repo):
@@ -204,3 +204,60 @@ def test_a_wait_on_a_later_prs_ci_gates_the_earlier_prs_again(prs, monkeypatch, 
     t = mergetogether.check(prs.repo, ["1", "3"], "owner/lab", view=view, cfg=CFG, fetch=False, wait=wait)
     assert [g.head for g in t.gates] == [prs.heads[1], prs.heads[3]] and prs.heads[1] != old
     assert t.gates[1].waited == 20 and t.ready, mergetogether.lines(t)
+
+
+def _alone(p, monkeypatch, *args):
+    """brain merge-ready 1 ARGS on the clone, gh answering from ``p.view``."""
+    monkeypatch.setattr(mergeready, "gh_view", p.view)
+    return cli.main(["merge-ready", "1", "--repo-dir", str(p.repo), "--slug", "owner/lab", "--no-fetch", *args])
+
+
+def _main_moves(p, make_repo, files):
+    sha = make_repo.commit(p.repo, files, msg="main moves")
+    run_git(p.repo, "push", "-q", "origin", "main")
+    run_git(p.repo, "fetch", "-q", "origin")
+    return sha
+
+
+def test_one_pr_is_tested_on_main_as_it_is_now(prs, monkeypatch, make_repo, capsys):
+    """Green alone and behind main on other files only: the gate says ready, its merge is red once main's own change is
+    in the tree; nothing is checked out and no scratch worktree stays."""
+    monkeypatch.setattr(mergetogether, "chosen_tests", lambda *a: (["tests/test_one.py"], "one chosen", ""))
+    assert _alone(prs, monkeypatch, "--test") == 0
+    assert "the head holds main at" in capsys.readouterr().out
+    _main_moves(prs, make_repo, {"b.txt": "b\n"})
+    assert _alone(prs, monkeypatch, "--test") == 0
+    assert "merged-tree one chosen, green on the merge onto main at" in capsys.readouterr().out
+    _main_moves(prs, make_repo, {"tests/conftest.py": "raise RuntimeError('main changed the rules')\n"})
+    assert _alone(prs, monkeypatch) == 0   # without --test nothing sees it
+    capsys.readouterr()
+    assert _alone(prs, monkeypatch, "--test") == 1
+    out = capsys.readouterr().out
+    assert "BLOCK merged-tree pytest exit" in out and "stamp: " not in out
+    assert run_git(prs.repo, "status", "--porcelain").strip() == ""
+    assert len(run_git(prs.repo, "worktree", "list").strip().splitlines()) == 1
+
+
+def test_no_test_chosen_blocks_code_and_lets_prose_alone_go(prs, monkeypatch, make_repo, capsys):
+    monkeypatch.setattr(mergetogether, "chosen_tests", _none)
+    _main_moves(prs, make_repo, {"b.txt": "b\n"})
+    assert _alone(prs, monkeypatch, "--test") == 1
+    out = capsys.readouterr().out
+    assert "no test was chosen for tests/test_one.py" in out and "CHANGELOG.md" not in out
+    monkeypatch.setattr(mergetogether, "PROSE", (".md", ".py"))   # as if the change were prose alone
+    assert _alone(prs, monkeypatch, "--test") == 0
+    monkeypatch.setattr(mergetogether, "chosen_tests", lambda *a: ([], "", "brain impact failed: no graph"))
+    assert _alone(prs, monkeypatch, "--test") == 1 and "brain impact failed" in capsys.readouterr().out
+
+
+def test_a_head_whose_checks_were_all_skipped_is_tested_and_a_blocked_one_is_not(prs, monkeypatch, capsys):
+    ran = []
+    monkeypatch.setattr(mergetogether, "chosen_tests", lambda *a: (["tests/test_one.py"], "one chosen", ""))
+    monkeypatch.setattr(mergetogether, "run_tests", lambda *a: ran.append(a) or (0, ""))
+    skipped = [{**GREEN[0], "conclusion": "SKIPPED"}]
+    view = prs.view
+    prs.view = lambda *a: {**view(*a), "statusCheckRollup": skipped}
+    assert _alone(prs, monkeypatch, "--test") == 0 and len(ran) == 1   # it holds main, but nothing ran on its tree
+    prs.view = lambda *a: {**view(*a), "isDraft": True}
+    assert _alone(prs, monkeypatch, "--test") == 1 and len(ran) == 1
+    assert "not tested: what blocks above comes first" in capsys.readouterr().out

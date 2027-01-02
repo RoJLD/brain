@@ -209,7 +209,9 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   is said with the check's answer, to check by eye, and stops no merge, but for what main alone added or changed inside
   it, or a merge that holds the merge base's value again;
 - **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one failed blocks at
-  once, and so does a head with no check at all. One still running, none failed and nothing else blocking, is awaited
+  once, and so does a head with no check at all. A failed one is left out when a later run on the same commit (a PR
+  closed and reopened keeps its old runs) has the same check of the same workflow green, or still running: it is then
+  awaited; a later run that skipped it answers nothing (wi-brain-merge-gate-superseded-run). One still running, none failed and nothing else blocking, is awaited
   (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`
   (default 20) for `merge.ci_wait_seconds` at most (default 2700), each read said on stderr. Done green, the check
   passes, and the whole gate runs again once, at once and with no wait, since every other check is as old as the
@@ -321,8 +323,24 @@ with `--match-head-commit`, so that a push made since (a new head, unchecked) ma
 brain merge-ready 152                      # from a checkout of the PR's repo: what blocks, or READY and the head
 brain merge-ready 152 --repo-dir ../brain --json    # the checks as JSON, and the stamp's path when ready
 brain merge-ready 152 --no-wait            # a CI check still running blocks at once (default: awaited)
+brain merge-ready 152 --test               # behind main: the tests of its merge onto main as it is now run too
 gh pr merge 152 --merge --match-head-commit <head sha>    # only the head it said READY for
 ```
+
+### One PR on main as it is now: `brain merge-ready PR --test`
+
+Two PRs green alone can break main together with no file in common: each CI ran without the other's change, and the gate
+says « behind main on other files only » of the second one. `--test` (wi-brain-merge-queue-combined-ci) asks for the
+missing proof, as the check **merged-tree**, once nothing else blocks:
+
+- the PR is merged onto the base as just fetched, as GitHub merges it (plain text, nothing checked out), and the tests
+  `brain impact` chooses for it run in a scratch worktree of that commit; red, it blocks with pytest's last lines;
+- a head that holds the base's tip needs no run: its own CI ran on the merged tree (unless it skipped every check);
+- no test chosen blocks, unless the change is prose alone (`.md`, `.rst`): merge the base into the PR, and its CI runs
+  on the merged tree. So does a text conflict.
+
+Nobody is made to ask for it, and the answer is of the base it names: main moved since, ask again. The merge train
+already tests what it merges and needs no `--test`.
 
 ### PRs merged together: `brain merge-ready PR --with PR...`
 
@@ -347,7 +365,7 @@ coordinator who merges several at once used to integrate them by hand in a scrat
 - ready means every PR ready alone, every head merged as it is and the tests green when they ran. Each head ready
   as it is gets its stamp, even in a set not ready (the first PRs may merge while a later one gets its new head),
   whose `together` names the PRs it was checked with, the merge order, the integrated commit and the tests. Exit 0
-  when the set is ready, 1 when not, 2 when gh or git fails (or `--test` without `--with`); `--json` gives it all.
+  when the set is ready, 1 when not, 2 when gh or git fails (or `--python` without `--test`); `--json` gives it all.
 
 ```bash
 brain merge-ready 12 --with 14,15            # the order said, what blocks, the tests to run

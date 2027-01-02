@@ -1663,3 +1663,30 @@ def test_a_field_both_sides_changed_stops_no_merge_and_a_real_loss_still_does(pr
     assert mergeready.by_eye(g) == ""
     g.add("merge-check", True, said[0][1])
     assert mergeready.by_eye(g) == "; 1 field(s) both sides changed, to check by eye (wi-a status)"
+
+
+def _run(run, conclusion, at, name="tests", flow="CI"):
+    return {"__typename": "CheckRun", "workflowName": flow, "name": name, "conclusion": conclusion,
+            "status": "COMPLETED" if conclusion else "IN_PROGRESS", "startedAt": f"2026-12-25T{at}:00Z",
+            "detailsUrl": f"https://github.com/owner/lab/actions/runs/{run}/job/9{run}"}
+
+
+OLD_RED = _run(1, "FAILURE", "00:01")
+
+
+@pytest.mark.parametrize("later, left", [
+    (_run(2, "SUCCESS", "03:00"), ["SUCCESS"]),            # the PR reopened: the same commit, green since
+    (_run(2, "", "03:00"), [""]),                          # running: awaited, not refused at once
+    (_run(2, "SKIPPED", "03:00"), ["FAILURE", "SKIPPED"]),   # it ran nothing: it answers nothing
+    (_run(2, "FAILURE", "03:00"), ["FAILURE", "FAILURE"]),
+    (_run(1, "SUCCESS", "03:00"), ["FAILURE", "SUCCESS"]),   # two jobs of one name in one run
+    (_run(2, "SUCCESS", "00:00"), ["FAILURE", "SUCCESS"]),   # green first, red since
+    (_run(2, "SUCCESS", "03:00", name="lint"), ["FAILURE", "SUCCESS"]),
+    (_run(2, "SUCCESS", "03:00", flow="Nightly"), ["FAILURE", "SUCCESS"]),
+    ({**_run(2, "SUCCESS", "03:00"), "detailsUrl": "https://ci.example/2"}, ["FAILURE", "SUCCESS"])])
+def test_an_old_red_run_is_left_out_once_a_later_run_of_the_same_commit_answers_it(later, left):
+    """wi-brain-merge-gate-superseded-run, in either order of GitHub's list."""
+    for rollup in ([OLD_RED, later], [later, OLD_RED]):
+        assert sorted(c["conclusion"] for c in mergeready.ci_checks(rollup)) == sorted(left)
+        assert mergeready.ci(rollup)[0] is (left == ["SUCCESS"])
+        assert mergeready._running_only(rollup) is (left == [""])

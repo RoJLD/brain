@@ -10,7 +10,8 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   included; a no-op for a head that merged nothing; a node field both sides changed is said, to check by eye, and stops
   no merge, but for what main alone added or changed inside it, or a merge that holds the merge base's value again
   (brain.mergecheck.loses);
-- **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
+- **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once, unless a
+  later run on the same commit has the same check green or still running (:func:`_superseded`). One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
   (default 2700, the engine's Windows jobs taking 20 to 35 min, wi-brain-ship-ci-wait-engine; 0, or ``--no-wait``:
@@ -164,13 +165,40 @@ def _check_state(c: dict) -> str:
     return "ok" if str(c.get("conclusion") or "") in GREEN else "failed"
 
 
+_RUN = re.compile(r"/actions/runs/(\d+)(?:/|$)")   # a check run's workflow run, in its detailsUrl
+
+
+def _superseded(c, rollup: list) -> bool:
+    """Whether the check run ``c`` failed in a workflow run that a later run on the same commit answers
+    (wi-brain-merge-gate-superseded-run: a PR closed and reopened keeps its old red run, which GitHub lists beside the
+    new one): the same check of the same workflow, in another run started later, green or still running. A later one
+    skipped, neutral or failed answers nothing, nor does one whose run or start is not said."""
+    def of(x) -> tuple:
+        m = _RUN.search(str(x.get("detailsUrl") or ""))
+        return x.get("workflowName"), x.get("name"), m.group(1) if m else "", str(x.get("startedAt") or "")
+    if not isinstance(c, dict) or c.get("__typename") != "CheckRun" or _check_state(c) != "failed":
+        return False
+    flow, name, run, start = of(c)
+    if not (flow and name and run and start):
+        return False
+    for x in rollup:
+        if not isinstance(x, dict) or x.get("__typename") != "CheckRun":
+            continue
+        flow2, name2, run2, start2 = of(x)
+        if (flow2, name2) == (flow, name) and run2 and run2 != run and start2 > start and (
+                _check_state(x) == "running" or x.get("conclusion") == "SUCCESS"):
+            return True
+    return False
+
+
 def ci_checks(rollup) -> list:
     """The head's CI checks: its rollup without the statuses brain posts itself (the review stamp,
-    brain.review.STATUS_CONTEXT), which say nothing of a CI having run on the tree."""
+    brain.review.STATUS_CONTEXT), which say nothing of a CI having run on the tree, nor the failures a later run of the
+    same commit answers (:func:`_superseded`)."""
     if not isinstance(rollup, list):
         return rollup
     return [c for c in rollup if not (isinstance(c, dict) and c.get("__typename") == "StatusContext"
-                                      and c.get("context") == review.STATUS_CONTEXT)]
+                                      and c.get("context") == review.STATUS_CONTEXT) and not _superseded(c, rollup)]
 
 
 def ci(rollup: list[dict]) -> tuple[bool, str]:
