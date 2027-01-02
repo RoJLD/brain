@@ -1192,7 +1192,9 @@ def check(root: Path | None = None) -> list[str]:
         if is_knowledge(entry):
             errors += _check_knowledge(where, entry)
             continue
-        unknown = sorted(set(map(str, entry)) - set(KEYS))
+        from . import inherit   # here: it reads this module
+        errors += inherit.project_errors(where, entry)
+        unknown = sorted(set(map(str, entry)) - set(KEYS) - inherit.NODE_SETTINGS)
         if unknown:   # read mode: a newer brain's key, noted and kept; strict (CI): an error
             errors += schema.tolerate(f"{where}: unknown key(s) {', '.join(unknown)} (brain projects --keys lists them)")
         errors += _software_errors(where, entry)

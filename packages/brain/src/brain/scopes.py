@@ -19,9 +19,9 @@ each lives:
   (brain vault); ``lifecycle`` (spec-brain-product-lifecycle); ``perimeter`` and ``distribution``, the default its
   projects inherit (brain.projects.FACETS, :func:`facets`); ``also_under``: shortcuts shown under other nodes,
   for display only (SCOPE-5: they inherit nothing and count once); ``aliases``: the names it had, resolved by a scope
-  reference with a notice (brain.projectids: an id is frozen, a rename changes the title). The settings the inheritance resolver will read
-  (:data:`RESERVED`: rules, notify, quiet, capabilities, never, budgets, members, language) are accepted as declared
-  and not read yet (wi-brain-scope-inheritance);
+  reference with a notice (brain.projectids: an id is frozen, a rename changes the title). A setting its
+  projects would inherit (``usage``, ``never``, ``notify``..., brain.inherit.NODE_SETTINGS) is refused, with what to
+  do: this version of the file holds none, and one that nothing reads would pass for a guard;
 - the type catalogue is :data:`TYPES`, renamed or extended per brain by config.json's ``scope_types`` (SCOPE-4):
   ``{id: {en, fr, children}}``; ids are stable, labels are for display, filters use the ids.
 
@@ -52,10 +52,9 @@ DEPTH_WARN = 6
 STATUSES = ("active", "archived")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 TYPE_ID = re.compile(r"^[a-z][a-z0-9-]*$")
-# a container's keys: its place and its own settings (spec 3.1, 3.5); RESERVED is read by wi-brain-scope-inheritance
+# a container's keys: its place, its class floor and its facets; its settings are brain.inherit's
 NODE_KEYS = {"type", "title", "parent", "status", "classes", "vault", "lifecycle", "also_under", "aliases",
              *projects.FACETS}
-RESERVED = {"rules", "notify", "quiet", "capabilities", "never", "budgets", "members", "language"}
 TYPE_KEYS = {"en", "fr", "children"}
 # The default catalogue (spec 3.2): id -> its labels; config.json scope_types renames or adds (SCOPE-4).
 TYPES: dict[str, dict] = {
@@ -424,10 +423,12 @@ def _container_errors(nid: str, spec, tree: Tree) -> list[str]:
                          "containers (a project is never declared in scopes.yaml; give it parent: in projects.yaml)"]
     if not isinstance(spec, dict):
         return errors + [f"{where}: a mapping with type, title, parent, status"]
-    unknown = sorted(set(map(str, spec)) - NODE_KEYS - RESERVED)
+    from . import inherit   # here: it reads this module
+    unknown = sorted(set(map(str, spec)) - NODE_KEYS - inherit.NODE_SETTINGS)
     if unknown:
         errors += schema.tolerate(f"{where}: unknown key(s) {', '.join(unknown)} (known: "
-                                  f"{', '.join(sorted(NODE_KEYS | RESERVED))})")
+                                  f"{', '.join(sorted(NODE_KEYS))})")
+    errors += inherit.container_errors(where, spec)
     errors += _container_type(where, spec.get("type"), tree)
     errors += [f"{where}: {key} is a string" for key in ("title", "parent") if key in spec and not _text(spec[key])]
     if "status" in spec and spec["status"] not in STATUSES:
