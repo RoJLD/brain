@@ -31,6 +31,7 @@ import codecs
 import contextlib
 import importlib
 import os
+import re
 import sys
 
 from . import __version__, nowindow, plugins
@@ -125,6 +126,47 @@ def _utf8(stream) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run ``brain ARGV`` and return its exit code. A projects.yaml that does not parse is one line and exit 1, whatever
+    read it first, wherever it was found: the owner's name in the help, --project, a plugged project, the command
+    (brain.plugins.registry_fault). Never 2: the installer and brain update read it as an older engine's, which lacks
+    the command, and go on without it."""
+    try:
+        return _main(argv)
+    except Exception as exc:
+        file = plugins.registry_fault(exc)
+        if file is None:
+            raise
+        print(f"brain: {file} does not parse: {_where(exc, file)}; fix it, then run again", file=sys.stderr)
+        return 1
+
+
+def _where(exc: Exception, file) -> str:
+    """What is wrong in the registry, on one line, with its line number when YAML gives one and none of the file's own
+    text: a parser's words without what they quote, fixed words for the rest (a value's own message repeats it)."""
+    from . import graph
+    yaml = graph._yaml()
+    if isinstance(exc, UnicodeDecodeError):
+        return f"line {exc.object[:exc.start].count(bytes([10])) + 1}: a byte that is not UTF-8"
+    if isinstance(exc, yaml.reader.ReaderError):
+        text = file.read_text(encoding="utf-8")
+        bad = yaml.reader.Reader.NON_PRINTABLE.search(text)
+        what = "a character that YAML does not take"
+        return f"line {text[:bad.start()].count(chr(10)) + 1}: {what}" if bad else what
+    mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+    if mark is None:
+        date = isinstance(exc, ValueError) and re.match(r"(?:year|month|day|hour|minute|second)\b", str(exc))
+        return "a date or a time that does not exist" if date else "a value that its type does not take"
+    if isinstance(exc, yaml.constructor.ConstructorError):
+        return f"line {mark.line + 1}: a tag or a value that is not taken here"
+    began = exc.context_mark
+    since = f" (begun line {began.line + 1})" if began is not None and began.line != mark.line else ""
+    said = " ".join(", ".join(t for t in (exc.context, exc.problem) if t).split())
+    # what is quoted stays when it is punctuation (',' or ']') or a token's name (<block end>), never a word
+    said = re.sub(r"""(['"])(.*?)\1""", lambda m: m[0] if re.fullmatch(r"<[a-z ]+>|[^\w!&*]+", m[2]) else "a word", said)
+    return f"line {mark.line + 1}: {said}{since}"
+
+
+def _main(argv: list[str] | None) -> int:
     nowindow.install()  # under pythonw.exe, a scheduled task's: each git or gh would otherwise open a window
     if sys.stdout is None:  # pythonw.exe has no console: argparse's help writes to a stream, so give it one
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
