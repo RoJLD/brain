@@ -387,6 +387,15 @@ def test_a_level_is_the_one_brain_automation_reads(brain, tmp_path, monkeypatch,
                                                           or "no level" in " ".join(want.steps)), (e, want)
 
 
+def test_a_level_of_no_gesture_this_engine_knows_is_manual(brain):
+    from brain import automation
+    (brain / config.FILE).write_text(json.dumps({"v": 1, "automation": {"levels": {"no-such-gesture": "auto"}}}),
+                                     encoding="utf-8")
+    for gesture in ("no-such-gesture", "never-written"):
+        e = inherit.effective(f"automation.levels.{gesture}", "lab", inherit.source(brain))
+        assert e.value == automation.one(gesture).level == "manual" and "no gesture" in e.steps[-1].why
+
+
 def test_a_level_closed_by_a_bad_value_says_which_file_closed_it(brain, capsys):
     (brain / config.FILE).write_text(json.dumps({"v": 1, "automation": {"levels": {"engine-clone-pull": "often"}}}),
                                      encoding="utf-8")
@@ -485,3 +494,60 @@ def test_at_a_folder_inside_a_project_answers_for_that_project(brain, capsys):
         assert cli.main(["scope", "explain", "usage.sessions", "--at", str(folder), "--json"]) == 0
         got = json.loads(capsys.readouterr().out)
         assert (got["scope"], got["value"]) == want
+
+
+def _explained(capsys, *args):
+    assert cli.main(["scope", "explain", "usage.sessions", *map(str, args), "--json"]) == 0
+    out = capsys.readouterr()
+    got = json.loads(out.out)
+    return got["scope"], got["value"], out.err
+
+
+def test_a_folder_is_placed_as_the_usage_guard_places_it(brain, capsys):
+    """Nested projects, in a git repo too, production checkouts, and a worktree kept elsewhere."""
+    outer, live = brain.parent / "ledger", brain.parent / "live"
+    for d in (outer / "nested" / "src", outer / "other", live / "src"):
+        d.mkdir(parents=True)
+    (outer / "nested" / "src" / "a").write_text("a", encoding="utf-8")
+    for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "x")):
+        run_git(outer, *args)
+    tree = brain.parent / "elsewhere"
+    run_git(outer, "worktree", "add", "-q", str(tree))
+    (brain / projects.REGISTRY).write_text(json.dumps({
+        "lab": {"root": "."}, "ledger": {"root": "../ledger", "usage": {"sessions": 2}, "production": ["../live"]},
+        "nested": {"root": "../ledger/nested", "usage": {"sessions": 1}}}), encoding="utf-8")
+    st = governor.settings(str(brain))
+    for d in (outer, outer / "other", outer / "nested", outer / "nested" / "src", live, live / "src"):
+        name = governor.project_of(str(d), st)
+        assert _explained(capsys, "--at", d)[:2] == (name, governor.caps(st, name)["sessions"]), d
+    assert _explained(capsys, "--at", tree / "nested" / "src")[:2] == ("nested", 1)
+    scope, value, err = _explained(capsys, "--at", brain.parent)
+    assert (scope, value) == ("global", 8) and "no registered project holds" in err
+
+
+def test_a_folder_inside_a_checkout_of_the_brain_is_read_as_its_top(brain, tmp_path, monkeypatch, capsys):
+    """With no brain named, and in a worktree of the one the machine's pointer names."""
+    monkeypatch.delenv("BRAIN_PERSONAL")
+    monkeypatch.setenv("BRAIN_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir(exist_ok=True)
+    monkeypatch.chdir(brain)
+    assert _explained(capsys, "--at", brain / "notes" / "graph")[:2] == _explained(capsys, "--at", brain)[:2] == ("lab", 8)
+    for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "x")):
+        run_git(brain, *args)
+    tree = tmp_path / "tree"
+    run_git(brain, "worktree", "add", "-q", str(tree))
+    (tree / config.FILE).write_text(json.dumps({"v": 1, "usage": {"guard": {"sessions": 3}}}), encoding="utf-8")
+    paths.personal_file().write_text(json.dumps({"root": str(brain)}), encoding="utf-8")
+    assert _explained(capsys, "--at", tree / "notes")[:2] == _explained(capsys, "--at", tree)[:2] == ("lab", 3)
+
+
+def test_a_folder_of_another_brain_answers_for_global_and_says_so(brain, tmp_path, monkeypatch, capsys):
+    other = tmp_path / "second"
+    (other / "notes" / "graph").mkdir(parents=True)
+    (other / "notes" / "graph" / "schema.yaml").write_text("node_types: [WorkItem]\n", encoding="utf-8")
+    (other / projects.REGISTRY).write_text("team: {root: .}\n", encoding="utf-8")
+    for args in (("--at", other), ("--at", other / "notes")):
+        scope, value, err = _explained(capsys, *args)
+        assert (scope, value) == ("global", 8) and "no registered project holds" in err
+    monkeypatch.chdir(other)
+    assert _explained(capsys)[:2] == ("global", 8)

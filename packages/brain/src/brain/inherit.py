@@ -596,22 +596,24 @@ def _level_layers(key: Key, gesture: str, src: Source) -> list[Layer]:
     variable names another."""
     from . import automation, gestures
     a = gestures.automation(gesture)
+    if a is None:   # a newer engine's gesture, or a typo: brain.automation passes over what the file says of it
+        return [Layer(ROOT, config.FILE, "manual", root=True, why="no gesture of this engine's catalogue: read as manual")]
 
     def one(cfg: config.Config, where: str, root: bool) -> list[Layer]:
         layer = automation.config_layer(cfg)
         if layer.error:
             return [Layer(ROOT, where, root=root, fault=layer.error)]
         given = layer.levels.get(gesture, ABSENT)
-        if given is ABSENT and not root and a is not None:   # the cap is what that file gives, its default included
+        if given is ABSENT and not root:   # the cap is what that file gives, its default included
             given = gestures.effective(a, a.default)
         out = _layer(key, ROOT, where, given, root=root)
-        if given is ABSENT or out[0].fault or a is None or gestures.effective(a, given) == given:
+        if given is ABSENT or out[0].fault or gestures.effective(a, given) == given:
             return out
         return [Layer(ROOT, where, gestures.effective(a, given), root=root,
                       why=f"{given} is above what this gesture allows")]
     out = one(src.cfg, config.FILE, True)
     anchor = automation.anchor_config(src.cfg)
-    if anchor is not None and a is not None:
+    if anchor is not None:
         out += one(anchor, f"{config.FILE} found without BRAIN_CONFIG", False)
     return out
 
