@@ -5,5 +5,9 @@
   "--http",
   "--port"
  ],
- "mcp tools": []
+ "mcp tools": [
+  "--all",
+  "--json",
+  "--plugins"
+ ]
 }

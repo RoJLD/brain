@@ -1,0 +1,64 @@
+{
+ "queue": {
+  "flags": {},
+  "kind": "read",
+  "long": true,
+  "offers": [
+   "--all",
+   "--days",
+   "--explain",
+   "--json",
+   "--kind",
+   "--no-graph",
+   "--no-transcripts",
+   "--project",
+   "--scope"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "records"
+ },
+ "queue add": {
+  "flags": {
+   "--dry-run": "read"
+  },
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "records-write"
+ },
+ "queue apply": {
+  "flags": {},
+  "kind": "owner",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "the owner's",
+  "runs": false,
+  "toolset": ""
+ },
+ "queue done": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "the MCP guards refuse brain queue done",
+  "runs": false,
+  "toolset": ""
+ },
+ "queue order": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "the owner's own order of their queue",
+  "runs": false,
+  "toolset": ""
+ }
+}

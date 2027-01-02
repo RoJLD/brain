@@ -110,7 +110,7 @@ def line(fleet, machine="alpha", at=None, **more):
     at = at or datetime.now(timezone.utc)
     when = at if isinstance(at, str) else at.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     return {"v": 1, "kind": "review", "at": when, "machine": machine,
-            "repo": SLUG, "head": fleet.head, "pr": "7", "findings": 2, "fixed": 2, "contested": 0,
+            "repo": SLUG, "head": fleet.head, "pr": "7", "findings": 2, "fixed": 2, "contested": 0, "filed": 0,
             "note": reviewproof.note_digest(NOTE), **more}
 
 
@@ -265,7 +265,7 @@ def test_a_review_of_another_head_or_repo_says_nothing_of_this_one(fleet, more):
     assert not fleet.gate("beta")[0]
 
 
-@pytest.mark.parametrize("more", [{"findings": True}, {"findings": "2"}, {"fixed": 3}, {"contested": -1}, {"note": ""},
+@pytest.mark.parametrize("more", [{"findings": True}, {"findings": "2"}, {"fixed": 3}, {"contested": -1}, {"filed": 1}, {"note": ""},
                                   {"note": "x" * 64}, {"pr": 7}, {"kind": "allow"},
                                   {"fixed": None}])
 def test_a_malformed_line_blocks_until_the_machine_stamps_again(fleet, more):
@@ -300,6 +300,18 @@ def test_a_clean_review_by_a_fast_clock_does_not_beat_a_later_one_with_findings_
     fleet.write("alpha", line(fleet, at=now + timedelta(minutes=4)), signer="alpha")
     fleet.write("beta", line(fleet, "beta", at=now, fixed=0), signer="beta")
     assert fleet.gate("gamma") == (False, "2 finding(s) left open")
+
+
+def test_an_open_low_filed_as_an_item_holds_no_merge_on_another_machine_either(fleet):
+    fleet.note.write_text("- low tests open: wi-lab-empty-note, no test reads an empty note\n"
+                          "- medium docs fixed: the page said the old default\n", encoding="utf-8")
+    assert fleet.stamp("alpha") == 0
+    assert [(r["findings"], r["fixed"], r["filed"]) for r in fleet.lines("alpha")] == [(2, 1, 1)]
+    ok, why = fleet.gate("beta")
+    assert ok and "1 low filed as follow-up" in why
+    fleet.note.write_text("- low tests open: no test reads an empty note\n", encoding="utf-8")   # no item named
+    assert fleet.stamp("alpha") == 0
+    assert fleet.gate("beta") == (False, "1 finding(s) left open")
 
 
 def test_a_line_gives_way_only_to_one_after_it_in_the_file_and_dated_after_it(fleet):
@@ -359,7 +371,8 @@ def test_an_older_line_copied_last_changes_nothing(fleet):
     assert fleet.gate("beta") == (False, "2 finding(s) left open")
 
 
-@pytest.mark.parametrize("copy", [lambda first: first, lambda first: json.dumps(dict(reversed(json.loads(first).items())))])
+@pytest.mark.parametrize("copy", [lambda first: first,
+                                  lambda first: json.dumps(dict(reversed(json.loads(first).items())))])
 def test_a_copy_of_an_older_line_does_not_bring_it_back_past_a_line_by_a_clock_set_back(fleet, copy):
     now = datetime.now(timezone.utc)
     fleet.write("alpha", line(fleet, at=now), signer="alpha")

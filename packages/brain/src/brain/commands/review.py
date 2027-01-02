@@ -24,8 +24,10 @@ USAGE = """\
   brain review stamp HEAD (--findings N --fixed M [--contested K] | --note FILE) [--note FILE] [--pr N] [--item ID]
                  [--wave W] [--stream S] [--high H]   the review of that head ran: its counts (else the note's
                  finding lines: findings, fixed, contested, refuted, a refuted one never open), the note's finding
-                 lines, its place, its high findings (--high, else the note's high lines). Refused while the worktree
-                 holds a change HEAD lacks, and with --pr (a GitHub remote) unless the head is the PR's pushed head;
+                 lines (an open low whose text starts with its follow-up item's id does not hold the
+                 merge), its place, its high findings (--high, else the note's high lines). Refused while the
+                 worktree holds a change HEAD lacks, and with --pr (a GitHub remote) unless the head is the PR's
+                 pushed head;
                  the same note stamped on the PR's next head is a re-stamp of its round, not a new round. With --pr
                  in a GitHub repo, also posted on the head as the commit status brain/review (its counts only),
                  which the merge gate of another machine reads (exit 1 when gh cannot post it). With --pr, the
@@ -193,6 +195,7 @@ def _said(args, c: dict, f: Path, wave: str, note: str) -> None:
     print(f"review: {f.stem[:12]} stamped ({c['findings']} finding(s), {c['fixed']} fixed, {c['contested']} "
           f"contested{refuted}, {c['findings'] - c['fixed'] - c['contested']} open"
           f"{f', wave {wave}' if wave else ''}): {f}")
+    _said_lows(json.loads(f.read_text(encoding="utf-8")))
     if args.item and not args.pr:
         print("review: --item without --pr: this stamp counts as one review of this head; pass --pr so that the PR "
               "counts once, by its latest stamp", file=sys.stderr)
@@ -200,6 +203,22 @@ def _said(args, c: dict, f: Path, wave: str, note: str) -> None:
         print(f"review: the note describes {len(rows)} confirmed finding line(s), --findings says {c['findings']} "
               "(docs/review.md, « The note's finding lines »: the score's lens and cause counts read the lines)",
               file=sys.stderr)
+
+
+def _said_lows(rec: dict) -> None:
+    """The open lows: those filed as items no longer hold the merge, the others do until they are."""
+    filed, unfiled = review.standing(rec)[1], review.unfiled_lows(rec)
+    for line in review.unread(rec["note"]):
+        print(f"review: not read as a finding: {line[:100]}\n  write « - <severity> <lens> <outcome>: text » on one "
+              "line (docs/review.md), or take the severity out of its first words", file=sys.stderr)
+    why = review.doubt(rec) if rec["rows"] else ""
+    if why:
+        print(f"review: {why}: the counts decide, and no filed low is let go", file=sys.stderr)
+    if filed:
+        print(f"review: {filed} low finding(s) left open and filed as follow-up items: they do not hold the merge")
+    for r in unfiled:
+        print(f"review: an open low names no item: {r['text'][:100]}\n  file it (brain item add), write its wi- id "
+              "first after the colon of that line, stamp again: it no longer holds the merge", file=sys.stderr)
 
 
 def _rounds(args, repo: Path) -> int:

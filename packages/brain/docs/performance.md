@@ -317,7 +317,14 @@ other work; « quieter »: 80 to 83 %, no suite. An idle measure is still to be 
 The private ids a public repo refuses are read from the stores' files at each commit (2.6 to 3.6 s of a commit for
 1,970 node files), not kept between processes: a session could write such a cache, and nothing after the commit guard
 would catch what a forged one hides. What else is left of a commit is gitleaks (1 s, 11 to 16 s loaded) and the guard's
-own git runs. The archive guard still parses every session file of the desktop app (3.6 s for 234 files, loaded).
+own git runs. The archive guard still read every session file of the desktop app (3.6 s for 234 files, loaded).
+
+Since then (`wi-brain-session-index-connector-configs`) the index of those files no longer parses their connectors'
+settings, 94 % of their bytes (`brain.sessions.read_app`): it parses what comes before and after them, and the whole
+file when it cannot tell for sure. The file of the session to archive is still parsed whole. On an invented file of
+330 KB in the app's layout (one line), on Linux: 2.1 ms, then 0.8 to 1.4 ms; 2.6 ms when no key it reads follows the
+settings. Not measured yet on real files. `brain.governor`, `brain.tidy` and `brain.lotcheck` read these files by
+themselves and still parse them whole.
 
 ## Measured (2026-12-25): what `brain queue` opens
 

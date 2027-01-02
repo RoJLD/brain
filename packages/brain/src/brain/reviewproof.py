@@ -3,7 +3,8 @@
 
 **The line, ``brain.review/v1``.** One JSON object per line of ``streams/review/stamp.jsonl`` on the machine's branch of
 the seat stream (brain.stream): ``v`` (1), ``kind`` (``review``), ``at`` (UTC, to the millisecond), ``machine``, ``repo``
-(``owner/name``), ``head`` (the full sha reviewed), ``pr``, the counts ``findings``, ``fixed`` and ``contested``,
+(``owner/name``), ``head`` (the full sha reviewed), ``pr``, the counts ``findings``, ``fixed``, ``contested`` and
+``filed`` (the open lows filed as items, which hold no merge: brain.review.standing),
 ``note`` (the sha256 of the review's note as the stamp keeps it, never its text) and ``sig``, the signature of brain.msg over the rest under a
 namespace of its own (:data:`NAMESPACE`), so that no signed message is ever a review.
 
@@ -45,14 +46,14 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from . import config, machine, msg, stream
-from .review import ReviewError
+from .review import ReviewError, standing
 
 V = 1
 KIND = "review"                      # the stream's kind: streams/review/
 WRITER = "stamp"                     # the one writer of a machine: brain review stamp
 NAMESPACE = "brain-review"           # the signature's own: a message's never verifies as a review's
 MODES = ("login", "signed")          # merge.review_proof; the first is the default
-COUNTS = ("findings", "fixed", "contested")
+COUNTS = ("findings", "fixed", "contested", "filed")   # filed: the open lows filed as items (brain.review.standing)
 FIELDS = ("v", "kind", "at", "machine", "repo", "head", "pr", *COUNTS, "note", "sig")
 AHEAD = timedelta(minutes=5)         # what two machines' clocks may differ by
 SEEN = "refs/brain-review-seen"      # each machine's tip as a gate here last read it, whatever a fetch does since
@@ -116,7 +117,7 @@ def well_formed(rec: dict) -> bool:
             and bool(re.fullmatch(r"[0-9a-f]{40}", str(rec.get("head"))))
             and bool(re.fullmatch(r"[0-9a-f]{64}", str(rec.get("note"))))
             and all(_count(rec.get(k)) for k in COUNTS)
-            and rec["fixed"] + rec["contested"] <= rec["findings"])
+            and _open(rec) >= 0)
 
 
 def _verified(rec: dict, machine_name: str, keys: dict) -> tuple[bool, str]:
@@ -135,7 +136,8 @@ def _store(cfg: config.Config) -> stream.Store:
 
 
 def _open(rec: dict) -> int:
-    return rec["findings"] - rec["fixed"] - rec["contested"]
+    """The findings left open that hold the merge: a low filed as an item does not."""
+    return rec["findings"] - rec["fixed"] - rec["contested"] - rec["filed"]
 
 
 def send(cfg: config.Config, slug: str, head: str, stamp: dict, now: datetime | None = None) -> str:
@@ -153,7 +155,7 @@ def send(cfg: config.Config, slug: str, head: str, stamp: dict, now: datetime | 
                           "brain msg key add")
     at = (now or _now()).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     rec = {"v": V, "kind": KIND, "at": at, "machine": me, "repo": slug, "head": head, "pr": str(stamp.get("pr") or ""),
-           **{k: int(stamp.get(k) or 0) for k in COUNTS}, "note": note_digest(note)}
+           **{k: int(stamp.get(k) or 0) for k in COUNTS}, "filed": standing(stamp)[1], "note": note_digest(note)}
     try:
         st = _store(cfg)
         rec["sig"] = msg.sign(rec, me, NAMESPACE)
