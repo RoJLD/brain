@@ -1,6 +1,6 @@
 """The registry's functions (brain.commands): the command modules loaded in ORDER, their parsers added, the module of
 a command, the usage lines and the NO_PROJECT names, for build_parser and the dispatch (brain.cli); the check that
-each module's declarations (PHASE, ALIASES, NO_PROJECT) match what it does. A command line loads its command's module
+each module's declarations (PHASE, ALIASES, NO_PROJECT, DECLARE) match what it does. A command line loads its command's module
 alone (:func:`module_of`, wi-brain-cli-lazy-imports): the other modules, and the domain modules they import, are not
 read."""
 
@@ -95,14 +95,16 @@ def handled(mod: ModuleType) -> str:
 def undeclared() -> list[str]:
     """The command modules whose declarations disagree with what they do, one line each: a PHASE that is not the
     phase of its handlers, parsers other than its file name then its ALIASES, a NO_PROJECT name it does not register
-    or on a run-only command. Each module declares its own (wi-brain-cli-registry-declared): adding a command edits
+    or on a run-only command, what is wrong in its DECLARE (brain.commands._declare.faults). Each module declares its own (wi-brain-cli-registry-declared): adding a command edits
     no shared list."""
+    from . import _declare   # the check's alone: a command line never reads it
     wrong = []
     for mod in load():
         name = mod.__name__.rsplit(".", 1)[1]
         if phase(mod) != handled(mod):
             wrong.append(f"{name}: PHASE {phase(mod)!r}, its handlers give {handled(mod)!r}")
-        sub = argparse.ArgumentParser().add_subparsers()
+        parser = argparse.ArgumentParser()
+        sub = parser.add_subparsers()
         mod.register(sub, Context("", ""))
         names = [name.replace("_", "-"), *getattr(mod, "ALIASES", ())]
         if list(sub.choices) != names:
@@ -112,6 +114,7 @@ def undeclared() -> list[str]:
             wrong.append(f"{name}: NO_PROJECT names {sorted(no_project - _parsers(sub))}, parsers it does not register")
         elif no_project and phase(mod) == "run":
             wrong.append(f"{name}: NO_PROJECT on a run-only command (it needs the project's root: declare early)")
+        wrong += _declare.faults(mod, parser)
     return wrong
 
 
