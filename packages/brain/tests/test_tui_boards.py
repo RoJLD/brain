@@ -64,11 +64,15 @@ def test_a_tree_board_is_read_when_shown_and_keeps_its_folds_and_cursor(cp):
         await pilot.press("right" if not one.is_expanded else "left")
         was = one.is_expanded
         await pilot.pause()
-        app.draw({"ftree"})   # a refresh: the same node, folded as it was left
+        app.draw({"ftree"})   # a refresh with the same nodes: not built again
+        await pilot.pause(0.1)
+        assert next(n for n in _nodes(tree.root) if (n.data or {}).get("id") == "wi-one") is one
+        assert one.is_expanded is was
+        tree.shape = None     # one that changed is, and its folds and its cursor are kept
+        app.draw({"ftree"})
         await pilot.pause(0.1)
         again = next(n for n in _nodes(tree.root) if (n.data or {}).get("id") == "wi-one")
-        assert again is not one and again.is_expanded is not was or again.is_expanded == tree.moved[
-            (tree.axis_shown, one.data["key"])]
+        assert again is not one and again.is_expanded is was
         assert tree.cursor_node.data["id"] == "wi-one"
     _run(cp, check)
 
@@ -164,3 +168,64 @@ def test_what_if_runs_says_a_mistake_and_keeps_a_scenario(cp, monkeypatch):
 def test_a_node_s_action_runs_in_its_project(cp):
     a = tui_boards.node_action({"label": "stop", "steps": [["brain", "msg"]], "project": "demo", "ref": "r"}, cp)
     assert a.cwd == cp.choices["demo"].root and a.steps == [["brain", "msg"]] and "action" not in boards.node("a", "x", "l")
+
+
+def test_a_tree_stays_where_it_was_scrolled_when_its_rows_change(cp):
+    async def check(app, pilot):
+        app.action_tab("frontier")
+        app._palette_view("frontier", "tree")
+        await _still(app, pilot)
+        tree = app.query_one("#ftree", tui_boards.BoardTree)
+
+        def rows(n, said):
+            return [("demo", [boards.node(f"k{i}", "item", f"row {i} {said}", id=f"wi-{i}") for i in range(n)])]
+        tree.show(rows(120, "1 s"), "tree")
+        await pilot.pause(0.1)
+        tree.move_cursor(tree.root.children[2])
+        tree.scroll_to(y=50, animate=False, force=True)
+        await pilot.pause(0.1)
+        first = tree.root.children[2]
+        tree.show(rows(120, "2 s"), "tree")     # the labels alone
+        await pilot.pause(0.1)
+        assert tree.root.children[2] is first and str(first.label) == "row 2 2 s" and tree.scroll_offset.y == 50
+        tree.show(rows(121, "3 s"), "tree")     # one more: built again
+        await pilot.pause(0.1)
+        assert tree.scroll_offset.y == 50 and tree.cursor_node.data["id"] == "wi-2"
+    _run(cp, check)
+
+
+def test_a_view_opened_during_a_probe_is_read_before_it_ends(cp, monkeypatch):
+    import threading
+    gate, held = threading.Event(), threading.Event()
+    real = cockpit.status.audit_of
+
+    def slow(p, **kw):
+        held.set()
+        gate.wait(20)
+        return real(p, **kw)
+
+    async def check(app, pilot):
+        monkeypatch.setattr(cockpit.status, "audit_of", slow)
+        monkeypatch.setattr(type(cp), "found", property(lambda self: self.projs * 2))   # two projects to go through
+        app.tick(probe=True, force=True)
+        while not held.is_set():
+            await pilot.pause(0.05)
+        app.action_tab("frontier")
+        app._palette_view("frontier", "tree")
+        await pilot.pause(0.3)
+        app._waits()
+        await pilot.pause(0.1)
+        tree = app.query_one("#ftree", tui_boards.BoardTree)
+        assert any("not read yet; probing: demo 1/2" in x for x in _labels(tree))
+        held.clear()
+        gate.set()
+        gate.clear()
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if held.is_set():
+                break
+        await pilot.pause(0.3)
+        assert app.probing and any((n.data or {}).get("id") == "wi-one" for n in _nodes(tree.root))
+        gate.set()
+        await _still(app, pilot)
+    _run(cp, check)

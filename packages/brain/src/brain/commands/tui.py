@@ -150,6 +150,7 @@ def cmd_tui(args, root: Path) -> int:
               else "\n".join(cockpit.render(snap, views=views, search=args.search, tz=args.tz, tab=args.tab,
                                                  root=root, view=args.view, axis=args.axis, zoom=args.zoom)))
         return 1 if _failed_reads(snap) else 0
+    cp.sessions.awaits = cockpit.AWAITED_A_TICK   # the first content first
     try:   # one interactive cockpit per machine (brain.shutdown); --once, --json and --detail read beside it
         with shutdown.single_instance("cockpit", "brain tui"):
             return _interactive(args, cp, saved, views, settings)

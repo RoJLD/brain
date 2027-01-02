@@ -193,8 +193,8 @@ the other projects' tasks. Enter opens the task's item.
 The overview shows one card per tab, what counts in it in a few lines: the band now, the tasks due, the sessions asking, the nearest
 milestones, what can start, the open alerts. Enter or a click opens its tab, already filtered as the card says, whatever your
 filters and search (a filter that is not saved and goes when you leave the tab); the arrows move between the cards.
-Ideas (`5`), lessons (`6`) and features (`7`) arrive with their items, and until then their key says so; until the
-resources tab comes, `9` opens the resources' detail (`brain resources`, below). The bar shows what waits in each tab, in digits and signs: « 1 Ada's queue 3 » the band now, « 2
+Ideas (`5`) and features (`7`) arrive with their items, and until then their key says so. `9` opens the resources tab, and
+`9` again the resources' detail (`brain resources`, below). The bar shows what waits in each tab, in digits and signs: « 1 Ada's queue 3 » the band now, « 2
 Sessions 1! » the sessions asking, « T Agenda 3 » the tasks overdue or due today, « 8 Health 2 » the open alerts. A click on it, `ctrl+pageup` and
 `ctrl+pagedown` also change tab, and Escape goes back one step at a time: the search, a full view, then the overview. A tab with several views says so in its toolbar:
 `v` or a click changes it, and the overview's other views are the grid of every panel, where open alerts take a whole

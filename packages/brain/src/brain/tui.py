@@ -13,9 +13,9 @@ Keys (the footer shows those of the focused panel, ? lists them all):
   0-9, ,   go to a tab: 0 overview, 1 queue, 2 sessions, 3 frontier, 4 milestones, 8 health (the number in a panel's
            title), the comma settings, T agenda (the owner's tasks by sphere: overdue, due, scheduled, the next
            actions by area, as brain today; brain.agendatab), G graphs (every graph layer and external graph, brain.graphtab: a stale one in
-           yellow, Enter its counts, freshness, writers and readers); 5 ideas, 6 lessons and 7 features wait for their items; 9 opens the resources'
-           detail (brain resources: the machine, the projects, the sessions' processes, the containers, the stores)
-           until its tab comes
+           yellow, Enter its counts, freshness, writers and readers); 6 lessons, P projects, 9 resources (the
+           machine's day; 9 again, the detail of brain resources: the projects, the sessions' processes, the containers, the
+           stores); 5 ideas and 7 features wait for their items
   The band at the top right (wi-brain-resources-view, RES-1): CPU, committed memory, the fullest Brain drive, the
            network's throughput up and down, the tokens today and the quota with its pace (brain.resources), read by a
            worker every 3 s, no program started; a measure at WARN (85 %) in yellow, at CRITICAL (95 %) in red; under
@@ -177,7 +177,7 @@ class BandHeader(Header):
     def compose(self) -> ComposeResult:
         yield from super().compose()
         band = Band(id="band")
-        band.tooltip = "the machine's resources (brain resources): a click or 9 opens the detail"
+        band.tooltip = "the machine's resources (brain resources): a click opens the detail, as 9 does on the Resources tab"
         yield band
 
 
@@ -697,7 +697,8 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
     def _waits(self) -> None:
         """The probed panels not probed yet drawn again (their countdown, the probe's progress), and the subtitle."""
         panels = self.cockpit.snapshot()["panels"]
-        waiting = {n for n in cockpit.PROBE_PANELS + cockpit.GRAPHS_READ if panels.get(n) is None}
+        waiting = {n for n in (*cockpit.PROBE_PANELS, *cockpit.GRAPHS_READ, *getattr(self.cockpit, "wanted", ()))
+                   if panels.get(n) is None}
         if waiting:
             self.draw(waiting)
         self._subtitle()

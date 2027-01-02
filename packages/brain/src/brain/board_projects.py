@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
-from . import agenda, boards, config, crossstore, graph, projectids, resume, scopes, status, typologies, workspace
+from . import agenda, boards, config, crossstore, graph, projectids, projects, resume, scopes, status, typologies, workspace
 
 TIERS = ("declared", "derived")
 SHOWN = 12          # the edges a pair's evidence lists, and a tree's links
@@ -72,8 +72,21 @@ def links(projs: dict, scope: set[str], lineage: dict | None = None) -> list[dic
 
 def _seen(cp) -> dict:
     """The registry's projects this caller may name, on this machine."""
-    hidden = agenda.unseen(cp.root).names
-    return {n: p for n, p in cp.choices.items() if n not in hidden and p.root.is_dir()}
+    without = agenda.unseen(cp.root)
+    return {n: agenda.seen(p, without) for n, p in cp.choices.items() if n not in without.names and p.root.is_dir()}
+
+
+def _scope(cp, hidden: frozenset[str]) -> str:
+    return cp.scope if cp.every else ",".join(p.name for p in cp.projs if p.name not in hidden)
+
+
+def _store(cp, p) -> resume.Store | None:
+    """A project's graph as the caller may see it (``p`` from :func:`_seen`): the one the cockpit read, or read again when a
+    store of its is left out."""
+    whole = cp.choices.get(p.name)
+    if p.name not in cp.stores or whole is None or list(p.stores) == list(projects.stores_of(whole)):
+        return cp.stores.get(p.name)
+    return status._store(p)
 
 
 def _links(cp, projs: dict) -> list[dict]:
@@ -81,6 +94,8 @@ def _links(cp, projs: dict) -> list[dict]:
     from . import cockpit
     scope = {p.name for p in cp.found} & set(projs)
     files = [f for p in projs.values() for s in p.stores for sub in ("nodes", "edges") for f in cockpit._files(s / sub)]
+    files += [s / "edges.yaml" for p in projs.values() for s in p.stores]
+    files += [f for f in (projects.registry_file(cp.root),) if f]
     key = (tuple(sorted(scope)), cockpit.signature(files))
     if (cp.kept.get("links") or (None,))[0] != key:
         entries = {n: x.data for n, x in scopes.load(cp.root).nodes.items()}
@@ -129,7 +144,7 @@ def read_tree(cp) -> dict:
             return None
         kids = [x for c in tree.children(nid, archived=False) if (x := one(c))]
         if not n.is_project:
-            held = [x for x in tree.projects_under(nid, False) if x in scope]
+            held = [x for x in tree.projects_under(nid, False) if x in scope - hidden]
             return boards.node(f"scope:{nid}", "container", f"{nid}  {tree.label(n.type, lang)}  {len(held)} project"
                                f"{'s' if len(held) != 1 else ''}", kids, style="head", id=nid) if kids else None
         if nid not in scope:
@@ -137,22 +152,22 @@ def read_tree(cp) -> dict:
         mine = [r for r in rows if nid in (r["a"], r["b"])]
         fresh = [r for r in mine if r["id"] not in drawn]
         drawn.update(r["id"] for r in fresh)
-        p = cp.choices.get(nid)
+        p = projs.get(nid)
         words = [nid, tree.label(n.type, lang) if n.type else "", str((p.lifecycle or {}).get("stage") or "") if p else "",
-                 _counts(cp.stores.get(nid)), f"{len(mine)} link{'s' if len(mine) > 1 else ''}" if mine else ""]
+                 _counts(_store(cp, p) if p else None), f"{len(mine)} link{'s' if len(mine) > 1 else ''}" if mine else ""]
         return boards.node(f"scope:{nid}", "project", "  ".join(w for w in words if w),
                            [*kids, *(_link_node(r, nid, f"scope:{nid}") for r in fresh)], id=nid, fold=not kids,
                            tags=["declared"] if any(r["declared"] for r in mine) else [], detail=_portfolio_detail(
                                portfolio_row(cp, p)) if p else None)
     nodes = [x for c in tree.children(scopes.GLOBAL, archived=False) if (x := one(c))]
     known = {n["id"] for top in nodes for n, _ in boards.walk([top]) if n["kind"] == "project"}
-    nodes += [boards.node(f"scope:{n}", "project", f"{n}  {_counts(cp.stores.get(n))}", id=n)   # a folder not registered
+    nodes += [boards.node(f"scope:{n}", "project", f"{n}  {_counts(_store(cp, projs[n]) if n in projs else cp.stores.get(n))}", id=n)   # a folder not registered
               for n in sorted(scope - known - hidden)]
-    return {"projects": [{"project": cp.scope, "trees": {"tree": nodes}}], "count": len(scope - hidden), "links": len(rows)}
+    return {"projects": [{"project": _scope(cp, hidden), "trees": {"tree": nodes}}], "count": len(scope - hidden), "links": len(rows)}
 
 
 def read_links(cp) -> dict:
-    return {"projects": [{"project": cp.scope, "rows": _links(cp, _seen(cp))}]}
+    return {"projects": [{"project": _scope(cp, agenda.unseen(cp.root).names), "rows": _links(cp, _seen(cp))}]}
 
 
 # --- the portfolio ---
@@ -160,12 +175,12 @@ def read_links(cp) -> dict:
 def portfolio_row(cp, p) -> dict:
     """A project's row: its stage and kinds as declared, its packs as its workspace takes them, its counts, what gates its
     open items, and the records its graph holds beyond every project's own types."""
-    st = cp.stores.get(p.name)
+    st = _store(cp, p)
     row = {"id": p.name, "project": p.name, "stage": str((p.lifecycle or {}).get("stage") or ""),
            "kinds": [str(k) for k in (p.lifecycle or {}).get("typologies") or []], "packs": [], "banner": "", "why": "",
            "open": None, "pending": None, "gates": [], "records": {}}
     try:
-        doc, _ = workspace.cached(cp.root, p)
+        doc, _ = workspace.cached(cp.root, p, keep=False)
         row.update(packs=[{"id": x["id"], "why": x["why"]} for x in doc.get("packs") or []], banner=workspace.banner(doc),
                    notes=list(doc.get("notes") or []))
     except Exception as exc:  # noqa: BLE001 - a workspace that cannot be resolved is said on its row, the others stay
@@ -191,11 +206,11 @@ def _settled(st: resume.Store, nid: str) -> bool:
 
 def read_portfolio(cp) -> dict:
     """{projects: [{project, rows}], stages}: one row per project of the scope, by the catalogue's order of stages."""
-    hidden = agenda.unseen(cp.root).names
+    without = agenda.unseen(cp.root)
     stages = list(typologies.load(config.load(cp.root)).stages)
     return {"projects": [{"project": p.name, "rows": [{**portfolio_row(cp, p), "rank": stages.index(s) if (
         s := str((p.lifecycle or {}).get("stage") or "")) in stages else len(stages)}]}
-        for p in cp.found if p.name not in hidden], "stages": stages}
+        for p in (agenda.seen(x, without) for x in cp.found if x.name not in without.names)], "stages": stages}
 
 
 def _portfolio_cells(r: dict) -> tuple:
