@@ -162,15 +162,18 @@ class Store:
 
     def milestone_items(self, mid: str) -> list[str]:
         """The work items part of a milestone, through its sub-milestones."""
+        parts: dict[str, list[str]] = {}   # the edges read once, not once per node under the milestone
+        for e in self.edges:
+            if e.get("type") == "part_of":
+                parts.setdefault(e["to"], []).append(e["from"])
         out, seen, stack = set(), {mid}, [mid]
         while stack:
-            cur = stack.pop()
-            for e in self.edges:
-                if e.get("type") == "part_of" and e["to"] == cur and e["from"] not in seen:
-                    seen.add(e["from"])
-                    stack.append(e["from"])
-                    if (self.nodes.get(e["from"]) or {}).get("type") == "WorkItem":
-                        out.add(e["from"])
+            for nid in parts.get(stack.pop(), ()):
+                if nid not in seen:
+                    seen.add(nid)
+                    stack.append(nid)
+                    if (self.nodes.get(nid) or {}).get("type") == "WorkItem":
+                        out.add(nid)
         return sorted(out)
 
     def open_items(self) -> set[str]:

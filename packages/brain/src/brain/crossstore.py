@@ -90,7 +90,7 @@ def _registry(root: Path | None, store: Path | None = None) -> list[tuple[str, P
 
 def _unreadable() -> tuple[type[BaseException], ...]:
     """What a YAML file that does not parse or read raises (its store's own check says why)."""
-    return graph._yaml().YAMLError, OSError, ValueError
+    return graph.unreadable()
 
 
 _missed: list[str] = []   # what _ids and edges left out for an OSError: a lock of a moment changes no size nor time

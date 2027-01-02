@@ -6,8 +6,8 @@ through it. Running the `brain` command once per read costs a process start and 
 per view on a loaded machine. The server loads each project's graph once and keeps its answers. A kept answer comes
 back in tens of milliseconds. A change to the project's files is picked up within `--watch` seconds.
 
-The server is read only: GET and HEAD, no endpoint runs a command, writes a file or answers a question. It starts no
-service. It runs in the foreground of whoever launched it, and an always-on or logon start is the owner's decision.
+The server is read only: GET and HEAD, no endpoint runs a command, writes a record or answers a question. A read may
+refresh what the engine keeps to read faster (`<BRAIN_HOME>/cache`), as any command does. It starts no service. It runs in the foreground of whoever launched it, and an always-on or logon start is the owner's decision.
 The hub page's bridge starts it as its child while the page is served and passes `--parent-pid`, so it exits with
 the bridge.
 
@@ -45,6 +45,19 @@ or a malformed value is a 400. A repeatable filter is given once per value: `?st
 | `/v1/queue` | `brain queue --json` v1 without the transcripts' denied calls (`--no-transcripts`) | `project`; `all=1`: every project's documents, as `--all` |
 | `/v1/decisions/pending` | `brain decision pending --json` | `project`; `all=1`: every project's |
 | `/v1/structure` | `{items: {todo, doing, blocked, done, dropped, other}, milestones: {total, reached}, decisions: {waiting}}`: the project in counts. `other` counts the items of a status this engine does not know; `waiting` is null when a store's pending list could not be read | `project` |
+| `/v1/status` | `brain status --quick --json` of the project: no audit, stack, code index or scheduler probe. Its `alerts` are counted by level and source, without their subject or message; `quota` is the last one written on this machine, without `live` and `queue`, which list items of every project | `project` |
+| `/v1/next` | `brain next --json`, from the graph and the pinned release. Not read: the merges, the release check and the transcripts (`merged`, `forecast`, `delivered`, `look_at`, `session_asks` are null), the claims when they are on (`claims.error` says so: an item shown startable may be held by another worker), and the births git knows (`ageing.skipped`: an item without `props.created` does not age). `lots.caps` is the moment's: the memory, the working sessions and the quota | `project` |
+| `/v1/milestones` | the Milestones tab's three views, the `plan` panel of `brain tui --json`: `trees` (the work by milestone and by wave), `bands` (each row's dates, from the last forecast) and `path` (`brain milestone path --json`) | `project` |
+| `/v1/forecast` | the last forecast `brain forecast` saved, without its rows per item, its past bars and its inputs' digests (`left_out` names them); null when none is saved. Never computed here | `project` |
+| `/v1/features` | `brain features list --json` | `project`, `status`, `domain`, `repo`, `module`, `value` |
+| `/v1/journal` | `brain journal last N --json`, oldest first; the entries left out of the N are counted in `withheld` | `project`, `last` (default 1; 0: all) |
+| `/v1/adr/<id>` | `brain adr show --json`, by an ADR's id or by the id of a node it decides | `project` |
+| `/v1/specs/<id>` | `brain spec show --json`, by the id of a Spec node alone: a path is never taken, and the document is a Markdown file of the project | `project`, `section`, or `toc=1` for its headings |
+| `/v1/cockpit` | `{cockpit, scope, read_at, panels: {queue, alerts, milestones, frontier, sessions}}`: the cockpit's panels as counts and states. The queue is counted by kind and band (`/v1/queue` has its entries), the alerts are those the files tell, by level and source, and a session has its state and numbers (`plan`: `step`, `total`, `done`), never a title, a folder, a branch or a step's words | `project` |
+
+The nine paths from `/v1/status` on (`brain.apireads`, `wi-brain-api-reads`) start no brain command, reach no network and
+write no record. The `domain`, `repo` and `module` of `/v1/features` are any text, compared whole. Git is run read only, on this machine: what the pinned release holds, and the checkout a session's
+folder belongs to.
 
 `all=1` reads every registered project outside the personal sphere whose root exists on this machine.
 
@@ -61,6 +74,10 @@ or a malformed value is a 400. A repeatable filter is given once per value: `?st
   left out; null for `/v1/structure`.
 - `project` is null for health, projects and `all=1`.
 - `redacted` appears only when the secret scan dropped lines from `data`. Its value is how many.
+- `withheld` appears only when a path from `/v1/status` on left out entries or texts, for the personal sphere or their
+  class (see « Security »). Its value is how many.
+- `unchecked` appears only when this machine cannot read every project of the personal sphere in full. Its value is how
+  many it cannot (see « Security »).
 
 An error carries the HTTP status and a code:
 
@@ -74,11 +91,12 @@ An error carries the HTTP status and a code:
 | 401 | `unauthorized` | no token, or not the machine's (`WWW-Authenticate: Bearer`) |
 | 403 | `forbidden` | a Host or Origin that is not loopback, a `Sec-Fetch-Site` that is neither `same-origin` nor `none` |
 | 403 | `personal_sphere` | a project of the personal sphere, on any path but `/v1/structure` (see below) |
-| 404 | `not_found` | a path outside the list, an unknown project, an unknown node |
-| 404 | `not_here` | `/v1/structure` of a project whose root or one of whose stores is missing on this machine or cannot be read by this account: no partial count is given (`stores: []` is its root's `notes/graph`, when there is one) |
+| 403 | `personal_sphere` | a decision or a spec whose text names a node of the personal sphere; a journal, a decision or a spec whose file is kept back by its class or its place; `/v1/next` of a project whose backlog a project of the sphere holds |
+| 404 | `not_found` | a path outside the list, an unknown project, node, decision, spec or section, a project without a journal |
+| 404 | `not_here` | `/v1/structure`, or a path from `/v1/status` on, of a project whose root or one of whose stores is missing on this machine or cannot be read by this account: no partial count is given (`stores: []` is its root's `notes/graph`, when there is one) |
 | 405 | `method_not_allowed` | any method but GET and HEAD (`Allow: GET, HEAD`) |
 | 413 | `payload_too_large` | a request body over 1 MB |
-| 500 | `read_failed`, `internal_error` | a store that does not load (`brain check` says why), a read that broke (the log says why) |
+| 500 | `read_failed`, `internal_error` | a store that does not load (`brain check` says why), a journal, a decision or a spec while a project of the personal sphere cannot be read in full, a read that broke (the log gives the error's type and place, never its text) |
 
 An edge whose end is in no store (a merge that lost a node) does not stop a read: it is left out of the answer, and the
 server's log says how many, with the first ones, at each load of the graph. `brain item show` and `brain items` do the
@@ -95,8 +113,9 @@ A reader treats an unknown code by its status.
 - A path, a parameter or a key added is additive and stays v1.
 - A key removed or renamed, or a path whose meaning changes, is `brain-api/v2`, served beside v1 for a transition.
 - `data` follows each command's own `--json` contract: `/v1/queue` carries `brain queue --json` v1. A read the CLI has
-  no `--json` for gets one in the CLI first. Three paths have no command and carry the server's own document, whose
-  shape is in the schema: `/v1/health`, `/v1/projects` and `/v1/structure`, the last a projection made for the API.
+  no `--json` for gets one in the CLI first. Four paths have no command and carry the server's own document, whose
+  shape is in the schema: `/v1/health`, `/v1/projects`, and two projections made for the API, `/v1/structure` and
+  `/v1/cockpit`.
 
 ## Security
 
@@ -125,8 +144,21 @@ and a stale page after a token rotation.
   text, id or file time. Neither a failure nor the server's log quotes the store there (the log counts the lines it
   leaves out), and its graph is not kept in memory, only its counts. Every other path refuses it (403
   `personal_sphere`), `/v1/projects` shows its id and `personal: true` only, and `all=1` leaves it out. Its nodes also reach another project's graph as foreign nodes, through a cross-store edge: every
-  answer drops a row, an edge or a value that names one, and `/v1/items/<id>` answers 404 for one.
+  answer drops a row, an edge or a value that names one, and `/v1/items/<id>` answers 404 for one. A text that names
+  one is left out whole on a path from `/v1/status` on: a journal entry is missing from the list, a decision or a spec
+  answers 403, another text is null, and `withheld` counts them. An id is found wherever it stands, in a branch, a slug
+  or a URL, percent-encoded or not. Two cases are not one: the word around it is the id of a shared node that only
+  starts alike (`wi-a` in `wi-a-b`), and an id of a single word (`health`) inside another word or a shared id.
+  To know those names, the server reads the stores of the sphere's projects. When one of them is not on this machine or
+  does not parse, `/v1/journal`, `/v1/adr/<id>` and `/v1/specs/<id>` answer 500 `read_failed` for every project until it
+  reads again: a machine without that checkout serves no text. The other paths answer, with `unchecked` in the envelope:
+  an id that a shared store's edge names and no readable store holds is then taken for one of the sphere's and left out
+  like one, but a title may still name a node that no edge does.
   `tests/test_readapi.py` checks that no id or title of such a project's content reaches any answer.
+- **The class of a file.** A journal, a decision log or a spec that `config.json` `classes.stores` declares confidential
+  or stricter, or that lies under the root of a project of the personal sphere, answers 403, whatever its project's own
+  class. A log with one such fragment is kept back whole. A declaration, or a
+  `config.json`, that does not parse keeps every one back.
 
 `brain health ipc` probes the default port: something answering there must refuse a GET without the token with 401.
 A server started on another port, as the bridge's child may be, is not probed.
@@ -138,7 +170,7 @@ Each project's state is the signature of the files its reads depend on, by size 
 - its stores' YAML, and the registry's other stores (a graph loads the nodes of theirs its edges name);
 - the registry, the scope tree and config.json;
 - `records/ddr/`;
-- `notes/*.md` and its journals;
+- `notes/*.md`, its journals and its decision logs, with their fragments' folders;
 - `docs/specs/`;
 - its last forecast;
 - the owner's queue order (`<BRAIN_HOME>/ledger/queue-*.jsonl`).
@@ -148,6 +180,11 @@ A change drops the project's answers and its loaded graphs (`brain.reads.memoize
 store once for every filter. A background look every `--watch` seconds remakes the last 32 answers asked of a changed
 project before anyone asks again. A new day drops every answer, since the queue's ranks age. A project keeps its last
 64 answers (the oldest dropped first), so a search box that asks many does not grow the process.
+
+Some reads also depend on what the watch does not look at, so their answer is kept a while only: `/v1/status` 60 s (the
+ledgers, the alert events), `/v1/cockpit` 10 s (the transcripts), `/v1/next` 30 s (the engine's clone, for the pinned
+release, and for `lots.caps` the memory, the working sessions and the quota), `/v1/milestones` 300 s (the engine's
+clone). `/v1/specs/<id>` reads its document at each request and is never kept.
 
 One read computes at a time, because the graph engine (research_graph) redirects the process's stdout while it runs. A kept
 answer is served without waiting.

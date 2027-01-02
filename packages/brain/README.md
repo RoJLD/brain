@@ -3773,9 +3773,10 @@ requires the token (docs/mcp.md, « Claude Code's export settings »).
 
 `brain serve` keeps the brain loaded in one process and answers reads on loopback in JSON
 ([`docs/serve.md`](docs/serve.md), `brain.readapi`, the contract `brain-api/v1`): `/v1/health`, `/v1/projects`,
-`/v1/items` (the filters of `brain items`), `/v1/items/<id>`, `/v1/queue`, `/v1/decisions/pending` and `/v1/structure`
-(a project in counts), each `?project=<id>`, each body the command's own `--json` document (the server's own for
-health, projects and structure) in an envelope `{v, generated_at, project, source_mtime, data}`. Each project's graph
+`/v1/items` (the filters of `brain items`), `/v1/items/<id>`, `/v1/queue`, `/v1/decisions/pending`, `/v1/structure`
+(a project in counts), the plan (`/v1/status`, `/v1/next`, `/v1/milestones`, `/v1/forecast`, `/v1/features`), the
+documents (`/v1/journal`, `/v1/adr/<id>`, `/v1/specs/<id>`) and `/v1/cockpit` (its panels as counts and states), each `?project=<id>`, each body the command's own `--json` document (the server's own for
+health, projects, structure and cockpit) in an envelope `{v, generated_at, project, source_mtime, data}`. Each project's graph
 is loaded once and its answers kept until its files change, so a read takes milliseconds instead of a command's
 seconds. It is read only (GET and HEAD), binds a loopback address only, requires the machine's token on every path but
 `/v1/health`, refuses a foreign Host, Origin or Sec-Fetch-Site, sends no CORS header, and answers a project of the

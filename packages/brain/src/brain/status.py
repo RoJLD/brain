@@ -148,10 +148,13 @@ def queue_rows(projs: list[projects.Project], every: bool, root: Path | None = N
     return q.collect(list(projects.load(root).values()), only=projs[0], **kw) if projs else []
 
 
-def queues(projs: list[projects.Project], quick: bool, every: bool, root: Path | None = None) -> dict[str, dict]:
+def queues(projs: list[projects.Project], quick: bool, every: bool, root: Path | None = None,
+           hidden: frozenset[str] = frozenset()) -> dict[str, dict]:
     """The owner's queue counted by kind for each project, and by band (``bands``: now, week, later), through
-    brain.queue's data function when it is there: one transcript scan (none with --quick); {} without it."""
-    rows = queue_rows(projs, every, root, with_graph=False, transcripts=not quick)
+    brain.queue's data function when it is there: one transcript scan (none with --quick); {} without it.
+    ``hidden``: brain.queue.build's, the ids no message counted may name."""
+    rows = queue_rows(projs, every, root, with_graph=False, transcripts=not quick,
+                      **({"hidden": hidden} if hidden else {}))
     return {r["project"]: {**(r.get("counts") or {}), **({"bands": r["bands"]} if r.get("bands") else {})}
             for r in rows if r.get("project")}
 
@@ -284,15 +287,16 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
 
 def collect(p: projects.Project, *, quick: bool = False, stack_reg: dict | None = None, index: tuple | None = None,
             queue: dict | None = None, sched: dict | None = None, checkouts: alerts.Checkouts | None = None,
-            fresh: bool = False) -> dict:
+            fresh: bool = False, st: resume.Store | None = None) -> dict:
     """The status of one project (the TUI's and the HTML views' data). ``stack_reg`` (brain.stacks.load),
     ``index`` ((indexer, repos, record, GitNexus's entries), from brain.codeindex) and ``sched`` (the scheduler's
     tasks, brain.alerts.read_scheduler) are read once for every project; an Exception stands for a registry error;
-    ``checkouts`` (brain.alerts.checkouts) is the run's main checkouts, each read once (None: a scope of its own)."""
+    ``checkouts`` (brain.alerts.checkouts) is the run's main checkouts, each read once (None: a scope of its own);
+    ``st``: the project's graph when already read (brain serve keeps it)."""
     out = {"project": p.name, "title": p.title, "root": str(p.root), "found": p.root.is_dir()}
     if not out["found"]:
         return out
-    st = _store(p)
+    st = _store(p) if st is None else st
     out.update(items=items(st), decisions=decisions_of(p, st, queue), milestones=milestones(st))
     if quick:
         out.update(audit={"skipped": QUICK}, stacks={"skipped": QUICK}, code_index={"skipped": QUICK})

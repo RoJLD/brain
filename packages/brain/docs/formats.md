@@ -1014,7 +1014,7 @@ test's `NOT_STORED`); the pinned copy it is read from is a row of « The formats
 and the error `{v, error: {status, code, message}}`. Versioned by its id (`v: brain-api/v1`, an enum so that the
 validator's `known_v` reads 1), it allows a key it does not name at every level; `data` is each command's own `--json`
 document and follows that command's contract (`queue` v1 for `/v1/queue`), or the server's own for `/v1/health`,
-`/v1/projects` and `/v1/structure` (`$defs`). A path or a key added is additive; one
+`/v1/projects`, `/v1/structure` and `/v1/cockpit` (`$defs`). A path or a key added is additive; one
 removed or renamed is `brain-api/v2`, served beside v1 for a transition. Its fixtures, `tests/fixtures/formats/
 brain-api/v1/`, are an envelope (`older`) and an error with keys of a newer engine (`newer`); `tests/test_readapi.py`
 reads both. A brain holds no file of it.
