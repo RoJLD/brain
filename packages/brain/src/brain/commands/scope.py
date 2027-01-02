@@ -18,7 +18,7 @@ USAGE = """\
                  nearest. KEY: a name (usage.sessions, classes.floor) or the start of several (usage); without one,
                  every setting the brain's files give a value, and the engine's own but for those
                  set one by one (automation.levels, brief.classes, brief.agent_models: ask for them). --scope: an id, a path pro/acme, global, . or .. (default: the
-                 project here, else global). It says which levels this engine does not read yet
+                 project here, else global; from a project's folder that holds no graph of its own, give --at .). It says which levels this engine does not read yet
 """
 
 
@@ -61,9 +61,7 @@ def _project_at(at: Path, src: inherit.Source) -> str:
     def holds(folder: Path) -> str:
         above = [projects._norm(d) for d in (folder, *folder.parents)]
         return next((name for d in above for root, name in held if root == d), "")
-    top = None if (found := holds(at)) else paths.worktree_top(at)
-    main = paths.main_checkout(top) if top is not None else None
-    return found if main is None else holds(main.resolve() / at.relative_to(top))
+    return holds(at) or holds(paths.main_twin(at))
 
 
 def _asked(text: str, src: inherit.Source, scope: str) -> list[str]:

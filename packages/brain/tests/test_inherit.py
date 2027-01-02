@@ -660,8 +660,13 @@ def test_a_folder_is_placed_as_the_usage_guard_places_it(brain, capsys):
         "lab": {"root": "."}, "ledger": {"root": "../ledger", "usage": {"sessions": 2}, "production": ["../live"]},
         "nested": {"root": "../ledger/nested", "usage": {"sessions": 1}}}), encoding="utf-8")
     st = governor.settings(str(brain))
-    for d in (outer, outer / "other", outer / "nested", outer / "nested" / "src", live, live / "src"):
-        name = governor.project_of(str(d), st)
+    apart = brain.parent / "apart"   # no project: only its git folder lies in one
+    run_git(brain.parent, "init", "-q", "--separate-git-dir", str(outer / "gits"), str(apart))
+    assert governor.project_here(str(apart), st) == ""
+    assert _explained(capsys, "--at", apart)[:2] == ("global", 8)
+    for d in (outer, outer / "other", outer / "nested", outer / "nested" / "src", live, live / "src", tree,
+              tree / "nested" / "src"):
+        name = governor.project_here(str(d), st)
         assert _explained(capsys, "--at", d)[:2] == (name, governor.caps(st, name)["sessions"]), d
     assert _explained(capsys, "--at", tree / "nested" / "src")[:2] == ("nested", 1)
     scope, value, err = _explained(capsys, "--at", brain.parent)

@@ -343,12 +343,7 @@ def project_of(folder: str, st: dict) -> str:
 def project_here(folder: str, st: dict) -> str:
     """:func:`project_of`, a linked worktree kept anywhere read as the same folder of its main checkout: the work goes to
     worktrees, whose place says nothing of the project."""
-    found = project_of(folder, st)
-    top = None if found else paths.worktree_top(folder or ".")
-    main = paths.main_checkout(top) if top is not None else None
-    if main is None:
-        return found
-    return project_of(str(main / os.path.relpath(Path(folder or ".").resolve(), top)), st)
+    return project_of(folder, st) or project_of(str(paths.main_twin(folder or ".")), st)
 
 
 def cap_from(st: dict, project: str, key: str) -> str:
