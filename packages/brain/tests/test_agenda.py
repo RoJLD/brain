@@ -307,7 +307,7 @@ def test_the_agenda_is_read_again_when_the_day_changes(brain, monkeypatch):
     cp.refresh()
     assert cp.refresh() == set()
     monkeypatch.setattr(agenda, "today", lambda: DAY + timedelta(days=3))
-    assert cp.refresh() == {"agenda"}
+    assert cp.refresh() == {"agenda", "ideas"}
     buckets = {r["id"]: r["bucket"] for r in cockpit.entries("agenda", cp.snapshot()["panels"]["agenda"])}
     assert buckets["wi-seeds"] == "overdue" and buckets["wi-fence"] == "scheduled"
     cp.refresh()

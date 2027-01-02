@@ -83,4 +83,20 @@ leaves every file as it was.
 An idea that was an item keeps its `wi-` id. It is no work item for all that: a session that starts on it takes no
 claim, and two pull requests that name it are not two builds of one item.
 
-Not built yet: the ideas of every repository at once (`--all`), and their tab in the cockpit.
+## Every project at once
+
+`brain ideas --all` lists the ideas of every registered project, `--scope REF` those of a node's subtree in the scope
+tree (`brain scopes`). Nothing is written and no page is made of it. `--status`, `--prop` and `--json` work as on
+one project; the JSON adds `projects`, what each one gave, and `left_out`.
+
+- **An idea is listed once**: a hosted project's under its own name, not its host's.
+- **What was not read is said on the last lines**: the projects not on this machine, those with no graph here, those
+  whose store has no ideas layer, and a store that cannot be read, with its error
+  (eight names a line, all of them in `--json`). The others are still listed.
+- **An agent's session is not shown the personal sphere**: neither its projects, nor their ideas in another project's
+  store. It is told how many, never which. The owner's own terminal shows everything.
+
+**In the cockpit** (`brain tui`), the tab `5` holds the same list for the scope on screen. It opens on the ideas still to
+decide; the filter `to triage` keeps the open ones and those put away whose day came (« look again »), and its count is
+the one beside the tab's name. Enter shows an idea's words, its question, what it became or why it waits, and the
+commands that decide on it: the cockpit itself writes nothing.

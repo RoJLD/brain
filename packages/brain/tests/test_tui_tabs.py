@@ -42,8 +42,8 @@ def test_a_tab_is_a_layout_of_the_same_panels():
         assert app.tab == "queue" and table.cursor_row == 1
         notified, notify = [], app.notify
         app.notify = lambda message, **kw: notified.append(message) or notify(message, **kw)
-        await pilot.press("5")  # not built: said, nothing moves
-        assert app.tab == "queue" and notified == ["Ideas is not here yet: it arrives with the ideas board"]
+        await pilot.press("6")  # not built: said, nothing moves
+        assert app.tab == "queue" and notified == ["Lessons is not here yet: it arrives with the lessons registry"]
         await pilot.press("ctrl+pagedown")
         assert app.tab == "sessions"
         await pilot.press("ctrl+pageup", "ctrl+pageup", "ctrl+pageup")
@@ -306,7 +306,7 @@ def test_the_overview_opens_on_its_cards(monkeypatch):
     async def check(app, pilot, fake):
         assert app._view() == "cards" and app.query_one("#cards").display and not app.query_one("#grid").display
         assert [c.tab_name for c in app.query(tui.Card)] == ["queue", "agenda", "sessions", "milestones", "frontier",
-                                                             "health"]
+                                                             "health", "ideas"]
         queue = app.query_one("#card-queue")
         assert app.focused is queue and queue.border_title == "1 Ada's queue · 1 now"
         assert "Pick a layout" in _card_text(app, "queue") and "Pick a theme" not in _card_text(app, "queue")
@@ -344,7 +344,7 @@ def test_a_card_opens_its_tab_with_a_filter_never_saved(monkeypatch):
 
 def test_the_arrows_move_on_the_grid_of_cards():
     async def check(app, pilot, fake):
-        order = ["queue", "agenda", "sessions", "milestones", "frontier", "health"]  # three on each row
+        order = ["queue", "agenda", "sessions", "milestones", "frontier", "health", "ideas"]  # three on each row
 
         def on(name):
             return app.focused is app.query_one(f"#card-{name}")
@@ -621,6 +621,24 @@ def test_the_agenda_tab_colours_what_is_late(monkeypatch):
         cells = [table.get_row_at(i)[0] for i in range(3)]
         assert [(str(c), str(getattr(c, "style", ""))) for c in cells] == [
             ("overdue", "bold red"), ("due", "yellow"), ("next", "")]
+    _run(check)
+
+
+def test_the_ideas_tab_opens_on_its_key_and_marks_what_to_look_at_again(monkeypatch):
+    def row(nid, status, due=False):
+        return {"id": nid, "title": f"Title of {nid}", "status": status, "due": due, "project": "demo", "of": "demo",
+                "deferred": {}, "dropped": {}, "became": [], "props": {},
+                **dict.fromkeys(("idea", "by", "source", "created", "theme", "module", "feature", "outcome", "open"), "")}
+    monkeypatch.setitem(PANELS, "ideas", {"left_out": 0, "projects": [
+        {"project": "demo", "rows": [row("idea-new", "open"), row("idea-back", "deferred", True), row("idea-no", "dropped")],
+         "error": "", "missing": [], "left_out": 0, "ideas_left_out": 0}]})
+
+    async def check(app, pilot, fake):
+        app.draw({"ideas"})
+        await pilot.press("5")
+        assert app.tab == "ideas" and _ids(app, "ideas") == ["idea-back", "idea-new"]
+        cell = app.query_one("#ideas", DataTable).get_row_at(0)[0]
+        assert (str(cell), str(cell.style)) == ("look again", "yellow")
     _run(check)
 
 
