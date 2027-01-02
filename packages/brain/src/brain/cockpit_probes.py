@@ -96,6 +96,7 @@ class Probing:
             if self.interrupted():   # the scope picked meanwhile comes first; the rest stays due
                 break
             self.progress = {"what": p.name, "n": i, "total": len(todo)}
+            self._between()
             self._measure(p, mine, ctx, transcript.iso(now))
         if "machine" in want and not self.interrupted():
             self.progress = {"what": "the branch's impact", "n": 0, "total": 1}

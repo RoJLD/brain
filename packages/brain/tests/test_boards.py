@@ -73,6 +73,48 @@ def test_a_board_is_read_only_while_it_is_shown(tmp_path, monkeypatch, store):
     assert cp.want(("lessons",)) is True and "lessons" in cp.refresh() and "lessons" in cp.snapshot()["panels"]
 
 
+def test_the_text_view_reads_the_boards_of_its_tab(tmp_path, monkeypatch, store):
+    import io
+    cp, out = _cockpit(tmp_path, monkeypatch, store), io.StringIO()
+    monkeypatch.setattr(cp, "probe", lambda now=None: None)
+    for tab, view in (("lessons", None), ("queue", "tree"), ("projects", "portfolio"), ("resources", None)):
+        cockpit.watch(cp, 0, 300, out=out, ticks=2, tab=tab, view=view)
+        assert cockpit.printed(tab, view)[0] in cp.snapshot()["panels"]
+    assert "not read yet" not in out.getvalue()
+
+
+def test_a_board_that_changes_with_time_does_not_hold_the_others(tmp_path, monkeypatch, store):
+    cp, n = _cockpit(tmp_path, monkeypatch, store), iter(range(99))
+    cp.refresh()
+    monkeypatch.setitem(cockpit.BOARDS, "families", boards.Tree(
+        "families", {"en": "F", "fr": "F"}, lambda cp: {"projects": [], "n": next(n)}, "tick", cockpit.HELP["families"], "-"))
+    cp.want(("families",))
+    cp.graphs_due = cp.due_owed = True
+    for _ in range(4):
+        assert "families" in cp.refresh()
+    assert not cp.graphs_due and not cp.due_owed
+
+
+def test_an_idle_session_s_tasks_are_asked_again_and_a_few_at_a_time(tmp_path, monkeypatch):
+    from brain import background
+    said, asked, clock = {"b": [{"task": "t"}]}, [], [0.0]
+    monkeypatch.setattr(background, "awaited", lambda sid: asked.append(sid) or said.get(sid, []))
+    monkeypatch.setattr(cockpit.time, "monotonic", lambda: clock[0])
+    s = cockpit.Sessions(lambda folder: "demo")
+    f = tmp_path / "x.jsonl"
+
+    def tick(left):
+        s._left = left
+        return [bool(s._awaited({"session_id": x, "state": "idle"}, f)) for x in "abc"]
+    assert tick(0) == [False] * 3 and asked == []
+    assert tick(2) == [False, True, False] and asked == ["a", "b"]
+    assert tick(2) == [False, True, False] and asked == ["a", "b", "c"]
+    said.clear()                # it passed its limit: the transcript does not change
+    assert tick(None) == [False, True, False] and len(asked) == 3
+    clock[0] += cockpit.AWAITED_S
+    assert tick(2) == [False] * 3 and asked[3:] == ["b"]
+
+
 def test_a_board_that_cannot_be_read_says_it_and_keeps_its_last_content(tmp_path, monkeypatch, store):
     cp = _cockpit(tmp_path, monkeypatch, store)
     cp.want(("qtree",))
@@ -334,11 +376,52 @@ def test_the_links_between_two_projects_keep_their_tier_and_their_evidence(tmp_p
 def test_a_personal_project_is_not_named_to_an_agent(tmp_path, monkeypatch, store):
     cp = _cockpit(tmp_path, monkeypatch, store)
     cp.refresh()
-    monkeypatch.setattr(board_projects.agenda, "unseen", lambda root=None, cwd=None: SimpleNamespace(names={"demo"}))
+    monkeypatch.setattr(board_projects.agenda, "unseen", lambda root=None, cwd=None: board_projects.scopes.Sphere(frozenset({"demo"})))
     for read in (board_projects.read_tree, board_projects.read_links, board_projects.read_portfolio):
         doc = read(cp)
         rows = [x for g in doc["projects"] for x in (g.get("rows") or (g.get("trees") or {}).get("tree") or [])]
         assert rows == []
+
+
+def test_a_store_a_visible_project_shares_names_nothing_hidden(tmp_path, monkeypatch, store):
+    cp = _cockpit(tmp_path, monkeypatch, store)
+    hid = _project(tmp_path, "hid", "- {id: wi-secret, type: WorkItem, status: todo, title: S}\n")
+    both = _project(tmp_path, "both", "- {id: wi-b, type: WorkItem, status: todo, title: B}\n")
+    both.stores.append(hid.stores[0])
+    other = _project(tmp_path, "other", "- {id: wi-o, type: WorkItem, status: todo, title: O}\n",
+                     "- {from: wi-o, to: wi-secret, type: depends_on}\n- {from: wi-o, to: wi-b, type: depends_on}\n")
+    cp.choices = {p.name: p for p in (hid, both, other)}
+    cp.projs = [hid, both, other]
+    cp.refresh()
+    tree = board_projects.scopes.Tree()
+    for n, parent in (("box", board_projects.scopes.GLOBAL), ("hid", "box"), ("both", "box"), ("other", "box")):
+        tree.nodes[n] = board_projects.scopes.Node(n, "", "container" if n == "box" else "project", parent)
+    monkeypatch.setattr(board_projects.scopes, "load", lambda root=None: tree)
+    monkeypatch.setattr(board_projects.agenda, "unseen", lambda root=None, cwd=None: board_projects.scopes.Sphere(
+        frozenset({"hid"}), frozenset({projects._norm(hid.stores[0].resolve())})))
+    doc = board_projects.read_tree(cp)
+    text = json.dumps([doc, board_projects.read_links(cp), board_projects.read_portfolio(cp)])
+    assert "2 projects" in text and "wi-secret" not in text and "hid" not in text.replace(str(tmp_path), "")
+    assert "both  1 open" in text.replace("  project", "") and "wi-o depends_on wi-b" in text
+
+
+def test_the_links_follow_every_file_they_come_from(tmp_path, monkeypatch, store):
+    cp = _cockpit(tmp_path, monkeypatch, store)
+    a = _project(tmp_path, "a", "- {id: wi-a, type: WorkItem, status: todo, title: A}\n")
+    b = _project(tmp_path, "b", "- {id: wi-b, type: WorkItem, status: todo, title: B}\n")
+    cp.choices, cp.projs = {"a": a, "b": b}, [a, b]
+    seen = board_projects._seen(cp)
+    assert board_projects._links(cp, seen) == []
+    (a.stores[0] / "edges.yaml").write_text("- {from: wi-a, to: wi-b, type: depends_on}\n", encoding="utf-8")
+    assert [r["id"] for r in board_projects._links(cp, seen)] == ["a~b"]
+
+
+def test_the_projects_tab_writes_no_workspace(tmp_path, monkeypatch, store, brain_home):
+    cp = _cockpit(tmp_path, monkeypatch, store)
+    cp.refresh()
+    board_projects.read_tree(cp)
+    board_projects.read_portfolio(cp)
+    assert not list(brain_home.glob("cache/workspace/*"))
 
 
 def test_the_portfolio_says_the_stage_the_gates_and_the_records(tmp_path, monkeypatch, store):

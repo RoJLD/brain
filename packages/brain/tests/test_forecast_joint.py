@@ -313,3 +313,13 @@ def test_a_project_without_history_takes_the_scopes_estimates(project, tmp_path)
 def test_without_enough_history_in_the_scope_nothing_is_borrowed():
     young = model(project="young", history=0)
     assert forecast_joint._from_scope(young, "young", None, []) is young
+
+
+def test_a_change_of_plan_on_a_node_of_several_projects_is_refused(brain, capsys):
+    from brain import paths
+    brain("alpha: {root: ., parent: pro}\nbeta: {root: ../beta, parent: acme}\n")
+    _tree(brain.root)
+    args = ["--root", str(brain.root), "forecast", "--scope", "pro", "--runs", "30", "--no-scan"]
+    assert cli.main([*args, "--what-if", "nonsense that is refused"]) == 2
+    assert "take one project" in capsys.readouterr().err
+    assert not list((paths.brain_home() / "forecast").glob("@scope/**/latest.json"))

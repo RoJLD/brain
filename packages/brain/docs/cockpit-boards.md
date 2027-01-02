@@ -29,8 +29,8 @@ data; `--json` alone leaves the boards out, `--json --boards` reads them all.
 ## The families and their workflows
 
 A session is under the one that started it. A workflow is read from its own files, beside the transcript of the session
-that launched it (`brain.workflowruns`): its agents done and live, its phases, its tokens, and what it wrote (commits,
-pushes, PRs, merges, from the commands its agents ran). Each file is read from where the last read stopped. An agent
+that launched it (`brain.workflowruns`): its agents done and live, its phases, its tokens, and what it wrote (pushes,
+PRs, comments, merges, from the commands its agents ran). Each file is read from where the last read stopped. An agent
 silent for 15 minutes is `stale`. A session whose turn ended while a background task of its own still runs is `waiting`.
 
 ## The links between projects
