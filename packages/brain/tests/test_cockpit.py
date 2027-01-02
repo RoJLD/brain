@@ -552,7 +552,7 @@ def test_the_probe_says_its_progress_and_a_stack_its_last_ok_measure(tmp_path, m
     monkeypatch.setattr(status, "_probes", lambda root, quick: (None, None))
     monkeypatch.setattr(alerts, "read_scheduler", lambda cfgs: {})
     monkeypatch.setattr(status, "alerts_of", lambda p, m, reg, sched, last: {"open": 0, "counts": {}, "alerts": []})
-    states = iter(["OK", "DOWN", "DOWN"])
+    states = iter(["OK", "DOWN", "DOWN", "DOWN"])
     monkeypatch.setattr(status, "probed", lambda p, reg, ix, scope=None: {
         "stacks": [{"name": "gitnexus", "state": next(states), "why": "no container"}], "code_index": []})
     t0 = datetime(2026, 11, 6, 10, 0, tzinfo=timezone.utc)
@@ -569,13 +569,14 @@ def test_the_probe_says_its_progress_and_a_stack_its_last_ok_measure(tmp_path, m
     def fails(p, detail=0):
         raise OSError("audit gone")
     monkeypatch.setattr(status, "audit_of", fails)
-    assert cp.refresh(probe=True) == {*cockpit.PROBE_PANELS, "graphs"}  # never raised; the graphs read apart
+    assert cp.refresh(probe=True) == {*cockpit.PROBE_PANELS, "queue", "graphs"}  # never raised; the graphs read apart
     snap = cp.snapshot()
-    assert {n: e["error"] for n, e in snap["errors"].items()} == dict.fromkeys(cockpit.PROBE_PANELS,
-                                                                               "OSError: audit gone")
-    assert snap["panels"]["health"]["projects"] == health["projects"] and snap["probing"] is None  # kept
-    cp.select("demo")  # another scope: the old scope's errors go
-    assert cp.snapshot()["errors"] == {} and cp.snapshot()["panels"]["health"]["projects"] == health["projects"]
+    assert {n: e["error"] for n, e in snap["errors"].items()} == {"audit": "OSError: audit gone"}   # the others were read
+    assert snap["panels"]["audit"]["projects"] and snap["probing"] is None  # kept
+    cp.select("demo")  # the error is the project's: it stays with it
+    assert set(cp.snapshot()["errors"]) == {"audit"} and cp.snapshot()["panels"]["health"]["projects"]
+    cp.select("far")  # another scope: the old scope's errors go
+    assert cp.snapshot()["errors"] == {}
 
 
 def test_the_tui_command_says_its_failed_reads_and_reads_its_durations(capsys):

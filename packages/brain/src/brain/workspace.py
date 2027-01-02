@@ -364,6 +364,8 @@ def cache_file(project: str, item: str | None = None) -> Path:
 def read_cache(f: Path) -> dict | None:
     """The cached document, or None: missing, unreadable, not a mapping, or of another ``v`` (an engine ahead of or
     behind the one that wrote it reads nothing rather than a wrong workspace)."""
+    if paths.other_brain():   # one's own, found by name alone: nothing of it is the other brain's
+        return None
     try:
         doc = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):

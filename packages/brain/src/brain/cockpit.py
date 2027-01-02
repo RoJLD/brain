@@ -149,9 +149,10 @@ FILE_PANELS = {"graph": ("queue", "milestones", "frontier", "plan"), "forecast":
 # a panel's modes beyond its list, its axes as data (spec-brain-cockpit-ux2 §5, UX-11 to UX-13): the plan panel's Tree
 # (brain.planviews); a new axis is a new entry (priority, project, person), a saved unknown one falls back to the default
 MODES = {"plan": {"modes": ("tree",), "axes": planviews.AXES, "default": "milestones", "key": "g"}}
-PROBED = {"at", "alerts", "audit", "health", "digest"}   # what a project's probe holds once whole
 PROBE_PANELS = cockpit_probes.PROBED_PANELS
 PROBE_SOURCE = {"alerts": "alerts", "audit": "audit", "health": "stacks", "digest": "digest"}   # whose time each one's is
+PANEL_SOURCES = {**{n: ((None, s),) for n, s in PROBE_SOURCE.items()}, "health": ((None, "stacks"), ("", "machine"), ("", "impact")),
+                 "queue": (("", "denials"),)}   # the reads whose failure it says: a project's (None), or the machine's ("")
 AGENDA_READ = ("agenda",)  # the owner's tasks, read with the graph group, when the day changes and at each probe (brain.agenda)
 GRAPHS_READ = ("graphs",)  # read at each probe for the whole scope, apart from the per-project probes (brain.graphtab)
 BOARDS: dict = boards.load()   # the panels declared as data, read while they are shown (brain.boards)
@@ -544,7 +545,7 @@ def _rank(priority: str) -> tuple[int, bool]:
 def perf_summary(names: set[str] | None, now: datetime) -> dict:
     """The execution-time ledger's last days (brain.perf): runs, failures, the slowest steps, the regressions."""
     since = now - timedelta(days=PERF_DAYS)
-    runs, skipped = perf.load(since=since)
+    runs, skipped = ([], 0) if paths.other_brain() else perf.load(since=since)   # one's own, told apart by name alone
     runs = [r for r in runs if names is None or r.project in names]
     rep = perf.report(runs, skipped, since, now, top=3)
     return {"days": PERF_DAYS, "runs": rep["runs"], "failed": sum(1 for r in runs if not r.ok),
@@ -701,7 +702,7 @@ class Cockpit(Probing):
         graph = [f for p in self.found for s in p.stores for sub in ("nodes", "edges") for f in _files(s / sub)]
         graph += [f for p in self.found for s in p.stores for f in _files(s, "edges.yaml")]
         graph += [f for p in self.found for f in _files(p.root / "records" / "ddr", "*.yaml")]
-        graph += [j for p in self.found for j in p.journals] + _files(paths.ledger_dir(), "queue-*.jsonl")
+        graph += [j for p in self.found for j in cockpit_probes.journal_files(p)] + _files(paths.ledger_dir(), "queue-*.jsonl")
         return {"graph": graph, "forecast": [forecast.folder(p.name) / "latest.json" for p in self.found]}
 
     def changed(self) -> set[str]:
@@ -784,27 +785,45 @@ class Cockpit(Probing):
                     r["last_ok"] = self.last_ok[key]
 
     def _probed_panels(self, now: datetime | None = None) -> None:
-        """The probed panels of the scope, from what each project's last probe measured (none: not probed yet)."""
-        got = [self.probes[p.name] for p in self.found if PROBED <= set(self.probes.get(p.name) or ())]
+        """The probed panels of the scope, from what each project's last probe measured (none: not probed yet); what
+        failed stays said in ``errors`` until its own source is read again."""
+        got = [self.probes[p.name] for p in self.found if (self.probes.get(p.name) or {}).get("at")]
         new = self._probed_content(got, now) if got else {}  # built first, then swapped in: a draw never sees them gone
         oldest = min(g["at"] for g in got) if got else None
-        self.panel_at.update({n: min((g.get("when") or {}).get(PROBE_SOURCE[n]) or g["at"] for g in got) for n in new})
+        self.panel_at.update({n: min((g.get("when") or {}).get(PROBE_SOURCE[n]) or g["at"] for g in got if n in g)
+                              for n in new})
         # the time of the data shown, each by its own source; and since when what an earlier cockpit kept is
         self.kept_at = min((self.probes[p.name]["at"] for p in self.found if p.name in self.restored), default=None)
         with self.lock:
             for name in PROBE_PANELS:
                 self.panels.pop(name, None)
             self.panels.update(new)
+        said = self._source_errors()
+        for name in PROBE_PANELS:
+            self.errors.pop(name, None)
+        self.errors.update(said)
         self.probed_at = oldest if got and not self.needs_probe() else None
 
     def _probed_content(self, got: list[dict], now: datetime | None) -> dict[str, dict]:
         now = now or datetime.now(timezone.utc)
         only = None if self.every else {p.name for p in self.projs}
-        return {"alerts": {"projects": [g["alerts"] for g in got]}, "audit": {"projects": [g["audit"] for g in got]},
-                "health": {"projects": [g["health"] for g in got], "exec": perf_summary(only, now),
-                           "reviews": review_summary(), "impact": self.impact,
-                           **({"probes": self.dep_probes} if self.dep_probes is not None else {})},
-                "digest": {"projects": [g["digest"] for g in got]}}
+        out = {n: {"projects": [g[n] for g in got if n in g]} for n in PROBE_PANELS if any(n in g for g in got)}
+        if "health" in out:
+            out["health"].update({"exec": perf_summary(only, now), "reviews": review_summary(), "impact": self.impact,
+                                  **({"probes": self.dep_probes} if self.dep_probes is not None else {})})
+        return out
+
+    def _source_errors(self) -> dict[str, dict]:
+        """panel -> {at, error}: the first of its reads that failed and was not read since, and how many others did."""
+        out = {}
+        for name, reads in PANEL_SOURCES.items():
+            bad = [(who, self.src_errors[who, src]) for of, src in reads
+                   for who in ([""] if of == "" else [p.name for p in self.found]) if (who, src) in self.src_errors]
+            if bad:
+                who, e = bad[0]
+                out[name] = {"at": e["at"], "error": (f"{who}: " if who and self.multi else "") + e["error"]
+                             + (f" (and {len(bad) - 1} more)" if len(bad) > 1 else "")}
+        return out
 
     def refresh(self, probe: bool | str = False) -> set[str]:
         """One tick (``probe`` ``due``: the sources whose cadence came, :mod:`brain.cockpit_probes`; True: every one): the sessions (a transcript only when it changed), the file panels whose files changed (all of
@@ -837,8 +856,12 @@ class Cockpit(Probing):
         if probe:
             self._between()   # a view just opened does not wait for the probe's end
             try:
-                self.probe(sources=sources)
-                read |= self._read_ok({*PROBE_PANELS, "queue"})
+                was = dict(self.errors)
+                self.probe(sources=sources)   # each panel keeps its own source's time (_probed_panels)
+                read |= set(PROBE_PANELS) if self.ran else set()
+                if ("", "denials") in self.ran:
+                    read |= self._read_ok({"queue"})
+                failed |= {n for n, e in self.errors.items() if (was.get(n) or {}).get("error") != e["error"]}
             except Exception as exc:  # the same: probed again at the next probe
                 failed |= self._failed(PROBE_PANELS, exc)
             finally:
@@ -1000,9 +1023,11 @@ class Cockpit(Probing):
 
     def _read_ok(self, panels) -> set[str]:
         at = transcript.iso(datetime.now(timezone.utc))
+        said = self._source_errors()
         for p in panels:
             self.panel_at[p] = at
-            self.errors.pop(p, None)
+            if p not in said:   # a probe's read that failed is said until it is read again
+                self.errors.pop(p, None)
         return set(panels)
 
     def _failed(self, panels, exc: Exception) -> set[str]:
@@ -2769,6 +2794,8 @@ def states(name: str, snap: dict, view: dict | None = None, search: str = "", tz
     if error and panel is not None:
         data_at = (snap.get("panel_at") or {}).get(name)
         out.append(f"read failed at {when(error['at'], tz)}: {error['error']}; data of {when(data_at, tz)}")
+    elif error and name not in COLUMNS:   # never read: nothing to show but why
+        out.append(f"read failed at {when(error['at'], tz)}: {error['error']}")
     if name in COLUMNS and (panel is not None or error or name not in PROBE_PANELS):
         why = why_empty(name, snap, view, search)
         out += [f"({why})"] if why else []

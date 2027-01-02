@@ -13,7 +13,7 @@ from . import lazyre, paths
 
 # Read whole as a proof: each folder, then in cache/ each entry (a name, or a folder of it)
 FOLDERS = ("public-check", "merge-ready", "reviews/stamps")
-CACHE = ("never.json", "node-clis.txt", "private-text.json", "private-ids.json", "governor.json", "governor-app.json", "sessions-app.json",
+CACHE = ("never.json", "node-clis.txt", "private-text.json", "private-ids.json", "owned-paths.json", "governor.json", "governor-app.json", "sessions-app.json",
          "yaml", "index")
 KEPT = (*FOLDERS, *(f"cache/{name}" for name in CACHE))
 REBUILT = ("cache/yaml", "cache/index")   # their removal only makes the next command compute them again: it passes
@@ -34,7 +34,7 @@ def engine(text: str) -> bool:
 
 _HOMES: dict[str, re.Pattern] = {}
 NAMED = lazyre.compile(r"(?<![\w.-])(?:public-check|merge-ready|reviews[\\/]+stamps)(?![\w-]|\.\w)|"
-                   r"(?<![\w.-])(?:never\.json|node-clis\.txt|private-(?:text|ids)\.json|governor(?:-app)?\.json|sessions-app\.json)", re.I)
+                   r"(?<![\w.-])(?:never\.json|node-clis\.txt|private-(?:text|ids)\.json|owned-paths\.json|governor(?:-app)?\.json|sessions-app\.json)", re.I)
 
 
 def home_rx() -> re.Pattern:

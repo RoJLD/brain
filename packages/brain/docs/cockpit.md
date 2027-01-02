@@ -70,7 +70,8 @@ brain tui --brain ~/team-brain=ada      # its folder, and your id in its members
 ```
 
 The list is kept in `tui.json` (`settings.brains`). One brain is shown at a time, in a process whose environment names that
-brain alone: nothing of one is read for the other, and a brain without its own `projects.yaml` is not opened. Its line says the highest grade `members.yaml` grants you there
+brain alone: nothing of one is read for the other (your digests, forecasts, alerts, runs and audits neither, when a project
+has the same name in both), and a brain without its own `projects.yaml` is not opened. Its line says the highest grade `members.yaml` grants you there
 (`brain access`), or « read only ». No action runs for another brain: the detail shows the exact command, to run from
 a terminal of that brain. The dependency probes its config declares are not run and its projects' plugins are not loaded.
 What you choose or measure there is not kept: « Save this view » only copies its lines. A tenant mounted in your scope tree stays opaque: only a
@@ -108,7 +109,8 @@ packs:
 | The audit | three times `--probe` (15 min) |
 | The digest | when a journal or the written digest changes |
 
-`r` reads everything. A scope picked during a probe, or leaving the cockpit, stops it between two projects. A project whose
-probe fails waits for its next turn, and the others are measured. What the last cockpit measured shows at
+`r` reads everything. A scope picked during a probe, or leaving the cockpit, stops it between two projects. A read that
+fails is said in its own panel, beside what was measured, until it is read again at its next turn (a digest: at the alerts').
+What the last cockpit measured shows at
 once at the next launch, with its age (« kept, 6 days ago ») on the header, the cards and each panel, then is measured again. `brain status` reads the last audit while no commit came, the
 graph, the project's registry entry and the engine are the same and it is under a day old, and says its time; `--fresh` measures it.
