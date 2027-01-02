@@ -55,8 +55,10 @@ or a malformed value is a 400. A repeatable filter is given once per value: `?st
  "source_mtime": "2026-12-08T14:59:12Z", "data": [...]}
 ```
 
-- `generated_at` is when the answer was computed. A kept answer keeps its time.
-- `source_mtime` is the newest modification time of the files the read depends on; null for `/v1/structure`.
+- `generated_at` is when the answer was computed. A kept answer keeps its time, except on `/v1/structure`, where it is
+  the time of the request.
+- `source_mtime` is the newest modification time of the files the read depends on, those of a personal project's stores
+  left out; null for `/v1/structure`.
 - `project` is null for health, projects and `all=1`.
 - `redacted` appears only when the secret scan dropped lines from `data`. Its value is how many.
 
@@ -73,6 +75,7 @@ An error carries the HTTP status and a code:
 | 403 | `forbidden` | a Host or Origin that is not loopback, a `Sec-Fetch-Site` that is neither `same-origin` nor `none` |
 | 403 | `personal_sphere` | a project of the personal sphere, on any path but `/v1/structure` (see below) |
 | 404 | `not_found` | a path outside the list, an unknown project, an unknown node |
+| 404 | `not_here` | `/v1/structure` of a project whose root or one of whose stores is missing on this machine: no partial count is given |
 | 405 | `method_not_allowed` | any method but GET and HEAD (`Allow: GET, HEAD`) |
 | 413 | `payload_too_large` | a request body over 1 MB |
 | 500 | `read_failed`, `internal_error` | a store that does not load (`brain check` says why), a read that broke (the log says why) |
@@ -92,7 +95,8 @@ A reader treats an unknown code by its status.
 - A path, a parameter or a key added is additive and stays v1.
 - A key removed or renamed, or a path whose meaning changes, is `brain-api/v2`, served beside v1 for a transition.
 - `data` follows each command's own `--json` contract: `/v1/queue` carries `brain queue --json` v1. A read the CLI has
-  no `--json` for gets one in the CLI first.
+  no `--json` for gets one in the CLI first. Three paths have no command and carry the server's own document, whose
+  shape is in the schema: `/v1/health`, `/v1/projects` and `/v1/structure`, the last a projection made for the API.
 
 ## Security
 
@@ -118,7 +122,8 @@ and a stale page after a token rotation.
 - **The personal sphere.** A project under the scope tree's sphere `personal` (the engine's default sphere id), with a
   class floor of confidential or stricter, or whose place in the scope tree is unknown, is answered by its structure
   only (`wi-brain-api-personal-structure`): `/v1/structure?project=<id>` gives counts under fixed keys, with no title,
-  text, id or file time, and a failure there never quotes the store. Every other path refuses it (403
+  text, id or file time. Neither a failure nor the server's log quotes the store there (the log counts the lines it
+  leaves out), and its graph is not kept in memory, only its counts. Every other path refuses it (403
   `personal_sphere`), `/v1/projects` shows its id and `personal: true` only, and `all=1` leaves it out. Its nodes also reach another project's graph as foreign nodes, through a cross-store edge: every
   answer drops a row, an edge or a value that names one, and `/v1/items/<id>` answers 404 for one.
   `tests/test_readapi.py` checks that no id or title of such a project's content reaches any answer.

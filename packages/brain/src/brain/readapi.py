@@ -20,10 +20,11 @@ runs in):
 - ``/v1/structure``: a project in numbers only (:func:`structure`), the one read a project of the personal sphere has.
 
 **The envelope**: ``{v: "brain-api/v1", generated_at, project, source_mtime, data}``, ``data`` the command's own
-``--json`` document for the same read (``project`` null for a read of no project or of all of them; ``redacted``, when
-present, the count of lines the secret scan dropped). **An error**: ``{v, error: {status, code, message}}`` with the
-HTTP status. A reader ignores a key it does not know; an endpoint or a key added is additive, a key removed or renamed
-is a ``brain-api/v2`` served beside v1 (schemas/brain-api.schema.json, the contract ``brain-api`` of brain.contracts).
+``--json`` document for the same read, or the server's own for health, projects and structure (``project`` null for a
+read of no project or of all of them; ``redacted``, when present, the count of lines the secret scan dropped). **An
+error**: ``{v, error: {status, code, message}}`` with the HTTP status. A reader ignores a key it does not know; an
+endpoint or a key added is additive, a key removed or renamed is a ``brain-api/v2`` served beside v1
+(schemas/brain-api.schema.json, the contract ``brain-api`` of brain.contracts).
 
 **Security** (spec-brain-frontend §2.2): it binds a loopback address only; a request whose ``Host`` or ``Origin`` is
 not loopback, or whose ``Sec-Fetch-Site`` is neither ``same-origin`` nor ``none``, is refused (403) before anything is
@@ -42,6 +43,7 @@ starts it as its child while the page is served, and ``--parent-pid`` makes it e
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import re
@@ -256,6 +258,30 @@ class Cached:
     hot: list = field(default_factory=list)       # the keys asked, the last first
 
 
+class _Unsaid(io.TextIOBase):
+    """Within: what this thread writes on stderr is counted (``lines``), never shown, since a read's notes name the
+    store and its nodes; the other threads' lines (the request log) still go out."""
+
+    def __init__(self):
+        self.lines, self.thread, self.out = 0, threading.get_ident(), sys.stderr
+
+    def write(self, text: str) -> int:
+        if threading.get_ident() != self.thread:
+            return self.out.write(text)
+        self.lines += text.count("\n")
+        return len(text)
+
+    def flush(self) -> None:
+        self.out.flush()
+
+    def __enter__(self):
+        self.out, sys.stderr = sys.stderr, self
+        return self
+
+    def __exit__(self, *exc) -> None:
+        sys.stderr = self.out
+
+
 class Reader:
     """The reads of brain-api/v1 over the registry of ``root``, each answer kept until its project's files change.
     One read computes at a time (``compute``: the research_graph engine redirects the process's stdout while it runs);
@@ -293,6 +319,11 @@ class Reader:
         foreign node (a cross-store edge) or an alias (FE-3)."""
         return scopes.personal_ids(self.registry(), self.tree())
 
+    def private_stores(self) -> set[Path]:
+        """The stores of the personal sphere's projects: a change there is seen, its time is no other project's."""
+        tree = self.tree()
+        return {s for n, q in self.registry().items() if scopes.personal(tree, n) for s in q.stores}
+
     def default(self) -> str:
         from . import resume
         p = resume.project_for(self.root)
@@ -323,13 +354,16 @@ class Reader:
     def refresh(self, name: str, p) -> Cached:
         """The project's state, its answers dropped when a watched file changed (or the day did: a rank ages)."""
         others, extra = self.inputs()
-        files = watched(p, [s for s in others if s not in p.stores], extra)
+        others = [s for s in others if s not in p.stores]
+        files = watched(p, others, extra)
         sig = tuple(files)
+        private = self.private_stores()
+        hidden = tuple(str(s) + os.sep for s in others if s in private)
         today = date.today()
         with self.state_lock:
             c = self.cache.get(name)
             if c is None or c.sig != sig or today != self.day:
-                newest = max((f[2] for f in files), default=None)
+                newest = max((f[2] for f in files if not f[0].startswith(hidden)), default=None)
                 c = self.cache[name] = Cached(sig=sig, newest=None if newest is None else newest / 1e9,
                                               hot=c.hot if c is not None else [])
             if today != self.day:
@@ -358,8 +392,10 @@ class Reader:
         p = self.project(got, endpoint)
         c = self.refresh(p.name, p)
         key = (endpoint, nid, tuple(sorted((k, tuple(v)) for k, v in got.items() if k != "project")))
-        return 200, self._kept_or_made(p.name, key, [(p.name, p, c)],
-                                       lambda: self._one(endpoint, nid, got, p, c))
+        body = self._kept_or_made(p.name, key, [(p.name, p, c)], lambda: self._one(endpoint, nid, got, p, c))
+        if endpoint == STRUCTURE:   # kept as its counts alone, stamped when asked: the time of a change is not said
+            body = _dump(envelope(json.loads(body), p.name, None))
+        return 200, body
 
     def _kept_or_made(self, owner: str, key, states, make) -> bytes:
         with self.state_lock:
@@ -407,14 +443,23 @@ class Reader:
         from . import decisions, queue, reads
         stores = [s for s in p.stores if (s / "schema.yaml").is_file()]
         if endpoint == STRUCTURE:
+            if not p.root.is_dir() or len(stores) < len(p.stores):   # a part of it read as the whole would be a lie
+                raise ApiError(404, f"{p.name} is not on this machine in full (its root or one of its stores is "
+                                    "missing): no count is given", "not_here")
+            memo = {} if scopes.personal(self.tree(), p.name) else c.memo   # the graph of a personal one is not kept
+            said, failed = _Unsaid(), ""
             try:
-                with reads.memoized(c.memo):
+                with said, reads.memoized(memo):
                     data = structure(p, stores)
             except Exception as exc:   # noqa: BLE001 - its text may quote the store: its type alone is said
-                print(f"brain serve: {STRUCTURE} of {p.name}: {type(exc).__name__}", file=sys.stderr)
+                failed = type(exc).__name__
+            if failed or said.lines:
+                print(f"brain serve: {STRUCTURE} of {p.name}: {failed or 'read'}, {said.lines} line(s) unsaid (brain "
+                      "check, run in it, says them)", file=sys.stderr)
+            if failed:
                 raise ApiError(500, f"the structure of {p.name} could not be read (brain check, run in it, says why)",
-                               "read_failed") from None
-            return _dump(envelope(data, p.name, None))   # no time of its files either: counts alone
+                               "read_failed")
+            return _dump(data)
         private = self.private_ids()
         if endpoint == "/v1/items/{id}" and nid in private:
             raise ApiError(404, f"no such node in {p.name}")
@@ -455,12 +500,13 @@ class Reader:
                 with self.state_lock:
                     self.cache.pop(name, None)
                 continue
-            if scopes.personal(tree, name):   # maybe moved into the sphere since: of its answers, its counts alone stay
+            if scopes.personal(tree, name):   # maybe moved into the sphere since: its counts alone stay
                 with self.state_lock:
                     kept = self.cache.get(name)
                     if kept is not None:
                         kept.answers = {k: v for k, v in kept.answers.items() if k[0] == STRUCTURE}
                         kept.hot = [k for k in kept.hot if k[0] == STRUCTURE]
+                        kept.memo = {}
             with self.state_lock:
                 before = self.cache[name].sig if name in self.cache else None
             c = self.refresh(name, p)
