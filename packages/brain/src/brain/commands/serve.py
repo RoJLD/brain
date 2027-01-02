@@ -12,13 +12,13 @@ USAGE_ORDER = 409   # its usage lines' place in brain --help's epilog, after bra
 USAGE = f"""\
   brain serve [--host H] [--port N] [--watch S] [--parent-pid PID]   the brain's read API, in the foreground
                                   (brain.readapi, {readapi.API}): GET /v1/health, /v1/projects, /v1/items,
-                                  /v1/items/<id>, /v1/queue, /v1/decisions/pending, each ?project=<id> (default: the
-                                  project it runs in), as JSON in an envelope; each project's graph loaded once and its
+                                  /v1/items/<id>, /v1/queue, /v1/decisions/pending, /v1/structure, each ?project=<id>
+                                  (default: the project it runs in), as JSON in an envelope; each project's graph loaded once and its
                                   answers kept until its files change (looked at every S seconds, default
                                   {readapi.WATCH_S:g}); a loopback address only (default 127.0.0.1:{readapi.DEFAULT_PORT}; 0: any free
                                   port), the machine's token on every path but /v1/health (brain ipc token), a
                                   foreign Host, Origin or Sec-Fetch-Site refused, no CORS, read only; the personal
-                                  sphere's projects refused; one JSON line {{v, url, pid}} on stdout once bound;
+                                  sphere's projects answered on /v1/structure alone, in counts; one JSON line {{v, url, pid}} on stdout once bound;
                                   --parent-pid: exit when that process does (the hub page's bridge starts it as its
                                   child); starts no service
 """

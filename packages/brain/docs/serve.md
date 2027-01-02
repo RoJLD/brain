@@ -44,6 +44,7 @@ or a malformed value is a 400. A repeatable filter is given once per value: `?st
 | `/v1/items/<id>` | `brain item show --json`, `history` null (git is not read); the id is one step of the path: its slashes percent-encoded (`doc%3Aapp%3Adocs%2Fguide.md`), a `%` as `%25` | `project` |
 | `/v1/queue` | `brain queue --json` v1 without the transcripts' denied calls (`--no-transcripts`) | `project`; `all=1`: every project's documents, as `--all` |
 | `/v1/decisions/pending` | `brain decision pending --json` | `project`; `all=1`: every project's |
+| `/v1/structure` | `{items: {todo, doing, blocked, done, dropped, other}, milestones: {total, reached}, decisions: {waiting}}`: the project in counts. `other` counts the items of a status this engine does not know; `waiting` is null when a store's pending list could not be read | `project` |
 
 `all=1` reads every registered project outside the personal sphere whose root exists on this machine.
 
@@ -55,7 +56,7 @@ or a malformed value is a 400. A repeatable filter is given once per value: `?st
 ```
 
 - `generated_at` is when the answer was computed. A kept answer keeps its time.
-- `source_mtime` is the newest modification time of the files the read depends on.
+- `source_mtime` is the newest modification time of the files the read depends on; null for `/v1/structure`.
 - `project` is null for health, projects and `all=1`.
 - `redacted` appears only when the secret scan dropped lines from `data`. Its value is how many.
 
@@ -70,7 +71,7 @@ An error carries the HTTP status and a code:
 | 400 | `bad_request` | an unknown parameter, a bad value, a query over 2000 characters, no default project |
 | 401 | `unauthorized` | no token, or not the machine's (`WWW-Authenticate: Bearer`) |
 | 403 | `forbidden` | a Host or Origin that is not loopback, a `Sec-Fetch-Site` that is neither `same-origin` nor `none` |
-| 403 | `personal_sphere` | a project of the personal sphere (see below) |
+| 403 | `personal_sphere` | a project of the personal sphere, on any path but `/v1/structure` (see below) |
 | 404 | `not_found` | a path outside the list, an unknown project, an unknown node |
 | 405 | `method_not_allowed` | any method but GET and HEAD (`Allow: GET, HEAD`) |
 | 413 | `payload_too_large` | a request body over 1 MB |
@@ -115,10 +116,10 @@ and a stale page after a token rotation.
 - **Secret scan.** Every answer passes `brain.secretscan`: a line with a key's shape is dropped and counted in
   `redacted`. No secret is an endpoint: the vault, the keystore and config.json's secrets are not served.
 - **The personal sphere.** A project under the scope tree's sphere `personal` (the engine's default sphere id), with a
-  class floor of confidential or stricter, or whose place in the scope tree is unknown, is refused (403
-  `personal_sphere`). Its structure view (counts of items by status, milestones reached, decisions waiting; no title,
-  text or id) is a later slice (`wi-brain-api-personal-structure`). Until then `/v1/projects` shows its id and `personal: true` only, and `all=1`
-  leaves it out. Its nodes also reach another project's graph as foreign nodes, through a cross-store edge: every
+  class floor of confidential or stricter, or whose place in the scope tree is unknown, is answered by its structure
+  only (`wi-brain-api-personal-structure`): `/v1/structure?project=<id>` gives counts under fixed keys, with no title,
+  text, id or file time, and a failure there never quotes the store. Every other path refuses it (403
+  `personal_sphere`), `/v1/projects` shows its id and `personal: true` only, and `all=1` leaves it out. Its nodes also reach another project's graph as foreign nodes, through a cross-store edge: every
   answer drops a row, an edge or a value that names one, and `/v1/items/<id>` answers 404 for one.
   `tests/test_readapi.py` checks that no id or title of such a project's content reaches any answer.
 

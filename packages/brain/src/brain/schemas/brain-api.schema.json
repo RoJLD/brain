@@ -9,8 +9,8 @@
     "v": {"enum": ["brain-api/v1"], "description": "The contract's id."},
     "generated_at": {"type": "string", "format": "date-time", "description": "When the answer was computed (UTC); a kept answer keeps its time."},
     "project": {"type": ["string", "null"], "description": "The registry id the read is of; null for a read of no project (health, projects) or of every one (all=1)."},
-    "source_mtime": {"type": ["string", "null"], "format": "date-time", "description": "The newest modification time of the files the read depends on (UTC); null when it reads no project's files."},
-    "data": {"description": "The read itself: the command's own --json document (brain items, item show, queue, decision pending), or the server's for health and projects."},
+    "source_mtime": {"type": ["string", "null"], "format": "date-time", "description": "The newest modification time of the files the read depends on (UTC); null when it reads no project's files, and for /v1/structure."},
+    "data": {"description": "The read itself: the command's own --json document (brain items, item show, queue, decision pending), or the server's for health, projects and structure."},
     "redacted": {"type": "integer", "minimum": 1, "description": "Present only when the secret scan dropped lines from data: how many."},
     "error": {
       "type": "object",
@@ -29,7 +29,7 @@
   "$defs": {
     "paths": {
       "description": "The paths of brain-api/v1, each answered to GET and HEAD; {id} is a node id (no slash). Every path but /v1/health needs the machine's token.",
-      "enum": ["/v1/health", "/v1/projects", "/v1/items", "/v1/items/{id}", "/v1/queue", "/v1/decisions/pending"]
+      "enum": ["/v1/health", "/v1/projects", "/v1/items", "/v1/items/{id}", "/v1/queue", "/v1/decisions/pending", "/v1/structure"]
     },
     "envelope": {
       "description": "An answer with status 200.",
@@ -61,6 +61,34 @@
               "title": {"type": "string"},
               "personal": {"type": "boolean"}
             }
+          }
+        }
+      }
+    },
+    "structure": {
+      "description": "data of /v1/structure: one project in counts, the only read a project of the personal sphere has; no title, text or id.",
+      "type": "object",
+      "required": ["items", "milestones", "decisions"],
+      "properties": {
+        "items": {
+          "type": "object",
+          "description": "The project's work items by status; other: those of a status this engine does not know.",
+          "required": ["todo", "doing", "blocked", "done", "dropped", "other"],
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        },
+        "milestones": {
+          "type": "object",
+          "required": ["total", "reached"],
+          "properties": {
+            "total": {"type": "integer", "minimum": 0},
+            "reached": {"type": "integer", "minimum": 0}
+          }
+        },
+        "decisions": {
+          "type": "object",
+          "required": ["waiting"],
+          "properties": {
+            "waiting": {"type": ["integer", "null"], "minimum": 0, "description": "Waiting on the owner; null when a store's pending list could not be read."}
           }
         }
       }

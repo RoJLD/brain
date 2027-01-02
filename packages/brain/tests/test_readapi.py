@@ -1,7 +1,7 @@
 """brain.readapi, ``brain serve``: the brain's resident read API on loopback, brain-api/v1 (wi-brain-api-serve,
 spec-brain-frontend §2): its answers are the commands' own --json documents in an envelope, its checks refuse a
 foreign Host, Origin or Sec-Fetch-Site, a missing token and any method but GET and HEAD, the personal sphere is
-refused and never leaks, and each project's graph is loaded once and read again when its files change."""
+answered in counts only and never leaks, and each project's graph is loaded once and read again when its files change."""
 
 import http.client
 import io
@@ -240,7 +240,7 @@ def test_every_answer_passes_the_secret_scan(httpd, store):
     _valid(doc)
 
 
-# --- the personal sphere (FE-3: structure only, refused until its view lands) -----------------------------------------
+# --- the personal sphere (FE-3: its structure only) -------------------------------------------------------------------
 
 def test_a_project_of_the_personal_sphere_or_a_confidential_floor_is_refused(httpd):
     for project in ("life", "vault"):
@@ -256,7 +256,7 @@ def test_nothing_of_the_personal_sphere_crosses_the_api(httpd):
     bodies = []
     for path in ("/v1/health", "/v1/projects", "/v1/items", "/v1/items?all=1", "/v1/queue", "/v1/queue?all=1",
                  "/v1/decisions/pending", "/v1/decisions/pending?all=1", "/v1/items?project=life",
-                 f"/v1/items/{LIFE_ITEM}?project=life", f"/v1/items/{LIFE_ITEM}"):
+                 f"/v1/items/{LIFE_ITEM}?project=life", f"/v1/items/{LIFE_ITEM}", "/v1/structure?project=life"):
         status, doc, _ = _get(httpd, path)
         bodies.append(json.dumps(doc))
     text = "\n".join(bodies)
@@ -268,6 +268,81 @@ def test_nothing_of_the_personal_sphere_crosses_the_api(httpd):
     queue_all = _get(httpd, "/v1/queue?all=1")[1]
     assert queue_all["project"] is None and [d["project"] for d in queue_all["data"]] == ["alpha"]
     assert [d["project"] for d in _get(httpd, "/v1/decisions/pending?all=1")[1]["data"]] == ["alpha"]
+
+
+LIFE_NODES = f"""
+- {{id: {LIFE_ITEM}, type: WorkItem, status: todo, title: "{LIFE_TITLE}"}}
+- {{id: wi-life-b, type: WorkItem, status: todo, title: "Call the doctor"}}
+- {{id: wi-life-c, type: WorkItem, status: done, title: "Sell the car"}}
+- {{id: wi-life-d, type: WorkItem, status: wedding, title: "Book the hall"}}
+- {{id: ms-life-a, type: Milestone, status: reached, title: "Moved house"}}
+- {{id: ms-life-b, type: Milestone, status: pending, title: "Retired"}}
+"""
+
+
+@pytest.fixture
+def life(brain, monkeypatch):
+    """The personal project with items, milestones and a status of its own, and one question that waits."""
+    store = brain.parent / "life" / "notes" / "graph"
+    (store / "nodes" / "work.yaml").write_text(LIFE_NODES, encoding="utf-8")
+    f = store / "schema.yaml"   # a status of its own
+    f.write_text(f.read_text(encoding="utf-8").replace("statuses: [", "statuses: [wedding, ")
+                 .replace("WorkItem: [", "WorkItem: [wedding, "), encoding="utf-8")
+    pending = {"open_questions": [{"id": "wi-life-b", "question": "Which doctor?"}]}
+    monkeypatch.setattr(graph, "research_graph_json", lambda *a: dict(pending))
+    return store
+
+
+def _numbers(doc):
+    """Every leaf of a structure is a count, or None."""
+    leaves = [v for part in doc.values() for v in part.values()]
+    return all(v is None or type(v) is int for v in leaves)
+
+
+def test_a_personal_project_is_answered_in_counts_only(life, httpd):
+    status, doc, _ = _get(httpd, "/v1/structure?project=life")
+    _valid(doc)
+    assert status == 200 and doc["project"] == "life" and doc["source_mtime"] is None
+    assert doc["data"] == {"items": {"todo": 2, "doing": 0, "blocked": 0, "done": 1, "dropped": 0, "other": 1},
+                           "milestones": {"total": 2, "reached": 1}, "decisions": {"waiting": 1}}
+    shape = schema.load("brain-api")["$defs"]["structure"]["properties"]
+    assert set(doc["data"]) == set(shape) and set(doc["data"]["items"]) == set(shape["items"]["required"])
+    text = json.dumps(doc)
+    assert not [w for w in ("wi-", "ms-", "wedding", "doctor", "car", "hall", "house", LIFE_TITLE) if w in text]
+
+
+def test_a_project_outside_the_sphere_has_a_structure_too(httpd):
+    status, doc, _ = _get(httpd, "/v1/structure")
+    _valid(doc)
+    assert status == 200 and doc["project"] == "alpha" and _numbers(doc["data"])
+    rows = _get(httpd, "/v1/items?all=1")[1]["data"]
+    assert sum(doc["data"]["items"].values()) == len(rows) > 0
+    assert doc["data"]["decisions"]["waiting"] is None   # the store's pending list did not run: not a zero
+
+
+def test_a_structure_that_cannot_be_read_never_quotes_the_store(life, httpd):
+    (life / "nodes" / "work.yaml").write_text(
+        f"- {{id: {LIFE_ITEM}, type: WorkItem, status: nowhere, title: \"{LIFE_TITLE}\"}}\n", encoding="utf-8")
+    status, doc, _ = _get(httpd, "/v1/structure?project=life")
+    assert status == 500 and doc["error"]["code"] == "read_failed"
+    assert LIFE_ITEM not in json.dumps(doc) and "nowhere" not in json.dumps(doc) and "graph" not in json.dumps(doc)
+
+
+def test_the_watch_keeps_a_personal_projects_counts_and_nothing_else(life, httpd, brain):
+    """A project moved into the sphere while it is served: its rows leave the server's memory, its counts stay live."""
+    _get(httpd, "/v1/items")
+    _get(httpd, "/v1/structure")
+    f = brain / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("{root: .,", "{root: ., parent: personal,"), encoding="utf-8")
+    httpd.reader.watch_once()
+    cached = httpd.reader.cache["alpha"]
+    assert {k[0] for k in [*cached.answers, *cached.hot]} == {readapi.STRUCTURE}
+    assert _get(httpd, "/v1/items")[0] == 403 and _get(httpd, "/v1/structure")[0] == 200
+    before = _get(httpd, "/v1/structure?project=life")[1]["data"]["items"]["todo"]
+    with open(life / "nodes" / "work.yaml", "a", encoding="utf-8") as fh:
+        fh.write("- {id: wi-life-e, type: WorkItem, status: todo, title: Another}\n")
+    assert httpd.reader.watch_once() >= 1
+    assert _get(httpd, "/v1/structure?project=life")[1]["data"]["items"]["todo"] == before + 1
 
 
 def _to_owner(root, *headers) -> None:

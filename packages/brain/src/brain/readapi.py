@@ -16,7 +16,8 @@ runs in):
 - ``/v1/items/<id>``: ``brain item show --json`` without the history (git is not read);
 - ``/v1/queue``: ``brain queue --json`` v1 without the transcripts' denied calls (``--no-transcripts``); ``all=1``:
   every project's, as ``--all``;
-- ``/v1/decisions/pending``: ``brain decision pending --json``; ``all=1``: every project's.
+- ``/v1/decisions/pending``: ``brain decision pending --json``; ``all=1``: every project's;
+- ``/v1/structure``: a project in numbers only (:func:`structure`), the one read a project of the personal sphere has.
 
 **The envelope**: ``{v: "brain-api/v1", generated_at, project, source_mtime, data}``, ``data`` the command's own
 ``--json`` document for the same read (``project`` null for a read of no project or of all of them; ``redacted``, when
@@ -30,7 +31,7 @@ read; any method but GET and HEAD answers 405; every path but ``/v1/health`` nee
 (``Authorization: Bearer``, brain.ipcauth; the file read on each request, so a rotation revokes at once; 401); a path
 outside :data:`PATHS` 404, an unknown or malformed parameter 400; a project id is looked up in the registry, never used
 as a path; a project of the personal sphere (under the scope tree's sphere ``personal``, or with a class floor of
-confidential or stricter) is refused (403) until its structure view lands; no CORS header; a request body over 1 MB
+confidential or stricter) is refused (403) everywhere but on ``/v1/structure``, which answers counts; no CORS header; a request body over 1 MB
 413; a connection silent for 30 s closed; every answer through the secret scan (brain.secretscan). No secret is an
 endpoint.
 
@@ -64,7 +65,9 @@ WATCH_S = 2.0                  # seconds between two looks at the watched files 
 HOT_MAX = 32                   # answers read again after a change, before anyone asks (the last ones asked)
 ANSWERS_MAX = 64               # answers kept per project (the oldest dropped first): a search box asks many
 FETCH_SITES = ("same-origin", "none")
-PATHS = ("/v1/health", "/v1/projects", "/v1/items", "/v1/items/{id}", "/v1/queue", "/v1/decisions/pending")
+STRUCTURE = "/v1/structure"    # the one path a project of the personal sphere is answered on
+PATHS = ("/v1/health", "/v1/projects", "/v1/items", "/v1/items/{id}", "/v1/queue", "/v1/decisions/pending",
+         STRUCTURE)
 ERROR_CODES = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
                405: "method_not_allowed", 413: "payload_too_large", 500: "internal_error"}
 
@@ -81,7 +84,7 @@ ITEM_FILTERS = {"status": True, "priority": True, "prop": True, "text": False, "
                 "wave": False, "repo": False, "all": False, "limit": False}
 PARAMS = {"/v1/health": set(), "/v1/projects": set(), "/v1/items": {"project", *ITEM_FILTERS},
           "/v1/items/{id}": {"project"}, "/v1/queue": {"project", "all"},
-          "/v1/decisions/pending": {"project", "all"}}
+          "/v1/decisions/pending": {"project", "all"}, STRUCTURE: {"project"}}
 
 
 class ApiError(Exception):
@@ -295,9 +298,9 @@ class Reader:
         p = resume.project_for(self.root)
         return p.name if p.registered else ""
 
-    def project(self, got: dict):
+    def project(self, got: dict, endpoint: str = ""):
         """The project a request names (its ``project``, else the server's own), checked against the registry and the
-        personal sphere."""
+        personal sphere, whose projects :data:`STRUCTURE` alone answers."""
         name = (got.get("project") or [""])[0].strip() or self.default()
         if not name:
             raise ApiError(400, "project is required: this server runs in no registered project")
@@ -306,9 +309,9 @@ class Reader:
         reg = self.registry()
         if name not in reg:
             raise ApiError(404, f"no project {name} in the registry")
-        if scopes.personal(self.tree(), name):
-            raise ApiError(403, f"{name} belongs to the personal sphere: brain serve answers it by its structure only, "
-                                "which this engine does not serve yet", "personal_sphere")
+        if endpoint != STRUCTURE and scopes.personal(self.tree(), name):
+            raise ApiError(403, f"{name} belongs to the personal sphere: brain serve answers it by its structure only "
+                                f"({STRUCTURE}?project={name})", "personal_sphere")
         return reg[name]
 
     def shared(self) -> list:
@@ -352,7 +355,7 @@ class Reader:
             states = [(p.name, p, self.refresh(p.name, p)) for p in targets]
             key = (endpoint, "all")
             return 200, self._kept_or_made("*", key, states, lambda: self._all(endpoint, targets, states))
-        p = self.project(got)
+        p = self.project(got, endpoint)
         c = self.refresh(p.name, p)
         key = (endpoint, nid, tuple(sorted((k, tuple(v)) for k, v in got.items() if k != "project")))
         return 200, self._kept_or_made(p.name, key, [(p.name, p, c)],
@@ -403,6 +406,15 @@ class Reader:
     def _one(self, endpoint: str, nid: str, got: dict, p, c: Cached) -> bytes:
         from . import decisions, queue, reads
         stores = [s for s in p.stores if (s / "schema.yaml").is_file()]
+        if endpoint == STRUCTURE:
+            try:
+                with reads.memoized(c.memo):
+                    data = structure(p, stores)
+            except Exception as exc:   # noqa: BLE001 - its text may quote the store: its type alone is said
+                print(f"brain serve: {STRUCTURE} of {p.name}: {type(exc).__name__}", file=sys.stderr)
+                raise ApiError(500, f"the structure of {p.name} could not be read (brain check, run in it, says why)",
+                               "read_failed") from None
+            return _dump(envelope(data, p.name, None))   # no time of its files either: counts alone
         private = self.private_ids()
         if endpoint == "/v1/items/{id}" and nid in private:
             raise ApiError(404, f"no such node in {p.name}")
@@ -439,10 +451,16 @@ class Reader:
             return made
         for name in names:
             p = reg.get(name)
-            if p is None or scopes.personal(tree, name):   # gone from the registry, or moved into the personal sphere
+            if p is None:   # gone from the registry
                 with self.state_lock:
                     self.cache.pop(name, None)
                 continue
+            if scopes.personal(tree, name):   # maybe moved into the sphere since: of its answers, its counts alone stay
+                with self.state_lock:
+                    kept = self.cache.get(name)
+                    if kept is not None:
+                        kept.answers = {k: v for k, v in kept.answers.items() if k[0] == STRUCTURE}
+                        kept.hot = [k for k in kept.hot if k[0] == STRUCTURE]
             with self.state_lock:
                 before = self.cache[name].sig if name in self.cache else None
             c = self.refresh(name, p)
@@ -485,6 +503,26 @@ def _item(p, stores: list[Path], nid: str, private: set[str]) -> dict:
     if detail.get("id") in private:
         raise ApiError(404, f"no such node in {p.name}")
     return {**detail, "history": None}
+
+
+def structure(p, stores: list[Path]) -> dict:
+    """A project in numbers (FE-3): its own items by status, its milestones and how many are reached, the decisions
+    that wait on the owner (None when a store's could not be read). The keys are fixed and every value is a count: a
+    status this engine does not know is counted as ``other``, its name unsaid, and so no title, text or id is here."""
+    from . import decisions, reads
+    items, milestones = {}, {}   # id -> status: an item two stores hold counts once
+    for store in stores:
+        for r in reads.items(p.root, store, every=True, types=("WorkItem", "Milestone")):
+            if not r.get("store"):   # a foreign node is another project's
+                (milestones if r.get("type") == "Milestone" else items).setdefault(r["id"], r.get("status"))
+    counts = dict.fromkeys((*STATUSES, "other"), 0)
+    for status in items.values():
+        counts[status if status in STATUSES else "other"] += 1
+    pending = decisions.pending(p, decisions.KINDS)
+    known = not any("error" in s for s in pending["stores"])
+    return {"items": counts,
+            "milestones": {"total": len(milestones), "reached": sum(s == "reached" for s in milestones.values())},
+            "decisions": {"waiting": pending["waiting_on_owner"] if known else None}}
 
 
 def _dump(obj) -> bytes:
