@@ -230,10 +230,34 @@ def _edges(lid: str, etype: str, targets: list[str] | None, skip: set[str] = fro
     return [{"from": lid, "to": t, "type": etype} for t in dict.fromkeys(targets or []) if t and t not in skip]
 
 
+def _carriers(reg: Registry, lid: str) -> list[dict]:
+    """What carries a lesson's fix: the nodes it led_to, an idea that became something else (promoted, superseded) read
+    through its promoted_to, to the end of the chain."""
+    out, seen, stack = [], set(), reg.out(lid, LED)[::-1]
+    while stack:
+        nid = stack.pop()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        became = reg.out(nid, "promoted_to") if (reg.nodes.get(nid) or {}).get("type") == "Idea" else []
+        if became:
+            stack += became[::-1]
+        else:
+            out.append(reg.nodes.get(nid) or {"id": nid})
+    return out
+
+
+def _carries(node: dict) -> bool:
+    """Whether a node of :func:`_carriers` still has the fix to bring: an idea open or thought through (one put away,
+    given up or decided with nothing to show for it brings none), any other node until it is done or dropped."""
+    if node.get("type") == "Idea":
+        return node.get("status") in ("open", "active")
+    return node.get("status") not in ("done", "dropped")
+
+
 def _fixed(reg: Registry, node: dict) -> bool:
-    """Enforced or resolved, or an item it led_to is done: one more occurrence is a regression."""
-    return node.get("status") in FIXED or any((reg.nodes.get(t) or {}).get("status") == "done"
-                                              for t in reg.out(node["id"], LED))
+    """Enforced or resolved, or what it led_to is done: one more occurrence is a regression."""
+    return node.get("status") in FIXED or any(x.get("status") == "done" for x in _carriers(reg, node["id"]))
 
 
 def _seen_again(reg: Registry, lid: str, where: bool) -> dict:
@@ -375,8 +399,7 @@ def _maybe_propose(store: Path, lid: str, today: str, force: bool = False,
     node = reg.nodes[lid]
     if node.get("status") == "archived":
         return None
-    led = [t for t in reg.out(lid, LED) if (reg.nodes.get(t) or {}).get("status") not in ("done", "dropped")]
-    if led:
+    if any(_carries(x) for x in _carriers(reg, lid)):
         return None
     if not force and (seen_of(node) < threshold(node) or _fixed(reg, node)):
         return None  # not recurring yet, or fixed: enforced, resolved or its led_to item done
@@ -415,7 +438,7 @@ def rows(store: Path) -> list[dict]:
                 **_evidence(_props(reg.nodes.get(t) or {})),
                 "done": str(_props(reg.nodes.get(t) or {}).get("done", ""))[:10]} for t in reg.out(n["id"], LED)]
         settled = str(p.get("settled") or "") if n.get("status") != "archived" else ""  # archived is no fix
-        fixed_on = max([x["done"] for x in led if x["done"]] + [settled])
+        fixed_on = max([str(_props(x).get("done", ""))[:10] for x in _carriers(reg, n["id"])] + [settled])
         last = str(p.get("last_seen") or p.get("learned") or "")
         again = str(p.get("last_seen") or "")  # a sighting after the first one (brain lesson seen)
         out.append({"id": n["id"], "status": n.get("status", ""), "title": " ".join(str(n.get("title", "")).split()),
@@ -936,12 +959,12 @@ def is_command(code: str) -> bool:
 def lint_lessons(store: Path) -> list[dict]:
     """The open or regressed lessons nothing enforces: a guard candidate when their check names a command (inline
     code a shell runs: git, gh, brain, pytest...), else a prose lesson to justify (props.why_not_script)."""
-    out = []
+    out, reg = [], Registry.load(store)
     for r in rows(store):
         if r["status"] not in ("open", "regressed") or r["enforced_by"]:
             continue
         cmds = [c for c in lint._CODE.findall(r["check"]) if is_command(c)]
-        pending = [x["id"] for x in r["led_to"] if x["status"] not in ("done", "dropped")]
+        pending = [x["id"] for x in _carriers(reg, r["id"]) if _carries(x)]
         if cmds:
             out.append({"lesson": r["id"], "kind": "guard", "command": cmds[0], "fix": pending,
                         "say": f"its check is a command (`{cmds[0]}`): a test, a hook or brain check can run it"

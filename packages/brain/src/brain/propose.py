@@ -149,7 +149,7 @@ def _prereqs(plan: waves.Plan, pls: dict[str, placement.Placement], i: str) -> l
     chain cap), then the open items its placement is ``after`` (True: an earlier wave, « after those items' waves »).
     A standing item is a batch in every wave: never a prerequisite to wait on."""
     p = pls.get(i)
-    after = [d for d in (p.after if p else ()) if plan.status(d) not in waves.SATISFIED and not _standing(plan, d)]
+    after = [d for d in (p.after if p else ()) if not plan.met(d) and not _standing(plan, d)]
     return ([(d, False) for d in plan.blockers(i) if d not in after and not _standing(plan, d)]
             + [(d, True) for d in dict.fromkeys(after)])
 

@@ -14,6 +14,10 @@ from .schema import Schema, load_schema
 
 LEFT_OUT = "left_out"   # graph.graph[LEFT_OUT]: the edges load_lenient left out, each said in one line
 LEFT_OUT_SHOWN = 3
+# the generated edges that do not take a node pair's one edge (the ideas layer's overlaps, written by a triage): any other
+# edge of the pair is the one the DiGraph holds, whatever the order of the files; graph.graph[BESIDE] holds them all
+BESIDE = "beside"
+BESIDE_EDGES = frozenset({"overlaps"})
 
 
 class ValidationError(Exception):
@@ -109,8 +113,13 @@ def _add_edges(g: nx.DiGraph, raw_edges: list, schema: Schema, seen: set[str], f
         if premises.is_premise(et):   # kept in the table; in the DiGraph only when its pair is free
             premises.record(g, s, d, et, re_.get("props", {}))
             continue
-        if g.has_edge(s, d) and premises.is_premise(g.edges[s, d]["type"]):
-            g.add_edge(s, d, type=et, props=re_.get("props", {}))   # the premise stays in its table
+        if et in BESIDE_EDGES:
+            g.graph.setdefault(BESIDE, []).append({"from": s, "to": d, "type": et, "props": re_.get("props", {})})
+            if not g.has_edge(s, d):
+                g.add_edge(s, d, type=et, props=re_.get("props", {}))
+            continue
+        if g.has_edge(s, d) and (premises.is_premise(g.edges[s, d]["type"]) or g.edges[s, d]["type"] in BESIDE_EDGES):
+            g.add_edge(s, d, type=et, props=re_.get("props", {}))   # the other stays in its table
             continue
         if g.has_edge(s, d):
             # A DiGraph keeps one edge per node pair: the later edge replaces the earlier one.

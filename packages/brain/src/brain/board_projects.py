@@ -201,7 +201,7 @@ def portfolio_row(cp, p) -> dict:
 
 def _settled(st: resume.Store, nid: str) -> bool:
     from . import chain
-    return not chain.unmet([nid], st.status)
+    return not chain.unmet([nid], st.status, st.type)
 
 
 def read_portfolio(cp) -> dict:

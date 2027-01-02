@@ -26,6 +26,7 @@ from .validate import (
     decision_logs,
     edge_prop_errors,
     endpoint_errors,
+    stranded_prerequisites,
     unchecked_anchors,
 )
 
@@ -420,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += endpoint_errors(graph, schema) + edge_prop_errors(graph, schema)
         problems += premises.problems(graph, schema) + aliases.problems(graph)
         advisories = check_consistency(graph) + orphan_code_refs(graph) + unchecked_anchors(graph, repos)
-        advisories += premises.advisories(graph)
+        advisories += premises.advisories(graph) + stranded_prerequisites(graph)
         views = kanban_stale(graph, args.repo_root, args.views) + roadmap_stale(graph, args.repo_root, args.views)
         for adv in advisories + views:
             print(f"advisory: {adv}")
@@ -530,6 +531,7 @@ def _layer_lines(la) -> list[str]:
     out = _layer_head(la)
     out += [f"  {t}: {why}" + (f" [{', '.join(la.status_by_type[t])}]" if t in la.status_by_type else "")
             + (f" (since v{la.since[t]})" if t in la.since else "") for t, why in la.node_types.items()]
+    out += [f"  {t} {s}: since v{v}" for t, said in la.status_since.items() for s, v in said.items()]
     out += [f"  -{et}-> " + ("; ".join(f"{layers.flow(p['from'])} -> {layers.flow(p['to'])}" for p in pairs)
                              or "not checked") for et, pairs in la.edges.items()]
     out += [f"  {et} props: {layers.flow(rules)}" for et, rules in la.edge_props.items()]
