@@ -2,9 +2,11 @@
 # packages/brain/pyproject.toml by installer/deps_lock.py --refresh: never edited by hand.
 networkx>=3.2
 psutil>=5.9
+pyte>=0.8
 pytest>=8
 pytest-cov>=5
 pytest-xdist>=3.5
+pywinpty>=2; os_name == 'nt'
 pyyaml>=6
 ruff
 setuptools>=77

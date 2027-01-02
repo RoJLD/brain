@@ -87,6 +87,7 @@ def relative_transcript(path: str | Path) -> str:
         return p.name
 
 
+SHOWN = "BRAIN_TUI_NEXT"   # set in the cockpit of another brain (brain.cockpitroots)
 PERSONAL = "personal.json"   # <BRAIN_HOME>/personal.json: {"root": <the personal brain's main checkout>}
 
 
@@ -109,6 +110,11 @@ def pointer_root() -> Path | None:
     return p if p.is_absolute() else brain_home() / p
 
 
+def other_brain() -> str:
+    """The brain this process shows instead of the owner's own (brain.cockpitroots), '' when it is the owner's."""
+    return os.environ.get("BRAIN_PERSONAL", "") if os.environ.get(SHOWN) else ""
+
+
 def personal_root() -> Path | None:
     """The personal brain this machine runs: ``$BRAIN_PERSONAL``, else the pointer <BRAIN_HOME>/personal.json, else
     None."""
@@ -120,10 +126,11 @@ def bases(root: str | Path | None = None) -> list[Path]:
     """Where the personal brain's files (config.json, projects.yaml, permissions.yaml) are looked for, in order:
     ``$CLAUDE_BRAIN_DIR``, ``$BRAIN_PERSONAL``, the repo acted on (``root``: a worktree of the personal brain reads its
     own files), the pointer <BRAIN_HOME>/personal.json, then, for an install from a checkout of a personal brain that
-    still holds the engine, the checkout that holds this package and the clone installed editable."""
+    still holds the engine, the checkout that holds this package and the clone installed editable. While another brain
+    is shown, that brain alone: what it lacks is not read from the owner's."""
     out: list[Path] = []
-    for base in (os.environ.get("CLAUDE_BRAIN_DIR"), os.environ.get("BRAIN_PERSONAL"), root, pointer_root(),
-                 package_repo(), installed_checkout()):
+    own = () if other_brain() else (pointer_root(), package_repo(), installed_checkout())
+    for base in (os.environ.get("CLAUDE_BRAIN_DIR"), os.environ.get("BRAIN_PERSONAL"), root, *own):
         if base and Path(base) not in out:
             out.append(Path(base))
     return out

@@ -32,7 +32,7 @@ once one is declared here.
 the brain reads and never writes (``access: read``, counted by name) and the tenant
 mounts, counted and never read into (whether each one's contract export is there, not what it says). ``--quick``
 skips what probes or measures (audit, stacks, code index, the scheduler): the files only. ``--json`` prints the data with stable keys
-and no timestamp. Status reports and exits 0; ``brain check``, ``brain health`` and ``brain audit --fail-on`` fail.
+and no timestamp but ``at``, the time of an audit kept from an earlier run (brain.auditcache; ``--fresh``: none). Status reports and exits 0; ``brain check``, ``brain health`` and ``brain audit --fail-on`` fail.
 ``collect`` is the data function the HTML views read (wi-brain-html-views); the cockpit (brain.cockpit, brain tui)
 reads its parts: ``frontier``, ``milestones``, ``queue_rows``, ``audit_of``, ``probed``, ``records_of``.
 """
@@ -43,15 +43,18 @@ import importlib
 import json
 import textwrap
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (alerts, audit, chain, codeindex, config, cost, forecast, graph, notes, projects, quiet, quota, records,
+from . import (alerts, audit, auditcache, chain, codeindex, config, cost, forecast, graph, notes, projects, quiet, quota, records,
                resume, stackreads, stacks, usage)
 
 STATUS_ORDER = ("todo", "doing", "blocked", "done", "dropped")
 QUICK = "skipped (--quick)"
 WIDTH = 118
+
+STACKS_AT_ONCE = 6   # the stacks of a project read together
 
 
 def _optional(name: str):
@@ -174,9 +177,16 @@ def audit_of(p: projects.Project, detail: int = 0) -> dict:
 def stacks_of(p: projects.Project, reg: dict, off: dict | None = None) -> list[dict]:
     """Each of ``p``'s stacks and its state; ``off``: the stacks outside this machine's profile (OFF when not up)."""
     off = stacks.profile_off(reg) if off is None else off
-    return [{"name": s.name, "state": state, "why": why}
-            for s in reg.values() if s.project == p.name
-            for state, why in [stacks.state(s, off[s.name]) if s.name in off else stacks.state(s)]]
+    mine = [s for s in reg.values() if s.project == p.name]
+
+    def one(s) -> tuple[str, str]:
+        return stacks.state(s, off[s.name]) if s.name in off else stacks.state(s)
+    if len(mine) < 2:
+        got = [one(s) for s in mine]
+    else:   # each asks Compose, which takes seconds: together
+        with ThreadPoolExecutor(max_workers=min(STACKS_AT_ONCE, len(mine))) as pool:
+            got = list(pool.map(one, mine))
+    return [{"name": s.name, "state": state, "why": why} for s, (state, why) in zip(mine, got, strict=True)]
 
 
 def code_index_of(p: projects.Project, ix, repos: dict, rec: dict, entries) -> list[dict]:
@@ -273,7 +283,8 @@ def alerts_of(p: projects.Project, out: dict, stack_reg, sched: dict | None, las
 
 
 def collect(p: projects.Project, *, quick: bool = False, stack_reg: dict | None = None, index: tuple | None = None,
-            queue: dict | None = None, sched: dict | None = None, checkouts: alerts.Checkouts | None = None) -> dict:
+            queue: dict | None = None, sched: dict | None = None, checkouts: alerts.Checkouts | None = None,
+            fresh: bool = False) -> dict:
     """The status of one project (the TUI's and the HTML views' data). ``stack_reg`` (brain.stacks.load),
     ``index`` ((indexer, repos, record, GitNexus's entries), from brain.codeindex) and ``sched`` (the scheduler's
     tasks, brain.alerts.read_scheduler) are read once for every project; an Exception stands for a registry error;
@@ -286,7 +297,13 @@ def collect(p: projects.Project, *, quick: bool = False, stack_reg: dict | None 
     if quick:
         out.update(audit={"skipped": QUICK}, stacks={"skipped": QUICK}, code_index={"skipped": QUICK})
     else:
-        out["audit"] = audit_of(p)
+        kept = None if fresh else auditcache.read(p)
+        if kept is None:
+            basis = auditcache.basis(p)
+            out["audit"] = audit_of(p)
+            auditcache.write(p, out["audit"], basis)
+        else:
+            out["audit"] = kept
         out.update(probed(p, stack_reg, index, checkouts))
     out["alerts"] = alerts_of(p, out, stack_reg, sched, alerts.state_load())
     out.update(records_of(p))
@@ -301,16 +318,21 @@ def probed(p: projects.Project, stack_reg, index, checkouts: alerts.Checkouts | 
     each read once, carried by one project) and its repos' unmerged idle branches (brain.alerts.branch_rows, the same
     scope); ``stack_reg`` and ``index`` as ``_probes`` reads them. brain status, brain alerts and the cockpit's probe
     all read them here."""
+    return {**states_of(p, stack_reg, index),
+            "checkouts": alerts.checkout_rows(p, checkouts),   # a dirty main checkout (wi-brain-main-checkout-clean)
+            "branches": alerts.branch_rows(p, checkouts),     # work left hanging (wi-brain-branch-health)
+            "children": _children(p)}                         # a child stalled mid-lot (brain.childwatch)
+
+
+def states_of(p: projects.Project, stack_reg, index) -> dict:
+    """{stacks, code_index} of ``p``, without its checkouts and branches (the cockpit reads them more often)."""
     bad = getattr(stack_reg, "bad", {})   # brain.stackreads: the projects whose stacks could not be read
     return {"stacks": ({"error": str(stack_reg)} if isinstance(stack_reg, Exception)
                        else {"error": bad[p.name]} if p.name in bad
                        else [{**r, "why": f"{r['why']}; {stackreads.UNSURE}"} if bad and r["state"] == "OFF" else r
                              for r in stacks_of(p, stack_reg or {})]),
             "code_index": ({"error": str(index)} if isinstance(index, Exception)
-                           else code_index_of(p, *index) if index and index[0] else []),
-            "checkouts": alerts.checkout_rows(p, checkouts),   # a dirty main checkout (wi-brain-main-checkout-clean)
-            "branches": alerts.branch_rows(p, checkouts),     # work left hanging (wi-brain-branch-health)
-            "children": _children(p)}                         # a child stalled mid-lot (brain.childwatch)
+                           else code_index_of(p, *index) if index and index[0] else [])}
 
 
 def _children(p: projects.Project) -> list[dict]:
@@ -379,7 +401,8 @@ def _alert_configs(projs: list[projects.Project]) -> list:
     return out
 
 
-def run(projs: list[projects.Project], *, every: bool = False, quick: bool = False, root: Path | None = None) -> dict:
+def run(projs: list[projects.Project], *, every: bool = False, quick: bool = False, root: Path | None = None,
+        fresh: bool = False) -> dict:
     """{status: 1, projects: [...]}, with the totals and the ids shared across stores when ``every`` (--all)."""
     # this machine's dependency probes, run first: the brain's alerts row reads them
     from . import depprobes
@@ -389,7 +412,7 @@ def run(projs: list[projects.Project], *, every: bool = False, quick: bool = Fal
     qs = queues(projs, quick, every, root)
     scope = None if quick else alerts.checkouts(root)   # each main checkout read once, carried by one project
     data = {"status": 1, "projects": [collect(p, quick=quick, stack_reg=stack_reg, index=index,
-                                              queue=qs.get(p.name) if qs else None, sched=sched, checkouts=scope)
+                                              queue=qs.get(p.name) if qs else None, sched=sched, checkouts=scope, fresh=fresh)
                                       for p in projs]}
     if every:
         data["total"] = total(data["projects"])
@@ -451,7 +474,8 @@ def _audit(a: dict) -> str:
         return a.get("skipped") or f"error: {a.get('error')}"
     c = a["counts"]
     line = ", ".join(f"{k} {c.get(k, 0)}" for k in (*audit.SEVERITIES, "info")) + f" ({a['repos']} repo(s)"
-    return line + (f"; not read: {', '.join(a['unreadable'])})" if a.get("unreadable") else ")")
+    line += f"; not read: {', '.join(a['unreadable'])}" if a.get("unreadable") else ""
+    return line + (f"; of {a['at'][:16].replace('T', ' ')} UTC, no commit since)" if a.get("at") else ")")
 
 
 def _decisions(d: dict) -> str:

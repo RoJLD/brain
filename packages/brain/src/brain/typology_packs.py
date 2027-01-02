@@ -14,6 +14,7 @@ the generic core, in one place instead of nine mechanisms that each select by ki
     doors       [{id, text}]                     its one-way doors
     roles       [{id, text}]                     its roles
     guards      [branches]                       the guards it turns on (brain.guards.GUARDS)
+    views       [milestones:pert, queue]         the cockpit's tabs (and a view of one), or saved views, shown first
     registry    [repos, audit]                   the keys of a project's entry it reads (brain.projects.KEYS)
 
 **The engine's packs.** The engine ships its typology packs in ``typology_packs.yaml`` beside this module
@@ -53,7 +54,7 @@ FILE = Path(__file__).with_name("typology_packs.yaml")
 VERSION = 1
 FROM = "from"
 ENGINE = "engine"
-PARTS = ("typologies", "layers", "standards", "stages", "done", "doors", "roles", "guards", "registry")
+PARTS = ("typologies", "layers", "standards", "stages", "done", "doors", "roles", "guards", "registry", "views")
 TEXT_KEYS = {"id", "text"}               # a door's, a role's
 STANDARDS_KEYS = {"catalogs", "profiles"}
 ENGINE_KEYS = {"title", "description", "procedures", "mcp", *PARTS}   # an engine pack names no brain rules file
@@ -170,6 +171,16 @@ class _Checker:
             known = set(cat.stages) | set(cat.standards_stages) | _layer_stages()
             self.unknown("stages", [str(s) for s in stages], known, "stage")
 
+    def views(self) -> None:
+        """[a cockpit tab, ``tab:view``, or a saved view's name (brain.cockpitviews)]; a saved view is the brain's own, so
+        a name that is no tab of this engine is not judged here, a view its tab lacks is."""
+        from . import cockpit
+        for x in self.ids("views"):
+            tab, _, view = str(x).partition(":")
+            if view and view not in (cockpit.TABS.get(tab) or {"views": ()})["views"]:
+                self.errors += schema.tolerate(f"{self.where}: views: {x!r} is no tab and view of this engine", self.strict,
+                                               self.notes)
+
     def texts(self, key: str) -> None:
         """doors, roles: a list of {id, text}, an id once."""
         value = self.spec.get(key)
@@ -204,6 +215,7 @@ def part_errors(where: str, spec: dict, strict: bool | None = None, notes: list[
     c.unknown("registry", c.ids("registry"), projects.KEYS, "registry key")
     c.standards()
     c.stages(cat)
+    c.views()
     if spec.get("done") is not None:
         c.errors += typologies.clauses_errors(f"{where}: done", spec.get("done"), strict=strict, notes=notes)
     c.texts("doors")

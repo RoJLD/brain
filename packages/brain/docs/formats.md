@@ -481,9 +481,11 @@ projects) keeps its `v` 1 unwritten, so that brain 0.2.5, which reads every key 
 
 `tui.json` keeps the keys this engine does not know at each level it names (the top level, `panels`, `tabs`,
 `columns`, `settings`, `settings.titles`): a newer brain's panel view, tab or setting survives a save of this one. Its
-`settings` are `theme`, `tz` (`local`, `utc`), `lang` (`en`, `fr`), `titles` (a free title per panel), and `refresh`
-and `probe` (seconds, from 0.25 to 86400; a value of another type or out of that range is left out), all edited by the cockpit's
-settings tab. A
+`settings` are `theme`, `tz` (`local`, `utc`), `lang` (`en`, `fr`), `titles` (a free title per panel), `scenarios` (the
+saved changes of plan, `{project: {name: [change]}}`, kept by the what-if dialog), and `refresh`
+and `probe` (seconds, from 0.25 to 86400; a value of another type or out of that range is left out), `terminal` (`auto`, `wt`,
+`powershell`, `suspend`, or a command with `{cwd}`), `icons` (`auto`, `glyphs`, `words`), `typing` (`off`, `on`) and
+`favourites` (a theme per key, `1` to `3`), the others edited by the cockpit's settings tab. A
 key it knows is its own: a title the owner removed is removed. `budget/<session>.json` is written by the hook's Python
 only (bash reads its `.mark`), once per check, never per tool call: the backup and the synced write cost about 10 ms
 there; the prune of states older than `KEEP_DAYS` takes their `.bak` and set-aside copies too.
@@ -603,6 +605,8 @@ foreign one is never written here.
 | `schedule.last_pass` | `alerts/state.json` (`_pass`) | truth-local | through `alerts.state_load` |
 | `usage.load` | `usage/sessions.json` | truth-local | through `brain.stateio` |
 | `vault.device` | `vault/device.json` | truth-local | through `brain.stateio` (`device init`, the rotation's `forget-previous`) |
+| `cockpitviews.load` | `cockpit-views.yaml` (beside config.json; a draft in `<BRAIN_HOME>`) | truth-local | its own reader: a newer `v` read as far as it is known, an unknown key, tab or panel left out and said, a file that cannot be read never replaced |
+| `cockpitthemes.load` | `themes/<name>.yaml` (in `<BRAIN_HOME>`; `v` 1, [cockpit-terminal.md](cockpit-terminal.md#themes)) | truth-local | its own reader: checked before it is kept; a newer `v`, an unknown field or a colour that is none leaves that theme out, and says why |
 | `cockpit.load_state` | `tui.json` | truth-local | through `brain.stateio`; the save keeps the keys it does not know |
 | `memory.load_state` | `memory-sync/state.json` | truth-local | through `brain.stateio` (the 3-way base) |
 | `cockpit.snapshot_of`, `sessions.snapshot` | `sessions/<id>.json` | truth-local | read-only here, `{}` is right; its writer, the Stop hook (`capture.stop`), through `brain.stateio` |
@@ -906,12 +910,13 @@ it). The states are the text's:
   is told by the stacks the document reads. `brain health`, in the owner's own terminal, still reads every sphere.
 - **Its exit codes** are the text's for the stacks it gives a row: 0 when every one is `OK` or `OFF`, 1 when one is
   `DOWN` or `STALE` (the document is there), 2 when there is no document (no registry, one that cannot be read, an
-  unknown stack or project): stdout is then empty and stderr says why. Where the text stops on such a registry with a
-  traceback, or reads a missing one as no stack declared, `--json` exits 2; a stack of the personal sphere that is down
-  sets the text's exit code, never the document's. One case is outside `brain health`: before any command, `brain`
-  itself reads the registry to resolve `--project` (and, when config.json names no owner, to name its store), and a
-  registry it cannot parse stops it there with a traceback, exit 1 and an empty stdout, as for every command. So a
-  reader trusts stdout, never the exit code alone: an empty stdout is no reading, whatever the exit code.
+  unknown stack or project): stdout is then empty and stderr says why. Where the text reads a missing registry as no
+  stack declared, `--json` exits 2; a stack of the personal sphere that is down
+  sets the text's exit code, never the document's. A registry that does not parse stops a command that reads it and
+  does not handle the fault itself (`--json` here does, unless `--project` is read first), whatever read it first
+  (`--project`, or, for `brain --help` too, the owner's name when config.json names none): one line on stderr with the
+  file, what is wrong and the line when YAML gives one, an empty stdout, exit 1. So a reader trusts stdout, never the
+  exit code alone: an empty stdout is no reading, whatever the exit code.
 - **What `why` may hold**: a local address, a path, a line of a command's output. It is for a person, never parsed; a
   line that looks like a secret is dropped (`brain.secretscan`), and a reader that publishes leaves `why` out.
 

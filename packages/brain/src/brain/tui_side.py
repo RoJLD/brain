@@ -20,7 +20,9 @@ from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.widgets import DataTable, Label, Static
 
-from . import cockpit, detail
+from . import cockpit, commandblocks, detail
+from .cockpitwords import t
+from .tui_blocks import first_block
 from .tui_screens import detail_foot, detail_lines
 
 FOLLOW_S = 0.12  # the cursor at rest this long: the row's detail is read
@@ -29,12 +31,21 @@ NO_ROW = "No row here: the list says why."
 
 class DetailPane(Vertical):
     """The row's detail, beside the list: its title, its lines, its links and actions; o opens a link, Escape goes back."""
-    BINDINGS = [Binding("escape", "app.side_back", "Back to the list"), Binding("o", "app.side_open", "Open")]
+    BINDINGS = [Binding("escape", "app.side_back", "Back to the list"), Binding("o", "app.side_open", "Open"),
+                Binding("c", "block('copy')", "Copy"), Binding("T", "block('terminal')", "Terminal", key_display="T")]
 
     def compose(self) -> ComposeResult:
         yield Label(id="side-title")
         yield VerticalScroll(id="side-body")
         yield Static(id="side-foot")
+
+    def check_action(self, action: str, parameters: tuple) -> bool | None:
+        return first_block(self, parameters[0]) is not None if action == "block" else True
+
+    def action_block(self, what: str) -> None:
+        b = first_block(self, what)
+        if b is not None:
+            getattr(b, f"action_{what}")()
 
 
 class DetailBeside:
@@ -118,7 +129,7 @@ class DetailBeside:
         body = self._q("#side-body", VerticalScroll)
         with self.batch_update():
             body.remove_children()
-            body.mount_all(detail_lines(d) if d else [Static(Text(NO_ROW, style="italic"), classes="line")])
+            body.mount_all(list(detail_lines(d)) if d else [Static(Text(t(NO_ROW), style="italic"), classes="line")])
             self._q("#side-title", Label).update(Content(d["title"] if d else ""))
             self._q("#side-foot", Static).update(Text(detail_foot(d) if d else ""))
         if moved:
@@ -161,4 +172,5 @@ class DetailBeside:
         name, d = self._side_list(), self.side_d
         if name is None or not d or self.side_at != (name, self._side_row(name)):
             return False
-        return bool(d["links"]) if action == "side_open" else any(a.kind == parameters[0] for a in d["actions"])
+        return bool(d["links"]) if action == "side_open" else any(
+            a.kind == parameters[0] and not commandblocks.why_not(a) for a in d["actions"])

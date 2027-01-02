@@ -23,13 +23,13 @@ def test_a_tab_is_a_layout_of_the_same_panels():
     async def check(app, pilot, fake):
         assert app.tab == "overview" and app._view() == "grid" and set(_on_screen(app)) == set(cockpit.PANELS)
         assert _bar(app) == ["0 Overview", "1 Ada's queue", "2 Sessions 1!", "3 Frontier", "4 Milestones", "T Agenda",
-                             "G Graphs", "8 Health", ", Settings"]
+                             "6 Lessons", "G Graphs", "P Projects", "8 Health", "9 Resources", ", Settings"]
         assert "What waits on me" in str(app.query_one("#question").render())
         await pilot.press("1")
         assert app.tab == "queue" and _on_screen(app) == ["queue"] and app.focused is app.query_one("#queue")
         assert app.query_one("#tabs", Tabs).active == "tab-queue"
         assert app.query_one("#queue").border_title.startswith(escape("demo > 1 Ada's queue"))  # alone: the breadcrumb
-        assert app.check_action("toggle_max", ()) is False and app.check_action("next_view", ()) is False
+        assert app.check_action("toggle_max", ()) is False and app.check_action("next_view", ()) is True
         table = app.query_one("#queue", DataTable)
         table.move_cursor(row=1)
         await pilot.press("8")
@@ -48,7 +48,7 @@ def test_a_tab_is_a_layout_of_the_same_panels():
         assert app.tab == "sessions"
         await pilot.press("ctrl+pageup", "ctrl+pageup", "ctrl+pageup")
         assert app.tab == "settings"  # around the bar
-        await pilot.press("ctrl+pageup")
+        await pilot.press("ctrl+pageup", "ctrl+pageup")
         assert app.tab == "health"
         await pilot.click("#tab-frontier")
         await pilot.pause(0.1)
@@ -96,12 +96,12 @@ def test_a_narrow_terminal_has_the_tabs_alone():
     out again."""
     async def check(app, pilot, fake):
         assert app._view() == "cards" and _on_screen(app) == []
-        assert _bar(app) == ["0 Overview", "1", "2", "3", "4", "T", "G", "8", ","]
+        assert _bar(app) == ["0 Overview", "1", "2", "3", "4", "T", "6", "G", "P", "8", "9", ","]
         assert cockpit.tab_views("overview", app._narrow()) == ("cards", "digest")  # the grid is not offered
         await pilot.press("v", "v")
         assert app._view() == "cards"
         await pilot.press("2")
-        assert _bar(app) == ["0", "1", "2 Sessions 1!", "3", "4", "T", "G", "8", ","]
+        assert _bar(app) == ["0", "1", "2 Sessions 1!", "3", "4", "T", "6", "G", "P", "8", "9", ","]
         await pilot.press("8")
         assert app.query_one("#grid").has_class("stacked")
         await pilot.resize_terminal(160, 48)
@@ -126,7 +126,7 @@ def test_the_bar_counts_what_each_tab_holds(monkeypatch):
 
     async def check(app, pilot, fake):
         assert _bar(app) == ["0 Overview", "1 Ada's queue 1", "2 Sessions 1!", "3 Frontier", "4 Milestones",
-                             "T Agenda", "G Graphs", "8 Health 2", ", Settings"]
+                             "T Agenda", "6 Lessons", "G Graphs", "P Projects", "8 Health 2", "9 Resources", ", Settings"]
         assert "changed " in str(app.query_one("#status").render())  # the global bar: the last change, the next probe
     monkeypatch.setitem(PANELS, "alerts", alerts)
     monkeypatch.setitem(PANELS, "queue", queue)
@@ -139,12 +139,11 @@ def test_escape_goes_back_one_step_at_a_time():
     async def check(app, pilot, fake):
         await pilot.press("slash", *"nothing", "enter")  # kept: the focus back on the table
         assert app.search == "nothing" and app.focused is app.query_one("#sessions")
-        assert "Escape clears the search" in _why(app, "frontier")
-        app.query_one("#frontier").focus()
+        assert "Escape clears the search" in _why(app, "sessions")
         await pilot.press("m")
-        assert app.screen.maximized is app.query_one("#frontier") and app.check_action("back", ())
+        assert app.screen.maximized is app.query_one("#sessions") and app.check_action("back", ())
         await pilot.press("escape")  # the search
-        assert app.search == "" and app.screen.maximized is app.query_one("#frontier")
+        assert app.search == "" and app.screen.maximized is app.query_one("#sessions")
         assert app.check_action("back", ())
         await pilot.press("escape")  # the full view
         assert app.screen.maximized is None and app.tab == "overview" and not app.check_action("back", ())
@@ -558,7 +557,7 @@ def test_run_gives_the_app_its_tab_and_views(monkeypatch):
     seen = {}
 
     class App:
-        handover = None
+        handover = next_brain = None
 
         def __init__(self, *a):
             seen["args"] = a
@@ -568,7 +567,7 @@ def test_run_gives_the_app_its_tab_and_views(monkeypatch):
 
     monkeypatch.setattr(tui, "CockpitApp", App)
     assert tui.run(FakeCockpit(), tab="health", tabs={"overview": {"view": "digest"}}) == 0
-    assert seen["args"][-3:] == ("health", {"overview": {"view": "digest"}}, None)
+    assert seen["args"][-4:] == ("health", {"overview": {"view": "digest"}}, None, None)
 
 
 def test_a_plugged_projects_tab_shows_its_panel_as_one_of_the_cockpits_tables(monkeypatch):

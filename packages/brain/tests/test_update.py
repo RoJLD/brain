@@ -57,6 +57,13 @@ def test_version_of_reads_release_tags_only():
     assert update.version_of("v0.2.10") > update.version_of("v0.2.9")
 
 
+def test_an_update_keeps_the_extras_installed(venv):
+    py = venv / ("python.exe" if update.WINDOWS else "python")
+    assert update.extras(py) == ["tui"]
+    (update._site_packages(py)[-1] / "pyte-0.8.2.dist-info").mkdir(parents=True)
+    assert update.extras(py) == ["tui", "terminal"]
+
+
 def test_remote_tags_asks_no_credential(monkeypatch):
     seen = {}
 
