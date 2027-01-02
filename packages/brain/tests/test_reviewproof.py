@@ -183,9 +183,40 @@ def test_a_value_this_engine_does_not_know_is_never_the_weaker_one(fleet, value)
     assert not fleet.gate("beta")[0] and fleet.read == []
 
 
-def test_a_config_that_cannot_be_read_is_not_the_weaker_one(fleet):
+@pytest.mark.parametrize("merge", [["signed"], "signed", None])
+def test_a_merge_that_is_no_object_is_not_the_weaker_one(fleet, merge):
+    fleet.config["merge"] = merge
+    fleet.save()
+    assert not fleet.gate("beta")[0] and fleet.read == []
+
+
+def test_a_config_that_cannot_be_read_is_not_the_weaker_one_and_is_said(fleet, monkeypatch, capsys):
     (fleet.root / "config.json").write_text("{", encoding="utf-8")
-    assert reviewproof.signed(fleet.cfg()) and not reviewproof.signed(None)
+    ok, why = fleet.gate("beta")
+    assert not ok and "config.json cannot be read" in why and "not readable JSON" in why and fleet.read == []
+    assert fleet.stamp("alpha") == 1 and "not readable JSON" in capsys.readouterr().err
+    assert fleet.stamp("alpha", "--findings", "0", "--fixed", "0") != 0
+    assert "not readable JSON" in capsys.readouterr().err
+    monkeypatch.setenv("BRAIN_CONFIG", str(fleet.tmp / "gone.json"))
+    ok, why = fleet.gate("beta")
+    assert not ok and "gone.json not found" in why and fleet.read == []
+    assert not reviewproof.signed(None)
+
+
+def test_another_config_named_by_the_environment_does_not_weaken_the_brains_own(fleet, monkeypatch):
+    other = fleet.tmp / "other.json"
+    monkeypatch.setenv("BRAIN_PERSONAL", str(fleet.root))
+    monkeypatch.setenv("BRAIN_CONFIG", str(other))
+    fleet.write("beta", line(fleet, "beta"), signer="alpha")   # a key only the other file would declare for beta
+    theirs = json.loads(json.dumps(fleet.config))
+    keys = theirs["coordination"]["stream"]["keys"]
+    keys["beta"] = keys["alpha"]
+    for data in ({"v": 1}, {**theirs, "merge": {}}, theirs):
+        other.write_text(json.dumps(data), encoding="utf-8")
+        assert not fleet.gate("gamma")[0] and fleet.read == []
+    fleet.config["merge"] = {}   # the brain's own says login: the file named says the rest
+    fleet.save()
+    assert fleet.gate("gamma")[0] and fleet.read == []
 
 
 def test_a_line_counts_only_with_the_signature_of_its_branchs_machine(fleet):
@@ -245,24 +276,72 @@ def test_a_line_of_a_later_version_counts_for_nothing_and_an_unknown_key_changes
     assert fleet.gate("beta")[0]
 
 
-def test_the_newest_review_decides_and_a_finding_left_open_blocks(fleet):
+@pytest.mark.parametrize("before, after, ok", [(-20, -10, True), (-10, -20, False), (-6, -0.5, True),
+                                              (-2, -3, False), (4, 0, False)])
+def test_between_machines_the_newest_decides_and_within_two_clocks_reach_the_most_open(fleet, before, after, ok):
+    """beta leaves a finding open at ``before`` (minutes from now), alpha none at ``after``."""
     now = datetime.now(timezone.utc)
-    fleet.write("alpha", line(fleet, at=now - timedelta(minutes=2)), signer="alpha")
-    fleet.write("beta", line(fleet, "beta", at=now - timedelta(minutes=1), fixed=1), signer="beta")
     fleet.key("gamma")
-    assert fleet.gate("gamma") == (False, "1 finding(s) left open")
-    fleet.write("alpha", line(fleet, at=now - timedelta(minutes=1)), signer="alpha")   # the same instant
-    assert fleet.gate("gamma") == (False, "1 finding(s) left open")
+    fleet.write("beta", line(fleet, "beta", at=now + timedelta(minutes=before), fixed=1), signer="beta")
+    fleet.write("alpha", line(fleet, at=now + timedelta(minutes=after)), signer="alpha")
+    assert fleet.gate("gamma")[0] is ok
+
+
+def test_a_clean_review_by_a_fast_clock_does_not_beat_a_later_one_with_findings_open(fleet):
+    now = datetime.now(timezone.utc)
+    fleet.key("gamma")
+    fleet.write("alpha", line(fleet, at=now + timedelta(minutes=4)), signer="alpha")
+    fleet.write("beta", line(fleet, "beta", at=now, fixed=0), signer="beta")
+    assert fleet.gate("gamma") == (False, "2 finding(s) left open")
+
+
+def test_a_machines_last_line_stands_for_it_whatever_its_clock_says(fleet):
+    now = datetime.now(timezone.utc)
     fleet.write("alpha", line(fleet, at=now), signer="alpha")
+    fleet.write("alpha", line(fleet, at=now - timedelta(hours=1), fixed=0), signer="alpha")   # its clock set back
+    assert fleet.gate("beta") == (False, "2 finding(s) left open")
+    fleet.write("alpha", line(fleet, at=now - timedelta(minutes=30)), signer="alpha")
+    assert fleet.gate("beta")[0]
+
+
+@pytest.mark.parametrize("more, why", [({"ahead": 60}, "ahead of this machine's clock"), ({"v": 2}, "of version 2"),
+                                       ({"note": "gone"}, "malformed")])
+def test_a_signed_line_that_cannot_be_counted_blocks_past_an_earlier_clean_one(fleet, more, why):
+    fleet.key("gamma")
+    fleet.write("alpha", line(fleet), signer="alpha")
+    assert fleet.gate("gamma")[0]
+    more = dict(more)
+    at = datetime.now(timezone.utc) + timedelta(minutes=more.pop("ahead", 0))
+    fleet.write("beta", line(fleet, "beta", at=at, fixed=0, **more), signer="beta")
+    ok, said = fleet.gate("gamma")
+    assert not ok and why in said and "stamp again on beta" in said
+    fleet.write("beta", line(fleet, "beta"), signer="beta")   # stamped again there
     assert fleet.gate("gamma")[0]
 
 
-def test_a_line_dated_ahead_of_the_clock_hides_no_other(fleet):
-    now = datetime.now(timezone.utc)
-    fleet.write("alpha", line(fleet, at=now + timedelta(hours=2)), signer="alpha")
+def test_a_line_no_declared_key_signed_hides_no_review_and_is_said(fleet):
+    fleet.write("alpha", line(fleet), signer="alpha")
+    fleet.write("alpha", line(fleet, fixed=0))
     ok, why = fleet.gate("beta")
-    assert not ok and "ahead of this machine's clock" in why
-    fleet.write("alpha", line(fleet, at=now, fixed=0), signer="alpha")
+    assert ok and "signed by alpha" in why and "alpha's line counts for nothing: it carries no signature" in why
+
+
+def test_a_branch_that_went_back_blocks_until_its_machine_pushes_again(fleet):
+    branch = "refs/heads/machines/alpha"
+    fleet.write("alpha", line(fleet), signer="alpha")
+    first = run_git(fleet.remote, "rev-parse", branch).strip()
+    fleet.write("alpha", line(fleet, fixed=0), signer="alpha")
+    assert fleet.gate("beta") == (False, "2 finding(s) left open")
+    last = run_git(fleet.remote, "rev-parse", branch).strip()
+    run_git(fleet.remote, "update-ref", branch, first)
+    for _ in range(2):   # the fetch moved the mirror back: still seen at the next gate
+        ok, why = fleet.gate("beta")
+        assert not ok and "branch of alpha no longer holds what was read of it here" in why
+    run_git(fleet.remote, "update-ref", "-d", branch)
+    assert "no longer holds" in fleet.gate("beta")[1]
+    with fleet.on("alpha"):
+        assert stream.push(stream.open_store(fleet.root, fleet.config)).pushed
+    assert run_git(fleet.remote, "rev-parse", branch).strip() == last
     assert fleet.gate("beta") == (False, "2 finding(s) left open")
 
 
@@ -295,6 +374,13 @@ def test_a_catch_up_merge_carries_the_signed_review_of_its_first_parent(fleet, m
     merged = run_git(fleet.repo, "rev-parse", "HEAD").strip()
     assert not fleet.gate("beta", merged, repo=fleet.repo, base=tip)[0]
     fleet.write("alpha", line(fleet), signer="alpha")
+    now = datetime.now(timezone.utc)
+    fleet.write("alpha", line(fleet, head=merged, fixed=0))   # the head's own line, unsigned, then dated ahead
+    assert not fleet.gate("beta", merged, repo=fleet.repo, base=tip)[0]
+    fleet.write("alpha", line(fleet, head=merged, fixed=0, at=now + timedelta(minutes=10)), signer="alpha")
+    assert not fleet.gate("beta", merged, repo=fleet.repo, base=tip)[0]
+    run_git(fleet.repo, "commit", "-q", "--amend", "--no-edit", "--date", "2026-12-01T00:00:00Z")
+    merged = run_git(fleet.repo, "rev-parse", "HEAD").strip()   # the same merge, a head no line names
     seen, real = [], stream.fetch
     monkeypatch.setattr(stream, "fetch", lambda *a, **k: seen.append(1) or real(*a, **k))
     ok, why = fleet.gate("beta", merged, repo=fleet.repo, base=tip)

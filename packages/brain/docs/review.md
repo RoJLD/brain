@@ -137,7 +137,7 @@ neither kept nor overridden in the PR body (`docs/pins.md`).
 (`wi-brain-review-stamp-proof`, `brain.reviewproof`):
 
 - `login`, the default: the commit status `brain/review`, by a login of `merge.review_signers`, as above;
-- `signed`: a line signed by the machine that recorded the review, on the seat stream ([messages.md](messages.md), « The
+- `signed`, as is any other value, and a `config.json` that cannot be read: a line signed by the machine that recorded the review, on the seat stream ([messages.md](messages.md), « The
   stream »), for this repo and this exact head. The status is still posted, for a person to read; the gate does not
   read it.
 
@@ -145,10 +145,23 @@ Under `signed`, `brain review stamp HEAD --note FILE --pr N` also writes that li
 `--note` the command refuses, and writes nothing. The line holds the counts and the note's sha256, never the note. When
 it cannot be signed or sent, the command says why and exits 1: the local stamp stays, and this machine's gate reads it.
 
-The gate fetches the stream, then takes the newest line that counts. One that is malformed, unsigned, signed by another
-key than the one `coordination.stream.keys` declares for its branch's machine, or dated more than 5 minutes ahead counts
-for nothing, and the gate says so. A stream that cannot be read blocks; so does a head no line names, unless it only
-merges the base into a head one names ([merge-driver.md](merge-driver.md)).
+The gate fetches the stream and reads the lines that name this repo and this head. Of each machine, the last line it
+signed stands for it, whatever its clock says. Then:
+
+- a last line dated more than 5 minutes ahead, malformed, or of a later version may leave findings open: the gate blocks
+  and names it. Stamp again on that machine, and the new line takes its place;
+- between two machines, the newest line decides. When they are 5 minutes apart or less, two clocks cannot tell which
+  came first: the one that leaves the most findings open decides;
+- a line unsigned, or signed by another key than the one `coordination.stream.keys` declares for its branch's machine,
+  counts for nothing. The gate says so, and carries no first parent's review past it;
+- a head no line names blocks, unless it only merges the base into a head one names
+  ([merge-driver.md](merge-driver.md));
+- a stream that cannot be read blocks. So does a machine's branch that no longer holds what this machine last read of it:
+  `brain msg push` on that machine puts it back. A branch started again on purpose: forget the earlier reading here with
+  `git --git-dir ~/.brain/stream/<key>/repo.git update-ref -d refs/brain-review-seen/<machine>`.
+
+When `BRAIN_CONFIG` names another file than the brain's own `config.json` and the brain's own says `signed`, its word and
+its keys hold.
 
 The signature says which machine recorded the review, on which head and with which note. It does not say that the note is
 true: compare the digest with the note when in doubt (`sha256sum review.md`).

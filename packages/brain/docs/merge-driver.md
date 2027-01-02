@@ -232,8 +232,8 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   counts read back from its description; one by anyone else is named and not trusted, and a signer's status that
   cannot be read, or does not say its counts, blocks (wi-brain-ship-stamps-across-machines). The carried case above
   reads the first parent's status the same way, never past an unreadable status of the head itself. With
-  `merge.review_proof` `signed`, a line signed by the machine that reviewed stands in the status's place
-  ([review.md](review.md#the-signed-review-mergereview_proof)). A PR whose
+  `merge.review_proof` `signed`, a line signed by the machine that reviewed stands in the status's place, and nothing is carried
+  past a line of the head itself that does not count ([review.md](review.md#the-signed-review-mergereview_proof)). A PR whose
   every file a glob of `merge.repos.<owner/name>.review_exempt` covers (records, docs, views: the review rule asks
   code PRs only) needs none: `n/a`, with the count of its files; one file no glob covers makes it a code PR;
 - **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head, the

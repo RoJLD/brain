@@ -11,21 +11,33 @@ namespace of its own (:data:`NAMESPACE`), so that no signed message is ever a re
 the command refuses ``--pr`` without a note: the line names what was written of the review.
 
 **Read** by the gate when it holds no stamp of its own for the head (:class:`Proofs`). The stream is fetched first: one
-that cannot be read blocks, as an unread commit status does. A line counts when it is well formed, of version 1, signed
-by the key config.json declares for its branch's machine, for this repo and this exact head, and dated
-:data:`AHEAD` ahead of this clock at most; the newest decides (at the same instant, the one that leaves the most open).
-The commit status ``brain/review`` is still posted, for a person to read: under ``signed`` the gate does not read it.
+that cannot be read blocks, as an unread commit status does, and so does a machine's branch that no longer holds what
+this machine last read of it (:func:`_kept`). Only the lines of this repo and this exact head are judged, in the order
+each machine wrote them:
+
+- signed by the key config.json declares for its branch's machine, of version 1, well formed, dated :data:`AHEAD` ahead
+  of this clock at most: it counts, and stands in the place of that machine's earlier ones;
+- signed so, but dated further ahead, malformed, or of a later version: it may leave findings open, so the gate blocks
+  until that machine writes another (a stamp again);
+- not signed so: it is said, and decides nothing but this: no review is carried past it from a first parent.
+
+Between machines the newest line decides; those within :data:`AHEAD` of it are as new, two clocks being what they are,
+and the one that leaves the most open decides. The commit status ``brain/review`` is still posted, for a person to read:
+under ``signed`` the gate does not read it.
 
 **What it proves**: which machine recorded the review, on which head, with which counts and which note. Not that the note
 is true: that stays the word of the session that wrote it.
 
 ``login``, the default, changes nothing: the gate reads the commit status (brain.review.status_review), no line is
-written and no key is used. Any other value than ``login`` is read as ``signed``, never as the weaker one.
+written and no key is used. Any other value is read as ``signed``, never as the weaker one, and so is a config.json that
+cannot be read. When ``$BRAIN_CONFIG`` names another file than the brain's own, and the brain's own says ``signed``, its
+word and its keys hold (:func:`governing`).
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -39,22 +51,39 @@ NAMESPACE = "brain-review"           # the signature's own: a message's never ve
 MODES = ("login", "signed")          # merge.review_proof; the first is the default
 COUNTS = ("findings", "fixed", "contested")
 FIELDS = ("v", "kind", "at", "machine", "repo", "head", "pr", *COUNTS, "note", "sig")
-AHEAD = timedelta(minutes=5)         # a line dated further ahead is a wrong clock's: it counts for nothing
+AHEAD = timedelta(minutes=5)         # what two machines' clocks may differ by
+SEEN = "refs/brain-review-seen"      # each machine's tip as a gate here last read it, whatever a fetch does since
 TIMEOUT = 60
+
+
+def _says(cfg: config.Config) -> str:
+    """What one config.json says of ``merge.review_proof``."""
+    if cfg.error:
+        return "signed"
+    merge = cfg.data.get("merge", {}) if isinstance(cfg.data, dict) else None
+    given = merge.get("review_proof", MODES[0]) if isinstance(merge, dict) else None
+    return MODES[0] if given == MODES[0] else "signed"
+
+
+def governing(cfg: config.Config) -> config.Config:
+    """The configuration whose word and keys hold: the brain's own when ``$BRAIN_CONFIG`` names another file and the
+    brain's own says ``signed``, else ``cfg``."""
+    own = config.anchored(cfg)
+    return own if own is not None and _says(own) == "signed" else cfg
 
 
 def mode(cfg: config.Config | None) -> str:
     """``merge.review_proof``: ``login`` when it is not set; a value this engine does not know is ``signed``, and so is
-    a config.json that is there and cannot be read."""
-    if cfg is not None and cfg.file is not None and cfg.error:
-        return "signed"
-    merge = cfg.data.get("merge") if cfg is not None and isinstance(cfg.data, dict) else None
-    given = merge.get("review_proof", MODES[0]) if isinstance(merge, dict) else MODES[0]
-    return MODES[0] if given == MODES[0] else "signed"
+    a config.json that cannot be read."""
+    return MODES[0] if cfg is None else _says(governing(cfg))
 
 
 def signed(cfg: config.Config | None) -> bool:
     return mode(cfg) == "signed"
+
+
+def _unreadable(cfg: config.Config) -> str:
+    return f"config.json cannot be read, so merge.review_proof is taken as signed: {cfg.error}" if cfg.error else ""
 
 
 def note_digest(note: str) -> str:
@@ -109,6 +138,9 @@ def _open(rec: dict) -> int:
 def send(cfg: config.Config, slug: str, head: str, stamp: dict, now: datetime | None = None) -> str:
     """The review ``stamp`` (brain.review.stamp's record) signed by this machine, appended to its stream and pushed;
     the machine's name. :class:`brain.review.ReviewError` when it cannot be written, or was not sent."""
+    cfg = governing(cfg)
+    if cfg.error:
+        raise ReviewError(_unreadable(cfg))
     me, keys = machine.name(), msg.declared_keys(cfg.data)[0]
     note = str(stamp.get("note") or "")
     if not note.strip():
@@ -133,65 +165,132 @@ def send(cfg: config.Config, slug: str, head: str, stamp: dict, now: datetime | 
     return me
 
 
+def _kept(st: stream.Store, keys: dict) -> str:
+    """Why a machine's branch cannot be trusted to hold every line this machine has read, '' when it does: a branch
+    only grows (brain.stream never forces a push), so one that went back may miss a review. The tips read are noted."""
+    for m in sorted(set(keys) - {st.machine}):
+        now, before = stream.tip(st, st.mirror(m)), stream.tip(st, f"{SEEN}/{m}")
+        if before and (not now or stream.git(st.repo, "merge-base", "--is-ancestor", before, now).returncode != 0):
+            return (f"the stream's branch of {m} no longer holds what was read of it here ({before[:12]}): brain msg "
+                    f"push on {m} puts it back")
+        if now and now != before:
+            stream.git(st.repo, "update-ref", f"{SEEN}/{m}", now)
+    return ""
+
+
+def _lines(st: stream.Store) -> list[tuple[str, dict | str]]:
+    """Every line of the reviews, (the branch's machine, the line; its text when it is not a JSON object), in the order
+    each machine wrote them; those of a later version too, which brain.stream.records leaves out."""
+    out: list[tuple[str, dict | str]] = []
+    for m in stream.machines(st):
+        ref = st.branch if m == st.machine and stream.tip(st) else st.mirror(m)
+        for path, blob in stream.blobs(st, ref, f"{stream.TOP}/{KIND}/"):
+            if blob is None:
+                raise stream.StreamError(f"{path} of {m}'s branch")
+            for raw in filter(str.strip, blob.decode("utf-8", "replace").split("\n")):
+                try:
+                    rec = json.loads(raw)
+                except (ValueError, RecursionError):
+                    rec = raw
+                out.append((m, rec if isinstance(rec, dict) else raw))
+    return out
+
+
 class Proofs:
     """The signed reviews one gate reads: the stream fetched once, at the first head asked for."""
 
     def __init__(self, cfg: config.Config, slug: str, now: datetime | None = None):
-        self.cfg, self.slug, self.now = cfg, slug, now or _now()
-        self._lines: list[tuple[str, str, dict]] | None = None
+        self.cfg, self.slug, self.now = governing(cfg), slug, now or _now()
+        self.keys = msg.declared_keys(self.cfg.data)[0]
+        self._all: list[tuple[str, dict | str]] | None = None
         self._unread = ""
 
     def _read(self) -> None:
-        if self._lines is not None:
+        if self._all is not None:
             return
-        self._lines = []
+        self._all = []
         try:
+            if self.cfg.error:
+                raise stream.StreamError(_unreadable(self.cfg))
             st = _store(self.cfg)
             got = stream.fetch(st, timeout=TIMEOUT)
             if not got.fetched:
                 raise stream.StreamError(got.error or got.skipped)
-            self._lines = stream.records(st, KIND).lines
+            if why := _kept(st, self.keys):
+                raise stream.StreamError(why)
+            self._all = _lines(st)
         except (stream.StreamError, OSError) as exc:
             self._unread = f"the signed reviews could not be read ({exc})"
 
+    def _names(self, rec: dict | str, head: str) -> bool:
+        if isinstance(rec, str):
+            return head in rec
+        return rec.get("head") == head and str(rec.get("repo")).lower() == self.slug.lower()
+
+    def _judge(self, rec: dict | str, m: str) -> tuple[str, str]:
+        """(``counts``, ``doubt`` or ``nothing``, why) of a line that names this head."""
+        if isinstance(rec, str):
+            return "nothing", "it is not a JSON object"
+        v = rec.get("v")
+        if m in self.keys and isinstance(v, int) and v > V:   # how a later version signs is not known here
+            return "doubt", f"it is of version {v}, which this engine does not read"
+        if rec.get("machine") != m:
+            return "nothing", "it names another machine than its branch's"
+        ok, why = _verified(rec, m, self.keys)
+        if not ok:
+            return "nothing", why or "its signature does not verify"
+        if not well_formed(rec):
+            return "doubt", "it is malformed"
+        if _when(rec["at"]) > self.now + AHEAD:
+            return "doubt", f"it is dated {rec['at']}, ahead of this machine's clock"
+        return "counts", ""
+
     def of(self, head: str) -> tuple[dict | None, str, bool]:
-        """(the review signed for ``head`` as a stamp, how it is held, False); or (None, why not, whether the stream
-        could not be read: nothing may then be carried past it). Never raises for what a line holds."""
+        """(the review signed for ``head`` as a stamp, how it is held, False); or (None, why not, whether nothing may be
+        carried past it: the stream unread, or a line that names this head and does not count). Never raises for what a
+        line holds."""
         self._read()
         if self._unread:
             return None, self._unread, True
-        keys, good, bad = msg.declared_keys(self.cfg.data)[0], [], []
-        for m, _, rec in self._lines:
-            if rec.get("head") != head or str(rec.get("repo")).lower() != self.slug.lower():
+        last: dict[str, tuple[str, str, dict]] = {}   # each machine's last line that it signed, or may have
+        ignored: list[str] = []
+        for m, rec in self._all or []:
+            if not self._names(rec, head):
                 continue
-            why = self._refused(rec, m, keys)
-            if why:
-                bad.append(f"{m}'s line counts for nothing: {why}")
+            state, why = self._judge(rec, m)
+            if state == "nothing":
+                ignored.append(f"{m}'s line counts for nothing: {why}")
             else:
-                good.append((_when(rec["at"]), _open(rec), m, rec))
-        if not good:
-            return None, "; ".join(["no signed review names this head (merge.review_proof: signed; brain review stamp "
-                                    "HEAD --note FILE --pr N, on the machine that reviewed it)", *bad[-2:]]), False
-        _, left, m, rec = max(good, key=lambda x: x[:3])
-        return ({"head": head, **{k: rec[k] for k in COUNTS}, "open": left, "by": m, "pr": rec["pr"],
-                 "note_sha256": rec["note"]}, f"signed by {m}, note {rec['note'][:12]}", False)
+                last[m] = (state, why, rec)
+        said = "".join(f"; {x}" for x in dict.fromkeys(ignored[-2:]))
+        doubts = [f"{m}'s last line may leave findings open: {why} (stamp again on {m})"
+                  for m, (state, why, _) in last.items() if state == "doubt"]
+        if doubts:
+            return None, "; ".join(doubts) + said, True
+        if not last:
+            return None, ("no signed review names this head (merge.review_proof: signed; brain review stamp HEAD "
+                          f"--note FILE --pr N, on the machine that reviewed it){said}"), bool(ignored)
+        m, rec = self._newest({m: rec for m, (_, _, rec) in last.items()})
+        return ({"head": head, **{k: rec[k] for k in COUNTS}, "open": _open(rec), "by": m, "pr": rec["pr"],
+                 "note_sha256": rec["note"]}, f"signed by {m}, note {rec['note'][:12]}{said}", False)
 
-    def _refused(self, rec: dict, m: str, keys: dict) -> str:
-        if not well_formed(rec):
-            return "it is malformed"
-        if _when(rec["at"]) > self.now + AHEAD:
-            return f"it is dated {rec['at']}, ahead of this machine's clock"
-        ok, why = _verified(rec, m, keys)
-        return "" if ok else why or "its signature does not verify"
+    @staticmethod
+    def _newest(last: dict[str, dict]) -> tuple[str, dict]:
+        """Which machine's line decides: the newest; among those as new as two clocks can tell, the most left open."""
+        newest = max(_when(r["at"]) for r in last.values())
+        near = [(m, r) for m, r in last.items() if _when(r["at"]) >= newest - AHEAD]
+        return max(near, key=lambda x: (_open(x[1]), _when(x[1]["at"]), x[0]))
 
 
 def refusal(cfg: config.Config | None, pr: str, note: str, github: bool) -> str:
     """Why ``brain review stamp`` may not record this review, '' when it may: under ``signed``, a pull request's review
     comes with its note. Said before anything is written."""
     if signed(cfg) and pr and github and not note.strip():
-        return ("config.json merge.review_proof is signed: a pull request's review is recorded with its note "
-                "(--note FILE), which the signed line names by its digest")
+        return _unreadable(governing(cfg)) or (
+            "config.json merge.review_proof is signed: a pull request's review is recorded with its note (--note FILE), "
+            "which the signed line names by its digest")
     return ""
 
 
-__all__ = ["FIELDS", "KIND", "MODES", "NAMESPACE", "Proofs", "V", "mode", "note_digest", "refusal", "send", "signed"]
+__all__ = ["FIELDS", "KIND", "MODES", "NAMESPACE", "Proofs", "V", "governing", "mode", "note_digest", "refusal", "send",
+           "signed"]
