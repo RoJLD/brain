@@ -19,6 +19,7 @@ from textual.content import Content
 from textual.widgets import Input, Label, Select, Static, Tree
 
 from . import agenda, boards, cockpit, cockpitroots, scopepick, scopes
+from .cockpitwords import t
 from .tui_boards import BoardTree
 from .tui_words import Dialog
 
@@ -59,7 +60,7 @@ class ScopeScreen(Dialog):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="scopes"):
-            yield Label("The scope tree: Enter shows a node and all it holds")
+            yield Label(t("The scope tree: Enter shows a node and all it holds"))
             yield Input(id="scope-words")
             yield ScopeTree("scope-tree")
             yield Static(id="scope-note")
@@ -146,12 +147,12 @@ class ScopeScreen(Dialog):
 
     def action_find(self) -> None:
         self.making = ""
-        self._ask("words: an id, a title, a type")
+        self._ask(t("words: an id, a title, a type"))
 
     def action_new(self) -> None:
         self.making = self._here().get("id") or scopes.GLOBAL
         types = ", ".join(self.tree_.types)
-        self._ask(f"a container under {self.making}: id type title (types: {types})")
+        self._ask(t("a container under {node}: id type title (types: {types})", node=self.making, types=types))
 
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()

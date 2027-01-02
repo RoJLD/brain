@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from . import paths
+from . import graph, paths
 
 V = 1
 DIR = "themes"
@@ -63,7 +63,7 @@ def read(path: Path) -> dict:
     try:
         if path.stat().st_size > MAX:
             raise ThemeError(f"{path}: over {MAX // 1024} KB, not a theme")
-        return check(yaml.safe_load(path.read_text(encoding="utf-8")))
+        return check(graph.load_yaml(path.read_text(encoding="utf-8")))
     except OSError as exc:
         raise ThemeError(f"{path}: {exc.strerror or exc}") from None
     except (UnicodeDecodeError, yaml.YAMLError) as exc:

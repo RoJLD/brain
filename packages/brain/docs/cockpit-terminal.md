@@ -58,7 +58,7 @@ with what each colour paints. An imported theme is kept in `$BRAIN_HOME/themes/`
 
 The settings (`lang`), the palette or `--lang fr` put the cockpit's own words in French: titles, columns, keys, help, dialogs.
 What the brain holds (a title, an identifier, a command, a state read from a file) is never translated. The words are in
-`src/brain/catalogs/cockpit-fr.yaml`; a test fails when one is missing, or when a panel's English help changed since.
+`src/brain/words/cockpit-fr.yaml`; a test fails when one is missing, or when a panel's English help changed since.
 
 ## Without colours, glyphs or a full screen
 

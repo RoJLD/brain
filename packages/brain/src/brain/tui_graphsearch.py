@@ -13,6 +13,7 @@ from textual.containers import Vertical
 from textual.widgets import DataTable, Input, Label, Static
 
 from . import graphtab
+from .cockpitwords import t
 from .tui_words import Dialog
 
 
@@ -39,7 +40,7 @@ class GraphSearchScreen(Dialog):
     def compose(self) -> ComposeResult:
         with Vertical(id="gs"):
             yield Label(graphtab.hits_heading(None), id="gs-title")
-            yield Input(value=self.words, placeholder="words to search in every graph's nodes (ids, titles, text)",
+            yield Input(value=self.words, placeholder=t("words to search in every graph's nodes (ids, titles, text)"),
                         id="gs-query")
             yield DataTable(id="gs-hits", zebra_stripes=True, cursor_type="row")
             yield Static(id="gs-line")

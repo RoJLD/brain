@@ -16,7 +16,7 @@ from textual.widgets import DataTable, Select
 
 from . import agendatab, cockpit, cockpitviews, graphtab
 from . import settings as settings_
-from .cockpitwords import column
+from .cockpitwords import column, t
 from .tui_boards import BoardTree
 from .tui_screens import AskScreen, ColumnsScreen
 
@@ -94,9 +94,9 @@ class PaletteAndColumns:
         new = cockpitviews.over(self._state(), views[name])
         self.views = {n: cockpit.view_of(n, v) for n, v in new["panels"].items()}
         self.chosen, self.entered, self.queries = dict(new["columns"]), {}, dict(new["queries"])
-        for t, v in (new.get("tabs") or {}).items():
-            self.tab_views[t] = v["view"]
-            self._axis_from(t, v.get("axis"))
+        for tab, v in (new.get("tabs") or {}).items():
+            self.tab_views[tab] = v["view"]
+            self._axis_from(tab, v.get("axis"))
         self.action_tab(new["tab"])
         for n in cockpit.COLUMNS:
             self._rebuild_columns(n)
@@ -118,7 +118,7 @@ class PaletteAndColumns:
         if scope in [v for _, v in self._scopes()]:
             self.action_pick_node(scope)
         else:
-            self.notify(f"{scope}: nothing of it to show on this machine", title="view", severity="warning")
+            self.notify(t("{scope}: nothing of it to show on this machine", scope=scope), title="view", severity="warning")
 
     def action_save_view(self) -> None:
         self.push_screen(AskScreen("Save this view", "a name: lower-case letters, digits and dashes"), self._save_view)
@@ -133,8 +133,8 @@ class PaletteAndColumns:
             self.notify(str(exc), title="save this view", severity="error")
             return
         self.copy_to_clipboard(cockpitviews.text(name, v))
-        self.notify(f"{name} is kept on this machine ({f}). To share it, its lines are copied: paste them in "
-                    f"{cockpitviews.FILE} beside config.json, on a branch.", title="save this view", timeout=12)
+        self.notify(t("{name} is kept on this machine ({path}). To share it, its lines are copied: paste them in {file} beside "
+                      "config.json, on a branch.", name=name, path=f, file=cockpitviews.FILE), title="save this view", timeout=12)
 
     def _palette_view(self, tab: str, view: str) -> None:
         self.action_tab(tab)

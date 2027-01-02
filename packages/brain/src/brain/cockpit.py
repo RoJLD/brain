@@ -2605,9 +2605,9 @@ def board_empty(name: str, snap: dict, search: str = "", tag: str = "", wait: st
     panel, search = snap["panels"].get(name), panelquery.for_panel(search, name)
     if panel is None:
         return _why_no_panel(name, snap, wait)
-    hides = [f"filter {tag}"] * bool(tag) + [f"search '{search.strip()}'"] * bool(search.strip())
+    hides = [t("filter {value}", value=tag)] * bool(tag) + [t("search '{words}'", words=search.strip())] * bool(search.strip())
     if hides and any(ns for _, ns in boards.trees(panel, axis_of(name))):
-        return f"every row hidden by {', '.join(hides)}"
+        return t("every row hidden by {what}", what=", ".join(hides))
     return _why_nothing(name, panel, snap)
 
 

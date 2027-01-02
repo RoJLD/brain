@@ -1,5 +1,5 @@
 """The cockpit's own words in the language of its settings (wi-brain-tui-i18n, UX-7): English, or French from
-``catalogs/cockpit-fr.yaml``. What the brain holds (titles, decisions, messages, the commands and their states) is data
+``words/cockpit-fr.yaml``. What the brain holds (titles, decisions, messages, the commands and their states) is data
 and is never translated.
 
 ``t("... {n} ...", n=3)`` gives the sentence, its fields filled; a sentence the catalogue lacks stays in English, which a
@@ -14,7 +14,7 @@ import hashlib
 import re
 from pathlib import Path
 
-CATALOGUE = Path(__file__).parent / "catalogs" / "cockpit-fr.yaml"
+CATALOGUE = Path(__file__).parent / "words" / "cockpit-fr.yaml"
 _COUNT = re.compile(r"^(.*?)( \([^()]*\)|: .*)$", re.S)
 
 
@@ -27,8 +27,10 @@ def lang() -> str:
 def catalogue() -> dict:
     """{words: {English: French}, help: {panel: {of, what, from, read}}}; empty when the file cannot be read."""
     import yaml
+
+    from . import graph
     try:
-        got = yaml.safe_load(CATALOGUE.read_text(encoding="utf-8"))
+        got = graph.load_yaml(CATALOGUE.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         got = {}
     return {"words": (got or {}).get("words") or {}, "help": (got or {}).get("help") or {}}

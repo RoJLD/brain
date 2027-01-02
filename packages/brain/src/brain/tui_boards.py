@@ -18,6 +18,7 @@ from textual.markup import escape
 from textual.widgets import Button, Input, Label, Select, Static, Tree
 
 from . import boards, cockpit, detail, forecast, whatif
+from .cockpitwords import t
 from .tui_words import Dialog
 
 GUIDE = 3
@@ -134,16 +135,16 @@ class BoardApp:
     def _boards_init(self, tabs: dict | None) -> None:
         self.board_axes: dict[str, str] = {}   # {board: its axis}
         self.board_tags: dict[str, str] = {}   # {board: its filter}, never saved
-        for t, v in (tabs or {}).items():
-            for p in cockpit.tab_panels(t) if t in cockpit.TABS else ():
+        for tab, v in (tabs or {}).items():
+            for p in cockpit.tab_panels(tab) if tab in cockpit.TABS else ():
                 if p in cockpit.TREE_BOARDS and v.get("axis") in cockpit.board_axes(p):
                     self.board_axes[p] = v["axis"]
 
     def _saved_axes(self, tabs: dict) -> None:
         for name, axis in self.board_axes.items():
-            t = cockpit.panel_tab(name)
+            home = cockpit.panel_tab(name)
             if axis != cockpit.axis_of(name):
-                tabs.setdefault(t, {"view": cockpit.tab_view(t)})["axis"] = axis
+                tabs.setdefault(home, {"view": cockpit.tab_view(home)})["axis"] = axis
 
     def _want_boards(self, shown: tuple) -> None:
         """The boards of the view on screen asked for, and read at once when they hold nothing yet."""
@@ -180,8 +181,8 @@ class BoardApp:
             why = cockpit.board_empty(name, snap, self.query_of(name), tag, self._wait())
             groups = [("", [boards.node("~empty", "empty", why, style="dim")])]
         widget.show(groups, axis)
-        said = [self._failed_note(name, snap), *boards.notes(panel), b.axes[axis], f"filter {tag}" if tag else "",
-                f"search '{words}'" if (words := self.query_of(name).strip()) else ""]
+        said = [self._failed_note(name, snap), *boards.notes(panel), b.axes[axis], t("filter {value}", value=tag) if tag else "",
+                t("search '{words}'", words=words) if (words := self.query_of(name).strip()) else ""]
         widget.border_subtitle = escape("; ".join(x for x in said if x))
 
     def action_board_axis(self) -> None:
@@ -216,7 +217,7 @@ class BoardApp:
     def action_what_if(self) -> None:
         name = next(iter(p.name for p in self.cockpit.found), "") if getattr(self.cockpit, "found", None) else ""
         if not name:
-            self.notify("no project of this scope is on this machine", title="what if", severity="warning")
+            self.notify(t("no project of this scope is on this machine"), title="what if", severity="warning")
             return
         self.push_screen(WhatIfScreen(self.cockpit, self.settings, self._save))
 
@@ -250,18 +251,18 @@ class WhatIfScreen(Dialog):
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Label("What if: a change of plan over the same futures (nothing is written to the graph)")
+            yield Label(t("What if: a change of plan over the same futures (nothing is written to the graph)"))
             with Horizontal():
                 yield Select([(n, n) for n in self.projects], value=self.project, allow_blank=False, id="whatif-project")
                 yield Select(self._saved(), prompt="a saved scenario", id="whatif-saved")
-            yield Input(placeholder=whatif.GRAMMAR, id="whatif-changes")
+            yield Input(placeholder=t(whatif.GRAMMAR), id="whatif-changes")
             with VerticalScroll(id="whatif-out"):
                 yield Static(id="whatif-text")
             with Horizontal():
-                yield Input(placeholder="a name to keep these changes under", id="whatif-name")
-                yield Button("Run", id="whatif-run", variant="primary")
-                yield Button("Save scenario", id="whatif-save")
-                yield Button("Close", id="whatif-close")
+                yield Input(placeholder=t("a name to keep these changes under"), id="whatif-name")
+                yield Button(t("Run"), id="whatif-run", variant="primary")
+                yield Button(t("Save scenario"), id="whatif-save")
+                yield Button(t("Close"), id="whatif-close")
 
     def on_mount(self) -> None:
         self.query_one("#whatif-changes", Input).focus()
@@ -338,13 +339,13 @@ class WhatIfScreen(Dialog):
         if changes is None:
             return
         if not name:
-            self._say("name the scenario first")
+            self._say(t("name the scenario first"))
             return
         scenarios = self.settings.setdefault("scenarios", {})
         scenarios.setdefault(self.project, {})[name] = changes
         kept = self.save()
         self.query_one("#whatif-saved", Select).set_options(self._saved())
-        self.app.notify(f"{name}: {'; '.join(changes)}" if kept else "tui.json is not written: kept for this launch only",
+        self.app.notify(f"{name}: {'; '.join(changes)}" if kept else t("tui.json is not written: kept for this launch only"),
                         title="scenario")
 
 

@@ -142,7 +142,7 @@ class SettingsTab:
             self.push_screen(ChoiceScreen(w.title, labels),
                              lambda i: self._wizard_ask(w, w.choices[i]) if i is not None else None)
         elif w.plan and "{choice}" in w.plan:
-            self.notify("nothing to choose from on this machine", title=w.title, severity="warning")
+            self.notify(t("nothing to choose from on this machine"), title=w.title, severity="warning")
         else:
             self._wizard_ask(w, "")
 

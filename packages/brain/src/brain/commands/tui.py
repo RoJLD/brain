@@ -108,16 +108,23 @@ USAGE = """\
 """
 
 
+def _speak(args) -> None:
+    """--lang: kept in tui.json before anything is drawn by an interactive cockpit, else for this command alone."""
+    os.environ.pop("BRAIN_LANG", None)
+    if not (args.once or args.json or args.detail or cockpitroots.away() or cockpit.state_refusal()):
+        state = cockpit.load_state()
+        if cockpit.save_state({**state, "settings": {**(state.get("settings") or {}), "lang": args.lang}}):
+            return
+    os.environ["BRAIN_LANG"] = args.lang
+
+
 def cmd_tui(args, root: Path) -> int:
     """The cockpit (brain.cockpit): the Textual app with the tui extra, else its text redrawn in place; --once or
     --json: one read. The interactive views start from the scope, the views, the tab and the columns they last showed
     (<BRAIN_HOME>/tui.json; --project or --all, --sort, --filter and --tab win, --reset forgets them) and remember
     them."""
-    if args.lang:   # kept in tui.json by an interactive cockpit, else for this command alone
-        kept = not (args.once or args.json or args.detail or cockpitroots.away() or cockpit.state_refusal())
-        os.environ.pop("BRAIN_LANG", None)
-        if not kept:
-            os.environ["BRAIN_LANG"] = args.lang
+    if args.lang:
+        _speak(args)
     notes = cockpit.plug_registry(root)   # the plugged projects' panels and tabs, before their views are read
     if args.tab and args.tab not in cockpit.built_tabs():
         raise SystemExit(f"brain tui: --tab {args.tab}: one of {', '.join(cockpit.built_tabs())}")

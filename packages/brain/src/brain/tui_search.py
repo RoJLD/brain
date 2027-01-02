@@ -19,6 +19,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Label, Select
 
 from . import cockpit, panelquery
+from .cockpitwords import t
 
 EVERY = "*"        # the query of every panel (--search TEXT, the overview's cards)
 CHIPS = 4          # a panel's chips at most
@@ -98,8 +99,9 @@ class FinderApp:
             with box.prevent(Input.Changed):
                 box.value = text
         everywhere = self.queries.get(EVERY, "") if name != EVERY else ""
-        what = "every panel" if name == EVERY else cockpit.title(name)
-        box.placeholder = f"/ filter {what}: words, field:value" + (f" (every panel: {everywhere})" if everywhere else "")
+        what = t("every panel") if name == EVERY else cockpit.title(name)
+        box.placeholder = "/ " + t("filter {what}: words, field:value", what=what) + (
+            f" ({t('every panel')}: {everywhere})" if everywhere else "")
         box.tooltip = "\n".join(panelquery.help_lines(name)) or "words every row must hold"
         self._chips(name, text)
 

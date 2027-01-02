@@ -295,7 +295,7 @@ def test_the_drawer_draws_a_terminal_and_types_in_it_only_when_allowed(home, tmp
 # --- the themes, the icons, the screen reader ---
 
 def test_a_theme_is_checked_kept_and_shown_on_its_key(home, tmp_path):
-    assert cockpitthemes.check(cockpitthemes.yaml.safe_load(cockpitthemes.TEMPLATE.read_text(encoding="utf-8")))
+    assert cockpitthemes.check(cockpitthemes.graph.load_yaml(cockpitthemes.TEMPLATE.read_text(encoding="utf-8")))
     for bad in ({"name": "x"}, {"name": "X", "primary": "#fff"}, {"name": "x", "primary": "url(x)"},
                 {"name": "x", "primary": "#fff", "css": "*"}, {"v": 2, "name": "x", "primary": "#fff"}, []):
         with pytest.raises(cockpitthemes.ThemeError):
@@ -410,7 +410,7 @@ def test_every_sentence_of_the_cockpit_has_its_french():
 def test_every_panels_help_has_a_french_written_from_its_english():
     french = cockpitwords.catalogue()["help"]
     stale = {n: cockpitwords.of(h) for n, h in cockpit.HELP.items() if french.get(n, {}).get("of") != cockpitwords.of(h)}
-    assert stale == {}, "write these panels' help again in catalogs/cockpit-fr.yaml, with this « of »"
+    assert stale == {}, "write these panels' help again in words/cockpit-fr.yaml, with this « of »"
 
 
 def test_the_cockpit_speaks_french_and_leaves_the_data_alone(home):
@@ -431,3 +431,17 @@ def test_the_cockpit_speaks_french_and_leaves_the_data_alone(home):
         assert cockpit.help_lines("audit")[0].startswith("La dette d'audit")
     _run(check)
     assert cockpit.help_lines("audit")[-1].startswith("Touches :")
+
+
+def test_lang_is_kept_by_a_cockpit_and_only_for_its_command_by_a_read(home, monkeypatch):
+    from types import SimpleNamespace
+    from brain.commands import tui as cmd
+    monkeypatch.setenv("BRAIN_LANG", "en")   # the flag wins over the environment
+    args = SimpleNamespace(lang="fr", once=True, json=False, detail=None)
+    cmd._speak(args)
+    assert cockpit.lang() == "fr" and not cockpit.load_state().get("settings", {}).get("lang")
+    assert cockpit.save_state({"tab": "queue", "settings": {"tz": "utc"}})
+    args.once = False
+    cmd._speak(args)
+    state = cockpit.load_state()
+    assert cockpit.lang() == "fr" and state["tab"] == "queue" and state["settings"] == {"tz": "utc", "lang": "fr"}

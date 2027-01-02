@@ -662,11 +662,11 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
         self.title = update.title(info)
         self.refresh_bindings()
         if update.applies(info):
-            self.notify(f"brain {info['installed']} lags the pin {info['pin']}: u shows the installer's plan "
-                        f"({info['installer']} -Apply)", title="update", timeout=8)
+            self.notify(t("brain {installed} lags the pin {pin}: u shows the installer's plan ({installer} -Apply)",
+                          installed=info["installed"], pin=info["pin"], installer=info["installer"]), title="update", timeout=8)
         elif info.get("newer"):
-            self.notify(f"brain {info['latest']} is out (this is {info['installed']}): u shows the update's plan",
-                        title="update", timeout=8)
+            self.notify(t("brain {latest} is out (this is {installed}): u shows the update's plan", latest=info["latest"],
+                          installed=info["installed"]), title="update", timeout=8)
 
     # --- reading, in a worker thread ---
 
@@ -893,12 +893,14 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
     def _subtitle(self) -> None:
         snap, tz = self.cockpit.snapshot(), self.settings["tz"]
         checked, changed = cockpit.when(self.checked_at, tz), cockpit.when(snap.get("read_at"), tz)
-        probed = cockpit.when(snap.get("probed_at"), tz) if snap.get("probed_at") else "not yet"
+        probed = cockpit.when(snap.get("probed_at"), tz) if snap.get("probed_at") else t("not yet")
         scope = (f"{snap['scope']} -> {self.pending}" if self.pending and self.pending != snap["scope"]
                  else snap["scope"])
-        self.sub_title = (f"{scope} | files every {_seconds(self.refresh_s)}, checked {checked}, changed {changed} | "
-                          f"probes every {_seconds(self.probe_s)}, run {probed}{self._cost(snap)} | {'UTC' if tz == 'utc' else 'local'}"
-                          + (" | PAUSED (space resumes)" if self.paused else "")
+        files = t("files every {every}, checked {checked}, changed {changed}", every=_seconds(self.refresh_s), checked=checked,
+                  changed=changed)
+        probes = t("probes every {every}, run {at}", every=_seconds(self.probe_s), at=f"{probed}{self._cost(snap)}")
+        self.sub_title = (f"{scope} | {files} | {probes} | {'UTC' if tz == 'utc' else 'local'}"
+                          + (" | " + t("PAUSED (space resumes)") if self.paused else "")
                           + (f" | {self._wait()}" if self.probing else ""))
         due = None if self.want_probe else self.next_probe - time.monotonic()
         for status in self.screen_stack[0].query("#status") if self.screen_stack else ():  # none while the app closes

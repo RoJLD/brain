@@ -466,8 +466,8 @@ class AnswerScreen(Dialog):
                     yield Checkbox(label, id=f"opt-{i}")
             else:
                 yield RadioSet(*(RadioButton(label) for label in labels), id="options")
-            yield Input(placeholder=f"Other: {config.name_of()}'s own answer, free text", id="other")
-            yield Input(placeholder="Notes (optional)", id="notes")
+            yield Input(placeholder=t("Other: {owner}'s own answer, free text", owner=config.name_of()), id="other")
+            yield Input(placeholder=t("Notes (optional)"), id="notes")
             with Horizontal(id="answer-buttons"):
                 yield Button(t("Answer"), variant="primary", id="ok")
                 yield Button(t("Cancel"), id="cancel")
@@ -525,9 +525,9 @@ class ConfirmScreen(Dialog):
             yield Static(Text("\n".join(f"$ {detail.shown(s)}" for s in self.steps)), id="commands")
             yield Static(Text("\n".join(self.a.plan)), classes="field")
             if self.a.preview:
-                yield Static(Text(f"The plan: running {detail.shown(self.a.preview)}..."), id="plan")
+                yield Static(Text(t("The plan: running {command}...", command=detail.shown(self.a.preview))), id="plan")
             if self.a.note:
-                yield Input(placeholder="Note: what was done (granted by an allow rule, done once...), optional",
+                yield Input(placeholder=t("Note: what was done (granted by an allow rule, done once...), optional"),
                             id="note")
             with Horizontal(id="confirm-buttons"):
                 yield Button(t("Run (y)"), variant="warning", id="run")

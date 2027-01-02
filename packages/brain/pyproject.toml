@@ -41,7 +41,7 @@ where = ["src"]
 include = ["brain", "brain.commands", "brain.declared"]
 
 [tool.setuptools.package-data]
-brain = ["schemas/*.json", "lints/*.yml", "tiers.yaml", "typologies.yaml", "typology_packs.yaml", "catalogs/*.yaml",
+brain = ["schemas/*.json", "lints/*.yml", "tiers.yaml", "typologies.yaml", "typology_packs.yaml", "catalogs/*.yaml", "words/*.yaml",
          "compose/*/*", "procedures/*/*", "templates/*",
          "templates/*/*",
          "adapters/claude/allow-rules.txt", "adapters/claude/hooks/*"]
