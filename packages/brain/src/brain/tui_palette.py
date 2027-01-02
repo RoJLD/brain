@@ -15,6 +15,8 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import DataTable, Select
 
 from . import agendatab, cockpit, cockpitviews, graphtab
+from . import settings as settings_
+from .cockpitwords import column, t
 from .tui_boards import BoardTree
 from .tui_screens import AskScreen, ColumnsScreen
 
@@ -60,7 +62,8 @@ class PaletteAndColumns:
     def palette_do(self, what: str, *args) -> None:
         {"tab": self.action_tab, "view": self._palette_view, "scope": self._palette_scope, "sort": self._palette_sort,
          "filter": self._palette_filter, "columns": self._palette_columns, "reset": self._palette_reset,
-         "saved": self.show_view, "save_view": self.action_save_view}[what](*args)
+         "saved": self.show_view, "save_view": self.action_save_view,
+         "theme_import": self.action_import_theme, "lang": self.speak}[what](*args)
 
     def _views(self) -> tuple[dict, list[str]]:
         try:
@@ -77,6 +80,11 @@ class PaletteAndColumns:
         return {"scope": self.scope, "panels": self.views, "settings": self.settings, "tab": self.tab, "tabs": tabs,
                 "columns": self.chosen, "queries": self.queries_kept()}
 
+    def speak(self, code: str) -> None:
+        """The cockpit in another language, kept as the Settings tab keeps it."""
+        s = next(x for x in settings_.cockpit_settings({"settings": self.settings}) if x.key == "lang")
+        self.set_setting(s, code)
+
     def show_view(self, name: str) -> None:
         """A saved view (brain.cockpitviews): what it names is set, the rest stays."""
         views, notes = self._views()
@@ -86,9 +94,9 @@ class PaletteAndColumns:
         new = cockpitviews.over(self._state(), views[name])
         self.views = {n: cockpit.view_of(n, v) for n, v in new["panels"].items()}
         self.chosen, self.entered, self.queries = dict(new["columns"]), {}, dict(new["queries"])
-        for t, v in (new.get("tabs") or {}).items():
-            self.tab_views[t] = v["view"]
-            self._axis_from(t, v.get("axis"))
+        for tab, v in (new.get("tabs") or {}).items():
+            self.tab_views[tab] = v["view"]
+            self._axis_from(tab, v.get("axis"))
         self.action_tab(new["tab"])
         for n in cockpit.COLUMNS:
             self._rebuild_columns(n)
@@ -110,10 +118,10 @@ class PaletteAndColumns:
         if scope in [v for _, v in self._scopes()]:
             self.action_pick_node(scope)
         else:
-            self.notify(f"{scope}: nothing of it to show on this machine", title="view", severity="warning")
+            self.notify(t("{scope}: nothing of it to show on this machine", scope=scope), title="view", severity="warning")
 
     def action_save_view(self) -> None:
-        self.push_screen(AskScreen("Save this view", "a name: lower-case letters, digits and dashes"), self._save_view)
+        self.push_screen(AskScreen(t("Save this view"), t("a name: lower-case letters, digits and dashes")), self._save_view)
 
     def _save_view(self, name: str | None) -> None:
         if not name:
@@ -126,11 +134,11 @@ class PaletteAndColumns:
             return
         self.copy_to_clipboard(cockpitviews.text(name, v))
         if self.away:
-            self.notify(f"{name}: its lines are copied, for {cockpitviews.FILE} of the brain at {self.away}; nothing is kept "
-                        "on this machine", title="save this view", timeout=12)
+            self.notify(t("{name}: its lines are copied, for {file} of the brain at {path}; nothing is kept on this machine",
+                          name=name, file=cockpitviews.FILE, path=self.away), title="save this view", timeout=12)
             return
-        self.notify(f"{name} is kept on this machine ({f}). To share it, its lines are copied: paste them in "
-                    f"{cockpitviews.FILE} beside config.json, on a branch.", title="save this view", timeout=12)
+        self.notify(t("{name} is kept on this machine ({path}). To share it, its lines are copied: paste them in {file} beside "
+                      "config.json, on a branch.", name=name, path=f, file=cockpitviews.FILE), title="save this view", timeout=12)
 
     def _palette_view(self, tab: str, view: str) -> None:
         self.action_tab(tab)
@@ -194,4 +202,4 @@ class PaletteAndColumns:
     def _set_columns(self, name: str) -> None:
         table = self._q(f"#{name}", DataTable)
         table.clear(columns=True)
-        table.add_columns(*cockpit.columns(name, self.multi is not False, self.chosen.get(name)))
+        table.add_columns(*(column(c) for c in cockpit.columns(name, self.multi is not False, self.chosen.get(name))))

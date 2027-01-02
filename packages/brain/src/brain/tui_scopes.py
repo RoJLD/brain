@@ -16,11 +16,12 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.content import Content
-from textual.screen import ModalScreen
 from textual.widgets import Input, Label, Select, Static, Tree
 
 from . import agenda, boards, cockpit, cockpitroots, scopepick, scopes
+from .cockpitwords import t
 from .tui_boards import BoardTree
+from .tui_words import Dialog
 
 BRAIN = "brain:"   # the selector's answer for another brain: its path after it
 
@@ -38,7 +39,7 @@ class ScopeTree(BoardTree):
         self.screen.choose(event.node.data or {})
 
 
-class ScopeScreen(ModalScreen):
+class ScopeScreen(Dialog):
     """The scope tree; the node chosen is the answer (None: nothing changes)."""
     BINDINGS = [Binding("escape", "close", "Close")]
     CSS = """
@@ -59,7 +60,7 @@ class ScopeScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="scopes"):
-            yield Label("The scope tree: Enter shows a node and all it holds")
+            yield Label(t("The scope tree: Enter shows a node and all it holds"))
             yield Input(id="scope-words")
             yield ScopeTree("scope-tree")
             yield Static(id="scope-note")
@@ -121,7 +122,7 @@ class ScopeScreen(ModalScreen):
         if n.get("kind") == "shortcut":
             n = {"id": n["id"], "chosen": bool(self._loads(n["id"]))}
         if n.get("chosen") and n["id"] != scopes.GLOBAL and n["id"] not in self.app.offered():
-            self._note(f"{n['id']} is archived: it is shown here and not opened; brain scopes says what it holds")
+            self._note(t("{name} is archived: it is shown here and not opened; brain scopes says what it holds", name=n["id"]))
         elif n.get("chosen"):
             self.dismiss(cockpit.ALL if n["id"] == scopes.GLOBAL else n["id"])
         elif n:
@@ -148,12 +149,12 @@ class ScopeScreen(ModalScreen):
 
     def action_find(self) -> None:
         self.making = ""
-        self._ask("words: an id, a title, a type")
+        self._ask(t("words: an id, a title, a type"))
 
     def action_new(self) -> None:
         self.making = self._here().get("id") or scopes.GLOBAL
         types = ", ".join(self.tree_.types)
-        self._ask(f"a container under {self.making}: id type title (types: {types})")
+        self._ask(t("a container under {node}: id type title (types: {types})", node=self.making, types=types))
 
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()
@@ -215,8 +216,10 @@ class ScopeApp:
     def show_brain(self, path: str) -> None:
         """Another brain's cockpit in this one's place, or one's own again (''): brain.commands.tui starts it once this one
         has left the screen."""
-        self.next_brain = path
-        self.exit()
+        def go() -> None:
+            self.next_brain = path
+            self.exit()
+        self.leave(go)
 
     def _containers(self) -> list[tuple[str, str]]:
         """The selector's options for the tree's containers: (its words, its id)."""
@@ -269,6 +272,6 @@ class ScopeApp:
         if nid not in [v for _, v in select._options]:   # a container declared since the options were drawn
             self._scope_counts()
         if nid not in [v for _, v in select._options]:
-            self.notify(f"{nid}: not a scope this cockpit can show", title="scope", severity="warning")
+            self.notify(t("{scope}: not a scope this cockpit can show", scope=nid), title="scope", severity="warning")
             return
         select.value = nid   # as a pick in the selector: on_select_changed

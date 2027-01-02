@@ -244,6 +244,7 @@ ENGINE_STORES = {
     "cockpit": Known("$BRAIN_HOME/tui.json", "sealed", "truth-local", "the cockpit's settings"),
     "cockpit-views": Known("$BRAIN_HOME/cockpit-views.yaml", "sealed", "truth-local",
                            "the views saved from the cockpit, until the personal brain's own file holds them"),
+    "themes": Known("$BRAIN_HOME/themes", "sealed", "truth-local", "the cockpit's colour themes the owner imported"),
     "update-check": Known("$BRAIN_HOME/update.json", "sealed", "derived", "the last engine tags read, and when"),
     "net": Known("$BRAIN_HOME/net", "sealed", "truth-local", "the external services' circuit breakers (brain.net)"),
     "watch": Known("$BRAIN_HOME/watch", "sealed", "truth-local",

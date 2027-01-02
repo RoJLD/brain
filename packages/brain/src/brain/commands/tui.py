@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -17,7 +18,7 @@ USAGE_ORDER = 540   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain tui [--project P | --all | --scope REF] [--refresh 2s] [--probe 5m] [--hours 24] [--plain]
             [--sort PANEL:KEY]... [--filter PANEL:FIELD=VALUE]... [--search [PANEL:]TEXT]...
-            [--tab NAME] [--tz local|utc] [--brain PATH[=PERSON]]...
+            [--tab NAME] [--tz local|utc] [--lang en|fr] [--brain PATH[=PERSON]]... [--changes]
             [--view NAME] [--axis milestones|waves] [--zoom MILESTONE] [--reset]
             [--once [--quick]] [--json [--boards]]
                  the cockpit, read-only and at zero token: sessions (project, task, step n/m of its plan, state,
@@ -25,7 +26,8 @@ USAGE = """\
                  audit debt, stacks and code index, the digest; the panels re-read when their files change (checked
                  every --refresh, default 2 s; + and - change it), the probes (alerts, audit, health, digest, denied
                  calls) every --probe and on the r key; the Textual app with the tui extra (pip install brain[tui]),
-                 else (--plain) the same text redrawn in place; --once prints it once (--quick: no probe), --json its
+                 else (--plain) the same text redrawn in place, or (--changes, for a screen reader) printed once then
+                 only what changed, added under it; --once prints it once (--quick: no probe), --json its
                  data (unfiltered). One tab per question, each on its key: 0 overview (its views, v: one card per tab,
                  which Enter or a click opens already filtered, the grid, the digest), 1 {owner}'s queue (v: its tree, what
                  waits under each entry; g by band or project), 2 sessions (v: the families, each master's children
@@ -91,6 +93,11 @@ USAGE = """\
                  opens a link in the editor or the browser, a answers a decision, d marks an action or a permission
                  done, A applies an action's command, each run as {owner}'s after a confirmation of the exact brain
                  command and logged in $BRAIN_HOME/ledger/cockpit-<month>.jsonl (refused in a Claude Code session).
+                 Each command of a detail is a block: c copies it, T opens a terminal in its folder, Enter runs it
+                 after the same confirmation, where t runs it in a terminal, d in the cockpit's own (the terminal
+                 extra) and c copies it. What an action prints shows as it comes in the drawer under the panels (e). A session's own
+                 command and one a guard refused are only copied (a refusal queued as an action runs, confirmed). F6 to F8 show the favourite themes; --lang speaks
+                 French (docs/cockpit-terminal.md).
                  The title bar: the installed version, « pin v0.2.3: -Apply » when it lags config.json engine.pin and
                  the brain declares its installer (engine.installer), « 0.2.4 available » for a newer tag; u then
                  shows that installer's plan (else brain update's) and, on y, the cockpit exits and a new window
@@ -101,11 +108,23 @@ USAGE = """\
 """
 
 
+def _speak(args) -> None:
+    """--lang: kept in tui.json before anything is drawn by an interactive cockpit, else for this command alone."""
+    os.environ.pop("BRAIN_LANG", None)
+    if not (args.once or args.json or args.detail or cockpitroots.away() or cockpit.state_refusal()):
+        state = cockpit.load_state()
+        if cockpit.save_state({**state, "settings": {**(state.get("settings") or {}), "lang": args.lang}}):
+            return
+    os.environ["BRAIN_LANG"] = args.lang
+
+
 def cmd_tui(args, root: Path) -> int:
     """The cockpit (brain.cockpit): the Textual app with the tui extra, else its text redrawn in place; --once or
     --json: one read. The interactive views start from the scope, the views, the tab and the columns they last showed
     (<BRAIN_HOME>/tui.json; --project or --all, --sort, --filter and --tab win, --reset forgets them) and remember
     them."""
+    if args.lang:
+        _speak(args)
     notes = cockpit.plug_registry(root)   # the plugged projects' panels and tabs, before their views are read
     if args.tab and args.tab not in cockpit.built_tabs():
         raise SystemExit(f"brain tui: --tab {args.tab}: one of {', '.join(cockpit.built_tabs())}")
@@ -129,7 +148,7 @@ def cmd_tui(args, root: Path) -> int:
         if not args.search and not interactive:
             args.search = saved["queries"]
     views = {n: {**(saved.get("panels") or {}).get(n, {}), **flags.get(n, {})} for n in cockpit.SORTS}
-    settings = {"tz": "local", **(saved.get("settings") or {}), **({"tz": args.tz} if args.tz else {})}
+    settings = {"tz": "local", **(saved.get("settings") or {}), **({"tz": args.tz} if args.tz else {}), **({"lang": args.lang} if args.lang else {})}
     if args.brain:
         given = cockpitroots.of_flags(args.brain)   # a path named again: its member as named now
         settings["brains"] = [*given, *(x for x in cockpitroots.saved(settings.get("brains"))
@@ -201,7 +220,7 @@ def _interactive(args, cp, saved: dict, views: dict, settings: dict) -> int:
         if why:
             print(f"brain tui: {why}; the views are not remembered", file=sys.stderr)
     cp.restore()   # what the last cockpit measured, with its age, until this one's first probe ends
-    if not args.plain:
+    if not (args.plain or args.changes):
         try:
             from .. import tui
         except ModuleNotFoundError as exc:
@@ -213,7 +232,7 @@ def _interactive(args, cp, saved: dict, views: dict, settings: dict) -> int:
             return tui.run(cp, refresh=args.refresh, probe=args.probe, views=views, search=args.search,
                            settings=settings, tab=tab, tabs=tabs, columns=columns, queries=saved.get("queries"))
     return cockpit.watch(cp, args.refresh, args.probe, views=views, search=args.search, tz=settings["tz"], tab=args.tab,
-                         view=args.view, axis=args.axis, zoom=args.zoom)
+                         view=args.view, axis=args.axis, zoom=args.zoom, append=args.changes)
 
 
 def _saved_view(args, root: Path) -> dict | None:
@@ -265,7 +284,7 @@ def _check_zoom(args) -> None:
     if args.axis or (args.tab or "milestones") != "milestones" or (args.view or "trajectories") != "trajectories":
         raise SystemExit("brain tui: --zoom: the milestones tab's trajectories only (--tab milestones --view "
                          "trajectories)")
-    if not (args.once or args.plain):
+    if not (args.once or args.plain or args.changes):
         raise SystemExit("brain tui: --zoom: the text view's (--once or --plain); z or Enter on a row in the app")
     args.tab, args.view = "milestones", "trajectories"
 
@@ -330,6 +349,8 @@ def register(sub, ctx) -> None:
     tu.add_argument("--hours", type=float, default=cockpit.HOURS,
                     help=f"the sessions whose transcript was written in the last N hours (default {cockpit.HOURS:g})")
     tu.add_argument("--plain", action="store_true", help="the text view redrawn in place, even with the tui extra")
+    tu.add_argument("--changes", action="store_true",
+                    help="for a screen reader: the text view once, then only what changed, added under it with the time")
     tu.add_argument("--sort", action="append", default=[], metavar="PANEL:KEY",
                     help="a panel's sort, -KEY reversed: "
                          + ", ".join(f"{n}:{'|'.join(keys)}" for n, keys in cockpit.SORTS.items())
@@ -367,6 +388,9 @@ def register(sub, ctx) -> None:
     tu.add_argument("--tz", choices=cockpit.TZS,
                     help="the times shown: this machine's timezone (local, the interactive default) or UTC; --once "
                          "and --json keep the recorded UTC times unless it is given")
+    tu.add_argument("--lang", choices=cockpit.LANGS,
+                    help="the cockpit's own words in English or French (kept in tui.json; default en): titles, columns, keys, "
+                         "help; what the brain holds is never translated")
     tu.add_argument("--reset", action="store_true",
                     help="start from the defaults: forget the scope, views, tab and columns remembered in "
                          "<BRAIN_HOME>/tui.json")

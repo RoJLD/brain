@@ -733,7 +733,7 @@ def test_a_tab_label_says_its_state_in_digits_and_signs(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAIN_LANG", "fr")
     assert cockpit.tab_label("health", snap) == "8 Santé 1" and cockpit.tab_question("queue").startswith("Que dois-je")
     assert cockpit.tab_label("queue", snap).startswith(("1 File d'", "1 File de "))  # the owner's name, in French
-    assert cockpit.not_built("ideas") == "Idées is not here yet: it arrives with the ideas board"
+    assert cockpit.not_built("ideas") == "Idées n'est pas encore là : il arrive avec le tableau des idées"
 
 
 def test_the_bar_is_reduced_to_its_numbers_when_narrow_or_when_it_does_not_fit(monkeypatch):

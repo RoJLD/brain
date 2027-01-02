@@ -243,7 +243,9 @@ lessons, the projects and their links, the tests, the permission rules and the m
 only while they are shown, and `w` on the milestones tab says what a change of plan would move: see
 [docs/cockpit-boards.md](docs/cockpit-boards.md). The scope tree and its counts (`p`), each panel's search bar and its
 tokens (`/`), the saved views (`--view NAME`, `cockpit-views.yaml`), the other brains you belong to (`--brain PATH`) and when
-each thing is read: see [docs/cockpit.md](docs/cockpit.md). `--tab NAME` starts on a
+each thing is read: see [docs/cockpit.md](docs/cockpit.md). Its command blocks, its drawer and terminal, its themes, its
+French (`--lang fr`) and its text view for a screen reader (`--changes`): see
+[docs/cockpit-terminal.md](docs/cockpit-terminal.md). `--tab NAME` starts on a
 tab, and with `--once` or `--plain` prints its panels alone (the overview: its cards); `--view NAME` one view of it and
 `--axis` the tree's: `brain tui --once --tab milestones --view tree --axis waves`, `brain tui --once --tab milestones
 --view trajectories`, and `--zoom <milestone>` its item level: `brain tui --once --tab milestones --view trajectories
