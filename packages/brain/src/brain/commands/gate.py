@@ -16,8 +16,8 @@ USAGE = """\
                         the pre-push checks in one call, on the checkout here (or --repo-dir): clean (nothing left
                         out of HEAD, untracked files included), merge-check (nothing of a fresh base lost; a branch
                         behind it is sent to merge only for a conflict, a file both changed or a push guard's rule,
-                        else it passes and is told so), review (HEAD's review stamp, no finding open; none for a
-                        change whose every file
+                        else it passes and is told so), review (HEAD's review stamp, no finding open
+                        but a low filed as an item; none for a change whose every file
                         config.json merge.repos.<owner/name>.review_exempt covers), views (a graph store's
                         views regenerated and checked: brain refresh --offline), audit (brain audit --diff: 0 NEW, 0
                         LEFT; --store: a worktree's code store), public (a public repo's HEAD stamped by brain check
