@@ -106,6 +106,58 @@ def test_only_the_closed_list_of_keys_is_read_or_cached(app, brain_home):
     assert sessions.app_meta("local_not-an-id") == {} and sessions.app_index() == index  # the cache answers again
 
 
+CONNECTORS = [{"name": "mail", "uuid": "u-1", "tools": [
+    {"name": "send", "description": "ends ] and }, says \"isArchived\": true\n  ]", "inputSchema": {
+        "type": "object", "properties": {"title": {"type": "string", "enum": ["a", "b"]}}, "required": ["title"]}}]},
+    {"name": "empty", "tools": []}]
+LAYOUTS = {"the app's": {"indent": 2}, "four spaces": {"indent": 4}, "one line": {}}
+
+
+def _record(**more):
+    return {"sessionId": CHILD, "title": "F1 tree", "remoteMcpServersConfig": CONNECTORS, "isArchived": True,
+            "spawnedFrom": {"sessionId": MASTER, "name": "f1-tree"}, "prs": [{"prNumber": 1}], **more}
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("connectors", [CONNECTORS, [], {"a": 1}, None])
+def test_a_session_file_is_read_the_same_without_its_connectors(tmp_path, layout, connectors):
+    f = tmp_path / "s.json"
+    f.write_text(json.dumps(_record(remoteMcpServersConfig=connectors), **LAYOUTS[layout]), encoding="utf-8")
+    got = sessions.read_app(f)
+    assert sessions.pick(got) == sessions.pick(json.loads(f.read_text(encoding="utf-8")))
+    assert got["isArchived"] is True and got["spawnedFrom"]["sessionId"] == MASTER and len(got["prs"]) == 1
+
+
+def test_the_connectors_are_never_parsed(tmp_path, monkeypatch):
+    f = tmp_path / "s.json"
+    f.write_text(json.dumps(_record(), indent=2), encoding="utf-8")
+    sizes, real = [], json.loads
+    monkeypatch.setattr(sessions.json, "loads", lambda text: sizes.append(len(text)) or real(text))
+    assert sessions.read_app(f)["remoteMcpServersConfig"] == []
+    assert len(sizes) == 1 and sizes[0] < f.stat().st_size - len(json.dumps(CONNECTORS))
+
+
+@pytest.mark.parametrize("text", [
+    json.dumps(_record(), indent=2)[:-40],                                       # cut short after the connectors
+    json.dumps(_record(), indent=2).partition('"empty"')[0],                     # cut short inside them
+    json.dumps(_record(), indent=2).replace('"isArchived": true', '"isArchived"')])   # broken beside them
+def test_a_session_file_that_does_not_parse_still_says_so(app, text):
+    f = app(CHILD, C_CLI, parent=MASTER)
+    f.write_text(text, encoding="utf-8")
+    unread = []
+    assert sessions.app_index(cached=False, unread=unread) == {} and unread == [f.name]
+    assert sessions.app_meta(CHILD) == {} and sessions.app_work(CHILD) is None
+
+
+def test_an_array_closed_early_hides_no_key(tmp_path):
+    """A file laid out otherwise: the first bracket at two spaces is another key's, or an inner array's."""
+    f = tmp_path / "s.json"
+    for text in ('{\n  "remoteMcpServersConfig": [\n  1], \n  "isArchived": true,\n  "prs": [\n  ]\n}',
+                 '{\n  "remoteMcpServersConfig": [\n  [1\n  ], 2\n  ],\n  "isArchived": true\n}'):
+        f.write_text(text, encoding="utf-8")
+        assert sessions.read_app(f) == json.loads(text)
+
+
 def test_no_app_on_the_machine(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "nothing"))
     assert sessions.app_index() is None and sessions.app_meta(CHILD) == {}

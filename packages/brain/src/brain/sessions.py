@@ -184,6 +184,35 @@ def pick(data: dict) -> dict:
     return {k: v for k, v in out.items() if isinstance(v, (str, int, float, bool))}
 
 
+# The connectors' settings (every tool's schema, about 97 % of a session's file) as the app writes them: a top-level
+# array, indented by two spaces. JSON keeps no raw newline inside a string, so these lines are never a text's.
+_CONNECTORS = b'\n  "remoteMcpServersConfig": ['
+_TOP_LINE = re.compile(rb"\n  [^ ]")   # the next line of the file's own level: it closes the array
+
+
+def _without_connectors(raw: bytes) -> bytes | None:
+    """An app's session file with its connectors' settings emptied, so that parsing it costs what the rest costs; None
+    when they are not there in the app's layout (:data:`_CONNECTORS`)."""
+    at = raw.find(_CONNECTORS + b"\n")
+    value = at + len(_CONNECTORS)
+    end = _TOP_LINE.search(raw, value) if at >= 0 else None
+    return raw[:value] + raw[end.start():] if end and end.group().endswith(b"]") else None
+
+
+def read_app(f: Path):
+    """What an app's session file holds, its connectors' settings aside (never read: brain.classes.APP_TEXT_KEYS).
+    OSError or ValueError when it cannot be read, as a whole parse says it: what is left once they are cut must parse
+    on its own (a cut at the wrong bracket leaves one too many), else the whole file is parsed."""
+    raw = f.read_bytes()
+    rest = _without_connectors(raw)
+    if rest is not None:
+        try:
+            return json.loads(rest.decode("utf-8"))
+        except ValueError:
+            pass
+    return json.loads(raw.decode("utf-8"))
+
+
 def app_file(host_id: str) -> Path | None:
     """The app's metadata file of one session, None when it is not on this machine."""
     if not HOST_RE.match(host_id or ""):
@@ -195,7 +224,7 @@ def app_meta(host_id: str) -> dict:
     """One session's picked keys from its own app file (the SessionStart hook reads only this one), {} without it."""
     f = app_file(host_id)
     try:
-        data = json.loads(f.read_text(encoding="utf-8")) if f else None
+        data = read_app(f) if f else None
     except (OSError, ValueError):
         return {}
     return pick(data) if isinstance(data, dict) else {}
@@ -210,7 +239,7 @@ def app_work(host_id: str) -> dict | None:
     when the file cannot be read, names another id, or its prs is not a list. Only these keys are read, never a text."""
     f = app_file(host_id)
     try:
-        data = json.loads(f.read_text(encoding="utf-8")) if f else None
+        data = read_app(f) if f else None
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or data.get("sessionId") != host_id:
@@ -281,7 +310,10 @@ def _picked(f: Path, st: list, cache: dict) -> dict | None:
     hit = cache.get(str(f))
     if isinstance(hit, dict) and hit.get("stat") == st:
         return hit
-    data = _read_json(f)
+    try:
+        data = read_app(f)
+    except (OSError, ValueError):
+        return None
     if not isinstance(data, dict) or not data.get("sessionId"):
         return None
     return {"stat": st, "meta": pick(data)}
