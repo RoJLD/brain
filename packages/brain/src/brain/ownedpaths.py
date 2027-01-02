@@ -44,7 +44,7 @@ KEY = "owned"                       # a project's key in projects.yaml, and conf
 CHECK = "edit"                      # the ledger's check name, under the guard ``generated``
 MODES = ("off", "note", "refuse")
 KINDS = ("generated", "frozen", "command")
-ENTRY_KEYS = ("kind", "paths", "use", "since", "except")
+ENTRY_KEYS = ("kind", "paths", "use", "since")
 CACHE = "owned-paths.json"
 CACHE_V = 1
 SCAN = 2000                         # the files of a folder looked at for an owned one, at most
@@ -149,10 +149,11 @@ def errors(where: str, value) -> list[str]:
         if e.get("since") is not None and _date(e["since"]) is None:
             out.append(f"{at}: since is a date, YYYY-MM-DD")
         for p in e["paths"]:
-            parts = p.replace("\\", "/").split("/")
+            text = _glob(p)   # its text alone, the same on every system; one leading / is the root (views._glob)
             if _whole(p):
                 out.append(f"{at}: {p!r} holds the whole project: name the files (the guard passes it over)")
-            elif ".." in parts or os.path.isabs(p) or ":" in parts[0] or not p.strip(" ./\\"):
+            elif ".." in text.split("/") or text.startswith("//") or re.match(r"[A-Za-z]:|~", text) \
+                    or not text.strip("./"):
                 out.append(f"{at}: {p!r} names nothing in the project: a glob is relative to its root")
     return out
 
@@ -165,20 +166,21 @@ def _cache_file() -> Path:
     return paths.brain_home() / "cache" / CACHE
 
 
-def _cached(registry: str) -> dict:
-    """The cache's document for ``registry``, {} when there is none, or another's."""
+def _cache() -> dict[str, dict]:
+    """The cache, {a registry's path: {sha, projects, absent}}: one entry each, so that reading a worktree's registry
+    (brain check there) leaves the main one's last good lists alone; {} when it cannot be read."""
     try:
         doc = json.loads(_cache_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    ok = isinstance(doc, dict) and doc.get("v") == CACHE_V and doc.get("registry") == registry
-    return doc if ok and isinstance(doc.get("projects"), list) else {}
+    held = doc.get("registries") if isinstance(doc, dict) and doc.get("v") == CACHE_V else None
+    return {k: d for k, d in held.items() if isinstance(d, dict)} if isinstance(held, dict) else {}
 
 
 def _owned(doc: dict) -> list[Owned]:
     try:
         return [Owned(p["name"], p["root"], [Entry(**e) for e in p["entries"]], p["broken"]) for p in doc["projects"]]
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, AttributeError):
         return []
 
 
@@ -211,8 +213,9 @@ def load(root: Path | None = None) -> list[Owned]:
         return []
     registry, raw = _real(f), f.read_bytes()
     sha = hashlib.sha256(raw).hexdigest()
-    doc = _cached(registry)
-    before = _owned(doc) if doc else []
+    cache = _cache()
+    doc = cache.get(registry, {})
+    before = _owned(doc)
     if before and doc.get("sha") == sha and all(os.path.isdir(o.root) or o.root in doc.get("absent", ())
                                                 for o in before):
         return before
@@ -229,8 +232,10 @@ def load(root: Path | None = None) -> list[Owned]:
     from . import stateio
     try:   # a cache that cannot be written costs a parse, never the check
         stateio.write_atomic(_cache_file(), json.dumps(
-            {"v": CACHE_V, "registry": registry, "sha": sha, "projects": [asdict(o) for o in out],
-             "absent": [o.root for o in out if not os.path.isdir(o.root)]}) + "\n")
+            {"v": CACHE_V, "registries": {
+                **{k: d for k, d in cache.items() if os.path.isfile(k)},   # a worktree taken away: its entry too
+                registry: {"sha": sha, "projects": [asdict(o) for o in out],
+                           "absent": [o.root for o in out if not os.path.isdir(o.root)]}}}) + "\n")
     except OSError:
         pass
     return out
@@ -543,53 +548,65 @@ def check(tool: str, inp: dict, cmds, cwd: str, cfg, powershell: bool = False,
 
 # --- the views and brain check -------------------------------------------------------------------------------------
 
-def generated_patterns(root: Path | str) -> tuple[str, ...]:
+def generated_patterns(root: Path | str, brain: Path | None = None) -> tuple[str, ...]:
     """The globs of kind generated that hold in the checkout folder ``root``, from it: what the commit guard, ``brain
-    views`` and the gate take beside config.json's ``views.paths``."""
-    known = [o for o in load() if any(e.kind == "generated" for e in o.entries)]
+    views`` and the gate take beside config.json's ``views.paths``. ``brain``: where the registry is looked for, as
+    config.json is (:func:`load`)."""
+    known = [o for o in load(brain) if any(e.kind == "generated" for e in o.entries)]
     if not known or not os.path.isdir(root):
         return ()
-    top, main = _checkout(_real(root))
     here = _real(root)
+    top, main = _checkout(here)
     inside = _under(here, top) if top else None
     twin = os.path.normcase(os.path.join(main, inside)) if inside else main if top else here
     out = []
-    for o in known:
-        at = _under(o.root, twin)
+    for o in known:   # a project registered at the main checkout, or at this worktree itself
+        at = next((rel for rel in (_under(o.root, twin), _under(o.root, here)) if rel is not None), None)
         if at is not None:
             out += [f"{at}/{p.lstrip('/')}" if at else p for e in o.entries if e.kind == "generated" for p in e.paths]
     return tuple(out)
 
 
-def drift(o: Owned) -> list[str]:
-    """Each frozen file of ``o`` that is not, in its main checkout, as its ``since`` day left it. Nothing for a folder
-    git does not know, or whose history does not go back that far."""
+def _tree(root: str, rev: str) -> dict[str, str]:
+    """{path from ``root``: its blob} at ``rev``; {} when git does not say."""
     from . import actions
+    rows = (r.partition("\t") for r in actions.git(root, "ls-tree", "-r", "-z", rev, timeout=30).split("\0") if r)
+    return {path: meta.split()[-1] for meta, _, path in rows if meta}
+
+
+def drift(o: Owned) -> list[str]:
+    """Each frozen file of ``o`` whose content at HEAD is not the one its ``since`` day left on the branch's own line (the
+    first parents: a side branch merged later does not say what that day held). Nothing when git does not say, for a
+    folder it does not know or a history that does not go back that far."""
+    from . import actions
+    frozen = [(e, day) for e in o.entries if e.kind == "frozen" and e.since and (day := _date(e.since))]
+    now = _tree(o.root, "HEAD") if frozen and os.path.isdir(o.root) else {}
     out = []
-    for e in o.entries:
-        day = _date(e.since) if e.kind == "frozen" and e.since else None
-        if day is None or not os.path.isdir(o.root):
-            continue
+    for e, day in frozen if now else ():
         until = (day + timedelta(days=1)).isoformat() + "T00:00:00"
-        rev = actions.git(o.root, "rev-list", "-1", f"--before={until}", "HEAD", timeout=30)
-        if not rev:
-            continue
-        for p in filter(None, actions.git(o.root, "ls-tree", "-r", "--name-only", "-z", rev, timeout=30).split("\0")):
-            if not views.declared(p, e.paths):
-                continue
-            then = actions.git(o.root, "rev-parse", "--verify", "-q", f"{rev}:./{p}", timeout=30)
-            now = actions.git(o.root, "rev-parse", "--verify", "-q", f"HEAD:./{p}", timeout=30)
-            if then and then != now:
-                out.append(f"{p} is frozen in {o.name} since {e.since} and " + ("has changed since" if now else
-                                                                                "is gone"))
+        rev = actions.git(o.root, "rev-list", "-1", "--first-parent", f"--before={until}", "HEAD", timeout=30)
+        then = _tree(o.root, rev) if rev else {}
+        for p in sorted({*then, *now}) if then else ():
+            if then.get(p) != now.get(p) and views.declared(p, e.paths):
+                what = "is gone" if p not in now else "was added since" if p not in then else "has changed since"
+                out.append(f"{p} is frozen in {o.name} since {e.since} and {what}")
     return out
 
 
+def unmatched(o: Owned) -> list[str]:
+    """Each glob of ``o`` that holds no tracked file (``.agents`` without its slash): it may protect nothing. Nothing
+    when git does not say."""
+    from . import actions
+    files = actions.git(o.root, "ls-files", "-z", timeout=30).split("\0")[:-1] if os.path.isdir(o.root) else []
+    return [f"the glob {p} of {o.name} holds no tracked file (a folder ends with /)" for e in o.entries for p in e.paths
+            if files and not any(views.declared(f, (p,)) for f in files)]
+
+
 def notes(root: Path | None, cfg) -> list[str]:
-    """What ``brain check`` says without failing: a frozen file that changed, and ``views.paths`` once a project
-    declares its files here."""
+    """What ``brain check`` says without failing: a frozen file that changed, a glob that holds nothing, and
+    ``views.paths`` once a project declares its files here."""
     declared = [o for o in load(root) if o.entries]
-    out = [line for o in declared for line in drift(o)]
+    out = [line for o in declared for line in (*drift(o), *unmatched(o))]
     opts = cfg.get("views")
     if declared and isinstance(opts, dict) and opts.get("paths"):
         out.append("config.json views.paths is read as kind generated: its globs can move to the project's owned list "
