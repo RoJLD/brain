@@ -185,6 +185,8 @@ streams/msg/<writer>.jsonl     brain.msg/v1 lines
 streams/beat/<writer>.jsonl    brain.beat/v1 lines: {v, kind: beat, at, seat, session, item}; no prompt, no text
 streams/allow/owner.jsonl      brain.allow/v1 lines: the owner's lift of the usage guard for the account's machines
                                (guards.md); no message: brain msg neither writes nor reads one
+streams/review/stamp.jsonl     brain.review/v1 lines: the pull requests' reviews this machine recorded, counts and the
+                               note's digest only (review.md); written with merge.review_proof signed
 streams/quota/, streams/cost/  kept for the pools' readings and cost buckets (wi-brain-quota-pools)
 reports/<brick>.jsonl          lifecycle.report/v1 lines (lifecycle.md): this machine's reports of one brick, the
                                newest last; brain msg fetch writes the engine's, brain.jsonl (brain.fleet), and no other

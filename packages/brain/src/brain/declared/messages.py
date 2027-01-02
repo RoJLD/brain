@@ -16,9 +16,23 @@ def _allow_surface() -> dict:
             "lift_keys": list(accountlift.LIFT_FIELDS), "namespace": accountlift.NAMESPACE}
 
 
+def _review_v() -> int:
+    from .. import reviewproof
+    return reviewproof.V
+
+
+def _review_surface() -> dict:
+    """What another machine's merge gate keeps reading of a brain.review/v1 line (brain.reviewproof): its keys, its
+    kind, its signature's namespace."""
+    from .. import reviewproof
+    return {"keys": list(reviewproof.FIELDS), "kind": reviewproof.KIND, "namespace": reviewproof.NAMESPACE}
+
+
 CONTRACTS = (
     schema_contract("msg", "format", "a message line, streams/msg/<writer>.jsonl on a machine's branch "
                     "machines/<machine> (brain.msg/v1)"),
     Contract("allow-line", "format", "a line of the account's lift of the usage guard, streams/allow/owner.jsonl "
              "on a machine's branch machines/<machine> (brain.allow/v1)", _allow_v, _allow_surface),
+    Contract("review-line", "format", "a pull request's review signed by its machine, streams/review/stamp.jsonl on a "
+             "machine's branch machines/<machine> (brain.review/v1)", _review_v, _review_surface),
 )

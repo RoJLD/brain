@@ -1926,7 +1926,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   open), the note's finding lines and the PR, item and wave, and answers the merge gate; it is refused while the
   worktree holds a change HEAD lacks, and with `--pr` (a GitHub remote) unless the head is the PR's pushed head,
   and with `--pr` there it is also posted on the head as the commit status `brain/review` (its counts only), which a
-  merge gate on another machine trusts from a login of `merge.review_signers` (default: the repo's owner); the
+  merge gate on another machine trusts from a login of `merge.review_signers` (default: the repo's owner), or, with
+  `merge.review_proof` `signed`, as a line signed by the machine that reviewed (`docs/review.md`); the
   error score counts each PR's confirmed findings by severity, lens and root cause, per wave, and says
   whether the reviews may lighten (the findings per PR fallen over two waves in a row). **`brain review rounds PR`**
   lists a PR's review rounds (one per head stamped with `--pr`, the same note on the next head a re-stamp of its

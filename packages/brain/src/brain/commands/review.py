@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .. import review
+from .. import config, review, reviewproof
 from ..inventory import AuditError
 
 ORDER = 57   # its place in brain --help's list of commands (brain.commands)
@@ -123,7 +123,9 @@ def _stamp(args, repo: Path) -> int:
     note = Path(args.note).read_text(encoding="utf-8") if args.note else ""
     c = _counts(args, note)
     head = review._git(repo, "rev-parse", "--verify", f"{args.head}^{{commit}}").strip()
-    why = review.stamp_refusal(repo, head, args.pr or "", github=_github(repo))
+    github = _github(repo)
+    why = (reviewproof.refusal(config.load(), args.pr or "", note, github)
+           or review.stamp_refusal(repo, head, args.pr or "", github=github))
     if why:
         raise review.ReviewError(f"review stamp refused: {why}")
     wave, wave_id, project = (_wave_of(repo, args.item or "", args.wave or "") if args.item or args.wave
@@ -155,16 +157,33 @@ def _posted(args, repo: Path, head: str, f: Path) -> int:
     the stamp stays this machine's."""
     if not args.pr or not _github(repo):
         return 0
-    slug = _slug(repo)
+    slug, rec = _slug(repo), json.loads(f.read_text(encoding="utf-8"))
+    sent = _signed(slug, head, rec)
     try:
-        review.post_status(slug, head, json.loads(f.read_text(encoding="utf-8")), repo)
+        review.post_status(slug, head, rec, repo)
     except (review.ReviewError, OSError, ValueError) as exc:
         print(f"brain review: the stamp is written here but not on GitHub ({exc}): a merger on another machine "
               "does not see it (an earlier brain/review status of this head, if any, still says the earlier review); "
               "run brain review stamp again once gh can post", file=sys.stderr)
         return 1
     print(f"review: posted on {slug}@{head[:12]} as the status {review.STATUS_CONTEXT}")
-    return 0
+    return 0 if sent else 1
+
+
+def _signed(slug: str, head: str, rec: dict) -> bool:
+    """Under config.json ``merge.review_proof: signed``, the review's line signed by this machine and sent on the stream
+    (brain.reviewproof); whether nothing is missing."""
+    cfg = config.load()
+    if not reviewproof.signed(cfg):
+        return True
+    try:
+        me = reviewproof.send(cfg, slug, head, rec)
+    except review.ReviewError as exc:
+        print(f"brain review: the stamp is written here but its signed line did not leave ({exc}): a merger on another "
+              "machine does not see this review", file=sys.stderr)
+        return False
+    print(f"review: signed by {me} and sent on the stream for {slug}@{head[:12]}")
+    return True
 
 
 def _said(args, c: dict, f: Path, wave: str, note: str) -> None:
@@ -315,7 +334,9 @@ def register(sub, ctx) -> None:
                                    "open); the same note on the PR's next head is a re-stamp, not a new round")
     st.add_argument("--pr", help="the PR's number: a PR stamped on several heads counts once, its latest; in a "
                                  "GitHub repo the stamp is posted on its head as the commit status brain/review "
-                                 "(its counts only; exit 1 when gh cannot post it)")
+                                 "(its counts only; exit 1 when gh cannot post it); with config.json "
+                                 "merge.review_proof signed, --note is needed and the review's line, signed by this "
+                                 "machine, is sent on the stream")
     st.add_argument("--item", help="the item the PR delivers: its wave (brain.waves) places the stamp")
     st.add_argument("--wave", help="the wave, when no item says it (X.Y.Z)")
     st.add_argument("--stream", help="the stream or lot the PR belongs to")

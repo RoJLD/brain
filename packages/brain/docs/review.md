@@ -114,6 +114,7 @@ when it holds no stamp of its own for the head (« The review » in [merge-drive
 latest one posted by a login of `config.json` `merge.review_signers` (default: the repo's owner, a user's login: a
 repo an organization owns names its signers there, or no status is trusted). Only a user with write access to the
 repo can post a commit status, the same right as pushing to it: forging one costs what forging a local stamp costs.
+With `merge.review_proof` `signed`, the gate reads a signed line in its place (« The signed review », below).
 The status is never a CI check (`brain.mergeready.ci_checks`): the CI's green, its wait and the train's proof leave it
 out. A later stamp of the same head that is not posted (no `--pr`, or gh failing) leaves the earlier status as it
 was: stamp again with `--pr` so that the status says the latest review. The local stamp's counts are the error
@@ -129,6 +130,32 @@ version (wi-brain-wave-ids-decoupled).
 
 With `--pr N` (or `--body FILE`), `brain review check` also refuses while a pinned decision the change touches is
 neither kept nor overridden in the PR body (`docs/pins.md`).
+
+### The signed review (`merge.review_proof`)
+
+`config.json` `merge.review_proof` says what makes the gate of another machine believe a review
+(`wi-brain-review-stamp-proof`, `brain.reviewproof`):
+
+- `login`, the default: the commit status `brain/review`, by a login of `merge.review_signers`, as above;
+- `signed`: a line signed by the machine that recorded the review, on the seat stream ([messages.md](messages.md), « The
+  stream »), for this repo and this exact head. The status is still posted, for a person to read; the gate does not
+  read it.
+
+Under `signed`, `brain review stamp HEAD --note FILE --pr N` also writes that line and pushes the stream. Without
+`--note` the command refuses, and writes nothing. The line holds the counts and the note's sha256, never the note. When
+it cannot be signed or sent, the command says why and exits 1: the local stamp stays, and this machine's gate reads it.
+
+The gate fetches the stream, then takes the newest line that counts. One that is malformed, unsigned, signed by another
+key than the one `coordination.stream.keys` declares for its branch's machine, or dated more than 5 minutes ahead counts
+for nothing, and the gate says so. A stream that cannot be read blocks; so does a head no line names, unless it only
+merges the base into a head one names ([merge-driver.md](merge-driver.md)).
+
+The signature says which machine recorded the review, on which head and with which note. It does not say that the note is
+true: compare the digest with the note when in doubt (`sha256sum review.md`).
+
+**To turn it on**: every machine that reviews or merges runs an engine that knows the key and has its own key declared
+(`brain msg key init`, `brain msg key add`), and the stream syncs. Then a reviewed change of `config.json`. An open pull request
+reviewed before on another machine is stamped again there. An engine that does not know the key keeps reading the status.
 
 ### The note's finding lines
 

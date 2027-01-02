@@ -231,7 +231,9 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   `merge.review_signers` (default: the repo's owner, a user's login: an organization's repo names its signers), its
   counts read back from its description; one by anyone else is named and not trusted, and a signer's status that
   cannot be read, or does not say its counts, blocks (wi-brain-ship-stamps-across-machines). The carried case above
-  reads the first parent's status the same way, never past an unreadable status of the head itself. A PR whose
+  reads the first parent's status the same way, never past an unreadable status of the head itself. With
+  `merge.review_proof` `signed`, a line signed by the machine that reviewed stands in the status's place
+  ([review.md](review.md#the-signed-review-mergereview_proof)). A PR whose
   every file a glob of `merge.repos.<owner/name>.review_exempt` covers (records, docs, views: the review rule asks
   code PRs only) needs none: `n/a`, with the count of its files; one file no glob covers makes it a code PR;
 - **public**: for a repo of `config.json` `public.repos`, `brain check --public --history` stamped this head, the
@@ -304,7 +306,8 @@ check's wait, for every repo: `brain merge-ready`, its `--with`, and `brain ship
 the first train refused an engine PR for that alone, wi-brain-ship-ci-wait-engine); the wait only runs while a check
 is still running and nothing else blocks, so a green or failed CI answers at once. `merge.review_signers` (a list of GitHub logins,
 default the repo's owner, which for an organization's repo matches no one) are those whose `brain/review` status the
-review check trusts. Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
+review check trusts; `merge.review_proof` (`login` by default, or `signed`) is what it believes of another machine's
+review. Like every `merge` key, they move by a reviewed change of `config.json`, never by `brain
 config set`.
 
 `merge.repos.<owner/name>.merger` names the machine that merges that repo (wi-brain-merger-per-repo), before the

@@ -9,7 +9,8 @@ Its tree holds the streams, one append-only JSONL file per writer and kind::
 
 ``<kind>`` is ``msg`` (the messages between agents, ``brain.msg/v1``: brain.msg) or ``beat`` (the heartbeats,
 ``brain.beat/v1``: a seat, its session, its item, when it was last seen) or ``allow`` (the account's lift of the usage
-guard, ``brain.allow/v1``: brain.accountlift, written by ``brain usage allow`` alone); ``quota`` and ``cost`` are kept
+guard, ``brain.allow/v1``: brain.accountlift, written by ``brain usage allow`` alone) or
+``review`` (a pull request's review, ``brain.review/v1``: brain.reviewproof, written by ``brain review stamp``); ``quota`` and ``cost`` are kept
 for the quota readings and the cost buckets of the pools (wi-brain-quota-pools): a reader skips a kind it does not
 know. A ``<writer>`` is the session that writes (its id), else ``<harness>-<account>`` of its seat: one writer per file. Every
 line is a JSON object with its own ``v``; a line of a newer ``v``, or one this engine cannot parse, is skipped and
@@ -42,7 +43,7 @@ them.
 
 **Reading.** :func:`fetch` reads every ``refs/heads/machines/*`` into ``refs/brain-stream/<machine>`` (pruned); the
 readers (:func:`records`) read this machine's local branch and every other machine's mirror. A line found on the
-branch of machine ``M`` whose ``seat`` (or ``from.seat``; an ``allow`` line's ``machine``) names another machine is
+branch of machine ``M`` whose ``seat`` (or ``from.seat``; an ``allow`` or ``review`` line's ``machine``) names another machine is
 refused (:attr:`Read.refused`):
 only ``M`` writes there, so the branch authenticates the machine part of the seat (spec § 3.6).
 """
@@ -69,7 +70,7 @@ TOP = "streams"                        # the tree's folder of the streams
 REPORTS = "reports"                    # beside it, the lifecycle reports of this machine's bricks (LC-5)
 REPORT_KEEP_HOURS = 24                 # an unchanged report is written again after this long: the machine still reports
 REPORT_AHEAD_HOURS = 1                 # a report dated further ahead of now than this is a wrong clock's
-KINDS = ("msg", "beat", "allow")       # the kinds this engine writes; quota and cost are the pools'
+KINDS = ("msg", "beat", "allow", "review")   # the kinds this engine writes; quota and cost are the pools'
 RESERVED = ("quota", "cost")
 BEAT_V = 1
 GIT_TIMEOUT = 30
@@ -547,7 +548,7 @@ class Read:
 
 
 def _seat_machine(record: dict, kind: str) -> str:
-    if kind == "allow":   # from the owner's terminal, no seat: it names its machine
+    if kind in ("allow", "review"):   # no seat: such a line names its machine
         return m if isinstance(m := record.get("machine"), str) else ""
     frm = record.get("from")
     s = frm.get("seat") if isinstance(frm, dict) else record.get("seat")
