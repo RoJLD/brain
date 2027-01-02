@@ -116,7 +116,10 @@ def test_another_projects_script_at_that_path_is_never_run(engine):
     git(engine, "commit", "-qam", "its own script")
     git(engine, "remote", "set-url", "origin", "git@github.com:demo/other.git")
     assert nextrelease.checkout([engine], ENGINE) is None
-    assert nextrelease.forecast([engine], engine=ENGINE) is None
+    assert "not run: no remote of it is demo/engine" in nextrelease.forecast([engine], engine=ENGINE)["error"]
+    git(engine, "config", "url.https://github.com/.insteadOf", "gh:")
+    git(engine, "remote", "set-url", "origin", f"gh:{ENGINE}")
+    assert nextrelease.checkout([engine], ENGINE) == engine   # as git resolves the remote
     git(engine, "remote", "set-url", "origin", f"git@github.com:{ENGINE.upper()}.git")
     assert nextrelease.checkout([engine], ENGINE) == engine
     assert nextrelease.checkout([engine], "") is None

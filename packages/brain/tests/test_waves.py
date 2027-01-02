@@ -510,6 +510,18 @@ def test_next_and_wave_check_say_the_release_forecast(plan_root, capsys, monkeyp
     assert "release forecast" not in capsys.readouterr().out
 
 
+def test_a_project_cannot_name_itself_the_engine(plan_root, capsys, monkeypatch):
+    """Its own committed config.json says nothing of which repo's script runs: the personal brain's does."""
+    from brain import nextrelease
+    asked = []
+    monkeypatch.setattr(nextrelease, "forecast", lambda repos, **kw: asked.append(kw["engine"]))
+    (plan_root / "config.json").write_text('{"v": 1, "engine": {"repo": "demo/itself"}}', encoding="utf-8")
+    cli.main(["--root", str(plan_root), "next"])
+    cli.main(["--root", str(plan_root), "wave", "check", "1.1.0"])
+    capsys.readouterr()
+    assert len(asked) == 2 and "demo/itself" not in asked
+
+
 def test_next_without_an_engine_checkout_says_no_forecast(plan_root, capsys):
     assert cli.main(["--root", str(plan_root), "next", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["forecast"] is None

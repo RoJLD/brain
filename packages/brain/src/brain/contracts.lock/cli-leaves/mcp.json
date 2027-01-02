@@ -10,19 +10,13 @@
   "toolset": ""
  },
  "mcp tools": {
-  "flags": {
-   "--all": "read"
-  },
+  "flags": {},
   "kind": "read",
   "long": false,
-  "offers": [
-   "--all",
-   "--json",
-   "--plugins"
-  ],
-  "output": "json",
+  "offers": [],
+  "output": "text",
   "reason": "",
-  "runs": true,
+  "runs": false,
   "toolset": "machine"
  }
 }

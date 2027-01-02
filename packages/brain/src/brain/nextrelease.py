@@ -4,8 +4,9 @@ next release is a patch or a minor one (from a tag 1.0.0 on, a patch, a minor or
 (``packages/brain/installer/release_check.py --preview --ref REF --json``), as soon as the first PR that tips it is
 merged, so the version and the wave's name are decided before the version PR.
 
-- **Which checkout**: the first repo of the project that holds :data:`SCRIPT`; a project without one has no forecast
-  (nothing said).
+- **Which checkout**: the first repo of the project that holds :data:`SCRIPT` and is a clone of engine.repo, as the
+  personal brain's config.json names it (never the project's own, which a project could commit); a project without the
+  script has no forecast (nothing said), one whose repo holds it and is no such clone has one line that says so.
 - **Which commit**: the remote's default branch as git last fetched it (``origin/HEAD``, else ``origin/main``, else
   HEAD), read with git: the checkout's working tree and branch are left as they are, and nothing is fetched (the
   forecast says the commit it read; ``git fetch`` makes it current). The preview that runs is that commit's own
@@ -54,10 +55,11 @@ def checkout(repos: list[Path], engine: str) -> Path | None:
 
 
 def _clones(repo: Path, engine: str) -> bool:
-    """Whether a remote of ``repo`` is the GitHub repo ``engine``, read from its git config, which no commit changes."""
+    """Whether a remote of ``repo`` is the GitHub repo ``engine``, as git resolves it (``url.insteadOf``
+    applied): the git config, which no commit changes."""
     from .public import repo_slug
-    said = _git(repo, "config", "--get-regexp", r"^remote\..*\.url$").splitlines()
-    return any(repo_slug(line.split(" ", 1)[-1]).lower() == engine.lower() for line in said) if engine else False
+    urls = (_git(repo, "remote", "get-url", name) for name in _git(repo, "remote").splitlines())
+    return any(repo_slug(u).lower() == engine.lower() for u in urls) if engine else False
 
 
 def default_ref(repo: Path) -> str:
@@ -153,12 +155,14 @@ def _run(repo: Path, ref: str, timeout: float) -> dict:
 
 def forecast(repos: list[Path], ref: str = "", *, engine: str, timeout: float = TIMEOUT) -> dict | None:
     """The preview of the project's engine checkout as data (release_check.py's ``--json`` keys, plus ``repo`` and
-    ``ref``), or {"error": why, ...} when it cannot tell; None when no repo of the project is the
-    engine's (:func:`checkout`). A commit
+    ``ref``), or {"error": why, ...} when it cannot tell; None when no repo of the project holds
+    the script. ``engine``: see :func:`checkout`. A commit
     already previewed is read from the cache (:func:`_keep`); an error is never kept."""
     repo = checkout(repos, engine)
     if repo is None:
-        return None
+        held = next((Path(r) for r in repos if (Path(r) / SCRIPT).is_file()), None)
+        return held and {"error": f"{held.name} holds {SCRIPT}, not run: no remote of it is {engine or 'named'} "
+                                  "(config.json engine.repo)", "repo": str(held), "ref": ref}
     ref = ref or default_ref(repo)
     where = {"repo": str(repo), "ref": ref}
     if ref.startswith("-"):

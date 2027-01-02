@@ -125,7 +125,8 @@ def test_an_offered_read_that_may_reach_another_project_says_so():
                   {"kind": "read", "expose": "no: a reason"}):
         assert read(entry)[1] == []
     rows = _declare.document()["leaves"]
-    for path in ("next", "queue", "resume", "status", "usage", "usage quota", "milestone suggest", "spec activate"):
+    for path in ("mcp tools", "next", "queue", "resume", "status", "usage", "usage quota", "milestone suggest",
+                 "spec activate"):
         assert not {"--all", "--scope", "--deny"} & set(rows[path]["offers"]), path
 
 

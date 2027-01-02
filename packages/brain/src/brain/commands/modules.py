@@ -43,7 +43,8 @@ USAGE = """\
                  under config.json views.strict, another engine than engine.pin writes nothing (--force)
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "modules": {"kind": "read", "flags": {"--write": "write"}, "hide": ("--force",), "expose": "graph"},
+    "modules": {"kind": "read", "flags": {"--write": "write"}, "hide": ("--force", "--entries", "--brick"),
+                "expose": "graph"},
 }
 
 

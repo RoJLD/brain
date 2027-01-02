@@ -6,10 +6,8 @@
   "kind": "read",
   "long": false,
   "offers": [
-   "--brick",
    "--check",
    "--diff",
-   "--entries",
    "--json",
    "--personas",
    "--project"

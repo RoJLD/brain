@@ -303,7 +303,7 @@ def _check(args, root: Path, store: Path) -> int:
     wid = plan.resolve(args.version)
     release = plan.label(wid) if wid else args.version
     if waves.release_key(release):
-        fc = nextrelease.forecast([r.path for r in _project_repos(args, root)], engine=update.engine(root)[0])
+        fc = nextrelease.forecast([r.path for r in _project_repos(args, root)], engine=update.engine()[0])
         for line in nextrelease.lines(fc, release):
             print(line)
     return 1 if found else 0

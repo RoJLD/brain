@@ -216,7 +216,7 @@ def cmd_next(args, root: Path) -> int:
     wp = _lots(scope, root, rep, merged, view, gate, pl, read, kinds)
     fc = None
     if rep["current"] is not None:
-        fc = nextrelease.forecast([path for _, path in repos], engine=update.engine(root)[0])
+        fc = nextrelease.forecast([path for _, path in repos], engine=update.engine()[0])
     owed = reviewowed.rows(mine)   # merged without their review round (wi-brain-post-merge-review-queue)
     named = set(merged[0].get("items") or {})  # « merged, to close », under the wave's head, says those already
     whose = kinds or typologies.Kinds(scope.lifecycle)   # kinds is None when no merge was read
