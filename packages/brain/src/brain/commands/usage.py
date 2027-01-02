@@ -75,10 +75,13 @@ USAGE = """\
                  machines too (brain.accountlift: a signed line of the seat stream, 24 hours at most), and it says
                  which machines will see it, or why it could not be sent
 """
-DECLARE = {   # what each form does (brain.commands._declare); the ledger is a derived store
-    "usage": {"kind": "read", "flags": {"--rescan": "read"}, "expose": "machine"},
-    "usage quota": {"kind": "read", "flags": {"--observe": "write"}, "expose": "machine"},
-    "usage guard": {"kind": "read", "expose": "machine"},
+DECLARE = {   # what each form does (brain.commands._declare); the ledger is a derived store.
+    # usage quota also rewrites usage/quota.json, which the governor and the wave quota gate read: another
+    # --window would replace the week's forecast there, so it counts as a write
+    "usage": {"kind": "read", "flags": {"--rescan": "read", "--observe": "write"}, "expose": "machine", "long": True},
+    "usage quota": {"kind": "read", "flags": {"--observe": "write", "--window": "write"},
+                    "expose": "machine", "long": True},
+    "usage guard": {"kind": "read", "expose": "machine", "long": True},
     "usage allow": {"kind": "owner"},
 }
 

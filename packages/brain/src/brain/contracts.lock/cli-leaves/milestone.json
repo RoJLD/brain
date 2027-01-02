@@ -11,6 +11,7 @@
  },
  "milestone apply": {
   "flags": {
+   "--set": "read",
    "--write": "write"
   },
   "kind": "read",

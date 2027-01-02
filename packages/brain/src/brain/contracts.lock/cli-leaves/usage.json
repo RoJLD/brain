@@ -1,10 +1,11 @@
 {
  "usage": {
   "flags": {
+   "--observe": "write",
    "--rescan": "read"
   },
   "kind": "read",
-  "long": false,
+  "long": true,
   "offers": [
    "--all",
    "--at",
@@ -15,7 +16,6 @@
    "--json",
    "--kind",
    "--no-scan",
-   "--observe",
    "--project",
    "--reason",
    "--report",
@@ -34,6 +34,7 @@
  },
  "usage allow": {
   "flags": {
+   "--observe": "owner",
    "--rescan": "owner"
   },
   "kind": "owner",
@@ -46,10 +47,11 @@
  },
  "usage guard": {
   "flags": {
+   "--observe": "write",
    "--rescan": "read"
   },
   "kind": "read",
-  "long": false,
+  "long": true,
   "offers": [
    "--all",
    "--at",
@@ -60,7 +62,6 @@
    "--json",
    "--kind",
    "--no-scan",
-   "--observe",
    "--project",
    "--reason",
    "--report",
@@ -80,10 +81,11 @@
  "usage quota": {
   "flags": {
    "--observe": "write",
-   "--rescan": "read"
+   "--rescan": "read",
+   "--window": "write"
   },
   "kind": "read",
-  "long": false,
+  "long": true,
   "offers": [
    "--all",
    "--at",
@@ -102,8 +104,7 @@
    "--scope",
    "--since",
    "--top",
-   "--until",
-   "--window"
+   "--until"
   ],
   "output": "json",
   "reason": "",

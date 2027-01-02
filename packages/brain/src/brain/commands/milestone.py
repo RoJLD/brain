@@ -35,7 +35,7 @@ USAGE = """\
 """
 DECLARE = {   # what each form does (brain.commands._declare)
     "milestone suggest": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
-    "milestone apply": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "milestone apply": {"kind": "read", "flags": {"--set": "read", "--write": "write"}, "expose": "graph"},
     "milestone path": {"kind": "read", "expose": "graph"},
     "milestone add": {"kind": "write", "expose": "graph"},
 }
