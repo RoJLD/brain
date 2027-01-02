@@ -76,6 +76,8 @@ folder belongs to.
 - `redacted` appears only when the secret scan dropped lines from `data`. Its value is how many.
 - `withheld` appears only when a path from `/v1/status` on left out entries or texts, for the personal sphere or their
   class (see « Security »). Its value is how many.
+- `unchecked` appears only when this machine cannot read every project of the personal sphere in full. Its value is how
+  many it cannot (see « Security »).
 
 An error carries the HTTP status and a code:
 
@@ -94,7 +96,7 @@ An error carries the HTTP status and a code:
 | 404 | `not_here` | `/v1/structure`, or a path from `/v1/status` on, of a project whose root or one of whose stores is missing on this machine or cannot be read by this account: no partial count is given (`stores: []` is its root's `notes/graph`, when there is one) |
 | 405 | `method_not_allowed` | any method but GET and HEAD (`Allow: GET, HEAD`) |
 | 413 | `payload_too_large` | a request body over 1 MB |
-| 500 | `read_failed`, `internal_error` | a store that does not load (`brain check` says why), a journal, a decision or a spec while a project of the personal sphere cannot be read in full, a read that broke (the log says why) |
+| 500 | `read_failed`, `internal_error` | a store that does not load (`brain check` says why), a journal, a decision or a spec while a project of the personal sphere cannot be read in full, a read that broke (the log gives the error's type and place, never its text) |
 
 An edge whose end is in no store (a merge that lost a node) does not stop a read: it is left out of the answer, and the
 server's log says how many, with the first ones, at each load of the graph. `brain item show` and `brain items` do the
@@ -143,15 +145,20 @@ and a stale page after a token rotation.
   leaves out), and its graph is not kept in memory, only its counts. Every other path refuses it (403
   `personal_sphere`), `/v1/projects` shows its id and `personal: true` only, and `all=1` leaves it out. Its nodes also reach another project's graph as foreign nodes, through a cross-store edge: every
   answer drops a row, an edge or a value that names one, and `/v1/items/<id>` answers 404 for one. A text that names
-  one, however it is glued to its neighbours (a branch, a URL), is left out whole: a journal entry is missing from the
-  list, a decision or a spec answers 403, another text is null, and `withheld` counts them.
+  one is left out whole on a path from `/v1/status` on: a journal entry is missing from the list, a decision or a spec
+  answers 403, another text is null, and `withheld` counts them. An id is found wherever it stands, in a branch, a slug
+  or a URL, percent-encoded or not. Two cases are not one: the word around it is the id of a shared node that only
+  starts alike (`wi-a` in `wi-a-b`), and an id of a single word (`health`) inside another word or a shared id.
   To know those names, the server reads the stores of the sphere's projects. When one of them is not on this machine or
   does not parse, `/v1/journal`, `/v1/adr/<id>` and `/v1/specs/<id>` answer 500 `read_failed` for every project until it
-  reads again: a machine without that checkout serves no text.
+  reads again: a machine without that checkout serves no text. The other paths answer, with `unchecked` in the envelope:
+  an id that a shared store's edge names and no readable store holds is then taken for one of the sphere's and left out
+  like one, but a title may still name a node that no edge does.
   `tests/test_readapi.py` checks that no id or title of such a project's content reaches any answer.
 - **The class of a file.** A journal, a decision log or a spec that `config.json` `classes.stores` declares confidential
   or stricter, or that lies under the root of a project of the personal sphere, answers 403, whatever its project's own
-  class. A log with one such fragment is kept back whole. A declaration that does not parse keeps every one back.
+  class. A log with one such fragment is kept back whole. A declaration, or a
+  `config.json`, that does not parse keeps every one back.
 
 `brain health ipc` probes the default port: something answering there must refuse a GET without the token with 401.
 A server started on another port, as the bridge's child may be, is not probed.

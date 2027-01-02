@@ -69,14 +69,15 @@ class Shown:
     cfg: object                      # config.json's: its classes.stores
     places: list                     # (a project's root, resolved; its name), every one the registry places
     withheld: int = 0
-    declared: list | None = None     # the declared stores; None when one of them does not read (every file is kept)
+    declared: list | None = None     # the declared stores; None when one of them, or the
+                                     # file, does not read (every file is kept)
 
     def __post_init__(self):
         from . import classes
         block = self.cfg.data.get("classes")
         stores, errors = classes.stores(self.cfg)
         said = block.get("stores") if isinstance(block, dict) else None
-        self.declared = None if errors and len(stores) < (len(said) if isinstance(said, dict) else 1) else stores
+        self.declared = None if self.cfg.error or errors and len(stores) < (len(said) if isinstance(said, dict) else 1) else stores
 
     def names(self, *texts) -> bool:
         return any(self.private.named_in(str(t)) for t in texts if t)
@@ -112,14 +113,16 @@ class Shown:
         return any(self.keeps(name, f) for f in [log, *sorted(log.with_suffix("").glob("*.md"))] if f.is_file())
 
     def clean(self, data):
-        """``data`` with each text that names a personal node replaced by null, and counted."""
+        """``data`` with each text that names a personal node replaced by null, a key that does dropped, and counted."""
         if isinstance(data, str) and self.names(data):
             self.withheld += 1
             return None
         if isinstance(data, list):
             return [self.clean(v) for v in data]
         if isinstance(data, dict):
-            return {k: self.clean(v) for k, v in data.items()}
+            kept = {k: v for k, v in data.items() if not self.names(k)}
+            self.withheld += len(data) - len(kept)
+            return {k: self.clean(v) for k, v in kept.items()}
         return data
 
 
@@ -271,7 +274,7 @@ def adr(p, stores: list[Path], ref: str, shown: Shown) -> dict:
         entry = texts.get(e["id"]) or e
         file = p.root / entry["file"] if entry.get("file") else None   # None: in no log read, maybe in one kept back
         return any(file in (None, log) or file.parent == log.with_suffix("") for log in kept) \
-            or shown.names(e.get("title"), entry.get("title"), entry.get("text"))
+            or shown.names(e["id"], e.get("title"), entry.get("title"), entry.get("text"))
 
     rows = {k: [e for e in out[k] if not hidden(e)] for k in ("adrs", "inherited")}
     if out["adrs"] and not rows["adrs"]:
@@ -286,7 +289,7 @@ def _known(stores: list[Path], ref: str) -> bool:
     from . import graph
     try:
         return reads._node_entry(stores, ref) is not None
-    except (graph._yaml().YAMLError, OSError, ValueError):
+    except graph.unreadable():
         return True
 
 

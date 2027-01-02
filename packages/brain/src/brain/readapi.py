@@ -24,7 +24,8 @@ runs in):
 **The envelope**: ``{v: "brain-api/v1", generated_at, project, source_mtime, data}``, ``data`` the command's own
 ``--json`` document for the same read, or the server's own for health, projects, structure and cockpit (``project`` null
 for a read of no project or of all of them; ``redacted``, when present, the count of lines the secret scan dropped;
-``withheld``, when present, the count of entries and texts left out for the personal sphere or their class). **An
+``withheld``, when present, the count of entries and texts left out for the personal sphere or their class;
+``unchecked``, when present, the count of personal projects this machine cannot read in full). **An
 error**: ``{v, error: {status, code, message}}`` with the HTTP status. A reader ignores a key it does not know; an
 endpoint or a key added is additive, a key removed or renamed is a ``brain-api/v2`` served beside v1
 (schemas/brain-api.schema.json, the contract ``brain-api`` of brain.contracts).
@@ -54,6 +55,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -68,6 +70,7 @@ MAX_BODY = 1_000_000
 MAX_QUERY = 2_000              # characters of a query string
 SOCKET_TIMEOUT = 30.0          # seconds a connection may stay silent
 WATCH_S = 2.0                  # seconds between two looks at the watched files (the cockpit's re-read)
+UNREAD_S = 5.0                 # seconds the personal sphere's ids are kept while a store of it cannot be read
 HOT_MAX = 32                   # answers read again after a change, before anyone asks (the last ones asked)
 ANSWERS_MAX = 64               # answers kept per project (the oldest dropped first): a search box asks many
 FETCH_SITES = ("same-origin", "none")
@@ -108,9 +111,10 @@ def iso(ts: float | None = None) -> str:
 
 
 def envelope(data, project: str | None, source_mtime: float | None, generated_at: str | None = None,
-             withheld: int = 0) -> dict:
+             withheld: int = 0, unchecked: int = 0) -> dict:
     """An answer of brain-api/v1: ``data`` passed through the secret scan, ``redacted`` its dropped lines, if any;
-    ``withheld``: the entries and the texts left out of it, if any (brain.apireads.Shown)."""
+    ``withheld``: the entries and the texts left out of it, if any (brain.apireads.Shown); ``unchecked``: the projects
+    of the personal sphere whose ids could not all be read, if any (brain.scopes.Ids)."""
     data, dropped = secretscan.clean(data)
     out = {"v": API, "generated_at": generated_at or iso(), "project": project,
            "source_mtime": None if source_mtime is None else iso(source_mtime), "data": data}
@@ -118,6 +122,8 @@ def envelope(data, project: str | None, source_mtime: float | None, generated_at
         out["redacted"] = dropped
     if withheld:
         out["withheld"] = withheld
+    if unchecked:
+        out["unchecked"] = unchecked
     return out
 
 
@@ -345,6 +351,7 @@ class Reader:
         self.state_lock = threading.Lock()
         self.cache: dict[str, Cached] = {}
         self.day = date.today()
+        self.ids: tuple = ((), 0.0, None)   # (the stores' files as read, when, private_ids' answer)
         self.sessions: tuple = ((), None)   # (the registry's file as read, the cockpit's transcripts: _sessions)
 
     # the registry, read on each request (a few milliseconds): a project added or moved is seen at once
@@ -371,8 +378,20 @@ class Reader:
 
     def private_ids(self) -> scopes.Ids:
         """The ids the stores of the personal sphere's projects hold: never in an answer, even as another store's
-        foreign node (a cross-store edge) or an alias (FE-3)."""
-        return scopes.personal_ids({n: whole(q) for n, q in self.registry().items()}, self.tree())
+        foreign node (a cross-store edge) or an alias (FE-3). Kept, with what it takes to look for them in a text,
+        until a store or the registry changes; :data:`UNREAD_S` at most while one cannot be read."""
+        seen = self.seen()
+        inputs, now = self.inputs(seen), time.monotonic()
+        files: list = [(str(s), os.path.isdir(s / "nodes"), 0) for s in inputs.stores]
+        for s in inputs.stores:
+            _scan(s, YAML, True, files)
+        for f in inputs.files:
+            _scan(Path(f).parent, re.compile("^" + re.escape(Path(f).name) + "$"), False, files)
+        sig, (was, at, ids) = tuple(sorted(set(files))), self.ids
+        if ids is None or was != sig or (ids.unread and now - at >= UNREAD_S):
+            ids = scopes.personal_ids({n: whole(q) for n, q in seen.reg.items()}, seen.tree)
+            self.ids = sig, now, ids
+        return ids
 
     def default(self) -> str:
         from . import resume
@@ -534,7 +553,7 @@ class Reader:
                 data = reads_of[endpoint]()
             except reads.ReadError as exc:
                 raise ApiError(500, str(exc), "read_failed") from None
-        return _dump(envelope(scopes.scrub(data, private), p.name, c.newest))
+        return _dump(envelope(scopes.scrub(data, private), p.name, c.newest, unchecked=len(private.unread)))
 
     def _sessions(self):
         """The transcripts the cockpit read, kept between two reads (brain.cockpit.Sessions); new ones once the
@@ -577,17 +596,18 @@ class Reader:
             except reads.ReadError as exc:
                 raise ApiError(500, str(exc), "read_failed") from None
         data = shown.clean(scopes.scrub(data, private))
-        return _dump(envelope(data, p.name, c.newest, withheld=shown.withheld))
+        return _dump(envelope(data, p.name, c.newest, withheld=shown.withheld, unchecked=len(private.unread)))
 
     def _all(self, endpoint: str, targets: list, states) -> bytes:
         from . import decisions, queue
+        private = self.private_ids()
         if endpoint == "/v1/queue":
-            data = [d for d in queue.collect(targets, transcripts=False, hidden=self.private_ids())
+            data = [d for d in queue.collect(targets, transcripts=False, hidden=private)
                     if d["project"] != queue.OUTSIDE]
         else:
             data = [decisions.pending(p, decisions.KINDS) for p in targets]
         newest = max((c.newest for _, _, c in states if c.newest is not None), default=None)
-        return _dump(envelope(scopes.scrub(data, self.private_ids()), None, newest))
+        return _dump(envelope(scopes.scrub(data, private), None, newest, unchecked=len(private.unread)))
 
     def watch_once(self) -> int:
         """One look at the projects already read: those whose files changed get their last-asked answers again
@@ -766,8 +786,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._fail(exc, head, extra)
             return
         except Exception as exc:   # noqa: BLE001 - a read that breaks answers 500, the server stays up
-            print(f"brain serve: {type(exc).__name__}: {exc}", file=sys.stderr)
-            self._fail(ApiError(500, "the read failed; brain serve's log says why"), head)
+            at = traceback.extract_tb(exc.__traceback__)[-1]   # its text may quote a store: its type and its place only
+            print(f"brain serve: {type(exc).__name__} at {Path(at.filename).name}:{at.lineno}", file=sys.stderr)
+            self._fail(ApiError(500, "the read failed; brain serve's log says where"), head)
             return
         self._send(status, body, head)
 

@@ -41,6 +41,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import unquote
 
 from . import config, graph, projectids, projects, schema
 
@@ -839,48 +840,83 @@ def known(tree: Tree | None, names) -> str:
     return ", ".join([*told, *rest]) or "none"
 
 
-TOKEN = re.compile(r"(?:[^\W_]|-)+")   # letters, digits and hyphens: any other character ends an id in a text
+GRAM = 6   # characters of an id looked up in a text before the id itself is
 
 
 class Ids(frozenset):
-    """Nodes' ids, and whether a text names one (:meth:`named_in`). ``unread``: the projects whose ids could not all
-    be read, so that a text these ids do not match may still name one of theirs."""
+    """Nodes' ids, and whether a text names one (:meth:`named_in`). ``shared``: the ids of the nodes that may be
+    shown, which a longer word of a text may be. ``unread``: the projects whose ids could not all be read, so that a
+    text these ids do not match may still name one of theirs."""
 
-    def __new__(cls, ids=(), unread=()):
+    def __new__(cls, ids=(), unread=(), shared=()):
         self = super().__new__(cls, ids)
-        self.unread, self._by_token = tuple(unread), None
+        self.unread, self._grams = tuple(unread), None
+        self.shared = frozenset(str(x).casefold() for x in shared)
         return self
 
     @classmethod
     def of(cls, ids) -> Ids:
         return ids if isinstance(ids, cls) else cls(ids)
 
-    def _index(self) -> dict[str, list]:
-        """{the first token of an id: the patterns of the ids that start so}: a text is cut into tokens once, whatever
-        the number of ids."""
-        if self._by_token is None:
-            out: dict[str, list] = {}
-            for nid in map(str.casefold, self):
-                words = [w.strip("-") for w in TOKEN.findall(nid)]
-                rx = re.compile(r"(?<![^\W_])(?<![^\W_]-)" + re.escape(nid) + r"(?!-*[^\W_])")
-                out.setdefault(next((w for w in words if w), ""), []).append(rx)
-            self._by_token = out
-        return self._by_token
+    def _index(self) -> dict[int, dict[str, list[str]]]:
+        """{length: {the last characters of an id, that many: the ids that end so}}: a text is cut once per length,
+        whatever the number of ids."""
+        if self._grams is None:
+            out: dict[int, dict[str, list[str]]] = {}
+            for nid in filter(None, map(str.casefold, self)):
+                n = min(GRAM, len(nid))
+                out.setdefault(n, {}).setdefault(nid[-n:], []).append(nid)
+            self._grams = out
+        return self._grams
 
     def named_in(self, text: str) -> bool:
-        """Whether ``text`` holds one of the ids, whatever its case, with no letter, digit or hyphen that would make it
-        another id on either side: in a branch, a URL, between underscores or quotes."""
+        """Whether ``text`` holds one of the ids, whatever its case, percent-encoded or not, glued to other words or
+        not (:meth:`_stands`)."""
         if not self or not text:
             return False
-        text, index = text.casefold(), self._index()
-        words = {w.strip("-") for w in TOKEN.findall(text)} | {""}
-        return any(rx.search(text) for w in words & index.keys() for rx in index[w])
+        forms = {text.casefold()}
+        for _ in range(3 if "%" in text else 0):   # encoded more than once: a URL within a URL
+            text = unquote(text)
+            forms.add(text.casefold())
+        return any(self._in(t) for t in forms)
+
+    def _in(self, text: str) -> bool:
+        for n, by in self._index().items():
+            for gram in {text[i:i + n] for i in range(len(text) - n + 1)} & by.keys():
+                if any(nid in text and self._stands(text, nid) for nid in by[gram]):
+                    return True
+        return False
+
+    def _stands(self, text: str, nid: str) -> bool:
+        """Whether ``nid`` is named somewhere in ``text``: wherever it stands, unless the word around it (letters,
+        digits, hyphens) is the id of a shared node that only starts alike (``wi-a`` in ``wi-a-b``). An id of one word
+        is a word of the language too (``health``): it is not looked for inside another word, and any shared id may
+        hold it."""
+        one = nid.isalnum()
+        i = text.find(nid)
+        while i >= 0:
+            a = b = i
+            b += len(nid)
+            glued = (a > 0 and text[a - 1].isalnum()) or (b < len(text) and text[b].isalnum())
+            while a > 0 and (text[a - 1].isalnum() or text[a - 1] == "-"):
+                a -= 1
+            while b < len(text) and (text[b].isalnum() or text[b] == "-"):
+                b += 1
+            word = text[a:b].strip("-")
+            other = word != nid and word in self.shared and (one or word.startswith(nid))
+            if not other and not (one and glued):
+                return True
+            i = text.find(nid, i + 1)
+        return False
 
 
 def personal_ids(reg: dict, tree: Tree) -> Ids:
     """The ids the stores of the personal sphere's projects (``reg``: the registry's) hold: never in an answer, even
     as another store's foreign node (a cross-store edge) or an alias. Its ``unread``: the projects with a root or a
-    store that is not on this machine, or a file that does not read; what does read is still given."""
+    store that is not on this machine, or a file that does not read; what does read is still given, with the ids the
+    shared stores' edges name and no readable store holds: a node of theirs, as far as this machine can tell. Its
+    ``shared``: the ids the other projects' stores hold."""
+    from . import crossstore
     ids, unread = set(), []
     for name, p in reg.items():
         if not personal(tree, name):
@@ -891,13 +927,17 @@ def personal_ids(reg: dict, tree: Tree) -> Ids:
             for f in graph.listing(s / "nodes", "*.yaml"):
                 try:
                     data = graph.load_yaml_file(f)
-                except (graph._yaml().YAMLError, OSError, ValueError):
+                except graph.unreadable():
                     data = False
                 whole &= data is None or isinstance(data, list)
                 ids.update(str(n["id"]) for n in data or [] if isinstance(n, dict) and n.get("id"))
         if not whole:
             unread.append(name)
-    return Ids(ids, unread)
+    open_ = {crossstore._key(s): s for n, p in reg.items() if not personal(tree, n) for s in p.stores}.values()
+    shared = {nid for s in open_ for nid in crossstore._ids(s)} - ids
+    if unread:
+        ids |= {nid for s in open_ for nid in crossstore.outside(s, shared)} - ids
+    return Ids(ids, unread, shared)
 
 
 @dataclass(frozen=True)

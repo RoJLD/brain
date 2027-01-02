@@ -13,6 +13,7 @@
     "data": {"description": "The read itself: the command's own --json document (brain items, item show, queue, decision pending, status, next, features list, journal last, adr show, spec show), the cockpit's panel for milestones, a part of the saved forecast, or the server's for health, projects, structure and cockpit."},
     "redacted": {"type": "integer", "minimum": 1, "description": "Present only when the secret scan dropped lines from data: how many."},
     "withheld": {"type": "integer", "minimum": 1, "description": "Present only when entries or texts were left out of data, for the personal sphere or their class: how many."},
+    "unchecked": {"type": "integer", "minimum": 1, "description": "Present only when this machine cannot read every project of the personal sphere in full: how many. What their nodes are is then known by the shared stores' edges alone, so a title may still name one."},
     "error": {
       "type": "object",
       "required": ["status", "code", "message"],

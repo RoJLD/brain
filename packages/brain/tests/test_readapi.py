@@ -911,7 +911,8 @@ def test_no_new_path_reaches_the_network_or_starts_a_brain_command(plan, httpd, 
 
 
 @pytest.mark.parametrize("form", ["{}", "`{}`", "({}).", "claude/{}", "life:{}", "wi-one/{}", "https://x.test/a/{}",
-                                  "{}/notes", "_{}_", "{}_b", "@{}", "x={};", "{}-", "- {}:", "{}\\n"])
+                                  "{}/notes", "_{}_", "{}_b", "@{}", "x={};", "{}-", "- {}:", "{}\\n", "claude-{}",
+                                  "{}-notes", "{}--text", "claude%2F{}", "a%252F{}", "x{}", "{}2", "é{}"])
 def test_a_personal_id_is_seen_however_it_is_glued(plan, httpd, form):
     said = form.format(LIFE_ITEM)
     _to_owner(plan, {"subject": f"About {said}"}, {"subject": "Which runner?", "item": "wi-one"})
@@ -929,8 +930,12 @@ def test_a_personal_id_is_seen_however_it_is_glued(plan, httpd, form):
 
 def test_an_id_within_another_is_not_the_personal_one():
     ids = scopes.Ids({LIFE_ITEM, "doc:life:notes/plan.md"})
-    for text in (f"{LIFE_ITEM}-b", f"x-{LIFE_ITEM}", f"{LIFE_ITEM}2", f"é{LIFE_ITEM}", "", "notes/plan.md"):
-        assert not ids.named_in(text), text
+    assert not ids.named_in("") and not ids.named_in("notes/plan.md")
+    known = scopes.Ids({LIFE_ITEM, "trip"}, shared={f"{LIFE_ITEM}-b", f"adr-after-{LIFE_ITEM}-go", "wi-trip-app"})
+    assert not known.named_in(f"on {LIFE_ITEM}-b, done")          # another node, that only starts alike
+    assert known.named_in(f"on {LIFE_ITEM}-b and {LIFE_ITEM}")
+    assert known.named_in(f"see adr-after-{LIFE_ITEM}-go")        # a slug made of a title that names it
+    assert known.named_in("a trip") and known.named_in("the-trip") and not known.named_in("wi-trip-app, tripod")
     assert ids.named_in("see (doc:life:notes/plan.md).") and not scopes.Ids().named_in(LIFE_ITEM)
 
 
@@ -968,7 +973,55 @@ def test_no_text_is_served_while_the_personal_ids_are_not_all_known(plan, httpd,
     for path in texts:
         status, doc, _ = _get(httpd, path)
         assert status == 500 and doc["error"]["code"] == "read_failed" and LIFE_ITEM not in json.dumps(doc), path
-    assert _get(httpd, "/v1/features")[0] == 200
+
+
+@pytest.mark.parametrize("lost", ["a broken file", "an odd tag", "the folder"])
+def test_an_id_no_store_can_read_is_left_out_and_the_answer_says_so(plan, httpd, store, capfd, lost):
+    """While the personal store cannot be read, the ids the shared edges name and no store holds are taken for its."""
+    with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write(f"- {{id: wi-says, type: WorkItem, status: todo, title: After {LIFE_ITEM}}}\n"
+                f"- {{id: ms-says, type: Milestone, status: pending, title: Until {LIFE_ITEM}}}\n")
+    with (store / "nodes" / "features.yaml").open("a", encoding="utf-8") as f:
+        f.write(f"- {{id: feat-says, type: Feature, status: have, title: For {LIFE_ITEM}, props: {{domain: x, value: low}}}}\n")
+    _link(store, "wi-says", LIFE_ITEM)
+    _link(store, "ms-says", LIFE_ITEM)
+    _to_owner(plan, {"subject": f"About {LIFE_ITEM}", "item": "wi-one"})
+    paths = ("/v1/status", "/v1/next", "/v1/milestones", "/v1/features", "/v1/cockpit", "/v1/queue", "/v1/queue?all=1")
+    for path in paths:
+        status, doc, _ = _get(httpd, path)
+        assert status == 200 and "unchecked" not in doc and LIFE_ITEM not in json.dumps(doc), path
+    life = plan.parent / "life"
+    if lost == "the folder":
+        life.rename(plan.parent / "life-moved")
+    else:
+        (life / "notes" / "graph" / "nodes" / "work.yaml").write_text(
+            "- {id: wi-half, title: [\n" if lost == "a broken file" else "- {id: wi-half, title: !!bool call the clinic}\n",
+            encoding="utf-8")
+    for path in (*paths, "/v1/items"):
+        status, doc, _ = _get(httpd, path)
+        assert status == 200 and doc["unchecked"] == 1, path
+        _valid(doc)
+        assert LIFE_ITEM not in json.dumps(doc) or path == "/v1/items", path
+    assert "clinic" not in capfd.readouterr().err
+
+
+def test_the_log_of_a_read_that_breaks_gives_no_text(plan, httpd, monkeypatch, capfd):
+    def broken(*a):
+        raise KeyError("call the clinic")
+    monkeypatch.setattr(apireads, "features", broken)
+    assert _get(httpd, "/v1/features")[1]["error"]["code"] == "internal_error"
+    said = capfd.readouterr().err
+    assert "KeyError at test_readapi.py:" in said and "clinic" not in said
+
+
+def test_the_personal_ids_are_read_once_until_a_store_changes(plan, httpd, monkeypatch):
+    made, real = [], scopes.personal_ids
+    monkeypatch.setattr(scopes, "personal_ids", lambda *a: made.append(1) or real(*a))
+    for path in ("/v1/status", "/v1/features", "/v1/journal"):
+        assert _get(httpd, path)[0] == 200
+    assert len(made) == 1
+    _touch(plan.parent / "life" / "notes" / "graph" / "nodes" / "work.yaml")
+    assert _get(httpd, "/v1/journal")[0] == 200 and len(made) == 2
 
 
 @pytest.mark.parametrize("cls, kept", [("sealed", True), ("confidential", True), ("private", False), ("seald", True)])
@@ -981,6 +1034,9 @@ def test_a_file_is_served_by_its_own_class(plan, httpd, cls, kept):
         status, doc, _ = _get(httpd, path)
         assert status == (403 if kept else 200), path
         assert not kept or "fly" not in json.dumps(doc), path
+    f.write_text(f.read_text(encoding="utf-8")[:-3], encoding="utf-8")   # half written: no class is known
+    for path in ("/v1/specs/spec-x", "/v1/journal", "/v1/adr/adr-2026-10-30-x", "/v1/adr/wi-two"):
+        assert _get(httpd, path)[0] == 403, path
 
 
 def test_a_file_under_a_nested_personal_project_is_kept_back(plan, httpd, store):
