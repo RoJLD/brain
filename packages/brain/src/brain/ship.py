@@ -704,6 +704,7 @@ class Merger:
             data = gh_pr(self.runner, int(pr), slug, f"{mergeready.FIELDS},{VIEW_FIELDS}", cwd)
         except ShipError as exc:
             raise mergeready.GateError(str(exc)) from None
+        mergeready.with_triggers(data, slug, cwd)
         self._pr_data[_key(slug, int(pr))] = data
         return data
 

@@ -19,10 +19,16 @@ first on PYTHONPATH, no git hook run), removed afterwards (pruned when its remov
 choice that failed is not ready. Ready means every PR ready alone, every head merged as it is, and the tests green
 when they ran; each head ready as it is gets its stamp (brain.mergeready.stamp), which names the PRs it was checked
 with, even when the set is not ready (the first ones may merge while a later one gets its new head).
+
+One PR alone is tested the same way by ``brain merge-ready PR --test`` (:func:`check_alone`,
+wi-brain-merge-queue-combined-ci): green on a main that moved since on other files, it is merged onto main as it is now,
+as GitHub merges it, and the tests the merge train would run (:func:`strict_tests`) run there.
 """
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import shutil
 import subprocess
@@ -37,6 +43,8 @@ from .inventory import AuditError, git
 
 TEXT_DRIVER = "git merge-file --marker-size=%L %A %O %B"   # a merge with no driver of its own, as GitHub's
 TEST_TIMEOUT = 1800
+MERGED_TREE = "merged-tree"   # the check check_alone adds to a PR's gate
+PROSE = (".md", ".rst")       # an empty choice of tests is enough for these; a .txt may be requirements.txt or data
 
 
 @dataclass
@@ -201,9 +209,11 @@ def _remove(repo: Path, scratch: Path) -> str:
     return f"the scratch worktree {scratch} could not be removed whole" if scratch.exists() else ""
 
 
-def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tuple[int, str]:
-    """pytest on ``tests`` in a scratch worktree of ``commit`` (removed afterwards): (its exit, its last lines);
-    127 when the Python does not start, 124 when pytest does not answer in time."""
+@contextlib.contextmanager
+def _scratch(repo: Path, commit: str):
+    """(a scratch worktree of ``commit``, removed afterwards; the environment its tests run in): its ``src`` folders
+    first on PYTHONPATH, pytest's temp root out of a shared /tmp."""
+    from .tempsweep import pytest_env   # as brain test's (review of #465)
     scratch = Path(tempfile.mkdtemp(prefix="brain-together-wt-"))
     shutil.rmtree(scratch)
     hooks = tempfile.mkdtemp(prefix="brain-together-hooks-")   # no post-checkout hook runs in the scratch
@@ -213,12 +223,20 @@ def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tu
     finally:
         shutil.rmtree(hooks, ignore_errors=True)
     try:
-        from .tempsweep import pytest_env   # pytest's temp root out of a shared /tmp, as brain test's (review of #465)
-        argv = [python or sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *tests]
-        env = {**pytest_env(os.environ, argv), "PYTHONPATH": os.pathsep.join(
+        yield scratch, {**pytest_env(os.environ), "PYTHONPATH": os.pathsep.join(
             x for x in (_src_path(scratch), os.environ.get("PYTHONPATH", "")) if x)}
+    finally:
+        left = _remove(repo, scratch)
+        if left:
+            print(f"brain merge-ready: warning: {left}", file=sys.stderr)
+
+
+def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tuple[int, str]:
+    """pytest on ``tests`` in a scratch worktree of ``commit`` (removed afterwards): (its exit, its last lines);
+    127 when the Python does not start, 124 when pytest does not answer in time."""
+    with _scratch(repo, commit) as (scratch, env):
         try:
-            r = subprocess.run(argv,
+            r = subprocess.run([python or sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *tests],
                                cwd=scratch, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                timeout=TEST_TIMEOUT, env=env, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
@@ -226,10 +244,30 @@ def run_tests(repo: Path, commit: str, tests: list[str], python: str = "") -> tu
         except OSError as exc:
             return 127, f"{python or sys.executable}: {exc}"
         return r.returncode, "\n".join((r.stdout or r.stderr).strip().splitlines()[-5:])
-    finally:
-        left = _remove(repo, scratch)
-        if left:
-            print(f"brain merge-ready: warning: {left}", file=sys.stderr)
+
+
+def strict_tests(repo: Path, base: str, commit: str, python: str = "", project: str = "") -> tuple[int, int, str]:
+    """(the exit, the test modules run, what ran or what stops) of the merge train's own selection, ``brain test
+    --changed BASE --strict``, in a scratch worktree of ``commit``: evidence that cannot answer for a changed path widens
+    it to the whole suite. Its workers are the merger's (brain.ship.auto_workers), where pytest-xdist is there."""
+    from . import ship
+    py = python or sys.executable
+    cmd = [sys.executable, "-m", "brain", *(["--project", project] if project else []), "test", "--changed", base,
+           "--strict", "--json", "--python", py]
+    n = ship.auto_workers()
+    with _scratch(repo, commit) as (scratch, env):
+        if n > 1 and ship.run([py, "-c", "import xdist"]).ok:
+            cmd += ["-n", str(n)]
+        r = ship.run([*cmd, "--repo-dir", str(scratch)], scratch, ship.TEST_TIMEOUT, env=env)
+    try:
+        said = json.loads(r.out)
+        ran, widen = int(said["ran"]), list(said["widen"])
+    except (ValueError, KeyError, TypeError):
+        return r.rc or 1, 0, f"brain test --changed --strict: {r.why()}"
+    what = f"brain test --strict: {ran} test module(s)"
+    if widen:
+        what += f", the whole suite ({widen[0]}{f' and {len(widen) - 1} more' if len(widen) > 1 else ''})"
+    return r.rc, ran, what + (f": {r.why()}" if r.rc else "")
 
 
 def _gates(repo: Path, prs: list[str], slug: str, remote: str, fetch: bool, view, cfg,
@@ -273,6 +311,50 @@ def check(repo: Path, prs: list[str], slug: str = "", remote: str = "", fetch: b
     elif test:
         t.tests_note += "; none to run"
     return t
+
+
+def _merge_tested(g: mergeready.Gate, repo: Path, base: str, python: str, project: str) -> tuple[bool, str]:
+    """(whether the tests of GitHub's merge of ``g``'s head onto the commit ``base`` pass, what ran or what stops)."""
+    step = integrate(repo, base, [(g.pr, g.head)])[1][0]
+    if step.as_text or not step.merged:
+        return False, f"GitHub's merge conflicts on {', '.join(step.as_text or step.conflicts)}: merge {g.base} into it"
+    where = f"the merge onto {g.base} at {base[:8]}"
+    rc, ran, what = strict_tests(repo, base, step.github, python, project)
+    if rc:
+        return False, f"exit {rc} on {where}: {what}"
+    if ran:
+        return True, f"{what}, green on {where}"
+    code = sorted(f for f in mergeready._names(repo, base, step.github) if not f.lower().endswith(PROSE))
+    return (False, f"no test was chosen for {', '.join(code[:3])}{' ...' if len(code) > 3 else ''}: merge {g.base} "
+                   "into the PR, its CI then runs on the merged tree") if code else (True, f"{where}: prose alone")
+
+
+def check_alone(g: mergeready.Gate, repo: Path, remote: str = "", python: str = "", project: str = "",
+                regate=None) -> None:
+    """The check :data:`MERGED_TREE` added to one PR's gate: its merge onto the base as last fetched was tested. A
+    head that holds the base's tip is that merge already, and the CI the gate found green ran on it, unless every
+    check was skipped. Nothing runs while another check blocks. Once the tests are green, ``regate()`` is the gate run
+    again, as the first one is as old as they are: its checks replace ``g``'s, and a base or a head that moved blocks."""
+    from .mergetrain import ci_proved   # mergetrain imports this module
+
+    def tip() -> str:
+        return git(repo, "rev-parse", "--verify", f"{remote or 'origin'}/{g.base}^{{commit}}").strip()
+    if not g.ready:
+        g.add(MERGED_TREE, False, "not tested: what blocks above comes first")
+        return
+    base = tip()
+    if ci_proved(g.rollup) and git(repo, "merge-base", base, g.head, allow=(0, 1)).strip() == base:
+        g.add(MERGED_TREE, True, f"the head holds {g.base} at {base[:8]}: its CI ran on the merged tree")
+        return
+    ok, detail = _merge_tested(g, repo, base, python, project)
+    if ok and regate is not None:
+        again = regate()
+        g.checks, g.rollup = again.checks, again.rollup
+        moved = [f"{what} moved from {a[:8]} to {b[:8]}" for what, a, b in
+                 ((g.base, base, tip()), ("the head", g.head, again.head)) if a != b]
+        if moved:
+            ok, detail = False, f"{' and '.join(moved)} while the tests ran ({detail}): ask again"
+    g.add(MERGED_TREE, ok, detail)
 
 
 def stamps(t: Together) -> list[Path]:
