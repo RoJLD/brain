@@ -199,12 +199,13 @@ class Effective:
     stale: str = ""
     scope: str = ROOT
     closing: Step | None = None   # the unreadable value that closed the guard, when it moved the value
+    reader: Step | None = None    # the level the key's one reader names, when it has one (the class floor)
 
     @property
     def source(self) -> Step | None:
         """The layer that set the value: the last whose effect moved it, one that closed a guard included."""
         moved = ("default", "set", "tightened", "added", "replaced")
-        return next((s for s in reversed(self.steps) if s.effect in moved or s is self.closing), None)
+        return self.reader or next((s for s in reversed(self.steps) if s.effect in moved or s is self.closing), None)
 
     def as_dict(self) -> dict:
         """What ``brain scope explain --json`` prints: the engine's own document, which may change."""
@@ -705,6 +706,19 @@ def _locks(names, name: str) -> bool:
     return isinstance(names, list) and any(isinstance(n, str) and (name == n or name.startswith(f"{n}.")) for n in names)
 
 
+def _floor(out: Effective, src: Source) -> None:
+    """The class floor has one reader, brain.scopes.floor: its value and the node it names are the answer, the steps
+    only say what each level asked."""
+    cls, nid = scopes.floor(src.tree, out.scope)
+    node = src.tree.nodes.get(nid)
+    step = next((s for s in out.steps if s.node == nid and s.value == cls), None)
+    if cls and step is None:
+        step = Step(nid or out.scope, scopes.FILE if node is None or node.kind == "container" else projects.REGISTRY, cls,
+                    "set", "as brain.scopes reads the floor")
+        out.steps.append(step)
+    out.value, out.reader = cls or None, step
+
+
 def effective(name: str, scope: str, src: Source, keys: tuple[Key, ...] = KEYS) -> Effective:
     """``name``'s value on the node ``scope`` (``global``: the brain itself), read from ``src``. KeyError when the
     table has no such key."""
@@ -723,6 +737,8 @@ def effective(name: str, scope: str, src: Source, keys: tuple[Key, ...] = KEYS) 
             layers.append(Layer(scope, projects.REGISTRY, fault=stale))
     out = fold(key, layers, name)
     out.scope = scope
+    if name == "classes.floor" and scope != ROOT:
+        _floor(out, src)
     out.stale = f"{stale}: what is above is not read (brain check --all)" if stale else ""
     out.problems += src.tree.problems
     out.unknown = [f"{n}.{k}" for n in ([*chain(src, scope)[0], scope] if scope != ROOT else ())
