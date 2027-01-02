@@ -128,9 +128,10 @@ def test_a_session_file_is_read_the_same_without_its_connectors(tmp_path, layout
     assert got["isArchived"] is True and got["spawnedFrom"]["sessionId"] == MASTER and len(got["prs"]) == 1
 
 
-def test_the_connectors_are_never_parsed(tmp_path, monkeypatch):
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_the_connectors_are_never_parsed(tmp_path, monkeypatch, newline):
     f = tmp_path / "s.json"
-    f.write_text(json.dumps(_record(), indent=2), encoding="utf-8")
+    f.write_text(json.dumps(_record(), indent=2), encoding="utf-8", newline=newline)
     sizes, real = [], json.loads
     monkeypatch.setattr(sessions.json, "loads", lambda text: sizes.append(len(text)) or real(text))
     assert sessions.read_app(f)["remoteMcpServersConfig"] == []

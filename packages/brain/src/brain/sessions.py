@@ -193,9 +193,10 @@ _TOP_LINE = re.compile(rb"\n  [^ ]")   # the next line of the file's own level: 
 def _without_connectors(raw: bytes) -> bytes | None:
     """An app's session file with its connectors' settings emptied, so that parsing it costs what the rest costs; None
     when they are not there in the app's layout (:data:`_CONNECTORS`)."""
-    at = raw.find(_CONNECTORS + b"\n")
+    at = raw.find(_CONNECTORS)
     value = at + len(_CONNECTORS)
-    end = _TOP_LINE.search(raw, value) if at >= 0 else None
+    opened = at >= 0 and raw.startswith((b"\n", b"\r\n"), value)   # its entries on the lines below
+    end = _TOP_LINE.search(raw, value) if opened else None
     return raw[:value] + raw[end.start():] if end and end.group().endswith(b"]") else None
 
 
