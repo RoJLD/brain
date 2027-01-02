@@ -112,6 +112,7 @@ from .tui_screens import (
     ResultScreen,
     ViewScreen,
 )
+from .tui_boards import BoardApp, BoardPage, BoardTree
 from .tui_graphsearch import GraphSearchScreen
 from .tui_path import PathApp, PathView
 from .tui_plan import PlanTree, PlanTreeApp, TrajView
@@ -124,10 +125,11 @@ TEXTS = {"audit": cockpit.audit_lines, "health": cockpit.health_lines, "exec": c
          "digest": lambda panel: cockpit.digest_lines(panel, width=1000, lines_max=0, titled=False)}  # it scrolls: all of it
 PANEL_ACTIONS = ("tab", "next_tab", "prev_tab", "next_view", "set_view", "back", "toggle_max", "pick_scope", "search",
                  "next_sort", "reverse", "filters", "panel_help", "toggle_tz", "update", "side_act", "side_open",
-                 "columns", "plan_axis", "plan_urgent", "graph_search")  # the panels' keys, off while a dialog or a detail is on top
+                 "columns", "plan_axis", "plan_urgent", "graph_search", "board_axis", "board_only", "board_do",
+                 "what_if")  # the panels' keys, off while a dialog or a detail is on top
 # every panel and frame, as the grid places them (open alerts: a whole row, L11); the plugged projects' panels after them
 EVERY_FRAME = ("sessions", "alerts", "queue", "milestones", "frontier", "audit", "health", "digest", "exec", "impact",
-               "plan", "traj", "path", "agenda", "graphs", "settings")
+               "plan", "traj", "path", "agenda", "graphs", *cockpit.BOARDS, "settings")
 CARD_COLUMNS = 3
 STATUS_COLUMNS = 100  # narrower, the global bar keeps its width for the search: the subtitle has the times
 
@@ -186,7 +188,7 @@ class SearchInput(Input):
     BINDINGS = [Binding("escape", "app.clear_search", "Clear")]
 
 
-class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, PathApp, App):
+class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, PathApp, BoardApp, App):
     TITLE = update.title(None)  # the installed version; the newer one once the background check answers
     ESCAPE_TO_MINIMIZE = False  # Escape's steps are action_back's: the search before a full view
     CSS = """
@@ -236,6 +238,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         Binding("slash", "search", "Search", key_display="/"),
         Binding("n", "graph_search", "Search nodes"),  # the Graphs tab's query line: shown on that tab only
         Binding("v", "next_view", "View"),
+        Binding("w,S", "what_if", "What if", key_display="w"),  # shown on the Milestones tab
         Binding("C", "columns", "Columns", key_display="C"),  # shown on a table
         Binding("m", "toggle_max", "Full view"),
         Binding("r", "read_all", "Refresh"),
@@ -291,6 +294,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         self.handover: dict | None = None  # an install handed over (brain.handover.prepare): brain.tui.run starts it
         self._settings_init()
         self._plan_init(tabs)
+        self._boards_init(tabs)
 
     def compose(self) -> ComposeResult:
         yield BandHeader()
@@ -320,6 +324,10 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
                         yield TrajView(id=name, classes="panel")
                     elif name == "path":  # its Path, the order of the milestones (brain.tui_path)
                         yield PathView(id=name, classes="panel")
+                    elif name in cockpit.TREE_BOARDS:  # brain.boards: a tree, or lines at the panel's width
+                        yield BoardTree(name, classes="panel")
+                    elif name in cockpit.BOARDS and name not in cockpit.TABLE_BOARDS:
+                        yield BoardPage(name, classes="panel")
                     elif name in cockpit.COLUMNS:
                         kind = ViewTable if name in cockpit.SORTS else DataTable
                         yield kind(id=name, classes="panel", zebra_stripes=True, cursor_type="row")
@@ -418,6 +426,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         self._titles()
         self._draw_cards()
         self._draw_settings()
+        self._want_boards(shown)
         if "plan" in shown:  # once laid out: its rows fit its width (under 120 columns, no bar)
             self.call_after_refresh(self._draw_plan, self.cockpit.snapshot()["panels"].get("plan"))
         if "traj" in shown:  # the same: its chart fits its width
@@ -530,8 +539,8 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
             self.call_after_refresh(self.focused.scroll_visible, animate=False)
 
     def action_tab(self, name: str) -> None:
-        if name == "resources" and not cockpit.TABS[name]["views"]:
-            self.action_resources()  # until its tab comes (wi-brain-task-manager), 9 opens the detail
+        if name == "resources" and name == self.tab:
+            self.action_resources()  # 9 again, on its tab: what runs now
         elif not cockpit.TABS[name]["views"]:
             self.notify(cockpit.not_built(name), title=cockpit.tab_title(name), timeout=6)
         elif name == self.tab:  # its key again: the focus back on its body
@@ -737,6 +746,9 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
             if name in ("plan", "traj", "path"):
                 {"plan": self._draw_plan, "traj": self._draw_traj, "path": self._draw_path}[name](panel)
                 continue
+            if name in cockpit.BOARDS and name not in cockpit.TABLE_BOARDS:
+                self._draw_board(name, snap)
+                continue
             if name in cockpit.COLUMNS:
                 self._fill(widget, name, panel, snap)
                 continue
@@ -827,7 +839,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         return "~empty", tuple(Text(why, style="italic") if c == at else "" for c in cols)
 
     def _draw_tables(self) -> None:
-        self.draw(set(cockpit.COLUMNS))
+        self.draw({*cockpit.COLUMNS, *cockpit.TREE_BOARDS})
 
     def _subtitle(self) -> None:
         snap, tz = self.cockpit.snapshot(), self.settings["tz"]
@@ -849,6 +861,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         tabs = {t: {"view": v} for t, v in self.tab_views.items()}
         if self.plan_axis != cockpit.MODES["plan"]["default"] or "milestones" in tabs:   # the Tree's axis (g)
             tabs.setdefault("milestones", {"view": cockpit.tab_view("milestones")})["axis"] = self.plan_axis
+        self._saved_axes(tabs)
         return cockpit.save_state({"scope": self.scope, "panels": self.views, "settings": self.settings, "tab": self.tab,
                                    "tabs": tabs, "columns": self.chosen})
 
@@ -1061,6 +1074,10 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
             "columns": lambda: isinstance(self.focused, DataTable) and self.focused.id in cockpit.COLUMNS,
             "plan_axis": lambda: isinstance(self.focused, PlanTree),
             "plan_urgent": lambda: isinstance(self.focused, PlanTree),
+            "board_axis": lambda: isinstance(self.focused, BoardTree) and bool(cockpit.board_axes(self.focused.id)),
+            "board_only": lambda: isinstance(self.focused, BoardTree) and bool(cockpit.BOARDS[self.focused.id].only),
+            "board_do": lambda: isinstance(self.focused, BoardTree) and self.focused.action_of() is not None,
+            "what_if": lambda: self.tab == "milestones",
             "graph_search": lambda: self.tab == "graphs",  # the Graphs tab's query line
             "next_view": lambda: len(cockpit.tab_views(self.tab, self._narrow())) > 1,  # a tab with several views
             "toggle_max": lambda: len(cockpit.tab_panels(self.tab, self._view())) > 1,  # one panel: full already

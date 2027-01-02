@@ -237,7 +237,11 @@ milestones of no arc come last. Under 120 columns it is a tree: each milestone w
 `↗`. `←`/`→` pick the milestone of a row, Enter opens its detail (a knot's: its pairs each way and how to settle it).
 `brain milestone path [--check] [--json] [--history]` prints the same path, `--check` lists the knots (exit 1 while one
 is left), `--json` is its data (`v` 1, read by the PERT and HTML views later), `--history` counts the done pairs too.
-`--tab NAME` starts on a
+Its fifth view, Pert, is the items of
+each milestone as a network (`brain milestone pert [ID] [--dot]`). The families of sessions and their workflows, the
+lessons, the projects and their links, the tests, the permission rules and the machine's day have their views too, read
+only while they are shown, and `w` on the milestones tab says what a change of plan would move: see
+[docs/cockpit-boards.md](docs/cockpit-boards.md). `--tab NAME` starts on a
 tab, and with `--once` or `--plain` prints its panels alone (the overview: its cards); `--view NAME` one view of it and
 `--axis` the tree's: `brain tui --once --tab milestones --view tree --axis waves`, `brain tui --once --tab milestones
 --view trajectories`, and `--zoom <milestone>` its item level: `brain tui --once --tab milestones --view trajectories
@@ -250,7 +254,7 @@ The header's right end is the resources band: the CPU, the committed memory, the
 (BRAIN_HOME's, Temp's and the registered projects', the registry read once), the network's throughput up and down, the tokens today and the quota with its pace (« CPU 23 % · RAM 81 % · C: 64 % ·
 ↑12K ↓1.4M · 1.2M tok · quota 42 % 0.8x »), read by a worker every 3 s from the same sampler as `brain resources`,
 without starting a program; a measure at WARN (85 %) is yellow, at CRITICAL (95 %) red, and the quota takes
-`brain usage quota`'s level. Under 120 columns it keeps the CPU, the memory and the quota. A click on it, or `9`, opens
+`brain usage quota`'s level. Under 120 columns it keeps the CPU, the memory and the quota. A click on it, or `9` on the Resources tab, opens
 the detail (its docker stats bounded to 4 s; closing it or quitting stops its read at the next step); `space`
 pauses the band with the rest.
 
