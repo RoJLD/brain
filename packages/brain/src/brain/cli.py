@@ -126,9 +126,10 @@ def _utf8(stream) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run ``brain ARGV`` and return its exit code. A projects.yaml that does not parse is one line and exit 2, whatever
+    """Run ``brain ARGV`` and return its exit code. A projects.yaml that does not parse is one line and exit 1, whatever
     read it first, wherever it was found: the owner's name in the help, --project, a plugged project, the command
-    (brain.plugins.registry_fault)."""
+    (brain.plugins.registry_fault). Never 2: the installer and brain update read it as an older engine's, which lacks
+    the command, and go on without it."""
     try:
         return _main(argv)
     except Exception as exc:
@@ -136,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         if file is None:
             raise
         print(f"brain: {file} does not parse: {_where(exc, file)}; fix it, then run again", file=sys.stderr)
-        return 2
+        return 1
 
 
 def _where(exc: Exception, file) -> str:

@@ -115,17 +115,20 @@ def target(argv: list[str], commands) -> tuple[list[str], str, str, list[str]] |
 def registry_fault(exc: BaseException) -> Path | None:
     """The projects.yaml whose own failure to parse ``exc`` is, None for any other error: the file that
     brain.projects.raw was reading when it was raised, found in its traceback, so whatever way led to that file (the
-    default registry, --root, BRAIN_ROOT, the current folder, a worktree). Read on a failure alone."""
+    default registry, --root, BRAIN_ROOT, the current folder, a worktree). An error of another kind than a parser's (a
+    KeyError, a TypeError) is the file's only when PyYAML raised it: the engine's own bug keeps its traceback. Read on
+    a failure alone."""
     from . import graph
     if isinstance(exc, OSError) or not isinstance(exc, graph.unreadable()):
         return None
-    found, tb = None, exc.__traceback__
+    found, last, tb = None, "", exc.__traceback__
     while tb is not None:
         frame = tb.tb_frame
         if frame.f_code.co_name == "raw" and frame.f_globals.get("__name__") == "brain.projects":
             found = frame.f_locals.get("f")
-        tb = tb.tb_next
-    return found
+        last, tb = str(frame.f_globals.get("__name__")), tb.tb_next
+    parser = isinstance(exc, (ValueError, graph._yaml().YAMLError)) or last.partition(".")[0] == "yaml"
+    return found if parser else None
 
 
 def _prefix(before: list[str]) -> argparse.Namespace:
