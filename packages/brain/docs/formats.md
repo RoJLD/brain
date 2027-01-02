@@ -1253,7 +1253,7 @@ same file:
 |---|---|
 | `_lock.json` | the layout's version, `{"v": 2}` |
 | `<id>.json` | the contract's `kind`, `where`, `v` and `schema` (its schema file, relative to the brain package); for one with no schema file, its `surface` (the keys a loader knows, a format line); for a split one, `"split": true` |
-| `<id>/<part>.json` | a split surface (`cli`, `research-graph-cli`, `cli-leaves`), one file per top-level command (`cli/graph.json`: `graph`, `graph export`...; `_root.json` the top level's flags): each leaf and the list of its positionals and flags; for `cli-leaves`, each form and what it declares |
+| `<id>/<part>.json` | a split surface (`cli`, `research-graph-cli`, `cli-leaves`), one file per top-level command (`cli/graph.json`: `graph`, `graph export`...; `_root.json` the top level's flags, or for `cli-leaves` the document's keys and the states' names): each leaf and the list of its positionals and flags; for `cli-leaves`, each form and what it declares |
 
 No digest is stored: the check computes a schema's from the schema file of the same tree (without its prose:
 `description`, `title`, `$comment`, `examples`), and a surface's from the surface the file holds (lists kept as lists, as the code gives them), so a change to a

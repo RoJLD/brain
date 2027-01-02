@@ -198,8 +198,10 @@ def _form(mod: ModuleType, path: str, table: dict, over: list[str], broken: str,
                       if o in (*options, *above)})
     flags.update(_flags(entry))
     for names in parsed["spellings"]:   # -w is --write: one option, one kind
-        given = [flags[o] for o in names if o in flags]
-        flags.update({o: max(given, key=KINDS.index) for o in names if given and o not in flags})
+        given = max((flags[o] for o in names if o in flags), key=KINDS.index, default="")
+        for o in names if given else ():
+            opposite = o.startswith("--no-") and f"--{o[5:]}" in names   # --no-x undoes --x: never weaker than the form
+            flags.setdefault(o, max(given, kind, key=KINDS.index) if opposite and kind else given)
     expose = entry.get("expose")
     derived = _derived(f"{project} {path}".strip(), kind)
     reason = derived
@@ -339,10 +341,12 @@ def _against_gestures(f: Form) -> list[str]:
     if f.kind == "owner" and not bare and not any(owners_option(o) for o in f.options):
         out.append(f"{f.path!r} is declared the owner's, and no gesture of brain.gestures says so")
     for value in f.values if f.kind not in CLOSED else ():
-        why = "the owner's in brain.gestures" if owners(value) else _derived(f"{f.path} {value}", "")
+        kind, why = "owner", "the owner's in brain.gestures"
+        if not owners(value):   # a prefix of the MCP guards alone is no gesture: the value is closed as a write
+            kind, why = "write", "" if _derived(f.path, "") else _derived(f"{f.path} {value}", "")
         if why:
             out.append(f"{f.path!r} takes {value!r}, which a form of its own must name ({why}). Add to DECLARE:\n"
-                       f'       "{f.path} {value}": {{"kind": "owner"}},')
+                       f'       "{f.path} {value}": {{"kind": "{kind}"}},')
     return out
 
 

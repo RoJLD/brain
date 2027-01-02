@@ -134,6 +134,28 @@ def test_an_owners_value_left_inside_an_offered_form_is_listed():
     assert "takes 'allow'" in line and '"usage allow": {"kind": "owner"}' in line
 
 
+def test_the_opposite_of_a_weaker_option_keeps_the_forms_kind():
+    def register(sub, ctx):
+        sub.add_parser("go").add_argument("--dry-run", action=argparse.BooleanOptionalAction)
+
+    mod = types.SimpleNamespace(__name__="brain.commands.go", register=register,
+                                DECLARE={"go": {"kind": "write", "expose": "graph", "flags": {"--dry-run": "read"}}})
+    form = _read(mod)[0]["go"]
+    assert _declare.kind_of(form, ["--dry-run"]) == "read" and _declare.kind_of(form, ["--no-dry-run"]) == "write"
+
+
+def test_the_line_to_paste_for_a_value_under_an_mcp_prefix_passes_once_pasted():
+    def register(sub, ctx):
+        sub.add_parser("queue").add_argument("what", nargs="?", choices=("list", "done"))
+
+    table = {"queue": READ}
+    mod = types.SimpleNamespace(__name__="brain.commands.queue", register=register, DECLARE=table)
+    line, = _read(mod)[1]
+    assert '"queue done": {"kind": "write"}' in line
+    table |= {"queue list": READ, "queue done": {"kind": "write"}}
+    assert _read(mod)[1] == []
+
+
 def test_a_table_that_disagrees_with_the_owners_gestures_is_listed():
     """brain.gestures is the one source: `queue apply` and `vault open` are the owner's whatever a table says."""
     queue = _registry.module_of("queue")
