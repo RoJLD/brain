@@ -28,6 +28,13 @@
   "--project",
   "--width"
  ],
+ "milestone pert": [
+  "--dot",
+  "--json",
+  "--project",
+  "--width",
+  "<id>"
+ ],
  "milestone suggest": [
   "--all",
   "--only",

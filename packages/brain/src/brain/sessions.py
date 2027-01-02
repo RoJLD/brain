@@ -184,6 +184,73 @@ def pick(data: dict) -> dict:
     return {k: v for k, v in out.items() if isinstance(v, (str, int, float, bool))}
 
 
+# The connectors' settings (every tool's schema): a key of the app's session files that the brain never reads, 94 % of
+# their bytes as measured (one line of compact JSON); and the keys the index reads (:func:`pick`).
+_CONNECTORS = '"remoteMcpServersConfig"'
+APP_READ = (*APP_KEYS.values(), "spawnedFrom", "prs")
+_TRIES = 200   # places tried before the file is parsed whole
+_NEAR = 2_000   # characters: enough to see most objects of a schema closed
+
+
+def _own(text: str, at: int) -> dict | None:
+    """The file's own members from the key whose quote is at ``at`` to its end; None for a key of a deeper object.
+    Behind an opening brace, a deeper object closes before the file ends, the file's own with it. ValueError when what
+    follows does not parse: the file is damaged, or that quote opens no key."""
+    decoder = json.JSONDecoder()
+    for near in (_NEAR, None):   # most objects of a schema close near: told without reading on
+        try:
+            found, end = decoder.raw_decode("{" + text[at:at + near if near else None])
+        except ValueError:
+            if near is None:
+                raise
+            continue
+        return None if text[at + end - 1:].strip() else found
+    return None
+
+
+def _beside_connectors(text: str) -> dict | None:
+    """The members of an app's session file before its connectors' settings and those after, those settings not parsed;
+    None when that cannot be told for sure. Each key of :data:`APP_READ` not found yet is looked for by its name, and
+    :func:`_own` tells the file's from a tool's property of the same name: none is missed, none is taken for
+    another. One place at least must parse to the file's end."""
+    start = text.find(_CONNECTORS)
+    before = text[:max(start, 0)].rstrip()
+    if not before.endswith((",", "{")):
+        return None
+    try:
+        out = json.loads(before.removesuffix(",") + "}")   # fails for a key of a deeper object
+        after, tries, whole = start + len(_CONNECTORS), 0, False
+        for key in APP_READ:
+            word = f'"{key}"'
+            at = -1 if key in out else text.find(word, after)
+            while at >= 0:
+                follows = text[at + len(word):at + len(word) + 9].lstrip()
+                if follows.startswith(":") and text[at - 1] != "\\":   # a key: no value, nor the end of a longer one
+                    found, tries = _own(text, at), tries + 1
+                    if found is not None:
+                        out.update(found)
+                        whole = True
+                        break
+                    if tries > _TRIES:
+                        return None
+                at = text.find(word, at + 1)
+    except ValueError:
+        return None
+    return out if whole else None
+
+
+def read_app(f: Path):
+    """What the index takes of an app's session file: its keys of :data:`APP_READ`, as a whole parse gives them (or the
+    file's value when it is no mapping); OSError or ValueError when it cannot be read. Its connectors' settings are not
+    parsed (:func:`_beside_connectors`). A file cut short, or broken before them or after the first key read behind
+    them, is parsed whole and says so; damage inside them or between the two may not be seen, which is why what the archive
+    guard decides on, the session's own file (:func:`app_work`), is always parsed whole."""
+    text = f.read_text(encoding="utf-8")
+    data = _beside_connectors(text)
+    data = json.loads(text) if data is None else data
+    return {k: data[k] for k in APP_READ if k in data} if isinstance(data, dict) else data
+
+
 def app_file(host_id: str) -> Path | None:
     """The app's metadata file of one session, None when it is not on this machine."""
     if not HOST_RE.match(host_id or ""):
@@ -281,7 +348,10 @@ def _picked(f: Path, st: list, cache: dict) -> dict | None:
     hit = cache.get(str(f))
     if isinstance(hit, dict) and hit.get("stat") == st:
         return hit
-    data = _read_json(f)
+    try:
+        data = read_app(f)
+    except (OSError, ValueError):
+        return None
     if not isinstance(data, dict) or not data.get("sessionId"):
         return None
     return {"stat": st, "meta": pick(data)}
@@ -296,8 +366,8 @@ def app_cache() -> Path:
 def app_index(cached: bool = True, unread: list[str] | None = None) -> dict[str, dict] | None:
     """{host_id: picked keys} of every session the app has on this machine; None when the app is not here. A file is
     parsed again only when its size or mtime changed (:func:`app_cache`); ``cached=False`` (the guards) parses every
-    file and neither reads nor writes the cache. ``unread`` takes the name of each file that does not parse, that is
-    not of the session it is named after, or whose session another account folder holds too: the index may miss a
+    file and neither reads nor writes the cache. ``unread`` takes the name of each file that does not parse (its
+    connectors' settings aside, :func:`read_app`), that is not of the session it is named after, or whose session another account folder holds too: the index may miss a
     session, or who started it."""
     metas = _app_metas(cached, unread)
     return None if metas is None else {m["host_id"]: m for m in metas if m.get("host_id")}

@@ -1,0 +1,14 @@
+{
+ "update": {
+  "flags": {
+   "--check": "read"
+  },
+  "kind": "owner",
+  "long": false,
+  "offers": [],
+  "output": "json",
+  "reason": "the owner's",
+  "runs": false,
+  "toolset": ""
+ }
+}

@@ -175,7 +175,7 @@ def test_brain_tui_once_prints_the_tree_and_refuses_a_bad_view(st, store, capsys
     assert "Milestones (" in out and "· Tree ·" not in out
     assert cli.main(["--root", str(root), "tui", "--once", "--quick", "--axis", "waves"]) == 0
     assert "Milestones · Tree · axis: waves" in capsys.readouterr().out   # --axis alone: the milestones' tree
-    for bad in (["--view", "tree"], ["--tab", "queue", "--view", "tree"], ["--tab", "milestones", "--view", "nope"]):
+    for bad in (["--view", "tree"], ["--tab", "graphs", "--view", "tree"], ["--tab", "milestones", "--view", "nope"]):
         with pytest.raises(SystemExit):
             cli.main(["--root", str(root), "tui", "--once", "--quick", *bad])
 
@@ -199,7 +199,7 @@ def test_the_cockpit_reads_the_plan_again_when_the_forecast_changes(st, store):
 
 def test_the_axis_is_data_and_kept_with_the_tabs_view():
     assert cockpit.MODES["plan"]["axes"] == planviews.AXES and cockpit.tab_axes("milestones") == planviews.AXES
-    assert cockpit.tab_axes("queue") == () and cockpit.axis_of("plan", "waves") == "waves"
+    assert cockpit.tab_axes("graphs") == () and cockpit.axis_of("plan", "waves") == "waves"
     assert cockpit.axis_of("plan", "people") == "milestones"   # a newer brain's axis: the default
     assert cockpit.TABS["milestones"]["views"]["tree"] == ("plan",) and cockpit.panel_tab("plan") == "milestones"
     kept = cockpit._saved_tabs({"tabs": {"milestones": {"view": "tree", "axis": "waves"},

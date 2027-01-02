@@ -55,7 +55,7 @@ CONDITIONS = {
     "records_check": "brain check and brain record check green on the head",
     "clean": "GitHub reads it CLEAN",
     "at_head_read": "merged at the head read (gh pr merge --match-head-commit)",
-    "review_stamp": "brain merge-ready's review stamp, with no finding open",
+    "review_stamp": "brain merge-ready's review stamp, with no finding open (but a low filed as an item)",
 }
 # What the night queue's gate checks before it merges (brain.nightqueue, brain merge-ready)
 NIGHT_CONDITIONS = ("review_stamp", "ci_green_at_head", "public_check", "no_one_way_door", "at_head_read")

@@ -10,7 +10,9 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   included; a no-op for a head that merged nothing; a node field both sides changed is said, to check by eye, and stops
   no merge, but for what main alone added or changed inside it, or a merge that holds the merge base's value again
   (brain.mergecheck.loses);
-- **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once. One still
+- **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once, unless a
+  newer run of the same event, for the same PR, has the same check green or still running on the same commit
+  (:func:`_superseded`), which the answer says. One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
   (default 2700, the engine's Windows jobs taking 20 to 35 min, wi-brain-ship-ci-wait-engine; 0, or ``--no-wait``:
@@ -19,9 +21,10 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   repo whose config.json says it has no CI (``merge.repos.<owner/name>.ci: false``) and whose head reports no check
   blocks here with a check marked :data:`LOCAL`: the merger's own local checks (brain ship: the views regenerated or
   the store checked, the targeted tests) answer it, never ``brain merge-ready`` alone;
-- **review**: ``brain review stamp`` recorded the review of this head, with no finding left open (this machine's
-  stamp, else the head's commit status ``brain/review`` that ``brain review stamp --pr`` posts, trusted from a login
-  of ``merge.review_signers``, default the repo's owner: brain.review.status_review); a PR whose every
+- **review**: ``brain review stamp`` recorded the review of this head, with no finding left open but
+  a low one filed as the follow-up item its line names (brain.review.standing); this machine's stamp, else the head's
+  commit status ``brain/review`` that ``brain review stamp --pr`` posts, trusted from a login of
+  ``merge.review_signers``, default the repo's owner (brain.review.status_review); a PR whose every
   file a glob of ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views: the review-every-pr rule
   asks code PRs only) passes without one (:func:`review_exempt`);
 - **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` stamped this head
@@ -116,7 +119,7 @@ def gh_view(pr: str, slug: str, cwd: Path | None = None) -> dict:
     if r.returncode != 0:
         raise GateError(f"gh pr view {pr}: {(r.stderr or r.stdout).strip()[:300]}")
     try:
-        return json.loads(r.stdout)
+        return with_triggers(json.loads(r.stdout), slug, cwd)
     except ValueError:
         raise GateError(f"gh pr view {pr}: not JSON: {r.stdout.strip()[:200]}") from None
 
@@ -164,17 +167,87 @@ def _check_state(c: dict) -> str:
     return "ok" if str(c.get("conclusion") or "") in GREEN else "failed"
 
 
+_RUN = re.compile(r"/actions/runs/(\d+)(?:/|$)")   # a check run's workflow run, in its detailsUrl
+TRIGGER = "trigger"   # the key with_triggers adds to a check run: the event and the PR its run was started for
+
+
+def _run_id(c: dict) -> int:
+    """The workflow run a check run belongs to, 0 when its detailsUrl names none."""
+    m = _RUN.search(str(c.get("detailsUrl") or ""))
+    return int(m.group(1)) if m else 0
+
+
+def _later(c, rollup: list) -> list[dict]:
+    """The check runs that may answer the failed check run ``c``: the same check of the same workflow in a newer run
+    (its id greater: an old run run again keeps its old merge commit), started later, green or still running. One
+    skipped, neutral or failed answers nothing."""
+    if not isinstance(c, dict) or c.get("__typename") != "CheckRun" or _check_state(c) != "failed":
+        return []
+    flow, name, run, start = c.get("workflowName"), c.get("name"), _run_id(c), str(c.get("startedAt") or "")
+    if not (flow and name and run and start):
+        return []
+    return [x for x in rollup if isinstance(x, dict) and x.get("__typename") == "CheckRun"
+            and (x.get("workflowName"), x.get("name")) == (flow, name) and _run_id(x) > run
+            and str(x.get("startedAt") or "") > start
+            and (_check_state(x) == "running" or x.get("conclusion") == "SUCCESS")]
+
+
+def _superseded(c, rollup: list) -> dict | None:
+    """The later run's check that answers the failed check run ``c`` on the same commit
+    (wi-brain-merge-gate-superseded-run: a PR closed and reopened keeps its old red run, which GitHub lists beside the
+    new one), None when none does. Both runs were started by the same event for the same one PR, as
+    :func:`with_triggers` read them: a push or a dispatch tests the head alone, a pull_request its merge with the base.
+    A trigger not read answers nothing."""
+    mine = c.get(TRIGGER) if isinstance(c, dict) else None
+    return next((x for x in _later(c, rollup) if x.get(TRIGGER) == mine), None) if mine else None
+
+
+def _trigger(slug: str, run: int, cwd: Path | None) -> str:
+    """« event #PR » of a workflow run (gh api), '' when it cannot be read, or belongs to no PR or to several."""
+    try:
+        r = subprocess.run([shutil.which("gh") or "gh", "api", f"repos/{slug}/actions/runs/{run}"], cwd=cwd,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GH_TIMEOUT)
+        data = json.loads(r.stdout) if r.returncode == 0 else {}
+        prs = {p["number"] for p in data.get("pull_requests") or []}
+        return f"{data['event']} #{prs.pop()}" if len(prs) == 1 and data.get("event") else ""
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        return ""
+
+
+def with_triggers(data: dict, slug: str, cwd: Path | None = None, read=_trigger) -> dict:
+    """``data`` (gh pr view's answer), its failed checks that a later run may answer and those runs' checks given what
+    started them (:data:`TRIGGER`), which the rollup does not say: one call per run, none for a PR with no such check."""
+    rollup = data.get("statusCheckRollup") if isinstance(data, dict) else None
+    slug = slug or slug_of_url(str(data.get("url") or "")) if isinstance(rollup, list) else ""
+    if not slug:
+        return data
+    said: dict[int, str] = {}
+    for c in rollup:
+        later = _later(c, rollup)
+        for x in [c, *later] if later else []:
+            run = _run_id(x)
+            if run not in said:
+                said[run] = read(slug, run, cwd)
+            x[TRIGGER] = said[run]
+    return data
+
+
 def ci_checks(rollup) -> list:
     """The head's CI checks: its rollup without the statuses brain posts itself (the review stamp,
-    brain.review.STATUS_CONTEXT), which say nothing of a CI having run on the tree."""
+    brain.review.STATUS_CONTEXT), which say nothing of a CI having run on the tree, nor the failures a later run of the
+    same commit answers (:func:`_superseded`)."""
     if not isinstance(rollup, list):
         return rollup
     return [c for c in rollup if not (isinstance(c, dict) and c.get("__typename") == "StatusContext"
-                                      and c.get("context") == review.STATUS_CONTEXT)]
+                                      and c.get("context") == review.STATUS_CONTEXT) and not _superseded(c, rollup)]
 
 
 def ci(rollup: list[dict]) -> tuple[bool, str]:
-    """(green, what is not): every check completed with success, neutral or skipped (:func:`ci_checks`)."""
+    """(green, what is not): every check completed with success, neutral or skipped (:func:`ci_checks`); a failure left
+    out is said, with the run that answers it."""
+    left = [(c, x) for c in (rollup if isinstance(rollup, list) else []) if (x := _superseded(c, rollup))]
+    out = "".join(f"; left out: {c['name']} ({str(c.get('conclusion')).lower()} in run {_run_id(c)}), answered by run "
+                  f"{_run_id(x)}" for c, x in left)
     rollup = ci_checks(rollup)
     if not rollup:
         return False, "no check reported on the head"
@@ -184,8 +257,8 @@ def ci(rollup: list[dict]) -> tuple[bool, str]:
         state = _check_state(c)
         by[state].append(name if state != "failed" else f"{name} ({str(c.get('conclusion') or c.get('state') or '?').lower()})")
     if by["failed"] or by["running"]:
-        return False, "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items() if k != "ok" and v)
-    return True, f"{len(rollup)} check(s) green"
+        return False, "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items() if k != "ok" and v) + out
+    return True, f"{len(rollup)} check(s) green{out}"
 
 
 def _running_only(rollup) -> bool:
@@ -461,14 +534,20 @@ def _review_of(g: Gate, repo: Path | None, base_sha: str, exempt: str,
 def _review(g: Gate, repo: Path | None = None, base_sha: str = "", exempt: str = "",
             cfg: config.Config | None = None) -> None:
     st, how, why = _review_of(g, repo, base_sha, exempt, cfg)
-    left = int((st or {}).get("open") or 0)
+    left = review.standing(st)[0]
     if not st and exempt:   # a records, docs or views PR: no stamp asked (review_exempt); a local one is judged
         g.add("review", True, exempt)
     elif not st:
         g.add("review", False, "no review stamp for the head (brain review stamp)" + (f"; {why}" if why else ""))
     else:
-        g.add("review", not left, f"{left} finding(s) left open" if left else
-              f"reviewed: {st.get('findings', 0)} finding(s), {st.get('fixed', 0)} fixed" + (f" ({how})" if how else ""))
+        g.add("review", not left, f"{left} finding(s) left open{_to_file(st)}" if left else
+              review.said(st) + (f" ({how})" if how else ""))
+
+
+def _to_file(st: dict) -> str:
+    """The way out of the open lows that name no item, '' when there is none."""
+    n = len(review.unfiled_lows(st))
+    return f" ({n} low: file each as an item, its id first on its line, stamp again)" if n else ""
 
 
 def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:
@@ -589,7 +668,7 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
     if not rollup and not has_ci(slug, cfg):   # no CI declared: the merger's local checks answer it (LOCAL)
         g.add("ci", False, no_ci_detail(slug), local=True)
     else:
-        g.add("ci", *ci(rollup))
+        g.add("ci", *ci(data.get("statusCheckRollup") or []))
     _review(g, repo, git(repo, "rev-parse", "--verify", f"{remote}/{g.base}^{{commit}}", allow=(0, 128)).strip(),
             review_exempt(slug, cfg, _names(repo, mb, g.head)), cfg)
     _public(g, data, cfg, repo, remote)

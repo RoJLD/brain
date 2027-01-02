@@ -160,6 +160,8 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
         d = plugged(name, r)
     elif name == "graphs":
         d = graph_row(r)
+    elif name in cockpit.BOARDS:
+        d = board_row(name, r)
     else:
         raise KeyError(name)
     d["refused"] = refused()
@@ -169,7 +171,8 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
 def find(panels: dict, ref: str) -> tuple[str, dict] | None:
     """The row ``ref`` names in the panels (an id, a session id or its start, an alert's key, or ``<project>/<id>``,
     which names one row when several projects hold the same id: a graph's ``notes/graph#work``): (panel, row)."""
-    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "agenda", "graphs", *cockpit.PLUGGED):
+    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "agenda", "graphs", *cockpit.TABLE_BOARDS,
+                 *cockpit.PLUGGED):
         for r in cockpit.entries(name, panels.get(name)):
             if (ref in (r.get("id"), r.get("key")) or (name == "sessions" and r["session_id"].startswith(ref))
                     or (name != "sessions" and ref == cockpit.row_key(name, r))):
@@ -695,6 +698,17 @@ def graph_row(r: dict) -> dict:
     d = _detail("graphs", r.get("id", ""), title)
     for heading, body in sections:
         _section(d, heading, body)
+    return d
+
+
+def board_row(name: str, r: dict) -> dict:
+    """A board's row or node (brain.boards): the sections its module gives (a table's ``detail``, a node's own)."""
+    b = cockpit.BOARDS[name]
+    sections = r["detail"] if isinstance(r.get("detail"), list) else b.detail(r) if getattr(b, "detail", None) else []
+    d = _detail(name, r.get("id") or r.get("key", ""), str(r.get("title") or r.get("label") or r.get("id") or ""))
+    for heading, body in sections:
+        _section(d, heading, body)
+    _section(d, "From", [b.help["detail"].replace("{owner}", config.name_of())])
     return d
 
 

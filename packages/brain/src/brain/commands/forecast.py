@@ -7,7 +7,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import cost, forecast, forecast_joint, usage
+from .. import cost, forecast, forecast_joint, usage, whatif
 from ._common import _scope, _whole
 
 ORDER = 180   # its place in brain --help's list of commands (brain.commands)
@@ -15,6 +15,7 @@ USAGE_ORDER = 530   # its usage lines' place in brain --help's epilog
 CHAINS = "\0every"   # --critical alone: every group's chain
 USAGE = """\
   brain forecast [--project P | --all | --scope NODE] [--runs N] [--seed S] [--items] [--critical [M]] [--no-scan] [--json]
+                 [--what-if CHANGE]... [--scenario NAME]
                  when each milestone
                  and the whole backlog will be done: a Monte Carlo of futures (a shared estimate error from the
                  backtests, a lognormal per item from its p25-p75, the capacity of past days, the proposals' keep rate,
@@ -32,7 +33,10 @@ USAGE = """\
                  reads it); --scope NODE (a scope-tree node that holds several projects, global included): its
                  projects simulated together in one run (one capacity, one order, an item that waits on another
                  project's open item dated after it), each project's range from the same futures, kept in
-                 <BRAIN_HOME>/forecast/@scope/<node>/latest.json; --all stays each project alone
+                 <BRAIN_HOME>/forecast/@scope/<node>/latest.json; --all stays each project alone;
+                 --what-if CHANGE (repeatable): what a change of plan would move, the same 300 futures with and
+                 without it, each milestone's difference (ITEM=P0, ITEM*0.5, drop ITEM or a milestone, capacity*1.5,
+                 lanes+1); --scenario NAME one saved in the cockpit; no item is changed and latest.json is not written
 """
 
 
@@ -45,6 +49,8 @@ def cmd_forecast(args, root: Path) -> int:
     projs = _scope(args, root)
     led = cost.load(projs, root, refresh=not args.no_scan)
     now = usage.now_utc()
+    if args.what_if or args.scenario:   # one project's: refused on a node that holds several
+        return _what_if(args, projs, led, now)
     if getattr(args, "scope", None) and len(projs) > 1:
         return _joint(args, projs, led, now)
     out = _each(args, projs, led, now)
@@ -55,6 +61,25 @@ def cmd_forecast(args, root: Path) -> int:
     else:
         print("\n\n".join("\n".join(forecast.render(res, args.items)) for res in out))
     return 0 if out else 1
+
+
+def _what_if(args, projs, led, now) -> int:
+    """--what-if, --scenario: one project's forecast with and without the changes over the same futures
+    (brain.whatif); nothing is kept."""
+    if len(projs) != 1:
+        print("brain forecast: --what-if and --scenario take one project (--project P)", file=sys.stderr)
+        return 2
+    from .. import cockpit
+    p = projs[0]
+    try:
+        saved = whatif.scenario(cockpit.settings().get("scenarios"), p.name, args.scenario) if args.scenario else []
+        res = whatif.compare(forecast.gather(p, led, now), [*saved, *args.what_if],
+                             args.runs if args.runs != forecast.RUNS else whatif.RUNS, args.seed)
+    except (whatif.ChangeError, forecast.ForecastError) as exc:
+        print(f"brain forecast {p.name}: {exc}", file=sys.stderr)
+        return 2
+    print(forecast.as_json(res) if args.json else "\n".join(whatif.lines(res)))
+    return 0
 
 
 def _joint(args, projs, led, now) -> int:
@@ -125,6 +150,11 @@ def register(sub, ctx) -> None:
                     help="each group's critical chain and its items' criticality index (the share of futures in "
                          "which each lies on it); with a milestone (an id, its short name, backlog or -): its chain "
                          "and every item's index, start and end; --json keeps the whole result")
+    fo.add_argument("--what-if", action="append", default=[], metavar="CHANGE",
+                    help=f"what a change would move, over the same futures: {whatif.GRAMMAR} (repeatable); nothing is "
+                         "written")
+    fo.add_argument("--scenario", metavar="NAME", help="the changes saved under that name in the cockpit (w on its "
+                                                       "Milestones tab)")
     fo.add_argument("--no-scan", action="store_true", help="read the token ledger as it is, without scanning the "
                                                           "transcripts that changed")
     fo.add_argument("--json", action="store_true", help="the result with its seed, input digests and code version")
