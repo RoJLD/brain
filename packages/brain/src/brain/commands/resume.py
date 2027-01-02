@@ -20,6 +20,9 @@ USAGE = """\
                  lapsed, open PRs, journal, hand-over notes, then the date); --budget cuts from the volatile end (default 3000 tokens, 0: no limit); --write
                  keeps it in <BRAIN_HOME>/resume/<project>.md, whose age the SessionStart hook reports in one line
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "resume": {"kind": "read", "flags": {"--write": "read", "--hook": "hook"}, "expose": "records", "runs": True},
+}
 
 
 def cmd_resume(args, root: Path) -> int:

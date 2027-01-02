@@ -69,6 +69,9 @@ USAGE = """\
                         and brain update run after an install, so that no stamp is left of the old engine; a HEAD
                         already stamped is left, a checkout with uncommitted work skipped and named
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "check": {"kind": "read", "flags": {"--public": "write"}, "expose": "core", "long": True, "runs": True},
+}
 
 
 def cmd_check(args, root: Path) -> int:

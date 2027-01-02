@@ -42,6 +42,9 @@ USAGE = """\
                  name, brick, project, label, url, stack}]}, url null and a problem where there is no address;
                  under config.json views.strict, another engine than engine.pin writes nothing (--force)
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "modules": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+}
 
 
 def cmd_modules(args, root: Path) -> int:

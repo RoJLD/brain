@@ -20,6 +20,9 @@ USAGE = """\
                         them too); --write: notes/loops_graph.md (brain sync writes it too); --json: the loops, the
                         missed ones, the errors and warnings. It runs no loop: the loops stay code
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "loops": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+}
 
 
 def register(sub, ctx) -> None:

@@ -1,0 +1,66 @@
+{
+ "adr new": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "records-write"
+ },
+ "adr pin": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "records-write"
+ },
+ "adr revisit": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--all",
+   "--json",
+   "--project",
+   "--today"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "records"
+ },
+ "adr show": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "--titles",
+   "<ref>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "core"
+ },
+ "adr target": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--needs",
+   "--project"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "records"
+ }
+}

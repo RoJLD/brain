@@ -1,0 +1,28 @@
+{
+ "check": {
+  "flags": {
+   "--public": "write"
+  },
+  "kind": "read",
+  "long": true,
+  "offers": [
+   "--all",
+   "--engine",
+   "--formats",
+   "--history",
+   "--hygiene",
+   "--json",
+   "--pr-body",
+   "--private-text",
+   "--project",
+   "--refresh",
+   "--remote",
+   "--repo",
+   "--since"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": true,
+  "toolset": "core"
+ }
+}

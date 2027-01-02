@@ -1,0 +1,106 @@
+{
+ "features add": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph-write"
+ },
+ "features link": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph-write"
+ },
+ "features list": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--domain",
+   "--json",
+   "--module",
+   "--project",
+   "--repo",
+   "--status",
+   "--value"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "features render": {
+  "flags": {
+   "--out": "write",
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--force",
+   "--project",
+   "--repo"
+  ],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "features search": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--limit",
+   "--project",
+   "<text>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "features set": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph-write"
+ },
+ "features show": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "<id>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "features sync": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph-write"
+ }
+}

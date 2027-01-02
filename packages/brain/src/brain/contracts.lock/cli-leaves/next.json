@@ -1,0 +1,19 @@
+{
+ "next": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--all",
+   "--explain",
+   "--json",
+   "--project",
+   "--scope",
+   "--top"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "core"
+ }
+}

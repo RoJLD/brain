@@ -28,6 +28,9 @@ USAGE = """\
                  machine's): engine.min, the rules' sha and fetch, the last memory sync; one alert for a machine
                  silent for more than 7 days
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "status": {"kind": "read", "expose": "machine", "runs": True},
+}
 
 
 def _reports(cfg, root: Path):

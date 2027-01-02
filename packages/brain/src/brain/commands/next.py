@@ -70,6 +70,9 @@ USAGE = """\
                  marked unsized; what waits on {owner} is marked, never hidden. --explain: each part of an item's
                  place; --json: the whole order (next-all/v1, docs/next-all.md)
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "next": {"kind": "read", "expose": "core"},
+}
 
 
 def _unread(exc: Exception) -> str:

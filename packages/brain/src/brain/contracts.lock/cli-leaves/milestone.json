@@ -1,0 +1,61 @@
+{
+ "milestone add": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph-write"
+ },
+ "milestone apply": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--only",
+   "--project",
+   "--set",
+   "--skip"
+  ],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "milestone path": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--check",
+   "--history",
+   "--json",
+   "--project",
+   "--width"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "milestone suggest": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--all",
+   "--only",
+   "--project"
+  ],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ }
+}

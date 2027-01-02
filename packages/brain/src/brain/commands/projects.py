@@ -34,6 +34,10 @@ USAGE = """\
                  when the repos root is not usable or there is no registry, and with --apply when the registry's
                  checkout is not in the repos root)
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "projects": {"kind": "read", "expose": "graph"},
+    "projects clone": {"kind": "read", "flags": {"--apply": "write"}, "expose": "graph"},
+}
 
 
 def cmd_projects(args, root: Path) -> int:

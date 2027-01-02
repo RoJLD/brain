@@ -63,6 +63,13 @@ USAGE = """\
                  reviewed and left out (--all shows it); --today D: the day the dates and spans are checked against
                  (the graph and config.json are read as they are); exit 0 (a report), 1 on a malformed --today
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "adr show": {"kind": "read", "expose": "core"},
+    "adr target": {"kind": "read", "expose": "records"},
+    "adr revisit": {"kind": "read", "expose": "records"},
+    "adr new": {"kind": "write", "expose": "records"},
+    "adr pin": {"kind": "write", "expose": "records"},
+}
 
 
 def cmd_show(args, root: Path) -> int:

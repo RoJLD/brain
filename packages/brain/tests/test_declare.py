@@ -141,7 +141,11 @@ def test_every_command_is_listed_with_its_state_and_no_two_share_a_tool_name(mon
     assert rows["queue"]["state"] == "ready" and rows["queue"]["toolset"] == "records"
     assert rows["queue add"]["state"] == "waits" and rows["queue add"]["toolset"] == "records-write"
     assert rows["queue done"]["reason"] == "the MCP guards refuse brain queue done"
-    assert rows["queue apply"]["reason"] == "the owner's" and rows["status"]["reason"] == "not declared"
+    assert rows["queue apply"]["reason"] == "the owner's" and rows["ship"]["reason"] == "not declared"
+    # a read that starts a project's own command is offered in its family, never in the default one; brain check is
+    # the exception, served before the table
+    assert [p for p, r in rows.items() if r["runs"] and r["toolset"] == "core"] == ["check"]
+    assert rows["status"]["runs"] and rows["status"]["toolset"] == "machine"
     assert {frozenset(r) for r in rows.values()} == {frozenset(   # cli-leaves v1's keys
         ("module", "state", "tool", "kind", "flags", "toolset", "reason", "output", "long", "runs", "offers"))}
 

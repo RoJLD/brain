@@ -29,6 +29,16 @@ USAGE = """\
                  ("feat-brain-x: have"; on the default branch only, brain views --pr writes them there), then
                  FEATURES.md
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "features list": {"kind": "read", "expose": "graph"},
+    "features search": {"kind": "read", "expose": "graph"},
+    "features show": {"kind": "read", "expose": "graph"},
+    "features render": {"kind": "read", "flags": {"--write": "write", "--out": "write"}, "expose": "graph"},
+    "features sync": {"kind": "write", "expose": "graph"},
+    "features add": {"kind": "write", "expose": "graph"},
+    "features link": {"kind": "write", "expose": "graph"},
+    "features set": {"kind": "write", "expose": "graph"},
+}
 
 
 def _render_for(args, root: Path, store: Path, repo: str, target: Path) -> tuple[str, bool, str | None]:

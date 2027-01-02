@@ -33,6 +33,12 @@ USAGE = """\
                  knots, the longest chain of p50 work marked; --check lists each knot, its pairs each way and how to
                  settle it (exit 1 while one is left); --json the data (v 1, the Path view's and the PERT view's)
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "milestone suggest": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "milestone apply": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "milestone path": {"kind": "read", "expose": "graph"},
+    "milestone add": {"kind": "write", "expose": "graph"},
+}
 
 
 def _ids(values: list[str] | None) -> list[str] | None:

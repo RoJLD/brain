@@ -1,0 +1,21 @@
+{
+ "scopes": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--archived",
+   "--deny",
+   "--depth",
+   "--json",
+   "--lang",
+   "--project",
+   "--scope",
+   "--types"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ }
+}

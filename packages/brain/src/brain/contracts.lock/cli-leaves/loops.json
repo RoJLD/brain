@@ -1,0 +1,19 @@
+{
+ "loops": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--check",
+   "--force",
+   "--json",
+   "--project"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ }
+}

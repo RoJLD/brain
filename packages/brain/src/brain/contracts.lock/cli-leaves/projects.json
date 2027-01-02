@@ -1,0 +1,33 @@
+{
+ "projects": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--absent",
+   "--json",
+   "--keys",
+   "--perimeter",
+   "--project"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "projects clone": {
+  "flags": {
+   "--apply": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ }
+}

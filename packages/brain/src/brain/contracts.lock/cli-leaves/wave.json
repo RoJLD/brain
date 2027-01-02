@@ -1,0 +1,172 @@
+{
+ "wave add": {
+  "flags": {},
+  "kind": "write",
+  "long": false,
+  "offers": [],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph-write"
+ },
+ "wave check": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--project",
+   "--tag",
+   "<version>"
+  ],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "wave close": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--carry-to",
+   "--drop",
+   "--project",
+   "<version>"
+  ],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "wave close-merged": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "--repo",
+   "--repo-dir",
+   "--since",
+   "--until",
+   "<version>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "wave import": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--from",
+   "--project"
+  ],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "wave placements": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--all",
+   "--json",
+   "--project",
+   "<ids>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "wave plan": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--at-once",
+   "--hot",
+   "--include-merged",
+   "--json",
+   "--no-merged",
+   "--open",
+   "--project",
+   "--where",
+   "--workers",
+   "<version>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "wave propose": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--against",
+   "--all",
+   "--at-once",
+   "--from",
+   "--items",
+   "--json",
+   "--no-merged",
+   "--points",
+   "--project",
+   "--waves"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "wave rename": {
+  "flags": {
+   "--write": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--project",
+   "<new>",
+   "<wave>"
+  ],
+  "output": "text",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
+ "wave retro": {
+  "flags": {
+   "--seen": "write"
+  },
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--all",
+   "--json",
+   "--project",
+   "--repo",
+   "--repo-dir",
+   "--since",
+   "--until",
+   "<wave>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ }
+}

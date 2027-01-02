@@ -17,6 +17,9 @@ USAGE = """\
                  included) and those whose free-text props.wave names it; --json: each row carries the item's props
                  in full (the brain's own data, printed to the caller as brain item show prints them)
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "items": {"kind": "read", "expose": "core"},
+}
 
 
 def cmd_items(args, root: Path) -> int:

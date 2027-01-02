@@ -30,6 +30,12 @@ USAGE = """\
                  not opt in to; --apply writes packs.yaml's steps (comments kept; refused if brain check would fail),
                  the layers and standards stay the owner's next steps (TYPO-4: nothing turns on by itself)
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "typologies": {"kind": "read", "expose": "graph"},
+    "typologies show": {"kind": "read", "expose": "graph"},
+    "typologies packs": {"kind": "read", "expose": "graph"},
+    "typologies propose": {"kind": "read", "flags": {"--apply": "write"}, "expose": "graph"},
+}
 
 
 def cmd_typologies(args, root: Path) -> int:

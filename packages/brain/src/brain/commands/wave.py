@@ -140,6 +140,18 @@ USAGE = """\
                  store instead, the slice's filter kept; the other wave commands, which act on whole waves, refuse it
                  (exit 2) and name the last host of its chain, whose waves they are
 """
+DECLARE = {   # what each form does (brain.commands._declare)
+    "wave add": {"kind": "write", "expose": "graph"},
+    "wave close": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "wave rename": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "wave close-merged": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "wave import": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "wave check": {"kind": "read", "expose": "graph"},
+    "wave plan": {"kind": "read", "expose": "graph"},
+    "wave placements": {"kind": "read", "expose": "graph"},
+    "wave propose": {"kind": "read", "expose": "graph"},
+    "wave retro": {"kind": "read", "flags": {"--seen": "write"}, "expose": "graph"},
+}
 
 
 def _ids(values: list[str] | None) -> list[str]:

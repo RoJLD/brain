@@ -1,0 +1,25 @@
+{
+ "items": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--all",
+   "--json",
+   "--limit",
+   "--milestone",
+   "--priority",
+   "--project",
+   "--prop",
+   "--repo",
+   "--status",
+   "--text",
+   "--type",
+   "--wave"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "core"
+ }
+}
