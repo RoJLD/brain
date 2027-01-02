@@ -84,7 +84,8 @@ path you give here is opened.
   its budget, which starts nothing new and hands over.
 - The live resources (`9` twice): the brain commands and test runs whose parent process ended, and each machine's last news
   with its age.
-- The milestones' card: the median date of the last forecast, with its p10 to p90 range.
+- The milestones' card: the last forecast's date as `brain forecast` shows it, a p10 to p90 range; the median only once the
+  forecast is calibrated, and no date beyond six weeks.
 
 ## A pack's views come first
 

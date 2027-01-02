@@ -584,16 +584,18 @@ def test_a_tab_says_it_failed_or_was_never_probed():
     assert cockpit.tab_count("overview", {"panels": panels}) == ""
 
 
-def test_the_milestone_card_says_the_forecast_s_dates(tmp_path, monkeypatch, store):
-    from brain import forecast
-    monkeypatch.setattr(forecast, "load_latest", lambda name: {"milestones": [
-        {"id": "ms-x", "dates": {"p10": "2026-12-01", "p50": "2026-12-12", "p90": "2027-01-20"}}]})
+@pytest.mark.parametrize("state, shown, said", [
+    ("uncalibrated", "range", "Dec 1 – Dec 20"), ("calibrated", "range", "Dec 1 · Dec 12 · Dec 20"),
+    ("uncalibrated", "partial", "Dec 1 – beyond 6 weeks"), ("uncalibrated", "beyond", "beyond 6 weeks")])
+def test_the_milestone_card_shows_a_date_as_the_forecast_does(tmp_path, monkeypatch, store, state, shown, said):
+    """A range, the median only once calibrated, no date beyond six weeks."""
+    monkeypatch.setattr(forecast, "load_latest", lambda name: {"calibration": {"state": state}, "milestones": [
+        {"id": "ms-x", "shown": shown, "dates": {"p10": "2026-12-01", "p50": "2026-12-12", "p90": "2026-12-20"}}]})
     monkeypatch.setattr(cockpit, "_plan_of", lambda *a: {})
     cp = _cockpit(tmp_path, monkeypatch, store)
     cp.refresh()
-    card = next(c for c in cockpit.cards(cp.snapshot()) if c["tab"] == "milestones")
-    assert "12 Dec (01 Dec to 20 Jan)" in card["lines"][0]
-    assert cockpit._dates({"p50": "soon"}) == " ?" and cockpit._dates(None) == ""
+    line = next(c for c in cockpit.cards(cp.snapshot()) if c["tab"] == "milestones")["lines"][0]
+    assert line.endswith(" " + said) and ("Dec 12" in line) is (state == "calibrated")
 
 
 def test_the_task_manager_names_orphans_and_the_machines_last_news():
