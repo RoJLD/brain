@@ -15,16 +15,20 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import DataTable, Select
 
 from . import agendatab, cockpit, graphtab
+from .tui_boards import BoardTree
 from .tui_screens import ColumnsScreen
 
 
-STYLES = {"sessions": {"asking": "bold magenta", "running": "green", "stale": "yellow", "idle": "cyan", "ended": "dim"},
+STYLES = {"sessions": {"asking": "bold magenta", "running": "green", "stale": "yellow", "idle": "cyan", "waiting": "blue",
+                       "ended": "dim"},
           "alerts": {"critical": "bold red", "error": "red", "warn": "yellow", "info": "dim"},
           "agenda": agendatab.STYLES,
           # a graph's state by its level (brain.graphtab): stale in the warning colour; a state it does not know, none
           "graphs": {s: {"ok": "green", "warn": "yellow", "critical": "bold red", "unknown": "dim"}[lv]
                      for s, lv in graphtab.LEVELS.items()}}
-STYLE_COLUMN = {"sessions": "State", "alerts": "Level", "agenda": "When", "graphs": "State"}  # the column those words are in, wherever it is chosen to be
+STYLES.update({n: dict(cockpit.BOARDS[n].styles) for n in cockpit.TABLE_BOARDS})
+STYLE_COLUMN = {"sessions": "State", "alerts": "Level", "agenda": "When", "graphs": "State",
+                **{n: cockpit.BOARDS[n].style_column for n in cockpit.TABLE_BOARDS}}  # the column those words are in, wherever it is chosen to be
 MASTER_STYLES = {70: "yellow", 80: "bold dark_orange", 90: "bold red"}  # a master's row at each step (ST-4)
 
 
@@ -83,6 +87,9 @@ class PaletteAndColumns:
         self.chosen, self.entered, self.tab_views = {}, {}, {}
         self.plan_axis, self.plan_open = cockpit.MODES["plan"]["default"], None   # the Tree's axis and folds too
         self.plan_urgent = False   # and its P0/P1 filter
+        self.board_axes, self.board_tags = {}, {}
+        for tree in self.query(BoardTree):
+            tree.moved.clear()
         self._save()
         for name in cockpit.COLUMNS:
             self._rebuild_columns(name)

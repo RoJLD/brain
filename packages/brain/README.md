@@ -193,8 +193,8 @@ the other projects' tasks. Enter opens the task's item.
 The overview shows one card per tab, what counts in it in a few lines: the band now, the tasks due, the sessions asking, the nearest
 milestones, what can start, the open alerts. Enter or a click opens its tab, already filtered as the card says, whatever your
 filters and search (a filter that is not saved and goes when you leave the tab); the arrows move between the cards.
-Ideas (`5`), lessons (`6`) and features (`7`) arrive with their items, and until then their key says so; until the
-resources tab comes, `9` opens the resources' detail (`brain resources`, below). The bar shows what waits in each tab, in digits and signs: « 1 Ada's queue 3 » the band now, « 2
+Ideas (`5`) and features (`7`) arrive with their items, and until then their key says so. `9` opens the resources tab, and
+`9` again the resources' detail (`brain resources`, below). The bar shows what waits in each tab, in digits and signs: « 1 Ada's queue 3 » the band now, « 2
 Sessions 1! » the sessions asking, « T Agenda 3 » the tasks overdue or due today, « 8 Health 2 » the open alerts. A click on it, `ctrl+pageup` and
 `ctrl+pagedown` also change tab, and Escape goes back one step at a time: the search, a full view, then the overview. A tab with several views says so in its toolbar:
 `v` or a click changes it, and the overview's other views are the grid of every panel, where open alerts take a whole
@@ -237,7 +237,11 @@ milestones of no arc come last. Under 120 columns it is a tree: each milestone w
 `↗`. `←`/`→` pick the milestone of a row, Enter opens its detail (a knot's: its pairs each way and how to settle it).
 `brain milestone path [--check] [--json] [--history]` prints the same path, `--check` lists the knots (exit 1 while one
 is left), `--json` is its data (`v` 1, read by the PERT and HTML views later), `--history` counts the done pairs too.
-`--tab NAME` starts on a
+Its fifth view, Pert, is the items of
+each milestone as a network (`brain milestone pert [ID] [--dot]`). The families of sessions and their workflows, the
+lessons, the projects and their links, the tests, the permission rules and the machine's day have their views too, read
+only while they are shown, and `w` on the milestones tab says what a change of plan would move: see
+[docs/cockpit-boards.md](docs/cockpit-boards.md). `--tab NAME` starts on a
 tab, and with `--once` or `--plain` prints its panels alone (the overview: its cards); `--view NAME` one view of it and
 `--axis` the tree's: `brain tui --once --tab milestones --view tree --axis waves`, `brain tui --once --tab milestones
 --view trajectories`, and `--zoom <milestone>` its item level: `brain tui --once --tab milestones --view trajectories
@@ -250,7 +254,7 @@ The header's right end is the resources band: the CPU, the committed memory, the
 (BRAIN_HOME's, Temp's and the registered projects', the registry read once), the network's throughput up and down, the tokens today and the quota with its pace (« CPU 23 % · RAM 81 % · C: 64 % ·
 ↑12K ↓1.4M · 1.2M tok · quota 42 % 0.8x »), read by a worker every 3 s from the same sampler as `brain resources`,
 without starting a program; a measure at WARN (85 %) is yellow, at CRITICAL (95 %) red, and the quota takes
-`brain usage quota`'s level. Under 120 columns it keeps the CPU, the memory and the quota. A click on it, or `9`, opens
+`brain usage quota`'s level. Under 120 columns it keeps the CPU, the memory and the quota. A click on it, or `9` on the Resources tab, opens
 the detail (its docker stats bounded to 4 s; closing it or quitting stops its read at the next step); `space`
 pauses the band with the rest.
 
