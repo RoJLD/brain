@@ -3,7 +3,7 @@ reader of the prerequisites says the same, in one store and across two. Fixtures
 
 import pytest
 
-from brain import agenda, chain, graph, placement, propose, resume, status, waves
+from brain import agenda, chain, graph, lessons, placement, propose, resume, status, waves
 from research_graph import model
 
 # an Idea's status -> whether the item that depends on it can start
@@ -67,3 +67,33 @@ def test_an_overlaps_is_never_written_by_hand_and_never_takes_the_pair(tmp_path)
     graph.link(store, "idea-lab-x", "promoted_to", "wi-a")
     with pytest.raises(graph.GraphError, match="already linked"):
         graph.link(store, "idea-lab-x", "depends_on", "wi-a")
+
+
+@pytest.mark.parametrize("idea, became, files", [
+    ("open", "", False), ("active", "", False), ("deferred", "", True), ("dropped", "", True), ("validated", "", True),
+    ("superseded", "", True), ("promoted", "todo", False), ("promoted", "done", False), ("promoted", "dropped", True)])
+def test_a_recurring_lesson_reads_the_idea_of_its_fix_through_what_it_became(tmp_path, idea, became, files):
+    """A fix on its way files nothing; an idea put away or given up is no fix; one that became a done item is fixed."""
+    store = tmp_path / "graph"
+    (store / "nodes").mkdir(parents=True)
+    (store / "edges").mkdir()
+    (store / "schema.yaml").write_text(
+        "node_types: [WorkItem, Idea, Lesson]\nedge_types: [promoted_to, led_to]\n"
+        "statuses: [todo, done, dropped, open, "
+        "active, deferred, validated, superseded, promoted]\n", encoding="utf-8")
+    (store / "edges.yaml").write_text("[]\n", encoding="utf-8")
+    (store / "nodes" / "work.yaml").write_text(
+        f"- {{id: idea-lab-x, type: Idea, status: {idea}, title: A guard}}\n"
+        + (f"- {{id: wi-a, type: WorkItem, status: {became}, title: The guard}}\n" if became else "")
+        + "- {id: les-lab-x, type: Lesson, status: open, title: Kettles drift,\n"
+          "   props: {seen: 9, check: '`git diff`'}}\n",
+        encoding="utf-8")
+    (store / "edges" / "work.yaml").write_text(
+        "- {from: les-lab-x, to: idea-lab-x, type: led_to}\n"
+        + ("- {from: idea-lab-x, to: wi-a, type: promoted_to}\n" if became else ""), encoding="utf-8")
+    reg = lessons.Registry.load(store)
+    assert lessons._fixed(reg, reg.nodes["les-lab-x"]) is (became == "done")
+    pending = {"open": ["idea-lab-x"], "active": ["idea-lab-x"]}.get(idea, ["wi-a"] if became == "todo" else [])
+    assert lessons.lint_lessons(store)[0]["fix"] == pending
+    got = lessons._maybe_propose(store, "les-lab-x", "2030-01-02")
+    assert (got is not None and got[1]) is files

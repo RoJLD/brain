@@ -165,13 +165,40 @@ def _ends(allowed) -> str:
     return "any type" if allowed is None else "|".join(sorted(allowed))
 
 
+def _every_edge(graph: nx.DiGraph):
+    """The graph's edges, then those kept beside them (loader.BESIDE) because another edge holds their pair."""
+    yield from graph.edges(data=True)
+    for e in graph.graph.get("beside", ()):
+        s, d = e["from"], e["to"]
+        held = graph.edges[s, d] if graph.has_edge(s, d) else {}
+        if (held.get("type"), held.get("props")) != (e["type"], e["props"]) and s in graph and d in graph:
+            yield s, d, e
+
+
+def stranded_prerequisites(graph: nx.DiGraph) -> list[str]:
+    """Advisory: the open work items that wait on an idea already decided (promoted, superseded, dropped). Such an idea
+    never counts as met, whatever it became: what the item waits on is the node the idea became, which the line names."""
+    out = []
+    for s, d, e in graph.edges(data=True):
+        a, idea = graph.nodes[s], graph.nodes[d]
+        if (e.get("type") not in ("depends_on", "gated_by") or a.get("type") != "WorkItem"
+                or a.get("status") not in ("todo", "doing", "blocked") or _end_type(graph, d) != "Idea"
+                or idea.get("status") not in ("promoted", "superseded", "dropped")):
+            continue
+        became = sorted(t for _, t, x in graph.out_edges(d, data=True) if x.get("type") == "promoted_to")
+        do = (f"link it to {', '.join(became)} instead" if became else "unlink it" if idea.get("status") == "dropped"
+              else "link it to what the idea became instead")
+        out.append(f"{s} {e['type']} {d}, an idea already {idea.get('status')}, and would wait for ever: {do}")
+    return sorted(out)
+
+
 def endpoint_errors(graph: nx.DiGraph, schema) -> list[str]:
     """BLOCKING when the schema declares them (``endpoints``, research_graph layers): an edge whose source or target
     type is outside every (from, to) pair its type allows. An edge type without pairs is not checked; an end whose
     type is unknown (another store's node without one) is not checked; an overlay's edges are not checked here (its own check validates its store)."""
     rules = getattr(schema, "endpoints", None) or {}
     problems: list[str] = []
-    for s, d, e in graph.edges(data=True) if rules else ():
+    for s, d, e in _every_edge(graph) if rules else ():
         pairs = () if e.get("overlay") else rules.get(e.get("type"))
         st, dt = _end_type(graph, s), _end_type(graph, d)
         if pairs and st and dt and not _fits(pairs, st, dt):
@@ -188,7 +215,7 @@ def edge_prop_errors(graph: nx.DiGraph, schema) -> list[str]:
     if not getattr(schema, "edge_props", None):
         return []
     problems: list[str] = []
-    for s, d, e in graph.edges(data=True):
+    for s, d, e in _every_edge(graph):
         for said in () if e.get("overlay") else schema.edge_prop_errors(e.get("type"), e.get("props")):
             problems.append(f"edge {s}->{d}: {e.get('type')} {said} (schema.yaml edge_props)")
     return problems

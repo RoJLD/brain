@@ -40,7 +40,8 @@ it empty.
 | `why_not_script` | for a lesson no script can check: why |
 
 Its edges: `learned_from` the item, ADR, DDR or session it came from; `enforced_by` the hook, test or workflow that
-checks it; `led_to` the item that fixes it. Its status: `open` (nothing checks it), `enforced` (something does),
+checks it; `led_to` the item that fixes it, or the idea of its fix (the `ideas` layer): an idea that became something else is
+read through what it became, and one put away or given up carries no fix. Its status: `open` (nothing checks it), `enforced` (something does),
 `resolved` (the fix made it impossible), `regressed` (it recurred after a fix), `archived`.
 
 ## Commands

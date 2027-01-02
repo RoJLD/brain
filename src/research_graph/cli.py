@@ -26,6 +26,7 @@ from .validate import (
     decision_logs,
     edge_prop_errors,
     endpoint_errors,
+    stranded_prerequisites,
     unchecked_anchors,
 )
 
@@ -420,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += endpoint_errors(graph, schema) + edge_prop_errors(graph, schema)
         problems += premises.problems(graph, schema) + aliases.problems(graph)
         advisories = check_consistency(graph) + orphan_code_refs(graph) + unchecked_anchors(graph, repos)
-        advisories += premises.advisories(graph)
+        advisories += premises.advisories(graph) + stranded_prerequisites(graph)
         views = kanban_stale(graph, args.repo_root, args.views) + roadmap_stale(graph, args.repo_root, args.views)
         for adv in advisories + views:
             print(f"advisory: {adv}")

@@ -21,7 +21,8 @@ WAITS = ("depends_on", "gated_by")   # the edges from an item to what it waits o
 
 def met(node_type: str | None, status: str | None) -> bool:
     """Whether a prerequisite of that type and status is met: one of :data:`SATISFIED`, but for an Idea at ``active``,
-    which is being brainstormed and not decided yet (research_graph.model.met, its twin, says the same)."""
+    which is being brainstormed and not decided yet. An Idea at ``promoted`` is not met either: what waited on it is linked to
+    what it became, and ``research_graph check`` names an item that was left behind (research_graph.model.met, its twin, says the same)."""
     return status in SATISFIED and not (node_type == "Idea" and status == "active")
 
 

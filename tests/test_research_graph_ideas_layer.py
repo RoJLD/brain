@@ -12,6 +12,8 @@ import yaml
 from research_graph import layers
 from research_graph.loader import BESIDE, load_store
 from research_graph.model import LayeredGraph
+from research_graph.schema import load_schema
+from research_graph.validate import edge_prop_errors, endpoint_errors, stranded_prerequisites
 
 GOOD = {"name": "lab", "version": 3, "title": "t", "mode": "written", "node_types": {"Bench": "a", "Probe": "b"},
         "statuses": ["active", "parked", "sold"], "status_by_type": {"Bench": ["active", "parked", "sold"]},
@@ -96,6 +98,57 @@ def test_a_status_the_store_left_out_stays_out(tmp_path):
     assert _upgraded(_store(tmp_path, statuses=own))["status_by_type"]["Idea"] == [*own, "promoted"]
 
 
+def test_a_status_left_out_of_both_lists_stays_out(tmp_path):
+    store = _store(tmp_path, statuses=[s for s in V1 if s != "validated"])
+    f = store / "schema.yaml"
+    data = yaml.safe_load(f.read_text(encoding="utf-8"))
+    data["statuses"].remove("validated")
+    f.write_text(layers.render(data), encoding="utf-8")
+    after = _upgraded(store)
+    assert "validated" not in after["statuses"] and "promoted" in after["statuses"]
+
+
+def test_a_type_with_no_list_of_its_own_gets_none(tmp_path):
+    store = _store(tmp_path)
+    f = store / "schema.yaml"
+    data = yaml.safe_load(f.read_text(encoding="utf-8"))
+    del data["status_by_type"]["Idea"]
+    data["statuses"].remove("validated")
+    f.write_text(layers.render(data), encoding="utf-8")
+    after = _upgraded(store)
+    assert "Idea" not in after["status_by_type"]
+    assert set(after["statuses"]) - set(data["statuses"]) == {"promoted"}
+
+
+@pytest.mark.parametrize("narrow", [True, False])
+def test_the_upgrade_keeps_every_comment_and_blank_line(tmp_path, narrow):
+    store = _store(tmp_path)
+    f = store / "schema.yaml"
+    lines, i = f.read_text(encoding="utf-8").splitlines(), 0
+    i = next(k for k, ln in enumerate(lines) if ln.startswith("  Idea: [open"))
+    end = next(k for k in range(i, len(lines)) if "]" in lines[k])
+    wide = "" if narrow else "  # " + "the words this lab uses, kept on purpose " * 2
+    lines[end] += wide or "  # the lab's own"
+    lines[end + 1:end + 1] = ["  # heads what follows", "", "# heads the next key", ""]
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert _upgraded(store)["status_by_type"]["Idea"] == [*V1, "promoted"]
+    after = f.read_text(encoding="utf-8").splitlines()
+    was = [ln for ln in lines if "#" in ln]
+    assert [ln[ln.index("#"):].rstrip() for ln in after if "#" in ln] == [ln[ln.index("#"):].rstrip() for ln in was]
+    k = after.index("  # heads what follows")
+    assert after[k:k + 4] == ["  # heads what follows", "", "# heads the next key", ""]
+
+
+def test_an_entry_written_again_keeps_its_comment_and_one_that_holds_the_value_is_left_alone():
+    lines = ["endpoints:", "  made_by: {from: [Bench], to: [Probe]}  # by hand", "  # the next", "  seen: [a]   # odd"]
+    layers._grow_entry(lines, "endpoints", "seen", ["a"])
+    assert lines[-1] == "  seen: [a]   # odd"
+    layers._grow_entry(lines, "endpoints", "made_by",
+                       [{"from": ["Bench"], "to": ["Probe"]}, {"from": "*", "to": ["X"]}])
+    assert yaml.safe_load("\n".join(lines))["endpoints"]["made_by"][1] == {"from": "*", "to": ["X"]}
+    assert "  # by hand" in lines and lines[-2:] == ["  # the next", "  seen: [a]   # odd"]
+
+
 def test_a_version_made_of_one_status_alone_is_told_and_delivered(tmp_path, monkeypatch):
     """The next one of its kind: work v2, a deferred status and nothing else, in a store with no ``templates:``."""
     store = _store(tmp_path, templates=False)
@@ -128,6 +181,21 @@ def test_an_overlaps_never_hides_the_pair_s_edge(tmp_path, first, second):
     assert [e["props"]["score"] for e in g.graph[BESIDE]] == [0.8]
 
 
+@pytest.mark.parametrize("bad, says", [
+    ("{from: idea-lab-x, to: wi-a, type: overlaps}", "score"),
+    ("{from: wi-a, to: idea-lab-x, type: overlaps, props: {score: 0.8}}", "outside its endpoints")])
+def test_an_overlaps_beside_another_edge_is_checked_as_any(tmp_path, capsys, bad, says):
+    src, dst = ("wi-a", "idea-lab-x") if "from: wi-a" in bad else ("idea-lab-x", "wi-a")
+    other = "depends_on" if src == "wi-a" else "promoted_to"
+    store = _store(tmp_path, edges={"b.yaml": f"- {bad}\n",
+                                    "a.yaml": f"- {{from: {src}, to: {dst}, type: {other}}}\n"})
+    _upgraded_without_edges(store)
+    g, schema = load_store(store), load_schema(store / "schema.yaml")
+    assert g.edges[src, dst]["type"] == other
+    problems = endpoint_errors(g, schema) + edge_prop_errors(g, schema)
+    assert len(problems) == 1 and says in problems[0]
+
+
 def _upgraded_without_edges(store: Path) -> None:
     kept = {f: f.read_text(encoding="utf-8") for f in (store / "edges").glob("*.yaml")}
     for f in kept:
@@ -148,6 +216,21 @@ def test_an_item_waits_until_its_idea_is_decided(tmp_path, status, starts):
     foreign = LayeredGraph(load_store(_other(tmp_path), foreign={
         "idea-lab-x": {"store": "lab", "type": "Idea", "title": "x", "status": status}}))
     assert foreign.work_frontier() == (["wi-a"] if starts else [])
+
+
+@pytest.mark.parametrize("status, edge, says", [
+    ("promoted", "promoted_to", "link it to wi-b instead"), ("superseded", "", "link it to what the idea became"),
+    ("dropped", "", "unlink it"), ("deferred", "", ""), ("open", "", "")])
+def test_an_item_left_waiting_on_a_decided_idea_is_named(tmp_path, status, edge, says):
+    store = _store(tmp_path)
+    _upgraded(store)
+    done = "- {id: wi-b, type: WorkItem, status: done, title: b}\n"
+    (store / "nodes" / "work.yaml").write_text(ITEMS % status + done, encoding="utf-8")
+    (store / "edges" / "work.yaml").write_text(
+        "- {from: wi-a, to: idea-lab-x, type: depends_on}\n"
+        + (f"- {{from: idea-lab-x, to: wi-b, type: {edge}}}\n" if edge else ""), encoding="utf-8")
+    said = stranded_prerequisites(load_store(store))
+    assert len(said) == bool(says) and all(says in x and x.startswith("wi-a depends_on idea-lab-x") for x in said)
 
 
 def _other(tmp_path: Path) -> Path:
