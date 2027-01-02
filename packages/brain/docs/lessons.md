@@ -37,6 +37,7 @@ it empty.
 | `rule` | an iron rule of a repo it restates (`Σ-NAME`) |
 | `seen`, `learned`, `last_seen` | how many times, the first and the last day |
 | `caught`, `last_caught` | how many times the net stopped it before any harm (`seen --caught`), the last day |
+| `settled`, `settled_by`, `settled_why` | the day its cause was dealt with (`settle`), the nodes or PR that show it, the reason |
 | `why_not_script` | for a lesson no script can check: why |
 
 Its edges: `learned_from` the item, ADR, DDR or session it came from; `enforced_by` the hook, test or workflow that
@@ -53,6 +54,7 @@ brain lesson add les-brain-stale-main --title "Merge resolution against a stale 
   --signal merges --from wi-brain-generated-merge --pr "my-brain #185, #194"
 brain lesson seen les-brain-stale-main --from wi-brain-other --pr "my-brain #230"
 brain lesson seen les-brain-stale-main --from wi-brain-other --caught   # the guard refused it first
+brain lesson settle les-brain-stale-main enforced --by hook-guards
 brain lessons --follow
 brain lesson rules --all
 brain lint lessons [--propose]
@@ -79,6 +81,16 @@ brain retro --wave 0.3.2
   the lesson regressed and never files a proposal. A catch is the fix working (wi-brain-merge-stale-main-3: two
   refusals of the stale-merge guard, recorded as sightings, turned the lesson regressed and filed a third fix that
   had nothing left to fix). `--follow` prints the catches under the sightings.
+- **Settled.** `settle` gives the status of a lesson whose cause is dealt with, never without what shows it: `enforced`
+  names what checks it (`--by` a hook, a test, a workflow), `resolved` what fixed it (`--by` an item, or `--pr`),
+  `archived` says why it no longer serves (`--reason`). An item given with `--by` is linked `led_to`, any other node
+  `enforced_by`, in the place of a `learned_from` to the same node. An item alone does not make a lesson enforced, and
+  a record (an ADR, a milestone, a session...) is refused: it tells of a fix. Hook nodes come with research-graph's
+  `delivery` layer, Test and Workflow nodes with its `docs_tests` layer: a store with neither says `resolved` with the
+  PR that brought the check.
+  `settled_by` keeps what earlier settlings gave; `settled` and `settled_why` hold the last one, and the command prints
+  the reason it replaces. If the lesson comes back, `seen` turns an enforced or resolved one regressed; an archived one
+  stays archived.
 - **The lineage.** `brain lessons --follow` prints each lesson, where it was learned, what it led to (the item, its
   status and PR), what enforces it and whether it recurred since its fix; then the friction per item by ISO week,
   from the retros recorded on the items. It should fall.

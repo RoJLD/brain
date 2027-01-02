@@ -262,6 +262,8 @@ def test_a_glob_that_holds_the_whole_project_is_an_error_and_passed_over(lab, tm
     ("{paths: [a], use: u}", "kind is one of"),
     ("{kind: frozen, paths: [a], use: u, since: soon}", "since is a date"),
     ("{kind: frozen, paths: [../a], use: u}", "names nothing in the project"),
+    ("{kind: frozen, paths: ['C:/a'], use: u}", "names nothing in the project"),
+    ("{kind: frozen, paths: [//host/a], use: u}", "names nothing in the project"),
 ])
 def test_brain_check_names_what_is_wrong_in_an_entry(lab, tmp_path, monkeypatch, entry, error):
     owned(lab, tmp_path, monkeypatch, f"[{entry}]")
@@ -279,6 +281,33 @@ def test_a_newer_engine_s_kind_or_key_is_a_note_and_an_error_in_strict(lab, tmp_
 
 def test_a_good_list_has_no_error(lab):
     assert projects.check() == []
+
+
+def test_one_leading_slash_is_the_root_on_every_system(lab, tmp_path, monkeypatch):
+    owned(lab, tmp_path, monkeypatch, "[{kind: frozen, paths: [/docs/guide.md], use: u}]")
+    assert projects.check() == [] and edit(lab, lab / "docs/guide.md")
+
+
+def test_except_is_no_key_until_it_works(lab, tmp_path, monkeypatch):
+    owned(lab, tmp_path, monkeypatch, "[{kind: frozen, paths: [docs/], use: u, except: [docs/guide.md]}]")
+    monkeypatch.setattr(ownedpaths.schema, "mode", lambda: ownedpaths.schema.STRICT)
+    assert any("unknown key(s) except" in e for e in projects.check())
+
+
+def test_a_second_registry_leaves_the_first_one_s_last_good_list(lab, tmp_path, monkeypatch):
+    first = registry(tmp_path, monkeypatch, f"lab:\n  root: {lab.as_posix()}{OWNED}")
+    assert ownedpaths.generated_patterns(lab)
+    other = tmp_path / "other"
+    other.mkdir()
+    registry(other, monkeypatch, f"lab: {{root: {lab.as_posix()}}}\n")
+    assert ownedpaths.generated_patterns(lab) == ()
+    first.write_text(f"lab:\n  root: {lab.as_posix()}\n  owned: nothing\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(first))
+    assert set(ownedpaths.generated_patterns(lab)) == {"AGENTS.md", ".agents/"}
+    (other / "projects.yaml").unlink()
+    registry(tmp_path, monkeypatch, f"lab:\n  root: {lab.as_posix()}{OWNED}\n")
+    ownedpaths.load()
+    assert list(ownedpaths._cache()) == [ownedpaths._real(first)]   # the one taken away is not kept
 
 
 def test_the_cache_follows_a_change_of_the_registry_and_spares_the_parse(lab, tmp_path, monkeypatch):
@@ -338,12 +367,109 @@ def test_a_project_in_a_subfolder_gives_the_commit_guard_its_globs_from_the_top(
     assert ownedpaths.generated_patterns(lab / "docs") == ("guide.md",)
 
 
+def dated_commit(repo, monkeypatch, at):
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_DATE", at)
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "--allow-empty", "-m", at)
+
+
+def test_a_side_branch_merged_after_the_day_does_not_say_what_the_day_held(lab, monkeypatch):
+    run_git(lab, "checkout", "-q", "--orphan", "dated")
+    dated_commit(lab, monkeypatch, "2026-08-05T10:00:00")
+    run_git(lab, "checkout", "-q", "-b", "side")
+    (lab / "src/code.py").write_text("x = 2\n", encoding="utf-8")
+    dated_commit(lab, monkeypatch, "2026-08-06T18:00:00")
+    run_git(lab, "checkout", "-q", "dated")
+    (lab / "notes/journal.md").write_text("the last entry\n", encoding="utf-8")
+    dated_commit(lab, monkeypatch, "2026-08-06T10:00:00")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-08-08T10:00:00")
+    run_git(lab, "merge", "-q", "--no-ff", "-m", "side", "side")
+    o = next(x for x in ownedpaths.load() if x.name == "lab")
+    assert ownedpaths.drift(o) == []
+
+
+@pytest.mark.parametrize("older_branch", [False, True])
+def test_a_freeze_committed_on_its_day_and_merged_later_is_no_drift(lab, monkeypatch, older_branch):
+    run_git(lab, "checkout", "-q", "--orphan", "dated")
+    dated_commit(lab, monkeypatch, "2026-08-05T10:00:00")
+    run_git(lab, "branch", "older")
+    run_git(lab, "checkout", "-q", "-b", "side")
+    (lab / "notes/journal.md").write_text("the last entry\n", encoding="utf-8")
+    dated_commit(lab, monkeypatch, "2026-08-06T18:00:00")
+    run_git(lab, "checkout", "-q", "older" if older_branch else "dated")
+    (lab / "src/code.py").write_text("x = 3\n", encoding="utf-8")
+    dated_commit(lab, monkeypatch, "2026-08-06T19:00:00")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-08-07T10:00:00")
+    run_git(lab, "merge", "-q", "--no-ff", "-m", "side", "side")
+    o = next(x for x in ownedpaths.load() if x.name == "lab")
+    assert ownedpaths.drift(o) == []
+    (lab / "notes/journal.md").write_text("one more\n", encoding="utf-8")
+    dated_commit(lab, monkeypatch, "2026-08-08T10:00:00")
+    assert ownedpaths.drift(o) == ["notes/journal.md is frozen in lab since 2026-08-06 and has changed since"]
+
+
+def test_the_drift_costs_the_same_for_a_big_folder_and_says_nothing_when_git_does_not(lab, monkeypatch):
+    from brain import actions
+    for i in range(30):
+        (lab / f"notes/old/{i}.md").write_text("x\n", encoding="utf-8")
+    run_git(lab, "checkout", "-q", "--orphan", "dated")
+    dated_commit(lab, monkeypatch, "2026-08-01T12:00:00")
+    (lab / "notes/old/new.md").write_text("x\n", encoding="utf-8")
+    dated_commit(lab, monkeypatch, "2026-08-12T12:00:00")
+    o = next(x for x in ownedpaths.load() if x.name == "lab")
+    real, runs = actions.git, []
+    monkeypatch.setattr(actions, "git", lambda d, *a, **k: runs.append(a) or real(d, *a, **k))
+    assert ownedpaths.drift(o) == ["notes/old/new.md is frozen in lab since 2026-08-06 and was added since"]
+    assert len(runs) == 4
+    for silent in ("HEAD", "ls-tree", "rev-list", "log"):
+        monkeypatch.setattr(actions, "git", lambda d, *a, s=silent, **k: "" if s in a else real(d, *a, **k))
+        assert ownedpaths.drift(o) == []
+
+
+def test_a_glob_that_holds_no_tracked_file_is_named(lab, tmp_path, monkeypatch):
+    owned(lab, tmp_path, monkeypatch, "[{kind: generated, paths: [.agents, AGENTS.md], use: u}]")
+    o = ownedpaths.load()[0]
+    assert ownedpaths.unmatched(o) == ["the glob .agents of lab holds no tracked file (a folder ends with /)"]
+    monkeypatch.setattr("brain.actions.git", lambda *a, **k: "")
+    assert ownedpaths.unmatched(o) == []
+
+
+def test_the_registry_is_found_through_the_root_and_may_name_a_worktree(lab, worktree, tmp_path, monkeypatch):
+    registry(tmp_path, monkeypatch, f"lot:\n  root: {worktree.as_posix()}{OWNED}")
+    assert "AGENTS.md" in ownedpaths.generated_patterns(worktree) and edit(worktree, worktree / "AGENTS.md")
+    assert ownedpaths.generated_patterns(lab) == ()
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    (worktree / "projects.yaml").write_text(f"lot:\n  root: .{OWNED}", encoding="utf-8")
+    assert "AGENTS.md" in views.declared_patterns(worktree)
+
+
+@pytest.mark.parametrize("own", ["lab: {root: .}\n", "lab: [\n", "other: {root: .}\n"])
+def test_a_checkout_s_own_registry_hides_nothing_of_the_brain_s(lab, worktree, tmp_path, monkeypatch, own):
+    main = tmp_path / "projects.yaml"
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    real = projects.registry_file
+    monkeypatch.setattr(projects, "registry_file", lambda root=None: real(root) if root else main)   # personal.json's
+    (worktree / "projects.yaml").write_text(own, encoding="utf-8")
+    assert projects.registry_file(worktree) == worktree / "projects.yaml"
+    assert set(views.declared_patterns(worktree)) >= {"AGENTS.md", ".agents/"}
+    (worktree / "AGENTS.md").write_text("# by hand\n", encoding="utf-8")
+    run_git(worktree, "add", "AGENTS.md")
+    assert generatedguard.generated_in(str(worktree), [], False, []) == ["AGENTS.md"]
+
+
+def test_a_registry_that_cannot_be_read_stops_no_view(lab, tmp_path, monkeypatch, capsys):
+    cfg_with(tmp_path, monkeypatch)
+    registry(tmp_path, monkeypatch, "lab: [\n")
+    (lab / "notes/board.md").write_text(HEADER + "changed\n", encoding="utf-8")
+    run_git(lab, "add", "-A")
+    assert views.unstage(lab) == ["notes/board.md"] and views.reset(lab) == ["notes/board.md"]
+    assert "projects.yaml cannot be read" in capsys.readouterr().err
+
+
 def test_a_frozen_file_that_changed_since_its_day_is_named(lab, tmp_path, monkeypatch):
     def commit(day):
-        for who in ("AUTHOR", "COMMITTER"):
-            monkeypatch.setenv(f"GIT_{who}_DATE", f"{day}T12:00:00")
-        run_git(lab, "add", "-A")
-        run_git(lab, "commit", "-q", "--allow-empty", "-m", day)
+        dated_commit(lab, monkeypatch, f"{day}T12:00:00")
     run_git(lab, "checkout", "-q", "--orphan", "dated")
     commit("2026-08-01")
     o = next(x for x in ownedpaths.load() if x.name == "lab")
@@ -368,6 +494,11 @@ def test_brain_check_warns_without_failing(lab, tmp_path, monkeypatch, capsys):
     code = _stores.check_registry(None, [])
     out = capsys.readouterr().out
     assert "warning: owned: a file of lab has changed" in out and "can move to the project's owned list" in out
+    registry(tmp_path, monkeypatch, (tmp_path / "projects.yaml").read_text(encoding="utf-8")
+             + f"two:\n  root: {tmp_path.as_posix()}\n  owned: [{{kind: frozen, paths: [a]}}]\n")
+    _stores.check_registry(None, [])   # another project's error hides no warning
+    assert "warning: owned: a file of lab has changed" in capsys.readouterr().out
+    registry(tmp_path, monkeypatch, f"lab:\n  root: {lab.as_posix()}{OWNED}")
     monkeypatch.setattr(ownedpaths, "notes", lambda *a: [])
     assert _stores.check_registry(None, []) == code
 

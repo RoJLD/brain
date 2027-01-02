@@ -407,6 +407,30 @@ def test_apply_attaches_no_guess_that_no_longer_stands(ms_store, capsys, case, w
     assert not {"milestone_proposed", "milestone_reason"} & set(_nodes(ms_store)["wi-guess"].get("props", {}))
 
 
+def test_the_generated_board_shows_the_proposals_brain_check_says_wait(ms_store):
+    """research_graph's board and brain's own rule (Index.outdated) agree on every shape of proposal."""
+    from research_graph import kanban, loader
+    assert kanban.GUESSED.pattern == milestones.SIGNALLED.pattern
+    schema = ms_store / "schema.yaml"
+    schema.write_text(schema.read_text(encoding="utf-8").replace("statuses: [", "statuses: [blocked, ")
+                      .replace("Milestone: [", "Milestone: [dropped, "), encoding="utf-8")
+    with (ms_store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+        f.write("- {id: ms-w, type: Milestone, status: pending, title: W, props: {trigger: w, kind: wave}}\n"
+                "- {id: ms-d, type: Milestone, status: dropped, title: D, props: {trigger: d}}\n")
+        for ms in ("ms-a", "ms-old", "ms-d", "ms-w", "ms-none", "ms-a (a step)"):
+            for how, reason in (("guess", f"theme 3.2: 1 of 2 item(s) in {ms}"), ("given", "said so")):
+                f.write(f"- {{id: wi-{how}-{ms.replace(' ', '').strip(')').replace('(', '-')}, type: WorkItem, "
+                        f"status: todo, title: T, props: {{milestone_proposed: \"{ms}\", "
+                        f"milestone_reason: \"{reason}\"}}}}\n")
+    ix = milestones.index(ms_store)
+    wait = {o: ix.orphan(o).proposed for o in ix.orphans() if ix.orphan(o).proposed and not ix.outdated(o)}
+    board = kanban.render_kanban(loader.load_store(ms_store)).split("## No milestone")[1]
+    assert len(wait) >= 8 and "wi-given-ms-old" in wait and "wi-guess-ms-old" not in wait
+    for o in ix.orphans():
+        line = next(x for x in board.splitlines() if f" {o} " in x)
+        assert (f"({wait[o]}?)" in line) if o in wait else ("?)" not in line), line
+
+
 def test_apply_still_attaches_a_guess_that_stands_and_what_the_owner_says(ms_store):
     for nid in ("wi-g1", "wi-g2", "wi-g3"):
         _guess(ms_store, nid)
