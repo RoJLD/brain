@@ -593,6 +593,11 @@ def _close_of(lines: list[str], start: int, end: int) -> int:
     raise LayerError(f"schema.yaml: the list at line {start + 1} is not closed")
 
 
+def _value_end(lines: list[str], start: int, stop: int) -> int:
+    """The last line of the value written on ``start``, before ``stop``: neither a blank nor a comment line after it."""
+    return max(k for k in range(start, stop) if k == start or _strip_comment(lines[k]).strip())
+
+
 def _append_flow(lines: list[str], start: int, end: int, items: list[str]) -> None:
     k = _close_of(lines, start, end)
     code = _strip_comment(lines[k])
@@ -640,8 +645,9 @@ def _append_map(lines: list[str], key: str, entries: list[tuple[str, object]]) -
 
 
 def _grow_entry(lines: list[str], key: str, entry: str, value: list) -> None:
-    """The entry ``entry`` of the top-level mapping ``key`` now holds ``value`` (its old items first): a value on the
-    entry's line is written again, a block list gets the new items after its own."""
+    """The entry ``entry`` of the top-level mapping ``key`` now holds ``value`` (its old items first). A list of names
+    and a block list get the new items after their own, another value is written again; the comments beside it stay,
+    what follows the entry is never touched, and an entry that holds ``value`` already is left as it is."""
     start, end = _block(lines, key) or (None, None)
     pat = re.compile(rf"^(\s+){re.escape(entry)}\s*:")
     i = next((k for k in range(start + 1, end) if pat.match(lines[k])), None) if start is not None else None
@@ -651,7 +657,16 @@ def _grow_entry(lines: list[str], key: str, entry: str, value: list) -> None:
     stop = next((k for k in range(i + 1, end) if lines[k].strip() and not lines[k].lstrip().startswith("#")
                  and len(lines[k]) - len(lines[k].lstrip()) <= len(pad)), end)
     if _value(lines[i]):
-        lines[i:stop] = _entry(pad, entry, value)
+        close = _value_end(lines, i, stop)
+        have = yaml.safe_load("\n".join(lines[i:close + 1]))[entry]
+        if have == value:
+            return
+        old = _listed(have)
+        if isinstance(have, list) and old == value[:len(old)] and all(isinstance(x, str) for x in value):
+            _append_flow(lines, i, close + 1, [flow(x) for x in value[len(old):]])
+            return
+        notes = [ln[len(_strip_comment(ln)):].strip() for ln in lines[i:close + 1]]
+        lines[i:close + 1] = [f"{pad}{n}" for n in notes if n] + _entry(pad, entry, value)
         return
     items = [k for k in range(i + 1, stop) if lines[k].lstrip().startswith("- ")]
     if not items:
@@ -911,6 +926,7 @@ def upgrade_plan(store: str | Path, names, foreign=None) -> Plan:
     for key in ("status_by_type", "required_props", "edge_props"):
         for t, v in (data.get(key) or {}).items():
             want[key][t] = v
+    _only_what_joined(data, want, todo)
     for t, names in ((t, names) for _, got in todo for t, names in got["joined"].items()):
         if t in (data.get("status_by_type") or {}):
             want["status_by_type"][t] = [*data["status_by_type"][t], *names]
@@ -945,6 +961,20 @@ def upgrade_plan(store: str | Path, names, foreign=None) -> Plan:
     plan.lines += _left_lines(left, left_props)
     plan.problems += _rehearse(store, plan.after, want, foreign)
     return plan
+
+
+def _only_what_joined(data: dict, want: dict, todo: list) -> None:
+    """The statuses ``want`` adds to the store's: those that joined its types since, and those of the types it did not
+    have. One the store left out stays out, and a type with no list of its own gets none: every status is its."""
+    added = [s for la, got in todo for s in _union([*got["joined"].values(),
+                                                    *(la.status_by_type.get(t, la.statuses) for t in got["new"])])]
+    if "statuses" in want:
+        want["statuses"] = _union([data.get("statuses") or [], added])
+    listed, new = data.get("status_by_type") or {}, {t for _, got in todo for t in got["new"]}
+    if "status_by_type" in want:
+        want["status_by_type"] = {t: v for t, v in want["status_by_type"].items() if t in listed or t in new}
+        if not want["status_by_type"] and "status_by_type" not in data:
+            del want["status_by_type"]
 
 
 def _move_version(lines: list[str], name: str, old: int, new: int) -> None:

@@ -90,8 +90,9 @@ Each layer file carries `name`, `version`, `title`, `requires` (the layers it ne
 with its `generator`, `projected`), `node_types` (each with a line that says what it is), `since` (the version each
 type joined at after version 1, `{Assumption: 2}` in `decisions`: a store whose layer holds an older version's types is
 that layer at that version, present, and a layer that requires it is added beside it), `status_since` (the same for a status, `{Idea: {promoted:
-2}}` in `ideas`: `layers upgrade` adds to a store the statuses that joined after the version it holds, and only those, so a
-status the store left out stays out), `edge_types` (each with the
+2}}` in `ideas`: `layers upgrade` adds to a store the statuses that joined after the version it holds, and only those: a
+status the store left out stays out, when its `templates:` records the layer's version; without it the version is read from
+the types and statuses the store holds, so a status taken out is offered again), `edge_types` (each with the
 `{from, to}` pairs it allows, `"*"` for any type, or none: not checked), `statuses`, `status_by_type`, `levels`,
 `required_props`, `edge_props` (the rules on its edges' props), `ids`, `commands`, `views`, `checks`, `projection`
 (its GitNexus template and colours), `lifecycle`
