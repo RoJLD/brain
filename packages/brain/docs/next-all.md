@@ -104,6 +104,26 @@ The day is the latest one a prerequisite was met: its `props.done` or `props.rea
 release that holds it, when that is later. A prerequisite without a day is passed over, and an item none of whose
 prerequisites has one is not announced. Neither is an item created after that day: it was born free.
 
+## The waves, by project and compiled
+
+Each project with a store of its own plans its own waves there: `brain --project P wave propose`, `wave add X.Y.Z` (its
+first one names its release), `item link ID part_of wave-s1`, `wave plan`, `wave check`, `wave close`, `forecast`. Two
+projects may both have a `wave-s1`: a wave belongs to its store. A project hosted in another's store (`backlog:` in
+the registry) plans its slice in lots (`wave plan --open`); its waves stay its host's.
+
+Above them nothing is planned. Under the table, « Waves by scope » adds up the open waves found below each node of the
+scope tree: everything (`global`), a folder such as all the apps, or one app with its sub-projects. It is computed at
+each read from the projects' own waves, so it cannot drift from them, and an item counts once at each node:
+
+```
+Waves by scope (computed from the projects' own, each item once):
+  global  2 of 9 project(s) in a wave: 3 of 11 item(s) done, 8 open; 74 open item(s) in all (1 project(s) with no known count)
+  acme    1 of 3 project(s) in a wave: 1 of 4 item(s) done, 3 open; 20 open item(s) in all
+```
+
+`brain next --scope acme` gives one node, with each project's own wave in the table. The section is left out while no
+project has an open wave; the JSON always carries the rows.
+
 ## The JSON: `next-all/v1`
 
 `brain next --all --json` and `--scope REF --json` print one document:
@@ -113,6 +133,7 @@ prerequisites has one is not announced. Neither is an item created after that da
 | `v`, `format` | 1, `next-all/v1` |
 | `scope`, `owner` | the node of the scope tree (`global` for `--all`), the owner's name |
 | `projects` | a row per project, in the registry's order: `project`, `kind` (`project`), `parent`, `title`, `access` (`write`, `read`, `mount`), `found`, `wave` (`id`, `release`, `items`, `open`, `done`, or null), `open`, then the five states, `next` (ids), `hosted` (each `project`, `store`, `items`, `by`), `note` |
+| `scopes` | a row per node of the scope that has a project below it, the scope's own first, in the tree's order: `scope` (its id, `global` at the root), `parent`, `title`, `projects` (how many, itself when it is one), `unread` (those whose counts are not known), `waves` (`projects` with an open wave, then the `items`, `open` and `done` of those waves), `open` and the five states, each item once (null when nothing is known below) |
 | `totals` | `projects`, `open` and the five states, each item once |
 | `backlog` | every open item of the scope, in order: `rank`, `group`, `id`, `project` (whose store holds it), `for` (the projects it is hosted for), `title`, `state`, `status`, `priority`, `proposed`, `order`, `effect`, `frees`, `frees_high`, `size`, `wave`, `after`, `unreleased`, `waits_on_owner`, `claim`, `explain` |
 | `ready` | the items just freed: `id`, `title`, `priority`, `day`, `met`, `project` |
@@ -121,5 +142,5 @@ prerequisites has one is not announced. Neither is an item created after that da
 
 Its keys are declared once (`brain.backlog.KEYS`) and locked as the contract `next-all` ([formats.md](formats.md)). An
 additive key keeps `v` 1; a rename, a removal, a retype or a state that changes meaning is `v` 2. **A reader ignores a
-key it does not know, and skips a row whose `kind` it does not know**: a container of the scope tree may later come as
-a row that adds up those below it, so a reader that adds the rows up reads `totals` instead.
+key it does not know, and skips a row whose `kind` it does not know**. The rows that add up others are under `scopes`, never
+among `projects`, so a project has one row.

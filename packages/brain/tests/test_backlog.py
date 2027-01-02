@@ -241,6 +241,59 @@ def test_an_item_another_worker_holds_is_claimed_and_claims_that_fail_are_said(b
     assert row["state"] == "claimed" and row["claim"] == mark and any("no remote" in e for e in d["errors"])
 
 
+# --- the waves compiled over the scope tree (wi-brain-waves-per-project) ---
+
+def scoped_brain(brain):
+    """alpha under the folder suite; beta under alpha, with a wave of its own of the same id; lab, read only, alone
+    under the folder far."""
+    (brain / "projects.yaml").write_text("alpha: {root: ., parent: suite}\nbeta: {root: ../beta, parent: alpha}\n"
+                                         "kiosk: {root: ../kiosk, parent: suite}\n"
+                                         "lab: {access: read, parent: far}\n", encoding="utf-8")
+    (brain / "scopes.yaml").write_text("v: 1\nscopes:\n  suite: {type: folder, title: The suite}\n"
+                                       "  far: {type: folder}\n  bare: {type: folder}\n", encoding="utf-8")
+    write(brain.parent / "beta", [WAVE, *BETA], [*BETA_EDGES, edge("wi-beta-one", "wave-s1", "part_of"),
+                                                 edge("wi-beta-two", "wave-s1", "part_of")])
+    return brain
+
+
+def test_every_node_adds_up_the_waves_of_the_projects_below_it(brain):
+    d = data(scoped_brain(brain))
+    rows = by(d["scopes"], "scope")
+    assert [r["scope"] for r in d["scopes"]] == ["global", "suite", "alpha", "far"]   # no project under bare, beta
+    assert rows["suite"]["title"] == "The suite" and rows["alpha"]["parent"] == "suite"
+    assert rows["suite"]["waves"] == {"projects": 2, "items": 4, "open": 3, "done": 1}
+    assert rows["alpha"]["waves"] == rows["suite"]["waves"] and rows["alpha"]["projects"] == 2
+    assert rows["global"]["waves"] == rows["suite"]["waves"] and rows["global"]["unread"] == 1
+    assert (rows["far"]["open"], rows["far"]["waves"]["projects"], rows["far"]["unread"]) == (None, 0, 1)
+    assert [r["project"] for r in d["projects"]] == ["alpha", "beta", "kiosk", "lab"]   # a row each, as before
+
+
+def test_a_node_counts_each_item_once_and_agrees_with_the_totals_of_its_scope(brain):
+    scoped_brain(brain)
+    for nid, r in by(data(brain)["scopes"], "scope").items():
+        t = data(brain, nid)["totals"]
+        if r["open"] is not None:
+            assert {k: r[k] for k in ("open", *backlog.STATES)} == {k: t[k] for k in ("open", *backlog.STATES)}, nid
+    assert by(data(brain)["scopes"], "scope")["suite"]["open"] == 12   # kiosk's two are alpha's
+
+
+def test_a_scope_starts_at_its_own_node_and_a_lone_project_has_none(brain):
+    scoped_brain(brain)
+    assert [r["scope"] for r in data(brain, "suite")["scopes"]] == ["suite", "alpha"]
+    assert data(brain, "beta")["scopes"] == []
+
+
+def test_the_text_shows_the_waves_by_scope_only_where_there_is_one(brain, capsys):
+    scoped_brain(brain)
+    text = backlog.render(data(brain))
+    at = text.index("Waves by scope (computed from the projects' own, each item once):")
+    assert text[at + 2] == "  suite   2 of 3 project(s) in a wave: 1 of 4 item(s) done, 3 open; 12 open item(s) in all"
+    assert not any(line.startswith("  far") for line in text[at:at + 5])
+    write(brain, [n for n in ALPHA if n is not WAVE], [e for e in ALPHA_EDGES if e["to"] != "wave-s1"])
+    write(brain.parent / "beta", BETA, BETA_EDGES)
+    assert not any("Waves by scope" in line for line in backlog.render(data(brain)))
+
+
 # --- the order ---
 
 def ranked(tmp_path, nodes, edges=()):

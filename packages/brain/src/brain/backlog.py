@@ -15,6 +15,12 @@ on the owner; ``claimed`` by another worker (brain.planclaims); ``startable``.
   names the project stays in ``hosted``, never shown as its whole backlog).
 - The totals count an item once, whatever rows show it.
 
+**The waves compiled** (:meth:`Backlog.scope_row`, wi-brain-waves-per-project): each project plans its own waves in its
+own store, and every node of the scope tree with projects below it adds up the open waves of those projects and, for a
+project with sub-projects, its own. It is computed from the same rows, never a plan of its own: nothing is planned,
+carried or closed there. An item counts once at each node, whatever projects name it; ``unread`` counts the projects
+whose items are not known, so a sum is never read as a whole when it is not.
+
 **The order** (:meth:`Backlog.key`) is over every open item, its wave or none, and unaged (brain.ageing lifts what is
 old; this list is what is worth doing). It is cut in groups (:data:`GROUPS`), since the owner asked for « the largest
 results with the smallest sizes first, then the important ones of medium size »:
@@ -40,7 +46,7 @@ it (brain.releasedeps). The items merged and not closed yet of a project with an
 next`` counts them (brain.lots.merged_of: what still holds work and a life item stay open).
 
 ``--json`` is ``next-all/v1`` (docs/next-all.md, brain.contracts): a reader ignores a key and a row's ``kind`` it does
-not know (a container of the scope tree that adds up the rows below it may come as one).
+not know. The compiled rows are under a key of their own, ``scopes``, so ``projects`` holds one row per project.
 """
 
 from __future__ import annotations
@@ -71,10 +77,13 @@ STATES = ("startable", "doing", "blocked", "waiting", "claimed")
 ACT = ("startable", "waiting")   # the states the text lists: the others wait on no one who reads it
 TOP, NEXT = 5, 3                 # the items each group lists, and each row's next ones
 KINDS = {"project": "write", "read": "read", "mount": "mount"}   # a scope tree node shown as a row -> its access
-KEYS = {"document": ("v", "format", "scope", "owner", "projects", "totals", "backlog", "ready", "gate", "errors"),
+KEYS = {"document": ("v", "format", "scope", "owner", "projects", "scopes", "totals", "backlog", "ready", "gate",
+                     "errors"),
         "project": ("project", "kind", "parent", "title", "access", "found", "wave", "open", *STATES, "next", "hosted",
                     "note"),
         "wave": ("id", "release", "items", "open", "done"),
+        "scope": ("scope", "parent", "title", "projects", "unread", "waves", "open", *STATES),
+        "waves": ("projects", "items", "open", "done"),
         "hosted": ("project", "store", "items", "by"),
         "item": ("rank", "group", "id", "project", "for", "title", "state", "status", "priority", "proposed", "order",
                  "effect", "frees", "frees_high", "size", "wave", "after", "unreleased", "waits_on_owner", "claim",
@@ -272,6 +281,34 @@ class Backlog:
         inside = [i for i in act if wave and self.wave_of(i) == wave["id"]]
         return out | {"next": (inside or act)[:NEXT]}
 
+    @cached_property
+    def compiled(self) -> dict[str, list[str]]:
+        """Each node of the scope that has a shown project below it -> the shown projects of its subtree (itself when
+        it is one), in the tree's order, the scope's own node first."""
+        shown, out = set(self.shown), {}
+        for nid in ([scopes.GLOBAL] if self.node == scopes.GLOBAL else []) + self.tree.subtree(self.node):
+            under = [k for k in self.tree.subtree(nid) if k in shown]
+            if set(under) - {nid}:
+                out[nid] = under
+        return out
+
+    def scope_row(self, nid: str, rows: dict[str, dict]) -> dict:
+        """The waves and the open items under a node, added up from its projects' ``rows`` (KEYS["scope"]): the same
+        items as the totals of a ``--scope`` on it. Its counts are unknown when no project below it has known ones and
+        no other store holds an item for them."""
+        n, under = self.tree.nodes.get(nid), self.compiled[nid]
+        unread = [k for k in under if rows[k]["open"] is None]
+        found = [rows[k]["wave"] for k in under if rows[k]["wave"]]
+        out = {"scope": nid, "parent": n.parent if n else "", "title": n.title if n else "", "projects": len(under),
+               "unread": len(unread),
+               "waves": {"projects": len(found), **{k: sum(w[k] for w in found) for k in ("items", "open", "done")}},
+               "open": None, **dict.fromkeys(STATES)}
+        ids = {i for k in under for i in [*self.own.get(k, ()), *self.hosted.get(k, ())]}
+        if not ids and len(unread) == len(under):
+            return out
+        held = Counter(state(self.plan, i) for i in ids)
+        return out | {"open": len(ids), **{s: held[s] for s in STATES}}
+
     def _unloaded(self, name: str) -> str:
         if self.tree.nodes[name].kind == "mount":
             return "a tenant: another brain, never read into"
@@ -338,9 +375,11 @@ class Backlog:
     def as_dict(self, today: date) -> dict:
         """``next-all/v1`` (KEYS["document"])."""
         rows = [self.row(name) for name in self.shown]
+        by = {r["project"]: r for r in rows}
         held = Counter(state(self.plan, i) for i in self.scoped)
         gate = self.plan.gate if self.plan.gate is not None else releasedeps.Gate()
         return {"v": V, "format": FORMAT, "scope": self.node, "owner": config.name_of(self.root), "projects": rows,
+                "scopes": [self.scope_row(k, by) for k in self.compiled],
                 "totals": {"projects": len(rows), "open": len(self.scoped), **{s: held[s] for s in STATES}},
                 "backlog": [self.item(k, i) for k, i in enumerate(self.scoped, 1)], "ready": self.ready(today),
                 "gate": gate.as_dict(), "errors": list(self.errors)}
@@ -475,6 +514,23 @@ def _table(rows: list[dict]) -> list[str]:
     return out
 
 
+def _wave_lines(rows: list[dict]) -> list[str]:
+    """The compiled rows of the nodes with an open wave below them, [] when no project has one."""
+    rows = [r for r in rows if r["waves"]["projects"]]
+    if not rows:
+        return []
+    wide = max(len(r["scope"]) for r in rows)
+    out = ["Waves by scope (computed from the projects' own, each item once):"]
+    for r in rows:
+        w = r["waves"]
+        known = "not known" if r["open"] is None else f"{r['open']} open item(s) in all"
+        out.append(f"  {r['scope']:<{wide}}  {w['projects']} of {r['projects']} project(s) in a wave: {w['done']} of "
+                   f"{w['items']} item(s) done, {w['open']} open; {known}"
+                   + (f" ({r['unread']} project(s) with no known count)" if r["unread"] and known != "not known"
+                      else ""))
+    return out
+
+
 def _effect(r: dict) -> str:
     return f"frees {r['frees']}" + (f" ({r['frees_high']} P0/P1)" if r["frees_high"] else "")
 
@@ -513,6 +569,7 @@ def render(data: dict, top: int = TOP, explain: bool = False) -> list[str]:
     out = [f"{t['projects']} project(s){scope}: {t['open']} open item(s), {t['startable']} startable, "
            f"{t['doing']} doing, {t['blocked']} blocked, {t['waiting']} waiting on {owner}, {t['claimed']} claimed"]
     out += _table(data["projects"])
+    out += _wave_lines(data["scopes"])
     rows = data["backlog"]
     listed = {g: [r for r in rows if r["group"] == g and r["state"] in ACT][:top] for g in TITLES}
     out += _group_lines(rows, listed, owner, explain)

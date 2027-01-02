@@ -63,7 +63,10 @@ USAGE = """\
   brain next --all | --scope REF [--top N] [--explain] [--json]   every project of the registry (or of a node's
                  subtree in the scope tree, brain scopes) in one table: its open wave, its open items startable,
                  doing, blocked, waiting on {owner} or claimed, and its next ones; a project whose items live in
-                 another store counts those and says where, a read-only one says so. Then the whole backlog, a wave or
+                 another store counts those and says where, a read-only one says so. Then the waves by scope:
+                 each project plans its own (brain --project P wave add, plan, close), and every node of the tree
+                 with projects below it adds up their open waves, an item once, computed and never a second plan
+                 (--json: scopes). Then the whole backlog, a wave or
                  none, in four groups, the first N (5) items to take of each: small with a large effect, medium with a
                  large effect, large ones (one at a time), everything else. A large effect: P0 or P1, or P2 that frees
                  5 open items or more in every store, directly or through others; an item without a size counts as M,

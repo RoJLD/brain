@@ -8,6 +8,7 @@
    "scope",
    "owner",
    "projects",
+   "scopes",
    "totals",
    "backlog",
    "ready",
@@ -87,6 +88,20 @@
    "met",
    "project"
   ],
+  "scope": [
+   "scope",
+   "parent",
+   "title",
+   "projects",
+   "unread",
+   "waves",
+   "open",
+   "startable",
+   "doing",
+   "blocked",
+   "waiting",
+   "claimed"
+  ],
   "states": [
    "startable",
    "doing",
@@ -106,6 +121,12 @@
   "wave": [
    "id",
    "release",
+   "items",
+   "open",
+   "done"
+  ],
+  "waves": [
+   "projects",
    "items",
    "open",
    "done"

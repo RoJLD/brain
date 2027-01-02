@@ -188,7 +188,8 @@ def span(repo: Path, version: str, since: str = "", until: str = "", days: Days 
     by its own tags in silence, and one of them never ends its range."""
     key = waves.release_key(version)
     if key is None:
-        raise CloseError(f"{version}: not a release X.Y.Z")
+        raise CloseError(f"{version}: not a release X.Y.Z" if version else
+                         "no wave yet, so no release to read the merges from")
     tags = release_tags(repo)
     if days is not None:
         since, until = _held(repo, since), _held(repo, until)
