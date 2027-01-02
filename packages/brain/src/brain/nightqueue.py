@@ -234,8 +234,8 @@ class Interrupted(BaseException):
 
 KILL_WAIT = 10   # seconds a killed session is waited for
 LEFT_WAIT = 630   # seconds what a turn left running has to end by itself: a session's end starts the engine's own jobs,
-# detached, and none is cut (the memory's sync: 300 s at most for another session's to end, 300 s for its own,
-# brain.memory.DEFAULT_TIMEOUT); a turn that left nothing does not wait
+# detached, and none is cut while brain night runs (the memory's sync: 300 s at most for another session's to end,
+# 300 s for its own, brain.memory.DEFAULT_TIMEOUT); a turn that left nothing does not wait
 SHIELDED = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
 
 
