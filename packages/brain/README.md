@@ -821,7 +821,9 @@ attaches nothing. The owner validates with `brain milestone apply --only ID --wr
 `apply` clears it, attaching nothing, once the item is closed or placed, or the milestone no longer pending, and
 `brain milestone suggest --only ID --write` moves it to what the links say now, or clears it when they say nothing
 any more (without `--only`, it also proposes for the other open items in no milestone). `suggest` never changes a
-proposal that was given by hand.
+proposal that was given by hand. The generated board shows the proposal as `ms-x?` beside the item, under « No
+milestone », and the roadmap says for how many items each pending milestone is proposed; a guess that no longer stands
+is in neither.
 
 What holds a node without being work is written as data, `props.gate` ([`docs/gates.md`](docs/gates.md)): a calendar
 count of days (from a date or an item's end, with a reset rule), a counter to reach (`ddr.answered`, `items.done`, or

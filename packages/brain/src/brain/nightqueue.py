@@ -157,12 +157,13 @@ def default_runner(argv: list, cwd: Path | None, timeout: float, env: dict | Non
     stopped (brain.proctree), so a session's tools do not run on. One that ends by itself gets the same,
     :data:`LEFT_WAIT` seconds later: a tool left in the background would run on beside the next lot. A stack's own
     program (:func:`_stays`) runs on. The output goes to files, not to pipes: one that a leftover holds open would keep
-    a finished turn waiting to its bound."""
+    a finished turn waiting to its bound. On Windows, this process killed outright (the task's time limit) takes the
+    tree with it, a stack the lot brought up in that turn included."""
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
             tree = proctree.Tree([str(a) for a in argv], cwd=str(cwd) if cwd else None, stdout=out, stderr=err,
-                                 stdin=subprocess.DEVNULL, env=env, **group)
+                                 stdin=subprocess.DEVNULL, env=env, ends_with_me=True, **group)
         except OSError as exc:
             return Result(127, "", str(exc))
         with tree:
@@ -234,8 +235,8 @@ class Interrupted(BaseException):
 
 KILL_WAIT = 10   # seconds a killed session is waited for
 LEFT_WAIT = 630   # seconds what a turn left running has to end by itself: a session's end starts the engine's own jobs,
-# detached, and none is cut (the memory's sync: 300 s at most for another session's to end, 300 s for its own,
-# brain.memory.DEFAULT_TIMEOUT); a turn that left nothing does not wait
+# detached, and none is cut while brain night runs (the memory's sync: 300 s at most for another session's to end,
+# 300 s for its own, brain.memory.DEFAULT_TIMEOUT); a turn that left nothing does not wait
 SHIELDED = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
 
 
