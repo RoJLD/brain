@@ -681,6 +681,8 @@ def upgrade(work: Path, env: dict, scripts: Path, prev: tuple[str, str], head: t
     # the brain's loops (brain.loops): written by hand; an engine before it never reads it, HEAD's sync renders its
     # view
     shutil.copyfile(fixture("loops", "older"), root / "loops.yaml")
+    # the scope tree (brain.scopes): written by hand, at the v: 1 the previous engine reads
+    shutil.copyfile(fixture("scopes", "older"), root / "scopes.yaml")
     # the owner's card and a section of their dossier (brain.owner): by hand; an engine before it never reads them
     # (the template's boundary.yaml already sends notes/** to the personal side)
     (root / "notes" / "owner" / "dossier").mkdir(parents=True, exist_ok=True)
@@ -689,6 +691,8 @@ def upgrade(work: Path, env: dict, scripts: Path, prev: tuple[str, str], head: t
     with (root / "boundary.yaml").open("a", encoding="utf-8", newline="\n") as fh:    # the template has no rule
         fh.write('  - {glob: "loops.yaml", side: personal, why: "the brain\'s loops as data"}\n')
         fh.write('  - {glob: "notes/loops_graph.md", side: generated, why: "brain sync (brain.loops)"}\n')
+        fh.write('  - {glob: "scopes.yaml", side: personal, why: "the scope tree"}\n')
+        fh.write('  - {glob: "notes/scopes_graph.md", side: generated, why: "brain sync (brain.scopes)"}\n')
         fh.write('  - {glob: "permissions.yaml", side: personal, why: "the permission hierarchy"}\n')
         fh.write('  - {glob: "members.yaml", side: personal, why: "who belongs to the brain"}\n')
         fh.write('  - {glob: "readme.yaml", side: personal, why: "the text of the generated README"}\n')
