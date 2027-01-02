@@ -744,15 +744,17 @@ class Cockpit(Probing):
         self.read_plan(stores)
 
     def _milestones(self, stores: dict) -> None:
-        """The pending milestones, each with its dates in the last forecast (``dates``: p10, p50, p90; none without one)."""
+        """The pending milestones, each with its dates in the last forecast (``when``, as brain forecast shows them: a
+        p10-p90 range, the p50 only once calibrated, no date beyond the horizon; none without one)."""
         out = []
         for n, st in stores.items():
-            dated = {m.get("id"): m.get("dates") or {} for m in forecast.load_latest(n).get("milestones") or []}
+            fc = forecast.load_latest(n)
+            dated = {m.get("id"): m for m in fc.get("milestones") or []}
+            calibrated = (fc.get("calibration") or {}).get("state") == "calibrated"
             got = status.milestones(st)
             for m in got["pending"]:
-                when_ = dated.get(m["id"]) or {}
-                if when_.get("p50"):
-                    m["dates"] = {k: when_[k] for k in ("p10", "p50", "p90") if when_.get(k)}
+                if (dated.get(m["id"]) or {}).get("dates"):
+                    m["when"] = forecast.span(dated[m["id"]], calibrated)
             out.append({"project": n, **got})
         self._set(milestones={"projects": out})
 
@@ -2337,23 +2339,11 @@ def _sessions_card(snap: dict, wait: str = "") -> dict:
                  lines or ([t("{n} ended", n=len(rows))] if rows else [why_empty("sessions", snap)]), *opens)
 
 
-def _dates(d: dict | None) -> str:
-    """A milestone's dates in the forecast: « 12 Jan (05 Jan to 02 Feb) », its median and its p10 to p90."""
-    def day(x) -> str:
-        try:
-            return date.fromisoformat(str(x)[:10]).strftime("%d %b")
-        except ValueError:
-            return "?"
-    if not d:
-        return ""
-    return f" {day(d['p50'])}" + (f" ({day(d['p10'])} to {day(d['p90'])})" if d.get("p10") and d.get("p90") else "")
-
-
 def _milestones_card(snap: dict, wait: str = "") -> dict:
     panel = (snap.get("panels") or {}).get("milestones") or {}
     rows = sorted(entries("milestones", panel), key=lambda m: -(m["done"] / m["items"] if m["items"] else 0))
     lines = [f"{short_milestone(m['id'], m['project'])} {m['done']}/{m['items']} {bar(m['done'], m['items'])}"
-             + _dates(m.get("dates")) for m in rows[:CARD_LINES - 1]]
+             + (f" {m['when']}" if m.get("when") else "") for m in rows[:CARD_LINES - 1]]
     reached = sum(g.get("reached", 0) for g in panel.get("projects") or [])
     lines += [t("{n} reached", n=reached)] if reached else []
     return _card("milestones", _counted(title("milestones"), len(rows), t("pending")),
