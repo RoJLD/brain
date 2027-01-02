@@ -1,0 +1,11 @@
+# Once a month, one pull request raises the CI's actions: each is named by its commit, and this keeps the commit and its
+# version comment up to date.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

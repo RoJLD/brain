@@ -10,13 +10,14 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
-from textual.screen import ModalScreen
 from textual.widgets import DataTable, Input, Label, Static
 
 from . import graphtab
+from .cockpitwords import t
+from .tui_words import Dialog
 
 
-class GraphSearchScreen(ModalScreen):
+class GraphSearchScreen(Dialog):
     """The query line and its hits. ``run`` is ``graphtab.hits`` bound to the cockpit's scope: words -> the v 1
     document."""
     BINDINGS = [Binding("escape", "close", "Close")]
@@ -39,7 +40,7 @@ class GraphSearchScreen(ModalScreen):
     def compose(self) -> ComposeResult:
         with Vertical(id="gs"):
             yield Label(graphtab.hits_heading(None), id="gs-title")
-            yield Input(value=self.words, placeholder="words to search in every graph's nodes (ids, titles, text)",
+            yield Input(value=self.words, placeholder=t("words to search in every graph's nodes (ids, titles, text)"),
                         id="gs-query")
             yield DataTable(id="gs-hits", zebra_stripes=True, cursor_type="row")
             yield Static(id="gs-line")

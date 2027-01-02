@@ -1,0 +1,16 @@
+{
+ "tests": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--json",
+   "--project",
+   "--untested"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "records"
+ }
+}

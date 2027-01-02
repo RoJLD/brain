@@ -11,11 +11,12 @@ from .. import config, projects, scopes, status
 ORDER = 191   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 221   # its usage lines' place in brain --help's epilog
 USAGE = """\
-  brain scopes [--scope REF] [--depth N] [--archived] [--lang en|fr] [--types] [--deny] [--json]   the scope
+  brain scopes [--scope REF] [--depth N] [--archived] [--lang en|fr] [--types] [--deny] [--counts] [--json]   the scope
                  tree: Global, the containers of scopes.yaml (beside config.json; $BRAIN_SCOPES) and the projects
                  placed by their parent: in projects.yaml, each node's type label (config.json scope_types renames
                  them) and the projects under it; --scope: one node's subtree (an id, a path pro/acme, global, . or ..); --types:
-                 the type catalogue; --deny: the terms public.deny_from_tree adds to public.deny.repos (the projects
+                 the type catalogue; --counts: each node's open items, P0 and P1, decisions, and cost over 7 days,
+                 added up over what it holds, as the cockpit's selector (p) shows them; --deny: the terms public.deny_from_tree adds to public.deny.repos (the projects
                  under a class floor of private or stricter, and their repos); --json: each node's class floor too
                  (floor, its own; floor_effective and floor_from, the strictest along its chain and who sets it) and
                  its facets (perimeter, its own; perimeter_effective and perimeter_from, its own else the nearest
@@ -63,7 +64,21 @@ def cmd_scopes(args, root: Path) -> int:
         data["scope"] = nid
         print(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True))
         return 0
+    if args.counts:
+        return _counts(args, root, tree, nid)
     print("\n".join(scopes.render(tree, args.lang, args.archived, args.depth, top=nid)))
+    return 0
+
+
+def _counts(args, root: Path, tree, nid: str) -> int:
+    """--counts: the cockpit's selector in text (brain.scopepick)."""
+    from .. import agenda, boards, cockpit, scopepick
+    cp = cockpit.Cockpit(list(projects.load(root).values()), every=True, root=root)
+    hidden = agenda.unseen(root).names
+    top = scopepick.nodes(tree, scopepick.counts(cp), cp.choices, args.lang, args.archived, hidden)
+    if nid != scopes.GLOBAL:
+        top = [n for n, _ in boards.walk(top) if n["key"] == f"scope:{nid}"]
+    print("\n".join(boards.lines({"projects": [{"project": nid, "trees": {"tree": top}}]}, "tree", 200)))
     return 0
 
 
@@ -77,6 +92,8 @@ def register(sub, ctx) -> None:
                                        "placed by their parent: (brain.scopes)")
     sc.add_argument("--scope", help="one node's subtree: an id, a path of ids (pro/acme), global, . (the project "
                                     "here) or .. (its parent)")
+    sc.add_argument("--counts", action="store_true", help="each node's open items, P0 and P1, decisions to take and cost "
+                                                          "over 7 days, added up over what it holds")
     sc.add_argument("--depth", type=_depth, help="the levels shown under the node (default: all)")
     sc.add_argument("--archived", action="store_true", help="the archived nodes too")
     sc.add_argument("--lang", choices=scopes.LANGS, default="en", help="the type labels' language (default en)")
