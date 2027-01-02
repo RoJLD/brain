@@ -150,7 +150,8 @@ def queues(projs: list[projects.Project], quick: bool, every: bool, root: Path |
     """The owner's queue counted by kind for each project, and by band (``bands``: now, week, later), through
     brain.queue's data function when it is there: one transcript scan (none with --quick); {} without it.
     ``hidden``: brain.queue.build's, the ids no message counted may name."""
-    rows = queue_rows(projs, every, root, with_graph=False, transcripts=not quick, hidden=hidden)
+    rows = queue_rows(projs, every, root, with_graph=False, transcripts=not quick,
+                      **({"hidden": hidden} if hidden else {}))
     return {r["project"]: {**(r.get("counts") or {}), **({"bands": r["bands"]} if r.get("bands") else {})}
             for r in rows if r.get("project")}
 
