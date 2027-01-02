@@ -234,7 +234,7 @@ words:
   "p: no project registry (projects.yaml): this folder's project only": "p : pas de registre de projets (projects.yaml) : le projet de ce dossier seulement"
   "i: what this panel shows": "i : ce que montre ce panneau"
   "v: the tab's next view; ": "v : la vue suivante de l'onglet ; "
-  "the machine's resources (brain resources): a click or 9 opens the detail": "les ressources de la machine (brain resources) : un clic ou 9 ouvre le détail"
+  "the machine's resources (brain resources): a click opens the detail, as 9 does on the Resources tab": "les ressources de la machine (brain resources) : un clic ouvre le détail, comme 9 dans l'onglet Ressources"
   "{tab} is not here yet: it arrives with {what}": "{tab} n'est pas encore là : il arrive avec {what}"
   "the capability graph": "le graphe des capacités"
   "the ideas board": "le tableau des idées"

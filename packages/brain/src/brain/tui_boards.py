@@ -24,6 +24,20 @@ from .tui_words import Dialog
 GUIDE = 3
 
 
+def _shape(nodes: list[dict]) -> list:
+    return [(n["key"], _shape(n["children"])) for n in nodes]
+
+
+def _flat(nodes: list[dict]):
+    for n in nodes:
+        yield n
+        yield from _flat(n["children"])
+
+
+def _label(n: dict) -> Text:
+    return Text(n["label"], style=boards.STYLES.get(n.get("style", ""), ""))
+
+
 class BoardTree(Tree):
     """One tree board: a node's data is its document's node (its ``key``)."""
 
@@ -38,12 +52,21 @@ class BoardTree(Tree):
         self.auto_expand = False
         self.moved: dict[tuple[str, str], bool] = {}   # (axis, key): folded or unfolded by the owner
         self.axis_shown = ""
+        self.shape: tuple | None = None   # the axis, then each project's keys as they nest: what is drawn now
+        self.placed: list = []            # its nodes, in the order they were added
 
     def process_label(self, label):
         return Text(label) if isinstance(label, str) else label   # plain text: a title may hold brackets
 
     def show(self, groups: list, axis: str) -> None:
-        """``groups``: brain.boards.trees, filtered."""
+        """``groups``: brain.boards.trees, filtered. The same nodes as before: their labels and data alone change; else the
+        tree is built again, its scroll and its cursor where they were."""
+        many, shape = len(groups) > 1, (axis, [(p, _shape(ns)) for p, ns in groups])
+        if shape == self.shape:
+            self._again([n for p, ns in groups for n in _flat(ns)])
+            return
+        kept = self.shape is not None and self.shape[0] == axis
+        self.shape, self.placed, y = shape, [], self.scroll_offset.y
         at = (self.cursor_node.data or {}).get("key") if self.cursor_node is not None else None
         self.axis_shown = axis
         self.clear()
@@ -51,22 +74,36 @@ class BoardTree(Tree):
         with self.prevent(Tree.NodeExpanded, Tree.NodeCollapsed):
             for project, nodes in groups:
                 top = self.root
-                if len(groups) > 1 and nodes:
+                if many and nodes:
                     top = self.root.add(Text(project, style="bold"), data={"key": f"project:{project}", "children": nodes},
                                         expand=self.moved.get((axis, f"project:{project}"), True))
                 target = self._add(top, nodes, axis, at) or target
             self.root.expand()
         if target is not None:   # once its lines are counted
-            self.call_after_refresh(self.move_cursor, target)
+            self.call_after_refresh(self._back_to, target, y if kept else None)
+
+    def _back_to(self, node, y: int | None) -> None:
+        """The cursor on its node, the scroll where the owner left it."""
+        self.move_cursor(node)
+        if y is not None:
+            self.scroll_to(y=y, animate=False, force=True)
+
+    def _again(self, nodes: list[dict]) -> None:
+        for x, n in zip(self.placed, nodes):
+            x.data = n
+            label = _label(n)
+            if x.label != label:
+                x.set_label(label)
 
     def _add(self, parent, nodes: list[dict], axis: str, at: str | None):
         found = None
         for n in nodes:
-            label = Text(n["label"], style=boards.STYLES.get(n.get("style", ""), ""))
             if not n["children"]:
-                x = parent.add_leaf(label, data=n)
+                x = parent.add_leaf(_label(n), data=n)
+                self.placed.append(x)
             else:
-                x = parent.add(label, data=n, expand=self.moved.get((axis, n["key"]), not n.get("fold")))
+                x = parent.add(_label(n), data=n, expand=self.moved.get((axis, n["key"]), not n.get("fold")))
+                self.placed.append(x)
                 found = self._add(x, n["children"], axis, at) or found
             found = x if at and n["key"] == at else found
         return found
@@ -135,6 +172,7 @@ class BoardApp:
     def _boards_init(self, tabs: dict | None) -> None:
         self.board_axes: dict[str, str] = {}   # {board: its axis}
         self.board_tags: dict[str, str] = {}   # {board: its filter}, never saved
+        self.owed_drawn: set[str] = set()      # the boards on screen a probe under way has read
         for tab, v in (tabs or {}).items():
             for p in cockpit.tab_panels(tab) if tab in cockpit.TABS else ():
                 if p in cockpit.TREE_BOARDS and v.get("axis") in cockpit.board_axes(p):
@@ -156,7 +194,12 @@ class BoardApp:
             self.call_after_refresh(self.draw, set(names))
 
     def _read_owed(self) -> None:
-        if self.busy:   # the read under way may have passed them
+        if self.busy:   # the read under way may have passed them; a probe reads them between two projects
+            shown = {n for n in cockpit.tab_panels(self.tab, self._view()) if n in cockpit.BOARDS}
+            waiting = shown & getattr(self.cockpit, "owed", set())
+            if self.probing and shown - waiting & shown and shown - waiting != self.owed_drawn:
+                self.draw(shown - waiting)
+            self.owed_drawn = shown - waiting
             self.set_timer(0.1, self._read_owed)
         elif getattr(self.cockpit, "owed", None):
             self.tick(probe=False, force=True)

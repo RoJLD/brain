@@ -350,6 +350,10 @@ def snapshot_of(session_id: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+AWAITED_S = 60.0       # a session that waits is asked again what its background tasks do
+AWAITED_A_TICK = 2     # the idle sessions read for their background tasks at each tick of a cockpit that stays open
+
+
 class Sessions:
     """The sessions panel, kept between refreshes: a transcript is read again only when it changed."""
 
@@ -357,7 +361,9 @@ class Sessions:
         self.placer, self.hours = placer, hours
         self.replay = plan.Replay()
         self.seen: dict[str, tuple] = {}  # path -> (size, mtime_ns, turn, meta)
-        self.awaited: dict[str, tuple] = {}  # session -> (its transcript's key, the background tasks it awaits)
+        self.awaited: dict[str, tuple] = {}  # session -> (its transcript's key, when it was read, the tasks it awaits)
+        self.awaits: int | None = None  # the idle sessions read for them a tick (None: all), none at the first one
+        self._left: int | None = None
         self.master_budget: int | None = None  # read once (config.json usage.master_budget, else the model's window)
 
     def _read(self, f: Path) -> tuple[str, dict]:
@@ -381,6 +387,7 @@ class Sessions:
         keep = {str(f) for _, f in recent}  # a session out of the window is forgotten
         self.seen = {k: v for k, v in self.seen.items() if k in keep}
         self.replay.state = {k: v for k, v in self.replay.state.items() if k in keep}
+        self._left = self.awaits if self.awaited or self._left is not None or self.awaits is None else 0
         out = []
         tree = sessions.Tree(sessions.app_index(), sessions.ledger_events(now)[0])  # the app's files: once per change
         for mtime, f in recent:
@@ -416,16 +423,21 @@ class Sessions:
         return sorted(out, key=lambda r: (STATES.index(r["state"]), r["age_s"]))
 
     def _awaited(self, r: dict, f: Path) -> list[dict]:
-        """The background tasks an idle session still waits for (brain.background), read once per change of its
-        transcript: shown ``waiting``, its ``state`` still idle for the programs that read it."""
+        """The background tasks an idle session still waits for (brain.background): shown ``waiting``, its ``state`` still
+        idle for the programs that read it. Read when its transcript changed and, while one is awaited, again each
+        ``AWAITED_S``: a task may end, or pass its own limit, without a line there. With ``awaits``, so many sessions a tick,
+        the others keep what they last said."""
         if r["state"] != "idle":
             self.awaited.pop(r["session_id"], None)
             return []
         from . import background
         key = self.seen.get(str(f), ())[:2]
-        if self.awaited.get(r["session_id"], (None,))[0] != key:
-            self.awaited[r["session_id"]] = (key, background.awaited(r["session_id"]))
-        return self.awaited[r["session_id"]][1]
+        was, at, waits = self.awaited.get(r["session_id"], (None, 0.0, []))
+        if (was != key or waits and time.monotonic() - at >= AWAITED_S) and self._left != 0:
+            self._left = self._left and self._left - 1
+            waits = background.awaited(r["session_id"])
+            self.awaited[r["session_id"]] = (key, time.monotonic(), waits)
+        return waits
 
     @staticmethod
     def _kid_live(node: dict, states: dict[str, str]) -> bool:
@@ -751,6 +763,12 @@ class Cockpit(Probing):
             self._milestones(stores)
         self._set(plan={"projects": [_plan_of(st, forecast.load_latest(n), n, self.root) for n, st in stores.items()]})
 
+    def _between(self) -> None:
+        """Between two projects of a probe: the boards that came on screen meanwhile (``want``) read, those which wait for
+        no probe; the app draws them when they leave ``owed``."""
+        if any(BOARDS[n].group != "probe" for n in self.owed & self.wanted):
+            self.dirty |= self._read_boards(set(), False, self.dirty, owed=True)
+
     def _last_ok(self, project: str, measured: dict, at: str) -> None:
         """Each stack and code index repo OK now is remembered at ``at``; one that is not carries ``last_ok``, its
         last OK measure this cockpit saw (none: never seen OK since it started)."""
@@ -813,6 +831,7 @@ class Cockpit(Probing):
             failed |= self._failed(("sessions",), exc)
         self.cost["tick"] = time.perf_counter() - started
         if probe:
+            self._between()   # a view just opened does not wait for the probe's end
             try:
                 self.probe(sources=sources)
                 read |= self._read_ok({*PROBE_PANELS, "queue"})
@@ -821,22 +840,24 @@ class Cockpit(Probing):
             finally:
                 self.progress = None
             probe = sources is None or "alerts" in sources   # the reads below come with a whole probe, or the alerts'
+            read, self.dirty = read | self.dirty, set()
         read |= self._read_agenda(files, stores, failed, probe)
         read |= self._read_plugged(probe, failed)
         read |= self._read_boards(read, probe, failed)
-        busy = bool(read - {"sessions"})
+        busy = bool(read - {"sessions", *(n for n, b in BOARDS.items() if b.group == "tick")})   # those change with time
         read |= self._read_graphs(probe, failed, busy=busy)
         self._read_due(probe, busy)
         if read:
             self.read_at = transcript.iso(datetime.now(timezone.utc))
         return read | failed
 
-    def _read_boards(self, read: set[str], probe: bool, failed: set) -> set[str]:
+    def _read_boards(self, read: set[str], probe: bool, failed: set, owed: bool = False) -> set[str]:
         """The boards on screen (``want``) whose group was read, or owed since they came on screen; a failed one is added
-        to ``failed``, its last content kept. A board of the ``tick`` group counts as read when its content changed."""
+        to ``failed``, its last content kept; ``owed``: the owed ones alone, those of the probe aside. A board of the ``tick`` group counts as read when its content changed."""
         groups = {"tick"} | ({"graph"} if read & set(FILE_PANELS["graph"]) else set()) | ({"probe"} if probe else set())
         out = set()
-        for name in [n for n in BOARDS if n in self.wanted and (n in self.owed or BOARDS[n].group in groups)]:
+        for name in [n for n in BOARDS if n in self.wanted and (n in self.owed and not (owed and BOARDS[n].group == "probe")
+                                                               or not owed and BOARDS[n].group in groups)]:
             try:
                 new, old = BOARDS[name].read(self), self.panels.get(name)
                 self.owed.discard(name)
@@ -1250,7 +1271,9 @@ def _why_no_panel(name: str, snap: dict, wait: str) -> str:
     error = (snap.get("errors") or {}).get(name)
     if error:
         return t("read failed: {error}", error=error["error"])
-    return (wait or t("not probed yet")) if name in PROBE_PANELS + GRAPHS_READ else t("not read yet")
+    if name in PROBE_PANELS + GRAPHS_READ:
+        return wait or t("not probed yet")
+    return f"{t('not read yet')}; {wait}" if name in BOARDS and wait and snap.get("probing") else t("not read yet")
 
 
 def _why_hidden(name: str, every: list[dict], view: dict | None, search: str) -> str:
@@ -2764,6 +2787,8 @@ def watch(cp: Cockpit, refresh_s: float = REFRESH_S, probe_s: float = PROBE_S, o
     that many (tests)."""
     out = out or sys.stdout
     next_probe, n, last = 0.0, 0, None
+    if tab and hasattr(cp, "want"):   # a board is read only where it is printed
+        cp.want(printed(tab, view))
     try:
         while True:
             probe = time.monotonic() >= next_probe

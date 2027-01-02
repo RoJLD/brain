@@ -49,10 +49,10 @@ def cmd_forecast(args, root: Path) -> int:
     projs = _scope(args, root)
     led = cost.load(projs, root, refresh=not args.no_scan)
     now = usage.now_utc()
+    if args.what_if or args.scenario:   # one project's: refused on a node that holds several
+        return _what_if(args, projs, led, now)
     if getattr(args, "scope", None) and len(projs) > 1:
         return _joint(args, projs, led, now)
-    if args.what_if or args.scenario:
-        return _what_if(args, projs, led, now)
     out = _each(args, projs, led, now)
     if args.json:
         print(forecast.as_json(out[0] if len(out) == 1 and not args.all else out))
