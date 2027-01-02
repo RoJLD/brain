@@ -125,6 +125,59 @@ def _utf8(stream) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run ``brain ARGV`` and return its exit code. A projects.yaml that does not parse is one line and exit 2, whatever
+    read it first: the owner's name in the help, --project, a plugged project, the command (:func:`_registry_fault`)."""
+    try:
+        return _main(argv)
+    except Exception as exc:
+        why = _registry_fault(exc, list(sys.argv[1:] if argv is None else argv))
+        if not why:
+            raise
+        print(f"brain: {why}", file=sys.stderr)
+        return 2
+
+
+def _registry_fault(exc: Exception, argv: list[str]) -> str:
+    """What is wrong in the registry when ``exc`` is its own failure to parse, '' for any other error: the registries
+    this command line may read (the default one, --root's) are parsed again, and one that fails in the same words is
+    the cause. Read on a failure alone."""
+    from pathlib import Path
+
+    from . import graph, projects
+    fault = (ValueError, graph._yaml().YAMLError)   # ValueError: not UTF-8, or a date that does not exist
+    if not isinstance(exc, fault):
+        return ""
+    roots: list = [None]
+    with contextlib.suppress(Exception, SystemExit):
+        parts = plugins.split(argv)
+        root = plugins._prefix(parts[0]).root if parts else None
+        roots += [Path(root).resolve()] if root else []
+    for root in roots:
+        try:
+            projects.raw(root)
+        except fault as again:
+            if (type(again), str(again)) == (type(exc), str(exc)):
+                return f"{projects.registry_file(root)} does not parse: {_where(again)}; fix it, then run again"
+        except Exception:  # noqa: BLE001 - another failure than the one to explain
+            continue
+    return ""
+
+
+def _where(exc: Exception) -> str:
+    """The line and what is wrong there, on one line, none of the file's text: YAML's mark, a byte that is not UTF-8."""
+    mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+    if mark is not None:
+        what = ", ".join(t for t in (getattr(exc, "context", None), getattr(exc, "problem", None)) if t)
+        began = getattr(exc, "context_mark", None)
+        since = f" (begun line {began.line + 1})" if began is not None and began.line != mark.line else ""
+        return f"line {mark.line + 1}: {' '.join(what.split())}{since}"
+    if isinstance(exc, UnicodeDecodeError):
+        line = exc.object[:exc.start].count(b"\n") + 1
+        return f"line {line}: a byte that is not UTF-8"
+    return " ".join(str(exc).split())
+
+
+def _main(argv: list[str] | None) -> int:
     nowindow.install()  # under pythonw.exe, a scheduled task's: each git or gh would otherwise open a window
     if sys.stdout is None:  # pythonw.exe has no console: argparse's help writes to a stream, so give it one
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
