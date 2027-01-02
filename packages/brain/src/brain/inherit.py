@@ -32,6 +32,7 @@ not carry it. tests/test_inherit.py holds that, so a new config key states its o
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -495,6 +496,8 @@ class Source:
     declared: dict        # scopes.yaml's containers as written
     v: int
     at: Path | None = None
+    wrong: str = ""                     # why its v is not one this engine reads
+    over: config.Config | None = None   # the config.json $BRAIN_CONFIG names beside cfg, for a cap (:func:`_own`)
 
 
 def source(at: Path | None = None) -> Source:
@@ -510,21 +513,42 @@ def source_of(cfg: config.Config, base: Path | None = None, at: Path | None = No
     data, _, _ = scopes.raw(cfg)
     v = data.get("v")
     nodes = data.get("scopes")
-    v = v if isinstance(v, int) and not isinstance(v, bool) and v <= scopes.KNOWN_V else 1
-    return Source(base, cfg, scopes.load(base, cfg), nodes if isinstance(nodes, dict) else {}, v, at)
+    known = v is None or isinstance(v, int) and not isinstance(v, bool) and v <= scopes.KNOWN_V
+    wrong = "" if known else f"{scopes.FILE}: v: {v!r} is not one this engine reads (1 to {scopes.KNOWN_V})"
+    return Source(base, cfg, scopes.load(base, cfg), nodes if isinstance(nodes, dict) else {},
+                  v if known and v is not None else 1, at, wrong)
 
 
-def handed(names_: list[str], nid: str, src: Source) -> tuple[dict[str, tuple[object, str]], str]:
-    """({name: (the value, the node that set it)} of the keys that ``nid``'s chain and itself set, why the chain stops
-    before the root): what a reader puts under the brain's own value, which it reads itself."""
+def _own(src: Source) -> Source:
+    """``src`` as the usage guard reads it: the brain's own files, and the config.json that ``$BRAIN_CONFIG`` names
+    beside them, which only lowers a cap (:attr:`Source.over`)."""
+    held = config.anchored(src.cfg)
+    return src if held is None else dataclasses.replace(source_of(held, src.base, src.at), over=src.cfg)
+
+
+def handed(names_: list[str], nid: str, src: Source) -> tuple[dict[str, tuple[object, str]], list[str]]:
+    """({name: (the value, the node that set it)} of the keys that ``nid``'s ancestors set, what of them cannot be
+    read: a chain that stops before the root, a node's value of the wrong shape). Its reader puts them under the brain's
+    own value and above the node's, which it reads itself."""
     up, stale = chain(src, nid)
     out: dict[str, tuple[object, str]] = {}
     for name in names_:
         key = key_of(name)
-        e = fold(key, [x for n in [*up, nid] for x in _node_layers(key, name, src, n, nid)], name)
+        e = fold(key, [x for n in up for x in _node_layers(key, name, src, n, nid)], name)
         if e.source is not None:
             out[name] = (e.value, e.source.node)
-    return out, stale
+    wrong = [f"{'scope' if src.tree.nodes[n].kind == 'container' else 'project'} {n}: {e}"
+             for n in up if src.v >= SETTINGS_V for e in _unreadable(src, n, {x.split('.')[0] for x in names_})]
+    return out, ([f"project {nid}: {stale}"] if stale else []) + wrong
+
+
+def _unreadable(src: Source, nid: str, tops: set[str]) -> list[str]:
+    spec = src.tree.nodes[nid].data
+    if src.tree.nodes[nid].kind == "container":
+        spec = next((v for k, v in src.declared.items() if str(k) == nid), spec)
+    if not isinstance(spec, dict):
+        return ["a node is a mapping"]
+    return [e for top in sorted(tops & set(map(str, spec))) for e in _shape_errors(top, spec[top])]
 
 
 def chain(src: Source, nid: str) -> tuple[list[str], str]:
@@ -542,6 +566,9 @@ def chain(src: Source, nid: str) -> tuple[list[str], str]:
         up.append(parent)
         seen.add(parent)
         node = tree.nodes[parent]
+    given = node.data.get("parent") if node is not None else None
+    if given is not None and not isinstance(given, str):   # read as no parent: what is above it is not known
+        return up[::-1], f"the chain above {nid} stops at {node.id}, whose parent is not a node's id"
     return up[::-1], ""
 
 
@@ -608,11 +635,9 @@ def _root_layers(key: Key, name: str, src: Source) -> list[Layer]:
     if words[:2] == ["brief", "agent_models"] and value is ABSENT and words[2] in _leaves(src.cfg.data, words[:2]):
         value = ""   # null drops the role: it runs on the session's model
     out = _layer(key, ROOT, config.FILE, value, root=True)
-    held = config.anchored(src.cfg) if words[0] == "usage" else None
-    if held is not None:   # $BRAIN_CONFIG names another file: it may lower a cap, never raise it
-        given = _at(held.data, words)
-        given = given if given is not ABSENT and not SHAPES[key.name](given) else _engine(key, name)[0]
-        out.append(Layer(ROOT, f"{config.FILE} found without BRAIN_CONFIG", given))
+    if words[0] == "usage" and src.over is not None:   # it may lower a cap, never raise it
+        out += _layer(key, ROOT, f"{src.over.file.name if src.over.file else config.FILE} of $BRAIN_CONFIG",
+                      _at(src.over.data, words))
     return out
 
 
@@ -727,6 +752,8 @@ def effective(name: str, scope: str, src: Source, keys: tuple[Key, ...] = KEYS) 
     key = key_of(name, keys)
     if key is None or "*" in name:
         raise KeyError(name)
+    if key.name.startswith("usage."):
+        src = _own(src)
     value, constant = _engine(key, name)
     layers = [] if value is ABSENT else [Layer(ENGINE, constant, value)]
     layers += _root_layers(key, name, src)
@@ -742,11 +769,27 @@ def effective(name: str, scope: str, src: Source, keys: tuple[Key, ...] = KEYS) 
     if name == "classes.floor" and scope != ROOT:
         _floor(out, src)
     out.stale = f"{stale}: what is above is not read (brain check --all)" if stale else ""
-    out.problems += src.tree.problems
+    out.problems += src.tree.problems + ([src.wrong] if src.wrong else [])
     out.unknown = [f"{n}.{k}" for n in ([*chain(src, scope)[0], scope] if scope != ROOT else ())
                    for k in _unknown(src.tree.nodes[n])]
     out.notes = _notes(key, src, scope)
+    if key.name.startswith("usage.") and (out.stale or out.problems):
+        out.notes += _kept_cap(out, src)
     return out
+
+
+def _kept_cap(e: Effective, src: Source) -> list[str]:
+    """What the usage guard holds while a file cannot be read, when it is not what the files give now."""
+    from . import governor
+    if src.base is None or paths.brain_dir(src.base, worktree=False) != src.base:
+        return []   # another checkout of the brain: the guard reads the brain's own
+    st = governor.settings(str(src.base))
+    if e.scope != ROOT and e.scope not in st["projects"]:
+        return []
+    cap = e.name.split(".")[1]
+    held, node = governor.caps(st, e.scope)[cap], governor.cap_from(st, e.scope, cap)
+    return [] if held == e.value else [f"the usage guard holds {text(held)}, of {node or config.FILE}, as last read "
+                                       "before this (brain usage guard)"]
 
 
 def _unknown(node: scopes.Node) -> list[str]:
@@ -836,21 +879,40 @@ def setting_errors(cfg: config.Config, data: dict) -> list[str]:
 def gate_errors(cfg: config.Config, data: dict) -> list[str]:
     """Why a container may not hold a setting yet: config.json ``engine.min`` is unset, or names an engine that would
     pass over it in silence."""
-    from .update import version_of
-    eng = cfg.data.get("engine")
-    least = version_of(eng.get("min")) if isinstance(eng, dict) and eng.get("min") else None
     nodes = data.get("scopes")
     if data.get("v") != SETTINGS_V or not isinstance(nodes, dict):
         return []
+    return [e for nid, spec in nodes.items() if isinstance(spec, dict)
+            for top in sorted(set(map(str, spec)) & NODE_SETTINGS) for e in _gate(cfg, f"scope {nid}", top)]
+
+
+def entry_gate_errors(root: Path | None, reg: dict) -> list[str]:
+    """The same of a project's own entry: a cap an older engine does not know on it, or its ``usage`` once it reaches the
+    projects under it."""
+    having = {str(n): e["usage"] for n, e in reg.items() if isinstance(e, dict) and isinstance(e.get("usage"), dict)}
+    if not having:
+        return []
+    src = source_of(config.load(root), root)
+    above = {src.tree.canonical(n.parent) for n in src.tree.nodes.values()} if src.v >= SETTINGS_V else set()
     out = []
-    for nid, spec in nodes.items():
-        for top in sorted(set(map(str, spec)) & NODE_SETTINGS) if isinstance(spec, dict) else ():
-            since = max((k.since for k in KEYS if k.since and k.name.split(".")[0] == top), key=version_of, default="")
-            if since and (least is None or least < version_of(since)):
-                out.append(f"scope {nid}: {top} is applied by brain {since} and later, and {config.FILE} engine.min is "
-                           f"{eng['min'] if least is not None else 'not set'}: an older engine would pass over it. Update "
-                           f"every machine, then set engine.min to {since}")
+    for name, usage in having.items():
+        late = [f"usage.{k}" for k in ("warn", "critical") if k in usage]
+        for what in late or (["usage"] if name in above else []):
+            out += _gate(src.cfg, f"project {name}", what,
+                         "" if late else " for the projects under it")
     return out
+
+
+def _gate(cfg: config.Config, where: str, name: str, to: str = "") -> list[str]:
+    from .update import version_of
+    eng = cfg.data.get("engine")
+    least = version_of(str(eng["min"])) if isinstance(eng, dict) and eng.get("min") else None
+    since = max((k.since for k in KEYS if k.since and (k.name + ".").startswith(name + ".")), key=version_of, default="")
+    if not since or (least is not None and least >= version_of(since)):
+        return []
+    return [f"{where}: {name} is applied{to} by brain {since} and later, and {config.FILE} engine.min is "
+            f"{eng['min'] if least is not None else 'not set'}: an older engine would pass over it. Update every machine, "
+            f"then set engine.min to {since}"]
 
 
 def looser(src: Source) -> list[str]:

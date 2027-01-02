@@ -312,6 +312,180 @@ def test_a_config_named_by_the_environment_only_lowers_a_cap(brain, tmp_path, mo
         assert inherit.effective("usage.sessions", "lab", inherit.source(brain)).value == want
 
 
+def test_a_config_named_by_the_environment_alone_moves_nothing_else(brain, tmp_path, monkeypatch):
+    """Its folder's registry and tree are not read, nor its other settings; a cap it does not hold stays the brain's."""
+    (brain / config.FILE).write_text(json.dumps({"v": 1, "usage": {"guard": {"brainstorms": 3}}}), encoding="utf-8")
+    monkeypatch.delenv("BRAIN_PERSONAL")
+    monkeypatch.setenv("BRAIN_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir(exist_ok=True)
+    paths.personal_file().write_text(json.dumps({"root": str(brain)}), encoding="utf-8")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / config.FILE).write_text(json.dumps({"v": 1, "usage": {"guard": {
+        "enabled": False, "memory": 100, "sessions": 50, "warn": 70}}}), encoding="utf-8")
+    (other / projects.REGISTRY).write_text("ledger: {root: ../ledger}\n", encoding="utf-8")
+    (other / scopes.FILE).write_text("v: 2\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(other / config.FILE))
+    st = governor.settings(str(tmp_path))
+    assert st["errors"] == [] and st["limits"] == {**governor.DEFAULTS, "brainstorms": 3, "warn": 70}
+    assert governor.caps(st, "ledger")["sessions"] == 2 and governor.caps(st, "ledger-ui")["sessions"] == 2
+    src = inherit.source(tmp_path)
+    for cap in governor.LOWER_ONLY:
+        assert inherit.effective(f"usage.{cap}", "ledger-ui", src).value == governor.caps(st, "ledger-ui")[cap], cap
+
+
+PLAIN = REGISTRY.replace(", usage: {sessions: 2}", "")   # ledger has no cap of its own: pro's holds
+
+
+def kept_when(brain, name, broken, want, said):
+    """``name`` made ``broken`` twice over: the caps {project: N} that hold, and the error line."""
+    for text in (broken, broken + " "):   # the second failure still has the first good read
+        (brain / name).write_text(text, encoding="utf-8")
+        st = governed(brain)
+        assert {p: governor.caps(st, p)["sessions"] for p in want} == want, text
+        assert any(said in e and "UTC)" in e for e in st["errors"]), st["errors"]
+        assert len(st["errors"]) == len(set(st["errors"]))
+
+
+@pytest.mark.parametrize("old, new, said", [
+    ("sessions: 4", "sessions: many", "scope pro: usage.sessions: a whole number of 0 or more"),
+    ("{sessions: 4}", "4", "scope pro: usage is a mapping of"),
+    ("{sessions: 4}", "", "scope pro: usage: is empty"),
+    ("v: 2", "v: two", "v: 'two' is not one this engine reads"),
+    ("v: 2", "v: 3", "v: 3 is not one this engine reads")])
+def test_a_groups_value_that_cannot_be_read_keeps_the_last_cap(brain, old, new, said):
+    (brain / projects.REGISTRY).write_text(PLAIN, encoding="utf-8")
+    assert governor.caps(governed(brain), "ledger")["sessions"] == 4
+    kept_when(brain, scopes.FILE, TREE.replace(old, new), {"ledger": 4, "lab": 8}, said)
+    (brain / scopes.FILE).write_text(TREE.replace("sessions: 4", "sessions: 5"), encoding="utf-8")
+    st = governed(brain)
+    assert governor.caps(st, "ledger")["sessions"] == 5 and st["errors"] == []
+
+
+@pytest.mark.parametrize("name, broken, said", [
+    (projects.REGISTRY, "", "missing or empty"), (projects.REGISTRY, "- a", "not a mapping"),
+    (scopes.FILE, "", "missing or empty"), (config.FILE, "{", "not readable JSON"),
+    (projects.REGISTRY, PLAIN.replace("parent: finance", "parent: [finance]"), "not a node's id")])
+def test_a_file_that_says_nothing_keeps_the_last_limits(brain, name, broken, said):
+    (brain / config.FILE).write_text(json.dumps({"v": 1, "usage": {"guard": {"sessions": 6}}}), encoding="utf-8")
+    (brain / projects.REGISTRY).write_text(PLAIN, encoding="utf-8")
+    assert governor.caps(governed(brain), "lab")["sessions"] == 6
+    kept_when(brain, name, broken, {"ledger": 4, "lab": 6}, said)
+    (brain / name).unlink()
+    assert governor.caps(governed(brain), "ledger")["sessions"] == 4
+
+
+def test_what_is_taken_back_in_a_file_that_reads_is_not_kept(brain):
+    assert governor.caps(governed(brain), "ledger")["sessions"] == 2
+    (brain / projects.REGISTRY).write_text("{}", encoding="utf-8")
+    assert governed(brain)["projects"] == {} and governed(brain)["errors"] == []
+    (brain / projects.REGISTRY).write_text(PLAIN, encoding="utf-8")
+    assert governor.caps(governed(brain), "ledger")["sessions"] == 4
+    (brain / scopes.FILE).write_text("v: 1\n", encoding="utf-8")   # the way back
+    st = governed(brain)
+    assert governor.caps(st, "ledger")["sessions"] == 8 and st["errors"] == []
+
+
+@pytest.mark.parametrize("v", [1, 2])
+def test_a_chain_that_stops_never_holds_a_projects_own_cap(brain, v):
+    """Its parent names no node: at v: 1, as with no tree, nothing comes from above; its own cap is read either way."""
+    (brain / scopes.FILE).write_text(f"v: {v}\n", encoding="utf-8")
+    for own, want in (("{sessions: 2}", 2), ("{sessions: 5}", 5), ("{}", 8)):
+        (brain / projects.REGISTRY).write_text(f"lab: {{root: .}}\nledger: {{root: ../ledger, parent: gone, usage: {own}}}\n",
+                                               encoding="utf-8")
+        st = governed(brain)
+        assert governor.caps(st, "ledger")["sessions"] == want
+        assert [("'gone'" in e) for e in st["errors"]] == ([True] if v == 2 else [])
+
+
+def test_a_projects_own_cap_that_cannot_be_read_keeps_the_last(brain):
+    assert governor.caps(governed(brain), "ledger")["sessions"] == 2
+    kept_when(brain, projects.REGISTRY, REGISTRY.replace("sessions: 2", "sessions: two"), {"ledger": 2, "ledger-ui": 2},
+              "project ledger: usage.sessions")
+
+
+def test_the_last_caps_are_one_brains_own(brain, tmp_path, monkeypatch):
+    assert governor.caps(governed(brain), "ledger")["sessions"] == 2
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / config.FILE).write_text('{"v": 1}', encoding="utf-8")
+    (other / projects.REGISTRY).write_text("ledger: [", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PERSONAL", str(other))
+    st = governor.settings(str(other))
+    assert st["projects"] == {} and len(st["errors"]) == 1 and "hold" not in st["errors"][0]
+
+
+def test_the_explanation_says_which_cap_the_guard_still_holds(brain):
+    (brain / projects.REGISTRY).write_text(PLAIN, encoding="utf-8")
+    governed(brain)
+    (brain / scopes.FILE).write_text("v: [", encoding="utf-8")
+    e = inherit.effective("usage.sessions", "ledger", inherit.source(brain))
+    assert e.value == 8 and any("the usage guard holds 4, of pro" in n for n in e.notes)
+    assert not any("holds" in n for n in inherit.effective("usage.warn", "ledger", inherit.source(brain)).notes)
+
+
+def started(monkeypatch, cwd, running=0, brainstorms=0, pct=10, title="t"):
+    """The hook's answer to a session started from ``cwd``: (its decision, its words), ("", "") when it lets it go."""
+    monkeypatch.setattr(governor, "sessions_now", lambda now, lim: {
+        "running": running, "headless": 0, "brainstorms": brainstorms, "source": "app", "brainstorm_titles": []})
+    at = governor._iso(governor._now())
+    monkeypatch.setattr(governor, "quota_now", lambda now, lim: {
+        "windows": {"5h": {"pct": pct, "at": at, "resets": at, "how": "read"}}, "newest": at, "opted_in": True,
+        "usd_per_pct": None})
+    monkeypatch.setattr(governor, "memory_info", lambda: {"committed": 50.0, "available_gb": 24.0})
+    out = governor.decide({"tool_name": "mcp__x__start_session", "cwd": str(cwd), "session_id": "s",
+                           "tool_input": {"title": title}})
+    hook = (out or {}).get("hookSpecificOutput", {})
+    return hook.get("permissionDecision", ""), hook.get("permissionDecisionReason", "")
+
+
+@pytest.mark.parametrize("usage, seen, decision, said", [
+    ("sessions: 3", {"running": 3}, "deny", "usage.sessions 3 of pro"),
+    ("brainstorms: 1", {"brainstorms": 1, "title": "Brainstorm: x"}, "deny", "the cap is 1 for ledger, usage.brainstorms of pro"),
+    ("critical: 60", {"pct": 61}, "deny", "CRITICAL from 60 % of pro"),
+    ("warn: 40", {"pct": 41}, "ask", "WARN from 40 % of pro, CRITICAL from 95 %)")])
+def test_a_refusal_names_the_group_that_set_the_cap(brain, monkeypatch, usage, seen, decision, said):
+    (brain / projects.REGISTRY).write_text(PLAIN, encoding="utf-8")
+    (brain / scopes.FILE).write_text(TREE.replace("sessions: 4", usage), encoding="utf-8")
+    got = started(monkeypatch, brain.parent / "ledger", **seen)
+    assert got[0] == decision and said in got[1]
+    assert started(monkeypatch, brain, **seen) == ("", "")   # lab is not under pro
+
+
+def test_the_hook_reads_a_worktree_as_its_project(brain, tmp_path, monkeypatch):
+    """Kept in another project's folder too; a worktree of the brain itself never brings its own, looser files."""
+    ledger, inside = tmp_path / "ledger", brain / "wt"
+    ledger.mkdir()
+    (ledger / "a").write_text("a", encoding="utf-8")
+    for repo in (ledger, brain):
+        for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "x")):
+            run_git(repo, *args)
+    run_git(ledger, "worktree", "add", "-q", str(inside))
+    run_git(ledger, "worktree", "add", "-q", str(tmp_path / "away"))
+    for d in (inside, tmp_path / "away"):
+        decision, why = started(monkeypatch, d, running=2)
+        assert decision == "deny" and "usage.sessions 2 of ledger" in why, d
+    monkeypatch.delenv("BRAIN_PERSONAL")
+    monkeypatch.setenv("BRAIN_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir(exist_ok=True)
+    paths.personal_file().write_text(json.dumps({"root": str(brain)}), encoding="utf-8")
+    copy = tmp_path / "copy"
+    run_git(brain, "worktree", "add", "-q", str(copy))
+    (copy / config.FILE).write_text(json.dumps({"v": 1, "usage": {"guard": {"sessions": 50}}}), encoding="utf-8")
+    assert "usage.guard.sessions 8" in started(monkeypatch, copy, running=8)[1]
+
+
+def test_a_worktree_registered_as_a_project_is_itself(tmp_path):
+    main, tree = tmp_path / "main", tmp_path / "tree"
+    main.mkdir()
+    (main / "a").write_text("a", encoding="utf-8")
+    for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "x"), ("worktree", "add", "-q", str(tree))):
+        run_git(main, *args)
+    roots = [(projects._norm(main), "main"), (projects._norm(tree), "tree")]
+    assert [governor.place(d, roots) for d in (main, tree, tmp_path)] == ["main", "tree", ""]
+    assert governor.place(tree, roots[:1]) == "main"
+
+
 def test_at_v1_nothing_but_the_floor_and_the_facets_goes_down(brain, applied):
     (brain / scopes.FILE).write_text(TREE.replace("v: 2", "v: 1"), encoding="utf-8")
     src = inherit.source(brain)
@@ -568,6 +742,20 @@ def test_a_group_holds_a_setting_once_every_engine_reads_it(brain, engine, want)
     (brain / config.FILE).write_text(json.dumps({"v": 1, "engine": engine}), encoding="utf-8")
     errors, _ = scopes.check(brain)
     assert len(errors) == (2 if want else 0) and all(want in e and "engine.min" in e for e in errors)
+
+
+def test_a_projects_own_cap_waits_for_the_engine_that_reads_it(brain):
+    """warn and critical everywhere, any cap at v: 2 once it reaches a project under it."""
+    def wrong(registry, v, least=None):
+        (brain / config.FILE).write_text(json.dumps({"v": 1, "engine": {"min": least} if least else {}}), encoding="utf-8")
+        (brain / scopes.FILE).write_text(f"v: {v}\n", encoding="utf-8")
+        (brain / projects.REGISTRY).write_text(registry, encoding="utf-8")
+        return [e.split(" is applied")[0] for e in projects.check(brain) if "engine.min" in e]
+    alone = "lab: {root: .}\nledger: {root: ../ledger, usage: {sessions: 2}}\n"
+    under = alone + "ui: {root: ../ui, parent: ledger}\n"
+    assert (wrong(alone, 1), wrong(alone, 2), wrong(under, 1)) == ([], [], [])
+    assert wrong(under, 2) == ["project ledger: usage"] and wrong(under, 2, "v0.15.0") == []
+    assert wrong(alone.replace("sessions", "warn"), 1) == ["project ledger: usage.warn"]
 
 
 def test_the_schema_says_what_brain_scopes_reads():

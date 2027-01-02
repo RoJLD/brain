@@ -3498,12 +3498,15 @@ scopes:
 ```
 
 A lower level only lowers it; `brain check --all` warns of a value that changes nothing. The cap is « no new session below
-this node while 4 run on this machine », not « 4 sessions for this company ». A file that cannot be read, or a chain that
-stops before the root, keeps the last caps read. To write the first one: update every machine, set config.json
+this node while 4 run on this machine », not « 4 sessions for this company ». A file or a value that cannot be read, a
+registry that is missing or empty, a chain that stops before the root: the last caps read hold, and `brain usage guard`
+says so and since when. What can be read counts as written, looser included. To write the first one: update every machine, set config.json
 `engine.min` to the release that reads it, then move the file to `v: 2`; `brain check` refuses the setting before that. An
-older engine refuses `v: 2` in its check and its hooks pass over the cap. To go back, remove the settings and write `v: 1`.
-Other settings are refused on a container until an engine applies them. The caps are the personal brain's in every
-project, one that holds a `config.json` of its own included.
+older engine refuses `v: 2` in its check and its hooks pass over the cap. A project's own `usage` needs the same `engine.min` once it holds `warn` or `critical`, or reaches a project under it at
+`v: 2`. To go back, remove the settings and write `v: 1`.
+Other settings are refused on a container until an engine applies them. The caps and the rest of
+`usage.guard` are the personal brain's in every project, one that holds a `config.json` of its own included; a file
+`$BRAIN_CONFIG` names beside it may lower the four caps and changes nothing else of the guard.
 
 **A project's perimeter and distribution.** A project's entry in `projects.yaml` (a read-only one too) may say whom
 it mainly serves, `perimeter`, among the perimeters of a life and of organisations: `life`, `career`, `enterprise`,

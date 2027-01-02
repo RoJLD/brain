@@ -55,13 +55,9 @@ def _checkout(at: Path) -> Path:
 def _project_at(at: Path, src: inherit.Source) -> str:
     """The project of ``src``'s own registry whose root or production checkout holds the folder ``at``, the deepest, as
     the usage guard places it; a linked worktree is read as the same folder of its main checkout; '' for none."""
-    held = [(projects._norm(Path(r).resolve()), p.name) for p in projects.guarded(src.base)
-            for r in (p.root, *p.production) if p.name in src.tree.nodes]
-
-    def holds(folder: Path) -> str:
-        above = [projects._norm(d) for d in (folder, *folder.parents)]
-        return next((name for d in above for root, name in held if root == d), "")
-    return holds(at) or holds(paths.main_twin(at))
+    from .. import governor
+    return governor.place(at, [(projects._norm(Path(r).resolve()), p.name) for p in projects.guarded(src.base)
+                               for r in (p.root, *p.production) if p.name in src.tree.nodes])
 
 
 def _asked(text: str, src: inherit.Source, scope: str) -> list[str]:

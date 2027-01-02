@@ -1404,7 +1404,9 @@ the digest's and the forecast's history and the changed-items reader all read gi
   else the session records `<BRAIN_HOME>/sessions/*.json`;
 - the machine's two memory measures: its committed memory (Windows: what it promised, RAM plus page file, in % of its
   commit limit; elsewhere the memory in use) and its available RAM (what is free now, in GB);
-- config.json `usage.guard` and the registry's `usage:` entries, cached in `<BRAIN_HOME>/cache/governor.json`.
+- the personal brain's config.json `usage.guard`, the registry's `usage:` entries and those of `scopes.yaml`'s groups (at
+  `v: 2`), cached in `<BRAIN_HOME>/cache/governor.json`. The folder a session works in does not choose them, whatever
+  `config.json` it holds.
 
 ### What it decides, in order
 
@@ -1508,11 +1510,23 @@ hundredth: 5.95 GB left is under 6).
 
 Every key is optional (the defaults above, except `brainstorms`: 2, and `memory_available_gb`: 0, no floor; 4 is the
 opt-in shown). `"enabled": false` turns the governor off. A
-project lowers its own caps in `projects.yaml`, never raises them:
+project lowers its own caps in `projects.yaml`, never raises them: `sessions` and `brainstorms`, and since the release
+after 0.14.0 the two thresholds, `warn` and `critical`:
 
 ```yaml
 lab: {root: ../lab, usage: {brainstorms: 1, sessions: 4}}
 ```
+
+Since the same release, with `scopes.yaml` at `v: 2`, a group of the scope tree may hold the same four caps, and every
+project under it takes them ([the README](../README.md#the-scope-tree)); a refusal names the group.
+
+- **A file that cannot be read**, a registry or a tree that is missing or empty, a value of the wrong shape on a node, a
+  chain of parents that stops: the last limits read from it hold, with a line in `brain usage guard` that says what is
+  wrong and when they were last read. With nothing read before, config.json's caps (or the defaults) hold.
+- **A linked worktree** takes the caps of its main checkout's project, wherever it is kept, in another project's folder
+  included; a worktree registered as a project of its own is that project.
+- **`$BRAIN_CONFIG`** naming another file than the personal brain's may lower the four caps. It raises none, and every
+  other key of `usage.guard`, the registry and the tree stay the personal brain's.
 
 `brain config --check` and `brain check --all` report a value of the wrong shape (it is left at its default).
 

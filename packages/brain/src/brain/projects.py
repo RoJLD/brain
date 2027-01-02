@@ -1253,6 +1253,8 @@ def check(root: Path | None = None) -> list[str]:
         if p.formats is not None or p.migrations is not None:   # its repos known: their names, then its checkouts
             errors += formats.check_project(f"project {p.name}", {"formats": p.formats, "migrations": p.migrations},
                                             {r.name: r.path for r in repos}, repos[0].name if repos else "")
+    from . import inherit
+    errors += inherit.entry_gate_errors(root, raw(root))
     return errors + list(view_clashes(holders(root)).values())
 
 

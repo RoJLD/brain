@@ -245,44 +245,112 @@ def _fresh(kept, key: list) -> bool:
     return tree is None or (isinstance(tree, list) and len(tree) == 2 and _stat(Path(str(tree[0]))) == tree[1])
 
 
-def _last_good(kept, base) -> dict:
-    """{project: {roots, limits, from}} of the cache's settings for the same brain, {} without one: what holds while a
-    file that gave them cannot be read."""
-    st = kept.get("settings") if isinstance(kept, dict) and kept.get("base") == str(base) else None
-    found = st.get("projects") if isinstance(st, dict) else None
-    return {n: p for n, p in found.items() if isinstance(p, dict) and isinstance(p.get("limits"), dict)
-            and isinstance(p.get("roots"), list)} if isinstance(found, dict) else {}
+def _last_good(kept, base) -> tuple[dict, dict, dict]:
+    """(limits, projects, when each was last read whole) of the cache's settings for the same brain, each {} without
+    one: what holds while a file that gave them cannot be read."""
+    kept = kept if isinstance(kept, dict) and kept.get("base") == str(base) else {}
+    st = kept.get("settings") if isinstance(kept.get("settings"), dict) else {}
+    lim, found, read = (x if isinstance(x, dict) else {} for x in (st.get("limits"), st.get("projects"), kept.get("read")))
+    return (lim, {n: p for n, p in found.items() if isinstance(p, dict) and isinstance(p.get("own"), dict)
+                  and isinstance(p.get("above"), dict) and isinstance(p.get("roots"), list)}, read)
 
 
-def _projects(base, cfg, good: dict) -> tuple[dict, list[str]]:
-    """({name: {roots, limits, from}}, what is wrong): each project's caps, its own and those its ancestors in the scope
-    tree hand down (brain.inherit), ``from`` naming the node of each. A registry or a tree that cannot be read, or a
-    chain that does not reach the root, keeps the last good caps (``good``), never looser for a broken file."""
+def _held(what: str, at) -> str:
+    return f" (the last {what} read hold" + (f", of {at[:16].replace('T', ' ')} UTC)" if isinstance(at, str) and at else ")")
+
+
+def _tighter(now: dict, before: dict, least) -> dict:
+    """``now``, and each cap of ``before`` that it lacks or has looser; ``least``: the number in a value."""
+    return {**now, **{k: v for k, v in before.items() if k in LOWER_ONLY and (k not in now or least(v) < least(now[k]))}}
+
+
+def _registry_fault(root, good: dict) -> str:
+    """Why the registry gives no project: it is no mapping, or none is left where one was read before."""
+    from . import graph, projects
+    f = projects.registry_file(root)
+    data = graph.load_yaml(f.read_text(encoding="utf-8")) if f is not None and f.is_file() else None
+    if isinstance(data, dict) or (data is None and not good):
+        return ""
+    return f"{projects.REGISTRY} is " + ("not a mapping" if data is not None else "missing or empty") + \
+        "; {} is a registry with no project"
+
+
+def _tree_faults(cfg, src, good: dict) -> list[str]:
+    """Why what the groups hand down is not known for any project: config.json or the tree's file cannot be read, its v
+    is not one this engine reads, or the file that handed a cap down is gone."""
+    from . import scopes
+    out = [f for f in (cfg.error, *src.tree.problems, src.wrong) if f]
+    if not out and any(p["above"] for p in good.values()) and not scopes.raw(cfg)[0]:
+        out = [f"{scopes.FILE} is missing or empty; v: 1 alone hands nothing down"]
+    return out
+
+
+def _projects(cfg, good: dict, at=None) -> tuple[dict, list[str]]:
+    """({name: {roots, limits, from, own, above}}, what is wrong): each project's caps, ``from`` naming the node of each:
+    the tighter of its ``own`` and of what its ancestors in the scope tree hand down (``above``, {cap: [value, node]},
+    brain.inherit). What cannot be read keeps the last good caps (``good``, read ``at``), never looser for a broken file:
+    all of them for the registry, those from above for the tree or a chain, a project's own for its entry. What can be
+    read counts as it is written, looser included."""
     from . import inherit, projects
-    errors: list[str] = []
+    held = _held("caps", at) if good else ""
     try:
+        if fault := _registry_fault(cfg.root, good):
+            return good, [f"registry: {fault}{held}"]
         raw = projects.raw(cfg.root)
         src = inherit.source_of(cfg)
         loaded = projects.guarded(cfg.root)   # a project not loaded yet keeps its caps
     except (Exception, SystemExit) as exc:   # a registry that does not load leaves the last good caps
-        return good, [f"registry: {exc}" + (" (the last caps read from it hold)" if good else "")]
-    errors += [f"{p} (the last caps read from it hold)" if good else p for p in src.tree.problems]
-    out = {}
+        return good, [f"registry: {exc}{held}"]
+    faults = _tree_faults(cfg, src, good)
+    errors, out = [f + held for f in faults if f != cfg.error], {}   # config.json's is said with the limits
     for p in loaded:
-        errors += [f"project {p.name}: {e}" for e in project_limits(raw.get(p.name))[1]]
-        roots = [os.path.normcase(os.path.abspath(r)) for r in (str(p.root), *map(str, p.production))]
-        down, stale = inherit.handed([f"usage.{k}" for k in LOWER_ONLY], p.name, src)
-        limits = {k: down[f"usage.{k}"] for k in LOWER_ONLY if f"usage.{k}" in down}
-        stale = stale or "; ".join(src.tree.problems)
-        before = good.get(p.name) if stale else None
-        for k, value in ((before or {}).get("limits") or {}).items():
-            if k in LOWER_ONLY and isinstance(value, (int, float)) and (k not in limits or value < limits[k][0]):
-                limits[k] = (value, str((before.get("from") or {}).get(k) or p.name))
-        if stale and not src.tree.problems:
-            errors.append(f"project {p.name}: {stale}" + (" (the last caps read hold)" if before else ""))
-        out[p.name] = {"roots": roots, "limits": {k: v for k, (v, _) in limits.items()},
-                       "from": {k: node for k, (_, node) in limits.items()}}
-    return out, errors
+        before = good.get(p.name) or {"own": {}, "above": {}}
+        own, wrong = project_limits(raw.get(p.name))
+        errors += [f"project {p.name}: {e}" + (held if before["own"] else "") for e in wrong]
+        if wrong:
+            own = _tighter(own, before["own"], lambda v: v)
+        down, broken = inherit.handed([f"usage.{k}" for k in LOWER_ONLY], p.name, src)
+        above = {k: list(down[f"usage.{k}"]) for k in LOWER_ONLY if f"usage.{k}" in down}
+        if faults or (broken and src.v >= inherit.SETTINGS_V):   # at v: 1 a group hands nothing down, broken or not
+            errors += [] if faults else [e + held for e in broken]
+            above = _tighter(above, before["above"], lambda v: v[0])
+        best = {k: min(c, key=lambda v: v[0]) for k in LOWER_ONLY
+                if (c := [*([above[k]] if k in above else []), *([[own[k], p.name]] if k in own else [])])}
+        out[p.name] = {"roots": [os.path.normcase(os.path.abspath(r)) for r in (str(p.root), *map(str, p.production))],
+                       "limits": {k: v for k, (v, _) in best.items()}, "from": {k: node for k, (_, node) in best.items()},
+                       "own": own, "above": above}
+    return out, list(dict.fromkeys(errors))
+
+
+def _limits(cfg, over, good: dict, at=None) -> tuple[dict, list[str]]:
+    """(the limits of the brain's own config.json ``cfg``, each cap lowered by the file ``$BRAIN_CONFIG`` names, ``over``,
+    what is wrong). A config.json that cannot be read, or is gone, keeps the last good limits (``good``, read ``at``)."""
+    usage = _usage(cfg)
+    lim, errors = limits_of(usage.get("guard"))
+    fault = cfg.error or ("config.json is gone" if cfg.file is None and at else "")
+    if fault:
+        lim.update({k: v for k, v in good.items() if k in DEFAULTS})
+        errors.append(fault + (_held("limits", at) if good else ""))
+    if over is None:
+        return lim, errors
+    guard = _usage(over).get("guard")
+    lower, wrong = project_limits({"usage": {k: v for k, v in guard.items() if k in LOWER_ONLY}}
+                                  if isinstance(guard, dict) else None)
+    lim.update({k: min(lim[k], v) for k, v in lower.items()})
+    return lim, errors + [f"$BRAIN_CONFIG: {e}" for e in ([over.error] if over.error else []) + wrong]
+
+
+def _owner(cfg) -> str:
+    """Whose allow a refusal names; a registry that cannot be read never stops the guard for it."""
+    from . import config
+    try:
+        return config.owner(cfg)
+    except Exception:  # noqa: BLE001 - its stores are found through the registry, whose fault is said already
+        return config.NO_OWNER
+
+
+def _usage(cfg) -> dict:
+    return cfg.data["usage"] if isinstance(cfg.data.get("usage"), dict) else {}
 
 
 def _tree_file(cfg) -> list | None:
@@ -295,9 +363,11 @@ def _tree_file(cfg) -> list | None:
 
 
 def settings(cwd: str) -> dict:
-    """{limits, errors, projects: {name: {roots, limits, from}}, owner, plugin, master_budget}: built from the personal
-    brain's config.json, registry and scope tree (brain.paths.brain_dir, whatever the folder ``cwd`` holds; PyYAML:
-    ~100 ms), kept in <BRAIN_HOME>/cache/governor.json under the key of their files' mtimes and sizes (~1 ms)."""
+    """{limits, errors, projects: {name: {roots, limits, from, own, above}}, owner, plugin, master_budget}: built from the
+    personal brain's config.json, registry and scope tree (brain.paths.brain_dir, whatever the folder ``cwd`` holds;
+    PyYAML: ~100 ms), kept in <BRAIN_HOME>/cache/governor.json under the key of their files' mtimes and sizes (~1 ms).
+    A config.json that ``$BRAIN_CONFIG`` names elsewhere only lowers the caps (:data:`LOWER_ONLY`); the rest, the registry
+    and the tree stay the brain's own (brain.config.anchored)."""
     base = paths.brain_dir(cwd or None, worktree=False) or cwd or None
     key = _sources(base)
     cache = paths.brain_home() / "cache" / "governor.json"
@@ -306,24 +376,20 @@ def settings(cwd: str) -> dict:
         return kept["settings"]
     from . import config   # the slow path: only when a source changed
 
-    cfg = config.load(Path(base) if base else None)
-    usage = cfg.data.get("usage") if isinstance(cfg.data.get("usage"), dict) else {}
-    lim, errors = limits_of(usage.get("guard"))
-    held = config.anchored(cfg)   # $BRAIN_CONFIG names another file: it may lower these, never raise them
-    if held is not None:
-        theirs = held.data.get("usage") if isinstance(held.data.get("usage"), dict) else {}
-        floor = limits_of(theirs.get("guard"))[0]
-        lim.update({k: min(lim[k], floor[k]) for k in LOWER_ONLY})
-    projs, errs = _projects(base, cfg, _last_good(kept, base))
-    errors += errs
-    mb = usage.get("master_budget")   # a master's budget without a brief (brain.sessions, brain.budget)
-    out = {"limits": lim, "errors": errors, "projects": projs, "owner": config.owner(cfg),
+    named = config.load(Path(base) if base else None)
+    cfg = config.anchored(named) or named
+    good, known, read = _last_good(kept, base)
+    lim, errors = _limits(cfg, named if cfg is not named else None, good, read.get("limits"))
+    projs, errs = _projects(cfg, known, read.get("projects"))
+    now = _iso(_now())
+    read = {"limits": now if cfg.file is not None and not cfg.error else read.get("limits"),
+            "projects": now if not errs and not cfg.error else read.get("projects")}
+    mb = _usage(cfg).get("master_budget")   # a master's budget without a brief (brain.sessions, brain.budget)
+    out = {"limits": lim, "errors": errors + errs, "projects": projs, "owner": _owner(cfg),
            "plugin": config.claude(cfg)["plugin"],
            "master_budget": mb if isinstance(mb, int) and not isinstance(mb, bool) and mb > 0 else None}
     try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"key": key, "base": str(base), "tree": _tree_file(cfg), "settings": out},
-                                    ensure_ascii=False), encoding="utf-8")
+        _write_whole(cache, {"key": key, "base": str(base), "tree": _tree_file(cfg), "read": read, "settings": out})
     except OSError:
         pass
     return out
@@ -335,15 +401,35 @@ def project_of(folder: str, st: dict) -> str:
     best, depth = "", -1
     for name, p in st["projects"].items():
         for r in p["roots"]:
-            if (f == r or f.startswith(r.rstrip("\\/") + os.sep)) and len(r) > depth:
+            if _under(f, r) and len(r) > depth:
                 best, depth = name, len(r)
     return best
 
 
 def project_here(folder: str, st: dict) -> str:
-    """:func:`project_of`, a linked worktree kept anywhere read as the same folder of its main checkout: the work goes to
-    worktrees, whose place says nothing of the project."""
-    return project_of(folder, st) or project_of(str(paths.main_twin(folder or ".")), st)
+    """The project whose caps hold in ``folder`` (:func:`place`)."""
+    return place(folder, [(r, name) for name, p in st["projects"].items() for r in p["roots"]])
+
+
+def place(folder: str | Path, roots: list[tuple[str, str]]) -> str:
+    """The project of ``roots``, [(its root or production checkout, its name)], that ``folder`` belongs to: the deepest
+    that holds it; '' for none. A linked worktree is its main checkout's wherever it is kept, another project's folder
+    included: the work goes to worktrees, whose place says nothing of the project. One registered at or under the
+    worktree's own top is itself."""
+    def holds(d) -> tuple[str, str]:
+        f = os.path.normcase(os.path.abspath(d))
+        return max((rn for rn in roots if _under(f, rn[0])), key=lambda rn: len(rn[0]), default=("", ""))
+    root, name = holds(folder or ".")
+    here = Path(folder or ".").resolve()
+    twin = paths.main_twin(here)
+    if twin == here or (name and _under(os.path.normcase(os.path.realpath(root)),
+                                        os.path.normcase(str(paths.worktree_top(here))))):
+        return name
+    return holds(twin)[1] or name
+
+
+def _under(f: str, root: str) -> bool:
+    return f == root or f.startswith(root.rstrip("\\/") + os.sep)
 
 
 def cap_from(st: dict, project: str, key: str) -> str:
@@ -892,12 +978,13 @@ def _names(checks, hours: float) -> list[str]:
     return names
 
 
-def _write_allow(f: Path, rec: dict) -> None:
+def _write_whole(f: Path, rec: dict) -> None:
+    """Whole or absent, never deleted first: a hook never reads half of it, nor none."""
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, f)   # whole or absent, never deleted first: a hook never reads half an override, nor none
+        os.replace(tmp, f)
     finally:
         _unlink(tmp)
 
@@ -932,7 +1019,7 @@ def allow(hours: float = ALLOW_HOURS, reason: str = "", now: datetime | None = N
     part = {"account": account.part(names, now + timedelta(hours=hours)), "account_of": account.account} \
         if account else {}
     rec.update(part)
-    _write_allow(f, rec)
+    _write_whole(f, rec)
     _ledger({"check": "allow", "decision": "allowed", "checks": rec["checks"], "added": names, "since": rec["at"],
              "until": rec["until"], "reason": reason, **part})
     return rec
@@ -1026,7 +1113,7 @@ def _verdicts(s: dict, lim: dict, q: dict, k: str):
     top = wins[0] if wins else None
     if top and top[1]["pct"] >= lim["critical"]:
         yield ("deny", "critical", f"{what} refused: the {top[0]} quota is at {top[1]['pct']:.0f} % "
-                f"(CRITICAL from {lim['critical']:g} %, {top[1]['how']} at {top[1]['at'][11:16]} UTC; resets "
+                f"(CRITICAL from {lim['critical']:g} %{_of(s, 'critical')}, {top[1]['how']} at {top[1]['at'][11:16]} UTC; resets "
                 f"{top[1]['resets'][:16].replace('T', ' ')} UTC): finish the live work, start nothing new"
                 + (strict_hint(q) if top[0] == "week" and "+" in top[1]["how"] else ""))
     if k in ("session", "workflow") and q["opted_in"] and lim["fresh_minutes"]:
@@ -1042,7 +1129,13 @@ def _verdicts(s: dict, lim: dict, q: dict, k: str):
         yield from _session_caps(s, lim, q, what)
     if top and top[1]["pct"] >= lim["warn"]:
         yield ("ask", "warn", f"{what}: the {top[0]} quota is at {top[1]['pct']:.0f} % (WARN from "
-                f"{lim['warn']:g} %, CRITICAL from {lim['critical']:g} %); start it anyway?")
+                f"{lim['warn']:g} %{_of(s, 'warn')}, CRITICAL from {lim['critical']:g} %{_of(s, 'critical')}); start it anyway?")
+
+
+def _of(s: dict, cap: str) -> str:
+    """Whose ``cap`` is, for a refusal: the group or the project that lowers it; '' when config.json's holds."""
+    node = (s.get("caps_from") or {}).get(cap)
+    return f" of {node}" if node else ""
 
 
 def _stale(s: dict, lim: dict, q: dict, what: str):
@@ -1062,8 +1155,7 @@ def _beside(ss: dict) -> str:
 def _session_caps(s: dict, lim: dict, q: dict, what: str):
     """A new session's caps, in order: the parallel sessions, the brainstorms, then the wave quota gate's."""
     ss = s["sessions"]
-    node = (s.get("caps_from") or {}).get("sessions")
-    cap, why = int(lim["sessions"]), (f"usage.sessions {lim['sessions']:g} of {node}" if node else
+    cap, why = int(lim["sessions"]), (f"usage.sessions {lim['sessions']:g}{of}" if (of := _of(s, "sessions")) else
                                       f"usage.guard.sessions {lim['sessions']:g}")
     if s.get("quota_cap") is not None and s["quota_cap"] < cap:
         cap, why = s["quota_cap"], (f"what the week's room pays for: {100 - q['windows']['week']['pct']:.0f} % "
@@ -1078,7 +1170,8 @@ def _session_caps(s: dict, lim: dict, q: dict, what: str):
         names = ", ".join(t for t in ss["brainstorm_titles"][:4] if t)
         yield ("deny", "brainstorms", f"a new brainstorm refused: {ss['brainstorms']} brainstorm(s) open on this "
                 f"machine ({names or 'not named'}), the cap is {lim['brainstorms']:g}"
-                + (f" for {s['project']}" if s["project"] else "") + "; finish or archive one first")
+                + (f" for {s['project']}" if s["project"] else "")
+                + (f", usage.brainstorms{of}" if (of := _of(s, "brainstorms")) else "") + "; finish or archive one first")
     if s.get("wave"):   # the wave quota gate (brain.wavegate): streams, then wave_quota
         from . import wavegate
         yield from wavegate.verdicts(s["wave"])
