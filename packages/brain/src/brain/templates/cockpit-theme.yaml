@@ -1,0 +1,15 @@
+# A theme of the cockpit (brain tui). Change a copy of this file, then import it: ctrl+p, « + Import a theme ».
+# name and primary are needed; a colour left out follows from the others. A colour: "#rrggbb" in quotes, or its name.
+v: 1
+name: my-theme           # lower-case letters, digits and dashes; imported again, it replaces the one of that name
+dark: true               # false for a light background
+primary: "#4f9dde"       # the frames of the panels, the tab shown
+secondary: "#2f6ea5"     # the second colour of buttons and bars
+accent: "#f2b134"        # the frame of the panel that has the keys
+warning: "#e0a030"       # a confirmation, a measure to watch
+error: "#e05252"         # a failure, a critical measure
+success: "#4caf7a"       # what went well
+foreground: "#e6e6e6"    # the text
+background: "#12161c"    # behind everything
+surface: "#1a2029"       # a dialog, the detail, the drawer
+panel: "#232b36"         # the header, the footer, the toolbar

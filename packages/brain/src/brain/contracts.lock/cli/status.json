@@ -1,6 +1,7 @@
 {
  "status": [
   "--all",
+  "--fresh",
   "--json",
   "--machines",
   "--project",

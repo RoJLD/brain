@@ -14,23 +14,26 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.markup import escape
-from textual.screen import ModalScreen
 from textual.widgets import (Button, Checkbox, Footer, Input, Label, OptionList, RadioButton, RadioSet, Select,
                              SelectionList, Static)
 from textual.widgets.selection_list import Selection
 
-from . import cockpit, config, detail, termtext
+from . import cockpit, commandblocks, config, detail, termtext, tui_blocks
+from .cockpitwords import column, head, t
+from .tui_words import Dialog
 
 
 def detail_lines(d: dict) -> Iterator[Static]:
-    """A detail's sections as widgets, one a line: a wrapped line keeps its indent."""
-    for i, (heading, lines) in enumerate(d["sections"]):
-        yield Static(Text(heading, style="bold"), classes="heading" + (" first" if not i else ""))
+    """A detail's sections as widgets, one a line (a wrapped line keeps its indent), then its commands as blocks."""
+    blocks = tui_blocks.widgets(d)
+    for i, (heading, lines) in enumerate(commandblocks.sections(d, [w.block for w in blocks])):
+        yield Static(Text(head(heading), style="bold"), classes="heading" + (" first" if not i else ""))
         for line in lines:
             yield Static(Text(line), classes="line")
+    yield from blocks
 
 
-class ViewScreen(ModalScreen):
+class ViewScreen(Dialog):
     """One panel's filters and sort: Apply keeps them, Reset brings the defaults back, Escape changes nothing."""
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
     CSS = """
@@ -47,21 +50,21 @@ class ViewScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
-            yield Label(f"{cockpit.title(self.panel_name)}: filters and sort")
+            yield Label(t("{panel}: filters and sort", panel=cockpit.title(self.panel_name)))
             for field in cockpit.FILTERS[self.panel_name]:
                 values = cockpit.choices(self.panel_name, field, self.panel)
                 if self.view[field] not in values:
                     values = (*values, self.view[field])
-                yield Label(field.capitalize(), classes="field")
+                yield Label(t(field.capitalize()), classes="field")
                 yield Select([(v, v) for v in values], value=self.view[field], allow_blank=False, id=f"f-{field}")
-            yield Label("Sort", classes="field")
+            yield Label(t("Sort"), classes="field")
             yield Select([(k, k) for k in cockpit.SORTS[self.panel_name]], value=self.view["sort"],
                          allow_blank=False, id="sort")
-            yield Checkbox("Reversed order", self.view["reverse"], id="reverse")
+            yield Checkbox(t("Reversed order"), self.view["reverse"], id="reverse")
             with Horizontal(id="buttons"):
-                yield Button("Apply", variant="primary", id="apply")
-                yield Button("Reset", id="reset")
-                yield Button("Cancel", id="cancel")
+                yield Button(t("Apply"), variant="primary", id="apply")
+                yield Button(t("Reset"), id="reset")
+                yield Button(t("Cancel"), id="cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "apply":
@@ -77,7 +80,7 @@ class ViewScreen(ModalScreen):
         self.dismiss(None)
 
 
-class SettingScreen(ModalScreen):
+class SettingScreen(Dialog):
     """One of the cockpit's own settings (brain.settings, the Settings tab's Cockpit page): a choice or a value typed;
     Save keeps it (the text typed or picked), Default removes it, Escape changes nothing. The app checks the value
     (brain.settings.parse) and saves tui.json."""
@@ -98,18 +101,18 @@ class SettingScreen(ModalScreen):
         s = self.setting
         with Vertical(id="setting"):
             yield Label(Text(f"{s.key}: {s.value}", style="bold"))
-            yield Label(Text(f"from {s.source}"), classes="field")
+            yield Label(Text(t("from {source}", source=s.source)), classes="field")
             if s.edit == "choice" and s.choices:
                 options = list(s.choices) if self.current in s.choices else [*s.choices, self.current]
                 yield Select([(c, c) for c in options], value=self.current, allow_blank=False, id="setting-value")
             else:
-                hint = "500ms, 2s, 5m..." if s.edit == "duration" else "empty: the default"
+                hint = "500ms, 2s, 5m..." if s.edit == "duration" else t("empty: the default")
                 yield Input(value=self.current, placeholder=hint, id="setting-value")
-            yield Label(Text(f"default: {s.default}"), classes="field")
+            yield Label(Text(t("default: {value}", value=s.default)), classes="field")
             with Horizontal(id="setting-buttons"):
-                yield Button("Save", variant="primary", id="save")
-                yield Button("Default", id="default")
-                yield Button("Cancel", id="cancel")
+                yield Button(t("Save"), variant="primary", id="save")
+                yield Button(t("Default"), id="default")
+                yield Button(t("Cancel"), id="cancel")
 
     def _value(self) -> str:
         widget = self.query_one("#setting-value")
@@ -131,7 +134,7 @@ class SettingScreen(ModalScreen):
         self.dismiss(None)
 
 
-class ChoiceScreen(ModalScreen):
+class ChoiceScreen(Dialog):
     """A wizard's choice (brain.wizards): Enter picks one, Escape none."""
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
     CSS = """
@@ -157,7 +160,7 @@ class ChoiceScreen(ModalScreen):
         self.dismiss(None)
 
 
-class AskScreen(ModalScreen):
+class AskScreen(Dialog):
     """A word a wizard asks before its plan (a folder): Enter keeps it, Escape or an empty one cancels."""
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
     CSS = """
@@ -172,7 +175,8 @@ class AskScreen(ModalScreen):
     def compose(self) -> ComposeResult:
         with Vertical(id="ask"):
             yield Label(Text(self.title_text, style="bold"))
-            yield Input(placeholder=self.prompt, id="ask-value")
+            yield Label(Text(self.prompt))
+            yield Input(id="ask-value")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
@@ -182,7 +186,7 @@ class AskScreen(ModalScreen):
         self.dismiss(None)
 
 
-class ColumnsScreen(ModalScreen):
+class ColumnsScreen(Dialog):
     """One table's columns: space shows or hides the one under the cursor, Up and Down (shift+up, shift+down) move it, and
     a limit for its titles; Apply keeps them, Reset brings the defaults back, Escape changes nothing."""
     BINDINGS = [Binding("escape", "cancel", "Cancel"), Binding("shift+up", "move(-1)", "Move up"),
@@ -204,7 +208,7 @@ class ColumnsScreen(ModalScreen):
         self.order = [*self.on, *(c for c in cockpit.every_column(name) if c not in self.on)]
 
     def _selections(self, selected) -> list[Selection]:
-        return [Selection(c, c, c in selected) for c in self.order]
+        return [Selection(column(c), c, c in selected) for c in self.order]
 
     def _fit(self) -> None:
         """The list scrolls so that the buttons stay on the screen; on a very short terminal the dialog scrolls too."""
@@ -220,17 +224,18 @@ class ColumnsScreen(ModalScreen):
         dialog = VerticalScroll(id="columns")
         dialog.can_focus = False  # its fields take the focus, not its scroll
         with dialog:
-            yield Label(f"{cockpit.title(self.panel_name)}: columns, in order (space shows or hides)")
+            yield Label(t("{panel}: columns, in order (space shows or hides)", panel=cockpit.title(self.panel_name)))
             yield SelectionList(*self._selections(self.on), id="column-list")
-            yield Label(f"The longest a value of {cockpit.EMPTY_COLUMN[self.panel_name]} may be", classes="field")
-            yield Select([("no limit" if w == 0 else str(w), w) for w in cockpit.TITLE_WIDTHS], value=self.width,
+            yield Label(t("The longest a value of {column} may be", column=column(cockpit.EMPTY_COLUMN[self.panel_name])),
+                        classes="field")
+            yield Select([(t("no limit") if w == 0 else str(w), w) for w in cockpit.TITLE_WIDTHS], value=self.width,
                          allow_blank=False, compact=True, id="title-width")
             with Horizontal(id="columns-buttons"):
-                yield Button("Up", id="up")
-                yield Button("Down", id="down")
-                yield Button("Apply", variant="primary", id="apply")
-                yield Button("Reset", id="reset")
-                yield Button("Cancel", id="cancel")
+                yield Button(t("Up"), id="up")
+                yield Button(t("Down"), id="down")
+                yield Button(t("Apply"), variant="primary", id="apply")
+                yield Button(t("Reset"), id="reset")
+                yield Button(t("Cancel"), id="cancel")
 
     def action_move(self, step: int) -> None:
         """The column under the cursor one place up or down, the cursor with it."""
@@ -258,7 +263,7 @@ class ColumnsScreen(ModalScreen):
         self.dismiss(None)
 
 
-class PanelHelp(ModalScreen):
+class PanelHelp(Dialog):
     """A panel's help (cockpit.HELP): Escape, Enter or i closes it."""
     BINDINGS = [Binding("escape,enter,i", "close", "Close")]
     CSS = """
@@ -279,7 +284,7 @@ class PanelHelp(ModalScreen):
         self.dismiss(None)
 
 
-class ResourcesScreen(ModalScreen):
+class ResourcesScreen(Dialog):
     """The resources' detail (``brain resources``, brain.resources' full sample: docker stats and the stores' walks
     take seconds), read in this screen's worker: r reads it again, Escape or 9 closes it."""
     BINDINGS = [Binding("escape,9", "close", "Close"), Binding("r", "read", "Read again")]
@@ -317,12 +322,22 @@ class ResourcesScreen(ModalScreen):
         try:  # asked between the sample's steps: closing the screen or quitting never waits on the whole read
             lines = resources_view.render(self.sampler.sample(stop=lambda: worker.is_cancelled,
                                                               docker_timeout=resources_containers.TUI_DOCKER_TIMEOUT))
+            lines += resources_view.machine_rows(self._machines())
         except resources.Cancelled:
             return
         except Exception as exc:  # said in the screen, never fatal
             lines = [f"the sample failed: {type(exc).__name__}: {exc}"]
         if not worker.is_cancelled:
             self.app.call_from_thread(self._show, lines)
+
+    def _machines(self) -> list[dict]:
+        """The Fleet's machines; none where nothing of it can be read: the sample stays."""
+        from . import compiled, config, fleet
+        try:
+            cfg = config.load(getattr(self.sampler, "root", None))
+            return fleet.rows(compiled.machines(cfg), fleet.published(cfg, cfg.root)[0], cfg.data)
+        except Exception:  # noqa: BLE001 - brain status --machines says why
+            return []
 
     def _show(self, lines: list[str]) -> None:
         self.busy = False
@@ -334,12 +349,13 @@ class ResourcesScreen(ModalScreen):
         self.dismiss(None)
 
 
-class DetailScreen(ModalScreen):
+class DetailScreen(Dialog):
     """A row's detail (brain.detail): o opens a link, a, d and A run its actions after a confirmation; Escape goes
     back."""
     BINDINGS = [Binding("escape", "close", "Back"), Binding("o", "open", "Open"),
                 Binding("a", "act('answer')", "Answer"), Binding("d", "act('done')", "Done"),
-                Binding("A", "act('apply')", "Apply", key_display="A")]
+                Binding("A", "act('apply')", "Apply", key_display="A"), Binding("c", "block('copy')", "Copy"),
+                Binding("T", "block('terminal')", "Terminal", key_display="T")]
     CSS = """
     DetailScreen { align: center middle; }
     #detail { width: 96%; height: 92%; border: round $accent; background: $surface; padding: 0 1; }
@@ -368,8 +384,15 @@ class DetailScreen(ModalScreen):
         if action == "open":
             return bool(self.d["links"])
         if action == "act":
-            return parameters[0] in self.acts
+            return parameters[0] in self.acts and not commandblocks.why_not(self.acts[parameters[0]])
+        if action == "block":
+            return tui_blocks.first_block(self, parameters[0]) is not None
         return True
+
+    def action_block(self, what: str) -> None:
+        b = tui_blocks.first_block(self, what)
+        if b is not None:
+            getattr(b, f"action_{what}")()
 
     def action_close(self) -> None:
         self.dismiss(None)
@@ -386,7 +409,7 @@ def detail_foot(d: dict) -> str:
     acts = "; ".join(f"{keys[a.kind]} {a.label}: " + ("; then ".join(detail.shown(s) for s in a.steps) if a.steps
                                                        else "brain decision answer ... --via tui --by "
                                                        + config.owner_of())  # the id --by writes
-                     for a in d["actions"])
+                     for a in d["actions"] if not commandblocks.why_not(a))   # its block says why, and copies it
     parts = [f"o opens: {termtext.visible(', '.join(x['label'] for x in d['links'][:4]))}"
              + (f" (+{len(d['links']) - 4})" if len(d["links"]) > 4 else "")] if d["links"] else []
     if acts:
@@ -394,7 +417,7 @@ def detail_foot(d: dict) -> str:
     return "\n".join(parts)
 
 
-class LinkScreen(ModalScreen):
+class LinkScreen(Dialog):
     """The links of a detail: Enter opens the one picked, Escape none."""
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
     CSS = """
@@ -416,7 +439,7 @@ class LinkScreen(ModalScreen):
         self.dismiss(None)
 
 
-class AnswerScreen(ModalScreen):
+class AnswerScreen(Dialog):
     """Answer a decision: one option (or several when it is multiple choice), an other answer, notes; Answer goes
     to the confirmation, Escape changes nothing."""
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
@@ -436,18 +459,18 @@ class AnswerScreen(ModalScreen):
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="answer"):
             yield Label(Text(self.title_text, style="bold"))
-            yield Label("Pick one or more options" if self.a.multi else "Pick one option", classes="field")
+            yield Label(t("Pick one or more options") if self.a.multi else t("Pick one option"), classes="field")
             labels = [Text(detail.option_text(o)) for o in self.a.options]
             if self.a.multi:
                 for i, label in enumerate(labels):
                     yield Checkbox(label, id=f"opt-{i}")
             else:
                 yield RadioSet(*(RadioButton(label) for label in labels), id="options")
-            yield Input(placeholder=f"Other: {config.name_of()}'s own answer, free text", id="other")
-            yield Input(placeholder="Notes (optional)", id="notes")
+            yield Input(placeholder=t("Other: {owner}'s own answer, free text", owner=config.name_of()), id="other")
+            yield Input(placeholder=t("Notes (optional)"), id="notes")
             with Horizontal(id="answer-buttons"):
-                yield Button("Answer", variant="primary", id="ok")
-                yield Button("Cancel", id="cancel")
+                yield Button(t("Answer"), variant="primary", id="ok")
+                yield Button(t("Cancel"), id="cancel")
 
     def picked(self) -> list[str]:
         labels = [o["label"] for o in self.a.options]
@@ -472,10 +495,16 @@ class AnswerScreen(ModalScreen):
         self.dismiss(None)
 
 
-class ConfirmScreen(ModalScreen):
+IN_TERMINAL = "terminal"   # the confirmation's other answers: run it in a terminal of its own
+IN_COCKPIT = "cockpit"     # or in one the drawer draws (brain.ptyrun)
+
+
+class ConfirmScreen(Dialog):
     """The exact commands an action runs, in their folder, before they run: Run (y) or Cancel (n, Escape). An action
     marked done takes an optional note."""
-    BINDINGS = [Binding("escape,n", "cancel", "Cancel"), Binding("y", "run", "Run")]
+    BINDINGS = [Binding("escape,n", "cancel", "Cancel"), Binding("y", "run", "Run"),
+                Binding("t", "terminal", "Run in a terminal"), Binding("d", "cockpit", "Run in the cockpit's terminal"),
+                Binding("c", "copy", "Copy")]
     CSS = """
     ConfirmScreen { align: center middle; }
     #confirm { width: 90%; height: auto; max-height: 92%; border: thick $warning; padding: 1 2; background: $surface; }
@@ -484,25 +513,32 @@ class ConfirmScreen(ModalScreen):
     #confirm-buttons Button { margin-right: 1; }
     """
 
-    def __init__(self, a, steps: list[list[str]]) -> None:
+    def __init__(self, a, steps: list[list[str]], terminal: bool = False, cockpit_terminal: bool = False) -> None:
         super().__init__()
         self.a, self.steps = a, steps
+        self.ways = {"terminal": terminal, "cockpit": cockpit_terminal}   # a terminal of its own, or one the drawer draws
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(id="confirm"):
-            yield Label(Text(f"{self.a.label} {self.a.ref}: run as {config.name_of()}, logged as their action?",
-                             style="bold"))
+            yield Label(Text(t("{action}: run as {owner}, logged as their action?",
+                               action=f"{t(self.a.label)} {self.a.ref}", owner=config.name_of()), style="bold"))
             yield Label(Text(termtext.visible(f"in {self.a.cwd}")), classes="field")
             yield Static(Text("\n".join(f"$ {detail.shown(s)}" for s in self.steps)), id="commands")
             yield Static(Text("\n".join(self.a.plan)), classes="field")
             if self.a.preview:
-                yield Static(Text(f"The plan: running {detail.shown(self.a.preview)}..."), id="plan")
+                yield Static(Text(t("The plan: running {command}...", command=detail.shown(self.a.preview))), id="plan")
             if self.a.note:
-                yield Input(placeholder="Note: what was done (granted by an allow rule, done once...), optional",
+                yield Input(placeholder=t("Note: what was done (granted by an allow rule, done once...), optional"),
                             id="note")
             with Horizontal(id="confirm-buttons"):
-                yield Button("Run (y)", variant="warning", id="run")
-                yield Button("Cancel (n)", id="cancel")
+                yield Button(t("Run (y)"), variant="warning", id="run")
+                if self.ways["terminal"]:
+                    yield Button(t("In a terminal (t)"), id="terminal", disabled=bool(self.a.preview),
+                                 tooltip=t("for a question or a password: the terminal asks again, then runs it"))
+                if self.ways["cockpit"]:
+                    yield Button(t("In the cockpit's terminal (d)"), id="cockpit", disabled=bool(self.a.preview),
+                                 tooltip=t("drawn in the drawer; what it prints is neither kept nor logged"))
+                yield Button(t("Cancel (n)"), id="cancel")
 
     def on_mount(self) -> None:
         run = self.query_one("#run", Button)
@@ -529,17 +565,36 @@ class ConfirmScreen(ModalScreen):
         if self.a.gated and r["exit"] != 0:  # a wizard's apply waits for a plan that passes: Cancel only
             self.query_one("#cancel", Button).focus()
             return
-        run.disabled = False
+        for b in self.query("#run, #terminal, #cockpit").results(Button):
+            b.disabled = False
         run.focus()
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         if action == "run":  # y waits for the plan as the button does
             return not self.query_one("#run", Button).disabled
-        return True
+        return self._ready() and self.ways[action] if action in self.ways else True
+
+    def _ready(self) -> bool:
+        """Every way to run waits for the plan, as Run does."""
+        return not self.query_one("#run", Button).disabled
+
+    def action_copy(self) -> None:
+        a = replace(self.a, steps=self.steps)
+        self.app.copy_command(commandblocks.line_for(a), a.label, commandblocks.altered_by(a))
+
+    def action_cockpit(self) -> None:
+        self.dismiss(IN_COCKPIT)
+
+    def action_terminal(self) -> None:
+        self.dismiss(IN_TERMINAL)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "run":
             self.action_run()
+        elif event.button.id in self.ways:
+            if not self._ready():   # never an apply before its plan passed
+                return
+            self.dismiss({"terminal": IN_TERMINAL, "cockpit": IN_COCKPIT}[event.button.id])
         else:
             self.dismiss(None)
 
@@ -551,7 +606,7 @@ class ConfirmScreen(ModalScreen):
         self.dismiss(None)
 
 
-class ResultScreen(ModalScreen):
+class ResultScreen(Dialog):
     """What an action's commands printed: Escape or Enter closes it."""
     BINDINGS = [Binding("escape,enter", "close", "Close")]
     CSS = """

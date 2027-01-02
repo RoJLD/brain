@@ -289,6 +289,8 @@ def record_file() -> Path:
 
 
 def read_record() -> dict:
+    if paths.other_brain():   # one's own, found by name alone: nothing of it is the other brain's
+        return {}
     try:
         data = json.loads(record_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):

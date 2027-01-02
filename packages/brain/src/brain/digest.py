@@ -745,6 +745,8 @@ def write(name: str, data: dict, text: str) -> Path:
 
 def latest(name: str) -> Path | None:
     """The written digest whose window ends last (then starts last), its summary files left out."""
+    if paths.other_brain():   # one's own, found by name alone: nothing of it is the other brain's
+        return None
     d = digest_dir(name)
     found = [f for f in d.glob("*_*.md") if not f.name.endswith(SUMMARY)] if d.is_dir() else []
     return max(found, key=lambda f: tuple(reversed(f.stem.split("_", 1))), default=None)

@@ -537,6 +537,7 @@ class Sampler:
         parent's tree."""
         t = table[pid]
         row = {"pid": pid, "ppid": t["ppid"], "kind": kind, **{k: detail[k] for k in ("rss", "private", "cpu_pct")}}
+        row["orphan"] = _orphan(t["ppid"], table)
         tree = list(_descendants(pid, children, clis))
         row["tree_bytes"] = (detail["rss"] or 0) + sum(self._rss(table[c]["p"]) for c in tree)
         if kind == "brain":
@@ -696,6 +697,15 @@ def _table(ps) -> tuple[dict[int, dict], dict[int, list[int]]]:
         if t["ppid"] in table and t["ppid"] != pid:
             children[t["ppid"]].append(pid)
     return table, children
+
+
+INIT = {"systemd", "init", "launchd"}   # what adopts a process whose parent ended
+
+
+def _orphan(ppid: int | None, table: dict[int, dict]) -> bool:
+    """Whether the process that started this one is gone: it left no parent, or the system's own adopted it (a service
+    the system starts reads the same)."""
+    return ppid not in table or _stem(table[ppid]["name"]) in INIT
 
 
 def _descendants(pid: int, children: dict[int, list[int]], stop: set | None = None):
