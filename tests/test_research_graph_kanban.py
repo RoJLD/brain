@@ -18,6 +18,7 @@ from research_graph.kanban import (
     write_kanban,
 )
 from research_graph.loader import load_store, read_foreign
+from research_graph.roadmap import render_roadmap
 from tests.two_stores import two_stores
 
 STORE = Path(__file__).parent / "fixtures" / "layered_graph"
@@ -95,6 +96,29 @@ def test_status_order_external_reason_doing_and_dropped(tmp_path):
     )
     statuses = [ln.split(" — ")[0].split()[-1] for ln in loose]
     assert statuses.index("wi-doing") < statuses.index("wi-d") < statuses.index("wi-wait")
+
+
+def test_an_orphan_shows_the_milestone_proposed_for_it_and_the_roadmap_counts_them(tmp_path):
+    """Like a proposed priority: ``ms-x?``, in « No milestone » only, while the item is open and part of none."""
+    store = _copy_store(tmp_path)
+    before = render_kanban(load_store(store)), render_roadmap(load_store(store))
+    (store / "nodes" / "more.yaml").write_text(
+        "- {id: wi-p, type: WorkItem, status: todo, title: first, props: {milestone_proposed: ms-1}}\n"
+        "- {id: wi-q, type: WorkItem, status: doing, title: second, props: {milestone_proposed: ms-1}}\n"
+        "- {id: wi-new, type: WorkItem, status: todo, title: third, props: {milestone_proposed: 'ms-not-yet (a step)'}}\n"
+        "- {id: wi-over, type: WorkItem, status: done, title: closed, props: {milestone_proposed: ms-1}}\n"
+        "- {id: wi-in, type: WorkItem, status: todo, title: placed, props: {milestone_proposed: ms-1}}\n",
+        encoding="utf-8")
+    (store / "edges" / "more.yaml").write_text("- {from: wi-in, to: ms-sub, type: part_of}\n", encoding="utf-8")
+    g = load_store(store)
+    loose = _section(render_kanban(g), "## No milestone")
+    assert "- [ ] wi-p — first (ms-1?)  ← startable" in loose and "- [ ] wi-q — second (ms-1?)  ← doing" in loose
+    assert "- [ ] wi-new — third (ms-not-yet?)  ← startable" in loose and "- [x] wi-over — closed" in loose
+    assert render_kanban(g).count("ms-1?") == 2 and "- [ ] wi-in — placed  ← startable" in render_kanban(g)
+    line = "Proposed for 2 open items in no milestone, to validate (`ms-1?` in the kanban)."
+    assert line in _section(render_roadmap(g), "## ms-1 — m1 [pending]")
+    assert render_roadmap(g).count("Proposed for") == 1
+    assert "?)" not in before[0] and "Proposed for" not in before[1]   # without a proposal, the views as they were
 
 
 def test_render_is_deterministic():

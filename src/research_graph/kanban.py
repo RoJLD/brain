@@ -3,7 +3,8 @@
 Renders the graph's WorkItems as markdown. The work frontier (what can start now) comes first. Each milestone
 follows, with its trigger, progress and remaining critical path, then its items by status with their blockers:
 dependencies not yet satisfied, and external blockers from ``props.external_blocker``. Items attached to no
-milestone come last. The output is deterministic (sorted, no timestamp), so a regenerated view diffs cleanly.
+milestone come last, each open one followed by the milestone proposed for it, if any (``ms-x?``, from
+``props.milestone_proposed``: not validated yet). The output is deterministic (sorted, no timestamp), so a regenerated view diffs cleanly.
 Another store's node an edge names (``--foreign-store``) is shown where it is linked, by its id and that store's
 label (``wi-x (parent:graph)``): an item or a sub-milestone of a milestone, a blocker, a milestone an item is part of;
 it is never counted among the store's own items.
@@ -63,15 +64,32 @@ def _milestones_of(rg: LayeredGraph, nid: str) -> list[str]:
     return _of_type(rg, targets, "Milestone")
 
 
+def proposed_milestone(rg: LayeredGraph, nid: str) -> str:
+    """The milestone proposed for an open item that is part of none (``props.milestone_proposed``), '' when there is
+    none: once the item is part of a milestone, or closed, its proposal no longer waits on anyone."""
+    a = rg.g.nodes[nid]
+    mid = (a.get("props") or {}).get("milestone_proposed")
+    waits = isinstance(mid, str) and a.get("status") in WORK_OPEN and not _milestones_of(rg, nid)
+    return mid.split()[0] if waits and mid.strip() else ""   # the id, without a note written after it
+
+
+def proposals(graph: nx.DiGraph) -> Counter:
+    """How many of the store's own items each milestone is proposed for (:func:`proposed_milestone`)."""
+    rg = LayeredGraph(graph)
+    found = (proposed_milestone(rg, n) for n in _of_type(rg, _own(graph), "WorkItem"))
+    return Counter(m for m in found if m)
+
+
 def _by_status(rg: LayeredGraph, items: list[str]) -> list[str]:
     rank = {s: i for i, s in enumerate(STATUS_ORDER)}
     return sorted(items, key=lambda n: (rank.get(rg.g.nodes[n].get("status"), len(rank)), n))
 
 
-def _item(rg: LayeredGraph, nid: str, frontier: set[str], *, in_frontier: bool = False, named: bool = False) -> str:
+def _item(rg: LayeredGraph, nid: str, frontier: set[str], *, in_frontier: bool = False, named: bool = False,
+          proposal: bool = False) -> str:
     """One checklist line: id and title, then what holds the item (dependencies, external) or that it can start.
     ``named``: the line names its milestones (in the frontier section, where every item is startable, and for an item
-    whose milestones are other stores')."""
+    whose milestones are other stores'). ``proposal``: it names the milestone proposed for the item, ``ms-x?``."""
     a = rg.g.nodes[nid]
     status = a.get("status")
     text = f"{label(rg.g, nid)} — {a.get('title') or ''}".rstrip(" —")
@@ -79,6 +97,8 @@ def _item(rg: LayeredGraph, nid: str, frontier: set[str], *, in_frontier: bool =
         text = f"~~{text}~~"
     if named and _milestones_of(rg, nid):
         text += f" ({_names(rg, _milestones_of(rg, nid))})"
+    if proposal and proposed_milestone(rg, nid):
+        text += f" ({proposed_milestone(rg, nid)}?)"
     notes = ["startable"] if nid in frontier and not in_frontier else []
     if status == "doing":
         notes.append("doing")
@@ -156,7 +176,7 @@ def _unplaced(rg: LayeredGraph, items: list[str], frontier: set[str]) -> list[st
     loose = [n for n in items if not _milestones_of(rg, n)]
     if loose:
         out += ["", "## No milestone", ""]
-        out += [_item(rg, n, frontier) for n in _by_status(rg, loose)]
+        out += [_item(rg, n, frontier, proposal=True) for n in _by_status(rg, loose)]
     elsewhere = [n for n in items if _milestones_of(rg, n) and all(store_of(rg.g, m) for m in _milestones_of(rg, n))]
     if elsewhere:
         out += ["", "## Part of another store's milestone", ""]

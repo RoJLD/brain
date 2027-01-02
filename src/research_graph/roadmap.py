@@ -2,7 +2,8 @@
 
 One table of every milestone (status, progress, trigger or reached date), then a section per milestone: trigger,
 ``reached`` evidence, progress and critical path, and the items that move it (``part_of``, open prerequisites
-through ``depends_on``, items that name it). Pending milestones come first, then reached ones, newest first. The
+through ``depends_on``, items that name it), and how many open items in no milestone it is proposed for
+(``props.milestone_proposed``, each shown in the kanban's « No milestone »). Pending milestones come first, then reached ones, newest first. The
 output is deterministic, like the kanban, and ``kanban --write`` regenerates both views together.
 
 It is a view: the source of truth stays the graph (``nodes/work.yaml``: a milestone's ``props.trigger`` and
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import networkx as nx
 
-from .kanban import VIEWS, view_path
+from .kanban import VIEWS, proposals, view_path
 from .query import roadmap
 
 FILE = "roadmap_graph.md"
@@ -54,6 +55,7 @@ def _cell(text: str) -> str:
 
 def render_roadmap(graph: nx.DiGraph) -> str:
     ms = roadmap(graph)
+    proposed = proposals(graph)
     counts: dict[str, int] = {}
     for m in ms:
         counts[m["status"]] = counts.get(m["status"], 0) + 1
@@ -89,6 +91,10 @@ def render_roadmap(graph: nx.DiGraph) -> str:
         elif m["critical_path"]:
             line += ". Critical path: " + " → ".join(_names(m, m["critical_path"]))
         out.append(line + ".")
+        if proposed[m["id"]]:
+            n = proposed[m["id"]]
+            out.append(f"Proposed for {n} open item{'s' if n > 1 else ''} in no milestone, to validate "
+                       f"(`{m['id']}?` in the kanban).")
         if m["parents"]:
             out.append("Part of: " + ", ".join(_names(m, m["parents"])) + ".")
         if m["sub_milestones"]:
