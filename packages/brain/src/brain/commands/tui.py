@@ -18,7 +18,7 @@ USAGE = """\
   brain tui [--project P | --all | --scope REF] [--refresh 2s] [--probe 5m] [--hours 24] [--plain]
             [--sort PANEL:KEY]... [--filter PANEL:FIELD=VALUE]... [--search TEXT] [--tab NAME] [--tz local|utc]
             [--view NAME] [--axis milestones|waves] [--zoom MILESTONE] [--reset]
-            [--once [--quick]] [--json]
+            [--once [--quick]] [--json [--boards]]
                  the cockpit, read-only and at zero token: sessions (project, task, step n/m of its plan, state,
                  model, effort, context and tokens), {owner}'s queue, alerts, milestones, the frontier by priority,
                  audit debt, stacks and code index, the digest; the panels re-read when their files change (checked
@@ -26,14 +26,20 @@ USAGE = """\
                  calls) every --probe and on the r key; the Textual app with the tui extra (pip install brain[tui]),
                  else (--plain) the same text redrawn in place; --once prints it once (--quick: no probe), --json its
                  data (unfiltered). One tab per question, each on its key: 0 overview (its views, v: one card per tab,
-                 which Enter or a click opens already filtered, the grid, the digest), 1 {owner}'s queue, 2 sessions,
-                 3 frontier, 4 milestones, T agenda ({owner}'s open tasks by sphere, as brain today lists them: overdue,
+                 which Enter or a click opens already filtered, the grid, the digest), 1 {owner}'s queue (v: its tree, what
+                 waits under each entry; g by band or project), 2 sessions (v: the families, each master's children
+                 and the workflows they launched, agents done, tokens, what they wrote), 3 frontier (v: what each
+                 item frees, three steps deep), 4 milestones, 6 lessons (the list, and the tree of what each came
+                 from and led to), P projects (the tree, the links between projects with the edges behind each, the
+                 portfolio by stage), T agenda ({owner}'s open tasks by sphere, as brain today lists them: overdue,
                  due, scheduled, the next actions by area; the project selector says each project's tasks overdue or
                  due today, global's being every project's), G graphs (every graph layer and external graph of the scope, as brain
                  graphs --json lists them, --all for every project, read at each probe: state, nodes, edges, last
                  commit, readers; a stale one in yellow, an error in red, a state it does not know as it is; Enter its
                  counts, freshness, the commands that write and regenerate it and every reader), 8 health (alerts,
-                 audit, stacks and index, exec times), the comma settings
+                 audit, stacks and index, exec times; its views impact, and tests: each module, what it covers), 9
+                 resources (the machine's day: CPU and memory from the samples kept, the sessions and runs beside
+                 them; 9 again: the live detail), the comma settings
                  (its pages: Cockpit, the screen's own settings in tui.json, edited there with Enter: theme,
                  timezone, language, refresh and probe intervals, each panel's free title; Identity, Brain,
                  Permissions, each brain setting with its file and the command that changes it, never edited there;
@@ -45,7 +51,7 @@ USAGE = """\
                  searched and saved as the others, read at the first read and at each probe), ctrl+pageup and
                  ctrl+pagedown the previous and next, Escape back to the overview; the header's right end, the
                  resources band (brain resources' sampler every 3 s: CPU, committed memory, disk, network, tokens
-                 today, quota and pace; WARN 85 % yellow, CRITICAL 95 % red), whose click or 9 opens the detail;
+                 today, quota and pace; WARN 85 % yellow, CRITICAL 95 % red), whose click opens the detail;
                  Escape first clears the search and closes a full view; the bar shows the queue's band now, the
                  sessions asking and the open alerts, and is reduced to its
                  numbers under 120 columns or 30 rows, where the cards take one column and the grid is not offered;
@@ -58,7 +64,8 @@ USAGE = """\
                  crit., its criticality index, c marking the critical chain, Z or Escape back; --zoom MILESTONE
                  prints that item level, the chain marked; path: the order of the milestones from their items' live
                  dependencies, ranks in lanes, mutual waits as knots, as brain milestone path draws it; left/right
-                 its milestone of a row in the app), --axis the tree's
+                 its milestone of a row in the app; pert: the items of a milestone as a network, its chain marked),
+                 w (or S) what a change of plan would move and its saved scenarios, --axis the tree's
                  (milestones: era > milestone > item, waves: era > wave > lot > item, a pending wave's lots by round
                  as brain wave plan cuts them, each item's PR and live session; g in the app, f its P0 and P1 items
                  alone). The project selector
@@ -119,6 +126,10 @@ def cmd_tui(args, root: Path) -> int:
     if not (args.all or args.scope or getattr(args, "project", None)) and saved.get("scope") in (cockpit.ALL,
                                                                                                 *cp.choices):
         cp.select(saved["scope"])  # the last scope shown, when it is still registered
+    if not interactive and args.tab:   # a board is read only where it is printed
+        cp.want(cockpit.tab_panels(args.tab, args.view) if args.json else cockpit.printed(args.tab, args.view))
+    elif not interactive and args.json and args.boards:
+        cp.want(cockpit.BOARDS)
     if args.detail:  # the files first; the probes only when the row is not found in them (an alert, a denial)
         cp.refresh(probe=False)
         d = detail.lookup(cp, args.detail)
@@ -133,7 +144,7 @@ def cmd_tui(args, root: Path) -> int:
         print(detail.as_json(d) if args.json else "\n".join(detail.lines(d)))
         return 0
     if not interactive:
-        cp.refresh(probe=not args.quick and args.tab != "settings")   # the settings read no probe
+        cp.refresh(probe=not args.quick and (args.tab != "settings" or args.view == "requests"))   # the settings read no probe
         snap = cp.snapshot()
         print(json.dumps(snap, ensure_ascii=False, indent=1, sort_keys=True) if args.json
               else "\n".join(cockpit.render(snap, views=views, search=args.search, tz=args.tz, tab=args.tab,
@@ -141,6 +152,7 @@ def cmd_tui(args, root: Path) -> int:
         return 1 if _failed_reads(snap) else 0
     try:   # one interactive cockpit per machine (brain.shutdown); --once, --json and --detail read beside it
         with shutdown.single_instance("cockpit", "brain tui"):
+            cp.sessions.awaits = cockpit.AWAITED_A_TICK   # the first content first
             return _interactive(args, cp, saved, views, settings)
     except shutdown.Busy as exc:
         print(f"brain tui: {exc}; brain tui --once reads beside it", file=sys.stderr)
@@ -178,7 +190,9 @@ def _check_view(args) -> None:
         _check_zoom(args)
     if args.axis:
         if args.axis not in cockpit.tab_axes(args.tab or "milestones"):
-            raise SystemExit(f"brain tui: --axis {args.axis}: the milestones tab's tree only")
+            offered = cockpit.tab_axes(args.tab or "milestones")
+            raise SystemExit(f"brain tui: --axis {args.axis}: "
+                             + (f"one of {', '.join(offered)}" if offered else f"the {args.tab} tab has no tree with axes"))
         args.tab, args.view = args.tab or "milestones", args.view or "tree"
     if args.view and (not args.tab or args.view not in cockpit.TABS[args.tab]["views"]):
         raise SystemExit(f"brain tui: --view {args.view}: needs --tab, and one of its views "
@@ -260,7 +274,7 @@ def register(sub, ctx) -> None:
                          + ", ".join(f"{n}:{'|'.join(keys)}" for n, keys in cockpit.SORTS.items())
                          + " (the first: the default; repeatable)")
     tu.add_argument("--filter", action="append", default=[], metavar="PANEL:FIELD=VALUE",
-                    help="a panel's filter: sessions:state=open|all|asking|running|stale|idle|ended, "
+                    help="a panel's filter: sessions:state=open|all|asking|running|stale|idle|waiting|ended, "
                          "queue:kind=all|decision|action|permission, frontier:priority=all|P0-P1|P0-P2|none, "
                          "frontier:milestone=all|none|<id>, "
                          "agenda:bucket=listed|all|overdue|due|scheduled|next|waiting|held|later, "
@@ -274,8 +288,8 @@ def register(sub, ctx) -> None:
     tu.add_argument("--view", metavar="NAME",
                     help="with --tab, that view of it (the milestones tab: list, tree, trajectories, path); with "
                          "--once or --plain, print that view's panels alone")
-    tu.add_argument("--axis", choices=("milestones", "waves"),
-                    help="the milestones tab's tree: era > milestone > item (default) or era > wave > lot > item (a "
+    tu.add_argument("--axis", choices=sorted({a for t in cockpit.TABS for a in cockpit.tab_axes(t)}),
+                    help="a tab's tree: the queue's band or project, the sessions' master or project, the milestones tab's: era > milestone > item (default) or era > wave > lot > item (a "
                          "pending wave's lots by round as brain wave plan cuts them, each item's PR and live session; "
                          "f in the app: its P0 and P1 items alone); alone, it means --tab milestones --view tree")
     tu.add_argument("--zoom", metavar="MILESTONE",
@@ -295,7 +309,9 @@ def register(sub, ctx) -> None:
                          "id), an alert's key; its links and its actions with their exact commands (--json: the data)")
     tu.add_argument("--once", action="store_true", help="print the text view once and exit")
     tu.add_argument("--quick", action="store_true", help="with --once or --json: the files only, no probe")
-    tu.add_argument("--json", action="store_true", help="the panels' data, once")
+    tu.add_argument("--json", action="store_true",
+                    help="the panels' data, once; with --tab, its boards too (those of --view alone when given)")
+    tu.add_argument("--boards", action="store_true", help="with --json, every board of every tab (slower: each is read)")
 
 
 run = cmd_tui

@@ -2,6 +2,7 @@
  "tui": [
   "--all",
   "--axis",
+  "--boards",
   "--detail",
   "--filter",
   "--hours",

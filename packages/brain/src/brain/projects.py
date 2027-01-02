@@ -200,6 +200,10 @@ KEYS = {
                  "--perimeter filters by it (brain.scopes.facets)",
     "distribution": "own (the owner's own use) or distributed (a product used by others); inherited and checked as "
                     "perimeter is",
+    "owned": "the files nobody edits by hand, a list of {kind, paths, use, since}: kind generated (the views' one "
+             "writer), frozen (nobody any more, since a date) or command (a command a session runs, which then commits "
+             "the file); paths, globs from the root; use, what to do instead; brain check, brain views and the "
+             "commit guard read it (brain.ownedpaths; docs/guards.md, Owned files)",
     "software": "the software pack's keys grouped (wi-brain-software-pack), {repos, audit, code_index, production}: each "
                 "as at the top level, where it stays accepted as an alias; a key given in both places is an error",
 }
@@ -1224,6 +1228,9 @@ def check(root: Path | None = None) -> list[str]:
         if "lifecycle" in entry:
             errors += _lifecycle_errors(where, entry["lifecycle"], root)
         errors += formats.errors(where, entry)
+        if "owned" in entry:
+            from . import ownedpaths   # here: it imports the guards, which import this module
+            errors += ownedpaths.errors(where, entry["owned"])
         errors += _backlog_errors(where, entry)
     f = registry_file(root)
     if f is not None and f.is_file():

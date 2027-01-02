@@ -5,6 +5,7 @@
   "long": true,
   "offers": [
    "--all",
+   "--axis",
    "--days",
    "--explain",
    "--json",
@@ -12,7 +13,8 @@
    "--no-graph",
    "--no-transcripts",
    "--project",
-   "--scope"
+   "--scope",
+   "--tree"
   ],
   "output": "json",
   "reason": "",

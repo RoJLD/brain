@@ -193,8 +193,8 @@ the other projects' tasks. Enter opens the task's item.
 The overview shows one card per tab, what counts in it in a few lines: the band now, the tasks due, the sessions asking, the nearest
 milestones, what can start, the open alerts. Enter or a click opens its tab, already filtered as the card says, whatever your
 filters and search (a filter that is not saved and goes when you leave the tab); the arrows move between the cards.
-Ideas (`5`), lessons (`6`) and features (`7`) arrive with their items, and until then their key says so; until the
-resources tab comes, `9` opens the resources' detail (`brain resources`, below). The bar shows what waits in each tab, in digits and signs: « 1 Ada's queue 3 » the band now, « 2
+Ideas (`5`) and features (`7`) arrive with their items, and until then their key says so. `9` opens the resources tab, and
+`9` again the resources' detail (`brain resources`, below). The bar shows what waits in each tab, in digits and signs: « 1 Ada's queue 3 » the band now, « 2
 Sessions 1! » the sessions asking, « T Agenda 3 » the tasks overdue or due today, « 8 Health 2 » the open alerts. A click on it, `ctrl+pageup` and
 `ctrl+pagedown` also change tab, and Escape goes back one step at a time: the search, a full view, then the overview. A tab with several views says so in its toolbar:
 `v` or a click changes it, and the overview's other views are the grid of every panel, where open alerts take a whole
@@ -237,7 +237,11 @@ milestones of no arc come last. Under 120 columns it is a tree: each milestone w
 `↗`. `←`/`→` pick the milestone of a row, Enter opens its detail (a knot's: its pairs each way and how to settle it).
 `brain milestone path [--check] [--json] [--history]` prints the same path, `--check` lists the knots (exit 1 while one
 is left), `--json` is its data (`v` 1, read by the PERT and HTML views later), `--history` counts the done pairs too.
-`--tab NAME` starts on a
+Its fifth view, Pert, is the items of
+each milestone as a network (`brain milestone pert [ID] [--dot]`). The families of sessions and their workflows, the
+lessons, the projects and their links, the tests, the permission rules and the machine's day have their views too, read
+only while they are shown, and `w` on the milestones tab says what a change of plan would move: see
+[docs/cockpit-boards.md](docs/cockpit-boards.md). `--tab NAME` starts on a
 tab, and with `--once` or `--plain` prints its panels alone (the overview: its cards); `--view NAME` one view of it and
 `--axis` the tree's: `brain tui --once --tab milestones --view tree --axis waves`, `brain tui --once --tab milestones
 --view trajectories`, and `--zoom <milestone>` its item level: `brain tui --once --tab milestones --view trajectories
@@ -250,7 +254,7 @@ The header's right end is the resources band: the CPU, the committed memory, the
 (BRAIN_HOME's, Temp's and the registered projects', the registry read once), the network's throughput up and down, the tokens today and the quota with its pace (« CPU 23 % · RAM 81 % · C: 64 % ·
 ↑12K ↓1.4M · 1.2M tok · quota 42 % 0.8x »), read by a worker every 3 s from the same sampler as `brain resources`,
 without starting a program; a measure at WARN (85 %) is yellow, at CRITICAL (95 %) red, and the quota takes
-`brain usage quota`'s level. Under 120 columns it keeps the CPU, the memory and the quota. A click on it, or `9`, opens
+`brain usage quota`'s level. Under 120 columns it keeps the CPU, the memory and the quota. A click on it, or `9` on the Resources tab, opens
 the detail (its docker stats bounded to 4 s; closing it or quitting stops its read at the next step); `space`
 pauses the band with the rest.
 
@@ -1838,7 +1842,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   and a branch that has to merge its base is told `brain views --reset && git merge BASE`.
 - **`brain merge-ready PR`**: the merge gate, before `gh pr merge`: the PR open and not a draft, main not moved under
   a file it touches since their merge base, `brain merge-check` on a head that merged main, every CI check green on
-  the head (one failed blocks at once; one still running, nothing else blocking, is awaited for config.json
+  the head (one failed blocks at once, unless a newer run of the same event, for the same PR, has that check green on the
+  same commit: left out, and said; one still running, nothing else blocking, is awaited for config.json
   `merge.ci_wait_seconds` at most, default 2700, read again every `merge.ci_poll_seconds`, default 20, then blocks
   naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
   block only `brain ship`'s local checks answer), the review's stamp for the head (or its `brain/review` commit status) with no finding open but a low filed as an item (none for a PR
@@ -1848,8 +1853,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   with claims on, no earlier open PR naming an item its changelog fragments name (`same-item`, « One item, one open
   PR »); exit 0, a stamp and the head to merge (`gh pr merge --match-head-commit`),
   else the list of what blocks
-  ([`docs/merge-driver.md`](docs/merge-driver.md)). `--with PR...` checks PRs merged together: each through the gate,
-  then all merged on the base by `git merge-tree` with the repo's merge driver, the merge order and the PR GitHub
+  ([`docs/merge-driver.md`](docs/merge-driver.md)). `--test` also merges the PR onto the base as it is now, as GitHub
+  does, and runs `brain test --changed --strict` there in a scratch worktree.
+  `--with PR...` checks PRs merged together: each through the gate, then all merged on the base by `git merge-tree` with the repo's merge driver, the merge order and the PR GitHub
   will see conflicting said, the tests `brain impact` chooses for the set (run by `--test` in a scratch worktree),
   and a stamp per head naming the set.
 - **`brain ship PR`** (brain.ship): the local merge queue. The session queues its PR (`<BRAIN_HOME>/ship/queue.json`,
@@ -2676,7 +2682,7 @@ pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its 
 files of a RAM `/tmp`. `brain tidy` lists those runs with the same rules, and `--apply` removes them. A run whose
 `.lock` names a live process stays, and so does pytest's `pytest-current` link. New runs stay out of `/tmp`: when
 pytest would write in a shared system temp folder (no `TMPDIR`, or `TMPDIR=/tmp`), every engine command that runs
-pytest (`brain test`, `brain coverage`, `brain merge-ready PR --with PR --test`, `brain release verify`, `brain ship`) and the
+pytest (`brain test`, `brain coverage`, `brain merge-ready PR [--with PR] --test`, `brain release verify`, `brain ship`) and the
 engine suite's conftest set its temp root (`PYTEST_DEBUG_TEMPROOT`) to `~/.cache/brain-tmp/pytest`, whose runs tidy
 judges one by one in the same way. pytest keeps its numbering, its locks and its last three runs there. An explicit `--basetemp`, an
 explicit `PYTEST_DEBUG_TEMPROOT` and the suite's `BRAIN_TEST_ROOT` win. A `TMPDIR` of its own (a lot's copy) or a

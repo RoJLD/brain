@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sys
+from functools import partial
 from pathlib import Path
 
 from ..inventory import AuditError
@@ -34,6 +35,10 @@ USAGE = """\
                         closed). Exit 0, a stamp under
                         <BRAIN_HOME>/merge-ready and the head to merge (gh pr merge --match-head-commit), else exit 1
                         and what blocks (2: gh or git failed)
+  brain merge-ready PR --test [--python P] [...]   and, once nothing blocks, the PR merged onto the base as it is now,
+                        as GitHub merges it, and brain test --changed --strict run there in a scratch worktree
+                        (merged-tree; a head that holds the base's tip: its own CI ran on that tree); red, or code with
+                        no test chosen, blocks
   brain merge-ready PR --with PR... [--test] [--python P] [...]   the PRs merged together, in that order: each
                         through the gate alone, then integrated on the base by git merge-tree with the repo's merge
                         driver (nothing checked out; a head that conflicts left out), the merge order said, and each
@@ -80,12 +85,8 @@ def _wait(args):
 
 
 def _set(args) -> int:
-    """--with's path: PRs merged together; --test and --python alone are refused."""
+    """--with's path: PRs merged together."""
     from .merge_check import git_top
-    if not args.with_:
-        print("brain merge-ready: --test and --python go with --with PR (a set of PRs merged together)",
-              file=sys.stderr)
-        return 2
     try:
         return _together(args, Path(git_top(Path(args.repo_dir or ".").resolve())))
     except AuditError as exc:
@@ -97,12 +98,20 @@ def early(args) -> int:
     """Any checkout of the PR's repo (a worktree too); gh reads the PR."""
     from .. import mergeready
     from .merge_check import git_top
-    if args.with_ or args.test or args.python:
+    if args.with_:
         return _set(args)
+    if args.python and not args.test:
+        print("brain merge-ready: --python goes with --test", file=sys.stderr)
+        return 2
     try:
         top = Path(git_top(Path(args.repo_dir or ".").resolve()))
-        g = mergeready.gate(top, args.pr, args.slug or "", args.remote or "", fetch=not args.no_fetch,
-                            view=mergeready.gh_view, wait=_wait(args))
+        gate = partial(mergeready.gate, top, args.pr, args.slug or "", args.remote or "", fetch=not args.no_fetch,
+                       view=mergeready.gh_view)
+        g = gate(wait=_wait(args))
+        if args.test:
+            from .. import mergetogether
+            mergetogether.check_alone(g, top, args.remote or "", args.python or "",
+                                      getattr(args, "project", "") or "", regate=gate)
     except (AuditError, mergeready.GateError) as exc:
         print(f"brain merge-ready: {exc}", file=sys.stderr)
         return 2
@@ -140,7 +149,8 @@ def register(sub, ctx) -> None:
                                                            "(default: awaited, config.json merge.ci_wait_seconds)")
     mr.add_argument("--with", dest="with_", action="append", metavar="PR",
                     help="another PR merged with it, in this order (repeatable, or comma-separated)")
-    mr.add_argument("--test", action="store_true", help="--with: run the tests brain impact chooses for the set in a "
-                                                        "scratch worktree of the integrated commit")
+    mr.add_argument("--test", action="store_true", help="run the tests of the PR's merge onto the base as it is now "
+                                                        "(brain test --strict), or those brain impact chooses for the "
+                                                        "set (--with), in a scratch worktree of the merged commit")
     mr.add_argument("--python", metavar="P", help="--test: the Python that runs pytest (default: this one)")
     mr.add_argument("--json", action="store_true")
