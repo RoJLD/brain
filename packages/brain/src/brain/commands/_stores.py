@@ -895,6 +895,9 @@ def check_registry(root: Path | None, projs: list[projects.Project], every: bool
     errors += _unregistered_code_refs(root, projs, every)
     for line in _moved_names(root):
         print(f"warning: moved: {line}")
+    from .. import ownedpaths   # the files nobody edits by hand (wi-brain-guard-generated-files)
+    for line in ownedpaths.notes(root, config.load(root)):
+        print(f"warning: owned: {line}")
     for line in render.registry_warnings(neutral.brain_root(root), projs) + _uncloned(root):
         print(f"warning: {line}")
     from .. import projectids   # a repo named after its folder while its ids name another (wi-brain-project-ids)
