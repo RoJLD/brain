@@ -48,7 +48,8 @@ digest; each run named by :func:`run_id`). For each ready lot, in order:
    when it is a draft or not open, when gh lists 100 files or more, when it touches a one-way door (a
    contract lock, a schema, a licence, a version, tag or pin PR, a ``Contract:`` line, the lot's own word,
    ``night.hold`` globs), when ``night.merge`` is off (the default), or off the declared merger; else that PR alone is
-   merged: ``brain merge-ready`` (the standing ADR's conditions: the review stamp with no finding open, every CI
+   merged: ``brain merge-ready`` (the standing ADR's conditions: the review stamp with no finding open but a
+   low filed as an item, every CI
    check green at the head, the public check's stamp), then ``gh pr merge --match-head-commit``, never ``brain ship
    --run``. A PR the gate refuses is held; a merge that did not land stops the run.
 
