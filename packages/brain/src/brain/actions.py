@@ -286,7 +286,8 @@ def make_ar(kind: str, key: str, at: str, meta: dict, source: str, tool_use_id: 
     rec.update({k: v for k, v in fields.items() if v not in (None, "", [], {})})
     rec["session"] = _session(meta)
     rec["source"] = source
-    rec["actor"] = actor.of(rec["session"]["tool"], actor.known_by(source), rec["session"].get("version"))
+    rec["actor"] = actor.of(meta.get("client", rec["session"]["tool"]), actor.known_by(source),
+                            rec["session"].get("version"))
     if tool_use_id:
         rec["tool_use_id"] = tool_use_id
     cleaned, _ = secretscan.clean(rec)
@@ -511,7 +512,7 @@ def completed(ar: dict, dirs: list[Path], sure: bool = True) -> list[dict]:
     if d is None or not git(d, "show", "--format=", "--name-only", ar["sha"], "--", f"{TOP}*nodes/*.yaml", *logs,
                             *(TOP + log for log in logs)):
         return [ar]
-    meta = {**ar["session"], "session_id": ar["session"]["id"]}
+    meta = {**ar["session"], "session_id": ar["session"]["id"], "client": actor.of_record(ar)["client"]}
     return _commit_ars(d, ar["sha"], parse_ts(ar["at"]), ar.get("subject", ""), ar.get("branch", ""), meta,
                        ar["source"], ar.get("tool_use_id", ""), ar["repo"])
 

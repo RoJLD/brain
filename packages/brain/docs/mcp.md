@@ -106,17 +106,20 @@ Every tool call, a refused or a failed one too, leaves one line in `$BRAIN_HOME/
 {"v":1,"at":"2027-01-02T09:00:00Z","actor":{"agent":"cursor","client":"cursor-vscode","known_by":"declared","version":"1.0.0"},"tool":"items","kind":"read","failed":false}
 ```
 
-- **Metadata only**: never an argument nor an answer. Without a ledger folder nothing is written, and a line that
-  cannot be written never costs the client its answer.
+- **Metadata only**: never an argument nor an answer. `BRAIN_CAPTURE=0` in the server's environment writes none, and a
+  line that cannot be written never costs the client its answer.
 - **The name is the client's own word** (`clientInfo` at `initialize`), hence `known_by: declared`: it tells honest
-  clients apart, it proves nothing and it opens nothing. No guard trusts it. An e-mail address or an account id given as a name
-  reads `unknown`.
+  clients apart, it proves nothing and it opens nothing. No guard trusts it. An e-mail address, an account id or a
+  secret's shape given as a name reads `unknown`; as a version, it is left out.
 - **Over HTTP** several clients share the server: `initialize` answers with an `Mcp-Session-Id`, which the client sends
-  back, and each call goes to its own session's client. A call without one, or with one the server forgot (a restart,
-  more than 256 clients), is answered all the same and counted as `unknown`, never as another client's.
+  back, and each call goes to its own session's client. A call without one is answered all the same and counted as
+  `unknown`, never as another client's. One with an id the server no longer knows (a restart, more than 256 clients)
+  gets `404`, on which a client initializes again, as the protocol says.
 - **Read back** by `brain usage`, in one line: the calls of the clients whose transcripts the Brain cannot read, every project
   together, their cost not known (`--json`: `calls`, every client, `in_transcripts` true for Claude Code's, which its
   sessions count already).
+- **In the container**, the ledger is in its own volume (`BRAIN_HOME` there, `/var/lib/brain`): `brain usage` on the
+  host does not show those calls. Copy `/var/lib/brain/ledger/mcp-calls-*.jsonl` out of it to read them.
 
 An action record (`brain record ar`) carries the same `actor`, with what its name rests on: `hook`, `transcript` or
 `declared` ([formats.md](formats.md), « Who acted »).

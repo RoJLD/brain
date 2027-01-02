@@ -8,26 +8,30 @@ says what the name rests on, since a name alone proves nothing:
   hook         the client's own hook recorded the action as it ran
   transcript   read afterwards in the client's transcript
   declared     the client, or who typed the record, said so: an MCP client's ``clientInfo``, ``brain record ar --tool``
+               (without ``--tool``, nobody did: the client is ``unknown``)
 
 None is a cryptographic proof: an agent's own key is wi-brain-agent-signing-keys, which adds a value here. A reader
 takes a value it does not know as a word, never as a proof. A record without ``actor`` (an older engine's) says its
-client in ``session.tool``: :func:`of_record` reads both. ``session.agent`` is another thing: the subagent's type.
+client in ``session.tool`` only, and its graph node names no agent; :func:`of_record` reads both, for a record
+made again (brain.actions.completed). ``session.agent`` is another thing: the subagent's type.
 
 **The calls of the agents whose transcripts the Brain cannot read** are counted: the MCP server writes one line per
 tool call in ``<BRAIN_HOME>/ledger/mcp-calls-<yyyy-mm>.jsonl`` (``mcp-call.schema.json``): who, when, which tool, and
 whether it failed; never an argument nor an answer. ``brain usage`` sums them by client (:func:`calls`); their cost is
 not known. A client is a name it gives itself: folded to ``[a-z0-9-]``, and ``unknown`` when it is an e-mail address,
-holds an account id, or is no name at all (:func:`client_name`).
+holds an account id or a secret's shape, or is no name at all (:func:`client_name`).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
 import sys
 from collections import Counter
 
-from . import paths
+from . import paths, secretscan
 
 V = 1
 LEDGER = "mcp-calls"
@@ -43,9 +47,9 @@ _VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}")
 
 
 def client_name(value) -> str:
-    """A client's name as an id (``Cursor VSCode``: ``cursor-vscode``); ``unknown`` for none, an e-mail address or an
-    account id."""
-    if not isinstance(value, str) or "@" in value or _ID.search(value):
+    """A client's name as an id (``Cursor VSCode``: ``cursor-vscode``); ``unknown`` for none, an e-mail address, an
+    account id or what has a secret's shape."""
+    if not isinstance(value, str) or "@" in value or _ID.search(value) or secretscan.scan_lines(value):
         return UNKNOWN
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")[:40].strip("-") or UNKNOWN
 
@@ -61,7 +65,8 @@ def of(client, known_by: str, version=None) -> dict:
     """The signature of an action made in ``client``."""
     name = client_name(client)
     out = {"agent": agent_of(name), "client": name, "known_by": known_by}
-    if isinstance(version, str) and _VERSION.fullmatch(version) and not _ID.search(version):
+    if isinstance(version, str) and _VERSION.fullmatch(version) and not _ID.search(version) \
+            and not secretscan.scan_lines(version):
         out["version"] = version
     return out
 
@@ -82,11 +87,12 @@ def known_by(source) -> str:
 # --- the MCP calls ledger ---------------------------------------------------------------------------------------------
 
 def record_call(client: dict, tool: str, kind: str, failed: bool) -> None:
-    """One line for a tool call, when the ledger exists (as the guards' refusals); never raises: a count never costs a
-    client its answer."""
+    """One line for a tool call, unless ``BRAIN_CAPTURE=0`` (the owner's switch, as for the hooks and the guards'
+    ledger); the ledger's folder made when missing (a container's is new). Never raises: a count never costs a client
+    its answer."""
+    if os.environ.get("BRAIN_CAPTURE", "1") == "0":
+        return
     try:
-        if not paths.ledger_dir().is_dir():
-            return
         from . import faults, timing, transcript
 
         at = transcript.iso(faults.now())
@@ -94,7 +100,8 @@ def record_call(client: dict, tool: str, kind: str, failed: bool) -> None:
                       {"v": V, "at": at, "actor": of(client.get("name"), DECLARED, client.get("version")),
                        "tool": tool, "kind": kind, "failed": bool(failed)})
     except Exception as exc:  # noqa: BLE001
-        print(f"brain mcp: a call was not counted ({type(exc).__name__})", file=sys.stderr)
+        with contextlib.suppress(Exception):   # a closed stderr
+            print(f"brain mcp: a call was not counted ({type(exc).__name__})", file=sys.stderr)
 
 
 def read_calls(since: str = "", until: str = "") -> list[dict]:

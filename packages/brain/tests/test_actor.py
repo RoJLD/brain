@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from brain import actions, actor, paths, records, schema, usage_text
+from brain import actions, actor, cli, cost, paths, records, schema, usage_text
 
 FIXTURES = Path(__file__).parent / "fixtures" / "formats"
 AT = "2027-01-02T09:00:00Z"
@@ -89,18 +89,55 @@ def test_the_calls_of_a_window_and_a_line_of_another_version_or_torn_is_skipped(
     assert [r["calls"] for r in actor.calls(until="2027-01-01")] == [1]
 
 
-def test_without_a_ledger_or_when_it_cannot_be_written_a_call_goes_on(monkeypatch, capsys):
+def test_capture_off_counts_nothing(monkeypatch):
+    monkeypatch.setenv("BRAIN_CAPTURE", "0")
+    actor.record_call({"name": "grok"}, "items", "read", False)
+    assert actor.calls() == []
+    monkeypatch.setenv("BRAIN_CAPTURE", "1")
+    actor.record_call({"name": "grok"}, "items", "read", False)   # its folder made when missing
+    assert [r["calls"] for r in actor.calls()] == [1]
+
+
+def test_a_secret_given_as_a_name_or_a_version_is_never_written(ledger):
+    token = "ghp_" + "a1B2" * 9
+    actor.record_call({"name": token, "version": token}, "items", "read", False)
+    (f,) = ledger.glob("mcp-calls-*.jsonl")
+    line = json.loads(f.read_text(encoding="utf-8"))
+    assert line["actor"] == {"agent": "unknown", "client": "unknown", "known_by": "declared"}
+
+
+def test_when_it_cannot_be_written_a_call_goes_on(monkeypatch, capsys):
     from brain import timing
-    if not paths.ledger_dir().is_dir():
-        actor.record_call({"name": "grok"}, "items", "read", False)
-        assert not paths.ledger_dir().exists()
-    paths.ledger_dir().mkdir(parents=True, exist_ok=True)
 
     def full(*a):
         raise OSError("disk full")
     monkeypatch.setattr(timing, "append", full)
     actor.record_call({"name": "grok"}, "items", "read", False)
     assert "a call was not counted (OSError)" in capsys.readouterr().err
+
+    class Closed:
+        def write(self, *a):
+            raise BrokenPipeError
+    monkeypatch.setattr("sys.stderr", Closed())
+    actor.record_call({"name": "grok"}, "items", "read", False)   # raises nothing
+
+
+def test_a_record_typed_without_its_tool_names_nobody(tmp_path, capsys):
+    typed = ["--root", str(tmp_path), "record", "ar", "--kind", "push", "--repo", "ada/demo", "--branch", "b"]
+    assert cli.main(typed) == 0 and cli.main([*typed, "--tool", "cursor", "--key", "x"]) == 0
+    found = {a["actor"]["client"]: a["session"]["tool"] for _, a in records.load(tmp_path)["ar"]}
+    assert found == {"unknown": "claude-code", "cursor": "cursor"}
+    bare = next(a for _, a in records.load(tmp_path)["ar"] if a["actor"]["client"] == "unknown")
+    assert actor.of_record(bare)["agent"] == "unknown"   # made again (actions.completed), it stays so
+
+
+def test_the_usage_report_holds_the_window_s_calls(ledger):
+    line = json.loads((FIXTURES / "mcp-call" / "v1" / "older.jsonl").read_text(encoding="utf-8"))
+    (ledger / "mcp-calls-2027-01.jsonl").write_text(
+        "".join(json.dumps({**line, "at": at}) + "\n" for at in (AT, "2027-01-09T00:00:00Z")), encoding="utf-8")
+    rep = cost.report(cost.Ledger([], {}), "2027-01-01", "2027-01-05", "summary")
+    assert [(r["client"], r["calls"]) for r in rep["calls"]] == [("cursor-vscode", 1)]
+    assert any(x.endswith("cost not known): cursor 1 (cursor-vscode)") for x in usage_text.render_report(rep))
 
 
 def test_brain_usage_says_the_other_agents_calls():

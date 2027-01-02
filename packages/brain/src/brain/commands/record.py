@@ -81,8 +81,8 @@ def cmd_record_ar(args, root: Path) -> int:
     if not args.kind:
         raise SystemExit("brain: give --import, --from-transcript PATH, or --kind with its fields")
     at = args.at or _now()
-    meta = {"session_id": args.session or "unknown", "tool": args.tool, "model": args.model, "effort": args.effort,
-            "version": args.version}
+    meta = {"session_id": args.session or "unknown", "tool": args.tool or "claude-code", "client": args.tool,
+            "model": args.model, "effort": args.effort, "version": args.version}
     fields = {"repo": args.repo, "branch": args.branch, "sha": args.sha, "subject": args.subject,
               "items": args.item or []}
     if args.kind == "pr":
@@ -242,7 +242,7 @@ def register(sub, ctx) -> None:
         ar.add_argument(f"--{f}")
     ar.add_argument("--pr", type=int)
     ar.add_argument("--action", choices=["created", "merged", "linked", "closed"])
-    ar.add_argument("--tool", default="claude-code")
+    ar.add_argument("--tool", help="the client that acted (claude-code, cursor...); without it the actor is unknown")
     ar.add_argument("--item", action="append")
     ar.add_argument("--dry-run", action="store_true")
 

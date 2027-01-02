@@ -643,6 +643,9 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError, RecursionError):
             self._send(400, _error(None, PARSE_ERROR, "not JSON"))
             return
+        if not self.server.knows(body, self.headers.get(SESSION_HEADER)):
+            self._send(404, {"error": "unknown session: initialize again"})
+            return
         answer, session = self.server.answer(body, self.headers.get(SESSION_HEADER))
         headers = {SESSION_HEADER: session} if session else None
         if answer is None:
@@ -670,10 +673,18 @@ class HTTPServer(ThreadingHTTPServer):
             self.address_family = socket.AF_INET6
         super().__init__((host, port), _Handler)
 
+    def knows(self, body, session: str | None) -> bool:
+        """False for a session this server no longer knows (a restart, :data:`MAX_SESSIONS`): the protocol's 404 makes
+        the client initialize again. A request without a session, and an ``initialize``, are served."""
+        opens = any(isinstance(m, dict) and m.get("method") == "initialize"
+                    for m in (body if isinstance(body, list) else [body]))
+        with self.clients_lock:
+            return not session or opens or session in self.clients
+
     def answer(self, body, session: str | None) -> tuple[object | None, str]:
         """(the answer, the id of the session an ``initialize`` opened, else ''). Several clients share this server:
-        each request is answered as its own session's client, one without a session it knows as an unknown client's,
-        never as the last that connected. The id names a client, it opens nothing: the token does."""
+        each request is answered as its own session's client, one without a session as an unknown client's, never
+        as the last that connected. The id names a client, it opens nothing: the token does."""
         with self.clients_lock:
             known = self.clients.get(session or "", {})
             if known:

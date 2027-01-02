@@ -137,12 +137,13 @@ first, then what the session's snapshot captured, then config.json and the model
 
 An AR's `actor` (wi-brain-agent-attribution, `brain.actor`): `agent` (claude, cursor...), `client` (claude-code...),
 `known_by` (what the name rests on: `hook`, `transcript`, `declared`) and the client's `version`. Additive under AR
-`v` 1: an AR written before stays valid, is never rewritten, and reads from its `session.tool`, which stays required and
-written. An older engine notes `actor` in read mode, keeps the line, and refuses it only in strict mode (CI): a brain
-repo whose CI runs an older engine imports new ARs (`brain record ar --import`, `brain record backfill`) once its CI
-runs the engine that knows it. `known_by` is an open word: a proof by key would be a new value, which a reader that does
-not know it never takes for a proof. An Action node of the generated graph gains the props `agent` and `client`, only
-for an AR that carries `actor`, so the nodes of the older ones do not change.
+`v` 1: an AR written before stays valid and is never rewritten; its `session.tool`, still required and written, names
+its client. An older engine notes `actor` when it reads in read mode, and keeps the line; it refuses it in strict mode
+(CI) and whenever it writes, which is always strict: its `brain record ar --import` and `brain record backfill` stop
+at the first ledger record that carries `actor`, after a rollback too, until the engine is updated again. So a brain
+imports new ARs once its CI runs the engine that knows `actor`. `known_by` is an open word: a proof by key would be a
+new value, which a reader that does not know it never takes for a proof. An Action node of the generated graph gains
+the props `agent` and `client`, only for an AR that carries `actor`, so the nodes of the older ones do not change.
 
 ### What a DDR's option touches (DDR)
 

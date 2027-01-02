@@ -481,9 +481,11 @@ def test_over_http_each_call_goes_to_its_own_session_s_client(httpd, monkeypatch
     status, _, headers = _post(httpd, call, {"Mcp-Session-Id": first})   # after grok connected
     assert status == 200 and "Mcp-Session-Id" not in headers
     _post(httpd, call, {"Mcp-Session-Id": second})
-    for unknown in ({}, {"Mcp-Session-Id": "forged"}):
-        assert _post(httpd, call, unknown)[0] == 200
-    assert _calls() == {"cursor": (1, 1), "grok": (1, 1), "unknown": (2, 2)}
+    assert _post(httpd, call)[0] == 200
+    assert _post(httpd, call, {"Mcp-Session-Id": "gone"})[0] == 404   # the client initializes again
+    assert _calls() == {"cursor": (1, 1), "grok": (1, 1), "unknown": (1, 1)}
+    assert _post(httpd, _init("x"), {"Mcp-Session-Id": "gone"})[2]["Mcp-Session-Id"] in httpd.clients
+    httpd.clients.popitem()
     assert _post(httpd, _init("x"), {"Authorization": None})[0] == 401 and len(httpd.clients) == 2
     monkeypatch.setattr(mcpserver, "MAX_SESSIONS", 2)
     _post(httpd, call, {"Mcp-Session-Id": first})   # used last: the other one is forgotten
