@@ -3,6 +3,7 @@ spec-brain-frontend §2): its answers are the commands' own --json documents in 
 foreign Host, Origin or Sec-Fetch-Site, a missing token and any method but GET and HEAD, the personal sphere is
 answered in counts only and never leaks, and each project's graph is loaded once and read again when its files change."""
 
+import genericpath
 import http.client
 import io
 import json
@@ -400,21 +401,42 @@ def test_a_personal_project_with_no_store_declared_crosses_no_more(life, httpd, 
     assert _get(httpd, "/v1/items")[1]["source_mtime"] == before
 
 
-@pytest.mark.parametrize("declared", [True, False])
-def test_a_root_this_account_cannot_look_at_stops_no_other_project(life, httpd, brain, monkeypatch, capfd, declared):
-    if not declared:
-        _no_store_declared(brain)
-    real, denied = os.stat, str(brain.parent / "life") + os.sep   # what the folder holds
+def _deny(monkeypatch, folder):
+    """This account cannot look at what ``folder`` holds (on Windows, 3.12 and later ask the system, not os.stat)."""
+    real, denied = os.stat, str(folder) + os.sep
 
     def stat(path, *a, **k):
         if isinstance(path, (str, os.PathLike)) and str(path).startswith(denied):
             raise PermissionError(13, "denied", str(path))
         return real(path, *a, **k)
     monkeypatch.setattr(os, "stat", stat)
+    monkeypatch.setattr(os.path, "isfile", genericpath.isfile)
+    monkeypatch.setattr(os.path, "isdir", genericpath.isdir)
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_a_root_this_account_cannot_look_at_stops_no_other_project(life, httpd, brain, monkeypatch, capfd, declared):
+    if not declared:
+        _no_store_declared(brain)
+    _deny(monkeypatch, brain.parent / "life")
     assert _get(httpd, "/v1/items")[0] == 200 and _get(httpd, "/v1/queue")[0] == 200
     status, doc, _ = _get(httpd, "/v1/structure?project=life")
     assert status == 404 and doc["error"]["code"] == "not_here"
-    assert denied not in json.dumps(doc) and denied not in capfd.readouterr().err
+    hidden = str(brain.parent / "life") + os.sep
+    assert hidden not in json.dumps(doc) and hidden not in capfd.readouterr().err
+
+
+def test_the_items_of_a_store_that_cannot_be_read_are_not_left_out_in_silence(httpd, brain, store, monkeypatch, capfd):
+    other = store.parent / "other"
+    shutil.copytree(store, other)
+    f = brain / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("{root: .,", "{root: ., stores: [notes/graph, notes/other],"),
+                 encoding="utf-8")
+    _deny(monkeypatch, other)
+    for path in ("/v1/items", "/v1/items/wi-one"):
+        status, doc, _ = _get(httpd, path)
+        assert status == 500 and doc["error"]["code"] == "read_failed" and "other" not in json.dumps(doc), path
+    assert str(other) not in capfd.readouterr().err
 
 
 def test_a_kept_answer_that_names_its_project_reads_the_registry_once(httpd, monkeypatch):

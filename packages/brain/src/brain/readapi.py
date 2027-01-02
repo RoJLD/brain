@@ -501,6 +501,9 @@ class Reader:
                 raise ApiError(500, f"the structure of {p.name} could not be read (brain check, run in it, says why)",
                                "read_failed")
             return _dump(data)
+        if endpoint.startswith("/v1/items") and any(not _absent(s / "schema.yaml") for s in held.stores
+                                                    if s not in stores):   # there, but not readable: never left out
+            raise ApiError(500, f"a store of {p.name} cannot be read by this account", "read_failed")
         private = self.private_ids()
         if endpoint == "/v1/items/{id}" and nid in private:
             raise ApiError(404, f"no such node in {p.name}")
