@@ -45,9 +45,7 @@
   "kind": "read",
   "long": false,
   "offers": [
-   "--force",
-   "--project",
-   "--repo"
+   "--project"
   ],
   "output": "text",
   "reason": "",

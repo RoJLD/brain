@@ -7,7 +7,6 @@
   "kind": "read",
   "long": true,
   "offers": [
-   "--all",
    "--at",
    "--by",
    "--check",
@@ -21,7 +20,6 @@
    "--report",
    "--rescan",
    "--resets",
-   "--scope",
    "--since",
    "--top",
    "--until",
@@ -53,7 +51,6 @@
   "kind": "read",
   "long": true,
   "offers": [
-   "--all",
    "--at",
    "--by",
    "--check",
@@ -67,7 +64,6 @@
    "--report",
    "--rescan",
    "--resets",
-   "--scope",
    "--since",
    "--top",
    "--until",
@@ -87,7 +83,6 @@
   "kind": "read",
   "long": true,
   "offers": [
-   "--all",
    "--at",
    "--by",
    "--check",
@@ -101,7 +96,6 @@
    "--report",
    "--rescan",
    "--resets",
-   "--scope",
    "--since",
    "--top",
    "--until"

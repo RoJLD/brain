@@ -2,19 +2,15 @@
  "resume": {
   "flags": {
    "--hook": "hook",
-   "--write": "read"
+   "--write": "write"
   },
   "kind": "read",
   "long": false,
   "offers": [
-   "--all",
    "--budget",
    "--health",
-   "--notes",
    "--offline",
-   "--project",
-   "--scope",
-   "--write"
+   "--project"
   ],
   "output": "text",
   "reason": "",

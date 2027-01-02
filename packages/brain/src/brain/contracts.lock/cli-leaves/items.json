@@ -1,6 +1,8 @@
 {
  "items": {
-  "flags": {},
+  "flags": {
+   "--all": "read"
+  },
   "kind": "read",
   "long": false,
   "offers": [

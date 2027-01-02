@@ -21,7 +21,7 @@ USAGE = """\
                         missed ones, the errors and warnings. It runs no loop: the loops stay code
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "loops": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "loops": {"kind": "read", "flags": {"--write": "write"}, "hide": ("--force",), "expose": "graph"},
 }
 
 

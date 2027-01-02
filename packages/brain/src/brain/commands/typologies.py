@@ -33,7 +33,7 @@ USAGE = """\
 DECLARE = {   # what each form does (brain.commands._declare)
     "typologies": {"kind": "read", "expose": "graph"},
     "typologies show": {"kind": "read", "expose": "graph"},
-    "typologies packs": {"kind": "read", "expose": "graph"},
+    "typologies packs": {"kind": "read", "expose": "no: it names every project, the personal sphere's too"},
     "typologies propose": {"kind": "read", "flags": {"--apply": "write"}, "expose": "graph"},
 }
 

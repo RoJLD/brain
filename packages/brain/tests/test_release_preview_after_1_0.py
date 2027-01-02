@@ -8,7 +8,7 @@ import pytest
 from brain import nextrelease
 from test_release_check import (AR_SCHEMA, BOUNDARY, CONFIG_SCHEMA, MOVED, OTHER, STORE_SCHEMA, commit,
                                 release_check, repo, stable_repo, write)  # noqa: F401
-from test_release_forecast import FRAGMENTS, STEP, engine, main_branch, merge, preview_json  # noqa: F401
+from test_release_forecast import ENGINE, FRAGMENTS, STEP, engine, main_branch, merge, preview_json  # noqa: F401
 from test_release_preview import branch, preview
 
 ADDS = [
@@ -189,7 +189,7 @@ def test_the_forecast_runs_a_preview_after_1_0_end_to_end(engine):
     """The engine checkout tagged 1.0.0 and a PR that narrows merged: brain next and brain wave check hear a major."""
     stable_repo(engine)
     merge(engine, "narrow", 9, CONFIG_SCHEMA, MOVED)
-    fc = nextrelease.forecast([engine], ref=main_branch(engine))
+    fc = nextrelease.forecast([engine], ref=main_branch(engine), engine=ENGINE)
     assert "error" not in fc, fc
     assert (fc["kind"], fc["major"], fc["tipped_by"]["pr"]) == ("major", "2.0.0", 9)
     out = nextrelease.lines(fc, "1.1.0")

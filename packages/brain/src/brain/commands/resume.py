@@ -21,7 +21,8 @@ USAGE = """\
                  keeps it in <BRAIN_HOME>/resume/<project>.md, whose age the SessionStart hook reports in one line
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "resume": {"kind": "read", "flags": {"--write": "read", "--hook": "hook"}, "expose": "records", "runs": True},
+    "resume": {"kind": "read", "flags": {"--write": "write", "--hook": "hook"},
+               "hide": ("--all", "--scope", "--notes"), "expose": "records", "runs": True},
 }
 
 

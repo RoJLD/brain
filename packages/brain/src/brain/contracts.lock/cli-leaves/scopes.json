@@ -3,19 +3,10 @@
   "flags": {},
   "kind": "read",
   "long": false,
-  "offers": [
-   "--archived",
-   "--deny",
-   "--depth",
-   "--json",
-   "--lang",
-   "--project",
-   "--scope",
-   "--types"
-  ],
+  "offers": [],
   "output": "json",
-  "reason": "",
+  "reason": "it names every project, the personal sphere's too",
   "runs": false,
-  "toolset": "graph"
+  "toolset": ""
  }
 }

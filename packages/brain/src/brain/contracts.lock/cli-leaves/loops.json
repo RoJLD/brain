@@ -7,7 +7,6 @@
   "long": false,
   "offers": [
    "--check",
-   "--force",
    "--json",
    "--project"
   ],

@@ -367,7 +367,9 @@ def test_a_merge_driver_is_replaced_by_git_s_own_text_merge(tmp_path, monkeypatc
     drivers = waveretro._no_drivers(repo)
     assert sorted(drivers[1::2]) == [f"merge.other one.driver={waveretro.PLAIN}",
                                      f"merge.resolve-all.driver={waveretro.PLAIN}"]
+    before = run_git(repo, "count-objects")
     assert waveretro.conflicts(repo, "x", "main", drivers) == ["log.md"]   # same hunk: counted; distinct: not
+    assert run_git(repo, "count-objects") == before   # a read: the merge's objects stay out of the repo
 
 
 def test_an_older_git_falls_back_to_diff_tree_cc(root, engine, monkeypatch):

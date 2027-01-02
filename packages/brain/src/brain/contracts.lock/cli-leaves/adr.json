@@ -20,7 +20,9 @@
   "toolset": "records-write"
  },
  "adr revisit": {
-  "flags": {},
+  "flags": {
+   "--all": "read"
+  },
   "kind": "read",
   "long": false,
   "offers": [

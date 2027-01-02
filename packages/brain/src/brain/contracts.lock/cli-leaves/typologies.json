@@ -16,14 +16,11 @@
   "flags": {},
   "kind": "read",
   "long": false,
-  "offers": [
-   "--json",
-   "--project"
-  ],
+  "offers": [],
   "output": "json",
-  "reason": "",
+  "reason": "it names every project, the personal sphere's too",
   "runs": false,
-  "toolset": "graph"
+  "toolset": ""
  },
  "typologies propose": {
   "flags": {

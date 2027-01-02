@@ -24,7 +24,8 @@ USAGE = """\
 """
 DECLARE = {   # what each form does (brain.commands._declare)
     "spec show": {"kind": "read", "expose": "core"},
-    "spec activate": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "spec activate": {"kind": "read", "flags": {"--write": "write"}, "hide": ("--all",),
+                      "expose": "graph"},
 }
 
 

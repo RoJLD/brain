@@ -69,8 +69,11 @@ USAGE = """\
                         and brain update run after an install, so that no stamp is left of the old engine; a HEAD
                         already stamped is left, a checkout with uncommitted work skipped and named
 """
-DECLARE = {   # what each form does (brain.commands._declare)
-    "check": {"kind": "read", "flags": {"--public": "write"}, "expose": "core", "long": True, "runs": True},
+DECLARE = {   # what each form does (brain.commands._declare); hidden: --formats, which starts the commands
+    # that projects declare, the options that only serve --public or --history, and --json, which only --public reads
+    "check": {"kind": "read", "flags": {"--public": "write"}, "output": "text", "expose": "core", "long": True,
+              "hide": ("--all", "--formats", "--repo", "--remote", "--history", "--since", "--engine", "--pr-body",
+                       "--json", "--private-text", "--refresh")},
 }
 
 

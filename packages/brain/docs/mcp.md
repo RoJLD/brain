@@ -74,7 +74,7 @@ Each form of `leaves`, by its path (`queue add`; a project's own command after i
 | `toolset` | the family for a read (`records`), the family and the kind for the rest (`records-write`): a consent given for reads never covers a write; empty when it is not offered |
 | `reason` | why it is `closed` or `waits`; else empty |
 | `output`, `long`, `runs` | as declared (below) |
-| `offers` | the arguments and options its tool shows: none of an option stronger than the form; empty for a write, and until the module has its table |
+| `offers` | the arguments and options its tool shows: none of an option stronger than the form, nor of one it hides; empty for a write, and until the module has its table |
 
 A project's own commands (`brain.plugins`) take one `closed` row per project: reading them imports the plugin, which
 runs the project's code. `--plugins` does it.
@@ -94,6 +94,7 @@ DECLARE = {
 |---|---|---|
 | `kind` | `read`, `propose`, `write`, `owner`, `interactive`, `hook`, weakest first | refused |
 | `flags` | an option and the kind the form takes with it | no option changes the kind |
+| `hide` | the options its tool never shows: one that reads other projects (`--all`, `--scope`), any folder, or only serves an option left out; the forms under it hide them too | none hidden |
 | `expose` | a family (`core`, `graph`, `records`, `audit`, `agents`, `machine`), or `"no: <reason>"` | refused, except where the reason is derived: `owner`, `interactive`, `hook`, a prefix the guards refuse |
 | `output` | `json`, `text` | `json` when the form has its own `--json` |
 | `long` | `True`: its slowest form may pass a tool call's deadline | `False` |
@@ -101,8 +102,9 @@ DECLARE = {
 
 The table says what is offered, never what is allowed: the guards below judge the real call. A command never fails
 because of its table. A form that is not declared, or declared with a field, a kind or an option this engine does not
-know, still runs and is not offered; the engine's tests refuse it, with the line to paste. A module with no `DECLARE`
-passes for now. What is the owner's has one source, `brain.gestures`, and the tests hold each table to it both ways: a first argument
+know, still runs and is not offered; the engine's tests refuse it, with the line to paste. They refuse too an offered form
+whose `--all`, `--scope` or `--deny` is neither hidden nor named in its `flags`: those may read the personal sphere. A
+module with no `DECLARE` passes for now. What is the owner's has one source, `brain.gestures`, and the tests hold each table to it both ways: a first argument
 that can be the owner's (`usage allow`) needs a form of its own. A
 project's own command module (`brain.plugins`) declares its commands the same way, with
 `DECLARE_V` when its table is not v1's; its rows come last, under the project's name

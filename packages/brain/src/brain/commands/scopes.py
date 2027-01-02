@@ -23,7 +23,7 @@ USAGE = """\
                  every project sits under Global
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "scopes": {"kind": "read", "expose": "graph"},
+    "scopes": {"kind": "read", "expose": "no: it names every project, the personal sphere's too"},
 }
 
 

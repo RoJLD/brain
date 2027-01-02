@@ -47,9 +47,17 @@ def _git(repo: Path, *args: str, timeout: float = 10.0) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def checkout(repos: list[Path]) -> Path | None:
-    """The first of ``repos`` that holds the release preview's script."""
-    return next((Path(r) for r in repos if (Path(r) / SCRIPT).is_file()), None)
+def checkout(repos: list[Path], engine: str) -> Path | None:
+    """The first of ``repos`` that holds the release preview's script and is a clone of ``engine`` (owner/name,
+    config.json engine.repo): the script is run, and another project's file of that path is not the engine's."""
+    return next((Path(r) for r in repos if (Path(r) / SCRIPT).is_file() and _clones(Path(r), engine)), None)
+
+
+def _clones(repo: Path, engine: str) -> bool:
+    """Whether a remote of ``repo`` is the GitHub repo ``engine``, read from its git config, which no commit changes."""
+    from .public import repo_slug
+    said = _git(repo, "config", "--get-regexp", r"^remote\..*\.url$").splitlines()
+    return any(repo_slug(line.split(" ", 1)[-1]).lower() == engine.lower() for line in said) if engine else False
 
 
 def default_ref(repo: Path) -> str:
@@ -143,11 +151,12 @@ def _run(repo: Path, ref: str, timeout: float) -> dict:
     return data
 
 
-def forecast(repos: list[Path], ref: str = "", timeout: float = TIMEOUT) -> dict | None:
+def forecast(repos: list[Path], ref: str = "", *, engine: str, timeout: float = TIMEOUT) -> dict | None:
     """The preview of the project's engine checkout as data (release_check.py's ``--json`` keys, plus ``repo`` and
-    ``ref``), or {"error": why, ...} when it cannot tell; None when no repo of the project holds the script. A commit
+    ``ref``), or {"error": why, ...} when it cannot tell; None when no repo of the project is the
+    engine's (:func:`checkout`). A commit
     already previewed is read from the cache (:func:`_keep`); an error is never kept."""
-    repo = checkout(repos)
+    repo = checkout(repos, engine)
     if repo is None:
         return None
     ref = ref or default_ref(repo)

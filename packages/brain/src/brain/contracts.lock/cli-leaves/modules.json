@@ -10,7 +10,6 @@
    "--check",
    "--diff",
    "--entries",
-   "--force",
    "--json",
    "--personas",
    "--project"

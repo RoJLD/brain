@@ -10,7 +10,9 @@
   "toolset": ""
  },
  "mcp tools": {
-  "flags": {},
+  "flags": {
+   "--all": "read"
+  },
   "kind": "read",
   "long": false,
   "offers": [

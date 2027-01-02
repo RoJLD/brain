@@ -66,7 +66,7 @@ USAGE = """\
 DECLARE = {   # what each form does (brain.commands._declare)
     "adr show": {"kind": "read", "expose": "core"},
     "adr target": {"kind": "read", "expose": "records"},
-    "adr revisit": {"kind": "read", "expose": "records"},
+    "adr revisit": {"kind": "read", "flags": {"--all": "read"}, "expose": "records"},
     "adr new": {"kind": "write", "expose": "records"},
     "adr pin": {"kind": "write", "expose": "records"},
 }

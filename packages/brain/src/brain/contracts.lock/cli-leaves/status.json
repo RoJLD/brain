@@ -4,12 +4,10 @@
   "kind": "read",
   "long": false,
   "offers": [
-   "--all",
    "--json",
    "--machines",
    "--project",
-   "--quick",
-   "--scope"
+   "--quick"
   ],
   "output": "json",
   "reason": "",

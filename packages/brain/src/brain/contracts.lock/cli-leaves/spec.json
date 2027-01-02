@@ -6,7 +6,6 @@
   "kind": "read",
   "long": false,
   "offers": [
-   "--all",
    "--json",
    "--project"
   ],

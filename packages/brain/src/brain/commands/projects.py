@@ -35,8 +35,9 @@ USAGE = """\
                  checkout is not in the repos root)
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "projects": {"kind": "read", "expose": "graph"},
-    "projects clone": {"kind": "read", "flags": {"--apply": "write"}, "expose": "graph"},
+    "projects": {"kind": "read", "expose": "no: it names every project, the personal sphere's too"},
+    "projects clone": {"kind": "read", "flags": {"--apply": "write"},
+                       "expose": "no: it names every project, the personal sphere's too"},
 }
 
 

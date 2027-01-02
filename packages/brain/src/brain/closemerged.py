@@ -189,6 +189,9 @@ def span(repo: Path, version: str, since: str = "", until: str = "", days: Days 
     key = waves.release_key(version)
     if key is None:
         raise CloseError(f"{version}: not a release X.Y.Z")
+    for option, ref in (("--since", since), ("--until", until)):
+        if ref.startswith("-"):   # git would read it as an option, --output=FILE included
+            raise CloseError(f"{option} {ref!r} is no ref")
     tags = release_tags(repo)
     if days is not None:
         since, until = _held(repo, since), _held(repo, until)

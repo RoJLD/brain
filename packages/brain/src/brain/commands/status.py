@@ -29,7 +29,7 @@ USAGE = """\
                  silent for more than 7 days
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "status": {"kind": "read", "expose": "machine", "runs": True},
+    "status": {"kind": "read", "hide": ("--all", "--scope"), "expose": "machine", "runs": True},
 }
 
 

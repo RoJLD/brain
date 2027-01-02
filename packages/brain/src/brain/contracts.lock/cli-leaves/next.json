@@ -4,11 +4,9 @@
   "kind": "read",
   "long": false,
   "offers": [
-   "--all",
    "--explain",
    "--json",
    "--project",
-   "--scope",
    "--top"
   ],
   "output": "json",

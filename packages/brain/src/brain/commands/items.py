@@ -18,7 +18,7 @@ USAGE = """\
                  in full (the brain's own data, printed to the caller as brain item show prints them)
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "items": {"kind": "read", "expose": "core"},
+    "items": {"kind": "read", "flags": {"--all": "read"}, "expose": "core"},
 }
 
 

@@ -50,7 +50,6 @@
    "--json",
    "--project",
    "--repo",
-   "--repo-dir",
    "--since",
    "--until",
    "<version>"
@@ -76,7 +75,9 @@
   "toolset": "graph"
  },
  "wave placements": {
-  "flags": {},
+  "flags": {
+   "--all": "read"
+  },
   "kind": "read",
   "long": false,
   "offers": [
@@ -112,11 +113,12 @@
   "toolset": "graph"
  },
  "wave propose": {
-  "flags": {},
+  "flags": {
+   "--all": "read"
+  },
   "kind": "read",
   "long": false,
   "offers": [
-   "--against",
    "--all",
    "--at-once",
    "--from",
@@ -150,6 +152,7 @@
  },
  "wave retro": {
   "flags": {
+   "--all": "read",
    "--seen": "write"
   },
   "kind": "read",
@@ -159,7 +162,6 @@
    "--json",
    "--project",
    "--repo",
-   "--repo-dir",
    "--since",
    "--until",
    "<wave>"

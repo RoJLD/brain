@@ -34,7 +34,7 @@ USAGE = """\
                  settle it (exit 1 while one is left); --json the data (v 1, the Path view's and the PERT view's)
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "milestone suggest": {"kind": "read", "flags": {"--write": "write"}, "expose": "graph"},
+    "milestone suggest": {"kind": "read", "flags": {"--write": "write"}, "hide": ("--all",), "expose": "graph"},
     "milestone apply": {"kind": "read", "flags": {"--set": "read", "--write": "write"}, "expose": "graph"},
     "milestone path": {"kind": "read", "expose": "graph"},
     "milestone add": {"kind": "write", "expose": "graph"},

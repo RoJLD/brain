@@ -50,7 +50,6 @@
   "kind": "read",
   "long": false,
   "offers": [
-   "--all",
    "--only",
    "--project"
   ],

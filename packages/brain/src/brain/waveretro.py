@@ -38,8 +38,10 @@ or raises its fix item when it recurs. Writes nothing else.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import tempfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -236,13 +238,19 @@ def _no_drivers(repo: Path) -> list[str]:
 
 def conflicts(repo: Path, ours: str, theirs: str, drivers: list[str] | None = None) -> list[str] | None:
     """The files a merge of ``theirs`` into ``ours`` leaves conflicted, as plain git merges them (``git merge-tree
-    --write-tree``, git 2.38 or later); None when this git cannot tell (an older git)."""
+    --write-tree``, git 2.38 or later); None when this git cannot tell (an older git). The objects that merge
+    writes go to a temporary folder: the repo gains none."""
     cmd = ["git", "-C", str(repo), *(drivers or []), "merge-tree", "--write-tree", "--name-only", "--no-messages",
            ours, theirs]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
-                           stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
+        own = _git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects").strip()
+        others = [own, *filter(None, [os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")])]
+        with tempfile.TemporaryDirectory(prefix="brain-retro-") as tmp:
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                               stdin=subprocess.DEVNULL, env={
+                                   **os.environ, "GIT_OBJECT_DIRECTORY": tmp,
+                                   "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.pathsep.join(others)})
+    except (OSError, subprocess.TimeoutExpired, CloseError):
         return None
     if r.returncode not in (0, 1):   # 1: conflicts; anything else: this git has no --write-tree, or it failed
         return None

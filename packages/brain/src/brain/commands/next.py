@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from .. import (ageing, deaditems, faults, hosted, lots, nextrelease, ownerwaits, planclaims, priorities, projects,
-                queue, ready, releasedeps, reviewowed, typologies, waves)
+                queue, ready, releasedeps, reviewowed, typologies, update, waves)
 from ._common import _kinds, _plan_scope, _project, _whole
 
 ORDER = 56   # its place in brain --help's list of commands (brain.commands)
@@ -71,7 +71,7 @@ USAGE = """\
                  place; --json: the whole order (next-all/v1, docs/next-all.md)
 """
 DECLARE = {   # what each form does (brain.commands._declare)
-    "next": {"kind": "read", "expose": "core"},
+    "next": {"kind": "read", "hide": ("--all", "--scope"), "expose": "core"},
 }
 
 
@@ -214,7 +214,9 @@ def cmd_next(args, root: Path) -> int:
     ages = ageing.read(store, counted.nodes)   # its P2 and P3 items climb by their age (wi-brain-next-ageing)
     rep = waves.next_report(counted.aged(ages)) | {"host": scope.owner if scope.hosted else ""}
     wp = _lots(scope, root, rep, merged, view, gate, pl, read, kinds)
-    fc = nextrelease.forecast([path for _, path in repos]) if rep["current"] is not None else None
+    fc = None
+    if rep["current"] is not None:
+        fc = nextrelease.forecast([path for _, path in repos], engine=update.engine(root)[0])
     owed = reviewowed.rows(mine)   # merged without their review round (wi-brain-post-merge-review-queue)
     named = set(merged[0].get("items") or {})  # « merged, to close », under the wave's head, says those already
     whose = kinds or typologies.Kinds(scope.lifecycle)   # kinds is None when no merge was read

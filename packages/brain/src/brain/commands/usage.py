@@ -78,7 +78,8 @@ USAGE = """\
 DECLARE = {   # what each form does (brain.commands._declare); the ledger is a derived store.
     # usage quota also rewrites usage/quota.json, which the governor and the wave quota gate read: another
     # --window would replace the week's forecast there, so it counts as a write
-    "usage": {"kind": "read", "flags": {"--rescan": "read", "--observe": "write"}, "expose": "machine", "long": True},
+    "usage": {"kind": "read", "flags": {"--rescan": "read", "--observe": "write"}, "hide": ("--all", "--scope"),
+              "expose": "machine", "long": True},
     "usage quota": {"kind": "read", "flags": {"--observe": "write", "--window": "write"},
                     "expose": "machine", "long": True},
     "usage guard": {"kind": "read", "expose": "machine", "long": True},
