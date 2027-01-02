@@ -5,6 +5,7 @@ names only."""
 import dataclasses
 import json
 import random
+from pathlib import Path
 
 import pytest
 
@@ -474,3 +475,19 @@ def test_brain_scope_explain(brain, monkeypatch, capsys):
     for bad in (["nothing"], ["usage.sessions", "--scope", "nowhere"]):
         with pytest.raises(SystemExit):
             cli.main(["scope", "explain", *bad])
+
+
+# --- the format's fixtures (tests/fixtures/formats/scopes), at the version before and at this one ---
+
+@pytest.mark.parametrize("v, which, strict", [(1, "older", 0), (1, "newer", 2), (2, "older", 0), (2, "newer", 1)])
+def test_scopes_yaml_is_read_at_both_versions(brain, monkeypatch, v, which, strict):
+    fixture = Path(__file__).parent / "fixtures" / "formats" / "scopes" / f"v{v}" / f"{which}.yaml"
+    (brain / projects.REGISTRY).write_text("lab: {root: .}\nledger: {root: ../ledger, parent: acme}\n", encoding="utf-8")
+    (brain / scopes.FILE).write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("BRAIN_STRICT", "0")
+    assert scopes.check(brain)[0] == []
+    assert scopes.load(brain).nodes["acme"].parent == "pro"
+    assert inherit.effective("usage.sessions", "ledger", inherit.source(brain)).value == (4 if v == 2 else 8)
+    monkeypatch.setenv("BRAIN_STRICT", "1")
+    errors = scopes.check(brain)[0]
+    assert len(errors) == strict and all("unknown" in e for e in errors), errors

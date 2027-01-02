@@ -1,0 +1,5 @@
+# scopes.yaml as brain 0.14.0 read it.
+v: 1
+scopes:
+  pro: {type: sphere, title: Professional}
+  acme: {type: company, title: ACME SA, parent: pro, classes: {floor: confidential}}

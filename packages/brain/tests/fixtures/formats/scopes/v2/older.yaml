@@ -1,0 +1,5 @@
+# scopes.yaml from v: 2 on: a container hands a setting down.
+v: 2
+scopes:
+  pro: {type: sphere, title: Professional, usage: {sessions: 4}}
+  acme: {type: company, title: ACME SA, parent: pro, classes: {floor: confidential}}
