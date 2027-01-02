@@ -177,6 +177,9 @@ class BlocksApp:
         for r in self.running():
             threading.Thread(target=r.run.stop, daemon=False).start()
 
+    def on_unmount(self) -> None:
+        self.stop_runs()
+
     def typing_now(self) -> bool:
         """A command's terminal has the keys: the cockpit's own do nothing, and the footer does not list them."""
         return bool(getattr(self.focused, "takes_keys", False))
@@ -273,7 +276,7 @@ class BlocksApp:
 
     def _drawer_bytes(self, n: int, data: bytes) -> None:
         shown = self.runs.get(n)
-        if shown is not None and shown.screen is not None and shown.screen.is_attached:
+        if shown is not None and shown.screen is not None:
             shown.screen.feed(data)
 
     def _drawer_line(self, n: int, line: str) -> None:

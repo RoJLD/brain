@@ -448,6 +448,23 @@ def test_odd_output_is_drawn_as_it_can_be(home):
     pyte = pytest.importorskip("pyte")
     pyte.ByteStream(page).feed(b"\x1b[105mA\x1b[?4mB")
     assert page.display[0].startswith("AB")
+    page.resize(5, 40)   # said before the drawer gave its size: still there
+    assert page.display[0].startswith("AB") and len(page.display) == 5
+    pyte.ByteStream(page).feed(b"\r\n1\r\n2\r\n3\r\n4")
+    page.resize(3, 40)   # no room: the first rows go to the history, the cursor stays on its own
+    assert [x.strip() for x in page.display] == ["2", "3", "4"] and page.cursor.y == 2
+    assert [row[0].data for row in page.history.top] == ["A", "1"]
+
+
+def test_a_command_faster_than_the_screen_loses_nothing(home, tmp_path, monkeypatch):
+    pytest.importorskip("pyte")
+
+    async def check(app, pilot, fake):
+        app.drawer_open("x", tty=True)
+        app._drawer_bytes(1, b"name?")   # before the terminal is on screen
+        await pilot.pause(0.3)
+        assert app.runs[1].screen.size.height < 24 and "name?" in app.runs[1].screen.text()
+    _run(check)
 
 
 def test_no_way_to_run_opens_before_the_plan_has_passed(home, tmp_path, monkeypatch):

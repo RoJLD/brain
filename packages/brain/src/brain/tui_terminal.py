@@ -49,6 +49,21 @@ def _screen():
         def select_graphic_rendition(self, *attrs: int, **kw) -> None:
             if not kw.get("private"):   # CSI ? ... m: another function, which pyte's own does not take
                 super().select_graphic_rendition(*attrs)
+
+        def resize(self, lines: int | None = None, columns: int | None = None) -> None:
+            """Fewer rows: pyte's own drops the first ones, where a command's first words are. Those the cursor no longer
+            leaves room for go to the history, and the empty ones under it are dropped."""
+            lines = lines or self.lines
+            if lines < self.lines:
+                up = max(0, self.cursor.y + 1 - lines)
+                rows = [self.buffer.pop(y) if y in self.buffer else None for y in range(self.lines)]
+                self.history.top.extend(r if r is not None else self.buffer.default_factory() for r in rows[:up])
+                self.buffer.update({y: r for y, r in enumerate(rows[up:up + lines]) if r is not None})
+                self.cursor.y -= up
+                self.lines = lines
+                self.set_margins()
+                self.dirty.update(range(lines))
+            super().resize(lines, columns)
     return Page(ptyrun.COLUMNS, ptyrun.ROWS, history=ptyrun.HISTORY)
 
 
@@ -87,6 +102,8 @@ class TermView(ScrollView, can_focus=True):
             self.stream.feed(data)
         except Exception:  # noqa: BLE001 - a sequence pyte cannot take: the rest of this read is not drawn, the next is
             self.stream = pyte.ByteStream(self.page)
+        if not self.is_attached:   # the command was faster than the screen: kept, drawn with the first size
+            return
         self.virtual_size = Size(self.page.columns, len(self.page.history.top) + self.page.lines)
         self.scroll_end(animate=False)
         self.refresh()
