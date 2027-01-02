@@ -389,16 +389,18 @@ def write_cache(f: Path, doc: dict) -> bool:
 
 
 def cached(root: Path, project: projects.Project | None = None, item: str | None = None,
-           machine: str | None = None, agent: str | None = None, refresh: bool = False) -> tuple[dict, str]:
+           machine: str | None = None, agent: str | None = None, refresh: bool = False,
+           keep: bool = True) -> tuple[dict, str]:
     """(the workspace, where it came from: ``cache``, ``resolved`` or ``resolved, not cached``): the cache when its
-    inputs' hash matches the inputs read now, else a resolution written to the cache."""
+    inputs' hash matches the inputs read now, else a resolution, written to the cache unless
+    ``keep`` is False (a view that only reads)."""
     ctx = _Ctx(root, project, item, machine, agent)
     f = cache_file(ctx.name, item)
     old = None if refresh else read_cache(f)
     if old is not None and old.get("inputs_hash") == ctx.hash:
         return old, "cache"
     doc = _resolve(ctx)
-    return doc, "resolved" if write_cache(f, doc) else "resolved, not cached"
+    return doc, "resolved" if keep and write_cache(f, doc) else "resolved, not cached"
 
 
 # --- the text -------------------------------------------------------------------------------------------------------

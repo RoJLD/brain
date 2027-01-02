@@ -43,6 +43,22 @@
   "runs": false,
   "toolset": "graph"
  },
+ "milestone pert": {
+  "flags": {},
+  "kind": "read",
+  "long": false,
+  "offers": [
+   "--dot",
+   "--json",
+   "--project",
+   "--width",
+   "<id>"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "graph"
+ },
  "milestone suggest": {
   "flags": {
    "--write": "write"

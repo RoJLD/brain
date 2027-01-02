@@ -7,7 +7,9 @@
   "--no-scan",
   "--project",
   "--runs",
+  "--scenario",
   "--scope",
-  "--seed"
+  "--seed",
+  "--what-if"
  ]
 }

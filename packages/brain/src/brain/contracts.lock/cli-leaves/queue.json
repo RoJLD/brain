@@ -4,13 +4,15 @@
   "kind": "read",
   "long": true,
   "offers": [
+   "--axis",
    "--days",
    "--explain",
    "--json",
    "--kind",
    "--no-graph",
    "--no-transcripts",
-   "--project"
+   "--project",
+   "--tree"
   ],
   "output": "json",
   "reason": "",

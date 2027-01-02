@@ -8,7 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from .. import config, decisions, forecast, graph, milestones, planpath, resume, status
+from .. import config, decisions, forecast, graph, milestones, pert, planpath, planviews, resume, status
 from ._common import _given_store, _kv, _now, _print_json, _project, _queue_changed, _scope, _store, _text
 
 ORDER = 50   # its place in brain --help's list of commands (brain.commands)
@@ -26,6 +26,9 @@ USAGE = """\
                  a new milestone through the decision queue: the first run asks {owner}, the same command once the
                  creation is chosen writes the Milestone and its items' part_of edges (another answer: takes the
                  proposals of the first run back)
+  brain milestone pert [ID] [--dot] [--json] [--width N]   the network of a milestone's or a wave's open items: their
+                 depends_on by rank, each with the last forecast's hours, its early and late start and its float, the
+                 critical chain marked; --dot for Graphviz
   brain milestone path [--check] [--json] [--history] [--width N]   the order of the milestones (UX-12): an arc A -> B
                  when an item of B still waits on an item of A (both open; --history: the done pairs too), weighted by
                  its pairs, a declared depends_on between two milestones winning; the ranks left to right, the
@@ -37,6 +40,7 @@ DECLARE = {   # what each form does (brain.commands._declare)
     "milestone suggest": {"kind": "read", "flags": {"--write": "write"}, "hide": ("--all",), "expose": "graph"},
     "milestone apply": {"kind": "read", "flags": {"--set": "read", "--write": "write"}, "expose": "graph"},
     "milestone path": {"kind": "read", "expose": "graph"},
+    "milestone pert": {"kind": "read", "expose": "graph"},
     "milestone add": {"kind": "write", "expose": "graph"},
 }
 
@@ -59,6 +63,8 @@ def cmd_milestone(args, root: Path) -> int:
         return 0
     if args.milestone_cmd == "path":
         return _milestone_path(args, root)
+    if args.milestone_cmd == "pert":
+        return _milestone_pert(args, root)
     store = _store(args, root)
     try:
         if args.milestone_cmd == "suggest":
@@ -96,6 +102,29 @@ def _milestone_suggest(args, root: Path, store: Path) -> int:
             if args.write else " (not written: --write)") if new or more else ""
     print(f"suggest: {len(rows)} open item(s) attached to no milestone, {sum(1 for r in rows if r.proposed)} "
           f"proposed already, {new} new suggestion(s){more}{tail}")
+    return 0
+
+
+def _milestone_pert(args, root: Path) -> int:
+    """brain milestone pert (brain.pert): the network of a milestone's or a wave's open items, or of each pending one that
+    has items waiting on one another; its hours are the last brain forecast's."""
+    p = _project(args, root)
+    st, fc = status._store(p), forecast.load_latest(p.name)
+    mid = pert.find(st, args.id, p.name) if args.id else None
+    if args.id and mid is None:
+        print(f"brain milestone pert: {args.id}: no milestone or wave of that name in {p.name}", file=sys.stderr)
+        return 1
+    nets = pert.networks(st, fc, [mid] if mid else None)
+    if not mid:
+        nets = [n for n in nets if any(x["before"] for x in n["nodes"])]
+    if args.json:
+        _print_json({"v": pert.V, "project": p.name, "networks": nets})
+    elif args.dot:
+        print("\n".join(pert.dot(n, p.name) for n in nets))
+    else:
+        width = args.width or (shutil.get_terminal_size((pert.LANES, 30)).columns if sys.stdout.isatty() else pert.LANES)
+        print("\n\n".join("\n".join(pert.lines(n, max(40, width), p.name, planviews.words())) for n in nets)
+              or f"{p.name}: no milestone has open items that wait on one another")
     return 0
 
 
@@ -175,6 +204,13 @@ def register(sub, ctx) -> None:
                                                    "or for an item without one (repeatable)")
     mp.add_argument("--write", action="store_true", help="write the edges and clear the proposals, the signals' "
                                                          "outdated guesses included")
+    mpe = mi.add_parser("pert", help="the network of a milestone's or a wave's open items: ranks, early and late start, "
+                                     "float, the critical chain")
+    mpe.add_argument("id", nargs="?", help="a milestone or a wave (its id or short name); none: each pending one whose "
+                                           "items wait on one another")
+    mpe.add_argument("--dot", action="store_true", help="as Graphviz's text (dot -Tsvg draws it)")
+    mpe.add_argument("--json", action="store_true")
+    mpe.add_argument("--width", type=int, default=0, help="columns (default: the terminal's); under 120, a tree")
     mpa = mi.add_parser("path", help="the order of the milestones from their items' dependencies (a declared one "
                                      "wins): ranks, parallel lanes, mutual waits as knots, the longest p50 chain")
     mpa.add_argument("--check", action="store_true", help="list the mutual waits (knots), their pairs each way and "
