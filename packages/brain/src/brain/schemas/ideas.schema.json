@@ -118,14 +118,14 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Why it is put away: since, by, why, thaw_when, review_by; {} otherwise."
+          "description": "Why it is put away: since, by, why, thaw_when, review_by; {} unless its status is deferred."
         },
         "dropped": {
           "type": "object",
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Why it was given up: at, by, why; {} otherwise."
+          "description": "Why it was given up: at, by, why; {} unless its status is dropped."
         },
         "due": {
           "type": "boolean",

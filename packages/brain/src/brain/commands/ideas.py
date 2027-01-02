@@ -16,8 +16,8 @@ USAGE = """\
                  project's: those of its slice of its host's store), by status: the open, active and put-away ones,
                  with who said them, their words and their question (--status all: the decided ones too, with what they
                  became or why they were given up); one to look at again is marked; --json: ideas v1
-                 (schemas/ideas.schema.json); --write: the page ideas_graph.md, over every store of this root, that
-                 brain sync writes too
+                 (schemas/ideas.schema.json); --write: the page ideas_graph.md, over the stores of this root (not one of a
+                 stricter class, nor of the personal sphere), that brain sync writes too
 """
 
 
@@ -30,7 +30,7 @@ def _rows(args, root: Path) -> tuple[str, list[dict]]:
         stores, name, keep = _read_stores(args, root), _project(args, root).name, None
     if not any(ideas.supported(s) for s in stores):
         ideas.ready(stores[0])
-    return name, [r for s in stores for r in ideas.rows(s, name, keep)]
+    return name, [r for s in stores for r in ideas.rows(s, name, keep, root)]
 
 
 def cmd_ideas(args, root: Path) -> int:

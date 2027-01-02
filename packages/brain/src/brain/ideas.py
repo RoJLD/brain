@@ -10,14 +10,14 @@ What the writers keep true:
 - **Nothing that waits is lost.** An item that depends on an idea waits until it is decided (brain.chain.met). When an
   idea becomes something else, the edges that named it (:data:`MOVED`) name what it became; putting an idea away or
   giving it up is refused while something open waits on it.
-- **A write is whole.** Each command checks, then writes several files; a refusal midway puts every file of the store
-  back (:func:`whole`).
+- **A write is whole.** Each command refuses before its first write; an error midway (a full disk) puts back the files
+  it wrote, never what another session wrote meanwhile (:func:`whole`).
 - **An idea that was an item goes back.** ``props.was`` keeps what the change of type took away (:func:`give_back`).
 - **Never in a looser place.** An idea filed in a store for another project (``--scope``) is refused when that
   project is of a stricter class than the store, and any idea in a store whose repository is public
-  (:func:`misplaced`).
+  (:func:`misplaced`). The page, a file of the root's owner, leaves out the stores it would be a looser place for.
 
-The page (:data:`FILE`) shows the ideas of every store at one root; ``brain sync`` writes it, ``brain check`` names it
+The page (:data:`FILE`) shows the ideas of the stores at one root; ``brain sync`` writes it, ``brain check`` names it
 when stale. Nothing here reads the network, except the claims when they are on."""
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ STATUSES = LIVE + DECIDED
 WAITS = ("depends_on", "gated_by")                         # an edge of these from a node: it waits on the idea
 MOVED = (*WAITS, "led_to")                                 # the incoming edges that follow the idea into what it became
 BECAME = "promoted_to"
+OWNED = ("idea", "by", "source", "created", "scope", "was", "deferred", "dropped")   # the commands' own props
 LINKS = ("theme", "module", "feature", "outcome")          # where an idea belongs, all optional
 TAKEN = re.compile(r"stage|board|priority.*|size.*|wave_planned|carried_to")   # an item's props an idea does not have
 SAID = re.compile(r"\s*([^,;:«»()\"]{1,60}?)\s*,\s*(\d{4}-\d{2}-\d{2})")       # « Ada, 2030-01-02: ... »
@@ -89,19 +90,39 @@ def _day(text: str, what: str) -> str:
 
 @contextlib.contextmanager
 def whole(store: Path):
-    """The writes of the block, all or none: on any error each file of the store's layers is put back as it was."""
-    def files() -> set[Path]:
-        return {store / "edges.yaml", *(store / "nodes").glob("*.yaml"), *(store / "edges").glob("*.yaml")}
-    before = {f: f.read_bytes() for f in files() if f.is_file()}
-    try:
-        yield
-    except BaseException:
-        for f in files() - set(before):
-            f.unlink(missing_ok=True)
-        for f, data in before.items():
-            if not f.is_file() or f.read_bytes() != data:
-                f.write_bytes(data)
-        raise
+    """The writes of the block, all or none: on any error the files it wrote are put back as they were. One that
+    another session wrote meanwhile is left as it is, and named: its work is never erased."""
+    with graph.recorded() as log:
+        try:
+            yield
+        except BaseException as exc:
+            left = _put_back(log)
+            if left:
+                raise IdeaError(f"{exc}; changed by another session meanwhile, so left with what this command wrote: "
+                                + ", ".join(f.relative_to(store).as_posix() for f in left)) from exc
+            raise
+
+
+def _put_back(log: list[tuple[Path, bytes | None, bytes]]) -> list[Path]:
+    """Undo the writes of ``log``; the files that hold another's write, left alone."""
+    first: dict[Path, bytes | None] = {}
+    last: dict[Path, bytes] = {}
+    mixed: list[Path] = []
+    for f, old, new in log:
+        if f in last and old != last[f] and f not in mixed:   # written by another between two writes of ours
+            mixed.append(f)
+        first.setdefault(f, old)
+        last[f] = new
+    for f, new in last.items():
+        if f in mixed:
+            continue
+        if not f.is_file() or f.read_bytes() != new:
+            mixed.append(f)
+        elif first[f] is None:
+            f.unlink()
+        else:
+            f.write_bytes(first[f])
+    return mixed
 
 
 def _idea(store: Path, nid: str, nodes: dict[str, dict], doing: str) -> dict:
@@ -201,7 +222,8 @@ def stamp(clause: dict | None) -> dict[str, str]:
 
 def scoped(root: Path | None, name: str, owner: str) -> str:
     """The project ``--scope`` names, '' when it is the store's own: a project of the registry with neither a store
-    nor a hosted backlog (any other keeps its ideas with its items)."""
+    nor a hosted backlog (any other keeps its ideas with its items), or whose store is in a public repository, which
+    takes none (:func:`misplaced`)."""
     from . import projectids
     name = projectids.canonical(name, root, what="--scope") or name
     if name == owner:
@@ -209,43 +231,70 @@ def scoped(root: Path | None, name: str, owner: str) -> str:
     if name not in projects.raw(root):
         raise IdeaError(f"--scope {name}: no project of the registry (brain projects)")
     p = projects.load(root).get(name)
-    if p is not None and (hosted.declared(p) is not None
-                          or any((s / "schema.yaml").is_file() for s in projects.stores_of(p))):
+    if p is not None and not _all_public(root, _kept_in(root, p)):
         raise IdeaError(f"--scope {name}: this project keeps its own backlog, its ideas go there: brain --project "
                         f"{name} idea add")
     return name
 
 
-def misplaced(at: Path, store: Path, owner: str, scope: str = "", root: Path | None = None) -> str:
-    """Why an idea may not be filed in ``store`` (of the project ``owner``, in the checkout ``at``), '' when it may:
-    its repository is public, or ``scope``'s class is stricter than the store's. ``root``: the brain whose config.json
-    and scope tree say so."""
-    from . import classes, config, public, scopes
+def _kept_in(root: Path | None, p: projects.Project) -> list[Path]:
+    """The stores that hold the backlog of ``p``: its host's for a hosted one; [] when it has none."""
+    if hosted.declared(p) is not None:
+        return [hosted.scope_of(p, root).store]
+    return [s for s in projects.stores_of(p) if (s / "schema.yaml").is_file()]
+
+
+def _public_repo(store: Path, cfg) -> str:
+    """The public repository (owner/name) whose checkout holds ``store``, ''."""
+    from . import public
+    slug = public.remote_of(store, cfg)[1]
+    return slug if public.is_public(slug, cfg) else ""
+
+
+def _all_public(root: Path | None, stores: list[Path]) -> bool:
+    from . import config
     cfg = config.load(root)
-    slug = public.remote_of(at, cfg)[1]
-    if public.is_public(slug, cfg):
+    return all(_public_repo(s, cfg) for s in stores)
+
+
+def misplaced(store: Path, owner: str, scope: str = "", root: Path | None = None, *, name: str = "",
+              host: bool = False) -> str:
+    """Why an idea may not be filed in ``store`` (of the project ``owner``), '' when it may: the repository that holds
+    the store is public, or the class of ``scope``, the project the idea is for, is stricter than the store's.
+    ``name``: the project that files it. ``host``: the store is the one ``scope``'s ``backlog:`` names: the registry
+    put its items there, so the personal sphere alone refuses nothing, a class floor does. ``root``: the brain whose
+    config.json and scope tree say so."""
+    from . import classes, config, scopes
+    cfg = config.load(root)
+    slug = _public_repo(store, cfg)
+    if slug:
         mine = classes.own_project(cfg) or "<your brain's project>"
         return (f"{slug} is a public repository: an idea holds someone's words and never goes there. File it in the "
-                f"brain's private store: brain --project {mine} idea add ... --scope {scope or owner}")
+                f"brain's private store: brain --project {mine} idea add \"TITLE\" --words W --by B --scope "
+                f"{scope or name or owner}")
     if not scope:
         return ""
     have = _store_class(cfg, store, owner)
     want, node = classes.floor(cfg, scope)
     tree = scopes.load(cfg.root, cfg)
-    if scopes.personal(tree, scope) and classes.RANK.get(want, -1) < classes.RANK[scopes.CONFIDENTIAL]:
+    if not host and scopes.personal(tree, scope) and classes.RANK.get(want, -1) < classes.RANK[scopes.CONFIDENTIAL]:
         want, node = scopes.CONFIDENTIAL, scopes.PERSONAL_SPHERE
     if want and classes.RANK.get(have, -1) < classes.RANK[want]:
-        return (f"--scope {scope} is {want} (set by {node}) and this store is {have or 'of no declared class'}: its "
+        return (f"{scope} is {want} (set by {node}) and this store is {have or 'of no declared class'}: its "
                 "ideas never go in a looser store")
     return ""
 
 
 def _store_class(cfg, store: Path, owner: str) -> str:
-    """The class of a store: the one config.json declares for its files when it is in the brain's own repository, else
-    the floor of its project; '' without either."""
+    return _file_class(cfg, store / "nodes" / "work.yaml", owner)
+
+
+def _file_class(cfg, file: Path, owner: str) -> str:
+    """The class of a file: the one config.json declares for it when it is in the brain's own repository, else the
+    floor of its project; '' without either."""
     from . import classes
     with contextlib.suppress(ValueError, classes.ClassError):   # not under the brain's root
-        rel = (store.resolve() / "nodes" / "work.yaml").relative_to(cfg.root.resolve()).as_posix()
+        rel = (file.parent.resolve() / file.name).relative_to(cfg.root.resolve()).as_posix()
         found = classes.store_of(classes.stores(cfg)[0], rel, cfg.root)
         if found is not None:
             return "confidential" if found.kind == "tenant" else found.cls
@@ -271,6 +320,10 @@ def add(store: Path, project: str, title: str, *, words: str, by: str, source: s
     words, by, title = words.strip(), by.strip(), " ".join(title.split())
     if not words or not by or not title:
         raise IdeaError("an idea needs a title, the words as they were said (--words) and who said them (--by)")
+    own = [k for k in props or {} if k in OWNED]
+    if own:
+        raise IdeaError(f"--prop {', '.join(own)}: written by the commands themselves (--words, --by, --source, "
+                        "--scope, brain idea defer, drop)")
     made = {"idea": words, "by": by, "source": source.strip() or "chat", "created": today or date.today().isoformat()}
     if scope:
         made["scope"] = scope
@@ -312,16 +365,16 @@ def plan_from(root: Path | None, store: Path, ids: list[str], *, by: str = "", w
         elif node.get("type") != "WorkItem":
             out.append(Change(nid, [f"a {node.get('type')}, not a work item"]))
         else:
-            out.append(_change(root, store, node, [e for e in edges if e.src == nid], nodes, plan.wave_of(nid),
+            out.append(_change(root, store, node, [e for e in edges if nid in (e.src, e.dst)], nodes, plan.wave_of(nid),
                                by=by, words=words, today=today or date.today().isoformat(),
                                holder=(claimed or {}).get(nid, "")))
     return out
 
 
-def _change(root, store: Path, node: dict, own: list[Edge], nodes: dict, wave, *, by: str, words: str, today: str,
+def _change(root, store: Path, node: dict, touching: list[Edge], nodes: dict, wave, *, by: str, words: str, today: str,
             holder: str) -> Change:
     nid, props = str(node["id"]), _props(node)
-    ch = Change(nid)
+    ch, own = Change(nid), [e for e in touching if e.src == nid]
     if node.get("status") != "todo":
         ch.refused.append(f"it is {node.get('status')}: only a todo item becomes an idea")
     if holder:
@@ -343,18 +396,14 @@ def _change(root, store: Path, node: dict, own: list[Edge], nodes: dict, wave, *
     gone = {"part_of": [e for e in own if e.type == "part_of" and (nodes.get(e.dst) or {}).get("type") == "Milestone"],
             **{t: [e for e in own if e.type == t] for t in WAITS}}
     ch.edges = [e for rows in gone.values() for e in rows if not e.generated]
-    left = [{"from": e.src, "to": e.dst, "type": e.type} for e in own if e not in ch.edges and not e.generated]
-    ch.refused += [f"unlink it first: {line}" for line in graph.endpoint_problems(store, left, {nid: TYPE})]
+    ch.refused += _unfit(store, [e for e in touching if e not in ch.edges], nid, TYPE)
     if len(gone["part_of"]) > 1:
         ch.refused.append("part of several milestones: unlink all but one")
     if ch.refused:
         return ch
     was: dict = {"type": "WorkItem", "status": node["status"], "at": today}
-    if gone["part_of"]:
-        was["milestone"] = gone["part_of"][0].dst
-    for key, etype in (("waits_on", "depends_on"), ("gated_by", "gated_by")):
-        if gone[etype]:
-            was[key] = [e.dst for e in gone[etype]]
+    if ch.edges:   # whole: their props come back with them
+        was["edges"] = [{"type": e.type, "to": e.dst, **({"props": e.props} if e.props else {})} for e in ch.edges]
     taken = {k: v for k, v in props.items() if TAKEN.fullmatch(k)}
     if taken:
         was["props"] = taken
@@ -365,6 +414,12 @@ def _change(root, store: Path, node: dict, own: list[Edge], nodes: dict, wave, *
     ch.node = {**node, "type": TYPE, "status": "open",
                "props": {**{k: v for k, v in props.items() if k not in taken}, "was": was}}
     return ch
+
+
+def _unfit(store: Path, edges: list[Edge], nid: str, node_type: str) -> list[str]:
+    """The curated edges of ``nid`` that it could not keep as a ``node_type`` (the schema's endpoints)."""
+    rows = [{"from": e.src, "to": e.dst, "type": e.type} for e in edges if not e.generated]
+    return [f"unlink it first: {line}" for line in graph.endpoint_problems(store, rows, {nid: node_type})]
 
 
 def apply_from(store: Path, changes: list[Change]) -> None:
@@ -380,7 +435,8 @@ def apply_from(store: Path, changes: list[Change]) -> None:
 
 
 def give_back(store: Path, nid: str) -> dict:
-    """An idea that was an item, an item again (``props.was``): its type, status, props and edges as they were."""
+    """An idea that was an item, an item again (``props.was``): its type, status, props and edges as they were. An edge
+    linked again meanwhile is not written twice."""
     nodes = _nodes(store)
     node = _idea(store, nid, nodes, "--back")
     nid, props = str(node["id"]), dict(_props(node))
@@ -393,14 +449,47 @@ def give_back(store: Path, nid: str) -> dict:
     new = {**node, "type": was["type"], "status": was.get("status") or "todo", "props": props}
     if not props:
         new.pop("props")
-    wanted = [(t, "depends_on") for t in was.get("waits_on") or []]
-    wanted += [(t, "gated_by") for t in was.get("gated_by") or []]
-    wanted += [(was["milestone"], "part_of")] if was.get("milestone") else []
+    edges, back = _edges(store), []
+    refused = _unfit(store, [e for e in edges if nid in (e.src, e.dst)], nid, new["type"])
+    for row in _was_edges(was):
+        e = Edge(nid, row["type"], row["to"], "", row.get("props") or {})
+        held = _linked(edges, nid, e.dst)
+        if held is None:
+            back.append({"from": nid, **{k: v for k, v in row.items() if v}})
+        elif not _covers(held, e.type):
+            refused.append(_taken(e, held))
+    if refused:
+        raise IdeaError(f"{nid}: " + "; ".join(refused))
+    graph.check_edges(store, back, {nid: new["type"]})
     with whole(store):
         graph._edit(store, nid, lambda n: (n.clear(), n.update(new)))
-        graph.append_edges(store, [{"from": nid, "to": t, "type": k} for t, k in wanted],
-                           note=f"{date.today().isoformat()}: {nid} (brain idea promote --back)")
+        graph.append_edges(store, back, note=f"{date.today().isoformat()}: {nid} (brain idea promote --back)")
     return new
+
+
+def _was_edges(was: dict) -> list[dict]:
+    """The edges ``props.was`` keeps: ``edges``, whole, or the targets alone (``milestone``, ``waits_on``,
+    ``gated_by``), as written by hand before the command existed."""
+    rows = [e for e in was.get("edges") or [] if isinstance(e, dict) and e.get("type") and e.get("to")]
+    rows += [{"type": "depends_on", "to": t} for t in was.get("waits_on") or []]
+    rows += [{"type": "gated_by", "to": t} for t in was.get("gated_by") or []]
+    return rows + ([{"type": "part_of", "to": was["milestone"]}] if was.get("milestone") else [])
+
+
+def _linked(edges: list[Edge], src: str, dst: str) -> Edge | None:
+    """The edge that takes the pair (one curated edge per pair; a premise or a generated one sits beside it)."""
+    beside = graph.PREMISE_EDGES + graph.GENERATED_EDGES
+    return next((e for e in edges if (e.src, e.dst) == (src, dst) and not e.generated and e.type not in beside), None)
+
+
+def _covers(held: Edge, etype: str) -> bool:
+    """Whether the pair's edge already says what one of type ``etype`` would: it waits too, or is of that type."""
+    return held.type == etype or held.type in WAITS and etype in WAITS
+
+
+def _taken(e: Edge, held: Edge) -> str:
+    return (f"{e.src} -{e.type}-> {e.dst} would be lost: the pair is linked already ({held.type}), one edge per pair: "
+            f"brain item unlink {e.src} {e.dst} first")
 
 
 @dataclass
@@ -420,39 +509,59 @@ def _foreign_node(root, store: Path, nid: str) -> tuple[dict | None, str]:
     return None, ""
 
 
-def _move_edges(root, store: Path, out: Moved, kind: str, dependents: str, nodes: dict, foreign: dict) -> None:
+@dataclass
+class Moves:
+    """The edges a promotion or a merge changes, all checked before the first write (:func:`_plan_moves`)."""
+    gone: list[Edge] = field(default_factory=list)
+    new: list[tuple[dict, str]] = field(default_factory=list)   # (the edge, its file)
+
+
+def _plan_moves(root, store: Path, out: Moved, kind: str, dependents: str, nodes: dict) -> Moves:
     """Re-point the incoming edges of the idea to what it became. What waits on it is pointed at an item, or at the
-    idea it was folded into: a spec is active while the work goes on, so it would let the item start at once."""
+    idea it was folded into: a spec is active while the work goes on, so it would let the item start at once.
+    IdeaError, nothing written, when an edge has nowhere to go or would be lost under another of its pair."""
     held = kind in ("WorkItem", TYPE)
     if dependents and (nodes.get(dependents) or {}).get("type") != "WorkItem":
         raise IdeaError(f"--dependents {dependents}: no work item of this store")
-    edges = _edges(store)
-    taken = {(e.src, e.dst) for e in edges if not e.generated and e.type not in graph.PREMISE_EDGES}
+    became = {"from": out.idea, "to": out.target, "type": BECAME}
+    graph.check_edges(store, [became], {out.target: kind})
+    edges, moves = _edges(store), Moves()
     for e in [e for e in edges if e.dst == out.idea and e.type in MOVED and not e.generated]:
         dst = out.target if held or e.type not in WAITS else dependents
         if not dst:
             raise IdeaError(f"{e.src} waits on {out.idea}, and {out.target} is a {kind}: name the item it now waits "
                             "on with --dependents ID")
-        graph.unlink(store, e.src, e.dst, e.type)
-        if e.src == dst or (e.src, dst) in taken:   # linked already: one edge per pair
-            out.edges.append(f"{e.src} -{e.type}-> {out.idea} removed (it is linked to {dst} already)")
+        have = _linked(edges, e.src, dst)
+        if have is not None and not _covers(have, e.type):
+            raise IdeaError(_taken(Edge(e.src, e.type, dst, e.file), have))
+        moves.gone.append(e)
+        if e.src == dst or have is not None:
+            out.edges.append(f"{e.src} -{e.type}-> {out.idea} removed (it is "
+                             + (f"linked to {dst} already)" if have else "what the idea became)"))
             continue
-        taken.add((e.src, dst))
         new = {"from": e.src, "to": dst, "type": e.type, **({"props": e.props} if e.props else {})}
-        graph.append_edges(store, [new], e.file, types={k: v["type"] for k, v in foreign.items() if v.get("type")})
+        moves.new.append((new, e.file))
         out.edges.append(f"{e.src} -{e.type}-> {dst}")
+    have = _linked(edges, out.idea, out.target)
+    if have is not None and have.type in WAITS:
+        moves.gone.append(have)   # it waited on what it became
+    elif have is not None:
+        raise IdeaError(_taken(Edge(out.idea, BECAME, out.target, ""), have))
+    graph.check_edges(store, [e for e, _ in moves.new], {out.target: kind})
     for label, _, e in _elsewhere(root, store, out.idea):
         name = label.split(":", 1)[0]
         dst = out.target if held or e.type not in WAITS else dependents
         out.left.append(f"brain --project {name} item unlink {e.src} {out.idea} && brain --project {name} item link "
                         f"{e.src} {e.type} {dst or 'ID'}")
+    return moves
 
 
-def _became(store: Path, out: Moved, foreign: dict, via: str) -> None:
-    """The idea's ``promoted_to``; a curated edge the pair holds already is refused by the writer, and said."""
-    for e in _edges(store):
-        if (e.src, e.dst) == (out.idea, out.target) and e.type in WAITS and not e.generated:
-            graph.unlink(store, e.src, e.dst, e.type)   # it waited on what it became
+def _became(store: Path, out: Moved, moves: Moves, kind: str, foreign: dict, via: str) -> None:
+    """The edges moved, then the idea's ``promoted_to``."""
+    for e in moves.gone:
+        graph.unlink(store, e.src, e.dst, e.type)
+    for e, file in moves.new:
+        graph.append_edges(store, [e], file, types={out.target: kind})
     graph.link(store, out.idea, BECAME, out.target, via=via, foreign=frozenset(foreign))
 
 
@@ -476,26 +585,28 @@ def promote(root, store: Path, nid: str, *, new: str = "", to: str = "", title: 
     nodes = _nodes(store)
     node = _idea(store, nid, nodes, "promote")
     nid, props = str(node["id"]), _props(node)
+    foreign: dict = {}
+    if new:
+        if not new.startswith("wi-"):
+            raise IdeaError(f"--new {new}: it makes a work item (wi-...); a spec or an experiment is written first, "
+                            "then named with --to")
+        if new in nodes:
+            raise IdeaError(f"{new}: already exists: --to {new}")
+        target, kind = new, "WorkItem"
+    else:
+        target, tnode, foreign = _target(root, store, to, nodes, nid)
+        kind = str(tnode.get("type"))
+        if kind == TYPE:
+            raise IdeaError(f"{target}: an idea: brain idea merge {nid} --into {target}")
+    out = Moved(nid, target)
+    moves = _plan_moves(root, store, out, kind, dependents, nodes)
     with whole(store):
-        made, foreign = None, {}
-        if new:
-            if not new.startswith("wi-"):
-                raise IdeaError(f"--new {new}: it makes a work item (wi-...); a spec or an experiment is written "
-                                "first, then named with --to")
+        if new:   # it refuses before it writes: an id taken by an alias, a title too long
             keep = {k: props[k] for k in (*LINKS, "repo", "repos", "idea") if props.get(k)}
-            made = graph.add_item(store, new, title or str(node.get("title") or ""),
-                                  props={**keep, "created": today or date.today().isoformat()}, today=today or None)
-            target, kind = new, "WorkItem"
-            nodes = {**nodes, new: made}
-        else:
-            target, tnode, foreign = _target(root, store, to, nodes, nid)
-            kind = str(tnode.get("type"))
-            if kind == TYPE:
-                raise IdeaError(f"{target}: an idea: brain idea merge {nid} --into {target}")
-        out = Moved(nid, target, made=made)
-        graph.check_edges(store, [{"from": nid, "to": target, "type": BECAME}], {target: kind})
-        _move_edges(root, store, out, kind, dependents, nodes, foreign)
-        _became(store, out, foreign, "brain idea promote")
+            out.made = graph.add_item(store, new, title or str(node.get("title") or ""),
+                                      props={**keep, "created": today or date.today().isoformat()},
+                                      today=today or None)
+        _became(store, out, moves, kind, foreign, "brain idea promote")
         graph._edit(store, nid, lambda n: n.update(status="promoted"))
     return out
 
@@ -520,9 +631,9 @@ def merge(root, store: Path, nid: str, into: str, *, dependents: str = "", today
         p = n.setdefault("props", {})
         p[key] = f"{p[key]}; {said}" if p.get(key) else said
     out = Moved(nid, target)
+    moves = _plan_moves(root, store, out, kind, dependents, nodes)
     with whole(store):
-        _move_edges(root, store, out, kind, dependents, nodes, {})
-        _became(store, out, {}, "brain idea merge")
+        _became(store, out, moves, kind, {}, "brain idea merge")
         graph._edit(store, target, extend)
         graph._edit(store, nid, lambda n: n.update(status="superseded"))
     return out
@@ -575,8 +686,9 @@ def _put(store: Path, nid: str, status: str, row: dict) -> dict:
 
 # --- reading -------------------------------------------------------------------------------------------------------
 
-def rows(store: Path, project: str = "", keep=None) -> list[dict]:
-    """The ideas of ``store``, by status then id. ``keep``: a hosted project's filter (brain.hosted.Scope.keep)."""
+def rows(store: Path, project: str = "", keep=None, root: Path | None = None) -> list[dict]:
+    """The ideas of ``store``, by status then id. ``keep``: a hosted project's filter (brain.hosted.Scope.keep);
+    ``root``: the registry where a ``thaw_when`` held by another store is looked up."""
     if not supported(store):
         return []
     became: dict[str, list[str]] = {}
@@ -586,7 +698,20 @@ def rows(store: Path, project: str = "", keep=None) -> list[dict]:
     nodes = _nodes(store)
     out = [_row(n, project, became.get(nid, []), nodes) for nid, n in nodes.items()
            if n.get("type") == TYPE and (keep is None or keep(n))]
-    return sorted(out, key=lambda r: (_rank(r["status"]), r["id"]))
+    return sorted(thawed_elsewhere(root, store, out, nodes), key=lambda r: (_rank(r["status"]), r["id"]))
+
+
+def thawed_elsewhere(root: Path | None, store: Path, found: list[dict], nodes: dict) -> list[dict]:
+    """``found``, its put-away ideas marked ``thawed`` when the node they wait for is another store's and is done."""
+    for r in found:
+        thaw = r["deferred"].get("thaw_when") or ""
+        if thaw and thaw not in nodes and not re.match(r"\d{4}-", thaw):
+            r["thawed"] = _done(_foreign_node(root, store, thaw)[0])
+    return found
+
+
+def _done(node: dict | None) -> bool:
+    return str((node or {}).get("status") or "") in ("done", "reached")
 
 
 def _rank(status: str) -> int:
@@ -600,15 +725,14 @@ def _map(props: dict, key: str) -> dict:
 
 def _row(n: dict, project: str, became: list[str], nodes: dict) -> dict:
     p = _props(n)
-    thaw = str(_map(p, "deferred").get("thaw_when") or "")
-    return {"id": str(n["id"]), "title": str(n.get("title") or ""), "status": str(n.get("status") or ""),
+    status = str(n.get("status") or "")
+    why = {k: {x: str(v) for x, v in _map(p, k).items()} if status == k else {} for k in ("deferred", "dropped")}
+    thaw = why["deferred"].get("thaw_when") or ""
+    return {"id": str(n["id"]), "title": str(n.get("title") or ""), "status": status,
             "project": str(p.get("scope") or project), "idea": str(p.get("idea") or ""), "by": str(p.get("by") or ""),
             "source": str(p.get("source") or ""), "created": str(p.get("created") or ""),
             **{k: str(p.get(k) or "") for k in LINKS}, "open": str(p.get("open") or ""), "became": sorted(became),
-            "deferred": {k: str(v) for k, v in _map(p, "deferred").items()},
-            "dropped": {k: str(v) for k, v in _map(p, "dropped").items()},
-            "thawed": bool(thaw and str((nodes.get(thaw) or {}).get("status") or "") in ("done", "reached")),
-            "props": p}
+            **why, "thawed": bool(thaw) and _done(nodes.get(thaw)), "props": p}
 
 
 def due(row: dict, today: str) -> bool:
@@ -692,16 +816,28 @@ def _here(root: Path) -> list[projects.Project]:
 
 
 def stores_at(root: Path) -> list[tuple[str, Path]]:
-    """(project, store) of every store with the layer whose project is registered at ``root``."""
-    out, seen = [], set()
-    for p in _here(root):
-        if hosted.declared(p) is not None:
+    """(project, store) of the stores with the layer whose project is registered at ``root``, those the page may show
+    (:func:`_shown`); no name for an unregistered root, whose folder is named otherwise in each clone."""
+    out, seen, here = [], set(), _here(root)
+    for p in here:
+        if hosted.declared(p) is not None or p is not here[0] and not _shown(root, here[0], p):
             continue
         for s in projects.stores_of(p):
             if s.resolve() not in seen and supported(s):
                 seen.add(s.resolve())
-                out.append((p.name, s))
+                out.append((p.name if p.registered else "", s))
     return out
+
+
+def _shown(root: Path, owner: projects.Project, p: projects.Project) -> bool:
+    """Whether the page, a file of ``owner``, may hold the words of ``p``, another project of its root: never one of
+    the personal sphere, nor one of a stricter class than the page's (``brain --project P ideas`` lists them)."""
+    from . import classes, config, scopes
+    cfg = config.load(root)
+    if scopes.personal(scopes.load(root, cfg), p.name):
+        return False
+    have = _file_class(cfg, _view(owner), owner.name)
+    return classes.RANK.get(classes.floor(cfg, p.name)[0], -1) <= classes.RANK.get(have, -1)
 
 
 def page(root: Path, stores: list[tuple[str, Path]]) -> str:
@@ -733,8 +869,11 @@ def _label(root: Path, store: Path) -> str:
 
 def view(root: Path, stores: list[tuple[str, Path]]) -> Path:
     """Where the page of ``root`` is: beside the board of the first project there, whichever store has ideas."""
-    first = _here(root)[0]
-    return projects.views_dir(first, projects.stores_of(first)[0]) / FILE
+    return _view(_here(root)[0])
+
+
+def _view(owner: projects.Project) -> Path:
+    return projects.views_dir(owner, projects.stores_of(owner)[0]) / FILE
 
 
 def _current(f: Path, text: str) -> bool:
@@ -764,25 +903,27 @@ def stale(root: Path) -> Path | None:
 
 # --- the check -----------------------------------------------------------------------------------------------------
 
-def problems(store: Path) -> tuple[list[str], list[str]]:
-    """(errors, warnings) of the store's ideas: one put away or given up with no reason, one promoted or folded that
-    does not say into what: an error, a warning for an idea born before the layer's version 2 (neither ``created`` nor
-    ``by``); the ideas that do not hold their words or who said them: one warning, counted."""
-    errors, warnings, mute = [], [], []
+def problems(store: Path) -> list[str]:
+    """The warnings on the store's ideas: one put away or given up with no reason (a mapping with its ``why``, or the
+    sentence ``brain item close`` records), one promoted or folded that does not say into what (``promoted_to``, or
+    another node that ``supersedes`` it); then, counted, those without their words or who said them. Warnings only: a
+    store an earlier engine passed is never newly refused."""
+    out, mute = [], []
+    replaced = {e.dst for e in _edges(store) if e.type == "supersedes"} if supported(store) else set()
     for r in rows(store):
-        p, said, verb = r["props"], "", "drop" if r["status"] == "dropped" else "defer"
-        if r["status"] in ("deferred", "dropped"):
-            row = p.get(r["status"])
-            if not isinstance(row, dict) or not str(row.get("why") or "").strip():
-                said = f"{r['status']} with no reason: brain item set {r['id']} status=open, then brain idea {verb}"
-        elif r["status"] in ("promoted", "superseded") and not r["became"]:
-            said = f"{r['status']} with no {BECAME}: brain item link {r['id']} {BECAME} ID"
-        if said:
-            (errors if p.get("created") or p.get("by") else warnings).append(f"{r['id']}: {said}")
+        status = r["status"]
+        if status in AWAY + ("dropped",) and not r[status].get("why", "").strip():
+            out.append(f"{r['id']}: {status} with no reason: brain item set {r['id']} status=open, then brain idea "
+                       + ("drop" if status == "dropped" else "defer"))
+        elif status in ("promoted", "superseded") and not r["became"] and r["id"] not in replaced:
+            schema = graph.load_schema(store).get("edge_types") or []
+            out.append(f"{r['id']}: {status} and nothing says into what: "
+                       + ("" if BECAME in schema else UPGRADE.format(store=store) + ", then ")
+                       + f"brain item link {r['id']} {BECAME} ID")
         if not r["idea"] or not r["by"]:
             mute.append(r["id"])
     if mute:
         more = f" and {len(mute) - 5} more" if len(mute) > 5 else ""
-        warnings.append(f"{len(mute)} idea(s) without their words or who said them (props.idea, props.by): "
-                        + ", ".join(mute[:5]) + more)
-    return errors, warnings
+        out.append(f"{len(mute)} idea(s) without their words or who said them (props.idea, props.by): "
+                   + ", ".join(mute[:5]) + more)
+    return out

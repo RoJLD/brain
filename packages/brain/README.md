@@ -2310,7 +2310,7 @@ What is not yet a work item, a spec or a project is an idea: a node of the proje
   the four ways out. What waited on the idea then waits on what it became, and nothing that something open waits on can be put
   away or given up.
 - **`brain ideas`**: the ideas by status, with their words and their question. `brain sync` writes the page
-  `ideas_graph.md` over every store of the root.
+  `ideas_graph.md` over the stores of the root, without those it would be a looser place for.
 
 ## Technologies
 

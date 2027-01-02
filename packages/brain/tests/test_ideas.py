@@ -159,6 +159,18 @@ def test_an_idea_never_goes_in_a_looser_store(lab, tmp_path, monkeypatch, capsys
     assert brain(*argv) == 0
 
 
+def test_the_class_is_checked_however_the_project_is_named(lab, tmp_path, monkeypatch, capsys):
+    f = tmp_path / "projects.yaml"
+    f.write_text(f.read_text("utf-8").replace("root: shop,", "root: shop, classes: {floor: sealed},")
+                 .replace("shelf: {root: shelf}", "shelf: {root: shelf, classes: {floor: sealed}}"), encoding="utf-8")
+    _floors(tmp_path, monkeypatch, "{}")
+    said = ("idea", "add", "T", "--words", "w", "--by", "Ada")
+    for key in ("scope=attic", "idea=other", "by=Bob", "was=x"):
+        assert "written by the commands themselves" in refused(capsys, lab, *said, "--prop", key)
+    assert "shop is sealed" in refused(capsys, lab, "--project", "shop", *said)
+    assert "shelf is sealed" in refused(capsys, lab, "--project", "shelf", "--store", str(lab), *said)
+
+
 @pytest.mark.skipif(not shutil.which("git"), reason="git not available")
 def test_a_public_repository_takes_no_idea(lab, tmp_path, monkeypatch, capsys):
     for k, v in GIT_ENV.items():
@@ -166,8 +178,31 @@ def test_a_public_repository_takes_no_idea(lab, tmp_path, monkeypatch, capsys):
     git_init(tmp_path / "lab")
     run_git(tmp_path / "lab", "remote", "add", "origin", "https://github.com/ada/lab.git")
     _floors(tmp_path, monkeypatch, '{"public": {"repos": ["ada/lab"]}}')
-    said = refused(capsys, lab, "idea", "add", "T", "--words", "w", "--by", "Ada")
+    words = ("--words", "private words", "--by", "Ada")
+    said = refused(capsys, lab, "idea", "add", "T", *words)
     assert "public repository" in said and "--scope lab" in said
+    assert "public repository" in refused(capsys, lab, "idea", "add", "--from", "wi-mute", *words, "--write")
+    assert "public repository" in refused(capsys, lab, "idea", "add", "--from", "wi-cup", "--write")
+    assert "public repository" in refused(capsys, lab, "--project", "shelf", "--store", str(lab), "idea", "add", "T",
+                                          *words)
+    assert "--scope shop" in refused(capsys, lab, "--project", "shop", "idea", "add", "T", *words)
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git not available")
+@pytest.mark.parametrize("project", ["lab", "shop"])
+def test_the_command_a_public_repository_prints_files_the_idea(lab, tmp_path, monkeypatch, capsys, project):
+    import shlex
+    for k, v in GIT_ENV.items():
+        monkeypatch.setenv(k, v)
+    git_init(tmp_path / "lab")
+    run_git(tmp_path / "lab", "remote", "add", "origin", "https://github.com/ada/lab.git")
+    (tmp_path / "shelf" / "config.json").write_text('{"public": {"repos": ["ada/lab"]}}', encoding="utf-8")
+    monkeypatch.setenv("BRAIN_CONFIG", str(tmp_path / "shelf" / "config.json"))   # shelf is the brain
+    said = refused(capsys, lab, "--project", project, "idea", "add", "T", "--words", "w", "--by", "Ada")
+    argv = shlex.split(said[said.index("brain --project"):])[1:]
+    assert argv[:2] == ["--project", "shelf"] and argv[-2:] == ["--scope", project]
+    assert brain(*argv) == 0
+    assert node(tmp_path / "shelf" / "notes" / "graph", f"idea-{project}-title")["props"]["scope"] == project
 
 
 # --- a hosted project ----------------------------------------------------------------------------------------------
@@ -215,11 +250,44 @@ def test_an_item_becomes_an_idea_and_the_same_item_again(lab, capsys):
     assert (n["type"], n["status"], n["props"]["by"], n["props"]["source"]) == ("Idea", "open", "Ada", "item")
     assert n["props"]["idea"] == before["props"]["idea"] and n["props"]["theme"] == "tea"
     was = n["props"]["was"]
-    assert was["milestone"] == "ms-tea" and was["waits_on"] == ["wi-base"] and was["status"] == "todo"
+    assert was["status"] == "todo" and was["edges"] == [{"type": "part_of", "to": "ms-tea"},
+                                                        {"type": "depends_on", "to": "wi-base"}]
     assert set(was["props"]) == {"stage", "priority", "priority_reason", "size"} and "size" not in n["props"]
     assert not [e for e in edges(lab) if e[0] == "wi-cup"]
     assert brain("idea", "promote", "wi-cup", "--back") == 0
     assert node(lab, "wi-cup") == before and edges(lab) == was_edges
+
+
+def test_back_gives_each_edge_whole_and_none_twice(lab, capsys):
+    graph.append_edges(lab, [{"from": "wi-cup", "to": "wi-mute", "type": "gated_by", "props": {"why": "the kiln"}}])
+    assert brain("idea", "add", "--from", "wi-cup", "--write") == 0
+    graph.link(lab, "wi-cup", "depends_on", "wi-base")
+    graph.link(lab, "wi-doing", "spawns", "wi-cup")
+    assert "unlink it first" in refused(capsys, lab, "idea", "promote", "wi-cup", "--back")
+    graph.unlink(lab, "wi-doing", "wi-cup")
+    assert brain("idea", "promote", "wi-cup", "--back") == 0
+    mine = [(e.type, e.dst, e.props) for e in ideas._edges(lab) if e.src == "wi-cup"]
+    assert sorted(mine) == [("depends_on", "wi-base", {}), ("gated_by", "wi-mute", {"why": "the kiln"}),
+                            ("part_of", "ms-tea", {})]
+
+
+def test_back_reads_what_was_written_by_hand_and_loses_no_wait(lab, capsys):
+    was = {"type": "WorkItem", "status": "todo", "waits_on": ["wi-base"], "gated_by": ["wi-mute"],
+           "milestone": "ms-tea"}
+    graph.add_item(lab, "wi-hand", "By hand", node_type="Idea", status="open", props={"idea": "w", "was": was})
+    graph.link(lab, "wi-hand", "supersedes", "wi-base")
+    assert "would be lost" in refused(capsys, lab, "idea", "promote", "wi-hand", "--back")
+    graph.unlink(lab, "wi-hand", "wi-base")
+    assert brain("idea", "promote", "wi-hand", "--back") == 0
+    assert {("wi-hand", "depends_on", "wi-base"), ("wi-hand", "gated_by", "wi-mute"),
+            ("wi-hand", "part_of", "ms-tea")} <= edges(lab)
+
+
+def test_changed_is_said_of_what_was_written_only(lab, capsys):
+    said = refused(capsys, lab, "idea", "add", "--from", "wi-cup", "wi-doing", "--write")
+    assert "would change wi-cup" in said and "\nchanged" not in said and not said.startswith("changed")
+    assert brain("idea", "add", "--from", "wi-cup", "--write") == 0
+    assert capsys.readouterr().out.startswith("changed wi-cup")
 
 
 def test_from_refuses_work_under_way_and_writes_nothing_of_the_others(lab, capsys):
@@ -304,6 +372,19 @@ def test_promote_over_an_overlaps_a_link_already_there_and_what_it_cannot_take(l
     assert ("wi-cup", "depends_on", nid) not in got
 
 
+def test_what_waits_is_never_hidden_by_another_link_of_the_pair(lab, capsys):
+    one, two = _add("Cafes"), _add("Tea rooms")
+    graph.link(lab, "wi-wait", "depends_on", one)
+    graph.link(lab, "wi-wait", "supersedes", "wi-base")
+    said = refused(capsys, lab, "idea", "promote", one, "--to", "wi-base")
+    assert "would be lost" in said and "brain item unlink wi-wait wi-base" in said
+    graph.link(lab, "wi-wait", "spawns", two)
+    assert "would be lost" in refused(capsys, lab, "idea", "merge", one, "--into", two)
+    graph.unlink(lab, "wi-wait", "wi-base")
+    assert brain("idea", "promote", one, "--to", "wi-base") == 0
+    assert ("wi-wait", "depends_on", "wi-base") in edges(lab)
+
+
 def test_merge_keeps_the_words_and_what_waited_keeps_waiting(lab, capsys):
     one, two = _add("Cafes", "list them"), _add("Places to read", "where is it quiet?")
     graph.link(lab, "wi-wait", "depends_on", one)
@@ -367,10 +448,21 @@ def test_an_idea_is_put_away_or_given_up_with_its_reason(lab, capsys):
     assert not ideas.due(row, "2030-05-31") and ideas.due(row, "2030-06-01")
     graph.set_item(lab, "wi-base", ["status=done"])
     assert ideas.due(next(r for r in ideas.rows(lab) if r["id"] == nid), "2030-01-03")
+    graph.set_item(lab, nid, ["status=open"])   # back to triage: its old reason is no longer its state
+    assert next(r for r in ideas.rows(lab) if r["id"] == nid)["deferred"] == {}
     assert brain("idea", "drop", two, "--why", "too far") == 0
     assert node(lab, two)["props"]["dropped"]["why"] == "too far"
     assert "a WorkItem, not an idea: brain idea add --from wi-base" in refused(capsys, lab, "idea", "drop", "wi-base",
                                                                               "--why", "w")
+
+
+def test_an_idea_that_waits_on_another_stores_node_comes_back(lab, tmp_path, capsys):
+    nid, shelf = _add("Cafes"), tmp_path / "shelf" / "notes" / "graph"
+    assert brain("idea", "defer", nid, "--why", "w", "--thaw-when", "wi-shelf") == 0
+    capsys.readouterr()
+    assert brain("ideas") == 0 and "look at again" not in capsys.readouterr().out
+    graph.set_item(shelf, "wi-shelf", ["status=done"])
+    assert brain("ideas") == 0 and "look at again" in capsys.readouterr().out
 
 
 # --- the queue, the page, the check, the merge ---------------------------------------------------------------------
@@ -383,6 +475,7 @@ def test_only_an_idea_with_a_question_is_in_the_queue(lab, capsys):
     from datetime import date
     rows = queue._prop_entries(queue.load_graph(lab), queue.KINDS, date(2030, 1, 2), queue.owner_patterns("Ada"))
     assert [r["item"] for r in rows] == [asked] and rows[0]["title"] == "which town?"
+    assert rows[0]["since"] == node(lab, asked)["props"]["created"]
 
 
 def test_the_page_covers_the_root_and_goes_stale(lab, tmp_path, capsys):
@@ -401,33 +494,116 @@ def test_the_page_covers_the_root_and_goes_stale(lab, tmp_path, capsys):
     assert ideas.write(other) is None and not (other / "notes" / ideas.FILE).exists()
 
 
-def test_sync_writes_the_page_and_check_refuses_a_decision_without_its_reason(lab, tmp_path, capsys):
+def test_the_page_never_holds_the_words_of_a_closer_project(tmp_path, monkeypatch, capsys):
+    """Three projects at one root, a store each: the page is a committed file of the first."""
+    root = tmp_path / "lab"
+    _store(root)
+    for name in ("diary", "safe", "till"):
+        shutil.copytree(root / "notes", root / name)
+    (tmp_path / "projects.yaml").write_text(
+        "lab: {root: lab}\n" + "".join(
+            f"{n}: {{root: lab, stores: [{n}/graph], journal: {n}/journal.md, decisions: [{n}/decisions.md]{more}}}\n"
+            for n, more in (("diary", ", parent: personal"), ("safe", ", classes: {floor: sealed}"), ("till", ""))),
+        encoding="utf-8")
+    (tmp_path / "scopes.yaml").write_text("scopes: {personal: {type: sphere}}\n", encoding="utf-8")
+    _floors(tmp_path, monkeypatch, "{}")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "projects.yaml"))
+    monkeypatch.chdir(root)
+    for name in ("lab", "diary", "safe", "till"):
+        store = root / ("notes" if name == "lab" else name) / "graph"
+        ideas.add(store, name, "Cafes", words=f"words of {name}", by="Ada")
+    assert [p for p, _ in ideas.stores_at(root)] == ["lab", "till"]
+    ideas.write(root)
+    text = (root / "notes" / ideas.FILE).read_text("utf-8")
+    assert "words of lab" in text and "words of till" in text
+    assert "words of diary" not in text and "words of safe" not in text and "diary" not in text
+
+
+def test_the_page_is_the_same_in_a_clone_of_another_name(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_PROJECTS", str(tmp_path / "projects.yaml"))
+    (tmp_path / "projects.yaml").write_text("{}\n", encoding="utf-8")
+    ideas.add(_store(tmp_path / "one"), "one", "Cafes", words="w", by="Ada")
+    ideas.write(tmp_path / "one")
+    shutil.copytree(tmp_path / "one", tmp_path / "two")
+    assert ideas.stale(tmp_path / "two") is None
+
+
+def test_sync_writes_the_page_and_check_warns_of_a_decision_without_its_reason(lab, tmp_path, capsys):
+    (lab / "nodes" / "work.yaml").write_text("- {id: wi-base, type: WorkItem, status: todo, title: Base}\n", "utf-8")
+    (lab / "edges" / "work.yaml").write_text("", "utf-8")
     nid = _add("Cafes")
     assert brain("sync") == 0
     page = tmp_path / "lab" / "notes" / ideas.FILE
     assert nid in page.read_text("utf-8")
     capsys.readouterr()
-    brain("check")
+    assert brain("check") == 0
     assert "ideas_graph.md" not in capsys.readouterr().out
     graph.set_item(lab, nid, ["status=deferred"])
-    assert brain("check") == 1
+    assert brain("check") == 0   # an engine upgrade never newly refuses what passed
     out = capsys.readouterr().out
-    assert f"error: {nid}: deferred with no reason" in out and "ideas_graph.md" in out
+    assert f"warning: {nid}: deferred with no reason" in out and "ideas_graph.md" in out
 
 
-def test_the_check_is_lenient_with_ideas_older_than_the_commands(lab):
-    graph.add_item(lab, "idea-old", "Old", node_type="Idea", status="promoted")
-    graph.add_item(lab, "idea-new", "New", node_type="Idea", status="promoted", props={"idea": "x", "by": "Ada"})
-    errors, warnings = ideas.problems(lab)
-    assert [e.split(":")[0] for e in errors] == ["idea-new"]
-    assert warnings[0].startswith("idea-old: promoted with no promoted_to")
-    assert warnings[1].startswith("1 idea(s) without")
+def test_the_check_reads_the_reasons_the_older_commands_wrote(lab):
+    def idea(nid, status, **props):
+        graph.add_item(lab, nid, nid, node_type="Idea", status=status, props={"idea": "w", "by": "Ada", **props})
+    idea("idea-closed", "open")
+    graph.close_item(lab, "idea-closed", "", status="dropped", evidence=["too far"])
+    assert isinstance(node(lab, "idea-closed")["props"]["dropped"], str)
+    idea("idea-folded", "superseded")
+    graph.link(lab, "wi-base", "supersedes", "idea-folded")
+    assert ideas.problems(lab) == []
+    idea("idea-bare", "dropped")
+    idea("idea-lost", "promoted")
+    graph.add_item(lab, "idea-mute", "Mute", node_type="Idea", status="open")
+    said = ideas.problems(lab)
+    assert [s.split(":")[0] for s in said[:2]] == ["idea-lost", "idea-bare"]
+    assert said[2].startswith("1 idea(s) without") and len(said) == 3
 
 
 @pytest.mark.parametrize("ours, theirs, wins", [("active", "promoted", "theirs"), ("dropped", "deferred", "ours"),
                                                 ("active", "deferred", ""), ("promoted", "dropped", "")])
 def test_a_status_moved_on_two_branches_merges_by_its_order(ours, theirs, wins):
-    assert mergedriver.status_winner({"status": "open"}, {"status": ours}, {"status": theirs}) == wins
+    def won(kind: str) -> str:
+        return mergedriver.status_winner(*({"type": kind, "status": s} for s in ("open", ours, theirs)))
+    assert won("Idea") == wins
+    assert won("Spec") == ""   # its words are an idea's too, their order is not
+
+
+def test_an_error_midway_undoes_this_commands_writes_alone(lab, monkeypatch):
+    nid = _add("Cafes")
+    before = files(lab)
+    graph_link = graph.link
+
+    def another_session_then_an_error(store, *a, **k):
+        with (store / "nodes" / "notes.yaml").open("w", encoding="utf-8") as f:
+            f.write("- {id: wi-theirs, type: WorkItem, status: todo, title: Theirs}\n")
+        raise OSError("the disk is full")
+    monkeypatch.setattr(graph, "link", another_session_then_an_error)
+    with pytest.raises(OSError):
+        ideas.promote(None, lab, nid, new="wi-cafes")
+    assert "wi-theirs" in graph.node_index(lab) and "wi-cafes" not in graph.node_index(lab)
+    (lab / "nodes" / "notes.yaml").unlink()
+    assert files(lab) == before
+
+    def the_same_file(store, *a, **k):
+        with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
+            f.write("- {id: wi-theirs, type: WorkItem, status: todo, title: Theirs}\n")
+        raise OSError("the disk is full")
+    monkeypatch.setattr(graph, "link", the_same_file)
+    with pytest.raises(ideas.IdeaError, match="nodes/work.yaml"):
+        ideas.promote(None, lab, nid, new="wi-cafes")
+    assert "wi-theirs" in graph.node_index(lab)
+    monkeypatch.setattr(graph, "link", graph_link)
+
+
+def test_a_refused_command_writes_nothing_even_for_a_moment(lab, monkeypatch, capsys):
+    nid = _add("Cafes")
+    graph.link(lab, "wi-wait", "depends_on", nid)
+    wrote = []
+    real = graph._write_checked
+    monkeypatch.setattr(graph, "_write_checked", lambda *a, **k: (wrote.append(a[0]), real(*a, **k)))
+    assert brain("idea", "promote", nid, "--to", "spec-tea") == 1 and wrote == []
 
 
 def test_a_write_cut_midway_leaves_every_file_as_it_was(lab, monkeypatch):

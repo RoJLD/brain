@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .. import graph, ideas
+from .. import graph, hosted, ideas, projects
 from ._common import _kv, _plan_scope, _project
 
 ORDER = 23   # its place in brain --help's list of commands (brain.commands)
@@ -19,7 +19,8 @@ USAGE = """\
                  one of a stricter class; a public repository's store is refused (docs/ideas.md)
   brain idea add --from ID... [--by B] [--words W] [--write]   work items that are ideas change type in place: a plan,
                  then --write; what an idea does not have (its priority, size, milestone, what it waited on) is kept
-                 in props.was; refused for one doing, claimed, in a wave, with a PR, or that something open waits on
+                 in props.was; refused in a public repository, and for one doing, claimed, in a wave, with a PR, or that
+                 something open waits on
   brain idea promote ID (--new wi-ID [--title T] | --to ID) [--dependents ID]   it became a work item made here, or a
                  node that exists (an item, a spec, an experiment, another store's too); what waited on the idea now
                  waits on the item (--dependents: the item, when the idea became a spec)
@@ -31,9 +32,26 @@ USAGE = """\
 
 
 def _at(args, root: Path):
-    """(the store the project's ideas live in, the project they are named after, its root, a hosted slice's filter)."""
+    """(the store the project's ideas live in, the project they are named after, the slice: its host, its filter)."""
     sc = _plan_scope(args, root)
-    return sc.store, sc.project or _project(args, root).name, sc.root or root, sc
+    return sc.store, sc.project or _project(args, root).name, sc
+
+
+def _misplaced(args, root: Path, store: Path, project: str, sc, scope: str = "") -> None:
+    """IdeaError when the store may not take the idea (brain.ideas.misplaced): read from the store itself, which
+    --store may name in another project's repository."""
+    owner, other = sc.owner or project, False
+    if getattr(args, "store", None) and not sc.host:
+        reg = projects.load(root)
+        mine = projects.stores_of(_project(args, root))
+        if store.resolve() not in {s.resolve() for s in mine}:
+            other = True
+            owner = next((p.name for p in reg.values() if hosted.declared(p) is None
+                          and store.resolve() in {s.resolve() for s in projects.stores_of(p)}), "")
+    refused = ideas.misplaced(store, owner, scope or (project if sc.host or other else ""), name=project,
+                              host=bool(sc.host) and not scope)
+    if refused:
+        raise ideas.IdeaError(refused)
 
 
 def _mine(sc, store: Path, nid: str) -> None:
@@ -46,9 +64,9 @@ def _mine(sc, store: Path, nid: str) -> None:
 
 def cmd_idea(args, root: Path) -> int:
     try:
-        store, project, at, sc = _at(args, root)
+        store, project, sc = _at(args, root)
         if args.idea_cmd == "add":
-            return _from(args, root, store, project, sc) if args.frm else _add(args, root, store, project, at, sc)
+            return _from(args, root, store, project, sc) if args.frm else _add(args, root, store, project, sc)
         _mine(sc, store, args.id)
         return {"promote": _promote, "merge": _merge, "defer": _defer, "drop": _drop}[args.idea_cmd](args, root, store)
     except graph.GraphError as exc:
@@ -56,15 +74,13 @@ def cmd_idea(args, root: Path) -> int:
         return 1
 
 
-def _add(args, root: Path, store: Path, project: str, at: Path, sc) -> int:
+def _add(args, root: Path, store: Path, project: str, sc) -> int:
     if not args.title or args.write:
         print("brain: brain idea add \"TITLE\" --words W --by B, or --from ID... [--write]", file=sys.stderr)
         return 2
     ideas.ready(store)
     scope = ideas.scoped(root, args.scope, sc.owner) if args.scope else ""
-    refused = ideas.misplaced(at, store, sc.owner or project, scope)
-    if refused:
-        raise ideas.IdeaError(refused)
+    _misplaced(args, root, store, project, sc, scope)
     props = {**_kv(args.prop), **{k: v for k in ideas.LINKS if (v := getattr(args, k))}}
     node = ideas.add(store, scope or project, args.title, words=args.words or "", by=args.by or "",
                      source=args.source, scope=scope, props=props, where=sc.where, slug=args.slug or "")
@@ -86,23 +102,25 @@ def _from(args, root: Path, store: Path, project: str, sc) -> int:
         print("brain: --from takes the items' own titles and place: without TITLE nor --scope", file=sys.stderr)
         return 2
     ideas.ready(store)
+    _misplaced(args, root, store, project, sc)
     ids = [graph.canonical(store, i) for i in args.frm]
     changes = ideas.plan_from(root, store, ids, by=args.by or "", words=args.words or "",
                               claimed=_claimed(root, store, sc, ids), keep=sc.keep)
+    refused = [c for c in changes if c.refused]
+    if args.write and not refused:
+        ideas.apply_from(store, changes)
     for c in changes:
         if c.refused:
             print(f"refused {c.nid}: {'; '.join(c.refused)}")
             continue
         was, p = c.node["props"]["was"], c.node["props"]
-        kept = [*was.get("props", {}), *(k for k in ("milestone", "waits_on", "gated_by") if k in was)]
-        print(f"{'changed' if args.write else 'would change'} {c.nid}: an open idea of {p['by']}; kept in was: "
-              + (", ".join(kept) or "its status"))
-    refused = [c for c in changes if c.refused]
+        kept = [*was.get("props", {}), *(f"{e['type']} {e['to']}" for e in was.get("edges", []))]
+        done = "changed" if args.write and not refused else "would change"
+        print(f"{done} {c.nid}: an open idea of {p['by']}; kept in was: " + (", ".join(kept) or "its status"))
     if refused:
         print(f"brain: {len(refused)} item(s) refused: nothing written", file=sys.stderr)
         return 1
     if args.write:
-        ideas.apply_from(store, changes)
         print("then brain sync and brain check")
     else:
         print("nothing written: --write applies it")

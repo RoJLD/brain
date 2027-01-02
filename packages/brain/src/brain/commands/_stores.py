@@ -81,18 +81,14 @@ def _write_tech_view(project: projects.Project, root: Path, store: Path) -> None
             print(f"view: {view} written")
 
 
-def _ideas_checks(root: Path, store: Path, stale: views.Stale) -> int:
-    """brain check on the ideas (brain.ideas): 1 on one put away or given up with no reason, or promoted into nothing;
-    the page of the root, when stale, joins ``stale``."""
-    errors, warnings = ideas.problems(store)
-    for line in errors:
-        print(f"error: {line}")
-    for line in warnings:
+def _ideas_checks(root: Path, store: Path, stale: views.Stale) -> None:
+    """brain check on the ideas (brain.ideas): a warning for one put away or given up with no reason, or promoted into
+    nothing; the page of the root, when stale, joins ``stale``."""
+    for line in ideas.problems(store):
         print(f"warning: {line}")
     page = ideas.stale(root)
     if page is not None:
         stale.add(_store_label(root, page), "brain sync (or brain ideas --write)")
-    return 1 if errors else 0
 
 
 def _write_ideas_view(root: Path) -> None:
@@ -251,7 +247,7 @@ def _store_checks(project: projects.Project, root: Path, store: Path, stale: vie
         print(line)
     rc = _plan_checks(project, root, store, stale)
     rc = _task_checks(project, root, store) or rc
-    rc = _ideas_checks(root, store, stale) or rc
+    _ideas_checks(root, store, stale)
     for line in _module_warnings(project, root, store, stale):   # every open item has its module (wi-brain-module-map)
         print(f"warning: {line}")
     _tech_warnings(project, root, store, stale)   # the technology rings (wi-brain-tech-graph)

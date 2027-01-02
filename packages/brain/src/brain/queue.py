@@ -355,6 +355,7 @@ def _prop_entries(g: Graph, kinds, today: date, owner: Owner) -> list[dict]:
         if not g.is_open(nid):
             continue
         props = n.get("props") or {}
+        filed = props.get("created") if n.get("type") == "Idea" else ""   # brain idea add's day
         for prop in _IDEA_PROPS if n.get("type") == "Idea" else _PROPS:
             value = " ".join(str(props.get(prop) or "").split())
             kind = _prop_kind(prop, value, owner, cats) if value else ""
@@ -367,7 +368,7 @@ def _prop_entries(g: Graph, kinds, today: date, owner: Owner) -> list[dict]:
             if prop == "owner":
                 how = f"do it, then the model closes it: brain item close {nid}"
             attached = [nid, *g.by_spec.get(nid, ())]  # a spec's open question waits on the items it specifies
-            out.append(_entry(kind, f"prop:{prop}", f"{nid}:{prop}", text, since=_date_in(value, props.get("idea")),
+            out.append(_entry(kind, f"prop:{prop}", f"{nid}:{prop}", text, since=_date_in(value, props.get("idea"), filed),
                               today=today, g=g, attached=attached, item=nid, category=category if kind == "action"
                               else "", how=how))
     return out
