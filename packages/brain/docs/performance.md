@@ -319,10 +319,12 @@ The private ids a public repo refuses are read from the stores' files at each co
 would catch what a forged one hides. What else is left of a commit is gitleaks (1 s, 11 to 16 s loaded) and the guard's
 own git runs. The archive guard still read every session file of the desktop app (3.6 s for 234 files, loaded).
 
-Since then (`wi-brain-session-index-connector-configs`) a session file's connectors' settings, about 97 % of it, are cut
-out before it is parsed (`brain.sessions.read_app`). On 234 invented files of 130 MB in the app's layout, on a Linux
-container: 1.1 s, then 0.1 s. Not measured yet on a machine with the app. A file laid out otherwise, or that does not
-parse once cut, is parsed whole as before.
+Since then (`wi-brain-session-index-connector-configs`) the index of those files no longer parses their connectors'
+settings, 94 % of their bytes (`brain.sessions.read_app`): it parses what comes before and after them, and the whole
+file when it cannot tell for sure. The file of the session to archive is still parsed whole. On an invented file of
+330 KB in the app's layout (one line), on Linux: 2.1 ms, then 0.8 to 1.4 ms; 2.6 ms when no key it reads follows the
+settings. Not measured yet on real files. `brain.governor`, `brain.tidy` and `brain.lotcheck` read these files by
+themselves and still parse them whole.
 
 ## Measured (2026-12-25): what `brain queue` opens
 

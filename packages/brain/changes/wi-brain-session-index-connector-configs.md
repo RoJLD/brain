@@ -1,5 +1,6 @@
 section: Changes
 
-- The archive and Remote Control guards, `brain queue` and the other readers of the desktop app's session files no
-  longer parse the connectors' settings, nearly all of each file: they are cut out first, and what is left must still
-  parse, else the whole file is read as before (docs/performance.md; `wi-brain-session-index-connector-configs`).
+- The index of the desktop app's sessions (the archive and Remote Control guards, `brain queue`, `brain sessions`) no
+  longer parses the connectors' settings of each session file, nearly all of it. A file cut short is still reported as
+  unread; damage inside those settings, or between them and the next key read, no longer is. The file of the session
+  to archive is still parsed whole (docs/performance.md; `wi-brain-session-index-connector-configs`).
