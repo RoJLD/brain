@@ -1,5 +1,5 @@
 """The Settings tab's Rules and Requests views (wi-brain-tui-permissions): the permission rules in force with the level that
-sets each, and the requests that wait for one, as ``brain permissions show`` and ``brain permissions requests`` compute them
+sets each, and the requests that wait for one, as ``brain permissions`` and ``brain permissions --requests`` compute them
 (brain.permissions), never decided again here. Read-only: a rule is granted by ``brain permissions``."""
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ BOARDS = (
                  "wins over ask, ask over allow), the level and the scope that set it, the rule, why. C adds the file, who, "
                  "when, how long and the rules that shadow an allow. Nothing is granted here.",
          "from": "permissions.yaml and the engine's base list (brain.permissions.show)",
-         "read": "at each probe, while this view is shown", "detail": "brain permissions show [--project P]"},
+         "read": "at each probe, while this view is shown", "detail": "brain permissions [--project P]"},
         "No permission rule in {scope}", "Why", extra=("File", "By", "Date", "Duration", "Shadowed by"),
         filters={"effect": (boards.ALL, "deny", "ask", "allow"), "level": (boards.ALL,)}, opened=("level",),
         sort_columns={"Effect": "effect", "Level": "level", "Rule": "rule", "Date": "date"},
@@ -83,7 +83,7 @@ BOARDS = (
         {"what": "Every permission asked for: pending, granted or expired, what it unblocks, its age, its scope, the items "
                  "that wait, why. Enter: the denied call, the narrow rules proposed, the sessions that asked, how to grant it.",
          "from": "brain.permissions.requests: the queue's permission entries and the granted rules' provenance",
-         "read": "at each probe, while this view is shown", "detail": "brain permissions requests"},
+         "read": "at each probe, while this view is shown", "detail": "brain permissions --requests"},
         "No permission request in {scope}", "Reason", extra=("Milestones", "Sessions", "Duration", "Id"),
         filters={"status": (boards.ALL, "pending", "granted", "expired")},
         sort_columns={"Unblocks": "unblocks", "Age": "age", "Status": "status", "Project": "project"},

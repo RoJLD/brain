@@ -14,7 +14,7 @@ the Textual app, the text view and the JSON alike (`brain.boards`). Zero token, 
 | Projects (`P`) | `tree`, `links`, `portfolio` | the projects as a tree, the links between two projects with the edges behind each, the stage, gates and records of each | `brain scopes`, `brain workspace` |
 | Health (`8`) | `tests` | the test modules, what each covers, the features without a test | `brain tests` |
 | Resources (`9`) | `day` | the machine's CPU and memory over the day, its peaks and what ran then | `brain perf machine` |
-| Settings (`,`) | `rules`, `requests` | the permission rules in force and where each comes from; the requests | `brain permissions show` |
+| Settings (`,`) | `rules`, `requests` | the permission rules in force and where each comes from; the requests | `brain permissions` |
 
 `v` goes to a tab's next view. Each view prints with `brain tui --once --tab T --view V [--axis A]`, and with `--json` its
 data; `--json` alone leaves the boards out, `--json --boards` reads them all.

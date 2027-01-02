@@ -11,7 +11,7 @@ from .. import board_learn, status
 from ._common import _print_json, _project
 
 ORDER = 531   # its place in brain --help's list of commands (brain.commands), after coverage
-USAGE_ORDER = 190
+USAGE_ORDER = 195
 USAGE = """\
   brain tests [--project P] [--untested] [--json]
                         the tests of the project's graph: by category (read from each module's path), cases, how many
