@@ -28,7 +28,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import cockpit, config, paths, projects
+from . import cockpit, config, icons, paths, projects, terminals
+from .cockpitwords import t
 
 PAGES = ("cockpit", "identity", "brain", "modules", "permissions", "schedules", "setup")
 PAGE_LABELS = {"cockpit": {"en": "Cockpit", "fr": "Cockpit"}, "identity": {"en": "Identity", "fr": "Identité"},
@@ -87,6 +88,17 @@ def cockpit_settings(state: dict | None = None, themes: tuple = (), running: dic
                 default=_seconds(cockpit.REFRESH_S)),
         Setting("cockpit", "probe", _seconds(_number(got.get("probe"), cockpit.PROBE_S)), f"{where}.probe",
                 f"{HERE}; brain tui --probe for one launch", "duration", default=_seconds(cockpit.PROBE_S)),
+        Setting("cockpit", "terminal", got.get("terminal") or "auto", f"{where}.terminal",
+                f"{HERE}: {', '.join(terminals.NAMED)}, or a command with {{cwd}} and {{command}}", "text", default="auto"),
+        Setting("cockpit", "icons", got.get("icons") or "auto", f"{where}.icons",
+                f"{HERE}: glyphs, words, or auto (words where the terminal does not draw the glyphs)", "choice",
+                icons.CHOICES, "auto"),
+        Setting("cockpit", "typing", got.get("typing") or "off", f"{where}.typing",
+                f"{HERE}: on, your keys reach a command run in the cockpit's terminal (brain[terminal])", "choice",
+                cockpit.TYPING, "off"),
+        *(Setting("cockpit", f"favourites.{i}", (got.get("favourites") or {}).get(str(i)) or "", f"{where}.favourites.{i}",
+                  f"{HERE}; {key} shows it", "choice", tuple(themes))
+          for i, key in enumerate(("F6", "F7", "F8"), 1)),
         Setting("cockpit", "scope", state.get("scope") or "(the folder's project)", f"{cockpit.state_path()} scope",
                 "p, the project selector: the next start shows the last one"),
     ]
@@ -106,7 +118,7 @@ def _titles(titles: dict, where: str) -> list[Setting]:
     """Each panel's free title, else its own (the queue's: the owner's name, in the language)."""
     out = []
     for name in (*cockpit.PANELS, *cockpit.FRAMES):
-        default = cockpit.queue_title() if name == "queue" else cockpit.TITLES[name]
+        default = cockpit.queue_title() if name == "queue" else t(cockpit.TITLES[name])
         out.append(Setting("cockpit", f"titles.{name}", titles.get(name) or default, f"{where}.titles.{name}", HERE,
                            "text", default=default))
     return out
@@ -128,10 +140,13 @@ def parse(key: str, text: str, choices: tuple = ()) -> object:
         if seconds < REFRESH_MIN or seconds > cockpit.INTERVAL_MAX:
             raise ValueError(f"{text!r}: between {_seconds(REFRESH_MIN)} and {_seconds(cockpit.INTERVAL_MAX)}")
         return seconds
-    allowed = {"tz": cockpit.TZS, "lang": cockpit.LANGS}.get(key, choices if key == "theme" else ())
+    if key == "terminal":
+        return terminals.check(text)
+    theme = key == "theme" or key.startswith("favourites.")
+    allowed = {"tz": cockpit.TZS, "lang": cockpit.LANGS, "icons": icons.CHOICES, "typing": cockpit.TYPING}.get(key, choices if theme else ())
     if allowed and text not in allowed:
         raise ValueError(f"{text!r}: one of {', '.join(allowed)}")
-    if key in ("theme", "tz", "lang") or key.startswith("titles."):
+    if theme or key in ("tz", "lang", "icons", "typing") or key.startswith("titles."):
         if key.startswith("titles.") and key.split(".", 1)[1] not in (*cockpit.PANELS, *cockpit.FRAMES):
             raise ValueError(f"{key}: no such panel")
         return text
@@ -141,17 +156,17 @@ def parse(key: str, text: str, choices: tuple = ()) -> object:
 def edited(settings: dict, key: str, value) -> dict:
     """``settings`` (tui.json's) with ``key`` set to ``value`` (:func:`parse`'s), or removed when it is None."""
     out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in settings.items()}
-    if key.startswith("titles."):
-        titles = out.get("titles") or {}
-        name = key.split(".", 1)[1]
+    if "." in key:   # titles.<panel>, favourites.<n>
+        group, name = key.split(".", 1)
+        named = out.get(group) or {}
         if value is None:
-            titles.pop(name, None)
+            named.pop(name, None)
         else:
-            titles[name] = value
-        if titles:
-            out["titles"] = titles
+            named[name] = value
+        if named:
+            out[group] = named
         else:
-            out.pop("titles", None)
+            out.pop(group, None)
     elif value is None:
         out.pop(key, None)
     else:

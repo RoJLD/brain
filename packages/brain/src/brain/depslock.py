@@ -9,8 +9,8 @@ refuses a file whose hash is not in the lock, and a package the lock does not na
 - ``base``: the engine's dependencies (both distributions' ``dependencies``, the engine's own distributions aside)
   and their build backend (``build-system.requires``: the engine is built with ``--no-build-isolation``, so pip
   fetches no unhashed setuptools);
-- one per extra of ``packages/brain/pyproject.toml`` (``tui``, ``lint``): ``base`` and that extra;
-- ``ci``: what the CI installs, ``base``, the ``tui`` and ``test`` extras, research-graph's ``test`` extra and the CI's
+- one per extra of ``packages/brain/pyproject.toml`` (``tui``, ``terminal``, ``lint``): ``base`` and that extra;
+- ``ci``: what the CI installs, ``base``, the ``tui``, ``terminal`` and ``test`` extras, research-graph's ``test`` extra and the CI's
   tools (:data:`CI_TOOLS`).
 
 Each ``<group>.in`` beside it is the group's input, generated from the pyproject files with ``locks/bounds.txt`` (the
@@ -44,7 +44,7 @@ WORKFLOWS = ".github/workflows"
 ENGINE_DISTS = ("brain", "research-graph")
 CI_TOOLS = ("ruff",)                    # installed by the CI beyond the extras
 OWN_PATHS = (".", "packages/brain")     # this checkout's distributions, the only --no-deps targets a workflow names
-GROUPS = ("base", "tui", "lint", "ci")
+GROUPS = ("base", "tui", "terminal", "lint", "ci")
 LOCKED_SINCE = (0, 9, 0)                # the first release whose tag carries its lock
 RAW = "https://raw.githubusercontent.com/{repo}/{ref}/" + LOCKS + "/{group}.txt"
 TIMEOUT_S = 10
@@ -99,7 +99,7 @@ def inputs(root: Path) -> dict[str, list[str]]:
     for extra, reqs in extras.items():
         if extra != "test":
             out[extra] = [*base, *reqs]
-    out["ci"] = [*base, *extras.get("tui", []), *extras.get("test", []),
+    out["ci"] = [*base, *extras.get("tui", []), *extras.get("terminal", []), *extras.get("test", []),
                  *graph["project"].get("optional-dependencies", {}).get("test", []), *CI_TOOLS]
     return {g: sorted({r.strip() for r in reqs if not _own(r)}, key=lambda r: (norm(_NAME.match(r).group(1)), r))
             for g, reqs in out.items()}

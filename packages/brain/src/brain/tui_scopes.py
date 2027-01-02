@@ -16,11 +16,11 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.content import Content
-from textual.screen import ModalScreen
 from textual.widgets import Input, Label, Select, Static, Tree
 
 from . import agenda, boards, cockpit, cockpitroots, scopepick, scopes
 from .tui_boards import BoardTree
+from .tui_words import Dialog
 
 BRAIN = "brain:"   # the selector's answer for another brain: its path after it
 
@@ -38,7 +38,7 @@ class ScopeTree(BoardTree):
         self.screen.choose(event.node.data or {})
 
 
-class ScopeScreen(ModalScreen):
+class ScopeScreen(Dialog):
     """The scope tree; the node chosen is the answer (None: nothing changes)."""
     BINDINGS = [Binding("escape", "close", "Close")]
     CSS = """

@@ -134,11 +134,12 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import (__version__, agenda, agendatab, alerts, audit, boards, chain, cockpitroots, config, decisions, defaults, digest, forecast,
-               panelquery, paths, perf, plan,
+from . import (__version__, agenda, agendatab, alerts, audit, boards, chain, cockpitroots, cockpitthemes, config, decisions,
+               defaults, digest, forecast, icons, panelquery, paths, perf, plan,
                graphtab, planbands, planpath, planviews, plugin_panels, projects, queue, quiet, ranking, resume, review,
-               scopes, sessions, stateio, status, transcript, typologies, usage)
+               scopes, sessions, stateio, status, terminals, transcript, typologies, usage)
 from .cockpit_probes import Probing
+from .cockpitwords import help_of, t
 
 PANELS = ("sessions", "queue", "alerts", "milestones", "frontier", "audit", "health", "digest")
 # a frame drawn from another panel's data, not a read of its own: the health tab's fourth (exec) and its Impact view
@@ -1220,16 +1221,16 @@ def probe_wait(progress: dict | None, seconds: float | None = None, paused: bool
     paused, or due in ``seconds`` (None: at the next tick)."""
     if progress:
         n = f" {progress['n']}/{progress['total']}" if progress.get("n") else ""
-        return f"probing: {progress['what']}{n}"
+        return t("probing: {what}", what=f"{progress['what']}{n}")
     if paused:
-        return "not probed yet: paused (space resumes, r probes now)"
+        return t("not probed yet: paused (space resumes, r probes now)")
     if seconds is None or seconds < 1:
-        return "not probed yet: the probe starts at the next tick"
-    return f"not probed yet: probe in {span(seconds)} (r for now)"
+        return t("not probed yet: the probe starts at the next tick")
+    return t("not probed yet: probe in {span} (r for now)", span=span(seconds))
 
 
 def _scope_text(scope: str) -> str:
-    return "every project" if scope == ALL else scope
+    return t("every project") if scope == ALL else scope
 
 
 def why_empty(name: str, snap: dict, view: dict | None = None, search: str = "", wait: str = "") -> str:
@@ -1248,8 +1249,8 @@ def why_empty(name: str, snap: dict, view: dict | None = None, search: str = "",
 def _why_no_panel(name: str, snap: dict, wait: str) -> str:
     error = (snap.get("errors") or {}).get(name)
     if error:
-        return f"read failed: {error['error']}"
-    return (wait or "not probed yet") if name in PROBE_PANELS + GRAPHS_READ else "not read yet"
+        return t("read failed: {error}", error=error["error"])
+    return (wait or t("not probed yet")) if name in PROBE_PANELS + GRAPHS_READ else t("not read yet")
 
 
 def _why_hidden(name: str, every: list[dict], view: dict | None, search: str) -> str:
@@ -1257,20 +1258,21 @@ def _why_hidden(name: str, every: list[dict], view: dict | None, search: str) ->
     v = view_of(name, view) if view is not None and name in SORTS else None
     q = panelquery.parse(name, search)
     hides = [f"{f} {v[f]}" for f in FILTERS[name] if v[f] != ALL and f not in q.fields()] if v else []
-    keys = ["f changes the filters"] if hides else []
+    keys = [t("f changes the filters")] if hides else []
     if search.strip():
-        hides.append(f"search '{' '.join(panelquery.hiding(name, every, q, haystack))}'")
-        keys.append("Escape clears the search")
-    return f"{'; '.join([*q.problems, ''])}{len(every)} hidden by {', '.join(hides)}: {', '.join(keys)}"
+        hides.append(t("search '{words}'", words=" ".join(panelquery.hiding(name, every, q, haystack))))
+        keys.append(t("Escape clears the search"))
+    return "; ".join([*q.problems, ""]) + t("{n} hidden by {hides}: {keys}", n=len(every), hides=", ".join(hides),
+                                             keys=", ".join(keys))
 
 
 def _why_nothing(name: str, panel: dict, snap: dict) -> str:
     """No row at all: nothing in the scope, and the projects of the scope this machine lacks."""
     missing = [p for p in snap.get("projects") or [] if not p.get("found", True)]
     notes = agendatab.notes(panel) if name == "agenda" else boards.notes(panel) if name in BOARDS else []
-    text = "; ".join(notes) or NOTHING[name].format(owner=config.name_of(), scope=_scope_text(snap.get("scope", "")),
+    text = "; ".join(notes) or t(NOTHING[name]).format(owner=config.name_of(), scope=_scope_text(snap.get("scope", "")),
                                 hours=panel.get("hours", HOURS))
-    return text + "".join(f"; {p['name']} is not on this machine ({p['root']})" for p in missing)
+    return text + "".join("; " + t("{name} is not on this machine ({root})", name=p["name"], root=p["root"]) for p in missing)
 
 
 def scope_choices(choices: dict, due: dict | None = None, uncounted: int = 0,
@@ -1285,8 +1287,8 @@ def scope_choices(choices: dict, due: dict | None = None, uncounted: int = 0,
         found = p is not None and Path(p.root).is_dir()
         missing += found and name not in due
         said = agendatab.label(name, due.get(name), more=name in short)
-        rows.append((said if found else f"{name} (not on this machine)", name, found))
-    every = "global: every project"   # its name alone until each project was tried
+        rows.append((said if found else t("{name} (not on this machine)", name=name), name, found))
+    every = t("global: every project")   # its name alone until each project was tried
     if missing <= uncounted:
         every = agendatab.label(every, sum(due.get(name) or 0 for _, name, found in rows if found),
                                 more=missing > 0 or any(found and name in short for _, name, found in rows))
@@ -1506,17 +1508,18 @@ HELP = {
 def help_lines(name: str) -> list[str]:
     """A panel's help: what it shows, where it comes from, how often it is read, the commands for the detail, and
     its keys. ``{owner}`` in a text is config.json's owner."""
-    h = {k: v.replace("{owner}", config.name_of()) for k, v in HELP[name].items()}
-    keys = ("s next sort, o reverse, f filters and sort, a column title sorts; " if name in SORTS else "")
-    keys += "C its columns; " if name in COLUMNS else ""
+    h = {k: v.replace("{owner}", config.name_of()) for k, v in help_of(name, HELP[name]).items()}
+    keys = (t("s next sort, o reverse, f filters and sort, a column title sorts; ") if name in SORTS else "")
+    keys += t("C its columns; ") if name in COLUMNS else ""
+    told = [h["what"], "", *(t(word) + f" {h[k]}." for word, k in (("From:", "from"), ("Read:", "read"),
+                                                                   ("Detail:", "detail"))), ""]
     if name == "overview":
-        return [h["what"], "", f"From: {h['from']}.", f"Read: {h['read']}.", f"Detail: {h['detail']}.", "",
-                "Keys: Enter or a click opens a card's tab, the arrows move between the cards, v the next view, a tab's "
-                "key goes straight to it."]
-    return [h["what"], "", f"From: {h['from']}.", f"Read: {h['read']}.", f"Detail: {h['detail']}.", "",
+        return [*told, t("Keys: Enter or a click opens a card's tab, the arrows move between the cards, v the next view, "
+                         "a tab's key goes straight to it.")]
+    return [*told,
             *([*panelquery.help_lines(name), ""] if name in COLUMNS else []),
-            f"Keys: {keys}/ search, {TABS[panel_tab(name)]['key']} opens its tab, m full view where a tab shows several "
-            "panels, Escape back to the overview."]
+            t("Keys: {keys}/ search, {key} opens its tab, m full view where a tab shows several panels, Escape back to "
+              "the overview.", keys=keys, key=TABS[panel_tab(name)]["key"])]
 
 
 # --- the screen's remembered state: <BRAIN_HOME>/tui.json ---
@@ -1549,6 +1552,7 @@ def load_state(path: Path | None = None) -> dict:
                            and (k != "tz" or got[k] in TZS) and (k != "lang" or got[k] in LANGS)}
         out["settings"].update({k: float(got[k]) for k in ("refresh", "probe")   # seconds (the Settings tab)
                                 if type(got.get(k)) in (int, float) and INTERVAL_MIN <= got[k] <= INTERVAL_MAX})
+        out["settings"].update(_saved_choices(got))
         scenarios = _saved_scenarios(got.get("scenarios"))
         if scenarios:
             out["settings"]["scenarios"] = scenarios
@@ -1559,6 +1563,22 @@ def load_state(path: Path | None = None) -> dict:
                       if k in (*PANELS, *FRAMES, *BOARDS, *PLUGGED) and isinstance(v, str) and v.strip()}
             if titles:
                 out["settings"]["titles"] = titles
+    return out
+
+
+def _saved_choices(got: dict) -> dict:
+    """``terminal`` (brain.terminals), ``icons`` (brain.icons) and ``favourites`` (brain.cockpitthemes), when they hold."""
+    out: dict = {}
+    if isinstance(got.get("terminal"), str):
+        try:
+            out["terminal"] = terminals.check(got["terminal"])
+        except ValueError:
+            pass
+    for key, known in (("icons", icons.CHOICES), ("typing", TYPING)):
+        if got.get(key) in known:
+            out[key] = got[key]
+    if kept := cockpitthemes.favourites(got.get("favourites")):
+        out["favourites"] = kept
     return out
 
 
@@ -1585,6 +1605,7 @@ def _known_keys() -> dict:
     return {"cockpit": None, "scope": None, "tab": None, "panels": dict.fromkeys(SORTS), "tabs": dict.fromkeys(TABS),
             "columns": dict.fromkeys(COLUMNS), "queries": None,
             "settings": {"theme": None, "tz": None, "lang": None, "refresh": None, "probe": None, "scenarios": None, "brains": None,
+                         "terminal": None, "icons": None, "typing": None, "favourites": dict.fromkeys(("1", "2", "3")),
                          "titles": dict.fromkeys((*PANELS, *FRAMES, *BOARDS, *PLUGGED))}}
 
 
@@ -1659,6 +1680,7 @@ def axis_of(panel: str, saved: str | None = None) -> str:
 # --- the panels' titles: the owner's display name, the language, a free title per panel (wi-brain-owner-label) ---
 
 LANGS = ("en", "fr")
+TYPING = ("off", "on")   # whether keys reach a command run in the drawer's terminal (UX-15: off)
 TITLES = {"sessions": "Sessions", "alerts": "Alerts", "milestones": "Milestones", "frontier": "Frontier",
           "audit": "Audit debt", "health": "Stacks and index", "digest": "Digest", "exec": "Exec times",
           "impact": "This branch's impact", "plan": "Milestones", "traj": "Milestones", "path": "Milestones",
@@ -1705,7 +1727,7 @@ def title(name: str) -> str:
     """A panel's title: the person's free title (tui.json settings.titles.<panel>), else the queue's
     :func:`queue_title` or the panel's name."""
     own = PLUGGED[name].title[lang()] if name in PLUGGED else None
-    return (settings().get("titles") or {}).get(name) or own or (queue_title() if name == "queue" else TITLES[name])
+    return (settings().get("titles") or {}).get(name) or own or (queue_title() if name == "queue" else t(TITLES[name]))
 
 
 def save_state(state: dict, path: Path | None = None) -> bool:
@@ -2146,9 +2168,9 @@ def heading(name: str, panel: dict | None) -> str:
     if name in ("plan", "traj", "path"):
         return _plan_heading(name, panel)
     if name == "digest":
-        return title("digest") if panel else f"{title('digest')}: not probed yet"
+        return title("digest") if panel else f"{title('digest')}: " + t("not probed yet")
     if name in PLUGGED:
-        return f"{title(name)} ({len(entries(name, panel))})" if panel else f"{title(name)}: not read yet"
+        return f"{title(name)} ({len(entries(name, panel))})" if panel else f"{title(name)}: " + t("not read yet")
     if name in BOARDS:
         return boards.heading(BOARDS[name], panel, title(name))
     if name == "graphs":
@@ -2165,11 +2187,11 @@ def _plan_heading(name: str, panel: dict | None) -> str:
     groups = (panel or {}).get("projects") or []
     one = groups[0] if len(groups) == 1 else {}
     if name == "plan":
-        return f"{title('plan')} · Tree" + (f" · {one['forecast']}" if one.get("forecast") else "")
+        return f"{title('plan')} · {VIEW_LABELS['tree'][lang()]}" + (f" · {one['forecast']}" if one.get("forecast") else "")
     if name == "path":
-        return f"{title('path')} · Path" + (f" · {planpath.heading(one['path'])}" if one.get("path") else "")
+        return f"{title('path')} · {VIEW_LABELS['path'][lang()]}" + (f" · {planpath.heading(one['path'])}" if one.get("path") else "")
     head = (one.get("bands") or {}).get("heading")
-    return f"{title('traj')} · Trajectories" + (f" · {head}" if head else "")
+    return f"{title('traj')} · {VIEW_LABELS['trajectories'][lang()]}" + (f" · {head}" if head else "")
 
 
 # --- the tabs: one per question the owner asks (wi-brain-tui-layout, spec cockpit-ux-round2 §4.0, UX-18) ---
@@ -2233,17 +2255,17 @@ def _summary(counts: dict[str, int]) -> list[str]:
 def _queue_card(snap: dict, wait: str = "") -> dict:
     rows = shown("queue", (snap.get("panels") or {}).get("queue"), view_of("queue"))
     now = [e for e in rows if e.get("band") == "now"]
-    bands = {queue.BAND_NAMES[b]: sum(e.get("band") == b for e in rows) for b in queue.BANDS if b != "now"}
+    bands = {t(queue.BAND_NAMES[b]): sum(e.get("band") == b for e in rows) for b in queue.BANDS if b != "now"}
     lines = [e["title"] for e in (now or rows)[:CARD_LINES - 1]] + _summary(bands)
-    opens = ("Enter: the queue, band now", {"queue": {"kind": ALL, "band": "now"}}) if now else ("Enter: the queue", {})
-    return _card("queue", _counted(title("queue"), len(now), "now"), lines or [why_empty("queue", snap)], *opens)
+    opens = (t("Enter: the queue, band now"), {"queue": {"kind": ALL, "band": "now"}}) if now else (t("Enter: the queue"), {})
+    return _card("queue", _counted(title("queue"), len(now), t("now")), lines or [why_empty("queue", snap)], *opens)
 
 
 def _agenda_card(snap: dict, wait: str = "") -> dict:
     data = (snap.get("panels") or {}).get("agenda")
-    return _card("agenda", _counted(title("agenda"), agendatab.due(data), "due"),
-                 agendatab.card(data) or [why_empty("agenda", snap, view_of("agenda")) or "nothing for today"],
-                 "Enter: the agenda", {"agenda": {"bucket": agendatab.SHOWN, "sphere": ALL}} if data else {})
+    return _card("agenda", _counted(title("agenda"), agendatab.due(data), t("due")),
+                 agendatab.card(data) or [why_empty("agenda", snap, view_of("agenda")) or t("nothing for today")],
+                 t("Enter: the agenda"), {"agenda": {"bucket": agendatab.SHOWN, "sphere": ALL}} if data else {})
 
 
 def _session_line(r: dict) -> str:
@@ -2257,9 +2279,9 @@ def _sessions_card(snap: dict, wait: str = "") -> dict:
     states = {s: sum(r["state"] == s for r in rows) for s in STATES if s not in ("asking", "ended")}
     top = asking or [r for r in rows if r["state"] == "running"]
     lines = [_session_line(r) for r in top[:CARD_LINES - 1]] + _summary(states)
-    opens = ("Enter: the sessions asking", {"sessions": {"state": "asking"}}) if asking else ("Enter: the sessions", {})
-    return _card("sessions", _counted(title("sessions"), len(asking), "asking"),
-                 lines or ([f"{len(rows)} ended"] if rows else [why_empty("sessions", snap)]), *opens)
+    opens = (t("Enter: the sessions asking"), {"sessions": {"state": "asking"}}) if asking else (t("Enter: the sessions"), {})
+    return _card("sessions", _counted(title("sessions"), len(asking), t("asking")),
+                 lines or ([t("{n} ended", n=len(rows))] if rows else [why_empty("sessions", snap)]), *opens)
 
 
 def _dates(d: dict | None) -> str:
@@ -2280,17 +2302,17 @@ def _milestones_card(snap: dict, wait: str = "") -> dict:
     lines = [f"{short_milestone(m['id'], m['project'])} {m['done']}/{m['items']} {bar(m['done'], m['items'])}"
              + _dates(m.get("dates")) for m in rows[:CARD_LINES - 1]]
     reached = sum(g.get("reached", 0) for g in panel.get("projects") or [])
-    lines += [f"{reached} reached"] if reached else []
-    return _card("milestones", _counted(title("milestones"), len(rows), "pending"),
-                 lines or [why_empty("milestones", snap)], "Enter: the milestones")
+    lines += [t("{n} reached", n=reached)] if reached else []
+    return _card("milestones", _counted(title("milestones"), len(rows), t("pending")),
+                 lines or [why_empty("milestones", snap)], t("Enter: the milestones"))
 
 
 def _frontier_card(snap: dict, wait: str = "") -> dict:
     rows = shown("frontier", (snap.get("panels") or {}).get("frontier"), view_of("frontier"))
-    lines = [f"{r['priority'] or '-'} {r['id'].removeprefix('wi-').removeprefix(r['project'] + '-')}: unblocks "
-             f"{r.get('unblocks', 0)}" for r in rows[:CARD_LINES]]
-    return _card("frontier", _counted(title("frontier"), len(rows), "startable"),
-                 lines or [why_empty("frontier", snap, view_of("frontier"))], "Enter: the frontier")
+    lines = [f"{r['priority'] or '-'} {r['id'].removeprefix('wi-').removeprefix(r['project'] + '-')}: "
+             + t("unblocks {n}", n=r.get("unblocks", 0)) for r in rows[:CARD_LINES]]
+    return _card("frontier", _counted(title("frontier"), len(rows), t("startable")),
+                 lines or [why_empty("frontier", snap, view_of("frontier"))], t("Enter: the frontier"))
 
 
 def _health_card(snap: dict, wait: str = "") -> dict:
@@ -2305,7 +2327,7 @@ def _health_card(snap: dict, wait: str = "") -> dict:
         lines = [quiet_] + lines[:CARD_LINES - 2]
     audit_ = [f"audit {g['project']}: {_counts(g['counts'])}" for g in (panels.get("audit") or {}).get("projects") or []
               if "counts" in g]
-    return _card("health", _counted(tab_title("health"), len(alerts_), "alert(s)"), lines + audit_[:1], "Enter: health")
+    return _card("health", _counted(tab_title("health"), len(alerts_), t("alert(s)")), lines + audit_[:1], t("Enter: health"))
 
 
 # key: 0 to 9 or a comma. views: {view: its panels, in the order they show}, the default first; none: not built yet, its
@@ -2372,7 +2394,7 @@ def built_tabs() -> tuple[str, ...]:
 
 def not_built(name: str) -> str:
     """What a key says of a tab not built yet."""
-    return f"{tab_title(name)} is not here yet: it arrives with {TABS[name]['arrives']}"
+    return t("{tab} is not here yet: it arrives with {what}", tab=tab_title(name), what=t(TABS[name]["arrives"]))
 
 
 def narrow(columns: int, rows: int) -> bool:
@@ -2479,26 +2501,30 @@ def palette(choices: dict, is_narrow: bool = False, saved: dict | None = None) -
     out = []
     for n in built_tabs():
         name = tab_title(n)
-        out.append({"title": f"Go to {name}", "help": f"key {TABS[n]['key']}: {tab_question(n)}", "do": ("tab", n)})
+        out.append({"title": t("Go to {tab}", tab=name), "help": t("key {key}", key=TABS[n]["key"]) + f": {tab_question(n)}", "do": ("tab", n)})
         views = tab_views(n, is_narrow)
-        out += [{"title": f"{name}: the {VIEW_LABELS[v][lang()]} view", "help": "v changes it", "do": ("view", n, v)}
+        out += [{"title": t("{tab}: the {view} view", tab=name, view=VIEW_LABELS[v][lang()]), "help": t("v changes it"), "do": ("view", n, v)}
                 for v in views if len(views) > 1]
     from . import cockpitviews
-    out += [{"title": f"View {cockpitviews.label(n, v)}", "help": "a saved view: its scope, tab, filters and queries",
+    out += [{"title": t("View {name}", name=cockpitviews.label(n, v)), "help": t("a saved view: its scope, tab, filters and queries"),
              "do": ("saved", n)} for n, v in sorted((saved or {}).items())]
-    out.append({"title": "Save this view", "help": "the scope, this tab, its filters, sorts, query and columns, under a name",
+    out.append({"title": t("Save this view"), "help": t("the scope, this tab, its filters, sorts, query and columns, under a name"),
                 "do": ("save_view",)})
-    out += [{"title": f"Project: {label}", "help": "p opens the selector", "do": ("scope", value)}
+    out.append({"title": t("+ Import a theme"), "help": t("a theme file, checked then kept in <BRAIN_HOME>/themes/; a template to "
+                "start from is copied there"), "do": ("theme_import",)})
+    out += [{"title": word, "help": t("the cockpit's own words; what the brain holds is never translated"),
+             "do": ("lang", code)} for code, word in (("en", "Language: English"), ("fr", "Langue : français")) if code != lang()]
+    out += [{"title": t("Project: {name}", name=label), "help": t("p opens the selector"), "do": ("scope", value)}
             for label, value, _ in scope_choices(choices)]
     for name in SORTS:
-        out += [{"title": f"{title(name)}: sort by {key}", "help": "s changes it, o reverses it", "do": ("sort", name, key)}
+        out += [{"title": t("{panel}: sort by {key}", panel=title(name), key=key), "help": t("s changes it, o reverses it"), "do": ("sort", name, key)}
                 for key in SORTS[name]]
-        out += [{"title": f"{title(name)}: {field} {value}", "help": "f holds its filters",
+        out += [{"title": f"{title(name)}: {field} {value}", "help": t("f holds its filters"),
                  "do": ("filter", name, field, value)} for field, values in FILTERS[name].items() for value in values]
-    out += [{"title": f"{title(name)}: choose its columns", "help": "C on its table", "do": ("columns", name)}
+    out += [{"title": t("{panel}: choose its columns", panel=title(name)), "help": t("C on its table"), "do": ("columns", name)}
             for name in COLUMNS]
-    out.append({"title": "Reset the views", "help": "every sort, filter, column and tab's view back to its default; the "
-                                                    "project, the theme and the timezone stay", "do": ("reset",)})
+    out.append({"title": t("Reset the views"), "help": t("every sort, filter, column and tab's view back to its default; the "
+                                                          "project, the theme and the timezone stay"), "do": ("reset",)})
     return out
 
 
@@ -2506,9 +2532,9 @@ def bar_status(changed: str | None, probe_in: float | None, probing: bool = Fals
                tz: str | None = "local") -> str:
     """The global bar's right end: the last change and the next probe (``probe_in``: the seconds it is due in; None: at
     the next tick)."""
-    probe = "probing" if probing else "paused" if paused else ("probe now" if probe_in is None or probe_in < 1
-                                                               else f"probe in {span(probe_in)}")
-    return f"changed {when(changed, tz, '%H:%M')} · {probe}"
+    probe = t("probing") if probing else t("paused") if paused else (
+        t("probe now") if probe_in is None or probe_in < 1 else t("probe in {span}", span=span(probe_in)))
+    return t("changed {at}", at=when(changed, tz, "%H:%M")) + f" · {probe}"
 
 
 def render(snap: dict, width: int = WIDTH, views: dict[str, dict] | None = None, search: str = "",
@@ -2702,14 +2728,42 @@ def states(name: str, snap: dict, view: dict | None = None, search: str = "", tz
     return out
 
 
+_AGES = re.compile(r"~?\b\d+(?:[.,]\d+)? ?(?:ms|s|min|m|h|d)\b(?: ago)?|\b\d\d:\d\d(?::\d\d)?\b")
+
+
+def changes(before: list[str], after: list[str]) -> list[str]:
+    """What a screen reader is told of a new reading: each section with a change, its new lines then those gone. A line
+    whose ages and times alone moved has not changed."""
+    def parts(lines: list[str]) -> dict[str, dict[str, str]]:
+        out: dict[str, dict[str, str]] = {}
+        head = ""
+        for line in lines:
+            if line.strip() and not line.startswith(" "):   # a section's title, without its counts
+                head = re.split(r" \(|: ", line.strip())[0]
+            if line.strip():
+                out.setdefault(head, {})[_AGES.sub("~", line.strip())] = line.strip()
+        return out
+
+    old, new, out = parts(before), parts(after), []
+    for head in dict.fromkeys((*new, *old)):
+        was, now = old.get(head, {}), new.get(head, {})
+        said = [f"  new: {x}" for k, x in now.items() if k not in was] + [f"  gone: {x}" for k, x in was.items()
+                                                                         if k not in now]
+        if said:
+            out += [head, *said]
+    return out
+
+
 def watch(cp: Cockpit, refresh_s: float = REFRESH_S, probe_s: float = PROBE_S, out=None, ticks: int = 0,
           views: dict[str, dict] | None = None, search: str = "", tz: str | None = None,
-          tab: str | None = None, view: str | None = None, axis: str | None = None, zoom: str | None = None) -> int:
+          tab: str | None = None, view: str | None = None, axis: str | None = None, zoom: str | None = None,
+          append: bool = False) -> int:
     """The text view redrawn in place when a panel changed (``brain tui --plain``, or no tui extra); Ctrl-C quits.
-    ``views``, ``search``, ``tz``, ``tab``, ``view``, ``axis`` and ``zoom`` as ``render``'s. ``ticks``: stop after
+    ``append``: written once, then only what changed is added under it, with the time (:func:`changes`; a screen
+    reader reads what is new, not the page again). ``views``, ``search``, ``tz``, ``tab``, ``view``, ``axis`` and ``zoom`` as ``render``'s. ``ticks``: stop after
     that many (tests)."""
     out = out or sys.stdout
-    next_probe, n = 0.0, 0
+    next_probe, n, last = 0.0, 0, None
     try:
         while True:
             probe = time.monotonic() >= next_probe
@@ -2717,9 +2771,14 @@ def watch(cp: Cockpit, refresh_s: float = REFRESH_S, probe_s: float = PROBE_S, o
                 next_probe = time.monotonic() + probe_s
             if cp.refresh(probe=probe):
                 width = max(min(os.get_terminal_size(out.fileno()).columns, 160), 60) if out.isatty() else WIDTH
-                out.write(("\x1b[2J\x1b[H" if out.isatty() else "")
-                          + "\n".join(render(cp.snapshot(), width, views, search, tz, tab,
-                                              getattr(cp, "root", None), view, axis, zoom)) + "\n")
+                lines = render(cp.snapshot(), width, views, search, tz, tab, getattr(cp, "root", None), view, axis, zoom)
+                if append and last is not None:
+                    said = changes(last, lines)
+                    if said:
+                        out.write(f"\n{datetime.now():%H:%M:%S}\n" + "\n".join(said) + "\n")
+                else:
+                    out.write(("\x1b[2J\x1b[H" if out.isatty() and not append else "") + "\n".join(lines) + "\n")
+                last = lines
                 out.flush()
             n += 1
             if ticks and n >= ticks:

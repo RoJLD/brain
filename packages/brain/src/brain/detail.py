@@ -218,6 +218,7 @@ def _queue(e: dict, p, st) -> dict:
         how.append(f"the narrow rules proposed: brain permissions grant {e['id']} (a PR, never a direct write)")
     _section(d, "How", how)
     d["actions"] = queue_actions(e, p, ddr)
+    d["source"] = e.get("source") or ""
     return d
 
 
@@ -240,6 +241,8 @@ def _queue_ddr(d: dict, e: dict, p, st, ddr: dict, head: list[str]) -> None:
     _section(d, "Context", [_flat(ddr.get("context"))])
     _section(d, "Blocks", [_flat(ddr.get("blocks"))])
     _section(d, "Command", [ddr.get("command", "") + (f" (in {ddr['cwd']})" if ddr.get("cwd") else "")])
+    if ddr.get("command"):
+        d["command"] = {"line": ddr["command"], "cwd": str(p.root / ddr["cwd"] if ddr.get("cwd") else p.root)}
     if decisions.kind_of(ddr) == "decision":
         _queue_ddr_options(d, ddr)
     _queue_ddr_answer(d, ddr)
@@ -764,18 +767,23 @@ def _off_panel(cp, ref: str) -> dict | None:
 
 
 def as_json(d: dict) -> str:
-    return json.dumps({**d, "actions": [{**a.__dict__, "cwd": str(a.cwd or "")} for a in d["actions"]]},
+    from . import commandblocks
+    return json.dumps({**d, "actions": [{**a.__dict__, "cwd": str(a.cwd or "")} for a in d["actions"]],
+                       "blocks": commandblocks.as_data(commandblocks.of(d))},
                       ensure_ascii=False, indent=1, default=str)
 
 
 def lines(d: dict, width: int = cockpit.WIDTH) -> list[str]:
     """A detail as text (``brain tui --detail ID``), each line wrapped at ``width`` (0: not wrapped)."""
+    from . import cockpitwords, commandblocks
+    blocks = commandblocks.of(d)
     out = [f"{d['title']}"]
-    for heading, body in d["sections"]:
-        out += ["", heading]
+    for heading, body in commandblocks.sections(d, blocks):
+        out += ["", cockpitwords.head(heading)]
         for x in body:
             out += (textwrap.wrap(x, width, initial_indent="  ", subsequent_indent="    ") or ["  "]) if width else [
                 f"  {x}"]
+    out += commandblocks.text_lines(blocks)
     if d["links"]:
         out += ["", "Open (o in the TUI)"]
         out += ["  " + link_text(x) for x in d["links"]]
@@ -962,9 +970,14 @@ def log(row: dict) -> Path:
     return f
 
 
-def run(a: Action, steps: list[list[str]], runner=None, env: dict | None = None) -> list[dict]:
+TTY_NOTE = "run in a terminal of its own: its output is not kept"
+
+
+def run(a: Action, steps: list[list[str]], runner=None, env: dict | None = None, tty: bool = False) -> list[dict]:
     """Run an action's steps in order (the next one only when the last exited 0), each logged as the owner's action;
-    each step's {command, exit, seconds, output}. Refused in a Claude Code session's shell (``env``: os.environ)."""
+    each step's {command, exit, seconds, output}. Refused in a Claude Code session's shell (``env``: os.environ).
+    ``runner``: in subprocess.run's place (brain.runstream's reads the output as it comes). ``tty``: the action's own
+    first step keeps this terminal, for a question or a password, and what it prints is neither read nor logged."""
     why = refused(env)
     if why:
         raise PermissionError(why)
@@ -973,13 +986,15 @@ def run(a: Action, steps: list[list[str]], runner=None, env: dict | None = None)
     child = {**os.environ, "PYTHONIOENCODING": "utf-8",
              "PYTHONPATH": os.pathsep.join(x for x in (pkg, os.environ.get("PYTHONPATH")) if x)}
     out = []
-    for words in steps:
+    for i, words in enumerate(steps):
+        own = tty and not i
         start, t0 = transcript.iso(datetime.now(timezone.utc)), time.monotonic()
         try:
-            proc = runner(argv(words, a.cwd), cwd=str(a.cwd) if a.cwd else None, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-                          timeout=limit(words, a.cwd), env=child)
-            code, text = proc.returncode, ((proc.stdout or "") + (proc.stderr or "")).strip()
+            how = {} if own else {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace",
+                                  "stdin": subprocess.DEVNULL, "timeout": limit(words, a.cwd)}
+            proc = runner(argv(words, a.cwd), cwd=str(a.cwd) if a.cwd else None, env=child, **how)
+            code = proc.returncode
+            text = TTY_NOTE if own else ((proc.stdout or "") + (proc.stderr or "")).strip()
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             code, text = None, f"{type(exc).__name__}: {exc}"
         text, _ = secretscan.clean_text(text)

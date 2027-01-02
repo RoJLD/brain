@@ -263,8 +263,10 @@ def _site_packages(py: Path) -> list[Path]:
 
 
 def extras(py: Path) -> list[str]:
-    """The extras installed in that venv, kept by the update: tui when Textual is there."""
-    return ["tui"] if any(any(d.glob("textual-*.dist-info")) for d in _site_packages(py) if d.is_dir()) else []
+    """The extras installed in that venv, kept by the update: tui when Textual is there, terminal when pyte is."""
+    there = [d for d in _site_packages(py) if d.is_dir()]
+    return [extra for extra, dist in (("tui", "textual"), ("terminal", "pyte"))
+            if any(any(d.glob(f"{dist}-*.dist-info")) for d in there)]
 
 
 def spec(repo: str, tag: str, extra: list[str]) -> str:

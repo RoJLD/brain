@@ -21,6 +21,7 @@ from textual.widgets import DataTable, OptionList
 
 from . import cockpit, detail, wizards
 from . import settings as settings_
+from .cockpitwords import t
 from .tui_screens import AskScreen, ChoiceScreen, SettingScreen
 
 SETTING_COLUMNS = ("Setting", "Value", "From", "Change")
@@ -71,7 +72,7 @@ class SettingsTab:
         self.setting_rows = {s.key: s for s in rows}
         table = self._q("#settings-table", DataTable)
         if not table.columns:
-            table.add_columns(*SETTING_COLUMNS)
+            table.add_columns(*(t(c) for c in SETTING_COLUMNS))
         keep = None
         if table.row_count:
             try:
@@ -170,8 +171,9 @@ class SettingsTab:
                                         plan=notes, gated=True))
 
     def _is_set(self, key: str) -> bool:
-        if key.startswith("titles."):
-            return key.split(".", 1)[1] in (self.settings.get("titles") or {})
+        if "." in key:   # titles.<panel>, favourites.<n>
+            group, name = key.split(".", 1)
+            return name in (self.settings.get(group) or {})
         return key in self.settings
 
     def set_setting(self, s: settings_.Setting, text: str) -> None:
@@ -194,6 +196,9 @@ class SettingsTab:
         elif s.key == "probe":
             self.probe_s = self.settings.get("probe") or cockpit.PROBE_S
             self.next_probe = time.monotonic() + self.probe_s
+        if s.key == "lang":
+            for name in cockpit.COLUMNS:
+                self._rebuild_columns(name)
         self._subtitle()
         self._layout()  # the titles, the bar and the language; the settings read again
         self.draw(set(cockpit.PANELS))  # the times in the timezone, the titles

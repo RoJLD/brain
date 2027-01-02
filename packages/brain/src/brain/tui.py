@@ -68,6 +68,10 @@ Keys (the footer shows those of the focused panel, ? lists them all):
            browser, another item's detail), a answers a decision, d marks an action or a permission done, A applies
            an action's command: each after a confirmation that shows the exact brain command, run as the owner's and
            logged; Escape goes back
+  c, T     on a detail's command block (brain.tui_blocks): copy it, open a terminal in its folder; Enter runs it, after
+           the confirmation, where t runs it in that terminal and c in the cockpit's own (brain.tui_terminal)
+  e        the drawer of what ran from here, each run its tab, its lines as they come; there x stops it, c copies it
+  F6 F7 F8 the favourite themes (brain.tui_themes), chosen in the Settings tab
   q        quit
 The states (brain.cockpit's ``why_empty``, ``probe_wait``): a table with no row says why in its one line (a filter or
 the search hides N rows, and the key that changes it; nothing in the scope; a project not on this machine), a panel
@@ -99,19 +103,22 @@ from textual.content import Content
 from textual.markup import escape
 from textual.widgets import DataTable, Footer, Header, Input, Label, Select, Static, Tab, Tabs
 
-from . import cockpit, cockpit_probes, cockpitroots, detail, graphtab, handover, paths, resources, resources_view, update
+from . import cockpit, cockpit_probes, cockpitroots, commandblocks, detail, graphtab, handover, paths, ptyrun, resources, resources_view, update
 from . import settings as settings_
+from .cockpitwords import column, t
 from .tui_palette import PaletteAndColumns, same_cell, styled
 from .tui_screens import (
+    IN_COCKPIT,
+    IN_TERMINAL,
     AnswerScreen,
     ConfirmScreen,
     DetailScreen,
     LinkScreen,
     PanelHelp,
     ResourcesScreen,
-    ResultScreen,
     ViewScreen,
 )
+from .tui_blocks import BlocksApp, Drawer
 from .tui_boards import BoardApp, BoardPage, BoardTree
 from .tui_graphsearch import GraphSearchScreen
 from .tui_path import PathApp, PathView
@@ -120,6 +127,8 @@ from .tui_scopes import ScopeApp
 from .tui_search import EVERY, Finder, FinderApp, Records
 from .tui_settings import SETTING_ACTIONS, SettingsFrame, SettingsTab
 from .tui_side import DetailBeside, DetailPane
+from .tui_words import Base
+from .tui_themes import KEYS as FAVOURITE_KEYS, ThemesApp
 
 INTERVALS = (0.5, 1.0, 2.0, 5.0, 10.0)
 TEXTS = {"audit": cockpit.audit_lines, "health": cockpit.health_lines, "exec": cockpit.exec_lines,
@@ -179,14 +188,14 @@ class BandHeader(Header):
     def compose(self) -> ComposeResult:
         yield from super().compose()
         band = Band(id="band")
-        band.tooltip = "the machine's resources (brain resources): a click or 9 opens the detail"
+        band.tooltip = t("the machine's resources (brain resources): a click or 9 opens the detail")
         yield band
 
 
 LEVEL_STYLES = {"warn": "bold yellow", "critical": "bold red", "unknown": "dim"}
 
 
-class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, PathApp, BoardApp, ScopeApp, FinderApp, App):
+class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, PathApp, BoardApp, ScopeApp, FinderApp, ThemesApp, App):
     TITLE = update.title(None)  # the installed version; the newer one once the background check answers
     COMMANDS = App.COMMANDS | {Records}
     ESCAPE_TO_MINIMIZE = False  # Escape's steps are action_back's: the search before a full view
@@ -243,7 +252,9 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         Binding("r", "read_all", "Refresh"),
         Binding("space", "pause", "Pause"),
         Binding("question_mark", "keys", "Keys", key_display="?"),
+        Binding("e", "drawer", "Runs"),  # shown once something ran
         Binding("q", "quit", "Quit"),
+        *(Binding(k, f"favourite('{i}')", f"Favourite {i}", show=False) for i, k in enumerate(FAVOURITE_KEYS, 1)),
         Binding("plus", "faster", "Faster", key_display="+", show=False),
         Binding("minus", "slower", "Slower", key_display="-", show=False),
         Binding("t", "toggle_tz", "Timezone", show=False),
@@ -280,6 +291,8 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         self.entered: dict[str, dict] = {}  # the filters a card opened its tab with: never saved, gone with the tab
         self.laid_out: str | None = None  # the view _layout last laid out
         self._side_init()
+        self._blocks_init()
+        self._themes_init()
         self.away = cockpitroots.away()   # the brain shown instead of one's own ('' it is one's own)
         self.next_brain: str | None = None   # the brain picked in the selector, shown once this cockpit has left
         self._scope_init()
@@ -301,13 +314,16 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         self._boards_init(tabs)
         self._finder_init(search, queries)
 
+    def get_default_screen(self) -> Base:
+        return Base(id="_default")
+
     def compose(self) -> ComposeResult:
         yield BandHeader()
         with Horizontal(id="bar"):
-            yield Label("Project", id="crumb")
+            yield Label(t("Project"), id="crumb")
             yield Select(self._scopes(), value=self.scope, allow_blank=False, compact=True, id="scope",
-                         tooltip="p: global, or one registered project" if getattr(self.cockpit, "registry", True)
-                         else "p: no project registry (projects.yaml): this folder's project only")
+                         tooltip=t("p: global, or one registered project") if getattr(self.cockpit, "registry", True)
+                         else t("p: no project registry (projects.yaml): this folder's project only"))
             yield Label(id="status")
         tabs = Tabs(*(Tab(Content(cockpit.tab_label(n, {})), id=f"tab-{n}") for n in cockpit.built_tabs()),
                     active=f"tab-{self.tab}", id="tabs")
@@ -345,6 +361,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
                     for tab in cockpit.card_tabs():
                         yield Card(tab)
             yield DetailPane(id="side")
+        yield Drawer(id="drawer")
         yield Footer()
 
     def _base(self):
@@ -396,6 +413,8 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         self.call_after_refresh(self._check_update)  # after the first paint, never before it (UPD-1)
         self.set_interval(resources.BAND_S, self._band_tick)
         self.call_after_refresh(self._band_tick)
+        for text in self.theme_notes:
+            self.notify(text, title="theme", severity="warning", timeout=10)
         for text in cockpit.PLUG_NOTES:  # what a plugin's declaration left out or tolerated
             self.notify(text, title="plugin", severity="warning", timeout=10)
 
@@ -470,7 +489,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
             parts += [(f"[{word}]", "bold") if v == view else (word, f"underline @click=app.set_view('{v}')"), "  "]
         views_of = self._q("#views", Static)
         views_of.update(Content.assemble(*parts, ("[i]", "@click=app.panel_help")))
-        views_of.tooltip = ("v: the tab's next view; " if len(views) > 1 else "") + "i: what this panel shows"
+        views_of.tooltip = (t("v: the tab's next view; ") if len(views) > 1 else "") + t("i: what this panel shows")
 
     def _bar(self) -> None:
         """The tab bar's words: each tab's name and count, its numbers alone when it is narrow or does not fit."""
@@ -530,9 +549,12 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
             self._base().set_focus(cards[min(row * columns + column, len(cards) - 1)])
 
     def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
-        """A click on the bar. A key has shown its tab already (action_tab), and an event of an earlier key is stale:
+        """A click on the bar, or on a run's tab in the drawer. A key has shown its tab already (action_tab), and an event of an earlier key is stale:
         the bar's active tab is the one that counts."""
         event.stop()
+        if event.tabs.id == "runs":
+            self._drawer_tab(event)
+            return
         name = event.tabs.active.removeprefix("tab-")
         if name != self.tab:
             self._show(name)
@@ -615,7 +637,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         for i, (word, lv) in enumerate(parts):
             if i:
                 text.append(" · ", style="dim")
-            text.append(word, style=LEVEL_STYLES.get(lv, ""))
+            text.append(word + resources_view.SIGNS.get(lv, ""), style=LEVEL_STYLES.get(lv, ""))
         for band in self.screen_stack[0].query("#band"):
             band.update(text)
 
@@ -828,9 +850,9 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
         if table.row_count and keys == [k.value for k in table.rows]:
             columns = [c.key for c in table.ordered_columns]
             for key, cells in rows:
-                for column, new, old in zip(columns, cells, table.get_row(key)):
+                for col, new, old in zip(columns, cells, table.get_row(key)):
                     if not same_cell(new, old):  # the line that says why may grow: its column follows
-                        table.update_cell(key, column, new, update_width=key == "~empty")
+                        table.update_cell(key, col, new, update_width=key == "~empty")
         else:
             keep, row = None, table.cursor_row
             if table.row_count:
@@ -934,7 +956,7 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
 
     def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
         name = event.data_table.id
-        key = cockpit.SORT_COLUMNS.get(name, {}).get(str(event.label))
+        key = {column(c): k for c, k in cockpit.SORT_COLUMNS.get(name, {}).items()}.get(str(event.label))
         if key:
             v = self.views[name]
             self._set_view(name, {**v, "sort": key, "reverse": not v["reverse"] if v["sort"] == key else False})
@@ -991,6 +1013,8 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
     def start_action(self, a) -> None:
         """An action of a detail: its choice (an answer), then the confirmation of its exact commands, then its run."""
         why = cockpitroots.refused(self.away) if self.away else detail.refused()
+        if not why and a.kind == "apply" and a.steps:
+            why = commandblocks.WHY_NOT.get(commandblocks.origin_of(a.steps[0], a.cwd), "")
         if why:
             self.notify(why, title=a.label, severity="error")
             return
@@ -1002,31 +1026,56 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
             self._confirm(a, a.steps)
 
     def _confirm(self, a, steps: list[list[str]]) -> None:
-        self.push_screen(ConfirmScreen(a, steps), lambda run: self._run_action(a, run) if run else None)
+        self.push_screen(ConfirmScreen(a, steps, terminal=self.apply_command(a) is not None, cockpit_terminal=(
+            a.kind == "apply" and not a.handover and not ptyrun.missing())),
+                         lambda run: self._run_action(a, run) if run else None)
 
-    def _run_action(self, a, steps: list[list[str]]) -> None:
+    def _run_action(self, a, steps: list[list[str]] | str) -> None:
+        if steps == IN_TERMINAL:
+            self.open_terminal(str(a.cwd), self.apply_command(a), title=f"{a.label} {a.ref}")
+            return
         if a.handover:
             self._hand_over(a, steps)
             return
-        self.notify(f"running: {detail.shown(steps[0])}", title=a.label)
-        self.run_worker(lambda: self._action_thread(a, steps), thread=True, group="action", exit_on_error=False)
+        n, tty = None, steps == IN_COCKPIT
+        steps = a.steps if tty else steps
+        if a.kind == "apply":   # its output as it comes, in the drawer under the panels
+            self._close_details()
+            run = self.drawer_open(f"{a.label} {a.ref}", tty)
+            n = self.run_shown
+        else:
+            self.notify(t("running: {command}", command=detail.shown(steps[0])), title=a.label)
+            run = None
+        self.run_worker(lambda: self._action_thread(a, steps, run, n, tty), thread=True, group="action", exit_on_error=False)
 
-    def _action_thread(self, a, steps: list[list[str]]) -> None:
+    def _action_thread(self, a, steps: list[list[str]], run=None, n: int | None = None,
+                       tty: bool = False) -> None:
         try:
-            results, error = detail.run(a, steps), ""
+            results, error = detail.run(a, steps, **({"runner": run} if run else {}), **({"tty": True} if tty else {})), ""
         except Exception as exc:  # refused, or the runner itself failed: shown, never fatal
             results, error = [], f"{type(exc).__name__}: {exc}"
-        self.call_from_thread(self._action_done, a, steps, results, error)
+        self.call_from_thread(self._action_done, a, steps, results, error, n)
 
-    def _action_done(self, a, steps: list[list[str]], results: list[dict], error: str) -> None:
+    def _close_details(self) -> None:
+        while isinstance(self.screen, DetailScreen):
+            self.pop_screen()
+
+    def _action_done(self, a, steps: list[list[str]], results: list[dict], error: str, n: int | None = None) -> None:
         ok = not error and len(results) == len(steps) and all(r["exit"] == 0 for r in results)
         self.notify(error or detail.summary(results), title=f"{a.label} {a.ref}",
                     severity="information" if ok else "error", timeout=12)
         if ok:
-            while isinstance(self.screen, DetailScreen):  # the entry changed: back to the panels
-                self.pop_screen()
-        if results and (a.kind == "apply" or not ok):
-            self.push_screen(ResultScreen(f"{a.label} {a.ref}", results))
+            self._close_details()  # the entry changed: back to the panels
+        elif n is None and results:   # an answer or a done that failed: what it printed, in the drawer
+            self._close_details()
+            self.drawer_open(f"{a.label} {a.ref}")
+            n = self.run_shown
+        if n is not None:
+            self.drawer_done(n, results, ok, error)
+        self._acted()
+
+    def _acted(self) -> None:
+        """Something the owner ran has ended: what it changed is read again."""
         self._side_acted()
         self._draw_settings()  # a module switched, a profile set: the page says it now
         self.tick(force=True)  # the panels read again: the DDR answered, the stamp written
@@ -1094,6 +1143,8 @@ class CockpitApp(DetailBeside, PaletteAndColumns, SettingsTab, PlanTreeApp, Path
             "board_do": lambda: isinstance(self.focused, BoardTree) and self.focused.action_of() is not None,
             "what_if": lambda: self.tab == "milestones",
             "graph_search": lambda: self.tab == "graphs",  # the Graphs tab's query line
+            "drawer": lambda: bool(self.runs),
+            "drawer_stop": lambda: getattr(self.runs.get(self.run_shown or 0), "state", "") == "running",
             "next_view": lambda: len(cockpit.tab_views(self.tab, self._narrow())) > 1,  # a tab with several views
             "toggle_max": lambda: len(cockpit.tab_panels(self.tab, self._view())) > 1,  # one panel: full already
             # hidden until a newer one is out, or the installed one lags the pin

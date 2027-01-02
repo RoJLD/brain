@@ -10,13 +10,13 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
-from textual.screen import ModalScreen
 from textual.widgets import DataTable, Input, Label, Static
 
 from . import graphtab
+from .tui_words import Dialog
 
 
-class GraphSearchScreen(ModalScreen):
+class GraphSearchScreen(Dialog):
     """The query line and its hits. ``run`` is ``graphtab.hits`` bound to the cockpit's scope: words -> the v 1
     document."""
     BINDINGS = [Binding("escape", "close", "Close")]

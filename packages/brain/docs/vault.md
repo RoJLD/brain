@@ -131,6 +131,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `session-archive` | `$BRAIN_HOME/session-archive` | sealed | truth-local | the session archive's index by session record, and its staged copies while a run seals them (`brain session-archive`) |
 | `cockpit` | `$BRAIN_HOME/tui.json` | sealed | truth-local | the cockpit's settings |
 | `cockpit-views` | `$BRAIN_HOME/cockpit-views.yaml` | sealed | truth-local | the views saved from the cockpit, until the personal brain's own file holds them |
+| `themes` | `$BRAIN_HOME/themes` | sealed | truth-local | the cockpit's colour themes the owner imported, one file each |
 | `update-check` | `$BRAIN_HOME/update.json` | sealed | derived | the last engine tags read |
 | `net` | `$BRAIN_HOME/net` | sealed | truth-local | the external services' circuit breakers (`brain.net`) |
 | `watch` | `$BRAIN_HOME/watch` | sealed | truth-local | the technology watch's history, one sqlite file per project (`brain watch`) |

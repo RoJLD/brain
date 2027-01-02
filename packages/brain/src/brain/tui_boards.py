@@ -15,10 +15,10 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.markup import escape
-from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static, Tree
 
 from . import boards, cockpit, detail, forecast, whatif
+from .tui_words import Dialog
 
 GUIDE = 3
 
@@ -227,7 +227,7 @@ def node_action(a: dict, cp) -> "detail.Action":
                          cwd=p.root if p is not None else None, steps=a["steps"], plan=a.get("plan") or [])
 
 
-class WhatIfScreen(ModalScreen):
+class WhatIfScreen(Dialog):
     """Changes typed, the two simulations run in a worker, each milestone's difference shown; a scenario is a name for a
     list of changes, kept in tui.json (settings.scenarios) and changing no item."""
 

@@ -11,6 +11,9 @@ SECTIONS = {"machine": "machine", "project": "projects", "session": "sessions", 
             "store": "stores"}   # --by: the document's key of each
 
 
+SIGNS = {"warn": " !", "critical": " !!"}   # beside the colour, never the colour alone
+
+
 def band_parts(b: dict, narrow: bool = False) -> list[tuple[str, str]]:
     """The band's words, each with its level (ok, warn, critical, unknown): CPU, RAM, disk, network, tokens today,
     quota and pace (RES-1; under 120 columns: CPU, RAM and the quota)."""

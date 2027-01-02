@@ -1,0 +1,68 @@
+# The cockpit: commands, terminal, themes, French, text view
+
+What runs from the cockpit, and how the cockpit is shown. Its tabs are in [cockpit-boards.md](cockpit-boards.md), its scope,
+search and views in [cockpit.md](cockpit.md).
+
+## A command is a block
+
+A detail shows each of its commands whole, in a frame that says its folder and its shell.
+
+| Key | What it does |
+|---|---|
+| `c` | copies the command, by the terminal (OSC 52) and by the desktop's own tool when there is one |
+| `T` | opens a terminal in its folder, nothing typed in it |
+| `Enter`, or `A` | runs it, after the confirmation |
+
+Where a command comes from decides what may run it:
+
+| From | In the cockpit |
+|---|---|
+| A brain command, or the brain's installer | run after a confirmation that shows it whole |
+| A command a guard refused | copied; only a rule you grant lets it run |
+| A session's own command | copied, never run from here |
+| A command quoted in a sentence | copied |
+
+`brain tui --detail ID --json` lists them as `blocks`, each with its `policy`.
+
+## Where it runs
+
+The confirmation offers three places:
+
+- `y`: in the background. Its output shows as it comes in the drawer under the panels. `e` shows or hides the drawer; in it,
+  the arrows change run, `c` copies the output, `x` stops the run and every process it started. What looks like a secret is
+  not shown.
+- `t`: in a terminal, for a command that asks a question or a password. The cockpit opens `brain queue apply ID --tty`,
+  which shows the command and asks before it runs it.
+- `c`: in the cockpit's own terminal, drawn in the drawer. It needs the `terminal` extra (`pip install "brain[tui,terminal]"`).
+  As shipped it shows output only: `typing` in the settings (`,`) lets your keys reach the command, and `ctrl+]` gives them
+  back to the cockpit.
+
+The output of `t` and `c` is neither kept nor logged: the ledger says that the command ran, and its exit code.
+
+`terminal` in the settings says which terminal opens:
+
+| Value | Opens |
+|---|---|
+| `auto` | Windows Terminal, else PowerShell; Terminal on macOS; the desktop's terminal on Linux; over SSH, as `suspend` |
+| `wt`, `powershell` | that one |
+| `suspend` | no window: the cockpit leaves the screen while the command runs, then comes back |
+| a command with `{cwd}` | yours, as `kitty --directory {cwd} {command}` |
+
+## Themes
+
+`ctrl+p` lists every theme, `high-contrast` among them. « + Import a theme » takes a YAML file, or starts one from a template
+with what each colour paints. An imported theme is kept in `$BRAIN_HOME/themes/`. The settings name three favourites, on
+`F6`, `F7` and `F8`.
+
+## French
+
+The settings (`lang`), the palette or `--lang fr` put the cockpit's own words in French: titles, columns, keys, help, dialogs.
+What the brain holds (a title, an identifier, a command, a state read from a file) is never translated. The words are in
+`src/brain/catalogs/cockpit-fr.yaml`; a test fails when one is missing, or when a panel's English help changed since.
+
+## Without colours, glyphs or a full screen
+
+- `NO_COLOR=1` takes the colours away. A level also has its sign: `!` to watch, `!!` critical.
+- `icons` in the settings: `words` writes « copy » where a glyph stood. `auto` does it in a terminal known to lack the glyphs.
+- `brain tui --changes` is for a screen reader. It prints the text view once, then adds only what changed, with the time, and
+  never redraws the screen.

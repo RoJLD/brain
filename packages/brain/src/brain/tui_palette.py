@@ -15,6 +15,8 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import DataTable, Select
 
 from . import agendatab, cockpit, cockpitviews, graphtab
+from . import settings as settings_
+from .cockpitwords import column
 from .tui_boards import BoardTree
 from .tui_screens import AskScreen, ColumnsScreen
 
@@ -60,7 +62,8 @@ class PaletteAndColumns:
     def palette_do(self, what: str, *args) -> None:
         {"tab": self.action_tab, "view": self._palette_view, "scope": self._palette_scope, "sort": self._palette_sort,
          "filter": self._palette_filter, "columns": self._palette_columns, "reset": self._palette_reset,
-         "saved": self.show_view, "save_view": self.action_save_view}[what](*args)
+         "saved": self.show_view, "save_view": self.action_save_view,
+         "theme_import": self.action_import_theme, "lang": self.speak}[what](*args)
 
     def _views(self) -> tuple[dict, list[str]]:
         try:
@@ -76,6 +79,11 @@ class PaletteAndColumns:
         self._saved_axes(tabs)
         return {"scope": self.scope, "panels": self.views, "settings": self.settings, "tab": self.tab, "tabs": tabs,
                 "columns": self.chosen, "queries": self.queries_kept()}
+
+    def speak(self, code: str) -> None:
+        """The cockpit in another language, kept as the Settings tab keeps it."""
+        s = next(x for x in settings_.cockpit_settings({"settings": self.settings}) if x.key == "lang")
+        self.set_setting(s, code)
 
     def show_view(self, name: str) -> None:
         """A saved view (brain.cockpitviews): what it names is set, the rest stays."""
@@ -190,4 +198,4 @@ class PaletteAndColumns:
     def _set_columns(self, name: str) -> None:
         table = self._q(f"#{name}", DataTable)
         table.clear(columns=True)
-        table.add_columns(*cockpit.columns(name, self.multi is not False, self.chosen.get(name)))
+        table.add_columns(*(column(c) for c in cockpit.columns(name, self.multi is not False, self.chosen.get(name))))
