@@ -4,11 +4,13 @@ The check (installer/deps_lock.py --check, the CI's supply-chain job) holds on t
 dependency or an action escapes the lock; every path that installs the engine (install.ps1, brain update in place,
 brain update into a slot) takes the lock by hash and refuses a locked release that has none."""
 
+import io
 import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.error import HTTPError
 
 import pytest
 from brain import depslock, slots, update
@@ -233,6 +235,24 @@ def test_a_locked_release_without_its_lock_is_refused_whatever_verify_tags_says(
         assert p["spec"] is None and p["blocked"].startswith("refused: ") and why in p["blocked"], p["blocked"]
         assert p["pin"] is None
         assert update.apply(p, runner=lambda *a, **k: pytest.fail("no pip"))[0] == 1
+
+
+def test_a_release_before_an_extra_installs_without_it_and_the_plan_says_so(venv):
+    (next((venv.parent).rglob("site-packages")) / "pyte-0.8.2.dist-info").mkdir()
+
+    def opener(url, timeout):
+        group = url.rsplit("/", 1)[1].removesuffix(".txt")
+        if group not in LOCK_FILES:
+            raise HTTPError(url, 404, "Not Found", None, None)
+        return io.BytesIO(LOCK_FILES[group].encode())
+    info = update.check(fetch=_tags("v0.14.0"), now=NOW, installed="0.2.2")
+    verdict = {"status": "verified", "tag": "v0.14.0", "signer": "ada", "commit": "c" * 40, "why": "", "source": ""}
+    p = update.plan(info, read_changelog=lambda *a: [], verify=lambda *a: verdict,
+                    read_lock=lambda repo, ref, groups: depslock.fetch(repo, ref, groups, opener))
+    assert p["lock"]["status"] == "locked" and p["lock"]["groups"] == ["base", "tui"] and p["extras"] == ["tui"]
+    assert p["spec"].startswith("brain[tui] @") and "without terminal" in update.lock_line(p["lock"])
+    with pytest.raises(depslock.Missing):   # tui came with the lock: its absence refuses the install still
+        depslock.fetch("a/b", "v1", ["base", "lint"], opener)
 
 
 def test_an_unverified_tag_reads_its_lock_at_the_tag(venv):

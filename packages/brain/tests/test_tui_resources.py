@@ -48,10 +48,10 @@ def test_the_band_shows_the_sampler_with_its_levels_and_9_opens_the_detail():
         await pilot.pause(0.1)
         text = _band(app)
         assert sampler.bands >= 1
-        assert str(text).startswith("CPU 97 % \u00b7 RAM 50 % \u00b7 C: 60 %") and "1.5M tok" in str(text)
+        assert str(text).startswith("CPU 97 % !! \u00b7 RAM 50 % \u00b7 C: 60 %") and "1.5M tok" in str(text)
         assert "quota 42 % 0.8x" in str(text)
         red = [str(text)[s.start:s.end] for s in text.spans if "red" in str(s.style)]
-        assert red == ["CPU 97 %"]   # CRITICAL in red, the rest plain
+        assert red == ["CPU 97 % !!"]   # CRITICAL in red, the rest plain
         await pilot.press("9", "9")   # its tab, then, on it, what runs now
         await pilot.pause(0.1)
         await app.screen.workers.wait_for_complete()
@@ -76,7 +76,7 @@ def test_under_120_columns_the_band_keeps_cpu_ram_and_the_quota():
     async def check(app, pilot, fake):
         await app.workers.wait_for_complete()
         await pilot.pause(0.1)
-        assert str(_band(app)) == "CPU 97 % \u00b7 RAM 50 % \u00b7 quota 42 % 0.8x"
+        assert str(_band(app)) == "CPU 97 % !! \u00b7 RAM 50 % \u00b7 quota 42 % 0.8x"
     _run(check, size=(110, 40), sampler=FakeSampler())
 
 
