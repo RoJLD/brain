@@ -32,7 +32,7 @@ once one is declared here.
 the brain reads and never writes (``access: read``, counted by name) and the tenant
 mounts, counted and never read into (whether each one's contract export is there, not what it says). ``--quick``
 skips what probes or measures (audit, stacks, code index, the scheduler): the files only. ``--json`` prints the data with stable keys
-and no timestamp. Status reports and exits 0; ``brain check``, ``brain health`` and ``brain audit --fail-on`` fail.
+and no timestamp but ``at``, the time of an audit kept from an earlier run (brain.auditcache; ``--fresh``: none). Status reports and exits 0; ``brain check``, ``brain health`` and ``brain audit --fail-on`` fail.
 ``collect`` is the data function the HTML views read (wi-brain-html-views); the cockpit (brain.cockpit, brain tui)
 reads its parts: ``frontier``, ``milestones``, ``queue_rows``, ``audit_of``, ``probed``, ``records_of``.
 """
@@ -298,9 +298,12 @@ def collect(p: projects.Project, *, quick: bool = False, stack_reg: dict | None 
         out.update(audit={"skipped": QUICK}, stacks={"skipped": QUICK}, code_index={"skipped": QUICK})
     else:
         kept = None if fresh else auditcache.read(p)
-        out["audit"] = kept or audit_of(p)
         if kept is None:
-            auditcache.write(p, out["audit"])
+            basis = auditcache.basis(p)
+            out["audit"] = audit_of(p)
+            auditcache.write(p, out["audit"], basis)
+        else:
+            out["audit"] = kept
         out.update(probed(p, stack_reg, index, checkouts))
     out["alerts"] = alerts_of(p, out, stack_reg, sched, alerts.state_load())
     out.update(records_of(p))

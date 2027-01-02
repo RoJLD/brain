@@ -131,11 +131,19 @@ def parse(name: str, text: str) -> Query:
 def _problem(f: str, t: Token, value: str) -> str:
     if t.kind in ("number", "span"):
         bad = [v for v in value.split(",") if not _NUMBER.match(v)]
-        return f"{f}:{bad[0]}: a number, as {f}:>3" if bad else ""
+        if bad:
+            return f"{f}:{bad[0]}: a number, as {f}:>3"
+        odd = [v for v in value.split(",") if _foreign(t, _NUMBER.match(v))]
+        return f"{f}:{odd[0]}: a number without a unit here{' (days)' if f == 'age' else ''}, as {f}:>3" if odd else ""
     if t.values and t.kind != "priority":
         bad = [v for v in value.split(",") if v and not any(x.startswith(v.lower()) for x in t.values)]
         return f"{f}:{bad[0]}: one of {', '.join(t.values)}" if bad else ""
     return ""
+
+
+def _foreign(t: Token, m: re.Match) -> bool:
+    """A unit on a plain number: refused, not read as something else."""
+    return t.kind == "number" and bool(m.group(3))
 
 
 def _meets(t: Token, r: dict, value: str) -> bool:
@@ -146,7 +154,7 @@ def _meets(t: Token, r: dict, value: str) -> bool:
 def _one(t: Token, got, v: str) -> bool:
     if t.kind in ("number", "span"):
         m = _NUMBER.match(v)
-        if not m or got is None:
+        if not m or got is None or _foreign(t, m):
             return False
         want = float(m.group(2)) * (_UNITS.get(m.group(3) or "d") if t.kind == "span" else 1)
         return {">": got > want, ">=": got >= want, "<": got < want, "<=": got <= want}.get(m.group(1) or "=", got == want)
@@ -202,8 +210,10 @@ def for_panel(search, name: str) -> str:
     return " ".join(x for x in (search.get("*"), search.get(name)) if x and x.strip())
 
 
-def of_flags(texts: list[str]) -> str | dict[str, str]:
-    """``--search TEXT`` (every panel) and ``--search PANEL:TEXT``, repeatable."""
+def of_flags(texts: list[str] | str | dict[str, str]) -> str | dict[str, str]:
+    """``--search TEXT`` (every panel) and ``--search PANEL:TEXT``, repeatable; what it gave already, unchanged."""
+    if isinstance(texts, (str, dict)):
+        return texts
     from . import cockpit
     out: dict[str, str] = {}
     for t in texts:

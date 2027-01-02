@@ -120,7 +120,9 @@ class ScopeScreen(ModalScreen):
             return
         if n.get("kind") == "shortcut":
             n = {"id": n["id"], "chosen": bool(self._loads(n["id"]))}
-        if n.get("chosen"):
+        if n.get("chosen") and n["id"] != scopes.GLOBAL and n["id"] not in self.app.offered():
+            self._note(f"{n['id']} is archived: it is shown here and not opened; brain scopes says what it holds")
+        elif n.get("chosen"):
             self.dismiss(cockpit.ALL if n["id"] == scopes.GLOBAL else n["id"])
         elif n:
             self._note(f"{n.get('id', '')}: nothing this cockpit can show under it on this machine")
@@ -228,6 +230,10 @@ class ScopeApp:
                 out.append((f"{nid}/ ({len(held)})", nid))
         return out
 
+    def offered(self) -> set[str]:
+        """The scopes the selector can show."""
+        return {str(v) for _, v in self._scopes()}
+
     def _crumbs(self) -> None:
         """The header's breadcrumb: each node above the scope opens it."""
         label = self._q("#crumb", Label)
@@ -262,4 +268,7 @@ class ScopeApp:
         select = self._q("#scope", Select)
         if nid not in [v for _, v in select._options]:   # a container declared since the options were drawn
             self._scope_counts()
+        if nid not in [v for _, v in select._options]:
+            self.notify(f"{nid}: not a scope this cockpit can show", title="scope", severity="warning")
+            return
         select.value = nid   # as a pick in the selector: on_select_changed

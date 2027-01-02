@@ -25,7 +25,7 @@ any node above the one shown. `brain scopes --counts` prints the same tree.
 |---|---|
 | `kind:decision`, `kind:dec,act` | the rows whose field starts with that value, or one of them |
 | `-cat:keys` | the rows that are not |
-| `age:>7`, `unblocks:>=3`, `age:<2h` | a number, or a time since (`m`, `h`, `d`) for the sessions |
+| `age:>7`, `unblocks:>=3`, `age:<2h` | a number (days for an age), or a time since (`m`, `h`, `d`) for the sessions, whose ages alone take a unit |
 | `p:P0-P1`, `ms:none` | a priority or a range of them; no value |
 | `is:blocking` | a mark of the queue's entries |
 | `"two words"` | both, side by side |
@@ -70,9 +70,10 @@ brain tui --brain ~/team-brain=ada      # its folder, and your id in its members
 ```
 
 The list is kept in `tui.json` (`settings.brains`). One brain is shown at a time, in a process whose environment names that
-brain alone: nothing of one is read for the other. Its line says the highest grade `members.yaml` grants you there
+brain alone: nothing of one is read for the other, and a brain without its own `projects.yaml` is not opened. Its line says the highest grade `members.yaml` grants you there
 (`brain access`), or « read only ». No action runs for another brain: the detail shows the exact command, to run from
-a terminal of that brain. What you choose there is not remembered. A tenant mounted in your scope tree stays opaque: only a
+a terminal of that brain. The dependency probes its config declares are not run and its projects' plugins are not loaded.
+What you choose or measure there is not kept: « Save this view » only copies its lines. A tenant mounted in your scope tree stays opaque: only a
 path you give here is opened.
 
 ## What a tab and a row say of their state
@@ -105,8 +106,9 @@ packs:
 | The stacks and the code index | a fifth of `--probe` (1 min) |
 | The alerts, the denied calls, the machine | `--probe` (5 min) |
 | The audit | three times `--probe` (15 min) |
-| The digest | when a journal changes |
+| The digest | when a journal or the written digest changes |
 
-`r` reads everything. A scope picked during a probe stops it between two projects. What the last cockpit measured shows at
-once at the next launch, with its age, then is measured again. `brain status` reads the last audit while no commit came, the
-graph and the engine are the same and it is under a day old, and says its time; `--fresh` measures it.
+`r` reads everything. A scope picked during a probe, or leaving the cockpit, stops it between two projects. A project whose
+probe fails waits for its next turn, and the others are measured. What the last cockpit measured shows at
+once at the next launch, with its age (« kept, 6 days ago ») on the header, the cards and each panel, then is measured again. `brain status` reads the last audit while no commit came, the
+graph, the project's registry entry and the engine are the same and it is under a day old, and says its time; `--fresh` measures it.

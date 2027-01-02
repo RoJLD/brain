@@ -120,11 +120,15 @@ class PaletteAndColumns:
             return
         try:
             v = cockpitviews.of_state(self._state())
-            f = cockpitviews.save_draft(name, v)
+            f = "" if self.away else cockpitviews.save_draft(name, v)
         except (cockpitviews.ViewError, OSError) as exc:
             self.notify(str(exc), title="save this view", severity="error")
             return
         self.copy_to_clipboard(cockpitviews.text(name, v))
+        if self.away:
+            self.notify(f"{name}: its lines are copied, for {cockpitviews.FILE} of the brain at {self.away}; nothing is kept "
+                        "on this machine", title="save this view", timeout=12)
+            return
         self.notify(f"{name} is kept on this machine ({f}). To share it, its lines are copied: paste them in "
                     f"{cockpitviews.FILE} beside config.json, on a branch.", title="save this view", timeout=12)
 
