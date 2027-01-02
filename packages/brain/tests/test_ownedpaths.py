@@ -389,6 +389,26 @@ def test_a_side_branch_merged_after_the_day_does_not_say_what_the_day_held(lab, 
     assert ownedpaths.drift(o) == []
 
 
+@pytest.mark.parametrize("older_branch", [False, True])
+def test_a_freeze_committed_on_its_day_and_merged_later_is_no_drift(lab, monkeypatch, older_branch):
+    run_git(lab, "checkout", "-q", "--orphan", "dated")
+    dated_commit(lab, monkeypatch, "2026-08-05T10:00:00")
+    run_git(lab, "branch", "older")
+    run_git(lab, "checkout", "-q", "-b", "side")
+    (lab / "notes/journal.md").write_text("the last entry\n", encoding="utf-8")
+    dated_commit(lab, monkeypatch, "2026-08-06T18:00:00")
+    run_git(lab, "checkout", "-q", "older" if older_branch else "dated")
+    (lab / "src/code.py").write_text("x = 3\n", encoding="utf-8")
+    dated_commit(lab, monkeypatch, "2026-08-06T19:00:00")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-08-07T10:00:00")
+    run_git(lab, "merge", "-q", "--no-ff", "-m", "side", "side")
+    o = next(x for x in ownedpaths.load() if x.name == "lab")
+    assert ownedpaths.drift(o) == []
+    (lab / "notes/journal.md").write_text("one more\n", encoding="utf-8")
+    dated_commit(lab, monkeypatch, "2026-08-08T10:00:00")
+    assert ownedpaths.drift(o) == ["notes/journal.md is frozen in lab since 2026-08-06 and has changed since"]
+
+
 def test_the_drift_costs_the_same_for_a_big_folder_and_says_nothing_when_git_does_not(lab, monkeypatch):
     from brain import actions
     for i in range(30):
@@ -401,8 +421,8 @@ def test_the_drift_costs_the_same_for_a_big_folder_and_says_nothing_when_git_doe
     real, runs = actions.git, []
     monkeypatch.setattr(actions, "git", lambda d, *a, **k: runs.append(a) or real(d, *a, **k))
     assert ownedpaths.drift(o) == ["notes/old/new.md is frozen in lab since 2026-08-06 and was added since"]
-    assert len(runs) == 3
-    for silent in ("HEAD", "ls-tree", "rev-list"):
+    assert len(runs) == 4
+    for silent in ("HEAD", "ls-tree", "rev-list", "log"):
         monkeypatch.setattr(actions, "git", lambda d, *a, s=silent, **k: "" if s in a else real(d, *a, **k))
         assert ownedpaths.drift(o) == []
 
@@ -422,6 +442,20 @@ def test_the_registry_is_found_through_the_root_and_may_name_a_worktree(lab, wor
     monkeypatch.delenv("BRAIN_PROJECTS")
     (worktree / "projects.yaml").write_text(f"lot:\n  root: .{OWNED}", encoding="utf-8")
     assert "AGENTS.md" in views.declared_patterns(worktree)
+
+
+@pytest.mark.parametrize("own", ["lab: {root: .}\n", "lab: [\n", "other: {root: .}\n"])
+def test_a_checkout_s_own_registry_hides_nothing_of_the_brain_s(lab, worktree, tmp_path, monkeypatch, own):
+    main = tmp_path / "projects.yaml"
+    monkeypatch.delenv("BRAIN_PROJECTS")
+    real = projects.registry_file
+    monkeypatch.setattr(projects, "registry_file", lambda root=None: real(root) if root else main)   # personal.json's
+    (worktree / "projects.yaml").write_text(own, encoding="utf-8")
+    assert projects.registry_file(worktree) == worktree / "projects.yaml"
+    assert set(views.declared_patterns(worktree)) >= {"AGENTS.md", ".agents/"}
+    (worktree / "AGENTS.md").write_text("# by hand\n", encoding="utf-8")
+    run_git(worktree, "add", "AGENTS.md")
+    assert generatedguard.generated_in(str(worktree), [], False, []) == ["AGENTS.md"]
 
 
 def test_a_registry_that_cannot_be_read_stops_no_view(lab, tmp_path, monkeypatch, capsys):

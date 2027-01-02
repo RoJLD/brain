@@ -575,9 +575,9 @@ def _tree(root: str, rev: str) -> dict[str, str]:
 
 
 def drift(o: Owned) -> list[str]:
-    """Each frozen file of ``o`` whose content at HEAD is not the one its ``since`` day left on the branch's own line (the
-    first parents: a side branch merged later does not say what that day held). Nothing when git does not say, for a
-    folder it does not know or a history that does not go back that far."""
+    """Each frozen file of ``o`` whose content at HEAD is not the one its ``since`` day left on the branch's own line
+    (the first parents), and that a commit after that day touched: a commit of the day merged later is no change.
+    Nothing when git does not say, for a folder it does not know or a history that does not go back that far."""
     from . import actions
     frozen = [(e, day) for e in o.entries if e.kind == "frozen" and e.since and (day := _date(e.since))]
     now = _tree(o.root, "HEAD") if frozen and os.path.isdir(o.root) else {}
@@ -586,8 +586,12 @@ def drift(o: Owned) -> list[str]:
         until = (day + timedelta(days=1)).isoformat() + "T00:00:00"
         rev = actions.git(o.root, "rev-list", "-1", "--first-parent", f"--before={until}", "HEAD", timeout=30)
         then = _tree(o.root, rev) if rev else {}
-        for p in sorted({*then, *now}) if then else ():
-            if then.get(p) != now.get(p) and views.declared(p, e.paths):
+        differ = [p for p in sorted({*then, *now}) if then.get(p) != now.get(p) and views.declared(p, e.paths)] \
+            if then else []
+        touched = set(actions.git(o.root, "log", "--no-merges", "--no-renames", f"--since={until}", "--format=",
+                                  "--name-only", "--relative", "-z", "HEAD", timeout=30).split("\0")) if differ else ()
+        for p in differ:
+            if p in touched:
                 what = "is gone" if p not in now else "was added since" if p not in then else "has changed since"
                 out.append(f"{p} is frozen in {o.name} since {e.since} and {what}")
     return out
