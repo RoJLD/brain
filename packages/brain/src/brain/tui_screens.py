@@ -384,7 +384,7 @@ class DetailScreen(Dialog):
         if action == "open":
             return bool(self.d["links"])
         if action == "act":
-            return parameters[0] in self.acts
+            return parameters[0] in self.acts and not commandblocks.why_not(self.acts[parameters[0]])
         if action == "block":
             return tui_blocks.first_block(self, parameters[0]) is not None
         return True
@@ -409,7 +409,7 @@ def detail_foot(d: dict) -> str:
     acts = "; ".join(f"{keys[a.kind]} {a.label}: " + ("; then ".join(detail.shown(s) for s in a.steps) if a.steps
                                                        else "brain decision answer ... --via tui --by "
                                                        + config.owner_of())  # the id --by writes
-                     for a in d["actions"])
+                     for a in d["actions"] if not commandblocks.why_not(a))   # its block says why, and copies it
     parts = [f"o opens: {termtext.visible(', '.join(x['label'] for x in d['links'][:4]))}"
              + (f" (+{len(d['links']) - 4})" if len(d["links"]) > 4 else "")] if d["links"] else []
     if acts:
@@ -579,7 +579,8 @@ class ConfirmScreen(Dialog):
         return not self.query_one("#run", Button).disabled
 
     def action_copy(self) -> None:
-        self.app.copy_command(commandblocks.line_for(replace(self.a, steps=self.steps)), self.a.label)
+        a = replace(self.a, steps=self.steps)
+        self.app.copy_command(commandblocks.line_for(a), a.label, commandblocks.altered_by(a))
 
     def action_cockpit(self) -> None:
         self.dismiss(IN_COCKPIT)

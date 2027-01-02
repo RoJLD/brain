@@ -79,6 +79,8 @@ def read(path: Path) -> dict:
         if path.stat().st_size > MAX:
             raise ThemeError(f"{path}: over {MAX // 1024} KB, not a theme")
         return check(graph.load_yaml(path.read_text(encoding="utf-8")))
+    except ThemeError as exc:
+        raise ThemeError(str(exc) if str(exc).startswith(f"{path}: ") else f"{path}: {exc}") from None
     except OSError as exc:
         raise ThemeError(f"{path}: {exc.strerror or exc}") from None
     except (UnicodeDecodeError, yaml.YAMLError) as exc:

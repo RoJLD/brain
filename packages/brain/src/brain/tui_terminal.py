@@ -104,6 +104,10 @@ class TermView(ScrollView, can_focus=True):
             self.stream = pyte.ByteStream(self.page)
         if not self.is_attached:   # the command was faster than the screen: kept, drawn with the first size
             return
+        self._follow()
+
+    def _follow(self) -> None:
+        """The view on the last rows of what was printed."""
         self.virtual_size = Size(self.page.columns, len(self.page.history.top) + self.page.lines)
         self.scroll_end(animate=False)
         self.refresh()
@@ -111,6 +115,7 @@ class TermView(ScrollView, can_focus=True):
     def on_resize(self, event: events.Resize) -> None:
         rows, columns = max(2, self.size.height), max(20, self.size.width)
         self.page.resize(rows, columns)
+        self._follow()   # what came before this size is drawn now, not at the next output
         self.pty.resize(rows, columns)
 
     def render_line(self, y: int) -> Strip:

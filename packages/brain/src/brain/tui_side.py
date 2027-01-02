@@ -20,7 +20,7 @@ from textual.containers import Vertical, VerticalScroll
 from textual.content import Content
 from textual.widgets import DataTable, Label, Static
 
-from . import cockpit, detail
+from . import cockpit, commandblocks, detail
 from .cockpitwords import t
 from .tui_blocks import first_block
 from .tui_screens import detail_foot, detail_lines
@@ -172,4 +172,5 @@ class DetailBeside:
         name, d = self._side_list(), self.side_d
         if name is None or not d or self.side_at != (name, self._side_row(name)):
             return False
-        return bool(d["links"]) if action == "side_open" else any(a.kind == parameters[0] for a in d["actions"])
+        return bool(d["links"]) if action == "side_open" else any(
+            a.kind == parameters[0] and not commandblocks.why_not(a) for a in d["actions"])

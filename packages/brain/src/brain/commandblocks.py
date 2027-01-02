@@ -42,6 +42,7 @@ class Block:
     origin: str = "quoted"
     action: str = ""      # the detail's action that runs it (answer, done, apply)
     shell: str = ""       # powershell or sh: the one its words are written for
+    altered: str = ""     # the word of it that this shell would change: shown, run from here, never copied
 
     @property
     def text(self) -> str:
@@ -58,11 +59,35 @@ _QUOTES = re.compile("(['\u2018\u2019\u201a\u201b])")   # what closes a single q
 
 
 def line_of(words: list[str], shell: str) -> str:
-    """``words`` typed for ``shell`` so that it reads these words and nothing else: no expansion, no second command."""
+    """``words`` typed for ``shell`` so that it reads these words and nothing else: no expansion, no second command. What
+    Windows PowerShell then hands to a program may still differ: :func:`altered`."""
     if shell != "powershell":
         return shlex.join(words)
     said = [w if _BARE.fullmatch(w) else "'" + _QUOTES.sub(r"\1\1", w) + "'" for w in words]
     return ("& " if said and said[0][:1] == "'" else "") + " ".join(said)
+
+
+def altered(words: list[str], shell: str) -> str:
+    """The first word that Windows PowerShell 5.1 would not hand whole to a program, '' when there is none: it passes a
+    double quote as it is, drops an empty word, and lets a last backslash join the quote it puts around a space."""
+    if shell != "powershell" or words[:1] and words[0].lower().endswith(".ps1"):   # a script gets its words as they are
+        return ""
+    return next((w or "''" for w in words[1:] if not w or '"' in w or w.endswith("\\") and re.search(r"\s", w)), "")
+
+
+def _typed(a) -> list[list[str]]:
+    """The commands an action's copy types, its entry's own line aside."""
+    return [] if a.line else a.steps[:1] if a.kind == "apply" else a.steps
+
+
+def altered_by(a) -> str:
+    """:func:`altered`, for what :func:`line_for` gives."""
+    return next((w for s in _typed(a) if (w := altered(s, _shell(s)))), "")
+
+
+def why_not(a) -> str:
+    """Why an action is not run from here, whatever the key; '' when it is, after its confirmation."""
+    return WHY_NOT.get(policy_of(a), "") if a.kind == "apply" and a.steps else ""
 
 
 def policy_of(a) -> str:
@@ -72,9 +97,7 @@ def policy_of(a) -> str:
 
 def line_for(a) -> str:
     """An action's command to copy, one a line: an apply's own alone, never the step that marks its entry done."""
-    if a.line:
-        return a.line
-    return "\n".join(line_of(s, _shell(s)) for s in (a.steps[:1] if a.kind == "apply" else a.steps))
+    return a.line or "\n".join(line_of(s, _shell(s)) for s in _typed(a))
 
 
 def uncopied(text: str) -> str:
@@ -139,7 +162,8 @@ def of(d: dict) -> list[Block]:
     order = {"apply": 0, "done": 1}
     for a in sorted((a for a in d.get("actions") or [] if a.steps), key=lambda a: order.get(a.kind, 2)):
         origin = "guard" if denied and a.kind == "apply" else policy_of(a)
-        out.append(Block(a.label, line_for(a).split("\n"), str(a.cwd or ""), origin, a.kind, _shell(a.steps[0])))
+        out.append(Block(a.label, line_for(a).split("\n"), str(a.cwd or ""), origin, a.kind, _shell(a.steps[0]),
+                         altered_by(a)))
     given = d.get("command")
     if given and not any(b.action == "apply" for b in out):   # a permission's: the owner grants it, nothing applies it
         words = detail.split(given["line"])

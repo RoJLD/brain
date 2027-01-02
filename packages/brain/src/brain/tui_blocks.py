@@ -61,7 +61,7 @@ class CommandBlock(Static, can_focus=True):
         return self.block.runs if action == "run" else bool(self.block.cwd) if action == "terminal" else True
 
     def action_copy(self) -> None:
-        self.app.copy_command(self.block.text, self.block.title)
+        self.app.copy_command(self.block.text, self.block.title, self.block.altered)
 
     def action_terminal(self) -> None:
         self.app.open_terminal(self.block.cwd)
@@ -186,10 +186,13 @@ class BlocksApp:
 
     # --- copy, terminal ---
 
-    def copy_command(self, text: str, title: str) -> None:
+    def copy_command(self, text: str, title: str, altered: str = "") -> None:
         why = commandblocks.uncopied(text)
         if why:
             self.notify(t("not copied: it holds {character}, which a terminal acts on or does not show", character=why),
+                        title=title, severity="error", timeout=10)
+        elif altered:
+            self.notify(t("not copied: Windows PowerShell would change this word: {word}", word=termtext.visible(altered)),
                         title=title, severity="error", timeout=10)
         else:
             self.copy_text(text, title)

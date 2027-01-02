@@ -69,7 +69,7 @@ Keys (the footer shows those of the focused panel, ? lists them all):
            an action's command: each after a confirmation that shows the exact brain command, run as the owner's and
            logged; Escape goes back
   c, T     on a detail's command block (brain.tui_blocks): copy it, open a terminal in its folder; Enter runs it, after
-           the confirmation, where t runs it in that terminal and c in the cockpit's own (brain.tui_terminal)
+           the confirmation, where t runs it in that terminal, d in the cockpit's own (brain.tui_terminal), and c copies it
   e        the drawer of what ran from here, each run its tab, its lines as they come; there x stops it, c copies it
   F6 F7 F8 the favourite themes (brain.tui_themes), chosen in the Settings tab
   q        quit
@@ -1024,8 +1024,7 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
     def start_action(self, a) -> None:
         """An action of a detail: its choice (an answer), then the confirmation of its exact commands, then its run."""
         why = cockpitroots.refused(self.away) if self.away else detail.refused()
-        if not why and a.kind == "apply" and a.steps:
-            why = commandblocks.WHY_NOT.get(commandblocks.policy_of(a), "")   # the block's own rule, whatever the key
+        why = why or commandblocks.why_not(a)   # the block's own rule, whatever the key
         if why:
             self.notify(why, title=a.label, severity="error")
             return
@@ -1258,7 +1257,7 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
 
 
 # what the cockpit's own keys do, off while a command's terminal has them (brain.tui_terminal)
-TYPED_OVER = frozenset(b.action.removeprefix("app.").partition("(")[0] for cls in (*CockpitApp.__mro__, Drawer)
+TYPED_OVER = {"command_palette"} | frozenset(b.action.removeprefix("app.").partition("(")[0] for cls in (*CockpitApp.__mro__, Drawer)
                        for b in vars(cls).get("BINDINGS", ()) if isinstance(b, Binding)) - {"drawer_keys"}
 
 

@@ -336,6 +336,7 @@ words:
   "Stop and leave (y)": "Arrêter et quitter (y)"
   "a command still runs in the drawer: wait for it, or stop it (x)": "une commande tourne encore dans le tiroir : attendre sa fin, ou l'arrêter (x)"
   "not copied: it holds {character}, which a terminal acts on or does not show": "non copié : elle contient {character}, qu'un terminal exécute ou ne montre pas"
+  "not copied: Windows PowerShell would change this word: {word}": "non copié : Windows PowerShell changerait ce mot : {word}"
   "kept, just now, measured again soon": "gardé, à l'instant, bientôt remesuré"
   "kept, {age} ago, measured again soon": "gardé, il y a {age}, bientôt remesuré"
   "{name}: its lines are copied, for {file} of the brain at {path}; nothing is kept on this machine": "{name} : ses lignes sont copiées, pour {file} du brain de {path} ; rien n'est gardé sur cette machine"

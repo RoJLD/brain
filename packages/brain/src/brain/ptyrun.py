@@ -144,8 +144,8 @@ class PtyRun(runstream.Run):
         self.pty = None
 
     def stop(self) -> None:
-        pty = self.pty
         super().stop()
+        pty = self.pty   # read once the stop is said: a terminal made meanwhile sees one or the other
         if pty is not None:
             pty.kill()
 

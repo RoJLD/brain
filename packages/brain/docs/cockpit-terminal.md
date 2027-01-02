@@ -9,7 +9,7 @@ A detail shows each of its commands whole, in a frame that says its folder and i
 
 | Key | What it does |
 |---|---|
-| `c` | copies the command, by the terminal (OSC 52) and by the desktop's own tool when there is one; refused when it holds a character a terminal acts on or does not show |
+| `c` | copies the command, by the terminal (OSC 52) and by the desktop's own tool when there is one; refused when it holds a character a terminal acts on or does not show, or a word that Windows PowerShell 5.1 would change (a double quote in it, an empty word) |
 | `T` | opens a terminal in its folder, nothing typed in it |
 | `Enter`, or `A` | runs it, after the confirmation |
 
@@ -22,6 +22,7 @@ Where a command comes from decides what may run it:
 |---|---|
 | A brain command, or the brain's installer | run after a confirmation that shows it whole |
 | A call that was refused, by a guard or by a permission rule | copied, whatever the key; only a rule you grant lets it run |
+| The same, queued as an action (`brain queue add --kind action --guard REF`) | by its command: a brain or installer command runs after the confirmation, which says a guard refused it; any other is copied |
 | A session's own command | copied, never run from here |
 | A command quoted in a sentence | copied |
 

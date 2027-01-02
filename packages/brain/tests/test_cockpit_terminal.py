@@ -69,6 +69,10 @@ def test_what_is_copied_is_one_command_for_its_shell():
     assert commandblocks.line_of(words, "powershell") == (
         "brain config --note 'a; echo X $(echo Y) it''s \u2019\u2019 `z`' ''")
     assert commandblocks.line_of(["C:/a b/x.ps1", "-Apply"], "powershell") == "& 'C:/a b/x.ps1' -Apply"
+    assert commandblocks.altered(words, "powershell") == "''" and commandblocks.altered(words, "sh") == ""
+    for word, changed in (('Keep "fast --yes mode" on', True), ("C:\\a b\\", True), ("C:\\a\\", False), ("it's; $x", False)):
+        assert bool(commandblocks.altered(["brain", word], "powershell")) is changed
+        assert commandblocks.altered(["x.ps1", word], "powershell") == ""   # a script gets its words as they are
     if sys.platform != "win32":
         got = subprocess.run(["sh", "-c", commandblocks.line_of(["printf", "%s", words[3]], "sh")], capture_output=True, text=True)
         assert got.stdout == words[3]
@@ -88,11 +92,25 @@ def test_a_refused_call_from_the_queue_never_runs_by_any_key(home, tmp_path, gua
     async def check(app, pilot, fake):
         _show(app, _d([apply], source=e["source"]))
         await pilot.pause(0.1)
+        assert "Apply" not in {b.binding.description for b in app.screen.active_bindings.values() if b.enabled}
         shown = app.screen
         await pilot.press("A")
         await pilot.pause(0.1)
         assert app.screen is shown
     _run(check)
+
+
+def test_a_refusal_is_not_offered_and_one_queued_as_an_action_says_it_was_refused(home, tmp_path):
+    from brain import tui_screens
+    d = _d([_action(tmp_path, [["brain", "x"]], origin="guard"), _action(tmp_path, [["brain", "y"]], "done")], source="guard")
+    assert "brain y" in tui_screens.detail_foot(d) and "brain x" not in tui_screens.detail_foot(d)
+    said = detail.lines({**d, "sections": []})
+    assert not [x for x in said if x.startswith("  Apply:")] and [x for x in said if x.startswith("  Done:")]
+    e = {"id": "ddr-x", "kind": "action", "source": "ddr", "project": "demo", "title": "t"}
+    ddr = {"id": "ddr-x", "status": "pending", "kind": "action", "question": "q", "guard": "guard-1",
+           "command": "brain decision answer ddr-y 1"}
+    (apply,) = [a for a in detail.queue_actions(e, projects.Project("demo", tmp_path), ddr) if a.kind == "apply"]
+    assert commandblocks.why_not(apply) == "" and "a guard refused this call" in apply.plan[0]
 
 
 def test_a_ddrs_command_shows_as_its_block_and_not_twice(tmp_path):
@@ -242,6 +260,14 @@ def test_what_cannot_be_drawn_is_still_read_and_a_stop_is_never_lost(monkeypatch
     assert run(["x"]).returncode == 1 and Fake.killed and chunks == []
     run.pty = Fake.__new__(Fake)
     run.resize(10, 20)
+
+
+def test_a_terminal_made_while_the_stop_is_said_is_stopped(monkeypatch):
+    killed = []
+    run = ptyrun.PtyRun(lambda line: None, lambda data: None)
+    monkeypatch.setattr(runstream.Run, "stop", lambda self: setattr(self, "pty", types.SimpleNamespace(kill=lambda: killed.append(1))))
+    run.stop()
+    assert killed == [1]
 
 
 def test_a_stop_ends_the_command_and_its_terminal():
@@ -421,6 +447,8 @@ def test_ctrl_bracket_gives_the_keys_to_the_drawer_and_leaving_asks_first(home, 
         await until(pilot, lambda: "name?" in app.runs[1].screen.text() and app.focused is app.runs[1].screen)
         keys = {b.binding.description for b in app.screen.active_bindings.values()}
         assert "Keys back" in keys and not {"Stop", "Quit", "Hide"} & keys
+        await pilot.press("ctrl+p")   # the command's, not the cockpit's palette
+        assert len(app.screen_stack) == 1
         await pilot.press("ctrl+right_square_bracket")
         assert isinstance(app.focused, Drawer) and app.query_one("#drawer").display
         assert {"Stop", "Quit", "Hide", "Type"} <= {b.binding.description for b in app.screen.active_bindings.values()}
@@ -464,6 +492,8 @@ def test_a_command_faster_than_the_screen_loses_nothing(home, tmp_path, monkeypa
         app._drawer_bytes(1, b"name?")   # before the terminal is on screen
         await pilot.pause(0.3)
         assert app.runs[1].screen.size.height < 24 and "name?" in app.runs[1].screen.text()
+        screen = app.runs[1].screen
+        assert any("name?" in screen.render_line(y).text for y in range(screen.size.height))   # drawn, not only kept
     _run(check)
 
 
@@ -520,6 +550,8 @@ def test_a_theme_is_checked_kept_and_shown_on_its_key(home, tmp_path):
     assert [t["name"] for t in cockpitthemes.load()[0]] == ["high-contrast", "dusk"]
     (cockpitthemes.folder() / "broken.yaml").write_text("name: [", encoding="utf-8")
     assert len(cockpitthemes.load()[0]) == 2 and "broken.yaml" in cockpitthemes.load()[1][0]
+    (cockpitthemes.folder() / "broken.yaml").write_text("name: one\nprimary: bleu\n", encoding="utf-8")
+    assert "broken.yaml: primary: 'bleu'" in cockpitthemes.load()[1][0]
 
 
 def test_the_new_settings_are_kept_and_a_wrong_one_is_not(home):

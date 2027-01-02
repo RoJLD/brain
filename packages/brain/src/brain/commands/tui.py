@@ -94,9 +94,9 @@ USAGE = """\
                  done, A applies an action's command, each run as {owner}'s after a confirmation of the exact brain
                  command and logged in $BRAIN_HOME/ledger/cockpit-<month>.jsonl (refused in a Claude Code session).
                  Each command of a detail is a block: c copies it, T opens a terminal in its folder, Enter runs it
-                 after the same confirmation, where t runs it in a terminal and c in the cockpit's own (the terminal
-                 extra). What an action prints shows as it comes in the drawer under the panels (e). A session's own
-                 command and one a guard refused are only copied. F6 to F8 show the favourite themes; --lang speaks
+                 after the same confirmation, where t runs it in a terminal, d in the cockpit's own (the terminal
+                 extra) and c copies it. What an action prints shows as it comes in the drawer under the panels (e). A session's own
+                 command and one a guard refused are only copied (a refusal queued as an action runs, confirmed). F6 to F8 show the favourite themes; --lang speaks
                  French (docs/cockpit-terminal.md).
                  The title bar: the installed version, « pin v0.2.3: -Apply » when it lags config.json engine.pin and
                  the brain declares its installer (engine.installer), « 0.2.4 available » for a newer tag; u then

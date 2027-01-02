@@ -413,7 +413,9 @@ def queue_actions(e: dict, p, ddr: dict | None = None, via: str = "brain tui") -
             out.append(Action("apply", "Apply", e["project"], e["id"], where, steps=steps, preview=plan_of,
                               handover=plan_of is not None, line=(ddr or {}).get("command") or "",
                               origin="guard" if e.get("source") in ("denial", "guard") else "",
-                              plan=[f"runs {shown(words)} in {termtext.visible(str(where))}, as {config.name_of()}",
+                              plan=[*(["a guard refused this call to a session, which wrote its command: read it whole"]
+                                      if ddr and ddr.get("guard") else []),
+                                    f"runs {shown(words)} in {termtext.visible(str(where))}, as {config.name_of()}",
                                     "then marks the entry done" if ddr is not None else
                                     "then the model clears the item's prop by a PR",
                                     *(["in a new window once the cockpit has closed (an install cannot replace the "
@@ -790,10 +792,11 @@ def lines(d: dict, width: int = cockpit.WIDTH) -> list[str]:
     if d["links"]:
         out += ["", "Open (o in the TUI)"]
         out += ["  " + link_text(x) for x in d["links"]]
-    if d["actions"]:
+    acts = [a for a in d["actions"] if not commandblocks.why_not(a)]
+    if acts:
         out += ["", "Actions (in the TUI, after a confirmation)" + (f": refused here, {d['refused']}"
                                                                      if d.get("refused") else "")]
-        for a in d["actions"]:
+        for a in acts:
             cmd = ("; then ".join(shown(s) for s in a.steps) if a.steps else
                    shown(_brain(a.cwd, "decision", "answer", a.ref, "<option>...", "--via", "tui", "--by",
                                 config.owner_of())))
