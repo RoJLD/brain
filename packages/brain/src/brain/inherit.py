@@ -48,6 +48,8 @@ ENGINE, ROOT = "engine", scopes.GLOBAL
 SETTINGS_V = 2   # the v of scopes.yaml from which a container holds settings and a project's reach what is under it
 CAP = ("a start below this node is refused while that many run on this machine: the count is the machine's, not the "
        "node's")
+CHANNELS = ("the channels' names are shared: a project may already route to a channel any other project declares "
+            "(brain notify lists them)")
 
 
 @dataclass(frozen=True)
@@ -83,7 +85,7 @@ KEYS: tuple[Key, ...] = (
     Key("brief.classes.*.budget", NEAREST, root="brief.classes.*.budget"),
     Key("brief.ceiling", TIGHTEN, "rank", "brief.ceiling", note="it warns, it refuses nothing"),
     Key("brief.agent_models.*", NEAREST, root="brief.agent_models.*"),
-    Key("notify.channels", UNION, own=True),
+    Key("notify.channels", UNION, own=True, note=CHANNELS),
     Key("notify.levels.*", NEAREST, own=True),
     Key("notify.decisions", NEAREST, own=True),
     Key("notify.throttle", NEAREST, own=True),
@@ -110,11 +112,14 @@ ELSEWHERE: dict[str, tuple[str, str]] = {
     "access": (UNION, "brain access"),
 }
 
+# The settings that follow the tree today, read by brain.scopes itself
+FOLLOWED = ("classes.floor", *projects.FACETS)
+
 # The names a node may write, by their top word. PLANNED: applied from a later slice of this item; LATER: when another
 # item reads them; RETIRED: reserved once, never read, each with the place to write instead.
 PLANNED = ("usage", "automation", "never", "notify", "brief", "wave_plan", "audit", "lock", "language")
 LATER = ("capabilities", "budgets", "providers", "notes_home", "notes_share")
-RETIRED = {"quiet": "write notify: {quiet_hours: \"HH:MM-HH:MM\"}",
+RETIRED = {"quiet": "write notify: {quiet_hours: \"HH:MM-HH:MM\"} on each project, in projects.yaml",
            "rules": "write the rules in source/rules/scopes/<id>.md, with scope: <id>",
            "members": "write the person's memberships in members.yaml, with scope: <id>"}
 NODE_SETTINGS = frozenset((*PLANNED, *LATER, *RETIRED))
@@ -157,13 +162,15 @@ ABSENT = _Absent()
 @dataclass(frozen=True)
 class Layer:
     """What one level says of a key. ``root``: the brain's own file, whose value replaces. ``lock``: it locks the key
-    for what is under it. ``fault``: why its value cannot be read; ``unread``: why this engine passes over it."""
+    for what is under it. ``fault``: why its value cannot be read; ``faults``: what is wrong in a part of it, the rest
+    being read; ``unread``: why this engine passes over it."""
     node: str
     where: str
     value: object = ABSENT
     root: bool = False
     lock: bool = False
     fault: str = ""
+    faults: tuple[str, ...] = ()
     unread: str = ""
     why: str = ""
 
@@ -190,12 +197,13 @@ class Effective:
     notes: list[str] = field(default_factory=list)
     stale: str = ""
     scope: str = ROOT
+    closing: Step | None = None   # the unreadable value that closed the guard, when it moved the value
 
     @property
     def source(self) -> Step | None:
-        """The layer that set the value: the last whose effect moved it."""
+        """The layer that set the value: the last whose effect moved it, one that closed a guard included."""
         moved = ("default", "set", "tightened", "added", "replaced")
-        return next((s for s in reversed(self.steps) if s.effect in moved), None)
+        return next((s for s in reversed(self.steps) if s.effect in moved or s is self.closing), None)
 
     def as_dict(self) -> dict:
         """What ``brain scope explain --json`` prints: the engine's own document, which may change."""
@@ -232,11 +240,14 @@ def fold(key: Key, layers: list[Layer], name: str = "") -> Effective:
             if key.bad != "closed":
                 out.steps.append(Step(layer.node, layer.where, _plain(given), "invalid", layer.fault))
                 continue
-            closed = _plain(key.closed)
+            closed, before = _plain(key.closed), value
             value = closed if value is ABSENT else _combine(key, value, closed, False)[0]
             out.steps.append(Step(layer.node, layer.where, _plain(given), "invalid",
                                   f"{layer.fault}: read as {text(closed)}"))
+            if value != before:
+                out.closing = out.steps[-1]
             continue
+        out.problems += [f"{layer.node}: {out.name}: {f}" for f in layer.faults]
         if given is not ABSENT:
             if locked:
                 out.steps.append(Step(layer.node, layer.where, given, "locked", f"{locked} locks it"))
@@ -393,7 +404,8 @@ SHAPES: dict[str, Callable[[object], str]] = {
     "usage.sessions": _number(True), "usage.brainstorms": _number(True),
     "usage.warn": _number(False), "usage.critical": _number(False),
     "automation.levels.*": _one_of(lambda: ranks(key_of("automation.levels.*"))),
-    "never": lambda v: _never_fault(v), "classes.floor": _one_of(lambda: ranks(key_of("classes.floor"))),
+    "never": lambda v: "" if isinstance(v, dict) else "a mapping of category -> {" + ", ".join(NEVER_LISTS) + "}",
+    "classes.floor": _one_of(lambda: ranks(key_of("classes.floor"))),
     "perimeter": lambda v: "" if isinstance(v, str) and v.strip() else "a word",
     "distribution": lambda v: "" if isinstance(v, str) and v.strip() else "a word",
     "brief.classes.*.model": _word, "brief.classes.*.effort": _word, "brief.classes.*.budget": _word,
@@ -409,12 +421,19 @@ SHAPES: dict[str, Callable[[object], str]] = {
 }
 
 
-def _never_fault(v) -> str:
-    """Why ``v`` is no ``never`` section ('' when it is), as brain.permissions reads permissions.yaml's."""
-    if not isinstance(v, dict):
-        return "a mapping of category -> {" + ", ".join(NEVER_LISTS) + "}"
-    errors = [e for e in permissions.categories({"never": v})[1] if "needs its find" not in e]   # a fault of its own
-    return errors[0].split(": ", 1)[-1] if errors else ""
+def _never_read(v: dict, root: bool) -> tuple[dict, tuple[str, ...]]:
+    """(what brain.permissions reads of a ``never`` section, what is wrong in the rest): a category it cannot read, or
+    a field of one, is left out alone. Below the brain's own file, :func:`_bans` says what a new category lacks."""
+    out, faults = {}, []
+    for name, body in v.items():
+        errors = [e.split(": ", 1)[-1] for e in permissions.categories({"never": {name: body}})[1]]
+        errors = [e for e in errors if root or "needs its find" not in e]
+        faults += errors
+        if any(e.startswith(f"never.{name}: ") for e in errors):   # the whole category
+            continue
+        bad = {f for f in NEVER_LISTS if any(e.startswith(f"never.{name}.{f}: ") for e in errors)}
+        out[name] = {k: x for k, x in (body or {}).items() if k not in bad}
+    return out, tuple(faults)
 
 
 def _never_lists(v: dict) -> dict:
@@ -505,6 +524,17 @@ def chain(src: Source, nid: str) -> tuple[list[str], str]:
     return up[::-1], ""
 
 
+def _read_chain(src: Source, nid: str) -> tuple[list[str], str]:
+    """:func:`chain` for a key that follows the tree today (:data:`FOLLOWED`): the ancestors its own reader takes,
+    brain.scopes' (``Tree.chain``), so that the explanation says what is applied."""
+    tree = src.tree
+    up = tree.chain(nid)
+    last = tree.nodes.get(up[-1] if up else nid)
+    if last is None:
+        return up[-2::-1], f"the chain above {nid} stops at {up[-1]!r}, no node of the tree"
+    return up[::-1], "" if last.parent == ROOT else f"the parents of {nid} loop back at {last.parent}"
+
+
 def _engine(key: Key, name: str) -> tuple[object, str]:
     """(the engine's own value, the constant that holds it); ABSENT when the engine sets none."""
     words = _fill(key.name, key, name)
@@ -548,35 +578,40 @@ def _root_layers(key: Key, name: str, src: Source) -> list[Layer]:
         return _layer(key, ROOT, permissions.FILE, _at(data, ["never"]), root=True)
     if not key.root:
         return []
+    if key.name == "automation.levels.*":
+        return _level_layers(key, _fill(key.root, key, name)[2], src)
     if src.cfg.error:
         return [Layer(ROOT, config.FILE, root=True, fault=src.cfg.error)]
     words = _fill(key.root, key, name)
     value = _at(src.cfg.data, words)
-    if words[0] == "automation":
-        return _level_layers(key, words[2], src, value)
     if words[:2] == ["brief", "agent_models"] and value is ABSENT and words[2] in _leaves(src.cfg.data, words[:2]):
         value = ""   # null drops the role: it runs on the session's model
     return _layer(key, ROOT, config.FILE, value, root=True)
 
 
-def _level_layers(key: Key, gesture: str, src: Source, value) -> list[Layer]:
-    """A gesture's level in config.json as brain.automation reads it: capped by the gesture's ceiling, and by the
-    config.json found without $BRAIN_CONFIG when that variable names another."""
+def _level_layers(key: Key, gesture: str, src: Source) -> list[Layer]:
+    """A gesture's level in config.json as brain.automation reads it (its ``config_layer``: a section it cannot read
+    closes every level): capped by the gesture's ceiling, and by the config.json found without $BRAIN_CONFIG when that
+    variable names another."""
     from . import automation, gestures
     a = gestures.automation(gesture)
 
-    def one(given, where: str, root: bool) -> list[Layer]:
+    def one(cfg: config.Config, where: str, root: bool) -> list[Layer]:
+        layer = automation.config_layer(cfg)
+        if layer.error:
+            return [Layer(ROOT, where, root=root, fault=layer.error)]
+        given = layer.levels.get(gesture, ABSENT)
+        if given is ABSENT and not root and a is not None:   # the cap is what that file gives, its default included
+            given = gestures.effective(a, a.default)
         out = _layer(key, ROOT, where, given, root=root)
         if given is ABSENT or out[0].fault or a is None or gestures.effective(a, given) == given:
             return out
         return [Layer(ROOT, where, gestures.effective(a, given), root=root,
                       why=f"{given} is above what this gesture allows")]
-    out = one(value, config.FILE, True)
+    out = one(src.cfg, config.FILE, True)
     anchor = automation.anchor_config(src.cfg)
     if anchor is not None and a is not None:
-        held = _at(anchor.data, ["automation", "levels", gesture])
-        out += one(gestures.effective(a, a.default) if held is ABSENT else held,
-                   f"{config.FILE} found without BRAIN_CONFIG", False)
+        out += one(anchor, f"{config.FILE} found without BRAIN_CONFIG", False)
     return out
 
 
@@ -587,7 +622,8 @@ def _layer(key: Key, node: str, where: str, value, **more) -> list[Layer]:
     check = SHAPES.get(key.name)
     fault = check(value) if check is not None else ""
     if not fault and key.name == "never":
-        value = _never_lists(value)
+        value, faults = _never_read(value, bool(more.get("root")))
+        return [Layer(node, where, _never_lists(value), faults=faults, **more)]
     return [Layer(node, where, value, fault=fault, **more)]
 
 
@@ -616,7 +652,7 @@ def _node_layers(key: Key, name: str, src: Source, nid: str, target: str) -> lis
         data = data if isinstance(data, dict) else {}
     except Exception as exc:  # noqa: BLE001 - a hand-written file: said in the explanation, never raised
         return [Layer(nid, where, fault=" ".join(str(exc).split()))]
-    if key.name in projects.FACETS and node.kind not in scopes.FACET_KINDS:
+    if key.name in projects.FACETS and not {node.kind, src.tree.nodes[target].kind} <= set(scopes.FACET_KINDS):
         return []
     value = _at(data, _fill(key.name, key, name))
     unread = _unread(key, src, node, target)
@@ -627,10 +663,12 @@ def _node_layers(key: Key, name: str, src: Source, nid: str, target: str) -> lis
 
 def _unread(key: Key, src: Source, node: scopes.Node, target: str) -> str:
     """Why this engine does not read ``key`` on ``node`` for ``target`` ('' when it does)."""
-    if key.name == "classes.floor" or key.name in projects.FACETS:
+    if key.name in FOLLOWED:
         return ""
     if node.id == target and node.kind != "container" and key.own:
         return ""
+    if src.v < SETTINGS_V and key.name == "notify.channels" and node.id != target:
+        return f"{node.id}'s own declaration, not handed down before {scopes.FILE} v: {SETTINGS_V}"
     if src.v < SETTINGS_V:
         return (f"{node.id}'s own: it reaches nothing under it" if node.id != target and key.own else "not read here") \
             + f" before {scopes.FILE} v: {SETTINGS_V}"
@@ -652,7 +690,7 @@ def effective(name: str, scope: str, src: Source, keys: tuple[Key, ...] = KEYS) 
     layers += _root_layers(key, name, src)
     stale = ""
     if scope != ROOT:
-        up, stale = chain(src, scope)
+        up, stale = (_read_chain if name in FOLLOWED else chain)(src, scope)
         for nid in [*up, scope]:
             layers += _node_layers(key, name, src, nid, scope)
         if stale and key.bad == "closed" and key.since and src.v >= SETTINGS_V:
@@ -675,6 +713,8 @@ def _unknown(node: scopes.Node) -> list[str]:
 def _notes(key: Key, src: Source, scope: str) -> list[str]:
     out = [key.note] if key.note else []
     node = src.tree.nodes.get(scope)
+    if node is not None and key.name in projects.FACETS and node.kind not in scopes.FACET_KINDS:
+        out.append(f"{scope} is a {node.kind}, which carries no {key.name}")
     if node is not None and node.kind == "read" and key.guard and key.name != "classes.floor":
         out.append("read-only project, no path known: this reaches no folder of it")
     if node is not None and node.kind == "project" and key.root and src.base is not None:
@@ -686,8 +726,16 @@ def _notes(key: Key, src: Source, scope: str) -> list[str]:
     return out
 
 
-def names(src: Source, scope: str, keys: tuple[Key, ...] = KEYS) -> list[str]:
-    """Every leaf name worth a line on ``scope``: each key of the table, and for a ``*`` the leaves a file declares."""
+def _engine_leaves(head: str) -> list[str]:
+    """The leaves of a ``*`` key that the engine itself sets."""
+    from . import brief, gestures
+    return {"automation.levels": [a.id for a in gestures.CATALOGUE], "brief.classes": list(brief.CLASSES),
+            "brief.agent_models": list(config.AGENT_MODELS)}.get(head, [])
+
+
+def names(src: Source, scope: str, keys: tuple[Key, ...] = KEYS, engine: bool = False) -> list[str]:
+    """Every leaf name worth a line on ``scope``: each key of the table, and for a ``*`` the leaves a file declares,
+    with the engine's own when ``engine``."""
     up = [*chain(src, scope)[0], scope] if scope != ROOT else []
     out: list[str] = []
     for key in keys:
@@ -695,7 +743,8 @@ def names(src: Source, scope: str, keys: tuple[Key, ...] = KEYS) -> list[str]:
             out.append(key.name)
             continue
         head, tail = key.name.split(".*", 1)
-        found = _leaves(src.cfg.data, key.root.split(".*", 1)[0].split(".")) if key.root else []
+        found = _engine_leaves(head) if engine else []
+        found += _leaves(src.cfg.data, key.root.split(".*", 1)[0].split(".")) if key.root else []
         for nid in up:
             try:
                 found += _leaves(_settings(src, nid), head.split("."))

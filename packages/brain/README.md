@@ -3483,9 +3483,11 @@ worth on a node and what each level asked: the engine's default, the brain's own
 Each setting combines by its nature, declared once in `inherit.KEYS`: a guard only tightens (`usage.sessions`,
 `automation.levels.*`, `never`, `classes.floor`), a preference takes the nearest value (`notify.quiet_hours`,
 `brief.classes.*.model`), a list adds up. A level that was not followed says why. Without a KEY it lists every setting
-that has a value. This is the first step: only the class floor and the facets follow the tree today. `scopes.yaml` at
+that has a value, but for the defaults the engine sets one by one (`automation.levels`, `brief.classes`,
+`brief.agent_models`: ask for them by that name). This is the first step: only the class floor and the facets follow the tree today. `scopes.yaml` at
 `v: 1` holds no other setting, and `brain check --all` refuses one there; a project's own `usage`, `notify` and `audit`
-hold for that project alone, and the explanation says so.
+hold for that project alone, and the explanation says so; only the names of `notify.channels` are shared, a project being
+free to route to a channel another one declares.
 
 **A project's perimeter and distribution.** A project's entry in `projects.yaml` (a read-only one too) may say whom
 it mainly serves, `perimeter`, among the perimeters of a life and of organisations: `life`, `career`, `enterprise`,

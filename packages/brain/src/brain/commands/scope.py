@@ -16,7 +16,8 @@ USAGE = """\
                  what each level asked, from the engine's default through config.json and the node's ancestors to its
                  own entry, and why a level was not followed: a guard only tightens going down, a preference takes the
                  nearest. KEY: a name (usage.sessions, classes.floor) or the start of several (usage); without one,
-                 every setting that has a value. --scope: an id, a path pro/acme, global, . or .. (default: the
+                 every setting the brain's files give a value, and the engine's own but for those
+                 set one by one (automation.levels, brief.classes, brief.agent_models: ask for them). --scope: an id, a path pro/acme, global, . or .. (default: the
                  project here, else global). It says which levels this engine does not read yet
 """
 
@@ -40,17 +41,26 @@ def _full(e: inherit.Effective) -> list[str]:
     return out + [f"  note: {n}" for n in e.notes]
 
 
+def _leaf(text: str) -> bool:
+    return inherit.key_of(text) is not None and "*" not in text
+
+
+def _project_at(at: Path) -> str:
+    """The registered project that holds the folder ``at``, the deepest; '' for none."""
+    return next((name for d in (at, *at.parents) if (name := project_here(d))), "")
+
+
 def _asked(text: str, src: inherit.Source, scope: str) -> list[str]:
-    """The leaf names KEY asks for: itself, or every leaf that starts with it."""
-    if inherit.key_of(text) is not None and "*" not in text:
+    """The leaf names KEY asks for: itself, or every leaf that starts with it, those the engine alone sets included."""
+    if _leaf(text):
         return [text]
-    return [n for n in inherit.names(src, scope) if n.startswith(f"{text}.")]
+    return [n for n in inherit.names(src, scope, engine=True) if n.startswith(f"{text}.")]
 
 
 def cmd_scope(args, root: Path) -> int:
     at = Path(args.at).expanduser().resolve() if args.at else root
     src = inherit.source(at)
-    here = project_here(at)
+    here = _project_at(at)
     try:
         nid = scopes.resolve(src.tree, args.scope, here) if args.scope else here or scopes.GLOBAL
     except scopes.ScopeError as exc:
@@ -71,8 +81,7 @@ def cmd_scope(args, root: Path) -> int:
     if not args.key:
         found = [e for e in found if e.steps or e.problems]
     if args.json:
-        one = args.key and len(found) == 1
-        doc = found[0].as_dict() if one else {"v": 1, "scope": nid, "keys": [e.as_dict() for e in found]}
+        doc = found[0].as_dict() if args.key and _leaf(args.key) else {"v": 1, "scope": nid, "keys": [e.as_dict() for e in found]}
         print(json.dumps(doc, ensure_ascii=False, indent=1))
         return 0
     if len(found) == 1 and args.key:
