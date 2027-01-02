@@ -779,7 +779,7 @@ def test_the_forecast_is_the_one_saved_without_its_long_parts(plan, httpd):
 
 def test_the_cockpit_gives_states_and_no_session_title(plan, httpd, monkeypatch):
     from brain import cockpit
-    row = {"session_id": "s1", "project": "alpha", "title": "A private word", "folder": "/home/ada/alpha",
+    row = {"session_id": "s1", "project": "alpha", "title": "A private word", "folder": "/work/alpha",
            "branch": "feat/private", "state": "asking", "age_s": 3, "context": 1000}
     monkeypatch.setattr(cockpit.Sessions, "rows", lambda self, only=None, now=None: [row] if only == {"alpha"} else [])
     status, doc, _ = _get(httpd, "/v1/cockpit")
@@ -787,7 +787,7 @@ def test_the_cockpit_gives_states_and_no_session_title(plan, httpd, monkeypatch)
     _valid(doc)
     panels = doc["data"]["panels"]
     assert panels["sessions"]["by_state"]["asking"] == 1 and panels["sessions"]["rows"][0]["session_id"] == "s1"
-    assert "rivate" not in json.dumps(doc) and "/home/ada" not in json.dumps(panels["sessions"])
+    assert "rivate" not in json.dumps(doc) and "/work/alpha" not in json.dumps(panels["sessions"])
     assert [r["id"] for r in panels["frontier"]] == ["wi-one"] and panels["milestones"]["pending"][0]["items"] == 1
 
 
