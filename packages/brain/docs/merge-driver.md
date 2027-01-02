@@ -227,9 +227,10 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
   (`merge.repos.<owner/name>.ci: false`, below) and whose head reports no check blocks marked `local`: `brain ship`'s
   merger answers it with its own local checks (step 2 and 3 of the merge queue), `brain merge-ready` alone never;
 - **review**: `brain review stamp` recorded the review of this very head ([review.md](review.md)), with no finding left
-  open (findings minus fixed minus contested). One narrow case carries the stamp of another head: a head that only
-  merges the base into a reviewed head, that is a merge commit of two parents, the first one stamped, the second one
-  on the base (its tip or before it), whose tree is git's own merge of the two (`git merge-tree` with the repo's merge
+  open (findings minus fixed minus contested), but a low one filed as a follow-up item that its line names
+  ([review.md](review.md), « A low finding becomes a task »). One narrow case carries the stamp of another
+  head: a head that only merges the base into a reviewed head, that is a merge commit of two parents, the first one
+  stamped, the second one on the base (its tip or before it), whose tree is git's own merge of the two (`git merge-tree` with the repo's merge
   driver: no conflict, nothing changed by hand after the merge). Any other head needs its own stamp. A head with no
   stamp of this machine (reviewed on another one) passes by its commit status `brain/review`, which `brain review
   stamp --pr N` posts ([review.md](review.md), « The stamp »): the latest one posted by a login of `config.json`

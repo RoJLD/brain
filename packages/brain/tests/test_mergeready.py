@@ -97,6 +97,36 @@ def test_no_review_stamp_or_findings_left_open_block(pr):
     assert _blocks(g) == {"review"} and "1 finding(s) left open" in g.checks[4]["detail"]
 
 
+LOW = "- high correctness fixed: a cut write\n- low tests open: wi-lab-empty-note, an empty note is not tested\n"
+
+
+def test_an_open_low_filed_as_an_item_does_not_hold_the_merge(pr):
+    """wi-brain-mergeready-low-follow-up: only its own line, low, open and naming its item, lets a finding go."""
+    head = pr.data["headRefOid"]
+    review.stamp(head, 2, 1, note=LOW)
+    g = _gate(pr)
+    assert g.ready, g.checks
+    assert g.checks[4]["detail"] == "reviewed: 2 finding(s), 1 fixed, 1 low filed as follow-up"
+    review.stamp(head, 2, 1, note=LOW.replace("wi-lab-empty-note, ", ""))
+    g = _gate(pr)
+    assert _blocks(g) == {"review"} and g.checks[4]["detail"].startswith("1 finding(s) left open (1 low: file each")
+    for severity in ("medium", "high"):
+        review.stamp(head, 2, 1, note=LOW.replace("low", severity))
+        g = _gate(pr)
+        assert _blocks(g) == {"review"} and g.checks[4]["detail"] == "1 finding(s) left open"
+    review.stamp(head, 3, 1, note=LOW)   # an open finding the note does not describe: nothing is let go
+    g = _gate(pr)
+    assert _blocks(g) == {"review"} and g.checks[4]["detail"] == "2 finding(s) left open"
+
+
+def test_a_filed_low_reads_the_same_by_the_status_of_another_machine(pr, monkeypatch):
+    _posted_statuses(monkeypatch, {**SIGNED, "description": "reviewed: 2 finding(s), 1 fixed, 0 contested, 0 open"})
+    g = _gate(pr)
+    assert g.ready, g.checks
+    assert g.checks[4]["detail"] == ("reviewed: 2 finding(s), 1 fixed, 1 low filed as follow-up "
+                                     "(GitHub's brain/review status by owner)")
+
+
 def test_a_draft_a_conflict_or_a_private_name_in_a_public_repos_pr_blocks(pr, monkeypatch):
     review.stamp(pr.data["headRefOid"], 0, 0)
     pr.data.update(isDraft=True)

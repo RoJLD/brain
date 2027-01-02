@@ -1,7 +1,7 @@
 """A project's command plugin (wi-brain-command-plugins, Q3 of 2026-10-30: one command, ``brain``): ``brain <project>
 <subcommand> ...`` runs the subcommands the project's plugin brings, declared under its ``plugin`` key in
 projects.yaml. A registry without the key behaves as before: no plugin is required, and none is imported unless its
-project is named on the command line.
+project is named on the command line, or ``brain mcp tools --all --plugins`` asks for every project's commands.
 
 The value names the plugin: an entry point of the group ``brain.plugins`` (an installed package declares it under
 ``[project.entry-points."brain.plugins"]``), or ``module:attr`` directly (``module:`` names the module itself). The object it loads is one of:

@@ -21,9 +21,10 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   repo whose config.json says it has no CI (``merge.repos.<owner/name>.ci: false``) and whose head reports no check
   blocks here with a check marked :data:`LOCAL`: the merger's own local checks (brain ship: the views regenerated or
   the store checked, the targeted tests) answer it, never ``brain merge-ready`` alone;
-- **review**: ``brain review stamp`` recorded the review of this head, with no finding left open (this machine's
-  stamp, else the head's commit status ``brain/review`` that ``brain review stamp --pr`` posts, trusted from a login
-  of ``merge.review_signers``, default the repo's owner: brain.review.status_review); a PR whose every
+- **review**: ``brain review stamp`` recorded the review of this head, with no finding left open but
+  a low one filed as the follow-up item its line names (brain.review.standing); this machine's stamp, else the head's
+  commit status ``brain/review`` that ``brain review stamp --pr`` posts, trusted from a login of
+  ``merge.review_signers``, default the repo's owner (brain.review.status_review); a PR whose every
   file a glob of ``merge.repos.<owner/name>.review_exempt`` covers (records, docs, views: the review-every-pr rule
   asks code PRs only) passes without one (:func:`review_exempt`);
 - **public**: for a public repo (config.json ``public.repos``), ``brain check --public --history`` stamped this head
@@ -533,14 +534,20 @@ def _review_of(g: Gate, repo: Path | None, base_sha: str, exempt: str,
 def _review(g: Gate, repo: Path | None = None, base_sha: str = "", exempt: str = "",
             cfg: config.Config | None = None) -> None:
     st, how, why = _review_of(g, repo, base_sha, exempt, cfg)
-    left = int((st or {}).get("open") or 0)
+    left = review.standing(st)[0]
     if not st and exempt:   # a records, docs or views PR: no stamp asked (review_exempt); a local one is judged
         g.add("review", True, exempt)
     elif not st:
         g.add("review", False, "no review stamp for the head (brain review stamp)" + (f"; {why}" if why else ""))
     else:
-        g.add("review", not left, f"{left} finding(s) left open" if left else
-              f"reviewed: {st.get('findings', 0)} finding(s), {st.get('fixed', 0)} fixed" + (f" ({how})" if how else ""))
+        g.add("review", not left, f"{left} finding(s) left open{_to_file(st)}" if left else
+              review.said(st) + (f" ({how})" if how else ""))
+
+
+def _to_file(st: dict) -> str:
+    """The way out of the open lows that name no item, '' when there is none."""
+    n = len(review.unfiled_lows(st))
+    return f" ({n} low: file each as an item, its id first on its line, stamp again)" if n else ""
 
 
 def _pins(g: Gate, repo: Path, data: dict, remote: str = "origin") -> None:

@@ -1,0 +1,7 @@
+{
+ "kind": "interface",
+ "schema": "",
+ "split": true,
+ "v": 1,
+ "where": "what each command declares it does (brain mcp tools --all --json), for the modules that declare it"
+}
