@@ -1,0 +1,114 @@
+{
+ "usage": {
+  "flags": {
+   "--observe": "write",
+   "--rescan": "read"
+  },
+  "kind": "read",
+  "long": true,
+  "offers": [
+   "--all",
+   "--at",
+   "--by",
+   "--check",
+   "--handover-usd",
+   "--hours",
+   "--json",
+   "--kind",
+   "--no-scan",
+   "--project",
+   "--reason",
+   "--report",
+   "--rescan",
+   "--resets",
+   "--scope",
+   "--since",
+   "--top",
+   "--until",
+   "--window"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "machine"
+ },
+ "usage allow": {
+  "flags": {
+   "--observe": "owner",
+   "--rescan": "owner"
+  },
+  "kind": "owner",
+  "long": false,
+  "offers": [],
+  "output": "json",
+  "reason": "the owner's",
+  "runs": false,
+  "toolset": ""
+ },
+ "usage guard": {
+  "flags": {
+   "--observe": "write",
+   "--rescan": "read"
+  },
+  "kind": "read",
+  "long": true,
+  "offers": [
+   "--all",
+   "--at",
+   "--by",
+   "--check",
+   "--handover-usd",
+   "--hours",
+   "--json",
+   "--kind",
+   "--no-scan",
+   "--project",
+   "--reason",
+   "--report",
+   "--rescan",
+   "--resets",
+   "--scope",
+   "--since",
+   "--top",
+   "--until",
+   "--window"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "machine"
+ },
+ "usage quota": {
+  "flags": {
+   "--observe": "write",
+   "--rescan": "read",
+   "--window": "write"
+  },
+  "kind": "read",
+  "long": true,
+  "offers": [
+   "--all",
+   "--at",
+   "--by",
+   "--check",
+   "--handover-usd",
+   "--hours",
+   "--json",
+   "--kind",
+   "--no-scan",
+   "--project",
+   "--reason",
+   "--report",
+   "--rescan",
+   "--resets",
+   "--scope",
+   "--since",
+   "--top",
+   "--until"
+  ],
+  "output": "json",
+  "reason": "",
+  "runs": false,
+  "toolset": "machine"
+ }
+}
