@@ -467,6 +467,10 @@ def test_a_change_the_review_scope_exempts_needs_no_stamp_and_a_code_change_stil
     stamp(repo, findings=2, fixed=1)   # a stamp given anyway is judged: its open finding fails the step
     r = make(repo, review_exempt=exempt).run()
     assert not r.ok and "1 finding(s) left open" in by_name(r)["review"].detail
+    from brain import review   # a low filed as an item its line names holds no push
+    review.stamp(run_git(repo, "rev-parse", "HEAD").strip(), 1, 0, note="- low docs open: wi-lab-typo, a word twice\n")
+    step = by_name(make(repo).run())["review"]
+    assert step.ok and "1 low filed as follow-up" in step.detail
 
 
 def test_the_review_scope_is_read_from_config_json_by_the_origins_slug(repo, tmp_path, monkeypatch):
