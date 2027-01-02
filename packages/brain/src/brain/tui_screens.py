@@ -228,7 +228,7 @@ class ColumnsScreen(Dialog):
             yield SelectionList(*self._selections(self.on), id="column-list")
             yield Label(t("The longest a value of {column} may be", column=column(cockpit.EMPTY_COLUMN[self.panel_name])),
                         classes="field")
-            yield Select([("no limit" if w == 0 else str(w), w) for w in cockpit.TITLE_WIDTHS], value=self.width,
+            yield Select([(t("no limit") if w == 0 else str(w), w) for w in cockpit.TITLE_WIDTHS], value=self.width,
                          allow_blank=False, compact=True, id="title-width")
             with Horizontal(id="columns-buttons"):
                 yield Button(t("Up"), id="up")
@@ -503,7 +503,8 @@ class ConfirmScreen(Dialog):
     """The exact commands an action runs, in their folder, before they run: Run (y) or Cancel (n, Escape). An action
     marked done takes an optional note."""
     BINDINGS = [Binding("escape,n", "cancel", "Cancel"), Binding("y", "run", "Run"),
-                Binding("t", "terminal", "Run in a terminal"), Binding("c", "cockpit", "Run in the cockpit's terminal")]
+                Binding("t", "terminal", "Run in a terminal"), Binding("d", "cockpit", "Run in the cockpit's terminal"),
+                Binding("c", "copy", "Copy")]
     CSS = """
     ConfirmScreen { align: center middle; }
     #confirm { width: 90%; height: auto; max-height: 92%; border: thick $warning; padding: 1 2; background: $surface; }
@@ -532,10 +533,10 @@ class ConfirmScreen(Dialog):
             with Horizontal(id="confirm-buttons"):
                 yield Button(t("Run (y)"), variant="warning", id="run")
                 if self.ways["terminal"]:
-                    yield Button(t("In a terminal (t)"), id="terminal",
+                    yield Button(t("In a terminal (t)"), id="terminal", disabled=bool(self.a.preview),
                                  tooltip=t("for a question or a password: the terminal asks again, then runs it"))
                 if self.ways["cockpit"]:
-                    yield Button(t("In the cockpit's terminal (c)"), id="cockpit",
+                    yield Button(t("In the cockpit's terminal (d)"), id="cockpit", disabled=bool(self.a.preview),
                                  tooltip=t("drawn in the drawer; what it prints is neither kept nor logged"))
                 yield Button(t("Cancel (n)"), id="cancel")
 
@@ -564,7 +565,8 @@ class ConfirmScreen(Dialog):
         if self.a.gated and r["exit"] != 0:  # a wizard's apply waits for a plan that passes: Cancel only
             self.query_one("#cancel", Button).focus()
             return
-        run.disabled = False
+        for b in self.query("#run, #terminal, #cockpit").results(Button):
+            b.disabled = False
         run.focus()
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
@@ -576,6 +578,9 @@ class ConfirmScreen(Dialog):
         """Every way to run waits for the plan, as Run does."""
         return not self.query_one("#run", Button).disabled
 
+    def action_copy(self) -> None:
+        self.app.copy_command(commandblocks.line_for(replace(self.a, steps=self.steps)), self.a.label)
+
     def action_cockpit(self) -> None:
         self.dismiss(IN_COCKPIT)
 
@@ -586,6 +591,8 @@ class ConfirmScreen(Dialog):
         if event.button.id == "run":
             self.action_run()
         elif event.button.id in self.ways:
+            if not self._ready():   # never an apply before its plan passed
+                return
             self.dismiss({"terminal": IN_TERMINAL, "cockpit": IN_COCKPIT}[event.button.id])
         else:
             self.dismiss(None)

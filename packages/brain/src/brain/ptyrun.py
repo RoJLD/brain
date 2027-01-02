@@ -159,8 +159,12 @@ class PtyRun(runstream.Run):
 
     def resize(self, rows: int, columns: int) -> None:
         self.size = (rows, columns)
-        if self.pty is not None:
-            self.pty.resize(rows, columns)
+        pty = self.pty
+        if pty is not None:
+            try:
+                pty.resize(rows, columns)
+            except Exception:  # noqa: BLE001 - the command has just ended: nothing left to resize
+                pass
 
     def __call__(self, argv: list[str], *, cwd=None, env=None, **kw) -> subprocess.CompletedProcess:
         if "capture_output" in kw:
@@ -170,6 +174,8 @@ class PtyRun(runstream.Run):
         env = {**(os.environ if env is None else env), "TERM": "xterm-256color"}
         pty = (Windows if os.name == "nt" else Posix)(argv, cwd, env, *self.size)
         self.pty = pty
+        if self.stopped:   # asked while its terminal was being made
+            pty.kill()
         try:
             reader = threading.Thread(target=self._pump, args=(pty,), daemon=True)
             reader.start()
@@ -182,4 +188,7 @@ class PtyRun(runstream.Run):
 
     def _pump(self, pty) -> None:
         while data := pty.read():
-            self.on_bytes(data)
+            try:
+                self.on_bytes(data)
+            except Exception:  # noqa: BLE001 - not drawn; still read, or the command would block on a full terminal
+                pass

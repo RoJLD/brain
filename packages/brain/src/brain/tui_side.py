@@ -21,6 +21,7 @@ from textual.content import Content
 from textual.widgets import DataTable, Label, Static
 
 from . import cockpit, detail
+from .cockpitwords import t
 from .tui_blocks import first_block
 from .tui_screens import detail_foot, detail_lines
 
@@ -128,7 +129,7 @@ class DetailBeside:
         body = self._q("#side-body", VerticalScroll)
         with self.batch_update():
             body.remove_children()
-            body.mount_all(list(detail_lines(d)) if d else [Static(Text(NO_ROW, style="italic"), classes="line")])
+            body.mount_all(list(detail_lines(d)) if d else [Static(Text(t(NO_ROW), style="italic"), classes="line")])
             self._q("#side-title", Label).update(Content(d["title"] if d else ""))
             self._q("#side-foot", Static).update(Text(detail_foot(d) if d else ""))
         if moved:

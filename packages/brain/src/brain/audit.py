@@ -259,11 +259,12 @@ def run(args, root: Path | None, today: date | None = None) -> dict:
             only = set(args.repo)
             if not only & {c.name for c in cfgs}:
                 continue
+        from . import auditcache
+        basis = auditcache.basis(p) if only is None else None   # before the measure: what it is an audit of
         trees, refs, errors = trees_now(cfgs)
         res = measure(p, cfgs, trees, only)
         if only is None and not errors and "counts" in res:   # no code repo: nothing measured to keep
-            from . import auditcache
-            auditcache.write(p, {"counts": res["counts"], "repos": len(cfgs), "unreadable": []})
+            auditcache.write(p, {"counts": res["counts"], "repos": len(cfgs), "unreadable": []}, basis)
         res["repos"] += [{"name": k, "path": str(next(c.path for c in cfgs if c.name == k)), "error": v}
                          for k, v in errors.items() if only is None or k in only]
         res["cfgs"], res["project"] = cfgs, p

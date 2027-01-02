@@ -276,6 +276,9 @@ def spec(repo: str, tag: str, extra: list[str]) -> str:
     return f"{name} @ git+https://github.com/{repo}.git@{tag}#subdirectory=packages/brain"
 
 
+LATER = ("terminal",)   # the extras that came after the first locked release
+
+
 def read_lock(repo: str, ref: str, groups: list[str]) -> dict[str, str] | None:
     """The lock files of ``groups`` at ``ref`` (brain.depslock.fetch; the tests' conftest makes it offline)."""
     return depslock.fetch(repo, ref, groups)
@@ -288,7 +291,14 @@ def lock(repo: str, tag: str, ref: str, extra: list[str], reader=None) -> dict:
     groups = depslock.groups_for(extra)
     out = {"status": "unlocked", "groups": groups, "files": None, "ref": ref, "why": ""}
     try:
-        files = (reader or read_lock)(repo, ref, groups)
+        try:
+            files = (reader or read_lock)(repo, ref, groups)
+        except depslock.Missing as exc:   # an older release (a rollback): without the extra it does not have
+            if exc.group not in LATER:
+                raise
+            out["dropped"] = [exc.group]
+            groups = out["groups"] = [g for g in groups if g != exc.group]
+            files = (reader or read_lock)(repo, ref, groups)
     except Exception as exc:   # by design: the plan never raises; a locked release's lock unread refuses the install
         if depslock.required(tag):
             return {**out, "status": "refused", "why": f"its dependency lock could not be read ({exc})"}
@@ -307,7 +317,8 @@ def lock_line(lk: dict | None) -> str:
         return ""
     if lk["status"] == "locked":
         return (f"lock     dependencies by hash from {depslock.LOCKS} at {lk['ref'][:12]} ({', '.join(lk['groups'])}: "
-                "pip --require-hashes), then the engine with --no-deps, then pip check")
+                "pip --require-hashes), then the engine with --no-deps, then pip check"
+                + (f"; without {', '.join(lk['dropped'])}, which that release does not have" if lk.get("dropped") else ""))
     return f"lock     {'refused' if lk['status'] == 'refused' else 'unlocked'}: {lk['why']}"
 
 
@@ -472,6 +483,7 @@ def _plan_lock(out: dict, py: Path, sig: dict, read_lock) -> bool:
     out["extras"] = extras(py)
     ref = sig["commit"] if sig.get("status") == tagsig.VERIFIED and sig.get("commit") else out["tag"]
     out["lock"] = lock(out["repo"], out["tag"], ref, out["extras"], read_lock)
+    out["extras"] = [e for e in out["extras"] if e not in out["lock"].get("dropped", ())]
     if out["lock"]["status"] != "refused":
         return False
     out["blocked"] = f"refused: {out['lock']['why']} (T27)"

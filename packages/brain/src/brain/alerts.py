@@ -1646,6 +1646,8 @@ def _engine_side(cfg: Config, now: datetime, gaps: Gaps, probe_rows) -> list[Ale
     """The alerts the brain's own project carries (:func:`carries_engine`), its children's aside: the engine's errors
     and killed hooks, the masters, the dependency probes and the green PRs."""
     from . import depprobes, greenprs
+    if paths.other_brain():   # another brain shown to read: this machine's news are its owner's
+        return []
     if probe_rows is None:
         probe_rows = depprobes.last()["probes"]
         for name, why in depprobes.unread().items():

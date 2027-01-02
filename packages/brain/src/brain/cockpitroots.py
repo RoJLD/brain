@@ -9,6 +9,9 @@ what it was, counted and never read into (brain.scopes): only a path given here 
 Each is a cockpit of its own process, whose environment names that brain alone, so that nothing of one is read for the
 other; picking one's own again leaves it. What is chosen there is not remembered.
 
+Nothing of it runs either: its declared dependency probes and its projects' plugins are left out, and nothing measured there
+is kept on this machine.
+
 An action acts for its own brain, from a terminal of that brain: the cockpit shows the exact command and never runs it for
 another brain, whatever the grade.
 """
@@ -23,9 +26,9 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from . import access, boards, config, graph, identity, projects
+from . import access, boards, config, graph, identity, paths, projects
 
-NEXT = "BRAIN_TUI_NEXT"   # set in the cockpit of another brain: the file that takes what its selector picked
+NEXT = paths.SHOWN   # BRAIN_TUI_NEXT, set in the cockpit of another brain: the file that takes what its selector picked
 NAMES = ("CLAUDE_BRAIN_DIR", "BRAIN_CONFIG", "BRAIN_PROJECTS", "BRAIN_SCOPES", "BRAIN_PERMISSIONS", "BRAIN_ROOT", "BRAIN_PERSONAL")
 
 
@@ -46,11 +49,11 @@ def saved(given) -> list[dict]:
 
 
 def of_flags(given: list[str]) -> list[dict]:
-    """``--brain PATH[=PERSON]``."""
+    """``--brain PATH[=PERSON]``, its path from this folder made whole: it is remembered, and read from others."""
     out = []
     for text in given:
         path, _, person = text.partition("=")
-        out.append({"path": path, **({"person": person} if person else {})})
+        out.append({"path": _full(path), **({"person": person} if person else {})})
     return out
 
 
@@ -91,9 +94,11 @@ def brief(r: Root) -> dict:
     out = {"path": r.path, "name": Path(r.path).name, "projects": 0, "grade": "", "said": "", "error": ""}
     if not (Path(r.path) / config.FILE).is_file():
         return {**out, "error": "no config.json of a brain there"}
+    reg = Path(r.path) / projects.REGISTRY
+    if not reg.is_file():
+        return {**out, "error": f"no {projects.REGISTRY} there: nothing to show"}
     try:
-        reg = Path(r.path) / projects.REGISTRY
-        out["projects"] = len(graph.load_yaml_file(reg) or {}) if reg.is_file() else 0
+        out["projects"] = len(graph.load_yaml_file(reg) or {})
     except Exception as exc:  # noqa: BLE001 - its own line says it, the other brains stay
         return {**out, "error": f"{projects.REGISTRY}: {type(exc).__name__}"}
     out["grade"], out["said"] = rights(r)
@@ -115,7 +120,7 @@ def nodes(briefs: list[dict], home: str) -> list[dict]:
 
 def away() -> str:
     """The brain this cockpit shows instead of the owner's own, '' when it is the owner's."""
-    return os.environ.get("BRAIN_PERSONAL", "") if os.environ.get(NEXT) else ""
+    return paths.other_brain()
 
 
 def environment(path: str, answer: Path) -> dict[str, str]:

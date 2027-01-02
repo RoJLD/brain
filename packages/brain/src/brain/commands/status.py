@@ -71,7 +71,7 @@ def register(sub, ctx) -> None:
     stt.add_argument("--quick", action="store_true", help="the files only: no audit, stack or code index probe")
     stt.add_argument("--fresh", action="store_true", help="the audit measured again, even when no commit came since "
                                                           "the last one")
-    stt.add_argument("--json", action="store_true", help="stable keys, no timestamp")
+    stt.add_argument("--json", action="store_true", help="stable keys; the one timestamp: at, when the audit is a kept one")
     stt.add_argument("--machines", action="store_true", help="each machine's engine version, the one wanted and "
                                                              "the date of its last news, with its heartbeat")
 

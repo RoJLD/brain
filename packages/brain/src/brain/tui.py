@@ -294,13 +294,14 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
         self._blocks_init()
         self._themes_init()
         self.away = cockpitroots.away()   # the brain shown instead of one's own ('' it is one's own)
+        self.leaving = False   # a probe under way stops at its next project
         self.next_brain: str | None = None   # the brain picked in the selector, shown once this cockpit has left
         self._scope_init()
         self.scope_labels: list[str] | None = None  # the selector's options as last drawn
         self.framed = False  # the frame is mounted: a resize lays it out again
         self.last_panel = cockpit.tab_panels(self.tab)[0]
         self.busy = self.probing = False
-        self.want_probe = True  # the first probe runs once the files are on screen
+        self.want_probe: bool | str = True  # the first probe runs once the files are on screen; "due": what is due alone
         self.next_probe = 0.0
         self.timer = None
         self.records: dict[str, dict[str, dict]] = {}  # each table's rows by key: the detail of the one selected
@@ -308,7 +309,7 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
         self.update_info: dict | None = None  # brain.update.check's answer, once the background check has one
         self.handover: dict | None = None  # an install handed over (brain.handover.prepare): brain.tui.run starts it
         if hasattr(cp, "interrupted"):   # a scope picked while a probe runs comes before its next project
-            cp.interrupted = lambda: self.pending is not None
+            cp.interrupted = lambda: self.pending is not None or self.leaving
         self._settings_init()
         self._plan_init(tabs)
         self._boards_init(tabs)
@@ -316,6 +317,11 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
 
     def get_default_screen(self) -> Base:
         return Base(id="_default")
+
+    def exit(self, *args, **kw) -> None:
+        self.leaving = True
+        self.stop_runs()
+        super().exit(*args, **kw)
 
     def compose(self) -> ComposeResult:
         yield BandHeader()
@@ -705,15 +711,13 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
         try:
             if scope is not None:
                 self.cockpit.select(scope)
-                want = self.cockpit.needs_probe()
+                want = self.cockpit.needs_probe() and self._cadence()   # never measured: all of it is due
             updated, error = self.cockpit.refresh(probe=probe), ""
-            if scope is None and want is False and self.pending is None and hasattr(self.cockpit, "needs_probe"):
-                want = bool(probe) and self.cockpit.needs_probe()   # a run stopped for a scope: the rest is owed
         except Exception as exc:  # shown, never fatal: the next tick tries again
             updated, error = set(), f"{type(exc).__name__}: {exc}"
         self.call_from_thread(self._done, updated, error, want)
 
-    def _done(self, updated: set[str], error: str, want: bool = False) -> None:
+    def _done(self, updated: set[str], error: str, want: bool | str = False) -> None:
         probed, self.busy, self.probing = self.probing, False, False
         self.checked_at = cockpit._iso(time.time())
         self.want_probe = self.want_probe or want
@@ -819,10 +823,13 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
             self._plan_sessions(panels)
 
     def _failed_note(self, name: str, snap: dict) -> str:
-        """A panel whose last read failed and that still shows its last content: the error and the data's time."""
+        """A panel whose last read failed and that still shows its last content: the error and the data's time; one that
+        shows what an earlier cockpit kept: its age."""
         error = (snap.get("errors") or {}).get(name)
-        if not error or snap["panels"].get(name) is None:
+        if snap["panels"].get(name) is None:
             return ""
+        if not error:
+            return cockpit.kept_note(snap) if name in cockpit.PROBE_PANELS else ""
         tz = self.settings["tz"]
         return (f"read failed {cockpit.when(error['at'], tz)}: {error['error']}; data of "
                 f"{cockpit.when((snap.get('panel_at') or {}).get(name), tz)}")
@@ -894,7 +901,8 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
     def _subtitle(self) -> None:
         snap, tz = self.cockpit.snapshot(), self.settings["tz"]
         checked, changed = cockpit.when(self.checked_at, tz), cockpit.when(snap.get("read_at"), tz)
-        probed = cockpit.when(snap.get("probed_at"), tz) if snap.get("probed_at") else t("not yet")
+        probed = (cockpit.when(snap.get("probed_at"), tz) if snap.get("probed_at") else
+                  f"{t('not yet')} ({cockpit.kept_note(snap)})" if snap.get("kept_at") else t("not yet"))
         scope = (f"{snap['scope']} -> {self.pending}" if self.pending and self.pending != snap["scope"]
                  else snap["scope"])
         files = t("files every {every}, checked {checked}, changed {changed}", every=_seconds(self.refresh_s), checked=checked,
@@ -1017,7 +1025,7 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
         """An action of a detail: its choice (an answer), then the confirmation of its exact commands, then its run."""
         why = cockpitroots.refused(self.away) if self.away else detail.refused()
         if not why and a.kind == "apply" and a.steps:
-            why = commandblocks.WHY_NOT.get(commandblocks.origin_of(a.steps[0], a.cwd), "")
+            why = commandblocks.WHY_NOT.get(commandblocks.policy_of(a), "")   # the block's own rule, whatever the key
         if why:
             self.notify(why, title=a.label, severity="error")
             return
@@ -1087,6 +1095,9 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
         """An engine install (INST-2): the cockpit holds the engine's files open (PyYAML's _yaml.pyd on Windows), so
         the steps run in a window once it has exited; it writes the handover, logged as the owner's action, and
         exits, and brain.tui.run starts the window, which relaunches brain tui with the same arguments."""
+        if self.running():
+            self.notify(t("a command still runs in the drawer: wait for it, or stop it (x)"), title=a.label, severity="error")
+            return
         try:
             self.handover = handover.prepare(a, steps)
         except Exception as exc:  # refused, or the script could not be written: shown, the cockpit stays
@@ -1130,7 +1141,12 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
 
     # --- keys ---
 
+    def action_quit(self) -> None:
+        self.leave(self.exit)
+
     def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if self.typing_now() and action in TYPED_OVER:
+            return False
         if action in PANEL_ACTIONS and len(self.screen_stack) > 1:  # a dialog or a detail is open: its keys only
             return False
         if action in ("side_act", "side_open"):
@@ -1239,6 +1255,11 @@ class CockpitApp(BlocksApp, DetailBeside, PaletteAndColumns, SettingsTab, PlanTr
             self.screen.minimize()
         else:
             self.screen.maximize(self._q(f"#{self.last_panel}"))
+
+
+# what the cockpit's own keys do, off while a command's terminal has them (brain.tui_terminal)
+TYPED_OVER = frozenset(b.action.removeprefix("app.").partition("(")[0] for cls in (*CockpitApp.__mro__, Drawer)
+                       for b in vars(cls).get("BINDINGS", ()) if isinstance(b, Binding)) - {"drawer_keys"}
 
 
 def run(cp, refresh: float = cockpit.REFRESH_S, probe: float = cockpit.PROBE_S, views: dict[str, dict] | None = None,

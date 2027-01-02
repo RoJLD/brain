@@ -121,18 +121,22 @@ class PaletteAndColumns:
             self.notify(t("{scope}: nothing of it to show on this machine", scope=scope), title="view", severity="warning")
 
     def action_save_view(self) -> None:
-        self.push_screen(AskScreen("Save this view", "a name: lower-case letters, digits and dashes"), self._save_view)
+        self.push_screen(AskScreen(t("Save this view"), t("a name: lower-case letters, digits and dashes")), self._save_view)
 
     def _save_view(self, name: str | None) -> None:
         if not name:
             return
         try:
             v = cockpitviews.of_state(self._state())
-            f = cockpitviews.save_draft(name, v)
+            f = "" if self.away else cockpitviews.save_draft(name, v)
         except (cockpitviews.ViewError, OSError) as exc:
             self.notify(str(exc), title="save this view", severity="error")
             return
         self.copy_to_clipboard(cockpitviews.text(name, v))
+        if self.away:
+            self.notify(t("{name}: its lines are copied, for {file} of the brain at {path}; nothing is kept on this machine",
+                          name=name, file=cockpitviews.FILE, path=self.away), title="save this view", timeout=12)
+            return
         self.notify(t("{name} is kept on this machine ({path}). To share it, its lines are copied: paste them in {file} beside "
                       "config.json, on a branch.", name=name, path=f, file=cockpitviews.FILE), title="save this view", timeout=12)
 

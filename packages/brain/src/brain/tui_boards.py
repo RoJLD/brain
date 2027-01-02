@@ -297,7 +297,7 @@ class WhatIfScreen(Dialog):
             yield Label(t("What if: a change of plan over the same futures (nothing is written to the graph)"))
             with Horizontal():
                 yield Select([(n, n) for n in self.projects], value=self.project, allow_blank=False, id="whatif-project")
-                yield Select(self._saved(), prompt="a saved scenario", id="whatif-saved")
+                yield Select(self._saved(), prompt=t("a saved scenario"), id="whatif-saved")
             yield Input(placeholder=t(whatif.GRAMMAR), id="whatif-changes")
             with VerticalScroll(id="whatif-out"):
                 yield Static(id="whatif-text")

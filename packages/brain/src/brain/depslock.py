@@ -334,6 +334,14 @@ class Unreadable(Exception):
     """The lock at a ref could not be read (offline, a server error): never taken for « no lock »."""
 
 
+class Missing(Unreadable):
+    """An extra's lock is not at the ref, whose base lock is: a release before that extra."""
+
+    def __init__(self, group: str, url: str) -> None:
+        super().__init__(f"{url}: HTTP 404")
+        self.group = group
+
+
 def fetch(repo: str, ref: str, groups: list[str], opener=None) -> dict[str, str] | None:
     """The lock files of ``groups`` at ``ref`` of the engine's repo ({group: text}); None when the ref carries no
     lock (its ``base.txt`` is not found: a release before :data:`LOCKED_SINCE`). Raises :class:`Unreadable` when a
@@ -350,6 +358,8 @@ def fetch(repo: str, ref: str, groups: list[str], opener=None) -> dict[str, str]
         except HTTPError as exc:
             if exc.code == 404 and group == "base":
                 return None
+            if exc.code == 404:
+                raise Missing(group, url) from exc
             raise Unreadable(f"{url}: HTTP {exc.code}") from exc
         except Exception as exc:
             raise Unreadable(f"{url}: {type(exc).__name__}: {exc}") from exc

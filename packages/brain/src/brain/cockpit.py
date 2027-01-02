@@ -134,8 +134,8 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import (__version__, agenda, agendatab, alerts, audit, boards, chain, cockpitroots, cockpitthemes, config, decisions,
-               defaults, digest, forecast, icons, panelquery, paths, perf, plan,
+from . import (__version__, agenda, agendatab, alerts, audit, boards, chain, cockpit_probes, cockpitroots, cockpitthemes,
+               config, decisions, defaults, digest, forecast, icons, panelquery, paths, perf, plan,
                graphtab, planbands, planpath, planviews, plugin_panels, projects, queue, quiet, ranking, resume, review,
                scopes, sessions, stateio, status, terminals, transcript, typologies, usage)
 from .cockpit_probes import Probing
@@ -150,7 +150,8 @@ FILE_PANELS = {"graph": ("queue", "milestones", "frontier", "plan"), "forecast":
 # (brain.planviews); a new axis is a new entry (priority, project, person), a saved unknown one falls back to the default
 MODES = {"plan": {"modes": ("tree",), "axes": planviews.AXES, "default": "milestones", "key": "g"}}
 PROBED = {"at", "alerts", "audit", "health", "digest"}   # what a project's probe holds once whole
-PROBE_PANELS = ("alerts", "audit", "health", "digest")
+PROBE_PANELS = cockpit_probes.PROBED_PANELS
+PROBE_SOURCE = {"alerts": "alerts", "audit": "audit", "health": "stacks", "digest": "digest"}   # whose time each one's is
 AGENDA_READ = ("agenda",)  # the owner's tasks, read with the graph group, when the day changes and at each probe (brain.agenda)
 GRAPHS_READ = ("graphs",)  # read at each probe for the whole scope, apart from the per-project probes (brain.graphtab)
 BOARDS: dict = boards.load()   # the panels declared as data, read while they are shown (brain.boards)
@@ -624,6 +625,7 @@ class Cockpit(Probing):
         self.dirty: set[str] = set()  # panels to draw again at the next refresh (a new scope)
         self.read_at: str | None = None
         self.probed_at: str | None = None
+        self.kept_at: str | None = None   # what an earlier cockpit probed is shown until measured again: its time
         self.errors: dict[str, dict] = {}  # panel -> {at, error}: its last read failed, its last content kept
         self.panel_at: dict[str, str] = {}  # panel -> when its content was last read
         self.progress: dict | None = None  # the probe running: {what, n, total}
@@ -786,7 +788,9 @@ class Cockpit(Probing):
         got = [self.probes[p.name] for p in self.found if PROBED <= set(self.probes.get(p.name) or ())]
         new = self._probed_content(got, now) if got else {}  # built first, then swapped in: a draw never sees them gone
         oldest = min(g["at"] for g in got) if got else None
-        self.panel_at.update(dict.fromkeys(new, oldest))  # the time of the data shown
+        self.panel_at.update({n: min((g.get("when") or {}).get(PROBE_SOURCE[n]) or g["at"] for g in got) for n in new})
+        # the time of the data shown, each by its own source; and since when what an earlier cockpit kept is
+        self.kept_at = min((self.probes[p.name]["at"] for p in self.found if p.name in self.restored), default=None)
         with self.lock:
             for name in PROBE_PANELS:
                 self.panels.pop(name, None)
@@ -1025,6 +1029,7 @@ class Cockpit(Probing):
                 "partial": sorted(self.partial),
                 "cost": {k: v for k, v in self.cost.items() if k != "sources"},
                 "views": self.pack_views(),
+                **({"kept_at": self.kept_at} if self.kept_at else {}),
                 "probing": dict(self.progress) if self.progress else None}
 
     def pack_views(self) -> list[str]:
@@ -1703,7 +1708,7 @@ def axis_of(panel: str, saved: str | None = None) -> str:
 # --- the panels' titles: the owner's display name, the language, a free title per panel (wi-brain-owner-label) ---
 
 LANGS = ("en", "fr")
-TYPING = ("off", "on")   # whether keys reach a command run in the drawer's terminal (UX-15: off)
+TYPING = ("off", "on")   # whether keys reach a command run in the drawer's terminal (UX-15: on, for a confirmed command)
 TITLES = {"sessions": "Sessions", "alerts": "Alerts", "milestones": "Milestones", "frontier": "Frontier",
           "audit": "Audit debt", "health": "Stacks and index", "digest": "Digest", "exec": "Exec times",
           "impact": "This branch's impact", "plan": "Milestones", "traj": "Milestones", "path": "Milestones",
@@ -2452,7 +2457,8 @@ def _tab_state(name: str, snap: dict) -> str:
         return ""
     mine = tab_panels(name)
     failed = snap.get("errors") or {}
-    unread = any("error" in g for p in mine if p in PROBE_PANELS for g in ((snap["panels"].get(p) or {}).get("projects") or ()))
+    got = [g for p in mine if p in PROBE_PANELS for g in ((snap["panels"].get(p) or {}).get("projects") or ())]
+    unread = any("error" in x for g in got for x in (g, *(g.get(k) for k in ("stacks", "code_index"))) if isinstance(x, dict))
     if unread or any(p in failed for p in mine):
         return "x"
     waits = [p for p in mine if p in PROBE_PANELS]
@@ -2515,7 +2521,21 @@ def cards(snap: dict, wait: str = "") -> list[dict]:
     not probed yet waits for, as ``probe_wait`` says it."""
     first = [v.partition(":")[0] for v in snap.get("views") or []]   # the packs' of the project shown
     order = sorted(card_tabs(), key=lambda n: first.index(n) if n in first else len(first))
-    return [TABS[n]["card"](snap, wait) for n in order]
+    out = [TABS[n]["card"](snap, wait) for n in order]
+    for c in out if snap.get("kept_at") else ():
+        if any(FRAMES.get(p, p) in PROBE_PANELS for p in tab_panels(c["tab"])):
+            c["lines"] = [*c["lines"], kept_note(snap)]
+    return out
+
+
+def kept_note(snap: dict, now: datetime | None = None) -> str:
+    """How old the probed panels are while they show what an earlier cockpit kept; '' once measured."""
+    at = cockpit_probes.status_time(snap.get("kept_at")) if snap.get("kept_at") else None
+    if at is None:
+        return ""
+    old = ((now or datetime.now(timezone.utc)) - at).total_seconds()
+    return (t("kept, just now, measured again soon") if old < 60 else
+            t("kept, {age} ago, measured again soon", age=ago(old)))
 
 
 def palette(choices: dict, is_narrow: bool = False, saved: dict | None = None) -> list[dict]:
@@ -2573,8 +2593,9 @@ def render(snap: dict, width: int = WIDTH, views: dict[str, dict] | None = None,
 
     def stamp(iso):
         return (f"{when(iso, tz, '%Y-%m-%d %H:%M:%S')} ({tz})" if iso else None) if tz else iso
+    kept = f"not run yet, kept from {stamp(snap['kept_at'])}" if snap.get("kept_at") else "not run"
     head = (f"brain {__version__} cockpit: {snap['scope']}; files read {stamp(snap.get('read_at')) or '-'}, probes "
-            f"{stamp(snap.get('probed_at')) or 'not run'}")
+            f"{stamp(snap.get('probed_at')) or kept}")
     out = [head]
     if tab == "overview":
         for card in cards(snap, wait="not probed yet"):
@@ -2727,7 +2748,10 @@ def _plug_tabs(tabs: dict) -> None:
 
 def plug_registry(root: Path | None = None) -> list[str]:
     """The plugins of the registry's projects plugged (``plug``); their notes. A registry that cannot be read plugs
-    nothing."""
+    nothing, nor does another brain shown to read: a plugin is code of its projects."""
+    if paths.other_brain():
+        plug(plugin_panels.Plugged())
+        return ["another brain's plugins are not loaded: it is shown to read"]
     try:
         reg = projects.load(root).values()
     except Exception as exc:  # no registry, or a broken one: the built-in panels alone
@@ -2741,7 +2765,7 @@ def states(name: str, snap: dict, view: dict | None = None, search: str = "", tz
     """What the text view adds under a panel: its failed read (the error, and the time of the data still shown), and
     for a table panel that shows no row, why (``why_empty``; a panel not probed yet says so in its heading)."""
     panel, error = (snap.get("panels") or {}).get(name), (snap.get("errors") or {}).get(name)
-    out = []
+    out = [f"({kept_note(snap)})"] if panel is not None and name in PROBE_PANELS and snap.get("kept_at") else []
     if error and panel is not None:
         data_at = (snap.get("panel_at") or {}).get(name)
         out.append(f"read failed at {when(error['at'], tz)}: {error['error']}; data of {when(data_at, tz)}")

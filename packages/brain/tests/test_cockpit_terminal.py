@@ -8,14 +8,18 @@ import importlib
 import inspect
 import io
 import json
+import shlex
 import string
 import subprocess
 import sys
+import threading
 import time
 import types
+from datetime import date
 from pathlib import Path
 
 import pytest
+from rich.style import Style
 
 from brain import (clipboard, cockpit, cockpitthemes, cockpitwords, commandblocks, detail, icons, paths, projects, ptyrun,
                    queue, resources_view, runstream, secretscan, terminals)
@@ -48,14 +52,47 @@ def _d(actions=(), sections=(), **kw):
 def test_a_block_holds_its_command_whole_its_folder_and_what_may_run_it(tmp_path):
     a = _action(tmp_path, [["brain", "config", "--note", "a b; c"], ["brain", "queue", "done", "ddr-x"]])
     (b,) = commandblocks.of(_d([a]))
-    assert b.text == 'brain config --note "a b; c"\nbrain queue done ddr-x' and b.cwd == str(tmp_path)
-    assert b.origin == "brain" and b.runs and commandblocks.shown(b)[0] == '$ brain config --note "a b; c"'
+    assert b.text == "brain config --note 'a b; c'" and b.cwd == str(tmp_path)   # not the step that marks it done
+    assert b.origin == "brain" and b.runs and commandblocks.shown(b)[0] == "$ brain config --note 'a b; c'"
     (s,) = commandblocks.of(_d([_action(tmp_path, [["gh", "pr", "merge", "3"]])]))
     assert s.origin == "session" and not s.runs   # a session's own command: copied, never run from here
-    (g,) = commandblocks.of(_d([a], source="denial"))
-    assert g.origin == "guard" and not g.runs     # a guard's refusal: only an allowlist would let it run
+    for source in ("denial", "guard"):
+        (g,) = commandblocks.of(_d([a], source=source))
+        assert g.origin == "guard" and not g.runs   # a refused call: only an allowlist would let it run
     (i,) = commandblocks.of(_d([_action(tmp_path, [[r".\install.ps1", "-Apply"]])]))
     assert i.origin == "installer" and i.runs and i.shell == "powershell"
+
+
+def test_what_is_copied_is_one_command_for_its_shell():
+    words = ["brain", "config", "--note", "a; echo X $(echo Y) it's \u2019 `z`", ""]
+    assert shlex.split(commandblocks.line_of(words, "sh")) == words
+    assert commandblocks.line_of(words, "powershell") == (
+        "brain config --note 'a; echo X $(echo Y) it''s \u2019\u2019 `z`' ''")
+    assert commandblocks.line_of(["C:/a b/x.ps1", "-Apply"], "powershell") == "& 'C:/a b/x.ps1' -Apply"
+    if sys.platform != "win32":
+        got = subprocess.run(["sh", "-c", commandblocks.line_of(["printf", "%s", words[3]], "sh")], capture_output=True, text=True)
+        assert got.stdout == words[3]
+    assert commandblocks.uncopied("brain x\nbrain y") == "" and "U+001B" in commandblocks.uncopied("brain \x1b[2J")
+
+
+@pytest.mark.parametrize("guard", ["owner", ""])
+def test_a_refused_call_from_the_queue_never_runs_by_any_key(home, tmp_path, guard):
+    call = {"id": "perm-abc1", "call": "Bash(brain decision answer ddr-x 1)", "reason": "an account", "via": "auto", "guard": guard,
+            "category": "accounts", "cwds": [], "branches": [], "first": "2026-11-01", "last": "2026-11-02T10:00", "count": 1, "sessions": []}
+    e = queue._denial_entry(call, queue.Graph({}, {}), date(2026, 11, 2), "Ada")
+    assert e["source"] == ("guard" if guard else "denial")
+    (apply,) = [a for a in detail.queue_actions({**e, "title": "run `brain decision answer ddr-x 1`", "project": "demo"},
+                                                projects.Project("demo", tmp_path)) if a.kind == "apply"]
+    assert commandblocks.policy_of(apply) == "guard"
+
+    async def check(app, pilot, fake):
+        _show(app, _d([apply], source=e["source"]))
+        await pilot.pause(0.1)
+        shown = app.screen
+        await pilot.press("A")
+        await pilot.pause(0.1)
+        assert app.screen is shown
+    _run(check)
 
 
 def test_a_ddrs_command_shows_as_its_block_and_not_twice(tmp_path):
@@ -63,7 +100,7 @@ def test_a_ddrs_command_shows_as_its_block_and_not_twice(tmp_path):
                           project="demo", command="brain alerts", cwd=".")
     d = detail.ddr(ddr["id"], projects.Project("demo", tmp_path))
     blocks = commandblocks.of(d)
-    assert blocks[0].lines[0] == "brain alerts" and blocks[0].origin == "brain"
+    assert blocks[0].lines == ["brain alerts"] and blocks[0].origin == "brain"
     assert "Command" not in [h for h, _ in commandblocks.sections(d, blocks)]
     text = detail.lines(d)
     assert [x.strip() for x in text].count("$ brain alerts") == 1
@@ -171,9 +208,52 @@ def test_the_windows_terminal_reads_to_the_end_and_lets_its_sockets_go(monkeypat
     assert steps == ["ctrl+c", "spawn", "close", "file", "server"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a pty: the Windows side needs pywinpty and a console")
+def _pty_here():
+    if sys.platform == "win32":
+        pytest.importorskip("winpty")
+
+
+def test_what_cannot_be_drawn_is_still_read_and_a_stop_is_never_lost(monkeypatch):
+    chunks = [b"a", b"b"]
+
+    class Fake:
+        killed = False
+
+        def __init__(self, *a):
+            run.stop()   # asked while the terminal is being made
+
+        def read(self):
+            return chunks.pop(0) if chunks else b""
+
+        def wait(self, timeout):
+            return 1
+
+        def kill(self):
+            Fake.killed = True
+
+        def resize(self, rows, columns):
+            raise OSError("it has ended")
+
+        def close(self):
+            pass
+    monkeypatch.setattr(ptyrun, "Windows", Fake)
+    monkeypatch.setattr(ptyrun, "Posix", Fake)
+    run = ptyrun.PtyRun(lambda line: None, lambda data: 1 / 0)
+    assert run(["x"]).returncode == 1 and Fake.killed and chunks == []
+    run.pty = Fake.__new__(Fake)
+    run.resize(10, 20)
+
+
+def test_a_stop_ends_the_command_and_its_terminal():
+    _pty_here()
+    run = ptyrun.PtyRun(lambda line: None, lambda data: b"up" in data and threading.Thread(target=run.stop).start())
+    start = time.monotonic()
+    assert run([sys.executable, "-c", "import time; print('up', flush=True); time.sleep(60)"]).returncode != 0
+    assert time.monotonic() - start < 30
+
+
 def test_a_command_gets_a_terminal_it_can_ask_in():
-    from brain import ptyrun
+    _pty_here()
     seen, run = b"", None
 
     def got(data):
@@ -286,10 +366,10 @@ def test_a_sessions_own_command_never_reaches_the_confirmation(home, tmp_path):
     _run(check)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a pty")
 @pytest.mark.parametrize("typing", ["off", "on"])
 def test_the_drawer_draws_a_terminal_and_types_in_it_only_when_allowed(home, tmp_path, monkeypatch, typing):
     pytest.importorskip("pyte")
+    _pty_here()
     monkeypatch.setattr(detail, "argv", lambda words, cwd: [sys.executable, "-c", "print('said', input('name? '))"])
 
     async def check(app, pilot, fake):
@@ -312,6 +392,10 @@ def test_the_drawer_draws_a_terminal_and_types_in_it_only_when_allowed(home, tmp
         assert ("said ada" in app.runs[1].screen.text()) == (typing == "on")
         assert app.runs[1].state == ("ok" if typing == "on" else "stopped")
         app.runs[1].screen.pty.write("late")       # it has ended: nothing to write to
+        if typing == "on":                         # it ended under their fingers: the rest is no key of the cockpit's
+            await pilot.press("s", "q", "x")
+            assert app.query_one("#drawer").display and app.is_running and len(app.screen_stack) == 1
+            await pilot.press("enter")
         await pilot.press("escape")                # and the keys are the drawer's again
         assert not app.query_one("#drawer").display
     _run(check, {"typing": "off"} if typing == "off" else {})   # on unless the settings say otherwise
@@ -319,11 +403,86 @@ def test_the_drawer_draws_a_terminal_and_types_in_it_only_when_allowed(home, tmp
     assert "ada" not in json.loads(log.read_text(encoding="utf-8").splitlines()[0])["output"]
 
 
+def test_ctrl_bracket_gives_the_keys_to_the_drawer_and_leaving_asks_first(home, tmp_path, monkeypatch):
+    pytest.importorskip("pyte")
+    _pty_here()
+    from brain.tui_blocks import Drawer, QuitScreen
+    monkeypatch.setattr(detail, "argv", lambda words, cwd: [sys.executable, "-c", "input('name? ')"])
+
+    async def until(pilot, what):
+        for _ in range(100):
+            if what():
+                return
+            await pilot.pause(0.1)
+        raise AssertionError("waited in vain")
+
+    async def check(app, pilot, fake):
+        app._run_action(_action(tmp_path, [["brain", "x"]]), "cockpit")
+        await until(pilot, lambda: "name?" in app.runs[1].screen.text() and app.focused is app.runs[1].screen)
+        keys = {b.binding.description for b in app.screen.active_bindings.values()}
+        assert "Keys back" in keys and not {"Stop", "Quit", "Hide"} & keys
+        await pilot.press("ctrl+right_square_bracket")
+        assert isinstance(app.focused, Drawer) and app.query_one("#drawer").display
+        assert {"Stop", "Quit", "Hide", "Type"} <= {b.binding.description for b in app.screen.active_bindings.values()}
+        await pilot.press("q")
+        await pilot.pause(0.1)
+        assert isinstance(app.screen, QuitScreen) and app.runs[1].state == "running"
+        await pilot.press("n")
+        await pilot.press("enter")
+        assert app.focused is app.runs[1].screen
+        await pilot.press("ctrl+right_square_bracket", "x")
+        await until(pilot, lambda: app.runs[1].state == "stopped")
+        app._run_action(_action(tmp_path, [["brain", "x"]]), "cockpit")
+        await until(pilot, lambda: "name?" in app.runs[2].screen.text())
+        await pilot.press("ctrl+right_square_bracket", "q", "y")
+        assert app.runs[2].run.stopped
+    _run(check)
+
+
+def test_odd_output_is_drawn_as_it_can_be(home):
+    pytest.importorskip("pyte")
+    from brain import tui_terminal
+    for name in ("bfightmagenta", "brightbrown", "default", "ff00aa", "nocolour"):
+        Style(color=tui_terminal._colour(name))
+    page = tui_terminal._screen()
+    pyte = pytest.importorskip("pyte")
+    pyte.ByteStream(page).feed(b"\x1b[105mA\x1b[?4mB")
+    assert page.display[0].startswith("AB")
+
+
+def test_no_way_to_run_opens_before_the_plan_has_passed(home, tmp_path, monkeypatch):
+    from textual.widgets import Button
+
+    from brain import tui_screens
+    gate = threading.Event()
+
+    def plan(a, steps, **kw):
+        gate.wait(10)
+        return [{"command": "brain plan", "exit": 1, "seconds": 0, "output": "no"}]
+    monkeypatch.setattr(detail, "run", plan)
+    a = _action(tmp_path, [["brain", "x"]], gated=True, preview=["brain", "plan"])
+
+    async def check(app, pilot, fake):
+        screen = tui_screens.ConfirmScreen(a, a.steps, terminal=True, cockpit_terminal=True)
+        app.push_screen(screen)
+        await pilot.pause(0.1)
+        for _ in range(2):   # while the plan runs, then once it failed
+            for name in ("run", "terminal", "cockpit"):
+                assert screen.query_one(f"#{name}", Button).disabled
+                screen.on_button_pressed(types.SimpleNamespace(button=types.SimpleNamespace(id=name))) if name != "run" else None
+            await pilot.press("t", "d", "y")
+            assert app.screen is screen
+            gate.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.1)
+    _run(check)
+
+
 # --- the themes, the icons, the screen reader ---
 
 def test_a_theme_is_checked_kept_and_shown_on_its_key(home, tmp_path):
     assert cockpitthemes.check(cockpitthemes.graph.load_yaml(cockpitthemes.TEMPLATE.read_text(encoding="utf-8")))
-    for bad in ({"name": "x"}, {"name": "X", "primary": "#fff"}, {"name": "x", "primary": "url(x)"},
+    for bad in ({"name": "x"}, {"name": "X", "primary": "#fff"}, {"name": "x", "primary": "url(x)"}, {"name": "x", "primary": "bleu"},
                 {"name": "x", "primary": "#fff", "css": "*"}, {"v": 2, "name": "x", "primary": "#fff"}, []):
         with pytest.raises(cockpitthemes.ThemeError):
             cockpitthemes.check(bad)

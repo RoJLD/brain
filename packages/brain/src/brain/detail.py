@@ -96,6 +96,8 @@ class Action:
     note: bool = False  # done: an optional note says what was done
     preview: list[str] | None = None  # apply: the plan run first, its output shown in the confirmation
     handover: bool = False  # an engine install: run by a window once the cockpit exits, then it relaunches (brain.handover)
+    line: str = ""  # apply: the command as its DDR wrote it, what a copy takes
+    origin: str = ""  # where it comes from when its words do not say it: guard, a refused call (brain.commandblocks)
     gated: bool = False  # apply: a plan that fails keeps Run off (the setup wizards: never an apply after a failed plan)
 
 
@@ -409,7 +411,8 @@ def queue_actions(e: dict, p, ddr: dict | None = None, via: str = "brain tui") -
                 steps.append(_brain(root, "queue", "done", e["id"], "--note", f"applied in {via}: {typed(words)}"))
             plan_of = preview(words)  # an install.ps1 -Apply: its plan first, then run by a window (INST-2)
             out.append(Action("apply", "Apply", e["project"], e["id"], where, steps=steps, preview=plan_of,
-                              handover=plan_of is not None,
+                              handover=plan_of is not None, line=(ddr or {}).get("command") or "",
+                              origin="guard" if e.get("source") in ("denial", "guard") else "",
                               plan=[f"runs {shown(words)} in {termtext.visible(str(where))}, as {config.name_of()}",
                                     "then marks the entry done" if ddr is not None else
                                     "then the model clears the item's prop by a PR",

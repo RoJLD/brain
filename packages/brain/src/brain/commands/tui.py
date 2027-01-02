@@ -134,7 +134,7 @@ def cmd_tui(args, root: Path) -> int:
         flags = cockpit.parse_view(args.sort, args.filter)
     except ValueError as exc:
         raise SystemExit(f"brain tui: {exc}") from None
-    args.search = panelquery.of_flags(args.search)
+    args.search = panelquery.of_flags(args.search)   # as it is when one's own cockpit opens again (_brains)
     interactive = not (args.once or args.json or args.detail)
     if not interactive:   # the cockpit notifies them; a one-shot read says them on stderr
         for text in notes:

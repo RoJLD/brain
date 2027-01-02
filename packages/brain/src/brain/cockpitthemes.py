@@ -34,6 +34,21 @@ class ThemeError(ValueError):
     """Why a theme file is refused."""
 
 
+def _coloured(text) -> bool:
+    """Whether Textual draws it: an unknown name would stop the cockpit, now and at each start that restores it."""
+    if not isinstance(text, str) or not _COLOUR.match(text):
+        return False
+    try:
+        from textual.color import Color, ColorParseError
+    except ImportError:   # no cockpit to draw it here: checked again where there is one
+        return True
+    try:
+        Color.parse(text)
+    except ColorParseError:
+        return False
+    return True
+
+
 def folder() -> Path:
     return paths.brain_home() / DIR
 
@@ -54,7 +69,7 @@ def check(data) -> dict:
     if not data.get("primary"):
         raise ThemeError("primary: a colour is needed")
     for k in COLOURS:
-        if k in data and not (isinstance(data[k], str) and _COLOUR.match(data[k])):
+        if k in data and not _coloured(data[k]):
             raise ThemeError(f"{k}: {data[k]!r} is not a colour (\"#rrggbb\" in quotes, or a name)")
     return {"v": V, "name": data["name"], "dark": data.get("dark", True), **{k: data[k] for k in COLOURS if k in data}}
 

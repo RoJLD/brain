@@ -9,25 +9,28 @@ screen, copied whole. Tab goes from one to the next. On one, or in the detail fo
   T   opens a terminal in its folder, with nothing typed in it (brain.terminals, settings.terminal)
 
 The drawer (``e``) docks under the panels: a tab per run, its output as it comes, secrets dropped. ``x`` stops the one
-shown with all it started, ``c`` copies its output, Escape puts the drawer away; the run goes on. Its lines take no typing: a
+shown with all it started, ``c`` copies its output, Escape puts the drawer away; the run goes on. Leaving the cockpit
+while one runs asks first (:class:`QuitScreen`). Its lines take no typing: a
 command with a question runs in a terminal of its own (``t`` in the confirmation), or, with the optional extra, in one the
-drawer draws (``c`` there; brain.ptyrun).
+drawer draws (``d`` there; brain.ptyrun).
 """
 
 from __future__ import annotations
 
 import sys
+import threading
 from dataclasses import dataclass, field
 
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
-from textual.widgets import ContentSwitcher, RichLog, Static, Tab, Tabs
+from textual.widgets import Button, ContentSwitcher, Label, RichLog, Static, Tab, Tabs
 
 from . import clipboard, commandblocks, detail, icons, ptyrun, runstream, terminals, termtext
 from .cockpitwords import t
+from .tui_words import Dialog
 
 KEPT = 8   # finished runs the drawer keeps
 
@@ -58,7 +61,7 @@ class CommandBlock(Static, can_focus=True):
         return self.block.runs if action == "run" else bool(self.block.cwd) if action == "terminal" else True
 
     def action_copy(self) -> None:
-        self.app.copy_text(self.block.text, self.block.title)
+        self.app.copy_command(self.block.text, self.block.title)
 
     def action_terminal(self) -> None:
         self.app.open_terminal(self.block.cwd)
@@ -91,10 +94,11 @@ class Shown:
         return f"{icons.icon(self.state)} {self.title}"
 
 
-class Drawer(Vertical):
-    """The runs under the panels."""
+class Drawer(Vertical, can_focus=True):
+    """The runs under the panels. It takes the focus itself when a command's terminal gives the keys back."""
     BINDINGS = [Binding("escape", "app.drawer_hide", "Hide"), Binding("x", "app.drawer_stop", "Stop"),
-                Binding("c", "app.drawer_copy", "Copy output"), Binding("left", "app.drawer_step(-1)", show=False),
+                Binding("c", "app.drawer_copy", "Copy output"), Binding("enter", "app.drawer_type", "Type"),
+                Binding("left", "app.drawer_step(-1)", show=False),
                 Binding("right", "app.drawer_step(1)", show=False)]
     DEFAULT_CSS = """
     Drawer { height: 40%; min-height: 8; display: none; border: round $primary; }
@@ -113,6 +117,41 @@ class Drawer(Vertical):
         yield ContentSwitcher(id="outputs")
 
 
+class QuitScreen(Dialog):
+    """Leaving while commands run: what they are, then stop them (y) or stay (n, Escape)."""
+    BINDINGS = [Binding("escape,n", "stay", "Stay"), Binding("y", "stop", "Stop and leave")]
+    CSS = """
+    QuitScreen { align: center middle; }
+    #quit { width: 80%; height: auto; max-height: 80%; border: thick $warning; padding: 1 2; background: $surface; }
+    #quit Horizontal { height: auto; margin-top: 1; }
+    #quit Button { margin-right: 1; }
+    """
+
+    def __init__(self, titles: list[str]) -> None:
+        super().__init__()
+        self.titles = titles
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="quit"):
+            yield Label(Text(t("Still running: stop it and leave?"), style="bold"))
+            yield Static(Text("\n".join(self.titles)))
+            with Horizontal():
+                yield Button(t("Stay (n)"), variant="primary", id="stay")
+                yield Button(t("Stop and leave (y)"), variant="warning", id="stop")
+
+    def on_mount(self) -> None:
+        self.query_one("#stay", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "stop")
+
+    def action_stay(self) -> None:
+        self.dismiss(False)
+
+    def action_stop(self) -> None:
+        self.dismiss(True)
+
+
 class BlocksApp:
     """What the app does for its blocks and its drawer. A mixin of brain.tui's CockpitApp."""
 
@@ -120,7 +159,37 @@ class BlocksApp:
         self.runs: dict[int, Shown] = {}
         self.run_shown: int | None = None
 
+    # --- leaving, and who has the keys ---
+
+    def running(self) -> list[Shown]:
+        return [r for r in self.runs.values() if r.run is not None and r.state == "running"]
+
+    def leave(self, then) -> None:
+        """``then`` once nothing runs here, or once its person said to stop what does."""
+        left = self.running()
+        if left:
+            self.push_screen(QuitScreen([r.title for r in left]), lambda stop: then() if stop else None)
+        else:
+            then()
+
+    def stop_runs(self) -> None:
+        """The cockpit is closing: nothing it started goes on unseen, waiting for an answer no one can type."""
+        for r in self.running():
+            threading.Thread(target=r.run.stop, daemon=False).start()
+
+    def typing_now(self) -> bool:
+        """A command's terminal has the keys: the cockpit's own do nothing, and the footer does not list them."""
+        return bool(getattr(self.focused, "takes_keys", False))
+
     # --- copy, terminal ---
+
+    def copy_command(self, text: str, title: str) -> None:
+        why = commandblocks.uncopied(text)
+        if why:
+            self.notify(t("not copied: it holds {character}, which a terminal acts on or does not show", character=why),
+                        title=title, severity="error", timeout=10)
+        else:
+            self.copy_text(text, title)
 
     def copy_text(self, text: str, title: str) -> None:
         """To the clipboard, by the terminal and by the desktop's tool (in a worker: it is a program)."""
@@ -235,7 +304,8 @@ class BlocksApp:
             self._drawer_line(n, error)
         shown.state = "ok" if ok else "stopped" if shown.run and shown.run.stopped else "failed"
         if shown.screen is not None:
-            shown.screen.typing = False   # its keys are the drawer's again
+            if shown.screen.ended():   # someone was typing: their next keys are not the cockpit's yet
+                self._drawer_line(n, t("It has ended: Enter or Escape gives the keys back to the cockpit."))
         if tab := self._q("#runs").query(f"#run-{n}"):
             tab.first(Tab).label = Content(shown.label)
         self.refresh_bindings()
@@ -251,6 +321,14 @@ class BlocksApp:
     def _drawer_focus(self) -> None:
         for log in self._q("#outputs").query(f"#out-{self.run_shown}"):
             log.focus()
+
+    def action_drawer_keys(self) -> None:
+        """ctrl+]: the drawer stays, and has the keys: x, c, Escape; Enter gives them to the command again."""
+        self._q("#drawer").focus()
+        self.refresh_bindings()
+
+    def action_drawer_type(self) -> None:
+        self._drawer_focus()
 
     def action_drawer_hide(self) -> None:
         self._q("#drawer").display = False

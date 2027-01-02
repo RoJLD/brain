@@ -121,7 +121,9 @@ class ScopeScreen(Dialog):
             return
         if n.get("kind") == "shortcut":
             n = {"id": n["id"], "chosen": bool(self._loads(n["id"]))}
-        if n.get("chosen"):
+        if n.get("chosen") and n["id"] != scopes.GLOBAL and n["id"] not in self.app.offered():
+            self._note(t("{name} is archived: it is shown here and not opened; brain scopes says what it holds", name=n["id"]))
+        elif n.get("chosen"):
             self.dismiss(cockpit.ALL if n["id"] == scopes.GLOBAL else n["id"])
         elif n:
             self._note(f"{n.get('id', '')}: nothing this cockpit can show under it on this machine")
@@ -214,8 +216,10 @@ class ScopeApp:
     def show_brain(self, path: str) -> None:
         """Another brain's cockpit in this one's place, or one's own again (''): brain.commands.tui starts it once this one
         has left the screen."""
-        self.next_brain = path
-        self.exit()
+        def go() -> None:
+            self.next_brain = path
+            self.exit()
+        self.leave(go)
 
     def _containers(self) -> list[tuple[str, str]]:
         """The selector's options for the tree's containers: (its words, its id)."""
@@ -228,6 +232,10 @@ class ScopeApp:
             if held:
                 out.append((f"{nid}/ ({len(held)})", nid))
         return out
+
+    def offered(self) -> set[str]:
+        """The scopes the selector can show."""
+        return {str(v) for _, v in self._scopes()}
 
     def _crumbs(self) -> None:
         """The header's breadcrumb: each node above the scope opens it."""
@@ -263,4 +271,7 @@ class ScopeApp:
         select = self._q("#scope", Select)
         if nid not in [v for _, v in select._options]:   # a container declared since the options were drawn
             self._scope_counts()
+        if nid not in [v for _, v in select._options]:
+            self.notify(t("{scope}: not a scope this cockpit can show", scope=nid), title="scope", severity="warning")
+            return
         select.value = nid   # as a pick in the selector: on_select_changed

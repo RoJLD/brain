@@ -4,7 +4,6 @@ views, several brains, the states it says, the packs' views and the audit kept f
 import asyncio
 import json
 import os
-import shutil
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,8 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from brain import (alerts, auditcache, cli, cockpit, cockpit_probes, cockpitroots, cockpitviews, config, panelquery, projects,
-                   resources, resources_view, scopepick, scopes, status, typology_packs, workspace)
+from brain import (alerts, auditcache, cli, cockpit, cockpit_probes, cockpitroots, cockpitviews, config, depprobes,
+                   panelquery, plugin_panels, projects, resources, resources_view, scopepick, scopes, status, typology_packs, workspace)
 from conftest import run_git
 from test_cockpit import _cockpit
 from test_scopes import TREE, brain  # noqa: F401 - a fixture
@@ -74,14 +73,77 @@ def test_what_was_probed_is_shown_by_the_next_cockpit_with_its_age(probed, tmp_p
     cp.keep()
     again = cockpit.Cockpit(cp.projs)
     assert again.restore() is True and again.snapshot()["panels"]["audit"]["projects"][0]["counts"] == {"P0": 1}
+    snap = again.snapshot()
+    assert snap["kept_at"] and "not run yet, kept from" in cockpit.render(snap)[0]
+    assert cockpit.render(snap).count("  (kept, just now, measured again soon)") == 4   # alerts, audit, health, digest
+    assert cockpit.kept_note({"kept_at": "2026-10-27T10:00:00Z"}, NOW) == "kept, 6 days ago, measured again soon"
+    assert any("kept, " in x for c in cockpit.cards(snap) if c["tab"] == "health" for x in c["lines"])
     assert again.needs_probe()   # shown, and measured again all the same
     f = cockpit_probes.kept_file()
     data = json.loads(f.read_text(encoding="utf-8"))
     data["probes"]["demo"]["at"] = "2020-01-01T00:00:00Z"
     f.write_text(json.dumps(data), encoding="utf-8")
     assert cockpit.Cockpit(cp.projs).restore() is False   # too old to say anything
+    for bad in ({**data, "engine": "0.0.1"}, {**data, "probes": []}, {**data, "probes": {"demo": {"alerts": None}}}):
+        f.write_text(json.dumps(bad), encoding="utf-8")
+        assert cockpit.Cockpit(cp.projs).restore() is False
     f.write_text("{", encoding="utf-8")
     assert cockpit.Cockpit(cp.projs).restore() is False and f.read_text(encoding="utf-8") == "{"
+
+
+def test_once_measured_nothing_is_said_kept_and_each_panel_has_its_source_s_time(probed):
+    cp, clock = probed.cp, probed.clock
+    cp.probe_every = 300.0
+    cp.refresh(probe=True)
+    cp.keep()
+    again = cockpit.Cockpit(cp.projs)
+    again.restore()
+    again.probe(now=NOW)
+    assert "kept_at" not in again.snapshot() and "kept," not in "\n".join(cockpit.render(again.snapshot()))
+    clock.t += 301
+    again.probe(now=NOW + timedelta(seconds=301), sources={"alerts"})
+    at = again.snapshot()["panel_at"]
+    assert at["alerts"] == "2026-11-02T10:05:01Z" and at["audit"] == "2026-11-02T10:00:00Z"
+
+
+def test_a_project_whose_probe_fails_waits_its_cadence_and_the_others_are_measured(probed, tmp_path, monkeypatch):
+    cp, calls, clock = probed.cp, probed.calls, probed.clock
+    other = projects.Project(name="other", root=tmp_path)
+    cp.projs.append(other)
+    cp.choices["other"] = other
+    real = cockpit.digest_of
+    monkeypatch.setattr(cockpit, "digest_of", lambda p: (_ for _ in ()).throw(OSError("no journal")) if p.name == "demo"
+                        else real(p))
+    cp.probe_every = 300.0
+    cp.refresh(probe=True)
+    assert "no journal" in cp.errors["digest"]["error"] and [p["project"] for p in cp.panels["audit"]["projects"]] == ["other"]
+    calls.clear()
+    assert not cp.needs_probe() and cp.sources_due() == set()
+    clock.t += 301
+    assert "alerts" in cp.refresh(probe="due") and "alerts" in calls   # drawn again, though the error is the same
+
+
+def test_a_journal_in_fragments_makes_the_digest_due(probed, tmp_path):
+    cp, d = probed.cp, tmp_path / "journal"
+    d.mkdir()
+    cp.projs[0].journals = [d]
+    cp.refresh(probe=True)
+    assert "digest" not in cp.sources_due()
+    (d / "one.md").write_text("x", encoding="utf-8")
+    assert "digest" in cp.sources_due()
+
+
+def test_what_is_kept_is_this_user_s_and_the_registry_s(probed):
+    cp = probed.cp
+    cp.refresh(probe=True)
+    cp.registry, cp.probes["gone"] = True, dict(cp.probes["demo"])
+    gone = auditcache.file_of("gone")
+    gone.parent.mkdir(parents=True, exist_ok=True)
+    gone.write_text("{}", encoding="utf-8")
+    cp.keep()
+    f = cockpit_probes.kept_file()
+    assert set(json.loads(f.read_text(encoding="utf-8"))["probes"]) == {"demo"} and not gone.exists()
+    assert os.name == "nt" or f.stat().st_mode & 0o777 == 0o600
 
 
 # --- the audit kept for brain status ---
@@ -91,19 +153,27 @@ def test_the_audit_is_read_again_while_nothing_moved(git_repo, store, monkeypatc
     monkeypatch.setattr(projects, "repos_of", lambda p, audit=False: [SimpleNamespace(name="demo", path=git_repo)])
     got = {"counts": {"P0": 1}, "repos": 1, "unreadable": []}
     assert auditcache.read(p) is None
-    auditcache.write(p, got)
+    auditcache.write(p, {**got, "top": [1], "by_repo": []}, auditcache.basis(p))
     kept = auditcache.read(p)
+    assert set(kept) == {*got, "at"}   # brain status' keys, whoever measured
     assert kept["counts"] == {"P0": 1} and kept["at"] and "no commit since" in status._audit(kept)
     assert auditcache.read(p, datetime.now(timezone.utc) + timedelta(days=2)) is None      # a day at most
     with (store / "nodes" / "work.yaml").open("a", encoding="utf-8") as f:
         f.write("- {id: wi-new, type: WorkItem, status: todo, title: New}\n")
     assert auditcache.read(p) is None                                                       # the graph moved
-    auditcache.write(p, got)
+    was = auditcache.basis(p)
+    auditcache.write(p, got, was)
+    p.audit = {"waive": {"x": "y"}}
+    assert auditcache.read(p) is None                                                       # its registry entry changed
+    p.audit = {}
+    assert auditcache.read(p)
     (git_repo / "new.txt").write_text("x", encoding="utf-8")
     run_git(git_repo, "add", "-A")
     run_git(git_repo, "commit", "-qm", "more")
     assert auditcache.read(p) is None                                                       # a commit came
-    auditcache.write(p, {"error": "no"})
+    auditcache.write(p, got, was)   # the commit came while it was measured
+    assert auditcache.read(p) is None
+    auditcache.write(p, {"error": "no"}, auditcache.basis(p))
     assert auditcache.read(p) is None
 
 
@@ -307,9 +377,11 @@ def _other(tmp_path, members=MEMBERS):
     return d
 
 
-def test_another_brain_is_shown_with_the_member_s_grade(tmp_path):
+def test_another_brain_is_shown_with_the_member_s_grade(tmp_path, monkeypatch):
     d = _other(tmp_path)
     given = cockpitroots.of_flags([f"{d}=ada", str(d), str(tmp_path / "mine")])
+    monkeypatch.chdir(tmp_path)
+    assert cockpitroots.of_flags(["team=ada"]) == given[:1]   # remembered whole: read from any folder
     (r, mine) = cockpitroots.roots(given, None)
     assert r == cockpitroots.Root(d.resolve().as_posix(), "ada")   # named twice, once
     assert cockpitroots.roots(given, d) == [mine]                  # the one shown is left out
@@ -337,6 +409,44 @@ def test_another_brain_s_cockpit_reads_nothing_of_this_one(tmp_path, monkeypatch
     assert list(projects.load(d)) == ["lab"] and cockpitroots.away() == d.as_posix()
     cockpitroots.leave("elsewhere")
     assert (tmp_path / "next").read_text(encoding="utf-8") == "elsewhere"
+
+
+def test_what_another_brain_lacks_is_not_read_from_one_s_own(tmp_path, monkeypatch, brain_home):
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / projects.REGISTRY).write_text("private: {root: .}\n", encoding="utf-8")
+    brain_home.mkdir(parents=True, exist_ok=True)
+    (brain_home / "personal.json").write_text(json.dumps({"root": str(mine)}), encoding="utf-8")
+    d = _other(tmp_path)
+    (d / projects.REGISTRY).unlink()
+    assert "projects.yaml" in cockpitroots.brief(cockpitroots.Root(d.as_posix()))["error"]
+    monkeypatch.delenv("BRAIN_PROJECTS", raising=False)
+    monkeypatch.setenv("BRAIN_PERSONAL", d.as_posix())
+    assert "private" in projects.load(d)
+    monkeypatch.setenv(cockpitroots.NEXT, str(tmp_path / "next"))
+    assert "private" not in projects.load(d)
+
+
+def test_nothing_of_another_brain_runs_or_is_kept(probed, tmp_path, monkeypatch, brain_home):
+    monkeypatch.setenv(cockpitroots.NEXT, str(tmp_path / "next"))
+    monkeypatch.setenv("BRAIN_PERSONAL", str(tmp_path))
+    monkeypatch.setattr(depprobes, "measure", lambda *a: pytest.fail("a declared probe ran"))
+    monkeypatch.setattr(plugin_panels, "load", lambda reg: pytest.fail("a plugin was loaded"))
+
+    def files():
+        return sorted(f for f in brain_home.rglob("*") if f.is_file() and f.name != "governor.json")   # the machine's load
+    before = files()
+    assert "not loaded" in cockpit.plug_registry(tmp_path)[0]
+    probed.cp.refresh(probe=True)
+    probed.cp.keep()
+    assert depprobes.run()["probes"] == depprobes.last()["probes"] == [] and probed.cp.dep_probes is None
+    assert files() == before
+
+
+def test_a_search_read_once_is_read_the_same_again():
+    for given in (["queue token"], ["queue:kind:decision"]):
+        once = panelquery.of_flags(given)
+        assert panelquery.of_flags(once) == once
 
 
 def test_the_brains_picked_follow_one_another_then_one_s_own(monkeypatch):
@@ -371,6 +481,8 @@ def test_a_tab_says_it_failed_or_was_never_probed():
     assert cockpit.tab_count("frontier", {"panels": panels, "errors": {"frontier": {"error": "x"}}}) == "x"
     health = {**panels, "alerts": {"projects": [{"project": "demo", "error": "no docker"}]}}
     assert cockpit.tab_count("health", {"panels": health}) == "x"
+    offline = {**panels, "health": {"projects": [{"project": "demo", "stacks": {"error": "x"}, "code_index": []}]}}
+    assert cockpit.tab_count("health", {"panels": offline}) == "x"
     assert cockpit.tab_count("overview", {"panels": panels}) == ""
 
 
@@ -486,6 +598,47 @@ def test_a_cockpit_of_another_brain_runs_no_action_and_remembers_nothing(tmp_pat
         app._save()
     _app(_cockpit(tmp_path, monkeypatch, store), check)
     assert "this is the brain at /srv/team" in said[0] and not cockpit.state_path().is_file()
+
+
+def test_an_archived_container_is_said_and_not_opened(brain, monkeypatch):  # noqa: F811
+    brain("alpha: {root: ., parent: finance}\nbeta: {root: ../beta, parent: acme}\n")
+    (brain.root / scopes.FILE).write_text(TREE, encoding="utf-8")
+    cp = cockpit.Cockpit(list(projects.load(brain.root).values()), every=True, root=brain.root)
+
+    async def check(app, pilot, still):
+        monkeypatch.setattr(app, "offered", lambda: {"alpha"})
+        await pilot.press("p")
+        await still(app, pilot)
+        app.screen.choose({"id": "acme", "chosen": True, "kind": "container"})
+        assert "archived" in str(app.screen.query_one("#scope-note").render())
+        await pilot.press("escape")
+        app.action_pick_node("nowhere")   # a value the selector lacks changes nothing
+        assert app.scope == cockpit.ALL
+    _app(cp, check)
+
+
+def test_a_failing_probe_is_not_run_at_each_tick_and_leaving_stops_it(tmp_path, monkeypatch, store):
+    cp, runs = _cockpit(tmp_path, monkeypatch, store), []
+    monkeypatch.setattr(cp, "probe", lambda now=None, sources=None: runs.append(1) or (_ for _ in ()).throw(OSError("no")))
+
+    async def check(app, pilot, still):
+        for _ in range(4):
+            app.tick()
+            await still(app, pilot)
+        assert len(runs) == 1 and not cp.interrupted()
+        app.exit()
+        assert cp.interrupted()
+    _app(cp, check)
+
+
+def test_a_view_saved_from_another_brain_is_only_copied(tmp_path, monkeypatch, store, views_file, brain_home):
+    monkeypatch.setenv(cockpitroots.NEXT, str(tmp_path / "next"))
+    monkeypatch.setenv("BRAIN_PERSONAL", "/srv/team")
+
+    async def check(app, pilot, still):
+        app._save_view("mine")
+    _app(_cockpit(tmp_path, monkeypatch, store), check)
+    assert not (brain_home / cockpitviews.FILE).exists()
 
 
 def test_a_view_is_saved_from_the_cockpit_and_opened_again(tmp_path, monkeypatch, store, views_file):
