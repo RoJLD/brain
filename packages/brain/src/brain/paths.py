@@ -129,16 +129,16 @@ def bases(root: str | Path | None = None) -> list[Path]:
     return out
 
 
-def brain_dir(at: str | Path | None = None) -> Path | None:
+def brain_dir(at: str | Path | None = None, worktree: bool = True) -> Path | None:
     """The one folder whose config.json, projects.yaml, scopes.yaml and permissions.yaml hold for every project: the
     personal brain's (:func:`personal_root`, ``$CLAUDE_BRAIN_DIR`` before it, as :func:`bases` orders them), whatever the
     folder acted on holds itself. ``at`` takes its place only when it is another checkout of that same brain (a
-    worktree checked against itself); with no personal brain named, ``at`` itself, then the places :func:`bases` ends
+    worktree checked against itself; never for a hook, which passes ``worktree`` False); with no personal brain named, ``at`` itself, then the places :func:`bases` ends
     on. None when no place holds a brain's file."""
     env = os.environ.get("CLAUDE_BRAIN_DIR")
     named = Path(env).expanduser() if env else personal_root()
     if named is not None and _holds_brain(named):
-        if at is not None and _holds_brain(Path(at)):
+        if worktree and at is not None and _holds_brain(Path(at)):
             main = main_checkout(at)
             if main is not None and main == main_checkout(named):
                 return Path(at)

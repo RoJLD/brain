@@ -148,8 +148,9 @@ KEYS = {
                        "cadence; brain schedule list shows them and flags a task below its floor (brain.schedview)",
     "shared_ids": "ids its stores may share with another store, {id: reason of 15 characters or more}; any other id "
                   "found in two stores fails brain check --all",
-    "usage": "the usage governor's caps for this project, {sessions: N, brainstorms: N}: lower than config.json "
-             "usage.guard's, never higher (brain.governor)",
+    "usage": "the usage governor's caps for this project, {sessions: N, brainstorms: N, warn: PCT, critical: PCT}: "
+             "lower than config.json usage.guard's, never higher (brain.governor); with scopes.yaml at v: 2, for the "
+             "projects under it too (brain.inherit)",
     "plugin": "its command plugin, whose subcommands brain <project> ... runs: an entry point name of the group "
               "brain.plugins, or module:attr (brain.plugins)",
     "tenant": "makes the entry a tenant mount: another brain, opaque, that no command reads into; {export: where the "

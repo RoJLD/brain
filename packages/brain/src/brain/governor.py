@@ -36,7 +36,9 @@ The checks, in order; the first that holds decides:
   ``session_hour_usd``; by default the measured value is shown, never applied. The headless sessions running now
   (``claude -p``, an SDK run, the lot of a night) are said beside that count and are not part of it;
 - ``brainstorms``: a new brainstorm while ``brainstorms`` are open on the machine (every project; SCALE-2/3): the cap
-  is config.json's, which a project's ``usage: {brainstorms: N}`` in projects.yaml may lower for itself, never raise.
+  is config.json's, which a project's ``usage: {brainstorms: N}`` in projects.yaml may lower for itself, never raise,
+  and so may a node of the scope tree for every project under it (scopes.yaml ``v: 2``), here as for ``sessions``,
+  ``warn`` and ``critical`` (brain.inherit; ``brain scope explain usage`` says whose holds).
   A session is a brainstorm when its brief says ``Task class: brainstorm`` or carries ``#brainstorm`` (the session
   record's ``task_class``), or its title matches ``brainstorm_title`` (default: it starts with "Brainstorm"); an
   open brainstorm is one not archived and active in the last ``brainstorm_hours``. A brainstorm start this hook lets
@@ -86,7 +88,10 @@ DEFAULTS = {"enabled": True, "warn": 80.0, "critical": 95.0, "sessions": 8, "bra
             "brainstorm_hours": 12, "brainstorm_title": r"^\W*brainstorm\b", "wave_quota": None,
             "test_workers": None, "app_working": 5, "app_starts_per_message": 10, "allow_scope": "machine"}
 WHOLE = ("test_workers", "app_working", "app_starts_per_message")   # read by brain test and brain wave plan only
-LOWER_ONLY = ("sessions", "brainstorms")   # what a project's usage: may lower for itself, never raise
+# what a node's usage: may lower for what is under it, never raise (brain.inherit: a container's from scopes.yaml v: 2
+# on, a project's own always); WARNS: percents, the others whole numbers
+WARNS = ("warn", "critical")
+LOWER_ONLY = ("sessions", "brainstorms", *WARNS)
 SESSION_TOOL = re.compile(r"^mcp__.+__start_session$")
 AGENT_TOOLS = ("Agent", "Task")
 WORKFLOW_TOOLS = ("Workflow",)
@@ -201,7 +206,8 @@ def limits_of(data: dict | None) -> tuple[dict, list[str]]:
 
 
 def project_limits(entry) -> tuple[dict, list[str]]:
-    """A registry entry's usage: {sessions, brainstorms}, whole numbers of 0 or more, and what is wrong in it."""
+    """A node's usage: {sessions, brainstorms} whole numbers of 0 or more, {warn, critical} percents, and what is wrong
+    in it."""
     usage = entry.get("usage") if isinstance(entry, dict) else None
     if usage is None:
         return {}, []
@@ -211,54 +217,113 @@ def project_limits(entry) -> tuple[dict, list[str]]:
     for key, value in usage.items():
         if key not in LOWER_ONLY:
             errors.append(f"usage.{key}: unknown (known: {', '.join(LOWER_ONLY)})")
-        elif not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            errors.append(f"usage.{key}: a whole number of 0 or more")
+        elif not isinstance(value, (int, float) if key in WARNS else int) or isinstance(value, bool) or value < 0:
+            errors.append(f"usage.{key}: a {'' if key in WARNS else 'whole '}number of 0 or more")
         else:
             out[key] = value
     return out, errors
 
 
-def _sources(cwd: str) -> list:
-    env = [os.environ.get(k) for k in ("BRAIN_CONFIG", "BRAIN_PROJECTS", "CLAUDE_BRAIN_DIR", "BRAIN_PERSONAL")]
-    files = [Path(e).expanduser() for e in env[:2] if e]
-    for base in paths.bases(cwd):
-        files += [base / "config.json", base / "projects.yaml"]
+CACHE_V = 2   # the cache's shape: another engine's is built again
+
+
+def _sources(base: Path | str | None) -> list:
+    env = [os.environ.get(k) for k in ("BRAIN_CONFIG", "BRAIN_PROJECTS", "BRAIN_SCOPES", "CLAUDE_BRAIN_DIR",
+                                       "BRAIN_PERSONAL")]
+    files = [Path(e).expanduser() for e in env[:3] if e]
+    for folder in paths.bases(base):
+        files += [folder / name for name in ("config.json", "projects.yaml", "scopes.yaml")]
     # the defaults are part of the key: an engine with other defaults never reads the limits an older one cached
-    return [env, json.dumps(DEFAULTS, sort_keys=True), *[[str(f), _stat(f)] for f in files]]
+    return [CACHE_V, env, json.dumps(DEFAULTS, sort_keys=True), *[[str(f), _stat(f)] for f in files]]
+
+
+def _fresh(kept, key: list) -> bool:
+    """Whether the cache still answers: the same sources, and the tree's file unchanged where config.json names it."""
+    if not isinstance(kept, dict) or kept.get("key") != key or not isinstance(kept.get("settings"), dict):
+        return False
+    tree = kept.get("tree")
+    return tree is None or (isinstance(tree, list) and len(tree) == 2 and _stat(Path(str(tree[0]))) == tree[1])
+
+
+def _last_good(kept, base) -> dict:
+    """{project: {roots, limits, from}} of the cache's settings for the same brain, {} without one: what holds while a
+    file that gave them cannot be read."""
+    st = kept.get("settings") if isinstance(kept, dict) and kept.get("base") == str(base) else None
+    found = st.get("projects") if isinstance(st, dict) else None
+    return {n: p for n, p in found.items() if isinstance(p, dict) and isinstance(p.get("limits"), dict)
+            and isinstance(p.get("roots"), list)} if isinstance(found, dict) else {}
+
+
+def _projects(base, cfg, good: dict) -> tuple[dict, list[str]]:
+    """({name: {roots, limits, from}}, what is wrong): each project's caps, its own and those its ancestors in the scope
+    tree hand down (brain.inherit), ``from`` naming the node of each. A registry or a tree that cannot be read, or a
+    chain that does not reach the root, keeps the last good caps (``good``), never looser for a broken file."""
+    from . import inherit, projects
+    errors: list[str] = []
+    try:
+        raw = projects.raw(cfg.root)
+        src = inherit.source_of(cfg)
+        loaded = projects.guarded(cfg.root)   # a project not loaded yet keeps its caps
+    except (Exception, SystemExit) as exc:   # a registry that does not load leaves the last good caps
+        return good, [f"registry: {exc}" + (" (the last caps read from it hold)" if good else "")]
+    errors += [f"{p} (the last caps read from it hold)" if good else p for p in src.tree.problems]
+    out = {}
+    for p in loaded:
+        errors += [f"project {p.name}: {e}" for e in project_limits(raw.get(p.name))[1]]
+        roots = [os.path.normcase(os.path.abspath(r)) for r in (str(p.root), *map(str, p.production))]
+        down, stale = inherit.handed([f"usage.{k}" for k in LOWER_ONLY], p.name, src)
+        limits = {k: down[f"usage.{k}"] for k in LOWER_ONLY if f"usage.{k}" in down}
+        stale = stale or "; ".join(src.tree.problems)
+        before = good.get(p.name) if stale else None
+        for k, value in ((before or {}).get("limits") or {}).items():
+            if k in LOWER_ONLY and isinstance(value, (int, float)) and (k not in limits or value < limits[k][0]):
+                limits[k] = (value, str((before.get("from") or {}).get(k) or p.name))
+        if stale and not src.tree.problems:
+            errors.append(f"project {p.name}: {stale}" + (" (the last caps read hold)" if before else ""))
+        out[p.name] = {"roots": roots, "limits": {k: v for k, (v, _) in limits.items()},
+                       "from": {k: node for k, (_, node) in limits.items()}}
+    return out, errors
+
+
+def _tree_file(cfg) -> list | None:
+    """[the scope tree's file, its stat] when config.json names it, where :func:`_sources` does not look."""
+    named = cfg.data.get("scopes")
+    if not isinstance(named, str) or not named:
+        return None
+    f = cfg.root / named
+    return [str(f), _stat(f)]
 
 
 def settings(cwd: str) -> dict:
-    """{limits, errors, projects: {name: {roots, limits}}, owner, plugin, master_budget}: built from config.json and the registry
-    (brain.config, brain.projects, PyYAML: ~100 ms), kept in <BRAIN_HOME>/cache/governor.json under the key of their
-    files' mtimes and sizes (~1 ms)."""
-    key = _sources(cwd)
+    """{limits, errors, projects: {name: {roots, limits, from}}, owner, plugin, master_budget}: built from the personal
+    brain's config.json, registry and scope tree (brain.paths.brain_dir, whatever the folder ``cwd`` holds; PyYAML:
+    ~100 ms), kept in <BRAIN_HOME>/cache/governor.json under the key of their files' mtimes and sizes (~1 ms)."""
+    base = paths.brain_dir(cwd or None, worktree=False) or cwd or None
+    key = _sources(base)
     cache = paths.brain_home() / "cache" / "governor.json"
     kept = _read_json(cache)
-    if isinstance(kept, dict) and kept.get("key") == key and isinstance(kept.get("settings"), dict):
+    if _fresh(kept, key):
         return kept["settings"]
-    from . import config, projects   # the slow path: only when a source changed
+    from . import config   # the slow path: only when a source changed
 
-    cfg = config.load(Path(cwd) if cwd else None)
+    cfg = config.load(Path(base) if base else None)
     usage = cfg.data.get("usage") if isinstance(cfg.data.get("usage"), dict) else {}
     lim, errors = limits_of(usage.get("guard"))
-    projs: dict = {}
-    try:
-        raw = projects.raw(cfg.root)
-        for p in projects.guarded(cfg.root):   # a project not loaded yet keeps its caps
-            name = p.name
-            own, errs = project_limits(raw.get(name))
-            errors += [f"project {name}: {e}" for e in errs]
-            roots = [str(p.root), *map(str, p.production)]
-            projs[name] = {"roots": [os.path.normcase(os.path.abspath(r)) for r in roots], "limits": own}
-    except (Exception, SystemExit) as exc:   # a registry that does not load leaves the global caps
-        errors.append(f"registry: {exc}")
+    held = config.anchored(cfg)   # $BRAIN_CONFIG names another file: it may lower these, never raise them
+    if held is not None:
+        theirs = held.data.get("usage") if isinstance(held.data.get("usage"), dict) else {}
+        floor = limits_of(theirs.get("guard"))[0]
+        lim.update({k: min(lim[k], floor[k]) for k in LOWER_ONLY})
+    projs, errs = _projects(base, cfg, _last_good(kept, base))
+    errors += errs
     mb = usage.get("master_budget")   # a master's budget without a brief (brain.sessions, brain.budget)
     out = {"limits": lim, "errors": errors, "projects": projs, "owner": config.owner(cfg),
            "plugin": config.claude(cfg)["plugin"],
            "master_budget": mb if isinstance(mb, int) and not isinstance(mb, bool) and mb > 0 else None}
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"key": key, "settings": out}, ensure_ascii=False), encoding="utf-8")
+        cache.write_text(json.dumps({"key": key, "base": str(base), "tree": _tree_file(cfg), "settings": out},
+                                    ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
     return out
@@ -275,8 +340,27 @@ def project_of(folder: str, st: dict) -> str:
     return best
 
 
+def project_here(folder: str, st: dict) -> str:
+    """:func:`project_of`, a linked worktree kept anywhere read as the same folder of its main checkout: the work goes to
+    worktrees, whose place says nothing of the project."""
+    found = project_of(folder, st)
+    top = None if found else paths.worktree_top(folder or ".")
+    main = paths.main_checkout(top) if top is not None else None
+    if main is None:
+        return found
+    return project_of(str(main / os.path.relpath(Path(folder or ".").resolve(), top)), st)
+
+
+def cap_from(st: dict, project: str, key: str) -> str:
+    """The node that lowers ``key`` for ``project`` under config.json's, '' when config.json's holds."""
+    p = st["projects"].get(project) or {}
+    value = (p.get("limits") or {}).get(key)
+    return str((p.get("from") or {}).get(key) or project) if value is not None and value < st["limits"][key] else ""
+
+
 def caps(st: dict, project: str) -> dict:
-    """The caps in force for ``project``: config.json's, each lowered by the project's own, never raised."""
+    """The caps in force for ``project``: config.json's, each lowered by what its chain hands down and its own, never
+    raised."""
     lim = dict(st["limits"])
     own = (st["projects"].get(project) or {}).get("limits") or {}
     for k in LOWER_ONLY:
@@ -902,11 +986,12 @@ def state(payload: dict, now: datetime | None = None) -> dict:
     cwd = str(inp.get("cwd") or payload.get("cwd") or os.getcwd()) if kind(tool) == "session" else \
         str(payload.get("cwd") or os.getcwd())
     st = settings(str(payload.get("cwd") or os.getcwd()))
-    project = project_of(cwd, st)
+    project = project_here(cwd, st)
     lim = caps(st, project)
     k = kind(tool)
     out = {"now": _iso(now), "tool": tool, "kind": k, "project": project, "caps": lim, "owner": st["owner"],
-           "plugin": st["plugin"], "errors": st["errors"], "quota": quota_now(now, lim)}
+           "plugin": st["plugin"], "errors": st["errors"], "quota": quota_now(now, lim),
+           "caps_from": {k: node for k in LOWER_ONLY if (node := cap_from(st, project, k))}}
     if k == "session":
         out["sessions"] = sessions_now(now, lim)
         out["brainstorm"] = is_brainstorm(inp, lim)
@@ -982,7 +1067,9 @@ def _beside(ss: dict) -> str:
 def _session_caps(s: dict, lim: dict, q: dict, what: str):
     """A new session's caps, in order: the parallel sessions, the brainstorms, then the wave quota gate's."""
     ss = s["sessions"]
-    cap, why = int(lim["sessions"]), f"usage.guard.sessions {lim['sessions']:g}"
+    node = (s.get("caps_from") or {}).get("sessions")
+    cap, why = int(lim["sessions"]), (f"usage.sessions {lim['sessions']:g} of {node}" if node else
+                                      f"usage.guard.sessions {lim['sessions']:g}")
     if s.get("quota_cap") is not None and s["quota_cap"] < cap:
         cap, why = s["quota_cap"], (f"what the week's room pays for: {100 - q['windows']['week']['pct']:.0f} % "
                                     f"left, {lim['wave_hours']:g} h at "

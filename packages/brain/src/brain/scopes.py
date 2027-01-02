@@ -20,8 +20,8 @@ each lives:
   projects inherit (brain.projects.FACETS, :func:`facets`); ``also_under``: shortcuts shown under other nodes,
   for display only (SCOPE-5: they inherit nothing and count once); ``aliases``: the names it had, resolved by a scope
   reference with a notice (brain.projectids: an id is frozen, a rename changes the title). A setting its
-  projects would inherit (``usage``, ``never``, ``notify``..., brain.inherit.NODE_SETTINGS) is refused, with what to
-  do: this version of the file holds none, and one that nothing reads would pass for a guard;
+  projects inherit (brain.inherit.NODE_SETTINGS) is read from ``v: 2`` on: ``usage`` today; another one is refused,
+  with what to do, since one that nothing reads would pass for a guard. ``v: 1`` is read as before and holds none;
 - the type catalogue is :data:`TYPES`, renamed or extended per brain by config.json's ``scope_types`` (SCOPE-4):
   ``{id: {en, fr, children}}``; ids are stable, labels are for display, filters use the ids.
 
@@ -48,6 +48,7 @@ FILE = "scopes.yaml"
 ENV = "BRAIN_SCOPES"
 GLOBAL = "global"
 VIEW = "notes/scopes_graph.md"
+KNOWN_V = 2   # the v of scopes.yaml this engine reads, and 1: from 2 on, a container hands settings down (brain.inherit)
 DEPTH_WARN = 6
 STATUSES = ("active", "archived")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -293,6 +294,11 @@ def check(root: Path | None = None, cfg: config.Config | None = None) -> tuple[l
         errors += _place_errors(tree, n)
         warnings += _place_warnings(tree, n)
     errors += _floor_errors(tree)
+    if f is not None:   # what the nodes hand down; what changes nothing, once the tree itself stands
+        from . import inherit
+        errors += inherit.setting_errors(cfg, data)
+    if f is not None and not errors:
+        warnings += inherit.looser(inherit.source_of(cfg, root))
     errors += _typology_errors(tree, cfg)
     ids_errors, ids_warnings = projectids.check(*_by_kind(tree))
     return errors + ids_errors, warnings + ids_warnings
@@ -405,7 +411,7 @@ def _version_errors(data: dict, f: Path) -> list[str]:
     if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
         errors = [f"{f.name}: v is a whole number"]
     else:
-        errors = [e for e in [schema.newer(f.name, v, 1)] if e]
+        errors = [e for e in [schema.newer(f.name, v, KNOWN_V)] if e]
     unknown = sorted(set(map(str, data)) - {"v", "scopes"})
     if unknown:
         errors += schema.tolerate(f"{f.name}: unknown key(s) {', '.join(unknown)} (known: v, scopes)")
@@ -428,7 +434,6 @@ def _container_errors(nid: str, spec, tree: Tree) -> list[str]:
     if unknown:
         errors += schema.tolerate(f"{where}: unknown key(s) {', '.join(unknown)} (known: "
                                   f"{', '.join(sorted(NODE_KEYS))})")
-    errors += inherit.container_errors(where, spec)
     errors += _container_type(where, spec.get("type"), tree)
     errors += [f"{where}: {key} is a string" for key in ("title", "parent") if key in spec and not _text(spec[key])]
     if "status" in spec and spec["status"] not in STATUSES:

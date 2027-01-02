@@ -1,0 +1,6 @@
+{
+ "kind": "format",
+ "schema": "schemas/scopes.schema.json",
+ "v": 2,
+ "where": "scopes.yaml"
+}

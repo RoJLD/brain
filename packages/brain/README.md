@@ -3480,9 +3480,25 @@ worth on a node and what each level asked: the engine's default, the brain's own
 Each setting combines by its nature, declared once in `inherit.KEYS`: a guard only tightens (`usage.sessions`,
 `automation.levels.*`, `never`, `classes.floor`), a preference takes the nearest value (`notify.quiet_hours`,
 `brief.classes.*.model`), a list adds up. A level that was not followed says why. Without a KEY it lists every setting
-that has a value. This is the first step: only the class floor and the facets follow the tree today. `scopes.yaml` at
-`v: 1` holds no other setting, and `brain check --all` refuses one there; a project's own `usage`, `notify` and `audit`
-hold for that project alone, and the explanation says so.
+that has a value. Today the class floor, the facets and the usage caps follow
+the tree; the explanation says which levels this engine passes over.
+
+**A cap for a whole group.** From `v: 2` of `scopes.yaml` on, a container may hold `usage: {sessions, brainstorms, warn,
+critical}`, and every project under it takes it, as does what sits under a project that holds one:
+
+```yaml
+v: 2
+scopes:
+  acme: {type: company, title: ACME SA, usage: {sessions: 4}}
+```
+
+A lower level only lowers it; `brain check --all` warns of a value that changes nothing. The cap is « no new session below
+this node while 4 run on this machine », not « 4 sessions for this company ». A file that cannot be read, or a chain that
+stops before the root, keeps the last caps read. To write the first one: update every machine, set config.json
+`engine.min` to the release that reads it, then move the file to `v: 2`; `brain check` refuses the setting before that. An
+older engine refuses `v: 2` in its check and its hooks pass over the cap. To go back, remove the settings and write `v: 1`.
+Other settings are refused on a container until an engine applies them. The caps are the personal brain's in every
+project, one that holds a `config.json` of its own included.
 
 **A project's perimeter and distribution.** A project's entry in `projects.yaml` (a read-only one too) may say whom
 it mainly serves, `perimeter`, among the perimeters of a life and of organisations: `life`, `career`, `enterprise`,
@@ -3980,7 +3996,7 @@ Two of the PreToolUse hooks keep the owner's say over how sessions run (the runb
   RAM. It asks the owner
   from `warn` % of a quota window, refuses from `critical` %, refuses a new session past the parallel sessions cap
   (the smaller of `sessions` and what the week's room pays for), a new brainstorm past `brainstorms` (every project
-  counted; a project's `usage: {brainstorms: N}` in `projects.yaml` lowers it for itself, never raises it), a new
+  counted; a project's `usage: {brainstorms: N}` in `projects.yaml`, or a group's in `scopes.yaml`, lowers it, never raises it), a new
   session or workflow from `memory` % of committed memory (or, with `memory_free_gb` set, under that many GB of commit
   left, the percent not read) or under `memory_available_gb` GB of available RAM (an opt-in floor, 0 by default; both
   shown by `brain usage guard` and `brain status`, the refusal naming the one), or while the newest quota reading is older than

@@ -19,11 +19,12 @@ which *replaces* the engine's value, being the owner's word; each ancestor from 
 :func:`fold` is pure: layers in, an :class:`Effective` out, with one step per layer that says what it asked and what
 came of it (:data:`EFFECTS`). :func:`effective` reads the files and folds; ``brain scope explain`` prints it.
 
-**What is applied today.** This module ships the table, the fold and the explanation: no other module reads it yet.
-``scopes.yaml`` is at ``v: 1``, which holds a class floor and the facets and no other setting: one written there is
-refused (:func:`container_errors`), since a guard accepted and applied by nobody is worse than none. A project's own
-``usage``, ``notify`` and ``audit`` hold for that project alone, as before. :attr:`Key.since` names the release from
-which a key is read along the chain; '' while it is not.
+**What is applied today.** The class floor and the facets, as before, and the usage caps (``usage``: brain.governor),
+once ``scopes.yaml`` is at ``v: 2``. :attr:`Key.since` names the release from which a key is read along the chain, ''
+while it is not: such a setting is refused on a node (:func:`container_errors`), since a guard accepted and applied by
+nobody is worse than none. At ``v: 1`` a container holds no setting and a project's own ``usage``, ``notify`` and
+``audit`` hold for that project alone. An older engine refuses ``v: 2`` in its check and passes over the settings in its
+hooks, so a node may hold one only when config.json's ``engine.min`` names an engine that reads it (:func:`gate_errors`).
 
 Every key of config.json has a nature: a :class:`Key`, or a pattern of :data:`OUTSIDE` with the reason why the tree does
 not carry it. tests/test_inherit.py holds that, so a new config key states its own.
@@ -68,10 +69,10 @@ class Key:
 
 SELF = "wi-brain-scope-inheritance"
 KEYS: tuple[Key, ...] = (
-    Key("usage.sessions", TIGHTEN, "min", "usage.guard.sessions", guard=True, own=True, note=CAP),
-    Key("usage.brainstorms", TIGHTEN, "min", "usage.guard.brainstorms", guard=True, own=True, note=CAP),
-    Key("usage.warn", TIGHTEN, "min", "usage.guard.warn", guard=True),
-    Key("usage.critical", TIGHTEN, "min", "usage.guard.critical", guard=True),
+    Key("usage.sessions", TIGHTEN, "min", "usage.guard.sessions", guard=True, own=True, since="0.15.0", note=CAP),
+    Key("usage.brainstorms", TIGHTEN, "min", "usage.guard.brainstorms", guard=True, own=True, since="0.15.0", note=CAP),
+    Key("usage.warn", TIGHTEN, "min", "usage.guard.warn", guard=True, own=True, since="0.15.0"),
+    Key("usage.critical", TIGHTEN, "min", "usage.guard.critical", guard=True, own=True, since="0.15.0"),
     Key("automation.levels.*", TIGHTEN, "rank", "automation.levels.*", guard=True, bad="closed", closed="manual",
         note="the machine's own file may lower it further: brain automation explain"),
     Key("never", UNION, "bans", "permissions.yaml#never", guard=True),
@@ -479,12 +480,31 @@ class Source:
 def source(at: Path | None = None) -> Source:
     """The one brain's files for the folder ``at`` (:func:`brain.paths.brain_dir`)."""
     base = paths.brain_dir(at) or at
-    cfg = config.load(base)
+    return source_of(config.load(base), base, at)
+
+
+def source_of(cfg: config.Config, base: Path | None = None, at: Path | None = None) -> Source:
+    """The same from a config.json already read. A ``v`` above the one this engine knows gives no setting: brain check
+    says which engine reads it."""
+    base = base or cfg.root
     data, _, _ = scopes.raw(cfg)
     v = data.get("v")
     nodes = data.get("scopes")
-    return Source(base, cfg, scopes.load(base, cfg), nodes if isinstance(nodes, dict) else {},
-                  v if isinstance(v, int) and not isinstance(v, bool) else 1, at)
+    v = v if isinstance(v, int) and not isinstance(v, bool) and v <= scopes.KNOWN_V else 1
+    return Source(base, cfg, scopes.load(base, cfg), nodes if isinstance(nodes, dict) else {}, v, at)
+
+
+def handed(names_: list[str], nid: str, src: Source) -> tuple[dict[str, tuple[object, str]], str]:
+    """({name: (the value, the node that set it)} of the keys that ``nid``'s chain and itself set, why the chain stops
+    before the root): what a reader puts under the brain's own value, which it reads itself."""
+    up, stale = chain(src, nid)
+    out: dict[str, tuple[object, str]] = {}
+    for name in names_:
+        key = key_of(name)
+        e = fold(key, [x for n in [*up, nid] for x in _node_layers(key, name, src, n, nid)], name)
+        if e.source is not None:
+            out[name] = (e.value, e.source.node)
+    return out, stale
 
 
 def chain(src: Source, nid: str) -> tuple[list[str], str]:
@@ -556,7 +576,13 @@ def _root_layers(key: Key, name: str, src: Source) -> list[Layer]:
         return _level_layers(key, words[2], src, value)
     if words[:2] == ["brief", "agent_models"] and value is ABSENT and words[2] in _leaves(src.cfg.data, words[:2]):
         value = ""   # null drops the role: it runs on the session's model
-    return _layer(key, ROOT, config.FILE, value, root=True)
+    out = _layer(key, ROOT, config.FILE, value, root=True)
+    held = config.anchored(src.cfg) if words[0] == "usage" else None
+    if held is not None:   # $BRAIN_CONFIG names another file: it may lower a cap, never raise it
+        given = _at(held.data, words)
+        given = given if given is not ABSENT and not SHAPES[key.name](given) else _engine(key, name)[0]
+        out.append(Layer(ROOT, f"{config.FILE} found without BRAIN_CONFIG", given))
+    return out
 
 
 def _level_layers(key: Key, gesture: str, src: Source, value) -> list[Layer]:
@@ -677,7 +703,7 @@ def _notes(key: Key, src: Source, scope: str) -> list[str]:
     node = src.tree.nodes.get(scope)
     if node is not None and node.kind == "read" and key.guard and key.name != "classes.floor":
         out.append("read-only project, no path known: this reaches no folder of it")
-    if node is not None and node.kind == "project" and key.root and src.base is not None:
+    if node is not None and node.kind == "project" and key.root and not key.since and src.base is not None:
         p = projects.load(src.base).get(scope)
         own = p.root / config.FILE if p is not None else None
         if own is not None and own.is_file() and own.resolve() != (src.base / config.FILE).resolve():
@@ -707,10 +733,74 @@ def names(src: Source, scope: str, keys: tuple[Key, ...] = KEYS) -> list[str]:
 
 # --- the checks (brain.scopes, brain.projects) ------------------------------------------------------------------------
 
-def container_errors(where: str, spec: dict) -> list[str]:
-    """A setting on a container, which this engine's ``scopes.yaml`` (``v: 1``) does not hold: refused in both modes,
-    with what to do. A name that is no setting is not its business."""
-    return [f"{where}: {_refusal(k)}" for k in sorted(set(map(str, spec)) & NODE_SETTINGS)]
+def _applied(top: str) -> bool:
+    return any(k.since for k in KEYS if k.name.split(".")[0] == top)
+
+
+def container_errors(where: str, spec: dict, v=1) -> list[str]:
+    """What is wrong in a container's settings: one written under a ``v`` that holds none, one this engine does not
+    apply or that is retired, each refused in both modes with what to do; a value of the wrong shape. A name that is
+    no setting is not its business."""
+    errors = []
+    for name in sorted(set(map(str, spec)) & NODE_SETTINGS):
+        if not _applied(name):
+            errors.append(f"{where}: {_refusal(name)}")
+        elif not (isinstance(v, int) and v >= SETTINGS_V):
+            errors.append(f"{where}: {name} is read from v: {SETTINGS_V} of {scopes.FILE} on, and this file is at v: {v}")
+        else:
+            errors += [f"{where}: {e}" for e in _shape_errors(name, spec[name])]
+    return errors
+
+
+def _shape_errors(top: str, value) -> list[str]:
+    """``usage`` is the one setting a node holds today: as a project's own (brain.governor)."""
+    from . import governor
+    return governor.project_limits({top: value})[1] if value is not None else [f"{top}: is empty, it sets nothing"]
+
+
+def setting_errors(cfg: config.Config, data: dict) -> list[str]:
+    """Every container's :func:`container_errors`, then the gate (:func:`gate_errors`)."""
+    nodes = data.get("scopes")
+    v = data.get("v") or 1
+    return [e for nid, spec in (nodes.items() if isinstance(nodes, dict) else ()) if isinstance(spec, dict)
+            for e in container_errors(f"scope {nid}", spec, v)] + gate_errors(cfg, data)
+
+
+def gate_errors(cfg: config.Config, data: dict) -> list[str]:
+    """Why a container may not hold a setting yet: config.json ``engine.min`` is unset, or names an engine that would
+    pass over it in silence."""
+    from .update import version_of
+    eng = cfg.data.get("engine")
+    least = version_of(eng.get("min")) if isinstance(eng, dict) and eng.get("min") else None
+    nodes = data.get("scopes")
+    if data.get("v") != SETTINGS_V or not isinstance(nodes, dict):
+        return []
+    out = []
+    for nid, spec in nodes.items():
+        for top in sorted(set(map(str, spec)) & NODE_SETTINGS) if isinstance(spec, dict) else ():
+            since = max((k.since for k in KEYS if k.since and k.name.split(".")[0] == top), key=version_of, default="")
+            if since and (least is None or least < version_of(since)):
+                out.append(f"scope {nid}: {top} is applied by brain {since} and later, and {config.FILE} engine.min is "
+                           f"{eng['min'] if least is not None else 'not set'}: an older engine would pass over it. Update "
+                           f"every machine, then set engine.min to {since}")
+    return out
+
+
+def looser(src: Source) -> list[str]:
+    """The values of the tree that change nothing, for brain check's warnings: looser than the level above. A warning,
+    never an error: tightening a parent stays a change of one line."""
+    if src.v < SETTINGS_V:
+        return []
+    out = []
+    for nid, node in src.tree.nodes.items():
+        for key in KEYS:
+            if not key.since or not key.root or "*" in key.name or _at(node.data, key.name.split(".")) is ABSENT:
+                continue
+            last = effective(key.name, nid, src).steps[-1]
+            if last.node == nid and last.effect in ("ignored", "locked"):
+                out.append(f"{'scope' if node.kind == 'container' else 'project'} {nid}: {key.name} "
+                           f"{text(shown(key, last.value))} changes nothing: {last.why}")
+    return out
 
 
 def project_errors(where: str, entry: dict) -> list[str]:
@@ -724,5 +814,4 @@ def _refusal(name: str) -> str:
     if name in LATER:
         waits = next(k.waits for k in KEYS if k.name.split(".")[0] == name)
         return f"{name} is not applied yet ({waits}): nothing would read it"
-    return (f"{name} is read here from v: {SETTINGS_V} of {scopes.FILE} on, which this engine does not know ({SELF}): "
-            "nothing would read it")
+    return f"{name} is not applied yet along the tree ({SELF}): nothing would read it"

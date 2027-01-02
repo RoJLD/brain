@@ -128,6 +128,7 @@ SCHEMAS = {
                  # the project templates (wi-brain-project-templates): extends and append, bases first
                  *(f"{SRC}/templates/{t}/template.yaml" for t in PROFILE_TEMPLATES)),
     "permissions": (f"{SRC}/schemas/permissions.schema.json",),   # described, read by brain.permissions itself
+    "scopes": (f"{SRC}/schemas/scopes.schema.json",),   # described, read by brain.scopes itself
     "store": ("src/research_graph/templates/schema.yaml", f"{SRC}/templates/schemas/default.yaml",
               f"{SRC}/templates/generic/boundary.yaml", f"{SRC}/templates/generic/gitattributes",
               # what a profile's template adds to the brain's boundary and its registry entry
