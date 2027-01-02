@@ -3483,8 +3483,10 @@ worth on a node and what each level asked: the engine's default, the brain's own
 Each setting combines by its nature, declared once in `inherit.KEYS`: a guard only tightens (`usage.sessions`,
 `automation.levels.*`, `never`, `classes.floor`), a preference takes the nearest value (`notify.quiet_hours`,
 `brief.classes.*.model`), a list adds up. A level that was not followed says why. Without a KEY it lists every setting
-that has a value. Today the class floor, the facets and the usage caps follow
-the tree; the explanation says which levels this engine passes over.
+that has a value, but for the defaults the engine sets one by one (`automation.levels`, `brief.classes`,
+`brief.agent_models`: ask for them by that name). Today the class floor, the facets and the usage caps follow the tree;
+the explanation says which levels this engine passes over. Only the names of `notify.channels` are shared, a project
+being free to route to a channel another one declares.
 
 **A cap for a whole group.** From `v: 2` of `scopes.yaml` on, a container may hold `usage: {sessions, brainstorms, warn,
 critical}`, and every project under it takes it, as does what sits under a project that holds one:

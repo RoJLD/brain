@@ -393,12 +393,116 @@ def test_the_personal_brain_holds_in_a_project_with_a_config_of_its_own(brain, t
     assert paths.brain_dir(other) == other   # no personal brain named: the folder's own
 
 
-def test_another_checkout_of_the_brain_reads_its_own_files(brain, tmp_path):
+@pytest.mark.parametrize("named", ["variable", "pointer"])
+def test_another_checkout_of_the_brain_answers_as_every_other_command(brain, tmp_path, monkeypatch, named):
+    """A worktree is read for itself, but where a variable names the brain: config, registry and tree alike."""
     for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "x")):
         run_git(brain, *args)
     tree = tmp_path / "tree"
     run_git(brain, "worktree", "add", "-q", str(tree))
-    assert paths.brain_dir(tree) == tree and paths.brain_dir(brain) == brain
+    (tree / config.FILE).write_text(json.dumps({"v": 1, "usage": {"guard": {"sessions": 3}}}), encoding="utf-8")
+    (tree / scopes.FILE).write_text(TREE.replace("floor: confidential", "floor: secret"), encoding="utf-8")
+    (tree / projects.REGISTRY).write_text(REGISTRY + "extra: {root: ../extra}\n", encoding="utf-8")
+    if named == "pointer":
+        monkeypatch.delenv("BRAIN_PERSONAL")
+        monkeypatch.setenv("BRAIN_HOME", str(tmp_path / "home"))
+        (tmp_path / "home").mkdir(exist_ok=True)
+        paths.personal_file().write_text(json.dumps({"root": str(brain)}), encoding="utf-8")
+    itself = named == "pointer"
+    src = inherit.source(tree)
+    assert src.base == (tree if itself else brain) and inherit.source(brain).base == brain
+    assert inherit.effective("usage.sessions", "lab", src).value == (3 if itself else 8) == \
+        config.load(tree).data.get("usage", {}).get("guard", {}).get("sessions", 8)
+    assert inherit.effective("classes.floor", "finance", src).value == ("secret" if itself else "confidential")
+    assert ("extra" in src.tree.nodes) == itself == ("extra" in projects.raw(tree))
+
+
+# --- the explanation and the readers of today give one answer ---
+
+def test_the_floor_and_the_facets_are_the_ones_their_readers_give(brain):
+    """On trees of any shape, those brain check refuses included: what is explained is what is applied."""
+    rng = random.Random(3)
+    for _ in range(60):
+        names = ["a", "b", "c", "d"]
+        box = {n: {"type": "unit", "parent": rng.choice([*names, "b-old", "nowhere", "global", "p"])} for n in names}
+        box["b"]["aliases"] = ["b-old"]
+        reg = {"lab": {"root": "."}, "p": {"root": "../p", "parent": rng.choice([*names, "b-old"])},
+               "gone": {"status": "archived", "parent": "a"}, "far": {"access": "read", "parent": "b"},
+               "client": {"tenant": {"root": "x"}, "parent": "c"}}
+        if rng.random() < .3:
+            box["p"] = {"type": "unit"}
+        for spec in (*box.values(), *reg.values()):
+            if rng.random() < .5:
+                spec["classes"] = {"floor": rng.choice(["private", "confidential", "secret"])}
+            if rng.random() < .5:
+                spec["perimeter"] = rng.choice(["life", "enterprise"])
+        (brain / scopes.FILE).write_text(json.dumps({"v": 1, "scopes": box}), encoding="utf-8")
+        (brain / projects.REGISTRY).write_text(json.dumps(reg), encoding="utf-8")
+        src = inherit.source(brain)
+        for nid in src.tree.nodes:
+            assert (inherit.effective("classes.floor", nid, src).value or "") == scopes.floor(src.tree, nid)[0], (nid, box)
+            assert inherit.effective("perimeter", nid, src).value == scopes.facet(src.tree, nid, "perimeter")[0], (nid, box)
+
+
+def test_a_node_that_carries_no_facet_says_so(brain):
+    (brain / scopes.FILE).write_text("v: 1\nscopes:\n  a: {type: unit, perimeter: enterprise}\n", encoding="utf-8")
+    (brain / projects.REGISTRY).write_text("lab: {root: .}\ngone: {status: archived, parent: a}\n", encoding="utf-8")
+    e = inherit.effective("perimeter", "gone", inherit.source(brain))
+    assert e.value is None and any("carries no perimeter" in n for n in e.notes)
+
+
+@pytest.mark.parametrize("data", [
+    {"v": 1, "automation": {"v": 2, "levels": {}}}, {"v": 1, "automation": {"v": "1"}},
+    {"v": 1, "automation": {"levels": []}}, {"v": 1, "automation": "oops"}, {"v": 99},
+    {"v": 1, "automation": {"levels": {"engine-clone-pull": None}}}, {"v": 1, "automation": {"levels": {}}}, {"v": 1},
+    {"v": 1, "automation": {"levels": {"engine-clone-pull": "ask"}}}, None])
+@pytest.mark.parametrize("where", ["brain", "named", "anchor"])
+def test_a_level_is_the_one_brain_automation_reads(brain, tmp_path, monkeypatch, data, where):
+    """Whatever the shape of the section, in the brain's file, in the one $BRAIN_CONFIG names, or in the one it hides."""
+    from brain import automation
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"v": 1}), encoding="utf-8")
+    f = other if where == "named" else brain / config.FILE
+    f.write_text("{" if data is None else json.dumps(data), encoding="utf-8")
+    if where != "brain":
+        monkeypatch.setenv("BRAIN_CONFIG", str(other))
+    monkeypatch.chdir(brain)
+    e = inherit.effective("automation.levels.engine-clone-pull", "lab", inherit.source(brain))
+    want = automation.one("engine-clone-pull")
+    assert e.value == want.level and bool(e.problems) == ("cannot be read" in " ".join(want.steps)
+                                                          or "no level" in " ".join(want.steps)), (e, want)
+
+
+def test_a_level_closed_by_a_bad_value_says_which_file_closed_it(brain, capsys):
+    (brain / config.FILE).write_text(json.dumps({"v": 1, "automation": {"levels": {"engine-clone-pull": "often"}}}),
+                                     encoding="utf-8")
+    e = inherit.effective("automation.levels.engine-clone-pull", "lab", inherit.source(brain))
+    assert e.value == "manual" and (e.source.node, e.source.where) == ("global", config.FILE)
+    assert cli.main(["scope", "explain", "--scope", "lab"]) == 0
+    row = next(x for x in capsys.readouterr().out.splitlines() if "engine-clone-pull" in x)
+    assert "manual" in row and "config.json" in row
+
+
+def test_one_bad_category_of_never_leaves_the_others(brain):
+    never = {"remote": {"find": "git remote"}, "bad": {"find": "x", "wat": 1}, "new": {"deny": ["Bash(x)"]},
+             "other": {"find": "(", "deny": ["Bash(y)"]}, "money": {"find": "(", "deny": ["Bash(z)"], "probes": "no"}}
+    (brain / permissions.FILE).write_text(json.dumps({"v": 1, "never": never}), encoding="utf-8")
+    cats, errors = permissions.categories({"never": never})
+    e = inherit.effective("never", "lab", inherit.source(brain))
+    assert set(e.value) == {c.name for c in cats} and "remote" in e.value and len(e.problems) == len(errors)
+    for c in cats:
+        assert e.value[c.name]["find"] == [p.pattern for p in c.find.pats], c.name
+
+
+def test_a_channel_is_every_projects(brain):
+    from brain import notify
+    (brain / projects.REGISTRY).write_text(json.dumps({
+        "lab": {"root": ".", "notify": {"channels": {"push": {"type": "ntfy", "topic_env": "T"}}}},
+        "ledger": {"root": "../ledger", "parent": "lab", "notify": {"levels": {"critical": ["push"]}}}}), encoding="utf-8")
+    e = inherit.effective("notify.channels", "ledger", inherit.source(brain))
+    assert "push" in notify.config(projects.load(brain)["ledger"], projects.load(brain)).channels
+    assert any("already route to a channel" in n for n in e.notes)
+    assert "reaches nothing" not in " ".join(s.why for s in e.steps)
 
 
 # --- what v: 1 refuses ---
@@ -491,3 +595,25 @@ def test_scopes_yaml_is_read_at_both_versions(brain, monkeypatch, v, which, stri
     monkeypatch.setenv("BRAIN_STRICT", "1")
     errors = scopes.check(brain)[0]
     assert len(errors) == strict and all("unknown" in e for e in errors), errors
+
+
+def test_a_prefix_gives_one_shape_and_the_engines_own_leaves(brain, capsys):
+    """One leaf or several, a prefix prints a list; a leaf prints its own document."""
+    def doc(*args):
+        assert cli.main(["scope", "explain", *args, "--scope", "lab", "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+    from brain import gestures
+    assert {k["key"] for k in doc("automation.levels")["keys"]} == {f"automation.levels.{a.id}" for a in gestures.CATALOGUE}
+    assert len(doc("usage")["keys"]) == 4 and doc("brief.classes")["keys"] and doc("brief.agent_models")["keys"]
+    (brain / projects.REGISTRY).write_text("lab: {root: ., notify: {levels: {critical: []}}}\n", encoding="utf-8")
+    assert [k["key"] for k in doc("notify.levels")["keys"]] == ["notify.levels.critical"]
+    assert doc("notify.levels.critical")["key"] == "notify.levels.critical"
+
+
+def test_at_a_folder_inside_a_project_answers_for_that_project(brain, capsys):
+    inside = brain.parent / "ledger" / "src" / "deep"
+    inside.mkdir(parents=True)
+    for folder, want in ((inside, ("ledger", 2)), (brain.parent, ("global", 8))):
+        assert cli.main(["scope", "explain", "usage.sessions", "--at", str(folder), "--json"]) == 0
+        got = json.loads(capsys.readouterr().out)
+        assert (got["scope"], got["value"]) == want
