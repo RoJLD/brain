@@ -81,8 +81,8 @@ def world(tmp_path, monkeypatch, brain_home):
     return w
 
 
-def stamped(n, findings=0, fixed=0):
-    review.stamp(f"{n:040x}", findings, fixed)
+def stamped(n, findings=0, fixed=0, note=""):
+    review.stamp(f"{n:040x}", findings, fixed, note=note)
     f = review.stamp_file(f"{n:040x}")
     f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "at": at(hours=5)}), encoding="utf-8")
 
@@ -107,6 +107,12 @@ def test_a_finding_left_open_waits_on_its_author(world):
     stamped(12, findings=2, fixed=1)
     world.prs[SITE] = [pr(12)]
     assert world.read() is None
+
+
+def test_a_low_filed_as_an_item_leaves_the_pr_waiting_for_its_merge(world):
+    stamped(12, findings=1, note="- low docs open: wi-site-typo, a word twice\n")
+    world.prs[SITE] = [pr(12)]
+    assert "acme/site#12" in world.read()[1]
 
 
 def test_no_stamp_here_is_unknown_never_dropped_nor_called_unreviewed(world):

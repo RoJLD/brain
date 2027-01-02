@@ -821,7 +821,9 @@ attaches nothing. The owner validates with `brain milestone apply --only ID --wr
 `apply` clears it, attaching nothing, once the item is closed or placed, or the milestone no longer pending, and
 `brain milestone suggest --only ID --write` moves it to what the links say now, or clears it when they say nothing
 any more (without `--only`, it also proposes for the other open items in no milestone). `suggest` never changes a
-proposal that was given by hand.
+proposal that was given by hand. The generated board shows the proposal as `ms-x?` beside the item, under « No
+milestone », and the roadmap says for how many items each pending milestone is proposed; a guess that no longer stands
+is in neither.
 
 What holds a node without being work is written as data, `props.gate` ([`docs/gates.md`](docs/gates.md)): a calendar
 count of days (from a date or an item's end, with a reset rule), a counter to reach (`ddr.answered`, `items.done`, or
@@ -1817,7 +1819,7 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   of HEAD, untracked files included), `brain merge-check` against the base (`--base`, origin's default branch by
   default; a remote one fetched again; a branch behind it is told to merge it only for a conflict, a file both sides
   changed or the push guard's rule: merely behind, it passes and is told so), the review's stamp for HEAD with no
-  finding open (none for a change whose every file config.json `merge.repos.<owner/name>.review_exempt` covers), a graph
+  finding open but a low filed as an item (none for a change whose every file config.json `merge.repos.<owner/name>.review_exempt` covers), a graph
   store's views regenerated and checked (`brain refresh --offline`; a file it rewrote fails: commit it), `brain audit
   --diff` (0 NEW, 0 LEFT), the public check's stamp for a public repo's HEAD (`brain check --public --history` when it
   has none), in the engine's repo the contract check its CI makes (`brain contracts check` from the merge base: a
@@ -1837,7 +1839,7 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   the head (one failed blocks at once; one still running, nothing else blocking, is awaited for config.json
   `merge.ci_wait_seconds` at most, default 2700, read again every `merge.ci_poll_seconds`, default 20, then blocks
   naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
-  block only `brain ship`'s local checks answer), the review's stamp for the head (or its `brain/review` commit status) with no finding open (none for a PR
+  block only `brain ship`'s local checks answer), the review's stamp for the head (or its `brain/review` commit status) with no finding open but a low filed as an item (none for a PR
   whose every file `merge.repos.<owner/name>.review_exempt` covers: records, docs, views), the public check's stamp
   for a public repo, whose range must hold every commit of the PR beyond its base (none such on this machine: the gate
   runs the check itself on those commits and stamps the head), nothing private in the PR's title and body (a private repo's: no secret, names allowed), and,

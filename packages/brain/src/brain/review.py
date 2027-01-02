@@ -23,6 +23,9 @@ gathered without a model is gathered here, at zero token:
   nor overridden in the PR body (``pins_gate``, brain.pins, wi-brain-decision-pins).
 
 A stamp is keyed by the head's full sha: a push after the review is a new head, reviewed again.
+
+What holds a merge (:func:`standing`, wi-brain-mergeready-low-follow-up): an open high or medium finding, never an open
+**low** one whose text starts with the follow-up item it was filed as (``- low tests open: wi-x, no test reads it``).
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ MAX_FILE = 400_000   # a touched file larger than this is listed, not copied
 
 # The error score (wi-brain-review-error-score): a review note's finding lines, « - high correctness A.b fixed: ... »
 FINDING = re.compile(r"^[-*]\s+([^:]+?):\s+(.*)$")   # a bullet at the line's start: a nested one is prose
+BULLET = re.compile(r"^[-*]\s+(.*)$")   # the same bullet, whatever it says
 SEVERITIES = ("high", "medium", "low")
 VOCABULARY = {"severity": SEVERITIES, "outcome": ("fixed", "contested", "open", "refuted"),
               "when": ("before", "after"), "covered": ("covered", "uncovered")}
@@ -164,7 +168,8 @@ def _readme(p: Packet) -> str:
              "only with the query that shows it and that query's coverage (what it searched, what it could not "
              "see); a claim without them is unproven, neither kept nor refuted on its word.",
              "4. Fix each kept finding with a test that fails before the fix, or contest it with evidence in the PR; "
-             "a scope finding is fixed by taking the change out of the PR into a follow-up item.",
+             "a scope finding is fixed by taking the change out of the PR into a follow-up item. A low one may be filed "
+             "instead (brain item add), its line left open and starting with the item's id.",
              f"5. `brain review stamp {p.head} --findings N --fixed M --contested K --note review.md`.", "",
              f"## Lenses ({len(p.lenses)})", ""]
     lines += [f"- **{name}**: {asks[name]}" for name in p.lenses if name in asks]
@@ -253,6 +258,84 @@ def stamp(head: str, findings: int, fixed: int, contested: int = 0, note: str = 
            **({"high": high} if high is not None else {}), **({"refuted": refuted} if refuted else {})}
     f.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8", newline="\n")
     return f
+
+
+def _open_rows(rec: dict) -> list[dict]:
+    """The stamp's finding lines left open (no outcome, or ``open``); [] when it has none."""
+    rows = rec.get("rows") if isinstance(rec.get("rows"), list) else []
+    return [r for r in rows if isinstance(r, dict) and r.get("outcome") in ("", "open")]
+
+
+def follow_up(row: dict) -> str:
+    """The item an open low finding was filed as: the ``wi-`` id its text starts with, a comma, a colon or the text's
+    end after it; else '' (an item the finding speaks of, « wi-x's fragment... », is part of what it says)."""
+    from .sameitem import ITEM
+    m = re.match(rf"({ITEM.pattern})\s*(?:[,:]|$)", str(row.get("text") or "").strip())
+    return m.group(1) if m else ""
+
+
+def unread(note: str) -> list[str]:
+    """The note's bullets that name a severity before their colon (or begin with one, without a colon) and that
+    :func:`parse_note` reads as prose: each may be a finding no count holds."""
+    out = []
+    for line in (note or "").splitlines():
+        m = BULLET.match(line)
+        if not m or parse_note(line):
+            continue
+        head, colon, _ = m.group(1).partition(":")
+        words = [w.partition("=")[2] or w for w in re.split(r"[\s*_`,()\[\]]+", head.lower()) if w]
+        if any(w in SEVERITIES for w in (words if colon else words[:1])):
+            out.append(line.strip())
+    return out
+
+
+def doubt(rec: dict) -> str:
+    """Why a stamp's filed lows let nothing go, '' when they may: the note and the counts do not tell the same open
+    findings, or a finding of a higher severity may be among them."""
+    rows, left = _open_rows(rec), int(rec.get("open") or 0)
+    if len(rows) != left:
+        return f"the note leaves {len(rows)} finding line(s) open, the counts {left}"
+    prose = unread(str(rec.get("note") or ""))
+    if prose:
+        return f"{len(prose)} line(s) of the note name a severity and are not read as findings"
+    filed = sum(1 for r in rows if r.get("severity") == "low" and follow_up(r))
+    high = rec.get("high")
+    if isinstance(high, int) and high > int(rec.get("findings") or 0) - filed:
+        return f"the stamp says {high} high finding(s), more than the filed lows leave"
+    return ""
+
+
+def standing(rec: dict | None) -> tuple[int, int]:
+    """(the findings left open that hold the merge, the low ones filed as follow-up items, which do not) of a stamp or
+    of a status read back (wi-brain-mergeready-low-follow-up). A low is let go only by its own line in the note: it
+    says low, is left open and names its item; and only when nothing leaves a :func:`doubt`. A status has no lines:
+    its ``open`` is already what holds, and the findings its counts leave over are the filed ones
+    (:func:`status_description`)."""
+    rec = rec or {}
+    left = int(rec.get("open") or 0)
+    if "rows" not in rec:
+        over = int(rec.get("findings") or 0) - int(rec.get("fixed") or 0) - int(rec.get("contested") or 0) - left
+        return left, max(over, 0)
+    if doubt(rec):
+        return left, 0
+    filed = sum(1 for r in _open_rows(rec) if r.get("severity") == "low" and follow_up(r))
+    return left - filed, filed
+
+
+def unfiled_lows(rec: dict) -> list[dict]:
+    """The open low finding lines that name no item: filed and named, they would no longer hold the merge. [] when the
+    open lines are not the stamp's open findings: filing one would change nothing."""
+    rows = _open_rows(rec)
+    if len(rows) != int(rec.get("open") or 0):
+        return []
+    return [r for r in rows if r.get("severity") == "low" and not follow_up(r)]
+
+
+def said(rec: dict) -> str:
+    """A passing review in a few words: its findings, the fixed ones, the lows filed as follow-up items."""
+    filed = standing(rec)[1]
+    return (f"reviewed: {rec.get('findings', 0)} finding(s), {rec.get('fixed', 0)} fixed"
+            + (f", {filed} low filed as follow-up" if filed else ""))
 
 
 def counts_of(note: str) -> dict[str, int]:
@@ -684,9 +767,11 @@ _STATUS_DESC = re.compile(r"^reviewed: (\d+) finding\(s\), (\d+) fixed, (\d+) co
 
 
 def status_description(rec: dict) -> str:
-    """The status's description: the counts only (on a public repo the note, the lenses and the item stay local)."""
+    """The status's description: the counts only (on a public repo the note, the lenses and the items stay local). Its
+    ``open`` is what holds the merge (:func:`standing`), so that an engine from before the follow-ups reads the same
+    answer; the lows filed as items are the findings the other counts leave over."""
     return (f"reviewed: {int(rec.get('findings') or 0)} finding(s), {int(rec.get('fixed') or 0)} fixed, "
-            f"{int(rec.get('contested') or 0)} contested, {int(rec.get('open') or 0)} open")
+            f"{int(rec.get('contested') or 0)} contested, {standing(rec)[0]} open")
 
 
 def _gh_api(args: list[str], cwd: Path | None, what: str) -> str:
@@ -705,10 +790,11 @@ def _gh_api(args: list[str], cwd: Path | None, what: str) -> str:
 
 def post_status(slug: str, head: str, rec: dict, cwd: Path | None = None) -> None:
     """The stamp ``rec`` of ``head`` posted on GitHub as the commit status :data:`STATUS_CONTEXT` of the repo
-    ``slug`` (gh api): success when no finding is left open, else failure; :class:`ReviewError` when gh cannot.
+    ``slug`` (gh api): success when no finding left open holds the merge, else failure;
+    :class:`ReviewError` when gh cannot.
     GitHub lets only a user with write access to the repo post one: the merger trusts the poster's login
     (merge.review_signers), not the text."""
-    state = "failure" if int(rec.get("open") or 0) else "success"
+    state = "failure" if standing(rec)[0] else "success"
     _gh_api(["-X", "POST", f"repos/{slug}/statuses/{head}", "-f", f"state={state}", "-f",
              f"context={STATUS_CONTEXT}", "-f", f"description={status_description(rec)}"], cwd,
             f"the review status of {head[:12]} on {slug}")
