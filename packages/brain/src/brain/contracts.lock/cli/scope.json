@@ -1,0 +1,10 @@
+{
+ "scope": [],
+ "scope explain": [
+  "--at",
+  "--json",
+  "--project",
+  "--scope",
+  "<key>"
+ ]
+}

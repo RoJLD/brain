@@ -485,10 +485,10 @@ def test_the_keys_a_yaml_text_writes_twice(text, want):
 
 
 def test_an_alias_that_holds_itself_ends_no_check(brain):
-    _tree(brain.root, TREE + "  odd: {type: folder, rules: &r {a: *r}}\n")
+    _tree(brain.root, TREE + "  odd: {type: folder, vault: &r {a: *r}}\n")
     assert scopes.check(brain.root) == ([], [])
-    _tree(brain.root, TREE + "  odd: {type: folder, rules: &r {a: *r, b: [{floor: secret}]}}\n")
-    assert "scope odd: a class floor under rules: is not read" in scopes.check(brain.root)[0][0]
+    _tree(brain.root, TREE + "  odd: {type: folder, vault: &r {a: *r, b: [{floor: secret}]}}\n")
+    assert "scope odd: a class floor under vault: is not read" in scopes.check(brain.root)[0][0]
 
 
 def test_a_scope_tree_named_and_missing_is_an_error(brain, monkeypatch):
