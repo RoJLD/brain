@@ -907,9 +907,10 @@ it). The states are the text's:
   unknown stack or project): stdout is then empty and stderr says why. Where the text reads a missing registry as no
   stack declared, `--json` exits 2; a stack of the personal sphere that is down
   sets the text's exit code, never the document's. A registry that does not parse stops a command that reads it and
-  does not handle the fault itself (`--json` here does), whatever read it first (`--project`, or, for `brain --help` too, the owner's name when config.json names none): one
-  line on stderr with the file, what is wrong and the line when YAML gives one, an empty stdout, exit 1. So a
-  reader trusts stdout, never the exit code alone: an empty stdout is no reading, whatever the exit code.
+  does not handle the fault itself (`--json` here does, unless `--project` is read first), whatever read it first
+  (`--project`, or, for `brain --help` too, the owner's name when config.json names none): one line on stderr with the
+  file, what is wrong and the line when YAML gives one, an empty stdout, exit 1. So a reader trusts stdout, never the
+  exit code alone: an empty stdout is no reading, whatever the exit code.
 - **What `why` may hold**: a local address, a path, a line of a command's output. It is for a person, never parsed; a
   line that looks like a secret is dropped (`brain.secretscan`), and a reader that publishes leaves `why` out.
 
