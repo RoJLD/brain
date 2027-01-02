@@ -320,7 +320,10 @@ class Rules:
         if personal and not self.sphere.holds(store):
             return False
         held = self.declared.store_of(path)[1]
-        return max(floor, graphsearch._rank(held.cls if held is not None else "private")) <= graphsearch._rank(cls)
+        own = held.cls if held is not None else "private"
+        if own.startswith(classes.TENANT) and own != cls:   # every tenant ranks as confidential: another's never
+            return False
+        return max(floor, graphsearch._rank(own)) <= graphsearch._rank(cls)
 
 
 class Texts:
@@ -439,8 +442,6 @@ def create(con: sqlite3.Connection) -> None:
     are the paths a store's documents were looked for at."""
     con.execute("CREATE VIRTUAL TABLE nodes USING fts5(store UNINDEXED, layer UNINDEXED, id UNINDEXED, type UNINDEXED, "
                 "title UNINDEXED, name, head, body, tokenize='unicode61 remove_diacritics 2')")
-    if SECURE_DELETE:
-        con.execute("INSERT INTO nodes(nodes, rank) VALUES ('secure-delete', 1)")
     con.execute("CREATE TABLE passages (store TEXT, layer TEXT, id TEXT, type TEXT, n INTEGER, hash TEXT, text TEXT, "
                 "vec BLOB)")
     con.execute("CREATE INDEX passages_store ON passages (store, type)")
@@ -463,6 +464,25 @@ def _stat(path: str) -> list:
         return [path]
 
 
+def secure(con: sqlite3.Connection) -> None:
+    """FTS5's secure-delete set on the index, at each opening: one made under an older SQLite takes it too."""
+    if SECURE_DELETE and con.execute("SELECT 1 FROM nodes_config WHERE k = 'secure-delete'").fetchone() is None:
+        with con:
+            con.execute("INSERT INTO nodes(nodes, rank) VALUES ('secure-delete', 1)")
+
+
+def sweep(root: Path, classify) -> None:
+    """What a search by words does for this index, when there is one: what may no longer be in it leaves it. Another
+    search that holds it does it itself."""
+    if not graphsearch.index_path(ENGINE).is_file() or not graphsearch.fts5_available():
+        return
+    try:
+        with graphsearch.opened(ENGINE, 0.0) as con:
+            graphsearch.refresh(con, [], classify, outside=Index(con, root, []).outside)
+    except graphsearch.Busy:
+        return
+
+
 def _digest(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode("utf-8", "replace")).hexdigest()
 
@@ -471,6 +491,7 @@ class Index:
     """How a store's rows are written, stamped and taken out here (brain.graphsearch ``refresh``'s hooks)."""
 
     def __init__(self, con: sqlite3.Connection, root: Path, scope: list[projects.Project]) -> None:
+        secure(con)
         self.con = con
         self.roots = {p.name: p.root for p in scope}
         self.salt = graphsearch.engine_key()
@@ -519,7 +540,7 @@ class Index:
         kind, nid, title = str(node["type"]), str(node["id"]), str(node.get("title") or node.get("name") or "")
         found = texts.file(str(node.get("anchor") or "")) if kind in ("Spec", "ADR") else None
         path = str(found[0]) if found else None
-        sig = _digest([self.salt, layer, node, path, found and found[1]])
+        sig = _digest([self.salt, layer, repr(node), path, found and found[1]])
         if was is not None and was[1] == sig:
             return
         body = body_of(node, found[0] if found else None, texts)

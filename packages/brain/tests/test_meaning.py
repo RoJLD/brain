@@ -431,6 +431,44 @@ def test_every_word_is_in_a_passage_and_none_is_longer_than_the_model_reads():
     assert sum(p.count("title") for p in long[:-1]) == 200 and long[-1].endswith(". body")
 
 
+def test_a_search_by_words_takes_out_of_this_index_what_turned_sealed(lab, model, capsys, monkeypatch):
+    _ask(capsys, "quokka")
+    plain = ["graphs", "search", "clock", "--project", "lab"]
+    assert cli.main(plain) == 0 and b"watchman" in _bytes()
+    with monkeypatch.context() as m:
+        _sealed(m, "night.md")
+        assert cli.main(plain) == 0
+    assert b"watchman" not in _bytes() and b"quokka" in _bytes()
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: ("sealed", "declared so"))
+    assert cli.main(plain) == 0
+    assert b"quokka" not in _bytes()
+
+
+def test_an_index_made_under_an_older_sqlite_still_loses_a_deleted_word(lab, model, capsys, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(meaning, "SECURE_DELETE", False)
+        _ask(capsys, "quokka")
+    log = lab / "notes" / "decisions.md"
+    log.write_text(log.read_text(encoding="utf-8").replace("marmot", "badger"), encoding="utf-8")
+    _ask(capsys, "badger")
+    assert b"marmot" not in _bytes()
+
+
+def test_a_tenants_document_is_read_for_that_tenants_store_only(lab, monkeypatch):
+    rules = meaning.Rules(lab)
+    monkeypatch.setattr(rules.declared, "store_of", lambda f: ("x", SimpleNamespace(cls="tenant:two", name="t")))
+    may = [c for c in ("tenant:one", "confidential", "tenant:two", "private")
+           if rules.may(lab / "x.md", lab / "notes" / "graph", c)]
+    assert may == ["tenant:two"]
+
+
+def test_a_node_with_keys_that_are_no_text_is_searched_as_the_others(lab, model, capsys):
+    (lab / "notes" / "graph" / "nodes" / "odd.yaml").write_text(
+        "- {id: feat-odd, type: Feature, status: have, title: Odd,\n   props: {2026-01-02: platypus, on: yes, 3: x, a: b}}\n",
+        encoding="utf-8")
+    assert _ids(_ask(capsys, "platypus", "--limit", "1"), "Feature") == ["feat-odd"]
+
+
 # --- the setup --------------------------------------------------------------------------------------------------------
 
 def _pin(monkeypatch, files: dict) -> None:

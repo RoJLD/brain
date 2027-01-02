@@ -239,7 +239,15 @@ def classifier(root: Path | None):
                                                              "closed")
     own = owners(root)
 
+    read: dict[tuple, tuple[str, str]] = {}   # asked once each: a search asks for its own index, then brain.meaning's
+
     def classify(store: Path, project: str, overlay: bool = False) -> tuple[str, str]:
+        asked = (str(store), project, overlay)
+        if asked not in read:
+            read[asked] = strictest(store, project, overlay)
+        return read[asked]
+
+    def strictest(store: Path, project: str, overlay: bool) -> tuple[str, str]:
         if own is None and overlay:   # another project's store whose owner cannot be read: never indexed
             return NEVER, "owner unknown: the project registry cannot be read, so its own project's class is unknown"
         names = [project, *(n for n in (own or {}).get(str(Path(store).resolve()), []) if n != project)]
@@ -540,6 +548,9 @@ def search(root: Path, scope: list[projects.Project], words: str, *, every: bool
         counts = dict(con.execute("SELECT key, nodes FROM stores").fetchall())
         searched = [k for k in rebuilt if left_out(by_key[k], confidential) is None]
         found = _query(con, engine, searched, ts, _layer_value(layer), limit)
+    if index_path(MEANING).is_file():   # its own index is cleaned here too: its next search may never come
+        from . import meaning
+        meaning.sweep(root, classify)
     doc = {"v": V, "query": " ".join(ts), "scope": "all" if every else "project", "engine": engine,
            "notice": NOTICE if engine == "scan" else ""}
     return {**doc, "hits": [_hit(by_key[row[0]], row) for row in found],   # the stores searched only (skipped: why)

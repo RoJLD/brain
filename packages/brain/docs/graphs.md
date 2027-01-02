@@ -354,7 +354,7 @@ brain graphs search --meaning "why no cloud vault?" --layer decisions --limit 10
 - **The index** is `<BRAIN_HOME>/cache/graphs-search/index-meaning.sqlite`, the model in a folder beside it: derived,
   never in git, scrubbed like the other when a store turns sealed (a vector gives back part of its text, so it has its
   text's class). A document that turns stricter than its store leaves it the same way, at the next search of any
-  project; a word taken out of a document leaves at the next search of its project. After a change the store's node
+  project, by words or by meaning; a word taken out of a document leaves at the next search by meaning of its project. After a change the store's node
   files are read again, and of its documents those that changed: a node whose text did not change keeps its rows, a
   passage whose words did not its vector. A search encodes the new ones first, for 15
   seconds at most, and says how many are left; the first build is `--apply`'s.
