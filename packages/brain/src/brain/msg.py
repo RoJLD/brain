@@ -74,6 +74,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import courier, msgseal, secretscan, stream
+from .actor import AGENTS
 from .msgguard import (
     _owner_names,
     owner_why,
@@ -106,8 +107,6 @@ SSH_PUB = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?$")
 VERIFIED = "verified.json"           # per store: the signatures already checked, by the line's digest and key
 INBOX = "inbox.json"
 INBOX_MAX = 200
-AGENTS = {"claude-code": "claude", "claude-desktop": "claude", "cursor": "cursor", "antigravity": "antigravity",
-          "codex": "codex", "grok": "grok"}
 
 
 # --- names and times ---

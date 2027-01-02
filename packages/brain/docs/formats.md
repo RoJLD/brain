@@ -80,6 +80,7 @@ their default.
 | machine hour line | `<BRAIN_HOME>/ledger/machine-hours-<yyyy-mm>.jsonl`, one line per host and hour of the days beyond the last 30 (`brain.sampletick`), kept for good | `v` per line (`sample-hour.schema.json`), `kind: hour` | kept out of the reading, never an error; a missing key is unknown, never 0 | the line is skipped |
 | machine ledger line | `<BRAIN_HOME>/ledger/machine-<yyyy-mm-dd>.jsonl`, one sample a minute from `brain sample --tick` (`brain.sampletick`), gzipped past two days (`.jsonl.gz`), the last 30 days that have samples; `brain sample --out` writes the same line to a caller's file | `v` per line (`sample.schema.json`), `kind: sample` | kept out of the reading, never an error; a missing key is unknown, never 0 | the line is skipped; a day that holds one is never compacted |
 | machines pin (machine-local, sealed) | `$BRAIN_HOME/inventory/<provider>.json`: the machines an access: read project declares, by the closed list of fields, pinned at a commit; written whole and atomically by `brain machines pin` (a refusal writes nothing), read by `brain machines` and `brain doctor` ([machines.md](machines.md), « The pin »; brain.machines); keys `v`, `provider`, `project`, `pinned` (`ref`, `committed`, `at`), `dropped` and `nodes` (the `machines/v1` document's, without `provider`) | `v` 1 | never read out: the closed list is applied again at each read; dropped at the next pin (a pin rewrites the whole file) | refused: the provider's state is `unreadable`, with no machine (pin again with this engine, or update it) |
+| MCP calls ledger line | `<BRAIN_HOME>/ledger/mcp-calls-<yyyy-mm>.jsonl`, by the month of `at` (`brain.actor`, wi-brain-agent-attribution): one per tool call a client made to `brain mcp serve`; metadata only, never an argument nor an answer | `v` per line (`mcp-call.schema.json`): `v`, `at`, `actor` (`agent`, `client`, `known_by`; `version` optional), `tool`, `kind`, `failed` | a reader takes the keys it knows; the schema allows any other key, so an additive key keeps `v` | a line of another `v` is skipped at read |
 | members.yaml | the brain's root, beside config.json ([identity.md](identity.md)) | `v` (`members.schema.json`) | ignored, the file kept as written (in strict mode, CI: reported by `brain check` with the other identity findings). `groups` and a grant's `group`, `scope`, `grade`, `since` and `until` since 0.6.0 (brain.access), `v` unchanged: an older engine ignores them silently in read mode (strict, CI: refused), reports a grant to a group as a membership without a `person_id` (a warning, an error under `identity.require_signed`) and reads a `decider` or `releaser` granted by `scope:` alone as the whole brain's (`project:` is read by both; brain check warns), so they land once every machine runs 0.6.0; a grade this engine does not know reads as none, never above | refused |
 | the seal of a message body | a message line's `seal` (`{alg, to, data}`, and `parts` and `sum` when its keys are classic and post-quantum), its plaintext `brain.msg/v1 body <id>` then the text, the head salted (`brain.msg/v1 body <id> <salt>`) with `parts` | `alg` (`age`) | - | an `alg` this engine does not know: the body is not opened (said), the headers read |
 | the signature of a message line | a message line's `sig` (`{alg, key, data}`): an SSH signature (sshsig, Ed25519, made by `brain.ed25519`; `ssh-keygen -Y verify` checks it), namespace `brain-msg`, over the canonical JSON of the line without `sig` ([messages.md](messages.md#the-signature)) | `alg` (`ssh-ed25519`) | - | an `alg` this engine does not know: the line reads as badly signed, refused |
@@ -131,6 +132,18 @@ printed back, whatever the schema: the error gives its path and length; an enum'
 plain word only (no `@`, no UUID, at most 40 characters), else the length too. The token ledger
 (`usage/sessions.json`) does not change: its rows are read for these fields at report time (the row's own fields
 first, then what the session's snapshot captured, then config.json and the model).
+
+### Who acted (AR, the MCP calls ledger)
+
+An AR's `actor` (wi-brain-agent-attribution, `brain.actor`): `agent` (claude, cursor...), `client` (claude-code...),
+`known_by` (what the name rests on: `hook`, `transcript`, `declared`) and the client's `version`. Additive under AR
+`v` 1: an AR written before stays valid and is never rewritten; its `session.tool`, still required and written, names
+its client. An older engine notes `actor` when it reads in read mode, and keeps the line; it refuses it in strict mode
+(CI) and whenever it writes, which is always strict: its `brain record ar --import` and `brain record backfill` stop
+at the first ledger record that carries `actor`, after a rollback too, until the engine is updated again. So a brain
+imports new ARs once its CI runs the engine that knows `actor`. `known_by` is an open word: a proof by key would be a
+new value, which a reader that does not know it never takes for a proof. An Action node of the generated graph gains
+the props `agent` and `client`, only for an AR that carries `actor`, so the nodes of the older ones do not change.
 
 ### What a DDR's option touches (DDR)
 

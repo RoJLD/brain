@@ -481,6 +481,8 @@ def graph_view(root: Path, store: Path) -> tuple[list[dict], list[dict], int]:
                 "adr": lambda: f"ADR {a['adr'].get('title') or a['adr']['id']}",
                 "ddr": lambda: f"DDR {a.get('ddr', '')}"}[a["kind"]]()
         props = {"kind": a["kind"], "at": a["at"], "model": a["session"].get("model", "")}
+        if a.get("actor"):   # an older engine's record has none: its node stays as it was
+            props.update(agent=a["actor"]["agent"], client=a["actor"]["client"])
         if a.get("repo"):
             props["repo"] = a["repo"]
         nodes.append({"id": a["id"], "type": "Action", "status": "recorded",

@@ -48,6 +48,18 @@
       "description": "Backlog nodes the action touched (ids added or changed in a graph's nodes/*.yaml)."
     },
     "session": {"$ref": "#/$defs/session"},
+    "actor": {
+      "type": "object",
+      "required": ["agent", "client", "known_by"],
+      "additionalProperties": false,
+      "description": "Who acted (brain.actor), since the release after 0.14.0; absent on an older engine's record, whose session.tool names the client.",
+      "properties": {
+        "agent": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 40, "description": "claude, cursor, grok...; the client's name when its agent is not known. Not session.agent, a subagent's type."},
+        "client": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 40, "description": "The program the agent ran in: claude-code, cursor...; unknown when it gave no name."},
+        "version": {"type": "string", "maxLength": 40},
+        "known_by": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 40, "description": "What the name rests on: hook (the client's own hook), transcript, declared (said by the client or by who typed the record). A reader takes another value as a word, never as a proof."}
+      }
+    },
     "source": {"enum": ["hook", "transcript", "cli"], "description": "hook: captured live; transcript: recovered from a transcript; cli: written by hand with brain record ar."},
     "tool_use_id": {"type": "string"}
   },

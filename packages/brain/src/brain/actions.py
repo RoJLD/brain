@@ -11,6 +11,10 @@ What counts as evidence:
 - pull request: the PR URL gh printed, the tool's ``gitOperation.pr``, or the number given to ``gh pr merge``;
 - tag: a ``git tag <name>`` that creates a tag;
 - ADR: a ``## YYYY-MM-DD — title`` heading the commit added to notes/decisions.md or notes/scientific_decisions.md.
+
+Each AR is signed: ``actor``, the agent and the client that made the action, and what that name rests on
+(brain.actor).
+
 The repo is the command's ``git -C <dir>`` or last ``cd <dir>``, else the hook's cwd. On a transcript, a folder that
 is gone (a removed worktree) is replaced by the repo of its nearest existing parent, and what only the local repo
 could tell (a push's SHA, a repo name) is left out rather than read from today's state.
@@ -41,7 +45,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import diffs, secretscan
+from . import actor, diffs, secretscan
 from .transcript import iso, iter_records, parse_ts
 
 COMMIT_MAX_AGE_S = 900
@@ -282,6 +286,8 @@ def make_ar(kind: str, key: str, at: str, meta: dict, source: str, tool_use_id: 
     rec.update({k: v for k, v in fields.items() if v not in (None, "", [], {})})
     rec["session"] = _session(meta)
     rec["source"] = source
+    rec["actor"] = actor.of(meta.get("client", rec["session"]["tool"]), actor.known_by(source),
+                            rec["session"].get("version"))
     if tool_use_id:
         rec["tool_use_id"] = tool_use_id
     cleaned, _ = secretscan.clean(rec)
@@ -506,7 +512,7 @@ def completed(ar: dict, dirs: list[Path], sure: bool = True) -> list[dict]:
     if d is None or not git(d, "show", "--format=", "--name-only", ar["sha"], "--", f"{TOP}*nodes/*.yaml", *logs,
                             *(TOP + log for log in logs)):
         return [ar]
-    meta = {**ar["session"], "session_id": ar["session"]["id"]}
+    meta = {**ar["session"], "session_id": ar["session"]["id"], "client": actor.of_record(ar)["client"]}
     return _commit_ars(d, ar["sha"], parse_ts(ar["at"]), ar.get("subject", ""), ar.get("branch", ""), meta,
                        ar["source"], ar.get("tool_use_id", ""), ar["repo"])
 

@@ -16,7 +16,8 @@ What it serves, read from the personal brain it runs in (``--root``, else brain.
 Every answer (a tool's, a resource's, a prompt's) passes the secret scan (brain.secretscan.clean): a line with a key's
 shape is dropped and the answer says how many; the whole result is scanned again (names and descriptions too).
 A spec reference stays inside the project's repos (no absolute path, drive or ``..``). Every tool call passes the
-guards before it runs (brain.mcpguards, wi-brain-mcp-guards): a refused call runs nothing.
+guards before it runs (brain.mcpguards, wi-brain-mcp-guards): a refused call runs nothing. Every tool call is counted
+under its client's name (brain.actor.record_call).
 
 Transports (``brain mcp serve``):
 
@@ -39,21 +40,25 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import threading
-from dataclasses import dataclass, field
+from collections import OrderedDict
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
 from urllib.parse import quote, unquote
 
-from . import __version__, ipcauth, mcpguards, neutral, secretscan, tokenguard
+from . import __version__, actor, ipcauth, mcpguards, neutral, secretscan, tokenguard
 
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")   # the newest first: offered when the client asks another
 DEFAULT_PORT = 8791
 PATH = "/mcp"
 MAX_BODY = 1_000_000
+SESSION_HEADER = "Mcp-Session-Id"   # the protocol's: given at initialize, sent back by the client
+MAX_SESSIONS = 256          # the clients an HTTP server remembers; the one unused the longest is forgotten first
 SOCKET_TIMEOUT = 30.0     # seconds a connection may stay silent
 CONTAINER_ENV = "BRAIN_MCP_CONTAINER"
 TIMEOUT_ENV = "BRAIN_MCP_TIMEOUT"
@@ -373,12 +378,15 @@ class Server:
         if not isinstance(args, dict):
             raise RpcError(INVALID_PARAMS, "arguments must be an object")
         unknown = sorted(set(args) - set(tool.properties))
+        is_error = True
         try:
             if unknown:
                 raise ToolError(f"unknown argument(s): {', '.join(unknown)}")
             text, is_error = self.run(tool, args)
         except ToolError as exc:
             text, is_error = str(exc), True
+        finally:   # counted whatever became of it, by its client (brain.actor)
+            actor.record_call(self.client, tool.name, tool.kind, is_error)
         return {"content": [{"type": "text", "text": clean(text)}], "isError": bool(is_error)}
 
     def run(self, tool: Tool, args: dict) -> tuple[str, bool]:
@@ -635,11 +643,15 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError, RecursionError):
             self._send(400, _error(None, PARSE_ERROR, "not JSON"))
             return
-        answer = handle_body(self.server.mcp, body)
+        if not self.server.knows(body, self.headers.get(SESSION_HEADER)):
+            self._send(404, {"error": "unknown session: initialize again"})
+            return
+        answer, session = self.server.answer(body, self.headers.get(SESSION_HEADER))
+        headers = {SESSION_HEADER: session} if session else None
         if answer is None:
-            self._send(202)
+            self._send(202, headers=headers)
         else:
-            self._send(200, answer)
+            self._send(200, answer, headers)
 
     def _not_allowed(self):
         if not self._refused():
@@ -653,11 +665,40 @@ class HTTPServer(ThreadingHTTPServer):
 
     def __init__(self, mcp: Server, host: str, port: int):
         self.mcp = mcp
+        self.clients: OrderedDict[str, dict] = OrderedDict()   # a session's id -> its clientInfo
+        self.clients_lock = threading.Lock()
         family_v6 = ":" in host
         if family_v6:
             import socket
             self.address_family = socket.AF_INET6
         super().__init__((host, port), _Handler)
+
+    def knows(self, body, session: str | None) -> bool:
+        """False for a session this server no longer knows (a restart, :data:`MAX_SESSIONS`): the protocol's 404 makes
+        the client initialize again. A request without a session, and an ``initialize``, are served."""
+        opens = any(isinstance(m, dict) and m.get("method") == "initialize"
+                    for m in (body if isinstance(body, list) else [body]))
+        with self.clients_lock:
+            return not session or opens or session in self.clients
+
+    def answer(self, body, session: str | None) -> tuple[object | None, str]:
+        """(the answer, the id of the session an ``initialize`` opened, else ''). Several clients share this server:
+        each request is answered as its own session's client, one without a session as an unknown client's, never
+        as the last that connected. The id names a client, it opens nothing: the token does."""
+        with self.clients_lock:
+            known = self.clients.get(session or "", {})
+            if known:
+                self.clients.move_to_end(session)
+        one = replace(self.mcp, client=known)
+        answer = handle_body(one, body)
+        if one.client is known or not one.client:
+            return answer, ""
+        sid = secrets.token_hex(16)
+        with self.clients_lock:
+            self.clients[sid] = one.client
+            while len(self.clients) > MAX_SESSIONS:
+                self.clients.popitem(last=False)
+        return answer, sid
 
 
 def bindable(host: str) -> bool:

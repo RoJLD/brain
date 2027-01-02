@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from brain import cli, ipcauth, mcpserver
+from brain import actor, cli, ipcauth, mcpserver, paths
 
 CONTAINER = Path(mcpserver.__file__).resolve().parents[2] / "container"
 GH_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"   # a key's shape, never a real one
@@ -448,3 +448,46 @@ def test_docker_compose_config_accepts_the_container_definition(tmp_path):
     p = subprocess.run(["docker", "compose", "-f", str(CONTAINER / "compose.yaml"), "config", "--quiet"], env=env,
                        capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stderr
+
+
+# --- who called (brain.actor) -----------------------------------------------------------------------------------------
+
+def _init(name):
+    return {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "clientInfo": {"name": name, "version": "1.0"}}}
+
+
+def _calls():
+    return {r["client"]: (r["calls"], r["failed"]) for r in actor.calls()}
+
+
+def test_every_call_is_counted_under_its_client_a_failed_one_too(client):
+    paths.ledger_dir().mkdir(parents=True, exist_ok=True)
+    client.send(_init("Cursor"))
+    name = client.call("tools/list")["result"]["tools"][0]["name"]
+    assert client.tool(name, nope="ada's text")["isError"]
+    assert client.call("tools/call", {"name": "no such tool"})["error"]   # no tool of the server: nothing ran
+    assert _calls() == {"cursor": (1, 1)}
+    assert "ada's text" not in "".join(f.read_text(encoding="utf-8") for f in paths.ledger_dir().glob("mcp-calls-*"))
+
+
+def test_over_http_each_call_goes_to_its_own_session_s_client(httpd, monkeypatch):
+    paths.ledger_dir().mkdir(parents=True, exist_ok=True)
+    call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": mcpserver.TOOLS[0].name,
+                                                                         "arguments": {"nope": 1}}}
+    first = _post(httpd, _init("cursor"))[2]["Mcp-Session-Id"]
+    second = _post(httpd, _init("grok"))[2]["Mcp-Session-Id"]
+    assert first != second
+    status, _, headers = _post(httpd, call, {"Mcp-Session-Id": first})   # after grok connected
+    assert status == 200 and "Mcp-Session-Id" not in headers
+    _post(httpd, call, {"Mcp-Session-Id": second})
+    assert _post(httpd, call)[0] == 200
+    assert _post(httpd, call, {"Mcp-Session-Id": "gone"})[0] == 404   # the client initializes again
+    assert _calls() == {"cursor": (1, 1), "grok": (1, 1), "unknown": (1, 1)}
+    assert _post(httpd, _init("x"), {"Mcp-Session-Id": "gone"})[2]["Mcp-Session-Id"] in httpd.clients
+    httpd.clients.popitem()
+    assert _post(httpd, _init("x"), {"Authorization": None})[0] == 401 and len(httpd.clients) == 2
+    monkeypatch.setattr(mcpserver, "MAX_SESSIONS", 2)
+    _post(httpd, call, {"Mcp-Session-Id": first})   # used last: the other one is forgotten
+    _post(httpd, _init("zed"))
+    assert first in httpd.clients and second not in httpd.clients and len(httpd.clients) == 2

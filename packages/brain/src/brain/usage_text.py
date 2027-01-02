@@ -5,7 +5,7 @@ sessions ran, a session's start), then each ``--by`` table under its title, then
 
 from __future__ import annotations
 
-from . import spend, usage
+from . import actor, spend, usage
 from .usage_tables import PART_DIMS, SEQ_SESSIONS, SOURCE_DIMS, TIME_DIMS, TOKENS, TOP, WAVE_DIMS
 
 
@@ -45,6 +45,9 @@ def render_report(rep: dict, top: int = TOP) -> list[str]:
                      f"{a['workflows']['agents']} agent(s))")
     if rep.get("sessions") and rep.get("sources"):
         lines.append(f"  where: {sources_line(rep['sources'])}")
+    others = actor.calls_line(rep.get("calls") or [])
+    if others:
+        lines.append(f"  other agents' calls to the Brain's MCP server (every project, cost not known): {others}")
     s = rep["start"]
     if s["n"]:
         lines.append(f"  a session's start ({usage.START_MESSAGES} first messages): median {usage.usd(s['median'])}, "

@@ -4083,7 +4083,8 @@ config.json and the model.
                        {"alias": "ide", "plan": "Team", "harness": "cursor"}]}
 ```
 
-`brain usage` adds a « where » line (each provider's, harness's and account's cost and share; `--json`: `sources`),
+`brain usage` adds a « where » line (each provider's, harness's and account's cost and share; `--json`: `sources`), and a line for the calls other agents made to the Brain's MCP server
+(by client, every project, their cost not known; `--json`: `calls`, [docs/mcp.md](docs/mcp.md#who-called)),
 and `--by provider`, `--by harness` and `--by account`; `brain status` shows the same breakdown in its tokens row
 (`--json`: `tokens.sources`). A token-ledger row is read at report time (what its session's Stop hook captured, then
 its model, its day and `usage.accounts`), so the

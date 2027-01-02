@@ -56,8 +56,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import (auditrecord, config, graph, paths, projects, provenance, queue, resume, seat, sizing, spend, usage,
-               usage_tables, usage_text, waves)
+from . import (actor, auditrecord, config, graph, paths, projects, provenance, queue, resume, seat, sizing, spend,
+               usage, usage_tables, usage_text, waves)
 from .usage_tables import PART_DIMS, SEQ_SESSIONS, SOURCE_DIMS, TIME_DIMS, TOP, WAVE_DIMS
 
 MIN_SIMILAR = 3
@@ -767,6 +767,7 @@ def report(led: Ledger, since: str, until: str, by: str, plans=None, handover_us
            "unpriced": sum(r.get("unpriced") or 0 for r in rows), "start": start,
            "agents": agents_split(rows, since, until)}
     rep["sources"] = sources(rows)
+    rep["calls"] = actor.calls(since, until)   # the Brain's MCP server's, by client (wi-brain-agent-attribution)
     if by in spend.DIMS:   # where the tokens go (wi-brain-cache-report)
         h = spend.HANDOVER_USD if handover_usd is None else handover_usd
         return {**rep, "tables": {}, by: spend.context_view(rows, h) if by == "context" else spend.output_view(rows)}
