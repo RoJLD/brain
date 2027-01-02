@@ -6,6 +6,7 @@ from __future__ import annotations
 from . import usage
 from .resources import CRITICAL, WARN, level, pct_text, rate_text, size_text
 
+ORPHANS = 8   # named, the others counted
 SECTIONS = {"machine": "machine", "project": "projects", "session": "sessions", "container": "containers",
             "store": "stores"}   # --by: the document's key of each
 
@@ -104,9 +105,31 @@ def extra_lines(doc: dict) -> list[str]:
     pr = doc.get("processes")
     if pr is not None and not pr.get("available"):
         out.append(f"  processes {pr.get('why')}")
+    out += orphan_lines(pr or {})
     if doc.get("one_more_session_bytes"):
         out.append(f"  one more session costs about {size_text(doc['one_more_session_bytes'])} (the median CLI's "
                    f"process tree)")
+    return out
+
+
+def orphan_lines(pr: dict) -> list[str]:
+    """The brain commands and test runs whose parent ended: left behind by a session, or started by the system."""
+    found = [r for k in ("brain", "suites") for r in pr.get(k) or [] if r.get("orphan")]
+    if not found:
+        return []
+    return [f"  orphans   {len(found)} brain command(s) or test run(s) whose parent process ended (a service reads the same)"] + [
+        f"    pid {r['pid']:<8} {('brain ' + r['what']).strip() if r['kind'] == 'brain' else 'pytest':24} "
+        f"{size_text(r.get('tree_bytes')):>9}" for r in found[:ORPHANS]] + (
+        [f"    and {len(found) - ORPHANS} more"] if len(found) > ORPHANS else [])
+
+
+def machine_rows(rows: list[dict]) -> list[str]:
+    """The machines of the Fleet with the age of each one's last news (brain.fleet, as brain status --machines)."""
+    out = ["", "machines  (each one's last news: its engine, how old)"] if rows else []
+    for r in rows:
+        age = r.get("age_days")
+        said = "no news yet" if age is None else "today" if age < 1 else f"{age:g} days ago"
+        out.append(f"  {r['machine'][:24]:24} {r.get('engine') or '-':12} {said}{', silent' if r.get('silent') else ''}")
     return out
 
 

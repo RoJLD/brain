@@ -217,14 +217,14 @@ class BoardApp:
             widget.border_subtitle = escape(self._failed_note(name, snap))
             return
         axis, tag = cockpit.axis_of(name, self.board_axes.get(name)), self.board_tags.get(name, "")
-        groups = [(p, boards.only(ns, tag, self.search)) for p, ns in boards.trees(panel, axis)]
+        groups = [(p, boards.only(ns, tag, self.query_of(name))) for p, ns in boards.trees(panel, axis)]
         empty = not any(ns for _, ns in groups)
         if empty:
-            why = cockpit.board_empty(name, snap, self.search, tag, self._wait())
+            why = cockpit.board_empty(name, snap, self.query_of(name), tag, self._wait())
             groups = [("", [boards.node("~empty", "empty", why, style="dim")])]
         widget.show(groups, axis)
         said = [self._failed_note(name, snap), *boards.notes(panel), b.axes[axis], f"filter {tag}" if tag else "",
-                f"search '{self.search.strip()}'" if self.search.strip() else ""]
+                f"search '{words}'" if (words := self.query_of(name).strip()) else ""]
         widget.border_subtitle = escape("; ".join(x for x in said if x))
 
     def action_board_axis(self) -> None:

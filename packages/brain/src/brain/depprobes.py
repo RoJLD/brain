@@ -499,6 +499,8 @@ def run(cfg: config.Config | None = None, *, host: str | None = None, now: datet
     saved}. Nothing is written when no probe runs here and none was recorded."""
     now = now or alerts._now()
     host = host or timing.host()
+    if paths.other_brain():   # another brain shown to read: its commands are not run, nor one's own shown as its
+        return _none(host)
     probes, errors = declared(cfg)
     here = mine(probes, host)
     loaded = stateio.load(state_file(), known=STATE_V, check=_shape, aside=save)
@@ -533,9 +535,15 @@ def _record(loaded: stateio.State, rows: list[dict], at: str, host: str) -> str:
     return ""
 
 
+def _none(host: str = "") -> dict:
+    return {"host": host, "at": "", "probes": [], "errors": [], "saved": False}
+
+
 def last() -> dict:
     """The last run's results on this machine (this process's own run first, else $BRAIN_HOME/probes/state.json):
     {host, at, probes, errors}; probes [] when none ever ran here."""
+    if paths.other_brain():
+        return _none()
     mem = _LATEST.get(str(state_file()))
     if mem is not None:
         return mem

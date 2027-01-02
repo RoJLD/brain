@@ -58,7 +58,7 @@ TRANSPORTS = ("stdio", "http", "sse")
 SERVER_KEYS = {"transport", "command", "args", "env", "cwd", "url", "headers", "about"}
 PACK_KEYS = {"title", "description", "core", "projects", "rules", "procedures", "mcp", "hooks", "from",
              # a typology pack's parts (brain.typology_packs.PARTS)
-             "typologies", "layers", "standards", "stages", "done", "doors", "roles", "guards", "registry"}
+             "typologies", "layers", "standards", "stages", "done", "doors", "roles", "guards", "registry", "views"}
 TARGET_TEXT_KEYS = {"title", "intro"}
 RULE_FILE_KEYS = {"scope", "title", "intro", "lock"}
 META_KEYS = {"id", "overrides", "paths"}

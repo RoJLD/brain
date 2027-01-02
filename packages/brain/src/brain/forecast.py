@@ -179,6 +179,8 @@ def load_snapshots(project: str) -> list[dict]:
 
 
 def load_latest(project: str) -> dict:
+    if paths.other_brain():   # one's own, found by name alone: nothing of it is the other brain's
+        return {}
     try:
         data = json.loads((folder(project) / "latest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):

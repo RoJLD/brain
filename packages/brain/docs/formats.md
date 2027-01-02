@@ -603,6 +603,7 @@ foreign one is never written here.
 | `schedule.last_pass` | `alerts/state.json` (`_pass`) | truth-local | through `alerts.state_load` |
 | `usage.load` | `usage/sessions.json` | truth-local | through `brain.stateio` |
 | `vault.device` | `vault/device.json` | truth-local | through `brain.stateio` (`device init`, the rotation's `forget-previous`) |
+| `cockpitviews.load` | `cockpit-views.yaml` (beside config.json; a draft in `<BRAIN_HOME>`) | truth-local | its own reader: a newer `v` read as far as it is known, an unknown key, tab or panel left out and said, a file that cannot be read never replaced |
 | `cockpit.load_state` | `tui.json` | truth-local | through `brain.stateio`; the save keeps the keys it does not know |
 | `memory.load_state` | `memory-sync/state.json` | truth-local | through `brain.stateio` (the 3-way base) |
 | `cockpit.snapshot_of`, `sessions.snapshot` | `sessions/<id>.json` | truth-local | read-only here, `{}` is right; its writer, the Stop hook (`capture.stop`), through `brain.stateio` |

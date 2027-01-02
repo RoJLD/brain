@@ -91,7 +91,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `inbox` | `$BRAIN_HOME/inbox` | sealed | log | the owner's messages to sessions |
 | `features` | `$BRAIN_HOME/features` | sealed | derived | the feature stores' indexes |
 | `notes-index` | `$BRAIN_HOME/notes-index` | sealed | derived | the notes home's search index, one per home (`brain notes find`) |
-| `cache` | `$BRAIN_HOME/cache` | sealed | derived | the app metadata's picked keys, the governor's and the guards' caches, the release forecast per engine checkout |
+| `cache` | `$BRAIN_HOME/cache` | sealed | derived | the app metadata's picked keys, the governor's and the guards' caches, the release forecast per engine checkout, what the cockpit last probed (`cockpit-probes.json`: every project's alerts, audit findings and digest text, the confidential ones' included; readable by you alone), each project's last audit counts (`audit/`) |
 | `memory-sync` | `$BRAIN_HOME/memory-sync` | sealed | truth-local | the memory export's state, alerts and backups |
 | `schedules` | `$BRAIN_HOME/schedules` | sealed | truth-local | the scheduled tasks this machine installed |
 | `alerts` | `$BRAIN_HOME/alerts` | sealed | truth-local | the alerts already raised |
@@ -130,6 +130,7 @@ name its code writes there that the list does not hold, so a new store comes wit
 | `blob` | `$BRAIN_HOME/blob` | sealed | truth-local | the sealed copies of the big files kept out of git, and their index (`brain blob`) |
 | `session-archive` | `$BRAIN_HOME/session-archive` | sealed | truth-local | the session archive's index by session record, and its staged copies while a run seals them (`brain session-archive`) |
 | `cockpit` | `$BRAIN_HOME/tui.json` | sealed | truth-local | the cockpit's settings |
+| `cockpit-views` | `$BRAIN_HOME/cockpit-views.yaml` | sealed | truth-local | the views saved from the cockpit, until the personal brain's own file holds them |
 | `update-check` | `$BRAIN_HOME/update.json` | sealed | derived | the last engine tags read |
 | `net` | `$BRAIN_HOME/net` | sealed | truth-local | the external services' circuit breakers (`brain.net`) |
 | `watch` | `$BRAIN_HOME/watch` | sealed | truth-local | the technology watch's history, one sqlite file per project (`brain watch`) |

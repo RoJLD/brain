@@ -9,14 +9,15 @@ import json
 import sys
 from pathlib import Path
 
-from .. import cockpit, detail, shutdown
+from .. import cockpit, cockpitroots, cockpitviews, detail, panelquery, scopepick, scopes, shutdown
 from ._common import _scope
 
 ORDER = 140   # its place in brain --help's list of commands (brain.commands)
 USAGE_ORDER = 540   # its usage lines' place in brain --help's epilog
 USAGE = """\
   brain tui [--project P | --all | --scope REF] [--refresh 2s] [--probe 5m] [--hours 24] [--plain]
-            [--sort PANEL:KEY]... [--filter PANEL:FIELD=VALUE]... [--search TEXT] [--tab NAME] [--tz local|utc]
+            [--sort PANEL:KEY]... [--filter PANEL:FIELD=VALUE]... [--search [PANEL:]TEXT]...
+            [--tab NAME] [--tz local|utc] [--brain PATH[=PERSON]]...
             [--view NAME] [--axis milestones|waves] [--zoom MILESTONE] [--reset]
             [--once [--quick]] [--json [--boards]]
                  the cockpit, read-only and at zero token: sessions (project, task, step n/m of its plan, state,
@@ -69,10 +70,12 @@ USAGE = """\
                  (milestones: era > milestone > item, waves: era > wave > lot > item, a pending wave's lots by round
                  as brain wave plan cuts them, each item's PR and live session; g in the app, f its P0 and P1 items
                  alone). The project selector
-                 (p: global or one project), the sessions', queue's and frontier's filters and sorts (f, s, o), a
+                 (p: the scope tree, a project or all a node holds, with its counts; the other brains of --brain
+                 beside yours, each shown to read; docs/cockpit.md), the sessions', queue's and frontier's filters and sorts (f, s, o), a
                  table's columns (C: shown or hidden, their order, the longest a title may be; the sessions also
                  offer Cost, App id, Id and Branch), the palette (ctrl+p: every tab, view, project, sort, filter
-                 and table's columns, and reset the views), the search (/), a panel's
+                 and table's columns, and reset the views), the saved views and « Save this view »; --view NAME without --tab opens one, icebox
+                 among them), the search (/: the focused panel's own, words and tokens as kind:decision age:>7), a panel's
                  help (i), a full view where a tab shows several panels (m, Escape back), the pause (space) and ? for
                  every key; a refresh keeps the scroll and the cursor; an empty
                  table says why (a filter, nothing in the scope, a project not on this machine), a panel not probed
@@ -106,26 +109,39 @@ def cmd_tui(args, root: Path) -> int:
     notes = cockpit.plug_registry(root)   # the plugged projects' panels and tabs, before their views are read
     if args.tab and args.tab not in cockpit.built_tabs():
         raise SystemExit(f"brain tui: --tab {args.tab}: one of {', '.join(cockpit.built_tabs())}")
+    named = _saved_view(args, root)
     _check_view(args)
     try:
         flags = cockpit.parse_view(args.sort, args.filter)
     except ValueError as exc:
         raise SystemExit(f"brain tui: {exc}") from None
+    args.search = panelquery.of_flags(args.search)   # as it is when one's own cockpit opens again (_brains)
     interactive = not (args.once or args.json or args.detail)
     if not interactive:   # the cockpit notifies them; a one-shot read says them on stderr
         for text in notes:
             print(f"brain tui: plugin: {text}", file=sys.stderr)
     saved = cockpit.load_state() if interactive and not args.reset else {}
+    if named:   # over what was remembered; a flag still wins
+        saved = cockpitviews.over(saved, named)
+        args.tab = args.tab or (named.get("tab") if not interactive else None)
+        args.axis = args.axis or (named.get("axis") if not interactive else None)
+        args.view = named.get("view") if not interactive else None
+        if not args.search and not interactive:
+            args.search = saved["queries"]
     views = {n: {**(saved.get("panels") or {}).get(n, {}), **flags.get(n, {})} for n in cockpit.SORTS}
     settings = {"tz": "local", **(saved.get("settings") or {}), **({"tz": args.tz} if args.tz else {})}
+    if args.brain:
+        given = cockpitroots.of_flags(args.brain)   # a path named again: its member as named now
+        settings["brains"] = [*given, *(x for x in cockpitroots.saved(settings.get("brains"))
+                                        if x["path"] not in [g["path"] for g in given])]
+    args.brains = cockpitroots.saved(settings.get("brains"))
     # --refresh and --probe win for one launch; else the Settings tab's (tui.json), else the defaults
     args.refresh = args.refresh or settings.get("refresh") or cockpit.REFRESH_S
     args.probe = args.probe or settings.get("probe") or cockpit.PROBE_S
     projs = _projects(args, root)
     cp = cockpit.Cockpit(projs, every=args.all, root=root, hours=args.hours)   # --scope: its projects, no more
-    if not (args.all or args.scope or getattr(args, "project", None)) and saved.get("scope") in (cockpit.ALL,
-                                                                                                *cp.choices):
-        cp.select(saved["scope"])  # the last scope shown, when it is still registered
+    if not (args.all or args.scope or getattr(args, "project", None)) and (interactive or named) and saved.get("scope"):
+        _saved_scope(cp, saved["scope"], root)
     if not interactive and args.tab:   # a board is read only where it is printed
         cp.want(cockpit.tab_panels(args.tab, args.view) if args.json else cockpit.printed(args.tab, args.view))
     elif not interactive and args.json and args.boards:
@@ -153,20 +169,38 @@ def cmd_tui(args, root: Path) -> int:
     try:   # one interactive cockpit per machine (brain.shutdown); --once, --json and --detail read beside it
         with shutdown.single_instance("cockpit", "brain tui"):
             cp.sessions.awaits = cockpit.AWAITED_A_TICK   # the first content first
-            return _interactive(args, cp, saved, views, settings)
+            left = _interactive(args, cp, saved, views, settings)
     except shutdown.Busy as exc:
         print(f"brain tui: {exc}; brain tui --once reads beside it", file=sys.stderr)
         return 1
+    return left if isinstance(left, int) else _brains(args, root, left)
+
+
+def _brains(args, root: Path, path: str) -> int:
+    """The brains picked in the selector, one after the other (brain.cockpitroots): in another brain's cockpit, what was
+    picked goes to the one that started it; picking one's own opens it again."""
+    if cockpitroots.away():
+        cockpitroots.leave(path)
+        return 0
+    flags = [x for b in args.brains for x in ("--brain", b["path"] + (f"={b['person']}" if b.get("person") else ""))]
+    while path:
+        code, nxt = cockpitroots.show(path, flags)
+        if nxt is None:
+            return code
+        path = nxt
+    args.tab = args.view = args.axis = None
+    return cmd_tui(args, root)
 
 
 def _interactive(args, cp, saved: dict, views: dict, settings: dict) -> int:
     tab, tabs, columns = args.tab or saved.get("tab"), _asked_view(args, saved.get("tabs")), saved.get("columns") or {}
     kept = (saved.get("scope") or cp.scope) if args.scope else cp.scope   # --scope keeps the one remembered
-    if not cockpit.save_state({"scope": kept, "panels": views, "settings": settings, "tab": tab, "tabs": tabs,
-                               "columns": columns}):
+    if not cockpitroots.away() and not cockpit.save_state({"scope": kept, "panels": views, "settings": settings, "tab": tab, "tabs": tabs,
+                               "columns": columns, "queries": saved.get("queries") or {}}):
         why = cockpit.state_refusal()   # a newer brain's tui.json: shown, never written (before the screen draws)
         if why:
             print(f"brain tui: {why}; the views are not remembered", file=sys.stderr)
+    cp.restore()   # what the last cockpit measured, with its age, until this one's first probe ends
     if not args.plain:
         try:
             from .. import tui
@@ -177,9 +211,36 @@ def _interactive(args, cp, saved: dict, views: dict, settings: dict) -> int:
                   "venv); the text view meanwhile (Ctrl-C quits)", file=sys.stderr)
         else:
             return tui.run(cp, refresh=args.refresh, probe=args.probe, views=views, search=args.search,
-                           settings=settings, tab=tab, tabs=tabs, columns=columns)
+                           settings=settings, tab=tab, tabs=tabs, columns=columns, queries=saved.get("queries"))
     return cockpit.watch(cp, args.refresh, args.probe, views=views, search=args.search, tz=settings["tz"], tab=args.tab,
                          view=args.view, axis=args.axis, zoom=args.zoom)
+
+
+def _saved_view(args, root: Path) -> dict | None:
+    """--view NAME without --tab: a saved view (brain.cockpitviews), which stderr says what was left out of."""
+    if not args.view or args.tab or args.axis or args.zoom:
+        return None
+    try:
+        v = cockpitviews.get(args.view, root)
+    except cockpitviews.ViewError as exc:
+        raise SystemExit(f"brain tui: --view {args.view}: {exc}; with --tab, a view of that tab") from None
+    for note in cockpitviews.load(root)[1]:
+        print(f"brain tui: {note}", file=sys.stderr)
+    args.view = None
+    return v
+
+
+def _saved_scope(cp, ref: str, root: Path) -> None:
+    """The last scope shown: still registered, or the living node it became (brain.scopepick), which stderr says."""
+    said = ""
+    if ref not in (cockpit.ALL, *cp.choices):
+        ref, said = scopepick.living(scopes.load(root), ref)
+    try:
+        cp.select(ref)
+    except KeyError:   # nothing of it on this machine: the folder's project, as on a first launch
+        said = said or f"{ref}: nothing to show on this machine"
+    if said:
+        print(f"brain tui: {said}", file=sys.stderr)
 
 
 def _check_view(args) -> None:
@@ -279,15 +340,21 @@ def register(sub, ctx) -> None:
                          "frontier:milestone=all|none|<id>, "
                          "agenda:bucket=listed|all|overdue|due|scheduled|next|waiting|held|later, "
                          "agenda:sphere=all|<node> (repeatable)")
-    tu.add_argument("--search", default="", metavar="TEXT",
-                    help="the rows holding every word of TEXT (ids, titles, projects; case ignored)")
+    tu.add_argument("--search", action="append", default=[], metavar="[PANEL:]TEXT",
+                    help="the rows holding every word of TEXT (ids, titles, projects; case ignored) and meeting its tokens, "
+                         "as the cockpit's bar reads them: kind:decision, -cat:keys, 'age:>7', p:P0-P1, is:blocking; "
+                         "PANEL: that panel's alone (repeatable)")
+    tu.add_argument("--brain", action="append", default=[], metavar="PATH[=PERSON]",
+                    help="another brain you belong to, beside yours in the selector (p), shown to read: its folder and your "
+                         "id in its members.yaml (repeatable; kept in tui.json)")
     tu.add_argument("--tab", metavar="NAME",
                     help="start on that tab: " + ", ".join(cockpit.built_tabs()) + ", or a plugged project's tab "
                          "(default: the last one shown, else the overview); with --once or --plain, print its panels "
                          "alone (the overview: its cards)")
     tu.add_argument("--view", metavar="NAME",
                     help="with --tab, that view of it (the milestones tab: list, tree, trajectories, path); with "
-                         "--once or --plain, print that view's panels alone")
+                         "--once or --plain, print that view's panels alone; without --tab, a saved view by its name "
+                         "(cockpit-views.yaml beside config.json, and icebox): its scope, tab, filters and queries")
     tu.add_argument("--axis", choices=sorted({a for t in cockpit.TABS for a in cockpit.tab_axes(t)}),
                     help="a tab's tree: the queue's band or project, the sessions' master or project, the milestones tab's: era > milestone > item (default) or era > wave > lot > item (a "
                          "pending wave's lots by round as brain wave plan cuts them, each item's PR and live session; "

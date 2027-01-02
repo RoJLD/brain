@@ -13,7 +13,7 @@ item a session works on, every part of a workspace with where it came from (its 
                  brain has not taken is never active, only noted)
     rules        the active packs' rules files (the core's are injected by inject-rules.sh; the others are the deltas)
     guards, procedures, mcp   the active packs' parts
-    views        none yet (no pack declares views before wi-brain-pack-stage-overlay)
+    views        the active packs' views: the cockpit's tabs and saved views shown first
     gates        the active packs' gates at the stage
     standards    the project's standards opt-in (profiles, stage) and the active packs' catalogs and profiles
     done         the definition of done: the generic sentence and the clauses of the effective kinds (brain item clauses)
@@ -220,7 +220,7 @@ def _engine_packs() -> dict[str, dict]:
 
 def _lists(active: list[tuple[neutral.Pack, str]], src: neutral.Source | None, stage: str,
            cat: typologies.Catalog) -> dict[str, list[dict]]:
-    out: dict[str, list[dict]] = {k: [] for k in ("rules", "guards", "procedures", "mcp", "gates")}
+    out: dict[str, list[dict]] = {k: [] for k in ("rules", "guards", "procedures", "mcp", "views", "gates")}
     for p, _ in active:
         why = f"pack {p.id}"
         for rel in p.items("rules"):
@@ -229,7 +229,7 @@ def _lists(active: list[tuple[neutral.Pack, str]], src: neutral.Source | None, s
                 e["path"] = (src.folder / rel).as_posix()
             e["core"] = p.core
             out["rules"].append(e)
-        for key in ("guards", "procedures", "mcp"):
+        for key in ("guards", "procedures", "mcp", "views"):
             for x in p.items(key):
                 if not any(d["id"] == x for d in out[key]):
                     out[key].append(_entry("id", x, why))
@@ -334,7 +334,6 @@ def _resolve(ctx: _Ctx) -> dict:
         "profile": _lifecycle_value(lifecycle, "profile", None),
         "packs": [_entry("id", p.id, why) for p, why in active],
         **lists,
-        "views": [],
         "standards": _standards(project if registered else None, active),
         "done": _done(cat, typs["value"]),
         "class_floor": _part(None, "no source declares one in the first cut (the packs' stages: overlay, later)"),
@@ -365,6 +364,8 @@ def cache_file(project: str, item: str | None = None) -> Path:
 def read_cache(f: Path) -> dict | None:
     """The cached document, or None: missing, unreadable, not a mapping, or of another ``v`` (an engine ahead of or
     behind the one that wrote it reads nothing rather than a wrong workspace)."""
+    if paths.other_brain():   # one's own, found by name alone: nothing of it is the other brain's
+        return None
     try:
         doc = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
