@@ -909,12 +909,13 @@ it). The states are the text's:
   is told by the stacks the document reads. `brain health`, in the owner's own terminal, still reads every sphere.
 - **Its exit codes** are the text's for the stacks it gives a row: 0 when every one is `OK` or `OFF`, 1 when one is
   `DOWN` or `STALE` (the document is there), 2 when there is no document (no registry, one that cannot be read, an
-  unknown stack or project): stdout is then empty and stderr says why. Where the text stops on such a registry with a
-  traceback, or reads a missing one as no stack declared, `--json` exits 2; a stack of the personal sphere that is down
-  sets the text's exit code, never the document's. One case is outside `brain health`: before any command, `brain`
-  itself reads the registry to resolve `--project` (and, when config.json names no owner, to name its store), and a
-  registry it cannot parse stops it there with a traceback, exit 1 and an empty stdout, as for every command. So a
-  reader trusts stdout, never the exit code alone: an empty stdout is no reading, whatever the exit code.
+  unknown stack or project): stdout is then empty and stderr says why. Where the text reads a missing registry as no
+  stack declared, `--json` exits 2; a stack of the personal sphere that is down
+  sets the text's exit code, never the document's. A registry that does not parse stops a command that reads it and
+  does not handle the fault itself (`--json` here does, unless `--project` is read first), whatever read it first
+  (`--project`, or, for `brain --help` too, the owner's name when config.json names none): one line on stderr with the
+  file, what is wrong and the line when YAML gives one, an empty stdout, exit 1. So a reader trusts stdout, never the
+  exit code alone: an empty stdout is no reading, whatever the exit code.
 - **What `why` may hold**: a local address, a path, a line of a command's output. It is for a person, never parsed; a
   line that looks like a secret is dropped (`brain.secretscan`), and a reader that publishes leaves `why` out.
 
