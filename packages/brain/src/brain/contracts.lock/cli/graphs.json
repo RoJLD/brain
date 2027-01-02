@@ -6,6 +6,12 @@
   "--personal",
   "--project"
  ],
+ "graphs meaning": [
+  "--all",
+  "--apply",
+  "--personal",
+  "--project"
+ ],
  "graphs pin": [
   "--from",
   "--graphs",
@@ -20,6 +26,7 @@
   "--json",
   "--layer",
   "--limit",
+  "--meaning",
   "--personal",
   "--project",
   "<words>"

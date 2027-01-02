@@ -1,0 +1,284 @@
+"""wi-brain-feature-vectors: ``brain graphs search --meaning`` finds a feature, a spec, an ADR or a DDR from a question
+asked as a sentence, by its words and by a model that runs on this machine, and ``brain graphs meaning`` sets it up
+(brain.meaning; docs/graphs.md « Searching by meaning »). No test fetches or loads the real model: a toy encoder that
+knows a few words in two languages stands for it."""
+
+import hashlib
+import io
+import json
+import sqlite3
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from brain import cli, graphsearch, jsonld, meaning
+
+np = pytest.importorskip("numpy")   # the extra brain[meaning]; the CI installs it
+
+SCHEMA = ("node_types: [Feature, Spec, ADR, DDR, WorkItem]\nedge_types: [part_of]\n"
+          "statuses: [have, active, todo, answered]\n")
+NODES = {
+    "features.yaml": "- {id: feat-vault, type: Feature, status: have, title: Sealed copies of the store,\n"
+                     "   props: {notes: 'kept on another disk', status_pr: 'zzbookkeeping', module: M1}}\n"
+                     "- {id: feat-clock, type: Feature, status: have, title: A clock on the wall}\n",
+    "specs.yaml": "- {id: spec-night, type: Spec, status: active, title: The night shift,\n"
+                  "   anchor: 'docs/specs/night.md#top'}\n",
+    "decisions.yaml": "- {id: adr-2026-01-02-no-cloud, type: ADR, status: active, title: No cloud,\n"
+                      "   anchor: 'notes/decisions.md#2026-01-02-no-cloud'}\n"
+                      "- {id: adr-2026-01-03-tea, type: ADR, status: active, title: Tea,\n"
+                      "   anchor: 'notes/decisions.md#2026-01-03-tea'}\n",
+    "records.yaml": "- {id: ddr-1, type: DDR, status: answered, title: Which disk,\n"
+                    "   anchor: 'records/ddr/ddr-1.md', props: {answer: the blue one}}\n",
+    "work.yaml": "- {id: wi-backup, type: WorkItem, status: todo, title: Backup backup backup}\n",
+}
+DOCS = {
+    "docs/specs/night.md": "# The night shift\n\n" + "filler " * 162 + "the watchman hums quietly\n",
+    "notes/decisions.md": "# Decisions\n\n## 2026-01-02 — No cloud\n\nNothing leaves the quokka house.\n\n"
+                          "## 2026-01-03 — Tea\n\nThe marmot drinks green tea.\n",
+    "records/ddr/ddr-1.md": "a secret wombat deliberation\n",
+}
+# the toy model: each idea is an axis, and a word of either language points along its own
+IDEAS = {"sauvegarde": 0, "backup": 0, "copies": 0, "sealed": 0, "horloge": 1, "clock": 1, "gardien": 2, "watchman": 2,
+         "nuage": 3, "cloud": 3, "the": 4}
+
+
+def toy(texts):
+    out = np.full((len(texts), 384), 1e-3, dtype="float32")
+    for i, t in enumerate(texts):
+        for w in graphsearch.terms(t.lower()):
+            if w in IDEAS:
+                out[i, IDEAS[w]] += 0.05 if w == "the" else 1.0
+    return out / np.linalg.norm(out, axis=1, keepdims=True)
+
+
+@pytest.fixture
+def lab(tmp_path, monkeypatch):
+    root = tmp_path / "lab"
+    store = root / "notes" / "graph"
+    (store / "nodes").mkdir(parents=True)
+    (root / ".git").mkdir()
+    (store / "schema.yaml").write_text(SCHEMA, encoding="utf-8")
+    for name, text in NODES.items():
+        (store / "nodes" / name).write_text(text, encoding="utf-8")
+    for name, text in DOCS.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    reg = tmp_path / "reg" / "projects.yaml"
+    reg.parent.mkdir()
+    reg.write_text(f"lab: {{root: {root.as_posix()}}}\n", encoding="utf-8")
+    monkeypatch.setenv("BRAIN_PROJECTS", str(reg))
+    return root
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """The toy encoder in the real one's place; the texts it was given, call by call."""
+    given: list[list[str]] = []
+    monkeypatch.setattr(meaning, "encoder", lambda: (lambda texts: given.append(list(texts)) or toy(texts), ""))
+    return given
+
+
+def _ask(capsys, *argv) -> dict:
+    capsys.readouterr()
+    assert cli.main(["graphs", "search", "--meaning", *argv, "--project", "lab", "--json"]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def _ids(doc: dict, kind: str) -> list[str]:
+    return [h["id"] for h in doc["hits"] if h["type"] == kind]
+
+
+def _bytes() -> bytes:
+    path = graphsearch.index_path(graphsearch.MEANING)
+    return b"".join(p.read_bytes() for p in path.parent.glob(path.name + "*"))
+
+
+# --- the answer -------------------------------------------------------------------------------------------------------
+
+def test_a_question_finds_what_shares_its_meaning_and_none_of_its_words(lab, model, capsys):
+    doc = _ask(capsys, "A-t-on déjà une sauvegarde ?")
+    assert doc["engine"] == "meaning" and doc["notice"] == ""
+    assert _ids(doc, "Feature")[0] == "feat-vault"   # « sauvegarde » is nowhere in the store
+    assert "wi-backup" not in json.dumps(doc)        # an item is not a thing the store already has
+    assert _ids(_ask(capsys, "une horloge"), "Feature")[0] == "feat-clock"
+
+
+def test_the_hits_are_the_best_of_each_kind_in_a_fixed_order(lab, model, capsys):
+    doc = _ask(capsys, "the watchman")
+    kinds = [h["type"] for h in doc["hits"]]
+    assert kinds == sorted(kinds, key=meaning.KINDS.index) and set(kinds) == set(meaning.KINDS)
+    one = _ask(capsys, "the watchman", "--limit", "1")
+    assert [h["type"] for h in one["hits"]] == list(meaning.KINDS)   # the limit is of each kind
+    assert {h["type"] for h in _ask(capsys, "the watchman", "--layer", "decisions")["hits"]} == {"ADR"}
+
+
+def test_a_spec_is_found_by_a_detail_deep_in_its_document_and_the_hit_shows_it(lab, model, capsys):
+    hit = next(h for h in _ask(capsys, "un gardien")["hits"] if h["type"] == "Spec")
+    assert hit["id"] == "spec-night" and "watchman hums" in hit["snippet"]
+    assert len(hit["snippet"]) <= meaning.SNIPPET + 6 and hit["open"].endswith("item spec-night")
+
+
+def test_a_hit_shows_the_passage_around_the_questions_word(lab, model, capsys):
+    hit = next(h for h in _ask(capsys, "marmot")["hits"] if h["type"] == "ADR")
+    assert "The marmot drinks" in hit["snippet"]
+
+
+def test_an_adr_is_read_as_its_own_entry_of_the_log(lab, model, capsys):
+    doc = _ask(capsys, "quokka", "--limit", "1")
+    assert _ids(doc, "ADR") == ["adr-2026-01-02-no-cloud"]
+    rows = dict(sqlite3.connect(graphsearch.index_path(graphsearch.MEANING)).execute(
+        "SELECT id, body FROM nodes WHERE type = 'ADR'").fetchall())
+    assert "marmot" not in rows["adr-2026-01-02-no-cloud"] and "marmot" in rows["adr-2026-01-03-tea"]
+
+
+def test_bookkeeping_props_are_no_part_of_what_a_feature_says(lab, model, capsys):
+    _ask(capsys, "disk")
+    assert b"zzbookkeeping" not in _bytes()
+
+
+def test_the_json_keeps_the_registered_keys(lab, model, capsys):
+    doc = _ask(capsys, "the watchman")
+    assert list(doc) == sorted(graphsearch.KEYS["document"])
+    assert set(doc["hits"][0]) == set(graphsearch.KEYS["hit"]) and set(doc["stores"][0]) == set(
+        graphsearch.KEYS["store"])
+    assert {meaning.ENGINE, meaning.WORDS} <= set(graphsearch.ENGINES)
+
+
+# --- without the model ------------------------------------------------------------------------------------------------
+
+def test_without_the_extra_or_the_model_the_words_answer_and_it_is_said(lab, capsys, monkeypatch):
+    monkeypatch.setattr(meaning, "extra_missing", lambda: ["onnxruntime"])
+    assert cli.main(["graphs", "search", "--meaning", "où est le quokka ?", "--project", "lab", "--json"]) == 0
+    out, err = capsys.readouterr()
+    doc = json.loads(out)
+    assert doc["engine"] == "words" and "the extra meaning is not installed" in doc["notice"] and doc["notice"] in err
+    assert _ids(doc, "ADR") == ["adr-2026-01-02-no-cloud"]   # any word of the question is enough
+    monkeypatch.setattr(meaning, "extra_missing", lambda: [])
+    assert "the model is not on this machine" in _ask(capsys, "quokka")["notice"]
+
+
+def test_a_search_never_fetches_anything(lab, capsys, monkeypatch):
+    def refuse(*a, **k):
+        raise AssertionError("a search used the network")
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(meaning, "extra_missing", lambda: [])
+    assert _ask(capsys, "quokka")["engine"] == "words"
+
+
+def test_the_question_words_that_say_nothing_are_left_out_unless_there_is_no_other():
+    assert meaning.asked("Est-ce qu'on a déjà une Sauvegarde chiffrée ?") == ["sauvegarde", "chiffree"]
+    assert meaning.asked("qui est là") == ["qui", "est", "la"]
+
+
+# --- the index --------------------------------------------------------------------------------------------------------
+
+def test_only_the_passages_whose_words_changed_are_encoded_again(lab, model, capsys):
+    _ask(capsys, "quokka")
+    assert sum(len(t) for t in model) > 5
+    model.clear()
+    _ask(capsys, "quokka")
+    assert model == [["quokka"]]   # the question alone
+    model.clear()
+    log = lab / "notes" / "decisions.md"   # a document changed, no node file did
+    log.write_text(log.read_text(encoding="utf-8").replace("green tea", "black coffee"), encoding="utf-8")
+    assert _ids(_ask(capsys, "coffee", "--limit", "1"), "ADR") == ["adr-2026-01-03-tea"]
+    assert [len(t) for t in model] == [1, 1] and "black coffee" in model[0][0]
+
+
+def test_what_a_search_has_no_time_to_encode_is_said_and_found_by_its_words(lab, model, capsys, monkeypatch):
+    monkeypatch.setattr(meaning, "SEARCH_SECONDS", 0.0)
+    doc = _ask(capsys, "quokka")
+    assert "are not encoded yet" in doc["notice"] and _ids(doc, "ADR") == ["adr-2026-01-02-no-cloud"]
+
+
+def test_a_ddrs_record_is_never_read_nor_a_document_classed_above_the_store(lab, model, capsys, monkeypatch):
+    real = jsonld.Declared.store_of
+
+    def confidential(self, f):
+        if Path(f).name == "night.md":
+            from types import SimpleNamespace
+            return "docs/specs/night.md", SimpleNamespace(cls="confidential", name="specs")
+        return real(self, f)
+    monkeypatch.setattr(jsonld.Declared, "store_of", confidential)
+    doc = _ask(capsys, "disk")
+    assert _ids(doc, "DDR") == ["ddr-1"] and _ids(doc, "Spec") == ["spec-night"]   # both by what their nodes say
+    held = _bytes()
+    assert b"wombat" not in held and b"watchman" not in held
+
+
+def test_an_anchor_that_leaves_the_checkout_is_not_read(lab, model, capsys):
+    (lab.parent / "outside.md").write_text("an outsider platypus\n", encoding="utf-8")
+    specs = lab / "notes" / "graph" / "nodes" / "specs.yaml"
+    specs.write_text("- {id: spec-out, type: Spec, status: active, title: Out, anchor: '../outside.md'}\n",
+                     encoding="utf-8")
+    _ask(capsys, "platypus")
+    assert b"platypus" not in _bytes().replace(b"query", b"")
+
+
+def test_a_store_turned_sealed_leaves_neither_word_nor_vector(lab, model, capsys, monkeypatch):
+    _ask(capsys, "quokka")
+    con = sqlite3.connect(graphsearch.index_path(graphsearch.MEANING))
+    vec = con.execute("SELECT vec FROM passages WHERE type = 'Feature' LIMIT 1").fetchone()[0]
+    con.close()
+    assert vec in _bytes()
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: ("sealed", "declared so"))
+    doc = _ask(capsys, "quokka")
+    assert doc["hits"] == [] and doc["skipped"][0]["class"] == "sealed"
+    held = _bytes()
+    assert vec not in held and b"quokka" not in held and b"watchman" not in held
+    con = sqlite3.connect(graphsearch.index_path(graphsearch.MEANING))
+    assert [con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in meaning.TABLES] == [0, 0, 0]
+    con.close()
+
+
+def test_a_confidential_store_needs_its_flag(lab, model, capsys, monkeypatch):
+    monkeypatch.setattr(jsonld, "store_class", lambda cfg, store, project: ("confidential", "declared so"))
+    assert _ask(capsys, "quokka")["hits"] == []
+    assert _ids(_ask(capsys, "quokka", "--confidential"), "ADR")[0] == "adr-2026-01-02-no-cloud"
+
+
+# --- the setup --------------------------------------------------------------------------------------------------------
+
+def _pin(monkeypatch, files: dict) -> None:
+    monkeypatch.setitem(meaning.MODEL, "files",
+                        {f: (hashlib.sha256(b).hexdigest(), len(b)) for f, b in files.items()})
+
+
+def test_the_plan_writes_no_model_and_apply_fetches_then_encodes(lab, capsys, monkeypatch):
+    files = {"tokenizer.json": b"{}", "onnx/model.onnx": b"weights"}
+    _pin(monkeypatch, files)
+    asked = []
+
+    def serve(request, timeout):
+        asked.append((request.full_url, dict(request.headers)))
+        return io.BytesIO(files[request.full_url.split(meaning.MODEL["revision"] + "/")[1]])
+    monkeypatch.setattr(urllib.request, "urlopen", serve)
+    monkeypatch.setattr(meaning, "extra_missing", lambda: [])
+    monkeypatch.setattr(meaning, "Encoder", lambda: toy)
+    assert cli.main(["graphs", "meaning", "--project", "lab"]) == 0
+    assert "plan only" in capsys.readouterr().out and asked == [] and not meaning.model_dir().exists()
+    assert cli.main(["graphs", "meaning", "--project", "lab", "--apply"]) == 0
+    assert sorted(p.name for p in meaning.model_dir().iterdir()) == ["model.onnx", "tokenizer.json"]
+    assert len(asked) == 2 and all("lab" not in json.dumps(a) for a in asked)   # nothing of the owner's is sent
+    last = capsys.readouterr().out.splitlines()[-1]
+    have, total = last.split()[1], last.split()[3]
+    assert have == total != "0"
+    assert cli.main(["graphs", "meaning", "--project", "lab", "--apply"]) == 0 and len(asked) == 2   # idempotent
+
+
+def test_a_file_that_is_not_the_pinned_one_is_never_kept(lab, capsys, monkeypatch):
+    _pin(monkeypatch, {"tokenizer.json": b"good"})
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: io.BytesIO(b"evil"))
+    monkeypatch.setattr(meaning, "extra_missing", lambda: [])
+    with pytest.raises(SystemExit, match="not the pinned file"):
+        cli.main(["graphs", "meaning", "--project", "lab", "--apply"])
+    assert list(meaning.model_dir().iterdir()) == []
+
+
+def test_apply_without_the_extra_says_how_to_install_it(lab, capsys, monkeypatch):
+    monkeypatch.setattr(meaning, "extra_missing", lambda: ["tokenizers"])
+    assert cli.main(["graphs", "meaning", "--project", "lab", "--apply"]) == 1
+    said = capsys.readouterr().out
+    assert "--require-hashes -r https://raw.githubusercontent.com/" in said and "/locks/meaning.txt" in said
+    assert "install brain" not in said   # a stranger's package on PyPI

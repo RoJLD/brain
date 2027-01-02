@@ -25,6 +25,9 @@ tui = ["textual>=1.0", "psutil>=5.9"]
 # the format lints' ast-grep backend (brain.formatlint): the binary at the version its rules are pinned to; an
 # owner's install, off by default (config.json audit.format_lints_ast_grep)
 lint = ["ast-grep-cli==0.51.0"]
+# brain graphs search --meaning (brain.meaning): the small multilingual model run on the processor; without it the
+# search answers by its words. tokenizers 1.0 renamed what brain.meaning calls
+meaning = ["numpy>=1.26", "onnxruntime>=1.19", "tokenizers>=0.20,<1"]
 
 [project.scripts]
 brain = "brain.cli:main"

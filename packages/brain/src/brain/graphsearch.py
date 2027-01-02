@@ -25,7 +25,7 @@ call: the JSON's ``notice``, the text's first line on stderr.
 The ``--json`` keys are a public contract (``v`` 1, keys only added; the ``graphs-search`` entry of brain.contracts):
 ``v, query, scope, engine, notice, hits, stores, skipped``; each hit ``id, type, layer, store, project, title,
 snippet, score, open``; each store ``project, store, class, nodes, rebuilt``; each skipped store ``project, store,
-class, why``. ``engine`` is ``fts5`` or ``scan``; ``score`` is larger for a better hit (the negated bm25 under fts5).
+class, why``. ``engine`` is ``fts5`` or ``scan`` (``meaning`` or ``words`` with ``--meaning``, brain.meaning); ``score`` is larger for a better hit (the negated bm25 under fts5).
 """
 
 from __future__ import annotations
@@ -49,7 +49,8 @@ from . import __version__, classes, filelock, graphs, paths, projects, scopes
 V = 1
 INDEX_V = 1   # the index's own shape: a change of it rebuilds every store's rows
 DIR = "graphs-search"   # under <BRAIN_HOME>/cache
-ENGINES = ("fts5", "scan")
+ENGINES = ("fts5", "scan", "meaning", "words")   # the last two: brain graphs search --meaning (brain.meaning)
+MEANING = "meaning"   # the index file of brain.meaning: whole texts, their passages and vectors, apart from this one's
 LIMIT = 20
 NEVER = "sealed"   # this class and the stricter ones are never indexed
 WEIGHTS = {"id": 4.0, "type": 1.0, "title": 3.0, "body": 1.0}   # bm25's column weights
@@ -93,7 +94,8 @@ def fts5_available() -> bool:
 
 
 def index_path(engine: str) -> Path:
-    """The index of ``engine`` (``fts5`` or ``scan``: one file each, never one read by the other)."""
+    """The index of ``engine`` (``fts5``, ``scan``, or brain.meaning's ``meaning``: one file each, never one read by
+    another)."""
     return paths.brain_home() / "cache" / DIR / f"index-{engine}.sqlite"
 
 
@@ -101,7 +103,10 @@ def _create(con: sqlite3.Connection, engine: str) -> None:
     con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
     con.execute("CREATE TABLE stores (key TEXT PRIMARY KEY, project TEXT, label TEXT, cls TEXT, stamp TEXT, "
                 "nodes INTEGER)")
-    if engine == "fts5":
+    if engine == MEANING:
+        from . import meaning
+        meaning.create(con)
+    elif engine == "fts5":
         con.execute("CREATE VIRTUAL TABLE nodes USING fts5(store UNINDEXED, layer UNINDEXED, id, type, title, body, "
                     "tokenize='unicode61')")
     else:
@@ -327,12 +332,23 @@ def rows(store: Path) -> list[tuple[str, str, str, str, str]]:
     return out
 
 
-def refresh(con: sqlite3.Connection, stores: list[Store], classify=None) -> dict[str, bool]:
+def _replace(con: sqlite3.Connection, s: Store) -> int:
+    """The store's rows replaced by its files' (inside :func:`refresh`'s transaction); how many."""
+    got = rows(s.path)
+    con.execute("DELETE FROM nodes WHERE store = ?", (s.key,))
+    con.executemany("INSERT INTO nodes (store, layer, id, type, title, body) VALUES (?, ?, ?, ?, ?, ?)",
+                    [(s.key, *r) for r in got])
+    return len(got)
+
+
+def refresh(con: sqlite3.Connection, stores: list[Store], classify=None, *, replace=_replace,
+            stamped=stamp) -> dict[str, bool]:
     """The index brought up to the stores: each indexable store whose stamp changed has its rows replaced in one
     transaction; a store of ``NEVER`` or stricter, or no store at all, loses its rows. A store the index holds
     outside the scope loses them too when it is gone from the disk or, read again by ``classify`` (``(store,
     project) -> (class, why)``), has become ``NEVER`` or stricter. Rows dropped are scrubbed from the file
-    (:func:`scrub`). Returns {key: rebuilt} for the indexable stores."""
+    (:func:`scrub`). Returns {key: rebuilt} for the indexable stores. ``replace`` and ``stamped`` are how a store's rows
+    are written and what says it changed (brain.meaning has its own)."""
     known = dict(con.execute("SELECT key, stamp FROM stores").fetchall())
     salt = engine_key()
     rebuilt: dict[str, bool] = {}
@@ -343,17 +359,14 @@ def refresh(con: sqlite3.Connection, stores: list[Store], classify=None) -> dict
                 _drop(con, s.key)
                 dropped = True
             continue
-        now = stamp(s, salt)
+        now = stamped(s, salt)
         if known.get(s.key) == now:
             rebuilt[s.key] = False
             continue
-        got = rows(s.path)
         with con:
-            con.execute("DELETE FROM nodes WHERE store = ?", (s.key,))
-            con.executemany("INSERT INTO nodes (store, layer, id, type, title, body) VALUES (?, ?, ?, ?, ?, ?)",
-                            [(s.key, *r) for r in got])
+            n = replace(con, s)
             con.execute("INSERT OR REPLACE INTO stores VALUES (?, ?, ?, ?, ?, ?)",
-                        (s.key, s.project, s.label, s.cls, now, len(got)))
+                        (s.key, s.project, s.label, s.cls, now, n))
         rebuilt[s.key] = True
     outside = set(known) - {s.key for s in stores}
     readers = dict(con.execute("SELECT key, project FROM stores").fetchall()) if outside else {}
@@ -368,12 +381,21 @@ def refresh(con: sqlite3.Connection, stores: list[Store], classify=None) -> dict
     return rebuilt
 
 
+def _tables(con: sqlite3.Connection) -> tuple[str, ...]:
+    """The tables that hold a store's rows: ``nodes``, and in brain.meaning's index its passages and files."""
+    if con.execute("SELECT value FROM meta WHERE key = 'engine'").fetchone() == (MEANING,):
+        from . import meaning
+        return meaning.TABLES
+    return ("nodes",)
+
+
 def _drop(con: sqlite3.Connection, key: str) -> None:
     """A store's rows deleted, and the scrub marked pending in the same transaction (:data:`SCRUB`): a scrub cut
     short runs again at the next open."""
     with con:
         con.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (SCRUB,))
-        con.execute("DELETE FROM nodes WHERE store = ?", (key,))
+        for table in _tables(con):
+            con.execute(f"DELETE FROM {table} WHERE store = ?", (key,))
         con.execute("DELETE FROM stores WHERE key = ?", (key,))
 
 
@@ -391,7 +413,7 @@ def scrub(con: sqlite3.Connection) -> None:
     or it is gone), and at the next open while a scrub cut short left its mark."""
     engine = (con.execute("SELECT value FROM meta WHERE key = 'engine'").fetchone() or ("",))[0]
     with con:
-        if engine == "fts5":
+        if engine in ("fts5", MEANING):
             con.execute("INSERT INTO nodes(nodes) VALUES ('optimize')")
     con.execute("VACUUM")
     con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -549,7 +571,7 @@ def lines(doc: dict) -> list[str]:
     """The hits as text, grouped by layer (the groups in the order of their best hit), each with its open command."""
     hits, many = doc["hits"], len({(h["project"], h["store"]) for h in doc["hits"]}) > 1 or doc["scope"] == "all"
     searched = len(doc["stores"])
-    rank = "bm25" if doc["engine"] == "fts5" else "a plain scan"
+    rank = {"fts5": "bm25", "scan": "a plain scan", "meaning": "by words and meaning"}.get(doc["engine"], "by words")
     out = [f"{len(hits)} hit(s) for « {doc['query']} » in {searched} store(s) ({rank})"]
     groups: dict[str | None, list[dict]] = {}
     for h in hits:
