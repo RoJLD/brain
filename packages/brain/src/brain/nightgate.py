@@ -211,7 +211,8 @@ def _merge_one(pr: dict, head: str, lot: dict, st: dict, runner: Runner) -> tupl
     """This PR alone merged: (merged, held or failed, why). Never ``brain ship --run``, which would also merge the
     queue's other entries and, on the merger, the ship requests of every repo. Nothing is merged but on the machine
     that config.json declares the merger of the PR's repo (:func:`_not_the_merger`). ``brain merge-ready`` gates it
-    (open, fresh, merge-check, CI green at the head, the review stamp with no finding open, the public check's stamp),
+    (open, fresh, merge-check, CI green at the head, the review stamp with no finding open but a low
+    filed as an item, the public check's stamp),
     then ``gh pr merge --match-head-commit`` merges that head only, and the PR is read back: merged (by someone else
     when gh says it was already), or a failure (the night stops)."""
     refused = _not_the_merger(str(pr.get("repo") or "")) or _gate_refusal(pr, head, lot, st, runner)
