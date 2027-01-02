@@ -38,6 +38,14 @@ REQUIRED = {
     "metering.tokens": {"input", "output", "cache_read", "cache_write"},
     "alerts": {"level", "code", "since"},
 }
+# The closed lists of v 1: a value added to one is v 2, since a v 1 reader refuses it (docs/formats.md).
+CLOSED = {
+    "state.tier": ["lite", "default", None],
+    "state.health": ["ok", "degraded", None],
+    "alerts.level": ["info", "warn", "error", "critical"],
+    "alerts.code": ["engine-skew", "backup-stale", "instance-down", "quota-80", "quota-100", "vault-missing",
+                    "guard-tamper"],
+}
 
 
 def test_the_list_is_closed_and_the_keys_of_v1_are_always_there():
@@ -50,6 +58,13 @@ def test_the_list_is_closed_and_the_keys_of_v1_are_always_there():
         assert set(s.get("items", s)["required"]) == keys, where
     entry = contracts.by_id()[KIND]
     assert entry.version() == schema.known_v(KIND) == 1 and entry.schema == f"schemas/{KIND}.schema.json"
+
+
+def test_the_closed_lists_of_v1_do_not_move():
+    for where, values in CLOSED.items():
+        part, key = where.split(".")
+        s = schema.load(KIND)["properties"][part]
+        assert s.get("items", s)["properties"][key]["enum"] == values, where
 
 
 def test_a_writers_document_passes_and_a_newer_one_is_read_with_its_keys_noted():
@@ -73,6 +88,8 @@ def test_a_writers_document_passes_and_a_newer_one_is_read_with_its_keys_noted()
     lambda d: d["state"].update(engine="0.0.0-lab-backup-failed-for-ada"),
     lambda d: d["state"].update(tier="project-lab-of-ada"),
     lambda d: d.update(tenant="Team Z"),
+    lambda d: d.update(tenant="3com"),      # no registry id
+    lambda d: d.update(tenant="z" * 41),
     lambda d: d["state"].pop("backup"),
 ])
 def test_no_text_of_the_tenant_goes_through(change):

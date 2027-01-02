@@ -33,7 +33,8 @@ the `health` of `brain doctor`, which judges the GPU probe alone.
 2. It counts on the tenant's own ledgers, for one month (`metering.period`), as totals since the month's first day. A
    later export of the same month replaces the earlier one.
 3. It **closes each month**: after the month's end (UTC) it writes a last export of that month, its `at` later than the
-   `period`, and leaves it at the drop point for 24 hours before the next month's first export replaces it.
+   `period`, and holds the drop point for that month during 48 hours before the next month's first export. Meanwhile it
+   may replace it by a later export of the same closed month, so that `state` and `alerts` stay current.
 4. It writes a temporary file beside the target, then renames it, so that a reader never sees half a document.
 5. It keeps the file where the tenant can read it before it leaves.
 6. It **pushes** it to the drop point the operator declared. The operator never fetches it from the tenant's storage.
@@ -55,7 +56,7 @@ the `health` of `brain doctor`, which judges the GPU probe alone.
 4. It refuses a document the schema refuses otherwise (a code or a value outside a closed list included), says so
    without quoting it, and keeps the last export it read.
 5. It refuses an export whose `tenant` is not the mount's name in `projects.yaml` (`team-z` above): the two are the
-   same id.
+   same id, so a hosted tenant's id is a registry id: 2 to 40 characters, from a letter (`config.json` allows more).
 6. It reads the drop point at least once a day and keeps the last export of each `period`. A month whose last export has
    an `at` inside the month is not closed: its counts are provisional, and shown so.
 7. No file, or an `at` older than the platform's delay, is a state the reader computes and shows, **export late**, never
