@@ -20,19 +20,34 @@ def _load(name: str) -> dict:
 
 
 def _open(s, where=KIND) -> list[str]:
-    """The objects of a schema that let an unnamed key through, or leave a key they name optional."""
+    """The objects of a schema that let an unnamed key through."""
     out = []
     if isinstance(s, dict):
-        if s.get("type") == "object" and (s.get("additionalProperties") is not False
-                                          or set(s["required"]) != set(s["properties"])):
+        if s.get("type") == "object" and s.get("additionalProperties") is not False:
             out.append(where)
         for k, v in s.items():
             out += _open(v, f"{where}.{k}")
     return out
 
 
-def test_the_list_is_closed_and_every_key_is_always_there():
-    assert _open(schema.load(KIND)) == []
+# The keys of v 1: always there. A key added later under v 1 is optional, and is not added here.
+REQUIRED = {
+    "": {"v", "tenant", "at", "state", "metering", "alerts"},
+    "state": {"engine", "tier", "health", "last_session", "backup", "support_access"},
+    "metering": {"period", "sessions", "seats", "storage_mb", "gpu_hours", "tokens", "cost_api_usd"},
+    "metering.tokens": {"input", "output", "cache_read", "cache_write"},
+    "alerts": {"level", "code", "since"},
+}
+
+
+def test_the_list_is_closed_and_the_keys_of_v1_are_always_there():
+    top = schema.load(KIND)
+    assert _open(top) == []
+    for where, keys in REQUIRED.items():
+        s = top
+        for part in filter(None, where.split(".")):
+            s = s["properties"][part]
+        assert set(s.get("items", s)["required"]) == keys, where
     entry = contracts.by_id()[KIND]
     assert entry.version() == schema.known_v(KIND) == 1 and entry.schema == f"schemas/{KIND}.schema.json"
 
@@ -52,7 +67,11 @@ def test_a_writers_document_passes_and_a_newer_one_is_read_with_its_keys_noted()
     lambda d: d["alerts"][0].update(message="the backup of project lab failed"),
     lambda d: d["metering"].update(seats=["ada"]),
     lambda d: d["metering"].update(period="2026-13"),
+    lambda d: d["alerts"][0].update(code="project-lab"),
+    lambda d: d["alerts"][0].update(code="export-late"),      # the reader's state, never a writer's
     lambda d: d["state"].update(engine="the one of lab"),
+    lambda d: d["state"].update(engine="0.0.0-lab-backup-failed-for-ada"),
+    lambda d: d["state"].update(tier="project-lab-of-ada"),
     lambda d: d.update(tenant="Team Z"),
     lambda d: d["state"].pop("backup"),
 ])
@@ -60,6 +79,26 @@ def test_no_text_of_the_tenant_goes_through(change):
     doc = copy.deepcopy(_load("older.json"))
     change(doc)
     assert schema.validate(KIND, doc, schema.STRICT)[0]
+
+
+@pytest.mark.parametrize("at", ["2026-11-30T22:00:00", "2026-12-01T00:30:00+02:00", "2026-11-30"])
+def test_at_is_utc(at):
+    assert schema.validate(KIND, {**_load("older.json"), "at": at}, schema.STRICT)[0]
+
+
+@pytest.mark.parametrize("engine", ["v0.2.0", "0.14.0", "1.0.0rc1", "1.0.0-rc.1", "0.15.0.dev3+g1a2b3c4", "1.0.0.post1"])
+def test_an_engine_version_passes(engine):
+    doc = _load("older.json")
+    doc["state"]["engine"] = engine
+    assert schema.validate(KIND, doc, schema.STRICT) == ([], [])
+
+
+def test_a_value_outside_a_closed_list_is_refused_to_a_reader_too():
+    """As docs/formats.md says: a new value of an enum is a new v."""
+    for change in (lambda d: d["alerts"][0].update(code="disk-full"), lambda d: d["state"].update(health="down")):
+        doc = _load("older.json")
+        change(doc)
+        assert schema.validate(KIND, doc, schema.READ)[0]
 
 
 def test_a_higher_v_is_refused_by_name():
