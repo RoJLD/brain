@@ -400,7 +400,24 @@ def test_a_personal_project_with_no_store_declared_crosses_no_more(life, httpd, 
     assert _get(httpd, "/v1/items")[1]["source_mtime"] == before
 
 
-def test_a_kept_answer_reads_the_registry_once(httpd, monkeypatch):
+@pytest.mark.parametrize("declared", [True, False])
+def test_a_root_this_account_cannot_look_at_stops_no_other_project(life, httpd, brain, monkeypatch, capfd, declared):
+    if not declared:
+        _no_store_declared(brain)
+    real, denied = os.stat, str(brain.parent / "life") + os.sep   # what the folder holds
+
+    def stat(path, *a, **k):
+        if isinstance(path, (str, os.PathLike)) and str(path).startswith(denied):
+            raise PermissionError(13, "denied", str(path))
+        return real(path, *a, **k)
+    monkeypatch.setattr(os, "stat", stat)
+    assert _get(httpd, "/v1/items")[0] == 200 and _get(httpd, "/v1/queue")[0] == 200
+    status, doc, _ = _get(httpd, "/v1/structure?project=life")
+    assert status == 404 and doc["error"]["code"] == "not_here"
+    assert denied not in json.dumps(doc) and denied not in capfd.readouterr().err
+
+
+def test_a_kept_answer_that_names_its_project_reads_the_registry_once(httpd, monkeypatch):
     from brain import projects
     _get(httpd, "/v1/items")
     reads_of, real = [], projects.load

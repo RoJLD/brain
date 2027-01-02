@@ -249,14 +249,24 @@ def watched(p, others=(), files=()) -> list[tuple[str, int, int]]:
     return sorted(set(out))
 
 
+def _absent(path: Path) -> bool:
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def whole(p):
     """``p`` with the stores the rest of the engine reads for it (brain.projects.stores_of): one registered with
-    ``stores: []`` holds its root's notes/graph, when there is one."""
+    ``stores: []`` holds its root's notes/graph, when there is one (one this account cannot look at is kept)."""
     from . import projects
     if p.stores:
         return p
     q = copy.copy(p)
-    q.stores = [s for s in projects.stores_of(p) if s.is_dir()]
+    q.stores = [s for s in projects.stores_of(p) if not _absent(s)]
     return q
 
 
@@ -376,7 +386,7 @@ class Reader:
 
     def shared(self, seen: Seen) -> list:
         """The registered projects outside the personal sphere whose root exists: what ``all=1`` reads."""
-        return [p for n, p in seen.reg.items() if not seen.personal(n) and p.root.is_dir()]
+        return [p for n, p in seen.reg.items() if not seen.personal(n) and os.path.isdir(p.root)]
 
     # the watch
     def refresh(self, name: str, p, inputs: Inputs) -> Cached:
@@ -472,9 +482,9 @@ class Reader:
     def _one(self, endpoint: str, nid: str, got: dict, p, c: Cached) -> bytes:
         from . import decisions, queue, reads
         held = whole(p)
-        stores = [s for s in held.stores if (s / "schema.yaml").is_file()]
+        stores = [s for s in held.stores if os.path.isfile(s / "schema.yaml")]   # False when unreadable
         if endpoint == STRUCTURE:
-            if not p.root.is_dir() or len(stores) < len(held.stores):   # a part of it read as the whole would be a lie
+            if not os.path.isdir(p.root) or len(stores) < len(held.stores):   # a part of it read as the whole would be a lie
                 raise ApiError(404, f"{p.name} is not on this machine in full (its root or one of its stores is "
                                     "missing): no count is given", "not_here")
             memo = {} if scopes.personal(self.tree(), p.name) else c.memo   # the graph of a personal one is not kept
