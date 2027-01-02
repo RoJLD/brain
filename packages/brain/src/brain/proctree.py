@@ -12,7 +12,9 @@ its child so that the question does not arise:
            session, and what descends from these and from the child, by parent pid. Without /proc (macOS): the group.
 
 Only :meth:`Tree.kill` and :meth:`Tree.sweep` stop the tree. A child that ends by itself leaves what it started running, as without this
-module: closing the job's handle stops nothing. The job lets nothing break away from it: Git Bash asks to for every
+module: closing the job's handle stops nothing. ``ends_with_me`` is for a caller that can itself be killed outright,
+with no time to stop anything (``brain night`` by the Task Scheduler): on Windows the system then ends the job with the
+caller, a stack brought up under the child included, while :meth:`Tree.close` still stops nothing. The job lets nothing break away from it: Git Bash asks to for every
 program it starts, so a job that allowed it would keep none of a session's shell commands. A server started detached
 under the child ends with a kill too.
 
@@ -48,6 +50,8 @@ CREATE_SUSPENDED = 0x4   # not in subprocess
 PROCESS_TERMINATE, PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME = 0x0001, 0x0100, 0x0800
 PROCESS_QUERY = 0x1000   # PROCESS_QUERY_LIMITED_INFORMATION
 JOB_PIDS = 3             # JobObjectBasicProcessIdList
+JOB_LIMITS = 9           # JobObjectExtendedLimitInformation
+JOB_ENDS_ON_CLOSE = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 MARK = "BRAIN_PROCTREE"  # Linux: the trees a program is in, the outermost first, one random word each
 STAYS = "stays"          # in MARK, in the place of the trees' words: started to outlive them
 PROC = Path("/proc")
@@ -58,10 +62,11 @@ SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
 class Tree:
     """``subprocess.Popen(argv, **kw)`` as ``.child``, that :meth:`kill` ends with every process it started. The
     caller's ``creationflags`` are kept; on POSIX the child always leads its own session. An OSError when it cannot
-    start, as Popen's. A context manager: its end, or :meth:`close`, gives the job's handle back and stops nothing."""
+    start, as Popen's. A context manager: its end, or :meth:`close`, gives the job's handle back and stops nothing.
+    ``ends_with_me``: on Windows, this process killed outright takes the tree with it (nothing elsewhere)."""
 
-    def __init__(self, argv: list, **kw):
-        self._job, self._closed, self._mark = None, False, ""
+    def __init__(self, argv: list, *, ends_with_me: bool = False, **kw):
+        self._job, self._closed, self._mark, self._ends_with_me = None, False, "", ends_with_me
         self._doubts: dict[int, str] = {}
         self.child: subprocess.Popen | None = None
         try:
@@ -86,6 +91,8 @@ class Tree:
         if self._job is None:
             self.child = subprocess.Popen(argv, **kw)
             return
+        if self._ends_with_me:
+            _ends_on_close(self._job, True)
         self.child = subprocess.Popen(argv, **{**kw, "creationflags": kw.get("creationflags", 0) | CREATE_SUSPENDED})
         handle = _open(self.child.pid)
         try:
@@ -192,6 +199,8 @@ class Tree:
         self._closed = True
         job, self._job = self._job, None
         if job is not None:
+            if self._ends_with_me:   # a close is not a kill: what was spared runs on
+                _ends_on_close(job, False)
             _close(job)
 
 
@@ -383,6 +392,8 @@ def _dlls():
     k32.QueryInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.c_void_p]
     k32.OpenProcess.restype, k32.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
     k32.AssignProcessToJobObject.restype, k32.AssignProcessToJobObject.argtypes = w.BOOL, [w.HANDLE, w.HANDLE]
+    k32.SetInformationJobObject.restype = w.BOOL
+    k32.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
     k32.TerminateJobObject.restype, k32.TerminateJobObject.argtypes = w.BOOL, [w.HANDLE, w.UINT]
     k32.CloseHandle.restype, k32.CloseHandle.argtypes = w.BOOL, [w.HANDLE]
     k32.IsProcessInJob.restype, k32.IsProcessInJob.argtypes = w.BOOL, [w.HANDLE, w.HANDLE, ctypes.c_void_p]
@@ -398,6 +409,22 @@ def _dlls():
 
 def _create_job():
     return _dlls()[0].CreateJobObjectW(None, None) or None
+
+
+def _ends_on_close(job, yes: bool) -> bool:
+    """Whether the system ends the job's processes once its last handle closes, as it does when the process that holds it
+    dies, however it dies. False when it refused: the job stays as it was."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Limits(ctypes.Structure):   # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64), ("flags", w.DWORD),
+                    ("least", ctypes.c_size_t), ("most", ctypes.c_size_t), ("active", w.DWORD),
+                    ("affinity", ctypes.c_size_t), ("priority", w.DWORD), ("scheduling", w.DWORD),
+                    ("io", ctypes.c_uint64 * 6), ("process_memory", ctypes.c_size_t), ("job_memory", ctypes.c_size_t),
+                    ("peak_process", ctypes.c_size_t), ("peak_job", ctypes.c_size_t)]
+    limits = Limits(flags=JOB_ENDS_ON_CLOSE if yes else 0)
+    return bool(_dlls()[0].SetInformationJobObject(job, JOB_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)))
 
 
 def _of_job(job) -> dict[int, tuple[int, str, str]]:

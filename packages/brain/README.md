@@ -821,7 +821,9 @@ attaches nothing. The owner validates with `brain milestone apply --only ID --wr
 `apply` clears it, attaching nothing, once the item is closed or placed, or the milestone no longer pending, and
 `brain milestone suggest --only ID --write` moves it to what the links say now, or clears it when they say nothing
 any more (without `--only`, it also proposes for the other open items in no milestone). `suggest` never changes a
-proposal that was given by hand.
+proposal that was given by hand. The generated board shows the proposal as `ms-x?` beside the item, under « No
+milestone », and the roadmap says for how many items each pending milestone is proposed; a guess that no longer stands
+is in neither.
 
 What holds a node without being work is written as data, `props.gate` ([`docs/gates.md`](docs/gates.md)): a calendar
 count of days (from a date or an item's end, with a reset rule), a counter to reach (`ddr.answered`, `items.done`, or
@@ -2285,11 +2287,12 @@ What each finished item teaches is a node of the graph, so it can be found, coun
   pushes to its PRs after they were opened), the known lessons of the signals that fired and five questions; the
   session answers in a few lines (`--record --note ...` writes them on the item). `brain retro --wave W`: a wave's
   deep retro.
-- **`brain lesson add|seen`**: a Lesson node (`nodes/lessons.yaml`) with its trigger, anti-pattern and check, learned
+- **`brain lesson add|seen|settle`**: a Lesson node (`nodes/lessons.yaml`) with its trigger, anti-pattern and check, learned
   from an item or a PR; a lesson close to a known one is refused, to be marked `seen` instead. A lesson seen twice
   (once if severe) with nothing fixing it, or recurring after its fix, files an item proposal, its fix a script
   first, a rule last. `seen --caught` records a catch (a guard's refusal, a failing check stopped it first): counted
-  apart, never a regression nor a proposal.
+  apart, never a regression nor a proposal. `settle` gives the status of one whose cause is dealt with (enforced,
+  resolved, archived), refused without what shows it.
 - **`brain lessons --follow`**: each lesson and what it led to (the item, its PR, whether it recurred since), and the
   friction per item by week. **`brain lesson rules`**: the iron rules (`Σ-NAME`) cited in each registered repo's
   Markdown, read only. **`brain lint lessons`**: the lessons a script could check (guard candidates) and those that

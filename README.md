@@ -204,8 +204,8 @@ with it.
 | `build` | Load and validate the store (with its overlays). |
 | `check [--repo-path NAME=PATH ...]` | Coverage (a node per dated heading of the decision logs, anchors that resolve), wiring, code-layer structure, edge endpoints (when the schema declares them) and node aliases (above); advisories (consistency, stale generated views). An anchor of another repo's node resolves in the checkout `--repo-path` gives for it; without one it is not checked (an advisory). Exit 1 on a problem. |
 | `sync [--write]` | Derive decision stubs from `notes/decisions.md` (ADR) and `notes/scientific_decisions.md` (SDR), experiment, hypothesis, verdict, sweep and exploration stubs from `experiments/` and `results/`, and the lineage edges; print them, or write `nodes/_generated_*.yaml` and the auto-derived block of `edges.yaml`. |
-| `kanban [--write] [--out F]` | The work layer as a markdown board (`notes/kanban_graph.md`); `--write` also writes the roadmap. |
-| `roadmap [--write] [--json] [--markdown]` | Milestones: status, trigger, reached, the items that move each (`notes/roadmap_graph.md`). |
+| `kanban [--write] [--out F]` | The work layer as a markdown board (`notes/kanban_graph.md`), an item in no milestone with the one proposed for it (`ms-x?`); `--write` also writes the roadmap. |
+| `roadmap [--write] [--json] [--markdown]` | Milestones: status, trigger, reached, the items that move each, how many more it is proposed for (`notes/roadmap_graph.md`). |
 | `items`, `item <id>`, `closed`, `events`, `asof <day>` | The backlog with filters (`--status`, `--all`, `--priority`, `--repo`, `--prop`, `--text`, `--since`), one node with its links and git history, closed items by date, changes from git, the backlog on a past day. `--json` on each. |
 | `pending [--json]` | Decisions waiting for the owner: items' `props.open`, unanswered spec questions, items whose `external_blocker` names the owner, proposed specs. |
 | `priorities proposal`, `priorities apply [--write]` | Priority proposals (`props.priority_proposed`) and applying the validated ones. |
