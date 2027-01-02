@@ -21,7 +21,10 @@ them. A command module exposes:
 - ``USAGE`` and ``USAGE_ORDER``, optional: its lines of brain --help's epilog, printed in USAGE_ORDER ({owner}: the
   owner's display name);
 - ``NO_PROJECT``, optional: the names of its parsers that take no --project after their subcommand (a hook's, a
-  machine-wide command's): parsers it registers, on a module with ``early``.
+  machine-wide command's): parsers it registers, on a module with ``early``;
+- ``DECLARE``, optional until every module has one: what each of its commands does (its kind: read, write, the
+  owner's...; the options that change it; whether another agent is offered it), a plain table whose fields are
+  brain.commands._declare's.
 
 A module whose name starts with ``_`` is not a command: it holds what the commands share (_common, _stores) or the
 registry itself (_registry). This package's own names start with ``_`` too: importing a command module sets an
