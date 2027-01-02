@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from brain import (alerts, auditcache, cli, cockpit, cockpit_probes, cockpitroots, cockpitviews, config, depprobes,
+from brain import (alerts, auditcache, auditrecord, cli, cockpit, cockpit_probes, cockpitroots, cockpitviews, codeindex, config, depprobes, forecast,
                    panelquery, plugin_panels, projects, resources, resources_view, scopepick, scopes, status, typology_packs, workspace)
 from conftest import run_git
 from test_cockpit import _cockpit
@@ -106,30 +106,103 @@ def test_once_measured_nothing_is_said_kept_and_each_panel_has_its_source_s_time
     assert at["alerts"] == "2026-11-02T10:05:01Z" and at["audit"] == "2026-11-02T10:00:00Z"
 
 
-def test_a_project_whose_probe_fails_waits_its_cadence_and_the_others_are_measured(probed, tmp_path, monkeypatch):
+def _fails(monkeypatch, where, name, why, of=lambda *a: True):
+    real, state = getattr(where, name), SimpleNamespace(on=True)
+    monkeypatch.setattr(where, name, lambda *a, **k: (_ for _ in ()).throw(OSError(why)) if state.on and of(*a) else real(*a, **k))
+    return state
+
+
+def test_a_source_that_fails_is_said_in_its_panel_beside_what_was_measured(probed, tmp_path, monkeypatch):
     cp, calls, clock = probed.cp, probed.calls, probed.clock
     other = projects.Project(name="other", root=tmp_path)
     cp.projs.append(other)
     cp.choices["other"] = other
-    real = cockpit.digest_of
-    monkeypatch.setattr(cockpit, "digest_of", lambda p: (_ for _ in ()).throw(OSError("no journal")) if p.name == "demo"
-                        else real(p))
+    bad = _fails(monkeypatch, cockpit, "digest_of", "no journal", lambda p: p.name == "demo")
     cp.probe_every = 300.0
     cp.refresh(probe=True)
-    assert "no journal" in cp.errors["digest"]["error"] and [p["project"] for p in cp.panels["audit"]["projects"]] == ["other"]
+
+    def names(panel):
+        return [p["project"] for p in cp.panels[panel]["projects"]]
+    assert names("audit") == names("alerts") == names("health") == ["demo", "other"] and names("digest") == ["other"]
+    assert cp.errors["digest"]["error"] == "demo: OSError: no journal" and set(cp.errors) == {"digest"}
     calls.clear()
     assert not cp.needs_probe() and cp.sources_due() == set()
+    clock.t += 61
+    cp.refresh(probe="due")   # the stacks alone: the digest was not read again, its error stays
+    assert set(calls) == {"stacks"} and "no journal" in cp.errors["digest"]["error"]
+    clock.t += 240
+    assert "digest" in cp.sources_due() and "alerts" in cp.refresh(probe="due") and "no journal" in cp.errors["digest"]["error"]
+    bad.on = False
     clock.t += 301
-    assert "alerts" in cp.refresh(probe="due") and "alerts" in calls   # drawn again, though the error is the same
+    cp.refresh(probe="due")
+    assert "digest" not in cp.errors and names("digest") == ["demo", "other"]
 
 
-def test_a_journal_in_fragments_makes_the_digest_due(probed, tmp_path):
+def test_a_digest_never_read_says_why_and_the_rest_is_kept(probed, monkeypatch):
+    cp = probed.cp
+    _fails(monkeypatch, cockpit, "digest_of", "no journal")
+    cp.refresh(probe=True)
+    assert "digest" not in cp.panels and any("read failed at" in x and "no journal" in x for x in cockpit.render(cp.snapshot()))
+    cp.keep()
+    again = cockpit.Cockpit(cp.projs)
+    assert again.restore() and again.panels["audit"] == cp.panels["audit"]
+
+
+def test_a_failed_audit_is_said_with_its_own_time_until_it_is_read_again(probed, monkeypatch):
+    cp, clock = probed.cp, probed.clock
+    cp.probe_every = 300.0
+    cp.refresh(probe=True)
+    at = dict(cp.panel_at)
+    bad = _fails(monkeypatch, status, "audit_of", "locked")
+    clock.t += 901
+    cp.refresh(probe="due")
+    first = cp.errors["audit"]
+    assert first["error"] == "OSError: locked" and cp.panels["audit"]["projects"]
+    clock.t += 61
+    cp.refresh(probe="due")
+    assert cp.errors == {"audit": first} and cp.panel_at["audit"] == at["audit"]
+    bad.on = False
+    clock.t += 901
+    cp.refresh(probe="due")
+    assert cp.errors == {}
+
+
+def test_what_every_project_s_measure_reads_failing_is_said_and_the_audit_read(probed, monkeypatch):
+    cp = probed.cp
+    _fails(monkeypatch, alerts, "read_scheduler", "no scheduler")
+    _fails(monkeypatch, cockpit_probes.queue, "scan", "no transcript")
+    cp.refresh(probe=True)
+    assert set(cp.errors) == {"alerts", "health", "queue"} and {"audit", "digest"} <= set(cp.panels)
+    assert "no transcript" in cp.errors["queue"]["error"]
+
+
+def test_through_the_app_s_refresh_each_panel_keeps_its_source_s_time(probed, monkeypatch):
+    cp, clock = probed.cp, probed.clock
+    looks = iter(range(100000))
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW + timedelta(seconds=next(looks))
+    monkeypatch.setattr(cockpit, "datetime", Clock)
+    monkeypatch.setattr(cockpit_probes, "datetime", Clock)
+    cp.probe_every = 300.0
+    cp.refresh(probe=True)
+    was = dict(cp.panel_at)
+    clock.t += 61
+    cp.refresh(probe="due")
+    assert {n for n in cockpit.PROBE_PANELS if cp.panel_at[n] != was[n]} == {"health"}
+
+
+@pytest.mark.parametrize("log", ["journal", "journal.md"])
+def test_a_journal_in_fragments_makes_the_digest_due(probed, tmp_path, log):
     cp, d = probed.cp, tmp_path / "journal"
     d.mkdir()
-    cp.projs[0].journals = [d]
+    (d / "one.md").write_text("x", encoding="utf-8")
+    cp.projs[0].journals = [tmp_path / log]   # the folder itself, or the log it is beside
     cp.refresh(probe=True)
     assert "digest" not in cp.sources_due()
-    (d / "one.md").write_text("x", encoding="utf-8")
+    (d / "two.md").write_text("x", encoding="utf-8")
     assert "digest" in cp.sources_due()
 
 
@@ -443,6 +516,31 @@ def test_nothing_of_another_brain_runs_or_is_kept(probed, tmp_path, monkeypatch,
     assert files() == before
 
 
+def test_a_project_of_the_same_name_in_another_brain_shows_nothing_of_one_s_own(tmp_path, monkeypatch, store, brain_home):
+    cp, now = _cockpit(tmp_path, monkeypatch, store), datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    month = now[:7]
+    own = {"digests/demo/2026-10-26_2026-11-01.md": "MINE", "forecast/demo/latest.json": '{"milestones": [{"id": "MINE"}]}',
+           "usage/demo/audits.jsonl": '{"v": 1, "path": "MINE"}\n', "code-index.json": '{"demo": {"MINE": 1}}',
+           "alerts/state.json": json.dumps({"v": 1, "demo": {"last_pass": now, "open": {"k": {"message": "MINE"}}}}),
+           f"ledger/exec-{month}.jsonl": json.dumps({"v": 1, "kind": "exec", "at": now, "project": "demo", "task": "MINE",
+                                                     "ok": False, "exit": 1, "duration_s": 5}) + "\n",
+           f"ledger/queue-{month}.jsonl": json.dumps({"event": "queue-order", "id": "MINE", "order": 1, "at": now}) + "\n"}
+    for name, text in own.items():
+        (brain_home / name).parent.mkdir(parents=True, exist_ok=True)
+        (brain_home / name).write_text(text, encoding="utf-8")
+
+    def read():
+        cp.refresh(probe=True)
+        return json.dumps([cp.panels["digest"], cp.panels["alerts"], cp.panels["health"]["exec"], cp.panels["plan"],
+                           forecast.load_latest("demo"), auditrecord.latest_audit("demo"), codeindex.read_record(),
+                           alerts.state_load(), cockpit_probes.queue.order_stamps()], default=str)
+    assert read().count("MINE") > 6   # seen in one's own cockpit
+    monkeypatch.setenv(cockpitroots.NEXT, str(tmp_path / "next"))
+    monkeypatch.setenv("BRAIN_PERSONAL", str(tmp_path))
+    cp.sigs = {}
+    assert "MINE" not in read()
+
+
 def test_a_search_read_once_is_read_the_same_again():
     for given in (["queue token"], ["queue:kind:decision"]):
         once = panelquery.of_flags(given)
@@ -615,6 +713,22 @@ def test_an_archived_container_is_said_and_not_opened(brain, monkeypatch):  # no
         app.action_pick_node("nowhere")   # a value the selector lacks changes nothing
         assert app.scope == cockpit.ALL
     _app(cp, check)
+
+
+def test_what_was_kept_is_drawn_whatever_the_scope_before_the_first_probe_ends(probed, monkeypatch):
+    cp, found = probed.cp, {"level": "error", "key": "stack:x", "message": "down", "since": None}
+    monkeypatch.setattr(status, "alerts_of", lambda *a: {"open": 1, "counts": {"error": 1}, "last_pass": None, "alerts": [found]})
+    cp.refresh(probe=True)
+    cp.keep()
+    again = cockpit.Cockpit(cp.projs)
+    assert again.restore() and set(cockpit.PROBE_PANELS) <= again.dirty
+    monkeypatch.setattr(again, "probe", lambda now=None, sources=None: None)   # its first probe measures nothing yet
+
+    async def check(app, pilot, still):
+        table = app._q("#alerts")
+        assert table.row_count == 1 and "~empty" not in [k.value for k in table.rows]
+        assert "kept, just now" in str(table.border_subtitle)
+    _app(again, check)
 
 
 def test_a_failing_probe_is_not_run_at_each_tick_and_leaving_stops_it(tmp_path, monkeypatch, store):

@@ -547,13 +547,14 @@ def _event_files(extra: list[Path], now: datetime, older: bool) -> tuple[list[tu
                                                                          list[tuple[str, str]]]:
     """(the event files to read, each once, whether it is a past month's of the ledger and the declared path that holds
     it, or "ledger"; the declared paths, or the parts of them, that could not be read, with why)."""
-    files, unread = [(paths.ledger_dir() / f"{k}-{month}.jsonl", False, "ledger") for month in _months(now)
+    mine = not paths.other_brain()   # the ledger is one's own: its projects are told apart by name alone
+    files, unread = [(paths.ledger_dir() / f"{k}-{month}.jsonl", False, "ledger") for month in _months(now) if mine
                      for k in ("exec", "error", "alert")], []
     for p in extra:
         found, why = _jsonl(p)
         files += [(f, False, p.as_posix()) for f in found]
         unread += [(p.as_posix(), w) for w in why]
-    if extra or older:
+    if mine and (extra or older):
         first = f"alert-{_months(now)[-1]}.jsonl"
         files += [(f, True, "ledger") for f in sorted(paths.ledger_dir().glob("alert-*.jsonl")) if f.name < first]
     once: dict[str, tuple[Path, bool, str]] = {}
@@ -1805,6 +1806,8 @@ def state(write: bool = False) -> stateio.State:
 
 
 def state_load() -> dict:
+    if paths.other_brain():   # one's own, found by name alone: nothing of it is the other brain's
+        return {}
     return state().data
 
 
