@@ -343,8 +343,19 @@ def test_the_floor_and_the_facets_are_the_ones_their_readers_give(brain):
         (brain / projects.REGISTRY).write_text(json.dumps(reg), encoding="utf-8")
         src = inherit.source(brain)
         for nid in src.tree.nodes:
-            assert (inherit.effective("classes.floor", nid, src).value or "") == scopes.floor(src.tree, nid)[0], (nid, box)
+            e = inherit.effective("classes.floor", nid, src)
+            assert (e.value or "", e.source.node if e.source else "") == scopes.floor(src.tree, nid), (nid, box)
             assert inherit.effective("perimeter", nid, src).value == scopes.facet(src.tree, nid, "perimeter")[0], (nid, box)
+
+
+def test_the_class_floor_has_one_reader(brain, monkeypatch, capsys):
+    """Whatever brain.scopes.floor answers is the value and the source given, a level of the steps or not."""
+    for answer in (("secret", "pro"), ("confidential", "acme"), ("secret", "")):
+        monkeypatch.setattr(scopes, "floor", lambda tree, nid, answer=answer: answer)
+        e = inherit.effective("classes.floor", "ledger", inherit.source(brain))
+        assert (e.value, e.source.node) == (answer[0], answer[1] or "ledger") and e.as_dict()["value"] == answer[0]
+    monkeypatch.setattr(scopes, "floor", lambda tree, nid: ("", ""))
+    assert inherit.effective("classes.floor", "ledger", inherit.source(brain)).value is None
 
 
 def test_a_node_that_carries_no_facet_says_so(brain):
