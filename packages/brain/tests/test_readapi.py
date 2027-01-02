@@ -1,7 +1,7 @@
 """brain.readapi, ``brain serve``: the brain's resident read API on loopback, brain-api/v1 (wi-brain-api-serve,
 spec-brain-frontend §2): its answers are the commands' own --json documents in an envelope, its checks refuse a
 foreign Host, Origin or Sec-Fetch-Site, a missing token and any method but GET and HEAD, the personal sphere is
-refused and never leaks, and each project's graph is loaded once and read again when its files change."""
+answered in counts only and never leaks, and each project's graph is loaded once and read again when its files change."""
 
 import http.client
 import io
@@ -167,7 +167,9 @@ def test_health_needs_no_token_and_says_whether_a_graph_is_loaded(httpd):
 # --- the checks -------------------------------------------------------------------------------------------------------
 
 def test_the_token_is_required_everywhere_but_health(httpd):
-    for path in ("/v1/projects", "/v1/items", "/v1/items/wi-one", "/v1/queue", "/v1/decisions/pending"):
+    paths = [p.replace("{id}", "wi-one") for p in readapi.PATHS if p != "/v1/health"]
+    assert "/v1/structure" in paths and len(paths) == len(readapi.PATHS) - 1
+    for path in [*paths, "/v1/structure?project=life"]:
         status, doc, headers = _get(httpd, path, {"Authorization": None})
         assert status == 401 and doc["error"]["code"] == "unauthorized" and "data" not in doc, path
         assert headers["www-authenticate"].startswith("Bearer")
@@ -240,7 +242,7 @@ def test_every_answer_passes_the_secret_scan(httpd, store):
     _valid(doc)
 
 
-# --- the personal sphere (FE-3: structure only, refused until its view lands) -----------------------------------------
+# --- the personal sphere (FE-3: its structure only) -------------------------------------------------------------------
 
 def test_a_project_of_the_personal_sphere_or_a_confidential_floor_is_refused(httpd):
     for project in ("life", "vault"):
@@ -256,7 +258,7 @@ def test_nothing_of_the_personal_sphere_crosses_the_api(httpd):
     bodies = []
     for path in ("/v1/health", "/v1/projects", "/v1/items", "/v1/items?all=1", "/v1/queue", "/v1/queue?all=1",
                  "/v1/decisions/pending", "/v1/decisions/pending?all=1", "/v1/items?project=life",
-                 f"/v1/items/{LIFE_ITEM}?project=life", f"/v1/items/{LIFE_ITEM}"):
+                 f"/v1/items/{LIFE_ITEM}?project=life", f"/v1/items/{LIFE_ITEM}", "/v1/structure?project=life"):
         status, doc, _ = _get(httpd, path)
         bodies.append(json.dumps(doc))
     text = "\n".join(bodies)
@@ -268,6 +270,136 @@ def test_nothing_of_the_personal_sphere_crosses_the_api(httpd):
     queue_all = _get(httpd, "/v1/queue?all=1")[1]
     assert queue_all["project"] is None and [d["project"] for d in queue_all["data"]] == ["alpha"]
     assert [d["project"] for d in _get(httpd, "/v1/decisions/pending?all=1")[1]["data"]] == ["alpha"]
+
+
+LIFE_NODES = f"""
+- {{id: {LIFE_ITEM}, type: WorkItem, status: todo, title: "{LIFE_TITLE}"}}
+- {{id: wi-life-b, type: WorkItem, status: todo, title: "Call the doctor"}}
+- {{id: wi-life-c, type: WorkItem, status: done, title: "Sell the car"}}
+- {{id: wi-life-d, type: WorkItem, status: wedding, title: "Book the hall"}}
+- {{id: ms-life-a, type: Milestone, status: reached, title: "Moved house"}}
+- {{id: ms-life-b, type: Milestone, status: pending, title: "Retired"}}
+"""
+
+
+@pytest.fixture
+def life(brain, monkeypatch):
+    """The personal project with items, milestones and a status of its own, and one question that waits."""
+    store = brain.parent / "life" / "notes" / "graph"
+    (store / "nodes" / "work.yaml").write_text(LIFE_NODES, encoding="utf-8")
+    f = store / "schema.yaml"   # a status of its own
+    f.write_text(f.read_text(encoding="utf-8").replace("statuses: [", "statuses: [wedding, ")
+                 .replace("WorkItem: [", "WorkItem: [wedding, "), encoding="utf-8")
+    pending = {"open_questions": [{"id": "wi-life-b", "question": "Which doctor?"}]}
+    monkeypatch.setattr(graph, "research_graph_json", lambda *a: dict(pending))
+    return store
+
+
+def _numbers(doc):
+    """Every leaf of a structure is a count, or None."""
+    leaves = [v for part in doc.values() for v in part.values()]
+    return all(v is None or type(v) is int for v in leaves)
+
+
+def test_a_personal_project_is_answered_in_counts_only(life, httpd):
+    status, doc, _ = _get(httpd, "/v1/structure?project=life")
+    _valid(doc)
+    assert status == 200 and doc["project"] == "life" and doc["source_mtime"] is None
+    assert doc["data"] == {"items": {"todo": 2, "doing": 0, "blocked": 0, "done": 1, "dropped": 0, "other": 1},
+                           "milestones": {"total": 2, "reached": 1}, "decisions": {"waiting": 1}}
+    shape = schema.load("brain-api")["$defs"]["structure"]["properties"]
+    assert set(doc["data"]) == set(shape) and set(doc["data"]["items"]) == set(shape["items"]["required"])
+    text = json.dumps(doc)
+    assert not [w for w in ("wi-", "ms-", "wedding", "doctor", "car", "hall", "house", LIFE_TITLE) if w in text]
+
+
+def test_a_project_outside_the_sphere_has_a_structure_too(httpd):
+    status, doc, _ = _get(httpd, "/v1/structure")
+    _valid(doc)
+    assert status == 200 and doc["project"] == "alpha" and _numbers(doc["data"])
+    rows = _get(httpd, "/v1/items?all=1")[1]["data"]
+    assert sum(doc["data"]["items"].values()) == len(rows) > 0
+    assert doc["data"]["decisions"]["waiting"] is None   # the store's pending list did not run: not a zero
+
+
+def test_a_structure_that_cannot_be_read_never_quotes_the_store(life, httpd):
+    (life / "nodes" / "work.yaml").write_text(
+        f"- {{id: {LIFE_ITEM}, type: WorkItem, status: nowhere, title: \"{LIFE_TITLE}\"}}\n", encoding="utf-8")
+    status, doc, _ = _get(httpd, "/v1/structure?project=life")
+    assert status == 500 and doc["error"]["code"] == "read_failed"
+    assert LIFE_ITEM not in json.dumps(doc) and "nowhere" not in json.dumps(doc) and "graph" not in json.dumps(doc)
+
+
+def test_the_watch_keeps_a_personal_projects_counts_and_nothing_else(life, httpd, brain):
+    """A project moved into the sphere while it is served: its rows and its graph leave the server's memory, its counts
+    stay live."""
+    _get(httpd, "/v1/items")
+    _get(httpd, "/v1/structure")
+    f = brain / "projects.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("{root: .,", "{root: ., parent: personal,"), encoding="utf-8")
+    httpd.reader.watch_once()
+    cached = httpd.reader.cache["alpha"]
+    assert {k[0] for k in [*cached.answers, *cached.hot]} == {readapi.STRUCTURE} and cached.memo == {}
+    assert _get(httpd, "/v1/items")[0] == 403 and _get(httpd, "/v1/structure")[0] == 200
+    before = _get(httpd, "/v1/structure?project=life")[1]["data"]["items"]["todo"]
+    with open(life / "nodes" / "work.yaml", "a", encoding="utf-8") as fh:
+        fh.write("- {id: wi-life-e, type: WorkItem, status: todo, title: Another}\n")
+    assert httpd.reader.watch_once() >= 1
+    assert _get(httpd, "/v1/structure?project=life")[1]["data"]["items"]["todo"] == before + 1
+    assert all(httpd.reader.cache[n].memo == {} for n in ("alpha", "life"))
+
+
+@pytest.mark.parametrize("missing", ["root", "the store", "one store of two"])
+def test_a_structure_is_never_counted_from_a_part(life, httpd, brain, missing):
+    """A root or a store that is not on this machine: no zero, no partial count, and no path in the answer."""
+    if missing == "one store of two":
+        f = brain / "projects.yaml"
+        f.write_text(f.read_text(encoding="utf-8").replace("{root: ../life,", "{root: ../life, stores: [notes/graph, "
+                                                           "notes/other],"), encoding="utf-8")
+    else:
+        shutil.rmtree(life if missing == "the store" else brain.parent / "life")
+    status, doc, _ = _get(httpd, "/v1/structure?project=life")
+    _valid(doc)
+    assert status == 404 and doc["error"]["code"] == "not_here" and "data" not in doc
+    assert not [w for w in ("notes", "other", str(brain.parent)) if w in doc["error"]["message"]]
+
+
+def test_a_structure_tells_no_time_of_a_change(life, httpd, monkeypatch):
+    """An edit that changes no count leaves the answer as it was: generated_at is the request's time, kept or not."""
+    now = iter(["2026-01-01T00:00:01Z", "2026-01-01T00:00:02Z", "2026-01-01T00:00:03Z"])
+    real = readapi.iso
+    monkeypatch.setattr(readapi, "iso", lambda ts=None: next(now) if ts is None else real(ts))
+    first, kept = (_get(httpd, "/v1/structure?project=life")[1] for _ in range(2))
+    f = life / "nodes" / "work.yaml"
+    f.write_text(f.read_text(encoding="utf-8").replace("Retired", "Retired early"), encoding="utf-8")
+    _touch(f)
+    after = _get(httpd, "/v1/structure?project=life")[1]
+    assert [d.pop("generated_at")[-3:] for d in (first, kept, after)] == ["01Z", "02Z", "03Z"]
+    assert first == kept == after
+    assert all(b"2026" not in body for _, body in httpd.reader.cache["life"].answers.values())
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_the_log_of_a_structure_names_nothing_of_the_store(life, httpd, capfd, monkeypatch, broken):
+    """A read's notes (an edge left out, a list that failed) name the store and its nodes: the log counts them."""
+    _link(life, LIFE_ITEM, "wi-life-gone")
+    monkeypatch.setattr(graph, "research_graph_json",
+                        lambda root, store, *a: print(f"brain: failed: {LIFE_TITLE}", file=sys.stderr))
+    if broken:
+        (life / "nodes" / "work.yaml").write_text(
+            f"- {{id: {LIFE_ITEM}, type: WorkItem, status: nowhere, title: \"{LIFE_TITLE}\"}}\n", encoding="utf-8")
+    capfd.readouterr()
+    assert _get(httpd, "/v1/structure?project=life")[0] == (500 if broken else 200)
+    log = capfd.readouterr().err
+    assert "/v1/structure of life" in log and (broken or "2 line(s) unsaid" in log)
+    assert not [w for w in (LIFE_TITLE, "wi-life", "nowhere", "notes", str(life)) if w in log]
+
+
+def test_a_personal_store_s_time_is_not_another_project_s(life, httpd):
+    before = _get(httpd, "/v1/items")[1]["source_mtime"]
+    f = life / "nodes" / "work.yaml"
+    os.utime(f, (4_000_000_000, 4_000_000_000))
+    assert _get(httpd, "/v1/items")[1]["source_mtime"] == before
 
 
 def _to_owner(root, *headers) -> None:
