@@ -11,7 +11,8 @@ the lesson les-brain-stale-base-ci). Every check runs, and the answer is exit 0 
   no merge, but for what main alone added or changed inside it, or a merge that holds the merge base's value again
   (brain.mergecheck.loses);
 - **ci**: every check of the head completed green (success, neutral or skipped); one failed blocks at once, unless a
-  later run on the same commit has the same check green or still running (:func:`_superseded`). One still
+  newer run of the same event, for the same PR, has the same check green or still running on the same commit
+  (:func:`_superseded`), which the answer says. One still
   running, none failed and nothing else blocking, is awaited (:func:`await_ci`, wi-brain-gate-wait-running-ci): the
   head's checks read again every ``merge.ci_poll_seconds`` (default 20) for ``merge.ci_wait_seconds`` at most
   (default 2700, the engine's Windows jobs taking 20 to 35 min, wi-brain-ship-ci-wait-engine; 0, or ``--no-wait``:
@@ -117,7 +118,7 @@ def gh_view(pr: str, slug: str, cwd: Path | None = None) -> dict:
     if r.returncode != 0:
         raise GateError(f"gh pr view {pr}: {(r.stderr or r.stdout).strip()[:300]}")
     try:
-        return json.loads(r.stdout)
+        return with_triggers(json.loads(r.stdout), slug, cwd)
     except ValueError:
         raise GateError(f"gh pr view {pr}: not JSON: {r.stdout.strip()[:200]}") from None
 
@@ -166,29 +167,68 @@ def _check_state(c: dict) -> str:
 
 
 _RUN = re.compile(r"/actions/runs/(\d+)(?:/|$)")   # a check run's workflow run, in its detailsUrl
+TRIGGER = "trigger"   # the key with_triggers adds to a check run: the event and the PR its run was started for
 
 
-def _superseded(c, rollup: list) -> bool:
-    """Whether the check run ``c`` failed in a workflow run that a later run on the same commit answers
-    (wi-brain-merge-gate-superseded-run: a PR closed and reopened keeps its old red run, which GitHub lists beside the
-    new one): the same check of the same workflow, in another run started later, green or still running. A later one
-    skipped, neutral or failed answers nothing, nor does one whose run or start is not said."""
-    def of(x) -> tuple:
-        m = _RUN.search(str(x.get("detailsUrl") or ""))
-        return x.get("workflowName"), x.get("name"), m.group(1) if m else "", str(x.get("startedAt") or "")
+def _run_id(c: dict) -> int:
+    """The workflow run a check run belongs to, 0 when its detailsUrl names none."""
+    m = _RUN.search(str(c.get("detailsUrl") or ""))
+    return int(m.group(1)) if m else 0
+
+
+def _later(c, rollup: list) -> list[dict]:
+    """The check runs that may answer the failed check run ``c``: the same check of the same workflow in a newer run
+    (its id greater: an old run run again keeps its old merge commit), started later, green or still running. One
+    skipped, neutral or failed answers nothing."""
     if not isinstance(c, dict) or c.get("__typename") != "CheckRun" or _check_state(c) != "failed":
-        return False
-    flow, name, run, start = of(c)
+        return []
+    flow, name, run, start = c.get("workflowName"), c.get("name"), _run_id(c), str(c.get("startedAt") or "")
     if not (flow and name and run and start):
-        return False
-    for x in rollup:
-        if not isinstance(x, dict) or x.get("__typename") != "CheckRun":
-            continue
-        flow2, name2, run2, start2 = of(x)
-        if (flow2, name2) == (flow, name) and run2 and run2 != run and start2 > start and (
-                _check_state(x) == "running" or x.get("conclusion") == "SUCCESS"):
-            return True
-    return False
+        return []
+    return [x for x in rollup if isinstance(x, dict) and x.get("__typename") == "CheckRun"
+            and (x.get("workflowName"), x.get("name")) == (flow, name) and _run_id(x) > run
+            and str(x.get("startedAt") or "") > start
+            and (_check_state(x) == "running" or x.get("conclusion") == "SUCCESS")]
+
+
+def _superseded(c, rollup: list) -> dict | None:
+    """The later run's check that answers the failed check run ``c`` on the same commit
+    (wi-brain-merge-gate-superseded-run: a PR closed and reopened keeps its old red run, which GitHub lists beside the
+    new one), None when none does. Both runs were started by the same event for the same one PR, as
+    :func:`with_triggers` read them: a push or a dispatch tests the head alone, a pull_request its merge with the base.
+    A trigger not read answers nothing."""
+    mine = c.get(TRIGGER) if isinstance(c, dict) else None
+    return next((x for x in _later(c, rollup) if x.get(TRIGGER) == mine), None) if mine else None
+
+
+def _trigger(slug: str, run: int, cwd: Path | None) -> str:
+    """« event #PR » of a workflow run (gh api), '' when it cannot be read, or belongs to no PR or to several."""
+    try:
+        r = subprocess.run([shutil.which("gh") or "gh", "api", f"repos/{slug}/actions/runs/{run}"], cwd=cwd,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GH_TIMEOUT)
+        data = json.loads(r.stdout) if r.returncode == 0 else {}
+        prs = {p["number"] for p in data.get("pull_requests") or []}
+        return f"{data['event']} #{prs.pop()}" if len(prs) == 1 and data.get("event") else ""
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        return ""
+
+
+def with_triggers(data: dict, slug: str, cwd: Path | None = None, read=_trigger) -> dict:
+    """``data`` (gh pr view's answer), its failed checks that a later run may answer and those runs' checks given what
+    started them (:data:`TRIGGER`), which the rollup does not say: one call per run, none for a PR with no such check."""
+    rollup = data.get("statusCheckRollup") if isinstance(data, dict) else None
+    slug = slug or slug_of_url(str(data.get("url") or "")) if isinstance(rollup, list) else ""
+    if not slug:
+        return data
+    said: dict[int, str] = {}
+    for c in rollup:
+        later = _later(c, rollup)
+        for x in [c, *later] if later else []:
+            run = _run_id(x)
+            if run not in said:
+                said[run] = read(slug, run, cwd)
+            x[TRIGGER] = said[run]
+    return data
 
 
 def ci_checks(rollup) -> list:
@@ -202,7 +242,11 @@ def ci_checks(rollup) -> list:
 
 
 def ci(rollup: list[dict]) -> tuple[bool, str]:
-    """(green, what is not): every check completed with success, neutral or skipped (:func:`ci_checks`)."""
+    """(green, what is not): every check completed with success, neutral or skipped (:func:`ci_checks`); a failure left
+    out is said, with the run that answers it."""
+    left = [(c, x) for c in (rollup if isinstance(rollup, list) else []) if (x := _superseded(c, rollup))]
+    out = "".join(f"; left out: {c['name']} ({str(c.get('conclusion')).lower()} in run {_run_id(c)}), answered by run "
+                  f"{_run_id(x)}" for c, x in left)
     rollup = ci_checks(rollup)
     if not rollup:
         return False, "no check reported on the head"
@@ -212,8 +256,8 @@ def ci(rollup: list[dict]) -> tuple[bool, str]:
         state = _check_state(c)
         by[state].append(name if state != "failed" else f"{name} ({str(c.get('conclusion') or c.get('state') or '?').lower()})")
     if by["failed"] or by["running"]:
-        return False, "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items() if k != "ok" and v)
-    return True, f"{len(rollup)} check(s) green"
+        return False, "; ".join(f"{k}: {', '.join(v)}" for k, v in by.items() if k != "ok" and v) + out
+    return True, f"{len(rollup)} check(s) green{out}"
 
 
 def _running_only(rollup) -> bool:
@@ -617,7 +661,7 @@ def gate(repo: Path, pr: str, slug: str = "", remote: str = "", fetch: bool = Tr
     if not rollup and not has_ci(slug, cfg):   # no CI declared: the merger's local checks answer it (LOCAL)
         g.add("ci", False, no_ci_detail(slug), local=True)
     else:
-        g.add("ci", *ci(rollup))
+        g.add("ci", *ci(data.get("statusCheckRollup") or []))
     _review(g, repo, git(repo, "rev-parse", "--verify", f"{remote}/{g.base}^{{commit}}", allow=(0, 128)).strip(),
             review_exempt(slug, cfg, _names(repo, mb, g.head)), cfg)
     _public(g, data, cfg, repo, remote)

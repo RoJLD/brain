@@ -219,41 +219,76 @@ def _main_moves(p, make_repo, files):
     return sha
 
 
+def _strict(ran, rc=0):
+    return lambda *a: (rc, ran, f"{ran} chosen")
+
+
 def test_one_pr_is_tested_on_main_as_it_is_now(prs, monkeypatch, make_repo, capsys):
     """Green alone and behind main on other files only: the gate says ready, its merge is red once main's own change is
-    in the tree; nothing is checked out and no scratch worktree stays."""
-    monkeypatch.setattr(mergetogether, "chosen_tests", lambda *a: (["tests/test_one.py"], "one chosen", ""))
+    in the tree, by the train's own selection (brain test --changed --strict, here with no coverage map: the whole
+    suite, said); nothing is checked out and no scratch worktree stays."""
+    monkeypatch.setattr("brain.ship.auto_workers", lambda: 1)
     assert _alone(prs, monkeypatch, "--test") == 0
     assert "the head holds main at" in capsys.readouterr().out
     _main_moves(prs, make_repo, {"b.txt": "b\n"})
     assert _alone(prs, monkeypatch, "--test") == 0
-    assert "merged-tree one chosen, green on the merge onto main at" in capsys.readouterr().out
-    _main_moves(prs, make_repo, {"tests/conftest.py": "raise RuntimeError('main changed the rules')\n"})
+    out = capsys.readouterr().out
+    assert "merged-tree brain test --strict: 1 test module(s), the whole suite (" in out
+    assert "green on the merge onto main at" in out
+    _main_moves(prs, make_repo, {"tests/test_two.py": "def test_two():\n    assert False\n"})   # main's own caller
     assert _alone(prs, monkeypatch) == 0   # without --test nothing sees it
     capsys.readouterr()
     assert _alone(prs, monkeypatch, "--test") == 1
     out = capsys.readouterr().out
-    assert "BLOCK merged-tree pytest exit" in out and "stamp: " not in out
+    assert "BLOCK merged-tree exit 1 on the merge onto main at" in out and "stamp: " not in out
     assert run_git(prs.repo, "status", "--porcelain").strip() == ""
     assert len(run_git(prs.repo, "worktree", "list").strip().splitlines()) == 1
 
 
 def test_no_test_chosen_blocks_code_and_lets_prose_alone_go(prs, monkeypatch, make_repo, capsys):
-    monkeypatch.setattr(mergetogether, "chosen_tests", _none)
+    monkeypatch.setattr(mergetogether, "strict_tests", _strict(0))
     _main_moves(prs, make_repo, {"b.txt": "b\n"})
     assert _alone(prs, monkeypatch, "--test") == 1
     out = capsys.readouterr().out
     assert "no test was chosen for tests/test_one.py" in out and "CHANGELOG.md" not in out
     monkeypatch.setattr(mergetogether, "PROSE", (".md", ".py"))   # as if the change were prose alone
     assert _alone(prs, monkeypatch, "--test") == 0
-    monkeypatch.setattr(mergetogether, "chosen_tests", lambda *a: ([], "", "brain impact failed: no graph"))
-    assert _alone(prs, monkeypatch, "--test") == 1 and "brain impact failed" in capsys.readouterr().out
+
+
+def test_a_selection_that_answers_nothing_readable_blocks(prs, monkeypatch):
+    from brain import ship
+    monkeypatch.setattr(ship, "run", lambda *a, **k: ship.Result(0, "no json", ""))
+    rc, ran, what = mergetogether.strict_tests(prs.repo, "main", prs.heads[1])
+    assert (rc, ran) == (1, 0) and "no json" in what
+
+
+def test_a_pr_that_moved_while_its_tests_ran_is_asked_again(prs, monkeypatch, make_repo, capsys):
+    """The gate is as old as the tests: it runs again after them."""
+    _main_moves(prs, make_repo, {"b.txt": "b\n"})
+    view, moves = prs.view, []
+
+    def tests(*a):
+        moves.pop()()
+        return 0, 1, "1 chosen"
+    monkeypatch.setattr(mergetogether, "strict_tests", tests)
+    moves.append(lambda: _main_moves(prs, make_repo, {"c.txt": "c\n"}))
+    assert _alone(prs, monkeypatch, "--test") == 1
+    out = capsys.readouterr().out
+    assert "BLOCK merged-tree main moved from" in out and "while the tests ran (1 chosen, green" in out
+
+    def close():
+        prs.state = "CLOSED"
+    prs.state = "OPEN"
+    prs.view = lambda *a: {**view(*a), "state": prs.state}
+    moves.append(close)
+    assert _alone(prs, monkeypatch, "--test") == 1
+    out = capsys.readouterr().out
+    assert "BLOCK open" in out and "ok    merged-tree" in out and "stamp: " not in out
 
 
 def test_a_head_whose_checks_were_all_skipped_is_tested_and_a_blocked_one_is_not(prs, monkeypatch, capsys):
     ran = []
-    monkeypatch.setattr(mergetogether, "chosen_tests", lambda *a: (["tests/test_one.py"], "one chosen", ""))
-    monkeypatch.setattr(mergetogether, "run_tests", lambda *a: ran.append(a) or (0, ""))
+    monkeypatch.setattr(mergetogether, "strict_tests", lambda *a: ran.append(a) or (0, 1, "1 chosen"))
     skipped = [{**GREEN[0], "conclusion": "SKIPPED"}]
     view = prs.view
     prs.view = lambda *a: {**view(*a), "statusCheckRollup": skipped}

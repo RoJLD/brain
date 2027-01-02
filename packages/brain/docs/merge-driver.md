@@ -211,7 +211,10 @@ runs, and the answer is exit 0 or the list of what blocks (exit 1; 2 when gh or 
 - **ci**: every check GitHub reports on the head completed green (success, neutral or skipped); one failed blocks at
   once, and so does a head with no check at all. A failed one is left out when a later run on the same commit (a PR
   closed and reopened keeps its old runs) has the same check of the same workflow green, or still running: it is then
-  awaited; a later run that skipped it answers nothing (wi-brain-merge-gate-superseded-run). One still running, none failed and nothing else blocking, is awaited
+  awaited (wi-brain-merge-gate-superseded-run). The later run is a newer one, started by the same event for the same PR
+  (read by `gh api`, only when such a pair exists): a push tests the head alone, and an old run run again tests its old
+  merge. A run that cannot be read, or that skipped the check, answers nothing. The answer names each failure left out
+  and the run that answers it. One still running, none failed and nothing else blocking, is awaited
   (wi-brain-gate-wait-running-ci): the head's checks are read again (`gh pr view`) every `merge.ci_poll_seconds`
   (default 20) for `merge.ci_wait_seconds` at most (default 2700), each read said on stderr. Done green, the check
   passes, and the whole gate runs again once, at once and with no wait, since every other check is as old as the
@@ -333,13 +336,15 @@ Two PRs green alone can break main together with no file in common: each CI ran 
 says « behind main on other files only » of the second one. `--test` (wi-brain-merge-queue-combined-ci) asks for the
 missing proof, as the check **merged-tree**, once nothing else blocks:
 
-- the PR is merged onto the base as just fetched, as GitHub merges it (plain text, nothing checked out), and the tests
-  `brain impact` chooses for it run in a scratch worktree of that commit; red, it blocks with pytest's last lines;
+- the PR is merged onto the base as just fetched, as GitHub merges it (plain text, nothing checked out), and the
+  merge train's own selection, `brain test --changed --strict`, runs in a scratch worktree of that commit: where the
+  coverage map cannot answer for a changed path, the whole suite runs, and the answer says so; red, it blocks;
 - a head that holds the base's tip needs no run: its own CI ran on the merged tree (unless it skipped every check);
 - no test chosen blocks, unless the change is prose alone (`.md`, `.rst`): merge the base into the PR, and its CI runs
   on the merged tree. So does a text conflict.
 
-Nobody is made to ask for it, and the answer is of the base it names: main moved since, ask again. The merge train
+The gate then runs again, being as old as the tests: a base or a head that moved meanwhile blocks (ask again). Nobody is
+made to ask for `--test`, and the answer is of the base it names. The merge train
 already tests what it merges and needs no `--test`.
 
 ### PRs merged together: `brain merge-ready PR --with PR...`

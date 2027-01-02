@@ -1834,7 +1834,8 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   and a branch that has to merge its base is told `brain views --reset && git merge BASE`.
 - **`brain merge-ready PR`**: the merge gate, before `gh pr merge`: the PR open and not a draft, main not moved under
   a file it touches since their merge base, `brain merge-check` on a head that merged main, every CI check green on
-  the head (one failed blocks at once; one still running, nothing else blocking, is awaited for config.json
+  the head (one failed blocks at once, unless a newer run of the same event, for the same PR, has that check green on the
+  same commit: left out, and said; one still running, nothing else blocking, is awaited for config.json
   `merge.ci_wait_seconds` at most, default 2700, read again every `merge.ci_poll_seconds`, default 20, then blocks
   naming it; a head that changes meanwhile blocks; `--no-wait` blocks at once; a repo whose config.json `merge.repos.<owner/name>.ci` is false and whose head reports none: a `local`
   block only `brain ship`'s local checks answer), the review's stamp for the head (or its `brain/review` commit status) with no finding open (none for a PR
@@ -1844,8 +1845,9 @@ Zero-token commands for many sessions on one brain ([`docs/merge-driver.md`](doc
   with claims on, no earlier open PR naming an item its changelog fragments name (`same-item`, « One item, one open
   PR »); exit 0, a stamp and the head to merge (`gh pr merge --match-head-commit`),
   else the list of what blocks
-  ([`docs/merge-driver.md`](docs/merge-driver.md)). `--with PR...` checks PRs merged together: each through the gate,
-  then all merged on the base by `git merge-tree` with the repo's merge driver, the merge order and the PR GitHub
+  ([`docs/merge-driver.md`](docs/merge-driver.md)). `--test` also merges the PR onto the base as it is now, as GitHub
+  does, and runs `brain test --changed --strict` there in a scratch worktree.
+  `--with PR...` checks PRs merged together: each through the gate, then all merged on the base by `git merge-tree` with the repo's merge driver, the merge order and the PR GitHub
   will see conflicting said, the tests `brain impact` chooses for the set (run by `--test` in a scratch worktree),
   and a stamp per head naming the set.
 - **`brain ship PR`** (brain.ship): the local merge queue. The session queues its PR (`<BRAIN_HOME>/ship/queue.json`,
@@ -2671,7 +2673,7 @@ pytest's runs are the third kind (`wi-brain-pytest-basetemp`). pytest keeps its 
 files of a RAM `/tmp`. `brain tidy` lists those runs with the same rules, and `--apply` removes them. A run whose
 `.lock` names a live process stays, and so does pytest's `pytest-current` link. New runs stay out of `/tmp`: when
 pytest would write in a shared system temp folder (no `TMPDIR`, or `TMPDIR=/tmp`), every engine command that runs
-pytest (`brain test`, `brain coverage`, `brain merge-ready PR --with PR --test`, `brain release verify`, `brain ship`) and the
+pytest (`brain test`, `brain coverage`, `brain merge-ready PR [--with PR] --test`, `brain release verify`, `brain ship`) and the
 engine suite's conftest set its temp root (`PYTEST_DEBUG_TEMPROOT`) to `~/.cache/brain-tmp/pytest`, whose runs tidy
 judges one by one in the same way. pytest keeps its numbering, its locks and its last three runs there. An explicit `--basetemp`, an
 explicit `PYTEST_DEBUG_TEMPROOT` and the suite's `BRAIN_TEST_ROOT` win. A `TMPDIR` of its own (a lot's copy) or a
