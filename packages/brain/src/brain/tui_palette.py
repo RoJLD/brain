@@ -14,17 +14,19 @@ from textual.app import SystemCommand
 from textual.screen import ModalScreen, Screen
 from textual.widgets import DataTable, Select
 
-from . import agendatab, cockpit, graphtab
+from . import agendatab, cockpit, graphtab, ideastab
 from .tui_screens import ColumnsScreen
 
 
 STYLES = {"sessions": {"asking": "bold magenta", "running": "green", "stale": "yellow", "idle": "cyan", "ended": "dim"},
           "alerts": {"critical": "bold red", "error": "red", "warn": "yellow", "info": "dim"},
           "agenda": agendatab.STYLES,
+          "ideas": ideastab.STYLES,
           # a graph's state by its level (brain.graphtab): stale in the warning colour; a state it does not know, none
           "graphs": {s: {"ok": "green", "warn": "yellow", "critical": "bold red", "unknown": "dim"}[lv]
                      for s, lv in graphtab.LEVELS.items()}}
-STYLE_COLUMN = {"sessions": "State", "alerts": "Level", "agenda": "When", "graphs": "State"}  # the column those words are in, wherever it is chosen to be
+STYLE_COLUMN = {"sessions": "State", "alerts": "Level", "agenda": "When", "ideas": "Status",
+                "graphs": "State"}  # the column those words are in, wherever it is chosen to be
 MASTER_STYLES = {70: "yellow", 80: "bold dark_orange", 90: "bold red"}  # a master's row at each step (ST-4)
 
 

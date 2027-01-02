@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "brain/schemas/ideas.schema.json",
-  "title": "The ideas document, one project's ideas",
-  "description": "What brain ideas --json prints (brain.ideas.as_json; docs/ideas.md): the ideas that match the command's filters, by status then id, and the count of all of them by status. Read tolerantly: a key this schema does not name is allowed at every level and a reader ignores it; an additive key keeps v; a rename, a removal or a retype bumps v.",
+  "title": "The ideas document, one project's ideas or several's",
+  "description": "What brain ideas --json prints (brain.ideas.as_json; docs/ideas.md): the ideas that match the command's filters, by status then id, and the count of all of them by status. With --all or --scope, those of several projects, and what was not read. Read tolerantly: a key this schema does not name is allowed at every level and a reader ignores it; an additive key keeps v; a rename, a removal or a retype bumps v.",
   "type": "object",
   "required": [
     "v",
@@ -18,7 +18,7 @@
     },
     "project": {
       "type": "string",
-      "description": "The project read."
+      "description": "The project read; with --all or --scope, the node of the scope tree (global: every project)."
     },
     "today": {
       "type": "string",
@@ -38,6 +38,18 @@
         "$ref": "#/$defs/idea"
       },
       "description": "The ideas that match, by status then id."
+    },
+    "left_out": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "With --all or --scope: how many projects of the personal sphere this agent's session is not shown, never which."
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/part"
+      },
+      "description": "With --all or --scope: each project of the scope, in its order, and why it gave nothing."
     }
   },
   "$defs": {
@@ -134,6 +146,49 @@
         "props": {
           "type": "object",
           "description": "The node's props in full, the store's own data."
+        }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": [
+        "project",
+        "counts",
+        "error"
+      ],
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "The project."
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Its ideas by status, whatever the filters. An idea is counted once, under the project that lists it."
+        },
+        "error": {
+          "type": "string",
+          "description": "Why its ideas are not read (not on this machine, no graph to read here, no ideas layer, a store that is broken); '' when they are."
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its stores that hold no graph here."
+        },
+        "left_out": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Its stores this agent's session is not shown."
+        },
+        "ideas_left_out": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Its ideas this agent's session is not shown."
         }
       }
     }

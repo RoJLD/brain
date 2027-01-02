@@ -178,7 +178,7 @@ install, the commits pip recorded are checked against the one the signed tag nam
 
 The cockpit (`brain tui`) runs once per machine (`<BRAIN_HOME>/locks/cockpit.lock`: a second interactive cockpit is
 refused, `--once`, `--json` and `--detail` read beside it). It has one tab per question, each on its key: `0` the overview, `1` the queue, `2` the sessions,
-`3` the frontier, `4` the milestones, `T` the agenda, `G` the graphs, `8` health (alerts on top; audit debt, stacks and index, and the
+`3` the frontier, `4` the milestones, `T` the agenda, `5` the ideas, `G` the graphs, `8` health (alerts on top; audit debt, stacks and index, and the
 exec times), the comma the settings. The Graphs tab (`brain.graphtab`) lists every graph layer and external graph of
 the scope as `brain graphs --json` does (`--all` when the scope is every project), read at each probe: one row per
 store layer, code index repo and backend, documentation graph, and store that cannot be read, with its state, nodes,
@@ -190,12 +190,15 @@ held or come later (`bucket`) or one sphere (`sphere`), and hide rows, never cou
 the project selector says after each project its tasks overdue or due today (« garden · 3 due »), global's being every
 project's (« 3+ due » when a project could not be counted). A store that cannot be read is named in the title, beside
 the other projects' tasks. Enter opens the task's item.
+The Ideas tab (`brain.ideastab`) lists the scope's ideas still to decide, as `brain ideas --all` reads them: who said each,
+its question, the project it is for. Its filter shows those to triage or one status, its title counts them all and says
+what was not read, and Enter shows the words as they were said and the commands that decide ([docs/ideas.md](docs/ideas.md)).
 The overview shows one card per tab, what counts in it in a few lines: the band now, the tasks due, the sessions asking, the nearest
-milestones, what can start, the open alerts. Enter or a click opens its tab, already filtered as the card says, whatever your
+milestones, what can start, the open alerts, the ideas to triage. Enter or a click opens its tab, already filtered as the card says, whatever your
 filters and search (a filter that is not saved and goes when you leave the tab); the arrows move between the cards.
-Ideas (`5`), lessons (`6`) and features (`7`) arrive with their items, and until then their key says so; until the
+Lessons (`6`) and features (`7`) arrive with their items, and until then their key says so; until the
 resources tab comes, `9` opens the resources' detail (`brain resources`, below). The bar shows what waits in each tab, in digits and signs: « 1 Ada's queue 3 » the band now, « 2
-Sessions 1! » the sessions asking, « T Agenda 3 » the tasks overdue or due today, « 8 Health 2 » the open alerts. A click on it, `ctrl+pageup` and
+Sessions 1! » the sessions asking, « T Agenda 3 » the tasks overdue or due today, « 5 Ideas 2 » the ideas to triage, « 8 Health 2 » the open alerts. A click on it, `ctrl+pageup` and
 `ctrl+pagedown` also change tab, and Escape goes back one step at a time: the search, a full view, then the overview. A tab with several views says so in its toolbar:
 `v` or a click changes it, and the overview's other views are the grid of every panel, where open alerts take a whole
 row, and the digest; the health tab's other view, Impact, is `brain impact --diff` of the branch of the checkout the
@@ -2307,7 +2310,8 @@ What is not yet a work item, a spec or a project is an idea: a node of the proje
   the four ways out. What waited on the idea then waits on what it became, and nothing that something open waits on can be put
   away or given up.
 - **`brain ideas`**: the ideas by status, with their words and their question. `brain sync` writes the page
-  `ideas_graph.md` over every store of the root.
+  `ideas_graph.md` over every store of the root. `--all` and `--scope REF` list those of several projects, read only, and
+  say what was not read; the cockpit's tab `5` shows them.
 
 ## Technologies
 

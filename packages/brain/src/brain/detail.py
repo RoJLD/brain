@@ -11,6 +11,7 @@
               its ADRs (decided_by), its PR, its code and tests, what it waits on, what waits on it and the sessions
               that worked on it;
   agenda      a task's item, as the frontier's, or its milestone (brain.agenda);
+  ideas       an idea's words, question and outcome, and the commands that decide on it (brain.ideastab);
   milestones  a milestone's trigger and its items by status;
   sessions    a session's plan step by step, folder, branch, model, context and budget, cost, transcript; the items it
               worked on with their state and PR, and those of the sessions it started, by wave (brain.sessionwork);
@@ -56,7 +57,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (cockpit, config, decisions, graph, graphtab, paths, plan, queue, resume, secretscan, sessions,
+from . import (cockpit, config, decisions, graph, graphtab, ideastab, paths, plan, queue, resume, secretscan, sessions,
                sessionwork, status, termtext, timing, transcript, update)
 
 LOG = "cockpit"  # <BRAIN_HOME>/ledger/cockpit-<month>.jsonl
@@ -150,6 +151,8 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
         d = item(r["id"], p, st, row=r)
     elif name == "agenda":   # a task: its item, or its milestone, as the frontier and the milestones show them
         d = milestone(r["id"], p, st) if r.get("type") == "Milestone" else item(r["id"], p, st)
+    elif name == "ideas":
+        d = idea(r)
     elif name == "milestones":
         d = milestone(r["id"], p, st, row=r)
     elif name == "sessions":
@@ -169,7 +172,8 @@ def of(name: str, r: dict, cp=None, *, project=None, store=None) -> dict:
 def find(panels: dict, ref: str) -> tuple[str, dict] | None:
     """The row ``ref`` names in the panels (an id, a session id or its start, an alert's key, or ``<project>/<id>``,
     which names one row when several projects hold the same id: a graph's ``notes/graph#work``): (panel, row)."""
-    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "agenda", "graphs", *cockpit.PLUGGED):
+    for name in ("queue", "frontier", "milestones", "alerts", "sessions", "agenda", "ideas", "graphs",
+                 *cockpit.PLUGGED):
         for r in cockpit.entries(name, panels.get(name)):
             if (ref in (r.get("id"), r.get("key")) or (name == "sessions" and r["session_id"].startswith(ref))
                     or (name != "sessions" and ref == cockpit.row_key(name, r))):
@@ -686,6 +690,14 @@ def plugged(name: str, r: dict) -> dict:
     d = _detail(name, r.get("id", ""), cockpit.title(name))
     _section(d, r.get("id", ""), [f"{k}: {_flat(v)}" for k, v in r.items() if k not in ("id", "project")])
     _section(d, "From", [cockpit.HELP[name]["from"], f"brain {p.project} --help: the plugin's own commands"])
+    return d
+
+
+def idea(r: dict) -> dict:
+    """A row of the Ideas tab (brain.ideastab): its words, its question, what came of it, the commands that decide."""
+    d = _detail("ideas", r["id"], r["title"] or r["id"])
+    for heading, body in ideastab.detail(r):
+        _section(d, heading, body)
     return d
 
 

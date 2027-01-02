@@ -25,7 +25,8 @@ from __future__ import annotations
 import contextlib
 import html
 import re
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
@@ -579,11 +580,15 @@ def rows(store: Path, project: str = "", keep=None) -> list[dict]:
     """The ideas of ``store``, by status then id. ``keep``: a hosted project's filter (brain.hosted.Scope.keep)."""
     if not supported(store):
         return []
+    return rows_of(_nodes(store), ((e.src, e.type, e.dst) for e in _edges(store)), project, keep)
+
+
+def rows_of(nodes: dict[str, dict], edges: Iterable[tuple], project: str = "", keep=None) -> list[dict]:
+    """The ideas of a graph already read: its nodes by id, its edges as (from, type, to)."""
     became: dict[str, list[str]] = {}
-    for e in _edges(store):
-        if e.type == BECAME:
-            became.setdefault(e.src, []).append(e.dst)
-    nodes = _nodes(store)
+    for src, etype, dst in edges:
+        if etype == BECAME:
+            became.setdefault(str(src), []).append(str(dst))
     out = [_row(n, project, became.get(nid, []), nodes) for nid, n in nodes.items()
            if n.get("type") == TYPE and (keep is None or keep(n))]
     return sorted(out, key=lambda r: (_rank(r["status"]), r["id"]))
@@ -665,7 +670,7 @@ def render(found: list[dict], counts: dict[str, int], today: str, width: int = 1
         if r["status"] != status:
             status = r["status"]
             out += ([""] if out else []) + [f"{status} ({sum(1 for x in found if x['status'] == status)})"]
-        mark = "  (to look at again)" if due(r, today) else ""
+        mark = "  (to look at again)" if r.get("due") or "thawed" in r and due(r, today) else ""
         known = r["by"] and r["idea"].startswith(r["by"] + ",")   # an item's words open on who said them, and when
         who = ", ".join(x for x in ((r["project"],) if known else (r["by"], r["created"], r["project"])) if x)
         out.append(f"  {r['id']}  {_one(r['title'], width - 6 - len(r['id']))}{mark}")
@@ -674,6 +679,120 @@ def render(found: list[dict], counts: dict[str, int], today: str, width: int = 1
                 (f"question: {r['open']}" if r["open"] else "", outcome(r)) if text]
     told = ", ".join(f"{n} {s}" for s, n in counts.items()) or "none yet: brain idea add \"TITLE\" --words W --by B"
     return [*out, *([""] if out else []), f"ideas: {told}"]
+
+
+# --- several projects ---------------------------------------------------------------------------------------------
+
+NO_LAYER = "no ideas layer"
+
+
+def collect(projs: Iterable[projects.Project], root: Path | None = None, stores: dict | None = None,
+            today: str = "") -> dict:
+    """The ideas of ``projs``, read only: ``{today, left_out, projects}``, each project with its ``rows`` (``due`` on
+    each), why it is not read (``error``), its stores that hold no graph here (``missing``) and what the caller does
+    not see: its stores (``left_out``), its ideas (``ideas_left_out``). An agent's session is not shown the personal
+    sphere, by brain.agenda's rules: a project of it, its stores and its slice of another store; nor an idea filed for
+    one of its projects. An idea is listed once: a hosted project's under its name, one of a store that several
+    projects list under the first. ``stores``: the projects' graphs when already read (the cockpit's)."""
+    from . import agenda
+    projs, today = list(projs), today or date.today().isoformat()
+    without = agenda.unseen(root)
+    held = agenda._unseen_items(without, root)
+    among = projects.roots(root, without.names, without.here) if without.names else []
+    seen = [p for p in projs if not (without.names and projects.holder(p, among, without.names) in without.names)]
+    taken: dict[str, set[str]] = {}   # a store's place -> the ids a project listed from it
+    done = {p.name: _project_ideas(p, (stores or {}).get(p.name), root, without, held, taken, today)
+            for p in sorted(seen, key=lambda p: hosted.declared(p) is None)}   # the hosted ones first
+    return {"today": today, "left_out": len(projs) - len(seen), "projects": [done[p.name] for p in seen]}
+
+
+def _project_ideas(p: projects.Project, st, root, without, held, taken: dict[str, set[str]], today: str) -> dict:
+    """One project's part of :func:`collect`; a store that cannot be read is its error, never the others'."""
+    from . import agenda, scopes, status
+    out = {"project": p.name, "rows": [], "error": "", "missing": [], "left_out": 0, "ideas_left_out": 0}
+    session = without is not scopes.NO_SPHERE
+    if held is None:   # whose items a store holds cannot be told: nothing is read
+        return {**out, "error": agenda.UNRESOLVED}
+    if not p.root.is_dir() and hosted.declared(p) is None:
+        return {**out, "error": agenda.NOT_HERE}
+    try:
+        at, keep = p, None
+        if hosted.declared(p) is not None:
+            sc = hosted.scope_of(p, root)
+            at, keep = replace(projects.load(root)[sc.owner], stores=[sc.store]), sc.keep
+        mine = agenda.seen(at, without)
+        out["left_out"] = len(projects.stores_of(at)) - len(mine.stores)
+        if out["left_out"] and not mine.stores:
+            return out
+        mine = replace(mine, stores=projects.stores_of(mine))
+        out["missing"] = agenda.missing(mine, session)
+        if len(out["missing"]) == len(mine.stores):
+            return {**out, "missing": [], "error": agenda.NO_GRAPH}
+        agenda.listed(mine.stores)
+        if not any(supported(s) for s in mine.stores):
+            return {**out, "error": NO_LAYER}
+        known = st if st is not None and mine.stores == p.stores else status._store(mine)
+        _, hidden = agenda.split(mine, known, held)
+        found = rows_of(known.nodes, ((e["from"], e.get("type"), e.get("to")) for e in known.edges), p.name, keep)
+        shown = [r for r in found if r["id"] not in hidden and not _for_one_of(r, without.names, root)]
+    except hosted.HostedError as exc:   # it names the host, which may be one the caller does not see
+        return {**out, "error": "its host's store cannot be read" if session else _one(str(exc), 200)}
+    except Exception as exc:  # noqa: BLE001 - one broken store never hides the others
+        return {**out, "error": f"{type(exc).__name__}: {_one(str(exc), 200)}"}
+    places = agenda._places(mine)
+    had = set().union(*(taken.get(x, ()) for x in places))
+    for x in places:
+        taken.setdefault(x, set()).update(r["id"] for r in found)
+    out["rows"] = [{**{k: v for k, v in r.items() if k != "thawed"}, "due": due(r, today)}
+                   for r in shown if r["id"] not in had]
+    return {**out, "ideas_left_out": sum(r["id"] not in had for r in found) - len(out["rows"])}
+
+
+def _for_one_of(r: dict, names: frozenset[str], root: Path | None) -> bool:
+    """Whether an idea was filed for one of the projects ``names`` (``--scope``), by its name or an alias."""
+    from . import projectids
+    said = str(r["props"].get("scope") or "")
+    return bool(names and said) and (said in names or projectids.canonical(said, root, quiet=True) in names)
+
+
+def listed(doc: dict) -> list[dict]:
+    """Every idea of :func:`collect`'s document, by status, then project, then id."""
+    return sorted((r for p in doc["projects"] for r in p["rows"]),
+                  key=lambda r: (_rank(r["status"]), r["status"], r["project"], r["id"]))
+
+
+def gaps(doc: dict, most: int = 8) -> list[str]:
+    """What the listing of several projects does not hold, in a line each: the projects not read and why, then how much
+    of the personal sphere an agent's session is not shown, never which. ``most``: the names a line holds, the rest
+    counted (the JSON names them all)."""
+    from . import agenda
+
+    def some(names: list[str]) -> str:
+        return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+    ps = doc["projects"]
+    why = {agenda.NOT_HERE: [], "no graph here": [], NO_LAYER: [], "not read": []}
+    for p in ps:
+        if p["error"] in (agenda.NOT_HERE, NO_LAYER):
+            why[p["error"]].append(p["project"])
+        elif p["error"] == agenda.NO_GRAPH:
+            why["no graph here"].append(p["project"])
+        elif p["error"]:
+            why["not read"].append(f"{p['project']} ({p['error']})")
+        elif p["missing"]:
+            why["no graph here"].append(f"{p['project']} ({', '.join(p['missing'])})")
+    hidden = {"project(s)": doc["left_out"], "store(s)": sum(p["left_out"] for p in ps),
+              "idea(s)": sum(p["ideas_left_out"] for p in ps)}
+    return [f"{k}: {some(names)}" for k, names in why.items() if names] + [
+        agenda.left_out(n, what) for what, n in hidden.items() if n]
+
+
+def scope_json(doc: dict, scope: str, shown: list[dict]) -> dict:
+    """The document of several projects: ``ideas --json``'s, with what each project gave and what was not read."""
+    found = listed(doc)
+    return {"v": V, "project": scope, "today": doc["today"], "counts": count(found), "ideas": shown,
+            "left_out": doc["left_out"],
+            "projects": [{**{k: v for k, v in p.items() if k != "rows"}, "counts": count(p["rows"])}
+                         for p in doc["projects"]]}
 
 
 # --- the page ------------------------------------------------------------------------------------------------------

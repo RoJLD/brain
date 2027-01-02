@@ -1,8 +1,10 @@
 {
  "ideas": [
+  "--all",
   "--json",
   "--project",
   "--prop",
+  "--scope",
   "--status",
   "--write"
  ]
