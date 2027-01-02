@@ -195,7 +195,26 @@ def _header(project: projects.Project, repo: str) -> Section:
     views = [projects._rel(f, project.root) for f in own + queue if f.is_file()]
     s.lines.append("Details: `brain decision pending`, `research_graph work-frontier | blocked | milestone <id>`"
                    + (f", {', '.join(views)}" if views else "") + "; everything: `brain resume --budget 0`.")
+    shown = _pack_views(project)
+    if shown:
+        s.lines.append(f"The packs' views: {', '.join(f'`brain tui {cockpit_args(v)}`' for v in shown)}.")
     return s
+
+
+def _pack_views(project: projects.Project) -> list[str]:
+    """The views the project's active packs put first (brain.workspace)."""
+    from . import workspace
+    try:
+        return [str(x["id"]) for x in workspace.cached(config.load().root, project)[0].get("views") or []]
+    except Exception:  # noqa: BLE001 - a workspace that does not resolve says so in its own command
+        return []
+
+
+def cockpit_args(view: str) -> str:
+    """The flags of brain tui that show a pack's view: ``milestones:pert``, ``queue``, or a saved view's name."""
+    from . import cockpit
+    tab, _, v = view.partition(":")
+    return f"--tab {tab}" + (f" --view {v}" if v else "") if tab in cockpit.TABS else f"--view {view}"
 
 
 def _milestones(st: Store, store: Path | None = None) -> Section:

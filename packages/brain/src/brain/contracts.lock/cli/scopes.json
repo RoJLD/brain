@@ -1,6 +1,7 @@
 {
  "scopes": [
   "--archived",
+  "--counts",
   "--deny",
   "--depth",
   "--json",

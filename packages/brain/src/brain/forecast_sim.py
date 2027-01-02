@@ -234,7 +234,11 @@ def _future(model: dict, s: _Setup, out: dict, seed: int, f: int) -> None:
     grng = random.Random(f"{seed}:{f}:gates")   # its own stream: a gate added leaves the other draws as they were
     dr = _Draws()
     for k, t in enumerate(s.tasks):
-        _draw(s, k, t, (rng, grng, cal), (factor, usd_factor), dr)
+        streams = (rng, grng, cal)
+        if model.get("draws") == "item":   # brain.whatif: an item moved or left out leaves the others' draws as they were
+            own = random.Random(f"{seed}:{f}:{t['id']}")
+            streams = (own, own, cal)
+        _draw(s, k, t, streams, (factor, usd_factor), dr)
     trace: dict = {}
     done = _schedule(dr.d, dr.kept, dr.release, s.deps, s.dependents, cal.lanes, dr.lag, cal, dr.waits, trace)
     for k, t in enumerate(s.tasks):

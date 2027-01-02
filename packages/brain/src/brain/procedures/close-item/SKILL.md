@@ -111,8 +111,21 @@ Mark the item done where the project tracks its work, with the PR (repository an
 one-line outcome. New follow-ups become new items, not notes in the old one. Run the backlog's own regeneration and
 check commands when it has them. In the same PR as the work when possible.
 Where the `brain` command serves the project (a research_graph store registered in the brain's `projects.yaml`),
-use it rather than editing the YAML: `brain [--project P] item close <id> --pr "<repo> #<n>" --outcome "..."`, then
-`brain refresh`. The item's definition of done is the generic sentence plus the clauses of its typologies (`brain
+use it rather than editing the YAML. Once the PR is merged, one command ticks the item, writes the journal's line
+(step 4) and removes the worktree and its branch (step 5). Read its plan, then write it:
+
+```bash
+brain close <id> --pr "<repo> #<n>" --outcome "..."
+brain close <id> --pr "<repo> #<n>" --outcome "..." --write
+```
+
+With `--project P` before `close` for another project. It refuses a PR that is not merged, warns with the commands to
+use when the checkout it would write in is the main one or a stale one, and makes neither the retro (step 2b) nor the
+leftovers below. By hand only where it does not apply: an item ticked in the work's own PR before the merge (`brain
+[--project P] item close <id> --pr "<repo> #<n>" --outcome "..."`, then step 4; `brain close` after the merge then
+does what is left), or an item that no PR closes (`--evidence`, below). Then `brain refresh`.
+
+The item's definition of done is the generic sentence plus the clauses of its typologies (`brain
 item clauses <id>` lists them, from the item's `props.typology` or, without one, the registry entry's
 `lifecycle.typologies` when the store is the project's own): a code item takes the software clauses (a PR, a test,
 the docs in the same PR, the scout, the worktree) and closes with `--pr`; an item of another kind closes with
@@ -141,8 +154,9 @@ one that does not).
 
 Add one dated entry to the project's journal (append-only: never edit a past entry): item ids, PR links, outcome,
 what comes next. One entry per working day may group several items.
-With the `brain` command: `brain [--project P] journal add --title "..." "line"...` for the day's first entry,
-`brain journal add "line"` for more lines in it; `brain journal last` shows the day's entry so far.
+`brain close --write` (step 3) has written the item's line: add only what it cannot know, what comes next first.
+With the `brain` command: `brain journal last` shows the day's entry so far, `brain [--project P] journal add "line"`
+adds lines to it, and `--title "..."` starts the day's first entry when nothing was closed by the command.
 
 ## 5. Session archived, worktree removed
 

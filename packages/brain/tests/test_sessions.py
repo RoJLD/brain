@@ -6,6 +6,7 @@ CLAUDE_CONFIG_DIR."""
 import io
 import json
 import os
+import random
 import sys
 import time
 from datetime import datetime, timezone
@@ -104,6 +105,101 @@ def test_only_the_closed_list_of_keys_is_read_or_cached(app, brain_home):
     for forbidden in ("ada@example.invalid", "secret text", "the prompt", "token", "the brief", "kept out"):
         assert forbidden not in cached
     assert sessions.app_meta("local_not-an-id") == {} and sessions.app_index() == index  # the cache answers again
+
+
+CONNECTORS = [{"name": "mail", "uuid": "u-1", "tools": [
+    {"name": "send", "description": "ends ] and }, says \"isArchived\": true}],\"prs\":[\n  ]", "inputSchema": {
+        "type": "object", "properties": {"title": {"type": "string", "enum": ["a", "b"]}, "branch": {"type": "string"},
+                                         "prs": {"type": "array"}}, "required": ["title", "branch"]}}]},
+    {"name": "empty", "tools": []}]
+COMPACT = {"separators": (",", ":"), "ensure_ascii": False}   # as the app writes them: one line
+LAYOUTS = {"the app's": COMPACT, "two spaces": {"indent": 2}, "one line, spaced": {}}
+
+
+def _record(**more):
+    return {"sessionId": CHILD, "title": "F1 tree", "remoteMcpServersConfig": CONNECTORS, "isArchived": True,
+            "spawnedFrom": {"sessionId": MASTER, "name": "f1-tree"}, "prs": [{"prNumber": 1}], "last": [1], **more}
+
+
+def _kept(data):
+    return {k: v for k, v in data.items() if k in sessions.APP_READ}
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("connectors", [CONNECTORS, [], {"a": 1}, None])
+@pytest.mark.parametrize("order", ["the app's", "connectors first", "connectors last"])
+def test_a_session_file_reads_as_a_whole_parse_gives_it(tmp_path, layout, connectors, order):
+    data = _record(remoteMcpServersConfig=connectors)
+    if order != "the app's":
+        rest = {k: v for k, v in data.items() if k != "remoteMcpServersConfig"}
+        own = {"remoteMcpServersConfig": connectors}
+        data = {**own, **rest} if order == "connectors first" else {**rest, **own}
+    f = tmp_path / "s.json"
+    f.write_text(json.dumps(data, **LAYOUTS[layout]), encoding="utf-8")
+    assert sessions.read_app(f) == _kept(data) and sessions.pick(sessions.read_app(f)) == sessions.pick(data)
+
+
+def test_the_connectors_are_not_parsed(tmp_path, monkeypatch):
+    """A tool's own « branch » and « title » are no keys of the file, which has no branch here."""
+    f = tmp_path / "s.json"
+    f.write_text(json.dumps(_record(), **COMPACT), encoding="utf-8")
+    real = json.loads
+
+    def part(text):
+        assert len(text) < f.stat().st_size, "the file was parsed whole"
+        return real(text)
+    monkeypatch.setattr(sessions.json, "loads", part)
+    assert sessions.read_app(f) == _kept(_record()) and "branch" not in sessions.read_app(f)
+
+
+def test_any_nesting_reads_as_a_whole_parse_gives_it(tmp_path):
+    """Invented files whose connectors reuse the file's own key names, at every depth and in the texts."""
+    rng = random.Random(7)
+    names = [*sessions.APP_READ, "remoteMcpServersConfig", "x", 'a"branch', "back\\"]
+    texts = [*names, '"prs":[],', '{"title":1}', '\\"branch\\":', "],[", "}{", ""]
+
+    def value(depth):
+        kind = rng.randrange(6 if depth else 3)
+        if kind < 2:
+            return rng.choice(texts)
+        if kind == 2:
+            return rng.choice([1, None, True])
+        if kind < 5:
+            return {rng.choice(names): value(depth - 1) for _ in range(rng.randrange(4))}
+        return [value(depth - 1) for _ in range(rng.randrange(4))]
+    f = tmp_path / "s.json"
+    for n in range(1500):
+        keys = rng.sample(names, rng.randrange(1, len(names)))
+        data = {k: value(3) for k in keys}
+        f.write_text(json.dumps(data, **rng.choice(list(LAYOUTS.values()))), encoding="utf-8")
+        assert sessions.read_app(f) == _kept(data), (n, data)
+
+
+@pytest.mark.parametrize("cut", [-1, -9, -40, -120, 150])
+def test_a_session_file_cut_short_still_says_so(app, cut):
+    f = app(CHILD, C_CLI, parent=MASTER)
+    f.write_text(json.dumps(_record(), **COMPACT)[:cut], encoding="utf-8")
+    unread = []
+    assert sessions.app_index(cached=False, unread=unread) == {} and unread == [f.name]
+    assert sessions.app_meta(CHILD) == {} and sessions.app_work(CHILD) is None
+
+
+@pytest.mark.parametrize("old, new", [('"title":"F1 tree",', '"title":"F1 tree"'), ('"prs":', '"prs"')])
+def test_a_session_file_broken_beside_its_connectors_still_says_so(app, old, new):
+    f = app(CHILD, C_CLI, parent=MASTER)
+    text = json.dumps(_record(), **COMPACT)
+    assert old in text
+    f.write_text(text.replace(old, new), encoding="utf-8")
+    unread = []
+    assert sessions.app_index(cached=False, unread=unread) == {} and unread == [f.name]
+
+
+def test_what_an_archive_is_judged_on_is_parsed_whole(app):
+    """Damage inside the connectors is not seen by the index; the session's own file, its open PRs with it, is refused."""
+    f = app(CHILD, C_CLI, parent=MASTER)
+    f.write_text(json.dumps(_record(), **COMPACT).replace('"uuid":"u-1"', '"uuid""u-1"'), encoding="utf-8")
+    assert sessions.app_index(cached=False)[CHILD]["parent"] == MASTER
+    assert sessions.app_work(CHILD) is None and sessions.app_meta(CHILD) == {}
 
 
 def test_no_app_on_the_machine(monkeypatch, tmp_path):

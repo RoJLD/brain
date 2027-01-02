@@ -791,6 +791,8 @@ def _launch_entries(project, g: Graph, today: date) -> list[dict]:
 
 def owner_messages() -> list[tuple[str, dict]]:
     """The messages addressed to the owner and not handled (brain.msg.to_owner: the inbox cache, headers only)."""
+    if paths.other_brain():   # one's own, found by name alone: nothing of it is the other brain's
+        return []
     from . import msg
     try:
         return msg.to_owner()
@@ -940,6 +942,8 @@ READ_WPM, CHOOSE_S = 200, 10               # a decision's reading time, as brain
 def order_stamps() -> dict[str, dict]:
     """id -> {order, band} of the owner's last ``brain queue order`` (``<BRAIN_HOME>/ledger/queue-<month>.jsonl``);
     a cleared one is left out."""
+    if paths.other_brain():   # one's own, found by name alone: nothing of it is the other brain's
+        return {}
     out: dict[str, dict] = {}
     for f in sorted(paths.ledger_dir().glob("queue-*.jsonl")):
         for line in f.read_text(encoding="utf-8", errors="replace").splitlines():

@@ -26,6 +26,7 @@
    "migrations",
    "notify",
    "overlays",
+   "owned",
    "parent",
    "perimeter",
    "plugin",
