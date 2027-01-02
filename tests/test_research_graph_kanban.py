@@ -105,7 +105,8 @@ def test_an_orphan_shows_the_milestone_proposed_for_it_and_the_roadmap_counts_th
     (store / "nodes" / "more.yaml").write_text(
         "- {id: wi-p, type: WorkItem, status: todo, title: first, props: {milestone_proposed: ms-1}}\n"
         "- {id: wi-q, type: WorkItem, status: doing, title: second, props: {milestone_proposed: ms-1}}\n"
-        "- {id: wi-new, type: WorkItem, status: todo, title: third, props: {milestone_proposed: 'ms-not-yet (a step)'}}\n"
+        "- {id: wi-new, type: WorkItem, status: todo, title: third, props: {milestone_proposed: ms-not-yet}}\n"
+        "- {id: wi-note, type: WorkItem, status: todo, title: noted, props: {milestone_proposed: 'ms-1 (a step)'}}\n"
         "- {id: wi-over, type: WorkItem, status: done, title: closed, props: {milestone_proposed: ms-1}}\n"
         "- {id: wi-in, type: WorkItem, status: todo, title: placed, props: {milestone_proposed: ms-1}}\n",
         encoding="utf-8")
@@ -114,11 +115,34 @@ def test_an_orphan_shows_the_milestone_proposed_for_it_and_the_roadmap_counts_th
     loose = _section(render_kanban(g), "## No milestone")
     assert "- [ ] wi-p — first (ms-1?)  ← startable" in loose and "- [ ] wi-q — second (ms-1?)  ← doing" in loose
     assert "- [ ] wi-new — third (ms-not-yet?)  ← startable" in loose and "- [x] wi-over — closed" in loose
+    # the whole value: not ms-1, here as in its validation
+    assert "- [ ] wi-note — noted (ms-1 (a step)?)  ← startable" in loose
     assert render_kanban(g).count("ms-1?") == 2 and "- [ ] wi-in — placed  ← startable" in render_kanban(g)
     line = "Proposed for 2 open items in no milestone, to validate (`ms-1?` in the kanban)."
     assert line in _section(render_roadmap(g), "## ms-1 — m1 [pending]")
     assert render_roadmap(g).count("Proposed for") == 1
     assert "?)" not in before[0] and "Proposed for" not in before[1]   # without a proposal, the views as they were
+
+
+@pytest.mark.parametrize("status, kind, guessed, given, counted", [
+    ("pending", "", True, True, 2), ("reached", "", False, True, 0), ("dropped", "", False, True, 0),
+    ("pending", "wave", False, True, 1), ("pending", "era", False, True, 1), (None, "", False, True, 0)])
+def test_a_guess_that_no_longer_stands_is_not_shown_nor_counted(tmp_path, status, kind, guessed, given, counted):
+    """A guess of the links waits on the owner only while its milestone is a pending one of the store, neither a wave
+    nor an era; one that was given is shown, and counted under a pending milestone only."""
+    store = _copy_store(tmp_path)
+    milestone = (f"- {{id: ms-r, type: Milestone, status: {status}, title: r, props: {{trigger: t"
+                 + (f", kind: {kind}" if kind else "") + "}}\n") if status else ""
+    (store / "nodes" / "more.yaml").write_text(
+        milestone + "- {id: wi-guess, type: WorkItem, status: todo, title: guess, props: {milestone_proposed: ms-r, "
+        "milestone_reason: 'spec spec-x: 3 of 5 item(s) in ms-r'}}\n"
+        "- {id: wi-given, type: WorkItem, status: todo, title: given, props: {milestone_proposed: ms-r, "
+        "milestone_reason: the owner asked}}\n", encoding="utf-8")
+    g = load_store(store)
+    loose = "\n".join(_section(render_kanban(g), "## No milestone"))
+    assert ("wi-guess — guess (ms-r?)" in loose) is guessed and ("wi-given — given (ms-r?)" in loose) is given
+    line = f"Proposed for {counted} open item{'s' if counted > 1 else ''} in no milestone, to validate"
+    assert (line in render_roadmap(g)) if counted else ("Proposed for" not in render_roadmap(g))
 
 
 def test_render_is_deterministic():
