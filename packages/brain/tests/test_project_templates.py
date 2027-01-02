@@ -58,7 +58,7 @@ def test_a_profile_s_brain_checks_and_selects_its_standards(fresh, capsys, name)
     assert {"glob": ".github/**", "side": "engine", "target": ".github/",
             "why": "the CI jobs and the issue template"} in rules
     config = yaml.safe_load((fresh / "config.json").read_text(encoding="utf-8"))
-    assert config["template"] == {"name": name, "version": 2}
+    assert config["template"] == {"name": name, "version": init.load_template(name).version}
     assert cli.main(["--root", str(fresh), "check"]) == 0, capsys.readouterr().out
 
 
