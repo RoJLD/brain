@@ -442,13 +442,12 @@ class Gate:
             return Step("review", False, f"no review stamp for HEAD {self.head[:12]}",
                         "review the branch, then brain review stamp HEAD --note FILE (or --findings N --fixed M; "
                         "--pr N once pushed)", log)
-        left = int(st.get("open", 0) or 0)
+        left = review.standing(st)[0]
         if left:
             return Step("review", False, f"{left} finding(s) left open on {self.head[:12]}",
                         "fix them, commit, review the fix, then brain review stamp HEAD --note FILE (--pr N once "
-                        "pushed)", log)
-        return Step("review", True, f"reviewed: {st.get('findings', 0)} finding(s), {st.get('fixed', 0)} fixed"
-                                    + (f" ({how})" if how else ""), log=log)
+                        "pushed); a low may be filed instead: brain item add, its id first on the finding's line", log)
+        return Step("review", True, review.said(st) + (f" ({how})" if how else ""), log=log)
 
     def views(self) -> Step:
         if not (self.top / GRAPH).is_file():

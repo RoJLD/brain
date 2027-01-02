@@ -536,6 +536,40 @@ def test_a_stamp_with_its_pr_in_a_github_repo_is_posted_as_the_heads_review_stat
     assert review.check(head)["findings"] == 1   # the local stamp stays
 
 
+def test_a_low_filed_as_an_item_is_posted_as_success_and_its_id_stays_here(pr, brain_home, tmp_path, capsys,
+                                                                            monkeypatch):
+    """wi-brain-mergeready-low-follow-up: the status keeps its shape, its open being what holds the merge."""
+    import subprocess
+    repo, base, head = pr
+    note = tmp_path / "review.md"
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/acme/eng.git"], cwd=repo, check=True,
+                   timeout=60)
+    monkeypatch.setattr(review, "pr_head", lambda r, n: head)
+    calls = []
+    monkeypatch.setattr(review, "_gh_api", lambda args, cwd, what: calls.append(args) or "")
+    stamp = ["review", "stamp", "HEAD", "--note", str(note), "--pr", "7", "--repo", str(repo)]
+    note.write_text("- high correctness fixed: a cut write\n- low docs open: wi-eng-typo, a word twice\n"
+                    "- low tests open: wi-eng-typo, no test reads it\n", encoding="utf-8")
+    assert cli.main(stamp) == 0
+    assert "2 low finding(s) left open and filed" in capsys.readouterr().out
+    assert "state=success" in calls[0]
+    assert calls[0][-1] == "description=reviewed: 3 finding(s), 1 fixed, 0 contested, 0 open"
+    read = review._status_counts({"state": "success", "description": calls[0][-1].partition("=")[2]}, head)[0]
+    assert review.standing(read) == (0, 2)
+    assert review.check(head)["open"] == 2   # the rounds and the error score still count them
+    note.write_text("- low docs open: wi-eng-typo, a word twice\n- low tests: no test reads it\n", encoding="utf-8")
+    assert cli.main(stamp) == 0
+    assert "state=failure" in calls[1] and calls[1][-1].endswith("0 contested, 1 open")
+    assert "an open low names no item: no test reads it" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("text, item", [
+    ("wi-eng-typo, a word twice", "wi-eng-typo"), ("wi-eng-typo: a word twice", "wi-eng-typo"),
+    ("the test of wi-eng-typo reads nothing", ""), ("wi- is no id", ""), ("no item", "")])
+def test_the_item_a_low_is_filed_as_is_read_on_its_line(text, item):
+    assert review.follow_up({"text": text}) == item
+
+
 def test_the_status_review_trusts_the_latest_status_of_a_signer_only():
     def rows(*r):
         return lambda slug, head, cwd=None: list(r)

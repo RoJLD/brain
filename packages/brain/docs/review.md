@@ -107,8 +107,9 @@ The stamp is keyed by the head's full sha, in `<BRAIN_HOME>/reviews/stamps/`: a 
 reviewed again. That file is one machine's; with `--pr` in a repo whose origin is on GitHub, the stamp is also posted
 on the PR's head as the commit status `brain/review` (`gh api`), so that a merger on another machine reads it
 (wi-brain-ship-stamps-across-machines, the multi-seat design's one merger judging every PR). The status says the
-counts only, « reviewed: 3 finding(s), 3 fixed, 0 contested, 0 open », with `success` when none is left open and
-`failure` otherwise: the note, the lenses and the item stay on the machine, as a public repo publishes the status.
+counts only, « reviewed: 3 finding(s), 3 fixed, 0 contested, 0 open », with `success` when none left open holds the merge
+(« A low finding becomes a task », below) and `failure` otherwise: the note, the lenses and the item stay on the
+machine, as a public repo publishes the status.
 When gh cannot post it, the command says so and exits 1, the local stamp written. The merge gate reads the status only
 when it holds no stamp of its own for the head (« The review » in [merge-driver.md](merge-driver.md)), and trusts the
 latest one posted by a login of `config.json` `merge.review_signers` (default: the repo's owner, a user's login: a
@@ -153,6 +154,24 @@ line's start with the severity and at least one other word; a nested bullet, a l
 line with any other word before its colon is prose. `key=value` takes the same values (`lens=install`, `when=after`);
 the family's letters may be written in either case (`a.b` is `A.b`). `brain review stamp` says when the note's
 confirmed lines and `--findings` differ.
+
+### A low finding becomes a task
+
+An open **high** or **medium** finding holds the merge until it is fixed or contested. An open **low** one does not,
+once it is filed (`wi-brain-mergeready-low-follow-up`): add it to the backlog (`brain item add`; one item may hold
+several lows of the same review), then leave its line open and start its text with the item's id:
+
+```markdown
+- low tests open: wi-lab-empty-note, no test reads an empty note
+```
+
+`brain review stamp` says how many lows are filed and names each open one that is not; `brain gate`, `brain merge-ready`,
+`brain ship`, the night queue and the alert of the green pull requests then go on. Everything in doubt still holds: a low
+whose text does not start with a `wi-` id, a stamp with counts and no note, a note whose open lines are not as many as
+the stamp's open findings. Nothing checks that the item exists (its own pull request may still be open): name the one you filed.
+The `brain/review` status counts such a low among the findings and not among the open ones, « reviewed: 3 finding(s),
+2 fixed, 0 contested, 0 open », so that a merger on an older engine reads the same answer; the item's id stays on the
+machine. The local stamp keeps it `open`, for the rounds and the error score.
 
 ### Merged without its review
 
