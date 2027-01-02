@@ -4,10 +4,10 @@ wi-brain-scope-inheritance). ``brain scopes`` prints the tree itself."""
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
-from .. import inherit, scopes, status
-from .scopes import here as project_here
+from .. import config, inherit, paths, projects, scopes, status
 
 ORDER = 196   # its place in brain --help's list of commands (brain.commands), after brain scopes
 USAGE_ORDER = 226   # its usage lines' place in brain --help's epilog
@@ -45,9 +45,25 @@ def _leaf(text: str) -> bool:
     return inherit.key_of(text) is not None and "*" not in text
 
 
-def _project_at(at: Path) -> str:
-    """The registered project that holds the folder ``at``, the deepest; '' for none."""
-    return next((name for d in (at, *at.parents) if (name := project_here(d))), "")
+def _checkout(at: Path) -> Path:
+    """The folder at or above ``at`` that holds a brain's files, ``at`` itself when none does: a folder inside a brain,
+    or inside a worktree of it, is read as its top is."""
+    return next((d for d in (at, *at.parents) if (d / projects.REGISTRY).is_file()
+                 or (d / config.FILE).is_file() and (d / "notes" / "graph" / "schema.yaml").is_file()), at)
+
+
+def _project_at(at: Path, src: inherit.Source) -> str:
+    """The project of ``src``'s own registry whose root or production checkout holds the folder ``at``, the deepest, as
+    the usage guard places it; a linked worktree is read as the same folder of its main checkout; '' for none."""
+    held = [(projects._norm(Path(r).resolve()), p.name) for p in projects.guarded(src.base)
+            for r in (p.root, *p.production) if p.name in src.tree.nodes]
+
+    def holds(folder: Path) -> str:
+        above = [projects._norm(d) for d in (folder, *folder.parents)]
+        return next((name for d in above for root, name in held if root == d), "")
+    top = None if (found := holds(at)) else paths.worktree_top(at)
+    main = paths.main_checkout(top) if top is not None else None
+    return found if main is None else holds(main.resolve() / at.relative_to(top))
 
 
 def _asked(text: str, src: inherit.Source, scope: str) -> list[str]:
@@ -59,8 +75,10 @@ def _asked(text: str, src: inherit.Source, scope: str) -> list[str]:
 
 def cmd_scope(args, root: Path) -> int:
     at = Path(args.at).expanduser().resolve() if args.at else root
-    src = inherit.source(at)
-    here = _project_at(at)
+    src = inherit.source(_checkout(at))
+    here = _project_at(at, src)
+    if not here and not args.scope:
+        print(f"brain: note: no registered project holds {at}: the values are {scopes.GLOBAL}'s", file=sys.stderr)
     try:
         nid = scopes.resolve(src.tree, args.scope, here) if args.scope else here or scopes.GLOBAL
     except scopes.ScopeError as exc:
