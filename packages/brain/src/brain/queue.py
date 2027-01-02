@@ -108,7 +108,8 @@ from . import (acks, actions, chain, config, decisions, forecast, gates, graph, 
 
 KINDS = decisions.KINDS
 DAYS = 7
-OPEN = {"WorkItem": {"todo", "doing", "blocked"}, "Milestone": {"pending"}, "Spec": {"proposed", "active"}}
+OPEN = {"WorkItem": {"todo", "doing", "blocked"}, "Milestone": {"pending"}, "Spec": {"proposed", "active"},
+        "Idea": {"open", "active"}}
 ITEM_TYPES = ("WorkItem", "Milestone")
 OUTSIDE = "(other folders)"
 # The queue document's v (brain queue --json, schemas/queue.schema.json; wi-brain-queue-json-contract): a program reads
@@ -120,6 +121,7 @@ V = 1
 OWNER_ONLY = permissions.NEVER
 _PERMISSION_RE = re.compile(r"(?i)\bpermissions?\b|\ballow(?:ed)? rules?\b|\bapprov|\bgrant|\bgo-ahead\b|\brestart")
 _PROPS = ("open", "owner", "external_blocker", "needs", "external_note")
+_IDEA_PROPS = ("open",)   # an idea asks only its written question; without one it waits for the triage (brain.ideas)
 _WORKTREE_RE = re.compile(r"[\\/]worktrees[\\/]([^\\/]+)")
 _APPLY_RE = re.compile(r"^\s*(?:brain|(?:\.[\\/])?install\.ps1)(?:\s|$)", re.I)  # what the owner's Apply runs
 
@@ -353,7 +355,8 @@ def _prop_entries(g: Graph, kinds, today: date, owner: Owner) -> list[dict]:
         if not g.is_open(nid):
             continue
         props = n.get("props") or {}
-        for prop in _PROPS:
+        filed = props.get("created") if n.get("type") == "Idea" else ""   # brain idea add's day
+        for prop in _IDEA_PROPS if n.get("type") == "Idea" else _PROPS:
             value = " ".join(str(props.get(prop) or "").split())
             kind = _prop_kind(prop, value, owner, cats) if value else ""
             if kind not in kinds:
@@ -365,7 +368,7 @@ def _prop_entries(g: Graph, kinds, today: date, owner: Owner) -> list[dict]:
             if prop == "owner":
                 how = f"do it, then the model closes it: brain item close {nid}"
             attached = [nid, *g.by_spec.get(nid, ())]  # a spec's open question waits on the items it specifies
-            out.append(_entry(kind, f"prop:{prop}", f"{nid}:{prop}", text, since=_date_in(value, props.get("idea")),
+            out.append(_entry(kind, f"prop:{prop}", f"{nid}:{prop}", text, since=_date_in(value, props.get("idea"), filed),
                               today=today, g=g, attached=attached, item=nid, category=category if kind == "action"
                               else "", how=how))
     return out

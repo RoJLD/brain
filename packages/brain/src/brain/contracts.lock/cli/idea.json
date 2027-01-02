@@ -1,0 +1,49 @@
+{
+ "idea": [],
+ "idea add": [
+  "--by",
+  "--feature",
+  "--from",
+  "--module",
+  "--outcome",
+  "--project",
+  "--prop",
+  "--scope",
+  "--slug",
+  "--source",
+  "--theme",
+  "--words",
+  "--write",
+  "<title>"
+ ],
+ "idea defer": [
+  "--by",
+  "--project",
+  "--since",
+  "--thaw-when",
+  "--until",
+  "--why",
+  "<id>"
+ ],
+ "idea drop": [
+  "--by",
+  "--project",
+  "--why",
+  "<id>"
+ ],
+ "idea merge": [
+  "--dependents",
+  "--into",
+  "--project",
+  "<id>"
+ ],
+ "idea promote": [
+  "--back",
+  "--dependents",
+  "--new",
+  "--project",
+  "--title",
+  "--to",
+  "<id>"
+ ]
+}

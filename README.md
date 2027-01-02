@@ -73,7 +73,7 @@ store of its own linked by `<project>:<id>` references). The catalogue holds the
 | `decisions` (v2) | ADR, Assumption | generated (the ADR log); the premises written (`rests_on`, `revisit_when`, `affects`: `brain decision premise`, `packages/brain/docs/premises.md`) |
 | `records` | DDR, Session, Action | generated (`brain sync`, records/) |
 | `lessons` | Lesson | written |
-| `ideas` (v2) | Idea | written; `overlaps` generated |
+| `ideas` (v2) | Idea | written (`brain idea`; the page by `brain sync`, `packages/brain/docs/ideas.md`); `overlaps` generated |
 | `research` | Hypothesis (L0, L1, L2), Experiment, Run, Verdict, SDR, Paper | written, stubs by `sync` |
 | `data` | Source, Dataset, Adapter, Transform | written |
 | `code` | Repo, CodeRef | written |

@@ -63,6 +63,8 @@ INNER = 41                     # the marker size of the driver's own merge-file 
 # side's props where both changed one. One chain per lifecycle; statuses of one rank, or of no common chain, conflict.
 STATUS_ORDER = ({"todo": 0, "doing": 1, "blocked": 1, "done": 2},   # a WorkItem
                 {"pending": 0, "reached": 1})                         # a Milestone
+# An Idea's own: its words (active, superseded) are other types' too, whose order is not this one.
+IDEA_ORDER = ({"open": 0, "active": 1, "deferred": 1, "promoted": 2, "superseded": 2, "dropped": 2},)
 
 # The .gitattributes lines brain init writes (templates/generic/gitattributes) and brain merge-driver install checks.
 ATTRIBUTES = """\
@@ -612,11 +614,14 @@ def _load_entry(text: str) -> dict | None:
 def status_winner(b: dict, o: dict, t: dict) -> str:
     """``ours`` or ``theirs`` when both sides moved a node's status and one is later in :data:`STATUS_ORDER` (done
     over doing over todo, reached over pending), else ''. Two statuses of one rank (doing and blocked), or of no
-    chain in common (done and dropped), have no order: the key stays a conflict."""
+    chain in common (done and dropped), have no order: the key stays a conflict. An Idea has an order of its own
+    (:data:`IDEA_ORDER`), kept to the ideas."""
     bs, os_, ts = b.get("status"), o.get("status"), t.get("status")
     if os_ == ts or os_ == bs or ts == bs or not isinstance(os_, str) or not isinstance(ts, str):
         return ""
-    for chain in STATUS_ORDER:
+    if o.get("type") != t.get("type"):
+        return ""
+    for chain in IDEA_ORDER if o.get("type") == "Idea" else STATUS_ORDER:
         if os_ in chain and ts in chain and chain[os_] != chain[ts]:
             return "ours" if chain[os_] > chain[ts] else "theirs"
     return ""

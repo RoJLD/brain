@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brain/schemas/ideas.schema.json",
+  "title": "The ideas document, one project's ideas",
+  "description": "What brain ideas --json prints (brain.ideas.as_json; docs/ideas.md): the ideas that match the command's filters, by status then id, and the count of all of them by status. Read tolerantly: a key this schema does not name is allowed at every level and a reader ignores it; an additive key keeps v; a rename, a removal or a retype bumps v.",
+  "type": "object",
+  "required": [
+    "v",
+    "project",
+    "today",
+    "counts",
+    "ideas"
+  ],
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "The ideas document's version (brain.ideas.V)."
+    },
+    "project": {
+      "type": "string",
+      "description": "The project read."
+    },
+    "today": {
+      "type": "string",
+      "description": "The day due was judged on, YYYY-MM-DD."
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "description": "Every idea of the project by status, whatever the filters."
+    },
+    "ideas": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/idea"
+      },
+      "description": "The ideas that match, by status then id."
+    }
+  },
+  "$defs": {
+    "idea": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "status",
+        "project",
+        "idea",
+        "by",
+        "became",
+        "props"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The node's id."
+        },
+        "title": {
+          "type": "string",
+          "description": "What it is, in a few words."
+        },
+        "status": {
+          "type": "string",
+          "description": "open, active, deferred, promoted, superseded, validated or dropped; any other word is the store's own, shown as written."
+        },
+        "project": {
+          "type": "string",
+          "description": "The project the idea is for: its props.scope, else the project read."
+        },
+        "idea": {
+          "type": "string",
+          "description": "The words as they were said; '' when the node holds none."
+        },
+        "by": {
+          "type": "string",
+          "description": "Who said them."
+        },
+        "source": {
+          "type": "string",
+          "description": "Where they came from, kind[:ref] (chat, session, note, lesson, watch, item...); an unknown kind is kept."
+        },
+        "created": {
+          "type": "string",
+          "description": "The day it was said or filed, YYYY-MM-DD; '' when unknown."
+        },
+        "theme": {
+          "type": "string",
+          "description": "Its theme."
+        },
+        "module": {
+          "type": "string",
+          "description": "The module it bears on."
+        },
+        "feature": {
+          "type": "string",
+          "description": "The feature it bears on."
+        },
+        "outcome": {
+          "type": "string",
+          "description": "The outcome it serves."
+        },
+        "open": {
+          "type": "string",
+          "description": "Its open question, also in the decision queue; '' without one."
+        },
+        "became": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What it became or was folded into: the ids its promoted_to edges name."
+        },
+        "deferred": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Why it is put away: since, by, why, thaw_when, review_by; {} unless its status is deferred."
+        },
+        "dropped": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Why it was given up: at, by, why; {} unless its status is dropped."
+        },
+        "due": {
+          "type": "boolean",
+          "description": "A put-away idea to look at again: its day came, or the node it waited for is done."
+        },
+        "props": {
+          "type": "object",
+          "description": "The node's props in full, the store's own data."
+        }
+      }
+    }
+  }
+}

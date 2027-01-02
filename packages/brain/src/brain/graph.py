@@ -10,6 +10,7 @@ target node would change.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import io
 import json
 import os
@@ -308,7 +309,25 @@ def _write_checked(path: Path, text: str, expect: list, nl: str = "\n") -> None:
     if got != expect:
         raise GraphError(f"{path}: the edit would change more than the target node; nothing written")
     from . import notes
+    log = _WRITTEN.get()
+    old = path.read_bytes() if log is not None and path.is_file() else None
     notes.write(path, text, nl)
+    if log is not None:
+        log.append((path, old, text.replace("\n", nl).encode("utf-8")))
+
+
+# What the writers of this context wrote, in order, while :func:`recorded` runs: (file, its bytes before, those written).
+_WRITTEN: contextvars.ContextVar[list | None] = contextvars.ContextVar("written", default=None)
+
+
+@contextlib.contextmanager
+def recorded():
+    """The list of the block's writes to node and edge files, for a command that undoes its own (brain.ideas.whole)."""
+    token = _WRITTEN.set([])
+    try:
+        yield _WRITTEN.get()
+    finally:
+        _WRITTEN.reset(token)
 
 
 def _statuses(store: Path, node_type: str) -> set[str]:
@@ -332,7 +351,7 @@ LAYERS = ("nodes", "edges")
 # says so: the writers route to them once the store holds one (brain graph split makes them, brain.graphsplit).
 WORK_NODES = "nodes/work.yaml"
 WORK_EDGES = "edges/work.yaml"
-OWN_TYPES = ("WorkItem", "Spec", "Milestone")
+OWN_TYPES = ("WorkItem", "Spec", "Milestone", "Idea")
 OWN_ID_MAX = 120
 _OWN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _WINDOWS_NAMES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
