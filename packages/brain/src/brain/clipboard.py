@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 
-WAIT_S = 5.0
+WAIT_S = 20.0   # PowerShell alone took 1.7 to 5 s to start on a busy machine; the cockpit copies in a worker
 # the text read as UTF-8 whatever the console's code page; an empty line at its end is not added
 _POWERSHELL = ("[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); "
                "Set-Clipboard -Value ([Console]::In.ReadToEnd())")

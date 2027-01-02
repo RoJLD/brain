@@ -12,12 +12,13 @@ import string
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
 
-from brain import (clipboard, cockpit, cockpitthemes, cockpitwords, commandblocks, detail, icons, paths, projects, queue,
-                   resources_view, runstream, secretscan, terminals)
+from brain import (clipboard, cockpit, cockpitthemes, cockpitwords, commandblocks, detail, icons, paths, projects, ptyrun,
+                   queue, resources_view, runstream, secretscan, terminals)
 
 SRC = Path(cockpit.__file__).parent
 
@@ -145,6 +146,29 @@ def test_a_command_with_its_own_terminal_is_logged_without_its_output(home, tmp_
     assert [r["output"] for r in res] == [detail.TTY_NOTE, "captured"]
     (log,) = paths.ledger_dir().glob("cockpit-*.jsonl")
     assert detail.TTY_NOTE in log.read_text(encoding="utf-8")
+
+
+def test_the_windows_terminal_reads_to_the_end_and_lets_its_sockets_go(monkeypatch):
+    """pywinpty sends a marker for an empty read: neither the end of the output nor something to draw."""
+    steps, reads = [], ["a", "", "b0011Ignore", "0011Ignore", "c"]
+
+    def read(size):
+        if not reads:
+            raise EOFError
+        return reads.pop(0)
+
+    def sock(name):
+        return types.SimpleNamespace(close=lambda: steps.append(name))
+
+    proc = types.SimpleNamespace(read=read, close=lambda force: steps.append("close"), fileobj=sock("file"),
+                                 _server=sock("server"))
+    spawn = types.SimpleNamespace(spawn=lambda *a, **k: steps.append("spawn") or proc)
+    monkeypatch.setitem(sys.modules, "winpty", types.SimpleNamespace(PtyProcess=spawn))
+    monkeypatch.setattr(ptyrun, "_take_ctrl_c", lambda: steps.append("ctrl+c"))
+    pty = ptyrun.Windows(["x"], None, {}, 24, 80)
+    assert list(iter(pty.read, b"")) == [b"a", b"b", b"c"]
+    pty.close()
+    assert steps == ["ctrl+c", "spawn", "close", "file", "server"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a pty: the Windows side needs pywinpty and a console")

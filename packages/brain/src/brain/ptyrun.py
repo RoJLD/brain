@@ -85,16 +85,31 @@ class Posix:
         os.close(self.fd)
 
 
+# what pywinpty's own thread sends for a read that found nothing: no output, and not the end either
+_NOTHING = "0011Ignore"
+
+
+def _take_ctrl_c() -> None:
+    """A process started with Ctrl+C ignored (by a shell in the background, say) hands that on to its children, and
+    Ctrl+C typed in the terminal would do nothing: give it back before the command starts."""
+    import ctypes
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
+
+
 class Windows:
     """pywinpty's ConPTY."""
 
     def __init__(self, argv: list[str], cwd, env, rows: int, columns: int) -> None:
         import winpty
+        _take_ctrl_c()
         self.proc = winpty.PtyProcess.spawn(argv, cwd=cwd, env=env, dimensions=(rows, columns))
 
     def read(self) -> bytes:
+        """The next output; b"" at the end only: an empty read on the way would stop the reader, and lose the rest."""
         try:
-            return self.proc.read(65536).encode()
+            while True:
+                if text := self.proc.read(65536).replace(_NOTHING, ""):
+                    return text.encode()
         except (EOFError, OSError):
             return b""
 
@@ -111,7 +126,12 @@ class Windows:
         proctree._taskkill(self.proc.pid)
 
     def close(self) -> None:
-        self.proc.close(force=True)
+        try:
+            self.proc.close(force=True)
+        finally:   # once the command has ended, pywinpty's close() does nothing and leaves its sockets open
+            for name in ("fileobj", "_server"):
+                if (sock := getattr(self.proc, name, None)) is not None:
+                    sock.close()
 
 
 class PtyRun(runstream.Run):
