@@ -11,15 +11,18 @@ namespace of its own (:data:`NAMESPACE`), so that no signed message is ever a re
 the command refuses ``--pr`` without a note: the line names what was written of the review.
 
 **Read** by the gate when it holds no stamp of its own for the head (:class:`Proofs`). The stream is fetched first: one
-that cannot be read blocks, as an unread commit status does, and so does a machine's branch that no longer holds what
-this machine last read of it (:func:`_kept`). Only the lines of this repo and this exact head are judged, in the order
-each machine wrote them:
+that cannot be read blocks, as an unread commit status does, and so does a machine's branch that no longer holds every
+line this machine has read of it (:func:`_kept`). Only the lines of this repo and this exact head are judged:
 
 - signed by the key config.json declares for its branch's machine, of version 1, well formed, dated :data:`AHEAD` ahead
-  of this clock at most: it counts, and stands in the place of that machine's earlier ones;
-- signed so, but dated further ahead, malformed, or of a later version: it may leave findings open, so the gate blocks
-  until that machine writes another (a stamp again);
+  of this clock at most: it counts;
+- signed so, but dated further ahead, malformed, or of a later version: it may leave findings open, so it blocks;
 - not signed so: it is said, and decides nothing but this: no review is carried past it from a first parent.
+
+Of one machine, a line gives way to a later one only when that one counts, stands after it in the file and is dated
+after it (:func:`_standing`): the order of the file alone is not the order of writing (two stores of one machine merge
+theirs, brain.stream.push), nor is the date (a clock set back). Of those that stand, the one that leaves the most open
+decides. A line written twice is its first copy.
 
 Between machines the newest line decides; those within :data:`AHEAD` of it are as new, two clocks being what they are,
 and the one that leaves the most open decides. The commit status ``brain/review`` is still posted, for a person to read:
@@ -31,7 +34,7 @@ is true: that stays the word of the session that wrote it.
 ``login``, the default, changes nothing: the gate reads the commit status (brain.review.status_review), no line is
 written and no key is used. Any other value is read as ``signed``, never as the weaker one, and so is a config.json that
 cannot be read. When ``$BRAIN_CONFIG`` names another file than the brain's own, and the brain's own says ``signed``, its
-word and its keys hold (:func:`governing`).
+word, its keys, its stream and its ``merge.repos.<owner/name>.review_exempt`` hold (:func:`governing`).
 """
 
 from __future__ import annotations
@@ -165,16 +168,30 @@ def send(cfg: config.Config, slug: str, head: str, stamp: dict, now: datetime | 
     return me
 
 
+def _raw(st: stream.Store, ref: str) -> list[str]:
+    """The lines of the reviews at the tip of ``ref``, as written; [] when it holds none."""
+    out: list[str] = []
+    for path, blob in stream.blobs(st, ref, f"{stream.TOP}/{KIND}/"):
+        if blob is None:
+            raise stream.StreamError(f"{path} at {ref}")
+        out += filter(str.strip, blob.decode("utf-8", "replace").split("\n"))
+    return out
+
+
 def _kept(st: stream.Store, keys: dict) -> str:
     """Why a machine's branch cannot be trusted to hold every line this machine has read, '' when it does: a branch
-    only grows (brain.stream never forces a push), so one that went back may miss a review. The tips read are noted."""
+    only grows, and keeps every line (brain.stream never forces a push, and merges by union), so one that went back, or
+    whose newer commit lacks a line, may miss a review. The tips read are noted."""
     for m in sorted(set(keys) - {st.machine}):
-        now, before = stream.tip(st, st.mirror(m)), stream.tip(st, f"{SEEN}/{m}")
-        if before and (not now or stream.git(st.repo, "merge-base", "--is-ancestor", before, now).returncode != 0):
-            return (f"the stream's branch of {m} no longer holds what was read of it here ({before[:12]}): brain msg "
-                    f"push on {m} puts it back")
+        mirror, seen = st.mirror(m), f"{SEEN}/{m}"
+        now, before = stream.tip(st, mirror), stream.tip(st, seen)
+        if before and before != now:
+            grown = now and stream.git(st.repo, "merge-base", "--is-ancestor", before, now).returncode == 0
+            if not grown or set(_raw(st, seen)) - set(_raw(st, mirror)):
+                return (f"the stream's branch of {m} no longer holds what was read of it here ({before[:12]}): brain "
+                        f"msg push on {m} puts it back")
         if now and now != before:
-            stream.git(st.repo, "update-ref", f"{SEEN}/{m}", now)
+            stream.git(st.repo, "update-ref", seen, now)
     return ""
 
 
@@ -183,16 +200,23 @@ def _lines(st: stream.Store) -> list[tuple[str, dict | str]]:
     each machine wrote them; those of a later version too, which brain.stream.records leaves out."""
     out: list[tuple[str, dict | str]] = []
     for m in stream.machines(st):
-        ref = st.branch if m == st.machine and stream.tip(st) else st.mirror(m)
-        for path, blob in stream.blobs(st, ref, f"{stream.TOP}/{KIND}/"):
-            if blob is None:
-                raise stream.StreamError(f"{path} of {m}'s branch")
-            for raw in filter(str.strip, blob.decode("utf-8", "replace").split("\n")):
-                try:
-                    rec = json.loads(raw)
-                except (ValueError, RecursionError):
-                    rec = raw
-                out.append((m, rec if isinstance(rec, dict) else raw))
+        for raw in _raw(st, st.branch if m == st.machine and stream.tip(st) else st.mirror(m)):
+            try:
+                rec = json.loads(raw)
+            except (ValueError, RecursionError):
+                rec = raw
+            out.append((m, rec if isinstance(rec, dict) else raw))
+    return out
+
+
+def _standing(lines: list[tuple[str, str, dict]]) -> list[tuple[str, str, dict]]:
+    """Of one machine's lines (state, why, line) in the file's order, those no later one replaces: a line that counts,
+    after it in the file and dated after it. A line whose date cannot be read is replaced by none."""
+    out = []
+    for i, (state, why, rec) in enumerate(lines):
+        at = _when(rec.get("at"))
+        if at is None or not any(s == "counts" and _when(r["at"]) > at for s, _, r in lines[i + 1:]):
+            out.append((state, why, rec))
     return out
 
 
@@ -252,7 +276,7 @@ class Proofs:
         self._read()
         if self._unread:
             return None, self._unread, True
-        last: dict[str, tuple[str, str, dict]] = {}   # each machine's last line that it signed, or may have
+        signed_by: dict[str, dict[bytes, tuple[str, str, dict]]] = {}   # of each machine, by what its signature covers
         ignored: list[str] = []
         for m, rec in self._all or []:
             if not self._names(rec, head):
@@ -261,25 +285,29 @@ class Proofs:
             if state == "nothing":
                 ignored.append(f"{m}'s line counts for nothing: {why}")
             else:
-                last[m] = (state, why, rec)
+                signed_by.setdefault(m, {}).setdefault(msg.payload(rec), (state, why, rec))   # a copy is the first
         said = "".join(f"; {x}" for x in dict.fromkeys(ignored[-2:]))
-        doubts = [f"{m}'s last line may leave findings open: {why} (stamp again on {m})"
-                  for m, (state, why, _) in last.items() if state == "doubt"]
+        standing = {m: _standing(list(lines.values())) for m, lines in signed_by.items()}
+        doubts = [f"{m}'s line may leave findings open: {why} (stamp again on {m}, dated after it, or push a new head)"
+                  for m, lines in standing.items() for state, why, _ in lines if state == "doubt"]
         if doubts:
-            return None, "; ".join(doubts) + said, True
-        if not last:
+            return None, "; ".join(doubts[-2:]) + said, True
+        if not standing:
             return None, ("no signed review names this head (merge.review_proof: signed; brain review stamp HEAD "
                           f"--note FILE --pr N, on the machine that reviewed it){said}"), bool(ignored)
-        m, rec = self._newest({m: rec for m, (_, _, rec) in last.items()})
+        m, rec = self._decides({m: [rec for _, _, rec in lines] for m, lines in standing.items()})
         return ({"head": head, **{k: rec[k] for k in COUNTS}, "open": _open(rec), "by": m, "pr": rec["pr"],
                  "note_sha256": rec["note"]}, f"signed by {m}, note {rec['note'][:12]}{said}", False)
 
     @staticmethod
-    def _newest(last: dict[str, dict]) -> tuple[str, dict]:
-        """Which machine's line decides: the newest; among those as new as two clocks can tell, the most left open."""
-        newest = max(_when(r["at"]) for r in last.values())
-        near = [(m, r) for m, r in last.items() if _when(r["at"]) >= newest - AHEAD]
-        return max(near, key=lambda x: (_open(x[1]), _when(x[1]["at"]), x[0]))
+    def _decides(standing: dict[str, list[dict]]) -> tuple[str, dict]:
+        """(the machine, the line) that decides: of each machine, the line that leaves the most open, as new as its
+        newest; then the newest machine, and among those as new as two clocks can tell, the most left open."""
+        each = {m: (max(_when(r["at"]) for r in lines), max(lines, key=_open)) for m, lines in standing.items()}
+        newest = max(at for at, _ in each.values())
+        near = [(_open(r), at, m) for m, (at, r) in each.items() if at >= newest - AHEAD]
+        m = max(near)[2]
+        return m, each[m][1]
 
 
 def refusal(cfg: config.Config | None, pr: str, note: str, github: bool) -> str:

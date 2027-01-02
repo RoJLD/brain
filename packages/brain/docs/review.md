@@ -145,23 +145,24 @@ Under `signed`, `brain review stamp HEAD --note FILE --pr N` also writes that li
 `--note` the command refuses, and writes nothing. The line holds the counts and the note's sha256, never the note. When
 it cannot be signed or sent, the command says why and exits 1: the local stamp stays, and this machine's gate reads it.
 
-The gate fetches the stream and reads the lines that name this repo and this head. Of each machine, the last line it
-signed stands for it, whatever its clock says. Then:
+The gate fetches the stream and reads the lines that name this repo and this head. Of one machine, a stamp replaces an
+earlier one when it stands after it in the file and is dated after it. When the two orders disagree (a clock set back, two
+stores of one machine merged), both stand, and the one that leaves the most findings open decides. Then:
 
-- a last line dated more than 5 minutes ahead, malformed, or of a later version may leave findings open: the gate blocks
-  and names it. Stamp again on that machine, and the new line takes its place;
+- a line dated more than 5 minutes ahead, malformed, or of a later version may leave findings open: the gate blocks and
+  names it, until that machine stamps again, dated after it. Or push a new head;
 - between two machines, the newest line decides. When they are 5 minutes apart or less, two clocks cannot tell which
   came first: the one that leaves the most findings open decides;
 - a line unsigned, or signed by another key than the one `coordination.stream.keys` declares for its branch's machine,
   counts for nothing. The gate says so, and carries no first parent's review past it;
 - a head no line names blocks, unless it only merges the base into a head one names
   ([merge-driver.md](merge-driver.md));
-- a stream that cannot be read blocks. So does a machine's branch that no longer holds what this machine last read of it:
-  `brain msg push` on that machine puts it back. A branch started again on purpose: forget the earlier reading here with
+- a stream that cannot be read blocks. So does a machine's branch that no longer holds every line this machine has read of
+  it: `brain msg push` on that machine puts it back. A branch started again on purpose: forget the earlier reading here with
   `git --git-dir ~/.brain/stream/<key>/repo.git update-ref -d refs/brain-review-seen/<machine>`.
 
-When `BRAIN_CONFIG` names another file than the brain's own `config.json` and the brain's own says `signed`, its word and
-its keys hold.
+When `BRAIN_CONFIG` names another file than the brain's own `config.json` and the brain's own says `signed`, its word,
+its keys, its stream and its `merge.repos.<owner/name>.review_exempt` hold.
 
 The signature says which machine recorded the review, on which head and with which note. It does not say that the note is
 true: compare the digest with the note when in doubt (`sha256sum review.md`).

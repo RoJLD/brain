@@ -214,6 +214,13 @@ def test_another_config_named_by_the_environment_does_not_weaken_the_brains_own(
     for data in ({"v": 1}, {**theirs, "merge": {}}, theirs):
         other.write_text(json.dumps(data), encoding="utf-8")
         assert not fleet.gate("gamma")[0] and fleet.read == []
+    exempt = {**theirs, "merge": {"repos": {SLUG: {"review_exempt": ["*.txt"]}}}}
+    other.write_text(json.dumps(exempt), encoding="utf-8")
+    assert mergeready.review_exempt(SLUG, fleet.cfg(), {"a.txt"}) == ""
+    fleet.config["merge"]["repos"] = exempt["merge"]["repos"]   # the brain's own says it too
+    fleet.save()
+    assert mergeready.review_exempt(SLUG, fleet.cfg(), {"a.txt"}).startswith("n/a: 1 file(s)")
+    other.write_text(json.dumps(theirs), encoding="utf-8")
     fleet.config["merge"] = {}   # the brain's own says login: the file named says the rest
     fleet.save()
     assert fleet.gate("gamma")[0] and fleet.read == []
@@ -259,9 +266,9 @@ def test_a_review_of_another_head_or_repo_says_nothing_of_this_one(fleet, more):
 
 
 @pytest.mark.parametrize("more", [{"findings": True}, {"findings": "2"}, {"fixed": 3}, {"contested": -1}, {"note": ""},
-                                  {"note": "x" * 64}, {"at": "yesterday"}, {"pr": 7}, {"kind": "allow"},
+                                  {"note": "x" * 64}, {"pr": 7}, {"kind": "allow"},
                                   {"fixed": None}])
-def test_a_malformed_line_counts_for_nothing_and_stops_no_other(fleet, more):
+def test_a_malformed_line_blocks_until_the_machine_stamps_again(fleet, more):
     fleet.write("alpha", line(fleet, **more), signer="alpha")
     ok, why = fleet.gate("beta")
     assert not ok and "malformed" in why
@@ -269,7 +276,7 @@ def test_a_malformed_line_counts_for_nothing_and_stops_no_other(fleet, more):
     assert fleet.gate("beta")[0]
 
 
-def test_a_line_of_a_later_version_counts_for_nothing_and_an_unknown_key_changes_nothing(fleet):
+def test_a_line_of_a_later_version_blocks_and_an_unknown_key_changes_nothing(fleet):
     fleet.write("alpha", line(fleet, v=2), signer="alpha")
     assert not fleet.gate("beta")[0]
     fleet.write("alpha", line(fleet, lens="security"), signer="alpha")
@@ -295,13 +302,85 @@ def test_a_clean_review_by_a_fast_clock_does_not_beat_a_later_one_with_findings_
     assert fleet.gate("gamma") == (False, "2 finding(s) left open")
 
 
-def test_a_machines_last_line_stands_for_it_whatever_its_clock_says(fleet):
+def test_a_line_gives_way_only_to_one_after_it_in_the_file_and_dated_after_it(fleet):
     now = datetime.now(timezone.utc)
     fleet.write("alpha", line(fleet, at=now), signer="alpha")
     fleet.write("alpha", line(fleet, at=now - timedelta(hours=1), fixed=0), signer="alpha")   # its clock set back
     assert fleet.gate("beta") == (False, "2 finding(s) left open")
     fleet.write("alpha", line(fleet, at=now - timedelta(minutes=30)), signer="alpha")
     assert fleet.gate("beta")[0]
+
+
+def test_a_line_whose_date_cannot_be_read_gives_way_to_none(fleet):
+    fleet.write("alpha", line(fleet, at="yesterday"), signer="alpha")
+    fleet.write("alpha", line(fleet), signer="alpha")
+    ok, why = fleet.gate("beta")
+    assert not ok and "malformed" in why and "push a new head" in why
+
+
+def test_a_machine_whose_orders_disagree_is_as_new_as_its_newest_line(fleet):
+    now = datetime.now(timezone.utc)
+    fleet.key("gamma")
+    fleet.write("alpha", line(fleet, at=now), signer="alpha")
+    fleet.write("alpha", line(fleet, at=now - timedelta(hours=1), fixed=0), signer="alpha")
+    fleet.write("beta", line(fleet, "beta", at=now - timedelta(minutes=20)), signer="beta")
+    assert fleet.gate("gamma") == (False, "2 finding(s) left open")
+
+
+def test_two_stores_of_one_machine_merged_keep_the_later_review_with_findings_open(fleet):
+    """brain.stream.push merges the remote's lines after the local ones: the older clean line ends last."""
+    fleet.stamp("alpha")   # one store: clean, pushed
+    with fleet.on("alpha") as home:
+        (home / "stream").rename(home / "stream-one")
+        real = stream._seed
+        fleet.mp.setattr(stream, "_seed", lambda st: None)   # a second store that could not read the remote's branch
+        assert cli.main(["review", "stamp", "HEAD", "--pr", "7", "--repo", str(fleet.repo), "--note", str(fleet.note),
+                         "--findings", "2", "--fixed", "1"]) == 0
+        fleet.mp.setattr(stream, "_seed", real)
+    assert [r["fixed"] for r in fleet.lines("alpha")] == [1, 2]
+    assert fleet.gate("beta") == (False, "1 finding(s) left open")
+
+
+def _rewritten(fleet, name, change):
+    """A commit on top of ``name``'s branch on the remote, by hand and with no key: its review file changed."""
+    branch, path = f"refs/heads/machines/{name}", "streams/review/stamp.jsonl"
+    work = fleet.tmp / f"by-hand-{len(list(fleet.tmp.glob('by-hand-*')))}"
+    subprocess.run(["git", "clone", "-q", "-b", f"machines/{name}", str(fleet.remote), str(work)], check=True)
+    lines = (work / path).read_text(encoding="utf-8").splitlines()
+    (work / path).write_text("".join(f"{x}\n" for x in change(lines)), encoding="utf-8", newline="\n")
+    run_git(work, "-c", "user.name=Ada", "-c", "user.email=ada@example.org", "commit", "-qam", "by hand")
+    run_git(work, "push", "-q", "origin", f"HEAD:{branch}")
+
+
+def test_an_older_line_copied_last_changes_nothing(fleet):
+    fleet.write("alpha", line(fleet), signer="alpha")
+    fleet.write("alpha", line(fleet, fixed=0), signer="alpha")
+    _rewritten(fleet, "alpha", lambda lines: [*lines, lines[0]])
+    assert fleet.gate("beta") == (False, "2 finding(s) left open")
+
+
+@pytest.mark.parametrize("copy", [lambda first: first, lambda first: json.dumps(dict(reversed(json.loads(first).items())))])
+def test_a_copy_of_an_older_line_does_not_bring_it_back_past_a_line_by_a_clock_set_back(fleet, copy):
+    now = datetime.now(timezone.utc)
+    fleet.write("alpha", line(fleet, at=now), signer="alpha")
+    fleet.write("alpha", line(fleet, at=now - timedelta(hours=1), fixed=0), signer="alpha")
+    _rewritten(fleet, "alpha", lambda lines: [*lines, copy(lines[0])])
+    assert fleet.gate("beta") == (False, "2 finding(s) left open")
+
+
+def test_a_newer_commit_that_drops_a_line_already_read_blocks(fleet):
+    fleet.write("alpha", line(fleet), signer="alpha")
+    fleet.write("alpha", line(fleet, fixed=0), signer="alpha")
+    assert fleet.gate("beta") == (False, "2 finding(s) left open")
+    _rewritten(fleet, "alpha", lambda lines: lines[:1])
+    for _ in range(2):
+        ok, why = fleet.gate("beta")
+        assert not ok and "branch of alpha no longer holds what was read of it here" in why
+    with fleet.on("alpha"):
+        st = stream.open_store(fleet.root, fleet.config)
+        stream.append(st, "beat", "s", {"v": 1, "seat": "alpha/s"})
+        assert stream.push(st).pushed   # the union of both sides: the line is back
+    assert fleet.gate("beta") == (False, "2 finding(s) left open")
 
 
 @pytest.mark.parametrize("more, why", [({"ahead": 60}, "ahead of this machine's clock"), ({"v": 2}, "of version 2"),
@@ -315,8 +394,8 @@ def test_a_signed_line_that_cannot_be_counted_blocks_past_an_earlier_clean_one(f
     fleet.write("beta", line(fleet, "beta", at=at, fixed=0, **more), signer="beta")
     ok, said = fleet.gate("gamma")
     assert not ok and why in said and "stamp again on beta" in said
-    fleet.write("beta", line(fleet, "beta"), signer="beta")   # stamped again there
-    assert fleet.gate("gamma")[0]
+    fleet.write("beta", line(fleet, "beta"), signer="beta")   # stamped again there: dated after it, or it stands
+    assert fleet.gate("gamma")[0] is ("ahead" not in why)
 
 
 def test_a_line_no_declared_key_signed_hides_no_review_and_is_said(fleet):

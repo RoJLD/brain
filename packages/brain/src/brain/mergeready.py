@@ -317,7 +317,7 @@ def review_exempt(slug: str, cfg: config.Config, files) -> str:
     """Why the PR of ``files`` needs no review stamp: every file matches a glob of config.json
     ``merge.repos.<slug>.review_exempt`` (records, docs, views: the review-every-pr rule asks code PRs only); '' when
     it needs one (no glob, no file, or a file no glob covers: a code PR, fail closed)."""
-    globs = repo_settings(slug, cfg).get("review_exempt")
+    globs = repo_settings(slug, reviewproof.governing(cfg)).get("review_exempt")   # as the review it spares
     globs = [x for x in globs if isinstance(x, str) and x] if isinstance(globs, list) else []
     files = sorted(files)
     if not globs or not files:
