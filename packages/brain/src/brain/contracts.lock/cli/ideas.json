@@ -1,0 +1,9 @@
+{
+ "ideas": [
+  "--json",
+  "--project",
+  "--prop",
+  "--status",
+  "--write"
+ ]
+}

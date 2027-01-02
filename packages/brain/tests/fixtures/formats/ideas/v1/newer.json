@@ -1,0 +1,7 @@
+{"v": 1, "project": "lab", "today": "2030-01-02", "counts": {"deferred": 1, "asleep": 1}, "mood": "calm", "ideas": [
+  {"id": "idea-lab-tea", "title": "Tea by post", "status": "deferred", "project": "attic", "idea": "send it", "by": "Ada",
+   "source": "dream:7", "created": "2030-01-01", "theme": "", "module": "", "feature": "", "outcome": "", "open": "",
+   "became": [], "deferred": {"why": "no time", "review_by": "2030-01-02", "weather": "rain"}, "dropped": {}, "due": true,
+   "votes": 3, "props": {"idea": "send it", "by": "Ada", "votes": 3}},
+  {"id": "idea-lab-old", "title": "Old", "status": "asleep", "project": "lab", "idea": "", "by": "", "became": ["wi-a"],
+   "props": {}}]}

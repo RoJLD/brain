@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from .. import (alerts, bundles, classes, codeindex, config, crossstore, decisions, defaults, docsgraph, features,
-                gates, graph, links, lint, loops, markers, milestones, modulemap, modules, neutral, notes, ownerwaits,
+                gates, graph, ideas, links, lint, loops, markers, milestones, modulemap, modules, neutral, notes, ownerwaits,
                 partial,
                 permissions, pins, placement, presets, priorities, projectnodes, projects, public, readme, records, reference,
                 render, schema, scopes, settingnodes,
@@ -79,6 +79,27 @@ def _write_tech_view(project: projects.Project, root: Path, store: Path) -> None
         view = _tech_view(project, root, store)
         if techgraph.write(root, store, _store_label(root, store), view):
             print(f"view: {view} written")
+
+
+def _ideas_checks(root: Path, store: Path, stale: views.Stale) -> int:
+    """brain check on the ideas (brain.ideas): 1 on one put away or given up with no reason, or promoted into nothing;
+    the page of the root, when stale, joins ``stale``."""
+    errors, warnings = ideas.problems(store)
+    for line in errors:
+        print(f"error: {line}")
+    for line in warnings:
+        print(f"warning: {line}")
+    page = ideas.stale(root)
+    if page is not None:
+        stale.add(_store_label(root, page), "brain sync (or brain ideas --write)")
+    return 1 if errors else 0
+
+
+def _write_ideas_view(root: Path) -> None:
+    """The ideas page of the root, over every store there: whichever project is synced writes the same one."""
+    page = ideas.write(root)
+    if page is not None:
+        print(f"view: {_store_label(root, page)} written")
 
 
 def _reference_applies(project: projects.Project, root: Path, store: Path) -> bool:
@@ -230,6 +251,7 @@ def _store_checks(project: projects.Project, root: Path, store: Path, stale: vie
         print(line)
     rc = _plan_checks(project, root, store, stale)
     rc = _task_checks(project, root, store) or rc
+    rc = _ideas_checks(root, store, stale) or rc
     for line in _module_warnings(project, root, store, stale):   # every open item has its module (wi-brain-module-map)
         print(f"warning: {line}")
     _tech_warnings(project, root, store, stale)   # the technology rings (wi-brain-tech-graph)
@@ -350,6 +372,7 @@ def _sync_store(args, root: Path, store: Path) -> int:
         _write_module_view(project, root, store)
         _write_plan_view(project, root, store)
         _write_tech_view(project, root, store)
+        _write_ideas_view(root)
         return graph.research_graph(root, store, *layout, "kanban", "--write")
     ddrs = _take_defaults(root)
     queued = []
@@ -519,6 +542,7 @@ def _derived_views(args, project: projects.Project, root: Path, store: Path) -> 
     _write_module_view(project, root, store)
     _write_plan_view(project, root, store)
     _write_tech_view(project, root, store)
+    _write_ideas_view(root)
     _write_reference(project, root, store)
     _write_readme(args, root)   # after FEATURES.md and the links graph: its recap and graph block read them
     return 0

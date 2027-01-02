@@ -1,0 +1,6 @@
+{
+ "kind": "output",
+ "schema": "schemas/ideas.schema.json",
+ "v": 1,
+ "where": "brain ideas --json"
+}

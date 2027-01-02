@@ -72,7 +72,7 @@ def names(path: str, ids: set[str] | None = None) -> list[tuple[str, bool]]:
 
 
 def graph_ids(repo: Path) -> set[str] | None:
-    """The ``wi-`` ids of the graph of the project of the checkout ``repo`` (brain.standards.project_of_repo: the
+    """The ``wi-`` ids (an idea's left out: one that was an item keeps its id, and no PR builds it) of the graph of the project of the checkout ``repo`` (brain.standards.project_of_repo: the
     registered project at its root or the one that lists it), None when no project or graph is found or it cannot be
     read: the names stay guesses."""
     import yaml
@@ -81,7 +81,8 @@ def graph_ids(repo: Path) -> set[str] | None:
     try:
         p = standards.project_of_repo(Path(repo))
         stores = [s for s in projects.stores_of(p) if s.is_dir()] if p is not None else []
-        ids = {i.lower() for s in stores for i in graph.node_index(s) if ITEM.fullmatch(str(i).lower())}
+        ids = {i.lower() for s in stores for i, (_, n) in graph.node_index(s).items()
+               if ITEM.fullmatch(str(i).lower()) and n.get("type") != "Idea"}
     except (OSError, ValueError, LookupError, yaml.YAMLError):
         return None
     return ids or None

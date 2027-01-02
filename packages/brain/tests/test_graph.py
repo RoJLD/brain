@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from brain import features, graph, lessons, milestones, premises, techgraph, waveimport
+from brain import features, graph, ideas, lessons, milestones, premises, techgraph, waveimport
 from brain.commands import adr
 
 
@@ -210,6 +210,9 @@ def _all_writers_store(tmp_path):
         "- {id: wi-two, type: WorkItem, status: todo, title: Two}\n", encoding="utf-8")
     (s / "edges" / "work.yaml").write_text("# Work edges\n", encoding="utf-8")
     assert rg_main(["--store", str(s), "layers", "add", "tech", "--write"]) == 0
+    assert rg_main(["--store", str(s), "layers", "add", "ideas", "--write"]) == 0
+    graph.add_item(s, "idea-lab-old", "Old", node_type="Idea", status="open", props={"idea": "a cup", "by": "Ada"})
+    graph.link(s, "wi-two", "depends_on", "idea-lab-old")
     (s.parent / "decisions.md").write_text("# Decisions\n", encoding="utf-8")
     lessons.add(s, "les-lab-old", "Cups left on the kettle", trigger="tea", anti_pattern="a cup fell", check="`ls`",
                 propose=False)
@@ -230,6 +233,7 @@ WRITERS = {   # module: the calls of it that append an edge, each to nodes no ot
                                           depends_on=["tech-yaml"]),
                   lambda s: techgraph.limit(s, "lab", "tech-yaml", "It stays fast", metric="ms", threshold="250",
                                             measured_by="ledger:walk_ms")],
+    "ideas": [lambda s: ideas.promote(None, s, "idea-lab-old", to="wi-one")],
     "features": [lambda s: features.link(s, "feat-lab-old", items=["wi-one"])],
     "waveimport": [lambda s: waveimport.do_import(s, write=True)],
     "commands/adr": [lambda s: adr._append(s, [{"from": "wi-one", "to": "wi-two", "type": "decided_by"}],

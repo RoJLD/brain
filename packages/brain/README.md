@@ -2295,6 +2295,20 @@ What each finished item teaches is a node of the graph, so it can be found, coun
   Markdown, read only. **`brain lint lessons`**: the lessons a script could check (guard candidates) and those that
   should say why not.
 
+## Ideas
+
+What is not yet a work item, a spec or a project is an idea: a node of the project's graph once its store takes the
+`ideas` layer (`research_graph --store notes/graph layers add ideas --write`), at zero token
+([`docs/ideas.md`](docs/ideas.md)):
+
+- **`brain idea add "TITLE" --words W --by B`**: the words as they were said, in the project's own store (its host's for a
+  hosted project). `--from ID... [--write]` turns work items that are ideas into ideas, in place.
+- **`brain idea promote ID --new wi-x | --to ID`**, **`merge ID --into X`**, **`defer ID --why W`**, **`drop ID --why W`**:
+  the four ways out. What waited on the idea then waits on what it became, and nothing that something open waits on can be put
+  away or given up.
+- **`brain ideas`**: the ideas by status, with their words and their question. `brain sync` writes the page
+  `ideas_graph.md` over every store of the root.
+
 ## Technologies
 
 The technical choices a project's bricks rest on are nodes of its graph once its store takes the `tech` layer

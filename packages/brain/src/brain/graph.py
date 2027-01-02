@@ -332,7 +332,7 @@ LAYERS = ("nodes", "edges")
 # says so: the writers route to them once the store holds one (brain graph split makes them, brain.graphsplit).
 WORK_NODES = "nodes/work.yaml"
 WORK_EDGES = "edges/work.yaml"
-OWN_TYPES = ("WorkItem", "Spec", "Milestone")
+OWN_TYPES = ("WorkItem", "Spec", "Milestone", "Idea")
 OWN_ID_MAX = 120
 _OWN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _WINDOWS_NAMES = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}

@@ -62,7 +62,8 @@ INNER = 41                     # the marker size of the driver's own merge-file 
 # A node's status both sides moved merges by its order (wi-brain-merge-generated-files): the later rank wins, with its
 # side's props where both changed one. One chain per lifecycle; statuses of one rank, or of no common chain, conflict.
 STATUS_ORDER = ({"todo": 0, "doing": 1, "blocked": 1, "done": 2},   # a WorkItem
-                {"pending": 0, "reached": 1})                         # a Milestone
+                {"pending": 0, "reached": 1},                         # a Milestone
+                {"open": 0, "active": 1, "deferred": 1, "promoted": 2, "superseded": 2, "dropped": 2})   # an Idea
 
 # The .gitattributes lines brain init writes (templates/generic/gitattributes) and brain merge-driver install checks.
 ATTRIBUTES = """\

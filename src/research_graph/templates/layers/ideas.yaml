@@ -25,8 +25,8 @@ status_by_type:
   Idea: [open, active, promoted, deferred, validated, superseded, dropped]
 status_since: {Idea: {promoted: 2}}
 ids: {Idea: "idea-<project>-<slug>"}
-commands: ["brain item add --type Idea"]
-views: []
+commands: ["brain idea add|promote|merge|defer|drop", "brain ideas"]
+views: ["the ideas by status, over every store of a root (brain ideas; ideas_graph.md beside the board, written by brain sync)"]
 checks: []
 projection: {gitnexus: research-graph, colors: {Idea: "#facc15"}}
 lifecycle: {typologies: ["*"], proposed_at: [explore]}
